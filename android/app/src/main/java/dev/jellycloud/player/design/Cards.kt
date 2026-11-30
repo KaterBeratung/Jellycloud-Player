@@ -161,7 +161,7 @@ private fun CardText(title: String, subtitle: String?) {
 /** Tippen und langes Druecken einer Karte (langes Druecken oeffnet das Kontextmenue, mit Haptik). */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Modifier.cardClick(interaction: MutableInteractionSource, label: String, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?): Modifier {
+internal fun Modifier.cardClick(interaction: MutableInteractionSource, label: String, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?): Modifier {
     if (onClick == null) return this
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     return this.combinedClickable(

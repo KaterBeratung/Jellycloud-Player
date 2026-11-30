@@ -556,6 +556,19 @@ class SeerrClient(baseUrl: String, val cookie: String?, private val language: ()
         return out.take(limit)
     }
 
+    /** Eine Seite einer Entdecken-Liste (beliebt, demnaechst): nur die Art der Liste, ohne gesperrte, jeder Titel einmal. */
+    suspend fun discover(path: String, page: Int = 1): Pair<List<SeerrResult>, Boolean> {
+        val mediaType = mapOf("/discover/movies" to "movie", "/discover/tv" to "tv", "/discover/movies/upcoming" to "movie", "/discover/tv/upcoming" to "tv")[path]
+            ?: throw SeerrError("Unbekannte Liste")
+        val p = page.coerceIn(1, 500)
+        val r = obj("GET", path, mapOf("page" to p))
+        val seen = mutableSetOf<Int>()
+        val titles = r?.arr("results").orEmpty().mapNotNull { parseResult(it, mediaType) }
+            .filter { it.mediaType == mediaType && !SeerrState.isBlocklisted(it.status) && seen.add(it.id) }
+        val total = r?.int("totalPages")
+        return titles to (if (total != null) p < total else titles.isNotEmpty())
+    }
+
     /** Eine Seite der Trends einer Art und eines Zeitraums (Top 10), roh. */
     suspend fun trendingPage(mediaType: String, timeWindow: String, page: Int = 1): JsonObject? {
         if (mediaType != "movie" && mediaType != "tv") throw SeerrError("Unbekannter Medientyp")

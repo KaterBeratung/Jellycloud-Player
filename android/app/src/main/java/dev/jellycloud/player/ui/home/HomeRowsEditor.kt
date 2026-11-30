@@ -67,9 +67,13 @@ fun HomeRowsEditor() {
         }
     }
     val setup = prefs.homeRows(profile)
+    val seerrConnection by model.seerr.connection.collectAsState()
+    val connected = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED
+    // Seerr-Reihen nur mit Seerr; ohne stehen sie nicht in der Liste (ihr Platz und "ausgeblendet" bleiben gespeichert). Die Merkliste fehlt noch.
+    val seerrNames = if (!connected) emptyMap() else mapOf(HomeRows.MY_REQUESTS to "Meine Anfragen", HomeRows.TOP_MOVIES to "Top 10 Filme",
+        HomeRows.TOP_SERIES to "Top 10 Serien", HomeRows.TRENDING to "Filme im Trend") + HomeRows.DISCOVER.mapValues { it.value.title }
     val names = mapOf(HomeRows.CONTINUE to "Weiterschauen", HomeRows.NEXT_UP to "Als Nächstes", HomeRows.FAVORITES to "Favoriten") +
-        libraries.associate { (id, name) -> HomeRows.latest(id) to "Neu in $name" }
-    // Seerr-Reihen kommen mit K11/K12 dazu; ohne Seerr stehen sie nicht in der Liste (ihr Platz und "ausgeblendet" bleiben gespeichert)
+        libraries.associate { (id, name) -> HomeRows.latest(id) to "Neu in $name" } + seerrNames
     val present = HomeRows.defaultOrder(libraries.map { it.first }).filter { it in names }
     val all = HomeRows.arrangeAll(present, setup.order)
     fun save(next: HomeRowSetup) = scope.launch { model.settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile + (profile to next)) } }
@@ -113,6 +117,18 @@ fun HomeRowsEditor() {
                 Text("Gilt für dieses Profil. Neue Bibliotheken erscheinen hinter der Reihe, hinter der sie in der Standardfolge stünden.",
                     style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
                 SecondaryButton("Standard wiederherstellen", { save(HomeRowSetup()) }, fullWidth = true, enabled = setup != HomeRowSetup())
+                // Top 10 (Apple TopTenSettings): Zeitraum der Rangfolge, was die Reihen gerade zeigen, woher sie stammen
+                FieldLabel("TOP 10")
+                SettingsGroup {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Zeitraum", style = JcType.body, color = theme.text)
+                        Segmented(dev.jellycloud.player.core.Rankings.windows(null).map { it to dev.jellycloud.player.core.Rankings.windowTitle(it) },
+                            dev.jellycloud.player.core.Rankings.normWindow(prefs.rankingWindow),
+                            { w -> scope.launch { model.settings.update { it.copy(rankingWindow = w) } } }, Modifier.fillMaxWidth())
+                        Text(dev.jellycloud.player.core.Rankings.currentLine(connected, null, false, null), style = JcType.footnote, color = theme.muted)
+                    }
+                }
+                Text(dev.jellycloud.player.core.Rankings.footer(connected, null), style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
                 BottomBarSpace()
             }
         }

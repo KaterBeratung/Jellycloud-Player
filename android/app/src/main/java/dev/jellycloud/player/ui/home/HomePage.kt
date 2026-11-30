@@ -144,6 +144,21 @@ fun HomePage() {
     // Nur die Anordnung hat sich geaendert (Reihen, Banner, Folien): ohne Anfrage an den Server
     LaunchedEffect(prefs.homeRows(profile), prefs.homeHero, prefs.heroSlides) { store.arrange(prefs, profile) }
     LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    // Seerr-Reihen (Filme im Trend, Top 10, Meine Anfragen, Entdecken): neben der Startseite her, sobald sie steht; neu bei einer Anfrage, beim
+    // Aktualisieren, nach einer Wiedergabe und wenn sich der Zeitraum der Top 10 aendert. Ohne Seerr fallen sie weg.
+    val seerrConnection by model.seerr.connection.collectAsState()
+    val seerrUser by model.seerr.user.collectAsState()
+    val seerrTick by model.seerr.requestsTick.collectAsState()
+    val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
+    LaunchedEffect(c, seerr, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow, store.hasLoaded) {
+        if (!store.hasLoaded) return@LaunchedEffect
+        val key = listOf(c.baseUrl, c.userId, seerr?.baseUrl, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow).joinToString("|")
+        if (store.seerrKey == key) return@LaunchedEffect
+        // Aktualisieren (Ziehen) laedt auch die Rangfolge neu; sonst gilt sie 30 Minuten
+        val force = store.seerrKey != null && store.seerrKey!!.split("|").getOrNull(5) != refresh.toString()
+        store.seerrKey = key
+        try { store.loadSeerr(seerr, c, seerrUser?.id, prefs, profile, force) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+    }
 
     val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
@@ -190,17 +205,43 @@ fun HomePage() {
 fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
+    val model = LocalAppModel.current
+    val prefs by model.prefs.collectAsState()
+    val scope = rememberCoroutineScope()
+    val opening = remember { dev.jellycloud.player.ui.seerr.SeerrOpening(scope) }
     val open = { item: BaseItem -> nav.push(Page.Detail(item.id, item.cardTitle)) }
     Column(modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle(row.title, Modifier.padding(horizontal = layout.pad), showsChevron = row.libraryId != null,
-            onClick = row.libraryId?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
+        Column(Modifier.padding(horizontal = layout.pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            RowTitle(row.title, showsChevron = row.libraryId != null,
+                onClick = row.libraryId?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
+            row.caption?.let { Text(it, style = JcType.caption.copy(fontWeight = FontWeight.Medium), color = LocalTheme.current.muted, maxLines = 1) }
+        }
         val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }
-        LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-            itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
-                val m = Modifier.appearRise(i)
-                when (row.style) {
-                    HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
-                    else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }
+        LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap),
+            verticalAlignment = Alignment.Top) {
+            when (row.style) {
+                HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> it.key }) { i, r ->
+                    dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i)) { opening.open(r, model, nav) }
+                }
+                HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> it.first.id }) { i, (req, media) ->
+                    val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
+                    PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image, Modifier.appearRise(i),
+                        tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
+                        onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
+                }
+                HomeStore.Style.TOP_TEN -> {
+                    val aura = dev.jellycloud.player.core.Rankings.aura(dev.jellycloud.player.core.Accent.parse(prefs.glowFirstHex) ?: 0x7c3aed,
+                        if (prefs.glowGradient) dev.jellycloud.player.core.Accent.parse(prefs.glowSecondHex) else null)
+                    itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                        dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> TopTenCard(i + 1, item, aura, Modifier.appearRise(i), onLongClick = long) { open(item) } }
+                    }
+                }
+                else -> itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                    val m = Modifier.appearRise(i)
+                    when (row.style) {
+                        HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                        else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                    }
                 }
             }
         }
