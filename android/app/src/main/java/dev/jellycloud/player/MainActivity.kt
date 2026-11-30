@@ -97,14 +97,7 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
         when (val page = entry.page) {
             is Page.Root -> when (page.tab) {
                 MainTab.HOME -> dev.jellycloud.player.ui.home.HomePage()
-                MainTab.MOVIES -> Column(Modifier.fillMaxSize()) {
-                    PageHeader("Filme")
-                    Box(Modifier.weight(1f)) { Browse(session, "Movie", retained("pages") { BrowsePages() }, refresh, {}, open, showBack = false) }
-                }
-                MainTab.SHOWS -> Column(Modifier.fillMaxSize()) {
-                    PageHeader("Serien")
-                    Box(Modifier.weight(1f)) { Browse(session, "Series", retained("pages") { BrowsePages() }, refresh, {}, open, showBack = false) }
-                }
+                MainTab.MOVIES, MainTab.SHOWS -> dev.jellycloud.player.ui.library.LibraryTabPage(page.tab)
                 MainTab.REQUESTS -> Column(Modifier.fillMaxSize()) {
                     PageHeader("Anfragen")
                     PageStatus(PageState.Action("Seerr nicht verbunden", JcIcons.Tray,
@@ -138,9 +131,7 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
                 }
             }
             Page.HomeRowsEditor -> dev.jellycloud.player.ui.home.HomeRowsEditor()
-            is Page.Library -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-                Browse(session, if (page.kind == "tvshows") "Series" else "Movie", retained("pages") { BrowsePages() }, refresh, { nav.pop() }, open)
-            }
+            is Page.Library -> dev.jellycloud.player.ui.library.LibraryPushedPage(page)
             is Page.Person -> Column(Modifier.fillMaxSize()) {
                 SubpageHeader("", { nav.pop() })
                 PageStatus(PageState.Loading)

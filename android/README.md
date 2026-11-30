@@ -5,7 +5,8 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.6.0 (Startseite):** Banner mit Neuem aus der Mediathek, Reihen je Profil geordnet (`core/HomeRows`), „Startseite anpassen“, Ziehen zum
+**Stand 0.7.0 (Mediathek):** Filme und Serien als Raster mit Nachladen, Titelzahl, Bibliothek wechseln, Sortierung, Filter und Genre (`ui/library`, `core/Libraries`).
+**0.6.0 (Startseite):** Banner mit Neuem aus der Mediathek, Reihen je Profil geordnet (`core/HomeRows`), „Startseite anpassen“, Ziehen zum
 Aktualisieren, geänderte Einträge einzeln ersetzt (`ui/home`).
 **0.5.0 (Rahmen):** fünf Reiter mit je eigenem Seitenstapel (`ui/shell`), Zurück-Geste mit Vorschau, schwebende Reiterleiste (breite Fenster:
 Seitenleiste), Profilmenü, Einstellungen als Seite. Start, Filme, Serien, Suche und Details zeigen bis K5 bis K9 noch die Seiten der Testfassung.
@@ -63,6 +64,7 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `ConnectFlowTest` | Anmeldung durch die Oberfläche gegen den Testserver (falsches und richtiges Passwort, Quick Connect mit Bestätigung durch ein zweites Gerät), Bildaufnahmen `anmelden-fehler.png`, `anmelden-quick-connect.png` |
 | `NavigatorTest`, `ShellTest` | Seitenstapel (Öffnen, doppeltes Tippen, Zurück, Reiter erneut, Profilwechsel, Sichern); Rahmen gegen den Testserver mit Zurück-Geste (Vorschau, Abbrechen, Ausführen) und Tablet; Bildaufnahmen `rahmen-*.png` |
 | `core/HomeRowsTest`, `HomeTest` | Reihen-Regeln (`home-rows.test.js`); Startseite gegen den Testserver (Reihenfolge, Banner, Anordnen ohne Neuladen, Favorit einzeln ersetzt, Editor), Bildaufnahmen `start.png`, `start-anpassen.png` |
+| `core/LibrariesTest`, `LibraryTest` | Bibliotheken je Reiter (`nav.test.js`), Zahl, Abfrage; Raster gegen den Testserver (Sortieren, Filter, Nachladen ohne Doppelte), Bildaufnahmen `mediathek-*.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 
