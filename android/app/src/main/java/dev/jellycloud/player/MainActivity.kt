@@ -88,13 +88,15 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
     val open: (Title) -> Unit = { t -> nav.push(Page.Detail(t.id, t.name)) }
     val legacyPlay: (Title) -> Unit = { play(session, it) }
     val cache = retained("art") { ArtCache() }
-    CompositionLocalProvider(LocalArtwork provides cache) {
+    // Wiedergabe ueber die Huelle der Testfassung, bis K8 sie ersetzt
+    val playItem: (dev.jellycloud.player.core.BaseItem) -> Unit = { item ->
+        play(session, Title(item.id, item.name.orEmpty(), item.type.orEmpty(), item.imageTags?.primary.orEmpty(), item.overview.orEmpty(),
+            (item.userData?.playbackPositionTicks ?: 0L) / 10_000, (item.runTimeTicks ?: 0L) / 10_000))
+    }
+    CompositionLocalProvider(LocalArtwork provides cache, dev.jellycloud.player.app.LocalPlayItem provides playItem) {
         when (val page = entry.page) {
             is Page.Root -> when (page.tab) {
-                MainTab.HOME -> Column(Modifier.fillMaxSize()) {
-                    PageHeader("Start")
-                    Box(Modifier.weight(1f)) { Home(session, refresh, open, legacyPlay) { nav.push(Page.LegacyBrowse(it)) } }
-                }
+                MainTab.HOME -> dev.jellycloud.player.ui.home.HomePage()
                 MainTab.MOVIES -> Column(Modifier.fillMaxSize()) {
                     PageHeader("Filme")
                     Box(Modifier.weight(1f)) { Browse(session, "Movie", retained("pages") { BrowsePages() }, refresh, {}, open, showBack = false) }
@@ -135,7 +137,11 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
                     client?.let { QuickConnectAuthorizeScreen(it, { nav.pop() }) }
                 }
             }
-            is Page.Library, is Page.Person -> Column(Modifier.fillMaxSize()) {
+            Page.HomeRowsEditor -> dev.jellycloud.player.ui.home.HomeRowsEditor()
+            is Page.Library -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+                Browse(session, if (page.kind == "tvshows") "Series" else "Movie", retained("pages") { BrowsePages() }, refresh, { nav.pop() }, open)
+            }
+            is Page.Person -> Column(Modifier.fillMaxSize()) {
                 SubpageHeader("", { nav.pop() })
                 PageStatus(PageState.Loading)
             }

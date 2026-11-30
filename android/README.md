@@ -5,7 +5,9 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.5.0 (Rahmen):** fünf Reiter mit je eigenem Seitenstapel (`ui/shell`), Zurück-Geste mit Vorschau, schwebende Reiterleiste (breite Fenster:
+**Stand 0.6.0 (Startseite):** Banner mit Neuem aus der Mediathek, Reihen je Profil geordnet (`core/HomeRows`), „Startseite anpassen“, Ziehen zum
+Aktualisieren, geänderte Einträge einzeln ersetzt (`ui/home`).
+**0.5.0 (Rahmen):** fünf Reiter mit je eigenem Seitenstapel (`ui/shell`), Zurück-Geste mit Vorschau, schwebende Reiterleiste (breite Fenster:
 Seitenleiste), Profilmenü, Einstellungen als Seite. Start, Filme, Serien, Suche und Details zeigen bis K5 bis K9 noch die Seiten der Testfassung.
 **0.4.0 (Anmelden):** Anmeldung mit Passwort und Quick Connect, Quick Connect für andere Geräte, Profil-Editor, App-Modell (`app/AppModel`).
 **0.3.0 (Kern):** Jellyfin-Client, Heimnetz und Grenzen, Einstellungen und Profile in `core/`. **0.2.0 (Gestaltung):** Gerüst aus der ersten Kotlin-Testfassung (Anmeldung, Start, Listen, Suche, Favoriten, Details, Wiedergabe) und die
@@ -60,6 +62,7 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `core/QuickConnectTest` | Die 13 Fälle aus `quick-connect.test.js` (Code bereinigen, Antworten zuordnen, Zustand der Maske) |
 | `ConnectFlowTest` | Anmeldung durch die Oberfläche gegen den Testserver (falsches und richtiges Passwort, Quick Connect mit Bestätigung durch ein zweites Gerät), Bildaufnahmen `anmelden-fehler.png`, `anmelden-quick-connect.png` |
 | `NavigatorTest`, `ShellTest` | Seitenstapel (Öffnen, doppeltes Tippen, Zurück, Reiter erneut, Profilwechsel, Sichern); Rahmen gegen den Testserver mit Zurück-Geste (Vorschau, Abbrechen, Ausführen) und Tablet; Bildaufnahmen `rahmen-*.png` |
+| `core/HomeRowsTest`, `HomeTest` | Reihen-Regeln (`home-rows.test.js`); Startseite gegen den Testserver (Reihenfolge, Banner, Anordnen ohne Neuladen, Favorit einzeln ersetzt, Editor), Bildaufnahmen `start.png`, `start-anpassen.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 

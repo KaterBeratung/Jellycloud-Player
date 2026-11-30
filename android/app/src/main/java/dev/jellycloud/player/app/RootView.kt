@@ -23,6 +23,9 @@ import dev.jellycloud.player.ui.connect.ConnectScreen
 /** Das App-Modell fuer alle Seiten. */
 val LocalAppModel = staticCompositionLocalOf<AppModel> { error("AppModel fehlt") }
 
+/** Startet die Wiedergabe eines Eintrags (Film, Folge; bei einer Serie die naechste Folge). */
+val LocalPlayItem = staticCompositionLocalOf<(dev.jellycloud.player.core.BaseItem) -> Unit> { {} }
+
 /**
  * Wurzel der Oberflaeche (Vorlage: RootView.swift der Apple-App): Design aus den Einstellungen, dann je nach Phase die Anmeldung (auch beim
  * Hinzufuegen eines Profils) oder die Hauptansicht. Beim Start steht bis zum Lesen der Profile nur die Seitenfarbe da (kein Aufblitzen der Anmeldung).

@@ -74,6 +74,12 @@ fun SettingsPage() {
                 }
                 Text("Höchstens vier Profile auf diesem Gerät, über alle Server zusammen.", style = JcType.footnote, color = theme.muted,
                     modifier = Modifier.padding(horizontal = 6.dp))
+                FieldLabel("STARTSEITE")
+                SettingsGroup {
+                    SettingsRow("Startseite anpassen", subtitle = "Banner, Reihen ein- und ausblenden, Reihenfolge", icon = JcIcons.Home) {
+                        nav.push(Page.HomeRowsEditor)
+                    }
+                }
                 FieldLabel("GERÄTE")
                 SettingsGroup {
                     SettingsRow("Quick Connect", subtitle = "Ein anderes Gerät mit diesem Profil anmelden", icon = JcIcons.QuickConnect) {

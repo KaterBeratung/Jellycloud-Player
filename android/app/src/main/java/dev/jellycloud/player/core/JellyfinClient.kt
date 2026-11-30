@@ -236,6 +236,10 @@ class JellyfinClient(
         return runCatching { decode(text, ListSerializer(BaseItem.serializer())) }.getOrElse { decode(text, ItemsResponse.serializer()).items }
     }
 
+    suspend fun getFavorites(limit: Int = 30): List<BaseItem> = getItems(mapOf(
+        "filters" to "IsFavorite", "recursive" to "true", "includeItemTypes" to "Movie,Series", "sortBy" to "SortName", "limit" to "$limit",
+    )).items
+
     suspend fun getSeasons(seriesId: String): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Seasons", ItemsResponse.serializer(), mapOf("userId" to userId, "fields" to LIST_FIELDS, "enableUserData" to "true")).items
 

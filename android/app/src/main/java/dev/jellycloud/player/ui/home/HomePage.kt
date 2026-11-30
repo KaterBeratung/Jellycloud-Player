@@ -1,0 +1,313 @@
+package dev.jellycloud.player.ui.home
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.Format
+import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalMotionReduced
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.MediaTagRow
+import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.PosterCard
+import dev.jellycloud.player.design.PrimaryButton
+import dev.jellycloud.player.design.RemoteImage
+import dev.jellycloud.player.design.RowTitle
+import dev.jellycloud.player.design.ThumbCard
+import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.ui.shell.BottomBarSpace
+import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.MainTab
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.PageHeader
+import dev.jellycloud.player.ui.shell.TAB_BAR_HEIGHT
+import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+// Startseite (Vorlage: HomeView.swift, HeroBanner.swift, HeroSlideView.swift, HomeRowView.swift der Apple-App): Banner mit Neuem aus der Mediathek
+// bis an den oberen Rand, darunter die Reihen in der Reihenfolge des Profils; Ziehen zum Aktualisieren; ein geaenderter Eintrag (gesehen,
+// Favorit) wird einzeln ersetzt, ohne die Seite neu aufzubauen.
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomePage() {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val theme = LocalTheme.current
+    val client by model.client.collectAsState()
+    val prefs by model.prefs.collectAsState()
+    val account by model.account.collectAsState()
+    val refresh by model.refresh.collectAsState()
+    val store = retained("home") { HomeStore() }
+    val scope = rememberCoroutineScope()
+    val profile = account?.id
+    val c = client ?: return
+
+    suspend fun reload() {
+        try { store.load(c, prefs, profile) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+    }
+    // Geladen wird beim ersten Erscheinen, bei einem anderen Profil und beim Aktualisieren, nicht bei jeder Rueckkehr von einer Unterseite
+    val pulling = retained("pulling") { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(c, refresh) {
+        val key = c.baseUrl + "|" + c.userId + "|" + refresh
+        if (store.loadedKey != key) {
+            store.loadedKey = key
+            reload()
+        }
+        pulling.value = false
+    }
+    // Nur die Anordnung hat sich geaendert (Reihen, Banner, Folien): ohne Anfrage an den Server
+    LaunchedEffect(prefs.homeRows(profile), prefs.homeHero, prefs.heroSlides) { store.arrange(prefs, profile) }
+    LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+
+    val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
+    val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val layout = LocalLayout.current
+    val bannerHeight = HomeStore.bannerHeight(screenHeight - statusTop.value - TAB_BAR_HEIGHT - 24f, layout.isTablet).dp
+    Box(Modifier.fillMaxSize()) {
+        when {
+            !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
+                PageHeader("Start")
+                PageStatus(PageState.Loading, Modifier.weight(1f))
+            }
+            store.loadError != null && store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
+                PageHeader("Start")
+                PageStatus(PageState.Failed("Startseite nicht geladen", store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
+            }
+            store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
+                PageHeader("Start")
+                PageStatus(
+                    if (store.emptyByChoice) PageState.Action("Alle Reihen ausgeblendet", JcIcons.Home, "Du hast alle Reihen mit Inhalt ausgeblendet.",
+                        "Startseite anpassen") { nav.push(Page.HomeRowsEditor) }
+                    else PageState.Empty("Noch nichts da", JcIcons.Film, "Sobald es in deiner Mediathek etwas gibt, erscheint es hier."),
+                    Modifier.weight(1f),
+                )
+            }
+            else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
+                LazyColumn(Modifier.fillMaxSize(), state = list) {
+                    item("hero") {
+                        if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight)
+                        else Spacer(Modifier.height(statusTop + 76.dp))
+                    }
+                    itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
+                    item("footer") { BottomBarSpace() }
+                }
+                // Kopfzeile bleibt oben stehen, auf dem Banner ohne eigene Flaeche
+                PageHeader("Start")
+            }
+        }
+    }
+}
+
+/** Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. */
+@Composable
+fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
+    val nav = LocalNavigator.current
+    val layout = LocalLayout.current
+    val open = { item: BaseItem -> nav.push(Page.Detail(item.id, item.cardTitle)) }
+    Column(modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        RowTitle(row.title, Modifier.padding(horizontal = layout.pad), showsChevron = row.libraryId != null,
+            onClick = row.libraryId?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
+        val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }
+        LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+            itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                val m = Modifier.appearRise(i)
+                when (row.style) {
+                    HomeStore.Style.THUMB -> ThumbCard(item, m, onClick = { open(item) })
+                    else -> PosterCard(item, m, onClick = { open(item) })
+                }
+            }
+        }
+    }
+}
+
+/** Das Banner: Folien zum Wischen, die gezeigte blaettert alle 8 s weiter (nach einer Beruehrung 6 s Pause), Punkte unten rechts. */
+@Composable
+fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp) {
+    val n = slides.size
+    val start = retained("heroStart") { n * 500 }
+    val pager = rememberPagerState(initialPage = start) { n * 1000 }
+    val lastTouch = remember { mutableLongStateOf(0L) }
+    val reduced = LocalMotionReduced.current
+    LaunchedEffect(pager, n) {
+        while (n > 1) {
+            delay(8_000)
+            if (!pager.isScrollInProgress && System.currentTimeMillis() - lastTouch.longValue > 6_000) {
+                if (reduced) pager.scrollToPage(pager.currentPage + 1) else pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(900))
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(height)
+        .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(pass = PointerEventPass.Initial); lastTouch.longValue = System.currentTimeMillis() } }) {
+        val dotsInRow = maxWidth >= 390.dp
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+            HeroSlideView(slides[page % n], isCurrent = page == pager.currentPage, bottomInset = if (dotsInRow) 30.dp else 62.dp)
+        }
+        if (n > 1) Dots(pager, n, Modifier.align(if (dotsInRow) Alignment.BottomEnd else Alignment.BottomCenter)
+            .padding(end = if (dotsInRow) LocalLayout.current.pad else 0.dp, bottom = if (dotsInRow) 30.dp + 15.dp else 18.dp))
+    }
+}
+
+@Composable
+private fun Dots(pager: PagerState, n: Int, modifier: Modifier) {
+    val current = pager.currentPage % n
+    Row(modifier.semantics { contentDescription = "Folie ${current + 1} von $n" }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0 until n) {
+            val w by animateDpAsState(if (i == current) 22.dp else 8.dp, dev.jellycloud.player.design.Motion.move(), label = "dot")
+            Box(Modifier.size(w, 8.dp).background(Color.White.copy(alpha = if (i == current) 0.95f else 0.38f), RoundedCornerShape(50)))
+        }
+    }
+}
+
+/** Eine Folie: Bild bis an den oberen Rand (die gezeigte zoomt langsam heraus), unten Marke, Logo oder Titel, Angaben, Abspielen, Details. */
+@Composable
+private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInset: Dp) {
+    val theme = LocalTheme.current
+    val artwork = LocalArtwork.current
+    val layout = LocalLayout.current
+    val nav = LocalNavigator.current
+    val play = LocalPlayItem.current
+    val model = LocalAppModel.current
+    val client by model.client.collectAsState()
+    val reduced = LocalMotionReduced.current
+    val item = slide.item
+    val backdrop = remember(item.id) { artwork?.backdrop(item, 1280) }
+    val logo = remember(item.id) { artwork?.logo(item, 700) }
+    val zoom = remember(item.id) { Animatable(if (reduced) 1f else ZOOM) }
+    LaunchedEffect(isCurrent) {
+        if (reduced) return@LaunchedEffect
+        if (isCurrent) zoom.animateTo(1f, tween(16_000, easing = LinearEasing)) else zoom.snapTo(ZOOM)
+    }
+    // Bei einer Serie: die Folge, die "Abspielen" startet (naechste oder angefangene)
+    val targets = retained("heroTargets") { mutableStateMapOf<String, BaseItem>() }
+    LaunchedEffect(item.id, client) {
+        if (item.isSeries) client?.let { c -> runCatching { c.getNextUp(1, item.id).firstOrNull() }.getOrNull()?.let { targets[item.id] = it } }
+    }
+    val target = if (item.isSeries) targets[item.id] else item
+    // Beschnitten: das vergroesserte Bild einer Nachbarfolie ragte sonst als Streifen in die gezeigte
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        RemoteImage(backdrop?.url, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, blurHash = backdrop?.blurHash)
+        // Oben eine leichte Abdunklung fuer Uhr und Kopfzeile, unten das untere Drittel fuer Text und Knoepfe
+        Box(Modifier.fillMaxWidth().height(160.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+            0f to Color.Transparent, 0.56f to Color.Transparent, 0.73f to theme.bg.copy(alpha = 0.34f), 0.89f to theme.bg.copy(alpha = 0.86f), 1f to theme.bg,
+        )))
+        Column(
+            Modifier.align(Alignment.BottomStart).widthIn(max = if (layout.isTablet) 720.dp else Dp.Unspecified).padding(start = layout.pad, end = layout.pad, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 16f)
+            Text(slide.label, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White.copy(alpha = 0.85f))
+            if (logo != null) {
+                RemoteImage(logo.url, Modifier.heightIn(max = 84.dp).widthIn(max = 270.dp).height(84.dp).width(270.dp), contentScale = ContentScale.Fit, placeholderTitle = null)
+            } else {
+                Text(item.name.orEmpty(), style = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.03).em, shadow = shadow, lineHeight = 38.sp),
+                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            MetaLine(item)
+            item.overview?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, shadow = shadow), color = Color.White.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (item.isMovie || item.isEpisode || item.isSeries) {
+                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(target ?: item) }, fullWidth = false, icon = JcIcons.Play)
+                }
+                GlassIconButton(JcIcons.Info, "Details", { nav.push(Page.Detail(item.id, item.name)) }, iconSize = 21.dp)
+            }
+        }
+    }
+}
+
+private const val ZOOM = 1.08f
+
+/** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung, daneben die Tags (so viele, wie Platz haben). */
+@Composable
+private fun MetaLine(item: BaseItem) {
+    val parts = buildList {
+        item.productionYear?.let { add(it.toString()) }
+        item.officialRating?.let { add(it) }
+        Format.runtime(item.runtimeSeconds)?.let { add(it) }
+        if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
+        item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(parts.joinToString(" · "), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+        MediaTagRow(remember(item.id) { MediaTags.cardTags(item) }, limit = 3)
+    }
+}

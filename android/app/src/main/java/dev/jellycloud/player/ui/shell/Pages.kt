@@ -42,6 +42,7 @@ sealed interface Page {
     @Serializable data object Settings : Page
     @Serializable data class ProfileEdit(val accountId: String) : Page
     @Serializable data object QuickConnectAuthorize : Page
+    @Serializable data object HomeRowsEditor : Page
     /** Seite der Testfassung (bis zur Ablosung durch K5 bis K9). */
     @Serializable data class LegacyBrowse(val type: String) : Page
 }
