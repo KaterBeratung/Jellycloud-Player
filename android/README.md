@@ -5,7 +5,9 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.4.0 (Anmelden):** Anmeldung mit Passwort und Quick Connect, Quick Connect für andere Geräte, Profil-Editor, App-Modell (`app/AppModel`).
+**Stand 0.5.0 (Rahmen):** fünf Reiter mit je eigenem Seitenstapel (`ui/shell`), Zurück-Geste mit Vorschau, schwebende Reiterleiste (breite Fenster:
+Seitenleiste), Profilmenü, Einstellungen als Seite. Start, Filme, Serien, Suche und Details zeigen bis K5 bis K9 noch die Seiten der Testfassung.
+**0.4.0 (Anmelden):** Anmeldung mit Passwort und Quick Connect, Quick Connect für andere Geräte, Profil-Editor, App-Modell (`app/AppModel`).
 **0.3.0 (Kern):** Jellyfin-Client, Heimnetz und Grenzen, Einstellungen und Profile in `core/`. **0.2.0 (Gestaltung):** Gerüst aus der ersten Kotlin-Testfassung (Anmeldung, Start, Listen, Suche, Favoriten, Details, Wiedergabe) und die
 Bausteine der Jellycloud-Gestaltung in `app/…/design`: vier dunkle Designs mit Akzentfarbe, Glas, Knöpfe, Felder, Schalter, Tags, Karten, Seitenzustände,
 Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
@@ -16,6 +18,7 @@ Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 |---|---|
 | `app/…/design` | Gestaltung (Vorlage: `Design/*.swift` der Apple-App, `app.css` der Windows-App): `Theme` (Designs, Akzent, „Kontrast erhöhen“), `Layout` (Maße für Handy, Tablet, Fernseher), `Type`, `Motion` (Druck, Auftritt, Schimmer, „Animationen entfernen“), `Icons` (Symbole aus `icons.js`), `Glass`, `Buttons`, `Fields`, `Controls`, `MediaTagView`, `Cards`, `RemoteImage` (Coil, Blurhash, Platzhalter mit Namen), `PageStatus` |
 | `app/…/core` | Regeln ohne Oberfläche, je eine Nachbildung der gemeinsamen Module der Windows-App (`src/shared`) mit deren Testfällen: `Media`, `MediaTags`, `Format`, `Accent`, `SeerrState`, `Bitrate` (Grenzen, Heimnetz-Regel, Messung), `ServerAddress`; dazu `Models` (Jellyfin-Antworten, kotlinx.serialization), `Artwork` (Bildadressen), `JellyfinClient` (alle Endpunkte von `jellyfin.js`, ohne Weiterleitungen, abbrechbar), `HomeNetwork` (WLAN/Kabel, Mobilfunk, VPN und DNS des Geräts), `Settings` (DataStore, nachsichtig gelesen), `Accounts` (höchstens vier Profile, verschlüsselt mit einem Schlüssel im Android Keystore) |
+| `app/…/ui` | Seiten: `connect` (Anmeldung, Quick Connect), `shell` (Reiter, Seitenstapel mit `retained`-Speicher je Seite, Reiterleiste, Kopfzeile, Profilmenü), `settings` |
 | `app/` | Die App (Kotlin, Compose). `MainActivity` mit Anmeldung und Bibliothek, `Catalog.kt` (Jellyfin-Abfragen über OkHttp, keine Weiterleitungen: Anmeldedaten und Token gehen nur an den eingetragenen Server), `SessionStore.kt` (Sitzung mit AES-GCM-Schlüssel im Android Keystore), `PlaybackPlanner.kt`/`PlaybackProfile.kt` (PlaybackInfo mit Geräteprofil aus `DeviceCodecs`), `NativePlayback.kt` (Hülle des Players) |
 | `player/` | Der Vollbild-Player (Media3, Java), **gemeinsam mit der Capacitor-App** (`mobile/android/settings.gradle` bindet ihn als `:player` ein). Paket `dev.jellycloud.player.playback`: `PlayerActivity`, eigene Steuerung, Überspringen und Countdown (`SkipRules`, Nachbildung von `src/shared/player-rules.js`), Meldungen an Jellyfin, Steuerkanal. Die App meldet sich über `PlayerHost` an (`PlayerActivity.setHost`) |
 | `gradle/libs.versions.toml` | Versionen für beide Builds (auch die Capacitor-App liest ihn). Neue Bibliotheken nur nach Freigabe |
@@ -56,6 +59,7 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `core/JellyfinClientTest` | Client gegen den Testserver (Finden, Anmelden, Quick Connect, Listen, Favorit, Gesehen, Heimnetz) und gegen einen Server im Test (Weiterleitung abgelehnt, ältere Endpunkte, Frist, Einstufung, Heimadresse ohne Token) |
 | `core/QuickConnectTest` | Die 13 Fälle aus `quick-connect.test.js` (Code bereinigen, Antworten zuordnen, Zustand der Maske) |
 | `ConnectFlowTest` | Anmeldung durch die Oberfläche gegen den Testserver (falsches und richtiges Passwort, Quick Connect mit Bestätigung durch ein zweites Gerät), Bildaufnahmen `anmelden-fehler.png`, `anmelden-quick-connect.png` |
+| `NavigatorTest`, `ShellTest` | Seitenstapel (Öffnen, doppeltes Tippen, Zurück, Reiter erneut, Profilwechsel, Sichern); Rahmen gegen den Testserver mit Zurück-Geste (Vorschau, Abbrechen, Ausführen) und Tablet; Bildaufnahmen `rahmen-*.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 

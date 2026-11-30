@@ -57,7 +57,7 @@ class ConnectFlowTest {
         fields()[2].performTextReplacement("demo")
         screen.onNode(hasText("Anmelden") and hasClickAction()).performClick()
         // Angemeldet: das Profil ist gemerkt, die Hauptansicht steht da
-        waitText("Mein Jellycloud")
+        waitText("Anfragen")
         check(modelOf().account.value?.userName == "demo")
     }
 
@@ -75,7 +75,7 @@ class ConnectFlowTest {
             val auth = other.authenticateByName("demo", "demo")
             check(other.withSession(auth.accessToken, auth.user.id).quickConnectAuthorize(code))
         }
-        waitText("Mein Jellycloud")
+        waitText("Anfragen")
     }
 
     private fun modelOf(): dev.jellycloud.player.app.AppModel =

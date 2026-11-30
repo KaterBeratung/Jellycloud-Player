@@ -1,0 +1,265 @@
+package dev.jellycloud.player.ui.shell
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.design.CappedFontScale
+import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.JcTheme
+import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.Motion
+import dev.jellycloud.player.design.RemoteImage
+import dev.jellycloud.player.design.floatingGlass
+import dev.jellycloud.player.design.glass
+import dev.jellycloud.player.design.pressFeedback
+
+// Kopfzeile, Reiterleiste und Profilmenue (Vorlage: MainTabView, TabBarPlatter, ProfileButton, ProfileMenu der Apple-App; Tab-Leiste der kompakten
+// Ansicht der Windows-App). Die Leiste schwebt als Glaskapsel ueber dem Inhalt; auf breiten Fenstern steht sie als Seitenleiste links.
+
+/** Platz, den Seiten unten (Reiterleiste) bzw. links (Seitenleiste) fuer die Bedienung freilassen. */
+data class ChromeInsets(val bottom: Dp, val start: Dp)
+val LocalChromeInsets = staticCompositionLocalOf { ChromeInsets(0.dp, 0.dp) }
+
+const val TAB_BAR_HEIGHT = 62
+
+/** Die schwebende Reiterleiste unten (Handy, Tablet hochkant). */
+@Composable
+fun TabBar(nav: Navigator, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
+    Row(
+        modifier
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .height(TAB_BAR_HEIGHT.dp)
+            .floatingGlass(RoundedCornerShape(percent = 50))
+            .padding(5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.weight(1f)) { nav.select(t) } }
+    }
+}
+
+/** Seitenleiste links (breite Fenster: Tablet quer, aufgeklapptes Klapphandy). */
+@Composable
+fun TabRail(nav: Navigator, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
+    Column(
+        modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(12.dp)
+            .width(84.dp)
+            .floatingGlass(RoundedCornerShape(32.dp))
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.fillMaxWidth().height(64.dp)) { nav.select(t) } }
+    }
+}
+
+@Composable
+private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modifier, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val interaction = remember { MutableInteractionSource() }
+    val pill by animateFloatAsState(if (selected) 1f else 0f, Motion.move(), label = "tabPill")
+    val color by animateColorAsState(if (selected) theme.text else theme.muted, Motion.fade(), label = "tabColor")
+    Box(
+        modifier
+            .clip(RoundedCornerShape(percent = 50))
+            .background(Color.White.copy(alpha = 0.13f * pill), RoundedCornerShape(percent = 50))
+            .pressFeedback(interaction, fade = false)
+            .selectable(selected, interaction, indication = null, role = Role.Tab, onClick = onClick)
+            .semantics { contentDescription = tab.title + if (badge > 0) ", $badge neu" else "" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box {
+                Icon(tab.icon, null, tint = color, modifier = Modifier.size(23.dp))
+                if (badge > 0) Box(Modifier.align(Alignment.TopEnd).padding(start = 14.dp).size(16.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(if (badge > 9) "9+" else "$badge", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            CappedFontScale(1.15f) {
+                Text(tab.title, style = JcType.caption2.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium), color = color, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Kopf der ersten Seite eines Reiters: grosser Titel links, Profil rechts. Fuer TalkBack eine Ueberschrift. */
+@Composable
+fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = { ProfileButton() }) {
+    val theme = LocalTheme.current
+    val layout = LocalLayout.current
+    Row(
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() })
+        trailing()
+    }
+}
+
+/** Kopf einer Unterseite: Zurueck links, Titel daneben. */
+@Composable
+fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    val layout = LocalLayout.current
+    Row(
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 4.dp, end = layout.pad, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        dev.jellycloud.player.design.GlassIconButton(JcIcons.ChevronLeft, "Zurück", onBack, size = 42.dp, iconSize = 21.dp)
+        Text(title, style = JcType.title2, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+    }
+}
+
+/** Ein Profil als Kreis: Bild des Benutzers vom Server, sonst der Anfangsbuchstabe auf einem Verlauf in der Akzentfarbe. */
+@Composable
+fun Avatar(account: StoredAccount?, size: Dp = 38.dp) {
+    val theme = LocalTheme.current
+    val artwork = LocalArtwork.current
+    Box(
+        Modifier.size(size).clip(CircleShape)
+            .background(Brush.linearGradient(listOf(theme.accentTint.copy(alpha = 0.75f), theme.accentTint.copy(alpha = 0.3f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(account?.displayName?.take(1)?.uppercase().orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
+            fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() })
+        if (account != null && artwork != null) {
+            val url = remember(account.id) { artwork.userImage(account.userId, null, 160) }
+            // Ohne Bild beim Server bleibt der Buchstabe stehen (der Platzhalter von RemoteImage waere hier ein Film-Symbol)
+            AvatarImage(url)
+        }
+    }
+}
+
+@Composable
+private fun AvatarImage(url: String?) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (url == null || failed) return
+    coil3.compose.AsyncImage(url, null, Modifier.size(64.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        onState = { if (it is coil3.compose.AsyncImagePainter.State.Error) failed = true })
+}
+
+/** Profil oben rechts: oeffnet das Profilmenue (Profile wechseln, hinzufuegen, Quick Connect, Einstellungen, Abmelden). */
+@Composable
+fun ProfileButton() {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val theme = LocalTheme.current
+    val account by model.account.collectAsState()
+    val saved by model.savedAccounts.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Box {
+        Box(
+            Modifier.size(46.dp).pressFeedback(interaction).clip(CircleShape).glass(CircleShape)
+                .clickable(interaction, null, role = Role.Button, onClickLabel = "Profil") { open = true }
+                .semantics { contentDescription = "Profil: ${account?.displayName.orEmpty()}" },
+            contentAlignment = Alignment.Center,
+        ) { Avatar(account, 38.dp) }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(24.dp), containerColor = theme.surface2,
+            modifier = Modifier.widthIn(min = 260.dp)) {
+            saved.forEach { a ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(a.displayName, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1)
+                            Text(a.serverName, style = JcType.footnote, color = theme.muted, maxLines = 1)
+                        }
+                    },
+                    leadingIcon = { Avatar(a, 32.dp) },
+                    trailingIcon = { if (a.id == account?.id) Icon(JcIcons.Check, null, tint = theme.text, modifier = Modifier.size(20.dp)) },
+                    onClick = { open = false; model.switchAccount(a) },
+                )
+            }
+            HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            MenuRow("Profil hinzufügen", JcIcons.Plus) { open = false; model.beginAddAccount() }
+            MenuRow("Quick Connect", JcIcons.QuickConnect) { open = false; nav.push(Page.QuickConnectAuthorize) }
+            MenuRow("Einstellungen", JcIcons.Settings) { open = false; nav.push(Page.Settings) }
+            HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            MenuRow("Abmelden", JcIcons.Logout, danger = true) { open = false; model.signOut() }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val color = if (danger) JcTheme.Danger else theme.text
+    DropdownMenuItem(text = { Text(title, style = JcType.body, color = color) }, leadingIcon = { Icon(icon, null, tint = if (danger) color else theme.muted, modifier = Modifier.size(21.dp)) }, onClick = onClick)
+}
+
+/** Schleier oben: Inhalt, der unter die Statusleiste laeuft, bleibt hinter ihr lesbar. */
+@Composable
+fun TopVeil(modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(modifier.fillMaxWidth().height(top + 18.dp).background(Brush.verticalGradient(0f to theme.bg.copy(alpha = 0.92f), 0.6f to theme.bg.copy(alpha = 0.55f), 1f to Color.Transparent)))
+}
+
+/** Innenabstand fuer scrollende Seiten: unten Platz fuer die Reiterleiste. */
+@Composable
+fun pageContentPadding(extraBottom: Dp = 16.dp): PaddingValues {
+    val insets = LocalChromeInsets.current
+    return PaddingValues(start = insets.start, bottom = insets.bottom + extraBottom)
+}
+
+@Composable
+fun BottomBarSpace() = Spacer(Modifier.height(LocalChromeInsets.current.bottom + 16.dp))

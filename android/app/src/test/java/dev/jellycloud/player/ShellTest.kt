@@ -1,0 +1,98 @@
+package dev.jellycloud.player
+
+import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.jellycloud.player.app.AppModel
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Rahmen (K4) gegen den Testserver: Reiter, Profilmenue, Einstellungen als Seite, Zurueck mit der Geste des Systems (Vorschau, Abbrechen,
+ * Ausfuehren), Seitenleiste auf breiten Fenstern. Bildaufnahmen rahmen-*.png.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h851dp-port-night-xxhdpi")
+class ShellTest {
+    private val temp = TemporaryFolder()
+    private val screen = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
+        override fun before() = useTestAccounts(temp.root)
+    }).around(screen)
+
+    private val mock = System.getProperty("jc.mock").orEmpty()
+
+    @Before fun needsServer() = assumeTrue("Testserver fehlt", mock.isNotEmpty())
+
+    private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
+    private fun waitText(text: String, ms: Long = 20_000) =
+        screen.waitUntil(ms) { screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun shot(name: String) {
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+    }
+
+    private fun signIn() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitText("Start")
+    }
+
+    @Test fun reiterProfilmenueEinstellungenUndZurueck() {
+        signIn()
+        Thread.sleep(1500)
+        shot("rahmen-start")
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        waitText("Filme")
+        shot("rahmen-filme")
+        screen.onNode(hasContentDescription("Profil", substring = true)).performClick()
+        waitText("Profil hinzufügen")
+        shot("rahmen-profilmenue")
+        screen.onNode(hasText("Einstellungen")).performClick()
+        waitText("Quick Connect")
+        screen.mainClock.advanceTimeBy(600)
+        shot("rahmen-einstellungen")
+        // Zurueck-Geste: Vorschau, abbrechen (die Seite bleibt), dann ausfuehren (zurueck zu Filme)
+        val dispatcher = screen.activity.onBackPressedDispatcher
+        screen.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 400f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        shot("rahmen-zurueck-vorschau")
+        screen.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
+        screen.waitForIdle()
+        waitText("Quick Connect")
+        screen.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 400f, 0.7f, BackEventCompat.EDGE_LEFT))
+            dispatcher.onBackPressed()
+        }
+        screen.waitUntil(5_000) { screen.onAllNodesWithText("Quick Connect").fetchSemanticsNodes().isEmpty() }
+        // Zurueck auf der ersten Seite eines Reiters fuehrt zum Start
+        screen.runOnUiThread { dispatcher.onBackPressed() }
+        waitText("Start")
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-night-xhdpi")
+    fun tabletMitSeitenleiste() {
+        signIn()
+        Thread.sleep(1500)
+        shot("rahmen-tablet")
+    }
+}

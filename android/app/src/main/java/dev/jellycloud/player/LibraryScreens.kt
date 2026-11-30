@@ -151,7 +151,7 @@ internal fun Poster(s: Session, item: Title, open: (Title) -> Unit, modifier: Mo
 }
 
 @Composable
-internal fun Search(s: Session, query: String, update: (String) -> Unit, refresh: Int, open: (Title) -> Unit) {
+internal fun Search(s: Session, query: String, update: (String) -> Unit, refresh: Int, open: (Title) -> Unit, showHeading: Boolean = true) {
     val focus = LocalFocusManager.current
     val term = query.trim()
     val result = load(term, refresh) {
@@ -159,7 +159,7 @@ internal fun Search(s: Session, query: String, update: (String) -> Unit, refresh
     }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Heading("Suche")
+            if (showHeading) Heading("Suche")
             OutlinedTextField(query, update, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Titel suchen") },
                 leadingIcon = { Glyph("Search", Modifier.size(19.dp), Muted) },
                 trailingIcon = if (query.isEmpty()) null else { { TextButton({ update("") }) { Text("Leeren") } } },
@@ -213,7 +213,7 @@ internal class BrowsePages {
 }
 
 @Composable
-internal fun Browse(s: Session, type: String, pages: BrowsePages, refresh: Int, back: () -> Unit, open: (Title) -> Unit) {
+internal fun Browse(s: Session, type: String, pages: BrowsePages, refresh: Int, back: () -> Unit, open: (Title) -> Unit, showBack: Boolean = true) {
     val pageSize = 48
     val grid = rememberLazyGridState()
     var loading by remember(type) { mutableStateOf(pages.lastRefresh < 0) }
@@ -241,7 +241,7 @@ internal fun Browse(s: Session, type: String, pages: BrowsePages, refresh: Int, 
         finally { loading = false }
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        BackLine(if (type == "Movie") "Filme" else "Serien", back)
+        if (showBack) BackLine(if (type == "Movie") "Filme" else "Serien", back)
         LazyVerticalGrid(GridCells.Adaptive(114.dp), state = grid, contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(pages.list, key = { it.id }) { Poster(s, it, open) }

@@ -1,0 +1,161 @@
+package dev.jellycloud.player.ui.shell
+
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.design.LocalMotionReduced
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.Motion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+// Zeigt den Stapel des gewaehlten Reiters: die oberste Seite, beim Oeffnen und Schliessen dazu die darunter. Oeffnen: die neue Seite gleitet von
+// rechts herein, die alte rueckt ein Stueck nach links und dunkelt ab. Zurueck mit der Geste des Systems: die Seite folgt dem Finger als Vorschau
+// (wird kleiner, rueckt zur Seite, darunter erscheint die vorige) und geht beim Loslassen ganz oder kehrt zurueck. Seiten in Bewegung nehmen keine
+// Eingaben an (kein zweites Tippen auf eine Seite, die gerade aufgeht oder geht; Apple: TapSettle).
+
+private const val PUSH_MS = 340
+private const val BELOW_SHIFT = 0.25f
+
+@Composable
+fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
+    val holder = rememberSaveableStateHolder()
+    val stack = nav.stack()
+    val top = stack.last()
+    val below = stack.getOrNull(stack.size - 2)
+    val reduced = LocalMotionReduced.current
+    val scope = rememberCoroutineScope()
+
+    // Oeffnen: Fortschritt der obersten Seite (0 = draussen rechts, 1 = steht)
+    val enter = remember(top.key) { Animatable(if (reduced || stack.size == 1) 1f else 0f) }
+    LaunchedEffect(top.key) { if (enter.value < 1f) enter.animateTo(1f, tween(PUSH_MS, easing = Motion.Ease)) }
+
+    // Zurueck-Geste: Fortschritt der Vorschau (0 bis 1) und Rand, von dem sie kommt
+    var gesture by remember { mutableFloatStateOf(0f) }
+    var fromLeft by remember { mutableStateOf(true) }
+    val gestureBack = remember { Animatable(0f) }
+    PredictiveBackHandler(enabled = stack.size > 1 && nav.leaving == null) { events ->
+        try {
+            events.collect { e ->
+                fromLeft = e.swipeEdge == BackEventCompat.EDGE_LEFT
+                gesture = e.progress
+            }
+            nav.pop(gesture)
+            gesture = 0f
+        } catch (e: CancellationException) {
+            // Abgebrochen: die Seite kehrt an ihren Platz zurueck
+            gestureBack.snapTo(gesture)
+            gesture = 0f
+            scope.launch { gestureBack.animateTo(0f, tween(200, easing = Motion.Ease)) }
+            throw e
+        }
+    }
+
+    // Schliessen: die gehende Seite (von der Stelle, an der die Geste losliess)
+    val leaving = nav.leaving?.takeIf { nav.leavingTab == nav.tab }
+    val exit = remember(leaving?.key) { Animatable(0f) }
+    LaunchedEffect(leaving?.key) {
+        val l = leaving ?: return@LaunchedEffect
+        if (!reduced) exit.animateTo(1f, tween((PUSH_MS * (1f - nav.leavingByGesture * 0.5f)).toInt(), easing = Motion.Ease))
+        nav.finishLeaving(l)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = with(LocalDensity.current) { maxWidth.toPx() }
+        val preview = maxOf(gesture, gestureBack.value)
+        val pushing = enter.value < 1f
+        // Unter der obersten Seite: die vorige, waehrend sich oben etwas bewegt
+        val showBelow = below != null && (pushing || preview > 0f) && leaving == null
+        if (showBelow) {
+            Layer(holder, below!!, content = content, interactive = false, dim = if (pushing) 0.3f * enter.value else 0.3f * (1f - preview)) {
+                translationX = if (pushing) -BELOW_SHIFT * width * enter.value else -BELOW_SHIFT * width * 0.4f * (1f - preview)
+            }
+        }
+        Layer(holder, top, content = content, interactive = !pushing && preview == 0f && leaving == null,
+            dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f) {
+            when {
+                leaving != null -> translationX = -BELOW_SHIFT * width * (1f - exit.value)
+                pushing -> translationX = (1f - enter.value) * width
+                preview > 0f -> previewTransform(preview, fromLeft, width)
+            }
+        }
+        if (leaving != null) {
+            val start = nav.leavingByGesture
+            Layer(holder, leaving, content = content, interactive = false, dim = 0f, rounded = start > 0f) {
+                if (start > 0f) {
+                    previewTransform(start * (1f - exit.value), fromLeft, width)
+                    translationX += exit.value * width * (if (fromLeft) 1f else -1f)
+                } else translationX = exit.value * width
+            }
+        }
+    }
+}
+
+/** Die Vorschau der Zurueck-Geste: kleiner, zur Seite des Fingers, runde Ecken. */
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.previewTransform(p: Float, fromLeft: Boolean, width: Float) {
+    val s = 1f - 0.1f * p
+    scaleX = s
+    scaleY = s
+    translationX = (if (fromLeft) 1f else -1f) * width * 0.06f * p
+    shape = RoundedCornerShape((28 * p).dp)
+    clip = p > 0f
+}
+
+@Composable
+private fun Layer(
+    holder: SaveableStateHolder,
+    entry: Entry,
+    interactive: Boolean,
+    dim: Float,
+    rounded: Boolean = false,
+    content: @Composable (Entry) -> Unit,
+    transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit,
+) {
+    val theme = LocalTheme.current
+    key(entry.key) {
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer(transform)
+                .then(if (rounded) Modifier.clip(RoundedCornerShape(28.dp)) else Modifier)
+                .background(theme.bg)
+                .then(if (interactive) Modifier else Modifier.pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+                })
+                .drawWithContent {
+                    drawContent()
+                    if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
+                },
+        ) {
+            holder.SaveableStateProvider(entry.key) {
+                CompositionLocalProvider(LocalEntry provides entry) { content(entry) }
+            }
+        }
+    }
+}
