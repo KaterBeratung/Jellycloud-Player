@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
@@ -49,6 +50,8 @@ fun CapsuleField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     singleLine: Boolean = true,
+    /** Art des Inhalts fuer das Autofill des Systems (Passwortmanager). */
+    contentType: androidx.compose.ui.autofill.ContentType? = null,
 ) {
     val theme = LocalTheme.current
     val shape = RoundedCornerShape(percent = 50)
@@ -72,6 +75,7 @@ fun CapsuleField(
             .alpha(if (enabled) 1f else 0.5f)
             .semantics {
                 contentDescription = label
+                if (contentType != null) this.contentType = contentType
                 if (invalid) error("Eingabe fehlerhaft")
             },
         decorationBox = { inner ->

@@ -5,7 +5,8 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.3.0 (Kern):** Jellyfin-Client, Heimnetz und Grenzen, Einstellungen und Profile in `core/`. **0.2.0 (Gestaltung):** Gerüst aus der ersten Kotlin-Testfassung (Anmeldung, Start, Listen, Suche, Favoriten, Details, Wiedergabe) und die
+**Stand 0.4.0 (Anmelden):** Anmeldung mit Passwort und Quick Connect, Quick Connect für andere Geräte, Profil-Editor, App-Modell (`app/AppModel`).
+**0.3.0 (Kern):** Jellyfin-Client, Heimnetz und Grenzen, Einstellungen und Profile in `core/`. **0.2.0 (Gestaltung):** Gerüst aus der ersten Kotlin-Testfassung (Anmeldung, Start, Listen, Suche, Favoriten, Details, Wiedergabe) und die
 Bausteine der Jellycloud-Gestaltung in `app/…/design`: vier dunkle Designs mit Akzentfarbe, Glas, Knöpfe, Felder, Schalter, Tags, Karten, Seitenzustände,
 Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 
@@ -53,6 +54,8 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `core/BlurhashTest` | Entschlüsseln eines Blurhash, ungültige Texte |
 | `core/BitrateAddressTest` | Serveradresse (`server-address.test.js`), Bitrate und Heimnetz (`bitrate.test.js`: Grenzen, Planung, Menü, DNS, Messung, Merker) |
 | `core/JellyfinClientTest` | Client gegen den Testserver (Finden, Anmelden, Quick Connect, Listen, Favorit, Gesehen, Heimnetz) und gegen einen Server im Test (Weiterleitung abgelehnt, ältere Endpunkte, Frist, Einstufung, Heimadresse ohne Token) |
+| `core/QuickConnectTest` | Die 13 Fälle aus `quick-connect.test.js` (Code bereinigen, Antworten zuordnen, Zustand der Maske) |
+| `ConnectFlowTest` | Anmeldung durch die Oberfläche gegen den Testserver (falsches und richtiges Passwort, Quick Connect mit Bestätigung durch ein zweites Gerät), Bildaufnahmen `anmelden-fehler.png`, `anmelden-quick-connect.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 

@@ -114,10 +114,11 @@ private fun ButtonFrame(
     Row(
         modifier = Modifier
             .pressFeedback(interaction, if (fullWidth) Motion.PRESS_SCALE_WIDE else Motion.PRESS_SCALE)
+            // Gesperrt: der ganze Knopf blasser (Flaeche und Schrift), wie Knoepfe des Systems
+            .alpha(if (enabled) 1f else dimmed)
             .then(modifier)
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
             .defaultMinSize(minHeight = 48.dp)
-            .alpha(if (enabled) 1f else dimmed)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .padding(padding),
         horizontalArrangement = Arrangement.Center,

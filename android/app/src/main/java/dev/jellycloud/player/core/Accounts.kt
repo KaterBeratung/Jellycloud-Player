@@ -152,6 +152,13 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alias = clean.ifEmpty { null }) else it }))
     }
 
+    /** Ersetzt ein Profil (neue Serveradresse: neue Kennung); war es aktiv, bleibt es das. */
+    suspend fun replace(oldId: String, updated: StoredAccount) = lock.withLock {
+        val cur = state.value
+        val list = cur.accounts.map { if (it.id == oldId) updated else it }.distinctBy { it.id }
+        write(AccountsFile(list, if (cur.activeId == oldId) updated.id else cur.activeId))
+    }
+
     suspend fun clear() = lock.withLock {
         withContext(Dispatchers.IO) { file.delete() }
         state.value = AccountsFile()

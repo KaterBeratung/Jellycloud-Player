@@ -135,15 +135,20 @@ object JcIcons {
     val Sparkle by lazy { icon("sparkle") { fill("M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z") } }
     val Speed by lazy { icon("speed") { stroke("M4.5 17a8 8 0 1 1 15 0"); stroke("m12 16 3.6-5.2") } }
 
-    /** Logo: die Wolke mit Play-Symbol (gleiche Form wie das Symbol der Windows-App). */
-    val CloudLogo by lazy {
-        val b = ImageVector.Builder(name = "cloud-logo", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 512f, viewportHeight = 512f)
-        b.addGroup(translationY = 36.9f)
+    /** Logo: die Wolke mit Play-Symbol (gleiche Form wie das Symbol der Windows-App), im 24er-Raster wie die anderen Symbole. */
+    val CloudLogo by lazy { cloud(512f, 512f, 0f, 36.9f) }
+
+    /** Dieselbe Wolke eng zugeschnitten (Seitenverhaeltnis 3:2), fuer die Marke der Anmeldung und der Startanimation. */
+    val CloudLogoTight by lazy { cloud(449f, 298f, -32f, -70f) }
+
+    private fun cloud(w: Float, h: Float, dx: Float, dy: Float): ImageVector {
+        val b = ImageVector.Builder(name = "cloud-logo", defaultWidth = (24f * w / h).dp, defaultHeight = 24.dp, viewportWidth = w, viewportHeight = h)
+        b.addGroup(translationX = dx, translationY = dy)
         b.addPath(addPathNodes("M126 351H400A64 64 0 0 0 400 223A64 64 0 0 0 312 152A103 103 0 0 0 127 198A77 77 0 0 0 126 351Z"),
             stroke = SolidColor(Color.Black), strokeLineWidth = 34f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         b.addPath(addPathNodes("M231 193L231 271L299 232Z"), fill = SolidColor(Color.Black), stroke = SolidColor(Color.Black),
             strokeLineWidth = 18f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
         b.clearGroup()
-        b.build()
+        return b.build()
     }
 }

@@ -1,56 +1,53 @@
 package dev.jellycloud.player
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.*
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import kotlinx.coroutines.*
+import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.RootView
+import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.SecondaryButton
+import dev.jellycloud.player.ui.connect.QuickConnectAuthorizeScreen
+import dev.jellycloud.player.ui.settings.ProfileEditor
 
-// Farben des Gerüsts aus K0, seit K1 die des Designs Midnight mit Silberweiss (design/Theme.kt); die Seiten selbst folgen ab K3.
+// Farben des Geruests aus K0 (Listen, Details), seit K1 die des Designs Midnight mit Silberweiss; die Seiten folgen ab K4 der Gestaltung.
 internal val Night = Color(0xff08080a)
 internal val Panel = Color(0xff161618)
 internal val Lilac = Color(0xfff5f5f7)
 internal val Muted = Color(0xffa1a1a8)
 
+/** Die eine Activity der Oberflaeche (dazu die PlayerActivity aus dem Modul android/player). Kanten bis zum Rand, Systemleisten durchsichtig. */
 class MainActivity : ComponentActivity() {
+    private val model: AppModel by viewModels()
     private val refresh = mutableIntStateOf(0)
     private var playerLaunched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
         playerLaunched = savedInstanceState?.getBoolean("playerLaunched") ?: false
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
         setContent {
-            dev.jellycloud.player.design.JellycloudTheme {
-                Jellycloud(refresh.intValue) { session, title ->
+            RootView(model) {
+                LegacyMain(model, refresh.intValue) { session, title ->
                     playerLaunched = true
                     NativePlayback.start(this, session, title)
                 }
@@ -72,122 +69,27 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Uebergang bis K4: das Geruest der Testfassung mit dem angemeldeten Profil des App-Modells. */
 @Composable
-private fun Jellycloud(refresh: Int, play: (Session, Title) -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
-    val store = remember(context) { SessionStore(context) }
-    val scope = rememberCoroutineScope()
-    var session by remember { mutableStateOf<Session?>(null) }
-    var ready by remember { mutableStateOf(false) }
-    var startupError by remember { mutableStateOf(false) }
-    var signingOut by remember { mutableStateOf(false) }
-    var logoutError by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        startupError = false
-        try {
-            session = withContext(Dispatchers.IO) { store.read() }
-            ready = true
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { startupError = true }
-    }
-    Surface(Modifier.fillMaxSize(), color = Night) {
-        when {
-            startupError -> Notice("Sitzung konnte nicht geladen werden.", { attempt++ })
-            !ready -> Loading()
-            session == null -> Login(store) { session = it }
-            else -> {
-                val active = checkNotNull(session)
-                key(active.base, active.userId) {
-                    Library(active, refresh, { play(active, it) }, signingOut, logoutError) {
-                        if (!signingOut) {
-                            signingOut = true
-                            logoutError = false
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { store.clear() }
-                                    session = null
-                                    launch(Dispatchers.IO) {
-                                        try { Catalog.logout(active) }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { }
-                                    }
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { logoutError = true }
-                                finally { signingOut = false }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+private fun LegacyMain(model: AppModel, refresh: Int, play: (Session, Title) -> Unit) {
+    val account by model.account.collectAsState()
+    val a = account ?: return
+    val session = remember(a.id, a.token) { Session(a.url, a.userId, a.token, a.displayName, a.deviceId) }
+    key(a.id) {
+        Library(session, refresh, { play(session, it) }) { ProfilePage(model, a.id) }
     }
 }
 
 @Composable
-private fun Login(store: SessionStore, signedIn: (Session) -> Unit) {
-    var server by rememberSaveable { mutableStateOf("") }
-    var user by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
-    val canSubmit = server.isNotBlank() && user.isNotBlank() && !busy
-    val submit = {
-        if (canSubmit && !busy) {
-            busy = true
-            failure = null
-            focus.clearFocus()
-            val address = server.trim()
-            val username = user.trim()
-            val secret = password
-            scope.launch {
-                try {
-                    val result = withContext(Dispatchers.IO) {
-                        val loggedIn = Catalog.login(address, username, secret, store.deviceId)
-                        ensureActive()
-                        store.save(loggedIn)
-                        loggedIn
-                    }
-                    password = ""
-                    signedIn(result)
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { failure = e.localizedMessage ?: "Anmeldung fehlgeschlagen. Prüfe deine Zugangsdaten und die Serveradresse." }
-                finally { busy = false }
-            }
-        }
-        Unit
-    }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff2c1e32), Night, Night)))
-        .safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Brand()
-            Spacer(Modifier.height(18.dp))
-            Text("Anmelden", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            Text("Verbinde dich mit deinem Jellyfin-Server.", color = Muted)
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-                label = { Text("Serveradresse") }, placeholder = { Text("https://jellyfin.example.org") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
-            OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-                label = { Text("Benutzername") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
-                label = { Text("Passwort") },
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Verbergen" else "Zeigen") } },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }))
-            failure?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-            Button(onClick = submit, enabled = canSubmit, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text("Anmelden")
-            }
-        }
+private fun ProfilePage(model: AppModel, accountId: String) {
+    val client by model.client.collectAsState()
+    var authorizing by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ProfileEditor(model, accountId, onClose = {})
+        if (authorizing) client?.let { QuickConnectAuthorizeScreen(it, { authorizing = false }) }
+        else SecondaryButton("Quick Connect", { authorizing = true }, fullWidth = true, icon = JcIcons.QuickConnect)
+        SecondaryButton("Profil hinzufügen", model::beginAddAccount, fullWidth = true, icon = JcIcons.Plus)
+        SecondaryButton("Abmelden", model::signOut, fullWidth = true, danger = true, icon = JcIcons.Logout)
     }
 }
 
@@ -205,7 +107,7 @@ private enum class Tab(val label: String, val icon: String) {
 }
 
 @Composable
-private fun Library(s: Session, refresh: Int, play: (Title) -> Unit, signingOut: Boolean, logoutError: Boolean, logout: () -> Unit) {
+private fun Library(s: Session, refresh: Int, play: (Title) -> Unit, profile: @Composable () -> Unit) {
     val cache = remember(s) { ArtCache() }
     var tab by rememberSaveable { mutableStateOf(Tab.Home.name) }
     var browse by rememberSaveable { mutableStateOf("") }
@@ -232,13 +134,11 @@ private fun Library(s: Session, refresh: Int, play: (Title) -> Unit, signingOut:
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    detail != null -> states.SaveableStateProvider("detail-" + detail) {
-                        Details(s, detail, refresh, back, open, play)
-                    }
+                    detail != null -> states.SaveableStateProvider("detail-" + detail) { Details(s, detail, refresh, back, open, play) }
                     browse.isNotEmpty() -> states.SaveableStateProvider("browse-" + browse) { Browse(s, browse, pages, refresh, back, open) }
                     profileOpen -> Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                         BackLine("Profil", back)
-                        Profile(s, signingOut, logoutError, logout)
+                        profile()
                     }
                     else -> states.SaveableStateProvider(tab) {
                         when (Tab.valueOf(tab)) {
@@ -251,7 +151,7 @@ private fun Library(s: Session, refresh: Int, play: (Title) -> Unit, signingOut:
             }
             if (detail == null && browse.isEmpty() && !profileOpen) {
                 NavigationBar(containerColor = Panel, tonalElevation = 0.dp) {
-                    Tab.values().forEach { target ->
+                    Tab.entries.forEach { target ->
                         NavigationBarItem(selected = tab == target.name, onClick = { tab = target.name },
                             icon = { Glyph(target.icon, Modifier.size(22.dp), LocalContentColor.current) },
                             label = { Text(target.label, maxLines = 1) })
@@ -263,29 +163,8 @@ private fun Library(s: Session, refresh: Int, play: (Title) -> Unit, signingOut:
 }
 
 @Composable
-private fun Profile(s: Session, busy: Boolean, error: Boolean, logout: () -> Unit) {
-    var confirming by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(64.dp).clip(CircleShape).background(Lilac.copy(alpha = .15f)), contentAlignment = Alignment.Center) {
-            Glyph("Profile", Modifier.size(32.dp), Lilac)
-        }
-        Text(s.name, style = MaterialTheme.typography.headlineSmall)
-        Text("Jellyfin-Server", color = Muted, style = MaterialTheme.typography.labelLarge)
-        Text(s.base)
-        OutlinedButton({ confirming = true }, enabled = !busy) { Text("Abmelden") }
-        if (error) Text("Abmeldung fehlgeschlagen. Versuche es erneut.", color = MaterialTheme.colorScheme.error)
-    }
-    if (confirming) AlertDialog(onDismissRequest = { confirming = false },
-        title = { Text("Abmelden?") }, text = { Text("Du kannst dich jederzeit wieder mit deinem Server verbinden.") },
-        confirmButton = { TextButton({ confirming = false; logout() }) { Text("Abmelden") } },
-        dismissButton = { TextButton({ confirming = false }) { Text("Abbrechen") } })
-}
-
-@Composable
 internal fun Heading(value: String) {
-    Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-        modifier = Modifier.semantics { heading() })
+    Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
 }
 
 @Composable
@@ -297,8 +176,7 @@ internal fun Loading() {
 
 @Composable
 internal fun Notice(message: String, retry: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(message, color = Muted, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (retry != null) OutlinedButton(retry) { Text("Erneut versuchen") }
     }
@@ -306,8 +184,7 @@ internal fun Notice(message: String, retry: (() -> Unit)? = null) {
 
 @Composable
 internal fun BackLine(title: String, back: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IconButton(back, Modifier.semantics { contentDescription = "Zurück" }) { Glyph("Back", Modifier.size(24.dp), LocalContentColor.current) }
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }

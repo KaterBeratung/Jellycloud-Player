@@ -19,12 +19,10 @@ class PhoneLaunchTest {
         val submit = hasText("Anmelden") and hasClickAction()
         screen.waitUntil(15000) { screen.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size == 3 }
         screen.onNode(submit).assertIsNotEnabled()
-        screen.onAllNodes(hasSetTextAction())[0].performTextInput("http://")
+        screen.onAllNodes(hasSetTextAction())[0].performTextReplacement("http://")
         screen.onAllNodes(hasSetTextAction())[1].performTextInput("Demo")
         screen.onNode(submit).assertIsEnabled().performClick()
-        screen.waitUntil(15000) {
-            screen.onAllNodesWithText("Ungültige Serveradresse.").fetchSemanticsNodes().isNotEmpty()
-        }
+        screen.waitUntil(15000) { screen.onAllNodesWithText("Ungültige Server-Adresse").fetchSemanticsNodes().isNotEmpty() }
         screen.onNode(submit).assertIsEnabled()
     }
 }

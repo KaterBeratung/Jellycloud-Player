@@ -18,7 +18,10 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenshotTest {
+    @get:Rule val temp = org.junit.rules.TemporaryFolder()
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
+
+    @org.junit.Before fun accounts() = useTestAccounts(temp.root)
 
     private fun signIn(name: String) {
         screen.waitUntil(15000) { screen.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size == 3 }

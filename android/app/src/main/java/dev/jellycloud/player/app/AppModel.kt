@@ -1,0 +1,324 @@
+package dev.jellycloud.player.app
+
+import android.app.Application
+import android.content.Context
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.jellycloud.player.BuildConfig
+import dev.jellycloud.player.core.AccountStore
+import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.AuthResult
+import dev.jellycloud.player.core.HomeNetwork
+import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.SettingsStore
+import dev.jellycloud.player.core.StoredAccount
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+// Der Zustand der App (Vorlage: AppModel.swift der Apple-App): Phase (Start, abgemeldet, angemeldet), gemerkte Profile, aktive Verbindung,
+// Anmeldung mit Passwort und Quick Connect, Profile wechseln, hinzufuegen, umbenennen, entfernen, abmelden, abgelaufene Sitzung. Lebt so lange wie
+// die Activity samt Drehen (ViewModel); die Profile liegen verschluesselt (`AccountStore`).
+
+class AppModel(application: Application, val accounts: AccountStore) : AndroidViewModel(application) {
+    /** Fuer `viewModels()`: die Profile im Keystore des Geraets (Tests setzen `storeFactory`). */
+    constructor(application: Application) : this(application, storeFactory(application))
+
+    enum class Phase { LAUNCHING, SIGNED_OUT, SIGNED_IN }
+
+    val settings = SettingsStore(application, viewModelScope)
+    val homeNetwork = HomeNetwork(application)
+    private val local = application.getSharedPreferences("jellycloud", Context.MODE_PRIVATE)
+
+    private val _phase = MutableStateFlow(Phase.LAUNCHING)
+    val phase: StateFlow<Phase> = _phase.asStateFlow()
+    private val _client = MutableStateFlow<JellyfinClient?>(null)
+    val client: StateFlow<JellyfinClient?> = _client.asStateFlow()
+    val account: StateFlow<StoredAccount?> = accounts.accounts.map { f -> f.accounts.firstOrNull { it.id == f.activeId } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val savedAccounts: StateFlow<List<StoredAccount>> = accounts.accounts.map { it.accounts }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val prefs: StateFlow<AppPrefs> get() = settings.prefs
+
+    private val _isAddingAccount = MutableStateFlow(false)
+    val isAddingAccount: StateFlow<Boolean> = _isAddingAccount.asStateFlow()
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _error.asStateFlow()
+    private val _quickConnectCode = MutableStateFlow<String?>(null)
+    val quickConnectCode: StateFlow<String?> = _quickConnectCode.asStateFlow()
+    private val _profileLimitNotice = MutableStateFlow(false)
+    val profileLimitNotice: StateFlow<Boolean> = _profileLimitNotice.asStateFlow()
+    /** Zaehlt jeden Wechsel des Profils: Seiten bauen sich fuer das neue Profil neu auf. */
+    private val _accountEpoch = MutableStateFlow(0)
+    val accountEpoch: StateFlow<Int> = _accountEpoch.asStateFlow()
+    /** Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit, nach dem Player): Seiten aktualisieren ihn ohne Neuaufbau (`itemStateChanged`). */
+    private val _itemChanged = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val itemChanged: SharedFlow<String> = _itemChanged.asSharedFlow()
+    /** Alles neu laden (Ziehen zum Aktualisieren der Startseite, Rueckkehr nach langer Pause). */
+    private val _refresh = MutableStateFlow(0)
+    val refresh: StateFlow<Int> = _refresh.asStateFlow()
+
+    private var quickConnectJob: Job? = null
+
+    /** Die zuletzt eingegebene Serveradresse (Feld "Server" der Anmeldung). */
+    var lastServer: String
+        get() = local.getString("lastServer", "").orEmpty()
+        set(value) { local.edit().putString("lastServer", value).apply() }
+
+    init {
+        viewModelScope.launch { restore() }
+    }
+
+    fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
+    fun refreshAll() { _refresh.value++ }
+    fun clearError() { _error.value = null }
+    fun dismissProfileLimitNotice() { _profileLimitNotice.value = false }
+
+    private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String) =
+        JellyfinClient(baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android")
+
+    private fun makeClient(a: StoredAccount) = makeClient(a.url, a.token, a.userId, a.deviceId)
+
+    /** Geraetekennung fuer eine neue Anmeldung an `url`: die der gemerkten Profile an derselben Adresse (nicht anderswo benutzt), sonst eine neue. */
+    private fun deviceIdForLogin(url: String): String {
+        val key = url.lowercase().trimEnd('/')
+        val saved = accounts.accounts.value.accounts
+        val here = saved.filter { it.url.lowercase().trimEnd('/') == key }.map { it.deviceId }
+        val elsewhere = saved.filter { it.url.lowercase().trimEnd('/') != key }.map { it.deviceId }.toSet()
+        return here.firstOrNull { it !in elsewhere } ?: AccountStore.newDeviceId()
+    }
+
+    private suspend fun restore() {
+        val file = accounts.load()
+        val active = file.accounts.firstOrNull { it.id == file.activeId }
+        if (active != null) {
+            _client.value = makeClient(active)
+            _phase.value = Phase.SIGNED_IN
+            _client.value?.let { c -> viewModelScope.launch { c.postCapabilities() } }
+        } else {
+            _phase.value = Phase.SIGNED_OUT
+        }
+    }
+
+    private suspend fun perform(work: suspend () -> Unit) {
+        _isBusy.value = true
+        _error.value = null
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            _error.value = e.message
+        } catch (e: Exception) {
+            _error.value = e.message ?: "Unbekannter Fehler"
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
+    fun login(server: String, username: String, password: String) {
+        if (_isBusy.value) return
+        lastServer = server.trim()
+        viewModelScope.launch {
+            perform {
+                val probed = JellyfinClient.probe(server)
+                val device = deviceIdForLogin(probed.url)
+                val auth = try {
+                    makeClient(probed.url, deviceId = device).authenticateByName(username.trim(), password)
+                } catch (e: JellyfinError) {
+                    if (e.isUnauthorized) throw JellyfinError(WRONG_CREDENTIALS, 401) else throw e
+                }
+                adopt(probed, auth, device)
+            }
+        }
+    }
+
+    fun startQuickConnect(server: String) {
+        cancelQuickConnect()
+        lastServer = server.trim()
+        viewModelScope.launch {
+            perform {
+                val probed = JellyfinClient.probe(server)
+                val c = makeClient(probed.url, deviceId = deviceIdForLogin(probed.url))
+                if (!c.quickConnectEnabled()) throw JellyfinError("Quick Connect ist auf diesem Server nicht aktiviert")
+                val state = c.quickConnectInitiate()
+                _quickConnectCode.value = state.code
+                quickConnectJob = viewModelScope.launch { pollQuickConnect(c, probed, state.secret) }
+            }
+        }
+    }
+
+    fun cancelQuickConnect() {
+        quickConnectJob?.cancel()
+        quickConnectJob = null
+        _quickConnectCode.value = null
+    }
+
+    private suspend fun pollQuickConnect(c: JellyfinClient, probed: JellyfinClient.Companion.ProbedServer, secret: String) {
+        val deadline = System.currentTimeMillis() + 5 * 60_000
+        while (System.currentTimeMillis() < deadline) {
+            delay(POLL_MS)
+            try {
+                if (c.quickConnectCheck(secret).authenticated == true) {
+                    val auth = c.authenticateWithQuickConnect(secret)
+                    _quickConnectCode.value = null
+                    adopt(probed, auth, c.deviceId)
+                    return
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: JellyfinError) {
+                if (e.isNetworkProblem) continue
+                _quickConnectCode.value = null
+                _error.value = if (e.status == 404) QUICK_CONNECT_EXPIRED else e.message
+                return
+            }
+        }
+        _quickConnectCode.value = null
+        _error.value = QUICK_CONNECT_EXPIRED
+    }
+
+    private suspend fun adopt(probed: JellyfinClient.Companion.ProbedServer, auth: AuthResult, deviceId: String) {
+        val id = probed.url + "|" + auth.user.id
+        val saved = accounts.accounts.value.accounts
+        if (saved.none { it.id == id } && saved.size >= AccountStore.MAX_PROFILES) {
+            _error.value = PROFILE_LIMIT
+            // Das eben ausgestellte Token wieder abmelden: sonst bliebe am Server eine verwaiste Geraetesitzung
+            val orphan = makeClient(probed.url, auth.accessToken, auth.user.id, deviceId)
+            viewModelScope.launch { orphan.logout() }
+            return
+        }
+        val account = StoredAccount(probed.url, probed.name, auth.user.id, auth.user.name.orEmpty(), auth.accessToken, deviceId = deviceId, serverId = probed.id)
+        accounts.add(account)
+        val c = makeClient(account)
+        _client.value = c
+        _error.value = null
+        _isAddingAccount.value = false
+        _accountEpoch.value++
+        _phase.value = Phase.SIGNED_IN
+        viewModelScope.launch { c.postCapabilities() }
+    }
+
+    fun switchAccount(target: StoredAccount) {
+        if (target.id == accounts.active?.id) return
+        cancelQuickConnect()
+        viewModelScope.launch {
+            accounts.activate(target.id)
+            val c = makeClient(target)
+            _client.value = c
+            _accountEpoch.value++
+            _phase.value = Phase.SIGNED_IN
+            c.postCapabilities()
+        }
+    }
+
+    val canAddProfile: Boolean get() = accounts.accounts.value.accounts.size < AccountStore.MAX_PROFILES
+
+    /** Anmeldung fuer einen weiteren Server oder ein weiteres Profil, ohne das aktuelle zu verlassen; beim Limit der Hinweis. */
+    fun beginAddAccount() {
+        _error.value = null
+        if (!canAddProfile) { _profileLimitNotice.value = true; return }
+        _isAddingAccount.value = true
+    }
+
+    fun cancelAddAccount() {
+        cancelQuickConnect()
+        _error.value = null
+        _isAddingAccount.value = false
+    }
+
+    fun renameAccount(target: StoredAccount, alias: String) {
+        viewModelScope.launch { accounts.rename(target.id, alias) }
+    }
+
+    /**
+     * Aendert die Serveradresse eines Profils (etwa von der Adresse im Heimnetz auf die im Internet). Die neue Adresse muss ein Jellyfin-Server sein,
+     * der das Token des Profils annimmt; sonst bleibt alles, wie es war. Liefert das geaenderte Profil.
+     */
+    suspend fun changeServerAddress(target: StoredAccount, input: String): StoredAccount {
+        val probed = JellyfinClient.probe(input)
+        val trial = makeClient(probed.url, target.token, target.userId, target.deviceId)
+        try { trial.getViews() } catch (e: JellyfinError) {
+            if (e.isUnauthorized) throw JellyfinError("Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an.")
+            throw e
+        }
+        val updated = target.copy(url = probed.url, serverName = probed.name)
+        accounts.replace(target.id, updated)
+        val rows = settings.current().homeRowsByProfile[target.id]
+        if (rows != null) settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile - target.id + (updated.id to rows)) }
+        if (accounts.active?.id == updated.id) {
+            _client.value = makeClient(updated)
+            _accountEpoch.value++
+        }
+        return updated
+    }
+
+    fun removeAccount(target: StoredAccount) {
+        if (accounts.active?.id == target.id) { signOut(); return }
+        viewModelScope.launch {
+            accounts.remove(target.id)
+            makeClient(target).logout()
+        }
+    }
+
+    fun signOut() {
+        val old = _client.value
+        cancelQuickConnect()
+        viewModelScope.launch {
+            dropCurrentAccount()
+            old?.logout()
+        }
+    }
+
+    /** Der Server hat das Token abgelehnt (401): betrifft es das aktuelle Profil, dieses verwerfen; sonst nichts. */
+    fun sessionExpired(rejected: JellyfinClient) {
+        if (_phase.value != Phase.SIGNED_IN || rejected.token == null || rejected.token != _client.value?.token) return
+        viewModelScope.launch {
+            dropCurrentAccount()
+            if (_phase.value == Phase.SIGNED_OUT) _error.value = "Die Sitzung ist abgelaufen. Bitte neu anmelden."
+        }
+    }
+
+    private suspend fun dropCurrentAccount() {
+        accounts.active?.let { accounts.remove(it.id) }
+        val next = withTimeoutOrNull(2_000) { accounts.accounts.value.accounts.firstOrNull() }
+        if (next != null) {
+            accounts.activate(next.id)
+            _client.value = makeClient(next)
+            _accountEpoch.value++
+            _phase.value = Phase.SIGNED_IN
+        } else {
+            _client.value = null
+            _accountEpoch.value++
+            _phase.value = Phase.SIGNED_OUT
+        }
+    }
+
+    override fun onCleared() {
+        cancelQuickConnect()
+        super.onCleared()
+    }
+
+    companion object {
+        const val WRONG_CREDENTIALS = "Benutzername oder Passwort stimmt nicht"
+        const val QUICK_CONNECT_EXPIRED = "Der Quick-Connect-Code ist abgelaufen. Bitte noch einmal starten."
+        const val PROFILE_LIMIT = "Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen › Profil), dann kannst du ein weiteres hinzufügen."
+        var POLL_MS = 2_000L
+        /** Woher die Profile kommen; Tests ersetzen den Keystore (im Test nicht vorhanden) durch einen eigenen Schluessel. */
+        var storeFactory: (Application) -> AccountStore = { AccountStore(it) }
+    }
+}

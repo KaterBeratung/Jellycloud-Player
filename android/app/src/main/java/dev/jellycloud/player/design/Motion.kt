@@ -3,7 +3,7 @@ package dev.jellycloud.player.design
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -48,21 +48,21 @@ fun systemMotionReduced(context: Context): Boolean =
 
 object Motion {
     /** SwiftUI-Feder (Antwortzeit, Daempfung) als Compose-Feder: Steifigkeit (2π/Antwort)², gleiche Daempfung. */
-    fun <T> spring(response: Double, damping: Float = 1f): AnimationSpec<T> =
+    fun <T> spring(response: Double, damping: Float = 1f): FiniteAnimationSpec<T> =
         spring(dampingRatio = damping, stiffness = ((2 * PI / response) * (2 * PI / response)).toFloat())
 
     /** Ein- und Ausblenden: weich, 0,25 s. */
-    fun <T> fade(): AnimationSpec<T> = tween(250, easing = Ease)
+    fun <T> fade(): FiniteAnimationSpec<T> = tween(250, easing = Ease)
     /** Etwas rueckt an einen neuen Platz oder wechselt seinen Zustand: Antwort 0,4 s, Daempfung 1. */
-    fun <T> move(): AnimationSpec<T> = spring(0.4)
+    fun <T> move(): FiniteAnimationSpec<T> = spring(0.4)
     /** Langsame Ueberblendung zwischen zwei Bildern am selben Platz. */
-    fun <T> crossfade(): AnimationSpec<T> = tween(700, easing = Ease)
+    fun <T> crossfade(): FiniteAnimationSpec<T> = tween(700, easing = Ease)
     /** Druecken: sofort hinein (0,1 s, abbremsend) ... */
-    fun <T> pressIn(): AnimationSpec<T> = tween(100, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f))
+    fun <T> pressIn(): FiniteAnimationSpec<T> = tween(100, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f))
     /** ... weich heraus, ohne Nachfedern. */
-    fun <T> pressOut(): AnimationSpec<T> = spring(0.3)
+    fun <T> pressOut(): FiniteAnimationSpec<T> = spring(0.3)
     /** Fokus (Fernseher): kurz, ohne Nachfedern. */
-    fun <T> focus(): AnimationSpec<T> = tween(150, easing = Ease)
+    fun <T> focus(): FiniteAnimationSpec<T> = tween(150, easing = Ease)
 
     /** Die Kurve der Windows-App (--ease). */
     val Ease = CubicBezierEasing(0.22f, 0.9f, 0.24f, 1f)
