@@ -2,6 +2,7 @@ package dev.jellycloud.player
 
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PlaybackPlanner
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -25,21 +26,24 @@ class MockServerTest {
 
     @Before fun needsServer() = assumeTrue("Testserver fehlt (tools\\test-android.ps1 startet ihn)", base.isNotEmpty())
 
-    private fun login() = Catalog.login(base, "demo", "demo", "android-test-device")
+    private suspend fun unsigned() = JellyfinClient(JellyfinClient.probe(base).url, deviceId = "android-test-device", clientVersion = BuildConfig.VERSION_NAME)
 
-    @Test fun signInAndHomeRows() {
-        val session = login()
-        assertEquals(base.trimEnd('/'), session.base)
-        assertTrue(session.authorization.contains("Client=\"Jellycloud\""))
-        assertTrue(session.authorization.contains("Version=\"${BuildConfig.VERSION_NAME}\""))
-        assertTrue("Neu hinzugefuegt ist leer", Catalog.latest(session).isNotEmpty())
-        Catalog.resume(session) // darf leer sein, muss aber ohne Fehler kommen
-        assertTrue(Catalog.browse(session, "Movie", 0, 24).isNotEmpty())
+    @Test fun signInAndHomeRows() = runBlocking {
+        val c0 = unsigned()
+        val auth = c0.authenticateByName("demo", "demo")
+        val client = c0.withSession(auth.accessToken, auth.user.id)
+        assertEquals(base.trimEnd('/'), client.baseUrl)
+        assertTrue(client.authHeader.contains("Client=\"Jellycloud\""))
+        assertTrue(client.authHeader.contains("Version=\"${BuildConfig.VERSION_NAME}\""))
+        val views = client.getViews()
+        assertTrue("Neu hinzugefuegt ist leer", views.any { client.getLatest(it.id).isNotEmpty() })
+        client.getResume() // darf leer sein, muss aber ohne Fehler kommen
+        assertTrue(client.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "24")).items.isNotEmpty())
     }
 
-    @Test fun wrongPasswordIsRefused() {
-        val e = runCatching { Catalog.login(base, "demo", "falsch", "android-test-device") }.exceptionOrNull()
-        assertTrue(e is CatalogError && e.status == 401)
+    @Test fun wrongPasswordIsRefused() = runBlocking {
+        val e = runCatching { unsigned().authenticateByName("demo", "falsch") }.exceptionOrNull()
+        assertTrue("$e", e is JellyfinError && e.status == 401)
     }
 
     @Test fun playbackPlanForAMovie() = runBlocking {

@@ -1,0 +1,219 @@
+package dev.jellycloud.player.ui.search
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.SearchStatus
+import dev.jellycloud.player.design.CapsuleField
+import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.PosterCard
+import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.ui.detail.WithItemActions
+import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.MainTab
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.ProfileButton
+import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+
+// Suche (Vorlage: SearchView.swift der Apple-App, search-status.js der Windows-App): das Suchfeld ist die Kopfzeile; gesucht wird, wenn die Eingabe
+// 350 ms ruht; die Treffer der Mediathek stehen als Raster wie die Bibliothek und bleiben stehen, bis die neue Suche antwortet (kein Flackern).
+// Ohne Treffer der Hinweis der ganzen Seite nach `SearchStatus.resolve`. Die Titel, die es noch nicht gibt (Seerr, "Nicht in der Bibliothek"),
+// kommen mit K11 unter die Treffer (`SearchStatus.requestable`).
+
+class SearchStore {
+    var text by mutableStateOf("")
+    var results by mutableStateOf(emptyList<BaseItem>())
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    /** Der Text der letzten abgeschlossenen Suche: nur fuer ihn gelten "Keine Ergebnisse" und ein Fehler. */
+    var answered by mutableStateOf<String?>(null)
+        private set
+    /** Wofuer zuletzt gesucht wurde (Profil, Text, Stand nach einer Wiedergabe): keine neue Suche bei jeder Rueckkehr von einer Detailseite. */
+    var doneKey: String? = null
+        private set
+
+    val term: String get() = text.trim()
+    val status: SearchStatus.Status get() = SearchStatus.resolve(term, answered, searching, error)
+
+    /** Sucht nach einer kurzen Ruhe der Eingabe; eine neue Eingabe bricht ab (die Treffer bleiben bis zur Antwort). Wirft nur bei 401. */
+    suspend fun search(client: JellyfinClient, key: String, quiet: Boolean = true) {
+        val term = term
+        if (term.isEmpty()) {
+            results = emptyList(); error = null; answered = term; doneKey = key
+            return
+        }
+        if (quiet) delay(SearchStatus.QUIET_MS)
+        searching = true
+        error = null
+        try {
+            results = client.search(term, 60)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) throw e
+            error = e.message
+            results = emptyList()
+        } finally {
+            searching = false
+        }
+        // Erst jetzt gilt fuer diesen Text "keine Treffer" oder der Fehler; eine abgebrochene Suche beantwortet nichts
+        answered = term
+        doneKey = key
+    }
+
+    /** Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit): einzeln ersetzen. */
+    suspend fun refreshItem(client: JellyfinClient, id: String) {
+        if (results.none { it.id == id }) return
+        val fresh = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        results = results.map { if (it.id == id) fresh else it }
+    }
+}
+
+@Composable
+fun SearchPage() {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val layout = LocalLayout.current
+    val theme = LocalTheme.current
+    val client by model.client.collectAsState()
+    val ended by model.playbackEndedTick.collectAsState()
+    val c = client ?: return
+    val store = retained("search") { SearchStore() }
+    val grid = retained("searchGrid") { LazyGridState() }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    // Neu suchen, wenn sich der Text aendert und nach einer Wiedergabe (Stelle, Gesehen); nicht bei jeder Rueckkehr von einer Detailseite
+    LaunchedEffect(c, store.text, ended) {
+        val key = "${c.userId}|${store.term}|$ended"
+        if (store.doneKey == key) return@LaunchedEffect
+        try { store.search(c, key, quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|')) } catch (e: JellyfinError) {
+            if (e.isUnauthorized) model.sessionExpired(c)
+        }
+    }
+    LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    // Reiter Suche erneut gewaehlt (auf seiner ersten Seite): das Suchfeld bekommt den Fokus
+    LaunchedEffect(nav) {
+        snapshotFlow { nav.reselect to nav.tab }.drop(1).distinctUntilChanged().collect { (_, tab) ->
+            if (tab == MainTab.SEARCH) runCatching { focus.requestFocus() }
+        }
+    }
+    // Scrollen der Treffer schliesst die Tastatur
+    LaunchedEffect(grid) {
+        snapshotFlow { grid.isScrollInProgress }.distinctUntilChanged().collect { if (it) { keyboard?.hide(); focusManager.clearFocus() } }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CapsuleField(
+                store.text, { store.text = it }, "Filme, Serien, Folgen",
+                Modifier.weight(1f).focusRequester(focus), label = "Suche", leadingIcon = JcIcons.Search,
+                // Der Platz des Loeschknopfs steht immer: beim ersten Zeichen aendert sich die Hoehe des Felds nicht
+                trailing = {
+                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                        if (store.text.isNotEmpty()) Box(
+                            Modifier.matchParentSize().clip(CircleShape).clickable(role = Role.Button) { store.text = "" }.semantics { contentDescription = "Suchtext löschen" },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(JcIcons.Close, null, tint = theme.muted, modifier = Modifier.size(18.dp)) }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),
+            )
+            ProfileButton()
+        }
+        val insets = LocalChromeInsets.current
+        val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+        Box(Modifier.weight(1f)) {
+            if (store.term.isNotEmpty() && store.results.isNotEmpty()) {
+                LazyVerticalGrid(
+                    GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(22.dp),
+                ) {
+                    itemsIndexed(store.results, key = { _, it -> it.id }) { i, item ->
+                        WithItemActions(item) { long ->
+                            PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
+                                onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                        }
+                    }
+                    // Ein Fehler, waehrend Treffer dastehen, steht klein darunter
+                    store.error?.let { e ->
+                        item(span = { GridItemSpan(maxLineSpan) }) { Text(e, style = JcType.footnote, color = theme.muted) }
+                    }
+                }
+            } else {
+                when (val s = store.status) {
+                    SearchStatus.Status.Prompt -> PageStatus(PageState.Empty("Suche", JcIcons.Search, "Filme, Serien und Folgen finden."))
+                    SearchStatus.Status.Loading -> PageStatus(PageState.Loading)
+                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed("Suche", s.message) {
+                        try { store.search(c, "${c.userId}|${store.term}|$ended", quiet = false) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+                    })
+                    is SearchStatus.Status.NoResults -> PageStatus(PageState.NoResults(s.term))
+                }
+            }
+        }
+    }
+}
