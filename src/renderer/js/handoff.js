@@ -111,7 +111,9 @@ export function handoffOffer(page) {
     r.s = s;
     const { title, episode } = Handoff.itemLines(s, getLocale());
     r.title.textContent = title;
+    r.title.title = title; // laenger als zwei Zeilen: ganz im Tooltip
     r.episode.textContent = episode ?? '';
+    r.episode.title = episode ?? '';
     r.episode.hidden = !episode;
     r.device.replaceChildren(icon(KIND_ICON[Handoff.deviceKind(s)] ?? 'tv', 13), h('span', null, s.deviceName || t('handoff.unnamed')));
     const artKey = s.nowPlaying?.id ?? '';
@@ -165,7 +167,7 @@ export function handoffOffer(page) {
       painted = sig;
       bar.replaceChildren(
         h('span', { class: 'handoff-device', 'aria-hidden': 'true' }, icon(KIND_ICON[kind] ?? 'tv', 20)),
-        h('span', { class: 'handoff-text' }, h('span', { class: 'handoff-title' }, head), h('span', { class: 'handoff-detail' }, title)),
+        h('span', { class: 'handoff-text' }, h('span', { class: 'handoff-title' }, head), h('span', { class: 'handoff-detail', title }, title)),
         h('span', { class: 'handoff-chevron', 'aria-hidden': 'true' }, takingOver ? h('span', { class: 'spinner' }) : icon('chevron-up', 18))
       );
       bar.disabled = takingOver;

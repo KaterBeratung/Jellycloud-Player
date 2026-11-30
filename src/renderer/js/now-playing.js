@@ -83,7 +83,9 @@ export function openNowPlaying() {
     r.meta.textContent = [s.userName, s.client, s.deviceName].filter(Boolean).join(' · ');
     const lines = Handoff.itemLines(s, getLocale());
     r.title.textContent = lines.title;
+    r.title.title = lines.title; // laenger als zwei Zeilen: ganz im Tooltip
     r.episode.textContent = lines.episode ?? '';
+    r.episode.title = lines.episode ?? '';
     r.episode.hidden = !lines.episode;
     const mine = controllable(s);
     r.toggle.hidden = !mine;

@@ -587,6 +587,8 @@ Jellyfin-Servers (HTTP und WebSocket), kein weiterer Dienst. Jedes Gerät ist be
   oben zur Steuerkarte wachsen (Zeilenhöhe 0fr → 1fr, unten verankert, kein Sprung): je Gerät (höchstens drei) kleines Bild, Titel, Folge, Gerät, Stelle
   mit Zeit (läuft jede Sekunde weiter, höchstens 12 s über die Meldung), ein runder Knopf **Pause/Abspielen** und „Hier fortsetzen“. Zu mit dem Pfeil,
   einem Klick daneben (die Fläche dafür gibt es nur, solange die Karte offen ist) oder Escape.
+  Lange Titel (seit 1.2.35): in der Kapsel, der Karte und „Läuft gerade“ bis zu zwei Zeilen, erst danach „…“, der ganze Titel im Tooltip; die Kapsel
+  wächst dafür um die zweite Zeile (unten verankert). Szenario `handoff.js` misst Zeilen, Abschneiden und Höhe.
 - **Fernbedienung:** der runde Knopf hält die Wiedergabe auf dem anderen Gerät an oder setzt sie fort, ohne sie zu übernehmen:
   `POST /Sessions/<Id>/Playing/Pause` bzw. `/Unpause` nach dem gezeigten Stand, **nie `PlayPause`** (auf einen veralteten Stand bewirkte er das
   Gegenteil). Während ein Befehl unterwegs ist, nimmt der Knopf keinen zweiten an; nach Erfolg gilt der erwartete Stand höchstens 12 s gegen die

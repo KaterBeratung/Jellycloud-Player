@@ -1500,7 +1500,8 @@ a.notice-card { color: inherit; text-decoration: none; }
 .handoff-thumb, .np-thumb { flex: none; display: grid; place-items: center; width: 96px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--muted); }
 .handoff-thumb img, .np-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .handoff-row-text, .np-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.handoff-row-title, .np-title { font-size: 14.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Lange Titel (seit 1.2.35): bis zu zwei Zeilen wie die Karte der Apple-App (lineLimit 2), erst danach "..."; der ganze Titel steht im Tooltip */
+.handoff-row-title, .np-title { font-size: 14.5px; font-weight: 650; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .handoff-row-sub, .np-sub, .np-meta { font-size: 12.5px; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .handoff-row-device { display: flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 1.3; color: var(--muted); min-width: 0; }
 .handoff-row-device span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1551,8 +1552,8 @@ a.notice-card { color: inherit; text-decoration: none; }
 .handoff-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .handoff-device { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
 .handoff-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.handoff-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; }
-.handoff-detail { font-size: 14.5px; line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.handoff-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.handoff-detail { font-size: 14.5px; line-height: 1.3; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .page.has-handoff { padding-bottom: calc(64px + 76px); }
 
 /* ==========================================================================

@@ -127,6 +127,38 @@ module.exports = async (ctx) => {
   check('...fuer Bildschirmleser benannt', /^Läuft auf Wohnzimmer Apple TV: .+\. Aufklappen$/.test(c1?.label ?? ''), c1?.label);
   const np1 = await npButton();
   check('"Laeuft gerade" oben links neben dem Profil, benannt mit der Zahl der Streams (ohne Zahl im Symbol)', np1?.leftOfProfile === true && np1.label === 'Läuft gerade, 1 Stream', JSON.stringify(np1));
+
+  // Lange Titel (seit 1.2.35, Bericht des Nutzers: abgeschnitten): in Kapsel und Karte bis zu zwei Zeilen, erst danach "...", der ganze Titel im Tooltip
+  const nameB = movieB.Name;
+  const twoLine = 'Der Herr der Ringe: Die Rückkehr des Königs (Extended Edition)';
+  const textBox = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const lh = parseFloat(getComputedStyle(e).lineHeight); return { text: e.textContent, tip: e.title, lines: Math.round(e.clientHeight / lh), cut: e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1 }; })()`;
+  const longMeasure = async (name) => {
+    movieB.Name = name;
+    await until(async () => (await capsule())?.detail === name, 8000);
+    await ctx.wait(300);
+    const cap = await ctx.run(textBox('.handoff-detail'));
+    const capBox = await capsule();
+    const capH = capBox?.h;
+    const capBottom = capBox?.bottom;
+    await ctx.run(`document.querySelector('.handoff-btn')?.click()`);
+    await waitFor(`document.querySelector('.handoff')?.classList.contains('open')`, 2000);
+    await ctx.wait(400);
+    const row = await ctx.run(textBox('.handoff-row-title'));
+    if (name === twoLine) await ctx.capture(path.join(out, 'handoff-long-title-open.png'));
+    await ctx.run(`document.querySelector('.handoff-btn')?.click()`);
+    await waitFor(`!document.querySelector('.handoff')?.classList.contains('open')`, 2000);
+    await ctx.wait(400);
+    return { cap, capH, capBottom, row };
+  };
+  const l1 = await longMeasure(twoLine);
+  check('Langer Titel: Kapsel und Karte zeigen ihn ganz auf zwei Zeilen (nichts abgeschnitten)', l1.cap?.lines === 2 && !l1.cap.cut && l1.row?.lines === 2 && !l1.row.cut && l1.cap.tip === twoLine && l1.row.tip === twoLine, JSON.stringify(l1));
+  check('...die Kapsel waechst um die zweite Zeile (hoechstens 20 px), unten verankert', l1.capH > c1.h && l1.capH <= c1.h + 20 && Math.abs(l1.capBottom - c1.bottom) <= 1, JSON.stringify({ h: l1.capH, h1: c1.h, bottom: l1.capBottom, bottom1: c1.bottom }));
+  await ctx.capture(path.join(out, 'handoff-long-title.png'));
+  const huge = `${twoLine}: ${'Ein sehr langer Untertitel mit vielen Wörtern '.repeat(4).trim()}`;
+  const l2 = await longMeasure(huge);
+  check('Sehr langer Titel: hoechstens zwei Zeilen, der Rest im Tooltip', l2.cap?.lines === 2 && l2.row?.lines === 2 && l2.cap.tip === huge && l2.row.tip === huge, JSON.stringify(l2));
+  movieB.Name = nameB;
+  await until(async () => (await capsule())?.detail === nameB, 8000);
   await ctx.wait(400);
   await ctx.capture(path.join(out, 'HO-01-kapsel.png'));
   const t0 = polls();
