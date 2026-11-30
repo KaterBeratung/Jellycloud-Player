@@ -84,7 +84,8 @@ object PlaybackHost : PlayerHost {
                 putString("authorization", client.authHeader)
                 putString("baseUrl", client.baseUrl)
                 putString("deviceId", client.deviceId)
-                putString("lang", if (lang == "de") "de" else "en")
+                // Texte des Players in der Sprache der Oberflaeche (Deutsch); die Sprache des Geraets gilt nur fuer die Wahl der Spuren
+                putString("lang", "de")
                 putString("accent", PlaybackRules.accentOnDark(prefs.accentHex))
                 putString("videoFormat", PlaybackRules.videoFormat(prefs.videoFormat))
                 putFloat("autoFillTolerance", PlaybackRules.AUTO_FILL_TOLERANCE)
@@ -210,7 +211,7 @@ object PlaybackHost : PlayerHost {
         putString("skip", PlaybackRules.skipJson(run.prefs))
         putString("next", PlaybackRules.nextJson(run.next, run.client.baseUrl, run.prefs.spoilerProtection))
         val delivery = MediaTags.delivery(plan.method, r.url, if (run.outputChannels > 2) 8 else 2)
-        putString("tags", PlaybackRules.tagsJson(MediaTags.player(r.source, plan.audio, delivery, run.hdr, null, run.lang)))
+        putString("tags", PlaybackRules.tagsJson(MediaTags.player(r.source, plan.audio, delivery, run.hdr, null)))
         putString("subtitleStyle", PlaybackRules.subtitleStyleJson(run.prefs))
         if (r.hls) putString("tracks", PlaybackRules.tracksJson(r.source.streams, plan.audio?.index ?: -1, plan.subtitle?.index ?: -1))
         // Scheitert der Decoder, darf der Player einmal um Transcode bitten (bleibt dabei offen)

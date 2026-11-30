@@ -66,6 +66,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.DetailFacts
 import dev.jellycloud.player.core.MediaTag
+import dev.jellycloud.player.core.PersonRules
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
@@ -177,8 +178,8 @@ fun DetailPage(page: Page.Detail) {
                         if (shown.isCollection && store.collection.isNotEmpty()) item("collection") {
                             CardRow("Titel der Kollektion", store.collection)
                         }
-                        val people = shown.people.orEmpty().filter { !it.name.isNullOrEmpty() }.take(20)
-                        if (people.isNotEmpty()) item("cast") { CastRow(people) }
+                        val cast = PersonRules.libraryCast(shown.people)
+                        if (cast.isNotEmpty()) item("cast") { CastRow(cast) }
                         if (store.similar.isNotEmpty()) item("similar") { CardRow("Ähnliche Titel", store.similar) }
                         item("info") {
                             val groups = DetailFacts.informationGroups(shown, source, DetailFacts.Playback(store.outlook?.kind?.method, store.outlookFailed, store.outlook?.label))
@@ -422,9 +423,12 @@ private fun CardRow(title: String, items: List<BaseItem>) {
     }
 }
 
-/** Besetzung: runde Bilder mit Name und Rolle, fuehrt zur Seite der Person. */
+/**
+ * Besetzung (person.js libraryCast, CastMember der Apple-App): Schauspiel, Regie und Gastrollen, hoechstens 30; runde Bilder mit Name und Rolle
+ * (bei Schauspiel die Figur, sonst die Aufgabe auf Deutsch). Fuehrt zur Seite der Person; ohne gueltige Kennung nur angezeigt.
+ */
 @Composable
-private fun CastRow(people: List<dev.jellycloud.player.core.Person>) {
+private fun CastRow(cast: List<PersonRules.CastEntry>) {
     val layout = LocalLayout.current
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
@@ -432,20 +436,22 @@ private fun CastRow(people: List<dev.jellycloud.player.core.Person>) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle("Besetzung", Modifier.padding(horizontal = layout.pad))
         LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(people, key = { (it.id ?: "") + (it.role ?: "") + it.name }) { p ->
+            items(cast, key = { it.key }) { c ->
                 val interaction = remember { MutableInteractionSource() }
+                val role = PersonRules.roleLabel(c.roles)
                 Column(
                     Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false)
-                        .clickable(interaction, null, enabled = p.id != null, role = Role.Button) { p.id?.let { nav.push(Page.Person(it, p.name)) } },
+                        .clickable(interaction, null, enabled = c.libraryId != null, role = Role.Button) { c.libraryId?.let { nav.push(Page.Person(it, c.name)) } }
+                        .semantics(mergeDescendants = true) {},
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val image = remember(p.id) { artwork?.person(p, 240) }
+                    val image = remember(c.libraryId) { c.person?.let { artwork?.person(it, 240) } }
                     Box(Modifier.size(84.dp).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
-                        Text(p.name.orEmpty().split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
-                        if (image != null) RemoteImage(image.url, Modifier.fillMaxSize(), blurHash = image.blurHash)
+                        Text(c.name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
+                        if (image != null) RemoteImage(image.url, Modifier.fillMaxSize(), bare = true)
                     }
-                    Text(p.name.orEmpty(), style = JcType.caption.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    p.role?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption2, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    Text(c.name, style = JcType.caption.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (role.isNotEmpty()) Text(role, style = JcType.caption2, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

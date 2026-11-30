@@ -36,6 +36,7 @@ import dev.jellycloud.player.ui.home.HomePage
 import dev.jellycloud.player.ui.home.HomeRowsEditor
 import dev.jellycloud.player.ui.library.LibraryPushedPage
 import dev.jellycloud.player.ui.library.LibraryTabPage
+import dev.jellycloud.player.ui.person.PersonPage
 import dev.jellycloud.player.ui.search.SearchPage
 import dev.jellycloud.player.ui.settings.ProfileEditor
 import dev.jellycloud.player.ui.settings.SettingsPage
@@ -99,10 +100,7 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             }
             Page.HomeRowsEditor -> HomeRowsEditor()
             is Page.Library -> LibraryPushedPage(page)
-            is Page.Person -> Column(Modifier.fillMaxSize()) {
-                SubpageHeader("", { nav.pop() })
-                PageStatus(PageState.Loading)
-            }
+            is Page.Person -> PersonPage(page)
         }
     }
 }

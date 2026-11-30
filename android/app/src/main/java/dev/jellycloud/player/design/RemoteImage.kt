@@ -46,14 +46,16 @@ fun RemoteImage(
     blurHash: String? = null,
     /** Dasselbe Bild kleiner, falls schon im Speicher: steht da, bis `url` geladen ist (Detailseite aus einer Karte). */
     fallbackUrl: String? = null,
+    /** Ohne eigenen Platzhalter: bis das Bild da ist (oder wenn es scheitert) bleibt sichtbar, was darunter liegt (Initialen einer Person). */
+    bare: Boolean = false,
 ) {
     val context = LocalContext.current
     val reduced = LocalMotionReduced.current
     var state by remember(url) { mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
     val hashImage = remember(blurHash) { Blurhash.decode(blurHash)?.asImageBitmap() }
-    Box(modifier.background(Color.White.copy(alpha = 0.08f))) {
+    Box(if (bare) modifier else modifier.background(Color.White.copy(alpha = 0.08f))) {
         val loaded = state is AsyncImagePainter.State.Success
-        if (!loaded) {
+        if (!loaded && !bare) {
             when {
                 url == null || state is AsyncImagePainter.State.Error ->
                     if (!placeholderTitle.isNullOrEmpty()) TitlePlaceholder(placeholderTitle, Modifier.fillMaxSize())
