@@ -260,6 +260,19 @@ den Server, dann das Ende der eigenen Umsetzung), genau einmal; Anhalten, Spring
 - Tests: `test/lifecycle.test.js` (die 20 Fälle aus `PlaybackLifecycleTests` und einer mehr), `test/power.test.js`; 18 Gegenproben. Szenario
   `back-latency.js` mit Ruhezustand während eines Transcodes und Aufwachen ohne Schlaf. **Nicht geprüft:** ein echter Ruhezustand des Rechners und
   Modern Standby, Android am Gerät.
+- **Abgerissener Strom (seit 1.2.34):** Meldung „Wiedergabe stoppt nach rund 30 Sekunden“ (unterwegs, Transcode über HLS): laut Serverprotokoll schloss
+  der Player selbst und meldete das Ende bei 34 s, erst danach beendete der Server ffmpeg. Meldet mpv das Dateiende, obwohl der Titel laut Jellyfin noch
+  mehr als eine Minute bzw. 5 % läuft (`PlayerRules.streamInterrupted`), ist der Strom abgerissen und nicht der Film zu Ende: der Player lädt an derselben
+  Stelle neu (Hinweis „Verbindung abgerissen, lädt an dieser Stelle neu“), höchstens zweimal kurz hintereinander, danach eine Meldung statt
+  „am Ende beendet“ (sonst gälte der Film als gesehen). Bei Direct Play zählt das Ende der Datei, wie mpv sie kennt, auch wenn die Laufzeit bei
+  Jellyfin abweicht. Nachgestellt mit dem eingebauten mpv: ein hängendes Segment lässt das Bild einfrieren, ein fehlendes überspringt mpv; warum der
+  Strom beim Nutzer endete, zeigt erst das Wiedergabe-Protokoll.
+- **Wiedergabe-Protokoll (seit 1.2.34, `src/main/playback-log.js`):** je Wiedergabe `logs\wiedergabe.log` im Datenordner (die vorige als
+  `wiedergabe-vorher.log`), zu öffnen unter *Einstellungen › Info › Protokoll zeigen*: Titelart und Laufzeit, Methode (Direct Play, Transcode, HLS),
+  Grenzen, Puffer, Dateiende, Neuladen, Befehle des Steuerkanals, **Grund des Endes** (Ende des Titels, Schließen, Fenster, Steuerkanal, mpv beendet) und
+  Warnungen von mpv (`request_log_messages warn`; Wiederholungen zusammengefasst, höchstens 2000 Zeilen). Serveradressen werden zu `<server>`,
+  Zugangsdaten in Adressen zu `***`; nichts geht ins Netz. Tests: `test/playback-log.test.js`, Szenario `stream-resume.js` (Test-mpv mit
+  `FAKE_EOF_ONCE_AT` / `FAKE_EOF_EVERY`).
 
 ## Detailseite und Kontextmenü
 

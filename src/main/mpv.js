@@ -101,6 +101,8 @@ class MpvPlayer extends EventEmitter {
     });
     await this._connect();
     for (const [i, name] of OBSERVED.entries()) this._write(['observe_property', i + 1, name]);
+    // Warnungen und Fehler von mpv als Ereignis "log-message" (Wiedergabe-Protokoll, src/main/playback-log.js)
+    this._write(['request_log_messages', 'warn']);
     return this;
   }
 

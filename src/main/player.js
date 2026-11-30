@@ -11,6 +11,7 @@ const { buildDeviceProfile, resolvePlayback, mpvTrackId, streamIndexFromMpvId, d
 const { secondsToTicks, ticksToSeconds } = require('./jellyfin');
 const Bitrate = require('../shared/bitrate');
 const PlayerRules = require('../shared/player-rules');
+const { PlaybackLog } = require('./playback-log');
 const MediaTags = require('../shared/media-tags');
 const { resolveAudioOutput } = require('./audio-output');
 const { buildPauseInfo } = require('./pause-info');
@@ -34,6 +35,8 @@ const STOP_WAIT_MS = 1500; // so lange hoechstens wartet die Oberflaeche auf die
 const NETWORK_WAIT_MS = 8000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
+// Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_onEof)
+const STREAM_LOST = 'Die Verbindung zum Server ist abgerissen: der Strom endete vor dem Ende des Titels. Bitte erneut abspielen.';
 
 /**
  * Verwaltet Wiedergabe: mpv-Prozess, Fenster (Host + Overlay), Fortschrittsmeldungen an Jellyfin,
@@ -86,6 +89,10 @@ class PlayerController extends EventEmitter {
     this._pushedPos = { at: 0, value: 0 };
     this.episodeCache = new Map();
     this._volTimer = null;
+    // Wiedergabe-Protokoll (src/main/playback-log.js): warum eine Wiedergabe endet, im Datenordner unter logs\
+    this.log = new PlaybackLog(paths?.logs ?? null);
+    // Abgerissener Strom (PlayerRules.streamInterrupted): wie oft dieser Titel schon neu geladen wurde und an welcher Stelle zuletzt
+    this._streamRetry = { itemId: null, n: 0, at: 0 };
     ipcMain.on('player:cmd', (e, cmd) => {
       if (this.overlay && !this.overlay.isDestroyed() && e.sender === this.overlay.webContents) this._onCommand(cmd);
     });
@@ -204,6 +211,8 @@ class PlayerController extends EventEmitter {
     if (this.busy) throw new PlayerError('Die Wiedergabe startet bereits', 'BUSY');
     this.busy = true;
     const sid = ++this._session;
+    this.log.begin({ fortsetzen: req?.resume !== false, startTicks: req?.startTicks ?? null });
+    this._streamRetry = { itemId: null, n: 0, at: 0 }; // jeder neue Start hat wieder alle Versuche
     try {
       const client = this.getClient();
       if (!client) throw new PlayerError('Nicht angemeldet', 'NOT_LOGGED_IN');
@@ -304,11 +313,13 @@ class PlayerController extends EventEmitter {
     mpv.on('property', live((n, v) => this._onProperty(n, v)));
     mpv.on('file-loaded', live(() => this._onFileLoaded()));
     mpv.on('end-file', live((e) => this._onEndFile(e)));
+    mpv.on('log-message', live((m) => this.log.note('mpv', `${m.level ?? ''} [${m.prefix ?? ''}] ${String(m.text ?? '').trim()}`)));
     mpv.on('exit', (e) => {
       if (this.mpv === mpv && !this.stopping) {
+        this.log.note('ende', { grund: 'mpv unerwartet beendet', code: e.code ?? null, stderr: String(e.stderr ?? '').trim().split(/\r?\n/).slice(-3) });
         this.mpv = null;
         this._push({ phase: 'error', error: `mpv wurde unerwartet beendet${e.stderr ? `: ${e.stderr.trim().split(/\r?\n/).pop()}` : ''}` });
-        if (!this.overlay) this.stop();
+        if (!this.overlay) this.stop(false, 'mpv unerwartet beendet');
       }
     });
     await mpv.start();
@@ -414,7 +425,7 @@ class PlayerController extends EventEmitter {
       on('close', (e) => {
         if (!this.stopping) {
           e.preventDefault();
-          this.stop();
+          this.stop(false, 'Fenster geschlossen');
         }
       });
     }
@@ -547,6 +558,17 @@ class PlayerController extends EventEmitter {
     };
     this.state.position = startSec;
     this._pushedPos = { at: 0, value: startSec };
+    if (this._streamRetry.itemId !== item.Id) this._streamRetry = { itemId: item.Id, n: 0, at: 0 };
+    this.log.note('titel', {
+      art: item.Type,
+      laufzeit: Math.round(ticksToSeconds(item.RunTimeTicks) || 0),
+      start: Math.round(startSec),
+      methode: res.method,
+      hls: !!res.isHls,
+      grenzeAnfrage: plan.ceiling ?? null,
+      grenzeServer: limitBps || null,
+      heimnetz: this.getLimits?.()?.home ?? null
+    });
     // Ueberspringen und Countdown: je Eintrag neu; ein Neuladen desselben Eintrags (Spur, Qualitaet) behaelt, was schon uebersprungen ist
     if (this._skipItem !== item.Id) {
       this.skip.reset(item.Id);
@@ -647,6 +669,7 @@ class PlayerController extends EventEmitter {
     await this.mpv?.attachExternalSubs(c.selectExternal).catch(() => {});
     if (this.cur !== c) return;
     this._push({ phase: 'playing' });
+    this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(c.startSec) });
     if (this.getSettings().player.fullscreenOnPlay && this.host && !this.host.isDestroyed() && !this.host.isFullScreen()) this.host.setFullScreen(true);
     const client = this.getClient();
     client.reportStart(this._payload({ PositionTicks: secondsToTicks(c.startSec) }));
@@ -656,6 +679,7 @@ class PlayerController extends EventEmitter {
   }
 
   _onEndFile({ reason, error }) {
+    this.log.note('end-file', { grund: reason ?? null, fehler: error ?? null, stelle: Number(this.state.position) || 0 });
     if (reason !== 'error') return;
     const c = this.cur;
     const ps = this.getSettings().player;
@@ -721,6 +745,7 @@ class PlayerController extends EventEmitter {
         break;
       case 'core-idle':
       case 'paused-for-cache':
+        if (name === 'paused-for-cache' && !!value !== !!this.mpvBuf?.[name] && this.cur?.started) this.log.note('puffer', { wartet: !!value, stelle: Number(s.position) || 0 });
         this.mpvBuf = { ...(this.mpvBuf ?? {}), [name]: !!value };
         this._push({ buffering: !!this.mpvBuf['paused-for-cache'] });
         break;
@@ -896,7 +921,7 @@ class PlayerController extends EventEmitter {
     if (cd.action === 'start') this._startCountdown(cd.seconds, cd.inCredits);
     else if (cd.action === 'hide') this._hideCountdown();
     else if (cd.action === 'continue') this._countdownAtEnd();
-    else if (cd.action === 'close') this.stop(true);
+    else if (cd.action === 'close') this.stop(true, 'Ende des Titels');
     else if (cd.action === 'next') this._playNext();
   }
 
@@ -1013,6 +1038,27 @@ class PlayerController extends EventEmitter {
   _onEof() {
     const c = this.cur;
     if (!c || c.ended || this.stopping) return;
+    const pos = Number(this.state.position) || 0;
+    const runtimeSec = ticksToSeconds(c.item.RunTimeTicks) || 0;
+    this.log.note('dateiende', { stelle: pos, dauerMpv: Number(this.state.duration) || null, laufzeit: runtimeSec });
+    // Ende mitten im Titel: der Strom ist abgerissen (nicht der Film zu Ende). An derselben Stelle neu laden statt schliessen, hoechstens STREAM_RETRIES Mal
+    // kurz hintereinander; erst wer danach wieder zwei Minuten laeuft, hat neue Versuche. Danach eine Meldung statt "am Ende beendet" (sonst gaelte der Titel
+    // als gesehen).
+    if (PlayerRules.streamInterrupted({ position: pos, runtimeSec, streamDuration: Number(this.state.duration) || 0, fromServerStream: !!c.res.isHls })) {
+      const r = this._streamRetry;
+      if (r.itemId !== c.item.Id || pos - r.at > 120) Object.assign(r, { itemId: c.item.Id, n: 0 });
+      if (r.n < PlayerRules.STREAM_RETRIES && !this.busy) {
+        r.n += 1;
+        r.at = pos;
+        this.log.note('neu-laden', { stelle: pos, versuch: r.n });
+        this._push({ notice: { kind: 'streamResume', at: Date.now() } });
+        this._reload();
+        return;
+      }
+      this.log.note('aufgegeben', { stelle: pos, versuche: r.n });
+      this._push({ phase: 'error', error: STREAM_LOST });
+      return;
+    }
     c.ended = true;
     this._push({ skip: null });
     this._applyCountdown(this.skip.ended(this._skipContext()));
@@ -1151,8 +1197,9 @@ class PlayerController extends EventEmitter {
    */
   remote(command) {
     if (!this.mpv || this.stopping) return;
+    this.log.note('steuerkanal', { befehl: command });
     if (command === 'Stop') {
-      this.stop();
+      this.stop(false, 'Steuerkanal: Stop von einem anderen Geraet');
       return;
     }
     if (!this.cur?.started) return;
@@ -1167,7 +1214,7 @@ class PlayerController extends EventEmitter {
   _onCommand(cmd) {
     const m = this.mpv;
     if (!m || !cmd || typeof cmd.type !== 'string') {
-      if (cmd?.type === 'close') this.stop();
+      if (cmd?.type === 'close') this.stop(false, 'Schliessen in der Bedienung');
       return;
     }
     const num = (v, lo, hi, d = 0) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
@@ -1315,7 +1362,7 @@ class PlayerController extends EventEmitter {
         m.setProperty('sub-pos', cmd.visible ? Math.min(80, this.getSettings().player.subtitlePos ?? 100) : this.getSettings().player.subtitlePos ?? 100).catch(fail);
         break;
       case 'close':
-        this.stop();
+        this.stop(false, 'Schliessen in der Bedienung');
         break;
       default:
         break;
@@ -1344,8 +1391,9 @@ class PlayerController extends EventEmitter {
    * Der Server darf dabei beliebig lange brauchen. Das Ereignis "closed" folgt, sobald die Position beim Server angekommen ist
    * (hoechstens STOP_WAIT_MS spaeter), damit die Listen "Weiterschauen" und "Als Naechstes" nicht veraltet geladen werden.
    */
-  stop(atEnd = false) {
+  stop(atEnd = false, why = null) {
     if (this._stopPromise) return this._stopPromise;
+    this.log.note('ende', { grund: why ?? (atEnd ? 'Ende des Titels' : 'geschlossen'), stelle: Number(this.state.position) || 0 });
     this.stopping = true;
     this._session++; // laufende Starts erkennen, dass sie nicht mehr gebraucht werden
     this.busy = false;

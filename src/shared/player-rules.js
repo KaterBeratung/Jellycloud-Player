@@ -250,7 +250,29 @@
     };
   }
 
+  /** So oft laedt der Player einen abgerissenen Strom je Titel neu, bevor er aufgibt (streamInterrupted). */
+  const STREAM_RETRIES = 2;
+
+  /**
+   * Hat mpv das Ende erreicht, obwohl der Titel laut Jellyfin noch deutlich weiterlaeuft? Dann ist der Strom abgerissen (der Server hat die Umwandlung
+   * beendet, ein Segment kam nie, die Verbindung brach ab) und nicht der Film zu Ende: weiterladen statt schliessen, und nie "am Ende beendet" melden
+   * (sonst gilt der Film als gesehen). Massstab ist die Laufzeit des Eintrags (RunTimeTicks), nicht die Laenge, die mpv vom Strom kennt (die ist bei
+   * einem abgerissenen Strom selbst falsch). Spielraum: am Ende fehlt hoechstens eine Minute oder 5 % (Abspann ohne Bild, ungenaue Laufzeit).
+   * Ausnahme Direct Play (fromServerStream false): dort kennt mpv die wahre Laenge der Datei (streamDuration); endet sie genau dort, ist es das echte Ende,
+   * auch wenn die Laufzeit bei Jellyfin abweicht. Bei HLS vom Server leitet sich die Laenge aus der Laufzeit ab und sagt nichts Eigenes.
+   */
+  function streamInterrupted({ position, runtimeSec, streamDuration = 0, fromServerStream = true }) {
+    const pos = Number(position);
+    const run = Number(runtimeSec);
+    if (!(run > 0) || !Number.isFinite(pos) || pos < 0) return false;
+    const dur = Number(streamDuration);
+    if (!fromServerStream && dur > 0 && pos >= dur - 3) return false;
+    return run - pos > Math.max(60, run * 0.05);
+  }
+
   return {
+    STREAM_RETRIES,
+    streamInterrupted,
     SKIP_DELAYS,
     DEFAULT_SKIP_DELAY,
     COUNTDOWN_S,

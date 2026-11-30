@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld('jc', {
   playbackOutlook: (req) => call('player:outlook', req),
   openExternal: (url) => call('shell:open', url),
   openNotices: () => call('app:notices'),
+  showPlaybackLog: () => call('app:playbackLog'),
   setTitleBar: (o) => call('window:titlebar', o),
   checkUpdate: () => call('update:check'),
   downloadUpdate: () => call('update:download'),

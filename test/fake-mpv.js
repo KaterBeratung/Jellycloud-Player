@@ -7,7 +7,8 @@
  * Aufruf wie mpv: node fake-mpv.js --input-ipc-server=<pipe> [weitere mpv-Optionen]
  * Steuerung per Umgebung: FAKE_DURATION (Sekunden, Standard 5400), FAKE_LOG (Datei fuer empfangene Befehle),
  * FAKE_NO_AO=1 (Tonausgabe laesst sich nicht oeffnen, bis ao-reload mit Stereo kommt), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
- * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen).
+ * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen),
+ * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten).
  */
 
 const net = require('node:net');
@@ -84,6 +85,8 @@ function finishLoad() {
   loaded = true;
   updateAo();
   const start = props.start === 'none' ? 0 : Number(props.start) || 0;
+  loads += 1;
+  eofAt = streamEnd(start);
   setProp('duration', DURATION);
   setProp('time-pos', start);
   setProp('track-list', tracks());
@@ -99,11 +102,21 @@ function finishLoad() {
   broadcast({ event: 'file-loaded' });
 }
 
+// Abgerissener Strom (Server liefert nicht weiter): FAKE_EOF_ONCE_AT=s beendet die erste geladene Datei bei s Sekunden (danach laufen alle normal),
+// FAKE_EOF_EVERY=s beendet jede Datei s Sekunden nach ihrem Start. mpv meldet dann eof-reached wie am echten Ende.
+let loads = 0;
+let eofAt = DURATION;
+function streamEnd(start) {
+  if (process.env.FAKE_EOF_EVERY) return Math.min(DURATION, start + Number(process.env.FAKE_EOF_EVERY));
+  if (process.env.FAKE_EOF_ONCE_AT && loads === 1) return Math.min(DURATION, Number(process.env.FAKE_EOF_ONCE_AT));
+  return DURATION;
+}
+
 setInterval(() => {
   if (!loaded || props.pause || props['eof-reached']) return;
-  const next = Math.min(DURATION, props['time-pos'] + 0.25 * props.speed);
+  const next = Math.min(eofAt, props['time-pos'] + 0.25 * props.speed);
   setProp('time-pos', next);
-  if (next >= DURATION) setProp('eof-reached', true);
+  if (next >= eofAt) setProp('eof-reached', true);
 }, 250);
 
 function handle(sock, msg) {

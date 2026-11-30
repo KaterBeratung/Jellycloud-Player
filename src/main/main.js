@@ -428,6 +428,14 @@ function registerIpc() {
     return true;
   }));
 
+  // Wiedergabe-Protokoll (src/main/playback-log.js) im Explorer zeigen, damit man es weitergeben kann
+  ipcMain.handle('app:playbackLog', wrap(async () => {
+    const file = path.join(app.getPath('userData'), 'logs', 'wiedergabe.log');
+    if (!fs.existsSync(file)) throw new Error('Noch kein Wiedergabe-Protokoll: es entsteht mit der nächsten Wiedergabe.');
+    shell.showItemInFolder(file);
+    return true;
+  }));
+
   ipcMain.handle('shell:open', wrap((url) => {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Nur http(s)-Links erlaubt');
     return shell.openExternal(url);
@@ -565,7 +573,8 @@ async function startUp() {
       playerHtml: path.join(ROOT, 'src', 'player', 'player.html'),
       icon: path.join(ROOT, 'build', 'icon.png'),
       resources: process.resourcesPath,
-      appRoot: ROOT
+      appRoot: ROOT,
+      logs: path.join(app.getPath('userData'), 'logs') // Wiedergabe-Protokoll (src/main/playback-log.js)
     },
     fake,
     audioProbe: fake ? null : audioProbe
