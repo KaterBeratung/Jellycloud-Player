@@ -669,10 +669,10 @@ export function detailView({ id, query }) {
   return {
     el,
     /** Der Stand eines Eintrags hat sich geaendert (actions.js itemStateChanged): Aehnliche an ihrem Platz, die Seite selbst, wenn es sie betrifft. */
-    itemChanged(changed) {
+    itemChanged(changed, related = []) {
       if (destroyed) return;
-      refreshCards(changed, [el]);
-      if (page?.concerns(changed)) page.refresh();
+      for (const id of [changed, ...related]) refreshCards(id, [el]);
+      if (page && [changed, ...related].some(page.concerns)) page.refresh();
     },
     destroy() {
       destroyed = true;

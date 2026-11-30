@@ -90,14 +90,16 @@ export async function playSeries(item) {
  * lebende Ansicht, die sichtbare und die im Speicher des Routers, zeigt danach den Stand des Servers. Eine Ansicht mit itemChanged(id) laedt selbst nach
  * (die Startseite ihre Reihen, die Detailseite Folgen und "Abspielen"); in allen anderen werden die Karten dieses Eintrags an ihrem Platz neu gebaut.
  * Die Seiten bleiben stehen, wo sie sind (keine Platzhalter, kein Sprung an den Anfang).
+ * related: Eintraege, deren Stand sich mit geaendert hat (nach einer Folge die Serie: Fortschritt, ungesehene Folgen, "Fortsetzen" ihrer Seite).
  */
-export function itemStateChanged(id) {
+export function itemStateChanged(id, related = []) {
+  const others = related.filter((r) => r && r !== id);
   const plain = [];
   for (const view of liveViews()) {
-    if (typeof view.itemChanged === 'function') view.itemChanged(id);
+    if (typeof view.itemChanged === 'function') view.itemChanged(id, others);
     else if (view.el) plain.push(view.el);
   }
-  return refreshCards(id, plain);
+  return Promise.all([id, ...others].map((x) => refreshCards(x, plain)));
 }
 
 // ---------- Kontextmenue einer Karte ----------

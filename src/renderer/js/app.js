@@ -29,6 +29,7 @@ import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
 import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
 import { nowPlayingButton } from './now-playing.js';
+import { itemStateChanged } from './actions.js';
 import { installPendingBadge } from './pending-requests.js';
 import { notificationsView } from './views/notifications.js';
 import { openSeerrTitle } from './seerr-open.js';
@@ -492,9 +493,13 @@ document.addEventListener('visibilitychange', announceUpdate);
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
 
-window.jc.onPlayerClosed(() => {
-  invalidate();
-  refresh();
+/**
+ * Nach der Wiedergabe zeigen die Seiten den neuen Stand (Fortschritt, Weiterschauen, "Fortsetzen") an ihrem Platz, wie nach "Gesehen" im Kontextmenue
+ * (itemStateChanged): kein Neuaufbau, keine Platzhalter, kein Sprung an den Anfang, der Trailer bleibt aus. Das Ereignis kann zweimal kommen (der Server
+ * bestaetigte die Stelle erst nach dem Schliessen, main.js "reported"); das zweite frischt nur still noch einmal auf.
+ */
+window.jc.onPlayerClosed((info) => {
+  if (info?.itemId) itemStateChanged(info.itemId, [info.seriesId]).catch(() => {});
   setTimeout(announceUpdate, 1500); // ein waehrend des Films gefundenes Update meldet sich erst danach
 });
 
