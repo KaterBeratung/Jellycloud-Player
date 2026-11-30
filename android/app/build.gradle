@@ -7,7 +7,7 @@ plugins {
 
 // Eigene Zaehlung waehrend des Aufbaus (Plan-Android-Kotlin.md, A11): 0.1.0 = K0, 0.2.0 = K1 ...; versionCode wie in mobile/ (0.1.0 -> 100).
 // Bei der Abloesung (K19) uebernimmt die App die gemeinsame Nummer aus package.json.
-def appVersion = '0.8.0'
+def appVersion = '0.9.0'
 def appParts = appVersion.tokenize('.').collect { it.toInteger() }
 
 android {

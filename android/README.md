@@ -5,7 +5,8 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.8.0 (Detailseite):** Bildkopf, Titel oder Logo, Angaben und Tags, Abspielen/Fortsetzen, Gesehen, Favorit, Trailer (YouTube), Mehr, Fassung/Ton/Untertitel, Handlung, Staffeln und Folgen, Kollektion, Besetzung, Ähnliche, Informationen; Kontextmenü beim langen Drücken auf Karten (`ui/detail`, `core/DetailRules`).
+**Stand 0.9.0 (Wiedergabe):** Planer wie in der Apple- und der Windows-App (`core/Playback`: Geräteprofil aus den Decodern, Obergrenze aus `Bitrate.planBitrate`, kleinere Auflösung beim Neukodieren wegen der Datenrate, „Wiedergabe“ mit Grund). Hülle `app/PlaybackHost` für den gemeinsamen Player (nächste Folge, Abschnitte, Spurwechsel, Rückfall). Wiedergabe-Protokoll. Nach dem Schließen zeigt die App sofort die neue Stelle und liest danach still nach.
+**0.8.0 (Detailseite):** Bildkopf, Titel oder Logo, Angaben und Tags, Abspielen/Fortsetzen, Gesehen, Favorit, Trailer (YouTube), Mehr, Fassung/Ton/Untertitel, Handlung, Staffeln und Folgen, Kollektion, Besetzung, Ähnliche, Informationen; Kontextmenü beim langen Drücken auf Karten (`ui/detail`, `core/DetailRules`).
 **0.7.0 (Mediathek):** Filme und Serien als Raster mit Nachladen, Titelzahl, Bibliothek wechseln, Sortierung, Filter und Genre (`ui/library`, `core/Libraries`).
 **0.6.0 (Startseite):** Banner mit Neuem aus der Mediathek, Reihen je Profil geordnet (`core/HomeRows`), „Startseite anpassen“, Ziehen zum
 Aktualisieren, geänderte Einträge einzeln ersetzt (`ui/home`).
@@ -23,7 +24,7 @@ Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 | `app/…/design` | Gestaltung (Vorlage: `Design/*.swift` der Apple-App, `app.css` der Windows-App): `Theme` (Designs, Akzent, „Kontrast erhöhen“), `Layout` (Maße für Handy, Tablet, Fernseher), `Type`, `Motion` (Druck, Auftritt, Schimmer, „Animationen entfernen“), `Icons` (Symbole aus `icons.js`), `Glass`, `Buttons`, `Fields`, `Controls`, `MediaTagView`, `Cards`, `RemoteImage` (Coil, Blurhash, Platzhalter mit Namen), `PageStatus` |
 | `app/…/core` | Regeln ohne Oberfläche, je eine Nachbildung der gemeinsamen Module der Windows-App (`src/shared`) mit deren Testfällen: `Media`, `MediaTags`, `Format`, `Accent`, `SeerrState`, `Bitrate` (Grenzen, Heimnetz-Regel, Messung), `ServerAddress`; dazu `Models` (Jellyfin-Antworten, kotlinx.serialization), `Artwork` (Bildadressen), `JellyfinClient` (alle Endpunkte von `jellyfin.js`, ohne Weiterleitungen, abbrechbar), `HomeNetwork` (WLAN/Kabel, Mobilfunk, VPN und DNS des Geräts), `Settings` (DataStore, nachsichtig gelesen), `Accounts` (höchstens vier Profile, verschlüsselt mit einem Schlüssel im Android Keystore) |
 | `app/…/ui` | Seiten: `connect` (Anmeldung, Quick Connect), `shell` (Reiter, Seitenstapel mit `retained`-Speicher je Seite, Reiterleiste, Kopfzeile, Profilmenü), `settings` |
-| `app/` | Die App (Kotlin, Compose). `MainActivity` mit Anmeldung und Bibliothek, `Catalog.kt` (Jellyfin-Abfragen über OkHttp, keine Weiterleitungen: Anmeldedaten und Token gehen nur an den eingetragenen Server), `SessionStore.kt` (Sitzung mit AES-GCM-Schlüssel im Android Keystore), `PlaybackPlanner.kt`/`PlaybackProfile.kt` (PlaybackInfo mit Geräteprofil aus `DeviceCodecs`), `NativePlayback.kt` (Hülle des Players) |
+| `app/` | Die App (Kotlin, Compose). `MainActivity` mit Anmeldung und Bibliothek, `Catalog.kt` (Jellyfin-Abfragen über OkHttp, keine Weiterleitungen: Anmeldedaten und Token gehen nur an den eingetragenen Server), `SessionStore.kt` (Sitzung mit AES-GCM-Schlüssel im Android Keystore; beides nur noch für die Suche der Testfassung bis K9), `app/PlaybackHost.kt` (Hülle des Players: plant mit `core/Playback`, Geräteangaben aus `DeviceCodecs`/`DeviceInfo`) |
 | `player/` | Der Vollbild-Player (Media3, Java), **gemeinsam mit der Capacitor-App** (`mobile/android/settings.gradle` bindet ihn als `:player` ein). Paket `dev.jellycloud.player.playback`: `PlayerActivity`, eigene Steuerung, Überspringen und Countdown (`SkipRules`, Nachbildung von `src/shared/player-rules.js`), Meldungen an Jellyfin, Steuerkanal. Die App meldet sich über `PlayerHost` an (`PlayerActivity.setHost`) |
 | `gradle/libs.versions.toml` | Versionen für beide Builds (auch die Capacitor-App liest ihn). Neue Bibliotheken nur nach Freigabe |
 
@@ -35,6 +36,7 @@ Die Hülle meldet sich mit `PlayerActivity.setHost(host)` an und startet die `Pl
 - **Pläne:** Für die nächste Folge (`next`), eine andere Spur bei HLS (`switch`) oder den Rückfall auf Transcode (`transcode`) bittet der Player ebenso um einen Plan. Die Antwort kommt mit `load(Bundle)`, ohne Plan mit `closeFromHost()`.
 - **Ende:** Am Schluss ruft der Player `finished(position, dauer, ended, fehler, art)` auf.
 - **Nach dem Schließen:** `PlayerActivity.afterReports(task)` läuft, sobald die Meldungen an Jellyfin raus sind, etwa um Seiten still zu aktualisieren.
+- **Native App:** `app/PlaybackHost` plant mit `core/PlaybackPlanner` und meldet das Schließen zweimal an das App-Modell: sofort (`playbackStoppedTick`, Karten zeigen die neue Stelle) und nach den Meldungen (`playbackEndedTick`, Seiten lesen still nach). Das Protokoll liegt in `logs/wiedergabe.log` im Ordner der App.
 
 ## Bauen und testen
 
@@ -55,7 +57,10 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 |---|---|
 | `player/…/SkipRulesTest` | Überspringen und Countdown (dieselben Fälle wie `test/player-rules.test.js`) |
 | `MockServerTest` | gegen den Testserver: Anmeldung (auch falsches Passwort), Startreihen, Filmliste, Wiedergabeplan (Token nie in der Adresse, auch beim Transcode-Rückfall) |
-| `CatalogIntegrationTest`, `PlaybackPlanTest`, `PlaybackTransportTest` | Jellyfin-Abfragen, Serveradresse mit Unterpfad, Weiterleitungen, Planung, Stream-Adressen nur zum eigenen Server |
+| `CatalogIntegrationTest` | Jellyfin-Abfragen der Testfassung, Serveradresse mit Unterpfad, Weiterleitungen |
+| `core/PlaybackRulesTest` | Geräteprofil (`android-profile.test.js`), Adressen nur zum eigenen Server und ohne Token, Auswahl aus PlaybackInfo, Bild kopieren oder neu kodieren und „Wiedergabe“ aus dem Plan (BitrateRulesTests, MediaTagTests der Apple-App), Stückelänge, Überspringen, nächste Folge mit Spoilerschutz, Protokoll geschwärzt |
+| `PlaybackPlanTest` | Planer gegen einen nachgebauten Server: Direct Play an der gemerkten Stelle, Rückfall mit Stelle und Spur, Grenze des Servers, passende Auflösung beim Neukodieren, Stereo-Spur an Stereo-Ausgabe |
+| `PlaybackFlowTest` | ganze Kette gegen den Testserver: „Wiedergabe“ auf der Detailseite, Abspielen (doppeltes Tippen startet nichts Zweites), Plan im Player ohne Token, Schließen genau einmal bestätigt, Protokoll; Bildaufnahme `detail-wiedergabe.png` |
 | `PhoneLaunchTest`, `ScreenshotTest` | Anmeldeseite in Handygröße (Eingaben, Fehlermeldung), Bildaufnahmen `anmelden.png` und `anmelden-klein.png` |
 | `core/MediaTagsTest`, `core/FormatAccentTest` | Tags, Player-Tags, Formate und Akzentfarbe mit den Fällen aus `test/media-tags.test.js`, `player-tags.test.js`, `format.test.js`, `accent.test.js` |
 | `core/BlurhashTest` | Entschlüsseln eines Blurhash, ungültige Texte |

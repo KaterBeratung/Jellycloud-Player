@@ -142,6 +142,14 @@ private fun LibraryGrid(
         pulling = false
     }
     LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist)
+    val ended by model.playbackEndedTick.collectAsState()
+    LaunchedEffect(c, ended) {
+        if (store.seenEnded == null) { store.seenEnded = ended; return@LaunchedEffect }
+        if (store.seenEnded == ended) return@LaunchedEffect
+        store.seenEnded = ended
+        model.lastPlayback?.let { done -> (done.itemIds + done.seriesIds).forEach { store.refreshItem(c, it) } }
+    }
     // Nachladen, wenn das Ende des Rasters naht (20 Titel vorher)
     LaunchedEffect(grid, store) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->

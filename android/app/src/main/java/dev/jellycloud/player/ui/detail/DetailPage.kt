@@ -63,7 +63,10 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.DetailFacts
+import dev.jellycloud.player.core.MediaTag
+import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Media
@@ -115,14 +118,17 @@ fun DetailPage(page: Page.Detail) {
     val layout = LocalLayout.current
     val client by model.client.collectAsState()
     val refresh by model.refresh.collectAsState()
+    val ended by model.playbackEndedTick.collectAsState()
     val prefs by model.prefs.collectAsState()
     val c = client ?: return
     val store = retained("detail") { DetailStore(page.id) }
     val list = retained("detailList") { LazyListState() }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
-    LaunchedEffect(c, refresh) {
-        val key = "${c.userId}|$refresh"
+    // Nach einer Wiedergabe (vom Server bestaetigt) still nachlesen: Stelle, Gesehen, naechste Folge
+    LaunchedEffect(c, refresh, ended) {
+        val key = "${c.userId}|$refresh|$ended"
         if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c) } }
     }
     LaunchedEffect(c) { model.itemChanged.collect { id -> guarded { store.refresh(c, id) } } }
@@ -138,10 +144,21 @@ fun DetailPage(page: Page.Detail) {
             else -> {
                 val sources = shown.mediaSources.orEmpty()
                 val source = sources.firstOrNull { it.id == store.sourceId } ?: sources.firstOrNull()
-                val auto = remember(source, prefs) { Media.pickStreams(source, prefs.streamPrefs, java.util.Locale.getDefault().language, if (prefs.keepSurround) null else 2) }
+                // Tonspur wie beim Abspielen: an Lautsprecher und Kopfhoerer die Stereo-Spur, an einer Mehrkanal-Ausgabe die Mehrkanalspur
+                val channels = remember { dev.jellycloud.player.playback.DeviceInfo.audioChannels(context) }
+                val auto = remember(source, prefs, channels) {
+                    Media.pickStreams(source, prefs.streamPrefs, java.util.Locale.getDefault().language, Bitrate.trackChannels(prefs.keepSurround, channels))
+                }
                 val audioIndex = store.audioIndex ?: auto.audioIndex
                 val subtitleIndex = store.subtitleIndex ?: auto.subtitleIndex
                 val audio = source?.audios?.firstOrNull { it.index == audioIndex }
+                // Wie der Server liefern wuerde (dieselbe Planung wie beim Abspielen, ohne zu spielen); bis zur Antwort bleibt die vorige Angabe
+                val playable = (shown.isMovie || shown.isEpisode) && source != null
+                val outlookKey = if (!playable || !store.detailsReady) "" else listOf(shown.id, source?.id, audioIndex, subtitleIndex, prefs.maxBitrateMbps, prefs.allowTranscode).joinToString("|")
+                LaunchedEffect(outlookKey) {
+                    if (outlookKey.isEmpty()) return@LaunchedEffect
+                    store.loadOutlook(model, context, PlaybackPlanner.Request(shown.id, source?.id, audioIndex, subtitleIndex, resume = false))
+                }
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                     item("top") { DetailTop(shown, store, source, audio, audioIndex, subtitleIndex) }
                     if (store.detailsReady) {
@@ -164,7 +181,7 @@ fun DetailPage(page: Page.Detail) {
                         if (people.isNotEmpty()) item("cast") { CastRow(people) }
                         if (store.similar.isNotEmpty()) item("similar") { CardRow("Ähnliche Titel", store.similar) }
                         item("info") {
-                            val groups = DetailFacts.informationGroups(shown, source)
+                            val groups = DetailFacts.informationGroups(shown, source, DetailFacts.Playback(store.outlook?.kind?.method, store.outlookFailed, store.outlook?.label))
                             if (groups.isNotEmpty()) Information(groups, Modifier.padding(horizontal = layout.pad, vertical = 18.dp))
                         }
                     }
@@ -230,10 +247,14 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
             }
             val meta = metaLine(shown)
             if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
-            val tags = remember(source, audio) { if (source != null) MediaTags.source(source, audio) else MediaTags.cardTags(shown) }
+            // Wiedergabe-Tag (Apple DetailView+Header): sein Platz steht schon, bis der Server geantwortet hat; dann blendet es ein
+            val playable = (shown.isMovie || shown.isEpisode) && source != null
+            val outlook = store.outlook
+            val playback = if (playable && !store.outlookFailed) (outlook?.kind?.method ?: "DirectStream") else null
+            val tags = remember(source, audio, playback) { if (source != null) MediaTags.source(source, audio, playback) else MediaTags.cardTags(shown) }
             if (tags.isNotEmpty() || shown.userData?.played == true) {
                 MediaTagRow(tags, size = TagSize.REGULAR, surface = TagSurface.PAGE, leading = if (shown.userData?.played == true) ({ WatchedChip() }) else null,
-                    modifier = Modifier.padding(vertical = 4.dp))
+                    modifier = Modifier.padding(vertical = 4.dp), concealed = { it.kind.group == MediaTag.Group.PLAYBACK && outlook == null })
             }
             if (shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection) {
                 PrimaryButton(Format.playLabel(target, shown), {

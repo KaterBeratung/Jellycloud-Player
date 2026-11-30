@@ -254,6 +254,8 @@ data class MediaSource(
     @SerialName("SupportsTranscoding") val supportsTranscoding: Boolean? = null,
     @SerialName("TranscodingUrl") val transcodingUrl: String? = null,
     @SerialName("TranscodingSubProtocol") val transcodingSubProtocol: String? = null,
+    @SerialName("ETag") val eTag: String? = null,
+    @SerialName("LiveStreamId") val liveStreamId: String? = null,
 ) {
     val streams: List<MediaStream> get() = mediaStreams.orEmpty()
     val video: MediaStream? get() = streams.firstOrNull { it.isVideo }

@@ -9,7 +9,11 @@ import dev.jellycloud.player.BuildConfig
 import dev.jellycloud.player.core.AccountStore
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.AuthResult
+import dev.jellycloud.player.core.BandwidthMeter
+import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.HomeNetwork
+import dev.jellycloud.player.core.PlaybackLog
+import java.io.File
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.SettingsStore
@@ -24,6 +28,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -41,6 +47,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     val settings = SettingsStore(application, viewModelScope)
     val homeNetwork = HomeNetwork(application)
+    /** Bandbreite zum Server fuer "Automatisch" ueber das Internet (gilt 30 Minuten, je Server neu). */
+    val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
+    /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
+    val playbackLog = PlaybackLog(File(application.filesDir, "logs"))
     private val local = application.getSharedPreferences("jellycloud", Context.MODE_PRIVATE)
 
     private val _phase = MutableStateFlow(Phase.LAUNCHING)
@@ -72,6 +82,22 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private val _refresh = MutableStateFlow(0)
     val refresh: StateFlow<Int> = _refresh.asStateFlow()
 
+    /** Der Player wurde eben geschlossen (Apple `playbackStoppedTick`): Karten zeigen die neue Stelle sofort, vor der Antwort des Servers. */
+    data class PlaybackStop(val item: BaseItem, val seconds: Double)
+    private val _playbackStoppedTick = MutableStateFlow(0)
+    val playbackStoppedTick: StateFlow<Int> = _playbackStoppedTick.asStateFlow()
+    var lastStop: PlaybackStop? = null
+        private set
+    /** Die Meldungen des Players sind beim Server (Apple `playbackEndedTick`): Seiten lesen den Stand still nach, ohne Neuaufbau. */
+    data class PlaybackDone(val itemIds: Set<String>, val seriesIds: Set<String>)
+    private val _playbackEndedTick = MutableStateFlow(0)
+    val playbackEndedTick: StateFlow<Int> = _playbackEndedTick.asStateFlow()
+    var lastPlayback: PlaybackDone? = null
+        private set
+
+    fun playbackStopped(stop: PlaybackStop) { lastStop = stop; _playbackStoppedTick.value++ }
+    fun playbackConfirmed(done: PlaybackDone) { lastPlayback = done; _playbackEndedTick.value++ }
+
     private var quickConnectJob: Job? = null
 
     /** Die zuletzt eingegebene Serveradresse (Feld "Server" der Anmeldung). */
@@ -81,6 +107,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     init {
         viewModelScope.launch { restore() }
+        // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
+        viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
     }
 
     fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }

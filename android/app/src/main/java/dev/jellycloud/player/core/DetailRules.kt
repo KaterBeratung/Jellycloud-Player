@@ -112,7 +112,8 @@ object DetailFacts {
         return date.format(DateTimeFormatter.ofPattern(pattern, locale(lang)))
     }
 
-    data class Playback(val method: String? = null, val failed: Boolean = false)
+    /** Wie der Server liefert: method fuer das Tag, label mit Grund ("Transcoding · Datenrate auf 11 Mbit/s", `PlaybackRules.Outlook`). */
+    data class Playback(val method: String? = null, val failed: Boolean = false, val label: String? = null)
 
     fun informationGroups(item: BaseItem?, source: MediaSource? = null, playback: Playback? = null, lang: String? = null): List<Group> {
         val it = item ?: return emptyList()
@@ -141,7 +142,7 @@ object DetailFacts {
             file.add(w.container, listOfNotNull(containerName(source.container), size(source.size, lang)).joinToString(" · "))
             if (it.type in PLAYABLE) {
                 val tag = playback?.method?.let(MediaTags::playback)
-                file.add(w.playback, tag?.text ?: if (playback?.failed == true) w.failed else w.pending)
+                file.add(w.playback, playback?.label ?: tag?.text ?: if (playback?.failed == true) w.failed else w.pending)
             }
         }
         return listOf(Group(w.general, general), Group(w.languages, languages), Group(w.file, file)).filter { g -> g.rows.isNotEmpty() }

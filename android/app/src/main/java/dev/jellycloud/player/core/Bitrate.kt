@@ -248,6 +248,8 @@ class BandwidthMeter(
     suspend fun measure(quick: Boolean = false): Double? {
         current?.let { return it }
         val run = lock.withLock {
+            // Eine Messung kann eben fertig geworden sein: ihr Wert steht dann schon fest
+            current?.let { return it }
             running?.takeIf { it.isActive } ?: run {
                 val mine = epoch
                 scope.async {
@@ -284,7 +286,8 @@ class NetworkMemo<T>(private val now: () -> Long = System::currentTimeMillis, pr
     suspend fun get(signature: String, run: suspend () -> T): T {
         val task = lock.withLock {
             entry?.let { (sig, value, at) -> if (sig == signature && now() - at < ttlMs) return value }
-            running?.takeIf { it.first == signature && it.second.isActive }?.second ?: scope.async { run() }.also { running = signature to it }
+            // Auch eine eben fertig gewordene Pruefung zaehlt (ihr Ergebnis ist nur noch nicht eingetragen); eine gescheiterte nicht
+            running?.takeIf { it.first == signature && !it.second.isCancelled }?.second ?: scope.async { run() }.also { running = signature to it }
         }
         val value = try { task.await() } catch (e: Exception) {
             lock.withLock { if (running?.second === task) running = null }

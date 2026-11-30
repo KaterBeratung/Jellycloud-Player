@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.app.PlayRequest
+import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalLayout
@@ -48,52 +51,32 @@ internal val Muted = Color(0xffa1a1a8)
 /** Die eine Activity der Oberflaeche (dazu die PlayerActivity aus dem Modul android/player). Kanten bis zum Rand, Systemleisten durchsichtig. */
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
-    private val refresh = mutableIntStateOf(0)
-    private var playerLaunched = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        playerLaunched = savedInstanceState?.getBoolean("playerLaunched") ?: false
         setContent {
             RootView(model) {
-                MainShell { entry -> AppPage(entry, refresh.intValue) { session, title -> playerLaunched = true; NativePlayback.start(this, session, title) } }
+                MainShell { entry -> AppPage(entry) { request -> PlaybackHost.start(this, model, request) } }
             }
         }
     }
-
-    override fun onResume() {
-        super.onResume()
-        if (playerLaunched) {
-            playerLaunched = false
-            NativePlayback.afterReports { if (!isDestroyed && !isFinishing) refresh.intValue++ }
-        }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("playerLaunched", playerLaunched)
-        super.onSaveInstanceState(outState)
-    }
 }
 
-/** Die Seiten der App. Bis K5 bis K9 sie ersetzen, zeigen Start, Filme, Serien, Suche und Details die Seiten der Testfassung. */
+/** Die Seiten der App. Bis K9 sie ersetzt, zeigt die Suche die Seite der Testfassung. */
 @Composable
-private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) {
+private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val account by model.account.collectAsState()
     val client by model.client.collectAsState()
+    // Nach einer Wiedergabe lesen auch die Seiten der Testfassung neu
+    val refresh by model.playbackEndedTick.collectAsState()
     val a = account ?: return
     val session = remember(a.id, a.token) { Session(a.url, a.userId, a.token, a.displayName, a.deviceId) }
     val open: (Title) -> Unit = { t -> nav.push(Page.Detail(t.id, t.name)) }
-    val legacyPlay: (Title) -> Unit = { play(session, it) }
     val cache = retained("art") { ArtCache() }
-    // Wiedergabe ueber die Huelle der Testfassung, bis K8 sie ersetzt
-    val playItem: (dev.jellycloud.player.app.PlayRequest) -> Unit = { req -> val item = req.item
-        play(session, Title(item.id, item.name.orEmpty(), item.type.orEmpty(), item.imageTags?.primary.orEmpty(), item.overview.orEmpty(),
-            (if (req.fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L)) / 10_000, (item.runTimeTicks ?: 0L) / 10_000))
-    }
-    CompositionLocalProvider(LocalArtwork provides cache, dev.jellycloud.player.app.LocalPlayItem provides playItem) {
+    CompositionLocalProvider(LocalArtwork provides cache, LocalPlayItem provides play) {
         when (val page = entry.page) {
             is Page.Root -> when (page.tab) {
                 MainTab.HOME -> dev.jellycloud.player.ui.home.HomePage()

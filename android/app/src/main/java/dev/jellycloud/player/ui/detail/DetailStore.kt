@@ -3,13 +3,19 @@ package dev.jellycloud.player.ui.detail
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.content.Context
+import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.PlaybackPlanner
+import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeasonChoice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 // Was die Detailseite laedt (Vorlage: DetailView+Loading.swift der Apple-App): der Eintrag mit allen Angaben, bei Serien Staffeln, naechste Folge und
 // die Folgen der gezeigten Staffel, bei Kollektionen ihre Titel, bei Filmen und Folgen aehnliche Titel. Erst wenn alles da ist (oder das Laden
@@ -40,6 +46,33 @@ class DetailStore(val id: String) {
     var audioIndex by mutableStateOf<Int?>(null)
     var subtitleIndex by mutableStateOf<Int?>(null)
     var loadedKey: String? = null
+    /** Wie der Server die gewaehlte Fassung liefern wuerde (Zeile "Wiedergabe", Wiedergabe-Tag); null: noch keine Antwort. */
+    var outlook by mutableStateOf<PlaybackRules.Outlook?>(null)
+        private set
+    var outlookFailed by mutableStateOf(false)
+        private set
+
+    /**
+     * Fragt den Server, ob er direkt liefert oder umsetzt: dieselbe Planung wie beim Abspielen (Grenze des Servers, "Automatisch" nach der
+     * gemessenen Bandbreite), ohne zu spielen. Bis zur Antwort bleibt die vorige Angabe stehen (Wechsel der Tonspur): kein Flackern.
+     */
+    suspend fun loadOutlook(model: AppModel, context: Context, request: PlaybackPlanner.Request) {
+        val client = model.client.value ?: return
+        val result = try {
+            val device = PlaybackHost.device(context.applicationContext)
+            PlaybackPlanner.plan(client, request, model.prefs.value, device, java.util.Locale.getDefault().language,
+                network = { withTimeoutOrNull(8_000) { model.homeNetwork.limits(client) } }, measure = { model.bandwidth.measure(quick = true) }).outlook
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) model.sessionExpired(client)
+            null
+        } catch (_: Exception) {
+            null
+        }
+        outlookFailed = result == null
+        outlook = result
+    }
 
     /** Wirft nur bei 401. */
     suspend fun load(client: JellyfinClient) {

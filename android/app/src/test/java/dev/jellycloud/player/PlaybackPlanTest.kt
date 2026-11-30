@@ -1,49 +1,136 @@
 package dev.jellycloud.player
 
-import okhttp3.mockwebserver.MockWebServer
+import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.Bitrate
+import dev.jellycloud.player.core.JellyJson
+import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.PlaybackPlanner
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import okhttp3.mockwebserver.MockResponse
-import org.json.JSONObject
-import org.junit.*
-import org.junit.Assert.*
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
+/**
+ * Der Planer gegen einen nachgebauten Server: was er anfragt (Obergrenze, Spuren, Rueckfall, Aufloesung beim Neukodieren) und was der Player bekommt
+ * (Stelle, Adresse ohne Token, Kennung der Wiedergabe). Uebernimmt die Faelle der frueheren PlaybackPlanTest der Testfassung.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
 class PlaybackPlanTest {
     private lateinit var server: MockWebServer
-    private lateinit var planner: PlaybackPlanner
-    private fun respond(json: String) = server.enqueue(MockResponse().setBody(json))
-    private val item = PlaybackTitle("film1", "Polarlicht", "Movie", 90000L)
+    private lateinit var client: JellyfinClient
+    private val id = "0123456789abcdef0123456789abcdef"
+
     @Before fun start() {
         server = MockWebServer()
         server.start()
-        planner = PlaybackPlanner(Session(server.url("/jellyfin").toString(), "u", "demo", "Demo", "device1"))
+        client = JellyfinClient(server.url("/jellyfin").toString(), "demo", "u1", "device1")
     }
+
     @After fun stop() = server.shutdown()
 
-    @Test fun directPlayResumesLocalTimelineAndPreservesReportIdentity() {
-        respond("""{"PlaySessionId":"report-1","MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
-        val plan = planner.plan(RuntimeEnvironment.getApplication(), item, 21000L, null, null, false, false, null)
-        assertEquals("DirectPlay", plan.getString("method"))
-        assertEquals(21000L, plan.getLong("startMs"))
-        assertEquals("report-1", plan.getString("playSessionId"))
-        assertTrue(plan.getString("url")!!.contains("/jellyfin/Videos/film1/stream?"))
-        assertTrue(JSONObject(server.takeRequest().body.readUtf8()).getBoolean("EnableDirectPlay"))
+    private fun respond(json: String) = server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(json))
+    private fun item(sources: String, positionTicks: Long = 0) =
+        respond("""{"Items":[{"Id":"$id","Name":"Polarlicht","Type":"Movie","RunTimeTicks":54000000000,"UserData":{"PlaybackPositionTicks":$positionTicks},"MediaSources":$sources}]}""")
+
+    /** Die Anfragen an PlaybackInfo (die erste Anfrage holt den Eintrag). */
+    private fun playbackInfoBodies(n: Int): List<JsonObject> {
+        server.takeRequest() // Eintrag
+        return (1..n).map { JellyJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject }
     }
 
-    @Test fun transcodingFallbackKeepsTheRequestedPositionAndTrack() {
-        respond("""{"PlaySessionId":"report-2","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"TranscodingUrl":"/Videos/film1/master.m3u8?api_key=demo","MediaStreams":[]}]}""")
-        val plan = planner.plan(RuntimeEnvironment.getApplication(), item, 37000L, 2, -1, true, true, "source1")
-        assertEquals("Transcode", plan.getString("method"))
-        assertTrue(plan.getBoolean("hls"))
-        assertEquals(37000L, plan.getLong("startMs"))
-        assertFalse(plan.getString("url")!!.contains("api_key"))
-        val request = JSONObject(server.takeRequest().body.readUtf8())
-        assertFalse(request.getBoolean("EnableDirectPlay"))
-        assertEquals(2, request.getInt("AudioStreamIndex"))
-        assertEquals(-1, request.getInt("SubtitleStreamIndex"))
+    private fun plan(request: PlaybackPlanner.Request, force: Boolean = false, network: Bitrate.Network? = null, prefs: AppPrefs = AppPrefs()) = runBlocking {
+        PlaybackPlanner.plan(client, request, prefs, PlaybackPlanner.Device(), "de", network = { network }, measure = { null }, forceTranscode = force)
+    }
+
+    @Test fun directPlayAnDerGemerktenStelle() {
+        item("""[{"Id":"source1","Bitrate":12000000,"SupportsDirectPlay":true,"MediaStreams":[]}]""", positionTicks = 210_000_000)
+        respond("""{"PlaySessionId":"report-1","MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
+        val p = plan(PlaybackPlanner.Request(id))
+        assertEquals("DirectPlay", p.method)
+        assertEquals(21_000L, p.startMs)
+        assertEquals("report-1", p.resolved.playSessionId)
+        assertTrue(p.resolved.url, p.resolved.url.contains("/jellyfin/Videos/$id/stream?"))
+        val body = playbackInfoBodies(1).single()
+        assertEquals("true", body["EnableDirectPlay"]!!.jsonPrimitive.content)
+        // Immer eine Obergrenze, nie unter der Datei: ohne Angabe nimmt Jellyfin 8 Mbit/s
+        assertTrue(body["MaxStreamingBitrate"]!!.jsonPrimitive.long >= Bitrate.UNLIMITED_FLOOR)
+        assertEquals(0L, body["StartTimeTicks"]!!.jsonPrimitive.long)
+        assertEquals("source1", body["MediaSourceId"]!!.jsonPrimitive.content)
+        // "Von vorn"
+        item("""[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]""", positionTicks = 210_000_000)
+        respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
+        assertEquals(0L, plan(PlaybackPlanner.Request(id, resume = false)).startMs)
+    }
+
+    @Test fun rueckfallBehaeltStelleUndSpur() {
+        item("""[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]""")
+        respond("""{"PlaySessionId":"report-2","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"TranscodingUrl":"/Videos/$id/master.m3u8?api_key=demo","MediaStreams":[]}]}""")
+        val p = plan(PlaybackPlanner.Request(id, mediaSourceId = "source1", audioIndex = 2, subtitleIndex = -1, startMs = 37_000), force = true)
+        assertEquals("Transcode", p.method)
+        assertTrue(p.hls)
+        assertEquals(37_000L, p.startMs)
+        assertFalse(p.resolved.url, p.resolved.url.contains("api_key"))
+        val body = playbackInfoBodies(1).single()
+        assertEquals("false", body["EnableDirectPlay"]!!.jsonPrimitive.content)
+        assertEquals(2, body["AudioStreamIndex"]!!.jsonPrimitive.content.toInt())
+        assertEquals(-1, body["SubtitleStreamIndex"]!!.jsonPrimitive.content.toInt())
+        // Rueckfall nach einem Fehler des Decoders: nur H.264 und AAC
+        val hls = body["DeviceProfile"]!!.jsonObject["TranscodingProfiles"]!!.jsonArray[0].jsonObject
+        assertEquals("h264", hls["VideoCodec"]!!.jsonPrimitive.content)
+        assertEquals("aac", hls["AudioCodec"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun grenzeDesServersUeberDasInternet() {
+        item("""[{"Id":"source1","Bitrate":52000000,"SupportsDirectPlay":true,"MediaStreams":[]}]""")
+        respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
+        val p = plan(PlaybackPlanner.Request(id), network = Bitrate.Network(home = false, limitBps = 15_000_000))
+        assertEquals(15_000_000L, p.bitrate.ceiling)
+        assertFalse(p.home)
+        assertEquals(15_000_000L, playbackInfoBodies(1).single()["MaxStreamingBitrate"]!!.jsonPrimitive.long)
+    }
+
+    @Test fun neukodierenWegenDerDatenrateFragtPassendeAufloesung() {
+        val video = """{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160,"RealFrameRate":60,"BitRate":62960000}"""
+        item("""[{"Id":"source1","Bitrate":63000000,"SupportsDirectPlay":true,"MediaStreams":[$video]}]""")
+        respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":[$video],
+            "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&VideoBitrate=7360000&TranscodeReasons=ContainerBitrateExceedsLimit"}]}""")
+        respond("""{"PlaySessionId":"p3","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":[$video],
+            "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&VideoBitrate=7360000&MaxHeight=1080&TranscodeReasons=ContainerBitrateExceedsLimit"}]}""")
+        val p = plan(PlaybackPlanner.Request(id), network = Bitrate.Network(home = false, limitBps = 8_000_000))
+        assertEquals(1080, p.limits?.height)
+        assertEquals(30, p.limits?.framerate)
+        assertEquals("p3", p.resolved.playSessionId)
+        val (firstAsk, secondAsk) = playbackInfoBodies(2)
+        fun general(b: JsonObject) = b["DeviceProfile"]!!.jsonObject["CodecProfiles"]!!.jsonArray.map { it.jsonObject }.lastOrNull { it["Codec"] == null }
+        assertNull(general(firstAsk))
+        val conds = general(secondAsk)!!["Conditions"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("Height" to "1080", "VideoFramerate" to "30"), conds.map { it["Property"]!!.jsonPrimitive.content to it["Value"]!!.jsonPrimitive.content })
+        assertEquals("Transcoding · Datenrate auf 7 Mbit/s", p.outlook.label)
+    }
+
+    @Test fun stereoAusgabeWaehltDieStereoSpur() {
+        val streams = """[{"Index":0,"Type":"Video","Codec":"h264"},
+            {"Index":1,"Type":"Audio","Codec":"truehd","Channels":8,"Language":"ger","IsDefault":true},
+            {"Index":2,"Type":"Audio","Codec":"aac","Channels":2,"Language":"ger"}]"""
+        item("""[{"Id":"source1","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":$streams}]""")
+        respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":$streams}]}""")
+        val p = plan(PlaybackPlanner.Request(id), prefs = AppPrefs(audioLanguage = "de"))
+        assertEquals(2, p.audio?.index)
+        assertEquals(2, playbackInfoBodies(1).single()["AudioStreamIndex"]!!.jsonPrimitive.content.toInt())
     }
 }

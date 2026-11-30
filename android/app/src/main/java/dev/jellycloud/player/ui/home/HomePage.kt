@@ -113,7 +113,9 @@ fun HomePage() {
     val prefs by model.prefs.collectAsState()
     val account by model.account.collectAsState()
     val refresh by model.refresh.collectAsState()
-    val store = retained("home") { HomeStore() }
+    val ended by model.playbackEndedTick.collectAsState()
+    val stopped by model.playbackStoppedTick.collectAsState()
+    val store = retained("home") { HomeStore().also { it.seenStop = model.playbackStoppedTick.value } }
     val scope = rememberCoroutineScope()
     val profile = account?.id
     val c = client ?: return
@@ -121,10 +123,18 @@ fun HomePage() {
     suspend fun reload() {
         try { store.load(c, prefs, profile) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
-    // Geladen wird beim ersten Erscheinen, bei einem anderen Profil und beim Aktualisieren, nicht bei jeder Rueckkehr von einer Unterseite
+    // Geladen wird beim ersten Erscheinen, bei einem anderen Profil, beim Aktualisieren und wenn der Server das Ende einer Wiedergabe bestaetigt
+    // hat (still: die Reihen bleiben stehen, bis die neuen da sind), nicht bei jeder Rueckkehr von einer Unterseite
     val pulling = retained("pulling") { androidx.compose.runtime.mutableStateOf(false) }
-    LaunchedEffect(c, refresh) {
-        val key = c.baseUrl + "|" + c.userId + "|" + refresh
+    // Der Player wurde geschlossen: die neue Stelle sofort, vor der Antwort des Servers (Apple `applyLocalStop`)
+    LaunchedEffect(stopped) {
+        if (store.seenStop != stopped) {
+            store.seenStop = stopped
+            model.lastStop?.let { store.applyLocalStop(it.item, it.seconds) }
+        }
+    }
+    LaunchedEffect(c, refresh, ended) {
+        val key = c.baseUrl + "|" + c.userId + "|" + refresh + "|" + ended
         if (store.loadedKey != key) {
             store.loadedKey = key
             reload()

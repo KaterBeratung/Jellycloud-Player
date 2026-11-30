@@ -31,6 +31,8 @@ class LibraryStore(initial: Libraries.Query) {
     private var generation = 0
     /** Fuer welchen Stand des Aktualisierens zuletzt geladen wurde (kein Neuladen bei jeder Rueckkehr). */
     var loadedKey: String? = null
+    /** Das zuletzt eingearbeitete Ende einer Wiedergabe (`AppModel.playbackEndedTick`); null: die Seite ist neu. */
+    var seenEnded: Int? = null
 
     val canLoadMore: Boolean get() = hasLoaded && items.size < total && error == null
 

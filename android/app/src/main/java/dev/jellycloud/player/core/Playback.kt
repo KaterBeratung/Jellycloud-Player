@@ -1,0 +1,506 @@
+package dev.jellycloud.player.core
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URLDecoder
+import java.net.URLEncoder
+import kotlin.math.roundToInt
+
+// Wiedergabe ohne Android. DeviceProfile: Port von src/shared/android-profile.js (mit dessen Testfaellen). PlaybackRules: Adresse und Untertitel aus
+// PlaybackInfo (resolvePlayback in mobile/host-capacitor.js, Token nie in der Adresse), wie der Server liefert und warum (PlaybackPlan.outlook der
+// Apple-App), kleinere Aufloesung beim Neukodieren wegen der Datenrate (PlaybackPlanner.fittingLimits/copiesVideo) und Stueckelaenge ohne winzigen
+// Rest (avoidingTinyLastSegment), Regeln fuer Ueberspringen aus src/shared/player-rules.js. PlaybackPlanner: der Plan fuer den Player wie plan() in
+// mobile/host-capacitor.js, mit der Obergrenze aus `Bitrate.planBitrate`.
+
+class PlaybackProblem(message: String) : Exception(message)
+
+object DeviceProfile {
+    data class VideoCaps(val maxWidth: Int = 0, val maxHeight: Int = 0, val tenBit: Boolean = false, val hardware: Boolean = true)
+    /** Was das Geraet abspielt (DeviceCodecs.read): Decoder je Bildformat, Ton mit Decoder oder Durchleitung, Dolby Vision. */
+    data class Caps(
+        val video: Map<String, VideoCaps>,
+        val audio: Set<String> = emptySet(),
+        val passthrough: Set<String> = emptySet(),
+        val dolbyVision: Boolean = false,
+    )
+
+    /** Container, die Media3 selbst oeffnet. */
+    const val CONTAINERS = "mp4,m4v,mov,mkv,webm,ts,mpegts,avi"
+    private val BASE_AUDIO = listOf("aac", "mp3", "opus", "flac", "vorbis")
+    private val OPTIONAL_AUDIO = listOf("ac3", "eac3", "dts", "truehd", "mp2")
+    /** Ohne Angaben des Geraets: was jedes Android-Handy ab Version 5 kann. */
+    val FALLBACK = Caps(mapOf("h264" to VideoCaps(), "hevc" to VideoCaps(tenBit = true), "vp8" to VideoCaps(), "vp9" to VideoCaps()))
+    private val TEXT_SUBS = listOf("srt", "subrip", "vtt", "webvtt", "ass", "ssa")
+    private val EMBED_SUBS = TEXT_SUBS + listOf("mov_text", "pgssub", "pgs", "dvdsub", "dvbsub")
+    private val VIDEO_KEYS = listOf("h264" to "h264", "hevc" to "hevc", "vp9" to "vp9", "vp8" to "vp8", "av1" to "av1", "mpeg2" to "mpeg2video", "mpeg4" to "mpeg4")
+
+    /** Antwort von DeviceCodecs in fester Form; ohne brauchbare Antwort (kein H.264) die Annahme FALLBACK. */
+    fun caps(raw: JsonElement?): Caps {
+        val o = raw as? JsonObject ?: return FALLBACK
+        val video = o["video"] as? JsonObject ?: return FALLBACK
+        if (video["h264"] !is JsonObject) return FALLBACK
+        fun prim(e: JsonElement?) = (e as? JsonPrimitive)?.takeIf { !it.isString }
+        fun JsonObject.size(k: String) = prim(this[k])?.doubleOrNull?.takeIf { it.isFinite() && it > 0 }?.roundToInt() ?: 0
+        fun JsonObject.flag(k: String) = prim(this[k])?.booleanOrNull
+        fun flags(e: JsonElement?) = (e as? JsonObject)?.filter { (_, v) -> prim(v)?.booleanOrNull == true }?.keys ?: emptySet()
+        val v = video.mapNotNull { (k, e) -> (e as? JsonObject)?.let { k to VideoCaps(it.size("maxWidth"), it.size("maxHeight"), it.flag("tenBit") == true, it.flag("hardware") != false) } }.toMap()
+        return Caps(v, flags(o["audio"]), flags(o["passthrough"]), prim(o["dolbyVision"])?.booleanOrNull == true)
+    }
+
+    private fun normalize(caps: Caps?): Caps = if (caps == null || "h264" !in caps.video) FALLBACK else caps
+
+    /** Bildformate, die unveraendert laufen; AV1 nur mit Decoder in der Hardware. */
+    fun videoCodecs(caps: Caps?): List<String> {
+        val c = normalize(caps)
+        return VIDEO_KEYS.filter { (k, _) -> c.video[k]?.let { k != "av1" || it.hardware } == true }.map { it.second }
+    }
+
+    fun audioCodecs(caps: Caps?): List<String> {
+        val c = normalize(caps)
+        return BASE_AUDIO + OPTIONAL_AUDIO.filter { it in c.audio || it in c.passthrough }
+    }
+
+    private fun codecProfiles(c: Caps, codecs: List<String>): List<JsonObject> = codecs.mapNotNull { codec ->
+        val v = c.video[if (codec == "mpeg2video") "mpeg2" else codec] ?: return@mapNotNull null
+        val conditions = buildJsonArray {
+            fun cond(kind: String, property: String, value: String) = addJsonObject {
+                put("Condition", kind); put("Property", property); put("Value", value); put("IsRequired", false)
+            }
+            if (v.maxWidth > 0) cond("LessThanEqual", "Width", "${v.maxWidth}")
+            if (v.maxHeight > 0) cond("LessThanEqual", "Height", "${v.maxHeight}")
+            // H.264 mit 10 Bit kann kein Android-Decoder; HEVC, VP9 und AV1 nur mit Main-10- bzw. Profil-2-Unterstuetzung
+            if (codec == "h264" || (codec in listOf("hevc", "vp9", "av1") && !v.tenBit)) cond("LessThanEqual", "VideoBitDepth", "8")
+            // Dolby Vision ohne Basis (Profil 5) zeigt ohne DV-Decoder falsche Farben
+            if (codec in listOf("hevc", "av1") && !c.dolbyVision) cond("NotEquals", "VideoRangeType", "DOVI")
+        }
+        if (conditions.isEmpty()) null else buildJsonObject { put("Type", "Video"); put("Codec", codec); put("Conditions", conditions) }
+    }
+
+    /**
+     * Das Geraeteprofil. maxBitrate: Obergrenze der Anfrage (`Bitrate.planBitrate`, immer eine Zahl); staticFloor: so hoch mindestens fuer
+     * unveraenderte Dateien; audioChannels: Kanaele beim Umwandeln des Tons; fallback: Rueckfall nach einem Fehler des Decoders (nur H.264 und AAC);
+     * maxHeight/maxFramerate: Grenzen beim Neukodieren wegen der Datenrate (`PlaybackRules.fittingLimits`, Pflicht fuer den Server).
+     */
+    fun build(
+        maxBitrate: Long, audioChannels: Int = 6, caps: Caps? = null, staticFloor: Long = 0, fallback: Boolean = false,
+        maxHeight: Int? = null, maxFramerate: Int? = null,
+    ): JsonObject {
+        val c = normalize(caps)
+        val video = videoCodecs(c)
+        val audio = audioCodecs(c)
+        val hlsVideo = if (c.video["hevc"] != null && !fallback) "hevc,h264" else "h264"
+        val hlsAudio = if (fallback) "aac" else (listOf("aac", "mp3") + listOf("ac3", "eac3").filter { it in audio }).joinToString(",")
+        return buildJsonObject {
+            put("Name", "Jellycloud Player (Android, Media3)")
+            put("MaxStreamingBitrate", maxBitrate)
+            put("MaxStaticBitrate", maxOf(maxOf(0L, staticFloor), maxOf(0L, maxBitrate)))
+            put("MusicStreamingTranscodingBitrate", 384_000)
+            putJsonArray("DirectPlayProfiles") {
+                addJsonObject { put("Type", "Video"); put("Container", CONTAINERS); put("VideoCodec", video.joinToString(",")); put("AudioCodec", audio.joinToString(",")) }
+            }
+            putJsonArray("TranscodingProfiles") {
+                addJsonObject {
+                    put("Type", "Video"); put("Container", "ts"); put("Protocol", "hls"); put("Context", "Streaming")
+                    put("VideoCodec", hlsVideo); put("AudioCodec", hlsAudio); put("MaxAudioChannels", "$audioChannels")
+                    put("MinSegments", 1); put("BreakOnNonKeyFrames", true); put("EnableSubtitlesInManifest", false)
+                }
+            }
+            putJsonArray("ContainerProfiles") {}
+            putJsonArray("CodecProfiles") {
+                codecProfiles(c, video).forEach { add(it) }
+                if (maxHeight != null || maxFramerate != null) addJsonObject {
+                    put("Type", "Video")
+                    putJsonArray("Conditions") {
+                        if (maxHeight != null) addJsonObject { put("Condition", "LessThanEqual"); put("Property", "Height"); put("Value", "$maxHeight"); put("IsRequired", true) }
+                        if (maxFramerate != null) addJsonObject { put("Condition", "LessThanEqual"); put("Property", "VideoFramerate"); put("Value", "$maxFramerate"); put("IsRequired", true) }
+                    }
+                }
+            }
+            putJsonArray("ResponseProfiles") {}
+            putJsonArray("SubtitleProfiles") {
+                TEXT_SUBS.forEach { f -> addJsonObject { put("Format", f); put("Method", "External") } }
+                EMBED_SUBS.forEach { f -> addJsonObject { put("Format", f); put("Method", "Embed") } }
+            }
+        }
+    }
+}
+
+object PlaybackRules {
+    /** Abschnitte, die der Server liefert, und die Wartezeiten (src/shared/player-rules.js). */
+    val SEGMENT_TYPES = listOf("Intro", "Outro", "Recap", "Preview")
+    val SKIP_DELAYS = listOf(0, 3, 5, 8, 10)
+    const val DEFAULT_SKIP_DELAY = 5
+    const val COUNTDOWN_S = 5
+    const val CREDITS_COUNTDOWN_S = 10
+    val VIDEO_FORMATS = listOf("auto", "fit", "fill", "stretch")
+    const val AUTO_FILL_TOLERANCE = 0.12f
+    private val SKIP_MODES = mapOf("Intro" to listOf("button", "auto", "off"), "Outro" to listOf("button", "auto", "off"), "Recap" to listOf("auto", "off"), "Preview" to listOf("auto", "off"))
+    private val DEFAULT_MODES = mapOf("Intro" to "button", "Outro" to "button", "Recap" to "off", "Preview" to "off")
+
+    /** 'button' | 'auto' | 'off'; Unbekanntes (auch "Knopf" bei Rueckblick und Vorschau, die keinen haben) faellt auf den Standard der Art. */
+    fun skipMode(prefs: AppPrefs, type: String): String {
+        val allowed = SKIP_MODES[type] ?: return "off"
+        val v = prefs.skipMode(type)
+        return if (v in allowed) v else DEFAULT_MODES.getValue(type)
+    }
+
+    fun skipDelay(prefs: AppPrefs): Int = if (prefs.skipDelay in SKIP_DELAYS) prefs.skipDelay else DEFAULT_SKIP_DELAY
+
+    fun videoFormat(value: String?): String = if (value in VIDEO_FORMATS) value!! else "auto"
+
+    // ---------- Adressen ----------
+
+    /** Parameter einer Adresse (auch einer relativen), Namen klein geschrieben; der erste gewinnt. */
+    fun query(url: String?): Map<String, String> {
+        val q = url.orEmpty().substringAfter('?', "").substringBefore('#')
+        val out = linkedMapOf<String, String>()
+        for (part in q.split('&')) {
+            if (part.isEmpty()) continue
+            val i = part.indexOf('=')
+            val key = decode(if (i < 0) part else part.substring(0, i)).lowercase()
+            if (key !in out) out[key] = if (i < 0) "" else decode(part.substring(i + 1))
+        }
+        return out
+    }
+
+    private fun decode(s: String) = try { URLDecoder.decode(s, "UTF-8") } catch (_: IllegalArgumentException) { s }
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    /**
+     * Eine Adresse des Servers als vollstaendige Adresse ohne Token (Media3 sendet es im Kopf). Relative Adressen haengen an der Serveradresse; eine,
+     * die schon mit dem Pfad des Servers beginnt, bekommt ihn nicht doppelt. Liegt sie bei einem anderen Rechner, gibt es sie nicht (sonst ginge das
+     * Token dorthin).
+     */
+    fun absolute(base: String, rel: String): String {
+        val root = base.trimEnd('/').toHttpUrlOrNull() ?: throw PlaybackProblem("Die Serveradresse ist ungültig.")
+        val origin = "${root.scheme}://${root.host}" + (if (root.port != okhttp3.HttpUrl.defaultPort(root.scheme)) ":${root.port}" else "")
+        val prefix = root.encodedPath.trimEnd('/')
+        val full = when {
+            Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(rel) -> rel
+            rel.startsWith("//") -> "${root.scheme}:$rel" // ohne Schema: ein anderer Rechner (wird unten abgewiesen)
+            prefix.isNotEmpty() && rel.startsWith("$prefix/") -> origin + rel
+            else -> base.trimEnd('/') + (if (rel.startsWith("/")) "" else "/") + rel
+        }
+        val u = full.toHttpUrlOrNull() ?: throw PlaybackProblem("Die Stream-Adresse ist ungültig.")
+        if (u.scheme != root.scheme || u.host != root.host || u.port != root.port || u.username.isNotEmpty() || u.password.isNotEmpty()) {
+            throw PlaybackProblem("Der Stream liegt außerhalb des angemeldeten Servers.")
+        }
+        return Bitrate.withoutAccessToken(full)!!
+    }
+
+    fun subtitleMime(url: String): String = when {
+        Regex("\\.vtt(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url) -> "text/vtt"
+        Regex("\\.(ass|ssa)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url) -> "text/x-ssa"
+        else -> "application/x-subrip"
+    }
+
+    data class ExternalSubtitle(val index: Int, val url: String, val title: String, val lang: String) {
+        val mime: String get() = subtitleMime(url)
+    }
+
+    /** direct: die Datei laeuft, wie sie ist (Direct Play); hls: der Server baut den Strom (Umverpacken oder Neukodieren). */
+    data class Resolved(
+        val url: String, val direct: Boolean, val hls: Boolean, val source: MediaSource, val playSessionId: String?, val mediaSourceId: String?,
+        val external: List<ExternalSubtitle>,
+    )
+
+    fun errorText(code: String?): String = when (code) {
+        "NotAllowed" -> "Für diesen Titel fehlt die Wiedergabeberechtigung."
+        "RateLimitExceeded" -> "Der Server lässt zurzeit keinen weiteren Stream zu."
+        else -> "Der Server hat keinen kompatiblen Stream angeboten."
+    }
+
+    /** Adresse und Untertitel aus der Antwort auf PlaybackInfo. */
+    fun resolve(info: PlaybackInfoResponse, base: String, itemId: String, mediaSourceId: String?, deviceId: String, forceTranscode: Boolean): Resolved {
+        val source = info.mediaSources.firstOrNull { it.id == mediaSourceId } ?: info.mediaSources.firstOrNull() ?: throw PlaybackProblem(errorText(info.errorCode))
+        val sourceId = source.id ?: mediaSourceId ?: itemId
+        fun static(): String {
+            val q = mutableListOf("static=true", "mediaSourceId=${enc(sourceId)}", "deviceId=${enc(deviceId)}")
+            info.playSessionId?.takeIf { it.isNotEmpty() }?.let { q += "playSessionId=${enc(it)}" }
+            source.eTag?.takeIf { it.isNotEmpty() }?.let { q += "tag=${enc(it)}" }
+            source.liveStreamId?.takeIf { it.isNotEmpty() }?.let { q += "liveStreamId=${enc(it)}" }
+            return absolute(base, "/Videos/${enc(itemId)}/stream?" + q.joinToString("&"))
+        }
+        val transcoding = source.transcodingUrl?.takeIf { it.isNotBlank() }
+        val (url, direct, hls) = when {
+            source.supportsDirectPlay == true && !forceTranscode -> Triple(static(), true, false)
+            transcoding != null -> Triple(absolute(base, transcoding), false, true)
+            source.supportsDirectStream == true -> Triple(static(), false, false)
+            else -> throw PlaybackProblem("Der Server kann diese Datei für dieses Gerät nicht abspielen.")
+        }
+        // Untertitel als eigene Datei: bei HLS alle, die der Server so liefert (im Strom stehen keine), sonst die neben der Datei
+        val external = source.streams.filter { s ->
+            s.isSubtitle && !s.deliveryUrl.isNullOrBlank() && (hls || s.isExternal == true) &&
+                (s.deliveryMethod == "External" || (s.deliveryMethod.isNullOrEmpty() && s.isExternal == true))
+        }.mapNotNull { s ->
+            val address = runCatching { absolute(base, s.deliveryUrl!!) }.getOrNull() ?: return@mapNotNull null
+            ExternalSubtitle(s.index, address, s.displayTitle ?: s.title ?: s.language ?: "Extern", s.language.orEmpty())
+        }
+        return Resolved(url, direct, hls, source, info.playSessionId, source.id ?: mediaSourceId, external)
+    }
+
+    // ---------- Wie der Server liefert ----------
+
+    private val AGAINST_VIDEO = listOf("Video", "RefFrames", "Anamorphic", "Interlaced")
+    private fun reasons(q: Map<String, String>) = q["transcodereasons"].orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Kopiert der Server das Bild, obwohl er die Datenrate nennt? Ja, wenn nur die Datei als Ganzes ueber der Grenze liegt und das Bild unter sein Ziel passt. */
+    fun copiesVideo(source: MediaSource, reasons: List<String>, videoTarget: Double?): Boolean {
+        if (videoTarget == null || videoTarget <= 0) return false
+        val rate = source.video?.bitRate ?: return false
+        return reasons.none { r -> AGAINST_VIDEO.any { r.startsWith(it) } } && rate.toDouble() <= videoTarget
+    }
+
+    data class Limits(val height: Int?, val framerate: Int?)
+
+    /**
+     * Muss der Server das Bild wegen der Datenrate neu kodieren: bis 4,5 Mbit/s 720p, bis 10 Mbit/s 1080p (und hoechstens 30 Bilder je Sekunde), bis
+     * 20 Mbit/s 1440p. Sonst, und wenn er das Bild kopiert, null.
+     */
+    fun fittingLimits(source: MediaSource): Limits? {
+        val q = query(source.transcodingUrl ?: return null)
+        val reasons = reasons(q)
+        if (reasons.none { it.contains("Bitrate", ignoreCase = true) }) return null
+        val video = q["videobitrate"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: return null
+        if (copiesVideo(source, reasons, video)) return null
+        val mbps = video / 1_000_000
+        val stream = source.video
+        val target = when { mbps < 4.5 -> 720; mbps < 10 -> 1080; mbps < 20 -> 1440; else -> null }
+        val height = target?.takeIf { (stream?.height ?: 0) > it }
+        val fps = stream?.realFrameRate ?: stream?.averageFrameRate ?: 0.0
+        val framerate = if (mbps < 10 && fps > 31) 30 else null
+        return if (height == null && framerate == null) null else Limits(height, framerate)
+    }
+
+    /**
+     * Jellyfin teilt die Laufzeit in Stuecke von 3 s (Neukodieren) bzw. 6 s (Umverpacken); ist der Rest kuerzer als ein Bild, erzeugt ffmpeg das
+     * letzte Stueck nie, und der Server startet beim Nachfragen neu. Dann eine Stueckelaenge ohne solchen Rest.
+     */
+    fun avoidingTinyLastSegment(url: String, runtime: Double?): String {
+        if (runtime == null || runtime <= 0 || !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true) || "segmentlength" in query(url)) return url
+        fun tinyRest(length: Double): Boolean { val rest = runtime % length; return rest > 0.0005 && rest < 0.25 }
+        if (!tinyRest(3.0) && !tinyRest(6.0)) return url
+        val length = listOf(4, 5, 2).firstOrNull { !tinyRest(it.toDouble()) } ?: return url
+        val hash = url.indexOf('#')
+        val (head, tail) = if (hash < 0) url to "" else url.substring(0, hash) to url.substring(hash)
+        return head + (if ('?' in head) "&" else "?") + "SegmentLength=$length" + tail
+    }
+
+    enum class Kind(val method: String, val title: String) {
+        DIRECT_PLAY("DirectPlay", "Direct Play"), DIRECT_STREAM("DirectStream", "Direct Stream"), TRANSCODE("Transcode", "Transcoding")
+    }
+
+    data class Outlook(val kind: Kind, val reason: String? = null) {
+        /** "Transcoding · Datenrate auf 11 Mbit/s" */
+        val label: String get() = reason?.let { "${kind.title} · $it" } ?: kind.title
+    }
+
+    /**
+     * Wie der Server liefert und warum (Jellyfin nennt die Gruende in der Adresse des Stroms). subtitleBurnedIn: ein gewaehlter Untertitel kommt
+     * weder als Datei noch in der Datei, also ins Bild.
+     */
+    fun outlook(r: Resolved, subtitleBurnedIn: Boolean = false): Outlook {
+        if (r.direct) return Outlook(Kind.DIRECT_PLAY)
+        if (!r.hls) return Outlook(Kind.DIRECT_STREAM)
+        val q = query(r.url)
+        val reasons = reasons(q)
+        val overBitrate = reasons.any { it.contains("Bitrate", ignoreCase = true) }
+        val videoTarget = q["videobitrate"]?.toDoubleOrNull()
+        val copies = overBitrate && copiesVideo(r.source, reasons, videoTarget)
+        val video = r.source.video
+        val videoOverTarget = videoTarget != null && videoTarget > 0 && (video?.bitRate?.toDouble() ?: 0.0) > videoTarget
+        if (overBitrate && !copies) {
+            val total = (videoTarget ?: 0.0) + (q["audiobitrate"]?.toDoubleOrNull() ?: 0.0)
+            return Outlook(Kind.TRANSCODE, "Datenrate" + if (total > 0) " auf ${Math.round(total / 1_000_000)} Mbit/s" else "")
+        }
+        if (reasons.any { r -> AGAINST_VIDEO.any { r.startsWith(it) } }) return Outlook(Kind.TRANSCODE, "Videoformat")
+        if (reasons.any { it.startsWith("Subtitle") } || subtitleBurnedIn) return Outlook(Kind.TRANSCODE, "Untertitel im Bild")
+        if (reasons.any { it.startsWith("Audio") || it.startsWith("SecondaryAudio") }) {
+            return if (videoOverTarget) Outlook(Kind.TRANSCODE, "Datenrate") else Outlook(Kind.DIRECT_STREAM, "Tonformat")
+        }
+        if (copies) return Outlook(Kind.DIRECT_STREAM, "Datenrate des Tons")
+        if (reasons.any { it.startsWith("Container") }) {
+            return if (videoOverTarget) Outlook(Kind.TRANSCODE, "Datenrate") else Outlook(Kind.DIRECT_STREAM, "Dateiformat")
+        }
+        // Kein Grund genannt (Umsetzung von der App verlangt): das Bild bleibt, wenn der Server es kopieren darf und kann
+        val offered = q["videocodec"].orEmpty().lowercase().split(',').map { it.trim() }
+        val codec = video?.codec?.lowercase()
+        if (q["allowvideostreamcopy"]?.lowercase() != "false" && codec != null && codec in offered && !videoOverTarget) return Outlook(Kind.DIRECT_STREAM)
+        return Outlook(Kind.TRANSCODE)
+    }
+
+    // ---------- Angaben fuer den Player (Texte im Bundle, wie mobile/host-capacitor.js sie schickt) ----------
+
+    fun skipJson(prefs: AppPrefs): String = buildJsonObject {
+        put("intro", skipMode(prefs, "Intro")); put("outro", skipMode(prefs, "Outro"))
+        put("recap", skipMode(prefs, "Recap")); put("preview", skipMode(prefs, "Preview"))
+        put("delay", skipDelay(prefs)); put("autoplayNext", prefs.autoPlayNext)
+        put("countdown", COUNTDOWN_S); put("creditsCountdown", CREDITS_COUNTDOWN_S)
+    }.toString()
+
+    /** Untertitelstil (Einstellungen > Untertitel): Groesse; mit Hintergrund ein Kasten, sonst eine Kontur wie unter Windows. */
+    fun subtitleStyleJson(prefs: AppPrefs): String = buildJsonObject {
+        put("scale", if (prefs.subtitleScale > 0) prefs.subtitleScale else 1.0)
+        put("position", 100); put("color", "#ffffff")
+        put("outline", if (prefs.subtitleBackground) 0 else 2)
+        put("background", if (prefs.subtitleBackground) 60 else 0)
+        put("bold", false); put("assStyle", false)
+    }.toString()
+
+    fun segmentsJson(segments: List<MediaSegment>): String = buildJsonArray {
+        segments.filter { it.end > it.start && it.type in SEGMENT_TYPES }.forEach { s -> addJsonObject { put("type", s.type); put("start", s.start); put("end", s.end) } }
+    }.toString()
+
+    fun subtitlesJson(external: List<ExternalSubtitle>, selected: Int?): String = buildJsonArray {
+        external.forEach { s -> addJsonObject { put("index", s.index); put("url", s.url); put("title", s.title); put("lang", s.lang); put("mime", s.mime); put("selected", s.index == selected) } }
+    }.toString()
+
+    /** Spuren zur Auswahl bei HLS: Media3 kennt dort nur die Spur im Strom, die Liste kommt vom Server (Wechsel = neu planen). */
+    fun tracksJson(streams: List<MediaStream>, audioIndex: Int, subtitleIndex: Int): String {
+        fun label(s: MediaStream, fallback: String) = s.displayTitle ?: s.title ?: s.language ?: "$fallback ${s.index}"
+        return buildJsonObject {
+            putJsonArray("audio") { streams.filter { it.isAudio }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, "Spur")); put("selected", s.index == audioIndex) } } }
+            putJsonArray("subtitles") { streams.filter { it.isSubtitle }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, "Untertitel")); put("selected", s.index == subtitleIndex) } } }
+        }.toString()
+    }
+
+    private fun hex(c: Int) = "#%06x".format(c and 0xffffff)
+
+    /** Tags neben dem Titel; hervorgehobene mit fertig gerechneten Farben (der Player zeichnet nur). */
+    fun tagsJson(tags: List<MediaTag>): String = buildJsonArray {
+        tags.forEach { t ->
+            val p = MediaTags.paint(t.kind)
+            addJsonObject {
+                put("text", t.text)
+                put("highlighted", p != null)
+                if (p != null) {
+                    put("fill", JsonArray(listOf(JsonPrimitive(hex(p.fillStart)), JsonPrimitive(hex(p.fillEnd)))))
+                    put("outline", JsonArray(listOf(JsonPrimitive(hex(p.outlineStart)), JsonPrimitive(hex(p.outlineEnd)))))
+                    put("ink", hex(p.ink))
+                }
+            }
+        }
+    }.toString()
+
+    /** Karte "Naechste Folge"; mit Spoilerschutz ohne Bild und Beschreibung, solange die Folge nicht gesehen ist. */
+    fun nextJson(next: BaseItem?, base: String, spoilerProtection: Boolean): String? {
+        next ?: return null
+        val hide = spoilerProtection && next.userData?.played != true
+        val tag = if (hide) null else next.imageTags?.primary
+        return buildJsonObject {
+            put("id", next.id); put("label", Format.episodeNumbers(next)); put("title", next.name.orEmpty())
+            put("overview", if (hide) "" else next.overview.orEmpty().take(400))
+            put("imageUrl", tag?.let { "${base.trimEnd('/')}/Items/${next.id}/Images/Primary?maxWidth=960&quality=85&tag=${enc(it)}" } ?: "")
+        }.toString()
+    }
+
+    /** Zeile unter dem Titel: bei Folgen "Serie · S1:E2". */
+    fun subtitleLine(item: BaseItem): String = if (!item.isEpisode) "" else listOfNotNull(
+        item.seriesName?.takeIf { it.isNotEmpty() },
+        if (item.parentIndexNumber != null && item.indexNumber != null) "S${item.parentIndexNumber}:E${item.indexNumber}" else null,
+    ).joinToString(" · ")
+
+    /** Akzentfarbe fuer Schrift auf dem dunklen Grund des Players. */
+    fun accentOnDark(hex: String?): String = hex(Accent.resolve(hex, 0x07080c).fg)
+}
+
+object PlaybackPlanner {
+    /** Was gespielt werden soll. startMs: feste Stelle (Spurwechsel, Rueckfall); sonst nach resume die gemerkte Stelle oder der Anfang. */
+    data class Request(
+        val itemId: String, val mediaSourceId: String? = null, val audioIndex: Int? = null, val subtitleIndex: Int? = null,
+        val startMs: Long? = null, val resume: Boolean = true,
+    )
+
+    /** Das Geraet beim Planen: Decoder, Kanaele der Tonausgabe, HDR des Bildschirms. */
+    data class Device(val caps: DeviceProfile.Caps? = null, val outputChannels: Int = 2, val hdr: Boolean = false)
+
+    data class Plan(
+        val item: BaseItem, val resolved: PlaybackRules.Resolved, val outlook: PlaybackRules.Outlook, val audio: MediaStream?, val subtitle: MediaStream?,
+        val startMs: Long, val bitrate: Bitrate.Plan, val home: Boolean, val forced: Boolean, val allowTranscode: Boolean, val limits: PlaybackRules.Limits?,
+    ) {
+        val hls: Boolean get() = resolved.hls
+        val method: String get() = outlook.kind.method
+    }
+
+    /**
+     * Fragt den Server und baut den Plan. Eintrag und Netz (Heimnetz, Grenze des Servers) zugleich; "Automatisch" ueber das Internet misst die
+     * Bandbreite (`measure`, hoechstens kurz). Die Spuren werden schon fuer die Anfrage gewaehlt: beim Umwandeln steckt nur die angefragte im Strom.
+     */
+    suspend fun plan(
+        client: JellyfinClient, request: Request, prefs: AppPrefs, device: Device, lang: String,
+        network: suspend () -> Bitrate.Network?, measure: suspend () -> Double?, forceTranscode: Boolean = false, log: (String) -> Unit = {},
+    ): Plan = coroutineScope {
+        val itemTask = async { client.getItem(request.itemId) }
+        val netTask = async { try { network() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
+        val item = itemTask.await()
+        val net = netTask.await()
+        val sources = item.mediaSources.orEmpty()
+        if (sources.isEmpty()) throw PlaybackProblem("Für diesen Eintrag gibt es keine Mediendatei.")
+        val chosen = sources.firstOrNull { it.id == request.mediaSourceId } ?: sources.first()
+        // Tonspur: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe
+        val pre = Media.pickStreams(chosen, prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, device.outputChannels))
+        val audioIndex = request.audioIndex ?: pre.audioIndex
+        val subtitleIndex = request.subtitleIndex ?: pre.subtitleIndex
+        val quality = maxOf(0, prefs.maxBitrateMbps).toDouble()
+        val allow = prefs.allowTranscode
+        val measured = if (Bitrate.needsMeasurement(quality, allow, net)) measure() else null
+        val bitrate = Bitrate.planBitrate(quality, allow, net, measured, chosen.bitrate?.toLong())
+        val channels = Bitrate.outputChannelLimit(device.outputChannels)
+        suspend fun ask(limits: PlaybackRules.Limits?) = client.getPlaybackInfo(
+            item.id, DeviceProfile.build(bitrate.ceiling, channels, device.caps, Bitrate.UNLIMITED_FLOOR, forceTranscode, limits?.height, limits?.framerate),
+            startTicks = 0, maxBitrate = bitrate.ceiling, mediaSourceId = chosen.id, audioIndex = audioIndex, subtitleIndex = subtitleIndex,
+            enableTranscoding = allow, forceTranscode = forceTranscode,
+        )
+        var info = ask(null)
+        var limits: PlaybackRules.Limits? = null
+        val first = info.mediaSources.firstOrNull { it.id == chosen.id } ?: info.mediaSources.firstOrNull()
+        // Neukodieren wegen der Datenrate: eine Aufloesung anfragen, die dazu passt (4K60 bei 8 Mbit/s schafft kaum ein Server in Echtzeit)
+        if (first != null && !(first.supportsDirectPlay == true && !forceTranscode)) {
+            PlaybackRules.fittingLimits(first)?.let { l -> limits = l; info = ask(l) }
+        }
+        val resolved = PlaybackRules.resolve(info, client.baseUrl, item.id, chosen.id, client.deviceId, forceTranscode).let {
+            if (it.hls) it.copy(url = PlaybackRules.avoidingTinyLastSegment(it.url, item.runtimeSeconds)) else it
+        }
+        val streams = resolved.source.streams
+        val audio = streams.firstOrNull { it.isAudio && it.index == (audioIndex ?: resolved.source.defaultAudioStreamIndex) }
+        val subtitle = if (subtitleIndex >= 0) streams.firstOrNull { it.isSubtitle && it.index == subtitleIndex } else null
+        // Im Strom des Servers (HLS) stehen keine Untertitel: einer, der nicht als eigene Datei kommt, steht im Bild
+        val outlook = PlaybackRules.outlook(resolved, subtitleBurnedIn = subtitle != null && resolved.external.none { it.index == subtitle.index })
+        val startMs = request.startMs ?: if (request.resume) (item.userData?.playbackPositionTicks ?: 0L) / 10_000 else 0L
+        val home = net?.home ?: false
+        log(
+            "Plan: ${if (net == null) "Netz unbekannt" else if (home) "Heimnetz" else "extern"}, Datei ${(chosen.bitrate ?: 0) / 1000} kbit/s, Wahl ${prefs.maxBitrateMbps} Mbit/s" +
+                (measured?.let { ", gemessen ${"%.1f".format(java.util.Locale.ROOT, it)} Mbit/s" } ?: "") +
+                ", Grenze des Servers ${bitrate.serverLimit?.let { "${it / 1000} kbit/s" } ?: "keine"}, angefragt ${bitrate.ceiling / 1000} kbit/s, $channels Kanäle" +
+                (limits?.let { l -> ", Grenzen ${l.height?.let { "${it}p" } ?: ""}${l.framerate?.let { " ${it} fps" } ?: ""}" } ?: "") +
+                ", ${outlook.label}" + (if (forceTranscode) ", Rückfall" else ""),
+        )
+        Plan(item, resolved, outlook, audio, subtitle, maxOf(0L, startMs), bitrate, home, forceTranscode, allow, limits)
+    }
+
+    /** Abschnitte des Servers (Intro, Abspann, Rueckblick, Vorschau); welche wirken, entscheiden im Player die Einstellungen. */
+    suspend fun segments(client: JellyfinClient, itemId: String): List<MediaSegment> =
+        client.getMediaSegments(itemId).filter { it.end > it.start && it.type in PlaybackRules.SEGMENT_TYPES }
+
+    /** Die naechste Folge der Serie: die nach dieser in der Liste des Servers, auch ueber die Staffelgrenze; ohne Liste null. */
+    suspend fun nextEpisode(client: JellyfinClient, item: BaseItem): BaseItem? {
+        if (!item.isEpisode) return null
+        val series = item.seriesId ?: return null
+        val list = try { client.getEpisodes(series, null) } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
+        val i = list.indexOfFirst { it.id == item.id }
+        return if (i >= 0) list.getOrNull(i + 1) else null
+    }
+}

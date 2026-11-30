@@ -9,8 +9,12 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -135,6 +139,8 @@ private object TagGlow {
 /**
  * Eine Reihe von Tags in ihrer Rangfolge. Reicht der Platz nicht, fallen die hinteren weg (die hoeher eingestuften bleiben). `leading` steht
  * vor den Tags und bleibt immer (die Marke "Gesehen" der Detailseite). Fuer die Bedienungshilfen eine Angabe mit allen gezeigten Tags.
+ * `concealed`: Tags, die ihren Platz schon einnehmen, aber noch nicht zu sehen sind (Wiedergabe-Tag, bis der Server geantwortet hat); sie blenden
+ * ein, ohne dass sich etwas verschiebt (Apple `MediaTagItem.hidden`).
  */
 @Composable
 fun MediaTagRow(
@@ -145,16 +151,22 @@ fun MediaTagRow(
     surface: TagSurface = TagSurface.IMAGE,
     short: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    concealed: (MediaTag) -> Boolean = { false },
 ) {
     val shown = if (limit != null) tags.take(limit) else tags
     if (shown.isEmpty() && leading == null) return
+    val reduced = LocalMotionReduced.current
     CappedFontScale {
         Layout(
             content = {
                 leading?.invoke()
-                shown.forEach { MediaTagChip(it, size, surface, short) }
+                shown.forEach { tag ->
+                    val hidden = concealed(tag)
+                    val alpha by animateFloatAsState(if (hidden) 0f else 1f, if (reduced) snap() else Motion.fade(), label = "tag")
+                    Box(Modifier.graphicsLayer { this.alpha = alpha }) { MediaTagChip(tag, size, surface, short) }
+                }
             },
-            modifier = modifier.clearAndSetSemantics { contentDescription = shown.joinToString(", ") { it.text } },
+            modifier = modifier.clearAndSetSemantics { contentDescription = shown.filterNot(concealed).joinToString(", ") { it.text } },
         ) { measurables, constraints ->
             val gap = size.spacing.roundToPx()
             val loose = constraints.copy(minWidth = 0, maxWidth = androidx.compose.ui.unit.Constraints.Infinity)

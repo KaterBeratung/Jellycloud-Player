@@ -64,6 +64,8 @@ class HomeStore {
 
     /** Fuer welches Profil und welchen Stand des Aktualisierens zuletzt geladen wurde (kein Neuladen bei jeder Rueckkehr). */
     var loadedKey: String? = null
+    /** Das zuletzt eingearbeitete Schliessen des Players (`AppModel.playbackStoppedTick`). */
+    var seenStop: Int = 0
 
     private var loaded: Loaded? = null
     private var pending: Request? = null

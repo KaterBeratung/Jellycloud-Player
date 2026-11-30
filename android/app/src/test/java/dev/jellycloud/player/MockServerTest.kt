@@ -1,5 +1,9 @@
 package dev.jellycloud.player
 
+import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.PlaybackPlanner
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,7 +12,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -39,23 +42,26 @@ class MockServerTest {
         assertTrue(e is CatalogError && e.status == 401)
     }
 
-    @Test fun playbackPlanForAMovie() {
-        val session = login()
-        val movie = Catalog.browse(session, "Movie", 0, 24).first()
-        val planner = PlaybackPlanner(session)
-        val plan = planner.plan(RuntimeEnvironment.getApplication(), PlaybackTitle(movie.id, movie.name, movie.type, movie.durationMs),
-            0L, null, null, false, false, null)
-        val url = plan.getString("url").orEmpty()
+    @Test fun playbackPlanForAMovie() = runBlocking {
+        val probe = JellyfinClient.probe(base)
+        val c0 = JellyfinClient(probe.url, deviceId = "android-test-device")
+        val auth = c0.authenticateByName("demo", "demo")
+        val client = c0.withSession(auth.accessToken, auth.user.id)
+        val movie = client.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.first()
+        suspend fun plan(request: PlaybackPlanner.Request, force: Boolean) =
+            PlaybackPlanner.plan(client, request, AppPrefs(), PlaybackPlanner.Device(), "de", network = { null }, measure = { null }, forceTranscode = force)
+        val plan = plan(PlaybackPlanner.Request(movie.id), false)
+        val url = plan.resolved.url
         assertTrue(url, url.startsWith(base.trimEnd('/') + "/"))
         // Das Token gehoert in den Kopf Authorization, nie in die Adresse
         assertFalse(url, Regex("api_?key|access_token", RegexOption.IGNORE_CASE).containsMatchIn(url))
-        assertTrue(plan.getString("method") in setOf("DirectPlay", "DirectStream", "Transcode"))
-        assertTrue(plan.getString("mediaSourceId").orEmpty().isNotEmpty())
+        assertEquals("DirectPlay", plan.method)
+        assertTrue(plan.resolved.mediaSourceId.orEmpty().isNotEmpty())
         // Mit Transcode-Rueckfall: ein HLS-Strom des Servers, ebenfalls ohne Token in der Adresse
-        val fallback = planner.plan(RuntimeEnvironment.getApplication(), PlaybackTitle(movie.id, movie.name, movie.type, movie.durationMs),
-            60_000L, null, null, true, true, plan.getString("mediaSourceId"))
-        assertTrue(fallback.getBoolean("hls"))
-        assertEquals(60_000L, fallback.getLong("startMs"))
-        assertFalse(Regex("api_?key", RegexOption.IGNORE_CASE).containsMatchIn(fallback.getString("url").orEmpty()))
+        val fallback = plan(PlaybackPlanner.Request(movie.id, plan.resolved.mediaSourceId, startMs = 60_000L), true)
+        assertTrue(fallback.hls)
+        assertEquals("Transcode", fallback.method)
+        assertEquals(60_000L, fallback.startMs)
+        assertFalse(Regex("api_?key", RegexOption.IGNORE_CASE).containsMatchIn(fallback.resolved.url))
     }
 }
