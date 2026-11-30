@@ -1,0 +1,149 @@
+package dev.jellycloud.player.design
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+// Die Linien-Symbole der Windows-App (src/renderer/js/icons.js, 24er-Raster, Strich 1,8, runde Enden) als Compose-Symbole: dieselben Zeichen
+// auf allen Plattformen ausser Apple (dort SF Symbols). Gefaerbt wird beim Zeichnen (`Icon(..., tint)`).
+
+object JcIcons {
+    private class Draw(val builder: ImageVector.Builder) {
+        fun stroke(d: String, width: Float = 1.8f) {
+            builder.addPath(addPathNodes(d), stroke = SolidColor(Color.Black), strokeLineWidth = width,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+        }
+        fun fill(d: String, evenOdd: Boolean = false) {
+            builder.addPath(addPathNodes(d), fill = SolidColor(Color.Black), pathFillType = if (evenOdd) PathFillType.EvenOdd else PathFillType.NonZero)
+        }
+        fun circle(cx: Float, cy: Float, r: Float, filled: Boolean = false) {
+            val d = "M${cx - r} ${cy}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z"
+            if (filled) fill(d) else stroke(d)
+        }
+        fun rect(x: Float, y: Float, w: Float, h: Float, rx: Float, filled: Boolean = false) {
+            val d = "M${x + rx} ${y}h${w - 2 * rx}a$rx $rx 0 0 1 $rx ${rx}v${h - 2 * rx}a$rx $rx 0 0 1 ${-rx} ${rx}h${-(w - 2 * rx)}" +
+                "a$rx $rx 0 0 1 ${-rx} ${-rx}v${-(h - 2 * rx)}a$rx $rx 0 0 1 $rx ${-rx}z"
+            if (filled) fill(d) else stroke(d)
+        }
+    }
+
+    private fun icon(name: String, block: Draw.() -> Unit): ImageVector {
+        val b = ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        Draw(b).block()
+        return b.build()
+    }
+
+    private const val HEART = "M12 20.2s-7.5-4.6-7.5-10.3A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"
+    private const val BOOKMARK = "M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z"
+
+    val Play by lazy { icon("play") { fill("M7 4.6v14.8a1 1 0 0 0 1.5.86l12-7.4a1 1 0 0 0 0-1.72l-12-7.4A1 1 0 0 0 7 4.6z") } }
+    val Pause by lazy { icon("pause") { rect(6f, 4f, 4.2f, 16f, 1.2f, true); rect(13.8f, 4f, 4.2f, 16f, 1.2f, true) } }
+    val Back by lazy { icon("back") { stroke("M15 5l-7 7 7 7") } }
+    val ChevronLeft by lazy { icon("chevron-left") { stroke("m15 18-6-6 6-6") } }
+    val ChevronRight by lazy { icon("chevron-right") { stroke("m9 18 6-6-6-6") } }
+    val ChevronDown by lazy { icon("chevron-down") { stroke("m6 9 6 6 6-6") } }
+    val ChevronUp by lazy { icon("chevron-up") { stroke("m6 15 6-6 6 6") } }
+    val Search by lazy { icon("search") { circle(11f, 11f, 7f); stroke("m20 20-3.6-3.6") } }
+    val Settings by lazy {
+        icon("settings") { stroke("M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"); circle(15f, 6f, 2f); circle(9f, 12f, 2f); circle(17f, 18f, 2f) }
+    }
+    val Home by lazy { icon("home") { stroke("M3.5 11 12 3.8l8.5 7.2"); stroke("M5.5 9.8V20h4.2v-5.6h4.6V20h4.2V9.8") } }
+    val Film by lazy { icon("film") { rect(3.5f, 4f, 17f, 16f, 2.4f); stroke("M8 4v16M16 4v16M3.5 9h4.5M3.5 15h4.5M16 9h4.5M16 15h4.5") } }
+    val Tv by lazy { icon("tv") { rect(3f, 5f, 18f, 12.5f, 2.4f); stroke("M8 21h8M12 17.5V21") } }
+    val Folder by lazy { icon("folder") { stroke("M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z") } }
+    val Heart by lazy { icon("heart") { stroke(HEART) } }
+    val HeartFill by lazy { icon("heart-fill") { fill(HEART) } }
+    val HeartOff by lazy { icon("heart-off") { stroke(HEART); stroke("M4 4.5l16 15") } }
+    val Bookmark by lazy { icon("bookmark") { stroke(BOOKMARK) } }
+    val BookmarkFill by lazy { icon("bookmark-fill") { fill(BOOKMARK) } }
+    val Check by lazy { icon("check") { stroke("m5 12.5 4.6 4.6L19.5 7") } }
+    val CheckCircle by lazy { icon("check-circle") { circle(12f, 12f, 9f); stroke("m8 12.4 2.8 2.8L16.2 9.6") } }
+    val CheckCircleFill by lazy {
+        icon("check-circle-fill") {
+            fill("M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm4.75 6.6a1 1 0 0 0-1.41-.04l-4.6 4.4-2.06-2.02a1 1 0 1 0-1.4 1.43l2.75 2.7a1 1 0 0 0 1.39.01l5.29-5.07a1 1 0 0 0 .04-1.41z", evenOdd = true)
+        }
+    }
+    val Bell by lazy { icon("bell") { stroke("M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.7 1.7H4.5z"); stroke("M10 20.4a2.2 2.2 0 0 0 4 0") } }
+    val Envelope by lazy { icon("envelope") { rect(3.5f, 5.5f, 17f, 13f, 2.2f); stroke("m4.3 7 7.7 6 7.7-6") } }
+    val EnvelopeOpen by lazy {
+        icon("envelope-open") { stroke("M3.5 10.2 12 4.3l8.5 5.9v8.1a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z"); stroke("m4.2 10.6 7.8 5.5 7.8-5.5") }
+    }
+    val Circle by lazy { icon("circle") { circle(12f, 12f, 9f) } }
+    val PlayRect by lazy { icon("play-rect") { rect(2.8f, 5f, 18.4f, 14f, 3.2f); stroke("M10.3 9.4v5.2l4.3-2.6z") } }
+    val PlayCircle by lazy {
+        icon("play-circle") { circle(12f, 12f, 9f); fill("M10.2 8.4v7.2a.6.6 0 0 0 .9.52l5.9-3.6a.6.6 0 0 0 0-1.04l-5.9-3.6a.6.6 0 0 0-.9.52z") }
+    }
+    val PersonCircle by lazy {
+        icon("person-circle") { circle(12f, 12f, 9f); circle(12f, 10f, 3f); stroke("M6.7 18.2c1.1-2 3-3.1 5.3-3.1s4.2 1.1 5.3 3.1") }
+    }
+    val QuickConnect by lazy {
+        icon("qc") { rect(8.5f, 3.5f, 7f, 17f, 1.8f); stroke("M11 17.5h2M5.6 9a5 5 0 0 0 0 6M3.2 6.8a8.4 8.4 0 0 0 0 10.4M18.4 9a5 5 0 0 1 0 6M20.8 6.8a8.4 8.4 0 0 1 0 10.4") }
+    }
+    val Tray by lazy {
+        icon("tray") { stroke("M3.5 13.5 6 5.5h12l2.5 8V18a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z"); stroke("M3.5 13.5h4.6l1.2 2.2h5.4l1.2-2.2h4.6M8.5 9h7M9.5 11.5h5") }
+    }
+    val Users by lazy {
+        icon("users") { circle(9f, 8.5f, 3.3f); stroke("M3 19.5c.8-3.2 3.2-4.8 6-4.8s5.2 1.6 6 4.8"); stroke("M15.4 5.5a3.2 3.2 0 0 1 0 6.1M17.6 14.9c1.7.6 2.9 2.1 3.4 4.6") }
+    }
+    val KeyOff by lazy { icon("key-off") { circle(7f, 12f, 3.4f); stroke("M10.4 12h10.1M17.6 12v3M14.6 12v2.2M3.5 4.5l17 15") } }
+    val Swap by lazy { icon("swap") { stroke("M4 8.5h14M14.5 5 18 8.5 14.5 12"); stroke("M20 15.5H6M9.5 12 6 15.5 9.5 19") } }
+    val Star by lazy { icon("star") { fill("m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z") } }
+    val Plus by lazy { icon("plus") { stroke("M12 5v14M5 12h14") } }
+    val Close by lazy { icon("x") { stroke("M6 6l12 12M18 6 6 18") } }
+    val More by lazy { icon("more") { circle(5.5f, 12f, 1.7f, true); circle(12f, 12f, 1.7f, true); circle(18.5f, 12f, 1.7f, true) } }
+    val Volume by lazy { icon("volume") { stroke("M4 9.5v5h3.6L13 19V5L7.6 9.5z"); stroke("M16.2 8.8a4.6 4.6 0 0 1 0 6.4M18.8 6.2a8.2 8.2 0 0 1 0 11.6") } }
+    val VolumeMute by lazy { icon("volume-mute") { stroke("M4 9.5v5h3.6L13 19V5L7.6 9.5z"); stroke("m16.5 9.5 5 5M21.5 9.5l-5 5") } }
+    val Subtitles by lazy { icon("subtitles") { rect(3f, 5f, 18f, 14f, 3f); stroke("M7 11.5h3.2M13 11.5h4M7 15h5.4M15 15h2") } }
+    val Audio by lazy { icon("audio") { stroke("M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10.5v3") } }
+    val Info by lazy { icon("info") { circle(12f, 12f, 9f); stroke("M12 11v5.2M12 7.8h.01") } }
+    val Warning by lazy {
+        icon("warning") { stroke("M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"); stroke("M12 9.5v4M12 17.2h.01") }
+    }
+    val SkipNext by lazy { icon("skip-next") { fill("M5.5 5.2v13.6a.9.9 0 0 0 1.4.75l9.6-6.8a.9.9 0 0 0 0-1.5L6.9 4.45a.9.9 0 0 0-1.4.75z"); stroke("M19 5v14") } }
+    val List by lazy { icon("list") { stroke("M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01") } }
+    val Server by lazy { icon("server") { rect(3f, 4f, 18f, 6.5f, 2.2f); rect(3f, 13.5f, 18f, 6.5f, 2.2f); stroke("M7 7.25h.01M7 16.75h.01") } }
+    val User by lazy { icon("user") { circle(12f, 8.5f, 3.8f); stroke("M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4") } }
+    val Palette by lazy {
+        icon("palette") {
+            stroke("M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.5-2-.4-1.2.3-2.2 1.6-2.2H17a3.5 3.5 0 0 0 3.5-3.5C20.5 7 16.8 3.5 12 3.5z")
+            circle(7.8f, 11f, 1f, true); circle(10.5f, 7.6f, 1f, true); circle(15f, 8f, 1f, true)
+        }
+    }
+    val Monitor by lazy { icon("monitor") { rect(3f, 4f, 18f, 12.5f, 2.4f); stroke("M8.5 20.5h7M12 16.5v4") } }
+    val Phone by lazy { icon("phone") { rect(6.5f, 2.5f, 11f, 19f, 2.6f); stroke("M10.5 18.5h3") } }
+    val Tablet by lazy { icon("tablet") { rect(4f, 2.5f, 16f, 19f, 2.4f); stroke("M10.5 18.5h3") } }
+    val Laptop by lazy { icon("laptop") { rect(4.5f, 5f, 15f, 10.5f, 1.8f); stroke("M2.5 19h19") } }
+    val Refresh by lazy {
+        icon("refresh") { stroke("M20 11a8 8 0 0 0-14.3-4.6L4 8"); stroke("M4 4v4h4"); stroke("M4 13a8 8 0 0 0 14.3 4.6L20 16"); stroke("M20 20v-4h-4") }
+    }
+    val Download by lazy { icon("download") { stroke("M12 4v11"); stroke("m7.5 11 4.5 4.5 4.5-4.5"); stroke("M5 19.5h14") } }
+    val External by lazy {
+        icon("external") { stroke("M14 4h6v6"); stroke("m20 4-9 9"); stroke("M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10") }
+    }
+    val Layers by lazy { icon("layers") { stroke("m12 3.5 8.5 4.5L12 12.5 3.5 8z"); stroke("m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5") } }
+    val Trash by lazy { icon("trash") { stroke("M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5") } }
+    val Logout by lazy { icon("logout") { stroke("M14 4.5h4.5A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5H14"); stroke("M10 8l-4 4 4 4M6 12h10") } }
+    val Link by lazy { icon("link") { stroke("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"); stroke("M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1") } }
+    val Shield by lazy { icon("shield") { stroke("M12 3.2 5 6v5.6c0 4.4 3 8 7 9.4 4-1.4 7-5 7-9.4V6z"); stroke("m9 12 2.2 2.2L15.4 10") } }
+    val Edit by lazy { icon("edit") { stroke("M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"); stroke("m14 7 3 3") } }
+    val Power by lazy { icon("power") { stroke("M12 3v8"); stroke("M6.6 6.6a8 8 0 1 0 10.8 0") } }
+    val Sparkle by lazy { icon("sparkle") { fill("M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z") } }
+    val Speed by lazy { icon("speed") { stroke("M4.5 17a8 8 0 1 1 15 0"); stroke("m12 16 3.6-5.2") } }
+
+    /** Logo: die Wolke mit Play-Symbol (gleiche Form wie das Symbol der Windows-App). */
+    val CloudLogo by lazy {
+        val b = ImageVector.Builder(name = "cloud-logo", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 512f, viewportHeight = 512f)
+        b.addGroup(translationY = 36.9f)
+        b.addPath(addPathNodes("M126 351H400A64 64 0 0 0 400 223A64 64 0 0 0 312 152A103 103 0 0 0 127 198A77 77 0 0 0 126 351Z"),
+            stroke = SolidColor(Color.Black), strokeLineWidth = 34f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+        b.addPath(addPathNodes("M231 193L231 271L299 232Z"), fill = SolidColor(Color.Black), stroke = SolidColor(Color.Black),
+            strokeLineWidth = 18f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+        b.clearGroup()
+        b.build()
+    }
+}

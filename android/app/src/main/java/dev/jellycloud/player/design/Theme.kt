@@ -1,0 +1,146 @@
+package dev.jellycloud.player.design
+
+import android.app.UiModeManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import dev.jellycloud.player.core.Accent
+
+// Designs und Akzentfarbe wie in der Windows- und der Apple-App (app.css :root[data-theme=...], Theme.swift). Jellycloud ist ausschliesslich
+// dunkel (Entscheidung des Nutzers, Apple Build 86): vier dunkle Designs, die sich nur in ihren Farben unterscheiden. Die App folgt nicht dem
+// Hell/Dunkel-Wert des Systems.
+
+enum class ThemeName(val id: String, val title: String) {
+    MIDNIGHT("midnight", "Midnight"),
+    GRAPHITE("graphite", "Graphite"),
+    AMOLED("amoled", "AMOLED"),
+    MIDNIGHT_BLUE("midnightBlue", "Midnight Blue");
+
+    companion object {
+        /** Gespeicherter Name, auch aus aelteren Fassungen: das helle "daylight" wurde Midnight Blue. */
+        fun stored(raw: String?): ThemeName = if (raw == "daylight") MIDNIGHT_BLUE else entries.firstOrNull { it.id == raw } ?: MIDNIGHT
+    }
+}
+
+fun rgbColor(c: Int, alpha: Float = 1f): Color = Color(0xff000000.toInt() or c).copy(alpha = alpha)
+
+@Immutable
+data class JcTheme(
+    val name: ThemeName,
+    val bg: Color,
+    val surface: Color,
+    val surface2: Color,
+    val surface3: Color,
+    val text: Color,
+    val muted: Color,
+    val faint: Color,
+    /** Feine Kanten (Trennlinien, Rand von Flaechen). */
+    val line: Color,
+    val line2: Color,
+    /** Glas ueber Inhalt (Kopfleiste, Tab-Leiste, Menues): ohne Weichzeichner deckend genug fuer Lesbarkeit. */
+    val glass: Color,
+    val accent: Color,
+    val accentTint: Color,
+    val accentFg: Color,
+    val ink: Color,
+    /** Akzent fuer Balken auf Bildern: ein sehr dunkler Akzent waere dort kaum zu sehen, dann Weiss. */
+    val accentOnImage: Color,
+    val increasedContrast: Boolean,
+) {
+    companion object {
+        /** Fehler und zerstoererische Aktionen, in allen Designs gleich. */
+        val Danger = Color(0xffff6b86)
+        /** Kennzeichen (Ungelesenes, Zahl): Systemrot. */
+        val Badge = Color(0xffff4245)
+        /** Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden). */
+        val SwitchOn = Color(0xff34c759)
+        val Warn = Color(0xfff5c04d)
+
+        const val CONTRAST_MUTED = 0.5
+        const val CONTRAST_FAINT = 0.55
+
+        /** Gedaempfte Schrift bei erhoehtem Kontrast: rueckt um `share` auf die Textfarbe zu. */
+        fun raised(color: Int, toward: Int, share: Double): Int = Accent.mix(color, toward, share)
+
+        fun edgeOpacity(usual: Float, increasedContrast: Boolean): Float = if (increasedContrast) minOf(1f, usual * 3) else usual
+
+        fun make(name: ThemeName, accentHex: String?, increasedContrast: Boolean = false): JcTheme {
+            data class P(val bg: Int, val s1: Int, val s2: Int, val s3: Int, val text: Int, val muted: Int, val faint: Int)
+            val p = when (name) {
+                ThemeName.MIDNIGHT -> P(0x08080a, 0x161618, 0x202024, 0x2d2d32, 0xf5f5f7, 0xa1a1a8, 0x6e6e76)
+                ThemeName.GRAPHITE -> P(0x131314, 0x1e1e21, 0x28282c, 0x36363c, 0xececee, 0xa0a0a8, 0x6e6e78)
+                ThemeName.AMOLED -> P(0x000000, 0x0e0e10, 0x17171a, 0x25252a, 0xf4f4f6, 0x9b9ba3, 0x66666e)
+                ThemeName.MIDNIGHT_BLUE -> P(0x0c1426, 0x101b30, 0x1d2a40, 0x24334a, 0xf2f5fb, 0xa3aec4, 0x6f7b93)
+            }
+            val muted = if (increasedContrast) raised(p.muted, p.text, CONTRAST_MUTED) else p.muted
+            val faint = if (increasedContrast) raised(p.faint, p.text, CONTRAST_FAINT) else p.faint
+            val r = Accent.resolve(accentHex, p.bg)
+            // --glass der Windows-App; dort mit Weichzeichner 0,72 deckend, hier ohne ihn etwas dichter, damit Text darueber lesbar bleibt
+            val glassBase = when (name) {
+                ThemeName.MIDNIGHT -> 0x121214
+                ThemeName.GRAPHITE -> 0x141416
+                ThemeName.AMOLED -> 0x000000
+                ThemeName.MIDNIGHT_BLUE -> 0x0c1426
+            }
+            return JcTheme(
+                name = name, bg = rgbColor(p.bg), surface = rgbColor(p.s1), surface2 = rgbColor(p.s2), surface3 = rgbColor(p.s3),
+                text = rgbColor(p.text), muted = rgbColor(muted), faint = rgbColor(faint),
+                line = Color.White.copy(alpha = edgeOpacity(0.08f, increasedContrast)),
+                line2 = Color.White.copy(alpha = edgeOpacity(0.15f, increasedContrast)),
+                glass = rgbColor(glassBase, 0.86f),
+                accent = rgbColor(r.accent), accentTint = rgbColor(r.tint), accentFg = rgbColor(r.fg), ink = rgbColor(r.ink),
+                accentOnImage = if (Accent.luminance(r.accent) < 0.12) Color.White else rgbColor(r.accent),
+                increasedContrast = increasedContrast,
+            )
+        }
+    }
+}
+
+val LocalTheme = staticCompositionLocalOf { JcTheme.make(ThemeName.MIDNIGHT, Accent.DEFAULT_HEX) }
+
+/** "Kontrast erhöhen" des Systems: Android 14+ meldet die Kontraststufe; "Text mit hohem Kontrast" ist fuer Apps nicht lesbar. */
+fun systemIncreasedContrast(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 34) return false
+    val ui = context.getSystemService(UiModeManager::class.java) ?: return false
+    return ui.contrast >= 0.5f
+}
+
+/**
+ * Wurzel der Gestaltung: stellt das Design (`LocalTheme`), die Masse (`LocalLayout`), Bewegung (`LocalMotionReduced`) bereit und gibt den
+ * Bausteinen des Systems (Textfelder, Auswahllisten, Ladekreis) ein passendes dunkles Farbschema.
+ */
+@Composable
+fun JellycloudTheme(
+    theme: ThemeName = ThemeName.MIDNIGHT,
+    accentHex: String? = Accent.DEFAULT_HEX,
+    increasedContrast: Boolean? = null,
+    motionReduced: Boolean? = null,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val contrast = increasedContrast ?: remember(context) { systemIncreasedContrast(context) }
+    val reduced = motionReduced ?: remember(context) { systemMotionReduced(context) }
+    val colors = remember(theme, accentHex, contrast) { JcTheme.make(theme, accentHex, contrast) }
+    val layout = rememberLayout()
+    val scheme = remember(colors) {
+        darkColorScheme(
+            primary = colors.accent, onPrimary = colors.ink, secondary = colors.accent, onSecondary = colors.ink,
+            background = colors.bg, onBackground = colors.text, surface = colors.surface, onSurface = colors.text,
+            surfaceVariant = colors.surface2, onSurfaceVariant = colors.muted, surfaceContainer = colors.surface,
+            surfaceContainerHigh = colors.surface2, surfaceContainerHighest = colors.surface3, surfaceContainerLow = colors.surface,
+            surfaceContainerLowest = colors.bg, outline = colors.line2, outlineVariant = colors.line, error = JcTheme.Danger,
+            onError = Color.White, inverseSurface = colors.text, inverseOnSurface = colors.bg,
+        )
+    }
+    CompositionLocalProvider(LocalTheme provides colors, LocalLayout provides layout, LocalMotionReduced provides reduced) {
+        MaterialTheme(colorScheme = scheme, typography = JcType.material) { content() }
+    }
+}

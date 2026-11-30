@@ -5,13 +5,16 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.1.0 (Fundament):** Gerüst aus der ersten Kotlin-Testfassung, also Anmeldung, Start (Weiterschauen, Neu), Film- und Serienlisten, Suche, Favoriten,
-Details mit Staffeln und Wiedergabe. Die Gestaltung ist noch Material-Standard; das Jellycloud-Design folgt als Nächstes.
+**Stand 0.2.0 (Gestaltung):** Gerüst aus der ersten Kotlin-Testfassung (Anmeldung, Start, Listen, Suche, Favoriten, Details, Wiedergabe) und die
+Bausteine der Jellycloud-Gestaltung in `app/…/design`: vier dunkle Designs mit Akzentfarbe, Glas, Knöpfe, Felder, Schalter, Tags, Karten, Seitenzustände,
+Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 
 ## Aufbau
 
 | Pfad | Inhalt |
 |---|---|
+| `app/…/design` | Gestaltung (Vorlage: `Design/*.swift` der Apple-App, `app.css` der Windows-App): `Theme` (Designs, Akzent, „Kontrast erhöhen“), `Layout` (Maße für Handy, Tablet, Fernseher), `Type`, `Motion` (Druck, Auftritt, Schimmer, „Animationen entfernen“), `Icons` (Symbole aus `icons.js`), `Glass`, `Buttons`, `Fields`, `Controls`, `MediaTagView`, `Cards`, `RemoteImage` (Coil, Blurhash, Platzhalter mit Namen), `PageStatus` |
+| `app/…/core` | Regeln ohne Oberfläche, je eine Nachbildung der gemeinsamen Module der Windows-App (`src/shared`) mit deren Testfällen: `Media`, `MediaTags`, `Format`, `Accent`, `SeerrState`; dazu `Models` (Jellyfin-Antworten, kotlinx.serialization) und `Artwork` (Bildadressen) |
 | `app/` | Die App (Kotlin, Compose). `MainActivity` mit Anmeldung und Bibliothek, `Catalog.kt` (Jellyfin-Abfragen über OkHttp, keine Weiterleitungen: Anmeldedaten und Token gehen nur an den eingetragenen Server), `SessionStore.kt` (Sitzung mit AES-GCM-Schlüssel im Android Keystore), `PlaybackPlanner.kt`/`PlaybackProfile.kt` (PlaybackInfo mit Geräteprofil aus `DeviceCodecs`), `NativePlayback.kt` (Hülle des Players) |
 | `player/` | Der Vollbild-Player (Media3, Java), **gemeinsam mit der Capacitor-App** (`mobile/android/settings.gradle` bindet ihn als `:player` ein). Paket `dev.jellycloud.player.playback`: `PlayerActivity`, eigene Steuerung, Überspringen und Countdown (`SkipRules`, Nachbildung von `src/shared/player-rules.js`), Meldungen an Jellyfin, Steuerkanal. Die App meldet sich über `PlayerHost` an (`PlayerActivity.setHost`) |
 | `gradle/libs.versions.toml` | Versionen für beide Builds (auch die Capacitor-App liest ihn). Neue Bibliotheken nur nach Freigabe |
@@ -46,5 +49,8 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `MockServerTest` | gegen den Testserver: Anmeldung (auch falsches Passwort), Startreihen, Filmliste, Wiedergabeplan (Token nie in der Adresse, auch beim Transcode-Rückfall) |
 | `CatalogIntegrationTest`, `PlaybackPlanTest`, `PlaybackTransportTest` | Jellyfin-Abfragen, Serveradresse mit Unterpfad, Weiterleitungen, Planung, Stream-Adressen nur zum eigenen Server |
 | `PhoneLaunchTest`, `ScreenshotTest` | Anmeldeseite in Handygröße (Eingaben, Fehlermeldung), Bildaufnahmen `anmelden.png` und `anmelden-klein.png` |
+| `core/MediaTagsTest`, `core/FormatAccentTest` | Tags, Player-Tags, Formate und Akzentfarbe mit den Fällen aus `test/media-tags.test.js`, `player-tags.test.js`, `format.test.js`, `accent.test.js` |
+| `core/BlurhashTest` | Entschlüsseln eines Blurhash, ungültige Texte |
+| `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 
 Auf einem echten Gerät ist diese Fassung **nicht geprüft**. Diese Windows-VM kann keinen Emulator ausführen.

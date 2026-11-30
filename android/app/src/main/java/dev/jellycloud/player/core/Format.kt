@@ -1,0 +1,169 @@
+package dev.jellycloud.player.core
+
+import java.util.Locale
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+// Schreibweisen der Angabenzeilen (Laufzeit, Uhrzeit, Staffeln, Bewertung, Folgen, Art). Port von src/shared/format.js (Vorlage:
+// Design/Format.swift der Apple-App). Die App spricht Deutsch wie die Apple-App; `lang = "en"` nur, wo die Windows-App es auch kennt.
+
+object Format {
+    private data class Words(
+        val h: String, val min: String, val season: String, val seasons: String, val one: String, val many: String,
+        val kinds: Map<String, String>, val play: String, val resumeAt: String, val playOf: String, val resumeOf: String,
+    )
+
+    private val DE = Words("Std.", "Min.", "Staffel", "Staffeln", "Staffel", "Staffeln",
+        mapOf("Movie" to "Film", "Series" to "Serie", "Episode" to "Folge", "Season" to "Staffel", "BoxSet" to "Kollektion"),
+        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ")
+    private val EN = Words("h", "min", "Season", "Seasons", "season", "seasons",
+        mapOf("Movie" to "Movie", "Series" to "Show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
+        "Play", "Resume from", "Play: ", "Resume: ")
+
+    private fun words(lang: String?) = if (lang.orEmpty().take(2).lowercase() == "en") EN else DE
+
+    /** "1:05" bzw. "1:02:05". */
+    fun clock(seconds: Double?): String {
+        val t = maxOf(0.0, floor(seconds?.takeIf { it.isFinite() } ?: 0.0)).toLong()
+        val h = t / 3600
+        val m = (t % 3600) / 60
+        val s = (t % 60).toString().padStart(2, '0')
+        return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$s" else "$m:$s"
+    }
+
+    /** "45 Min.", "2 Std. 10 Min.", volle Stunden "2 Std."; null ohne Laufzeit. */
+    fun runtime(seconds: Double?, lang: String? = null): String? {
+        if (seconds == null || !seconds.isFinite() || seconds <= 0) return null
+        val w = words(lang)
+        val minutes = maxOf(1, (seconds / 60).roundToInt())
+        if (minutes < 60) return "$minutes ${w.min}"
+        val rest = minutes % 60
+        return if (rest > 0) "${minutes / 60} ${w.h} $rest ${w.min}" else "${minutes / 60} ${w.h}"
+    }
+
+    fun seasonCount(n: Int?, lang: String? = null): String {
+        if (n == null || n < 1) return ""
+        val w = words(lang)
+        return "$n ${if (n == 1) w.one else w.many}"
+    }
+
+    /** "Staffel 3", "Staffeln 1, 2", "Staffeln 1–20", "Staffeln 1–3, 5, 7–9". */
+    fun seasonList(numbers: List<Int?>?, lang: String? = null): String {
+        val w = words(lang)
+        val sorted = numbers.orEmpty().filterNotNull().filter { it >= 0 }.toSortedSet().toList()
+        if (sorted.isEmpty()) return ""
+        if (sorted.size == 1) return "${w.season} ${sorted[0]}"
+        val parts = mutableListOf<String>()
+        var start = sorted[0]
+        var last = sorted[0]
+        fun close() { if (last - start >= 2) parts += "$start–$last" else for (n in start..last) parts += "$n" }
+        for (n in sorted.drop(1)) {
+            if (n == last + 1) last = n else { close(); start = n; last = n }
+        }
+        close()
+        return "${w.seasons} ${parts.joinToString(", ")}"
+    }
+
+    /** "8.1"; '' ohne Bewertung. */
+    fun score(value: Double?): String =
+        if (value == null || !value.isFinite() || value <= 0) "" else String.format(Locale.ROOT, "%.1f", Math.round(value * 10) / 10.0 + 1e-9)
+
+    fun rating(value: Double?): String = score(value).let { if (it.isEmpty()) "" else "★ $it" }
+
+    /** "S1 · E3". */
+    fun episodeNumbers(item: BaseItem?): String =
+        listOfNotNull(item?.parentIndexNumber?.let { "S$it" }, item?.indexNumber?.let { "E$it" }).joinToString(" · ")
+
+    /** "S2 · E5 · Titel". */
+    fun episodeLabel(item: BaseItem?): String = listOf(episodeNumbers(item), item?.name.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    fun kindName(type: String?, lang: String? = null): String = words(lang).kinds.let { it[type] ?: it.getValue("Movie") }
+
+    /** Beschriftung von "Abspielen": `target` startet, `shown` ist die Seite des Knopfs. */
+    fun playLabel(target: BaseItem?, shown: BaseItem?, lang: String? = null): String {
+        val w = words(lang)
+        if (target == null) return w.play
+        val resume = target.resumeSeconds
+        val type = shown?.type
+        if (type == "BoxSet") return (if (resume != null) w.resumeOf else w.playOf) + target.name.orEmpty()
+        val prefix = if (type == "Series") "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1} " else ""
+        return prefix + (if (resume != null) "${w.resumeAt} ${clock(resume)}" else w.play)
+    }
+}
+
+/** Bezeichnung einer Ton- oder Untertitelspur (Detailseite, Spur-Auswahl). Vorlage: TrackLabel in Format.swift der Apple-App. */
+object TrackLabel {
+    private val TWO_LETTER: Map<String, String> = Media.LANG_ALIASES.flatMap { (two, list) -> list.map { it to two } }.toMap()
+
+    fun languageCode(t: MediaStream): String? = t.language?.lowercase()?.let { TWO_LETTER[it] ?: it.takeIf { c -> c.length == 2 } }
+
+    fun language(t: MediaStream): String? {
+        val two = languageCode(t) ?: return null
+        val name = Locale(two).getDisplayLanguage(Locale.GERMAN)
+        return name.takeIf { it.isNotEmpty() && !it.equals(two, ignoreCase = true) }?.replaceFirstChar { it.titlecase(Locale.GERMAN) }
+    }
+
+    private fun languageNames(t: MediaStream): List<String> {
+        val code = t.language?.lowercase()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        val two = languageCode(t) ?: return listOf(code)
+        return listOf(code, Locale(two).getDisplayLanguage(Locale.GERMAN), Locale(two).getDisplayLanguage(Locale.ENGLISH))
+    }
+
+    fun menuTitle(t: MediaStream, kind: String, among: List<MediaStream> = emptyList()): String =
+        (listOf(name(t, kind, among)) + details(t).take(2)).joinToString(" · ")
+
+    fun fieldTitle(t: MediaStream, kind: String, among: List<MediaStream> = emptyList()): String =
+        (listOf(name(t, kind, among)) + details(t).take(1)).joinToString(" · ")
+
+    fun name(t: MediaStream, kind: String, among: List<MediaStream> = emptyList()): String {
+        language(t)?.let { return it }
+        usefulTitle(t)?.let { return it }
+        val i = among.indexOfFirst { it.index == t.index }
+        return if (i >= 0) "$kind ${i + 1}" else "$kind ${t.index}"
+    }
+
+    private fun usefulTitle(t: MediaStream): String? {
+        val title = t.title?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (listOf("handler", "gpac", "mainconcept", "lavf", "mediainfo").any { title.contains(it, ignoreCase = true) }) null else title
+    }
+
+    private fun codecName(codec: String?): String? {
+        val c = codec?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (c) {
+            "ac3" -> "Dolby Digital"
+            "eac3" -> "Dolby Digital Plus"
+            "truehd" -> "Dolby TrueHD"
+            "dts" -> "DTS"
+            "aac" -> "AAC"
+            "flac" -> "FLAC"
+            "opus" -> "Opus"
+            "mp3" -> "MP3"
+            "subrip", "srt" -> "SRT"
+            "ass", "ssa" -> "ASS"
+            "webvtt", "vtt" -> "WebVTT"
+            "mov_text" -> "Text"
+            "pgssub", "hdmv_pgs_subtitle" -> "PGS"
+            "dvdsub", "dvd_subtitle" -> "DVD"
+            else -> c.uppercase()
+        }
+    }
+
+    fun details(t: MediaStream): List<String> {
+        val out = mutableListOf<String>()
+        if (t.isAudio) {
+            codecName(t.codec)?.let { out += it }
+            when (val n = t.channels) { null -> {}; 1 -> out += "Mono"; 2 -> out += "Stereo"; 6 -> out += "5.1"; 8 -> out += "7.1"; else -> out += "$n Kanäle" }
+            if (t.audioSpatialFormat.orEmpty().contains("atmos", ignoreCase = true)) out += "Atmos"
+        } else {
+            codecName(t.codec)?.let { out += it }
+            if (t.isForced == true) out += "Forced"
+            if (t.isHearingImpaired == true) out += "SDH"
+            if (t.isExternal == true) out += "Extern"
+            if (t.deliveryMethod == "Encode" || t.isTextSubtitleStream == false) out += "Bild"
+        }
+        if (t.isDefault == true) out += "Standard"
+        val extra = usefulTitle(t)
+        if (language(t) != null && extra != null && languageNames(t).none { it.equals(extra, ignoreCase = true) } && out.none { it.equals(extra, ignoreCase = true) }) out += extra
+        return out
+    }
+}

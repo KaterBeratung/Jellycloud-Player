@@ -6,6 +6,7 @@
     <!-- usesCleartextTraffic: Jellyfin-Server im Heimnetz laufen meist ohne HTTPS (http://192.168...); wie die Capacitor-App.
          Der Player (PlayerActivity) kommt mit seinem Eintrag aus dem Modul android/player. -->
     <application
+        android:name=".JellycloudApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"

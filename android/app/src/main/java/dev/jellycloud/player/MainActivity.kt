@@ -28,15 +28,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.*
 
-internal val Night = Color(0xff100f15)
-internal val Panel = Color(0xff201e28)
-internal val Lilac = Color(0xffd5c1ff)
-internal val Muted = Color(0xffc7c1d1)
-private val Colors = darkColorScheme(
-    primary = Lilac, onPrimary = Color(0xff372453), secondary = Color(0xffe5b9cb),
-    background = Night, surface = Night, surfaceVariant = Panel, onSurfaceVariant = Muted,
-    onBackground = Color(0xfffaf7ff), onSurface = Color(0xfffaf7ff)
-)
+// Farben des Gerüsts aus K0, seit K1 die des Designs Midnight mit Silberweiss (design/Theme.kt); die Seiten selbst folgen ab K3.
+internal val Night = Color(0xff08080a)
+internal val Panel = Color(0xff161618)
+internal val Lilac = Color(0xfff5f5f7)
+internal val Muted = Color(0xffa1a1a8)
 
 class MainActivity : ComponentActivity() {
     private val refresh = mutableIntStateOf(0)
@@ -53,7 +49,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         setContent {
-            MaterialTheme(colorScheme = Colors) {
+            dev.jellycloud.player.design.JellycloudTheme {
                 Jellycloud(refresh.intValue) { session, title ->
                     playerLaunched = true
                     NativePlayback.start(this, session, title)
