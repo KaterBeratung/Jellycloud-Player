@@ -55,8 +55,8 @@ import dev.jellycloud.player.core.MediaTags
 // Karten im Stil der Windows- und der Apple-App (Cards.swift, .card in app.css): grosser Radius, feiner heller Rand, weicher Schatten, Verlauf
 // von unten. Eine Umsetzung fuer jedes Plakat (Mediathek, Seerr, Anfragen) und eine fuer Querformat-Karten (Weiterschauen, Als Naechstes).
 
-/** Rundung der Karten (Einstellung der Darstellung, Standard 18 wie --radius). */
-val LocalCardRadius = staticCompositionLocalOf { 18.dp }
+/** Rundung der Karten: 14 wie die Apple-App auf dem Handy (fest, Preferences.cornerRadius); die Windows-App hat bei groesseren Karten 18. */
+val LocalCardRadius = staticCompositionLocalOf { 14.dp }
 
 /** Bildadressen des angemeldeten Servers; null vor der Anmeldung (Bildaufnahmen, Vorschau). */
 val LocalArtwork = staticCompositionLocalOf<Artwork?> { null }

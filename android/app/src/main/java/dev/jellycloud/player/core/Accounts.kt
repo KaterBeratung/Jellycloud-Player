@@ -1,0 +1,166 @@
+package dev.jellycloud.player.core
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import java.io.File
+import java.io.IOException
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+// Gemerkte Profile (Vorlage: StoredAccount und KeychainStore der Apple-App, servers in config-core.js der Windows-App): hoechstens vier, je Server und
+// Benutzer eines. Die Liste samt Token liegt verschluesselt (AES-GCM, Schluessel im Android Keystore, nie ausserhalb des Geraets) in einer Datei im
+// privaten Bereich der App, die nicht gesichert wird.
+
+@Serializable
+data class StoredAccount(
+    val url: String,
+    val serverName: String,
+    val userId: String,
+    val userName: String,
+    val token: String,
+    /** Eigener Name fuer das Profil; leer = der Benutzername des Servers. */
+    val alias: String? = null,
+    /** Die Geraetekennung, mit der dieses Profil angemeldet wurde: je Profil eine eigene, sonst nimmt Jellyfin dem anderen Profil sein Token. */
+    val deviceId: String,
+    val serverId: String? = null,
+) {
+    /** Server und Benutzer bestimmen ein Profil. */
+    val id: String get() = "$url|$userId"
+    val displayName: String get() = alias?.trim()?.takeIf { it.isNotEmpty() } ?: userName
+    /** Adresse ohne Schema, unterscheidet gleichnamige Server. */
+    val address: String get() = ServerAddress.display(url)
+
+    override fun toString() = "StoredAccount(id=$id)"
+}
+
+@Serializable
+data class AccountsFile(val accounts: List<StoredAccount> = emptyList(), val activeId: String? = null)
+
+/** Verschluesselt die Datei der Profile. */
+interface Sealer {
+    fun seal(plain: ByteArray): ByteArray
+    fun open(data: ByteArray): ByteArray?
+}
+
+/** AES-GCM mit einem Schluessel im Android Keystore (verlaesst das Geraet nie). */
+class KeystoreSealer(private val alias: String = "jellycloud.accounts.aes.v1") : Sealer {
+    private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    private fun key(create: Boolean): SecretKey? {
+        (keyStore().getKey(alias, null) as? SecretKey)?.let { return it }
+        if (!create) return null
+        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run { init(spec); generateKey() }
+    }
+
+    override fun seal(plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
+        return cipher.iv + cipher.doFinal(plain)
+    }
+
+    override fun open(data: ByteArray): ByteArray? = runCatching {
+        if (data.size < 12 + 16) return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(create = false) ?: return null, GCMParameterSpec(128, data, 0, 12))
+        cipher.doFinal(data, 12, data.size - 12)
+    }.getOrNull()
+}
+
+class AccountStore(private val file: File, private val sealer: Sealer) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "accounts.bin"), KeystoreSealer())
+
+    private val lock = Mutex()
+    private val state = MutableStateFlow(AccountsFile())
+    val accounts: StateFlow<AccountsFile> = state.asStateFlow()
+    @Volatile private var loaded = false
+
+    suspend fun load(): AccountsFile = lock.withLock {
+        if (!loaded) {
+            state.value = withContext(Dispatchers.IO) { read() }
+            loaded = true
+        }
+        state.value
+    }
+
+    private fun read(): AccountsFile {
+        if (!file.exists()) return AccountsFile()
+        val plain = sealer.open(file.readBytes()) ?: return AccountsFile()
+        return try { lenientDecode(AccountsFile.serializer(), plain.toString(Charsets.UTF_8)) ?: AccountsFile() } finally { plain.fill(0) }
+    }
+
+    private suspend fun write(next: AccountsFile) {
+        withContext(Dispatchers.IO) {
+            val plain = JellyJson.encodeToString(AccountsFile.serializer(), next).toByteArray(Charsets.UTF_8)
+            try {
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeBytes(sealer.seal(plain))
+                if (!tmp.renameTo(file)) { file.delete(); if (!tmp.renameTo(file)) throw IOException("Die Profile konnten nicht gespeichert werden.") }
+            } finally {
+                plain.fill(0)
+            }
+        }
+        state.value = next
+    }
+
+    val active: StoredAccount? get() = state.value.let { f -> f.accounts.firstOrNull { it.id == f.activeId } }
+
+    /**
+     * Merkt ein angemeldetes Profil und macht es aktiv. Dasselbe Profil (Server und Benutzer) wird ersetzt; ein fuenftes neues ist nicht erlaubt
+     * (`TooManyProfiles`), das entscheidet die Oberflaeche vorher.
+     */
+    suspend fun add(account: StoredAccount) = lock.withLock {
+        val cur = state.value
+        val rest = cur.accounts.filter { it.id != account.id }
+        if (rest.size >= MAX_PROFILES) throw TooManyProfiles()
+        val alias = cur.accounts.firstOrNull { it.id == account.id }?.alias ?: account.alias
+        write(AccountsFile(rest + account.copy(alias = alias), account.id))
+    }
+
+    suspend fun activate(id: String) = lock.withLock {
+        val cur = state.value
+        if (cur.accounts.any { it.id == id } && cur.activeId != id) write(cur.copy(activeId = id))
+    }
+
+    /** Entfernt ein Profil; war es aktiv, ist danach keines aktiv (die Oberflaeche zeigt die Auswahl). */
+    suspend fun remove(id: String) = lock.withLock {
+        val cur = state.value
+        write(AccountsFile(cur.accounts.filter { it.id != id }, cur.activeId.takeIf { it != id }))
+    }
+
+    /** Abmelden ohne Entfernen: das Profil bleibt nicht gemerkt, wie die Apple-App beim Abmelden. */
+    suspend fun signOut(id: String) = remove(id)
+
+    suspend fun rename(id: String, alias: String) = lock.withLock {
+        val clean = alias.replace(Regex("[\\u0000-\\u001f]"), "").trim().take(40)
+        val cur = state.value
+        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alias = clean.ifEmpty { null }) else it }))
+    }
+
+    suspend fun clear() = lock.withLock {
+        withContext(Dispatchers.IO) { file.delete() }
+        state.value = AccountsFile()
+    }
+
+    class TooManyProfiles : IllegalStateException("Höchstens $MAX_PROFILES Profile")
+
+    companion object {
+        const val MAX_PROFILES = 4
+        fun newDeviceId(): String = UUID.randomUUID().toString().replace("-", "")
+    }
+}

@@ -1,0 +1,88 @@
+package dev.jellycloud.player.core
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/** Einstellungen (nachsichtig gelesen) und gemerkte Profile (hoechstens vier, verschluesselt). */
+class SettingsAccountsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun einstellungenNachsichtig() {
+        assertEquals(AppPrefs(), AppPrefs.read(null))
+        assertEquals(AppPrefs(), AppPrefs.read("kaputt"))
+        // Ein unlesbarer Wert faellt auf seinen Standard, die uebrigen bleiben
+        val p = AppPrefs.read("""{"maxBitrateMbps":"viel","theme":"graphite","skipIntro":"auto","unbekannt":1}""")
+        assertEquals(0, p.maxBitrateMbps)
+        assertEquals("graphite", p.theme)
+        assertEquals("auto", p.skipIntro)
+        assertTrue(p.skipsAutomatically)
+        val round = AppPrefs.read(AppPrefs.write(p.copy(homeRowsByProfile = mapOf("a|1" to HomeRowSetup(listOf("resume"), listOf("trending"))))))
+        assertEquals(listOf("trending"), round.homeRows("a|1").hidden)
+        assertEquals(HomeRowSetup(), round.homeRows("anderes"))
+    }
+
+    @Test fun untertitelHinweise() {
+        assertNull(AppPrefs.subtitleLanguageUnusedReason("always"))
+        assertEquals("Ohne Untertitel gilt auch keine Untertitelsprache.", AppPrefs.subtitleLanguageUnusedReason("off"))
+        assertTrue(AppPrefs.subtitleLanguageUnusedReason("server")!!.contains("Jellyfin"))
+    }
+
+    /** Ersatz fuer den Android Keystore (im Test nicht vorhanden): AES-GCM mit festem Schluessel. */
+    private class TestSealer : Sealer {
+        private val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
+        override fun seal(plain: ByteArray): ByteArray {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, key)
+            return c.iv + c.doFinal(plain)
+        }
+        override fun open(data: ByteArray): ByteArray? = runCatching {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
+            c.doFinal(data, 12, data.size - 12)
+        }.getOrNull()
+    }
+
+    private fun account(n: Int, url: String = "http://srv$n.test") =
+        StoredAccount(url, "Server $n", "user$n", "Benutzer $n", "token-$n", deviceId = AccountStore.newDeviceId())
+
+    @Test fun profile() = runBlocking {
+        val file = temp.newFile("accounts.bin")
+        file.delete()
+        val store = AccountStore(file, TestSealer())
+        assertTrue(store.load().accounts.isEmpty())
+        for (i in 1..4) store.add(account(i))
+        assertEquals("http://srv4.test|user4", store.active?.id)
+        try { store.add(account(5)); fail("fuenftes Profil") } catch (_: AccountStore.TooManyProfiles) {}
+        store.rename("http://srv2.test|user2", "  Wohnzimmer\u0007 ")
+        // Dasselbe Profil neu angemeldet: ersetzt, eigener Name bleibt, kein fuenftes
+        store.add(account(2).copy(token = "neu"))
+        assertEquals(4, store.accounts.value.accounts.size)
+        assertEquals("Wohnzimmer", store.active?.displayName)
+        assertEquals("neu", store.active?.token)
+        // Die Datei enthaelt das Token nicht im Klartext und laesst sich wieder lesen
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("token-1"))
+        val again = AccountStore(file, TestSealer())
+        assertEquals(4, again.load().accounts.size)
+        again.remove("http://srv2.test|user2")
+        assertNull("das aktive entfernt: keines aktiv", again.active)
+        again.activate("http://srv1.test|user1")
+        assertEquals("Benutzer 1", again.active?.displayName)
+        // Mit anderem Schluessel unlesbar: leer, kein Absturz
+        val foreign = AccountStore(file, object : Sealer {
+            override fun seal(plain: ByteArray) = plain
+            override fun open(data: ByteArray): ByteArray? = null
+        })
+        assertTrue(foreign.load().accounts.isEmpty())
+        assertTrue(account(1).toString().contains("user1") && !account(1).toString().contains("token"))
+    }
+}
