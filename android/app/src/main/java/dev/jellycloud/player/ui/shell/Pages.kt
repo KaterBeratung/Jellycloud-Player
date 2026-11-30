@@ -43,6 +43,13 @@ sealed interface Page {
     @Serializable data class ProfileEdit(val accountId: String) : Page
     @Serializable data object QuickConnectAuthorize : Page
     @Serializable data object HomeRowsEditor : Page
+    @Serializable data object SeerrSettings : Page
+    /** Ein Titel bei Seerr (noch nicht oder nicht ganz in der Mediathek): Stand, Anfrage, Besetzung. */
+    @Serializable data class SeerrTitle(val mediaType: String, val tmdbId: Int, val title: String? = null) : Page
+    /** Eine Person aus der Besetzung eines Seerr-Titels (TMDB-Nummer). */
+    @Serializable data class SeerrPerson(val tmdbId: Int, val name: String? = null) : Page
+    @Serializable data object SeerrIssues : Page
+    @Serializable data class SeerrIssue(val id: Int) : Page
 }
 
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */

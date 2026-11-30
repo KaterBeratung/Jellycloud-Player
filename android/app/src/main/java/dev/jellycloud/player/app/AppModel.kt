@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -105,10 +106,22 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         get() = local.getString("lastServer", "").orEmpty()
         set(value) { local.edit().putString("lastServer", value).apply() }
 
+    /** Die zuletzt verbundene Seerr-Adresse (Vorbelegung fuer ein weiteres Profil); keine Zugangsdaten. */
+    var lastSeerrUrl: String
+        get() = local.getString("lastSeerrUrl", "").orEmpty()
+        set(value) { local.edit().putString("lastSeerrUrl", value).apply() }
+
+    /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
+    val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
+        _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
+    })
+
     init {
         viewModelScope.launch { restore() }
         // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
+        // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)
+        viewModelScope.launch { account.distinctUntilChangedBy { it?.id }.collect { seerr.activate(it) } }
     }
 
     fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
@@ -297,6 +310,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     fun removeAccount(target: StoredAccount) {
         if (accounts.active?.id == target.id) { signOut(); return }
+        target.seerr?.let(seerr::forget)
         viewModelScope.launch {
             accounts.remove(target.id)
             makeClient(target).logout()
@@ -322,6 +336,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     private suspend fun dropCurrentAccount() {
+        // Die Seerr-Sitzung gehoert zum Profil und geht mit ihm
+        accounts.active?.seerr?.let(seerr::forget)
         accounts.active?.let { accounts.remove(it.id) }
         val next = withTimeoutOrNull(2_000) { accounts.accounts.value.accounts.firstOrNull() }
         if (next != null) {

@@ -74,6 +74,18 @@ fun SettingsPage() {
                 }
                 Text("Höchstens vier Profile auf diesem Gerät, über alle Server zusammen.", style = JcType.footnote, color = theme.muted,
                     modifier = Modifier.padding(horizontal = 6.dp))
+                FieldLabel("DIENSTE")
+                SettingsGroup {
+                    val connection by model.seerr.connection.collectAsState()
+                    val subtitle = when {
+                        active?.seerr == null -> "Filme und Serien anfragen"
+                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED -> "Verbunden"
+                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.UNAUTHORIZED -> "Anmeldung abgelaufen"
+                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar"
+                        else -> "Wird geprüft …"
+                    }
+                    SettingsRow("Seerr", subtitle = subtitle, icon = JcIcons.Tray) { nav.push(Page.SeerrSettings) }
+                }
                 FieldLabel("STARTSEITE")
                 SettingsGroup {
                     SettingsRow("Startseite anpassen", subtitle = "Banner, Reihen ein- und ausblenden, Reihenfolge", icon = JcIcons.Home) {

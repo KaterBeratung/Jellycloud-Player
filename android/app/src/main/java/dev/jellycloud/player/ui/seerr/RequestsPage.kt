@@ -1,0 +1,320 @@
+package dev.jellycloud.player.ui.seerr
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrError
+import dev.jellycloud.player.core.SeerrRequest
+import dev.jellycloud.player.core.SeerrRequests
+import dev.jellycloud.player.core.SeerrResult
+import dev.jellycloud.player.core.SeerrState
+import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.JcTheme
+import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.PosterCard
+import dev.jellycloud.player.design.Segmented
+import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.PageHeader
+import dev.jellycloud.player.ui.shell.ProfileButton
+import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+// Reiter Anfragen (Vorlage: RequestsView.swift der Apple-App, seerr-requests.js): die Anfragen als Plakate mit ihrem Stand, neueste zuerst, seitenweise;
+// "Offen" und "Abgeschlossen"; wer alle sehen darf, waehlt zwischen den eigenen und allen. Langes Druecken zeigt, was man mit einer Anfrage tun darf
+// (allein nach den Rechten; entscheiden tut Seerr), Ablehnen, Zurueckziehen und Entfernen erst nach einer Rueckfrage. Antippen oeffnet den Titel:
+// in der Mediathek, wenn er da ist, sonst bei Seerr. Ohne Seerr der Weg in die Einstellungen.
+
+class RequestsStore {
+    val paging = SeerrRequests.Paging()
+    var requests by mutableStateOf(emptyList<SeerrRequest>())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var hasLoaded by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var filter by mutableStateOf(SeerrRequests.Filter.OPEN)
+    var all by mutableStateOf(false)
+    /** Titel der Anfragen (die Liste nennt nur Art und Nummer), je "Art-Nummer". */
+    val media = mutableStateMapOf<String, SeerrResult>()
+    var loadedKey: String? = null
+    private var generation = 0
+
+    fun shown(): List<SeerrRequest> = requests.filter { SeerrRequests.matches(it, filter) }
+
+    /** Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. */
+    suspend fun reload(model: AppModel, keepSize: Boolean = false) {
+        val seerr = model.seerr.client.value ?: return
+        val mine = ++generation
+        loading = true
+        try {
+            val userId = if (all) null else model.seerr.user.value?.id
+            val page = seerr.requestPage(userId, 0, if (keepSize) paging.reloadSize else SeerrRequests.PAGE_SIZE)
+            if (mine != generation) return
+            paging.start(page)
+            requests = paging.requests
+            error = null
+            hasLoaded = true
+            resolveMedia(seerr)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SeerrError) {
+            if (e.status == 401) model.seerr.sessionExpired()
+            if (mine == generation) { error = e.message; hasLoaded = true }
+        } finally {
+            if (mine == generation) loading = false
+        }
+    }
+
+    suspend fun loadMore(model: AppModel) {
+        val seerr = model.seerr.client.value ?: return
+        if (loading || !paging.hasMore) return
+        val mine = generation
+        loading = true
+        try {
+            val userId = if (all) null else model.seerr.user.value?.id
+            val page = seerr.requestPage(userId, paging.received, SeerrRequests.PAGE_SIZE)
+            if (mine != generation) return
+            paging.append(page)
+            requests = paging.requests
+            resolveMedia(seerr)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SeerrError) {
+            if (mine == generation) error = e.message
+        } finally {
+            if (mine == generation) loading = false
+        }
+    }
+
+    /** Titel, Jahr und Bild der Anfragen, hoechstens sechs Abrufe zugleich; schon bekannte nicht noch einmal. */
+    private suspend fun resolveMedia(seerr: SeerrClient) {
+        val gate = Semaphore(6)
+        val missing = requests.map { it.mediaType to it.tmdbId }.distinct().filter { (t, id) -> "$t-$id" !in media }
+        coroutineScope {
+            missing.map { (t, id) ->
+                async { gate.withPermit { runCatching { seerr.media(t, id) }.getOrNull()?.let { media["$t-$id"] = it } } }
+            }.awaitAll()
+        }
+    }
+
+    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; generation++ }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RequestsPage() {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val theme = LocalTheme.current
+    val layout = LocalLayout.current
+    val connection by model.seerr.connection.collectAsState()
+    val seerrClient by model.seerr.client.collectAsState()
+    val user by model.seerr.user.collectAsState()
+    val tick by model.seerr.requestsTick.collectAsState()
+    val store = retained("requests") { RequestsStore() }
+    val grid = retained("requestsGrid") { LazyGridState() }
+    val scope = rememberCoroutineScope()
+    val opening = remember { SeerrOpening(scope) }
+    var pulling by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<Pair<SeerrRequest, SeerrRequests.Action>?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val perms = user?.permissions
+    val manage = SeerrState.canManageRequests(perms)
+
+    LaunchedEffect(seerrClient, user?.id, store.all, tick) {
+        if (seerrClient == null || user == null) return@LaunchedEffect
+        val key = "${seerrClient?.baseUrl}|${user?.id}|${store.all}|$tick"
+        if (store.loadedKey != key) {
+            val keep = store.loadedKey?.substringBeforeLast('|') == key.substringBeforeLast('|')
+            if (!keep) store.clear()
+            store.loadedKey = key
+            store.reload(model, keepSize = keep)
+        }
+        pulling = false
+    }
+    // Weiterblaettern, wenn das Ende naht oder die gewaehlte Anzeige den Bildschirm nicht fuellt
+    LaunchedEffect(grid, store) {
+        snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to store.shown().size }.distinctUntilChanged().collect { (last, count) ->
+            if (store.hasLoaded && (last >= count - 12 || count < SeerrRequests.FILL)) store.loadMore(model)
+        }
+    }
+
+    suspend fun perform(r: SeerrRequest, a: SeerrRequests.Action) {
+        val seerr = model.seerr.client.value ?: return
+        actionError = null
+        try {
+            when (a) {
+                SeerrRequests.Action.AVAILABLE -> r.seerrMediaId?.let { seerr.markAvailable(it) }
+                SeerrRequests.Action.APPROVE -> seerr.requestAction(r.id, "approve")
+                SeerrRequests.Action.DECLINE -> seerr.requestAction(r.id, "decline")
+                SeerrRequests.Action.RETRY -> seerr.requestAction(r.id, "retry")
+                SeerrRequests.Action.WITHDRAW -> seerr.requestAction(r.id, "withdraw")
+                SeerrRequests.Action.REMOVE -> seerr.requestAction(r.id, "remove")
+                SeerrRequests.Action.SEASONS, SeerrRequests.Action.EDIT -> return
+            }
+            model.seerr.requested()
+        } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
+            if (e.status == 401) model.seerr.sessionExpired()
+            actionError = e.message
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Anfragen", trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)) {
+                    GlassIconButton(JcIcons.Warning, "Gemeldete Probleme", { nav.push(Page.SeerrIssues) }, size = 42.dp, iconSize = 20.dp)
+                }
+                ProfileButton()
+            }
+        })
+        when {
+            model.account.value?.seerr == null -> PageStatus(PageState.Action("Seerr nicht verbunden", JcIcons.Tray,
+                "Verbinde Seerr, um Filme und Serien anzufragen und den Stand deiner Anfragen zu sehen.", "Seerr verbinden") { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+            connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action("Seerr-Anmeldung abgelaufen", JcIcons.KeyOff,
+                "Melde dich in den Einstellungen neu bei Seerr an.", "Zu den Einstellungen") { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+            connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed("Seerr ist nicht erreichbar", connection.message.orEmpty()) {
+                model.seerr.check()
+            }, Modifier.weight(1f))
+            user == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
+            else -> {
+                // Auf dem Handy untereinander (nebeneinander wuerde "Abgeschlossen" abgeschnitten), auf breiten Bildschirmen nebeneinander
+                val both = SeerrState.canViewAllRequests(perms)
+                val filterControl = @Composable { m: Modifier -> Segmented(SeerrRequests.Filter.entries.map { it to it.title }, store.filter, { store.filter = it }, m) }
+                val scopeControl = @Composable { m: Modifier -> Segmented(listOf(false to "Meine", true to "Alle"), store.all, { store.all = it }, m) }
+                if (both && layout.width >= 600.dp) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        filterControl(Modifier.weight(1f)); scopeControl(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        filterControl(Modifier.fillMaxWidth())
+                        if (both) scopeControl(Modifier.fillMaxWidth())
+                    }
+                }
+                actionError?.let { Text(it, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad)) }
+                val shown = store.shown()
+                val insets = LocalChromeInsets.current
+                val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+                Box(Modifier.weight(1f)) {
+                    when {
+                        !store.hasLoaded -> PageStatus(PageState.Loading)
+                        store.error != null && store.requests.isEmpty() -> PageStatus(PageState.Failed("Anfragen", store.error.orEmpty()) { store.reload(model) })
+                        shown.isEmpty() && !store.paging.hasMore -> PageStatus(PageState.Empty(
+                            if (store.filter == SeerrRequests.Filter.OPEN) "Keine offenen Anfragen" else "Keine abgeschlossenen Anfragen", JcIcons.Tray,
+                            if (store.filter == SeerrRequests.Filter.OPEN) "Was du anfragst, steht hier, bis es da ist." else "Erledigte und abgelehnte Anfragen stehen hier."))
+                        else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
+                            LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                                itemsIndexed(shown, key = { _, r -> r.id }) { i, r ->
+                                    val m = store.media["${r.mediaType}-${r.tmdbId}"]
+                                    val actions = SeerrRequests.actionsFor(r, perms ?: 0, user?.id)
+                                    var menu by remember { mutableStateOf(false) }
+                                    Box {
+                                        PosterCard(
+                                            title = m?.title ?: "…", subtitle = SeerrRequests.detailLine(r, m?.year, manage && store.all),
+                                            image = m?.posterPath?.let { p -> SeerrClient.imageUrl("w342", p)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } },
+                                            modifier = Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell,
+                                            tags = listOf(MediaTags.seerrRequest(r.facts)), placeholderTitle = m?.title,
+                                            onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
+                                            onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },
+                                        )
+                                        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp), containerColor = theme.surface2) {
+                                            SeerrRequests.detailLines(r, user?.id).forEach { line ->
+                                                Text(line, style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                                            }
+                                            actions.filter { it != SeerrRequests.Action.SEASONS && it != SeerrRequests.Action.EDIT }.forEach { a ->
+                                                DropdownMenuItem(text = { Text(a.title, style = JcType.body, color = if (a.destructive) JcTheme.Danger else theme.text) }, onClick = {
+                                                    menu = false
+                                                    if (a.destructive || a.confirmed) confirm = r to a else scope.launch { perform(r, a) }
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
+                                if (store.paging.hasMore) item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirm?.let { (r, a) ->
+        val title = store.media["${r.mediaType}-${r.tmdbId}"]?.title ?: "diese Anfrage"
+        val (question, text) = when (a) {
+            SeerrRequests.Action.DECLINE -> "Anfrage ablehnen?" to "„$title“ wird abgelehnt. Die Person, die angefragt hat, sieht das bei ihrer Anfrage."
+            SeerrRequests.Action.WITHDRAW -> "Anfrage zurückziehen?" to "Deine Anfrage für „$title“ wird entfernt."
+            SeerrRequests.Action.REMOVE -> "Anfrage entfernen?" to "Die Anfrage für „$title“ wird entfernt. Der Titel und seine Dateien bleiben."
+            else -> "Als verfügbar markieren?" to "„$title“ gilt dann bei Seerr für alle als verfügbar."
+        }
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text(question) }, text = { Text(text) },
+            confirmButton = { TextButton({ confirm = null; scope.launch { perform(r, a) } }) { Text(a.title, color = if (a.destructive) JcTheme.Danger else theme.text) } },
+            dismissButton = { TextButton({ confirm = null }) { Text("Abbrechen", color = theme.text) } },
+            containerColor = theme.surface2,
+        )
+    }
+}

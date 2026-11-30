@@ -70,16 +70,27 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrPerson
+import dev.jellycloud.player.core.SeerrResult
+import dev.jellycloud.player.ui.seerr.SeerrOpening
+import dev.jellycloud.player.ui.seerr.SeerrRow
+import dev.jellycloud.player.ui.seerr.creditDetail
 
 // Seite einer Person (Vorlage: PersonView.swift der Apple-App, person.js der Windows-App): Foto, Name, Lebensdaten, wie viel von ihr in der eigenen
 // Bibliothek liegt, Biografie, und ihre Titel der Mediathek als Reihen (Filme, Serien, Folgen mit Gastrollen). Fehlen Biografie und Daten, bittet die
 // App den Server einmal, sie nachzuladen (Jellyfin holt sie erst bei Bedarf; nur mit Rechten eines Administrators). Mit Seerr kommen in K11 die uebrige
 // Filmografie und fehlende Angaben dazu (`PersonRules.rows`, `fillGaps`).
 
-class PersonStore(val id: String) {
+/** Eine Seite fuer beide Wege: `id` (Kennung der Mediathek) oder `seerrId` (TMDB-Nummer einer Person eines Seerr-Titels). */
+class PersonStore(val id: String?, val seerrId: Int? = null) {
     var profile by mutableStateOf<PersonRules.Profile?>(null)
         private set
     var items by mutableStateOf(emptyList<BaseItem>())
+        private set
+    /** Filmografie aus Seerr; null ohne Seerr oder wenn Seerr die Person nicht kennt. */
+    var filmography by mutableStateOf<PersonRules.Filmography<SeerrResult>?>(null)
         private set
     var loaded by mutableStateOf(false)
         private set
@@ -87,8 +98,37 @@ class PersonStore(val id: String) {
         private set
     var loadedKey: String? = null
 
+    /** Ergaenzt aus Seerr: die Filmografie, und Biografie, Daten und Bild nur, wo sie fehlen. Ohne Seerr oder Nummer geschieht nichts. */
+    suspend fun extendFromSeerr(seerr: SeerrClient?, tmdbId: Int?) {
+        if (seerr == null || tmdbId == null || tmdbId <= 0) return
+        coroutineScope {
+            val credits = async { runCatching { seerr.filmography(tmdbId) }.getOrNull() }
+            val person = if (PersonRules.hasGaps(profile)) runCatching { seerr.person(tmdbId) }.getOrNull() else null
+            credits.await()?.let { filmography = it }
+            if (person != null) profile = PersonRules.fillGaps(profile, seerrProfile(person))
+        }
+    }
+
+    private fun seerrProfile(p: SeerrPerson) = PersonRules.fromSeerr(p.name, p.biography, p.birthday, p.deathday, p.placeOfBirth, SeerrClient.imageUrl("h632", p.profilePath))
+
+    /** Person eines Seerr-Titels: Angaben und Filmografie von Seerr; dazu ihre Titel der Mediathek, wenn die Mediathek dieselbe Person kennt (TMDB-Nummer). */
+    suspend fun loadFromSeerr(seerr: SeerrClient?, client: JellyfinClient) {
+        val tmdb = seerrId ?: return
+        if (seerr == null) { error = "Seerr ist nicht verbunden."; loaded = true; return }
+        coroutineScope {
+            val credits = async { runCatching { seerr.filmography(tmdb) }.getOrNull() }
+            val person = try { seerr.person(tmdb) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message; null }
+            if (person != null) { profile = seerrProfile(person); error = null }
+            credits.await()?.let { filmography = it }
+            loaded = true
+            val libraryPerson = client.personByTmdb(tmdb, person?.name ?: profile?.name.orEmpty())
+            if (libraryPerson != null) safe { client.getPersonItems(libraryPerson.id) }?.let { items = it }
+        }
+    }
+
     /** Angaben und Titel zugleich; fehlen Biografie und Daten, einmal nachladen lassen und neu lesen. Wirft nur bei 401. */
-    suspend fun load(client: JellyfinClient, imageWidth: Int) {
+    suspend fun load(client: JellyfinClient, imageWidth: Int, seerr: SeerrClient? = null) {
+        if (id == null) return loadFromSeerr(seerr, client)
         val (person, list) = coroutineScope {
             val p = async { safe { client.getPerson(id) } }
             val l = async { safe { client.getPersonItems(id) } }
@@ -98,7 +138,8 @@ class PersonStore(val id: String) {
         if (list != null) items = list
         error = if (person == null && list == null && profile == null) error ?: "Die Angaben zu dieser Person ließen sich nicht laden." else null
         loaded = true
-        if (person != null && person.overview.isNullOrBlank() && person.premiereDate == null && safe { client.refreshPerson(id) } == true) {
+        extendFromSeerr(seerr, person?.tmdbId?.toIntOrNull())
+        if (person != null && person.overview.isNullOrBlank() && person.premiereDate == null && profile?.biography.isNullOrEmpty() && safe { client.refreshPerson(id) } == true) {
             // Der Server fragt dafuer TMDB und braucht einige Sekunden
             repeat(8) {
                 delay(1_500)
@@ -122,7 +163,13 @@ class PersonStore(val id: String) {
 }
 
 @Composable
-fun PersonPage(page: Page.Person) {
+fun PersonPage(page: Page.Person) = PersonPage(page.id, null, page.name)
+
+@Composable
+fun PersonPage(page: Page.SeerrPerson) = PersonPage(null, page.tmdbId, page.name)
+
+@Composable
+private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val theme = LocalTheme.current
@@ -130,20 +177,24 @@ fun PersonPage(page: Page.Person) {
     val client by model.client.collectAsState()
     val refresh by model.refresh.collectAsState()
     val ended by model.playbackEndedTick.collectAsState()
+    val seerrClient by model.seerr.client.collectAsState()
+    val seerrTick by model.seerr.requestsTick.collectAsState()
     val c = client ?: return
-    val store = retained("person") { PersonStore(page.id) }
+    val store = retained("person") { PersonStore(libraryId, seerrId) }
     val list = retained("personList") { LazyListState() }
+    val scope = rememberCoroutineScope()
+    val opening = remember { SeerrOpening(scope) }
     val photoWidth = if (layout.isTablet) 190.dp else 124.dp
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
-    // Nicht bei jeder Rueckkehr von einer Detailseite; nach einer Wiedergabe still neu (Stand der Karten)
-    LaunchedEffect(c, refresh, ended) {
-        val key = "${c.userId}|$refresh|$ended"
-        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c, (photoWidth.value * 3).toInt()) } }
+    // Nicht bei jeder Rueckkehr von einer Detailseite; nach einer Wiedergabe und einer Anfrage still neu (Stand der Karten)
+    LaunchedEffect(c, refresh, ended, seerrClient, seerrTick) {
+        val key = "${c.userId}|$refresh|$ended|${seerrClient?.baseUrl}|$seerrTick"
+        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } }
     }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> if (store.items.any { it.id == id }) guarded { store.load(c, (photoWidth.value * 3).toInt()) } } }
+    LaunchedEffect(c) { model.itemChanged.collect { id -> if (store.items.any { it.id == id }) guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } } }
 
-    val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: page.name.orEmpty()
-    val rows = remember(store.items) { PersonRules.rows<Nothing>(store.items, null) }
+    val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: pageName.orEmpty()
+    val rows = remember(store.items, store.filmography) { PersonRules.rows(store.items, store.filmography) }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 0.dp)) {
             item("top") { Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(64.dp)) }
@@ -163,12 +214,22 @@ fun PersonPage(page: Page.Person) {
                         Modifier.fillMaxWidth().height(320.dp))
                 }
                 store.loaded && rows.isEmpty() -> item("empty") {
-                    Text("Von $name gibt es nichts in deiner Bibliothek.", style = JcType.subheadline, color = theme.muted,
-                        modifier = Modifier.padding(horizontal = layout.pad, vertical = 30.dp))
+                    Text(if (store.filmography == null) "Von $name gibt es nichts in deiner Bibliothek." else "Zu $name sind keine Titel bekannt.",
+                        style = JcType.subheadline, color = theme.muted, modifier = Modifier.padding(horizontal = layout.pad, vertical = 30.dp))
                 }
             }
             itemsIndexed(rows, key = { _, r -> "row-" + r.key }) { index, row ->
-                if (row is PersonRules.Row.Library) LibraryRow(PersonRules.rowTitle(row.key), row.items, row.thumbs, Modifier.appearRise(index + 2))
+                when (row) {
+                    is PersonRules.Row.Library -> LibraryRow(PersonRules.rowTitle(row.key), row.items, row.thumbs, Modifier.appearRise(index + 2))
+                    is PersonRules.Row.Credits<*> -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val credits = row.credits as List<SeerrResult>
+                        // Titel der Filmografie mit ihrem Stand: in der Mediathek die Detailseite, sonst die Seite bei Seerr
+                        SeerrRow(PersonRules.rowTitle(row.key), credits, Modifier.appearRise(index + 2).padding(top = 12.dp), detail = ::creditDetail) {
+                            opening.open(it, model, nav)
+                        }
+                    }
+                }
             }
             item("end") { BottomBarSpace() }
         }

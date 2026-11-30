@@ -275,6 +275,16 @@ class JellyfinClient(
     }
 
     /** Die Eintraege zu diesen Kennungen in deren Reihenfolge; was fehlt (nicht sichtbar, geloescht), faellt weg. */
+    /** Der Titel der Mediathek mit dieser TMDB-Nummer (Film oder Serie); zugeordnet allein ueber die Nummer, nie ueber den Titel. */
+    suspend fun itemByTmdb(tmdbId: Int, movie: Boolean): BaseItem? {
+        if (tmdbId <= 0) return null
+        val items = try {
+            getItems(mapOf("anyProviderIdEquals" to "tmdb.$tmdbId", "includeItemTypes" to if (movie) "Movie" else "Series", "recursive" to "true", "limit" to "5",
+                "fields" to "$LIST_FIELDS,ProviderIds")).items
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; return null }
+        return items.firstOrNull { it.tmdbId == tmdbId.toString() }
+    }
+
     suspend fun itemsInOrder(ids: List<String>): List<BaseItem> {
         val list = ids.filter { ID.matches(it) }.take(50)
         if (list.isEmpty()) return emptyList()

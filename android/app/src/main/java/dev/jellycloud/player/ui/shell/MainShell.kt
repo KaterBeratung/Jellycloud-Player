@@ -59,8 +59,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().padding(start = if (rail) RAIL_SPACE.dp else 0.dp)) { StackHost(nav, page) }
             TopVeil(Modifier.align(Alignment.TopCenter))
-            if (rail) TabRail(nav, Modifier.align(Alignment.CenterStart))
-            else TabBar(nav, Modifier.align(Alignment.BottomCenter))
+            // Zahl am Reiter Anfragen: wartende Anfragen fuer Verwalter (Apple Build 98)
+            val pending by model.seerr.pending.collectAsState()
+            val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
+            if (rail) TabRail(nav, Modifier.align(Alignment.CenterStart), badges)
+            else TabBar(nav, Modifier.align(Alignment.BottomCenter), badges)
         }
     }
 }

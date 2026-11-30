@@ -38,6 +38,11 @@ import dev.jellycloud.player.ui.library.LibraryPushedPage
 import dev.jellycloud.player.ui.library.LibraryTabPage
 import dev.jellycloud.player.ui.person.PersonPage
 import dev.jellycloud.player.ui.search.SearchPage
+import dev.jellycloud.player.ui.seerr.RequestsPage
+import dev.jellycloud.player.ui.seerr.SeerrIssuePage
+import dev.jellycloud.player.ui.seerr.SeerrIssuesPage
+import dev.jellycloud.player.ui.seerr.SeerrSettingsPage
+import dev.jellycloud.player.ui.seerr.SeerrTitlePage
 import dev.jellycloud.player.ui.settings.ProfileEditor
 import dev.jellycloud.player.ui.settings.SettingsPage
 import dev.jellycloud.player.ui.shell.BottomBarSpace
@@ -75,12 +80,7 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             is Page.Root -> when (page.tab) {
                 MainTab.HOME -> HomePage()
                 MainTab.MOVIES, MainTab.SHOWS -> LibraryTabPage(page.tab)
-                MainTab.REQUESTS -> Column(Modifier.fillMaxSize()) {
-                    PageHeader("Anfragen")
-                    PageStatus(PageState.Action("Seerr nicht verbunden", JcIcons.Tray,
-                        "Verbinde Seerr, um Filme und Serien anzufragen und den Stand deiner Anfragen zu sehen.", "Seerr verbinden") { nav.push(Page.Settings) },
-                        Modifier.weight(1f))
-                }
+                MainTab.REQUESTS -> RequestsPage()
                 MainTab.SEARCH -> SearchPage()
             }
             is Page.Detail -> DetailPage(page)
@@ -101,6 +101,11 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             Page.HomeRowsEditor -> HomeRowsEditor()
             is Page.Library -> LibraryPushedPage(page)
             is Page.Person -> PersonPage(page)
+            is Page.SeerrPerson -> PersonPage(page)
+            Page.SeerrSettings -> SeerrSettingsPage()
+            is Page.SeerrTitle -> SeerrTitlePage(page)
+            Page.SeerrIssues -> SeerrIssuesPage()
+            is Page.SeerrIssue -> SeerrIssuePage(page)
         }
     }
 }

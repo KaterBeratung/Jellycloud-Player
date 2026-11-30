@@ -37,6 +37,8 @@ data class StoredAccount(
     /** Die Geraetekennung, mit der dieses Profil angemeldet wurde: je Profil eine eigene, sonst nimmt Jellyfin dem anderen Profil sein Token. */
     val deviceId: String,
     val serverId: String? = null,
+    /** Die Seerr-Sitzung dieses Profils (nie das Passwort); gehoert zum Profil und geht mit ihm. */
+    val seerr: SeerrAccount? = null,
 ) {
     /** Server und Benutzer bestimmen ein Profil. */
     val id: String get() = "$url|$userId"
@@ -128,8 +130,16 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         val cur = state.value
         val rest = cur.accounts.filter { it.id != account.id }
         if (rest.size >= MAX_PROFILES) throw TooManyProfiles()
-        val alias = cur.accounts.firstOrNull { it.id == account.id }?.alias ?: account.alias
-        write(AccountsFile(rest + account.copy(alias = alias), account.id))
+        val before = cur.accounts.firstOrNull { it.id == account.id }
+        // Neu angemeldet: eigener Name und Seerr-Sitzung des Profils bleiben
+        write(AccountsFile(rest + account.copy(alias = before?.alias ?: account.alias, seerr = account.seerr ?: before?.seerr), account.id))
+    }
+
+    /** Setzt (oder entfernt, null) die Seerr-Sitzung eines Profils. */
+    suspend fun setSeerr(id: String, seerr: SeerrAccount?) = lock.withLock {
+        val cur = state.value
+        if (cur.accounts.none { it.id == id }) return@withLock
+        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(seerr = seerr) else it }))
     }
 
     suspend fun activate(id: String) = lock.withLock {

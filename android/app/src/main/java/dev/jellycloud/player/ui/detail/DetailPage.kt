@@ -282,12 +282,35 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
                         }
                     })
                 }
+                // Problem melden (Seerr): nur verbunden und mit dem Recht dazu
+                val seerrConnection by model.seerr.connection.collectAsState()
+                val seerrUser by model.seerr.user.collectAsState()
+                var reporting by remember { mutableStateOf(false) }
+                if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
+                    dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
+                    GlassIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
+                }
                 var more by remember { mutableStateOf(false) }
                 Box {
                     GlassIconButton(JcIcons.More, "Mehr", { more = true })
                     ItemActionsMenu(shown, more) { more = false }
                 }
+                if (reporting) ReportSheet(shown) { reporting = false }
             }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
+    val theme = LocalTheme.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet, containerColor = theme.surface2) {
+        dev.jellycloud.player.ui.seerr.ReportIssueSheet(item) { message ->
+            onClose()
+            if (message != null) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

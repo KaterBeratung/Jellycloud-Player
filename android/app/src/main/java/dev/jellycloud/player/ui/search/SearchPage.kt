@@ -66,7 +66,13 @@ import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ProfileButton
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.heading
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrResult
+import dev.jellycloud.player.ui.seerr.SeerrPosterCard
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 
@@ -79,6 +85,11 @@ class SearchStore {
     var text by mutableStateOf("")
     var results by mutableStateOf(emptyList<BaseItem>())
         private set
+    /** Treffer von Seerr (leer ohne Seerr oder wenn Seerr nicht antwortet). */
+    var seerrResults by mutableStateOf(emptyList<SeerrResult>())
+        private set
+    /** Was es in der Bibliothek (noch) nicht gibt: zum Anfragen. */
+    val requestable: List<SeerrResult> get() = SearchStatus.requestable(seerrResults, results)
     var searching by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -94,23 +105,30 @@ class SearchStore {
     val status: SearchStatus.Status get() = SearchStatus.resolve(term, answered, searching, error)
 
     /** Sucht nach einer kurzen Ruhe der Eingabe; eine neue Eingabe bricht ab (die Treffer bleiben bis zur Antwort). Wirft nur bei 401. */
-    suspend fun search(client: JellyfinClient, key: String, quiet: Boolean = true) {
+    suspend fun search(client: JellyfinClient, key: String, quiet: Boolean = true, seerr: SeerrClient? = null) {
         val term = term
         if (term.isEmpty()) {
-            results = emptyList(); error = null; answered = term; doneKey = key
+            results = emptyList(); seerrResults = emptyList(); error = null; answered = term; doneKey = key
             return
         }
         if (quiet) delay(SearchStatus.QUIET_MS)
         searching = true
         error = null
         try {
-            results = client.search(term, 60)
+            coroutineScope {
+                // Seerr daneben; scheitert es, fehlen nur seine Treffer
+                val fromSeerr = async { seerr?.let { s -> try { s.search(term) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } } }
+                try {
+                    results = client.search(term, 60)
+                } catch (e: JellyfinError) {
+                    if (e.isUnauthorized) throw e
+                    error = e.message
+                    results = emptyList()
+                }
+                seerrResults = fromSeerr.await().orEmpty()
+            }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: JellyfinError) {
-            if (e.isUnauthorized) throw e
-            error = e.message
-            results = emptyList()
         } finally {
             searching = false
         }
@@ -142,11 +160,15 @@ fun SearchPage() {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    // Neu suchen, wenn sich der Text aendert und nach einer Wiedergabe (Stelle, Gesehen); nicht bei jeder Rueckkehr von einer Detailseite
-    LaunchedEffect(c, store.text, ended) {
-        val key = "${c.userId}|${store.term}|$ended"
+    // Neu suchen, wenn sich der Text aendert, nach einer Wiedergabe (Stelle, Gesehen) und wenn Seerr (wieder) verbunden ist; nicht bei jeder
+    // Rueckkehr von einer Detailseite
+    val seerrConnection by model.seerr.connection.collectAsState()
+    val seerrTick by model.seerr.requestsTick.collectAsState()
+    val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
+    LaunchedEffect(c, store.text, ended, seerr, seerrTick) {
+        val key = "${c.userId}|${seerr?.baseUrl}|$seerrTick|${store.term}|$ended"
         if (store.doneKey == key) return@LaunchedEffect
-        try { store.search(c, key, quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|')) } catch (e: JellyfinError) {
+        try { store.search(c, key, quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|'), seerr = seerr) } catch (e: JellyfinError) {
             if (e.isUnauthorized) model.sessionExpired(c)
         }
     }
@@ -186,8 +208,9 @@ fun SearchPage() {
         }
         val insets = LocalChromeInsets.current
         val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+        val requestable = store.requestable
         Box(Modifier.weight(1f)) {
-            if (store.term.isNotEmpty() && store.results.isNotEmpty()) {
+            if (store.term.isNotEmpty() && (store.results.isNotEmpty() || requestable.isNotEmpty())) {
                 LazyVerticalGrid(
                     GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
@@ -197,6 +220,20 @@ fun SearchPage() {
                         WithItemActions(item) { long ->
                             PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
                                 onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                        }
+                    }
+                    // Was es in der Bibliothek nicht gibt: dasselbe Raster und dieselbe Karte, mit dem Stand bei Seerr
+                    if (requestable.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "seerrHead") {
+                            Column(Modifier.padding(top = if (store.results.isEmpty()) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Nicht in der Bibliothek", style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                                Text("Über Seerr anfragen", style = JcType.footnote, color = theme.muted)
+                            }
+                        }
+                        itemsIndexed(requestable, key = { _, r -> "seerr-" + r.key }) { i, r ->
+                            SeerrPosterCard(r, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell) {
+                                nav.push(Page.SeerrTitle(r.mediaType, r.id, r.title))
+                            }
                         }
                     }
                     // Ein Fehler, waehrend Treffer dastehen, steht klein darunter
