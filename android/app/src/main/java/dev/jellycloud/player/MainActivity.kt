@@ -89,9 +89,9 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
     val legacyPlay: (Title) -> Unit = { play(session, it) }
     val cache = retained("art") { ArtCache() }
     // Wiedergabe ueber die Huelle der Testfassung, bis K8 sie ersetzt
-    val playItem: (dev.jellycloud.player.core.BaseItem) -> Unit = { item ->
+    val playItem: (dev.jellycloud.player.app.PlayRequest) -> Unit = { req -> val item = req.item
         play(session, Title(item.id, item.name.orEmpty(), item.type.orEmpty(), item.imageTags?.primary.orEmpty(), item.overview.orEmpty(),
-            (item.userData?.playbackPositionTicks ?: 0L) / 10_000, (item.runTimeTicks ?: 0L) / 10_000))
+            (if (req.fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L)) / 10_000, (item.runTimeTicks ?: 0L) / 10_000))
     }
     CompositionLocalProvider(LocalArtwork provides cache, dev.jellycloud.player.app.LocalPlayItem provides playItem) {
         when (val page = entry.page) {
@@ -110,9 +110,7 @@ private fun AppPage(entry: Entry, refresh: Int, play: (Session, Title) -> Unit) 
                     Box(Modifier.weight(1f)) { Search(session, query, { query = it }, refresh, open, showHeading = false) }
                 }
             }
-            is Page.Detail -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
-                Details(session, page.id, refresh, { nav.pop() }, open, legacyPlay)
-            }
+            is Page.Detail -> dev.jellycloud.player.ui.detail.DetailPage(page)
             is Page.LegacyBrowse -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Browse(session, page.type, retained("pages") { BrowsePages() }, refresh, { nav.pop() }, open)
             }

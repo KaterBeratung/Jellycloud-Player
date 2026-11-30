@@ -189,8 +189,8 @@ fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
             itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
                 val m = Modifier.appearRise(i)
                 when (row.style) {
-                    HomeStore.Style.THUMB -> ThumbCard(item, m, onClick = { open(item) })
-                    else -> PosterCard(item, m, onClick = { open(item) })
+                    HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                    else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }
                 }
             }
         }
@@ -286,7 +286,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
             }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (item.isMovie || item.isEpisode || item.isSeries) {
-                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(target ?: item) }, fullWidth = false, icon = JcIcons.Play)
+                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) }, fullWidth = false, icon = JcIcons.Play)
                 }
                 GlassIconButton(JcIcons.Info, "Details", { nav.push(Page.Detail(item.id, item.name)) }, iconSize = 21.dp)
             }

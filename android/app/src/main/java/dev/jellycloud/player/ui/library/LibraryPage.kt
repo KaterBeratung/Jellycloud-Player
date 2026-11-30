@@ -193,8 +193,10 @@ private fun LibraryGrid(
                         horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
-                            PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell,
-                                onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                            dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
+                                PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
+                                    onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                            }
                         }
                         if (store.canLoadMore || (store.isLoading && store.hasLoaded)) item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {

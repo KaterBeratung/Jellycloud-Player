@@ -5,7 +5,8 @@ Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Au
 und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
 (`dev.jellycloud.player`) und demselben Schlüssel.
 
-**Stand 0.7.0 (Mediathek):** Filme und Serien als Raster mit Nachladen, Titelzahl, Bibliothek wechseln, Sortierung, Filter und Genre (`ui/library`, `core/Libraries`).
+**Stand 0.8.0 (Detailseite):** Bildkopf, Titel oder Logo, Angaben und Tags, Abspielen/Fortsetzen, Gesehen, Favorit, Trailer (YouTube), Mehr, Fassung/Ton/Untertitel, Handlung, Staffeln und Folgen, Kollektion, Besetzung, Ähnliche, Informationen; Kontextmenü beim langen Drücken auf Karten (`ui/detail`, `core/DetailRules`).
+**0.7.0 (Mediathek):** Filme und Serien als Raster mit Nachladen, Titelzahl, Bibliothek wechseln, Sortierung, Filter und Genre (`ui/library`, `core/Libraries`).
 **0.6.0 (Startseite):** Banner mit Neuem aus der Mediathek, Reihen je Profil geordnet (`core/HomeRows`), „Startseite anpassen“, Ziehen zum
 Aktualisieren, geänderte Einträge einzeln ersetzt (`ui/home`).
 **0.5.0 (Rahmen):** fünf Reiter mit je eigenem Seitenstapel (`ui/shell`), Zurück-Geste mit Vorschau, schwebende Reiterleiste (breite Fenster:
@@ -65,6 +66,7 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `NavigatorTest`, `ShellTest` | Seitenstapel (Öffnen, doppeltes Tippen, Zurück, Reiter erneut, Profilwechsel, Sichern); Rahmen gegen den Testserver mit Zurück-Geste (Vorschau, Abbrechen, Ausführen) und Tablet; Bildaufnahmen `rahmen-*.png` |
 | `core/HomeRowsTest`, `HomeTest` | Reihen-Regeln (`home-rows.test.js`); Startseite gegen den Testserver (Reihenfolge, Banner, Anordnen ohne Neuladen, Favorit einzeln ersetzt, Editor), Bildaufnahmen `start.png`, `start-anpassen.png` |
 | `core/LibrariesTest`, `LibraryTest` | Bibliotheken je Reiter (`nav.test.js`), Zahl, Abfrage; Raster gegen den Testserver (Sortieren, Filter, Nachladen ohne Doppelte), Bildaufnahmen `mediathek-*.png` |
+| `core/DetailRulesTest`, `DetailTest` | Staffelwahl und Informationsblock (`season-choice.test.js`, `detail-facts.test.js`); Detailseite gegen den Testserver (Film, Serie mit Staffeln, Favorit einzeln), Bildaufnahme `detail-film.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 

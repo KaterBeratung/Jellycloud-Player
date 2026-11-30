@@ -23,8 +23,20 @@ import dev.jellycloud.player.ui.connect.ConnectScreen
 /** Das App-Modell fuer alle Seiten. */
 val LocalAppModel = staticCompositionLocalOf<AppModel> { error("AppModel fehlt") }
 
-/** Startet die Wiedergabe eines Eintrags (Film, Folge; bei einer Serie die naechste Folge). */
-val LocalPlayItem = staticCompositionLocalOf<(dev.jellycloud.player.core.BaseItem) -> Unit> { {} }
+/**
+ * Was abgespielt werden soll: ein Film oder eine Folge (eine Serie startet ihre naechste Folge), auf Wunsch mit Fassung, Ton und Untertitel der
+ * Detailseite und von vorn statt an der gemerkten Stelle.
+ */
+data class PlayRequest(
+    val item: dev.jellycloud.player.core.BaseItem,
+    val mediaSourceId: String? = null,
+    val audioIndex: Int? = null,
+    val subtitleIndex: Int? = null,
+    val fromStart: Boolean = false,
+)
+
+/** Startet die Wiedergabe. */
+val LocalPlayItem = staticCompositionLocalOf<(PlayRequest) -> Unit> { {} }
 
 /**
  * Wurzel der Oberflaeche (Vorlage: RootView.swift der Apple-App): Design aus den Einstellungen, dann je nach Phase die Anmeldung (auch beim
