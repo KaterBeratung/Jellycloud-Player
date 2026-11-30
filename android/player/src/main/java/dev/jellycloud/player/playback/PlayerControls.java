@@ -1,0 +1,806 @@
+package dev.jellycloud.player.playback;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityManager;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import androidx.core.graphics.Insets;
+import androidx.media3.common.C;
+import androidx.media3.common.Player;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Eigene Steuerung des Players im Stil der Jellycloud-Oberflaeche (wie der Player unter Windows, src/player/player.css "Liquid Glass"), statt der
+ * Standardsteuerung von Media3:
+ *  - oben: runder Glasknopf Zurueck, Titel, Folge und Tags, rechts eine Glas-Kapsel mit Tonspur, Untertiteln, Bildformat und Tempo;
+ *  - Mitte: grosser weisser Knopf Abspielen/Pause zwischen -10 s und +10 s (Laden: Ring im Knopf);
+ *  - unten: "Naechste Folge" und die Zeitleiste (SeekBarView) mit gespielter und verbleibender Zeit.
+ * Tippen blendet ein und aus; Doppeltippen links/rechts springt 10 s (weiteres Tippen auf derselben Seite zaehlt weiter). Beim Abspielen blendet die
+ * Steuerung nach 3,5 s aus, bei Pause, beim Ziehen, mit offenem Menue und mit TalkBack bleibt sie. Ausgeblendet nimmt sie keine Knopfdruecke an,
+ * inaktiv (Laden, "Naechste Folge") gar keine Eingaben.
+ */
+final class PlayerControls extends FrameLayout {
+    interface Host {
+        void onBack();
+
+        void onAudio();
+
+        void onSubtitles();
+
+        void onFormat();
+
+        void onSpeed();
+
+        void onNext();
+
+        /** Springt an die Stelle (ms) bzw. um delta (ms). */
+        void onSeekTo(long positionMs);
+
+        void onSeekBy(long deltaMs);
+
+        void onTogglePlay();
+
+        /** Die Steuerung erscheint oder verschwindet (Knopf "Intro ueberspringen", Meldung und Untertitel ruecken mit). */
+        void onChromeChanged(boolean shown);
+    }
+
+    private static final long HIDE_MS = 3500L;
+    private static final long STEP_MS = 10_000L;
+    /** So lange zaehlt weiteres Tippen auf derselben Seite nach einem Doppeltippen weiter. */
+    private static final long STREAK_MS = 700L;
+
+    private final float d;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Host host;
+    private final PlayerTexts texts;
+    private final GestureDetector gestures;
+    private final boolean talkback;
+    private Player player;
+    private long durationHint;
+
+    private final FrameLayout chrome;
+    private final View topScrim;
+    private final View bottomScrim;
+    private final LinearLayout top;
+    private final LinearLayout center;
+    private final LinearLayout bottom;
+    final TextView titleView;
+    final TextView subtitleView;
+    final TagRowView tagRow;
+    private final LinearLayout cluster;
+    private final ImageView audioButton;
+    private final ImageView subtitleButton;
+    private final FrameLayout playButton;
+    private final ImageView playIcon;
+    private final ProgressBar playRing;
+    private final ProgressBar freeRing;
+    private final TextView nextChip;
+    private final TextView timeLeft;
+    private final TextView timeRight;
+    final SeekBarView seekBar;
+    private final SeekFeedback rewindFeedback;
+    private final SeekFeedback forwardFeedback;
+
+    private boolean active;
+    private boolean shown;
+    private boolean held; // Menue offen: nicht ausblenden
+    private long streakUntil;
+    private int streakSide; // -1 links, 1 rechts
+    private boolean streakTap;
+
+    private final Runnable hideLater = () -> {
+        if (canAutoHide()) hide();
+    };
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            updateTimes();
+            if (shown && active) handler.postDelayed(this, 250);
+        }
+    };
+
+    PlayerControls(Context c, PlayerTexts texts, Host host) {
+        super(c);
+        this.host = host;
+        this.texts = texts;
+        d = c.getResources().getDisplayMetrics().density;
+        AccessibilityManager am = (AccessibilityManager) c.getSystemService(Context.ACCESSIBILITY_SERVICE);
+        talkback = am != null && am.isTouchExplorationEnabled();
+
+        chrome = new FrameLayout(c);
+        chrome.setAlpha(0f);
+        chrome.setVisibility(INVISIBLE);
+        addView(chrome, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Verlaeufe oben und unten, damit Schrift und Knoepfe auf hellem Bild lesbar bleiben (.top, .bar)
+        topScrim = new View(c);
+        topScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xB8000000, 0x52000000, 0x00000000 }));
+        chrome.addView(topScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150), Gravity.TOP));
+        bottomScrim = new View(c);
+        bottomScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] { 0xD1000000, 0x5C000000, 0x00000000 }));
+        chrome.addView(bottomScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170), Gravity.BOTTOM));
+
+        // ---- oben ----
+        top = new LinearLayout(c);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView back = roundGlass(R.drawable.jc_ic_back, texts.back, 44, 26, v -> host.onBack());
+        top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout info = new LinearLayout(c);
+        info.setOrientation(LinearLayout.VERTICAL);
+        titleView = new TextView(c);
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        titleView.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setShadowLayer(12 * d, 0, 2 * d, 0x99000000);
+        info.addView(titleView);
+        subtitleView = new TextView(c);
+        subtitleView.setTextColor(0xC7FFFFFF);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        subtitleView.setSingleLine(true);
+        subtitleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        subtitleView.setShadowLayer(10 * d, 0, 1 * d, 0x99000000);
+        info.addView(subtitleView);
+        tagRow = new TagRowView(c);
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.topMargin = dp(6);
+        info.addView(tagRow, tagLp);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        infoLp.leftMargin = dp(14);
+        infoLp.rightMargin = dp(12);
+        top.addView(info, infoLp);
+
+        cluster = new LinearLayout(c);
+        cluster.setOrientation(LinearLayout.HORIZONTAL);
+        cluster.setGravity(Gravity.CENTER_VERTICAL);
+        cluster.setBackground(Glass.surface(999 * d, d));
+        cluster.setPadding(dp(4), dp(4), dp(4), dp(4));
+        audioButton = clusterButton(R.drawable.jc_ic_audio, texts.audio, v -> host.onAudio());
+        subtitleButton = clusterButton(R.drawable.jc_ic_subtitles, texts.subtitles, v -> host.onSubtitles());
+        cluster.addView(audioButton);
+        cluster.addView(subtitleButton);
+        cluster.addView(clusterButton(R.drawable.jc_ic_aspect, texts.format, v -> host.onFormat()));
+        cluster.addView(clusterButton(R.drawable.jc_ic_speed, texts.speed, v -> host.onSpeed()));
+        top.addView(cluster, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chrome.addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        // ---- Mitte ----
+        center = new LinearLayout(c);
+        center.setOrientation(LinearLayout.HORIZONTAL);
+        center.setGravity(Gravity.CENTER);
+        center.addView(stepButton(false), new LinearLayout.LayoutParams(dp(60), dp(60)));
+        playButton = new FrameLayout(c);
+        playButton.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000), Glass.light(999 * d), null));
+        playButton.setElevation(10 * d);
+        playButton.setClickable(true);
+        playButton.setFocusable(true);
+        playButton.setOnClickListener(v -> {
+            host.onTogglePlay();
+            poke();
+        });
+        pressScale(playButton);
+        playIcon = new ImageView(c);
+        playIcon.setImageResource(R.drawable.jc_ic_pause);
+        playIcon.setColorFilter(0xFF111111);
+        playButton.addView(playIcon, new LayoutParams(dp(38), dp(38), Gravity.CENTER));
+        playRing = new ProgressBar(c);
+        playRing.setIndeterminateTintList(ColorStateList.valueOf(0xFF111111));
+        playRing.setVisibility(GONE);
+        playButton.addView(playRing, new LayoutParams(dp(40), dp(40), Gravity.CENTER));
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(78), dp(78));
+        playLp.leftMargin = dp(44);
+        playLp.rightMargin = dp(44);
+        center.addView(playButton, playLp);
+        center.addView(stepButton(true), new LinearLayout.LayoutParams(dp(60), dp(60)));
+        chrome.addView(center, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // ---- unten ----
+        bottom = new LinearLayout(c);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        nextChip = new TextView(c);
+        nextChip.setText(texts.next);
+        nextChip.setTextColor(Color.WHITE);
+        nextChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        nextChip.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        nextChip.setGravity(Gravity.CENTER_VERTICAL);
+        nextChip.setMinHeight(dp(40));
+        nextChip.setPadding(dp(16), 0, dp(18), 0);
+        nextChip.setCompoundDrawablePadding(dp(6));
+        android.graphics.drawable.Drawable ni = c.getDrawable(R.drawable.jc_ic_next);
+        if (ni != null) ni.setBounds(0, 0, dp(20), dp(20));
+        nextChip.setCompoundDrawablesRelative(ni, null, null, null);
+        nextChip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), Glass.surface(999 * d, d), null));
+        nextChip.setClickable(true);
+        nextChip.setFocusable(true);
+        nextChip.setOnClickListener(v -> host.onNext());
+        pressScale(nextChip);
+        nextChip.setVisibility(GONE);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextLp.gravity = Gravity.END;
+        nextLp.bottomMargin = dp(4);
+        bottom.addView(nextChip, nextLp);
+
+        LinearLayout seekRow = new LinearLayout(c);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        timeLeft = timeLabel(Gravity.START);
+        timeRight = timeLabel(Gravity.END);
+        seekBar = new SeekBarView(c);
+        seekBar.setContentDescription(texts.timeline);
+        seekBar.setListener(new SeekBarView.Listener() {
+            @Override
+            public void onScrubStart(long positionMs) {
+                handler.removeCallbacks(hideLater);
+                center.animate().alpha(0f).setDuration(160).start();
+                showTimes(positionMs, duration());
+            }
+
+            @Override
+            public void onScrub(long positionMs) {
+                showTimes(positionMs, duration());
+            }
+
+            @Override
+            public void onScrubEnd(long positionMs, boolean cancelled) {
+                center.animate().alpha(1f).setDuration(200).start();
+                if (!cancelled) host.onSeekTo(positionMs);
+                poke();
+            }
+        });
+        seekRow.addView(timeLeft, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        seekRow.addView(timeRight, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bottom.addView(seekRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chrome.addView(bottom, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        // Laden ohne Steuerung: weisser Ring mitten im Bild (mit Steuerung dreht er sich im Knopf)
+        freeRing = new ProgressBar(c);
+        freeRing.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
+        freeRing.setVisibility(GONE);
+        addView(freeRing, new LayoutParams(dp(44), dp(44), Gravity.CENTER));
+
+        rewindFeedback = new SeekFeedback(c, false);
+        forwardFeedback = new SeekFeedback(c, true);
+        addView(rewindFeedback, new LayoutParams(dp(104), dp(104), Gravity.CENTER_VERTICAL | Gravity.START));
+        addView(forwardFeedback, new LayoutParams(dp(104), dp(104), Gravity.CENTER_VERTICAL | Gravity.END));
+
+        gestures = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                // Nach einem Doppeltippen zaehlt jedes weitere Tippen auf derselben Seite sofort weiter
+                int side = sideOf(e.getX());
+                streakTap = side != 0 && side == streakSide && android.os.SystemClock.uptimeMillis() < streakUntil;
+                if (streakTap) step(side);
+                return streakTap;
+            }
+
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (streakTap) {
+                    streakTap = false;
+                    return true;
+                }
+                toggle();
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                int side = sideOf(e.getX());
+                if (side == 0) {
+                    toggle();
+                    return true;
+                }
+                step(side);
+                return true;
+            }
+        });
+    }
+
+    // ---------- Aufbau ----------
+
+    private int dp(float v) {
+        return Math.round(v * d);
+    }
+
+    private ImageView roundGlass(int icon, String label, int sizeDp, int iconDp, View.OnClickListener onClick) {
+        ImageView b = new ImageView(getContext());
+        b.setImageResource(icon);
+        b.setContentDescription(label);
+        int pad = dp((sizeDp - iconDp) / 2f);
+        b.setPadding(pad, pad, pad, pad);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), Glass.surface(999 * d, d), null));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(onClick);
+        pressScale(b);
+        return b;
+    }
+
+    private ImageView clusterButton(int icon, String label, View.OnClickListener onClick) {
+        ImageView b = new ImageView(getContext());
+        b.setImageResource(icon);
+        b.setContentDescription(label);
+        b.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), null, mask));
+        b.setClickable(true);
+        b.setFocusable(true);
+        b.setOnClickListener(v -> {
+            onClick.onClick(v);
+            poke();
+        });
+        focusLift(b);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        return b;
+    }
+
+    /** -10 s bzw. +10 s: Glaskreis mit Pfeil im Kreis und der Zahl darin (der Pfeil ist fuer vorwaerts gespiegelt, die Zahl nicht). */
+    private View stepButton(boolean forward) {
+        FrameLayout f = new FrameLayout(getContext());
+        f.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), Glass.surface(999 * d, d), null));
+        f.setClickable(true);
+        f.setFocusable(true);
+        f.setContentDescription(forward ? texts.forward : texts.rewind);
+        f.setOnClickListener(v -> {
+            host.onSeekBy(forward ? STEP_MS : -STEP_MS);
+            poke();
+        });
+        pressScale(f);
+        ImageView arrow = new ImageView(getContext());
+        arrow.setImageResource(R.drawable.jc_ic_replay);
+        if (forward) arrow.setScaleX(-1f);
+        f.addView(arrow, new LayoutParams(dp(34), dp(34), Gravity.CENTER));
+        TextView n = new TextView(getContext());
+        n.setText("10");
+        n.setTextColor(Color.WHITE);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        n.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        n.setGravity(Gravity.CENTER);
+        n.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LayoutParams nl = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        nl.topMargin = dp(3);
+        f.addView(n, nl);
+        return f;
+    }
+
+    private TextView timeLabel(int gravity) {
+        TextView t = new TextView(getContext());
+        t.setTextColor(0xE6FFFFFF);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setFontFeatureSettings("tnum");
+        t.setGravity(gravity | Gravity.CENTER_VERTICAL);
+        t.setMinWidth(dp(54));
+        t.setShadowLayer(8 * d, 0, 1 * d, 0x99000000);
+        return t;
+    }
+
+    /**
+     * Fokus mit der Fernbedienung (Android TV): der Knopf wird groesser und heller (die Hervorhebung des RippleDrawable kommt dazu), wie die Karten der
+     * TV-Ansicht. Alle Knoepfe der Steuerung bekommen das (pressScale ruft es mit auf).
+     */
+    private static void focusLift(View v) {
+        v.setOnFocusChangeListener((view, focused) -> {
+            view.animate().scaleX(focused ? 1.14f : 1f).scaleY(focused ? 1.14f : 1f).setDuration(160).start();
+            view.setAlpha(1f);
+        });
+    }
+
+    /** Druck wie unter Windows (--press-scale): kurz kleiner, beim Loslassen weich zurueck. */
+    private static void pressScale(View v) {
+        focusLift(v);
+        v.setOnTouchListener((view, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90).start();
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) view.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
+            return false;
+        });
+    }
+
+    // ---------- Inhalt ----------
+
+    void setAccent(int accent) {
+        seekBar.setAccent(accent);
+    }
+
+    void setTitle(String title, String subtitle) {
+        titleView.setText(title);
+        subtitleView.setText(subtitle);
+        subtitleView.setVisibility(subtitle == null || subtitle.isEmpty() ? GONE : VISIBLE);
+    }
+
+    void setTrackButtons(boolean audio, boolean subtitles) {
+        audioButton.setVisibility(audio ? VISIBLE : GONE);
+        subtitleButton.setVisibility(subtitles ? VISIBLE : GONE);
+    }
+
+    void setNextAvailable(boolean available) {
+        nextChip.setVisibility(available ? VISIBLE : GONE);
+    }
+
+    void setDurationHint(long ms) {
+        durationHint = ms;
+    }
+
+    void setSegments(List<long[]> segments) {
+        seekBar.setSegments(segments);
+    }
+
+    void bind(Player p) {
+        if (player != null) player.removeListener(playerListener);
+        player = p;
+        if (p != null) p.addListener(playerListener);
+        updatePlayState();
+        updateTimes();
+    }
+
+    private final Player.Listener playerListener = new Player.Listener() {
+        @Override
+        public void onEvents(Player p, Player.Events events) {
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) {
+                updatePlayState();
+                if (shown) {
+                    if (canAutoHide()) scheduleHide();
+                    else handler.removeCallbacks(hideLater);
+                }
+            }
+            if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_TIMELINE_CHANGED)) updateTimes();
+        }
+    };
+
+    private void updatePlayState() {
+        boolean playing = player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
+        boolean buffering = active && player != null && player.getPlayWhenReady() && player.getPlaybackState() == Player.STATE_BUFFERING;
+        playIcon.setImageResource(playing ? R.drawable.jc_ic_pause : R.drawable.jc_ic_play);
+        playButton.setContentDescription(playing ? texts.pause : texts.play);
+        playIcon.setVisibility(buffering ? INVISIBLE : VISIBLE);
+        playRing.setVisibility(buffering ? VISIBLE : GONE);
+        freeRing.setVisibility(buffering && !shown ? VISIBLE : GONE);
+    }
+
+    private long duration() {
+        long dur = player == null ? C.TIME_UNSET : player.getDuration();
+        return dur == C.TIME_UNSET || dur <= 0 ? durationHint : dur;
+    }
+
+    private void updateTimes() {
+        if (player == null) return;
+        long dur = duration();
+        long pos = Math.max(0, player.getCurrentPosition());
+        if (!seekBar.isScrubbing()) {
+            seekBar.setTimes(pos, player.getBufferedPosition(), dur);
+            showTimes(pos, dur);
+        }
+    }
+
+    private void showTimes(long pos, long dur) {
+        timeLeft.setText(clock(pos));
+        timeRight.setText(dur > 0 ? "-" + clock(Math.max(0, dur - pos)) : "");
+    }
+
+    static String clock(long ms) {
+        long s = Math.max(0, ms / 1000);
+        long h = s / 3600;
+        long m = (s % 3600) / 60;
+        long sec = s % 60;
+        return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
+    }
+
+    // ---------- Ein- und Ausblenden ----------
+
+    /** Aktiv: die Steuerung kann erscheinen; inaktiv (Laden, "Naechste Folge"): sofort weg, keine Eingaben. */
+    void setActive(boolean on) {
+        if (active == on) return;
+        active = on;
+        if (!on) {
+            seekBar.cancelScrub();
+            hideNow();
+            rewindFeedback.clear();
+            forwardFeedback.clear();
+        }
+        updatePlayState();
+    }
+
+    boolean isChromeShown() {
+        return shown;
+    }
+
+    /** Menue offen: die Steuerung bleibt stehen; danach laeuft die Frist neu. */
+    void hold(boolean on) {
+        held = on;
+        if (on) handler.removeCallbacks(hideLater);
+        else poke();
+    }
+
+    void show() {
+        if (!active) return;
+        handler.removeCallbacks(tick);
+        handler.post(tick);
+        if (!shown) {
+            shown = true;
+            chrome.animate().cancel();
+            chrome.setVisibility(VISIBLE);
+            chrome.animate().alpha(1f).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
+            top.setTranslationY(-dp(10));
+            top.animate().translationY(0f).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
+            bottom.setTranslationY(dp(12));
+            bottom.animate().translationY(0f).setDuration(260).setInterpolator(new DecelerateInterpolator(2f)).start();
+            updatePlayState();
+            host.onChromeChanged(true);
+            // Fernbedienung (kein Touch-Modus, z. B. Android TV): der Fokus steht gleich auf Abspielen/Pause, damit OK sofort wirkt
+            if (!isInTouchMode() && !chrome.hasFocus()) playButton.requestFocus();
+        }
+        poke();
+    }
+
+    void hide() {
+        if (!shown) return;
+        shown = false; // ab jetzt nimmt die Steuerung keine Knopfdruecke mehr an (onInterceptTouchEvent)
+        handler.removeCallbacks(hideLater);
+        handler.removeCallbacks(tick);
+        chrome.animate().cancel();
+        chrome.animate().alpha(0f).setDuration(240).withEndAction(() -> {
+            if (!shown) chrome.setVisibility(INVISIBLE);
+        }).start();
+        top.animate().translationY(-dp(10)).setDuration(240).start();
+        bottom.animate().translationY(dp(12)).setDuration(240).start();
+        updatePlayState();
+        host.onChromeChanged(false);
+    }
+
+    private void hideNow() {
+        boolean was = shown;
+        shown = false;
+        handler.removeCallbacks(hideLater);
+        handler.removeCallbacks(tick);
+        chrome.animate().cancel();
+        chrome.setAlpha(0f);
+        chrome.setVisibility(INVISIBLE);
+        if (was) host.onChromeChanged(false);
+    }
+
+    void toggle() {
+        if (shown) hide();
+        else show();
+    }
+
+    /** Eine Bedienung: die Frist bis zum Ausblenden beginnt neu. */
+    void poke() {
+        handler.removeCallbacks(hideLater);
+        if (canAutoHide()) scheduleHide();
+    }
+
+    private void scheduleHide() {
+        handler.removeCallbacks(hideLater);
+        handler.postDelayed(hideLater, HIDE_MS);
+    }
+
+    private boolean canAutoHide() {
+        return shown && active && !held && !talkback && !seekBar.isScrubbing() && player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
+    }
+
+    // ---------- Spulen per Doppeltippen ----------
+
+    /** Linkes Drittel zurueck, rechtes Drittel vor, Mitte: kein Spulen. */
+    private int sideOf(float x) {
+        float w = getWidth();
+        if (w <= 0) return 0;
+        return x < w * 0.38f ? -1 : x > w * 0.62f ? 1 : 0;
+    }
+
+    private void step(int side) {
+        if (!active || player == null) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean continuing = side == streakSide && now < streakUntil;
+        streakSide = side;
+        streakUntil = now + STREAK_MS;
+        host.onSeekBy(side * STEP_MS);
+        SeekFeedback f = side < 0 ? rewindFeedback : forwardFeedback;
+        (side < 0 ? forwardFeedback : rewindFeedback).clear();
+        f.bump(continuing, texts);
+        if (shown) poke();
+    }
+
+    // ---------- Eingaben ----------
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!active) return false; // Laden, "Naechste Folge": nichts annehmen
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent ev) {
+        // Ausgeblendet (auch waehrend des Ausblendens) bekommt kein Knopf den Druck: Tippen blendet ein, Doppeltippen spult
+        if (!shown) return true;
+        return false;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        gestures.onTouchEvent(ev);
+        return true;
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
+
+    /** Tasten (Tastatur, Fernbedienung, Kopfhoerer): Medientasten immer; Leertaste/OK und Pfeile links/rechts, solange die Steuerung aus ist. */
+    boolean handleKey(KeyEvent e) {
+        if (!active || e.getAction() != KeyEvent.ACTION_DOWN) return false;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY && player != null && player.getPlayWhenReady()) return true;
+                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE && player != null && !player.getPlayWhenReady()) return true;
+                host.onTogglePlay();
+                show();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                host.onSeekBy(STEP_MS);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                host.onSeekBy(-STEP_MS);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                if (nextChip.getVisibility() == VISIBLE) host.onNext();
+                return true;
+            case KeyEvent.KEYCODE_SPACE:
+                if (shown && findFocus() != null) return false;
+                host.onTogglePlay();
+                show();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (shown) return false; // der fokussierte Knopf
+                show();
+                playButton.requestFocus();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (shown) {
+                    poke();
+                    return false;
+                }
+                step(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (!shown) {
+                    show();
+                    playButton.requestFocus();
+                    return true;
+                }
+                poke();
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    /** Abstaende fuer Kerbe und Systemleisten. */
+    void applyInsets(Insets i) {
+        top.setPadding(dp(16) + i.left, dp(12) + i.top, dp(16) + i.right, dp(12));
+        bottom.setPadding(dp(20) + i.left, 0, dp(20) + i.right, dp(12) + i.bottom);
+        LayoutParams rl = (LayoutParams) rewindFeedback.getLayoutParams();
+        rl.leftMargin = dp(40) + i.left;
+        rewindFeedback.setLayoutParams(rl);
+        LayoutParams fl = (LayoutParams) forwardFeedback.getLayoutParams();
+        fl.rightMargin = dp(40) + i.right;
+        forwardFeedback.setLayoutParams(fl);
+    }
+
+    /** Hoehe der Leiste oben (die Meldung rueckt darunter) und Abstand des Menues von oben. */
+    int topHeight() {
+        return top.getHeight();
+    }
+
+    /** Hoehe des unteren Teils (Knopf "Intro ueberspringen" und Untertitel ruecken darueber). */
+    int bottomHeight() {
+        return bottom.getHeight();
+    }
+
+    /** Rechter Rand der Kapsel (das Menue schliesst buendig ab). */
+    int clusterEndInset() {
+        return Math.max(0, getWidth() - (top.getLeft() + cluster.getRight()));
+    }
+
+    void release() {
+        handler.removeCallbacksAndMessages(null);
+        if (player != null) player.removeListener(playerListener);
+        player = null;
+    }
+
+    /** Rueckmeldung beim Spulen per Doppeltippen: Glaskreis mit Pfeil und der Summe der Sprunge ("20 s"), blendet nach kurzer Zeit aus. */
+    private static final class SeekFeedback extends LinearLayout {
+        private final ImageView arrow;
+        private final TextView label;
+        private final boolean forward;
+        private final Handler h = new Handler(Looper.getMainLooper());
+        private int total;
+        private final Runnable fade = () -> animate().alpha(0f).setDuration(260).withEndAction(() -> {
+            setVisibility(GONE);
+            total = 0;
+        }).start();
+
+        SeekFeedback(Context c, boolean forward) {
+            super(c);
+            this.forward = forward;
+            float d = c.getResources().getDisplayMetrics().density;
+            setOrientation(VERTICAL);
+            setGravity(Gravity.CENTER);
+            setBackground(Glass.surface(999 * d, d));
+            setVisibility(GONE);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            arrow = new ImageView(c);
+            arrow.setImageResource(R.drawable.jc_ic_replay);
+            if (forward) arrow.setScaleX(-1f);
+            addView(arrow, new LayoutParams(Math.round(30 * d), Math.round(30 * d)));
+            label = new TextView(c);
+            label.setTextColor(Color.WHITE);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            label.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            label.setFontFeatureSettings("tnum");
+            addView(label);
+        }
+
+        void bump(boolean continuing, PlayerTexts texts) {
+            total = continuing && getVisibility() == VISIBLE ? total + 10 : 10;
+            label.setText((forward ? "+" : "−") + texts.seconds(total));
+            h.removeCallbacks(fade);
+            animate().cancel();
+            if (getVisibility() != VISIBLE) {
+                setAlpha(0f);
+                setScaleX(0.85f);
+                setScaleY(0.85f);
+                setVisibility(VISIBLE);
+            }
+            animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start();
+            arrow.setRotation(0f);
+            arrow.animate().rotation(forward ? 40f : -40f).setDuration(120).withEndAction(() -> arrow.animate().rotation(0f).setDuration(160).start()).start();
+            h.postDelayed(fade, 650);
+        }
+
+        void clear() {
+            h.removeCallbacks(fade);
+            animate().cancel();
+            setVisibility(GONE);
+            total = 0;
+        }
+    }
+}

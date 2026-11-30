@@ -1,0 +1,18 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'Jellycloud'
+// app: die native App (Kotlin, Jetpack Compose); player: der Vollbild-Player (Media3), gemeinsam mit der Capacitor-App in mobile/
+include ':app', ':player'

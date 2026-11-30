@@ -1,0 +1,86 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// Eigene Zaehlung waehrend des Aufbaus (Plan-Android-Kotlin.md, A11): 0.1.0 = K0, 0.2.0 = K1 ...; versionCode wie in mobile/ (0.1.0 -> 100).
+// Bei der Abloesung (K19) uebernimmt die App die gemeinsame Nummer aus package.json.
+def appVersion = '0.1.0'
+def appParts = appVersion.tokenize('.').collect { it.toInteger() }
+
+android {
+    namespace 'dev.jellycloud.player'
+    compileSdk 36
+    defaultConfig {
+        // Waehrend des Aufbaus neben der Capacitor-App installierbar (A3); zur Abloesung dev.jellycloud.player
+        applicationId 'dev.jellycloud.player.next'
+        minSdk 24
+        targetSdk 36
+        versionCode appParts[0] * 10000 + appParts[1] * 100 + appParts[2]
+        versionName appVersion
+    }
+    // Signatur wie die Capacitor-App (mobile/android/app/build.gradle): der Debug-Schluessel der Android-Werkzeuge. Derselbe Schluessel ist die
+    // Voraussetzung dafuer, dass die native App die alte spaeter als Update abloesen kann (A3).
+    signingConfigs {
+        release {
+            storeFile file("${System.getProperty('user.home')}/.android/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Testserver (tools/mock-server.js), den tools\test-android.ps1 startet; ohne ihn ueberspringen die Tests gegen ihn
+            systemProperty 'jc.mock', (project.findProperty('jcMock') ?: '')
+            // Bildaufnahmen (Roborazzi) immer schreiben: build/outputs/roborazzi
+            systemProperty 'roborazzi.test.record', 'true'
+        }
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    implementation project(':player')
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.foundation
+    implementation libs.compose.material3
+    implementation libs.androidx.activity.compose
+    implementation libs.kotlinx.coroutines.android
+    implementation libs.okhttp
+
+    testImplementation libs.junit
+    testImplementation libs.json
+    testImplementation libs.okhttp.mockwebserver
+    testImplementation libs.robolectric
+    testImplementation platform(libs.compose.bom)
+    testImplementation libs.compose.ui.test.junit4
+    testImplementation libs.roborazzi
+    testImplementation libs.roborazzi.compose
+    testImplementation libs.roborazzi.junit.rule
+}

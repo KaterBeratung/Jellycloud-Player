@@ -1,0 +1,127 @@
+package dev.jellycloud.player.playback;
+
+/**
+ * Texte des Players in der Sprache der App (die Huelle schickt "de" oder "en", wie die Oberflaeche eingestellt ist; das Handy kann eine andere Sprache
+ * haben). Wortlaut wie im Player unter Windows (src/player/player.js).
+ */
+final class PlayerTexts {
+    final String back;
+    final String skipIntro;
+    final String next;
+    final String upnextPlay;
+    final String upnextHide;
+    final String close;
+    final String format;
+    final String auto;
+    final String fit;
+    final String fill;
+    final String stretch;
+    final String audio;
+    final String subtitles;
+    final String off;
+    final String play;
+    final String pause;
+    final String rewind;
+    final String forward;
+    final String speed;
+    final String normal;
+    final String timeline;
+    private final String track;
+    private final String seconds;
+    private final String skipped;
+    private final String upnextIn;
+    private final String autoShows;
+    private final String segIntro;
+    private final String segOutro;
+    private final String segRecap;
+    private final String segPreview;
+
+    private PlayerTexts(boolean de) {
+        back = de ? "Zurück" : "Back";
+        skipIntro = de ? "Intro überspringen" : "Skip intro";
+        next = de ? "Nächste Folge" : "Next episode";
+        upnextPlay = de ? "Abspielen" : "Play";
+        upnextHide = de ? "Ausblenden" : "Hide";
+        close = de ? "Schließen" : "Close";
+        format = de ? "Bildformat" : "Aspect";
+        auto = de ? "Automatisch" : "Automatic";
+        fit = de ? "Einpassen" : "Fit";
+        fill = de ? "Füllen" : "Fill";
+        stretch = de ? "Dehnen" : "Stretch";
+        audio = de ? "Tonspur" : "Audio";
+        subtitles = de ? "Untertitel" : "Subtitles";
+        off = de ? "Aus" : "Off";
+        play = de ? "Abspielen" : "Play";
+        pause = de ? "Pause" : "Pause";
+        rewind = de ? "10 Sekunden zurück" : "Back 10 seconds";
+        forward = de ? "10 Sekunden vor" : "Forward 10 seconds";
+        speed = de ? "Tempo" : "Speed";
+        normal = de ? "Normal" : "Normal";
+        timeline = de ? "Zeitleiste" : "Timeline";
+        track = de ? "Spur %d" : "Track %d";
+        seconds = "%d s";
+        skipped = de ? "%s übersprungen" : "%s skipped";
+        upnextIn = de ? "Startet in %d s" : "Starts in %d s";
+        autoShows = de ? "Automatisch (%s)" : "Automatic (%s)";
+        segIntro = "Intro";
+        segOutro = de ? "Abspann" : "Credits";
+        segRecap = de ? "Rückblick" : "Recap";
+        segPreview = de ? "Vorschau" : "Preview";
+    }
+
+    static PlayerTexts of(String lang) {
+        return new PlayerTexts(lang == null || lang.isEmpty() || lang.startsWith("de"));
+    }
+
+    /** "Rueckblick uebersprungen" */
+    String skipped(String type) {
+        String name;
+        switch (type) {
+            case "Outro":
+                name = segOutro;
+                break;
+            case "Recap":
+                name = segRecap;
+                break;
+            case "Preview":
+                name = segPreview;
+                break;
+            default:
+                name = segIntro;
+                break;
+        }
+        return String.format(skipped, name);
+    }
+
+    /** "Spur 2": Spur ohne Namen und Sprache. */
+    String track(int n) {
+        return String.format(java.util.Locale.ROOT, track, n);
+    }
+
+    /** "20 s": Anzeige beim Spulen per Doppeltippen. */
+    String seconds(int s) {
+        return String.format(java.util.Locale.ROOT, seconds, s);
+    }
+
+    String upnextIn(int seconds) {
+        return String.format(java.util.Locale.ROOT, upnextIn, seconds);
+    }
+
+    String formatName(String f) {
+        switch (f) {
+            case "fit":
+                return fit;
+            case "fill":
+                return fill;
+            case "stretch":
+                return stretch;
+            default:
+                return auto;
+        }
+    }
+
+    /** "Automatisch (Fuellen)": was Automatisch gerade bedeutet. */
+    String autoShows(String shown) {
+        return String.format(autoShows, formatName(shown));
+    }
+}

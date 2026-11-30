@@ -1603,7 +1603,11 @@ const server = http.createServer(async (req, res) => {
   if (p === '/Items/Latest') {
     if (await listPrelude(req, res)) return;
     const parent = q.get('parentId');
-    const list = (children.get(parent) ?? []).map((i) => items.get(i)).sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1)).slice(0, Number(q.get('limit') ?? 20));
+    // Ohne parentId wie Jellyfin: das Neueste aller Bibliotheken des Benutzers (die native Android-App fragt so), auf Wunsch nur bestimmte Arten
+    const ids = parent ? children.get(parent) ?? [] : [MOVIES_VIEW, SHOWS_VIEW, ...state.extraViews].flatMap((v) => children.get(v.Id) ?? []);
+    const types = q.get('includeItemTypes')?.split(',').filter(Boolean);
+    const list = ids.map((i) => items.get(i)).filter((i) => i && (!types?.length || types.includes(i.Type)))
+      .sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1)).slice(0, Number(q.get('limit') ?? 20));
     return send(res, 200, list.map((i) => limitImages(decorate(i), q)));
   }
   if (p === '/UserItems/Resume' || /\/Items\/Resume$/.test(p)) {

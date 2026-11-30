@@ -1,0 +1,50 @@
+# Jellycloud für Android (nativ, Kotlin und Jetpack Compose)
+
+Die native Android-App entsteht hier Schritt für Schritt nach dem Vorbild der iOS-App: Handy, Tablet, Android TV und Google TV. Bis sie fertig ist, bleibt die
+Capacitor-App in `mobile/` die veröffentlichte Android-Version. Während des Aufbaus heißt die App **Jellycloud Next** (Kennung `dev.jellycloud.player.next`)
+und lässt sich neben der veröffentlichten App installieren. Später ersetzt sie die Capacitor-App als normales Update mit derselben Kennung
+(`dev.jellycloud.player`) und demselben Schlüssel.
+
+**Stand 0.1.0 (Fundament):** Gerüst aus der ersten Kotlin-Testfassung, also Anmeldung, Start (Weiterschauen, Neu), Film- und Serienlisten, Suche, Favoriten,
+Details mit Staffeln und Wiedergabe. Die Gestaltung ist noch Material-Standard; das Jellycloud-Design folgt als Nächstes.
+
+## Aufbau
+
+| Pfad | Inhalt |
+|---|---|
+| `app/` | Die App (Kotlin, Compose). `MainActivity` mit Anmeldung und Bibliothek, `Catalog.kt` (Jellyfin-Abfragen über OkHttp, keine Weiterleitungen: Anmeldedaten und Token gehen nur an den eingetragenen Server), `SessionStore.kt` (Sitzung mit AES-GCM-Schlüssel im Android Keystore), `PlaybackPlanner.kt`/`PlaybackProfile.kt` (PlaybackInfo mit Geräteprofil aus `DeviceCodecs`), `NativePlayback.kt` (Hülle des Players) |
+| `player/` | Der Vollbild-Player (Media3, Java), **gemeinsam mit der Capacitor-App** (`mobile/android/settings.gradle` bindet ihn als `:player` ein). Paket `dev.jellycloud.player.playback`: `PlayerActivity`, eigene Steuerung, Überspringen und Countdown (`SkipRules`, Nachbildung von `src/shared/player-rules.js`), Meldungen an Jellyfin, Steuerkanal. Die App meldet sich über `PlayerHost` an (`PlayerActivity.setHost`) |
+| `gradle/libs.versions.toml` | Versionen für beide Builds (auch die Capacitor-App liest ihn). Neue Bibliotheken nur nach Freigabe |
+
+### Player und Hülle
+
+Die Hülle meldet sich mit `PlayerActivity.setHost(host)` an und startet die `PlayerActivity`.
+
+- **Start:** Die Capacitor-App gibt den fertigen Plan schon beim Start mit (Extra `url`). Die native App gibt nur Sitzung und Sprache mit. Der Player öffnet dann sofort mit dem Ladekreis und bittet um den ersten Plan (`request("start", …)`).
+- **Pläne:** Für die nächste Folge (`next`), eine andere Spur bei HLS (`switch`) oder den Rückfall auf Transcode (`transcode`) bittet der Player ebenso um einen Plan. Die Antwort kommt mit `load(Bundle)`, ohne Plan mit `closeFromHost()`.
+- **Ende:** Am Schluss ruft der Player `finished(position, dauer, ended, fehler, art)` auf.
+- **Nach dem Schließen:** `PlayerActivity.afterReports(task)` läuft, sobald die Meldungen an Jellyfin raus sind, etwa um Seiten still zu aktualisieren.
+
+## Bauen und testen
+
+Die Werkzeuge liegen außerhalb des Projekts in `%LOCALAPPDATA%\jc-android` (wie für `mobile/`, siehe dort).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-android.ps1 -Apk
+```
+
+Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Port 8099, Zugang `demo`/`demo`) und führt die Unit-Tests des Players und der App aus
+(JUnit, Robolectric, Compose). Dazu schreibt es Bildaufnahmen (Roborazzi) nach `app\build\outputs\roborazzi` und baut auf Wunsch die APK
+(`app\build\outputs\apk\release\app-release.apk`, signiert mit dem Debug-Schlüssel wie `mobile/`).
+
+- `-Mobile` baut und prüft zusätzlich die Capacitor-App, die denselben Player benutzt.
+- `-Tests <Klasse>` führt nur bestimmte Testklassen aus.
+
+| Test | Prüft |
+|---|---|
+| `player/…/SkipRulesTest` | Überspringen und Countdown (dieselben Fälle wie `test/player-rules.test.js`) |
+| `MockServerTest` | gegen den Testserver: Anmeldung (auch falsches Passwort), Startreihen, Filmliste, Wiedergabeplan (Token nie in der Adresse, auch beim Transcode-Rückfall) |
+| `CatalogIntegrationTest`, `PlaybackPlanTest`, `PlaybackTransportTest` | Jellyfin-Abfragen, Serveradresse mit Unterpfad, Weiterleitungen, Planung, Stream-Adressen nur zum eigenen Server |
+| `PhoneLaunchTest`, `ScreenshotTest` | Anmeldeseite in Handygröße (Eingaben, Fehlermeldung), Bildaufnahmen `anmelden.png` und `anmelden-klein.png` |
+
+Auf einem echten Gerät ist diese Fassung **nicht geprüft**. Diese Windows-VM kann keinen Emulator ausführen.

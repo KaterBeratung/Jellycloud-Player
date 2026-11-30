@@ -1,0 +1,33 @@
+// Gemeinsamer Vollbild-Player (Media3) beider Android-Apps: der nativen App (android/app) und, bis zur Abloesung, der Capacitor-App (mobile/android).
+// Ohne Version im plugins-Block: in der Capacitor-App liegt das Android-Plugin schon auf dem buildscript-Klassenpfad.
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'dev.jellycloud.player.playback'
+    compileSdk 36
+    defaultConfig {
+        minSdk 24
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint {
+        // Media3-Hinweise zu @UnstableApi wuerden als Fehler zaehlen; der Bau soll nicht daran scheitern (wie bisher in mobile/)
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+}
+
+dependencies {
+    // PlayerActivity erbt von AppCompatActivity: die Apps brauchen die Klasse zum Uebersetzen
+    api libs.androidx.appcompat
+    implementation libs.media3.exoplayer
+    implementation libs.media3.exoplayer.hls
+    implementation libs.media3.ui
+    // Steuerkanal waehrend der Wiedergabe (WebSocket mit Kopfzeile Authorization, RemoteChannel.java; Plan P19, Entscheidung E14)
+    implementation libs.okhttp
+    testImplementation libs.junit
+}
