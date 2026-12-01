@@ -1,5 +1,6 @@
 package dev.jellycloud.player
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
+import dev.jellycloud.player.app.SystemNotifications
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.PageState
@@ -36,6 +38,8 @@ import dev.jellycloud.player.ui.home.HomePage
 import dev.jellycloud.player.ui.home.HomeRowsEditor
 import dev.jellycloud.player.ui.library.LibraryPushedPage
 import dev.jellycloud.player.ui.library.LibraryTabPage
+import dev.jellycloud.player.ui.notifications.NotificationSettingsPage
+import dev.jellycloud.player.ui.notifications.NotificationsPage
 import dev.jellycloud.player.ui.person.PersonPage
 import dev.jellycloud.player.ui.search.SearchPage
 import dev.jellycloud.player.ui.seerr.RequestsPage
@@ -61,11 +65,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        // Start durch das Antippen einer Mitteilung: das Ziel wartet, bis die Hauptansicht steht (nach dem Drehen nicht noch einmal)
+        if (savedInstanceState == null) model.openNotification(SystemNotifications.takeTarget(intent))
         setContent {
             RootView(model) {
                 MainShell { entry -> AppPage(entry) { request -> PlaybackHost.start(this, model, request) } }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        model.openNotification(SystemNotifications.takeTarget(intent))
     }
 }
 
@@ -106,6 +117,8 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             is Page.SeerrTitle -> SeerrTitlePage(page)
             Page.SeerrIssues -> SeerrIssuesPage()
             is Page.SeerrIssue -> SeerrIssuePage(page)
+            Page.Notifications -> NotificationsPage()
+            Page.NotificationSettings -> NotificationSettingsPage()
         }
     }
 }

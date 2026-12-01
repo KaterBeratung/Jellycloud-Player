@@ -8,12 +8,18 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import dev.jellycloud.player.app.AppVisibility
 import okio.Path.Companion.toOkioPath
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-/** Die App: richtet den Bildlader ein (Zwischenspeicher im Speicher und auf der Platte, eigenes OkHttp). */
+/** Die App: richtet den Bildlader ein (Zwischenspeicher im Speicher und auf der Platte, eigenes OkHttp) und merkt, ob sie zu sehen ist. */
 class JellycloudApp : Application(), SingletonImageLoader.Factory {
+    override fun onCreate() {
+        super.onCreate()
+        AppVisibility.install(this)
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
         return ImageLoader.Builder(context)

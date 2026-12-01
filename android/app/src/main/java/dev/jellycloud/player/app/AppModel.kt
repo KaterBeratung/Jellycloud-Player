@@ -16,8 +16,15 @@ import dev.jellycloud.player.core.PlaybackLog
 import java.io.File
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.NotificationCenter
+import dev.jellycloud.player.core.NotificationFiles
+import dev.jellycloud.player.core.Notifications
+import dev.jellycloud.player.core.SeerrRequest
+import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SettingsStore
 import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.core.notificationSource
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -111,10 +118,19 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         get() = local.getString("lastSeerrUrl", "").orEmpty()
         set(value) { local.edit().putString("lastSeerrUrl", value).apply() }
 
+    /** Mitteilungen des Systems (Erlaubnis, Zeigen, Zuruecknehmen). */
+    val systemNotifications = SystemNotifications(application)
+    /** Mitteilungen der App fuer das aktive Profil an seinem Seerr-Server (Ablage im Ordner der App, ohne Zugangsdaten). */
+    val notifications = NotificationCenter(
+        NotificationFiles(notificationDir(application)),
+        onDeliver = { items, profile -> systemNotifications.deliver(items, profile, silent = AppVisibility.visible.value) },
+        onWithdraw = { ids, profile -> systemNotifications.withdraw(ids, profile) },
+    )
+
     /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
-    })
+    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) })
 
     init {
         viewModelScope.launch { restore() }
@@ -122,6 +138,54 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
         // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)
         viewModelScope.launch { account.distinctUntilChangedBy { it?.id }.collect { seerr.activate(it) } }
+        // Mitteilungen je Profil und Seerr-Server; ist Seerr schon bestaetigt (eben verbunden), gleich der stille erste Abgleich
+        viewModelScope.launch {
+            account.map { it?.id to it?.seerr?.url }.distinctUntilChanged().collect { (id, url) ->
+                notifications.activate(id, url)
+                if (seerr.isConnected) launch { syncNotifications() }
+            }
+        }
+        // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen und Zahl am Reiter). Solange die App zu sehen ist,
+        // alle 15 Minuten von selbst; im Hintergrund nie (Entscheidung A13)
+        viewModelScope.launch { AppVisibility.returns.drop(1).collect { seerr.check(quiet = true) } }
+        viewModelScope.launch {
+            AppVisibility.visible.collectLatest { visible ->
+                while (visible) {
+                    delay(Notifications.INTERVAL_MS)
+                    syncNotifications()
+                    seerr.refreshPending()
+                }
+            }
+        }
+    }
+
+    /**
+     * Gleicht die Mitteilungen ab, wenn Seerr verbunden und der Benutzer bestaetigt ist, und nur fuer das Profil und den Seerr-Server, denen die
+     * Mitteilungen gerade gehoeren (nach einem Wechsel nie mit dem Benutzer des vorigen). `own`/`known`: gerade geladene eigene Anfragen und Titel.
+     */
+    suspend fun syncNotifications(force: Boolean = false, own: List<SeerrRequest>? = null, known: Map<String, SeerrResult> = emptyMap()) {
+        val c = seerr.client.value ?: return
+        val u = seerr.user.value ?: return
+        if (!seerr.isConnected || seerr.profileId == null || seerr.profileId != notifications.profile) return
+        if (c.baseUrl != notifications.seerrUrl?.trimEnd('/')) return
+        notifications.sync(c.notificationSource(), u.id, u.permissions, force, own, known)
+    }
+
+    /** Das Ziel einer angetippten Mitteilung des Systems wartet, bis die Hauptansicht es oeffnet (auch beim Start durch das Antippen). */
+    private val _pendingNotification = MutableStateFlow<Notifications.Target?>(null)
+    val pendingNotification: StateFlow<Notifications.Target?> = _pendingNotification.asStateFlow()
+    fun openNotification(target: Notifications.Target?) { if (target != null) _pendingNotification.value = target }
+
+    /**
+     * Nimmt das wartende Ziel; gilt es fuer das aktive Profil, ist sein Eintrag gelesen und es wird zurueckgegeben. Gehoert es zu einem anderen Profil,
+     * bleibt es beim Oeffnen der App: kein Profilwechsel von selbst, nichts aus einem anderen Profil.
+     */
+    fun acceptNotification(): Notifications.Target? {
+        val t = _pendingNotification.value ?: return null
+        _pendingNotification.value = null
+        if (!Notifications.belongs(t, account.value?.id)) return null
+        notifications.markRead(t.id)
+        return t
     }
 
     fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
@@ -298,6 +362,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             throw e
         }
         val updated = target.copy(url = probed.url, serverName = probed.name)
+        // Die Mitteilungen ziehen mit, bevor das Profil unter der neuen Kennung aktiv wird
+        notifications.move(target.id, updated.id)
         accounts.replace(target.id, updated)
         val rows = settings.current().homeRowsByProfile[target.id]
         if (rows != null) settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile - target.id + (updated.id to rows)) }
@@ -311,6 +377,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     fun removeAccount(target: StoredAccount) {
         if (accounts.active?.id == target.id) { signOut(); return }
         target.seerr?.let(seerr::forget)
+        notifications.forget(target.id)
         viewModelScope.launch {
             accounts.remove(target.id)
             makeClient(target).logout()
@@ -336,9 +403,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     private suspend fun dropCurrentAccount() {
-        // Die Seerr-Sitzung gehoert zum Profil und geht mit ihm
+        // Die Seerr-Sitzung und die Mitteilungen gehoeren zum Profil und gehen mit ihm
         accounts.active?.seerr?.let(seerr::forget)
-        accounts.active?.let { accounts.remove(it.id) }
+        accounts.active?.let { notifications.forget(it.id); accounts.remove(it.id) }
         val next = withTimeoutOrNull(2_000) { accounts.accounts.value.accounts.firstOrNull() }
         if (next != null) {
             accounts.activate(next.id)
@@ -364,5 +431,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var POLL_MS = 2_000L
         /** Woher die Profile kommen; Tests ersetzen den Keystore (im Test nicht vorhanden) durch einen eigenen Schluessel. */
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }
+        /** Ordner der Mitteilungen; Tests geben jedem Lauf einen eigenen (Robolectric teilt den Ordner der App zwischen Tests). */
+        var notificationDir: (Application) -> File = { File(it.filesDir, "notifications") }
     }
 }

@@ -92,6 +92,8 @@ class RequestsStore {
     /** Titel der Anfragen (die Liste nennt nur Art und Nummer), je "Art-Nummer". */
     val media = mutableStateMapOf<String, SeerrResult>()
     var loadedKey: String? = null
+    /** Der Nutzer hat eben selbst eine Anfrage geaendert: die Mitteilungen merken sich den neuen Stand beim naechsten Laden sofort. */
+    var afterAction = false
     private var generation = 0
 
     fun shown(): List<SeerrRequest> = requests.filter { SeerrRequests.matches(it, filter) }
@@ -110,6 +112,13 @@ class RequestsStore {
             error = null
             hasLoaded = true
             resolveMedia(seerr)
+            // Die eigenen Anfragen sind gerade geladen: die Mitteilungen gleichen damit ab (kein zweiter Abruf, Titel schon da); nach einer eigenen
+            // Aktion sofort, sonst mit Mindestabstand
+            if (!all && mine == generation) {
+                val force = afterAction
+                afterAction = false
+                model.syncNotifications(force = force, own = page.requests.take(SeerrRequests.PAGE_SIZE), known = media.toMap())
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
@@ -197,6 +206,9 @@ fun RequestsPage() {
     suspend fun perform(r: SeerrRequest, a: SeerrRequests.Action) {
         val seerr = model.seerr.client.value ?: return
         actionError = null
+        if (a == SeerrRequests.Action.SEASONS || a == SeerrRequests.Action.EDIT) return
+        // Was der Nutzer hier selbst ausloest, meldet die App ihm nicht
+        model.notifications.willChange(r.id)
         try {
             when (a) {
                 SeerrRequests.Action.AVAILABLE -> r.seerrMediaId?.let { seerr.markAvailable(it) }
@@ -207,6 +219,7 @@ fun RequestsPage() {
                 SeerrRequests.Action.REMOVE -> seerr.requestAction(r.id, "remove")
                 SeerrRequests.Action.SEASONS, SeerrRequests.Action.EDIT -> return
             }
+            store.afterAction = true
             model.seerr.requested()
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
             if (e.status == 401) model.seerr.sessionExpired()

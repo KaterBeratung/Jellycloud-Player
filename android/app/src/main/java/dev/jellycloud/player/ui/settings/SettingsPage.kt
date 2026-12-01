@@ -85,6 +85,14 @@ fun SettingsPage() {
                         else -> "Wird geprüft …"
                     }
                     SettingsRow("Seerr", subtitle = subtitle, icon = JcIcons.Tray) { nav.push(Page.SeerrSettings) }
+                    RowDivider()
+                    val notices by model.notifications.state.collectAsState()
+                    SettingsRow("Mitteilungen", subtitle = when {
+                        !notices.active -> "Zu deinen Anfragen bei Seerr"
+                        !notices.preferences.enabled -> "Aus"
+                        notices.preferences.system -> "In der App und als Mitteilung des Systems"
+                        else -> "In der App"
+                    }, icon = JcIcons.Bell) { nav.push(Page.NotificationSettings) }
                 }
                 FieldLabel("STARTSEITE")
                 SettingsGroup {

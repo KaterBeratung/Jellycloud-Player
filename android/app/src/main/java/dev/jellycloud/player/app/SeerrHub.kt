@@ -26,6 +26,10 @@ class SeerrHub(
     private val scope: CoroutineScope,
     private val jellyfin: () -> JellyfinClient?,
     private val onHomeNetwork: suspend () -> Boolean?,
+    /** Verbindung und Benutzer sind bestaetigt (Start, Rueckkehr, Profilwechsel, Anmelden): ein Anlass fuer den Abgleich der Mitteilungen. */
+    private val onConfirmed: () -> Unit = {},
+    /** Seerr wurde fuer das Profil getrennt (Profil-Kennung, Seerr-Adresse): seine Mitteilungen gehen mit. */
+    private val onDisconnected: (String, String) -> Unit = { _, _ -> },
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
     data class Connection(val status: Status, val message: String? = null)
@@ -47,6 +51,8 @@ class SeerrHub(
     private var profile: StoredAccount? = null
 
     val isConnected: Boolean get() = _connection.value.status == Status.CONNECTED && _client.value != null
+    /** Das Profil, dem Sitzung und Benutzer gerade gehoeren. */
+    val profileId: String? get() = profile?.id
 
     private fun clientFor(a: SeerrAccount) = SeerrClient(a.url, a.cookie)
 
@@ -105,7 +111,10 @@ class SeerrHub(
         }
         if (mine != epoch) return
         _connection.value = result
-        if (result.status == Status.CONNECTED) refreshPending()
+        if (result.status == Status.CONNECTED) {
+            onConfirmed()
+            refreshPending()
+        }
     }
 
     /** Anmelden mit einem Jellyfin-Konto (ueblich: das des Profils). Gespeichert wird nur die Sitzung. */
@@ -151,13 +160,17 @@ class SeerrHub(
         _client.value = c
         _user.value = user
         _connection.value = Connection(Status.CONNECTED)
+        onConfirmed()
         scope.launch { refreshPending() }
     }
 
     /** Trennt Seerr fuer das aktive Profil (meldet die Sitzung bei Seerr ab). */
     fun disconnect() {
         val p = profile ?: return
-        p.seerr?.let { forget(it) }
+        p.seerr?.let {
+            forget(it)
+            onDisconnected(p.id, it.url)
+        }
         scope.launch { accounts.setSeerr(p.id, null) }
         profile = p.copy(seerr = null)
         epoch++

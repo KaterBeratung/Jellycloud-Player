@@ -155,17 +155,19 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composab
     }
 }
 
-/** Kopf einer Unterseite: Zurueck links, Titel daneben. */
+/** Kopf einer Unterseite: Zurueck links, Titel daneben, rechts auf Wunsch ein Knopf (etwa "Mehr"). */
 @Composable
-fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     Row(
-        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 4.dp, end = layout.pad, top = 6.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 4.dp, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         dev.jellycloud.player.design.GlassIconButton(JcIcons.ChevronLeft, "Zurück", onBack, size = 42.dp, iconSize = 21.dp)
-        Text(title, style = JcType.title2, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+        Text(title, style = JcType.title2, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() })
+        trailing?.invoke()
     }
 }
 
@@ -197,7 +199,10 @@ private fun AvatarImage(url: String?) {
         onState = { if (it is coil3.compose.AsyncImagePainter.State.Error) failed = true })
 }
 
-/** Profil oben rechts: oeffnet das Profilmenue (Profile wechseln, hinzufuegen, Quick Connect, Einstellungen, Abmelden). */
+/**
+ * Profil oben rechts: oeffnet das Profilmenue (Profile wechseln, Mitteilungen, Quick Connect, hinzufuegen, Einstellungen, Abmelden). Ungelesene
+ * Mitteilungen: ein kleiner roter Punkt oben rechts am Symbol (wie die Apple-App: keine Zahl im Symbol; ausgeschaltet: kein Punkt).
+ */
 @Composable
 fun ProfileButton() {
     val model = LocalAppModel.current
@@ -205,15 +210,24 @@ fun ProfileButton() {
     val theme = LocalTheme.current
     val account by model.account.collectAsState()
     val saved by model.savedAccounts.collectAsState()
+    val notices by model.notifications.state.collectAsState()
     var open by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     Box {
         Box(
             Modifier.size(46.dp).pressFeedback(interaction).clip(CircleShape).glass(CircleShape)
                 .clickable(interaction, null, role = Role.Button, onClickLabel = "Profil") { open = true }
-                .semantics { contentDescription = "Profil: ${account?.displayName.orEmpty()}" },
+                .semantics {
+                    contentDescription = "Profil: ${account?.displayName.orEmpty()}" +
+                        if (notices.notice > 0) ", ${notices.notice} ${if (notices.notice == 1) "neue Mitteilung" else "neue Mitteilungen"}" else ""
+                },
             contentAlignment = Alignment.Center,
         ) { Avatar(account, 38.dp) }
+        if (notices.notice > 0) {
+            // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
+                .background(JcTheme.Badge, CircleShape))
+        }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(24.dp), containerColor = theme.surface2,
             modifier = Modifier.widthIn(min = 260.dp)) {
             saved.forEach { a ->
@@ -230,6 +244,12 @@ fun ProfileButton() {
                 )
             }
             HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)
+            if (notices.active) {
+                MenuRow("Mitteilungen", JcIcons.Bell, detail = if (notices.notice > 0) "${notices.notice} neue" else null) {
+                    open = false; nav.push(Page.Notifications)
+                }
+            }
             MenuRow("Profil hinzufügen", JcIcons.Plus) { open = false; model.beginAddAccount() }
             MenuRow("Quick Connect", JcIcons.QuickConnect) { open = false; nav.push(Page.QuickConnectAuthorize) }
             MenuRow("Einstellungen", JcIcons.Settings) { open = false; nav.push(Page.Settings) }
@@ -240,10 +260,19 @@ fun ProfileButton() {
 }
 
 @Composable
-private fun MenuRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, onClick: () -> Unit) {
+private fun MenuRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, detail: String? = null, onClick: () -> Unit) {
     val theme = LocalTheme.current
     val color = if (danger) JcTheme.Danger else theme.text
-    DropdownMenuItem(text = { Text(title, style = JcType.body, color = color) }, leadingIcon = { Icon(icon, null, tint = if (danger) color else theme.muted, modifier = Modifier.size(21.dp)) }, onClick = onClick)
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(title, style = JcType.body, color = color)
+                if (detail != null) Text(detail, style = JcType.footnote, color = theme.muted)
+            }
+        },
+        leadingIcon = { Icon(icon, null, tint = if (danger) color else theme.muted, modifier = Modifier.size(21.dp)) },
+        onClick = onClick,
+    )
 }
 
 /** Schleier oben: Inhalt, der unter die Statusleiste laeuft, bleibt hinter ihr lesbar. */

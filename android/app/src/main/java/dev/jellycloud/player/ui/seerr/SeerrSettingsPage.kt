@@ -53,6 +53,7 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
+import dev.jellycloud.player.ui.notifications.SystemNotificationOffer
 import dev.jellycloud.player.ui.settings.RowDivider
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsRow
@@ -85,6 +86,8 @@ fun SeerrSettingsPage() {
     var error by remember { mutableStateOf<String?>(null) }
     var quickError by remember { mutableStateOf<String?>(null) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    /** Eben durch den Nutzer verbunden: einmal fragen, ob Mitteilungen des Systems an sein sollen. */
+    var offer by remember { mutableStateOf(false) }
     val passwordFocus = remember { FocusRequester() }
 
     LaunchedEffect(saved?.url, saved?.cookie?.isNotEmpty()) {
@@ -103,6 +106,7 @@ fun SeerrSettingsPage() {
             try {
                 model.seerr.connect(address, userName, password)
                 model.lastSeerrUrl = address.trim()
+                offer = true
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Verbindung fehlgeschlagen"
             } finally {
@@ -119,6 +123,7 @@ fun SeerrSettingsPage() {
             try {
                 model.seerr.connectQuick(address)
                 model.lastSeerrUrl = address.trim()
+                offer = true
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 quickError = e.message ?: "Verbindung fehlgeschlagen"
             } finally { busy = null }
@@ -189,11 +194,13 @@ fun SeerrSettingsPage() {
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false },
         title = { Text("Seerr trennen?") },
-        text = { Text("Für dieses Profil sind Anfragen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest.") },
+        text = { Text("Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. " +
+            "Die bisherigen Mitteilungen gehen mit.") },
         confirmButton = { TextButton({ confirmDisconnect = false; model.seerr.disconnect() }) { Text("Trennen", color = JcTheme.Danger) } },
         dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Abbrechen", color = theme.text) } },
         containerColor = theme.surface2,
     )
+    SystemNotificationOffer(offer) { offer = false }
 }
 
 /** Stand der Verbindung mit Symbol und, wenn etwas nicht stimmt, was zu tun ist. */

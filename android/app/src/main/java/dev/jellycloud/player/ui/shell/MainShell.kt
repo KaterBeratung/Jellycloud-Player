@@ -13,6 +13,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -20,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.JellyJson
+import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.ui.seerr.SeerrOpening
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -55,6 +59,16 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     // Seitenleiste: der Seitenbereich steht rechts daneben (die Seiten selbst brauchen dafuer keinen Abstand)
     val insets = if (rail) ChromeInsets(bottom = navBottom, start = 0.dp) else ChromeInsets(bottom = navBottom + TAB_BAR_HEIGHT.dp + 16.dp, start = 0.dp)
     BackHandler(enabled = nav.tab != MainTab.HOME && nav.stack().size == 1) { nav.select(MainTab.HOME) }
+    // Eine angetippte Mitteilung des Systems: ihr Titel (Detailseite der Mediathek, sonst seine Seite bei Seerr; nie eine Wiedergabe), nur im Profil, zu
+    // dem sie gehoert
+    val pendingNote by model.pendingNotification.collectAsState()
+    val account by model.account.collectAsState()
+    val scope = rememberCoroutineScope()
+    val opening = remember(nav) { SeerrOpening(scope) }
+    LaunchedEffect(pendingNote, account?.id) {
+        if (pendingNote == null || account == null) return@LaunchedEffect
+        model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
+    }
     CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().padding(start = if (rail) RAIL_SPACE.dp else 0.dp)) { StackHost(nav, page) }

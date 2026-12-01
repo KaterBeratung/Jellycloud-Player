@@ -50,6 +50,9 @@ sealed interface Page {
     @Serializable data class SeerrPerson(val tmdbId: Int, val name: String? = null) : Page
     @Serializable data object SeerrIssues : Page
     @Serializable data class SeerrIssue(val id: Int) : Page
+    /** Die Mitteilungen des aktiven Profils (aus dem Profilmenue, kein Reiter). */
+    @Serializable data object Notifications : Page
+    @Serializable data object NotificationSettings : Page
 }
 
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */

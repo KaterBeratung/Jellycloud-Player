@@ -85,6 +85,15 @@ class SeerrFlowTest {
             throw AssertionError("Stand ${model().seerr.connection.value}; Texte: " + screen.onRoot().printToString(maxDepth = 60).lines()
                 .filter { "Text" in it || "EditableText" in it }.joinToString("\n"), e)
         }
+        // Nach dem Verbinden einmal die Frage nach den Mitteilungen des Systems (Android hat noch nicht entschieden)
+        try {
+            waitText("Mitteilungen aktivieren?")
+        } catch (e: Throwable) {
+            throw AssertionError("Mitteilungen ${model().notifications.state.value.let { "active=${it.active} offered=${it.offered} prefs=${it.preferences}" }} " +
+                "Erlaubnis ${model().systemNotifications.permission(screen.activity)} Konto-Seerr ${model().account.value?.seerr?.url}", e)
+        }
+        screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+        screen.waitUntil(5_000) { model().notifications.state.value.offered }
         waitText("Angemeldet als Demo")
         shot("seerr-einstellungen")
         // Gespeichert ist die Sitzung beim Profil, nie das Passwort

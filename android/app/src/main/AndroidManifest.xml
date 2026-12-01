@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Mitteilungen des Systems zu Anfragen bei Seerr (ab Android 13 erfragt, erst wenn der Nutzer sie einschaltet) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- usesCleartextTraffic: Jellyfin-Server im Heimnetz laufen meist ohne HTTPS (http://192.168...); wie die Capacitor-App.
          Der Player (PlayerActivity) kommt mit seinem Eintrag aus dem Modul android/player. -->
