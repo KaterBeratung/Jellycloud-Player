@@ -73,7 +73,8 @@ object PlaybackHost : PlayerHost {
         val item = request.item
         val run = Run(
             activity.applicationContext, model, client, prefs, lang, DeviceInfo.isHdr(activity), item,
-            PlaybackPlanner.Request(item.id, request.mediaSourceId, request.audioIndex, request.subtitleIndex, resume = !request.fromStart),
+            PlaybackPlanner.Request(item.id, request.mediaSourceId, request.audioIndex, request.subtitleIndex, startMs = request.startTicks?.let { it / 10_000 },
+                resume = !request.fromStart),
         )
         try {
             active = run
@@ -89,7 +90,7 @@ object PlaybackHost : PlayerHost {
                 putString("accent", PlaybackRules.accentOnDark(prefs.accentHex))
                 putString("videoFormat", PlaybackRules.videoFormat(prefs.videoFormat))
                 putFloat("autoFillTolerance", PlaybackRules.AUTO_FILL_TOLERANCE)
-                putLong("startMs", if (request.fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L) / 10_000)
+                putLong("startMs", request.startTicks?.let { it / 10_000 } ?: if (request.fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L) / 10_000)
             }
             activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtras(session))
         } catch (e: Exception) {

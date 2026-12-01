@@ -132,8 +132,13 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
     }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) })
 
+    /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
+    val handoff = HandoffHub { _client.value }
+
     init {
         viewModelScope.launch { restore() }
+        // Eine Abfrage oder Uebernahme gehoert zum Profil und Server, fuer die sie lief
+        viewModelScope.launch { _client.map { it?.baseUrl to it?.userId }.distinctUntilChanged().collect { handoff.reset() } }
         // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
         // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)

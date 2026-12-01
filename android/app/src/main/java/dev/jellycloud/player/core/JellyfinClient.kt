@@ -358,6 +358,17 @@ class JellyfinClient(
 
     suspend fun stopRemotePlayback(sessionId: String) { request("POST", "/Sessions/${encode(sessionId)}/Playing/Stop", timeoutMs = 8_000) }
 
+    /** Eintrag fuer "Auf diesem Geraet fortsetzen": gemerkte Stelle und ob er hier laufen kann (hat Medienquellen); wie handoffItem in jellyfin.js. */
+    data class HandoffItem(val positionTicks: Long?, val playable: Boolean)
+
+    suspend fun handoffItem(id: String, timeoutMs: Long = 8_000): HandoffItem {
+        val r = json("GET", "/Items", mapOf("userId" to userId, "ids" to checkId(id), "fields" to "MediaSources", "enableUserData" to "true",
+            "enableImages" to "false"), timeoutMs = timeoutMs) as? JsonObject
+        val item = (r?.get("Items") as? JsonArray)?.firstOrNull() as? JsonObject ?: throw JellyfinError("Eintrag nicht gefunden", 404)
+        val ticks = ((item["UserData"] as? JsonObject)?.get("PlaybackPositionTicks") as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()
+        return HandoffItem(ticks, (item["MediaSources"] as? JsonArray)?.isNotEmpty() == true)
+    }
+
     // ---------- Verwaltung (nur Administratoren; der Server prueft es selbst) ----------
 
     suspend fun getSystemInfo(): JsonElement? = json("GET", "/System/Info")

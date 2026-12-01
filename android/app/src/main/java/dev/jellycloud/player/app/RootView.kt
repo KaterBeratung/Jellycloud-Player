@@ -33,6 +33,8 @@ data class PlayRequest(
     val audioIndex: Int? = null,
     val subtitleIndex: Int? = null,
     val fromStart: Boolean = false,
+    /** Feste Stelle ("Auf diesem Geraet fortsetzen": wo das andere Geraet anhielt); sonst die gemerkte Stelle oder der Anfang. */
+    val startTicks: Long? = null,
 )
 
 /** Startet die Wiedergabe. */

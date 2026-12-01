@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -160,6 +161,10 @@ fun HomePage() {
         try { store.loadSeerr(seerr, c, seerrUser?.id, prefs, profile, force) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
 
+    // Sitzungen auf anderen Geraeten: abgefragt nur, solange die Startseite vorne ist (erste Seite des Reiters Start)
+    HandoffPolling(front = nav.tab == MainTab.HOME && nav.stack(MainTab.HOME).size == 1)
+    var handoffShown by remember { androidx.compose.runtime.mutableStateOf(false) }
+
     val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -168,15 +173,15 @@ fun HomePage() {
     Box(Modifier.fillMaxSize()) {
         when {
             !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start")
+                PageHeader("Start", trailing = { HomeHeaderTrailing() })
                 PageStatus(PageState.Loading, Modifier.weight(1f))
             }
             store.loadError != null && store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start")
+                PageHeader("Start", trailing = { HomeHeaderTrailing() })
                 PageStatus(PageState.Failed("Startseite nicht geladen", store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
             }
             store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start")
+                PageHeader("Start", trailing = { HomeHeaderTrailing() })
                 PageStatus(
                     if (store.emptyByChoice) PageState.Action("Alle Reihen ausgeblendet", JcIcons.Home, "Du hast alle Reihen mit Inhalt ausgeblendet.",
                         "Startseite anpassen") { nav.push(Page.HomeRowsEditor) }
@@ -191,12 +196,17 @@ fun HomePage() {
                         else Spacer(Modifier.height(statusTop + 76.dp))
                     }
                     itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
-                    item("footer") { BottomBarSpace() }
+                    item("footer") {
+                        BottomBarSpace()
+                        // Solange die Kapsel "Auf diesem Geraet fortsetzen" zu sehen ist, bekommt das Ende der Seite ihren Platz
+                        if (handoffShown) Spacer(Modifier.height(HANDOFF_SPACE))
+                    }
                 }
                 // Kopfzeile bleibt oben stehen, auf dem Banner ohne eigene Flaeche
-                PageHeader("Start")
+                PageHeader("Start", trailing = { HomeHeaderTrailing() })
             }
         }
+        HandoffCapsule { handoffShown = it }
     }
 }
 
