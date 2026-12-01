@@ -53,6 +53,12 @@ sealed interface Page {
     /** Die Mitteilungen des aktiven Profils (aus dem Profilmenue, kein Reiter). */
     @Serializable data object Notifications : Page
     @Serializable data object NotificationSettings : Page
+    /** Rubriken der Einstellungen. */
+    @Serializable data object SettingsAccount : Page
+    @Serializable data object SettingsPlayer : Page
+    @Serializable data object SettingsAppearance : Page
+    @Serializable data object SettingsInfo : Page
+    @Serializable data object SettingsAdmin : Page
 }
 
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */

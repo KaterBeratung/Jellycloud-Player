@@ -58,7 +58,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Bandbreite zum Server fuer "Automatisch" ueber das Internet (gilt 30 Minuten, je Server neu). */
     val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
     /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
-    val playbackLog = PlaybackLog(File(application.filesDir, "logs"))
+    val playbackLog = PlaybackLog(logDir(application))
     private val local = application.getSharedPreferences("jellycloud", Context.MODE_PRIVATE)
 
     private val _phase = MutableStateFlow(Phase.LAUNCHING)
@@ -135,10 +135,22 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
 
+    /** Das Konto des aktiven Profils ist Administrator des Jellyfin-Servers (aus /Users/Me): dann gibt es Einstellungen › Admin. */
+    private val _serverAdmin = MutableStateFlow(false)
+    val serverAdmin: StateFlow<Boolean> = _serverAdmin.asStateFlow()
+
     init {
         viewModelScope.launch { restore() }
         // Eine Abfrage oder Uebernahme gehoert zum Profil und Server, fuer die sie lief
         viewModelScope.launch { _client.map { it?.baseUrl to it?.userId }.distinctUntilChanged().collect { handoff.reset() } }
+        // Administrator? Gilt nur fuer das Profil, fuer das es gelesen wurde; ohne Antwort bleibt die Rubrik verborgen
+        viewModelScope.launch {
+            _client.collectLatest { c ->
+                _serverAdmin.value = false
+                if (c?.token == null) return@collectLatest
+                _serverAdmin.value = try { c.getMe().policy?.isAdministrator == true } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+            }
+        }
         // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
         // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)
@@ -438,5 +450,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }
         /** Ordner der Mitteilungen; Tests geben jedem Lauf einen eigenen (Robolectric teilt den Ordner der App zwischen Tests). */
         var notificationDir: (Application) -> File = { File(it.filesDir, "notifications") }
+        /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */
+        var logDir: (Application) -> File = { File(it.filesDir, "logs") }
     }
 }

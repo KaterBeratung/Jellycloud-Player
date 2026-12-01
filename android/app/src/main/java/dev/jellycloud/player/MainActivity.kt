@@ -47,6 +47,11 @@ import dev.jellycloud.player.ui.seerr.SeerrIssuePage
 import dev.jellycloud.player.ui.seerr.SeerrIssuesPage
 import dev.jellycloud.player.ui.seerr.SeerrSettingsPage
 import dev.jellycloud.player.ui.seerr.SeerrTitlePage
+import dev.jellycloud.player.ui.settings.AccountSettingsPage
+import dev.jellycloud.player.ui.settings.AdminSettingsPage
+import dev.jellycloud.player.ui.settings.AppearanceSettingsPage
+import dev.jellycloud.player.ui.settings.InfoSettingsPage
+import dev.jellycloud.player.ui.settings.PlayerSettingsPage
 import dev.jellycloud.player.ui.settings.ProfileEditor
 import dev.jellycloud.player.ui.settings.SettingsPage
 import dev.jellycloud.player.ui.shell.BottomBarSpace
@@ -119,6 +124,11 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             is Page.SeerrIssue -> SeerrIssuePage(page)
             Page.Notifications -> NotificationsPage()
             Page.NotificationSettings -> NotificationSettingsPage()
+            Page.SettingsAccount -> AccountSettingsPage()
+            Page.SettingsPlayer -> PlayerSettingsPage()
+            Page.SettingsAppearance -> AppearanceSettingsPage()
+            Page.SettingsInfo -> InfoSettingsPage()
+            Page.SettingsAdmin -> AdminSettingsPage()
         }
     }
 }

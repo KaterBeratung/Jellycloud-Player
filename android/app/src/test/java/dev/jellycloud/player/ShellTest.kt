@@ -65,7 +65,7 @@ class ShellTest {
         waitText("Profil hinzufügen")
         shot("rahmen-profilmenue")
         screen.onNode(hasText("Einstellungen")).performClick()
-        waitText("Quick Connect")
+        waitText("Erscheinungsbild")
         screen.mainClock.advanceTimeBy(600)
         shot("rahmen-einstellungen")
         // Zurueck-Geste: Vorschau, abbrechen (die Seite bleibt), dann ausfuehren (zurueck zu Filme)
@@ -77,7 +77,7 @@ class ShellTest {
         shot("rahmen-zurueck-vorschau")
         screen.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
         screen.waitForIdle()
-        waitText("Quick Connect")
+        waitText("Erscheinungsbild")
         screen.runOnUiThread {
             dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
             dispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 400f, 0.7f, BackEventCompat.EDGE_LEFT))

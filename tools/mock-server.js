@@ -1199,6 +1199,7 @@ function remoteSessions() {
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
  *   POST /__debug/session?device=&item=&at=<s>&user=other&control=0&idle=<s>&client=   bzw. ?clear=1
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
+ *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
  *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv]
  */
@@ -1290,6 +1291,11 @@ function debugControl(p, q) {
     return [200, { ok: true, hold: state.qc.hold, gone: state.qc.gone, disabled: state.qc.disabled, authorized: state.qc.authorized }];
   }
   if (p === '/__debug/socket') return socketControl(q);
+  // Verwaltungsrechte des Testbenutzers an oder aus (wie setAdmin der JS-Tests; fuer Tests in einem eigenen Prozess)
+  if (p === '/__debug/admin') {
+    setAdmin(q.get('on') === '1');
+    return [200, { admin: state.admin }];
+  }
   if (p === '/__debug/session') {
     if (q.get('clear')) {
       state.remote.length = 0;

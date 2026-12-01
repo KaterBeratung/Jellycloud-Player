@@ -28,4 +28,5 @@ fun useTestAccounts(dir: File) {
     AppModel.POLL_MS = 200
     AppModel.storeFactory = { AccountStore(File(dir, "accounts.bin"), TestSealer()) }
     AppModel.notificationDir = { File(dir, "notifications") }
+    AppModel.logDir = { File(dir, "logs") }
 }

@@ -28,7 +28,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.BuildConfig
+import androidx.compose.ui.graphics.Color
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.design.FieldLabel
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
@@ -43,78 +46,53 @@ import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.SubpageHeader
 
-// Einstellungen (Vorlage: SettingsView.swift der Apple-App). Auf Android eine Seite im Stapel des Reiters statt eines Blatts. K4: Profile,
-// Quick Connect, Info; die uebrigen Bereiche (Wiedergabe, Untertitel, Darstellung, Startseite, Seerr, Verwaltung) kommen mit K15.
+// Einstellungen (Vorlage: SettingsView.swift der Apple-App). Auf Android eine Seite im Stapel des Reiters statt eines Blatts; die Rubriken stehen in
+// SettingsPages.kt, die Bausteine in SettingsComponents.kt.
 
+/**
+ * Erste Seite (wie SettingsView der Apple-App): oben das Konto, darunter Rubriken mit Symbol, Kurzbeschreibung und Wert; jede oeffnet eine eigene,
+ * kurze Seite. Admin nur fuer Administratoren des Jellyfin-Servers.
+ */
 @Composable
 fun SettingsPage() {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
-    val theme = LocalTheme.current
-    val layout = LocalLayout.current
-    val saved by model.savedAccounts.collectAsState()
+    val prefs by model.prefs.collectAsState()
     val active by model.account.collectAsState()
-    Column(Modifier.fillMaxSize()) {
-        SubpageHeader("Einstellungen", { nav.pop() })
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                FieldLabel("PROFILE")
-                SettingsGroup {
-                    saved.forEachIndexed { i, a ->
-                        if (i > 0) RowDivider()
-                        SettingsRow(a.displayName, subtitle = a.serverName + (if (a.id == active?.id) " · aktiv" else ""), leading = { Avatar(a, 34.dp) }) {
-                            nav.push(Page.ProfileEdit(a.id))
-                        }
-                    }
-                    RowDivider()
-                    SettingsRow("Profil hinzufügen", icon = JcIcons.Plus) { model.beginAddAccount() }
-                }
-                Text("Höchstens vier Profile auf diesem Gerät, über alle Server zusammen.", style = JcType.footnote, color = theme.muted,
-                    modifier = Modifier.padding(horizontal = 6.dp))
-                FieldLabel("DIENSTE")
-                SettingsGroup {
-                    val connection by model.seerr.connection.collectAsState()
-                    val subtitle = when {
-                        active?.seerr == null -> "Filme und Serien anfragen"
-                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED -> "Verbunden"
-                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.UNAUTHORIZED -> "Anmeldung abgelaufen"
-                        connection.status == dev.jellycloud.player.app.SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar"
-                        else -> "Wird geprüft …"
-                    }
-                    SettingsRow("Seerr", subtitle = subtitle, icon = JcIcons.Tray) { nav.push(Page.SeerrSettings) }
-                    RowDivider()
-                    val notices by model.notifications.state.collectAsState()
-                    SettingsRow("Mitteilungen", subtitle = when {
-                        !notices.active -> "Zu deinen Anfragen bei Seerr"
-                        !notices.preferences.enabled -> "Aus"
-                        notices.preferences.system -> "In der App und als Mitteilung des Systems"
-                        else -> "In der App"
-                    }, icon = JcIcons.Bell) { nav.push(Page.NotificationSettings) }
-                }
-                FieldLabel("STARTSEITE")
-                SettingsGroup {
-                    SettingsRow("Startseite anpassen", subtitle = "Banner, Reihen ein- und ausblenden, Reihenfolge", icon = JcIcons.Home) {
-                        nav.push(Page.HomeRowsEditor)
-                    }
-                }
-                FieldLabel("GERÄTE")
-                SettingsGroup {
-                    SettingsRow("Quick Connect", subtitle = "Ein anderes Gerät mit diesem Profil anmelden", icon = JcIcons.QuickConnect) {
-                        nav.push(Page.QuickConnectAuthorize)
-                    }
-                }
-                FieldLabel("INFO")
-                SettingsGroup {
-                    SettingsRow("Jellycloud Next", subtitle = "Version ${BuildConfig.VERSION_NAME}", icon = JcIcons.Info, onClick = null)
-                }
-                SettingsGroup {
-                    SettingsRow("Abmelden", icon = JcIcons.Logout, danger = true) { model.signOut() }
-                }
-                BottomBarSpace()
+    val connection by model.seerr.connection.collectAsState()
+    val notices by model.notifications.state.collectAsState()
+    val admin by model.serverAdmin.collectAsState()
+    SettingsScaffold("Einstellungen") {
+        SettingsGroup { AccountHeader { nav.push(Page.SettingsAccount) } }
+        SettingsGroup {
+            CategoryRow("Player", "Bild, Ton, Sprache und Untertitel", JcIcons.Play, Color(0xff0a84ff)) { nav.push(Page.SettingsPlayer) }
+            RowDivider()
+            CategoryRow("Erscheinungsbild", "Design, Akzentfarbe und Spoilerschutz", JcIcons.Palette, Color(0xffbf5af2), ThemeName.stored(prefs.theme).title) {
+                nav.push(Page.SettingsAppearance)
             }
+            RowDivider()
+            CategoryRow("Startseite", "Banner, Reihen und Top 10", JcIcons.Home, Color(0xffff9f0a), if (prefs.homeHero) "Banner an" else "Banner aus") {
+                nav.push(Page.HomeRowsEditor)
+            }
+        }
+        SettingsGroup {
+            val seerrValue = when {
+                active?.seerr == null -> "Nicht verbunden"
+                connection.status == SeerrHub.Status.CONNECTED -> "Verbunden"
+                connection.status == SeerrHub.Status.UNAUTHORIZED -> "Abgelaufen"
+                connection.status == SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar"
+                else -> "Prüft …"
+            }
+            CategoryRow("Seerr", "Anfragen und Filme im Trend", JcIcons.Tray, Color(0xff30b0c7), seerrValue) { nav.push(Page.SeerrSettings) }
+            RowDivider()
+            CategoryRow("Mitteilungen", "Zu deinen Anfragen bei Seerr", JcIcons.Bell, Color(0xffff453a),
+                if (!notices.active) "Nicht verfügbar" else if (notices.preferences.enabled) "An" else "Aus") { nav.push(Page.NotificationSettings) }
+            if (admin) {
+                RowDivider()
+                CategoryRow("Admin", "Diagnose und Verbindung", JcIcons.Shield, Color(0xff5e5ce6)) { nav.push(Page.SettingsAdmin) }
+            }
+            RowDivider()
+            CategoryRow("Info", "Version, Gerät und Protokoll", JcIcons.Info, Color(0xff8e8e93), BuildConfig.VERSION_NAME) { nav.push(Page.SettingsInfo) }
         }
     }
 }
