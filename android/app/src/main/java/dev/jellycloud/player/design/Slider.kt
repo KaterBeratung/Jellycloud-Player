@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +42,8 @@ import kotlin.math.roundToInt
 fun JcSlider(
     value: Int, onChange: (Int) -> Unit, onFinished: () -> Unit, label: String, valueText: String,
     modifier: Modifier = Modifier, range: IntRange = 0..100, step: Int = 5, enabled: Boolean = true,
+    /** Statt der gefuellten Spur ein Verlauf ueber die ganze Spur (Farbwaehler: Farbton, Saettigung, Helligkeit). */
+    trackBrush: Brush? = null,
 ) {
     val theme = LocalTheme.current
     val haptic = LocalHapticFeedback.current
@@ -78,8 +81,12 @@ fun JcSlider(
                     }),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Box(Modifier.offset(x = thumb / 2).width(track).height(6.dp).background(theme.surface3, RoundedCornerShape(50)))
-            Box(Modifier.offset(x = thumb / 2).width(track * share).height(6.dp).background(JcTheme.SwitchOn, RoundedCornerShape(50)))
+            if (trackBrush != null) {
+                Box(Modifier.offset(x = thumb / 2).width(track).height(10.dp).background(trackBrush, RoundedCornerShape(50)))
+            } else {
+                Box(Modifier.offset(x = thumb / 2).width(track).height(6.dp).background(theme.surface3, RoundedCornerShape(50)))
+                Box(Modifier.offset(x = thumb / 2).width(track * share).height(6.dp).background(JcTheme.SwitchOn, RoundedCornerShape(50)))
+            }
             Box(Modifier.offset(x = track * share).size(thumb).shadow(3.dp, CircleShape).background(Color.White, CircleShape))
         }
     }

@@ -15,7 +15,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
@@ -87,6 +92,19 @@ fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
         nav.finishLeaving(l)
     }
 
+    // Fernseher (Fernbedienung): nach dem Oeffnen oder Schliessen einer Seite geht der Fokus in die neue oberste Seite; zurueck auf einer Seite liegt er
+    // wieder dort, wo er war (`focusRestorer`). Der Wechsel des Reiters zaehlt nicht: dort bleibt der Fokus in der oberen Leiste.
+    val tv = dev.jellycloud.player.design.LocalLayout.current.isTV
+    val topFocus = remember(top.key) { FocusRequester() }
+    var handledMoves by remember { mutableIntStateOf(nav.moves) }
+    if (tv) LaunchedEffect(top.key, nav.moves) {
+        if (nav.moves == handledMoves) return@LaunchedEffect
+        handledMoves = nav.moves
+        withFrameNanos { }
+        // Zurueck auf einer Seite: die Karte, die zuletzt den Fokus hatte; sonst das Erste der Seite
+        if (!top.focus.restore()) runCatching { topFocus.requestFocus() }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = with(LocalDensity.current) { maxWidth.toPx() }
         val preview = maxOf(gesture, gestureBack.value)
@@ -99,7 +117,7 @@ fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
             }
         }
         Layer(holder, top, content = content, interactive = !pushing && preview == 0f && leaving == null,
-            dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f) {
+            dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f, focus = if (tv) Modifier.focusRequester(topFocus).focusRestorer() else Modifier) {
             when {
                 leaving != null -> translationX = -BELOW_SHIFT * width * (1f - exit.value)
                 pushing -> translationX = (1f - enter.value) * width
@@ -135,6 +153,7 @@ private fun Layer(
     interactive: Boolean,
     dim: Float,
     rounded: Boolean = false,
+    focus: Modifier = Modifier,
     content: @Composable (Entry) -> Unit,
     transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit,
 ) {
@@ -142,6 +161,7 @@ private fun Layer(
     key(entry.key) {
         Box(
             Modifier.fillMaxSize()
+                .then(focus)
                 .graphicsLayer(transform)
                 .then(if (rounded) Modifier.clip(RoundedCornerShape(28.dp)) else Modifier)
                 .background(theme.bg)
@@ -154,7 +174,7 @@ private fun Layer(
                 },
         ) {
             holder.SaveableStateProvider(entry.key) {
-                CompositionLocalProvider(LocalEntry provides entry) { content(entry) }
+                CompositionLocalProvider(LocalEntry provides entry, dev.jellycloud.player.design.LocalFocusMemory provides entry.focus) { content(entry) }
             }
         }
     }

@@ -205,7 +205,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
         Box {
             Row(
                 // Fuer TalkBack eine Einheit (Ungelesen, Ueberschrift, Text, Stand, Zeit) mit den Aktionen des Wischens
-                Modifier.fillMaxWidth().clip(shape).contentCard().pressFeedback(interaction, 0.98f)
+                Modifier.fillMaxWidth().clip(shape).contentCard().pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(18.dp))
                     .combinedClickable(interaction, null, role = Role.Button, onClickLabel = "Titel öffnen", onLongClick = { menu = true }, onClick = onOpen)
                     .semantics {
                         customActions = listOf(

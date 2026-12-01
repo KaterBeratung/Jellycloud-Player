@@ -6,6 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -164,7 +168,21 @@ private fun CardText(title: String, subtitle: String?) {
 internal fun Modifier.cardClick(interaction: MutableInteractionSource, label: String, onClick: (() -> Unit)?, onLongClick: (() -> Unit)?): Modifier {
     if (onClick == null) return this
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    return this.combinedClickable(
+    // Die Karte mit dem Fokus liegt ueber ihren Nachbarn (sie waechst, `cardPress`)
+    val focused by interaction.collectIsFocusedAsState()
+    // Die Seite merkt sich die Karte mit dem Fokus und gibt ihn ihr bei der Rueckkehr wieder (`FocusMemory`)
+    val memory = LocalFocusMemory.current
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (memory != null) androidx.compose.runtime.DisposableEffect(memory, label) {
+        memory.requesters[label] = requester
+        onDispose { if (memory.requesters[label] === requester) memory.requesters.remove(label) }
+    }
+    androidx.compose.runtime.LaunchedEffect(focused) {
+        if (focused && memory != null) { memory.focused = label; memory.wantsPrimary = false }
+    }
+    return this.zIndex(if (focused) 1f else 0f)
+        .then(if (memory != null) Modifier.focusRequester(requester) else Modifier)
+        .combinedClickable(
         interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = label,
         onLongClickLabel = if (onLongClick != null) "Mehr" else null,
         onLongClick = onLongClick?.let { { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } },

@@ -104,9 +104,9 @@ fun HomeRowsEditor() {
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             GlassIconButton(JcIcons.ChevronUp, "${names[id]} nach oben", { save(setup.copy(order = HomeRows.moveRow(all, id, -1))) },
-                                size = 38.dp, iconSize = 18.dp, enabled = i > 0)
+                                size = 44.dp, iconSize = 18.dp, enabled = i > 0)
                             GlassIconButton(JcIcons.ChevronDown, "${names[id]} nach unten", { save(setup.copy(order = HomeRows.moveRow(all, id, 1))) },
-                                size = 38.dp, iconSize = 18.dp, enabled = i < all.lastIndex)
+                                size = 44.dp, iconSize = 18.dp, enabled = i < all.lastIndex)
                             Text(names[id] ?: id, style = JcType.body, color = if (visible) theme.text else theme.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(start = 6.dp))
                             JcSwitch(visible, { on -> save(setup.copy(order = all, hidden = if (on) setup.hidden - id else setup.hidden + id)) },

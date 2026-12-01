@@ -21,6 +21,28 @@ object Glow {
     )
     val COLOR_TITLES = mapOf("purple" to "Dunkles Lila", "blue" to "Dunkelblau", "violet" to "Violett", "teal" to "Türkis", "red" to "Rot", "neutral" to "Neutral")
 
+    /**
+     * Zwoelf weitere Farben fuer eine eigene Wahl (Apple `GlowColor.palette`, dort fuer Apple TV): der Farbkreis in 30-Grad-Schritten bei
+     * Saettigung 72 % und Helligkeit 78 %.
+     */
+    val PALETTE: List<Int> = (0 until 12).map { step ->
+        val h = step * 30 / 60.0
+        val c = 0.78 * 0.72
+        val x = c * (1 - kotlin.math.abs(h % 2 - 1))
+        val m = 0.78 - c
+        val (r, g, b) = when (h.toInt()) {
+            0 -> Triple(c, x, 0.0)
+            1 -> Triple(x, c, 0.0)
+            2 -> Triple(0.0, c, x)
+            3 -> Triple(0.0, x, c)
+            4 -> Triple(x, 0.0, c)
+            else -> Triple(c, 0.0, x)
+        }
+        fun ch(v: Double) = Math.round((v + m) * 255).toInt()
+        Accent.rgb(ch(r), ch(g), ch(b))
+    }
+    val PALETTE_NAMES = listOf("Rot", "Orange", "Gelb", "Gelbgrün", "Grün", "Mintgrün", "Türkis", "Himmelblau", "Blau", "Violett", "Magenta", "Pink")
+
     data class Preset(val id: String, val title: String, val from: Int, val to: Int)
 
     /** Vorgegebene Verlaeufe (erste -> zweite Farbe), der erste ist der Standard. Gespeichert wird ein Verlauf als seine zwei Farben. */

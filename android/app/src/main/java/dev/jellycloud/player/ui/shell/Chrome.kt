@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -43,6 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.coerceIn
+import dev.jellycloud.player.design.Backdrop
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -68,48 +72,72 @@ import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
 
 // Kopfzeile, Reiterleiste und Profilmenue (Vorlage: MainTabView, TabBarPlatter, ProfileButton, ProfileMenu der Apple-App; Tab-Leiste der kompakten
-// Ansicht der Windows-App). Die Leiste schwebt als Glaskapsel ueber dem Inhalt; auf breiten Fenstern steht sie als Seitenleiste links.
+// Ansicht der Windows-App). Die Leiste schwebt als Glaskapsel ueber dem Inhalt, auf Handy und Tablet (wie die Apple-App auf dem iPad).
 
-/** Platz, den Seiten unten (Reiterleiste) bzw. links (Seitenleiste) fuer die Bedienung freilassen. */
-data class ChromeInsets(val bottom: Dp, val start: Dp)
-val LocalChromeInsets = staticCompositionLocalOf { ChromeInsets(0.dp, 0.dp) }
+/**
+ * Platz, den Seiten unten fuer die Reiterleiste freilassen. `bottom`: Oberkante der Leiste vom unteren Rand; `side`: ihr Abstand zu den Seiten
+ * (Elemente, die ueber ihr schweben, stehen buendig mit ihr). `top`: Platz oben fuer die Leiste des Fernsehers (sonst 0, dort gilt die Statusleiste).
+ */
+data class ChromeInsets(val bottom: Dp, val side: Dp = TabBarFrame.EDGE, val top: Dp = 0.dp)
+val LocalChromeInsets = staticCompositionLocalOf { ChromeInsets(0.dp) }
 
-const val TAB_BAR_HEIGHT = 62
+// Masse im 8er-Raster (Feinabstaende im 4er-Raster): Kapsel 64, Auswahl darin 56 hoch
+const val TAB_BAR_HEIGHT = 64
+/** Hoechstbreite der Reiterleiste (Tablet). */
+const val TAB_BAR_MAX_WIDTH = 520
+/** Abstand der Auswahl zum Rand der Kapsel, ringsum gleich (die Auswahl ist eine Kapsel in der Kapsel). */
+private const val TAB_INSET = 4
 
-/** Die schwebende Reiterleiste unten (Handy, Tablet hochkant). */
+/**
+ * Lage der Reiterleiste: die Kapsel steht links, rechts und unten gleich weit vom Rand (wie die schwebende Leiste von iOS 26). Bei
+ * Gestensteuerung ist der Abstand unten mindestens der Gestenbereich, damit die Leiste nie auf dem Strich liegt; seitlich gilt derselbe Wert.
+ * Mit den drei Tasten unten steht die Leiste knapp ueber ihnen, seitlich bleibt der Grundabstand.
+ */
+data class TabBarFrame(val side: Dp, val bottom: Dp) {
+    /** Oberkante der Leiste vom unteren Rand. */
+    val top: Dp get() = bottom + TAB_BAR_HEIGHT.dp
+
+    companion object {
+        val EDGE = 16.dp
+        private val EDGE_MAX = 24.dp
+        /** Gestenbereich: bis etwa 24 dp; die Leiste mit drei Tasten ist 48 dp hoch. */
+        private val BUTTONS = 32.dp
+        private val ABOVE_BUTTONS = 8.dp
+
+        fun of(navigationBar: Dp): TabBarFrame =
+            if (navigationBar > BUTTONS) TabBarFrame(EDGE, navigationBar + ABOVE_BUTTONS)
+            else navigationBar.coerceIn(EDGE, EDGE_MAX).let { TabBarFrame(it, maxOf(it, navigationBar)) }
+    }
+}
+
+/**
+ * Die schwebende Reiterleiste unten (Handy und Tablet, hoechstens 520 dp breit). Die Auswahl fuellt ihren Reiter mit gleichem Abstand oben, unten und seitlich;
+ * Symbol und Name stehen darin mittig. `backdrop`: die Seite darunter, ab Android 12 weichgezeichnet im Glas.
+ */
 @Composable
-fun TabBar(nav: Navigator, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
+fun TabBar(nav: Navigator, frame: TabBarFrame, backdrop: Backdrop, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
+    val theme = LocalTheme.current
+    val shape = RoundedCornerShape(percent = 50)
     Row(
         modifier
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .widthIn(max = 520.dp)
+            .padding(start = frame.side, end = frame.side, bottom = frame.bottom)
+            .widthIn(max = TAB_BAR_MAX_WIDTH.dp)
             .fillMaxWidth()
             .height(TAB_BAR_HEIGHT.dp)
-            .floatingGlass(RoundedCornerShape(percent = 50))
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .testTag("tabBar")
+            .floatingGlass(shape, fill = barFill(theme, backdrop), backdrop = backdrop)
+            .padding(TAB_INSET.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.weight(1f)) { nav.select(t) } }
+        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.weight(1f).fillMaxHeight()) { nav.select(t) } }
     }
 }
 
-/** Seitenleiste links (breite Fenster: Tablet quer, aufgeklapptes Klapphandy). */
-@Composable
-fun TabRail(nav: Navigator, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
-    Column(
-        modifier
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(12.dp)
-            .width(84.dp)
-            .floatingGlass(RoundedCornerShape(32.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.fillMaxWidth().height(64.dp)) { nav.select(t) } }
-    }
-}
+/**
+ * Fuellung der Leiste: mit Weichzeichner (ab Android 12) 0,84, so dass die Farben darunter weich durchscheinen und Schrift auch dann nicht lesbar
+ * wird, wenn ein Geraet den Weichzeichner nicht ausfuehrt (in den Tests unter Robolectric bleibt er wirkungslos); ohne ihn dichter.
+ */
+internal fun barFill(theme: JcTheme, backdrop: Backdrop) = theme.glass.copy(alpha = if (backdrop.blurs) 0.84f else 0.94f)
 
 @Composable
 private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modifier, onClick: () -> Unit) {
@@ -146,7 +174,8 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composab
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     Row(
-        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
+            .padding(start = layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -161,7 +190,8 @@ fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifi
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     Row(
-        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 4.dp, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
+            .padding(start = layout.pad - 4.dp, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         dev.jellycloud.player.design.GlassIconButton(JcIcons.ChevronLeft, "Zurück", onBack, size = 42.dp, iconSize = 21.dp)
@@ -204,7 +234,9 @@ private fun AvatarImage(url: String?) {
  * Mitteilungen: ein kleiner roter Punkt oben rechts am Symbol (wie die Apple-App: keine Zahl im Symbol; ausgeschaltet: kein Punkt).
  */
 @Composable
-fun ProfileButton() {
+fun ProfileButton(inTopBar: Boolean = false) {
+    // Fernseher: das Profil steht in der oberen Leiste (`TvTopBar`), nicht in den Kopfzeilen der Seiten
+    if (LocalLayout.current.isTV && !inTopBar) return
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val theme = LocalTheme.current
@@ -215,14 +247,14 @@ fun ProfileButton() {
     val interaction = remember { MutableInteractionSource() }
     Box {
         Box(
-            Modifier.size(46.dp).pressFeedback(interaction).clip(CircleShape).glass(CircleShape)
+            Modifier.size(if (inTopBar) 40.dp else 46.dp).pressFeedback(interaction).clip(CircleShape).glass(CircleShape)
                 .clickable(interaction, null, role = Role.Button, onClickLabel = "Profil") { open = true }
                 .semantics {
                     contentDescription = "Profil: ${account?.displayName.orEmpty()}" +
                         if (notices.notice > 0) ", ${notices.notice} ${if (notices.notice == 1) "neue Mitteilung" else "neue Mitteilungen"}" else ""
                 },
             contentAlignment = Alignment.Center,
-        ) { Avatar(account, 38.dp) }
+        ) { Avatar(account, if (inTopBar) 32.dp else 38.dp) }
         if (notices.notice > 0) {
             // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
@@ -287,7 +319,7 @@ fun TopVeil(modifier: Modifier = Modifier) {
 @Composable
 fun pageContentPadding(extraBottom: Dp = 16.dp): PaddingValues {
     val insets = LocalChromeInsets.current
-    return PaddingValues(start = insets.start, bottom = insets.bottom + extraBottom)
+    return PaddingValues(bottom = insets.bottom + extraBottom)
 }
 
 @Composable

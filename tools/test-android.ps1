@@ -2,9 +2,10 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-android.ps1             Unit-Tests (Player-Modul und App) gegen den Testserver, Bildaufnahmen
 #   ... -Apk                                                                                 dazu die signierte APK (app\build\outputs\apk\release)
 #   ... -Mobile                                                                              dazu die Capacitor-App (mobile/), die das Player-Modul mitbenutzt
-#   ... -Tests 'dev.jellycloud.player.ScreenshotTest'                                       nur bestimmte Testklassen der App (Gradle --tests)
+#   ... -Tests 'dev.jellycloud.player.ScreenshotTest'                                       nur bestimmte Testklassen der App (Gradle --tests, mehrere mit Komma)
+#   ... -Next                                                                                die APK zum Ausprobieren neben der installierten App ("Jellycloud Next")
 # Der Testserver (tools/mock-server.js, Zugang demo/demo) laeuft dabei auf -Port (Standard 8099, nicht 8097: den nutzen die Szenarien der Windows-App).
-param([switch]$Apk, [switch]$Mobile, [int]$Port = 8099, [string]$Tests)
+param([switch]$Apk, [switch]$Mobile, [int]$Port = 8099, [string]$Tests, [switch]$Next)
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $env:LOCALAPPDATA 'jc-android'
@@ -27,8 +28,10 @@ if (-not $up) { "Testserver startet nicht auf Port $Port (belegt?), siehe $log.e
 $code = 0
 try {
     $tasks = @(':player:testDebugUnitTest', ':app:testDebugUnitTest')
-    if ($Tests) { $tasks += @('--tests', $Tests) }
+    # Mehrere Muster mit Komma: je eines ein --tests
+    if ($Tests) { foreach ($t in $Tests.Split(',')) { if ($t.Trim()) { $tasks += @('--tests', $t.Trim()) } } }
     if ($Apk) { $tasks += ':app:assembleRelease' }
+    if ($Next) { $tasks += '-PjcNext' }
     Push-Location (Join-Path $Root 'android')
     & .\gradlew.bat @tasks "-PjcMock=$mockUrl" --no-daemon -q 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch 'SDK processing|SDK XML version|released at different times' }
     $code = $LASTEXITCODE

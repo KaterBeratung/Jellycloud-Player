@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Mitteilungen des Systems zu Anfragen bei Seerr (ab Android 13 erfragt, erst wenn der Nutzer sie einschaltet) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Updates in der App (K19): die gepruefte APK aus den Releases dem Installer des Systems uebergeben (Android fragt jedes Mal) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Fernseher (K17): kein Touchscreen noetig (Fernbedienung), Leanback freiwillig; Handys und Tablets bleiben, wie sie sind (wie mobile/) -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <!-- usesCleartextTraffic: Jellyfin-Server im Heimnetz laufen meist ohne HTTPS (http://192.168...); wie die Capacitor-App.
          Der Player (PlayerActivity) kommt mit seinem Eintrag aus dem Modul android/player. -->
@@ -12,6 +17,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:banner="@drawable/tv_banner"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
@@ -24,7 +30,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Android TV, Google TV: im Startbildschirm des Fernsehers (Banner, Oberflaeche mit oberer Leiste: ui/shell/TvChrome) -->
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Ergebnis des Installers bei einem Update (nur das System sendet hierher, ueber die PendingIntent der Sitzung) -->
+        <receiver android:name=".app.UpdateResultReceiver" android:exported="false" />
     </application>
 </manifest>

@@ -186,7 +186,10 @@ fun SearchPage() {
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
+            // Fuer TalkBack die Ueberschrift der Seite ("Suche"; das Feld selbst traegt seine eigene Beschriftung); Fernseher: unter der oberen Leiste
+            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
+                .semantics { heading(); contentDescription = "Suche" }
+                .padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CapsuleField(
@@ -207,7 +210,7 @@ fun SearchPage() {
             ProfileButton()
         }
         val insets = LocalChromeInsets.current
-        val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+        val cells = layout.grid()
         val requestable = store.requestable
         Box(Modifier.weight(1f)) {
             if (store.term.isNotEmpty() && (store.results.isNotEmpty() || requestable.isNotEmpty())) {

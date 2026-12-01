@@ -15,12 +15,19 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -39,6 +46,31 @@ import kotlin.math.min
 
 // Bewegung der App (Vorlage: Motion.swift der Apple-App, app.css der Windows-App): kritisch gedaempfte Federn ohne Ueberschwingen, Rueckmeldung
 // sofort beim Beruehren. "Animationen entfernen" des Systems (Bedienungshilfen) nimmt Auftritt, Schimmern und Zoom zurueck.
+
+/**
+ * Gedaechtnis des Fokus einer Seite (Fernbedienung): welche Karte zuletzt den Fokus hatte und wie sie ihn wieder bekommt. Kehrt man auf die Seite
+ * zurueck, liegt er wieder auf dieser Karte (wie Apple TV), auch wenn die Seite dazwischen nicht gezeichnet war. Stellt der Seitenstapel je Seite.
+ */
+class FocusMemory {
+    internal var focused: String? = null
+    internal val requesters = HashMap<String, androidx.compose.ui.focus.FocusRequester>()
+    /** Der Hauptknopf der Seite ("Abspielen", "Anfragen"): dort liegt der Fokus, wenn die Seite aufgeht (wie Apple TV). */
+    internal var primary: androidx.compose.ui.focus.FocusRequester? = null
+    /**
+     * Die Seite ist eben aufgegangen und laedt noch: erscheint ihr Hauptknopf, nimmt er den Fokus (bis dahin liegt er auf dem Ersten der Seite). Endet,
+     * sobald der Nutzer selbst eine Karte waehlt.
+     */
+    internal var wantsPrimary by mutableStateOf(false)
+    /** Gibt der zuletzt fokussierten Karte den Fokus zurueck, sonst dem Hauptknopf; false, wenn es beides (noch) nicht gibt. */
+    fun restore(): Boolean {
+        val card = focused?.let { requesters[it] }
+        if (card != null && runCatching { card.requestFocus() }.getOrDefault(false)) return true
+        if (primary?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true) return true
+        wantsPrimary = focused == null
+        return false
+    }
+}
+val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
 
 /** Wahr, wenn Bewegung zurueckgenommen werden soll ("Animationen entfernen" bzw. Animationsfaktor 0 des Systems). */
 val LocalMotionReduced = staticCompositionLocalOf { false }
@@ -71,24 +103,49 @@ object Motion {
     const val PRESS_SCALE_WIDE = 0.97f
     const val PRESSED_OPACITY = 0.72f
     const val CARD_PRESS_SCALE = 0.95f
+    /** Mit dem Fokus (Apple TV: Knoepfe 1,06, Karten 1,07) und der helle Rand darum. */
+    const val FOCUS_SCALE = 1.06f
+    const val FOCUS_CARD_SCALE = 1.07f
+    val FOCUS_RING = 3.dp
 }
 
-/** Druckreaktion jedes Knopfs: sofort etwas kleiner und blasser, weich zurueck (Apple `PressFeedback`). */
-fun Modifier.pressFeedback(interaction: InteractionSource, scale: Float = Motion.PRESS_SCALE, fade: Boolean = true): Modifier = composed {
+/**
+ * Druckreaktion jedes Knopfs: sofort etwas kleiner und blasser, weich zurueck (Apple `PressFeedback`). Mit dem Fokus (Fernbedienung, Tastatur;
+ * beim Tippen bekommt nichts den Fokus) waechst er leicht und bekommt einen hellen Rand in `focusShape` (Apple TV: `TVBarItemStyle` 1,06).
+ */
+fun Modifier.pressFeedback(
+    interaction: InteractionSource, scale: Float = Motion.PRESS_SCALE, fade: Boolean = true, focusShape: Shape? = RoundedCornerShape(percent = 50),
+): Modifier = composed {
     val pressed by interaction.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) scale else 1f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "press")
+    val focused by interaction.collectIsFocusedAsState()
+    val target = if (pressed) scale else if (focused) Motion.FOCUS_SCALE else 1f
+    val s by animateFloatAsState(target, if (pressed) Motion.pressIn() else if (focused) Motion.focus() else Motion.pressOut(), label = "press")
     val a by animateFloatAsState(if (pressed && fade) Motion.PRESSED_OPACITY else 1f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "pressAlpha")
+    val ring by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "focusRing")
     graphicsLayer { scaleX = s; scaleY = s; alpha = a }
+        .then(if (focusShape == null) Modifier else Modifier.drawWithContent {
+            drawContent()
+            if (ring > 0f) drawOutline(focusShape.createOutline(size, layoutDirection, this), Color.White.copy(alpha = ring * 0.95f),
+                style = Stroke(Motion.FOCUS_RING.toPx()))
+        })
 }
 
-/** Karte als Knopf: federt beim Druecken leicht ein und dunkelt kurz ab (Bilder werden nicht blasser wie Knoepfe). */
+/**
+ * Karte als Knopf: federt beim Druecken leicht ein und dunkelt kurz ab (Bilder werden nicht blasser wie Knoepfe). Mit dem Fokus angehoben wie auf
+ * Apple TV (`TVCardStyle` 1,07) und mit hellem Rand in der Rundung der Karte.
+ */
 fun Modifier.cardPress(interaction: InteractionSource): Modifier = composed {
     val pressed by interaction.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) Motion.CARD_PRESS_SCALE else 1f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "cardPress")
+    val focused by interaction.collectIsFocusedAsState()
+    val radius = LocalCardRadius.current
+    val target = if (pressed) Motion.CARD_PRESS_SCALE else if (focused) Motion.FOCUS_CARD_SCALE else 1f
+    val s by animateFloatAsState(target, if (pressed) Motion.pressIn() else if (focused) Motion.focus() else Motion.pressOut(), label = "cardPress")
     val dim by animateFloatAsState(if (pressed) 0.18f else 0f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "cardDim")
+    val ring by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "cardFocus")
     graphicsLayer { scaleX = s; scaleY = s }.drawWithContent {
         drawContent()
         if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
+        if (ring > 0f) drawRoundRect(Color.White.copy(alpha = ring * 0.95f), cornerRadius = CornerRadius(radius.toPx()), style = Stroke(Motion.FOCUS_RING.toPx()))
     }
 }
 

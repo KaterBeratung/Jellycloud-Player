@@ -263,7 +263,7 @@ fun RequestsPage() {
                 actionError?.let { Text(it, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad)) }
                 val shown = store.shown()
                 val insets = LocalChromeInsets.current
-                val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+                val cells = layout.grid()
                 Box(Modifier.weight(1f)) {
                     when {
                         !store.hasLoaded -> PageStatus(PageState.Loading)

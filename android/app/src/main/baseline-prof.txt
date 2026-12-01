@@ -1,0 +1,7 @@
+# Startprofil (Baseline Profile, K16): diese Klassen und Methoden uebersetzt Android schon bei der Installation vorab in Maschinencode, statt sie beim
+# ersten Start erst auszulegen. Die Bibliotheken (Compose, Coil, OkHttp, kotlinx) bringen ihre eigenen Profile mit; hier steht der Code der App.
+# Installiert wird das Profil von androidx.profileinstaller (kommt mit Compose, keine eigene Abhaengigkeit), auch bei Installation ausserhalb von Google Play.
+# Ohne Messung am Geraet (Macrobenchmark braucht ein Geraet und eigene Bibliotheken) gilt es fuer den ganzen Code der App: Start, Anmeldung, Rahmen,
+# Startseite und alle Seiten, die danach als Erstes kommen.
+HSPLdev/jellycloud/player/**->**(**)**
+Ldev/jellycloud/player/**;

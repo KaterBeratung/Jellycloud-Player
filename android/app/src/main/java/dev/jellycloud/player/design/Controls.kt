@@ -26,6 +26,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,7 +50,7 @@ import androidx.compose.ui.unit.dp
 
 /** Schalter: 46 x 28, an in kraeftigem Gruen (nie die Akzentfarbe), weisser Knopf mit Schatten; mit leichter Haptik beim Umschalten. */
 @Composable
-fun JcSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, label: String? = null) {
+fun JcSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true, label: String? = null) {
     val theme = LocalTheme.current
     val haptic = LocalHapticFeedback.current
     val track by animateColorAsState(if (checked) JcTheme.SwitchOn else theme.surface3, Motion.move(), label = "switchTrack")
@@ -57,14 +58,17 @@ fun JcSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Mod
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
+            // Allein stehend (mit eigener Aktion) mindestens 48 dp Beruehrflaeche; in einer schaltenden Zeile ist die Zeile die Flaeche
+            .then(if (onCheckedChange != null) Modifier.minimumInteractiveComponentSize() else Modifier)
             .size(46.dp, 28.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .background(track, RoundedCornerShape(50))
             .border(1.dp, theme.line2, RoundedCornerShape(50))
-            .toggleable(checked, interaction, indication = null, enabled = enabled, role = Role.Switch) {
+            // Ohne eigene Aktion nur das Bild des Schalters: die Zeile darum schaltet (`ToggleRow`, ganze Zeile als Beruehrflaeche und ein Element fuer TalkBack)
+            .then(if (onCheckedChange == null) Modifier else Modifier.toggleable(checked, interaction, indication = null, enabled = enabled, role = Role.Switch) {
                 haptic.performHapticFeedback(HapticFeedbackType.ToggleOn)
                 onCheckedChange(it)
-            }
+            })
             .padding(2.dp),
     ) {
         Box(Modifier.offset(x = x).size(22.dp).shadow(3.dp, CircleShape).background(Color.White, CircleShape))

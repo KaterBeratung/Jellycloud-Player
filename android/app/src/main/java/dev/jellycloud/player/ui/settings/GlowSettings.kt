@@ -19,8 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -96,16 +98,115 @@ fun GlowControls(target: Glow.Scope?) {
                 }
             }
         }
+        // Eigene Farben (Apple: Farbwaehler des Systems; Android hat keinen, daher ein eigener, `ColorPickerSheet`)
+        PlainDivider()
+        if (fields.gradient) {
+            OwnColorRow("Erste Farbe", hexRgb(fields.firstHex)) { hex -> model.saveGlow { Glow.setFirstHex(it, target, hex) } }
+            PlainDivider()
+            OwnColorRow("Zweite Farbe", hexRgb(fields.secondHex)) { hex -> model.saveGlow { Glow.setSecondHex(it, target, hex) } }
+        } else {
+            val own = hexRgb(fields.customHex)
+            OwnColorRow("Eigene Farbe", own ?: Glow.COLORS[fields.color], chosen = own != null) { hex -> model.saveGlow { Glow.setCustomHex(it, target, hex) } }
+        }
     }
-    SectionNote(if (fields.gradient) "Zwei gedeckte Farben laufen quer über den Lichtschein. Alle sind so dunkel, dass weiße Schrift darauf lesbar bleibt."
-        else "Eine gedeckte Farbe; weiße Schrift bleibt darauf lesbar. Bei 0 % gibt es keinen Lichtschein.")
+    SectionNote(if (fields.gradient) "Zwei gedeckte Farben laufen quer über den Lichtschein. Sehr helle Farben werden für den Hintergrund abgedunkelt, damit Schrift darauf lesbar bleibt."
+        else "Eine gedeckte Farbe; ist sie sehr hell, wird sie für den Hintergrund abgedunkelt, damit Schrift darauf lesbar bleibt. Bei 0 % gibt es keinen Lichtschein.")
+}
+
+private fun hexRgb(hex: String?): Int? = Glow.normHex(hex).takeIf { it.isNotEmpty() }?.drop(1)?.toInt(16)
+
+/** Zeile einer eigenen Farbe: Name, die Farbe als Kreis; antippen oeffnet den Farbwaehler. `chosen`: die eigene Farbe gilt gerade. */
+@Composable
+private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: (String) -> Unit) {
+    val theme = LocalTheme.current
+    var open by remember { mutableStateOf(false) }
+    val current = rgb ?: Glow.COLORS.getValue("purple")
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Farbe wählen") { open = true }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) { stateDescription = if (chosen) "${Glow.hex(current)}, gewählt" else Glow.hex(current) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
+        Box(Modifier.size(28.dp).background(rgbColor(current), CircleShape)
+            .then(if (chosen) Modifier.border(2.dp, theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
+        Icon(JcIcons.ChevronRight, null, tint = theme.faint, modifier = Modifier.size(18.dp))
+    }
+    if (open) ColorPickerSheet(title, current, onClose = { open = false }) { hex -> open = false; if (hex != Glow.hex(current) || !chosen) pick(hex) }
+}
+
+/**
+ * Farbwaehler (Android hat keinen des Systems): die zwoelf weiteren Farben der Apple-App, darunter Farbton, Saettigung und Helligkeit als Regler mit
+ * Verlauf und das Feld fuer die Hex-Angabe. Uebernommen wird erst mit "Übernehmen"; die Vorschau oben zeigt die Wahl sofort.
+ */
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, onPick: (String) -> Unit) {
+    val theme = LocalTheme.current
+    val start = remember(initial) { FloatArray(3).also { android.graphics.Color.colorToHSV(0xff000000.toInt() or initial, it) } }
+    var hue by remember { mutableFloatStateOf(start[0]) }
+    var sat by remember { mutableFloatStateOf(start[1]) }
+    var value by remember { mutableFloatStateOf(start[2]) }
+    fun rgbOf(h: Float, s: Float, v: Float) = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xffffff
+    // Ein Wert aus Feld oder Palette gilt genau (die Umrechnung ueber Farbton, Saettigung, Helligkeit koennte ihn um eins verschieben)
+    var exact by remember { mutableStateOf<Int?>(initial) }
+    val rgb = exact ?: rgbOf(hue, sat, value)
+    var hexText by remember { mutableStateOf(Glow.hex(initial)) }
+    fun take(c: Int, keepText: Boolean = false) {
+        val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(0xff000000.toInt() or c, it) }
+        hue = hsv[0]; sat = hsv[1]; value = hsv[2]; exact = c
+        if (!keepText) hexText = Glow.hex(c)
+    }
+    fun moved() { exact = null; hexText = Glow.hex(rgbOf(hue, sat, value)) }
+    androidx.compose.material3.ModalBottomSheet(onClose, containerColor = theme.surface2) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.size(48.dp).background(rgbColor(rgb), CircleShape).border(1.dp, theme.line2, CircleShape)
+                    .semantics { contentDescription = "Vorschau ${Glow.hex(rgb)}" })
+                Text(title, style = JcType.headline, color = theme.text, modifier = Modifier.weight(1f).semantics { heading() })
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Glow.PALETTE.forEachIndexed { i, c ->
+                    Swatch(Brush.linearGradient(listOf(rgbColor(c), rgbColor(c))), Glow.PALETTE_NAMES[i], c == rgb) { take(c) }
+                }
+            }
+            val hues = remember { Brush.horizontalGradient((0..6).map { rgbColor(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f % 360f, 1f, 1f)) and 0xffffff) }) }
+            PickerSlider("Farbton", "${hue.toInt()}°", hue.toInt(), 0..359, hues) { hue = it.toFloat(); moved() }
+            PickerSlider("Sättigung", "${(sat * 100).toInt()} %", (sat * 100).toInt(), 0..100,
+                Brush.horizontalGradient(listOf(rgbColor(rgbOf(hue, 0f, value)), rgbColor(rgbOf(hue, 1f, value))))) { sat = it / 100f; moved() }
+            PickerSlider("Helligkeit", "${(value * 100).toInt()} %", (value * 100).toInt(), 0..100,
+                Brush.horizontalGradient(listOf(Color.Black, rgbColor(rgbOf(hue, sat, 1f))))) { value = it / 100f; moved() }
+            dev.jellycloud.player.design.CapsuleField(hexText, { t ->
+                hexText = t
+                hexRgb(t)?.let { c -> take(c, keepText = true) }
+            }, placeholder = "#5e3abe", label = "Hex-Farbwert", invalid = hexRgb(hexText) == null,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                dev.jellycloud.player.design.SecondaryButton("Abbrechen", onClose, Modifier.weight(1f), fullWidth = true)
+                dev.jellycloud.player.design.PrimaryButton("Übernehmen", { onPick(Glow.hex(rgb)) }, Modifier.weight(1f), glow = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerSlider(label: String, valueText: String, value: Int, range: IntRange, brush: Brush, onChange: (Int) -> Unit) {
+    val theme = LocalTheme.current
+    Column {
+        Row {
+            Text(label, style = JcType.subheadline, color = theme.text, modifier = Modifier.weight(1f))
+            Text(valueText, style = JcType.subheadline, color = theme.muted)
+        }
+        JcSlider(value, onChange, {}, label = label, valueText = valueText, range = range, step = 1, trackBrush = brush)
+    }
 }
 
 @Composable
 private fun Swatch(brush: Brush, name: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalTheme.current
     Box(
-        Modifier.size(40.dp).background(brush, CircleShape)
+        Modifier.size(44.dp).background(brush, CircleShape)
             .then(if (selected) Modifier.border(2.dp, theme.text, CircleShape) else Modifier)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = name; this.selected = selected },

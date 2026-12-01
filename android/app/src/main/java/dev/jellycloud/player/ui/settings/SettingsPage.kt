@@ -121,7 +121,7 @@ fun SettingsRow(
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.pressFeedback(interaction, Motion_WIDE).clickable(interaction, null, role = Role.Button, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.pressFeedback(interaction, Motion_WIDE, focusShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(interaction, null, role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),

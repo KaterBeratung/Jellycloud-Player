@@ -18,7 +18,8 @@ import androidx.compose.ui.unit.dp
 // Glas wie in der Windows-App (Liquid Glass ohne Weichzeichner, siehe app.css "Liquid Glass" und data-blur='off'): eine durchscheinende Flaeche
 // mit Glanz von oben links, feiner heller Kante und einer helleren Lichtkante oben. Glas gehoert zu Bedienelementen; Inhalt (Infokasten, Zeilen)
 // bekommt eine einfache Flaeche (`contentCard`). Android hat keinen Weichzeichner fuer den Hintergrund einer Ansicht; schwebende Leisten sind
-// deshalb dichter (`JcTheme.glass`), Knoepfe auf dem Inhalt bleiben durchscheinend wie in Windows.
+// deshalb dichter (`JcTheme.glass`), Knoepfe auf dem Inhalt bleiben durchscheinend wie in Windows. Ausnahme ab Android 12: Leisten ausserhalb der
+// Seite (Reiterleiste) zeichnen die Seite darunter weichgezeichnet (`Backdrop`) und sind dann so durchscheinend wie in Windows mit Weichzeichner.
 
 private val LgEdge = Color.White.copy(alpha = 0.2f)
 private val LgEdgeTop = Color.White.copy(alpha = 0.55f)
@@ -43,13 +44,15 @@ fun Modifier.glass(shape: Shape, shade: Color? = null, tint: Color? = null): Mod
  * Glas einer schwebenden Flaeche (Tab-Leiste, Kopfleiste, Menue, Hinweis): dichter, damit Inhalt darunter nicht durchscheint, mit dem
  * Glanzverlauf (--lg-grad) und Schatten.
  */
-fun Modifier.floatingGlass(shape: Shape, elevation: Dp = 18.dp): Modifier = composed {
+fun Modifier.floatingGlass(shape: Shape, elevation: Dp = 18.dp, fill: Color? = null, backdrop: Backdrop? = null): Modifier = composed {
     val theme = LocalTheme.current
     val edge = JcTheme.edgeOpacity(0.2f, theme.increasedContrast)
     shadow(elevation, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.6f))
+        // Der weichgezeichnete Hintergrund liegt unter der Fuellung (und ueber dem Schatten)
+        .then(if (backdrop != null) Modifier.backdropBlur(backdrop, shape) else Modifier)
         .drawBehind {
             val outline = shape.createOutline(size, layoutDirection, this)
-            drawOutline(outline, theme.glass)
+            drawOutline(outline, fill ?: theme.glass)
             drawOutline(outline, Brush.linearGradient(
                 0f to Color.White.copy(alpha = 0.16f), 0.32f to Color.White.copy(alpha = 0.05f), 0.6f to Color.White.copy(alpha = 0.015f),
                 1f to Color.White.copy(alpha = 0.08f),

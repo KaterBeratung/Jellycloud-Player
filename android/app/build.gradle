@@ -5,21 +5,26 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Eigene Zaehlung waehrend des Aufbaus (Plan-Android-Kotlin.md, A11): 0.1.0 = K0, 0.2.0 = K1 ...; versionCode wie in mobile/ (0.1.0 -> 100).
-// Bei der Abloesung (K19) uebernimmt die App die gemeinsame Nummer aus package.json.
-def appVersion = '0.17.0'
+// Seit der Abloesung (K19) die gemeinsame Version des Projekts (package.json im Hauptordner) wie die Capacitor-App, die diese App ersetzt;
+// versionCode 1.2.38 -> 10238 (hoeher als jede Capacitor-Fassung bis 1.2.37: Android nimmt die App als Update an). Waehrend des Aufbaus zaehlte sie
+// eigen (0.1.0 bis 0.18.0, Plan-Android-Kotlin.md A11).
+def jcPkg = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+def appVersion = jcPkg.version
 def appParts = appVersion.tokenize('.').collect { it.toInteger() }
+// -PjcNext: zum Ausprobieren neben der installierten App (Kennung .next, Name "Jellycloud Next", keine Uebernahme der alten Daten);
+// sonst dieselbe Kennung wie die Capacitor-App, die sie als Update ersetzt (A3)
+def sideBySide = project.hasProperty('jcNext')
 
 android {
     namespace 'dev.jellycloud.player'
     compileSdk 36
     defaultConfig {
-        // Waehrend des Aufbaus neben der Capacitor-App installierbar (A3); zur Abloesung dev.jellycloud.player
-        applicationId 'dev.jellycloud.player.next'
+        applicationId sideBySide ? 'dev.jellycloud.player.next' : 'dev.jellycloud.player'
         minSdk 24
         targetSdk 36
         versionCode appParts[0] * 10000 + appParts[1] * 100 + appParts[2]
         versionName appVersion
+        resValue 'string', 'app_name', sideBySide ? 'Jellycloud Next' : 'Jellycloud'
     }
     // Signatur wie die Capacitor-App (mobile/android/app/build.gradle): der Debug-Schluessel der Android-Werkzeuge. Derselbe Schluessel ist die
     // Voraussetzung dafuer, dass die native App die alte spaeter als Update abloesen kann (A3).

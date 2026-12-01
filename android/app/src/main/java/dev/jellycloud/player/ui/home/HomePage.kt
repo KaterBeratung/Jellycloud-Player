@@ -171,7 +171,13 @@ fun HomePage() {
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val layout = LocalLayout.current
-    val bannerHeight = HomeStore.bannerHeight(screenHeight - statusTop.value - TAB_BAR_HEIGHT - 24f, layout.isTablet).dp
+    // Fernseher: das Banner fuellt den Bildschirm wie ein Tablet (die Leiste steht oben ueber ihm, unten schaut die erste Reihe hervor)
+    val bannerHeight = HomeStore.bannerHeight(screenHeight - statusTop.value - TAB_BAR_HEIGHT - 24f, layout.isTablet || layout.isTV).dp
+    // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
+    val header: @Composable () -> Unit = {
+        if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
+        else PageHeader("Start", trailing = { HomeHeaderTrailing() })
+    }
     Box(Modifier.fillMaxSize()) {
         // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage
         val glowLimit = if (layout.isTablet || layout.isTV) 760f else 600f
@@ -179,15 +185,15 @@ fun HomePage() {
             screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null, glowLimit).dp)
         when {
             !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start", trailing = { HomeHeaderTrailing() })
+                header()
                 PageStatus(PageState.Loading, Modifier.weight(1f))
             }
             store.loadError != null && store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start", trailing = { HomeHeaderTrailing() })
+                header()
                 PageStatus(PageState.Failed("Startseite nicht geladen", store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
             }
             store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                PageHeader("Start", trailing = { HomeHeaderTrailing() })
+                header()
                 PageStatus(
                     if (store.emptyByChoice) PageState.Action("Alle Reihen ausgeblendet", JcIcons.Home, "Du hast alle Reihen mit Inhalt ausgeblendet.",
                         "Startseite anpassen") { nav.push(Page.HomeRowsEditor) }
@@ -199,7 +205,7 @@ fun HomePage() {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                     item("hero") {
                         if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight)
-                        else Spacer(Modifier.height(statusTop + 76.dp))
+                        else Spacer(Modifier.height(if (layout.isTV) dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top else statusTop + 76.dp))
                     }
                     itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
                     item("footer") {
@@ -209,7 +215,7 @@ fun HomePage() {
                     }
                 }
                 // Kopfzeile bleibt oben stehen, auf dem Banner ohne eigene Flaeche
-                PageHeader("Start", trailing = { HomeHeaderTrailing() })
+                header()
             }
         }
         HandoffCapsule { handoffShown = it }

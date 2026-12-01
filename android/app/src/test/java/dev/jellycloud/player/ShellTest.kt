@@ -89,10 +89,41 @@ class ShellTest {
         waitText("Start")
     }
 
+    /** Tablet quer: dieselbe schwebende Leiste unten (hoechstens 520 dp breit, mittig), die Seiten reichen bis an den Rand. */
     @Test @Config(qualifiers = "w1280dp-h800dp-land-night-xhdpi")
-    fun tabletMitSeitenleiste() {
+    fun tabletMitLeisteUnten() {
         signIn()
         Thread.sleep(1500)
         shot("rahmen-tablet")
+        val bar = screen.onNode(androidx.compose.ui.test.hasTestTag("tabBar")).fetchSemanticsNode().boundsInRoot
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        with(screen.density) {
+            org.junit.Assert.assertEquals("Leiste hoechstens 520 dp", 520f, bar.width.toDp().value, 1f)
+            org.junit.Assert.assertEquals("mittig", (width - bar.right), bar.left, 2f)
+        }
+        // Mediathek auf dem Tablet: Raster ueber die ganze Breite
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        waitText(" Titel")
+        Thread.sleep(800)
+        shot("rahmen-tablet-filme")
+    }
+
+    /** Die Leiste steht links, rechts und unten gleich weit vom Rand; die Auswahl darin hat ringsum denselben Abstand. */
+    @Test fun leisteSymmetrisch() {
+        signIn()
+        val root = screen.onRoot().fetchSemanticsNode().boundsInRoot
+        val bar = screen.onNode(androidx.compose.ui.test.hasTestTag("tabBar")).fetchSemanticsNode().boundsInRoot
+        with(screen.density) {
+            val left = bar.left.toDp().value
+            val right = (root.right - bar.right).toDp().value
+            val bottom = (root.bottom - bar.bottom).toDp().value
+            org.junit.Assert.assertEquals("links = rechts", left, right, 0.6f)
+            org.junit.Assert.assertEquals("unten = seitlich", left, bottom, 0.6f)
+        }
+        val start = screen.onNode(hasContentDescription("Start")).fetchSemanticsNode().boundsInRoot
+        with(screen.density) {
+            org.junit.Assert.assertEquals("Auswahl oben = unten", (start.top - bar.top).toDp().value, (bar.bottom - start.bottom).toDp().value, 0.6f)
+            org.junit.Assert.assertEquals("Auswahl seitlich = oben", (start.left - bar.left).toDp().value, (start.top - bar.top).toDp().value, 0.6f)
+        }
     }
 }

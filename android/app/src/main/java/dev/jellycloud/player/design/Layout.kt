@@ -24,17 +24,16 @@ data class JcLayout(
     val width: Dp,
     val height: Dp,
 ) {
-    /** Seitenleiste statt Tab-Leiste unten: breite Fenster (Tablet quer, aufgeklapptes Klapphandy). */
-    val usesRail: Boolean get() = isTV || width >= 840.dp
-    val scale: Float get() = if (isTV) 1.75f else 1f
-    val pad: Dp get() = if (isTV) 80.dp else if (isTablet) 28.dp else 16.dp
-    val posterWidth: Dp get() = if (isTV) 230.dp else if (isTablet) 150.dp else 118.dp
+    // Fernseher: ein Bild in Full HD ist 960 x 540 dp gross (halb so viele Einheiten wie Punkte auf Apple TV); die Masse sind die von Apple TV
+    // halbiert (Rand 80 -> 48 dp, auch der Sicherheitsrand fuer Overscan; Plakate 230 -> 128 dp)
+    val pad: Dp get() = if (isTV) 48.dp else if (isTablet) 28.dp else 16.dp
+    val posterWidth: Dp get() = if (isTV) 128.dp else if (isTablet) 150.dp else 118.dp
     val landscapeWidth: Dp get() = posterWidth * 1.9f
-    val gridMin: Dp get() = if (isTV) 220.dp else if (isTablet) 150.dp else 96.dp
-    val readable: Dp get() = if (isTV) 1200.dp else 760.dp
-    /** Spalte der Knopfreihe einer Detailseite auf Tablets; auf dem Handy die volle Breite. */
-    val actionColumn: Dp get() = if (isTablet) 560.dp else Dp.Infinity
-    val gap: Dp get() = if (isTV) 28.dp else 12.dp
+    val gridMin: Dp get() = if (isTV) 124.dp else if (isTablet) 150.dp else 96.dp
+    val readable: Dp get() = if (isTV) 620.dp else 760.dp
+    /** Spalte der Knopfreihe einer Detailseite auf Tablets und dem Fernseher; auf dem Handy die volle Breite. */
+    val actionColumn: Dp get() = if (isTablet || isTV) 560.dp else Dp.Infinity
+    val gap: Dp get() = if (isTV) 16.dp else 12.dp
 
     data class Grid(val columns: Int, val cell: Dp)
 
@@ -50,6 +49,7 @@ val LocalLayout = staticCompositionLocalOf { JcLayout(isTablet = false, isTV = f
 fun isTelevision(context: Context): Boolean {
     val ui = context.getSystemService(UiModeManager::class.java)
     return ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
         context.packageManager.hasSystemFeature("android.software.leanback_only")
 }
 

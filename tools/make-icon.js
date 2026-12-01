@@ -17,7 +17,8 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 const LAYERS = path.join(ROOT, 'build', 'symbol');
-const RES = path.join(ROOT, 'mobile', 'android', 'app', 'src', 'main', 'res');
+// Android-Symbole fuer beide Apps: die Capacitor-App (mobile/) und die native App (android/, seit K17 auch mit TV-Banner)
+const RES_DIRS = [path.join(ROOT, 'mobile', 'android', 'app', 'src', 'main', 'res'), path.join(ROOT, 'android', 'app', 'src', 'main', 'res')];
 // Dichte: [Kantenlaenge des alten und runden Symbols, Kantenlaenge einer Ebene des adaptiven Symbols (108 dp)]
 const DENSITIES = { mdpi: [48, 108], hdpi: [72, 162], xhdpi: [96, 216], xxhdpi: [144, 324], xxxhdpi: [192, 432] };
 
@@ -147,10 +148,12 @@ app.whenReady().then(async () => {
   const { out, box } = await win.webContents.executeJavaScript(`build(${JSON.stringify(srcs)}, ${JSON.stringify(jobs)})`);
   console.log(`Wolke in der Ebene: ${box.x},${box.y} ${box.w} x ${box.h}`);
   for (const [name, b64] of Object.entries(out)) {
-    const file = name.startsWith('build/') ? path.join(ROOT, name) : path.join(RES, name);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-    console.log(`geschrieben: ${path.relative(ROOT, file)}`);
+    const files = name.startsWith('build/') ? [path.join(ROOT, name)] : RES_DIRS.map((res) => path.join(res, name));
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+      console.log(`geschrieben: ${path.relative(ROOT, file)}`);
+    }
   }
   app.quit();
 });

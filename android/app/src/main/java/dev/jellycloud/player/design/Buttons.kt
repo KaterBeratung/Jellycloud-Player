@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -56,8 +57,25 @@ fun PrimaryButton(
     val theme = LocalTheme.current
     val interaction = remember { MutableInteractionSource() }
     val top = lerp(theme.accent, Color.White, 0.14f)
+    // Der erste Hauptknopf einer Seite bekommt beim Oeffnen den Fokus der Fernbedienung (`FocusMemory.primary`)
+    val memory = LocalFocusMemory.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (memory != null) {
+        androidx.compose.runtime.DisposableEffect(memory) {
+            if (memory.primary == null) memory.primary = focus
+            onDispose { if (memory.primary === focus) memory.primary = null }
+        }
+        // Die Seite ging auf, als es den Knopf noch nicht gab (sie lud): jetzt bekommt er den Fokus
+        androidx.compose.runtime.LaunchedEffect(memory.wantsPrimary) {
+            if (memory.wantsPrimary && memory.primary === focus) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { focus.requestFocus() }.getOrDefault(false)) memory.wantsPrimary = false
+            }
+        }
+    }
     ButtonFrame(
         modifier = modifier
+            .then(if (memory != null) Modifier.focusRequester(focus) else Modifier)
             .then(if (glow && enabled) Modifier.shadow(10.dp, Capsule, clip = false, ambientColor = theme.accent, spotColor = theme.accent) else Modifier)
             .drawBehind {
                 val outline = Capsule.createOutline(size, layoutDirection, this)

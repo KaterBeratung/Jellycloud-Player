@@ -30,4 +30,8 @@ fun useTestAccounts(dir: File) {
     AppModel.notificationDir = { File(dir, "notifications") }
     AppModel.logDir = { File(dir, "logs") }
     AppModel.showStartAnimation = false
+    // Keine Konfiguration einer alten App (Robolectric hat keinen Keystore; LegacyImportTest gibt eigene)
+    AppModel.legacySource = { null }
+    // Keine Suche nach Updates im Netz (UpdateTest gibt einen eigenen Server)
+    AppModel.updateApi = null
 }

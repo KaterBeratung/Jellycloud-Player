@@ -63,6 +63,8 @@ data class AppPrefs(
     val theme: String = "midnight",
     val accentHex: String = Accent.DEFAULT_HEX,
     val spoilerProtection: Boolean = false,
+    /** Beim Start nach einer neuen Version suchen (K19, wie "automatisch nach Updates suchen" der Windows-App). */
+    val autoUpdateCheck: Boolean = true,
     // Ambient Glow (core/Glow): fester Bestandteil, Intensitaet 0 ersetzt den Schalter; Standard Verlauf "Lila zu Blau" wie die Apple-App
     val glowIntensity: Int = 100,
     val glowGradient: Boolean = true,

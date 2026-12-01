@@ -156,7 +156,7 @@ private fun LibraryGrid(
             if (last >= store.items.size - 20) guarded { store.loadMore(c) }
         }
     }
-    val cells = layout.grid(layout.width - (if (layout.usesRail) 108.dp else 0.dp))
+    val cells = layout.grid()
     Column(Modifier.fillMaxSize()) {
         LibraryHeader(title, if (store.hasLoaded) Libraries.countLabel(store.total) else null, pushed) {
             if (libraries.size > 1) MenuButton(JcIcons.Layers, "Bibliothek wechseln") { close ->
@@ -225,7 +225,8 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
     val layout = LocalLayout.current
     val nav = LocalNavigator.current
     Row(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
+            .padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (pushed) GlassIconButton(JcIcons.ChevronLeft, "Zurück", { nav.pop() }, size = 42.dp, iconSize = 21.dp)

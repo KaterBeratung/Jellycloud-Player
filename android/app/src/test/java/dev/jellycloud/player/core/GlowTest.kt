@@ -143,6 +143,19 @@ class GlowTest {
         assertEquals("50 %: staerkste Stelle 0,425", 0.425, Glow.bellStops(Glow.peak(0.5))[0].first, 1e-9)
     }
 
+    /** Die zwoelf weiteren Farben wie GlowColor.palette der Apple-App (Farbkreis in 30-Grad-Schritten, S 72 %, V 78 %). */
+    @Test fun palette() {
+        assertEquals(12, Glow.PALETTE.size)
+        assertEquals(12, Glow.PALETTE_NAMES.size)
+        assertEquals("Rot", 0xc73838, Glow.PALETTE[0])
+        assertEquals("Gruen", 0x38c738, Glow.PALETTE[4])
+        assertEquals("Blau", 0x3838c7, Glow.PALETTE[8])
+        assertEquals(12, Glow.PALETTE.toSet().size)
+        // Als eigene Farbe gespeichert und gelesen
+        val p = Glow.setCustomHex(std, null, Glow.hex(Glow.PALETTE[6]))
+        assertEquals(Glow.hex(Glow.PALETTE[6]), Glow.general(p).customHex)
+    }
+
     @Test fun startseite() {
         assertEquals(262f, Glow.homeReach(956f, 694f, 600f))
         assertEquals(600f, Glow.homeReach(956f, null, 600f))

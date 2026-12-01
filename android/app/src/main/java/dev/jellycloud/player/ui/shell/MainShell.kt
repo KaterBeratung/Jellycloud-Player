@@ -18,22 +18,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.backdropSource
+import dev.jellycloud.player.design.rememberBackdrop
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 
-// Die Hauptansicht nach der Anmeldung (Vorlage: MainTabView.swift): fuenf Reiter mit je eigenem Seitenstapel, Reiterleiste unten (breit: links),
+// Die Hauptansicht nach der Anmeldung (Vorlage: MainTabView.swift): fuenf Reiter mit je eigenem Seitenstapel, Reiterleiste unten, auf Tablets
+// genauso (wie die Apple-App auf dem iPad: das Layout des iPhones mit der schwebenden Leiste unten; die Seiten reichen bis an den Rand). Fernseher:
+// die Leiste steht oben (`TvTopBar`, wie Apple TV), bedient mit der Fernbedienung.
 // Zurueck auf der ersten Seite eines Reiters fuehrt zum Start (Android: von dort beendet Zurueck die App).
-
-/** Breite der Seitenleiste samt Rand. */
-private const val RAIL_SPACE = 108
 
 @Serializable
 private data class SavedNav(val tab: MainTab, val stacks: Map<MainTab, List<Page>>)
@@ -53,11 +58,21 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     val model = LocalAppModel.current
     val epoch by model.accountEpoch.collectAsState()
     val nav = rememberSaveable(epoch, saver = NavigatorSaver) { Navigator() }
-    val layout = LocalLayout.current
-    val rail = layout.usesRail
+    val tv = LocalLayout.current.isTV
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // Seitenleiste: der Seitenbereich steht rechts daneben (die Seiten selbst brauchen dafuer keinen Abstand)
-    val insets = if (rail) ChromeInsets(bottom = navBottom, start = 0.dp) else ChromeInsets(bottom = navBottom + TAB_BAR_HEIGHT.dp + 16.dp, start = 0.dp)
+    val frame = TabBarFrame.of(navBottom)
+    // Fernseher: die Leiste steht oben; unten bleibt der Sicherheitsrand des Bildes (Overscan, 5 %)
+    val insets = if (tv) ChromeInsets(bottom = 27.dp, side = LocalLayout.current.pad, top = TV_CONTENT_TOP) else ChromeInsets(bottom = frame.top, side = frame.side)
+    val backdrop = rememberBackdrop()
+    val firstFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    // Fernseher: zu Beginn liegt der Fokus auf dem gewaehlten Reiter (sonst laege er nirgends, bis eine Taste ihn irgendwohin setzt). Bedient wird mit
+    // Tasten, nie durch Beruehren: die Eingabeart ist die der Tastatur (im Beruehrmodus nehmen Knoepfe keinen Fokus an)
+    if (tv) LaunchedEffect(epoch) {
+        withFrameNanos { }
+        inputMode.requestInputMode(InputMode.Keyboard)
+        runCatching { firstFocus.requestFocus() }
+    }
     BackHandler(enabled = nav.tab != MainTab.HOME && nav.stack().size == 1) { nav.select(MainTab.HOME) }
     // Eine angetippte Mitteilung des Systems: ihr Titel (Detailseite der Mediathek, sonst seine Seite bei Seerr; nie eine Wiedergabe), nur im Profil, zu
     // dem sie gehoert
@@ -71,13 +86,18 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     }
     CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().padding(start = if (rail) RAIL_SPACE.dp else 0.dp)) { StackHost(nav, page) }
-            TopVeil(Modifier.align(Alignment.TopCenter))
+            // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
+            Box(Modifier.fillMaxSize().backdropSource(backdrop)) { StackHost(nav, page) }
             // Zahl am Reiter Anfragen: wartende Anfragen fuer Verwalter (Apple Build 98)
             val pending by model.seerr.pending.collectAsState()
             val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
-            if (rail) TabRail(nav, Modifier.align(Alignment.CenterStart), badges)
-            else TabBar(nav, Modifier.align(Alignment.BottomCenter), badges)
+            if (tv) {
+                // Wie auf Apple TV ohne Flaeche hinter der Leiste: der Inhalt laeuft bis zum oberen Rand unter ihr Glas
+                TvTopBar(nav, backdrop, firstFocus, Modifier.align(Alignment.TopCenter), badges)
+            } else {
+                TopVeil(Modifier.align(Alignment.TopCenter))
+                TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
+            }
         }
     }
 }

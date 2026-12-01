@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Waehrend des Aufbaus neben der Capacitor-App ("Jellycloud") installierbar: eigener Name (Plan-Android-Kotlin.md, A3) -->
-    <string name="app_name" translatable="false">Jellycloud Next</string>
+    <!-- Der Name der App (app_name) kommt aus app/build.gradle: "Jellycloud", zum Ausprobieren daneben "Jellycloud Next" (-PjcNext) -->
 
     <!-- Fenstergrund bis zur ersten Compose-Seite: dunkel wie die Oberflaeche (Midnight). Farben und Gestaltung kommen mit K1 aus Compose. -->
     <color name="jc_page">#0A0B10</color>

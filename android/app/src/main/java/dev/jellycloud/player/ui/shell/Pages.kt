@@ -66,6 +66,8 @@ sealed interface Page {
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */
 class Entry(val page: Page, val key: Long) {
     internal val store = HashMap<String, Any?>()
+    /** Welche Karte der Seite zuletzt den Fokus hatte (Fernbedienung), fuer die Rueckkehr auf die Seite. */
+    val focus = dev.jellycloud.player.design.FocusMemory()
     /** Arbeit der Seite (Laden), endet, wenn die Seite den Stapel verlaesst. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal fun dispose() {
@@ -105,11 +107,19 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
         }
     }
 
+    /**
+     * Zaehlt jedes Oeffnen und Schliessen einer Seite (nicht den Wechsel des Reiters): auf dem Fernseher geht der Fokus dann in die neue oberste Seite
+     * (`StackHost`), sonst bliebe er nirgends bzw. landete in der oberen Leiste.
+     */
+    var moves by mutableStateOf(0)
+        private set
+
     /** Eine Seite oeffnen. Liegt dieselbe Seite schon obenauf (doppeltes Tippen), passiert nichts. */
     fun push(page: Page) {
         val s = stack()
         if (s.last().page == page) return
         s.add(Entry(page, next++))
+        moves++
     }
 
     /** Die Seite, die gerade aus dem Bild geht (sie bleibt bis zum Ende ihrer Bewegung bedienbar sichtbar, nimmt aber nichts mehr an). */
@@ -128,6 +138,7 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
         leaving = s.removeAt(s.lastIndex)
         leavingTab = tab
         leavingByGesture = gestureProgress
+        moves++
         return true
     }
 

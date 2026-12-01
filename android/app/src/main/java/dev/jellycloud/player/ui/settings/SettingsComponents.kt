@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -93,21 +94,28 @@ fun CategoryRow(title: String, detail: String, icon: ImageVector, tint: Color, v
     val theme = LocalTheme.current
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).pressFeedback(interaction, 0.98f)
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
             .clickable(interaction, null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SettingsIcon(icon, tint)
+        val large = largeText()
         Column(Modifier.weight(1f)) {
             Text(title, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
             Text(detail, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Grosse Schrift: der Wert steht unter dem Titel, sonst bliebe dem Titel zu wenig Breite (er braeche mitten im Wort)
+            if (large) value?.let { Text(it, style = JcType.subheadline, color = theme.muted) }
         }
         // Der Wert bricht nie ab ("Nicht verbunden"), die Kurzbeschreibung gibt nach
-        value?.let { Text(it, style = JcType.subheadline, color = theme.muted, maxLines = 1) }
+        if (!large) value?.let { Text(it, style = JcType.subheadline, color = theme.muted, maxLines = 1) }
         Icon(JcIcons.ChevronRight, null, tint = theme.faint, modifier = Modifier.size(18.dp))
     }
 }
+
+/** Schrift ab 130 % (Schriftgroessen der Bedienungshilfen): Zeilen stellen den Wert unter den Titel statt daneben. */
+@Composable
+internal fun largeText(): Boolean = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
 
 /** Auswahl aus festen Werten: Titel links, gewaehlter Wert rechts; ein Tipp oeffnet ein Menue mit Haken am gewaehlten. */
 @Composable
@@ -119,14 +127,22 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, on
     Box {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.45f)
-                .pressFeedback(interaction, 0.98f)
+                .pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
                 .clickable(interaction, null, enabled = enabled, role = Role.Button, onClickLabel = "$title wählen") { open = true }
                 .semantics { stateDescription = current }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-            Text(current, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            if (largeText()) {
+                // Grosse Schrift: Wert unter dem Titel (wie die Zeilen des Systems bei Schriftgroessen der Bedienungshilfen)
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = JcType.body, color = theme.text)
+                    Text(current, style = JcType.subheadline, color = theme.muted)
+                }
+            } else {
+                Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
+                Text(current, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            }
             Icon(JcIcons.ChevronDown, null, tint = theme.faint, modifier = Modifier.size(16.dp))
         }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), containerColor = theme.surface2) {
@@ -145,15 +161,24 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, on
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null, enabled: Boolean = true) {
     val theme = LocalTheme.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    // Die ganze Zeile schaltet (Beruehrflaeche, Fokus mit der Fernbedienung, ein Element fuer TalkBack: Titel, Hinweis, Schalter an/aus)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.45f).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.45f)
+            .pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
+            .toggleable(checked, interaction, indication = null, enabled = enabled, role = Role.Switch) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn)
+                onChange(it)
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = JcType.body, color = theme.text)
             if (detail != null) Text(detail, style = JcType.footnote, color = theme.muted)
         }
-        JcSwitch(checked, onChange, enabled = enabled, modifier = Modifier.semantics { contentDescription = title })
+        JcSwitch(checked, null, enabled = enabled)
     }
 }
 
@@ -161,7 +186,7 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, deta
 @Composable
 fun InfoRow(title: String, value: String, below: Boolean = false) {
     val theme = LocalTheme.current
-    if (below) {
+    if (below || largeText()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = JcType.body, color = theme.text)
             Text(value, style = JcType.footnote, color = theme.muted)

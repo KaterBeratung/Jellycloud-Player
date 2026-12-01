@@ -306,7 +306,7 @@ fun SeerrCastRow(cast: List<PersonRules.CastEntry>, onOpen: (PersonRules.CastEnt
             items(cast, key = { it.key }) { c ->
                 val interaction = remember { MutableInteractionSource() }
                 Column(
-                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false)
+                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
                         .clickable(interaction, null, enabled = c.seerrId != null, role = Role.Button) { onOpen(c) }.semantics(mergeDescendants = true) {},
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

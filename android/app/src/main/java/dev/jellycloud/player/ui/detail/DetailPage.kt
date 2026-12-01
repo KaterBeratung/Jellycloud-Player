@@ -463,7 +463,7 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
                 val interaction = remember { MutableInteractionSource() }
                 val role = PersonRules.roleLabel(c.roles)
                 Column(
-                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false)
+                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
                         .clickable(interaction, null, enabled = c.libraryId != null, role = Role.Button) { c.libraryId?.let { nav.push(Page.Person(it, c.name)) } }
                         .semantics(mergeDescendants = true) {},
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),

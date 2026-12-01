@@ -231,7 +231,48 @@ fun AppearanceSettingsPage() {
 // ---------- Info ----------
 
 @Composable
-fun InfoSettingsPage() {
+fun InfoSettingsPage() = InfoSettingsContent()
+
+/**
+ * Updates in der App (K19): Suchen, Laden mit Pruefung, Installieren ueber Android; automatisch gesucht wird hoechstens zweimal am Tag beim Start
+ * (abschaltbar). Geladen und installiert wird nur auf den Tipp des Nutzers.
+ */
+@Composable
+private fun UpdateSection() {
+    val model = LocalAppModel.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by model.updater.state.collectAsState()
+    val prefs by model.prefs.collectAsState()
+    val check: () -> Unit = { scope.launch { model.updater.check() } }
+    SettingsGroup {
+        when (val s = state) {
+            is dev.jellycloud.player.app.AppUpdater.State.Available -> SettingsRow("Version ${s.release.version} installieren",
+                subtitle = "Lädt die neue Fassung, prüft sie und übergibt sie an Android", icon = JcIcons.Download, onClick = {
+                    scope.launch {
+                        // Darf die App noch keine Apps installieren, fuehrt Android selbst zu der Erlaubnis und dann zur Installation
+                        val file = model.updater.download(s.release) ?: return@launch
+                        model.updater.install(s.release, file)
+                    }
+                })
+            is dev.jellycloud.player.app.AppUpdater.State.Downloading -> InfoRow("Version ${s.release.version}", "Lädt … ${(s.share * 100).toInt()} %")
+            is dev.jellycloud.player.app.AppUpdater.State.Installing -> InfoRow("Version ${s.release.version}", "Android fragt nach der Installation")
+            is dev.jellycloud.player.app.AppUpdater.State.Failed -> SettingsRow("Noch einmal versuchen", subtitle = s.message, icon = JcIcons.Refresh,
+                onClick = check)
+            dev.jellycloud.player.app.AppUpdater.State.Checking -> InfoRow("Nach Updates suchen", "Sucht …")
+            dev.jellycloud.player.app.AppUpdater.State.UpToDate -> SettingsRow("Nach Updates suchen", subtitle = "Du hast die neueste Version.",
+                icon = JcIcons.Refresh, onClick = check)
+            dev.jellycloud.player.app.AppUpdater.State.Idle -> SettingsRow("Nach Updates suchen", icon = JcIcons.Refresh, onClick = check)
+        }
+        PlainDivider()
+        ToggleRow("Automatisch suchen", prefs.autoUpdateCheck, { on -> scope.launch { model.settings.update { it.copy(autoUpdateCheck = on) } } },
+            detail = "Beim Start, höchstens zweimal am Tag")
+    }
+    SectionNote("Neue Versionen kommen aus den Releases von Jellycloud auf GitHub. Vor der Installation prüft die App Größe und Prüfsumme der Datei, und Android fragt dich.")
+}
+
+@Composable
+private fun InfoSettingsContent() {
     val model = LocalAppModel.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -245,13 +286,16 @@ fun InfoSettingsPage() {
     }
     SettingsScaffold("Info") {
         SettingsGroup {
-            InfoRow("Version", "Jellycloud Next ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            InfoRow("Version", "${context.getString(dev.jellycloud.player.R.string.app_name)} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             PlainDivider()
             InfoRow("Gerät", listOfNotNull(Build.MANUFACTURER?.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "))
             PlainDivider()
             InfoRow("Android", Build.VERSION.RELEASE.orEmpty())
         }
         SectionNote("Jellycloud ist ein nativer Jellyfin-Client mit integrierter Medienwiedergabe und optionaler Seerr-Anbindung.")
+
+        SectionTitle("Updates")
+        UpdateSection()
 
         SectionTitle("Wiedergabe-Protokoll")
         SettingsGroup {

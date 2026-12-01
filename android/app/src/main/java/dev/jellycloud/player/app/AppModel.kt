@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // Der Zustand der App (Vorlage: AppModel.swift der Apple-App): Phase (Start, abgemeldet, angemeldet), gemerkte Profile, aktive Verbindung,
 // Anmeldung mit Passwort und Quick Connect, Profile wechseln, hinzufuegen, umbenennen, entfernen, abmelden, abgelaufene Sitzung. Lebt so lange wie
@@ -59,6 +61,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
     /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
     val playbackLog = PlaybackLog(logDir(application))
+    /** Updates in der App (K19): Releases auf GitHub; Tests geben eine eigene Quelle oder keine. */
+    val updater = AppUpdater(application, dev.jellycloud.player.BuildConfig.VERSION_NAME, updateApi ?: dev.jellycloud.player.core.AppUpdate.API,
+        updateTrusted).also { AppUpdater.current = it }
     private val local = application.getSharedPreferences("jellycloud", Context.MODE_PRIVATE)
 
     private val _phase = MutableStateFlow(Phase.LAUNCHING)
@@ -146,6 +151,15 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     init {
         viewModelScope.launch { restore() }
+        // Beim Start nach einer neuen Version suchen: hoechstens alle 12 Stunden, abschaltbar, still (das Ergebnis steht unter Einstellungen > Info)
+        if (updateApi != null) viewModelScope.launch {
+            delay(4_000)
+            val last = local.getLong("updateCheckedAt", 0L)
+            if (settings.current().autoUpdateCheck && System.currentTimeMillis() - last > 12 * 3_600_000L) {
+                local.edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply()
+                updater.check()
+            }
+        }
         // Eine Abfrage oder Uebernahme gehoert zum Profil und Server, fuer die sie lief
         viewModelScope.launch { _client.map { it?.baseUrl to it?.userId }.distinctUntilChanged().collect { handoff.reset() } }
         // Administrator? Gilt nur fuer das Profil, fuer das es gelesen wurde; ohne Antwort bleibt die Rubrik verborgen
@@ -230,7 +244,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     private suspend fun restore() {
-        val file = accounts.load()
+        var file = accounts.load()
+        // Erster Start nach der Abloesung der Capacitor-App (K19): ihre Profile und Einstellungen uebernehmen, einmal
+        if (file.accounts.isEmpty()) file = importLegacy() ?: file
         val active = file.accounts.firstOrNull { it.id == file.activeId }
         if (active != null) {
             _client.value = makeClient(active)
@@ -238,6 +254,27 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value?.let { c -> viewModelScope.launch { c.postCapabilities() } }
         } else {
             _phase.value = Phase.SIGNED_OUT
+        }
+    }
+
+    /**
+     * Uebernimmt Profile, Seerr-Sitzungen und Einstellungen der Capacitor-App, die diese App als Update ersetzt hat (`LegacyImport`). Scheitert das
+     * Speichern, bleibt die alte Datei liegen und der naechste Start versucht es noch einmal.
+     */
+    private suspend fun importLegacy(): dev.jellycloud.player.core.AccountsFile? {
+        val source = legacySource(getApplication()) ?: return null
+        val text = withContext(Dispatchers.IO) { source.read() } ?: return null
+        val result = dev.jellycloud.player.core.LegacyImport.parse(text) ?: return null
+        return try {
+            settings.update(result.prefs)
+            result.accounts.forEach { accounts.add(it) }
+            result.activeId?.let { accounts.activate(it) }
+            withContext(Dispatchers.IO) { source.done() }
+            accounts.accounts.value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -459,5 +496,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var showStartAnimation = true
         /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */
         var logDir: (Application) -> File = { File(it.filesDir, "logs") }
+        /** Quelle der Updates (null: nicht automatisch suchen, so in den Tests) und welche Adressen geladen werden duerfen. */
+        var updateApi: String? = dev.jellycloud.player.core.AppUpdate.API
+        var updateTrusted: (String) -> Boolean = dev.jellycloud.player.core.AppUpdate::trusted
+        /** Konfiguration der abgeloesten Capacitor-App (Tests: eigener Text oder keine). */
+        var legacySource: (Application) -> dev.jellycloud.player.core.LegacyImport.Source? = { dev.jellycloud.player.core.LegacyImport.deviceSource(it) }
     }
 }

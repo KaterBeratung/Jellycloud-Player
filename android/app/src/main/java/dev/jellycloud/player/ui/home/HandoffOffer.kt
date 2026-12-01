@@ -82,6 +82,7 @@ import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.TAB_BAR_MAX_WIDTH
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.ProfileButton
 import kotlinx.coroutines.CancellationException
@@ -267,8 +268,9 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
         // Ohne Weichzeichner hinter dem Glas (gibt es fuer den Hintergrund nicht): eine dichtere Fuellung, damit Text auf jedem Inhalt lesbar bleibt
         val shade by androidx.compose.animation.animateColorAsState(Color.Black.copy(alpha = if (open) 0.8f else 0.5f), Motion.fade(), label = "handoffShade")
         Column(
-            Modifier.padding(start = 16.dp, end = 16.dp, bottom = insets.bottom + if (layout.usesRail) 16.dp else 0.dp)
-                .widthIn(max = 520.dp).fillMaxWidth()
+            // Buendig mit der Reiterleiste (gleiche Seitenabstaende, gleiche Hoechstbreite), 8 dp darueber
+            Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
+                .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
                 .background(shade, shape)
                 .floatingGlass(shape).clip(shape)
                 .then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move())),
@@ -314,7 +316,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                 val title = Handoff.titleLine(first)
                 val interaction = remember { MutableInteractionSource() }
                 Row(
-                    Modifier.fillMaxWidth().height(56.dp).pressFeedback(interaction, 0.98f)
+                    Modifier.fillMaxWidth().height(56.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
                         .clickable(interaction, null, enabled = !taking, role = Role.Button, onClickLabel = "Aufklappen") { open = true }
                         .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = "Wird übernommen" }
                         .padding(start = 10.dp, end = 16.dp),

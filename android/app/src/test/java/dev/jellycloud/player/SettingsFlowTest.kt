@@ -144,7 +144,7 @@ class SettingsFlowTest {
         screen.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Suche"))
         screen.onNode(hasText("Suche") and hasClickAction() and hasText("Allgemein")).performClick()
         waitText("Eigene Einstellung")
-        screen.onNode(hasContentDescription("Eigene Einstellung")).performClick()
+        screen.onNode(hasText("Eigene Einstellung") and androidx.compose.ui.test.hasClickAction()).performClick()
         waitText("Einzelfarbe")
         open("Einzelfarbe")
         screen.waitUntil(5_000) { screen.onAllNodes(hasContentDescription("Türkis") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }

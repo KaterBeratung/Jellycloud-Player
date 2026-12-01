@@ -103,11 +103,8 @@ fun NotificationSettingsPage() {
     val prefs = state.preferences
 
     @Composable
-    fun toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-        SettingsRow(title, subtitle = detail, trailing = {
-            JcSwitch(checked, onChange, modifier = Modifier.semantics { contentDescription = title })
-        }, onClick = null)
-    }
+    fun toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
+        dev.jellycloud.player.ui.settings.ToggleRow(title, checked, onChange, detail = detail)
 
     @Composable
     fun note(text: String) = Text(text, style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
