@@ -4,6 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish-android.ps1            (nur vorbereiten und anzeigen: APK und android-latest.json in dist)
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\publish-android.ps1 -Publish   (dazu hochladen und veroeffentlichen)
 #   ... -Repo NAME/REPO   anderes Repo (Standard: KaterBeratung/Jellycloud-Player, wie AppUpdate.REPO)
+#   ... -NotesFile DATEI  Notizen des Releases aus einer UTF-8-Datei (mit Umlauten); ohne sie ein kurzer Standardtext
 #
 # Voraussetzungen: die APK ist mit der Version aus package.json gebaut (tools\test-android.ps1 -Apk, OHNE -Next) und hat die Kennung
 # dev.jellycloud.player; fuer -Publish ist die GitHub CLI angemeldet (gh auth login, gesucht im PATH oder unter %LOCALAPPDATA%\gh-cli\bin).
@@ -12,6 +13,7 @@
 # Hinweis: nur ASCII im Skript, Windows PowerShell 5.1 liest Skripte ohne BOM als ANSI.
 param(
   [string]$Repo = 'KaterBeratung/Jellycloud-Player',
+  [string]$NotesFile,
   [switch]$Publish
 )
 
@@ -19,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
+if ($NotesFile -and -not (Test-Path -LiteralPath $NotesFile)) { Write-Error "Notizen fehlen: $NotesFile"; exit 2 }
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 $built = Join-Path $root 'android\app\build\outputs\apk\release\app-release.apk'
 if (-not (Test-Path -LiteralPath $built)) { Write-Error "APK fehlt: $built (zuerst tools\test-android.ps1 -Apk)"; exit 2 }
@@ -67,13 +70,18 @@ if ($ghCode -ne 0) { Write-Error 'gh ist nicht angemeldet (gh auth login).'; exi
 Invoke-Gh release view $tag --repo $Repo --json tagName | Out-Null
 if ($ghCode -eq 0) { Write-Error "Release $tag gibt es in $Repo schon."; exit 2 }
 
-$notesFile = Join-Path $env:TEMP "jc-android-notes-$version.txt"
-[IO.File]::WriteAllText($notesFile, "Jellycloud fuer Android $version (native App). Installieren: $name herunterladen und oeffnen; ersetzt die bisherige App und uebernimmt ihre Anmeldungen.", $utf8)
-Invoke-Gh release create $tag $apk $manifestFile --repo $Repo --title "Jellycloud fuer Android $version" --notes-file $notesFile --prerelease --draft | ForEach-Object { Write-Output $_ }
+# Eigene Variable fuer die Kopie: PowerShell unterscheidet bei Namen keine Gross-/Kleinschreibung ($notesFile waere der Parameter $NotesFile)
+$notesTemp = Join-Path $env:TEMP "jc-android-notes-$version.txt"
+if ($NotesFile) {
+  Copy-Item -LiteralPath $NotesFile -Destination $notesTemp -Force
+} else {
+  [IO.File]::WriteAllText($notesTemp, "Jellycloud f$([char]0x00FC)r Android $version (native App). Installieren: $name herunterladen und $([char]0x00F6)ffnen; ersetzt die bisherige App und $([char]0x00FC)bernimmt ihre Anmeldungen.", $utf8)
+}
+Invoke-Gh release create $tag $apk $manifestFile --repo $Repo --title "Jellycloud f$([char]0x00FC)r Android $version" --notes-file $notesTemp --prerelease --draft | ForEach-Object { Write-Output $_ }
 if ($ghCode -ne 0) { Write-Error 'Anlegen des Entwurfs fehlgeschlagen.'; exit 1 }
 Invoke-Gh release edit $tag --repo $Repo --draft=false | ForEach-Object { Write-Output $_ }
 if ($ghCode -ne 0) { Write-Error 'Veroeffentlichen fehlgeschlagen (der Entwurf liegt noch im Repo).'; exit 1 }
-Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $notesTemp -Force -ErrorAction SilentlyContinue
 
 # Gegenprobe ohne Anmeldung, so wie die App es sieht
 $base = "https://github.com/$Repo/releases/download/$tag"
