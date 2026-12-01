@@ -59,6 +59,8 @@ sealed interface Page {
     @Serializable data object SettingsAppearance : Page
     @Serializable data object SettingsInfo : Page
     @Serializable data object SettingsAdmin : Page
+    /** Ambient Glow eines Bereichs (Kennung von Glow.Scope). */
+    @Serializable data class SettingsGlowArea(val scope: String) : Page
 }
 
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */

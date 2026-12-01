@@ -161,6 +161,8 @@ fun HomePage() {
         try { store.loadSeerr(seerr, c, seerrUser?.id, prefs, profile, force) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
 
+    // Steht die Startseite (oder ist sie gescheitert), darf die Startanimation loslaufen
+    LaunchedEffect(store.hasLoaded, store.loadError) { if (store.hasLoaded || store.loadError != null) model.markStartReady() }
     // Sitzungen auf anderen Geraeten: abgefragt nur, solange die Startseite vorne ist (erste Seite des Reiters Start)
     HandoffPolling(front = nav.tab == MainTab.HOME && nav.stack(MainTab.HOME).size == 1)
     var handoffShown by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -171,6 +173,10 @@ fun HomePage() {
     val layout = LocalLayout.current
     val bannerHeight = HomeStore.bannerHeight(screenHeight - statusTop.value - TAB_BAR_HEIGHT - 24f, layout.isTablet).dp
     Box(Modifier.fillMaxSize()) {
+        // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage
+        val glowLimit = if (layout.isTablet || layout.isTV) 760f else 600f
+        dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = dev.jellycloud.player.core.Glow.homeReach(
+            screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null, glowLimit).dp)
         when {
             !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
                 PageHeader("Start", trailing = { HomeHeaderTrailing() })
@@ -240,8 +246,9 @@ fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
                         onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
                 }
                 HomeStore.Style.TOP_TEN -> {
-                    val aura = dev.jellycloud.player.core.Rankings.aura(dev.jellycloud.player.core.Accent.parse(prefs.glowFirstHex) ?: 0x7c3aed,
-                        if (prefs.glowGradient) dev.jellycloud.player.core.Accent.parse(prefs.glowSecondHex) else null)
+                    // Rand und Schein in der Farbe des Ambient Glow ihres Bereichs ("Top 10 Filme": Filme, "Top 10 Serien": Serien)
+                    val scope = if (row.id == dev.jellycloud.player.core.HomeRows.TOP_SERIES) dev.jellycloud.player.core.Glow.Scope.SERIES else dev.jellycloud.player.core.Glow.Scope.MOVIES
+                    val aura = dev.jellycloud.player.core.Rankings.auraFor(dev.jellycloud.player.core.Glow.resolve(prefs, scope))
                     itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
                         dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> TopTenCard(i + 1, item, aura, Modifier.appearRise(i), onLongClick = long) { open(item) } }
                     }

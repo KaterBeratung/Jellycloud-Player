@@ -63,11 +63,11 @@ data class AppPrefs(
     val theme: String = "midnight",
     val accentHex: String = Accent.DEFAULT_HEX,
     val spoilerProtection: Boolean = false,
-    // Ambient Glow (K16): fester Bestandteil, Intensitaet 0 ersetzt den Schalter
+    // Ambient Glow (core/Glow): fester Bestandteil, Intensitaet 0 ersetzt den Schalter; Standard Verlauf "Lila zu Blau" wie die Apple-App
     val glowIntensity: Int = 100,
     val glowGradient: Boolean = true,
-    val glowFirstHex: String = "#7c3aed",
-    val glowSecondHex: String = "#2563eb",
+    val glowFirstHex: String = "#5e3abe",
+    val glowSecondHex: String = "#264ebe",
     val glowColor: String = "purple",
     val glowCustomHex: String = "",
     val glowAreas: Map<String, JsonObject> = emptyMap(),

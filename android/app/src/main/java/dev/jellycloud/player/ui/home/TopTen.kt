@@ -123,16 +123,16 @@ private fun Numeral(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, modifie
             // Grosser Lichtschein hinter der ganzen Ziffer
             val radius = size.width * 0.9f + posterHPx * 0.35f
             val center = Offset(size.width * 0.55f, haloLiftPx + (posterHPx - haloLiftPx) * 0.5f)
-            drawCircle(Brush.radialGradient(0f to rgb(aura.haloTone, 0.45f), 0.5f to rgb(aura.haloToneEnd, 0.16f), 1f to Color.Transparent,
-                center = center, radius = radius), radius = radius, center = center)
+            if (aura.glow > 0f) drawCircle(Brush.radialGradient(0f to rgb(aura.haloTone, 0.45f * aura.glow), 0.5f to rgb(aura.haloToneEnd, 0.16f * aura.glow),
+                1f to Color.Transparent, center = center, radius = radius), radius = radius, center = center)
         },
     ) {
         // Schein an der Kontur: der Rand mehrfach, breiter und leiser (ein Weichzeichner stuende erst ab Android 12 zur Verfuegung)
-        for (i in 3 downTo 1) {
-            Text(text, Modifier.onBaseline().alpha(0.14f * (4 - i)), style = base.copy(brush = rim, drawStyle = Stroke(width = rimPx + glowPx * i)),
+        if (aura.glow > 0f) for (i in 3 downTo 1) {
+            Text(text, Modifier.onBaseline().alpha(0.14f * (4 - i) * aura.glow), style = base.copy(brush = rim, drawStyle = Stroke(width = rimPx + glowPx * i)),
                 maxLines = 1, softWrap = false)
         }
-        Text(text, Modifier.onBaseline(), style = base.copy(brush = rim, drawStyle = Stroke(width = rimPx)), maxLines = 1, softWrap = false)
+        Text(text, Modifier.onBaseline().alpha(aura.rim), style = base.copy(brush = rim, drawStyle = Stroke(width = rimPx)), maxLines = 1, softWrap = false)
         Text(text, Modifier.onBaseline(), style = base.copy(color = NumeralFill), maxLines = 1, softWrap = false)
     }
 }

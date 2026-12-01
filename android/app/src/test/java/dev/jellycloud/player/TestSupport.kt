@@ -29,4 +29,5 @@ fun useTestAccounts(dir: File) {
     AppModel.storeFactory = { AccountStore(File(dir, "accounts.bin"), TestSealer()) }
     AppModel.notificationDir = { File(dir, "notifications") }
     AppModel.logDir = { File(dir, "logs") }
+    AppModel.showStartAnimation = false
 }

@@ -218,6 +218,7 @@ fun AppearanceSettingsPage() {
                 }
             }
         }
+        GlowSection()
         SectionTitle("Spoilerschutz")
         SettingsGroup {
             ToggleRow("Nächste Folge ohne Vorschau", prefs.spoilerProtection, { on -> model.save { it.copy(spoilerProtection = on) } },

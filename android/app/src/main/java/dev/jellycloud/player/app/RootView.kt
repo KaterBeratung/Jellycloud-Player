@@ -11,10 +11,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.jellycloud.player.design.JellycloudTheme
 import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.ThemeName
@@ -57,13 +64,31 @@ fun RootView(model: AppModel, main: @Composable () -> Unit) {
                 phase == AppModel.Phase.SIGNED_OUT || adding -> 1
                 else -> 2
             }
+            // Startanimation bei jedem Kaltstart (nicht nach dem Drehen oder wenn das System die App wiederherstellt); bis zu ihrem Einblenden ist die
+            // Oberflaeche unsichtbar und kommt dann mit einem leichten Heranzoomen hinter ihr hervor
+            var splash by rememberSaveable { mutableStateOf(AppModel.showStartAnimation) }
+            var reveal by remember { mutableFloatStateOf(if (splash) 0f else 1f) }
+            val startReady by model.startReady.collectAsState()
+            val reduced = LocalMotionReduced.current
             Box(Modifier.fillMaxSize().background(LocalTheme.current.bg)) {
-                AnimatedContent(screen, transitionSpec = { fadeIn(Motion.fade<Float>()) togetherWith fadeOut(Motion.fade<Float>()) }, label = "root") { s ->
-                    when (s) {
-                        0 -> Box(Modifier.fillMaxSize())
-                        1 -> ConnectScreen(model)
-                        else -> main()
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    alpha = reveal
+                    if (!reduced) { scaleX = 1.06f - 0.06f * reveal; scaleY = scaleX }
+                }) {
+                    AnimatedContent(screen, transitionSpec = { fadeIn(Motion.fade<Float>()) togetherWith fadeOut(Motion.fade<Float>()) }, label = "root") { s ->
+                        when (s) {
+                            0 -> Box(Modifier.fillMaxSize())
+                            1 -> Box(Modifier.fillMaxSize()) {
+                                dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.SIGN_IN)
+                                ConnectScreen(model)
+                            }
+                            else -> main()
+                        }
                     }
+                }
+                if (splash) StartAnimation(ready = startReady || phase == AppModel.Phase.SIGNED_OUT, reduced = reduced, reveal = { reveal = it }) {
+                    reveal = 1f
+                    splash = false
                 }
             }
         }

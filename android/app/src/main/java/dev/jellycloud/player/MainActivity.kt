@@ -28,6 +28,8 @@ import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
 import dev.jellycloud.player.app.SystemNotifications
+import dev.jellycloud.player.core.Glow
+import dev.jellycloud.player.design.AmbientGlow
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.PageState
@@ -50,6 +52,7 @@ import dev.jellycloud.player.ui.seerr.SeerrTitlePage
 import dev.jellycloud.player.ui.settings.AccountSettingsPage
 import dev.jellycloud.player.ui.settings.AdminSettingsPage
 import dev.jellycloud.player.ui.settings.AppearanceSettingsPage
+import dev.jellycloud.player.ui.settings.GlowAreaPage
 import dev.jellycloud.player.ui.settings.InfoSettingsPage
 import dev.jellycloud.player.ui.settings.PlayerSettingsPage
 import dev.jellycloud.player.ui.settings.ProfileEditor
@@ -85,12 +88,36 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Bereich des Ambient Glow je Seite (wie GlowScope der Apple-App): Filme und Personen "Filme", Serien, Suche, Anfragen samt gemeldeten Problemen,
+ * von der Startseite geoeffnete Mediatheken, alle Seiten der Einstellungen samt Mitteilungen. Kein Glow auf Detailseiten und Seiten eines Titels.
+ */
+private fun glowScope(page: Page): Glow.Scope? = when (page) {
+    is Page.Root -> when (page.tab) {
+        MainTab.HOME -> null
+        MainTab.MOVIES -> Glow.Scope.MOVIES
+        MainTab.SHOWS -> Glow.Scope.SERIES
+        MainTab.REQUESTS -> Glow.Scope.REQUESTS
+        MainTab.SEARCH -> Glow.Scope.SEARCH
+    }
+    is Page.Detail, is Page.SeerrTitle -> null
+    is Page.Library -> Glow.Scope.LIBRARIES
+    is Page.Person, is Page.SeerrPerson -> Glow.Scope.MOVIES
+    Page.SeerrIssues, is Page.SeerrIssue -> Glow.Scope.REQUESTS
+    Page.Settings, is Page.ProfileEdit, Page.QuickConnectAuthorize, Page.HomeRowsEditor, Page.SeerrSettings, Page.Notifications, Page.NotificationSettings,
+    Page.SettingsAccount, Page.SettingsPlayer, Page.SettingsAppearance, Page.SettingsInfo, Page.SettingsAdmin -> Glow.Scope.SETTINGS
+    // Die Seite eines Bereichs zeigt dessen Glow (Vorschau der Wahl)
+    is Page.SettingsGlowArea -> Glow.Scope.of(page.scope) ?: Glow.Scope.SETTINGS
+}
+
 /** Die Seiten der App je Eintrag eines Seitenstapels. */
 @Composable
 private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val client by model.client.collectAsState()
+    // Ambient Glow hinter der Seite, im Bereich, zu dem sie gehoert (die Startseite zeichnet ihren eigenen: der untere Schein endet unter dem Banner)
+    glowScope(entry.page)?.let { AmbientGlow(it) }
     CompositionLocalProvider(LocalPlayItem provides play) {
         when (val page = entry.page) {
             is Page.Root -> when (page.tab) {
@@ -129,6 +156,7 @@ private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
             Page.SettingsAppearance -> AppearanceSettingsPage()
             Page.SettingsInfo -> InfoSettingsPage()
             Page.SettingsAdmin -> AdminSettingsPage()
+            is Page.SettingsGlowArea -> GlowAreaPage(page)
         }
     }
 }

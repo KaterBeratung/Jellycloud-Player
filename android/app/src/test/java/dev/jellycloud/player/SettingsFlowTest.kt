@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import okhttp3.OkHttpClient
@@ -127,6 +128,36 @@ class SettingsFlowTest {
         open("Abbrechen")
         screen.waitUntil(5_000) { !has("Abmelden?") }
         assertEquals(AppModel.Phase.SIGNED_IN, model().phase.value)
+    }
+
+    @Test fun ambientGlow() {
+        signIn()
+        openSettings()
+        open("Erscheinungsbild")
+        waitText("Intensität")
+        // Allgemein: ein anderer Verlauf gilt sofort in jedem Bereich ohne eigene Einstellung
+        screen.onAllNodes(hasScrollAction())[0].performScrollToNode(hasContentDescription("Rot zu Orange"))
+        screen.onNode(hasContentDescription("Rot zu Orange") and hasClickAction()).performClick()
+        screen.waitUntil(5_000) { dev.jellycloud.player.core.Glow.resolve(model().prefs.value, dev.jellycloud.player.core.Glow.Scope.MOVIES).rgb == 0xb02838 }
+        shot("einstellungen-glow")
+        // Ein Bereich mit eigener Einstellung: Suche in Einzelfarbe Tuerkis, die anderen bleiben beim Verlauf
+        screen.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Suche"))
+        screen.onNode(hasText("Suche") and hasClickAction() and hasText("Allgemein")).performClick()
+        waitText("Eigene Einstellung")
+        screen.onNode(hasContentDescription("Eigene Einstellung")).performClick()
+        waitText("Einzelfarbe")
+        open("Einzelfarbe")
+        screen.waitUntil(5_000) { screen.onAllNodes(hasContentDescription("Türkis") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(hasContentDescription("Türkis") and hasClickAction()).performClick()
+        screen.waitUntil(5_000) {
+            val p = model().prefs.value
+            dev.jellycloud.player.core.Glow.resolve(p, dev.jellycloud.player.core.Glow.Scope.SEARCH).let { it.rgb == 0x148c8e && it.rgb2 == null } &&
+                dev.jellycloud.player.core.Glow.resolve(p, dev.jellycloud.player.core.Glow.Scope.MOVIES).rgb2 != null
+        }
+        // Intensitaet ueber den Regler (wie TalkBack ihn stellt): in Schritten von 5 %
+        screen.onNode(hasContentDescription("Intensität")).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(42f) }
+        screen.waitUntil(5_000) { dev.jellycloud.player.core.Glow.area(model().prefs.value, dev.jellycloud.player.core.Glow.Scope.SEARCH).intensity == 40 }
+        shot("einstellungen-glow-bereich")
     }
 
     @Test fun adminNurFuerAdministratoren() {

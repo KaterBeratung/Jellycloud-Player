@@ -67,7 +67,7 @@ fun SettingsPage() {
         SettingsGroup {
             CategoryRow("Player", "Bild, Ton, Sprache und Untertitel", JcIcons.Play, Color(0xff0a84ff)) { nav.push(Page.SettingsPlayer) }
             RowDivider()
-            CategoryRow("Erscheinungsbild", "Design, Akzentfarbe und Spoilerschutz", JcIcons.Palette, Color(0xffbf5af2), ThemeName.stored(prefs.theme).title) {
+            CategoryRow("Erscheinungsbild", "Design, Akzentfarbe und Ambient Glow", JcIcons.Palette, Color(0xffbf5af2), ThemeName.stored(prefs.theme).title) {
                 nav.push(Page.SettingsAppearance)
             }
             RowDivider()

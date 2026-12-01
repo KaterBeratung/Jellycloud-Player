@@ -135,6 +135,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
 
+    /** Die Oberflaeche steht (Startseite geladen oder gescheitert): die Startanimation darf aus ihrem ersten Bild loslaufen. */
+    private val _startReady = MutableStateFlow(false)
+    val startReady: StateFlow<Boolean> = _startReady.asStateFlow()
+    fun markStartReady() { _startReady.value = true }
+
     /** Das Konto des aktiven Profils ist Administrator des Jellyfin-Servers (aus /Users/Me): dann gibt es Einstellungen › Admin. */
     private val _serverAdmin = MutableStateFlow(false)
     val serverAdmin: StateFlow<Boolean> = _serverAdmin.asStateFlow()
@@ -450,6 +455,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }
         /** Ordner der Mitteilungen; Tests geben jedem Lauf einen eigenen (Robolectric teilt den Ordner der App zwischen Tests). */
         var notificationDir: (Application) -> File = { File(it.filesDir, "notifications") }
+        /** Startanimation beim Kaltstart; Oberflaechentests schalten sie aus (SplashTest prueft sie eigens). */
+        var showStartAnimation = true
         /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */
         var logDir: (Application) -> File = { File(it.filesDir, "logs") }
     }

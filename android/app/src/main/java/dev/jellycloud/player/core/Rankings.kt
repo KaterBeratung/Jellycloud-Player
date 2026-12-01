@@ -258,7 +258,8 @@ object Rankings {
     }
 
     /** Farben einer Rangziffer: Verlauf des Randes und des Lichtscheins aus der Glow-Farbe (zweite Farbe bei einem gewaehlten Verlauf). */
-    data class Aura(val tone: Int, val toneEnd: Int, val haloTone: Int, val haloToneEnd: Int)
+    /** Rand (zwei Farben), Lichtschein (zwei Farben); `glow`: Staerke von Schein und Lichtschein (0..1), `rim`: Deckkraft des Randes. */
+    data class Aura(val tone: Int, val toneEnd: Int, val haloTone: Int, val haloToneEnd: Int, val glow: Float = 1f, val rim: Float = 1f)
 
     fun aura(first: Int, second: Int? = null): Aura {
         val (a, b) = if (second != null) first to second else gradientPair(first)
@@ -266,4 +267,11 @@ object Rankings {
         val te = outlineTone(b)
         return Aura(t, te, Accent.mix(a, t, 0.5), Accent.mix(b, te, 0.5))
     }
+
+    /** Ohne Ambient Glow (0 %): die dunkle Ziffer mit einem ruhigen, farblosen Rand, ohne Schein (NUMERAL_PLAIN in glow.js). */
+    val PLAIN = Aura(0x78788a, 0x78788a, 0x78788a, 0x78788a, glow = 0f, rim = 0.7f)
+
+    /** Aus der Glow-Einstellung des Bereichs ("Top 10 Filme": Filme, "Top 10 Serien": Serien); Schein und Lichtschein wachsen mit der Wurzel der Intensitaet. */
+    fun auraFor(style: Glow.Style): Aura =
+        if (!style.enabled) PLAIN else aura(style.rgb, style.rgb2).copy(glow = Math.sqrt(style.intensity.coerceIn(0, 100) / 100.0).toFloat())
 }
