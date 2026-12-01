@@ -13,11 +13,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.security.MessageDigest
-import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import java.util.TimeZone
 
 // Mitteilungen der App ohne Oberflaeche: Port von src/shared/notifications.js (Vorlage: Core/AppNotifications.swift, NotificationText.swift,
 // SystemNotificationMessage.swift der Apple-App) mit den Faellen aus test/notifications.test.js. Seerr meldet einer App keine Ereignisse: die App
@@ -93,7 +89,7 @@ object Notifications {
     }
 
     /** Zeit aus Seerr ("2026-11-01T10:00:00.000Z") in Millisekunden; unlesbar: null. */
-    fun parseTime(text: String?): Long? = text?.takeIf { it.isNotBlank() }?.let { runCatching { OffsetDateTime.parse(it.trim()).toInstant().toEpochMilli() }.getOrNull() }
+    fun parseTime(text: String?): Long? = Dates.parseIso(text)
 
     /**
      * Vergleicht den Stand der Anfragen mit dem zuletzt gesehenen (SeerrChangeDetector der Apple-App).
@@ -258,7 +254,7 @@ object Notifications {
     fun knownTitle(t: Target): SeerrResult = SeerrResult(t.mediaType, t.tmdbId, t.title, null, "", t.posterPath, SeerrState.placeholderMediaStatus(t.state))
 
     /** "jetzt", "vor 3 Minuten", "gestern", "5. November 2026" (wie die Uebersicht der Windows-App, Deutsch wie die Oberflaeche). */
-    fun relativeTime(date: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun relativeTime(date: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
         val sec = Math.round((date - now) / 1000.0)
         val abs = kotlin.math.abs(sec)
         fun unit(n: Long, one: String, many: String): String {
@@ -276,7 +272,7 @@ object Notifications {
                 2L -> "übermorgen"
                 else -> unit(d, "Tag", "Tagen")
             }
-            else -> DateTimeFormatter.ofPattern("d. MMMM yyyy", Locale.GERMAN).format(Instant.ofEpochMilli(date).atZone(zone))
+            else -> Dates.format(Dates.Day.ofEpochMillis(date, zone))
         }
     }
 

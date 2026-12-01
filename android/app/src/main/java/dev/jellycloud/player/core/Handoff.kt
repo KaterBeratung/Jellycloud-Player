@@ -12,7 +12,6 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.time.OffsetDateTime
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToLong
@@ -83,8 +82,8 @@ object Handoff {
     /** Zeitangabe des Servers ("2026-11-14T20:45:04.425658Z", Bruchteil in wechselnder Laenge) in Millisekunden, auf ganze Sekunden; null, wenn unlesbar. */
     fun date(value: String?): Long? {
         val m = Regex("^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2})(?:\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})?$").find(value?.trim() ?: return null) ?: return null
-        val zone = m.groupValues[2].let { z -> if (z.isEmpty() || z == "Z") "Z" else if (z.length == 5) "${z.take(3)}:${z.takeLast(2)}" else z }
-        return runCatching { OffsetDateTime.parse(m.groupValues[1] + zone).toInstant().toEpochMilli() }.getOrNull()
+        // Der Bruchteil faellt weg: auf ganze Sekunden
+        return Dates.parseIso(m.groupValues[1] + m.groupValues[2])
     }
 
     /** Eine Sitzung aus GET /Sessions, auf die gelesenen Felder reduziert; null, wenn sie keine Kennung hat. nowPlaying nur mit Kennung des Eintrags. */

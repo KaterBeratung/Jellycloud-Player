@@ -12,7 +12,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
-import java.time.ZoneOffset
 
 /**
  * Faelle aus test/notifications.test.js der Windows-App (dort aus NotificationRulesTests, NotificationCenterTests und SystemNotificationTests der
@@ -160,7 +159,7 @@ class NotificationsTest {
         assertEquals("vor 2 Stunden", Notifications.relativeTime(t - 7_200_000, t))
         assertEquals("gestern", Notifications.relativeTime(t - 86_400_000, t))
         assertEquals("vor 4 Tagen", Notifications.relativeTime(t - 4 * 86_400_000L, t))
-        assertEquals("5. Januar 2027", Notifications.relativeTime(Instant.parse("2027-01-05T12:00:00Z").toEpochMilli(), Instant.parse("2027-02-05T12:00:00Z").toEpochMilli(), ZoneOffset.UTC))
+        assertEquals("5. Januar 2027", Notifications.relativeTime(Instant.parse("2027-01-05T12:00:00Z").toEpochMilli(), Instant.parse("2027-02-05T12:00:00Z").toEpochMilli(), java.util.TimeZone.getTimeZone("UTC")))
     }
 
     // ---------- Ablage ----------

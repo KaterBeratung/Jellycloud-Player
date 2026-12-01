@@ -6,7 +6,6 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
 
 /** Faelle aus test/person.test.js der Windows-App (Regeln der Seite einer Person und der Besetzung der Mediathek). */
 class PersonRulesTest {
@@ -33,7 +32,7 @@ class PersonRulesTest {
     }
 
     @Test fun zeilenUnterDemNamen() {
-        val now = LocalDate.of(2026, 11, 22)
+        val now = Dates.Day.of(2026, 11, 22)!!
         fun p(born: String? = null, died: String? = null, place: String? = null) = PersonRules.Profile(born = born, died = died, birthplace = place)
         assertEquals(listOf("Geboren am 7. April 1980 in Norwood, London", "46 Jahre alt"), PersonRules.facts(p("1980-04-07", place = "Norwood, London"), today = now))
         assertEquals(listOf("Geboren am 1. Dezember 1980", "45 Jahre alt"), PersonRules.facts(p("1980-12-01"), today = now))

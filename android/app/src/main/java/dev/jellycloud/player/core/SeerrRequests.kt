@@ -1,9 +1,5 @@
 package dev.jellycloud.player.core
 
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 // Regeln von Anfragen und gemeldeten Problemen ohne Oberflaeche: Port von src/shared/seerr-requests.js (Vorlage: SeerrRequests.swift, RequestsView.swift,
 // SeerrIssues.swift der Apple-App) mit den Faellen aus test/seerr-requests.test.js. Welche Aktionen eine Anfrage anbietet, entscheiden allein die
@@ -75,13 +71,9 @@ object SeerrRequests {
         return out
     }
 
-    private fun date(iso: String?, lang: String?): String? = iso?.let {
-        runCatching {
-            val l = if (lang.orEmpty().startsWith("en")) Locale.US else Locale.GERMANY
-            OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
-                .format(DateTimeFormatter.ofPattern(if (l == Locale.US) "MMMM d, yyyy" else "d. MMMM yyyy", l))
-        }.getOrNull()
-    }
+    /** Tag einer Zeitangabe von Seerr in der Zeitzone des Geraets ("12. November 2026"). */
+    private fun date(iso: String?, lang: String?): String? =
+        Dates.parseIso(iso)?.let { Dates.format(Dates.Day.ofEpochMillis(it), lang.orEmpty().startsWith("en")) }
 
     /** Einzelheiten: wer sie wann gestellt hat und, wenn jemand anderes entschieden hat, wer. Eigene heissen "von dir". */
     fun detailLines(r: SeerrRequest?, userId: Int?, lang: String? = null): List<String> {

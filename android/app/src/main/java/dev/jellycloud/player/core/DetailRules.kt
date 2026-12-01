@@ -2,8 +2,6 @@ package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
 import java.text.NumberFormat
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 // Regeln der Detailseite. SeasonChoice: Port von src/shared/season-choice.js (Vorlage: SeasonChoice.swift); DetailFacts: Port von
@@ -107,9 +105,8 @@ object DetailFacts {
     /** Ein Tag ohne Uhrzeit ("2021-03-12T…") in der Schreibweise der Sprache; der Tag des Servers, nicht der der Zeitzone. */
     fun day(text: String?, lang: String? = null): String? {
         val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(text.orEmpty()) ?: return null
-        val date = runCatching { LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.getOrNull() ?: return null
-        val pattern = if (en(lang)) "MMMM d, yyyy" else "d. MMMM yyyy"
-        return date.format(DateTimeFormatter.ofPattern(pattern, locale(lang)))
+        val date = Dates.Day.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()) ?: return null
+        return Dates.format(date, en(lang))
     }
 
     /** Wie der Server liefert: method fuer das Tag, label mit Grund ("Transcoding · Datenrate auf 11 Mbit/s", `PlaybackRules.Outlook`). */

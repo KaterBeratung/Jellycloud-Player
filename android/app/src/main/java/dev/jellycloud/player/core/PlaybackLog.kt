@@ -1,7 +1,6 @@
 package dev.jellycloud.player.core
 
 import java.io.File
-import java.time.Instant
 
 /**
  * Wiedergabe-Protokoll wie unter Windows (src/main/playback-log.js, seit 1.2.34): haelt fest, wie eine Wiedergabe verlaeuft und warum sie endet
@@ -23,7 +22,7 @@ class PlaybackLog(private val dir: File?, private val now: () -> Long = System::
                 f.renameTo(before)
             }
             t0 = now()
-            f.writeText("Jellycloud (Android), Wiedergabe-Protokoll, begonnen ${Instant.ofEpochMilli(t0)}\n")
+            f.writeText("Jellycloud (Android), Wiedergabe-Protokoll, begonnen ${Dates.isoUtc(t0)}\n")
             note("start", fields)
         } catch (_: Exception) {
             t0 = 0

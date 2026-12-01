@@ -1,10 +1,5 @@
 package dev.jellycloud.player.core
 
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeParseException
-
 // Seite einer Person und die Besetzungsreihen, die auf sie fuehren. Port von src/shared/person.js (Vorlage: PersonView.swift, CastRow.swift der
 // Apple-App) mit den Faellen aus test/person.test.js. Eine Seite fuer zwei Wege: aus der Besetzung eines Titels der Mediathek (Kennung bei Jellyfin)
 // und eines Seerr-Titels (TMDB-Nummer). Die Quellen bleiben getrennt, verbunden nur ueber die TMDB-Nummer der Person, nie ueber den Namen.
@@ -26,28 +21,21 @@ object PersonRules {
     // ---------- Lebensdaten ----------
 
     /** Seerr nennt den Tag ohne Uhrzeit ("1980-04-07"): so bleibt er, in jeder Zeitzone derselbe Tag. Unlesbares ergibt null. */
-    fun seerrDay(text: String?): String? {
-        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").find(text.orEmpty().trim()) ?: return null
-        return runCatching { LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt()).toString() }.getOrNull()
-    }
+    fun seerrDay(text: String?): String? = Dates.Day.parse(text)?.toString()
 
     /** Jellyfin liefert den Tag als Mitternacht beim Server in UTC ("1918-04-06T23:00:00Z" fuer den 7. April): mit zwoelf Stunden Aufschlag stimmt er. */
     fun libraryDay(iso: String?): String? {
         val s = iso.orEmpty().trim()
         if (s.length < 10) return null
         if (Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(s)) return seerrDay(s)
-        val instant = try {
-            Instant.parse(s.replace(Regex("(\\.\\d{3})\\d+"), "$1"))
-        } catch (_: DateTimeParseException) {
-            return null
-        }
-        return instant.plusSeconds(12 * 3600).atOffset(ZoneOffset.UTC).toLocalDate().toString()
+        val ms = Dates.parseIso(s) ?: return null
+        return Dates.Day.ofEpochMillis(ms + 12 * 3_600_000L, java.util.TimeZone.getTimeZone("UTC")).toString()
     }
 
     private fun yearsBetween(from: String, to: String): Int {
-        val a = LocalDate.parse(from)
-        val b = LocalDate.parse(to)
-        return b.year - a.year - (if (b.monthValue < a.monthValue || (b.monthValue == a.monthValue && b.dayOfMonth < a.dayOfMonth)) 1 else 0)
+        val a = Dates.Day.parse(from) ?: return -1
+        val b = Dates.Day.parse(to) ?: return -1
+        return b.year - a.year - (if (b.month < a.month || (b.month == a.month && b.day < a.day)) 1 else 0)
     }
 
     /** "Norwood, London, England, UK" -> "Norwood, London". */
@@ -84,7 +72,7 @@ object PersonRules {
     fun hasGaps(p: Profile?): Boolean = p == null || p.biography.isEmpty() || p.born == null || p.image == null
 
     /** Zeilen unter dem Namen: "Geboren am 7. April 1918 in Norwood, London", "Gestorben am 19. Dezember 1996 (78 Jahre)" bzw. "38 Jahre alt". */
-    fun facts(p: Profile?, lang: String? = null, today: LocalDate = LocalDate.now()): List<String> {
+    fun facts(p: Profile?, lang: String? = null, today: Dates.Day = Dates.Day.today()): List<String> {
         p ?: return emptyList()
         val e = en(lang)
         val out = mutableListOf<String>()
