@@ -217,8 +217,7 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
         onDismissRequest = { confirmDelete = false },
         title = { Text("Meldung löschen?") }, text = { Text("Die Meldung und ihr Verlauf werden bei Seerr entfernt.") },
         confirmButton = { TextButton({ confirmDelete = false; act { s -> s.deleteIssue(page.id); nav.pop() } }) { Text("Löschen", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmDelete = false }) { Text("Abbrechen", color = theme.text) } },
-        containerColor = theme.surface2,
+        dismissButton = { TextButton({ confirmDelete = false }) { Text("Abbrechen") } },
     )
 }
 

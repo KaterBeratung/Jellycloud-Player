@@ -68,7 +68,7 @@ import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.Handoff
 import dev.jellycloud.player.core.JellyfinError
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
@@ -151,7 +151,7 @@ private fun NowPlayingButton() {
     var open by remember { mutableStateOf(false) }
     val n = feed.streams.size
     if (n > 0 && !LocalLayout.current.isTV) {
-        GlassIconButton(JcIcons.PlayCircle, "Läuft gerade, ${if (n == 1) "1 Stream" else "$n Streams"}", { open = true }, size = 46.dp, iconSize = 21.dp)
+        TonalIconButton(JcIcons.PlayCircle, "Läuft gerade, ${if (n == 1) "1 Stream" else "$n Streams"}", { open = true }, size = 46.dp, iconSize = 21.dp)
     }
     if (open) NowPlayingSheet { open = false }
 }
@@ -200,7 +200,7 @@ private fun RemoteToggle(model: AppModel, s: Handoff.Session, paused: Boolean, b
     val scope = rememberCoroutineScope()
     val device = s.deviceName ?: "Das andere Gerät"
     Box(contentAlignment = Alignment.Center) {
-        GlassIconButton(if (paused) JcIcons.Play else JcIcons.Pause, if (paused) "Auf „$device“ abspielen" else "Auf „$device“ pausieren",
+        TonalIconButton(if (paused) JcIcons.Play else JcIcons.Pause, if (paused) "Auf „$device“ abspielen" else "Auf „$device“ pausieren",
             { scope.launch { model.handoff.togglePause(s, onError) } }, size = 44.dp, iconSize = 18.dp, enabled = enabled && !busy)
         if (busy) CircularProgressIndicator(Modifier.size(44.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
     }
@@ -282,7 +282,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
                         Text("Auf diesem Gerät fortsetzen", style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted,
                             modifier = Modifier.weight(1f))
-                        GlassIconButton(JcIcons.ChevronDown, "Zuklappen", { open = false }, size = 38.dp, iconSize = 18.dp)
+                        TonalIconButton(JcIcons.ChevronDown, "Zuklappen", { open = false }, size = 38.dp, iconSize = 18.dp)
                     }
                     offers.take(MAX_ROWS).forEach { s ->
                         val paused = model.handoff.pausedOf(s, now)
@@ -304,7 +304,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                                 }
                             }
                             PositionLine(s, paused, now, if (paused) "Pausiert" else null)
-                            PrimaryButton("Hier fortsetzen", { takeOver(s) }, enabled = !taking, icon = JcIcons.Play, glow = false)
+                            PrimaryButton("Hier fortsetzen", { takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
                         }
                     }
                 }
@@ -341,8 +341,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
             onDismissRequest = { failure = null },
             title = { Text(title) },
             text = { Text(text) },
-            confirmButton = { TextButton({ failure = null }) { Text("OK", color = theme.text, fontWeight = FontWeight.SemiBold) } },
-            containerColor = theme.surface2,
+            confirmButton = { TextButton({ failure = null }) { Text("OK") } },
         )
     }
 }
@@ -358,7 +357,7 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
     model.handoff.expected.collectAsState().value
     var failure by remember { mutableStateOf<String?>(null) }
     val now = rememberTicker(true)
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = theme.surface2) {
+    ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Läuft gerade", style = JcType.title2, color = theme.text)
             if (feed.streams.isEmpty()) Text("Gerade läuft nichts.", style = JcType.body, color = theme.muted)
@@ -386,8 +385,7 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
             onDismissRequest = { failure = null },
             title = { Text("Steuerung nicht möglich") },
             text = { Text(text) },
-            confirmButton = { TextButton({ failure = null }) { Text("OK", color = theme.text, fontWeight = FontWeight.SemiBold) } },
-            containerColor = theme.surface2,
+            confirmButton = { TextButton({ failure = null }) { Text("OK") } },
         )
     }
 }

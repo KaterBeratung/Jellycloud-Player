@@ -69,8 +69,8 @@ import dev.jellycloud.player.core.SeerrSeason
 import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.core.TagSurface
 import dev.jellycloud.player.design.ErrorText
-import dev.jellycloud.player.design.GlassBackButton
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.ImageBackButton
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
@@ -218,11 +218,11 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
                 item("end") { BottomBarSpace() }
             }
         }
-        GlassBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
+        ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
     if (choosing && d != null) {
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet({ choosing = false }, sheetState = sheet, containerColor = theme.surface2) {
+        ModalBottomSheet({ choosing = false }, sheetState = sheet) {
             SeasonChooser(d.seasonList, onCancel = { choosing = false }) { chosen ->
                 choosing = false
                 scope.launch { store.request(model, chosen) }
@@ -268,7 +268,7 @@ private fun Top(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, onR
             }
             store.requestError?.let { ErrorText(it) }
             if (d.trailerKey != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassIconButton(JcIcons.PlayRect, "Trailer", {
+                TonalIconButton(JcIcons.PlayRect, "Trailer", {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=${d.trailerKey}"))) }
                 })
             }

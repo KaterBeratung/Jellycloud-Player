@@ -107,7 +107,7 @@ fun NotificationSettingsPage() {
         dev.jellycloud.player.ui.settings.ToggleRow(title, checked, onChange, detail = detail)
 
     @Composable
-    fun note(text: String) = Text(text, style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
+    fun note(text: String) = dev.jellycloud.player.ui.settings.SectionNote(text)
 
     Column(Modifier.fillMaxSize()) {
         SubpageHeader("Mitteilungen", { nav.pop() })
@@ -135,7 +135,7 @@ fun NotificationSettingsPage() {
                     // Der Schalter ist der Wunsch fuer dieses Profil, die Erlaubnis gilt fuer das Geraet: "Ein" nur, wenn beides stimmt. Nimmt der Nutzer
                     // der App die Erlaubnis, bleibt der Wunsch gemerkt; gibt er sie wieder, kommen die Mitteilungen ohne weiteren Schritt zurueck
                     val denied = permission.state == Permission.DENIED
-                    FieldLabel("MITTEILUNGEN DES SYSTEMS")
+                    dev.jellycloud.player.ui.settings.SectionTitle("Mitteilungen des Systems")
                     SettingsGroup {
                         toggle("Mitteilungen des Systems", "Auch auf dem Sperrbildschirm und in der Mitteilungsleiste",
                             prefs.system && permission.state == Permission.GRANTED) { on ->
@@ -152,7 +152,7 @@ fun NotificationSettingsPage() {
                     note((if (denied) "Mitteilungen sind für Jellycloud in den Systemeinstellungen ausgeschaltet. " else "") +
                         "Mitteilungen des Systems kommen, solange die App geöffnet ist; wurde sie geschlossen, kommen sie beim nächsten Öffnen.")
 
-                    FieldLabel("MITTEILUNG BEI")
+                    dev.jellycloud.player.ui.settings.SectionTitle("Mitteilung bei")
                     SettingsGroup {
                         toggle("Verfügbar", "Ein angefragter Film, eine Serie oder Staffel ist da", Kind.AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.AVAILABLE, it) }
                         RowDivider()
@@ -211,9 +211,8 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
                 permission.ask { after ->
                     if (after != Permission.GRANTED) model.notifications.setPreferences(model.notifications.preferences.copy(system = false))
                 }
-            }) { Text("Aktivieren", color = theme.text, fontWeight = FontWeight.SemiBold) }
+            }) { Text("Aktivieren") }
         },
-        dismissButton = { TextButton({ showing = false }) { Text("Nicht jetzt", color = theme.text) } },
-        containerColor = theme.surface2,
+        dismissButton = { TextButton({ showing = false }) { Text("Nicht jetzt") } },
     )
 }

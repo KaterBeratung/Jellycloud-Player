@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,8 +103,7 @@ fun AccountSettingsPage() {
         title = { Text("Abmelden?") },
         text = { Text("„${active?.displayName.orEmpty()}“ wird auf diesem Gerät abgemeldet. Gemerkte Stellen, Favoriten und Gesehenes bleiben auf dem Server.") },
         confirmButton = { TextButton({ confirmSignOut = false; model.signOut() }) { Text("Abmelden", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmSignOut = false }) { Text("Abbrechen", color = theme.text) } },
-        containerColor = theme.surface2,
+        dismissButton = { TextButton({ confirmSignOut = false }) { Text("Abbrechen") } },
     )
 }
 
@@ -198,8 +198,8 @@ fun AppearanceSettingsPage() {
         SettingsGroup {
             ChoiceRow("Design", ThemeName.entries.map { it.id to it.title }, ThemeName.stored(prefs.theme).id, { v -> model.save { it.copy(theme = v) } })
             PlainDivider()
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Akzentfarbe", style = JcType.body, color = theme.text)
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Akzentfarbe", style = MaterialTheme.typography.bodyLarge, color = theme.text)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Accent.SWATCHES.forEach { s ->
                         val selected = prefs.accentHex.equals(s.hex, ignoreCase = true)
@@ -360,7 +360,7 @@ fun AdminSettingsPage() {
         SettingsGroup {
             InfoRow("Server", account?.serverName ?: "–")
             PlainDivider()
-            InfoRow("Adresse", client?.baseUrl ?: "–", below = true)
+            InfoRow("Adresse", client?.baseUrl ?: "–")
             PlainDivider()
             InfoRow("Konto", (account?.userName ?: "–") + " · Administrator")
         }
@@ -369,18 +369,18 @@ fun AdminSettingsPage() {
         SettingsGroup {
             val saved = account?.seerr
             if (saved == null) InfoRow("Stand", "Nicht verbunden") else {
-                InfoRow("Adresse", saved.url, below = true)
+                InfoRow("Adresse", saved.url)
                 PlainDivider()
                 InfoRow("Konto", seerrUser?.let { "${it.displayName} · Nr. ${it.id}" } ?: "–")
                 PlainDivider()
-                InfoRow("Rechte", seerrUser?.let { rights(it.permissions) } ?: "–", below = true)
+                InfoRow("Rechte", seerrUser?.let { rights(it.permissions) } ?: "–")
                 PlainDivider()
                 InfoRow("Stand", when (connection.status) {
                     SeerrHub.Status.CONNECTED -> "Verbunden"
                     SeerrHub.Status.UNAUTHORIZED -> "Anmeldung abgelaufen"
                     SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar" + (connection.message?.let { " ($it)" } ?: "")
                     else -> "Wird geprüft …"
-                }, below = connection.status == SeerrHub.Status.UNREACHABLE)
+                })
             }
         }
     }

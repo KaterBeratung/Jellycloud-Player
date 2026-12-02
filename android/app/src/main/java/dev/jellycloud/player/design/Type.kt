@@ -33,13 +33,11 @@ object JcType {
     /** Beschriftung der Knoepfe. */
     val button = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 
-    /** Fuer die Bausteine des Systems (Textfelder, Menues). */
-    val material = Typography(
-        bodyLarge = body, bodyMedium = subheadline, bodySmall = footnote,
-        titleLarge = title2, titleMedium = headline, titleSmall = subheadline.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = subheadline.copy(fontWeight = FontWeight.SemiBold), labelMedium = footnote, labelSmall = caption,
-        headlineLarge = largeTitle, headlineMedium = title, headlineSmall = title2,
-    )
+    /**
+     * Schriftrollen der Bausteine von Material 3 (Knoepfe, Menues, Dialoge, Felder, Listenzeilen der Einstellungen): die von Android, damit sie
+     * sich wie die des Systems lesen (Plan 8, M1). Inhalte der App (Reihen, Karten, Detailseite) nehmen weiter die Rollen oben.
+     */
+    val material = Typography()
 
     /** Groesste Schriftstufe fuer Knopfbeschriftungen und Tags: darueber braechen sie mitten im Wort um (Apple: `controlLimit`). */
     const val CONTROL_FONT_LIMIT = 1.3f

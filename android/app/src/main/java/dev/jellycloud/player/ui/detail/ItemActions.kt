@@ -62,7 +62,7 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
             try { work(c); model.itemStateChanged(item.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
-    DropdownMenu(expanded, onDismiss, shape = RoundedCornerShape(22.dp), containerColor = theme.surface2) {
+    DropdownMenu(expanded, onDismiss) {
         if (playable || item.isSeries) Row(if (item.resumeSeconds != null) "Fortsetzen" else "Abspielen", JcIcons.Play) { onDismiss(); play(PlayRequest(item)) }
         if (playable && item.resumeSeconds != null) {
             Row("Von vorn", JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
@@ -83,8 +83,8 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
 private fun Row(title: String, icon: ImageVector, onClick: () -> Unit) {
     val theme = LocalTheme.current
     DropdownMenuItem(
-        text = { Text(title, style = JcType.body, color = theme.text) },
-        leadingIcon = { Icon(icon, null, tint = theme.muted, modifier = Modifier.size(20.dp)) },
+        text = { Text(title) },
+        leadingIcon = { Icon(icon, null, modifier = Modifier.size(24.dp)) },
         onClick = onClick,
     )
 }

@@ -49,7 +49,8 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.SearchStatus
-import dev.jellycloud.player.design.CapsuleField
+import dev.jellycloud.player.design.PlainIconButton
+import dev.jellycloud.player.design.SearchField
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
@@ -192,17 +193,11 @@ fun SearchPage() {
                 .padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CapsuleField(
+            SearchField(
                 store.text, { store.text = it }, "Filme, Serien, Folgen",
-                Modifier.weight(1f).focusRequester(focus), label = "Suche", leadingIcon = JcIcons.Search,
-                // Der Platz des Loeschknopfs steht immer: beim ersten Zeichen aendert sich die Hoehe des Felds nicht
-                trailing = {
-                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                        if (store.text.isNotEmpty()) Box(
-                            Modifier.matchParentSize().clip(CircleShape).clickable(role = Role.Button) { store.text = "" }.semantics { contentDescription = "Suchtext löschen" },
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(JcIcons.Close, null, tint = theme.muted, modifier = Modifier.size(18.dp)) }
-                    }
+                Modifier.weight(1f).focusRequester(focus), label = "Suche",
+                trailing = if (store.text.isEmpty()) null else {
+                    { PlainIconButton(JcIcons.Close, "Suchtext löschen", { store.text = "" }) }
                 },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),

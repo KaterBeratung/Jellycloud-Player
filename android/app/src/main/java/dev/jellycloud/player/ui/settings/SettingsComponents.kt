@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,13 +16,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,29 +36,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.FieldLabel
-import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcSwitch
-import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.SubpageHeader
 
-// Bausteine der Einstellungen (Vorlage: SettingsComponents.swift der Apple-App): Seite mit Zurueck und lesbarer Breite, Rubrik-Zeile mit farbigem
-// Symbol, Kurzbeschreibung und Wert, Auswahl (Menue mit Haken), Schalter, reine Angabe, Ueberschrift und Hinweis eines Abschnitts. Eine Zeile, die
-// gerade nichts bewirkt, bleibt sichtbar, ist ausgeschaltet, und der Hinweis darunter sagt warum (Apple: Audit der Einstellungen, K1).
+// Bausteine der Einstellungen im Stil von Android (Material 3, Plan 8 M1): Gruppen mit grossen runden Ecken und schmalen Fugen zwischen den Zeilen,
+// Abschnittstitel in der Akzentschrift, Zeilen mit Welle beim Tippen; eine Auswahl oeffnet einen Dialog mit Optionsfeldern. Eine Zeile, die gerade
+// nichts bewirkt, bleibt sichtbar, ist ausgeschaltet, und der Hinweis darunter sagt warum (Audit der Einstellungen, K1).
 
 /** Eine Unterseite der Einstellungen: Kopf mit Zurueck, darunter die Abschnitte in lesbarer Breite. */
 @Composable
@@ -62,7 +67,7 @@ fun SettingsScaffold(title: String, content: @Composable ColumnScope.() -> Unit)
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(title, { nav.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
-            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content()
                 BottomBarSpace()
             }
@@ -70,21 +75,48 @@ fun SettingsScaffold(title: String, content: @Composable ColumnScope.() -> Unit)
     }
 }
 
-/** Ueberschrift eines Abschnitts ("TON"). */
+/** Ueberschrift eines Abschnitts ("Ton"): klein in der Akzentschrift, mit Abstand zum Abschnitt darueber. */
 @Composable
-fun SectionTitle(text: String) = FieldLabel(text.uppercase())
+fun SectionTitle(text: String) = FieldLabel(text, Modifier.padding(top = 16.dp))
 
 /** Hinweis unter einem Abschnitt. */
 @Composable
 fun SectionNote(text: String) {
-    if (text.isNotBlank()) Text(text, style = JcType.footnote, color = LocalTheme.current.muted, modifier = Modifier.padding(horizontal = 6.dp))
+    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalTheme.current.muted, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
-/** Farbiges Symbol einer Rubrik (wie SettingsIcon der Apple-App). */
+/** Zeile als Knopf: Welle beim Tippen, mit dem Fokus (Fernbedienung, Tastatur) ein heller Rand. */
+@Composable
+internal fun Modifier.rowClick(enabled: Boolean = true, role: Role = Role.Button, label: String? = null, onClick: () -> Unit): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    return pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape)
+        .clickable(interaction, ripple(), enabled = enabled, onClickLabel = label, role = role, onClick = onClick)
+}
+
+/** Grundform einer Zeile: 16 seitlich, mindestens 56 hoch (zweizeilig 72 wie die Listen von Android). */
+@Composable
+internal fun SettingsLine(modifier: Modifier = Modifier, twoLine: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = if (twoLine) 72.dp else 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), content = content,
+    )
+}
+
+/** Titel und Kurzbeschreibung einer Zeile in den Rollen der Listen von Android. */
+@Composable
+internal fun RowText(title: String, summary: String?, modifier: Modifier = Modifier, titleColor: Color? = null, emphasis: Boolean = false) {
+    val theme = LocalTheme.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = if (emphasis) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = titleColor ?: theme.text)
+        if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = theme.muted)
+    }
+}
+
+/** Farbiges Symbol einer Rubrik: Kreis in einem Hauch der Farbe, das Zeichen hell in ihr (wie die Startseite der Einstellungen von Android). */
 @Composable
 fun SettingsIcon(icon: ImageVector, tint: Color) {
-    Box(Modifier.size(30.dp).background(tint, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+    Box(Modifier.size(40.dp).background(tint.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = lerp(tint, Color.White, 0.3f), modifier = Modifier.size(22.dp))
     }
 }
 
@@ -92,24 +124,13 @@ fun SettingsIcon(icon: ImageVector, tint: Color) {
 @Composable
 fun CategoryRow(title: String, detail: String, icon: ImageVector, tint: Color, value: String? = null, onClick: () -> Unit) {
     val theme = LocalTheme.current
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
-            .clickable(interaction, null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    val large = largeText()
+    SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) {
         SettingsIcon(icon, tint)
-        val large = largeText()
-        Column(Modifier.weight(1f)) {
-            Text(title, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
-            Text(detail, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            // Grosse Schrift: der Wert steht unter dem Titel, sonst bliebe dem Titel zu wenig Breite (er braeche mitten im Wort)
-            if (large) value?.let { Text(it, style = JcType.subheadline, color = theme.muted) }
-        }
+        // Grosse Schrift: der Wert steht unter der Beschreibung, sonst bliebe dem Titel zu wenig Breite (er braeche mitten im Wort)
+        RowText(title, if (large && value != null) "$detail\n$value" else detail, Modifier.weight(1f), emphasis = true)
         // Der Wert bricht nie ab ("Nicht verbunden"), die Kurzbeschreibung gibt nach
-        if (!large) value?.let { Text(it, style = JcType.subheadline, color = theme.muted, maxLines = 1) }
-        Icon(JcIcons.ChevronRight, null, tint = theme.faint, modifier = Modifier.size(18.dp))
+        if (!large) value?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = theme.muted, maxLines = 1) }
     }
 }
 
@@ -117,89 +138,75 @@ fun CategoryRow(title: String, detail: String, icon: ImageVector, tint: Color, v
 @Composable
 internal fun largeText(): Boolean = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
 
-/** Auswahl aus festen Werten: Titel links, gewaehlter Wert rechts; ein Tipp oeffnet ein Menue mit Haken am gewaehlten. */
+/**
+ * Auswahl aus festen Werten wie in den Einstellungen von Android: Titel mit dem gewaehlten Wert darunter; ein Tipp oeffnet einen Dialog mit
+ * Optionsfeldern, die Wahl schliesst ihn.
+ */
 @Composable
 fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, enabled: Boolean = true) {
-    val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
     val current = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second.orEmpty()
-    Box {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.45f)
-                .pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
-                .clickable(interaction, null, enabled = enabled, role = Role.Button, onClickLabel = "$title wählen") { open = true }
-                .semantics { stateDescription = current }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (largeText()) {
-                // Grosse Schrift: Wert unter dem Titel (wie die Zeilen des Systems bei Schriftgroessen der Bedienungshilfen)
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = JcType.body, color = theme.text)
-                    Text(current, style = JcType.subheadline, color = theme.muted)
-                }
-            } else {
-                Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-                Text(current, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-            }
-            Icon(JcIcons.ChevronDown, null, tint = theme.faint, modifier = Modifier.size(16.dp))
-        }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), containerColor = theme.surface2) {
-            options.forEach { (key, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, style = JcType.body, color = theme.text) },
-                    trailingIcon = { if (key == selected) Icon(JcIcons.Check, null, tint = theme.text, modifier = Modifier.size(18.dp)) },
-                    onClick = { open = false; if (key != selected) onPick(key) },
-                )
-            }
-        }
+    SettingsLine(
+        Modifier.alpha(if (enabled) 1f else 0.38f).rowClick(enabled, label = "$title wählen") { open = true },
+        twoLine = true,
+    ) { RowText(title, current, Modifier.weight(1f)) }
+    if (open) ChoiceDialog(title, options, selected, onDismiss = { open = false }) { key ->
+        open = false
+        if (key != selected) onPick(key)
     }
 }
 
-/** Schalter mit Titel und auf Wunsch Kurzbeschreibung; buendig mit den Auswahl-Zeilen (ohne Symbolplatz). */
+/** Dialog mit Optionsfeldern (eine Wahl schliesst ihn), wie die Auswahllisten in den Einstellungen von Android. */
+@Composable
+fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T, onDismiss: () -> Unit, onPick: (T) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+                options.forEach { (key, label) ->
+                    val on = key == selected
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .selectable(on, role = Role.RadioButton) { onPick(key) }
+                            .padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = on, onClick = null, modifier = Modifier.padding(start = 4.dp))
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = LocalTheme.current.text)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton("Abbrechen", onDismiss) },
+    )
+}
+
+/** Schalter mit Titel und auf Wunsch Kurzbeschreibung. Die ganze Zeile schaltet (Beruehrflaeche, Fokus, ein Element fuer TalkBack). */
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null, enabled: Boolean = true) {
-    val theme = LocalTheme.current
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
-    // Die ganze Zeile schaltet (Beruehrflaeche, Fokus mit der Fernbedienung, ein Element fuer TalkBack: Titel, Hinweis, Schalter an/aus)
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).alpha(if (enabled) 1f else 0.45f)
-            .pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
-            .toggleable(checked, interaction, indication = null, enabled = enabled, role = Role.Switch) {
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn)
+    SettingsLine(
+        Modifier.alpha(if (enabled) 1f else 0.38f)
+            .pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape)
+            .toggleable(checked, interaction, ripple(), enabled = enabled, role = Role.Switch) {
+                haptic.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
-            }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            },
+        twoLine = detail != null,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = JcType.body, color = theme.text)
-            if (detail != null) Text(detail, style = JcType.footnote, color = theme.muted)
-        }
+        RowText(title, detail, Modifier.weight(1f))
         JcSwitch(checked, null, enabled = enabled)
     }
 }
 
-/** Reine Angabe: Titel links, Wert rechts (oder darunter, wenn er lang ist). */
+/** Reine Angabe: Titel, darunter der Wert (wie "Info zum Telefon" von Android). */
 @Composable
-fun InfoRow(title: String, value: String, below: Boolean = false) {
-    val theme = LocalTheme.current
-    if (below || largeText()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = JcType.body, color = theme.text)
-            Text(value, style = JcType.footnote, color = theme.muted)
-        }
-    } else {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-            Text(value, style = JcType.subheadline, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
-        }
-    }
+fun InfoRow(title: String, value: String) {
+    SettingsLine(twoLine = true) { RowText(title, value, Modifier.weight(1f)) }
 }
 
-/** Trennlinie zwischen Zeilen ohne Symbol. */
+/** Fuge zwischen zwei Zeilen einer Gruppe (Android: schmaler Spalt in der Farbe der Seite statt einer Linie). */
 @Composable
-fun PlainDivider() = androidx.compose.material3.HorizontalDivider(color = LocalTheme.current.line, modifier = Modifier.padding(start = 14.dp))
+fun PlainDivider() = RowDivider()

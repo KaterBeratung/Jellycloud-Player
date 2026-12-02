@@ -30,7 +30,7 @@ import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.core.TagSurface
 import dev.jellycloud.player.core.UserData
 import dev.jellycloud.player.design.CapsuleField
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcSwitch
 import dev.jellycloud.player.design.JcType
@@ -116,10 +116,10 @@ private fun Catalog() {
             SecondaryButton("Abmelden", {}, danger = true)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassIconButton(JcIcons.Heart, "Favorit", {})
-            GlassIconButton(JcIcons.HeartFill, "Favorit", {}, selected = true)
-            GlassIconButton(JcIcons.Check, "Gesehen", {})
-            GlassIconButton(JcIcons.More, "Mehr", {})
+            TonalIconButton(JcIcons.Heart, "Favorit", {})
+            TonalIconButton(JcIcons.HeartFill, "Favorit", {}, selected = true)
+            TonalIconButton(JcIcons.Check, "Gesehen", {})
+            TonalIconButton(JcIcons.More, "Mehr", {})
             SecondaryButton("Gesperrt", {}, enabled = false)
         }
         CapsuleField("", {}, "Serveradresse", leadingIcon = JcIcons.Server)

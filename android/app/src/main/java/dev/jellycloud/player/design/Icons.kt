@@ -45,6 +45,8 @@ object JcIcons {
     val Pause by lazy { icon("pause") { rect(6f, 4f, 4.2f, 16f, 1.2f, true); rect(13.8f, 4f, 4.2f, 16f, 1.2f, true) } }
     val Back by lazy { icon("back") { stroke("M15 5l-7 7 7 7") } }
     val ChevronLeft by lazy { icon("chevron-left") { stroke("m15 18-6-6 6-6") } }
+    /** Zurueck-Pfeil von Android (obere Leiste). */
+    val ArrowBack by lazy { icon("arrow-back") { stroke("M20 12H4.8M11 5.2 4.2 12l6.8 6.8") } }
     val ChevronRight by lazy { icon("chevron-right") { stroke("m9 18 6-6-6-6") } }
     val ChevronDown by lazy { icon("chevron-down") { stroke("m6 9 6 6 6-6") } }
     val ChevronUp by lazy { icon("chevron-up") { stroke("m6 15 6-6 6 6") } }

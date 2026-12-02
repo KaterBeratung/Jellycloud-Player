@@ -73,7 +73,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaTags
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
@@ -362,7 +362,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
                 if (item.isMovie || item.isEpisode || item.isSeries) {
                     PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) }, fullWidth = false, icon = JcIcons.Play)
                 }
-                GlassIconButton(JcIcons.Info, "Details", { nav.push(Page.Detail(item.id, item.name)) }, iconSize = 21.dp)
+                TonalIconButton(JcIcons.Info, "Details", { nav.push(Page.Detail(item.id, item.name)) }, iconSize = 21.dp)
             }
         }
     }

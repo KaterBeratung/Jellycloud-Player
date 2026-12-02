@@ -1,43 +1,33 @@
 package dev.jellycloud.player.design
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
- * Regler im Stil der Schalter (Controls.kt): Spur 6 dp, gefuellt in kraeftigem Gruen, weisser runder Knopf mit Schatten; ohne Stufenpunkte. Ziehen oder
- * Tippen setzt den Wert in Schritten von `step`; `onChange` waehrend des Ziehens, `onFinished` beim Loslassen. Fuer TalkBack ein Regler mit Wert und
- * Stellaktion.
+ * Regler von Material 3 in Schritten von `step` (ohne Stufenpunkte): `onChange` waehrend des Ziehens, `onFinished` beim Loslassen; ein leichter Ruck
+ * je Schritt. Fuer TalkBack ein Regler mit Namen und Wert; die Pfeiltasten (Fernbedienung, Tastatur) gehen je einen Schritt.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JcSlider(
     value: Int, onChange: (Int) -> Unit, onFinished: () -> Unit, label: String, valueText: String,
@@ -45,49 +35,37 @@ fun JcSlider(
     /** Statt der gefuellten Spur ein Verlauf ueber die ganze Spur (Farbwaehler: Farbton, Saettigung, Helligkeit). */
     trackBrush: Brush? = null,
 ) {
-    val theme = LocalTheme.current
     val haptic = LocalHapticFeedback.current
     val current = rememberUpdatedState(value)
     val change = rememberUpdatedState(onChange)
-    val finish = rememberUpdatedState(onFinished)
-    val thumb = 24.dp
-    val span = (range.last - range.first).coerceAtLeast(1)
-    fun snap(v: Float) = ((v / step).roundToInt() * step).coerceIn(range.first, range.last)
-    BoxWithConstraints(
-        modifier.fillMaxWidth().height(36.dp).alpha(if (enabled) 1f else 0.45f)
-            .semantics {
-                contentDescription = label
-                stateDescription = valueText
-                progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), range.first.toFloat()..range.last.toFloat(), span / step - 1)
-                if (enabled) setProgress { target -> change.value(snap(target)); finish.value(); true }
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val density = LocalDensity.current
-        val track = maxWidth - thumb
-        val widthPx = with(density) { track.toPx() }.coerceAtLeast(1f)
-        val halfThumb = with(density) { (thumb / 2).toPx() }
-        fun at(x: Float) = snap(range.first + (x - halfThumb).coerceIn(0f, widthPx) / widthPx * span)
-        fun set(v: Int) { if (v != current.value) { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick); change.value(v) } }
-        val share = (value - range.first).toFloat() / span
-        Box(
-            Modifier.fillMaxWidth().height(36.dp)
-                .then(if (!enabled) Modifier else Modifier
-                    .pointerInput(widthPx) { detectTapGestures { set(at(it.x)); finish.value() } }
-                    .pointerInput(widthPx) {
-                        detectHorizontalDragGestures(onDragEnd = { finish.value() }, onDragCancel = { finish.value() }) { change, _ ->
-                            change.consume(); set(at(change.position.x))
-                        }
-                    }),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (trackBrush != null) {
-                Box(Modifier.offset(x = thumb / 2).width(track).height(10.dp).background(trackBrush, RoundedCornerShape(50)))
-            } else {
-                Box(Modifier.offset(x = thumb / 2).width(track).height(6.dp).background(theme.surface3, RoundedCornerShape(50)))
-                Box(Modifier.offset(x = thumb / 2).width(track * share).height(6.dp).background(JcTheme.SwitchOn, RoundedCornerShape(50)))
+    val interaction = remember { MutableInteractionSource() }
+    val stops = ((range.last - range.first) / step.coerceAtLeast(1) - 1).coerceAtLeast(0)
+    fun snap(v: Float) = (((v - range.first) / step).roundToInt() * step + range.first).coerceIn(range.first, range.last)
+    // Ohne Stufenpunkte: die Punkte von 20 Schritten machten die Spur unruhig
+    val colors = SliderDefaults.colors(activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
+        disabledActiveTickColor = Color.Transparent, disabledInactiveTickColor = Color.Transparent)
+    Slider(
+        value = value.toFloat(),
+        onValueChange = { v ->
+            val s = snap(v)
+            if (s != current.value) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                change.value(s)
             }
-            Box(Modifier.offset(x = track * share).size(thumb).shadow(3.dp, CircleShape).background(Color.White, CircleShape))
-        }
-    }
+        },
+        modifier = modifier.fillMaxWidth().semantics {
+            contentDescription = label
+            stateDescription = valueText
+        },
+        enabled = enabled,
+        onValueChangeFinished = onFinished,
+        colors = colors,
+        interactionSource = interaction,
+        steps = stops,
+        valueRange = range.first.toFloat()..range.last.toFloat(),
+        track = { state ->
+            if (trackBrush != null) Box(Modifier.fillMaxWidth().height(12.dp).background(trackBrush, RoundedCornerShape(50)))
+            else SliderDefaults.Track(sliderState = state, enabled = enabled, colors = colors)
+        },
+    )
 }

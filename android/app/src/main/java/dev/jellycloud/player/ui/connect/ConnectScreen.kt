@@ -35,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -76,7 +77,6 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.appearRise
-import dev.jellycloud.player.design.glass
 
 // Anmeldung (Vorlage: ConnectView.swift und ConnectParts.swift der Apple-App): Serveradresse, Benutzer und Passwort, oder Quick Connect. Solange ein
 // Quick-Connect-Code laeuft, ersetzt die Karte mit dem Code die Maske ganz; die Eingaben bleiben erhalten.
@@ -111,7 +111,7 @@ fun ConnectScreen(model: AppModel) {
                 ConnectBrand(if (adding) "Weiteren Server oder weiteres Profil hinzufügen" else "Mit deinem Jellyfin-Server verbinden", topPadding = if (adding) 64.dp else 28.dp)
                 AnimatedContent(code, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "connect") { shown ->
                     if (shown != null) {
-                        Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        Column(Modifier.fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp)) {
                             QuickConnectHeader()
                             Text("Öffne Jellyfin auf einem angemeldeten Gerät (App oder Webseite), wähle Einstellungen › Quick Connect und gib diesen Code ein:",
@@ -133,7 +133,7 @@ fun ConnectScreen(model: AppModel) {
             }
         }
         if (adding) {
-            SecondaryButton("Abbrechen", model::cancelAddAccount, Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 8.dp), icon = JcIcons.ChevronLeft)
+            dev.jellycloud.player.design.BackArrowButton(model::cancelAddAccount, Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 8.dp))
         }
     }
 }
@@ -215,7 +215,7 @@ fun QuickConnectDigits(code: String, entry: Boolean = false, focused: Boolean = 
                 else -> null
             }
             Box(
-                Modifier.size(42.dp, 54.dp).glass(shape, tint = theme.text.copy(alpha = 0.06f))
+                Modifier.size(42.dp, 54.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest, shape)
                     .then(if (border != null) Modifier.androidxBorder(border, shape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {

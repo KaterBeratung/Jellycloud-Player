@@ -142,7 +142,9 @@ class SettingsFlowTest {
         shot("einstellungen-glow")
         // Ein Bereich mit eigener Einstellung: Suche in Einzelfarbe Tuerkis, die anderen bleiben beim Verlauf
         screen.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Suche"))
-        screen.onNode(hasText("Suche") and hasClickAction() and hasText("Allgemein")).performClick()
+        // Die Zeile kann nach dem Scrollen unter der schwebenden Leiste liegen (die Seite laeuft unter ihr durch): ausloesen wie TalkBack
+        screen.onNode(hasText("Suche") and hasClickAction() and hasText("Allgemein"))
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("Eigene Einstellung")
         screen.onNode(hasText("Eigene Einstellung") and androidx.compose.ui.test.hasClickAction()).performClick()
         waitText("Einzelfarbe")

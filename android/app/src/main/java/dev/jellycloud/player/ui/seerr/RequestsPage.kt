@@ -46,7 +46,7 @@ import dev.jellycloud.player.core.SeerrRequest
 import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SeerrState
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -231,7 +231,7 @@ fun RequestsPage() {
         PageHeader("Anfragen", trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)) {
-                    GlassIconButton(JcIcons.Warning, "Gemeldete Probleme", { nav.push(Page.SeerrIssues) }, size = 42.dp, iconSize = 20.dp)
+                    PlainIconButton(JcIcons.Warning, "Gemeldete Probleme", { nav.push(Page.SeerrIssues) })
                 }
                 ProfileButton()
             }
@@ -288,12 +288,12 @@ fun RequestsPage() {
                                             onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
                                             onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },
                                         )
-                                        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp), containerColor = theme.surface2) {
+                                        DropdownMenu(menu, { menu = false }) {
                                             SeerrRequests.detailLines(r, user?.id).forEach { line ->
                                                 Text(line, style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                                             }
                                             actions.filter { it != SeerrRequests.Action.SEASONS && it != SeerrRequests.Action.EDIT }.forEach { a ->
-                                                DropdownMenuItem(text = { Text(a.title, style = JcType.body, color = if (a.destructive) JcTheme.Danger else theme.text) }, onClick = {
+                                                DropdownMenuItem(text = { if (a.destructive) Text(a.title, color = JcTheme.Danger) else Text(a.title) }, onClick = {
                                                     menu = false
                                                     if (a.destructive || a.confirmed) confirm = r to a else scope.launch { perform(r, a) }
                                                 })
@@ -326,8 +326,7 @@ fun RequestsPage() {
             onDismissRequest = { confirm = null },
             title = { Text(question) }, text = { Text(text) },
             confirmButton = { TextButton({ confirm = null; scope.launch { perform(r, a) } }) { Text(a.title, color = if (a.destructive) JcTheme.Danger else theme.text) } },
-            dismissButton = { TextButton({ confirm = null }) { Text("Abbrechen", color = theme.text) } },
-            containerColor = theme.surface2,
+            dismissButton = { TextButton({ confirm = null }) { Text("Abbrechen") } },
         )
     }
 }

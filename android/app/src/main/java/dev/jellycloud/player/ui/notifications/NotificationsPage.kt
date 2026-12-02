@@ -52,7 +52,7 @@ import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Notifications.AppNotification
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.TagSurface
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -142,8 +142,8 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     Box {
-        GlassIconButton(JcIcons.More, "Mehr", { open = true }, size = 42.dp, iconSize = 21.dp, enabled = enabled)
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), containerColor = theme.surface2) {
+        PlainIconButton(JcIcons.More, "Mehr", { open = true }, enabled = enabled)
+        DropdownMenu(open, { open = false }) {
             MenuItem("Alle gelesen", JcIcons.EnvelopeOpen, enabled = anyUnread) { open = false; model.notifications.markAllRead() }
             MenuItem("Alle entfernen", JcIcons.Trash, danger = true) { open = false; model.notifications.removeAll() }
         }
@@ -152,12 +152,13 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
 
 @Composable
 private fun MenuItem(title: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-    val theme = LocalTheme.current
-    val color = when { danger -> JcTheme.Danger; enabled -> theme.text; else -> theme.faint }
+    // Farben des Menues von Material (auch gesperrt); zerstoererisch in Rot
+    val colors = if (danger) androidx.compose.material3.MenuDefaults.itemColors(textColor = JcTheme.Danger, leadingIconColor = JcTheme.Danger)
+    else androidx.compose.material3.MenuDefaults.itemColors()
     DropdownMenuItem(
-        text = { Text(title, style = JcType.body, color = color) },
-        leadingIcon = { Icon(icon, null, tint = if (danger) color else if (enabled) theme.muted else theme.faint, modifier = Modifier.size(21.dp)) },
-        onClick = onClick, enabled = enabled,
+        text = { Text(title) },
+        leadingIcon = { Icon(icon, null, modifier = Modifier.size(24.dp)) },
+        onClick = onClick, enabled = enabled, colors = colors,
     )
 }
 
@@ -231,7 +232,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
                     }
                 }
             }
-            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp), containerColor = theme.surface2) {
+            DropdownMenu(menu, { menu = false }) {
                 MenuItem(toggleLabel, if (n.read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
                 MenuItem("Entfernen", JcIcons.Trash, danger = true) { menu = false; remove() }
             }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -65,10 +66,10 @@ fun GlowControls(target: Glow.Scope?) {
     var dragging by remember(target) { mutableFloatStateOf(-1f) }
     val shown = if (dragging >= 0f) dragging.toInt() else fields.intensity
     SettingsGroup {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Intensität", style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-                Text(if (shown == 0) "Aus" else "$shown %", style = JcType.subheadline, color = theme.muted)
+                Text("Intensität", style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
+                Text(if (shown == 0) "Aus" else "$shown %", style = MaterialTheme.typography.bodyMedium, color = theme.muted)
             }
             JcSlider(shown, { dragging = it.toFloat() }, {
                 val v = dragging.toInt()
@@ -77,11 +78,11 @@ fun GlowControls(target: Glow.Scope?) {
             }, label = "Intensität", valueText = if (shown == 0) "Aus" else "$shown Prozent")
         }
         PlainDivider()
-        Box(Modifier.padding(14.dp)) {
+        Box(Modifier.padding(16.dp)) {
             Segmented(listOf(true to "Verlauf", false to "Einzelfarbe"), fields.gradient, { on -> model.saveGlow { Glow.setGradient(it, target, on) } })
         }
         PlainDivider()
-        FlowRow(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (fields.gradient) {
                 val chosen = Glow.presetGradient(prefs, target)?.id
                 Glow.GRADIENTS.forEach { p ->
@@ -121,16 +122,13 @@ private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: 
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     val current = rgb ?: Glow.COLORS.getValue("purple")
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Farbe wählen") { open = true }
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+    SettingsLine(
+        Modifier.rowClick(label = "Farbe wählen") { open = true }
             .semantics(mergeDescendants = true) { stateDescription = if (chosen) "${Glow.hex(current)}, gewählt" else Glow.hex(current) },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-        Box(Modifier.size(28.dp).background(rgbColor(current), CircleShape)
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
+        Box(Modifier.size(32.dp).background(rgbColor(current), CircleShape)
             .then(if (chosen) Modifier.border(2.dp, theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
-        Icon(JcIcons.ChevronRight, null, tint = theme.faint, modifier = Modifier.size(18.dp))
     }
     if (open) ColorPickerSheet(title, current, onClose = { open = false }) { hex -> open = false; if (hex != Glow.hex(current) || !chosen) pick(hex) }
 }
@@ -158,12 +156,12 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
         if (!keepText) hexText = Glow.hex(c)
     }
     fun moved() { exact = null; hexText = Glow.hex(rgbOf(hue, sat, value)) }
-    androidx.compose.material3.ModalBottomSheet(onClose, containerColor = theme.surface2) {
+    androidx.compose.material3.ModalBottomSheet(onClose) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.size(48.dp).background(rgbColor(rgb), CircleShape).border(1.dp, theme.line2, CircleShape)
                     .semantics { contentDescription = "Vorschau ${Glow.hex(rgb)}" })
-                Text(title, style = JcType.headline, color = theme.text, modifier = Modifier.weight(1f).semantics { heading() })
+                Text(title, style = MaterialTheme.typography.titleLarge, color = theme.text, modifier = Modifier.weight(1f).semantics { heading() })
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Glow.PALETTE.forEachIndexed { i, c ->
@@ -184,7 +182,7 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 dev.jellycloud.player.design.SecondaryButton("Abbrechen", onClose, Modifier.weight(1f), fullWidth = true)
-                dev.jellycloud.player.design.PrimaryButton("Übernehmen", { onPick(Glow.hex(rgb)) }, Modifier.weight(1f), glow = false)
+                dev.jellycloud.player.design.PrimaryButton("Übernehmen", { onPick(Glow.hex(rgb)) }, Modifier.weight(1f))
             }
         }
     }
@@ -195,8 +193,8 @@ private fun PickerSlider(label: String, valueText: String, value: Int, range: In
     val theme = LocalTheme.current
     Column {
         Row {
-            Text(label, style = JcType.subheadline, color = theme.text, modifier = Modifier.weight(1f))
-            Text(valueText, style = JcType.subheadline, color = theme.muted)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = theme.text, modifier = Modifier.weight(1f))
+            Text(valueText, style = MaterialTheme.typography.bodyMedium, color = theme.muted)
         }
         JcSlider(value, onChange, {}, label = label, valueText = valueText, range = range, step = 1, trackBrush = brush)
     }
@@ -240,18 +238,10 @@ fun GlowSection() {
     }
 }
 
-/** Eine Zeile mit Wert, die eine Seite oeffnet. */
+/** Eine Zeile mit Wert darunter, die eine Seite oeffnet. */
 @Composable
 private fun InfoRowButton(title: String, value: String, onClick: () -> Unit) {
-    val theme = LocalTheme.current
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(title, style = JcType.body, color = theme.text, modifier = Modifier.weight(1f))
-        Text(value, style = JcType.subheadline, color = theme.muted)
-        Icon(JcIcons.ChevronRight, null, tint = theme.faint, modifier = Modifier.size(18.dp))
-    }
+    SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) { RowText(title, value, Modifier.weight(1f)) }
 }
 
 /** Seite eines Bereichs: eigene Einstellung an oder aus, dann dieselben Regler wie allgemein. */

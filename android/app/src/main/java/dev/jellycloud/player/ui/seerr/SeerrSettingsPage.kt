@@ -55,6 +55,7 @@ import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.ui.notifications.SystemNotificationOffer
 import dev.jellycloud.player.ui.settings.RowDivider
+import dev.jellycloud.player.ui.settings.SectionTitle
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsRow
 import dev.jellycloud.player.ui.shell.BottomBarSpace
@@ -171,21 +172,21 @@ fun SeerrSettingsPage() {
                         SettingsRow("Trennen", icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
                     }
                     if (connection.status == SeerrHub.Status.UNAUTHORIZED) {
-                        FieldLabel("ANMELDUNG ABGELAUFEN")
+                        SectionTitle("Anmeldung abgelaufen")
                         quickRows(saved.url, "Ohne Passwort anmelden")
-                        FieldLabel("ODER MIT PASSWORT")
+                        SectionTitle("Oder mit Passwort")
                         passwordRows(saved.url, "Mit Passwort anmelden")
                     }
                 } else {
-                    FieldLabel("ADRESSE")
+                    SectionTitle("Adresse")
                     CapsuleField(url, { url = it }, "Adresse (z. B. 192.168.1.10:5055)",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
                     quickRows(url, "Ohne Passwort verbinden")
-                    FieldLabel("ODER MIT PASSWORT")
+                    SectionTitle("Oder mit Passwort")
                     passwordRows(url, "Mit Passwort verbinden")
                 }
                 Text("Gilt nur für dieses Profil. Ohne Passwort geht es über eine https-Adresse oder im Heimnetz, mit dem Konto dieses Profils. " +
-                    "Gespeichert wird nur die Sitzung, nie das Passwort.", style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
+                    "Gespeichert wird nur die Sitzung, nie das Passwort.", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
                 BottomBarSpace()
             }
         }
@@ -197,8 +198,7 @@ fun SeerrSettingsPage() {
         text = { Text("Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. " +
             "Die bisherigen Mitteilungen gehen mit.") },
         confirmButton = { TextButton({ confirmDisconnect = false; model.seerr.disconnect() }) { Text("Trennen", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Abbrechen", color = theme.text) } },
-        containerColor = theme.surface2,
+        dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Abbrechen") } },
     )
     SystemNotificationOffer(offer) { offer = false }
 }
@@ -214,17 +214,17 @@ private fun StatusRow(c: SeerrHub.Connection, userName: String?) {
             "im selben Netz ist." + (c.message?.let { "\n$it" } ?: ""))
         SeerrHub.Status.UNAUTHORIZED -> "Anmeldung nicht mehr gültig" to "Die Sitzung bei Seerr ist abgelaufen oder das Konto hat keinen Zugriff mehr. Melde dich neu an."
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             when (c.status) {
                 SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> CircularProgressIndicator(Modifier.size(22.dp), color = theme.muted, strokeWidth = 2.dp)
                 SeerrHub.Status.CONNECTED -> Icon(JcIcons.CheckCircleFill, null, tint = Color(0xff34c759), modifier = Modifier.size(24.dp))
                 SeerrHub.Status.UNAUTHORIZED -> Icon(JcIcons.KeyOff, null, tint = Color(0xffff9f0a), modifier = Modifier.size(24.dp))
                 SeerrHub.Status.UNREACHABLE -> Icon(JcIcons.Warning, null, tint = Color(0xffff9f0a), modifier = Modifier.size(24.dp))
             }
-            Text(title, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
+            Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = theme.text)
         }
-        hint?.let { Text(it, style = JcType.footnote, color = theme.muted) }
+        hint?.let { Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted) }
     }
 }

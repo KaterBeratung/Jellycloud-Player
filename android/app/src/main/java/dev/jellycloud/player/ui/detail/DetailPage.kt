@@ -76,8 +76,8 @@ import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.TagSurface
 import dev.jellycloud.player.core.TrackLabel
-import dev.jellycloud.player.design.GlassBackButton
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.ImageBackButton
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -190,7 +190,7 @@ fun DetailPage(page: Page.Detail) {
                 }
             }
         }
-        GlassBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
+        ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
 }
 
@@ -265,10 +265,10 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 val played = shown.userData?.played == true
                 val favorite = shown.userData?.isFavorite == true
-                GlassIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) "Als ungesehen markieren" else "Als gesehen markieren", {
+                TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) "Als ungesehen markieren" else "Als gesehen markieren", {
                     client?.let { c -> scope.launch { runCatching { c.setPlayed(shown.id, !played) }.onSuccess { model.itemStateChanged(shown.id) } } }
                 }, selected = played)
-                GlassIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
+                TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
                     client?.let { c -> scope.launch { runCatching { c.setFavorite(shown.id, !favorite) }.onSuccess { model.itemStateChanged(shown.id) } } }
                 }, selected = favorite)
                 // Trailer (YouTube): in der YouTube-App oder im Browser des Geraets, nicht eingebettet (YouTube verweigert eingebettete
@@ -276,7 +276,7 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
                 val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
                 if (trailer != null) {
                     val context = androidx.compose.ui.platform.LocalContext.current
-                    GlassIconButton(JcIcons.PlayRect, "Trailer", {
+                    TonalIconButton(JcIcons.PlayRect, "Trailer", {
                         runCatching {
                             context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$trailer")))
                         }
@@ -288,11 +288,11 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
                 var reporting by remember { mutableStateOf(false) }
                 if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
                     dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
-                    GlassIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
+                    TonalIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
                 }
                 var more by remember { mutableStateOf(false) }
                 Box {
-                    GlassIconButton(JcIcons.More, "Mehr", { more = true })
+                    TonalIconButton(JcIcons.More, "Mehr", { more = true })
                     ItemActionsMenu(shown, more) { more = false }
                 }
                 if (reporting) ReportSheet(shown) { reporting = false }
@@ -307,7 +307,7 @@ private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
     val theme = LocalTheme.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet, containerColor = theme.surface2) {
+    androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet) {
         dev.jellycloud.player.ui.seerr.ReportIssueSheet(item) { message ->
             onClose()
             if (message != null) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
@@ -334,7 +334,7 @@ private fun WatchedChip() {
     }
 }
 
-/** Fassung, Ton und Untertitel: Auswahlfelder aus Glas, wie `.opt` der Windows-App. */
+/** Fassung, Ton und Untertitel: tonale Auswahlfelder mit Menue (Material 3). */
 @Composable
 private fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, store: DetailStore, modifier: Modifier) {
     val audios = source.audios
@@ -355,20 +355,25 @@ private fun Choice(label: String, value: String, options: List<Pair<String, Stri
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
     Box {
+        // Wie ein gefuelltes Auswahlfeld von Material: Beschriftung klein ueber dem Wert, Pfeil rechts, Welle beim Tippen
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).pressFeedback(interaction, 0.98f).glass(RoundedCornerShape(50))
-                .clickable(interaction, null, role = Role.Button, onClickLabel = "$label wählen") { open = true }.padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).pressFeedback(interaction, scale = 1f, fade = false, focusShape = shape).clip(shape)
+                .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(interaction, androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = "$label wählen") { open = true }
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(label, style = JcType.subheadline, color = theme.muted)
-            Text(value, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f))
-            Icon(JcIcons.ChevronDown, null, tint = theme.muted, modifier = Modifier.size(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = theme.muted)
+                Text(value, style = androidx.compose.material3.MaterialTheme.typography.bodyLarge, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(JcIcons.ChevronDown, null, tint = theme.muted, modifier = Modifier.size(24.dp))
         }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(22.dp), containerColor = theme.surface2) {
+        DropdownMenu(open, { open = false }) {
             options.forEach { (key, title) ->
-                DropdownMenuItem(text = { Text(title, style = JcType.body, color = theme.text) }, onClick = { open = false; onPick(key) })
+                DropdownMenuItem(text = { Text(title) }, onClick = { open = false; onPick(key) })
             }
         }
     }

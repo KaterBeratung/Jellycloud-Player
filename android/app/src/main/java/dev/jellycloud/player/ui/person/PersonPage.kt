@@ -48,7 +48,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PersonRules
-import dev.jellycloud.player.design.GlassBackButton
+import dev.jellycloud.player.design.ImageBackButton
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
@@ -233,7 +233,7 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
             }
             item("end") { BottomBarSpace() }
         }
-        GlassBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
+        ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
 }
 

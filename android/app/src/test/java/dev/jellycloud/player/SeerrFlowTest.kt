@@ -70,7 +70,7 @@ class SeerrFlowTest {
         screen.onNode(hasContentDescription("Anfragen") and hasClickAction()).performClick()
         waitText("Seerr nicht verbunden")
         screen.onNode(hasText("Seerr verbinden") and hasClickAction()).performClick()
-        waitText("ODER MIT PASSWORT")
+        waitText("Oder mit Passwort")
         val fields = screen.onAllNodes(hasSetTextAction())
         fields[0].performTextClearance()
         fields[0].performTextInput(mock)

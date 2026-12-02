@@ -11,6 +11,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import dev.jellycloud.player.core.Accent
 
@@ -114,8 +115,46 @@ fun systemIncreasedContrast(context: Context): Boolean {
 }
 
 /**
+ * Farbrollen von Material 3 aus einem Design: Primaerfarbe ist die Akzentfarbe, die tonalen Flaechen (Container) sind sie, auf den Hintergrund
+ * gemischt; die Flaechenstufen sind die vier Flaechen des Designs. Damit tragen die Bedienelemente von Android (Knoepfe, Schalter, Menues, Dialoge,
+ * Einstellungen) die Farben von Jellycloud (Plan 8, M1).
+ */
+fun materialColors(colors: JcTheme): androidx.compose.material3.ColorScheme {
+    fun mix(a: Color, b: Color, share: Float) = androidx.compose.ui.graphics.lerp(a, b, share)
+    fun contrast(a: Color, b: Color): Float {
+        val la = a.luminance()
+        val lb = b.luminance()
+        return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+    }
+    val white = Color.White
+    // Primaerfarbe ist die Akzentschrift (mindestens 4,5:1 zum Hintergrund): Material nimmt sie auch als Schrift und Markierung auf dunklen Flaechen
+    // (Textknoepfe, Auswahlpunkte, Feldrand); wie im dunklen Schema von Material ein heller Ton, Schrift darauf die besser lesbare von Dunkel und Weiss
+    val primary = colors.accentFg
+    val dark = Color(0xff12131a)
+    val onPrimary = if (contrast(dark, primary) >= contrast(white, primary)) dark else white
+    return darkColorScheme(
+        primary = primary, onPrimary = onPrimary,
+        // Tonale Flaechen: die Akzentfarbe tief in den Hintergrund gemischt, Schrift darauf ein heller Ton von ihr
+        primaryContainer = mix(colors.accent, colors.bg, 0.62f), onPrimaryContainer = mix(colors.accent, white, 0.8f),
+        secondary = colors.accentFg, onSecondary = colors.bg,
+        secondaryContainer = mix(colors.accent, colors.surface2, 0.8f), onSecondaryContainer = colors.text,
+        tertiary = colors.accentFg, onTertiary = colors.bg,
+        tertiaryContainer = mix(colors.accent, colors.surface2, 0.7f), onTertiaryContainer = colors.text,
+        background = colors.bg, onBackground = colors.text,
+        surface = colors.bg, onSurface = colors.text, surfaceVariant = colors.surface2, onSurfaceVariant = colors.muted,
+        surfaceTint = colors.accent, surfaceDim = colors.bg, surfaceBright = colors.surface3,
+        surfaceContainerLowest = colors.bg, surfaceContainerLow = colors.surface, surfaceContainer = colors.surface,
+        surfaceContainerHigh = colors.surface2, surfaceContainerHighest = colors.surface3,
+        // Rand von Feldern und umrandeten Knoepfen: deutlich sichtbar (gedaempfte Schrift), feine Linien heller als der Grund
+        outline = colors.faint, outlineVariant = colors.line2,
+        error = JcTheme.Danger, onError = colors.bg, errorContainer = mix(JcTheme.Danger, colors.bg, 0.78f), onErrorContainer = mix(JcTheme.Danger, white, 0.55f),
+        inverseSurface = colors.text, inverseOnSurface = colors.bg, inversePrimary = colors.accent, scrim = Color.Black,
+    )
+}
+
+/**
  * Wurzel der Gestaltung: stellt das Design (`LocalTheme`), die Masse (`LocalLayout`), Bewegung (`LocalMotionReduced`) bereit und gibt den
- * Bausteinen des Systems (Textfelder, Auswahllisten, Ladekreis) ein passendes dunkles Farbschema.
+ * Bausteinen von Material 3 (Knoepfe, Schalter, Felder, Menues, Dialoge) das Farbschema und die Schriftrollen von Android.
  */
 @Composable
 fun JellycloudTheme(
@@ -130,16 +169,7 @@ fun JellycloudTheme(
     val reduced = motionReduced ?: remember(context) { systemMotionReduced(context) }
     val colors = remember(theme, accentHex, contrast) { JcTheme.make(theme, accentHex, contrast) }
     val layout = rememberLayout()
-    val scheme = remember(colors) {
-        darkColorScheme(
-            primary = colors.accent, onPrimary = colors.ink, secondary = colors.accent, onSecondary = colors.ink,
-            background = colors.bg, onBackground = colors.text, surface = colors.surface, onSurface = colors.text,
-            surfaceVariant = colors.surface2, onSurfaceVariant = colors.muted, surfaceContainer = colors.surface,
-            surfaceContainerHigh = colors.surface2, surfaceContainerHighest = colors.surface3, surfaceContainerLow = colors.surface,
-            surfaceContainerLowest = colors.bg, outline = colors.line2, outlineVariant = colors.line, error = JcTheme.Danger,
-            onError = Color.White, inverseSurface = colors.text, inverseOnSurface = colors.bg,
-        )
-    }
+    val scheme = remember(colors) { materialColors(colors) }
     CompositionLocalProvider(LocalTheme provides colors, LocalLayout provides layout, LocalMotionReduced provides reduced) {
         MaterialTheme(colorScheme = scheme, typography = JcType.material) { content() }
     }

@@ -47,7 +47,8 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Libraries
-import dev.jellycloud.player.design.GlassIconButton
+import dev.jellycloud.player.design.BackArrowButton
+import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
@@ -229,7 +230,7 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
             .padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (pushed) GlassIconButton(JcIcons.ChevronLeft, "Zurück", { nav.pop() }, size = 42.dp, iconSize = 21.dp)
+        if (pushed) BackArrowButton({ nav.pop() })
         Column(Modifier.weight(1f)) {
             Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() })
@@ -243,20 +244,18 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
 /** Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter). `active`: eine Auswahl weicht vom Standard ab. */
 @Composable
 private fun MenuButton(icon: ImageVector, label: String, active: Boolean = false, onOpen: () -> Unit = {}, items: @Composable (close: () -> Unit) -> Unit) {
-    val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     Box {
-        GlassIconButton(icon, label, { onOpen(); open = true }, size = 42.dp, iconSize = 20.dp, selected = active)
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(22.dp), containerColor = theme.surface2) { items { open = false } }
+        PlainIconButton(icon, label, { onOpen(); open = true }, selected = active)
+        DropdownMenu(open, { open = false }) { items { open = false } }
     }
 }
 
 @Composable
 private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) {
-    val theme = LocalTheme.current
     DropdownMenuItem(
-        text = { Text(title, style = JcType.body, color = theme.text, maxLines = 1) },
-        trailingIcon = { if (checked) Icon(JcIcons.Check, null, tint = theme.text, modifier = Modifier.size(18.dp)) },
+        text = { Text(title, maxLines = 1) },
+        trailingIcon = { if (checked) Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) },
         onClick = onClick,
     )
 }

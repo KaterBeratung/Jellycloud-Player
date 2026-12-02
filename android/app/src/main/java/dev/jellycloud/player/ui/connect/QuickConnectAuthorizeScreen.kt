@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.connect
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +48,6 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
-import dev.jellycloud.player.design.glass
 import kotlinx.coroutines.launch
 
 /**
@@ -70,7 +70,7 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
     DisposableEffect(authorizer) { onDispose { authorizer.close() } }
     LaunchedEffect(view.phase) { if (view.phase == QuickConnect.Phase.READY) runCatching { input.requestFocus() } }
     Column(
-        modifier.widthIn(max = 480.dp).fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(18.dp),
+        modifier.widthIn(max = 480.dp).fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {

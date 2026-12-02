@@ -30,7 +30,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import dev.jellycloud.player.design.BackArrowButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -184,18 +187,20 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composab
     }
 }
 
-/** Kopf einer Unterseite: Zurueck links, Titel daneben, rechts auf Wunsch ein Knopf (etwa "Mehr"). */
+/**
+ * Kopf einer Unterseite wie die obere Leiste von Android: Zurueck-Pfeil links, Titel daneben, rechts auf Wunsch ein Knopf (etwa "Mehr"). 64 hoch,
+ * der Pfeil steht 4 vom Rand (seine Beruehrflaeche fuellt den Rest bis zum Seitenrand).
+ */
 @Composable
 fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
     val theme = LocalTheme.current
-    val layout = LocalLayout.current
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-            .padding(start = layout.pad - 4.dp, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .height(64.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        dev.jellycloud.player.design.GlassIconButton(JcIcons.ChevronLeft, "Zurück", onBack, size = 42.dp, iconSize = 21.dp)
-        Text(title, style = JcType.title2, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        BackArrowButton(onBack)
+        Text(title, style = MaterialTheme.typography.titleLarge, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).semantics { heading() })
         trailing?.invoke()
     }
@@ -246,9 +251,10 @@ fun ProfileButton(inTopBar: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     Box {
+        // Das Profilbild selbst ist der Knopf (wie die Profilbilder oben rechts in den Apps von Android), mit Welle beim Tippen
         Box(
-            Modifier.size(if (inTopBar) 40.dp else 46.dp).pressFeedback(interaction).clip(CircleShape).glass(CircleShape)
-                .clickable(interaction, null, role = Role.Button, onClickLabel = "Profil") { open = true }
+            Modifier.size(if (inTopBar) 40.dp else 48.dp).pressFeedback(interaction, scale = 1f, fade = false).clip(CircleShape)
+                .clickable(interaction, ripple(), role = Role.Button, onClickLabel = "Profil") { open = true }
                 .semantics {
                     contentDescription = "Profil: ${account?.displayName.orEmpty()}" +
                         if (notices.notice > 0) ", ${notices.notice} ${if (notices.notice == 1) "neue Mitteilung" else "neue Mitteilungen"}" else ""
@@ -260,22 +266,21 @@ fun ProfileButton(inTopBar: Boolean = false) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
                 .background(JcTheme.Badge, CircleShape))
         }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(24.dp), containerColor = theme.surface2,
-            modifier = Modifier.widthIn(min = 260.dp)) {
+        DropdownMenu(open, { open = false }, modifier = Modifier.widthIn(min = 260.dp)) {
             saved.forEach { a ->
                 DropdownMenuItem(
                     text = {
                         Column {
-                            Text(a.displayName, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1)
-                            Text(a.serverName, style = JcType.footnote, color = theme.muted, maxLines = 1)
+                            Text(a.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(a.serverName, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1)
                         }
                     },
                     leadingIcon = { Avatar(a, 32.dp) },
-                    trailingIcon = { if (a.id == account?.id) Icon(JcIcons.Check, null, tint = theme.text, modifier = Modifier.size(20.dp)) },
+                    trailingIcon = { if (a.id == account?.id) Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) },
                     onClick = { open = false; model.switchAccount(a) },
                 )
             }
-            HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)
             if (notices.active) {
                 MenuRow("Mitteilungen", JcIcons.Bell, detail = if (notices.notice > 0) "${notices.notice} neue" else null) {
@@ -285,24 +290,28 @@ fun ProfileButton(inTopBar: Boolean = false) {
             MenuRow("Profil hinzufügen", JcIcons.Plus) { open = false; model.beginAddAccount() }
             MenuRow("Quick Connect", JcIcons.QuickConnect) { open = false; nav.push(Page.QuickConnectAuthorize) }
             MenuRow("Einstellungen", JcIcons.Settings) { open = false; nav.push(Page.Settings) }
-            HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             MenuRow("Abmelden", JcIcons.Logout, danger = true) { open = false; model.signOut() }
         }
     }
 }
 
+/** Eintrag eines Menues von Material: Symbol vorn, Titel, auf Wunsch eine Angabe darunter; `danger` (Abmelden) in Rot. */
 @Composable
 private fun MenuRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, detail: String? = null, onClick: () -> Unit) {
     val theme = LocalTheme.current
-    val color = if (danger) JcTheme.Danger else theme.text
+    val error = MaterialTheme.colorScheme.error
     DropdownMenuItem(
         text = {
             Column {
-                Text(title, style = JcType.body, color = color)
-                if (detail != null) Text(detail, style = JcType.footnote, color = theme.muted)
+                Text(title, color = if (danger) error else androidx.compose.ui.graphics.Color.Unspecified)
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = theme.muted)
             }
         },
-        leadingIcon = { Icon(icon, null, tint = if (danger) color else theme.muted, modifier = Modifier.size(21.dp)) },
+        leadingIcon = {
+            // Ohne eigene Farbe die des Menues (LocalContentColor); Color.Unspecified hiesse hier "ungefaerbt" (schwarz)
+            if (danger) Icon(icon, null, tint = error, modifier = Modifier.size(24.dp)) else Icon(icon, null, modifier = Modifier.size(24.dp))
+        },
         onClick = onClick,
     )
 }

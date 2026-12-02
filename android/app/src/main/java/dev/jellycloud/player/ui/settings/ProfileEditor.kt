@@ -41,7 +41,6 @@ import kotlinx.coroutines.launch
 /** Ein Profil bearbeiten: eigener Name, Serveradresse, wechseln, entfernen (Vorlage: ProfileEditor.swift der Apple-App). */
 @Composable
 fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    val theme = LocalTheme.current
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
     var id by rememberSaveable { mutableStateOf(accountId) }
@@ -74,27 +73,25 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
             }
         }
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        FieldLabel("PROFIL")
-        Column(Modifier.fillMaxWidth().contentCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CapsuleField(alias, { alias = it; done = false }, "Name (leer: ${account.userName})", label = "Name des Profils",
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
-            CapsuleField(address, { address = it; done = false }, "Serveradresse", label = "Serveradresse",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-                keyboardActions = KeyboardActions(onDone = { save() }))
-            ReadOnly("Server", account.serverName)
-            ReadOnly("Benutzer", account.userName)
-            error?.let { ErrorText(it) }
-            PrimaryButton(if (done && !changed) "Gespeichert" else "Speichern", save, enabled = changed && !busy, busy = busy, glow = false)
+    // Wie ein Formular von Android: Felder auf der Seite, darunter der Knopf; Angaben, die sich nicht aendern lassen, als Gruppe
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle("Profil")
+        CapsuleField(alias, { alias = it; done = false }, "Name (leer: ${account.userName})", label = "Name des Profils",
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
+        CapsuleField(address, { address = it; done = false }, "Serveradresse", label = "Serveradresse",
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { save() }))
+        error?.let { ErrorText(it) }
+        PrimaryButton(if (done && !changed) "Gespeichert" else "Speichern", save, enabled = changed && !busy, busy = busy)
+        SectionNote("Der Name gilt nur auf diesem Gerät. Bei einer neuen Serveradresse prüft die App, ob dort derselbe Server antwortet und das Profil angemeldet bleibt.")
+        SettingsGroup {
+            InfoRow("Server", account.serverName)
+            RowDivider()
+            InfoRow("Benutzer", account.userName)
         }
-        Text("Der Name gilt nur auf diesem Gerät. Bei einer neuen Serveradresse prüft die App, ob dort derselbe Server antwortet und das Profil angemeldet bleibt.",
-            style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
-        Column(Modifier.fillMaxWidth().contentCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!isActive) SecondaryButton("Zu diesem Profil wechseln", { model.switchAccount(account); onClose() }, fullWidth = true, icon = JcIcons.Swap)
-            SecondaryButton("Profil entfernen", { confirmRemove = true }, fullWidth = true, danger = true, icon = JcIcons.Trash)
-        }
-        Text("Entfernen löscht das Profil von diesem Gerät und meldet es auf dem Server ab. Dein Konto auf dem Server bleibt bestehen.",
-            style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 6.dp))
+        if (!isActive) SecondaryButton("Zu diesem Profil wechseln", { model.switchAccount(account); onClose() }, fullWidth = true, icon = JcIcons.Swap)
+        SecondaryButton("Profil entfernen", { confirmRemove = true }, fullWidth = true, danger = true, icon = JcIcons.Trash)
+        SectionNote("Entfernen löscht das Profil von diesem Gerät und meldet es auf dem Server ab. Dein Konto auf dem Server bleibt bestehen.")
     }
     if (confirmRemove) {
         AlertDialog(
@@ -106,16 +103,6 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
             },
             confirmButton = { TextButton("Entfernen", { confirmRemove = false; model.removeAccount(account); onClose() }, color = JcTheme.Danger) },
             dismissButton = { TextButton("Abbrechen", { confirmRemove = false }) },
-            containerColor = theme.surface2, titleContentColor = theme.text, textContentColor = theme.muted,
         )
-    }
-}
-
-@Composable
-private fun ReadOnly(label: String, value: String) {
-    val theme = LocalTheme.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = JcType.body, color = theme.muted, modifier = Modifier.weight(1f))
-        Text(value, style = JcType.body.copy(fontWeight = FontWeight.Medium), color = theme.text, maxLines = 1)
     }
 }
