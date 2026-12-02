@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -143,7 +143,7 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         PlainIconButton(JcIcons.More, "Mehr", { open = true }, enabled = enabled)
-        DropdownMenu(open, { open = false }) {
+        AppMenu(open, { open = false }, title = "Mitteilungen") {
             MenuItem("Alle gelesen", JcIcons.EnvelopeOpen, enabled = anyUnread) { open = false; model.notifications.markAllRead() }
             MenuItem("Alle entfernen", JcIcons.Trash, danger = true) { open = false; model.notifications.removeAll() }
         }
@@ -151,16 +151,8 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
 }
 
 @Composable
-private fun MenuItem(title: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
-    // Farben des Menues von Material (auch gesperrt); zerstoererisch in Rot
-    val colors = if (danger) androidx.compose.material3.MenuDefaults.itemColors(textColor = JcTheme.Danger, leadingIconColor = JcTheme.Danger)
-    else androidx.compose.material3.MenuDefaults.itemColors()
-    DropdownMenuItem(
-        text = { Text(title) },
-        leadingIcon = { Icon(icon, null, modifier = Modifier.size(24.dp)) },
-        onClick = onClick, enabled = enabled, colors = colors,
-    )
-}
+private fun MenuItem(title: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) =
+    AppMenuItem(title, onClick, icon, danger = danger, enabled = enabled)
 
 /** Eine Mitteilung als Karte. Wischen nach links entfernt, nach rechts schaltet gelesen/ungelesen um und gleitet zurueck. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -232,7 +224,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
                     }
                 }
             }
-            DropdownMenu(menu, { menu = false }) {
+            AppMenu(menu, { menu = false }, title = headline) {
                 MenuItem(toggleLabel, if (n.read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
                 MenuItem("Entfernen", JcIcons.Trash, danger = true) { menu = false; remove() }
             }

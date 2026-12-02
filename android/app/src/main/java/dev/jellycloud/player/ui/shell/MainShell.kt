@@ -1,6 +1,11 @@
 package dev.jellycloud.player.ui.shell
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +33,7 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
 import dev.jellycloud.player.ui.seerr.SeerrOpening
@@ -61,8 +67,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     val tv = LocalLayout.current.isTV
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val frame = TabBarFrame.of(navBottom)
-    // Fernseher: die Leiste steht oben; unten bleibt der Sicherheitsrand des Bildes (Overscan, 5 %)
-    val insets = if (tv) ChromeInsets(bottom = 27.dp, side = LocalLayout.current.pad, top = TV_CONTENT_TOP) else ChromeInsets(bottom = frame.top, side = frame.side)
+    // Fernseher: die Leiste steht oben, nur auf der ersten Seite eines Reiters; Unterseiten beginnen am Sicherheitsrand des Bildes (Overscan, 5 %),
+    // unten bleibt er ebenso frei
+    val pad = LocalLayout.current.pad
+    val insets = if (tv) ChromeInsets(bottom = 27.dp, side = pad, top = TV_CONTENT_TOP) else ChromeInsets(bottom = frame.top, side = frame.side)
+    val subInsets = if (tv) ChromeInsets(bottom = 27.dp, side = pad, top = TV_SAFE_TOP) else insets
     val backdrop = rememberBackdrop()
     val firstFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
@@ -87,13 +96,21 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
         Box(Modifier.fillMaxSize()) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) { StackHost(nav, page) }
+            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                StackHost(nav) { entry ->
+                    CompositionLocalProvider(LocalChromeInsets provides if (entry.page is Page.Root) insets else subInsets) { page(entry) }
+                }
+            }
             // Zahl am Reiter Anfragen: wartende Anfragen fuer Verwalter (Apple Build 98)
             val pending by model.seerr.pending.collectAsState()
             val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
             if (tv) {
-                // Wie auf Apple TV ohne Flaeche hinter der Leiste: der Inhalt laeuft bis zum oberen Rand unter ihr Glas
-                TvTopBar(nav, backdrop, firstFocus, Modifier.align(Alignment.TopCenter), badges)
+                // Nur auf der ersten Seite eines Reiters (Google TV): Unterseiten haben das ganze Bild, Zurueck ist die Taste der Fernbedienung
+                AnimatedVisibility(nav.top.page is Page.Root, Modifier.align(Alignment.TopCenter),
+                    enter = fadeIn(Motion.fade()) + slideInVertically(Motion.fade()) { -it / 3 },
+                    exit = fadeOut(Motion.fade()) + slideOutVertically(Motion.fade()) { -it / 3 }) {
+                    TvTopBar(nav, firstFocus, badges = badges)
+                }
             } else {
                 TopVeil(Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)

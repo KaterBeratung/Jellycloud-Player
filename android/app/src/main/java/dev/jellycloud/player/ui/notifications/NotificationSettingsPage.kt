@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,6 +44,7 @@ import dev.jellycloud.player.design.JcSwitch
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.settings.RowDivider
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsRow
@@ -204,15 +204,15 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
         title = { Text("Mitteilungen aktivieren?") },
         text = { Text("Jellycloud kann dir als Mitteilung des Systems sagen, wenn sich bei deinen Anfragen etwas tut, solange die App geöffnet ist. Das lässt sich jederzeit unter Einstellungen › Mitteilungen ändern.") },
         confirmButton = {
-            TextButton({
+            TextButton("Aktivieren", {
                 showing = false
                 val p = model.notifications.preferences
                 model.notifications.setPreferences(p.copy(enabled = true, system = true))
                 permission.ask { after ->
                     if (after != Permission.GRANTED) model.notifications.setPreferences(model.notifications.preferences.copy(system = false))
                 }
-            }) { Text("Aktivieren") }
+            })
         },
-        dismissButton = { TextButton({ showing = false }) { Text("Nicht jetzt") } },
+        dismissButton = { TextButton("Nicht jetzt", { showing = false }) },
     )
 }

@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,6 +31,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -49,7 +55,12 @@ import dev.jellycloud.player.design.FieldLabel
 import dev.jellycloud.player.design.JcSwitch
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.design.TvFocus
+import dev.jellycloud.player.design.TvInk
+import dev.jellycloud.player.design.TvPanel
+import dev.jellycloud.player.design.TvPanelItem
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -85,38 +96,60 @@ fun SectionNote(text: String) {
     if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalTheme.current.muted, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
-/** Zeile als Knopf: Welle beim Tippen, mit dem Fokus (Fernbedienung, Tastatur) ein heller Rand. */
+/**
+ * Zeile als Knopf: Welle beim Tippen, mit dem Fokus (Tastatur) ein heller Rand. Fernseher: ohne Welle und Rand, dort zeigt `SettingsLine` den Fokus
+ * als helle Flaeche.
+ */
 @Composable
 internal fun Modifier.rowClick(enabled: Boolean = true, role: Role = Role.Button, label: String? = null, onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
+    if (LocalLayout.current.isTV) return clickable(interaction, null, enabled = enabled, onClickLabel = label, role = role, onClick = onClick)
     return pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape)
         .clickable(interaction, ripple(), enabled = enabled, onClickLabel = label, role = role, onClick = onClick)
 }
 
-/** Grundform einer Zeile: 16 seitlich, mindestens 56 hoch (zweizeilig 72 wie die Listen von Android). */
+/** Schrift einer Zeile, die auf dem Fernseher den Fokus hat (helle Flaeche): dunkel; sonst null (die Farben der Seite). */
+internal val LocalRowInk = compositionLocalOf<Color?> { null }
+
+/**
+ * Grundform einer Zeile: 16 seitlich, mindestens 56 hoch (zweizeilig 72 wie die Listen von Android). Fernseher: hat die Zeile (ihr Knopf in
+ * `modifier`) den Fokus, wird sie weiss mit dunkler Schrift und leicht groesser (Google TV).
+ */
 @Composable
 internal fun SettingsLine(modifier: Modifier = Modifier, twoLine: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    val tv = LocalLayout.current.isTV
+    var focused by remember { mutableStateOf(false) }
+    val lit = tv && focused
+    val scale by animateFloatAsState(if (lit) TvFocus.ROW else 1f, Motion.focus(), label = "rowScale")
+    val fill by animateColorAsState(if (lit) Color.White else Color.Transparent, Motion.focus(), label = "rowFill")
     Row(
-        modifier.fillMaxWidth().heightIn(min = if (twoLine) 72.dp else 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp), content = content,
-    )
+        (if (tv) Modifier.onFocusChanged { focused = it.hasFocus }.graphicsLayer { scaleX = scale; scaleY = scale }.clip(TvRowShape).background(fill)
+        else Modifier)
+            .then(modifier).fillMaxWidth().heightIn(min = if (twoLine) 72.dp else 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) { CompositionLocalProvider(LocalRowInk provides if (lit) TvInk else null) { content() } }
 }
+
+private val TvRowShape = RoundedCornerShape(12.dp)
 
 /** Titel und Kurzbeschreibung einer Zeile in den Rollen der Listen von Android. */
 @Composable
 internal fun RowText(title: String, summary: String?, modifier: Modifier = Modifier, titleColor: Color? = null, emphasis: Boolean = false) {
     val theme = LocalTheme.current
+    val ink = LocalRowInk.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = if (emphasis) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = titleColor ?: theme.text)
-        if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = theme.muted)
+        Text(title, style = if (emphasis) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = ink ?: titleColor ?: theme.text)
+        if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = ink?.copy(alpha = 0.7f) ?: theme.muted)
     }
 }
 
 /** Farbiges Symbol einer Rubrik: Kreis in einem Hauch der Farbe, das Zeichen hell in ihr (wie die Startseite der Einstellungen von Android). */
 @Composable
 fun SettingsIcon(icon: ImageVector, tint: Color) {
+    // Auf der hellen Flaeche des Fokus (Fernseher) das Zeichen dunkler, sonst verschwaende es im hellen Kreis
+    val lit = LocalRowInk.current != null
     Box(Modifier.size(40.dp).background(tint.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = lerp(tint, Color.White, 0.3f), modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = lerp(tint, if (lit) Color.Black else Color.White, if (lit) 0.25f else 0.3f), modifier = Modifier.size(22.dp))
     }
 }
 
@@ -130,7 +163,7 @@ fun CategoryRow(title: String, detail: String, icon: ImageVector, tint: Color, v
         // Grosse Schrift: der Wert steht unter der Beschreibung, sonst bliebe dem Titel zu wenig Breite (er braeche mitten im Wort)
         RowText(title, if (large && value != null) "$detail\n$value" else detail, Modifier.weight(1f), emphasis = true)
         // Der Wert bricht nie ab ("Nicht verbunden"), die Kurzbeschreibung gibt nach
-        if (!large) value?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = theme.muted, maxLines = 1) }
+        if (!large) value?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = LocalRowInk.current?.copy(alpha = 0.7f) ?: theme.muted, maxLines = 1) }
     }
 }
 
@@ -156,9 +189,18 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, on
     }
 }
 
-/** Dialog mit Optionsfeldern (eine Wahl schliesst ihn), wie die Auswahllisten in den Einstellungen von Android. */
+/**
+ * Dialog mit Optionsfeldern (eine Wahl schliesst ihn), wie die Auswahllisten in den Einstellungen von Android. Fernseher: die Tafel am rechten Rand,
+ * der Fokus liegt auf der gewaehlten Zeile.
+ */
 @Composable
 fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T, onDismiss: () -> Unit, onPick: (T) -> Unit) {
+    if (LocalLayout.current.isTV) {
+        TvPanel(title, onDismiss) {
+            options.forEach { (key, label) -> TvPanelItem(label, { onPick(key) }, checked = key == selected, role = Role.RadioButton) }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -187,10 +229,11 @@ fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T,
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null, enabled: Boolean = true) {
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
+    val tv = LocalLayout.current.isTV
     SettingsLine(
         Modifier.alpha(if (enabled) 1f else 0.38f)
-            .pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape)
-            .toggleable(checked, interaction, ripple(), enabled = enabled, role = Role.Switch) {
+            .then(if (tv) Modifier else Modifier.pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape))
+            .toggleable(checked, interaction, if (tv) null else ripple(), enabled = enabled, role = Role.Switch) {
                 haptic.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
             },

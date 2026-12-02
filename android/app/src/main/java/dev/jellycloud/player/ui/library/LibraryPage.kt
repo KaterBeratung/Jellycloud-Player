@@ -19,10 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -179,7 +176,7 @@ private fun LibraryGrid(
             }) { close ->
                 Libraries.Filter.entries.forEach { f -> MenuItem(f.title, store.query.filter == f) { close(); store.change(store.query.copy(filter = f)) } }
                 if (store.genres.isNotEmpty()) {
-                    HorizontalDivider(color = theme.line2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    dev.jellycloud.player.design.AppMenuDivider()
                     MenuItem("Alle Genres", store.query.genre == null) { close(); store.change(store.query.copy(genre = null)) }
                     store.genres.forEach { g -> MenuItem(g, store.query.genre == g) { close(); store.change(store.query.copy(genre = g)) } }
                 }
@@ -227,10 +224,10 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
     val nav = LocalNavigator.current
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-            .padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = if (pushed && !layout.isTV) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (pushed) BackArrowButton({ nav.pop() })
+        if (pushed && !layout.isTV) BackArrowButton({ nav.pop() })
         Column(Modifier.weight(1f)) {
             Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() })
@@ -247,15 +244,9 @@ private fun MenuButton(icon: ImageVector, label: String, active: Boolean = false
     var open by remember { mutableStateOf(false) }
     Box {
         PlainIconButton(icon, label, { onOpen(); open = true }, selected = active)
-        DropdownMenu(open, { open = false }) { items { open = false } }
+        dev.jellycloud.player.design.AppMenu(open, { open = false }, title = label) { items { open = false } }
     }
 }
 
 @Composable
-private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(title, maxLines = 1) },
-        trailingIcon = { if (checked) Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) },
-        onClick = onClick,
-    )
-}
+private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = dev.jellycloud.player.design.AppMenuItem(title, onClick, checked = checked)

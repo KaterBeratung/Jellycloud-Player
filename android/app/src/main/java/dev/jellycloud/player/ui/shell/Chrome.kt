@@ -26,9 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +47,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.coerceIn
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuDivider
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.Backdrop
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -194,6 +195,19 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composab
 @Composable
 fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
     val theme = LocalTheme.current
+    val layout = LocalLayout.current
+    if (layout.isTV) {
+        // Fernseher (Google TV): kein Zurueck-Pfeil (die Taste der Fernbedienung), der Titel gross am Rand der Seite
+        Row(
+            modifier.fillMaxWidth().padding(top = LocalChromeInsets.current.top).heightIn(min = 56.dp).padding(horizontal = layout.pad),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).semantics { heading() })
+            trailing?.invoke()
+        }
+        return
+    }
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
             .height(64.dp).padding(horizontal = 4.dp),
@@ -266,54 +280,25 @@ fun ProfileButton(inTopBar: Boolean = false) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
                 .background(JcTheme.Badge, CircleShape))
         }
-        DropdownMenu(open, { open = false }, modifier = Modifier.widthIn(min = 260.dp)) {
+        // Handy: Menue am Profilbild; Fernseher: Tafel am rechten Rand
+        AppMenu(open, { open = false }, title = "Profil", modifier = Modifier.widthIn(min = 260.dp)) {
             saved.forEach { a ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(a.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(a.serverName, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1)
-                        }
-                    },
-                    leadingIcon = { Avatar(a, 32.dp) },
-                    trailingIcon = { if (a.id == account?.id) Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) },
-                    onClick = { open = false; model.switchAccount(a) },
-                )
+                AppMenuItem(a.displayName, { open = false; model.switchAccount(a) }, detail = a.serverName, checked = a.id == account?.id,
+                    leading = { Avatar(a, 32.dp) })
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            AppMenuDivider()
             // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)
             if (notices.active) {
-                MenuRow("Mitteilungen", JcIcons.Bell, detail = if (notices.notice > 0) "${notices.notice} neue" else null) {
-                    open = false; nav.push(Page.Notifications)
-                }
+                AppMenuItem("Mitteilungen", { open = false; nav.push(Page.Notifications) }, JcIcons.Bell,
+                    detail = if (notices.notice > 0) "${notices.notice} neue" else null)
             }
-            MenuRow("Profil hinzufügen", JcIcons.Plus) { open = false; model.beginAddAccount() }
-            MenuRow("Quick Connect", JcIcons.QuickConnect) { open = false; nav.push(Page.QuickConnectAuthorize) }
-            MenuRow("Einstellungen", JcIcons.Settings) { open = false; nav.push(Page.Settings) }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            MenuRow("Abmelden", JcIcons.Logout, danger = true) { open = false; model.signOut() }
+            AppMenuItem("Profil hinzufügen", { open = false; model.beginAddAccount() }, JcIcons.Plus)
+            AppMenuItem("Quick Connect", { open = false; nav.push(Page.QuickConnectAuthorize) }, JcIcons.QuickConnect)
+            AppMenuItem("Einstellungen", { open = false; nav.push(Page.Settings) }, JcIcons.Settings)
+            AppMenuDivider()
+            AppMenuItem("Abmelden", { open = false; model.signOut() }, JcIcons.Logout, danger = true)
         }
     }
-}
-
-/** Eintrag eines Menues von Material: Symbol vorn, Titel, auf Wunsch eine Angabe darunter; `danger` (Abmelden) in Rot. */
-@Composable
-private fun MenuRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, danger: Boolean = false, detail: String? = null, onClick: () -> Unit) {
-    val theme = LocalTheme.current
-    val error = MaterialTheme.colorScheme.error
-    DropdownMenuItem(
-        text = {
-            Column {
-                Text(title, color = if (danger) error else androidx.compose.ui.graphics.Color.Unspecified)
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = theme.muted)
-            }
-        },
-        leadingIcon = {
-            // Ohne eigene Farbe die des Menues (LocalContentColor); Color.Unspecified hiesse hier "ungefaerbt" (schwarz)
-            if (danger) Icon(icon, null, tint = error, modifier = Modifier.size(24.dp)) else Icon(icon, null, modifier = Modifier.size(24.dp))
-        },
-        onClick = onClick,
-    )
 }
 
 /** Schleier oben: Inhalt, der unter die Statusleiste laeuft, bleibt hinter ihr lesbar. */

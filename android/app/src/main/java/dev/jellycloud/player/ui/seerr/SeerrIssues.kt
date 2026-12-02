@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +58,7 @@ import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.contentCard
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -216,8 +216,8 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Meldung löschen?") }, text = { Text("Die Meldung und ihr Verlauf werden bei Seerr entfernt.") },
-        confirmButton = { TextButton({ confirmDelete = false; act { s -> s.deleteIssue(page.id); nav.pop() } }) { Text("Löschen", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmDelete = false }) { Text("Abbrechen") } },
+        confirmButton = { TextButton("Löschen", { confirmDelete = false; act { s -> s.deleteIssue(page.id); nav.pop() } }, color = JcTheme.Danger) },
+        dismissButton = { TextButton("Abbrechen", { confirmDelete = false }) },
     )
 }
 
@@ -265,6 +265,6 @@ fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
                 } finally { busy = false }
             }
         }, enabled = !busy, busy = busy)
-        dev.jellycloud.player.design.TextButton("Abbrechen", { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
+        TextButton("Abbrechen", { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
     }
 }

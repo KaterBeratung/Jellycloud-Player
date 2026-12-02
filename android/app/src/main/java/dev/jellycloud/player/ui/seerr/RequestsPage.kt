@@ -17,11 +17,8 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +54,7 @@ import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -288,15 +286,13 @@ fun RequestsPage() {
                                             onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
                                             onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },
                                         )
-                                        DropdownMenu(menu, { menu = false }) {
-                                            SeerrRequests.detailLines(r, user?.id).forEach { line ->
-                                                Text(line, style = JcType.footnote, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                                            }
+                                        dev.jellycloud.player.design.AppMenu(menu, { menu = false }, title = m?.title) {
+                                            SeerrRequests.detailLines(r, user?.id).forEach { line -> dev.jellycloud.player.design.AppMenuNote(line) }
                                             actions.filter { it != SeerrRequests.Action.SEASONS && it != SeerrRequests.Action.EDIT }.forEach { a ->
-                                                DropdownMenuItem(text = { if (a.destructive) Text(a.title, color = JcTheme.Danger) else Text(a.title) }, onClick = {
+                                                dev.jellycloud.player.design.AppMenuItem(a.title, {
                                                     menu = false
                                                     if (a.destructive || a.confirmed) confirm = r to a else scope.launch { perform(r, a) }
-                                                })
+                                                }, danger = a.destructive)
                                             }
                                         }
                                     }
@@ -325,8 +321,8 @@ fun RequestsPage() {
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(question) }, text = { Text(text) },
-            confirmButton = { TextButton({ confirm = null; scope.launch { perform(r, a) } }) { Text(a.title, color = if (a.destructive) JcTheme.Danger else theme.text) } },
-            dismissButton = { TextButton({ confirm = null }) { Text("Abbrechen") } },
+            confirmButton = { TextButton(a.title, { confirm = null; scope.launch { perform(r, a) } }, color = if (a.destructive) JcTheme.Danger else null) },
+            dismissButton = { TextButton("Abbrechen", { confirm = null }) },
         )
     }
 }

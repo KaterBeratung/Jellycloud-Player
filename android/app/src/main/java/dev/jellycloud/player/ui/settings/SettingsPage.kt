@@ -23,6 +23,7 @@ import dev.jellycloud.player.BuildConfig
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -79,17 +80,24 @@ fun SettingsPage() {
     }
 }
 
-/** Gruppe von Zeilen wie in den Einstellungen von Android: Flaeche mit grossen runden Ecken, Zeilen durch schmale Fugen getrennt (`RowDivider`). */
+/**
+ * Gruppe von Zeilen wie in den Einstellungen von Android: Flaeche mit grossen runden Ecken, Zeilen durch schmale Fugen getrennt (`RowDivider`).
+ * Fernseher: eine Liste einzelner Zeilen ohne Flaeche (wie die Einstellungen von Google TV); nichts beschneidet die vergroesserte Zeile im Fokus.
+ */
 @Composable
 fun SettingsGroup(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(GroupShape).background(MaterialTheme.colorScheme.surfaceContainer), content = { content() })
+    if (LocalLayout.current.isTV) Column(Modifier.fillMaxWidth(), content = { content() })
+    else Column(Modifier.fillMaxWidth().clip(GroupShape).background(MaterialTheme.colorScheme.surfaceContainer), content = { content() })
 }
 
 private val GroupShape = RoundedCornerShape(24.dp)
 
-/** Fuge zwischen zwei Zeilen einer Gruppe: 2 dp in der Farbe der Seite. */
+/** Fuge zwischen zwei Zeilen einer Gruppe: 2 dp in der Farbe der Seite (Fernseher: nur Abstand). */
 @Composable
-fun RowDivider() = Spacer(Modifier.fillMaxWidth().height(2.dp).background(LocalTheme.current.bg))
+fun RowDivider() {
+    if (LocalLayout.current.isTV) Spacer(Modifier.height(2.dp))
+    else Spacer(Modifier.fillMaxWidth().height(2.dp).background(LocalTheme.current.bg))
+}
 
 /** Eine Zeile der Einstellungen: Symbol oder Bild vorn, Titel und Untertitel; `danger` (Abmelden) in Rot. */
 @Composable
@@ -108,7 +116,7 @@ fun SettingsRow(
         if (leading != null || icon != null) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             when {
                 leading != null -> leading()
-                icon != null -> Icon(icon, null, tint = color ?: theme.muted, modifier = Modifier.size(24.dp))
+                icon != null -> Icon(icon, null, tint = LocalRowInk.current ?: color ?: theme.muted, modifier = Modifier.size(24.dp))
             }
         }
         RowText(title, subtitle, Modifier.weight(1f), titleColor = color)

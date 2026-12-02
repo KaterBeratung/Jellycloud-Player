@@ -1,12 +1,6 @@
 package dev.jellycloud.player.ui.detail
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,17 +8,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.JcType
-import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
 import kotlinx.coroutines.CancellationException
@@ -49,7 +41,6 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val play = LocalPlayItem.current
-    val theme = LocalTheme.current
     val client by model.client.collectAsState()
     val scope = rememberCoroutineScope()
     val playable = item.isMovie || item.isEpisode || item.type == "Video"
@@ -62,7 +53,7 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
             try { work(c); model.itemStateChanged(item.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
     }
-    DropdownMenu(expanded, onDismiss) {
+    AppMenu(expanded, onDismiss, title = item.name) {
         if (playable || item.isSeries) Row(if (item.resumeSeconds != null) "Fortsetzen" else "Abspielen", JcIcons.Play) { onDismiss(); play(PlayRequest(item)) }
         if (playable && item.resumeSeconds != null) {
             Row("Von vorn", JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
@@ -80,11 +71,4 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun Row(title: String, icon: ImageVector, onClick: () -> Unit) {
-    val theme = LocalTheme.current
-    DropdownMenuItem(
-        text = { Text(title) },
-        leadingIcon = { Icon(icon, null, modifier = Modifier.size(24.dp)) },
-        onClick = onClick,
-    )
-}
+private fun Row(title: String, icon: ImageVector, onClick: () -> Unit) = AppMenuItem(title, onClick, icon)

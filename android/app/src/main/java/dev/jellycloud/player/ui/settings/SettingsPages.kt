@@ -18,7 +18,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +52,7 @@ import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.ui.shell.Avatar
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -102,8 +102,8 @@ fun AccountSettingsPage() {
         onDismissRequest = { confirmSignOut = false },
         title = { Text("Abmelden?") },
         text = { Text("„${active?.displayName.orEmpty()}“ wird auf diesem Gerät abgemeldet. Gemerkte Stellen, Favoriten und Gesehenes bleiben auf dem Server.") },
-        confirmButton = { TextButton({ confirmSignOut = false; model.signOut() }) { Text("Abmelden", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmSignOut = false }) { Text("Abbrechen") } },
+        confirmButton = { TextButton("Abmelden", { confirmSignOut = false; model.signOut() }, color = JcTheme.Danger) },
+        dismissButton = { TextButton("Abbrechen", { confirmSignOut = false }) },
     )
 }
 

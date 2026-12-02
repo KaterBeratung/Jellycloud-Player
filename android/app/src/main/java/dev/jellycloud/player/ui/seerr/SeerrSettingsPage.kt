@@ -17,7 +17,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +52,7 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
+import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.notifications.SystemNotificationOffer
 import dev.jellycloud.player.ui.settings.RowDivider
 import dev.jellycloud.player.ui.settings.SectionTitle
@@ -197,8 +197,8 @@ fun SeerrSettingsPage() {
         title = { Text("Seerr trennen?") },
         text = { Text("Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. " +
             "Die bisherigen Mitteilungen gehen mit.") },
-        confirmButton = { TextButton({ confirmDisconnect = false; model.seerr.disconnect() }) { Text("Trennen", color = JcTheme.Danger) } },
-        dismissButton = { TextButton({ confirmDisconnect = false }) { Text("Abbrechen") } },
+        confirmButton = { TextButton("Trennen", { confirmDisconnect = false; model.seerr.disconnect() }, color = JcTheme.Danger) },
+        dismissButton = { TextButton("Abbrechen", { confirmDisconnect = false }) },
     )
     SystemNotificationOffer(offer) { offer = false }
 }

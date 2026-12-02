@@ -126,9 +126,10 @@ private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: 
         Modifier.rowClick(label = "Farbe wählen") { open = true }
             .semantics(mergeDescendants = true) { stateDescription = if (chosen) "${Glow.hex(current)}, gewählt" else Glow.hex(current) },
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
+        val ink = LocalRowInk.current
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = ink ?: theme.text, modifier = Modifier.weight(1f))
         Box(Modifier.size(32.dp).background(rgbColor(current), CircleShape)
-            .then(if (chosen) Modifier.border(2.dp, theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
+            .then(if (chosen) Modifier.border(2.dp, ink ?: theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
     }
     if (open) ColorPickerSheet(title, current, onClose = { open = false }) { hex -> open = false; if (hex != Glow.hex(current) || !chosen) pick(hex) }
 }

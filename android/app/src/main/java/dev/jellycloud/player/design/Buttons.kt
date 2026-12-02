@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +51,10 @@ fun PrimaryButton(
     busy: Boolean = false,
     icon: ImageVector? = null,
 ) {
+    if (LocalLayout.current.isTV) {
+        TvButton(text, icon, onClick, modifier.primaryFocus(), enabled && !busy, busy, danger = false)
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.Button(
         onClick = onClick,
@@ -72,6 +77,10 @@ fun SecondaryButton(
     danger: Boolean = false,
     icon: ImageVector? = null,
 ) {
+    if (LocalLayout.current.isTV) {
+        TvButton(text, icon, onClick, modifier, enabled && !busy, busy, danger)
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.FilledTonalButton(
@@ -86,6 +95,35 @@ fun SecondaryButton(
 }
 
 private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
+
+/** Hoehe der Knoepfe auf dem Fernseher (Google TV: 40, Kapsel); nie ueber die ganze Breite. */
+private val TvButtonHeight = 40.dp
+
+/** Knopf auf dem Fernseher: Kapsel mit 10 % Weiss, mit dem Fokus weiss; `danger` in Rot (mit dem Fokus rot gefuellt). */
+@Composable
+private fun TvButton(text: String, icon: ImageVector?, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, busy: Boolean, danger: Boolean) {
+    val theme = LocalTheme.current
+    val scheme = MaterialTheme.colorScheme
+    TvSurface(
+        onClick, modifier.heightIn(min = TvButtonHeight), enabled, CircleShape, TvFocus.BUTTON,
+        container = TvFill, content = if (danger) scheme.error else theme.text,
+        focusContainer = if (danger) scheme.error else Color.White, focusContent = if (danger) scheme.onError else TvInk,
+    ) { ink ->
+        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)
+            else if (icon != null) Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+            Text(text, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Runder Symbolknopf auf dem Fernseher (40): `container` ohne Fokus, mit dem Fokus weiss und etwas groesser als die Kapseln. */
+@Composable
+private fun TvIconButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, container: Color, content: Color) {
+    TvSurface(onClick, modifier.size(TvButtonHeight), enabled, CircleShape, TvFocus.ICON, container, content) { ink ->
+        Icon(icon, contentDescription, tint = ink, modifier = Modifier.size(20.dp))
+    }
+}
 
 /** Gemeinsamer Rahmen: Fokus-Rueckmeldung, volle Breite, Hoehe. */
 private fun Modifier.buttonFrame(interaction: MutableInteractionSource, fullWidth: Boolean): Modifier =
@@ -147,6 +185,11 @@ fun TonalIconButton(
     selected: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
+    if (LocalLayout.current.isTV) {
+        TvIconButton(icon, contentDescription, onClick, modifier, enabled,
+            container = if (selected) scheme.primary else shade ?: TvFill, content = tint ?: if (selected) scheme.onPrimary else LocalTheme.current.text)
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     val container = when {
         selected -> scheme.primary
@@ -180,6 +223,11 @@ fun PlainIconButton(
     tint: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    if (LocalLayout.current.isTV) {
+        TvIconButton(icon, contentDescription, onClick, modifier, enabled,
+            container = if (selected) TvFill else Color.Transparent, content = tint ?: LocalTheme.current.text)
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.IconButton(
         onClick = onClick,
@@ -191,15 +239,17 @@ fun PlainIconButton(
     ) { Icon(icon, contentDescription, Modifier.size(24.dp)) }
 }
 
-/** Zurueck-Pfeil von Android in einer Kopfzeile. */
+/** Zurueck-Pfeil von Android in einer Kopfzeile. Auf dem Fernseher keiner: dort ist Zurueck die Taste der Fernbedienung (Google TV). */
 @Composable
 fun BackArrowButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalLayout.current.isTV) return
     PlainIconButton(JcIcons.ArrowBack, "Zurück", onClick, modifier)
 }
 
-/** Zurueck-Pfeil oben links ueber Bildern (Detailseite, Person): auf dunklem Schleier, auf jedem Bild lesbar. */
+/** Zurueck-Pfeil oben links ueber Bildern (Detailseite, Person): auf dunklem Schleier, auf jedem Bild lesbar. Auf dem Fernseher keiner. */
 @Composable
 fun ImageBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    if (LocalLayout.current.isTV) return
     TonalIconButton(JcIcons.ArrowBack, "Zurück", onClick, modifier, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
 }
 
@@ -207,6 +257,13 @@ fun ImageBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun TextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color? = null, enabled: Boolean = true) {
     val theme = LocalTheme.current
+    if (LocalLayout.current.isTV) {
+        TvSurface(onClick, modifier.heightIn(min = TvButtonHeight), enabled, CircleShape, TvFocus.BUTTON,
+            container = Color.Transparent, content = color ?: theme.accentFg) { ink ->
+            Text(text, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.TextButton(
         onClick = onClick,

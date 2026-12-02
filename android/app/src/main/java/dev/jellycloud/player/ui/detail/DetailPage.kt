@@ -31,8 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -340,18 +338,20 @@ private fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaS
     val audios = source.audios
     val subs = source.subtitles
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }) {
+        if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
             store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
         }
         if (audios.isNotEmpty()) Choice("Ton", audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch",
-            audios.map { "${it.index}" to TrackLabel.menuTitle(it, "Ton", audios) }) { store.audioIndex = it.toIntOrNull() }
+            audios.map { "${it.index}" to TrackLabel.menuTitle(it, "Ton", audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
         Choice("Untertitel", subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus",
-            listOf("-1" to "Aus") + subs.map { "${it.index}" to TrackLabel.menuTitle(it, "Untertitel", subs) }) { store.subtitleIndex = it.toIntOrNull() }
+            listOf("-1" to "Aus") + subs.map { "${it.index}" to TrackLabel.menuTitle(it, "Untertitel", subs) }, subtitleIndex.toString()) {
+            store.subtitleIndex = it.toIntOrNull()
+        }
     }
 }
 
 @Composable
-private fun Choice(label: String, value: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
+private fun Choice(label: String, value: String, options: List<Pair<String, String>>, selected: String?, onPick: (String) -> Unit) {
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -371,9 +371,10 @@ private fun Choice(label: String, value: String, options: List<Pair<String, Stri
             }
             Icon(JcIcons.ChevronDown, null, tint = theme.muted, modifier = Modifier.size(24.dp))
         }
-        DropdownMenu(open, { open = false }) {
+        // Handy: Menue am Feld; Fernseher: Tafel am rechten Rand mit Haken an der aktuellen Spur
+        dev.jellycloud.player.design.AppMenu(open, { open = false }, title = label) {
             options.forEach { (key, title) ->
-                DropdownMenuItem(text = { Text(title) }, onClick = { open = false; onPick(key) })
+                dev.jellycloud.player.design.AppMenuItem(title, { open = false; onPick(key) }, checked = key == selected)
             }
         }
     }
