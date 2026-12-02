@@ -1,6 +1,7 @@
 package dev.jellycloud.player
 
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,6 +10,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -53,6 +58,35 @@ class ShellTest {
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitText("Start")
     }
+
+    /**
+     * Profilmenue, waehrend die Startseite noch laedt: es bleibt offen, wenn ihr Inhalt kommt (vorher baute der Wechsel vom Lade- in den
+     * fertigen Zustand die Kopfzeile neu auf und schloss das Menue; in der vollen Reihe liess das Tests wackeln, die gleich nach der Anmeldung
+     * auf das Profil tippen).
+     */
+    @Test fun profilmenueBleibtOffenWennDieStartseiteFertigLaedt() {
+        debug("delay?lists=hold")
+        try {
+            signIn()
+            screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performClick()
+            waitText("Profil hinzufügen")
+            // Zeichen fuer "geladen": "Neu in ..." (Banner, Reihen) gibt es mit jeder Mediathek, anders als "Weiterschauen", das andere Tests der
+            // Reihe leeren koennen
+            assertTrue("Startseite laedt noch", screen.onAllNodesWithText("Neu in", substring = true).fetchSemanticsNodes().isEmpty())
+        } finally {
+            debug("delay?lists=0")
+        }
+        waitText("Neu in")
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        assertTrue("Profilmenue nach dem Laden noch offen", screen.onAllNodesWithText("Profil hinzufügen").fetchSemanticsNodes().isNotEmpty())
+        // Und es bedient sich weiter
+        screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
+        waitText("Erscheinungsbild")
+    }
+
+    private fun debug(query: String) = OkHttpClient().newCall(
+        Request.Builder().url("${mock.trimEnd('/')}/__debug/$query").post("".toRequestBody()).build()).execute().close()
 
     @Test fun reiterProfilmenueEinstellungenUndZurueck() {
         signIn()

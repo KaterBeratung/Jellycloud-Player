@@ -148,7 +148,8 @@ fun HomeHeaderTrailing() {
 private fun NowPlayingButton() {
     val model = LocalAppModel.current
     val feed by model.handoff.feed.collectAsState()
-    var open by remember { mutableStateOf(false) }
+    // Gehoert zur Seite wie das Profilmenue (`ProfileButton`): die Kopfzeile wird beim Wechsel vom Laden zum Inhalt neu aufgebaut
+    var open by dev.jellycloud.player.ui.shell.retained("nowPlaying") { mutableStateOf(false) }
     val n = feed.streams.size
     if (n > 0 && !LocalLayout.current.isTV) {
         TonalIconButton(JcIcons.PlayCircle, "Läuft gerade, ${if (n == 1) "1 Stream" else "$n Streams"}", { open = true }, size = 46.dp, iconSize = 21.dp)

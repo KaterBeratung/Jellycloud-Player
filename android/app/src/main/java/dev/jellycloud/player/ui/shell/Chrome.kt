@@ -262,7 +262,9 @@ fun ProfileButton(inTopBar: Boolean = false) {
     val account by model.account.collectAsState()
     val saved by model.savedAccounts.collectAsState()
     val notices by model.notifications.state.collectAsState()
-    var open by remember { mutableStateOf(false) }
+    // Offen oder zu gehoert zur Seite, nicht zu dieser Stelle im Aufbau: wechselt die Seite vom Laden zum Inhalt (Startseite, Mediathek), baut sie
+    // ihre Kopfzeile neu auf, und ein eben geoeffnetes Menue schloss sich sonst wieder (ausserhalb einer Seite, obere Leiste des TV: wie remember)
+    var open by retained("profileMenu") { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     Box {
         // Das Profilbild selbst ist der Knopf (wie die Profilbilder oben rechts in den Apps von Android), mit Welle beim Tippen
