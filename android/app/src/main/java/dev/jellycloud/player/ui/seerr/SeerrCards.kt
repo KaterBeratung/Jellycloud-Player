@@ -45,8 +45,10 @@ fun SeerrRow(title: String, results: List<SeerrResult>, modifier: Modifier = Mod
     val layout = LocalLayout.current
     Column(modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, Modifier.padding(horizontal = layout.pad))
-        LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-            items(results, key = { it.key }) { r -> SeerrPosterCard(r, detail = detail(r)) { onOpen(r) } }
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+                items(results, key = { it.key }) { r -> SeerrPosterCard(r, detail = detail(r)) { onOpen(r) } }
+            }
         }
     }
 }

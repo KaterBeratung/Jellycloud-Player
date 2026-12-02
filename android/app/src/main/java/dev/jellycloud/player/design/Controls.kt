@@ -27,9 +27,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,20 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
 /** Auswahl-Chips in einer waagerechten Reihe (Staffeln): die gewaehlte tonal gefuellt mit Haken. */
 @Composable
 fun <T> TabChips(options: List<Pair<T, String>>, selected: T?, onSelect: (T) -> Unit, modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues(0.dp)) {
+    // Fernseher: Reiter wie in der Leiste oben (gewaehlter mit 10 % Weiss, mit dem Fokus weiss mit dunkler Schrift)
+    if (LocalLayout.current.isTV) {
+        val theme = LocalTheme.current
+        Row(modifier.horizontalScroll(rememberScrollState()).padding(contentPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, title) ->
+                val on = value == selected
+                TvSurface({ onSelect(value) }, Modifier.heightIn(min = 36.dp).semantics { this.selected = on }, true, CircleShape, TvFocus.BUTTON,
+                    container = if (on) TvFill else Color.Transparent, content = if (on) theme.text else theme.muted, role = Role.Tab) { ink ->
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
+        return
+    }
     Row(
         modifier.horizontalScroll(rememberScrollState()).padding(contentPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

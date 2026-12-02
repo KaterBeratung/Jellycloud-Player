@@ -1,0 +1,181 @@
+package dev.jellycloud.player.ui.home
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import dev.jellycloud.player.core.Artwork
+import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.Format
+import dev.jellycloud.player.core.MediaTag
+import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrResult
+import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalMotionReduced
+import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.MediaTagRow
+import dev.jellycloud.player.design.RemoteImage
+import dev.jellycloud.player.design.TvBackdrop
+import dev.jellycloud.player.design.TvScroll
+import dev.jellycloud.player.design.snapRow
+import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import kotlinx.coroutines.delay
+
+// Startseite auf dem Fernseher (Plan 8 T2, Vorbild Google TV und Swiftly Player): oben ein Kopfbereich zum Titel mit dem Fokus (Bild oben rechts,
+// links Reihe, Logo oder Titel, Angaben, Handlung), darunter die Reihen; die Reihe mit dem Fokus rueckt an den oberen Rand ihres Bereichs. Ohne Fokus
+// in den Reihen (Fokus in der Leiste oben) zeigt der Kopfbereich die Folien des Banners, alle 8 s die naechste.
+
+/** Was der Kopfbereich zeigt: ein Titel der Mediathek oder von Seerr. */
+@Immutable
+internal data class Spotlight(
+    val key: String,
+    val label: String?,
+    val title: String,
+    val logo: String?,
+    val backdrop: Artwork.Image?,
+    val meta: String,
+    val tags: List<MediaTag>,
+    val overview: String?,
+) {
+    companion object {
+        fun of(item: BaseItem, label: String?, artwork: Artwork?): Spotlight = Spotlight(
+            key = "item-" + item.id,
+            label = label,
+            title = if (item.isEpisode) item.seriesName ?: item.name.orEmpty() else item.name.orEmpty(),
+            logo = artwork?.logo(item, 700)?.url,
+            backdrop = artwork?.backdrop(item, 1280),
+            meta = if (item.isEpisode) listOf(Format.episodeLabel(item), heroMeta(item)).filter { it.isNotEmpty() }.joinToString(" · ") else heroMeta(item),
+            tags = MediaTags.cardTags(item),
+            overview = item.overview?.takeIf { it.isNotBlank() },
+        )
+
+        fun of(result: SeerrResult, label: String?): Spotlight = Spotlight(
+            key = "seerr-" + result.key,
+            label = label,
+            title = result.title,
+            logo = null,
+            backdrop = SeerrClient.imageUrl("w1280", result.backdropPath)?.let { Artwork.Image(it, null) },
+            meta = listOfNotNull(result.year?.toString(), if (result.isMovie) "Film" else "Serie", Format.rating(result.rating).takeIf { it.isNotEmpty() })
+                .joinToString(" · "),
+            tags = emptyList(),
+            overview = result.overview.takeIf { it.isNotBlank() },
+        )
+    }
+}
+
+/** Der Titel mit dem Fokus in den Reihen; null, solange der Fokus nicht in ihnen liegt. */
+internal class SpotlightState {
+    var focused by mutableStateOf<Spotlight?>(null)
+}
+
+/** Hoehe des Kopfbereichs: Reihe, Logo, Angaben und zwei Zeilen Handlung; darunter passt eine Reihe Plakate ganz. */
+private val SpotlightHeight = 156.dp
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun TvHome(store: HomeStore, list: LazyListState) {
+    val layout = LocalLayout.current
+    val artwork = LocalArtwork.current
+    val spotlight = remember { SpotlightState() }
+    val slides = store.slides
+    var slide by remember { mutableIntStateOf(0) }
+    val idle = spotlight.focused == null
+    LaunchedEffect(slides.size, idle) {
+        while (idle && slides.size > 1) {
+            delay(8_000)
+            slide = (slide + 1) % slides.size
+        }
+    }
+    val shown = spotlight.focused
+        ?: slides.getOrNull(slide % slides.size.coerceAtLeast(1))?.let { Spotlight.of(it.item, it.label, artwork) }
+        ?: store.rows.firstOrNull()?.items?.firstOrNull()?.let { Spotlight.of(it, store.rows.first().title, artwork) }
+    Box(Modifier.fillMaxSize()) {
+        TvBackdrop(shown?.backdrop)
+        Column(Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(LocalChromeInsets.current.top))
+            SpotlightInfo(shown, Modifier.padding(horizontal = layout.pad).height(SpotlightHeight).testTag("tvSpotlight"))
+            // Die Reihe mit dem Fokus rueckt selbst nach oben (snapRow); verlaesst der Fokus die Reihen, zeigt der Kopfbereich wieder das Banner
+            CompositionLocalProvider(LocalBringIntoViewSpec provides TvScroll.Manual) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().onFocusChanged { if (!it.hasFocus) spotlight.focused = null }, state = list) {
+                    itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row ->
+                        HomeRowView(row, Modifier.snapRow(list, index), spotlight)
+                    }
+                    item("footer") { Spacer(Modifier.height(27.dp)) }
+                }
+            }
+        }
+    }
+}
+
+/** Reihe, Logo oder Titel, Angaben mit Tags, zwei Zeilen Handlung; blendet beim Wechsel kurz ueber. */
+@Composable
+private fun SpotlightInfo(shown: Spotlight?, modifier: Modifier) {
+    val theme = LocalTheme.current
+    val reduced = LocalMotionReduced.current
+    // Unten ausgerichtet: die Handlung steht immer direkt ueber den Reihen, ob mit oder ohne Namen der Reihe darueber
+    AnimatedContent(shown, modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart, contentKey = { it?.key }, label = "spotlight",
+        transitionSpec = { if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0)) else fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }) { s ->
+        if (s == null) return@AnimatedContent Box(Modifier.fillMaxSize())
+        // wrapContentWidth: AnimatedContent gibt die volle Breite als Mindestbreite weiter, sonst griffe widthIn nicht
+        Column(Modifier.wrapContentWidth(Alignment.Start).widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            s.label?.let { Text(it, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = theme.muted, maxLines = 1) }
+            if (s.logo != null) {
+                Box(Modifier.size(220.dp, 52.dp), contentAlignment = Alignment.CenterStart) {
+                    RemoteImage(s.logo, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, bare = true)
+                }
+            } else {
+                Text(s.title, style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em, lineHeight = 34.sp), color = theme.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (s.meta.isNotEmpty()) Text(s.meta, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = theme.text.copy(alpha = 0.85f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                MediaTagRow(s.tags, limit = 3)
+            }
+            s.overview?.let { Text(it, style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp), color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}

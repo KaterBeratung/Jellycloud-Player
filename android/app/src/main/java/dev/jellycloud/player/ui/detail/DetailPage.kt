@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -159,19 +160,24 @@ fun DetailPage(page: Page.Detail) {
                     store.loadOutlook(model, context, PlaybackPlanner.Request(shown.id, source?.id, audioIndex, subtitleIndex, resume = false))
                 }
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    item("top") { DetailTop(shown, store, source, audio, audioIndex, subtitleIndex) }
+                    // Fernseher: Spuren und Handlung stehen im Kopf, die Folgen als Karten nebeneinander
+                    item("top") {
+                        if (layout.isTV) TvDetailTop(shown, store, sources, source, audio, audioIndex, subtitleIndex)
+                        else DetailTop(shown, store, source, audio, audioIndex, subtitleIndex)
+                    }
                     if (store.detailsReady) {
-                        if ((shown.isMovie || shown.isEpisode) && source != null) item("selectors") {
+                        if (!layout.isTV && (shown.isMovie || shown.isEpisode) && source != null) item("selectors") {
                             Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier.padding(horizontal = layout.pad, vertical = 6.dp))
                         }
-                        item("overview") { Overview(shown, Modifier.padding(horizontal = layout.pad, vertical = 10.dp)) }
+                        if (!layout.isTV) item("overview") { Overview(shown, Modifier.padding(horizontal = layout.pad, vertical = 10.dp)) }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
                             item("seasons") {
                                 TabChips(store.seasons.map { it.id to (it.name ?: "Staffel ${it.indexNumber ?: ""}") }, store.selectedSeason,
                                     { id -> scope.launch { guarded { store.selectSeason(c, id) } } },
                                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), PaddingValues(horizontal = layout.pad))
                             }
-                            itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { _, e -> EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp)) }
+                            if (layout.isTV) item("episodes") { TvEpisodeRow(store.episodes) }
+                            else itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { _, e -> EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp)) }
                         }
                         if (shown.isCollection && store.collection.isNotEmpty()) item("collection") {
                             CardRow("Titel der Kollektion", store.collection)
@@ -205,25 +211,12 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
     val nav = LocalNavigator.current
-    val play = LocalPlayItem.current
-    val model = LocalAppModel.current
-    val client by model.client.collectAsState()
-    val scope = rememberCoroutineScope()
     val height = headerHeight()
     val overlap = if (layout.isTablet) 200.dp else 170.dp
-    val backdropItem = if (shown.isCollection && shown.backdropImageTags.isNullOrEmpty()) store.collection.firstOrNull { !it.backdropImageTags.isNullOrEmpty() } ?: shown else shown
+    val backdropItem = backdropSource(shown, store)
     val backdrop = remember(backdropItem.id) { artwork?.backdrop(backdropItem, 1280) }
     val logo = remember(shown.id) { if (shown.isEpisode) null else artwork?.logo(shown, 700) }
-    // Was "Abspielen" startet
-    var seriesTarget by remember(shown.id) { mutableStateOf<BaseItem?>(null) }
-    LaunchedEffect(shown.id, store.nextUp, client) {
-        if (shown.isSeries) seriesTarget = store.nextUp ?: client?.let { dev.jellycloud.player.core.SeasonChoice.seriesTarget(it, shown.id).episode }
-    }
-    val target: BaseItem? = when {
-        shown.isSeries -> seriesTarget
-        shown.isCollection -> store.collection.firstOrNull { it.userData?.played != true } ?: store.collection.firstOrNull()
-        else -> shown
-    }
+    val target = rememberPlayTarget(shown, store)
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(height)) {
             RemoteImage(backdrop?.url, Modifier.fillMaxSize(), blurHash = backdrop?.blurHash)
@@ -246,57 +239,94 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
             }
             val meta = metaLine(shown)
             if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
-            // Wiedergabe-Tag (Apple DetailView+Header): sein Platz steht schon, bis der Server geantwortet hat; dann blendet es ein
-            val playable = (shown.isMovie || shown.isEpisode) && source != null
-            val outlook = store.outlook
-            val playback = if (playable && !store.outlookFailed) (outlook?.kind?.method ?: "DirectStream") else null
-            val tags = remember(source, audio, playback) { if (source != null) MediaTags.source(source, audio, playback) else MediaTags.cardTags(shown) }
-            if (tags.isNotEmpty() || shown.userData?.played == true) {
-                MediaTagRow(tags, size = TagSize.REGULAR, surface = TagSurface.PAGE, leading = if (shown.userData?.played == true) ({ WatchedChip() }) else null,
-                    modifier = Modifier.padding(vertical = 4.dp), concealed = { it.kind.group == MediaTag.Group.PLAYBACK && outlook == null })
-            }
-            if (shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection) {
-                PrimaryButton(Format.playLabel(target, shown), {
-                    target?.let { t -> play(PlayRequest(t, store.sourceId.takeIf { t.id == shown.id }, audioIndex.takeIf { t.id == shown.id }, subtitleIndex.takeIf { t.id == shown.id })) }
-                }, enabled = target != null, icon = JcIcons.Play)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                val played = shown.userData?.played == true
-                val favorite = shown.userData?.isFavorite == true
-                TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) "Als ungesehen markieren" else "Als gesehen markieren", {
-                    client?.let { c -> scope.launch { runCatching { c.setPlayed(shown.id, !played) }.onSuccess { model.itemStateChanged(shown.id) } } }
-                }, selected = played)
-                TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
-                    client?.let { c -> scope.launch { runCatching { c.setFavorite(shown.id, !favorite) }.onSuccess { model.itemStateChanged(shown.id) } } }
-                }, selected = favorite)
-                // Trailer (YouTube): in der YouTube-App oder im Browser des Geraets, nicht eingebettet (YouTube verweigert eingebettete
-                // Videos in WebViews ohne Herkunft einer Webseite)
-                val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
-                if (trailer != null) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    TonalIconButton(JcIcons.PlayRect, "Trailer", {
-                        runCatching {
-                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$trailer")))
-                        }
-                    })
-                }
-                // Problem melden (Seerr): nur verbunden und mit dem Recht dazu
-                val seerrConnection by model.seerr.connection.collectAsState()
-                val seerrUser by model.seerr.user.collectAsState()
-                var reporting by remember { mutableStateOf(false) }
-                if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
-                    dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
-                    TonalIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
-                }
-                var more by remember { mutableStateOf(false) }
-                Box {
-                    TonalIconButton(JcIcons.More, "Mehr", { more = true })
-                    ItemActionsMenu(shown, more) { more = false }
-                }
-                if (reporting) ReportSheet(shown) { reporting = false }
-            }
+            DetailTags(shown, store, source, audio)
+            if (shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection) PlayButton(shown, target, store, audioIndex, subtitleIndex)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) { ActionButtons(shown) }
         }
     }
+}
+
+/** Wessen Bild oben steht: eine Kollektion ohne eigenes nimmt das des ersten Titels mit einem. */
+internal fun backdropSource(shown: BaseItem, store: DetailStore): BaseItem =
+    if (shown.isCollection && shown.backdropImageTags.isNullOrEmpty()) store.collection.firstOrNull { !it.backdropImageTags.isNullOrEmpty() } ?: shown else shown
+
+/** Tags der Fassung (Aufloesung, HDR, Ton, Wiedergabe), vorn "Gesehen". */
+@Composable
+internal fun DetailTags(shown: BaseItem, store: DetailStore, source: MediaSource?, audio: MediaStream?) {
+    // Wiedergabe-Tag (Apple DetailView+Header): sein Platz steht schon, bis der Server geantwortet hat; dann blendet es ein
+    val playable = (shown.isMovie || shown.isEpisode) && source != null
+    val outlook = store.outlook
+    val playback = if (playable && !store.outlookFailed) (outlook?.kind?.method ?: "DirectStream") else null
+    val tags = remember(source, audio, playback) { if (source != null) MediaTags.source(source, audio, playback) else MediaTags.cardTags(shown) }
+    if (tags.isNotEmpty() || shown.userData?.played == true) {
+        MediaTagRow(tags, size = TagSize.REGULAR, surface = TagSurface.PAGE, leading = if (shown.userData?.played == true) ({ WatchedChip() }) else null,
+            modifier = Modifier.padding(vertical = 4.dp), concealed = { it.kind.group == MediaTag.Group.PLAYBACK && outlook == null })
+    }
+}
+
+/** Was "Abspielen" startet: der Titel selbst, bei Serien die naechste bzw. angefangene Folge, bei Kollektionen der erste ungesehene Titel. */
+@Composable
+internal fun rememberPlayTarget(shown: BaseItem, store: DetailStore): BaseItem? {
+    val client by LocalAppModel.current.client.collectAsState()
+    var seriesTarget by remember(shown.id) { mutableStateOf<BaseItem?>(null) }
+    LaunchedEffect(shown.id, store.nextUp, client) {
+        if (shown.isSeries) seriesTarget = store.nextUp ?: client?.let { dev.jellycloud.player.core.SeasonChoice.seriesTarget(it, shown.id).episode }
+    }
+    return when {
+        shown.isSeries -> seriesTarget
+        shown.isCollection -> store.collection.firstOrNull { it.userData?.played != true } ?: store.collection.firstOrNull()
+        else -> shown
+    }
+}
+
+/** Abspielen bzw. Fortsetzen; beim Titel selbst mit der gewaehlten Fassung und den gewaehlten Spuren. */
+@Composable
+internal fun PlayButton(shown: BaseItem, target: BaseItem?, store: DetailStore, audioIndex: Int?, subtitleIndex: Int) {
+    val play = LocalPlayItem.current
+    PrimaryButton(Format.playLabel(target, shown), {
+        target?.let { t -> play(PlayRequest(t, store.sourceId.takeIf { t.id == shown.id }, audioIndex.takeIf { t.id == shown.id }, subtitleIndex.takeIf { t.id == shown.id })) }
+    }, enabled = target != null, icon = JcIcons.Play)
+}
+
+/** Gesehen, Favorit, Trailer, Problem melden (Seerr), Mehr: die Knoepfe neben bzw. unter "Abspielen" (in einer Reihe des Aufrufers). */
+@Composable
+internal fun ActionButtons(shown: BaseItem) {
+    val model = LocalAppModel.current
+    val client by model.client.collectAsState()
+    val scope = rememberCoroutineScope()
+    val played = shown.userData?.played == true
+    val favorite = shown.userData?.isFavorite == true
+    TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) "Als ungesehen markieren" else "Als gesehen markieren", {
+        client?.let { c -> scope.launch { runCatching { c.setPlayed(shown.id, !played) }.onSuccess { model.itemStateChanged(shown.id) } } }
+    }, selected = played)
+    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
+        client?.let { c -> scope.launch { runCatching { c.setFavorite(shown.id, !favorite) }.onSuccess { model.itemStateChanged(shown.id) } } }
+    }, selected = favorite)
+    // Trailer (YouTube): in der YouTube-App oder im Browser des Geraets, nicht eingebettet (YouTube verweigert eingebettete
+    // Videos in WebViews ohne Herkunft einer Webseite)
+    val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
+    if (trailer != null) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        TonalIconButton(JcIcons.PlayRect, "Trailer", {
+            runCatching {
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$trailer")))
+            }
+        })
+    }
+    // Problem melden (Seerr): nur verbunden und mit dem Recht dazu
+    val seerrConnection by model.seerr.connection.collectAsState()
+    val seerrUser by model.seerr.user.collectAsState()
+    var reporting by remember { mutableStateOf(false) }
+    if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
+        dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
+        TonalIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
+    }
+    var more by remember { mutableStateOf(false) }
+    Box {
+        TonalIconButton(JcIcons.More, "Mehr", { more = true })
+        ItemActionsMenu(shown, more) { more = false }
+    }
+    if (reporting) ReportSheet(shown) { reporting = false }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -314,7 +344,7 @@ private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
 }
 
 /** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung; bei Folgen vorn "S1 · E3". */
-private fun metaLine(item: BaseItem): String = buildList {
+internal fun metaLine(item: BaseItem): String = buildList {
     if (item.isEpisode) Format.episodeNumbers(item).takeIf { it.isNotEmpty() }?.let { add(it) } else item.productionYear?.let { add(it.toString()) }
     item.officialRating?.let { add(it) }
     Format.runtime(item.runtimeSeconds)?.let { add(it) }
@@ -323,7 +353,7 @@ private fun metaLine(item: BaseItem): String = buildList {
 }.joinToString(" · ")
 
 @Composable
-private fun WatchedChip() {
+internal fun WatchedChip() {
     val theme = LocalTheme.current
     Row(Modifier.background(theme.accent, RoundedCornerShape(50)).padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -332,12 +362,13 @@ private fun WatchedChip() {
     }
 }
 
-/** Fassung, Ton und Untertitel: tonale Auswahlfelder mit Menue (Material 3). */
+/** Fassung, Ton und Untertitel: auf dem Handy Auswahlfelder untereinander (Material 3), auf dem Fernseher Knoepfe nebeneinander mit der Tafel. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, store: DetailStore, modifier: Modifier) {
+internal fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, store: DetailStore, modifier: Modifier) {
     val audios = source.audios
     val subs = source.subtitles
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val content: @Composable () -> Unit = {
         if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
             store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
         }
@@ -348,6 +379,8 @@ private fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaS
             store.subtitleIndex = it.toIntOrNull()
         }
     }
+    if (LocalLayout.current.isTV) FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+    else Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
 }
 
 @Composable
@@ -357,8 +390,10 @@ private fun Choice(label: String, value: String, options: List<Pair<String, Stri
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(16.dp)
     Box {
-        // Wie ein gefuelltes Auswahlfeld von Material: Beschriftung klein ueber dem Wert, Pfeil rechts, Welle beim Tippen
-        Row(
+        // Fernseher: Knopf mit Beschriftung und Wert in einer Zeile; Handy: wie ein gefuelltes Auswahlfeld von Material (Beschriftung klein ueber dem
+        // Wert, Pfeil rechts, Welle beim Tippen)
+        if (LocalLayout.current.isTV) dev.jellycloud.player.design.TvChoiceButton(label, value, { open = true })
+        else Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).pressFeedback(interaction, scale = 1f, fade = false, focusShape = shape).clip(shape)
                 .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh)
                 .clickable(interaction, androidx.compose.material3.ripple(), role = Role.Button, onClickLabel = "$label wählen") { open = true }
@@ -444,9 +479,11 @@ private fun CardRow(title: String, items: List<BaseItem>) {
     val nav = LocalNavigator.current
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, Modifier.padding(horizontal = layout.pad))
-        LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-            items(items, key = { it.id }) { item ->
-                WithItemActions(item) { onLong -> PosterCard(item, onLongClick = onLong, onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) }) }
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+                items(items, key = { it.id }) { item ->
+                    WithItemActions(item) { onLong -> PosterCard(item, onLongClick = onLong, onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) }) }
+                }
             }
         }
     }
@@ -462,25 +499,30 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
     val nav = LocalNavigator.current
+    // Alle Karten gleich hoch (Bild, zwei Zeilen Name, eine Zeile Rolle; mit der Schriftgroesse des Systems): sonst gilt eine hoehere Karte
+    // daneben fuer die Fernbedienung als "weiter unten", und nach unten sprang der Fokus seitwaerts in der Reihe
+    val cardHeight = with(LocalDensity.current) { 84.dp + 6.dp + (JcType.caption.lineHeight * 2).toDp() + 6.dp + JcType.caption2.lineHeight.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle("Besetzung", Modifier.padding(horizontal = layout.pad))
-        LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(cast, key = { it.key }) { c ->
-                val interaction = remember { MutableInteractionSource() }
-                val role = PersonRules.roleLabel(c.roles)
-                Column(
-                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
-                        .clickable(interaction, null, enabled = c.libraryId != null, role = Role.Button) { c.libraryId?.let { nav.push(Page.Person(it, c.name)) } }
-                        .semantics(mergeDescendants = true) {},
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val image = remember(c.libraryId) { c.person?.let { artwork?.person(it, 240) } }
-                    Box(Modifier.size(84.dp).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
-                        Text(c.name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
-                        if (image != null) RemoteImage(image.url, Modifier.fillMaxSize(), bare = true)
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(cast, key = { it.key }) { c ->
+                    val interaction = remember { MutableInteractionSource() }
+                    val role = PersonRules.roleLabel(c.roles)
+                    Column(
+                        Modifier.width(96.dp).height(cardHeight).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
+                            .clickable(interaction, null, enabled = c.libraryId != null, role = Role.Button) { c.libraryId?.let { nav.push(Page.Person(it, c.name)) } }
+                            .semantics(mergeDescendants = true) {},
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val image = remember(c.libraryId) { c.person?.let { artwork?.person(it, 240) } }
+                        Box(Modifier.size(84.dp).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
+                            Text(c.name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
+                            if (image != null) RemoteImage(image.url, Modifier.fillMaxSize(), bare = true)
+                        }
+                        Text(c.name, style = JcType.caption.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (role.isNotEmpty()) Text(role, style = JcType.caption2, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(c.name, style = JcType.caption.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (role.isNotEmpty()) Text(role, style = JcType.caption2, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

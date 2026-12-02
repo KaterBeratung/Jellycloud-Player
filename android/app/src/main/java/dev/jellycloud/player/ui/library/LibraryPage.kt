@@ -229,7 +229,8 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
     ) {
         if (pushed && !layout.isTV) BackArrowButton({ nav.pop() })
         Column(Modifier.weight(1f)) {
-            Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // Fernseher: der Reiter steht schon in der Leiste oben, ein grosser Titel wiederholte ihn nur
+            Text(title, style = if (pushed || layout.isTV) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() })
             if (subtitle != null) Text(subtitle, style = JcType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.muted)
         }

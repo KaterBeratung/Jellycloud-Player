@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,13 +53,13 @@ fun PrimaryButton(
     icon: ImageVector? = null,
 ) {
     if (LocalLayout.current.isTV) {
-        TvButton(text, icon, onClick, modifier.primaryFocus(), enabled && !busy, busy, danger = false)
+        TvButton(text, icon, onClick, modifier.primaryFocus(enabled && !busy), enabled && !busy, busy, danger = false)
         return
     }
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.Button(
         onClick = onClick,
-        modifier = modifier.primaryFocus().buttonFrame(interaction, fullWidth),
+        modifier = modifier.primaryFocus(enabled && !busy).buttonFrame(interaction, fullWidth),
         enabled = enabled && !busy,
         interactionSource = interaction,
         contentPadding = ButtonPadding,
@@ -98,6 +99,19 @@ private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
 
 /** Hoehe der Knoepfe auf dem Fernseher (Google TV: 40, Kapsel); nie ueber die ganze Breite. */
 private val TvButtonHeight = 40.dp
+
+/** Fernseher: Knopf einer Auswahl (Fassung, Ton, Untertitel) mit Beschriftung und Wert in einer Zeile; oeffnet die Tafel am rechten Rand. */
+@Composable
+fun TvChoiceButton(label: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    TvSurface(onClick, modifier.heightIn(min = TvButtonHeight).widthIn(max = 320.dp), true, CircleShape, TvFocus.BUTTON, TvFill, theme.text) { ink ->
+        Row(Modifier.padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, color = ink.copy(alpha = 0.7f), maxLines = 1)
+            Text(value, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(JcIcons.ChevronDown, null, tint = ink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
 
 /** Knopf auf dem Fernseher: Kapsel mit 10 % Weiss, mit dem Fokus weiss; `danger` in Rot (mit dem Fokus rot gefuellt). */
 @Composable
@@ -148,18 +162,18 @@ private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean, wide:
 
 /**
  * Der erste Hauptknopf einer Seite bekommt beim Oeffnen den Fokus der Fernbedienung (`FocusMemory.primary`); ging die Seite auf, als es ihn noch
- * nicht gab (sie lud), nimmt er ihn, sobald er erscheint.
+ * nicht gab oder er noch nicht waehlbar war (sie lud, etwa die naechste Folge einer Serie), nimmt er ihn, sobald er erscheint bzw. waehlbar wird.
  */
 @Composable
-private fun Modifier.primaryFocus(): Modifier {
+private fun Modifier.primaryFocus(enabled: Boolean): Modifier {
     val memory = LocalFocusMemory.current ?: return this
     val focus = remember { FocusRequester() }
     DisposableEffect(memory) {
         if (memory.primary == null) memory.primary = focus
         onDispose { if (memory.primary === focus) memory.primary = null }
     }
-    LaunchedEffect(memory.wantsPrimary) {
-        if (memory.wantsPrimary && memory.primary === focus) {
+    LaunchedEffect(memory.wantsPrimary, enabled) {
+        if (memory.wantsPrimary && enabled && memory.primary === focus) {
             withFrameNanos { }
             if (runCatching { focus.requestFocus() }.getOrDefault(false)) memory.wantsPrimary = false
         }

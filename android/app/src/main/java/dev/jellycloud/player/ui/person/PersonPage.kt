@@ -197,7 +197,11 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     val rows = remember(store.items, store.filmography) { PersonRules.rows(store.items, store.filmography) }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 0.dp)) {
-            item("top") { Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(64.dp)) }
+            // Platz fuer den Zurueck-Knopf; auf dem Fernseher (ohne ihn) nur der Sicherheitsrand
+            item("top") {
+                Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                    .height(if (layout.isTV) dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top + 16.dp else 64.dp))
+            }
             item("header") { Header(name, store, photoWidth, Modifier.appearRise(0)) }
             store.profile?.biography?.takeIf { it.isNotEmpty() }?.let { bio ->
                 item("bio") {
@@ -273,11 +277,13 @@ private fun LibraryRow(title: String, items: List<BaseItem>, thumbs: Boolean, mo
     val nav = LocalNavigator.current
     Column(modifier.fillMaxWidth().padding(top = 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, Modifier.padding(horizontal = layout.pad))
-        LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-            items(items, key = { it.id }) { item ->
-                WithItemActions(item) { long ->
-                    val open = { nav.push(Page.Detail(item.id, item.cardTitle)) }
-                    if (thumbs) ThumbCard(item, onLongClick = long, onClick = open) else PosterCard(item, onLongClick = long, onClick = open)
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+                items(items, key = { it.id }) { item ->
+                    WithItemActions(item) { long ->
+                        val open = { nav.push(Page.Detail(item.id, item.cardTitle)) }
+                        if (thumbs) ThumbCard(item, onLongClick = long, onClick = open) else PosterCard(item, onLongClick = long, onClick = open)
+                    }
                 }
             }
         }

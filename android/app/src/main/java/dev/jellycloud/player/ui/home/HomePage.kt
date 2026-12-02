@@ -50,6 +50,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -201,6 +202,8 @@ fun HomePage() {
                     Modifier.weight(1f),
                 )
             }
+            // Fernseher: Kopfbereich zum Titel mit dem Fokus statt des Banners, Reihen darunter (kein Ziehen zum Aktualisieren)
+            layout.isTV -> TvHome(store, list)
             else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                     item("hero") {
@@ -222,48 +225,61 @@ fun HomePage() {
     }
 }
 
-/** Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. */
+/**
+ * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher (`spotlight`): der Titel ist nur
+ * Ueberschrift (die Bibliotheken sind Reiter der Leiste), die Karte mit dem Fokus steht auf 30 % der Breite und zeigt sich im Kopfbereich.
+ */
 @Composable
-fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
+internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spotlight: SpotlightState? = null) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
     val model = LocalAppModel.current
+    val artwork = LocalArtwork.current
     val prefs by model.prefs.collectAsState()
     val scope = rememberCoroutineScope()
     val opening = remember { dev.jellycloud.player.ui.seerr.SeerrOpening(scope) }
     val open = { item: BaseItem -> nav.push(Page.Detail(item.id, item.cardTitle)) }
-    Column(modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val tv = spotlight != null
+    // Kopfbereich der Startseite auf dem Fernseher: ohne Namen der Reihe, die steht mit ihrem Titel direkt darunter
+    fun spot(make: () -> Spotlight): Modifier =
+        if (spotlight == null) Modifier else Modifier.onFocusChanged { if (it.hasFocus) spotlight.focused = make() }
+    Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.padding(horizontal = layout.pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            RowTitle(row.title, showsChevron = row.libraryId != null,
-                onClick = row.libraryId?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
+            RowTitle(row.title, showsChevron = row.libraryId != null && !tv,
+                onClick = row.libraryId?.takeIf { !tv }?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
             row.caption?.let { Text(it, style = JcType.caption.copy(fontWeight = FontWeight.Medium), color = LocalTheme.current.muted, maxLines = 1) }
         }
         val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }
-        LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap),
-            verticalAlignment = Alignment.Top) {
-            when (row.style) {
-                HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> it.key }) { i, r ->
-                    dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i)) { opening.open(r, model, nav) }
-                }
-                HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> it.first.id }) { i, (req, media) ->
-                    val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
-                    PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image, Modifier.appearRise(i),
-                        tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
-                        onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
-                }
-                HomeStore.Style.TOP_TEN -> {
-                    // Rand und Schein in der Farbe des Ambient Glow ihres Bereichs ("Top 10 Filme": Filme, "Top 10 Serien": Serien)
-                    val scope = if (row.id == dev.jellycloud.player.core.HomeRows.TOP_SERIES) dev.jellycloud.player.core.Glow.Scope.SERIES else dev.jellycloud.player.core.Glow.Scope.MOVIES
-                    val aura = dev.jellycloud.player.core.Rankings.auraFor(dev.jellycloud.player.core.Glow.resolve(prefs, scope))
-                    itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
-                        dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> TopTenCard(i + 1, item, aura, Modifier.appearRise(i), onLongClick = long) { open(item) } }
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap),
+                verticalAlignment = Alignment.Top) {
+                when (row.style) {
+                    HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> it.key }) { i, r ->
+                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).then(spot { Spotlight.of(r, null) })) { opening.open(r, model, nav) }
                     }
-                }
-                else -> itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
-                    val m = Modifier.appearRise(i)
-                    when (row.style) {
-                        HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
-                        else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                    HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> it.first.id }) { i, (req, media) ->
+                        val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
+                        PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image,
+                            Modifier.appearRise(i).then(if (media != null) spot { Spotlight.of(media, null) } else Modifier),
+                            tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
+                            onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
+                    }
+                    HomeStore.Style.TOP_TEN -> {
+                        // Rand und Schein in der Farbe des Ambient Glow ihres Bereichs ("Top 10 Filme": Filme, "Top 10 Serien": Serien)
+                        val scope = if (row.id == dev.jellycloud.player.core.HomeRows.TOP_SERIES) dev.jellycloud.player.core.Glow.Scope.SERIES else dev.jellycloud.player.core.Glow.Scope.MOVIES
+                        val aura = dev.jellycloud.player.core.Rankings.auraFor(dev.jellycloud.player.core.Glow.resolve(prefs, scope))
+                        itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                            dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
+                                TopTenCard(i + 1, item, aura, Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) }), onLongClick = long) { open(item) }
+                            }
+                        }
+                    }
+                    else -> itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                        val m = Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) })
+                        when (row.style) {
+                            HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                            else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }
+                        }
                     }
                 }
             }
@@ -373,15 +389,17 @@ private const val ZOOM = 1.08f
 /** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung, daneben die Tags (so viele, wie Platz haben). */
 @Composable
 private fun MetaLine(item: BaseItem) {
-    val parts = buildList {
-        item.productionYear?.let { add(it.toString()) }
-        item.officialRating?.let { add(it) }
-        Format.runtime(item.runtimeSeconds)?.let { add(it) }
-        if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
-        item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
-    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(parts.joinToString(" · "), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+        Text(heroMeta(item), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.85f), maxLines = 1)
         MediaTagRow(remember(item.id) { MediaTags.cardTags(item) }, limit = 3)
     }
 }
+
+/** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung (Banner, Kopfbereich auf dem Fernseher). */
+internal fun heroMeta(item: BaseItem): String = buildList {
+    item.productionYear?.let { add(it.toString()) }
+    item.officialRating?.let { add(it) }
+    Format.runtime(item.runtimeSeconds)?.let { add(it) }
+    if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
+    item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
+}.joinToString(" · ")

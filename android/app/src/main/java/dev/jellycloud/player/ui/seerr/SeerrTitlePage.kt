@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.BaseItem
@@ -240,13 +241,19 @@ private fun Top(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, onR
     val height = (if (layout.isTablet) (h * 0.44f).coerceIn(520f, 640f) else (h * 0.5f).coerceIn(430f, 560f)).dp
     val overlap = if (layout.isTablet) 200.dp else 170.dp
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(height)) {
+        // Fernseher: Bild oben rechts wie auf der Detailseite (Plan 8 T2), Text links darueber; sonst das Bild ueber die ganze Breite
+        if (layout.isTV) {
+            dev.jellycloud.player.design.TvBackdrop(remember(d.backdropPath) {
+                (SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath))?.let { dev.jellycloud.player.core.Artwork.Image(it, null) }
+            }, Modifier.matchParentSize())
+        } else Box(Modifier.fillMaxWidth().height(height)) {
             RemoteImage(SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath), Modifier.fillMaxSize(), placeholderTitle = d.title)
             Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
             Box(Modifier.fillMaxWidth().height(300.dp).align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to theme.bg.copy(alpha = 0.6f), 1f to theme.bg)))
         }
-        Column(Modifier.padding(top = height - overlap).padding(horizontal = layout.pad).widthIn(max = layout.actionColumn).fillMaxWidth().appearRise(0),
+        Column(Modifier.padding(top = if (layout.isTV) 112.dp else height - overlap).padding(horizontal = layout.pad)
+            .widthIn(max = if (layout.isTV) 560.dp else layout.actionColumn).fillMaxWidth().appearRise(0),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(d.title, style = JcType.largeTitle, color = theme.text, modifier = Modifier.semantics { heading() })
             val meta = listOfNotNull(d.year?.toString(), d.runtime?.let { Format.runtime(it * 60.0) }, d.rating?.let { "★ ${"%.1f".format(java.util.Locale.GERMANY, it)}" },
@@ -281,7 +288,9 @@ private fun Top(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, onR
 private fun Seasons(seasons: List<SeerrSeason>) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Fernseher: in der Spalte des Textes darueber, sonst stuende der Zustand einer Staffel weit rechts, getrennt von ihrem Namen
+    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 12.dp).widthIn(max = if (layout.isTV) layout.readable else Dp.Infinity),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RowTitle("Staffeln")
         seasons.forEach { s ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

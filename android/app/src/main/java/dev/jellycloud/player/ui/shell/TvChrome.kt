@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -86,8 +87,10 @@ fun TvTopBar(nav: Navigator, first: FocusRequester, modifier: Modifier = Modifie
                 .height(TV_BAR_HEIGHT.dp)
                 .testTag("tvTopBar")
                 // Wer von unten in die Leiste kommt, landet auf dem gewaehlten Reiter, nicht auf dem naechstgelegenen: sonst wechselte der Reiter,
-                // nur weil der Fokus aus einer Karte nach oben ging
-                .focusRestorer(first),
+                // nur weil der Fokus aus einer Karte nach oben ging. Erst als Fokusgruppe greift das: sonst sucht der Fokus unter den Reitern
+                // einzeln den naechstgelegenen
+                .focusRestorer(first)
+                .focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
