@@ -1,0 +1,138 @@
+package dev.jellycloud.player
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.pressKey
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.jellycloud.player.app.AppModel
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+
+/**
+ * Ambient Glow vom obersten und untersten Rand (Wunsch des Nutzers vom 3.12.2026: "der soll von ganz oben kommen und ganz unten", Fernseher und
+ * Handy). Vorher deckte die Flaeche unter der oberen Leiste (Statusleiste, Leiste des Fernsehers) den Schein am Rand mit der Seitenfarbe ab; auf dem
+ * Fernseher stand er dadurch wie ein Band unter der Leiste, und auf seiner Startseite reichte der untere nur 160 dp hoch. Jetzt traegt die Flaeche den
+ * Schein der Seite selbst (`GlowVeil`). Gemessen an Bildaufnahmen: Farbabstand eines Bildpunkts zur Seitenfarbe (Bildpunkt am linken Rand auf halber
+ * Hoehe, wo keiner der beiden Scheine hinreicht). Bilder glow-*.png.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h1400dp-port-night-xxhdpi")
+class GlowEdgeTest {
+    private val temp = TemporaryFolder()
+    private val screen = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
+        override fun before() = useTestAccounts(temp.root)
+    }).around(screen)
+
+    private val mock = System.getProperty("jc.mock").orEmpty()
+
+    @Before fun needsServer() = assumeTrue("Testserver fehlt", mock.isNotEmpty())
+
+    private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
+    private fun waitText(text: String, ms: Long = 20_000) =
+        screen.waitUntil(ms) { screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun settle(ms: Long = 900) {
+        Thread.sleep(ms)
+        screen.mainClock.advanceTimeBy(ms)
+        screen.waitForIdle()
+    }
+
+    private fun signIn() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitText("Neu in")
+        settle(1200)
+    }
+
+    private fun shot(name: String): Bitmap {
+        val path = "build/outputs/roborazzi/$name.png"
+        screen.onRoot().captureRoboImage(path)
+        return BitmapFactory.decodeFile(path)
+    }
+
+    /** Farbabstand (Summe der drei Kanaele) eines Bildpunkts zur Seitenfarbe, abgelesen in `page` (dieselbe Seite ohne Banner auf halber Hoehe). */
+    private fun Bitmap.lit(x: Int, y: Int, page: Bitmap = this): Int {
+        val p = getPixel(x, y)
+        val bg = page.getPixel(2, page.height / 2)
+        return abs((p shr 16 and 0xff) - (bg shr 16 and 0xff)) + abs((p shr 8 and 0xff) - (bg shr 8 and 0xff)) + abs((p and 0xff) - (bg and 0xff))
+    }
+
+    @Test fun handyEinstellungenVonGanzOben() {
+        signIn()
+        screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
+        waitText("Einstellungen")
+        screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
+        waitText("Erscheinungsbild")
+        settle()
+        val image = shot("glow-einstellungen")
+        val top = image.lit(image.width / 2, 2)
+        assertTrue("Schein in der obersten Zeile ($top)", top > 60)
+    }
+
+    /** Normale Hoehe eines Handys: auf 1400 dp ist die Startseite zu kurz, um das Banner ganz hinauszuscrollen. */
+    @Test @Config(qualifiers = "w393dp-h852dp-port-night-xxhdpi")
+    fun handyStartseiteObenErstOhneBanner() {
+        signIn()
+        // Solange das Banner unter der Statusleiste liegt, steht dort nur die Seitenfarbe (Schein des Banners und Ambient Glow nie uebereinander)
+        val rest = shot("glow-start-banner")
+        // Das Banner ist hinausgescrollt: der Schein kommt von ganz oben
+        screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(3)
+        settle()
+        val scrolled = shot("glow-start-gescrollt")
+        val atRest = rest.lit(rest.width / 2, 2, page = scrolled)
+        assertTrue("kein Glow ueber dem Banner ($atRest)", atRest < 30)
+        val top = scrolled.lit(scrolled.width / 2, 2)
+        assertTrue("Schein in der obersten Zeile ohne Banner ($top)", top > 60)
+    }
+
+    /** Fernseher: Startseite (keine Flaeche unter der Leiste, unten so weit wie oben), dann Filme (Flaeche mit dem Schein der Seite). */
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
+    fun fernseherVonGanzObenUndUnten() {
+        signIn()
+        val home = shot("glow-tv-start")
+        val dp = home.width / 960f
+        val homeTop = home.lit(home.width / 2, 2)
+        assertTrue("Startseite: Schein in der obersten Zeile ($homeTop)", homeTop > 60)
+        // 120 dp ueber dem unteren Rand, am linken Rand neben den Reihen: mit 160 dp Reichweite kam dort nichts mehr an
+        val homeLow = home.lit(4, home.height - (120 * dp).toInt())
+        assertTrue("Startseite: Schein von unten reicht hoch genug ($homeLow)", homeLow > 15)
+
+        screen.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        settle(600)
+        waitText(" Titel")
+        settle()
+        val movies = shot("glow-tv-filme")
+        val top = movies.lit(movies.width / 2, 2)
+        val belowBar = movies.lit(movies.width / 2, (90 * dp).toInt())
+        assertTrue("Filme: Schein in der obersten Zeile ($top)", top > 60)
+        assertTrue("Filme: oben heller als unter der Leiste, kein Band ($top, $belowBar)", top >= belowBar)
+        val bottom = movies.lit(4, movies.height - 3)
+        assertTrue("Filme: Schein in der untersten Zeile ($bottom)", bottom > 30)
+    }
+}

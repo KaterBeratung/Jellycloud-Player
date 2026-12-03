@@ -35,7 +35,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -45,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.jellycloud.player.design.GlowVeil
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
@@ -72,17 +72,18 @@ val TV_SAFE_TOP = 27.dp
 /** Reihenfolge in der Leiste: die Suche vorn als Symbol (Google TV), dann die Reiter. */
 private val TvTabs = listOf(MainTab.SEARCH, MainTab.HOME, MainTab.MOVIES, MainTab.SHOWS, MainTab.REQUESTS)
 
+/**
+ * `barModifier`: fuer die Leiste allein (sie gleitet beim Erscheinen; ihre Flaeche steht, damit deren Schein deckungsgleich mit dem der Seite bleibt).
+ */
 @Composable
-fun TvTopBar(nav: Navigator, first: FocusRequester, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
-    val theme = LocalTheme.current
+fun TvTopBar(nav: Navigator, first: FocusRequester, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap(), barModifier: Modifier = Modifier) {
     val layout = LocalLayout.current
-    Box(
-        modifier.fillMaxWidth()
-            // Schleier: was unter der Leiste durchlaeuft, bleibt hinter ihrer Schrift zurueck
-            .background(Brush.verticalGradient(0f to theme.bg.copy(alpha = 0.9f), 0.7f to theme.bg.copy(alpha = 0.5f), 1f to Color.Transparent)),
-    ) {
+    Box(modifier.fillMaxWidth()) {
+        // Was unter der Leiste durchlaeuft, bleibt hinter ihrer Schrift zurueck; der Ambient Glow der Seite kommt trotzdem von ganz oben
+        val top = nav.top
+        if (top.veil != Veil.NONE) GlowVeil(top.page.glowScope(), top.veil == Veil.GLOW, Modifier.matchParentSize(), 0f to 0.9f, 0.7f to 0.5f, 1f to 0f)
         Row(
-            Modifier.fillMaxWidth()
+            barModifier.fillMaxWidth()
                 .padding(start = layout.pad, end = layout.pad, top = TV_BAR_TOP.dp, bottom = 16.dp)
                 .height(TV_BAR_HEIGHT.dp)
                 .testTag("tvTopBar")

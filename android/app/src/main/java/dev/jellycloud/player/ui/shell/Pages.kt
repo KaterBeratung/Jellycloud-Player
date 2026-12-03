@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.JcIcons
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.CoroutineScope
@@ -63,11 +64,45 @@ sealed interface Page {
     @Serializable data class SettingsGlowArea(val scope: String) : Page
 }
 
+/**
+ * Bereich des Ambient Glow je Seite (wie GlowScope der Apple-App): Filme und Personen "Filme", Serien, Suche, Anfragen samt gemeldeten Problemen,
+ * von der Startseite geoeffnete Mediatheken, alle Seiten der Einstellungen samt Mitteilungen. Kein Glow auf Detailseiten und Seiten eines Titels.
+ */
+fun Page.glowScope(): Glow.Scope? = when (this) {
+    is Page.Root -> when (tab) {
+        MainTab.HOME -> Glow.Scope.HOME
+        MainTab.MOVIES -> Glow.Scope.MOVIES
+        MainTab.SHOWS -> Glow.Scope.SERIES
+        MainTab.REQUESTS -> Glow.Scope.REQUESTS
+        MainTab.SEARCH -> Glow.Scope.SEARCH
+    }
+    is Page.Detail, is Page.SeerrTitle -> null
+    is Page.Library -> Glow.Scope.LIBRARIES
+    is Page.Person, is Page.SeerrPerson -> Glow.Scope.MOVIES
+    Page.SeerrIssues, is Page.SeerrIssue -> Glow.Scope.REQUESTS
+    Page.Settings, is Page.ProfileEdit, Page.QuickConnectAuthorize, Page.HomeRowsEditor, Page.SeerrSettings, Page.Notifications, Page.NotificationSettings,
+    Page.SettingsAccount, Page.SettingsPlayer, Page.SettingsAppearance, Page.SettingsInfo, Page.SettingsAdmin -> Glow.Scope.SETTINGS
+    // Die Seite eines Bereichs zeigt dessen Glow (Vorschau der Wahl)
+    is Page.SettingsGlowArea -> Glow.Scope.of(scope) ?: Glow.Scope.SETTINGS
+}
+
+/** Was die Flaeche unter der oberen Leiste ueber einer Seite zeigt (`GlowVeil`). */
+enum class Veil {
+    /** Seitenfarbe mit dem oberen Ambient Glow der Seite, deckungsgleich mit ihm (Standard). */
+    GLOW,
+    /** Nur die Seitenfarbe: die Startseite, solange ihr Banner darunter liegt (Schein des Banners und Ambient Glow liegen nie uebereinander). */
+    PLAIN,
+    /** Keine Flaeche: unter der Leiste laeuft nichts durch (Startseite auf dem Fernseher; ihr Bild reicht bis an den oberen Rand). */
+    NONE,
+}
+
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */
 class Entry(val page: Page, val key: Long) {
     internal val store = HashMap<String, Any?>()
     /** Welche Karte der Seite zuletzt den Fokus hatte (Fernbedienung), fuer die Rueckkehr auf die Seite. */
     val focus = dev.jellycloud.player.design.FocusMemory()
+    /** Flaeche unter der oberen Leiste, solange die Seite vorne liegt; die Seite setzt sie, wenn sie etwas anderes braucht als den Glow. */
+    var veil by mutableStateOf(Veil.GLOW)
     /** Arbeit der Seite (Laden), endet, wenn die Seite den Stapel verlaesst. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal fun dispose() {

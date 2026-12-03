@@ -53,9 +53,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.derivedStateOf
+import dev.jellycloud.player.core.Glow
+import dev.jellycloud.player.design.GlowVeil
+import dev.jellycloud.player.design.Motion
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -93,7 +100,9 @@ import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.PageHeader
+import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.TAB_BAR_HEIGHT
+import dev.jellycloud.player.ui.shell.Veil
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -177,11 +186,30 @@ fun HomePage() {
         if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
         else PageHeader("Start", trailing = { HomeHeaderTrailing() })
     }
+    // Flaechen oben (`GlowVeil`, wie homeBar in HomeView+iOS.swift): laeuft Inhalt unter die feste Kopfzeile, liegt hinter ihr die Flaeche der Seite;
+    // in Ruhe ueber dem Banner bleibt sie weg. Der Glow darin und unter der Statusleiste erst, wenn das Banner ganz hinaus ist, mit 120 dp Vorlauf:
+    // beim Zurueckscrollen ist er weg, bevor die Unterkante des Banners erscheint (Schein des Banners und Ambient Glow liegen nie uebereinander).
+    // Fernseher: keine Flaeche, unter seiner Leiste laeuft nichts durch und sein Bild reicht bis an den oberen Rand
+    val entry = LocalEntry.current
+    val density = LocalDensity.current
+    val banner = store.hasLoaded && !store.isEmptyPage && store.slides.isNotEmpty()
+    val underBarPx = with(density) { 8.dp.toPx() }
+    val leadPx = with(density) { 120.dp.toPx() }
+    val underBar by remember(list, underBarPx) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > underBarPx } }
+    // Das Banner ist der erste Eintrag der Liste: seine Unterkante liegt so weit ueber dem Rand, wie in den zweiten hineingescrollt ist
+    val bannerGone by remember(list, banner, leadPx) {
+        derivedStateOf { !banner || list.firstVisibleItemIndex > 1 || (list.firstVisibleItemIndex == 1 && list.firstVisibleItemScrollOffset > leadPx) }
+    }
+    if (entry != null) LaunchedEffect(entry, layout.isTV, banner, leadPx) {
+        if (layout.isTV) entry.veil = Veil.NONE
+        else snapshotFlow { bannerGone }.collect { entry.veil = if (it) Veil.GLOW else Veil.PLAIN }
+    }
     Box(Modifier.fillMaxSize()) {
-        // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage
-        val glowLimit = if (layout.isTablet || layout.isTV) 760f else 600f
-        dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = dev.jellycloud.player.core.Glow.homeReach(
-            screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null, glowLimit).dp)
+        // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage. Der Fernseher hat kein Banner (sein
+        // Kopfbereich zeigt das Bild oben rechts): dort reichen beide Scheine so weit wie auf jeder Seite
+        dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = if (layout.isTV) null else
+            dev.jellycloud.player.core.Glow.homeReach(screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null,
+                dev.jellycloud.player.design.glowReachLimit()).dp)
         when {
             !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
                 header()
@@ -215,13 +243,27 @@ fun HomePage() {
                         if (handoffShown) Spacer(Modifier.height(HANDOFF_SPACE))
                     }
                 }
-                // Kopfzeile bleibt oben stehen, auf dem Banner ohne eigene Flaeche
-                header()
+                // Kopfzeile bleibt oben stehen: auf dem Banner ohne eigene Flaeche, mit der Flaeche der Seite, sobald Inhalt unter sie laeuft (vorher
+                // liefen die Reihen sichtbar durch "Start" und das Profil). Hinter Titel und Profil deckend (die Apple-App hat dort ihre Glaskapsel),
+                // darunter laeuft sie auf 16 dp aus
+                var barHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                Box(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }) {
+                    val shown by animateFloatAsState(if (underBar) 1f else 0f, Motion.fade(), label = "homeBar")
+                    val solid = if (barHeight > 0) (1f - with(density) { BAR_FADE.toPx() } / barHeight).coerceIn(0f, 1f) else 0.7f
+                    GlowVeil(Glow.Scope.HOME, bannerGone, Modifier.matchParentSize().graphicsLayer { alpha = shown }, 0f to 1f, solid to 1f, 1f to 0f)
+                    Column {
+                        header()
+                        Spacer(Modifier.height(BAR_FADE))
+                    }
+                }
             }
         }
         HandoffCapsule { handoffShown = it }
     }
 }
+
+/** Wie weit die Flaeche hinter der Kopfzeile der Startseite unter ihr auslaeuft. */
+private val BAR_FADE = 16.dp
 
 /**
  * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher (`spotlight`): der Titel ist nur

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
+import dev.jellycloud.player.design.LocalGlowCanvas
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.backdropSource
@@ -94,7 +96,8 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
     }
     CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
-        Box(Modifier.fillMaxSize()) {
+        // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
+        BoxWithConstraints(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 StackHost(nav) { entry ->
@@ -105,16 +108,17 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             val pending by model.seerr.pending.collectAsState()
             val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
             if (tv) {
-                // Nur auf der ersten Seite eines Reiters (Google TV): Unterseiten haben das ganze Bild, Zurueck ist die Taste der Fernbedienung
+                // Nur auf der ersten Seite eines Reiters (Google TV): Unterseiten haben das ganze Bild, Zurueck ist die Taste der Fernbedienung.
+                // Die Leiste gleitet beim Erscheinen; ihre Flaeche blendet nur, damit ihr Schein deckungsgleich mit dem der Seite bleibt
                 AnimatedVisibility(nav.top.page is Page.Root, Modifier.align(Alignment.TopCenter),
-                    enter = fadeIn(Motion.fade()) + slideInVertically(Motion.fade()) { -it / 3 },
-                    exit = fadeOut(Motion.fade()) + slideOutVertically(Motion.fade()) { -it / 3 }) {
-                    TvTopBar(nav, firstFocus, badges = badges)
+                    enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
+                    TvTopBar(nav, firstFocus, badges = badges, barModifier = Modifier.animateEnterExit(
+                        enter = slideInVertically(Motion.fade()) { -it / 3 }, exit = slideOutVertically(Motion.fade()) { -it / 3 }))
                 }
             } else {
-                TopVeil(Modifier.align(Alignment.TopCenter))
+                TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
             }
-        }
+        } }
     }
 }

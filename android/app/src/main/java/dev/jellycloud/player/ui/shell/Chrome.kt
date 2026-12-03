@@ -71,6 +71,7 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.RemoteImage
+import dev.jellycloud.player.design.GlowVeil
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
@@ -303,12 +304,18 @@ fun ProfileButton(inTopBar: Boolean = false) {
     }
 }
 
-/** Schleier oben: Inhalt, der unter die Statusleiste laeuft, bleibt hinter ihr lesbar. */
+/** Wie weit die Flaeche oben unter die Statusleiste reicht. */
+private val VEIL_BELOW_STATUS = 18.dp
+
+/**
+ * Flaeche oben unter der Statusleiste (`GlowVeil`): Inhalt, der darunter durchlaeuft, bleibt hinter Uhr und Akku lesbar; der Ambient Glow der Seite
+ * vorne (`entry`) kommt trotzdem vom oberen Rand.
+ */
 @Composable
-fun TopVeil(modifier: Modifier = Modifier) {
-    val theme = LocalTheme.current
+fun TopVeil(entry: Entry, modifier: Modifier = Modifier) {
+    if (entry.veil == Veil.NONE) return
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(modifier.fillMaxWidth().height(top + 18.dp).background(Brush.verticalGradient(0f to theme.bg.copy(alpha = 0.92f), 0.6f to theme.bg.copy(alpha = 0.55f), 1f to Color.Transparent)))
+    GlowVeil(entry.page.glowScope(), entry.veil == Veil.GLOW, modifier.fillMaxWidth().height(top + VEIL_BELOW_STATUS), 0f to 0.92f, 0.6f to 0.55f, 1f to 0f)
 }
 
 /** Innenabstand fuer scrollende Seiten: unten Platz fuer die Reiterleiste. */
