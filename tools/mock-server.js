@@ -415,6 +415,13 @@ function wrap(text, max) {
 }
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 
+// Logo als PNG (180 x 60, weisser Balken auf Transparenz) fuer Android: Coil dekodiert die SVG-Bilder des Testservers nicht, ohne dieses Logo
+// liesse sich dort nur der Fall "Logo scheitert" pruefen (POST /__debug/logo?png=1 gibt es "Aurora Protocol" mit eigenem Bild-Tag)
+const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAYAAADPLpCHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACVSURBVHhe7d0xAQAwDICw+je9/ZVAEw38zAAAAAAAAAAHPQgRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE3K3hYCAAAAAAAAF3wyIxYRKOEx5QAAAABJRU5ErkJggg==', 'base64');
+function setPngLogo(on) {
+  items.get(id32('movie:Aurora Protocol')).ImageTags.Logo = on ? 'png00001' : 'logo0001';
+}
+
 function imageSvg(item, type) {
   const h = hue(item.SeriesName ?? item.Name);
   const h2 = (h + 50) % 360;
@@ -1200,6 +1207,7 @@ function remoteSessions() {
  *   POST /__debug/session?device=&item=&at=<s>&user=other&control=0&idle=<s>&client=   bzw. ?clear=1
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
+ *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
  *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv]
  */
@@ -1235,6 +1243,7 @@ function debugControl(p, q) {
       state.fav = new Set(INITIAL.fav);
       state.progress = new Map(INITIAL.progress);
       state.remote.length = 0;
+      setPngLogo(false);
     }
     if (q.get('seerr')) resetSeerr();
     return [200, { ok: true }];
@@ -1292,6 +1301,10 @@ function debugControl(p, q) {
   }
   if (p === '/__debug/socket') return socketControl(q);
   // Verwaltungsrechte des Testbenutzers an oder aus (wie setAdmin der JS-Tests; fuer Tests in einem eigenen Prozess)
+  if (p === '/__debug/logo') {
+    setPngLogo(q.get('png') === '1');
+    return [200, { ok: true, logo: items.get(id32('movie:Aurora Protocol')).ImageTags.Logo }];
+  }
   if (p === '/__debug/admin') {
     setAdmin(q.get('on') === '1');
     return [200, { admin: state.admin }];
@@ -1490,6 +1503,7 @@ const server = http.createServer(async (req, res) => {
     if (how) return sendFault(how, req, res);
     const item = items.get(m[1]) ?? persons.get(m[1]);
     if (!item) return send(res, 404, '');
+    if (m[2] === 'Logo' && (q.get('tag') ?? '').startsWith('png')) return send(res, 200, LOGO_PNG, 'image/png');
     return send(res, 200, imageSvg(item, m[2]), 'image/svg+xml');
   }
   if ((m = /^\/Users\/[0-9a-f]+\/Images\/Primary/.exec(p))) return send(res, 404, '');

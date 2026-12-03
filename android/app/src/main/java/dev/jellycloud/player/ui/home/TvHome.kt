@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -56,8 +54,8 @@ import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.MediaTagRow
-import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.TvBackdrop
 import dev.jellycloud.player.design.TvScroll
 import dev.jellycloud.player.design.snapRow
@@ -162,11 +160,7 @@ private fun SpotlightInfo(shown: Spotlight?, modifier: Modifier) {
         // wrapContentWidth: AnimatedContent gibt die volle Breite als Mindestbreite weiter, sonst griffe widthIn nicht
         Column(Modifier.wrapContentWidth(Alignment.Start).widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             s.label?.let { Text(it, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = theme.muted, maxLines = 1) }
-            if (s.logo != null) {
-                Box(Modifier.size(220.dp, 52.dp), contentAlignment = Alignment.CenterStart) {
-                    RemoteImage(s.logo, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, bare = true)
-                }
-            } else {
+            LogoTitle(s.logo, s.title, width = 220.dp, height = 52.dp) {
                 Text(s.title, style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em, lineHeight = 34.sp), color = theme.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             }

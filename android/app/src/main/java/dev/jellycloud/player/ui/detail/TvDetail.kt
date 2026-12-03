@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -35,9 +34,9 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.ProgressBar
-import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.TvBackdrop
 import dev.jellycloud.player.design.TvRowScroll
 import dev.jellycloud.player.design.cardClick
@@ -70,13 +69,11 @@ internal fun TvDetailTop(
                 Text(shown.seriesName.orEmpty(), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.muted, maxLines = 1)
                 Text(shown.name.orEmpty(), style = JcType.title, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.semantics { heading() })
-            } else if (logo != null) {
-                Box(Modifier.height(72.dp).width(280.dp), contentAlignment = Alignment.CenterStart) {
-                    RemoteImage(logo.url, Modifier.height(72.dp).width(280.dp), contentScale = ContentScale.Fit, bare = true)
-                }
             } else {
-                Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() })
+                LogoTitle(logo?.url, shown.name.orEmpty(), width = 280.dp, height = 72.dp) {
+                    Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() })
+                }
             }
             val meta = metaLine(shown)
             if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)

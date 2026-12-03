@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -57,7 +55,6 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +71,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
@@ -364,9 +362,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
         ) {
             val shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 16f)
             Text(slide.label, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White.copy(alpha = 0.85f))
-            if (logo != null) {
-                RemoteImage(logo.url, Modifier.heightIn(max = 84.dp).widthIn(max = 270.dp).height(84.dp).width(270.dp), contentScale = ContentScale.Fit, placeholderTitle = null)
-            } else {
+            LogoTitle(logo?.url, item.name.orEmpty(), width = 270.dp, height = 84.dp) {
                 Text(item.name.orEmpty(), style = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.03).em, shadow = shadow, lineHeight = 38.sp),
                     color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

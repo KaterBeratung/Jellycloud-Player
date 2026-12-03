@@ -47,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -76,6 +75,7 @@ import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.TagSurface
 import dev.jellycloud.player.core.TrackLabel
 import dev.jellycloud.player.design.ImageBackButton
+import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
@@ -232,10 +232,10 @@ private fun DetailTop(shown: BaseItem, store: DetailStore, source: MediaSource?,
                 Text(shown.seriesName.orEmpty(), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1,
                     modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Zur Serie") { nav.push(Page.Detail(shown.seriesId, shown.seriesName)) })
                 Text(shown.name.orEmpty(), style = JcType.title, color = theme.text, modifier = Modifier.semantics { heading() })
-            } else if (logo != null) {
-                RemoteImage(logo.url, Modifier.height(100.dp).width(300.dp), contentScale = ContentScale.Fit)
             } else {
-                Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                LogoTitle(logo?.url, shown.name.orEmpty(), width = 300.dp, height = 100.dp) {
+                    Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                }
             }
             val meta = metaLine(shown)
             if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
