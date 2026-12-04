@@ -53,6 +53,8 @@ enum class TagSize(val font: Float, val padX: Dp, val padY: Dp, val spacing: Dp,
     COMPACT(9.5f, 7.dp, 3.dp, 4.dp, 3.5.dp),
     /** Unter dem Titel der Detailseite. */
     REGULAR(12f, 9.dp, 4.dp, 8.dp, 5.dp),
+    /** Links zu IMDb und TMDB im Block "Informationen": ein Drittel hoeher als die Tags der Datei (Apple 112.9d, ExternalLinkMark.enlarged). */
+    LARGE(16f, 12.dp, 5.dp, 10.dp, 6.5.dp),
 }
 
 private val CapsuleShape = RoundedCornerShape(percent = 50)

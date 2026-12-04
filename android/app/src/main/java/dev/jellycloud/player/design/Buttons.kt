@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,6 +29,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,6 +69,39 @@ fun PrimaryButton(
         interactionSource = interaction,
         contentPadding = ButtonPadding,
     ) { ButtonContent(text, icon, busy, fullWidth) }
+}
+
+/**
+ * Hauptknopf mit eigenem Inhalt, so breit wie dieser (mindestens `minWidth`): "Abspielen" der Detailseite mit Folge, Balken und Restzeit (Apple
+ * `PlayButtonLabel`, Build 112). Fuer die Bedienungshilfen gilt `description` (in Worten, "Fortsetzen ab 12:40") mit `state` ("noch 47 Min."), nicht
+ * der gezeichnete Inhalt. Nur Handy und Tablet; der Fernseher nimmt `PrimaryButton`.
+ */
+@Composable
+fun PrimaryContentButton(
+    onClick: () -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+    state: String? = null,
+    enabled: Boolean = true,
+    minWidth: Dp = 0.dp,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    androidx.compose.material3.Button(
+        onClick = onClick,
+        modifier = modifier.primaryFocus(enabled).pressFeedback(interaction, scale = 1f, fade = false)
+            .heightIn(min = WideHeight).widthIn(min = minWidth)
+            .semantics { contentDescription = description; if (state != null) stateDescription = state },
+        enabled = enabled,
+        interactionSource = interaction,
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
+    ) {
+        CappedFontScale {
+            Row(Modifier.clearAndSetSemantics { }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProvideTextStyle(MaterialTheme.typography.titleMedium) { content() }
+            }
+        }
+    }
 }
 
 /** Zweiter Knopf: tonal (Akzent leicht in die Flaeche gemischt). `danger`: zerstoererische Aktion (Abmelden, Ablehnen) in Rot. */

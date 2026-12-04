@@ -75,6 +75,8 @@ module.exports = async (ctx) => {
   const menu = () => ctx.run(`(() => { const m = document.querySelector('.menu:not(.closing)'); if (!m) return null; const r = m.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), labels: [...m.querySelectorAll('.menu-item .lbl')].map((l) => l.textContent) }; })()`);
   const pick = (label) => ctx.run(`[...document.querySelectorAll('.menu:not(.closing) .menu-item')].find((b) => b.querySelector('.lbl').textContent === ${JSON.stringify(label)})?.click()`);
   const noMenu = () => waitFor(`!document.querySelector('.menu')`, 1500);
+  // Name von "Abspielen" (ein Ausdruck fuer die Seite): mit Folge, Balken oder Zeit im Knopf steht er in Worten im aria-label, sonst ist er der Text
+  const PLAY_NAME = (scope) => `((b) => b ? (b.getAttribute('aria-label') ?? b.textContent.trim()) : '')(document.querySelector('${scope} [data-action="play"]'))`;
   const resumeMenu = ['Fortsetzen', 'Von vorn', 'Aus „Weiterschauen“ entfernen', 'Als gesehen markieren'];
 
   const aurora = byName('Movie', 'Aurora Protocol');
@@ -198,19 +200,24 @@ module.exports = async (ctx) => {
   const neonPos = state.progress.get(neon.Id) / 1e7;
   await go(`#/item/${neon.Id}`, `!!document.querySelector('.detail .detail-actions [data-action="play"]')`);
   await ctx.wait(600);
-  const d1 = await ctx.run(`(() => { const rows = [...document.querySelectorAll('.detail .detail-actions-row')]; const box = (e) => e.getBoundingClientRect(); return { play: document.querySelector('.detail [data-action="play"]').textContent.trim(), first: [...rows[0].children].map((b) => b.dataset.action ?? b.getAttribute('aria-label')), second: [...rows[1].children].filter((b) => !b.hidden).map((b) => b.dataset.action), w1: Math.round(box(rows[0]).width), w2: Math.round(box(rows[1]).width), b: [...rows[1].children].filter((b) => !b.hidden).map((b) => Math.round(box(b).width)) }; })()`);
-  check('Angefangener Film: "Fortsetzen ab" mit der gemerkten Stelle', d1.play === `Fortsetzen ab ${clock(neonPos)}`, d1.play);
-  check('Knopfreihe wie die Apple-App: Abspielen, Favorit, Gesehen, Mehr', JSON.stringify(d1.first.slice(0, 3)) === JSON.stringify(['play', 'favorite', 'played']) && d1.first.at(-1) === 'Mehr', JSON.stringify(d1.first));
-  check('...darunter Von vorn und Trailer zu gleichen Teilen, so breit wie die Zeile darueber', JSON.stringify(d1.second) === JSON.stringify(['restart', 'trailer']) && Math.abs(d1.w1 - d1.w2) <= 1 && Math.abs(d1.b[0] - d1.b[1]) <= 1, JSON.stringify(d1));
-  check('Das Menue "Mehr" bietet "Problem melden" nicht mehr (das Warnschild steht bei den Knoepfen, nur mit Seerr)', await (async () => { await ctx.run(`document.querySelector('.detail .detail-actions [aria-label="Mehr"]').click()`); await waitFor(`!!document.querySelector('.menu.open')`, 2000); const l = (await menu())?.labels ?? []; input({ type: 'keyDown', keyCode: 'Escape' }); await noMenu(); return l.length > 0 && !l.some((x) => /Problem/.test(x)); })());
+  // Seit 1.2.47 wie die Apple-App (Build 112): im Knopf Balken und Restzeit bzw. Folge und Laufzeit, in Worten nur fuer Bildschirmleser (aria-label)
+  const d1 = await ctx.run(`(() => { const b = document.querySelector('.detail [data-action="play"]'); return { name: b.getAttribute('aria-label') ?? b.textContent.trim(), bar: !!b.querySelector('.play-bar'), time: b.querySelector('.play-time')?.textContent ?? '', row: [...document.querySelector('.detail .detail-actions').children].filter((e) => !e.hidden).map((e) => e.dataset.action ?? e.className) }; })()`);
+  check('Angefangener Film: "Fortsetzen ab" mit der gemerkten Stelle (fuer Bildschirmleser), im Knopf Balken und Restzeit', d1.name.startsWith(`Fortsetzen ab ${clock(neonPos)}, noch `) && d1.bar && /\d/.test(d1.time), JSON.stringify(d1));
+  check('Knopfreihe wie die Apple-App: Abspielen, Gesehen, "…"', JSON.stringify(d1.row) === JSON.stringify(['play', 'played', 'more']), JSON.stringify(d1.row));
+  const dm1 = await (async () => { await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`); await waitFor(`!!document.querySelector('.menu.open')`, 2000); const l = (await menu())?.labels ?? []; input({ type: 'keyDown', keyCode: 'Escape' }); await noMenu(); return l; })();
+  // Der Film ist seit oben (Zu Favoriten ueber das Kartenmenue) ein Favorit
+  check('Menue "…": vorn "Von vorn" (der Film ist angefangen), darin Ton, Untertitel und Favorit; ohne Seerr kein "Problem melden"', dm1[0] === 'Von vorn' && dm1.includes('Ton') && dm1.includes('Untertitel') && dm1.includes('Favorit entfernen') && !dm1.some((x) => /Problem/.test(x)), JSON.stringify(dm1));
   check('Informationen statt "Technische Details": Allgemein, Sprachen, Datei', await waitFor(`JSON.stringify([...document.querySelectorAll('.detail .info-block .info-group h3')].map((h) => h.textContent)) === '["Allgemein","Sprachen","Datei"]' && document.querySelector('.detail .info-block h2')?.textContent === 'Informationen'`, 4000));
   const wiedergabe = () => ctx.run(`(() => { const dt = [...document.querySelectorAll('.detail .info-block dt')].find((d) => d.textContent === 'Wiedergabe'); return dt ? dt.nextElementSibling.textContent : null; })()`);
   check('...die Zeile "Wiedergabe" nennt, wie der Server liefert (dasselbe wie das Tag)', await waitFor(`(() => { const dt = [...document.querySelectorAll('.detail .info-block dt')].find((d) => d.textContent === 'Wiedergabe'); const tag = document.querySelector('.detail .detail-tags .tag[data-kind="directPlay"], .detail .detail-tags .tag[data-kind="directStream"], .detail .detail-tags .tag[data-kind="transcode"]'); return !!dt && !!tag && dt.nextElementSibling.textContent === tag.textContent && getComputedStyle(tag).visibility === 'visible'; })()`, 6000), String(await wiedergabe()));
   await ctx.run(`document.querySelector('.detail-head').__mark = 1`);
   await ctx.run(`document.querySelector('.detail [data-action="played"]').click()`);
-  const d2ok = await waitFor(`!!document.querySelector('.detail .detail-tags .tag.watched')`, 4000);
-  const d2 = await ctx.run(`({ play: document.querySelector('.detail [data-action="play"]').textContent.trim(), label: document.querySelector('.detail [data-action="played"]').getAttribute('aria-label'), restart: document.querySelector('.detail [data-action="restart"]').hidden, chip: document.querySelector('.detail .detail-tags .tags > :first-child')?.textContent, same: document.querySelector('.detail-head').__mark === 1 })`);
-  check('Gesehen auf der Detailseite: "Gesehen" vorn in der Tag-Zeile, der Knopf bietet das Gegenteil, "Abspielen" von vorn, kein "Von vorn"', d2ok && d2.chip === 'Gesehen' && d2.label === 'Als ungesehen markieren' && d2.play === 'Abspielen' && d2.restart && d2.same && state.played.has(neon.Id), JSON.stringify(d2));
+  const d2ok = await waitFor(`document.querySelector('.detail [data-action="played"]').classList.contains('on')`, 4000);
+  await ctx.wait(500); // die Kapsel ist aufgegangen
+  const d2 = await ctx.run(`(() => { const p = document.querySelector('.detail [data-action="played"]'); const l = p.querySelector('.played-label'); return { play: document.querySelector('.detail [data-action="play"]').textContent.trim(), label: p.getAttribute('aria-label'), pressed: p.getAttribute('aria-pressed'), word: l?.textContent, wordShown: !!l && +getComputedStyle(l).opacity === 1 && l.getBoundingClientRect().width > 20, tags: [...document.querySelectorAll('.detail .detail-tags .tag')].map((t) => t.textContent), same: document.querySelector('.detail-head').__mark === 1 }; })()`);
+  check('Gesehen auf der Detailseite (Apple Build 112): der Knopf wird zur Kapsel "Gesehen", bietet das Gegenteil an, "Abspielen" von vorn; kein Gesehen-Tag; die Seite baut sich nicht neu auf', d2ok && d2.word === 'Gesehen' && d2.wordShown && d2.pressed === 'true' && d2.label === 'Als ungesehen markieren' && d2.play === 'Abspielen' && !d2.tags.includes('Gesehen') && d2.same && state.played.has(neon.Id), JSON.stringify(d2));
+  const dm2 = await (async () => { await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`); await waitFor(`!!document.querySelector('.menu.open')`, 2000); const l = (await menu())?.labels ?? []; input({ type: 'keyDown', keyCode: 'Escape' }); await noMenu(); return l; })();
+  check('...und im Menue "…" kein "Von vorn" mehr', dm2.length > 0 && !dm2.includes('Von vorn'), JSON.stringify(dm2));
   await ctx.capture(path.join(out, 'M-02-detail-film.png'));
   await ctx.run(`document.querySelector('.detail .info-block').scrollIntoView({ block: 'center' })`);
   await ctx.wait(400);
@@ -224,9 +231,10 @@ module.exports = async (ctx) => {
   const ep4 = episodeOf(starfall, 1, 4);
   await go(`#/item/${starfall.Id}`, `!!document.querySelector('.detail .episodes .ep')`);
   await ctx.wait(600);
-  const s1 = await ctx.run(`({ play: document.querySelector('.detail [data-action="play"]').textContent.trim(), tab: document.querySelector('.detail .season-tabs .tab.on')?.textContent, restart: document.querySelector('.detail [data-action="restart"]').hidden, groups: [...document.querySelectorAll('.detail .info-block .info-group h3')].map((h) => h.textContent), meta: document.querySelector('.detail .detail-meta').textContent })`);
-  check('Serie mit angefangener Folge: "S1 E4 Fortsetzen ab" mit ihrer Stelle', s1.play === `S1 E4 Fortsetzen ab ${clock(state.progress.get(ep4.Id) / 1e7)}`, s1.play);
-  check('...die Seite oeffnet mit der Staffel dieser Folge, ohne "Von vorn" (bei Serien nicht)', s1.tab === 'Staffel 1' && s1.restart, JSON.stringify(s1));
+  const s1 = await ctx.run(`(() => { const b = document.querySelector('.detail [data-action="play"]'); return { name: b.getAttribute('aria-label') ?? b.textContent.trim(), ep: b.querySelector('.play-ep')?.textContent, bar: !!b.querySelector('.play-bar'), tab: document.querySelector('.detail .season-tabs .tab.on')?.textContent, groups: [...document.querySelectorAll('.detail .info-block .info-group h3')].map((h) => h.textContent), meta: document.querySelector('.detail .detail-meta').textContent }; })()`);
+  check('Serie mit angefangener Folge: "S1 E4 Fortsetzen ab" mit ihrer Stelle, im Knopf "S1 E4", Balken und Restzeit', s1.name.startsWith(`S1 E4 Fortsetzen ab ${clock(state.progress.get(ep4.Id) / 1e7)}, noch `) && s1.ep === 'S1 E4' && s1.bar, JSON.stringify(s1));
+  const sm = await (async () => { await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`); await waitFor(`!!document.querySelector('.menu.open')`, 2000); const l = (await menu())?.labels ?? []; input({ type: 'keyDown', keyCode: 'Escape' }); await noMenu(); return l; })();
+  check('...die Seite oeffnet mit der Staffel dieser Folge, ohne "Von vorn" (bei Serien nicht)', s1.tab === 'Staffel 1' && sm.length > 0 && !sm.includes('Von vorn'), JSON.stringify({ tab: s1.tab, menu: sm }));
   check('...Angabenzeile mit der Zahl der Staffeln, Informationen nur "Allgemein" (eine Serie hat keine Datei)', /3 Staffeln/.test(s1.meta) && JSON.stringify(s1.groups) === '["Allgemein"]', JSON.stringify(s1));
   await ctx.run(`document.querySelector('.detail-head').__mark = 1`);
   const epRow = `.detail .episodes .ep[data-id="${ep4.Id}"]`;
@@ -234,8 +242,8 @@ module.exports = async (ctx) => {
   const m5 = await menu();
   check('Kontextmenue einer Folge (wie die Karten)', !!m5 && JSON.stringify(m5.labels) === JSON.stringify([...resumeMenu, 'Zu Favoriten']), JSON.stringify(m5?.labels));
   await pick('Als gesehen markieren');
-  const s2ok = await waitFor(`document.querySelector('.detail [data-action="play"]').textContent.trim() === 'S1 E5 Abspielen'`, 6000);
-  const s2 = await ctx.run(`({ play: document.querySelector('.detail [data-action="play"]').textContent.trim(), played: !!document.querySelector('${epRow} .corner.played'), same: document.querySelector('.detail-head').__mark === 1, anim: getComputedStyle(document.querySelector('${epRow}')).animationName })`);
+  const s2ok = await waitFor(`${PLAY_NAME('.detail')}.startsWith('S1 E5 Abspielen')`, 6000);
+  const s2 = await ctx.run(`({ play: ${PLAY_NAME('.detail')}, played: !!document.querySelector('${epRow} .corner.played'), same: document.querySelector('.detail-head').__mark === 1, anim: getComputedStyle(document.querySelector('${epRow}')).animationName })`);
   check('Folge als gesehen markiert: "Abspielen" nennt die naechste Folge, die Zeile zeigt den Haken; die Seite baut sich nicht neu auf', s2ok && s2.played && s2.same && s2.anim === 'none' && state.played.has(ep4.Id), JSON.stringify(s2));
   await ctx.capture(path.join(out, 'M-04-detail-serie.png'));
 
@@ -249,11 +257,11 @@ module.exports = async (ctx) => {
   winterEps.forEach((e) => state.played.add(e.Id));
   await go(`#/item/${winter.Id}`, `!!document.querySelector('.detail .episodes .ep')`);
   await ctx.wait(500);
-  const w1 = await ctx.run(`({ tabs: [...document.querySelectorAll('.detail .season-tabs .tab')].map((t) => t.textContent), on: document.querySelector('.detail .season-tabs .tab.on')?.textContent, play: document.querySelector('.detail [data-action="play"]').textContent.trim() })`);
+  const w1 = await ctx.run(`({ tabs: [...document.querySelectorAll('.detail .season-tabs .tab')].map((t) => t.textContent), on: document.querySelector('.detail .season-tabs .tab.on')?.textContent, play: ${PLAY_NAME('.detail')} })`);
   check('Serie mit Extras, alles gesehen: die Seite oeffnet mit "Staffel 1" (nicht mit den Extras davor)', w1.tabs[0] === 'Extras' && w1.on === 'Staffel 1', JSON.stringify(w1));
-  check('..."Abspielen" startet die erste Folge dieser Staffel', w1.play === 'S1 E1 Abspielen', w1.play);
+  check('..."Abspielen" startet die erste Folge dieser Staffel', w1.play.startsWith('S1 E1 Abspielen'), w1.play);
   await ctx.run(`[...document.querySelectorAll('.detail .season-tabs .tab')].find((t) => t.textContent === 'Extras').click()`);
-  check('Andere Staffel gewaehlt: "Abspielen" nimmt deren erste Folge (wie die Apple-App)', await waitFor(`document.querySelector('.detail [data-action="play"]').textContent.trim() === 'S0 E1 Abspielen'`, 4000));
+  check('Andere Staffel gewaehlt: "Abspielen" nimmt deren erste Folge (wie die Apple-App)', await waitFor(`${PLAY_NAME('.detail')}.startsWith('S0 E1 Abspielen')`, 4000));
   winterEps.forEach((e) => state.played.delete(e.Id));
   children.get(winter.Id).shift();
   items.delete(extras.Id);
@@ -283,8 +291,8 @@ module.exports = async (ctx) => {
   await noMenu();
   SEERR.statuses.set('tv:1399', 5); // bei Seerr verfuegbar: die Seite bietet "Abspielen" (Starfall Station hat die Nummer 1399)
   await go('#/seerr/tv/1399', `!!document.querySelector('.seerr-page [data-action="play"]')`);
-  const seerrPlay = await ctx.run(`document.querySelector('.seerr-page [data-action="play"]')?.textContent.trim() ?? ''`);
-  check('Seite eines Seerr-Titels aus der Mediathek: "Abspielen" wie auf der Detailseite (Folge davor)', seerrPlay === 'S1 E5 Abspielen', seerrPlay);
+  const seerrPlay = await ctx.run(PLAY_NAME('.seerr-page'));
+  check('Seite eines Seerr-Titels aus der Mediathek: "Abspielen" wie auf der Detailseite (Folge davor)', seerrPlay.startsWith('S1 E5 Abspielen'), seerrPlay);
   SEERR.statuses.delete('tv:1399');
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));

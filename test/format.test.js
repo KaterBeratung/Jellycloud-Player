@@ -97,3 +97,21 @@ test('Art eines Eintrags in einem Wort; Unbekanntes heisst Film', () => {
   assert.deepEqual(['Movie', 'Series', 'Episode', 'Season', 'BoxSet', 'Video'].map((k) => F.kindName(k)), ['Film', 'Serie', 'Folge', 'Staffel', 'Kollektion', 'Film']);
   assert.equal(F.kindName('Series', 'en'), 'Show');
 });
+
+test('Inhalt von "Abspielen" (PlayButtonLabel der Apple-App): Balken und Restzeit, bei Serien die Folge; sonst Worte', () => {
+  const min = (m) => m * 60 * 1e7;
+  const at = (sec) => ({ PlaybackPositionTicks: sec * 1e7 });
+  const movie = { Type: 'Movie', Name: 'Film', RunTimeTicks: min(120) };
+  const series = { Type: 'Series', Name: 'Serie' };
+  const ep = { Type: 'Episode', ParentIndexNumber: 2, IndexNumber: 5, RunTimeTicks: min(45) };
+  assert.equal(F.playContent(movie, movie), null, 'nicht angefangener Film: "Abspielen" (Laufzeit steht in der Angabenzeile)');
+  assert.deepEqual(F.playContent({ ...movie, UserData: at(30 * 60) }, movie), { episode: '', progress: 0.25, time: '1 Std. 30 Min.', value: 'noch 1 Std. 30 Min.' });
+  assert.deepEqual(F.playContent(ep, series), { episode: 'S2 E5', progress: null, time: '45 Min.', value: '45 Min.' }, 'Serie: Folge mit Laufzeit');
+  assert.deepEqual(F.playContent({ ...ep, UserData: at(15 * 60) }, series), { episode: 'S2 E5', progress: 1 / 3, time: '30 Min.', value: 'noch 30 Min.' });
+  assert.equal(F.playContent({ ...movie, UserData: at(120 * 60 - 10) }, movie).time, '1 Min.', 'unter einer Minute Rest: 1 Min.');
+  assert.equal(F.playContent({ ...movie, UserData: at(121 * 60) }, movie), null, 'Stelle hinter dem Ende: nicht angefangen');
+  assert.equal(F.playContent({ ...movie, RunTimeTicks: 0, UserData: at(60) }, movie), null, 'ohne Laufzeit: Worte');
+  assert.equal(F.playContent({ ...movie, UserData: at(60) }, { Type: 'BoxSet' }), null, 'Kollektion: Worte mit dem Titel');
+  assert.equal(F.playContent(null, movie), null);
+  assert.equal(F.playContent({ ...movie, UserData: at(30 * 60) }, movie, 'en').value, '1 h 30 min left');
+});

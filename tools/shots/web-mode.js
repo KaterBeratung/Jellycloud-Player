@@ -193,13 +193,13 @@ module.exports = async (ctx) => {
   await page(`#/item/${show.Id}`, `document.querySelectorAll('.episodes .ep').length >= 3`);
   await ctx.wait(1300);
   await shot('W-03-handy-serie.png');
+  // Seit 1.2.47 wie das iPhone (Apple Build 112): Titel bzw. Logo, Angaben und Knoepfe mittig, kein Poster; die Knoepfe in einer Zeile
   const det = await ev(`(() => {
-    const p = document.querySelector('.detail-poster').getBoundingClientRect();
-    const title = document.querySelector('.detail-title, .detail-logo').getBoundingClientRect();
-    const acts = [...document.querySelectorAll('.detail-actions .btn')].map((b) => b.getBoundingClientRect());
-    return { posterBottom: Math.round(p.bottom), titleTop: Math.round(title.top), maxRight: Math.round(Math.max(...acts.map((a) => a.right))), w: innerWidth, thumb: Math.round(document.querySelector('.ep-thumb').getBoundingClientRect().width), overflow: ${metrics} };
+    const title = document.querySelector('.detail-info > :is(.detail-title, .detail-logo)').getBoundingClientRect();
+    const acts = [...document.querySelectorAll('.detail-actions > .btn')].filter((b) => b.offsetWidth).map((b) => b.getBoundingClientRect());
+    return { titleMid: Math.round((title.left + title.right) / 2), minLeft: Math.round(Math.min(...acts.map((a) => a.left))), maxRight: Math.round(Math.max(...acts.map((a) => a.right))), rows: new Set(acts.map((a) => Math.round((a.top + a.bottom) / 2))).size, w: innerWidth, thumb: Math.round(document.querySelector('.ep-thumb').getBoundingClientRect().width), overflow: ${metrics} };
   })()`);
-  check('Serienseite: Poster steht ueber dem Titel, Knoepfe bleiben im Bild', det.posterBottom <= det.titleTop + 2 && det.maxRight <= det.w && det.overflow <= 1, JSON.stringify(det));
+  check('Serienseite: Titel mittig, die Knoepfe in einer Zeile mittig und im Bild', Math.abs(det.titleMid - det.w / 2) <= 2 && det.rows === 1 && det.minLeft >= 0 && det.maxRight <= det.w && Math.abs(det.minLeft - (det.w - det.maxRight)) <= 2 && det.overflow <= 1, JSON.stringify(det));
   check('Serienseite: Folgen-Vorschaubilder sind schmal genug fuer den Text daneben', det.thumb >= 100 && det.thumb <= 160, `thumb=${det.thumb}`);
 
   await page(`#/item/${movie.Id}`, `!!document.querySelector('.detail .detail-actions .btn')`);

@@ -274,17 +274,33 @@ class JellyfinClient(
         return index
     }
 
-    /** Die Eintraege zu diesen Kennungen in deren Reihenfolge; was fehlt (nicht sichtbar, geloescht), faellt weg. */
     /** Der Titel der Mediathek mit dieser TMDB-Nummer (Film oder Serie); zugeordnet allein ueber die Nummer, nie ueber den Titel. */
-    suspend fun itemByTmdb(tmdbId: Int, movie: Boolean): BaseItem? {
-        if (tmdbId <= 0) return null
-        val items = try {
-            getItems(mapOf("anyProviderIdEquals" to "tmdb.$tmdbId", "includeItemTypes" to if (movie) "Movie" else "Series", "recursive" to "true", "limit" to "5",
-                "fields" to "$LIST_FIELDS,ProviderIds")).items
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; return null }
-        return items.firstOrNull { it.tmdbId == tmdbId.toString() }
+    suspend fun itemByTmdb(tmdbId: Int, movie: Boolean): BaseItem? = libraryItem(LibraryMatch.quick(tmdbId), movie, tmdbId)?.first
+
+    /**
+     * Der Titel der Mediathek zu einem Titel von Seerr (`LibraryMatch`, Apple `libraryItem(for:steps:)`): geht die Wege der Reihe nach und nimmt den
+     * ersten Eintrag, den die Regeln am Eintrag bestaetigen (Art, Kennung, Name). Ergebnis mit dem Weg, der ihn fand; null, wenn keiner. Ein Weg, den
+     * der Server nicht beantwortet, gilt als ohne Treffer. Wirft nur bei 401.
+     */
+    suspend fun libraryItem(steps: List<LibraryMatch.Step>, movie: Boolean, tmdbId: Int?): Pair<BaseItem, LibraryMatch.Step>? {
+        val kind = if (movie) "Movie" else "Series"
+        val fields = "$LIST_FIELDS,ProviderIds"
+        for (step in steps) {
+            val items = try {
+                when (step) {
+                    is LibraryMatch.Step.JellyfinId -> if (ID.matches(step.id)) listOf(getItem(step.id)) else emptyList()
+                    is LibraryMatch.Step.Provider -> getItems(mapOf("anyProviderIdEquals" to "${step.name}.${step.value}", "includeItemTypes" to kind,
+                        "recursive" to "true", "limit" to "5", "fields" to fields)).items
+                    is LibraryMatch.Step.Title -> getItems(mapOf("searchTerm" to step.title, "includeItemTypes" to kind, "recursive" to "true", "limit" to "20",
+                        "fields" to fields)).items
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; emptyList() }
+            LibraryMatch.pick(step, items, movie, tmdbId)?.let { return it to step }
+        }
+        return null
     }
 
+    /** Die Eintraege zu diesen Kennungen in deren Reihenfolge; was fehlt (nicht sichtbar, geloescht), faellt weg. */
     suspend fun itemsInOrder(ids: List<String>): List<BaseItem> {
         val list = ids.filter { ID.matches(it) }.take(50)
         if (list.isEmpty()) return emptyList()

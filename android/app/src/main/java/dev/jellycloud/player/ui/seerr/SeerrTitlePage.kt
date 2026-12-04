@@ -2,7 +2,6 @@ package dev.jellycloud.player.ui.seerr
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,17 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,40 +37,52 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.Format
+import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.LibraryMatch
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.PersonRules
+import dev.jellycloud.player.core.SeasonChoice
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrDetails
 import dev.jellycloud.player.core.SeerrError
+import dev.jellycloud.player.core.SeerrFacts
 import dev.jellycloud.player.core.SeerrQuota
 import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SeerrSeason
 import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.core.TagSurface
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuDivider
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.ErrorText
 import dev.jellycloud.player.design.ImageBackButton
-import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.MediaTagRow
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
@@ -83,9 +90,14 @@ import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.TagSize
+import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.appearRise
-import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.ui.detail.CastCard
 import dev.jellycloud.player.ui.detail.ExpandableText
+import dev.jellycloud.player.ui.detail.FittedMetaLine
+import dev.jellycloud.player.ui.detail.Information
+import dev.jellycloud.player.ui.detail.PlayContentButton
+import dev.jellycloud.player.ui.detail.castMetrics
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -95,16 +107,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-// Seite eines Seerr-Titels (Vorlage: SeerrDetailSheet.swift der Apple-App; auf Android eine Seite im Stapel wie die Detailseite): Bild, Titel, Angaben,
-// Stand, Anfrage (Film; Serie mit Staffelwahl), "In der Mediathek" fuer vorhandene Titel, Trailer, Handlung, Staffeln mit Stand, Besetzung (fuehrt zur
-// Person), Empfohlen und Aehnliche. Nach einer Anfrage liest die Seite ihren Stand neu und sagt es den anderen Seiten (`SeerrHub.requested`).
+// Seite eines Seerr-Titels (Vorlage: SeerrDetailSheet.swift der Apple-App ab Build 112, seerr-title.js; auf Android eine Seite im Stapel wie die
+// Detailseite), aufgebaut wie die Detailseite: im Bild das Logo (aus der Mediathek, sonst der Titel), die Angabenzeile mit den Genres vorn, der Stand
+// als Tag und EIN Hauptknopf: "Abspielen", wenn der Titel in der Mediathek liegt (bei Serien die naechste Folge, mit Balken und Restzeit), sonst die
+// Anfrage. Alles Weitere im Menue "…" oben rechts: Zum Film bzw. Zur Serie, Weitere Staffeln anfragen, Trailer. Darunter Slogan und Handlung, Staffeln
+// mit Stand, Besetzung (fuehrt zur Person), Empfohlen, Aehnliche Titel und Informationen mit den Links zu IMDb und TMDB. Der Fernseher behaelt seine
+// Knoepfe in einer Reihe. Nach einer Anfrage liest die Seite ihren Stand neu und sagt es den anderen Seiten (`SeerrHub.requested`).
 
 class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     var details by mutableStateOf<SeerrDetails?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    /** Der Titel in der Mediathek (`LibraryMatch`); null: nicht gefunden. */
     var libraryItem by mutableStateOf<BaseItem?>(null)
+        private set
+    /** Was "Abspielen" startet: der Film, bei einer Serie die naechste bzw. angefangene Folge, sonst die erste. */
+    var playTarget by mutableStateOf<BaseItem?>(null)
         private set
     var quota by mutableStateOf<SeerrQuota?>(null)
         private set
@@ -115,9 +134,17 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     var requesting by mutableStateOf(false)
     var requestError by mutableStateOf<String?>(null)
     var loadedKey: String? = null
+    var endedKey: Any? = null
 
-    suspend fun load(model: dev.jellycloud.player.app.AppModel) {
+    /**
+     * Laedt die Angaben und sucht den Titel in der Mediathek (seerr-title.js, Apple 109.4): zuerst ueber die TMDB-Nummer, gleichzeitig mit den
+     * Angaben; nennt Seerr ihn vorhanden und fand das nichts, ueber die Kennung bei Seerr, TVDB, IMDb, zuletzt Name und Jahr. Jede Antwort wird am
+     * Eintrag nachgeprueft (`LibraryMatch.pick`). Die Seite erscheint erst danach: Logo und Hauptknopf stehen gleich richtig da.
+     */
+    suspend fun load(model: AppModel) {
         val seerr = model.seerr.client.value ?: run { error = "Seerr ist nicht verbunden."; return }
+        val client = model.client.value
+        val movie = mediaType == "movie"
         try {
             coroutineScope {
                 val d = async { seerr.details(mediaType, tmdbId) }
@@ -125,12 +152,15 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
                 val sim = async { runCatching { seerr.related(mediaType, tmdbId, "similar") }.getOrDefault(emptyList()) }
                 val userId = model.seerr.user.value?.id
                 val q = async { userId?.let { runCatching { seerr.quota(it) }.getOrNull() } }
+                val quick = async { client?.let { match(model, it, LibraryMatch.quick(tmdbId), movie) } }
                 val found = d.await()
+                var hit = quick.await()
+                if (hit == null && client != null && SeerrState.isPresent(found.status)) {
+                    hit = match(model, client, LibraryMatch.remaining(tmdbId, found.title, found.year, found.library), movie)
+                }
+                adopt(client, hit)
                 details = found
                 error = null
-                // Liegt der Titel (auch teilweise) in der Mediathek: "In der Mediathek" statt nur des Stands
-                val client = model.client.value
-                if (SeerrState.isPresent(found.status) && client != null) libraryItem = client.itemByTmdb(tmdbId, found.isMovie)
                 recommendations = rec.await()
                 similar = sim.await()
                 quota = q.await()?.let { if (found.isMovie) it.first else it.second }
@@ -140,13 +170,44 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         } catch (e: SeerrError) {
             if (e.status == 401) model.seerr.sessionExpired()
             if (details == null) error = e.message
-        } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.client.value?.let(model::sessionExpired)
         }
     }
 
+    /** Ein Weg des Abgleichs; ein Fehler des Servers zaehlt als "nicht gefunden", eine abgelaufene Anmeldung meldet sich ab. */
+    private suspend fun match(model: AppModel, client: JellyfinClient, steps: List<LibraryMatch.Step>, movie: Boolean): BaseItem? {
+        if (steps.isEmpty()) return null
+        return try {
+            client.libraryItem(steps, movie, tmdbId)?.first
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) model.sessionExpired(client)
+            null
+        }
+    }
+
+    private suspend fun adopt(client: JellyfinClient?, item: BaseItem?) {
+        playTarget = when {
+            item == null || client == null -> null
+            item.isSeries -> SeasonChoice.seriesTarget(client, item.id).episode
+            else -> item
+        }
+        libraryItem = item
+    }
+
+    /** Nach einer Wiedergabe: den Titel in der Mediathek neu lesen (Balken und Restzeit im Knopf, bei Serien die naechste Folge). */
+    suspend fun refreshLibrary(model: AppModel) {
+        val client = model.client.value ?: return
+        val item = libraryItem ?: return
+        val fresh = try {
+            client.getItem(item.id)
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) model.sessionExpired(client)
+            return
+        }
+        adopt(client, fresh)
+    }
+
     /** Stellt die Anfrage; bleibt die Antwort aus, sieht die Seite nach, ob sie doch angekommen ist (erneut gesendet wird nie). */
-    suspend fun request(model: dev.jellycloud.player.app.AppModel, seasons: List<Int>?) {
+    suspend fun request(model: AppModel, seasons: List<Int>?) {
         val seerr = model.seerr.client.value ?: return
         val before = details ?: return
         if (requesting) return
@@ -168,16 +229,27 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     }
 }
 
+/** Was die Seite anbietet, nach dem Stand des Titels und den Rechten des Kontos (seerr-title.js `playable`, `canRequestMore`, `inLibrary`). */
+private class Offer(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?) {
+    val playable = SeerrState.isPresent(d.status) && store.playTarget != null
+    val inLibrary = SeerrState.isPresent(d.status) && store.libraryItem != null
+    val canRequest = SeerrRequests.canRequestMore(d.mediaType, d.status, d.seasonList, permissions)
+    val exhausted = SeerrRequests.quotaExhausted(store.quota)
+    val requestLabel = SeerrRequests.requestLabel(d.mediaType, d.status, d.seasonList)
+    val requestEnabled = !exhausted && !store.requesting
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SeerrTitlePage(page: Page.SeerrTitle) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
-    val theme = LocalTheme.current
     val layout = LocalLayout.current
+    val play = LocalPlayItem.current
     val seerrClient by model.seerr.client.collectAsState()
     val user by model.seerr.user.collectAsState()
     val tick by model.seerr.requestsTick.collectAsState()
+    val ended by model.playbackEndedTick.collectAsState()
     val store = retained("seerrTitle") { SeerrTitleStore(page.mediaType, page.tmdbId) }
     val list = retained("seerrTitleList") { LazyListState() }
     val scope = rememberCoroutineScope()
@@ -187,25 +259,26 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         val key = "${seerrClient?.baseUrl}|$tick"
         if (store.loadedKey != key) { store.loadedKey = key; store.load(model) }
     }
+    // Nach einer Wiedergabe von hier aus den Stand des Titels in der Mediathek neu lesen (nicht beim ersten Aufbau)
+    LaunchedEffect(ended) {
+        if (store.endedKey != null && store.endedKey != ended) store.refreshLibrary(model)
+        store.endedKey = ended
+    }
     val d = store.details
+    val offer = d?.let { Offer(it, store, user?.permissions) }
+    val onRequest: () -> Unit = { if (d != null) { if (d.isMovie) scope.launch { store.request(model, null) } else choosing = true } }
+    val onLibrary: () -> Unit = { store.libraryItem?.let { nav.push(Page.Detail(it.id, it.name)) } }
+    val onPlay: () -> Unit = { store.playTarget?.let { play(PlayRequest(it)) } }
     Box(Modifier.fillMaxSize()) {
         when {
             d == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
                 PageStatus(PageState.Failed(page.title ?: "Titel", store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
             }
-            d == null -> PageStatus(PageState.Loading)
+            d == null || offer == null -> PageStatus(PageState.Loading)
             else -> LazyColumn(Modifier.fillMaxSize(), state = list) {
-                item("top") { Top(d, store, user?.permissions, onRequest = {
-                    if (d.isMovie) scope.launch { store.request(model, null) } else choosing = true
-                }, onLibrary = { store.libraryItem?.let { nav.push(Page.Detail(it.id, it.name)) } }) }
-                if (d.overview.isNotEmpty()) item("overview") {
-                    Column(Modifier.padding(horizontal = layout.pad, vertical = 10.dp).widthIn(max = layout.readable), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (d.tagline.isNotEmpty()) Text(d.tagline, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
-                        ExpandableText(d.overview)
-                        if (d.genres.isNotEmpty()) Text(d.genres.joinToString(", "), style = JcType.footnote, color = theme.muted)
-                    }
-                }
+                item("top") { Top(d, store, offer, user?.permissions, onPlay, onRequest, onLibrary) }
+                if (d.overview.isNotEmpty() || d.tagline.isNotEmpty()) item("overview") { Overview(d) }
                 if (!d.isMovie && d.seasonList.isNotEmpty()) item("seasons") { Seasons(d.seasonList) }
                 // Wie person.js seerrCast: vorn Regie bzw. Idee und Drehbuch, dann die Darsteller, dahinter Produktion und Musik
                 fun crewEntries(list: List<dev.jellycloud.player.core.SeerrCrewMember>) =
@@ -216,9 +289,18 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
                 if (cast.isNotEmpty()) item("cast") { SeerrCastRow(cast) { c -> c.seerrId?.let { nav.push(Page.SeerrPerson(it, c.name)) } } }
                 if (store.recommendations.isNotEmpty()) item("rec") { SeerrRow("Empfohlen", store.recommendations) { opening.open(it, model, nav) } }
                 if (store.similar.isNotEmpty()) item("sim") { SeerrRow("Ähnliche Titel", store.similar) { opening.open(it, model, nav) } }
+                item("info") {
+                    val groups = remember(d) { SeerrFacts.informationGroups(d) }
+                    // Die Links zu IMDb und TMDB unten im Block (Apple 112.31); auf dem Fernseher oeffnet sich kein Browser
+                    val links = if (layout.isTV) emptyList() else ExternalLinks.forSeerr(d.mediaType, d.id, d.library.imdb)
+                    if (groups.isNotEmpty() || links.isNotEmpty()) Information(groups, links, Modifier.padding(horizontal = layout.pad, vertical = 18.dp))
+                }
                 item("end") { BottomBarSpace() }
             }
         }
+        // "…" oben rechts, gegenueber dem Zurueck-Knopf (Apple Build 112); auf dem Fernseher stehen die Knoepfe im Kopf
+        if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onLibrary, onRequest,
+            Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp))
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
     if (choosing && d != null) {
@@ -232,17 +314,30 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
     }
 }
 
+/**
+ * Kopf (Apple `SeerrDetailSheet`, Build 112): Bild, darin auf dem Handy mittig (Tablet und Fernseher links) Logo bzw. Titel, Angabenzeile, Stand und
+ * der Hauptknopf; der Stand "Verfuegbar" entfaellt neben "Abspielen". Der Fernseher zeigt dazu die Aktionen des Menues als Knoepfe in der Reihe.
+ */
 @Composable
-private fun Top(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, onRequest: () -> Unit, onLibrary: () -> Unit) {
+private fun Top(
+    d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, onPlay: () -> Unit, onRequest: () -> Unit, onLibrary: () -> Unit,
+) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
+    val artwork = LocalArtwork.current
     val context = LocalContext.current
+    val tv = layout.isTV
+    val tablet = layout.isTablet
+    val leading = tv || tablet
     val h = LocalConfiguration.current.screenHeightDp.toFloat()
-    val height = (if (layout.isTablet) (h * 0.44f).coerceIn(520f, 640f) else (h * 0.5f).coerceIn(430f, 560f)).dp
-    val overlap = if (layout.isTablet) 200.dp else 170.dp
+    val height = (if (tablet) (h * 0.44f).coerceIn(520f, 640f) else (h * 0.5f).coerceIn(430f, 560f)).dp
+    val overlap = if (tablet) 240.dp else 170.dp
+    val library = store.libraryItem
+    // Das Logo des Titels in der Mediathek (Apple `SeerrLogos`); ohne Treffer bzw. Logo der Name
+    val logo = remember(library?.id) { library?.let { artwork?.logo(it, 700) } }
     Box(Modifier.fillMaxWidth()) {
         // Fernseher: Bild oben rechts wie auf der Detailseite (Plan 8 T2), Text links darueber; sonst das Bild ueber die ganze Breite
-        if (layout.isTV) {
+        if (tv) {
             dev.jellycloud.player.design.TvBackdrop(remember(d.backdropPath) {
                 (SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath))?.let { dev.jellycloud.player.core.Artwork.Image(it, null) }
             }, Modifier.matchParentSize())
@@ -250,36 +345,86 @@ private fun Top(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, onR
             RemoteImage(SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath), Modifier.fillMaxSize(), placeholderTitle = d.title)
             Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
             Box(Modifier.fillMaxWidth().height(300.dp).align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to theme.bg.copy(alpha = 0.6f), 1f to theme.bg)))
+                .background(Brush.verticalGradient(0f to Color.Transparent, 0.62f to theme.bg.copy(alpha = 0.7f), 1f to theme.bg)))
         }
-        Column(Modifier.padding(top = if (layout.isTV) 112.dp else height - overlap).padding(horizontal = layout.pad)
-            .widthIn(max = if (layout.isTV) 560.dp else layout.actionColumn).fillMaxWidth().appearRise(0),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(d.title, style = JcType.largeTitle, color = theme.text, modifier = Modifier.semantics { heading() })
-            val meta = listOfNotNull(d.year?.toString(), d.runtime?.let { Format.runtime(it * 60.0) }, d.rating?.let { "★ ${"%.1f".format(java.util.Locale.GERMANY, it)}" },
-                if (!d.isMovie) d.seasons?.let { if (it == 1) "1 Staffel" else "$it Staffeln" } else null).joinToString(" · ")
-            if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
+        Column(
+            Modifier.padding(top = if (tv) 112.dp else height - overlap).padding(horizontal = layout.pad)
+                .then(if (tv) Modifier.widthIn(max = 560.dp) else Modifier.fillMaxWidth()).appearRise(0),
+            horizontalAlignment = if (leading) Alignment.Start else Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val textAlign = if (leading) TextAlign.Start else TextAlign.Center
+            LogoTitle(logo?.url, d.title, width = if (tv) 280.dp else if (tablet) 480.dp else 320.dp, height = if (tv) 72.dp else if (tablet) 150.dp else 130.dp,
+                alignment = if (leading) Alignment.CenterStart else Alignment.Center) {
+                Text(d.title, style = JcType.largeTitle, color = theme.text, textAlign = textAlign, modifier = Modifier.semantics { heading() })
+            }
+            // Fernseher: die Angabenzeile ohne Genres wie auf seiner Detailseite
+            if (tv) SeerrFacts.metaParts(d).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { Text(it, style = JcType.subheadline, color = theme.muted) }
+            else FittedMetaLine(d.genres, SeerrFacts.metaParts(d), leading)
             val tag = MediaTags.seerrAvailability(d.status, d.latestRequest)
-            if (tag != null) MediaTagRow(listOf(tag), size = TagSize.REGULAR, surface = TagSurface.PAGE, modifier = Modifier.padding(vertical = 4.dp))
-            val canRequest = SeerrRequests.canRequestMore(d.mediaType, d.status, d.seasonList, permissions)
-            when {
-                store.libraryItem != null -> PrimaryButton("In der Mediathek", onLibrary, icon = JcIcons.Play)
-                canRequest -> {
-                    val exhausted = SeerrRequests.quotaExhausted(store.quota)
-                    PrimaryButton(SeerrRequests.requestLabel(d.mediaType, d.status, d.seasonList), onRequest, enabled = !exhausted && !store.requesting,
-                        busy = store.requesting, icon = JcIcons.Plus)
-                    if (exhausted) Text("Dein Kontingent für Anfragen ist erreicht.", style = JcType.footnote, color = theme.muted)
+            if (tag != null && !(d.status == SeerrState.Media.AVAILABLE && offer.playable)) {
+                MediaTagRow(listOf(tag), size = TagSize.REGULAR, surface = TagSurface.PAGE, modifier = Modifier.padding(vertical = 4.dp))
+            }
+            val openTrailer = { d.trailerKey?.let { key ->
+                runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$key"))) }
+            }; Unit }
+            if (tv) {
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    when {
+                        offer.playable -> PrimaryButton(Format.playLabel(store.playTarget, library), onPlay, icon = JcIcons.Play)
+                        offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, enabled = offer.requestEnabled, busy = store.requesting, icon = JcIcons.Plus)
+                    }
+                    if (offer.inLibrary) TonalIconButton(JcIcons.Layers, if (d.isMovie) "Zum Film" else "Zur Serie", onLibrary)
+                    if (offer.playable && offer.canRequest) TonalIconButton(JcIcons.Plus, offer.requestLabel, onRequest, enabled = offer.requestEnabled)
+                    if (d.trailerKey != null) TonalIconButton(JcIcons.PlayRect, "Trailer", openTrailer)
                 }
-                !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status) ->
-                    Text("Dein Seerr-Konto darf keine ${if (d.isMovie) "Filme" else "Serien"} anfragen.", style = JcType.footnote, color = theme.muted)
+            } else when {
+                offer.playable -> PlayContentButton(store.playTarget, library, { onPlay() }, Modifier.padding(top = 4.dp))
+                offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.padding(top = 4.dp), fullWidth = false, enabled = offer.requestEnabled,
+                    busy = store.requesting, icon = JcIcons.Plus)
+            }
+            if (offer.canRequest && offer.exhausted) Text("Dein Kontingent für Anfragen ist erreicht.", style = JcType.footnote, color = theme.muted, textAlign = textAlign)
+            if (!offer.canRequest && !offer.playable && !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status)) {
+                Text("Dein Seerr-Konto darf keine ${if (d.isMovie) "Filme" else "Serien"} anfragen.", style = JcType.footnote, color = theme.muted, textAlign = textAlign)
             }
             store.requestError?.let { ErrorText(it) }
-            if (d.trailerKey != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TonalIconButton(JcIcons.PlayRect, "Trailer", {
-                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=${d.trailerKey}"))) }
-                })
+        }
+    }
+}
+
+/** "…" (Apple `SeerrDetailSheet.moreActions`): oben, was zum Titel in der Mediathek gehoert, darunter der Trailer; ohne Eintrag kein Knopf. */
+@Composable
+private fun MoreButton(d: SeerrDetails, offer: Offer, onLibrary: () -> Unit, onRequest: () -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
+    val trailer = d.trailerKey
+    val requestEntry = offer.playable && offer.canRequest
+    if (!offer.inLibrary && !requestEntry && trailer == null) return
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TonalIconButton(JcIcons.More, "Mehr", { open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
+        AppMenu(open, { open = false }, title = d.title) {
+            if (offer.inLibrary) AppMenuItem(if (d.isMovie) "Zum Film" else "Zur Serie", { open = false; onLibrary() }, JcIcons.Layers)
+            if (requestEntry) AppMenuItem(offer.requestLabel, { open = false; onRequest() }, JcIcons.Plus, enabled = offer.requestEnabled)
+            if (trailer != null) {
+                if (offer.inLibrary || requestEntry) AppMenuDivider()
+                // In der YouTube-App oder im Browser des Geraets (YouTube verweigert eingebettete Videos in WebViews)
+                AppMenuItem("Trailer", {
+                    open = false
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$trailer"))) }
+                }, JcIcons.PlayRect)
             }
         }
+    }
+}
+
+/** Slogan ueber der Handlung (Apple 112.33), die Handlung aufklappbar; die Genres nennen die Angabenzeile und der Block "Informationen". */
+@Composable
+private fun Overview(d: SeerrDetails) {
+    val theme = LocalTheme.current
+    val layout = LocalLayout.current
+    Column(Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 10.dp).widthIn(max = layout.readable), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (d.tagline.isNotEmpty()) Text(d.tagline, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
+        if (d.overview.isNotEmpty()) ExpandableText(d.overview)
     }
 }
 
@@ -289,7 +434,8 @@ private fun Seasons(seasons: List<SeerrSeason>) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     // Fernseher: in der Spalte des Textes darueber, sonst stuende der Zustand einer Staffel weit rechts, getrennt von ihrem Namen
-    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 12.dp).widthIn(max = if (layout.isTV) layout.readable else Dp.Infinity),
+    // Erst begrenzen, dann fuellen: fillMaxWidth davor setzte die volle Breite als Mindestmass, und die Grenze wirkte nicht
+    Column(Modifier.padding(horizontal = layout.pad, vertical = 12.dp).widthIn(max = if (layout.isTV) layout.readable else Dp.Infinity).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RowTitle("Staffeln")
         seasons.forEach { s ->
@@ -304,28 +450,21 @@ private fun Seasons(seasons: List<SeerrSeason>) {
     }
 }
 
-/** Besetzung eines Seerr-Titels: vorn Regie bzw. Idee und Drehbuch, dann die Darsteller. Fuehrt zur Person (TMDB-Nummer). */
+/**
+ * Besetzung eines Seerr-Titels: vorn Regie bzw. Idee und Drehbuch, dann die Darsteller. Fuehrt zur Person (TMDB-Nummer). Dieselben Karten wie auf der
+ * Detailseite (`CastCard`, Apple Build 112: groesser); das Bild in der Groesse, die die Karte braucht.
+ */
 @Composable
 fun SeerrCastRow(cast: List<PersonRules.CastEntry>, onOpen: (PersonRules.CastEntry) -> Unit) {
     val layout = LocalLayout.current
-    val theme = LocalTheme.current
+    val metrics = castMetrics()
+    val size = if (with(LocalDensity.current) { metrics.image.roundToPx() } > 185) "h632" else "w185"
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle("Besetzung", Modifier.padding(horizontal = layout.pad))
-        LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(cast, key = { it.key }) { c ->
-                val interaction = remember { MutableInteractionSource() }
-                Column(
-                    Modifier.width(96.dp).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
-                        .clickable(interaction, null, enabled = c.seerrId != null, role = Role.Button) { onOpen(c) }.semantics(mergeDescendants = true) {},
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.size(84.dp).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
-                        Text(c.name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
-                        SeerrClient.imageUrl("w185", c.profilePath)?.let { RemoteImage(it, Modifier.fillMaxSize(), bare = true) }
-                    }
-                    Text(c.name, style = JcType.caption.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val role = PersonRules.roleLabel(c.roles)
-                    if (role.isNotEmpty()) Text(role, style = JcType.caption2, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        dev.jellycloud.player.design.TvRowScroll {
+            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(metrics.spacing)) {
+                items(cast, key = { it.key }) { c ->
+                    CastCard(c.name, PersonRules.roleLabel(c.roles), SeerrClient.imageUrl(size, c.profilePath), metrics, c.seerrId?.let { { onOpen(c) } })
                 }
             }
         }

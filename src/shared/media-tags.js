@@ -19,6 +19,7 @@
     atmos: 'premiumAudio', dtsX: 'premiumAudio', trueHD: 'premiumAudio', dtsHDMA: 'premiumAudio', flac: 'premiumAudio', lpcm: 'premiumAudio',
     directPlay: 'playback', directStream: 'playback', transcode: 'playback',
     seerrAvailable: 'status', seerrPartial: 'status', seerrRequested: 'status', seerrApproved: 'status', seerrProcessing: 'status', seerrDeclined: 'status', seerrFailed: 'status',
+    imdbLink: 'link', tmdbLink: 'link',
     neutral: 'neutral'
   };
 
@@ -41,7 +42,10 @@
     lpcm: { start: '#d1d5db', end: '#a5d8ff' }, // Silber -> Eisblau
     directPlay: { start: '#0ea371', end: '#6ee7c5' }, // Smaragdgruen -> Mintgruen
     directStream: { start: '#1d4ed8', end: '#60a5fa' }, // Dunkelblau -> Hellblau
-    transcode: { start: '#ffb020', end: '#f25c05' } // Bernstein -> kraeftiges Orange
+    transcode: { start: '#ffb020', end: '#f25c05' }, // Bernstein -> kraeftiges Orange
+    // Links zu IMDb und TMDB im Block "Informationen" (Apple-App 112.9c: MediaTagStyle.imdbLink, tmdbLink), in den Farben der Anbieter; Schrift statt Logo
+    imdbLink: { start: '#f5c518', end: '#f5c518' }, // Gold
+    tmdbLink: { start: '#90cea1', end: '#01b4e4' } // Hellgruen -> Blau
   };
 
   /**
@@ -68,11 +72,18 @@
     calmOutline: 0.7
   };
 
-  /** Masse der zwei Groessen (CSS-Pixel = Punkte der Apple-App): klein auf Karten, im Banner und im Player, normal auf der Detailseite. */
+  /**
+   * Masse der Groessen (CSS-Pixel = Punkte der Apple-App): klein auf Karten, im Banner und im Player, normal auf der Detailseite; gross fuer die Links zu
+   * IMDb und TMDB (ein Drittel hoeher als die Tags der Datei, Apple-App 112.9d ExternalLinkMark.enlarged).
+   */
   var SIZES = {
     compact: { font: 9.5, height: 17, padX: 7, gap: 4, reach: 3.5 },
-    regular: { font: 12, height: 22, padX: 9, gap: 8, reach: 5 }
+    regular: { font: 12, height: 22, padX: 9, gap: 8, reach: 5 },
+    large: { font: 16, height: 29, padX: 12, gap: 10, reach: 6.5 }
   };
+
+  /** Link-Tag zu einer Seite: site 'imdb' | 'tmdb' (external-links.js), label wie dort ("IMDb", "TMDB"). */
+  var link = function (site, label) { return tag(site === 'imdb' ? 'imdbLink' : 'tmdbLink', label); };
 
   // ---------- Farbrechnung ----------
   var toRgb = function (hex) { return Accent.hexToRgb(hex); };
@@ -386,6 +397,6 @@
     resolution: resolution, hdr: hdr, premiumAudio: premiumAudio, audioCodecName: audioCodecName, channels: channels,
     premium: premium, technical: technical, playback: playback, source: source, card: card, streamsOfItem: streamsOfItem, defaultAudio: defaultAudio,
     playedHDR: playedHDR, delivery: delivery, keepsAudio: keepsAudio, player: player,
-    seerr: seerr, seerrAvailability: seerrAvailability, seerrRequest: seerrRequest
+    seerr: seerr, seerrAvailability: seerrAvailability, seerrRequest: seerrRequest, link: link
   };
 });

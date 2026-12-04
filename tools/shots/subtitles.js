@@ -48,21 +48,38 @@ module.exports = async (ctx) => {
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
   await ctx.wait(2200);
 
-  // das zuletzt geoeffnete Menue (das alte blendet beim Schliessen noch kurz aus)
-  const menuEntries = () => ctx.run(`(() => { const m = [...document.querySelectorAll('.menu')].at(-1); if (!m) return null; return [...m.children].map((c) => c.classList.contains('menu-head') ? { head: c.textContent.trim() } : { label: c.querySelector('.lbl')?.textContent.trim(), sub: c.querySelector('.sub')?.textContent.trim() ?? '', selected: c.classList.contains('selected') }); })()`);
-  const openSubMenu = async () => {
-    await ctx.run(`[...document.querySelectorAll('.detail-options .opt')].find((b) => /Untertitel/.test(b.textContent)).click()`);
+  // das zuletzt geoeffnete Menue (das alte blendet beim Schliessen noch kurz aus). Seit 1.2.47 sind die Untertitel ein Untermenue von "…" (Apple Build 112):
+  // vorn "Zurueck" und die Ueberschrift "Untertitel", danach die Eintraege (die beiden ersten Zeilen zaehlen hier nicht mit).
+  const menuEntries = () => ctx.run(`(() => { const m = [...document.querySelectorAll('.menu')].at(-1); if (!m) return null; const kids = [...m.children]; if (kids[0]?.querySelector('.lbl')?.textContent.trim() === 'Zurück') kids.splice(0, 2); return kids.map((c) => c.classList.contains('menu-head') ? { head: c.textContent.trim() } : { label: c.querySelector('.lbl')?.textContent.trim(), sub: c.querySelector('.sub')?.textContent.trim() ?? '', selected: c.classList.contains('selected') }); })()`);
+  const lastMenuHasHead = (text) => `[...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-head') ?? [])].some((x) => x.textContent.trim() === ${JSON.stringify(text)})`;
+  const clickEntry = (text) => ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl')?.textContent.trim() === ${JSON.stringify(text)})?.click()`);
+  const openMore = async () => {
+    await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`);
     const ok = await waitFor(`!!document.querySelector('.menu')`, 3000);
     await ctx.wait(350); // ein eben geschlossenes Menue ist dann ganz weg
     return ok;
   };
-  const clickEntry = (text) => ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl')?.textContent.trim() === ${JSON.stringify(text)})?.click()`);
+  const openSubMenu = async () => {
+    if (!(await openMore())) return false;
+    await clickEntry('Untertitel');
+    const ok = await waitFor(lastMenuHasHead('Untertitel'), 3000);
+    await ctx.wait(350);
+    return ok;
+  };
+  /** Wert der Untertitel im Menue "…" (zweite Zeile des Eintrags) */
+  const subValue = async () => {
+    await openMore();
+    const v = await ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl')?.textContent.trim() === 'Untertitel')?.querySelector('.sub')?.textContent ?? ''`);
+    await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await ctx.wait(350);
+    return v;
+  };
 
   // ---------- 1. Detailseite: viele Spuren ----------
   await ctx.run(`location.hash = '#/item/${many.Id}'`);
-  check('Detailseite mit Auswahl geladen', await waitFor(`!!document.querySelector('.detail-options')`, 10000));
+  check('Detailseite mit Knopf "…" geladen', await waitFor(`!!document.querySelector('.detail [data-action="more"]')`, 10000));
   await ctx.wait(800);
-  check('Auswahl "Untertitel" oeffnet das Menue', await openSubMenu());
+  check('"…" > Untertitel oeffnet das Untermenue', await openSubMenu());
   const e1 = await menuEntries();
   const labels1 = e1.map((e) => e.label ?? `[${e.head}]`);
   check('Menue: zuerst Aus, dann die bevorzugten Sprachen (Deutsch, danach Englisch), am Ende "Weitere Sprachen"', labels1[0] === 'Aus' && labels1.slice(1, 4).join('|') === 'Deutsch|Deutsch · Erzwungen|Deutsch · SDH' && labels1.slice(4, 6).join('|') === 'Englisch|Englisch · SDH' && /^Weitere Sprachen \(\d+\)$/.test(labels1.at(-1)), JSON.stringify(labels1));
@@ -76,7 +93,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'S-01-detail-menue-kurz.png'));
 
   await clickEntry(labels1.at(-1));
-  check('Klick auf "Weitere Sprachen" zeigt die uebrigen, unter einer Ueberschrift', await waitFor(`!!document.querySelector('.menu .menu-head')`, 2000));
+  check('Klick auf "Weitere Sprachen" zeigt die uebrigen, unter einer Ueberschrift', await waitFor(lastMenuHasHead('Weitere Sprachen'), 2000));
   const e2 = await menuEntries();
   const labels2 = e2.map((e) => e.label ?? `[${e.head}]`);
   check('Aufgeklappt: Aus, bevorzugte und die uebrigen, nichts mehr eingeklappt', labels2[0] === 'Aus' && labels2.includes('[Weitere Sprachen]') && !labels2.some((l) => /^Weitere Sprachen \(/.test(l)), JSON.stringify(labels2));
@@ -90,8 +107,8 @@ module.exports = async (ctx) => {
 
   await clickEntry('Französisch');
   await ctx.wait(400);
-  const val = await ctx.run(`[...document.querySelectorAll('.detail-options .opt')].find((b) => /Untertitel/.test(b.textContent)).querySelector('.val').textContent`);
-  check('Auswahl einer Sprache aus dem Rest: die Option zeigt sie', /fre/i.test(val), val);
+  const val = await subValue();
+  check('Auswahl einer Sprache aus dem Rest: "…" zeigt sie beim Eintrag Untertitel', /fre|franz/i.test(val), val);
   await openSubMenu();
   const e3 = await menuEntries();
   check('Die gewaehlte Sprache bleibt beim naechsten Oeffnen gleich sichtbar (Franzoesisch steht oben, ausgewaehlt, "Weitere Sprachen" dahinter)', e3.some((e) => e.label === 'Französisch' && e.selected) && /^Weitere Sprachen \(\d+\)$/.test(e3.at(-1).label) && e3.findIndex((e) => e.label === 'Französisch') < e3.length - 1, JSON.stringify(e3.map((e) => e.label)));
@@ -107,7 +124,7 @@ module.exports = async (ctx) => {
 
   // ---------- 2. Detailseite: wenige Spuren bleiben eine einfache Liste ----------
   await ctx.run(`location.hash = '#/item/${few.Id}'`);
-  await waitFor(`!!document.querySelector('.detail-options')`, 10000);
+  await waitFor(`!!document.querySelector('.detail [data-action="more"]')`, 10000);
   await ctx.wait(800);
   await openSubMenu();
   const e4 = await menuEntries();

@@ -1,10 +1,10 @@
 import { h, icon, $ } from './dom.js';
-import { t } from './i18n.js';
+import { t, getLocale } from './i18n.js';
 import { blurhashUrl } from './blurhash.js';
-import { api, posterOf, landscapeOf, itemHref } from './api.js';
+import { api, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
 import { fmtDuration, ticksToSec } from './utils.js';
 import { markSharedElement } from './router.js';
-import { cardTags } from './tags.js';
+import { cardTags, linkTag } from './tags.js';
 import { attachItemMenu } from './actions.js';
 
 
@@ -239,15 +239,87 @@ export function showPageStatus(page, status) {
 /**
  * "Informationen" am Ende einer Detailseite, in Spalten wie in der Apple-TV-App (InformationBlock der Apple-App): je Gruppe eine Ueberschrift und Zeilen aus
  * Bezeichnung und Wert; ein Wert mit Zeilenumbruechen (Tonspuren) steht in mehreren Zeilen. Gemeinsam fuer die Mediathek (detail-facts.js) und Seerr-Titel (seerr-facts.js).
- * @param {string} title @param {{title:string, rows:{label:string, value:string}[]}[]} groups
+ * links: der Titel bei IMDb und TMDB (external-links.js), unten im Block als Tags; ein Klick oeffnet die Seite im Browser (Apple-App 112.31).
+ * @param {string} title @param {{title:string, rows:{label:string, value:string}[]}[]} groups @param {{site:string,label:string,url:string}[]} [links]
  */
-export function infoBlock(title, groups) {
+export function infoBlock(title, groups, links = []) {
   return h(
     'section',
     { class: 'info-block' },
     h('h2', null, title),
-    h('div', { class: 'info-groups' }, groups.map((g) => h('div', { class: 'info-group' }, h('h3', null, g.title), h('dl', null, g.rows.flatMap((r) => [h('dt', null, r.label), h('dd', null, r.value)])))))
+    groups.length ? h('div', { class: 'info-groups' }, groups.map((g) => h('div', { class: 'info-group' }, h('h3', null, g.title), h('dl', null, g.rows.flatMap((r) => [h('dt', null, r.label), h('dd', null, r.value)]))))) : null,
+    links.length ? h('div', { class: 'info-links' }, links.map(linkTag)) : null
   );
+}
+
+/**
+ * Titel im Kopf einer Detailseite als Logo eines Eintrags der Mediathek (im Hauptprozess auf die sichtbaren Bildpunkte zugeschnitten, alpha-bounds.js), sonst
+ * als Schrift; laedt das Logo nicht, steht an seiner Stelle der Name (LogoTitle der Apple-App). name: der gezeigte Name (Seerr: der Titel bei Seerr).
+ */
+export function logoTitle(item, name = item?.Name ?? '') {
+  const text = () => h('h1', { class: 'detail-title' }, name);
+  const logo = item ? logoOf(item, 960) : null;
+  if (!logo) return text();
+  const img = h('img', { class: 'detail-logo', alt: name, src: logo.url, decoding: 'async' });
+  img.addEventListener('error', () => img.replaceWith(text()));
+  return img;
+}
+
+/**
+ * "Abspielen" einer Detailseite (Mediathek und Seerr; PlayButtonLabel der Apple-App, Build 112): target startet, shown ist der Titel der Seite. Bei einer
+ * Serie die Folge, bei einem angefangenen Titel ein Balken mit dem Stand, dahinter die Laufzeit bzw. die Restzeit (Format.playContent); sonst "Abspielen" bzw.
+ * "Fortsetzen ab 12:40". Fuer den Bildschirmleser bleibt es in Worten. Gezeichnet wird nur, wenn sich etwas aendert.
+ */
+export function paintPlayButton(btn, target, shown) {
+  const Format = window.JCFormat;
+  const label = Format.playLabel(target, shown, getLocale());
+  const c = Format.playContent(target, shown, getLocale());
+  const key = JSON.stringify([label, c]);
+  btn.disabled = !target;
+  if (btn.dataset.k === key) return;
+  btn.dataset.k = key;
+  if (c) {
+    const bar = c.progress === null ? null : h('span', { class: 'play-bar', 'aria-hidden': 'true' }, h('i'));
+    if (bar) bar.firstChild.style.width = `${Math.max(9, c.progress * 100)}%`; // ganz am Anfang wenigstens ein Punkt
+    // replaceChildren schriebe null als Text "null" in den Knopf (Film ohne Folge, Eintrag ohne Balken): nur was es gibt
+    btn.replaceChildren(...[icon('play', 20), c.episode ? h('span', { class: 'play-ep' }, c.episode) : null, bar, h('span', { class: 'play-time' }, c.time)].filter(Boolean));
+    btn.setAttribute('aria-label', `${label}, ${c.value}`);
+  } else {
+    btn.replaceChildren(icon('play', 20), h('span', null, label));
+    btn.removeAttribute('aria-label');
+  }
+}
+
+/**
+ * Die Angabenzeile im Kopf einer Detailseite (Mediathek und Seerr; HeadMetaLine der Apple-App, Build 112.34): vorn bis zu `most` Genres, dann die Angaben,
+ * getrennt durch Punkte. Sie bleibt einzeilig: passen nicht alle Genres, nennt sie eins weniger, zuletzt keins; erst dann bricht sie um. lead (der Name der
+ * Serie einer Folge) steht vorn; passt die Zeile damit nicht, steht er darueber. Gemessen wird nur, wenn die Zeile auf der Seite steht.
+ */
+export function fillHeadMeta(meta, { lead = null, genres = [], bits = [], most = 3 }) {
+  const overflows = () => meta.isConnected && meta.scrollWidth > meta.clientWidth + 1;
+  const fill = (n) => {
+    const parts = [...(lead ? [lead] : []), ...genres.slice(0, n).map((g) => h('span', { class: 'genre' }, g)), ...bits];
+    meta.replaceChildren(...parts.flatMap((p, i) => (i ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '·'), p] : [p])));
+  };
+  meta.classList.remove('stack', 'wrap');
+  for (let n = Math.min(genres.length, most); n >= 0; n--) {
+    fill(n);
+    if (!overflows()) return;
+  }
+  meta.classList.add(lead ? 'stack' : 'wrap');
+}
+
+/** Ruft fn, sobald el auf der Seite steht und wenn sich seine Breite aendert (Fenster, Seitenleiste); disconnect() beendet es. */
+export function onWidthChange(el, fn) {
+  let last = -1;
+  const ro = new ResizeObserver(([entry]) => {
+    const w = Math.round(entry.contentRect.width);
+    if (w === last) return;
+    last = w;
+    fn();
+  });
+  ro.observe(el);
+  return ro;
 }
 
 /** Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek. */
@@ -305,6 +377,7 @@ export function closeMenu() {
  * Haken und Symbole teilen sich eine Spalte (wie die Menues der Apple-App): ein gewaehlter Eintrag zeigt den Haken, sonst sein Symbol (icon);
  * Eintraege ohne beides bleiben buendig. separator: Trennlinie zwischen Abschnitten; danger: Eintrag in der Farbe der Gefahr (Abmelden).
  * columns: false haelt das Menue in einer Spalte (Profilmenue), sonst verteilen sich lange Listen auf mehrere.
+ * next: der Eintrag fuehrt in ein Untermenue (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
  * schliesst es dann auch auf dem Anker. Ein Seitenwechsel und das Mausrad ausserhalb des Menues schliessen jedes Menue (es bliebe sonst ohne seinen Anker stehen).
  * @param {{id?:any,label?:string,sub?:string,selected?:boolean,header?:boolean,separator?:boolean,disabled?:boolean,icon?:string,danger?:boolean}[]} entries
@@ -337,8 +410,10 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
         }
       },
       h('span', { class: `check${!e.selected && e.icon ? ' sym' : ''}` }, e.selected ? icon('check', 16) : e.icon ? icon(e.icon, 16) : null),
-      h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null)
+      h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null),
+      e.next ? h('span', { class: 'next', 'aria-hidden': 'true' }, icon('chevron-right', 14)) : null
     );
+    if (e.next) b.setAttribute('aria-haspopup', 'menu');
     buttons.push(b);
     el.append(b);
   }

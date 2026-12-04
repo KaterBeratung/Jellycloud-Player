@@ -7,7 +7,7 @@ import java.net.URLDecoder
 // Grundsaetze: nur zeigen, was der Server ausdruecklich nennt; nichts doppelt; feste Farben, unabhaengig von Akzent, Design und Einstellungen.
 
 data class MediaTag(val kind: Kind, val text: String, val short: String = text) {
-    enum class Group { PREMIUM_VIDEO, PREMIUM_AUDIO, PLAYBACK, STATUS, NEUTRAL }
+    enum class Group { PREMIUM_VIDEO, PREMIUM_AUDIO, PLAYBACK, STATUS, LINK, NEUTRAL }
 
     enum class Kind(val group: Group) {
         UHD(Group.PREMIUM_VIDEO), DOLBY_VISION(Group.PREMIUM_VIDEO), HDR10_PLUS(Group.PREMIUM_VIDEO), HDR10(Group.PREMIUM_VIDEO),
@@ -17,6 +17,7 @@ data class MediaTag(val kind: Kind, val text: String, val short: String = text) 
         DIRECT_PLAY(Group.PLAYBACK), DIRECT_STREAM(Group.PLAYBACK), TRANSCODE(Group.PLAYBACK),
         SEERR_AVAILABLE(Group.STATUS), SEERR_PARTIAL(Group.STATUS), SEERR_REQUESTED(Group.STATUS), SEERR_APPROVED(Group.STATUS),
         SEERR_PROCESSING(Group.STATUS), SEERR_DECLINED(Group.STATUS), SEERR_FAILED(Group.STATUS),
+        IMDB_LINK(Group.LINK), TMDB_LINK(Group.LINK),
         NEUTRAL(Group.NEUTRAL),
     }
 
@@ -48,6 +49,9 @@ object MediaTags {
         MediaTag.Kind.DIRECT_PLAY to Style(0x0ea371, 0x6ee7c5),
         MediaTag.Kind.DIRECT_STREAM to Style(0x1d4ed8, 0x60a5fa),
         MediaTag.Kind.TRANSCODE to Style(0xffb020, 0xf25c05),
+        // Links zu IMDb und TMDB im Block "Informationen" (Apple-App 112.9c), in den Farben der Anbieter; Schrift statt Logo
+        MediaTag.Kind.IMDB_LINK to Style(0xf5c518, 0xf5c518),
+        MediaTag.Kind.TMDB_LINK to Style(0x90cea1, 0x01b4e4),
     )
 
     /** Staende bei Seerr nehmen die Farbpaare der Wiedergabe- und HDR-Tags nach ihrer Bedeutung (keine eigene Palette). */
@@ -203,6 +207,18 @@ object MediaTags {
     /** Tags einer Datei in der Reihenfolge der Detailseite: Premium, (sobald ermittelt) Wiedergabe, Technik. */
     fun source(src: MediaSource?, audio: MediaStream? = null, playback: String? = null, lang: String? = null): List<MediaTag> =
         premium(src, audio) + listOfNotNull(playback(playback)) + technical(src, audio, lang)
+
+    /**
+     * Tags im Kopf der Detailseite (Apple `pageTagItems`, Build 112.17, auch auf dem Fernseher): nur die hervorgehobenen (Bild, Ton, Wiedergabe),
+     * die grauen (Codec, Kanaele, gewoehnliche Aufloesung) nicht; die Wiedergabe vorn, dahinter Bild und Ton in ihrer Rangfolge (`source`).
+     */
+    fun page(src: MediaSource?, audio: MediaStream? = null, playback: String? = null): List<MediaTag> {
+        val shown = source(src, audio, playback).filter { it.highlighted }
+        return shown.filter { it.group == MediaTag.Group.PLAYBACK } + shown.filter { it.group != MediaTag.Group.PLAYBACK }
+    }
+
+    /** Link-Tag zu einer Seite (`ExternalLinks`): site "imdb" | "tmdb", Beschriftung wie dort ("IMDb", "TMDB"). */
+    fun link(site: String, label: String): MediaTag = tag(if (site == "imdb") MediaTag.Kind.IMDB_LINK else MediaTag.Kind.TMDB_LINK, label)
 
     /** Kurzfassung fuer Karten, Banner und Reihen: 4K, HDR-Format, Premium-Ton, danach "HD". */
     fun card(streams: List<MediaStream>?): List<MediaTag> {

@@ -218,76 +218,45 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
   const idleSec = Math.max(0, Number(focusSec) || 0);
   let focusTimer = null;
   let anchor = null; // Mausposition der letzten Bedienung: erst eine echte Bewegung zaehlt (nachgeschobene Mausereignisse nach einem Layout nicht)
-  // tr-focus: der Kopfbereich der Seite (Poster und Angaben) gleitet als ein Block nach unten, Angaben und Knoepfe blenden dabei aus, Poster und Titel/Logo bleiben unten links
-  // zur Haelfte stehen (unten abgeschnitten), der Titel rutscht dabei noch ein Stueck weiter bis etwa zur Mitte des sichtbaren Posters; die Dauer steht in --tr-fade, die Strecken in --tr-dy (Block) und --tr-ty (Titel).
-  // tr-focus-out: beim Zurueckkommen noch kurz dabei, damit die Abschneidekante mit nach unten wandert, statt dass das Poster ploetzlich ganz erscheint.
-  const fadeHost = host.closest('.detail') ?? host; // Poster und Angaben sind Geschwister des Hintergrunds, die Variablen muessen also eine Ebene hoeher liegen
+  // tr-focus: Angaben, Tags, Knoepfe und alles unter dem Kopf blenden aus (Dauer --tr-fade), nur der Titel bzw. das Logo bleibt und gleitet, kleiner werdend, an seinen
+  // Platz (--tr-tx, --tr-ty).
+  const fadeHost = host.closest('.detail') ?? host; // Kopf und Angaben sind Geschwister des Hintergrunds, die Variablen muessen also eine Ebene hoeher liegen
   fadeHost.style.setProperty('--tr-fade', `${Math.max(0.2, Number(fadeSec) || 4)}s`);
-  const style = focusStyle === 'poster' ? 'poster' : 'corner'; // corner: das Poster blendet aus, Titel/Logo gleitet in die linke untere Ecke; poster: Poster und Titel bleiben zur Haelfte unten stehen
-  fadeHost.dataset.trStyle = style;
+  // corner: in die linke untere Ecke; poster (Name aus der Zeit mit Poster, bis 1.2.46 "Poster bleibt"): mittig an den unteren Rand
+  const style = focusStyle === 'poster' ? 'poster' : 'corner';
+  const FOCUS_SCALE = 0.8; // so klein wird der Titel (CSS: scale(0.8))
   /**
-   * Strecken beim Absinken (null: kein Poster da): dy fuer den ganzen Kopfbereich, so dass die Oberkante des Posters um seine halbe Hoehe ueber der Kante bei 82 % der
-   * Fensterhoehe liegt; ty zusaetzlich fuer Titel/Logo, das dann noch ein Stueck weiter rutscht, bis es etwa in der Mitte des sichtbaren Posters steht (zwischen
-   * Oberkante des Posters und 78 % der Hoehe, hoechstens so tief, dass es noch vor dem Abschneiden bei 76 % endet).
+   * Strecken fuer den Titel bzw. das Logo (null: keiner da). Skaliert wird um seine Mitte; seine Unterkante landet nach dem Verkleinern bei 90 % der Hoehe des
+   * Bildes (bzw. des Fensters, wenn das Bild hoeher ist), beim Stil "corner" seine linke Kante am linken Seitenrand des Kopfes, sonst bleibt er mittig.
    */
-  const slideDistances = () => {
-    const poster = fadeHost.querySelector('.detail-poster');
-    const head = poster?.closest('.detail-head');
-    if (!poster || !head) return null;
-    const shifted = (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42; // falls etwas gerade noch zurueckgleitet
-    const hostTop = host.getBoundingClientRect().top;
-    const headMoved = shifted(head);
-    const p = poster.getBoundingClientRect();
-    const posterTop = p.top - hostTop - headMoved;
-    const dy = Math.max(0, Math.round(innerHeight * 0.82 - p.height / 2 - posterTop));
-    let ty = 0;
-    const title = head.querySelector('.detail-title, .detail-logo');
-    if (title) {
-      const t = title.getBoundingClientRect();
-      const titleTop = t.top - hostTop - headMoved - shifted(title) + dy; // Lage nach dem Gleiten des Blocks
-      const wanted = Math.min((posterTop + dy + innerHeight * 0.78) / 2 - t.height / 2, innerHeight * 0.76 - t.height);
-      ty = Math.max(0, Math.round(wanted - titleTop));
+  const focusDistances = () => {
+    const title = fadeHost.querySelector('.detail-info > :is(.detail-title, .detail-logo, .detail-title-slot)');
+    if (!title) return null;
+    const m = new DOMMatrixReadOnly(getComputedStyle(title).transform); // falls er gerade noch zurueckgleitet
+    const r = title.getBoundingClientRect();
+    const w = (r.width / (m.a || 1)) * FOCUS_SCALE;
+    const hgt = (r.height / (m.d || 1)) * FOCUS_SCALE;
+    const cx = (r.left + r.right) / 2 - m.m41;
+    const cy = (r.top + r.bottom) / 2 - m.m42;
+    const b = host.getBoundingClientRect();
+    const targetCy = b.top + Math.min(b.height, innerHeight) * 0.9 - hgt / 2;
+    let tx = 0;
+    if (style === 'corner') {
+      const head = title.closest('.detail-head');
+      const left = head ? head.getBoundingClientRect().left + (parseFloat(getComputedStyle(head).paddingLeft) || 0) : b.left + 48;
+      tx = left + w / 2 - cx;
     }
-    return { dy, ty };
+    return { tx: Math.round(tx), ty: Math.round(targetCy - cy) };
   };
-  /**
-   * Strecken fuer den Stil "corner": der Kopf bleibt stehen (dy 0), der Titel/das Logo gleitet nach links an die Stelle des Posters (tx: linke Kante auf die des Posters) und nach unten
-   * (ty: so, dass seine Unterkante nach dem Verkleinern auf 80 % bei 80 % der Fensterhoehe liegt). Skaliert wird um die linke Mitte, daher aendert sich dabei nur die Hoehe um die Mitte.
-   */
-  const cornerDistances = () => {
-    const poster = fadeHost.querySelector('.detail-poster');
-    const head = poster?.closest('.detail-head');
-    if (!poster || !head) return null;
-    const title = head.querySelector('.detail-title, .detail-logo');
-    if (!title) return { dy: 0, ty: 0, tx: 0 };
-    const m = new DOMMatrixReadOnly(getComputedStyle(title).transform); // falls es gerade noch zurueckgleitet
-    const t = title.getBoundingClientRect();
-    const p = poster.getBoundingClientRect();
-    const hostTop = host.getBoundingClientRect().top;
-    const naturalLeft = t.left - m.m41;
-    const naturalCenter = (t.top + t.bottom) / 2 - hostTop - m.m42;
-    const targetCenter = innerHeight * 0.8 - (t.height * 0.8) / 2;
-    return { dy: 0, tx: Math.round(p.left - naturalLeft), ty: Math.max(0, Math.round(targetCenter - naturalCenter)) };
-  };
-  let outTimer = null;
   const setFocus = (on) => {
-    clearTimeout(outTimer);
-    const was = host.classList.contains('tr-focus');
-    if (on && !was) {
-      const d = style === 'corner' ? cornerDistances() : slideDistances();
+    if (on && !host.classList.contains('tr-focus')) {
+      const d = focusDistances();
       if (d) {
-        fadeHost.style.setProperty('--tr-dy', `${d.dy}px`);
+        fadeHost.style.setProperty('--tr-tx', `${d.tx}px`);
         fadeHost.style.setProperty('--tr-ty', `${d.ty}px`);
-        if (d.tx !== undefined) fadeHost.style.setProperty('--tr-tx', `${d.tx}px`);
-        else fadeHost.style.removeProperty('--tr-tx');
       }
     }
     host.classList.toggle('tr-focus', on);
-    if (on) host.classList.remove('tr-focus-out');
-    else if (was) {
-      host.classList.add('tr-focus-out');
-      outTimer = setTimeout(() => host.classList.remove('tr-focus-out'), 650);
-    }
   };
   const atTop = () => host.getBoundingClientRect().top > -30; // der Hintergrund liegt oben an der Seite: steht seine Oberkante nicht oben, ist weitergescrollt
   const armFocus = () => {
@@ -513,13 +482,10 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
       clearTimeout(closingTimer);
       for (const type of ACTIVITY) document.removeEventListener(type, onActivity);
       document.removeEventListener('scroll', onActivity, true);
-      clearTimeout(outTimer);
-      host.classList.remove('has-trailer', 'tr-focus', 'tr-focus-out');
+      host.classList.remove('has-trailer', 'tr-focus');
       fadeHost.style.removeProperty('--tr-fade');
-      fadeHost.style.removeProperty('--tr-dy');
       fadeHost.style.removeProperty('--tr-ty');
       fadeHost.style.removeProperty('--tr-tx');
-      delete fadeHost.dataset.trStyle;
       ro.disconnect();
       io.disconnect();
       mo.disconnect();

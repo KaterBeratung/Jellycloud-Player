@@ -66,7 +66,8 @@ module.exports = async (ctx) => {
 
   // ---------- Banner ----------
   const hero = await ctx.run(READ('.hero-slide.active .tags'));
-  check('Banner: bis zu drei Tags, klein', hero.length === 1 && hero[0].tags.length >= 1 && hero[0].tags.length <= 3 && hero[0].tags.every((t) => Math.abs(t.h - 17) < 0.6), JSON.stringify(hero[0]?.tags.map((t) => t.text)));
+  // Seit 1.2.46 (Apple-App Build 112) ohne Qualitaets-Tags; sie stehen auf den Karten und der Detailseite
+  check('Banner: keine Tags', hero.length === 0, JSON.stringify(hero[0]?.tags.map((t) => t.text)));
   await ctx.capture(path.join(out, 'TG-home-midnight.png'));
 
   // ---------- Detailseite ----------
@@ -77,16 +78,21 @@ module.exports = async (ctx) => {
   check('Detailseite: das Wiedergabe-Tag erscheint (der Server wird ohne Abspielen gefragt)', await waitFor(settled, 8000));
   const det = (await ctx.run(READ('.detail-tags .tags')))[0];
   check('Detailseite: normale Groesse (22 px), einzeilig', !!det && det.tags.every((t) => Math.abs(t.h - 22) < 0.6) && det.height <= 23, JSON.stringify(det && { h: det.height, hs: [...new Set(det.tags.map((t) => t.h))] }));
-  check('Detailseite (4K, Dolby Vision, TrueHD Atmos 7.1): 4K, Dolby Vision, Dolby Atmos, Direct Play, dann HEVC und 7.1', JSON.stringify(det?.tags.map((t) => t.text)) === JSON.stringify(['4K', 'Dolby Vision', 'Dolby Atmos', 'Direct Play', 'HEVC', '7.1']), JSON.stringify(det?.tags.map((t) => t.text)));
+  // Seit 1.2.47 wie die Apple-App (Build 112): im Kopf nur die hervorgehobenen Tags, die Wiedergabe vorn; Codec und Kanaele stehen unter Informationen
+  check('Detailseite (4K, Dolby Vision, TrueHD Atmos 7.1): Direct Play, 4K, Dolby Vision, Dolby Atmos (ohne HEVC und 7.1)', JSON.stringify(det?.tags.map((t) => t.text)) === JSON.stringify(['Direct Play', '4K', 'Dolby Vision', 'Dolby Atmos']), JSON.stringify(det?.tags.map((t) => t.text)));
   const calm = await ctx.run(`(() => { const t = document.querySelector('.detail-tags .tag[data-kind="directPlay"]'); const f = document.querySelector('.detail-tags .tag[data-kind="uhd"]'); return t && f ? { play: t.style.getPropertyValue('--oa'), file: f.style.getPropertyValue('--oa'), sameGlow: t.style.getPropertyValue('--glow') === f.style.getPropertyValue('--glow') } : null; })()`);
   check('Detailseite: das Wiedergabe-Tag leuchtet ruhiger (Kontur 70 %, schwaecherer Schein) als die Formate der Datei', !!calm && /\/ 0\.7\)/.test(calm.play) && /\/ 0\.95\)/.test(calm.file) && !calm.sameGlow, JSON.stringify(calm));
-  check('Detailseite: hervorgehobene vor den neutralen', (() => { const i = det.tags.findIndex((t) => !t.hl); return i < 0 || det.tags.slice(i).every((t) => !t.hl); })());
+  check('Detailseite: nur hervorgehobene Tags, keine neutralen', det.tags.every((t) => t.hl), JSON.stringify(det.tags.filter((t) => !t.hl).map((t) => t.text)));
   await ctx.capture(path.join(out, 'TG-detail-uhd.png'));
   // Andere Tonspur waehlen: das Ton-Tag folgt der Wahl (AC3 5.1 ist kein Premium-Ton)
   const switched = await ctx.run(`(async () => {
-    const b = [...document.querySelectorAll('.detail-options .opt')].find((x) => /Ton|Audio/.test(x.textContent));
-    if (!b) return 'kein Knopf';
-    b.click();
+    const more = document.querySelector('.detail [data-action="more"]');
+    if (!more) return 'kein Knopf';
+    more.click();
+    await new Promise((r) => setTimeout(r, 400));
+    const entry = [...document.querySelectorAll('.menu.open .menu-item')].find((x) => /^(Ton|Audio)$/.test(x.querySelector('.lbl')?.textContent.trim()));
+    if (!entry) return 'kein Eintrag Audio';
+    entry.click();
     await new Promise((r) => setTimeout(r, 400));
     const item = [...document.querySelectorAll('.menu.open .menu-item')].find((x) => /Deutsch/.test(x.textContent));
     if (!item) return 'kein Eintrag';
@@ -94,19 +100,19 @@ module.exports = async (ctx) => {
     await new Promise((r) => setTimeout(r, 400));
     return [...document.querySelectorAll('.detail-tags .tag')].filter((t) => !t.hidden).map((t) => t.textContent).join(',');
   })()`);
-  check('Detailseite: andere Tonspur (AC3 5.1) -> kein Atmos mehr, dafuer AC3 und 5.1', /^4K,Dolby Vision,(Direct Play,|Direct Stream,|Transcoding,)?HEVC,AC3,5\.1$/.test(switched), switched);
+  check('Detailseite: andere Tonspur (AC3 5.1) -> kein Atmos mehr (AC3 ist nicht hervorgehoben)', /^(Direct Play,|Direct Stream,|Transcoding,)?4K,Dolby Vision$/.test(switched), switched);
   await go(`#/item/${hd.Id}`, `!!document.querySelector('.detail-tags .tag')`);
   await waitFor(settled, 8000);
   const det2 = (await ctx.run(READ('.detail-tags .tags')))[0];
-  check('Detailseite HD-Film: Wiedergabe, dann neutrale Angaben (Direct Play, HD, H.264, AAC, Stereo)', JSON.stringify(det2?.tags.map((t) => t.text)) === JSON.stringify(['Direct Play', 'HD', 'H.264', 'AAC', 'Stereo']) && det2.tags.slice(1).every((t) => !t.hl), JSON.stringify(det2?.tags.map((t) => t.text)));
+  check('Detailseite HD-Film: nur die Wiedergabe (Direct Play), die neutralen Angaben stehen unter Informationen', JSON.stringify(det2?.tags.map((t) => t.text)) === JSON.stringify(['Direct Play']), JSON.stringify(det2?.tags.map((t) => t.text)));
   await ctx.capture(path.join(out, 'TG-detail-hd.png'));
 
   // ---------- schmales Fenster: die hinteren Tags fallen weg, statt umzubrechen ----------
   await go(`#/item/${movie.Id}`, `!!document.querySelector('.detail-tags .tag')`);
   ctx.win.setContentSize(560, 760);
   await ctx.wait(900);
-  const narrow = await ctx.run(`(() => { const row = document.querySelector('.detail-tags .tags'); if (!row) return null; const shown = [...row.children].filter((t) => !t.hidden); return { shown: shown.map((t) => t.textContent), all: row.children.length, fits: row.scrollWidth <= row.clientWidth + 1, h: Math.round(row.getBoundingClientRect().height) }; })()`);
-  check('Schmal: Zeile bleibt einzeilig, passt, die ersten bleiben', !!narrow && narrow.fits && narrow.h <= 23 && narrow.shown[0] === '4K', JSON.stringify(narrow));
+  const narrow = await ctx.run(`(() => { const row = document.querySelector('.detail-tags .tags'); if (!row) return null; const shown = [...row.children].filter((t) => !t.hidden); return { shown: shown.map((t) => t.textContent), all: row.children.length, fits: shown.at(-1).getBoundingClientRect().right <= row.getBoundingClientRect().right + 1 && row.getBoundingClientRect().right <= row.parentElement.getBoundingClientRect().right + 1, h: Math.round(row.getBoundingClientRect().height) }; })()`);
+  check('Schmal: Zeile bleibt einzeilig, passt, die ersten bleiben', !!narrow && narrow.fits && narrow.h <= 23 && narrow.shown[0] === 'Direct Play', JSON.stringify(narrow));
   ctx.win.setContentSize(1280, 760);
   await ctx.wait(700);
 

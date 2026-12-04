@@ -52,10 +52,14 @@ module.exports = async (ctx) => {
     await ctx.run(`document.querySelector('.detail-actions button[title="Mehr"]').click()`);
     await ctx.wait(350);
   };
-  const pick = (label) => ctx.run(`[...document.querySelectorAll('.menu button, .menu [role=menuitem], .menu .item')].find((b) => b.innerText.includes(${JSON.stringify(label)}))?.click() ?? 'nicht gefunden'`);
+  // das zuletzt geoeffnete Menue: seit 1.2.47 sind die Metadaten ein Untermenue von "…" (das vorige blendet noch kurz aus)
+  const pick = (label) => ctx.run(`[...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-item') ?? [])].find((b) => b.innerText.includes(${JSON.stringify(label)}))?.click() ?? 'nicht gefunden'`);
   await openMore();
-  const menuText = await ctx.run(`document.querySelector('.menu')?.innerText ?? ''`);
-  check('Menue bietet Neu laden und beide Metadaten-Aktionen', /Neu laden/.test(menuText) && /Fehlende Metadaten/.test(menuText) && /ersetzen/.test(menuText), menuText.replace(/\s+/g, ' '));
+  const menuText = await ctx.run(`[...document.querySelectorAll('.menu')].at(-1)?.innerText ?? ''`);
+  await pick('Metadaten');
+  await ctx.wait(350);
+  const subText = await ctx.run(`[...document.querySelectorAll('.menu')].at(-1)?.innerText ?? ''`);
+  check('Menue "…" bietet Neu laden und das Untermenue Metadaten mit beiden Aktionen', /Neu laden/.test(menuText) && /Metadaten/.test(menuText) && /Fehlende Metadaten/.test(subText) && /ersetzen/.test(subText), `${menuText.replace(/\s+/g, ' ')} / ${subText.replace(/\s+/g, ' ')}`);
   state.log.length = 0;
   movie.Name = `${original} (Metadaten)`;
   await pick('Fehlende Metadaten');
@@ -74,6 +78,8 @@ module.exports = async (ctx) => {
   // ---------- Ersetzen, und 403 fuer Nicht-Administratoren ----------
   await ctx.wait(500);
   await openMore();
+  await pick('Metadaten');
+  await ctx.wait(350);
   state.log.length = 0;
   await pick('ersetzen');
   await ctx.wait(500);
@@ -81,6 +87,8 @@ module.exports = async (ctx) => {
   check('"Ersetzen" setzt replaceAll beim Server', l2?.query.replaceAllMetadata === 'true' && l2?.query.replaceAllImages === 'true', JSON.stringify(l2?.query));
   await ctx.wait(4500);
   await openMore();
+  await pick('Metadaten');
+  await ctx.wait(350);
   state.refreshForbidden = true;
   await pick('Fehlende Metadaten');
   check('Ohne Administratorrechte: verstaendliche Meldung statt Fehlercode', await waitFor(`!![...document.querySelectorAll('.toast')].find((t) => /Administratoren/.test(t.innerText))`, 3000), await toastText());

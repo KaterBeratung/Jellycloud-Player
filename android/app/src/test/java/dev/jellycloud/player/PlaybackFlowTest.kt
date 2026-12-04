@@ -86,7 +86,8 @@ class PlaybackFlowTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/detail-wiedergabe.png")
 
         val before = model().playbackEndedTick.value
-        val play = screen.onAllNodes(hasClickAction() and (hasText("Abspielen", substring = true) or hasText("Fortsetzen", substring = true)))
+        // Der Knopf zeigt seit 1.2.47 Laufzeit bzw. Restzeit (Apple Build 112); "Abspielen" bzw. "Fortsetzen ab ..." steht in seiner Beschriftung
+        val play = screen.onAllNodes(hasClickAction() and (hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true)))
         play[0].performClick()
         val intent: Intent = shadowOf(screen.activity).nextStartedActivity
         assertEquals(PlayerActivity::class.java.name, intent.component?.className)

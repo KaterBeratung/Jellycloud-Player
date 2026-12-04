@@ -58,7 +58,9 @@ module.exports = async (ctx) => {
 
   // ---------- Serie mit Staffeln ----------
   await openPage('tv', 2001);
-  check('Serie: Titel, Angabenzeile mit Freigabe (FSK 16), Laufzeit je Folge, Staffeln, Bewertung', (await page('.detail-title')) === 'Wintersignale' && (await ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > span')].map((s) => s.textContent.trim()).join(' | ')`)) === '2025 | FSK 16 | 48 Min. | 3 Staffeln | 8.0', await ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > span')].map((s) => s.textContent.trim()).join(' | ')`));
+  // Angabenzeile seit 1.2.47 (Apple Build 112): vorn die Genres, dann die Angaben, getrennt durch Punkte
+  const metaOf = () => ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > span:not(.sep):not(.genre)')].map((s) => s.textContent.trim()).join(' | ')`);
+  check('Serie: Titel, Angabenzeile mit Freigabe (FSK 16), Laufzeit je Folge, Staffeln, Bewertung', (await page('.detail-title')) === 'Wintersignale' && (await metaOf()) === '2025 | FSK 16 | 48 Min. | 3 Staffeln | 8.0', await metaOf());
   check('Stand der Serie als Tag: "Teilweise verfügbar"', (await page('.detail-tags .tag')) === 'Teilweise verfügbar', await page('.detail-tags .tag'));
   check('Staffeln mit Folgen, Jahr und Stand (ohne "Extras")', JSON.stringify(await seasons()) === JSON.stringify(['Staffel 1 · 8 Folgen · 2025 · Verfügbar', 'Staffel 2 · 8 Folgen · 2026 · -', 'Staffel 3 · 8 Folgen · 2026 · -']), JSON.stringify(await seasons()));
   check('Hauptknopf "Weitere Staffeln anfragen" (Staffel 1 ist schon da)', (await page('.seerr-request')).includes('Weitere Staffeln anfragen'));
@@ -125,6 +127,48 @@ module.exports = async (ctx) => {
   await waitFor(`location.hash === '#/seerr/tv/1399'`, 4000);
   await ctx.wait(500);
   check('Zwei schnelle Klicks oeffnen die Seite einmal', (await ctx.run('history.length')) === before + 1, `${before} -> ${await ctx.run('history.length')}`);
+
+  // ---------- Kopf, Hauptknopf und "…" (seit 1.2.47 wie SeerrDetailSheet der Apple-App, Build 112) ----------
+  const moreLabels = async () => {
+    await ctx.run(`document.querySelector('.seerr-page .detail-actions [data-action="more"]')?.click()`);
+    await waitFor(`!!document.querySelector('.menu')`, 2000);
+    await ctx.wait(300);
+    const l = await ctx.run(`[...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-item .lbl') ?? [])].map((x) => x.textContent.trim())`);
+    await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await ctx.wait(350);
+    return l;
+  };
+  const pickMore = async (label) => {
+    await ctx.run(`document.querySelector('.seerr-page .detail-actions [data-action="more"]').click()`);
+    await waitFor(`!!document.querySelector('.menu')`, 2000);
+    await ctx.wait(300);
+    await ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl').textContent.trim() === ${JSON.stringify(label)})?.click()`);
+  };
+  await openPage('movie', 603);
+  const look = await ctx.run(`(() => { const slot = document.querySelector('.seerr-page .detail-info > .detail-title-slot'); const hb = document.querySelector('.seerr-page .detail-head').getBoundingClientRect(); const r = slot.getBoundingClientRect(); const row = [...document.querySelector('.seerr-page .detail-actions').children].filter((e) => !e.hidden && e.offsetWidth); return { pending: slot.classList.contains('pending'), mid: Math.round((r.left + r.right) / 2 - (hb.left + hb.right) / 2), row: row.map((e) => e.dataset.action ?? (e.classList.contains('seerr-request') ? 'request' : e.className)) }; })()`);
+  check('Neuer Film: Titel mittig im Kopf (nach dem Abgleich mit der Mediathek sichtbar), Hauptknopf "Film anfragen", daneben "…"', !look.pending && Math.abs(look.mid) <= 2 && JSON.stringify(look.row) === JSON.stringify(['request', 'more']), JSON.stringify(look));
+  const m603 = await moreLabels();
+  check('"…" bei einem neuen Film: "Merken", kein "Zum Film" (nicht in der Mediathek)', m603.includes('Merken') && !m603.includes('Zum Film'), JSON.stringify(m603));
+  SEERR.watchlist = [];
+  await pickMore('Merken');
+  check('"Merken": Seerr bekommt den Titel auf die Merkliste, ein Hinweis bestaetigt es', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 4000)) && SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie'), JSON.stringify(SEERR.watchlist));
+  check('...beim naechsten Oeffnen heisst der Eintrag "Gemerkt"', (await moreLabels()).includes('Gemerkt'));
+  await pickMore('Gemerkt');
+  check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
+  await ctx.capture(path.join(out, 'ST-05-kopf-neu.png'));
+
+  SEERR.statuses.set('tv:1399', 5); // bei Seerr verfuegbar und in der Mediathek (Starfall Station hat die Nummer 1399)
+  await openPage('tv', 1399);
+  await waitFor(`!!document.querySelector('.seerr-page .detail-actions [data-action="play"]')`, 6000);
+  const lib = await ctx.run(`(() => { const b = document.querySelector('.seerr-page [data-action="play"]'); return { name: b?.getAttribute('aria-label') ?? b?.textContent.trim(), ep: b?.querySelector('.play-ep')?.textContent ?? '', request: !!document.querySelector('.seerr-page .seerr-request') }; })()`);
+  check('Titel aus der Mediathek: "Abspielen" als Hauptknopf (mit Folge), kein Anfrage-Knopf', /^S\d+ E\d+ /.test(lib.name ?? '') && /^S\d+ E\d+$/.test(lib.ep) && !lib.request, JSON.stringify(lib));
+  const m1399 = await moreLabels();
+  check('"…" bei einem Titel der Mediathek: vorn "Zur Serie"', m1399[0] === 'Zur Serie', JSON.stringify(m1399));
+  await ctx.capture(path.join(out, 'ST-06-kopf-mediathek.png'));
+  const starfall = [...items.values()].find((i) => i.Type === 'Series' && i.Name === 'Starfall Station');
+  await pickMore('Zur Serie');
+  check('"Zur Serie" oeffnet die Detailseite der Mediathek', await waitFor(`location.hash === '#/item/${starfall.Id}'`, 5000), await ctx.run('location.hash'));
+  SEERR.statuses.delete('tv:1399');
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

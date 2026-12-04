@@ -60,7 +60,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.detail-actions button[title="Mehr"]')`, 10000);
   await click('.detail-actions button[title="Mehr"]');
   await waitFor(`!!document.querySelector('.menu')`, 3000);
-  check('Kein Administrator: das Menue "Mehr" hat keinen Abschnitt "Verwalten"', await ctx.run(`![...document.querySelectorAll('.menu .menu-head')].some((h) => /Verwalten/.test(h.textContent)) && ![...document.querySelectorAll('.menu .menu-item')].some((b) => /Metadaten bearbeiten|Vom Server löschen/.test(b.textContent))`));
+  check('Kein Administrator: das Menue "…" hat keinen Eintrag "Verwalten"', await ctx.run(`![...document.querySelectorAll('.menu .menu-item .lbl')].some((l) => /^Verwalten$/.test(l.textContent.trim())) && ![...document.querySelectorAll('.menu .menu-item')].some((b) => /Metadaten bearbeiten|Vom Server löschen/.test(b.textContent))`));
   await press('Escape');
   await ctx.wait(300);
 
@@ -231,17 +231,36 @@ module.exports = async (ctx) => {
     await waitFor(`!!document.querySelector('.menu')`, 3000);
     await ctx.wait(250);
   };
+  // Seit 1.2.47 (Apple Build 112) ist "Verwalten" ein Untermenue von "…": vorn "Zurueck", darunter die Ueberschrift, dann die Eintraege
+  const lastMenu = `[...document.querySelectorAll('.menu')].at(-1)`;
+  const enterManage = async () => {
+    await clickMenu('/^Verwalten$/');
+    await waitFor(`${lastMenu}?.querySelector('.menu-head')?.textContent.trim() === 'Verwalten'`, 3000);
+    await ctx.wait(250);
+  };
+  const openManage = async () => {
+    await openMore();
+    await enterManage();
+  };
   await openMore();
-  const entries = await ctx.run(`[...document.querySelector('.menu').children].map((c) => c.classList.contains('menu-head') ? '[' + c.textContent.trim() + ']' : c.querySelector('.lbl').textContent.trim())`);
-  check('Administrator: "Mehr" hat den Abschnitt "Verwalten" mit Bearbeiten, Identifizieren, Loeschen', entries.join('|').endsWith('[Verwalten]|Metadaten bearbeiten…|Identifizieren…|Vom Server löschen…'), entries.join('|'));
+  const main = await ctx.run(`[...${lastMenu}.querySelectorAll('.menu-item')].map((b) => b.querySelector('.lbl').textContent.trim() + (b.getAttribute('aria-haspopup') ? ' >' : ''))`);
+  check('Administrator: "…" endet mit dem Untermenue "Verwalten"', main.at(-1) === 'Verwalten >', JSON.stringify(main));
   await ctx.capture(path.join(out, 'A-06-mehr-menue.png'));
+  await enterManage();
+  const entries = await ctx.run(`[...${lastMenu}.children].map((c) => c.classList.contains('menu-head') ? '[' + c.textContent.trim() + ']' : c.querySelector('.lbl').textContent.trim())`);
+  check('...darin: Zurueck, Ueberschrift "Verwalten", Bearbeiten, Identifizieren, Loeschen', entries.join('|') === 'Zurück|[Verwalten]|Metadaten bearbeiten…|Identifizieren…|Vom Server löschen…', entries.join('|'));
+  await ctx.capture(path.join(out, 'A-06b-verwalten.png'));
+  await clickMenu('/^Zurück$/');
+  check('"Zurück" fuehrt wieder ins Menue "…"', await waitFor(`[...(${lastMenu}?.querySelectorAll('.menu-item .lbl') ?? [])].some((l) => l.textContent.trim() === 'Verwalten')`, 3000));
+  await ctx.wait(250);
+  await enterManage();
   // Bearbeiten
   await clickMenu('/Metadaten bearbeiten/');
   check('Bearbeiten: Fenster mit den aktuellen Werten (Titel, Jahr, Beschreibung, Genres)', (await waitFor(`!!document.querySelector('.mdl .field')`, 3000)) && (await ctx.run(`(() => { const v = [...document.querySelectorAll('.mdl .field')].map((f) => f.value); return v[0] === 'Paper Moons' && v.includes('2021') && v.some((x) => x.startsWith('A tense')) && v.includes('Romance, Drama'); })()`)));
   await ctx.capture(path.join(out, 'A-07-bearbeiten.png'));
   await clickDialog('/Speichern/');
   check('Nichts geaendert: keine Anfrage an den Server, Hinweis "Nichts geändert"', (await noDialog()) && !logHas(/^admin POST \/Items\/[0-9a-f]+$/) && /Nichts geändert/.test(await toastText()));
-  await openMore();
+  await openManage();
   await clickMenu('/Metadaten bearbeiten/');
   await waitFor(`!!document.querySelector('.mdl .field')`, 3000);
   await ctx.run(`(() => { const f = [...document.querySelectorAll('.mdl .field')]; f[0].value = 'Papiermonde'; f[3].value = 'Ein Slogan'; const y = document.querySelector('.mdl input[type=number]'); y.value = '2020'; const g = f.find((x) => x.value === 'Romance, Drama'); g.value = 'Drama, Romanze, Drama'; })()`);
@@ -251,7 +270,7 @@ module.exports = async (ctx) => {
   check('Gespeichert: der Server hat Titel, Jahr, Slogan und Genres (ohne Doppelte), und die Besetzung ging mit', saved.Name === 'Papiermonde' && saved.ProductionYear === 2020 && saved.Taglines?.[0] === 'Ein Slogan' && JSON.stringify(saved.Genres) === JSON.stringify(['Drama', 'Romanze']) && state.log.some((l) => l.keepsPeople === true), JSON.stringify([saved.Name, saved.ProductionYear, saved.Taglines, saved.Genres]));
   check('Gespeichert: die Seite laedt neu und zeigt den neuen Titel', await waitFor(`document.querySelector('.detail-title')?.textContent.trim() === 'Papiermonde'`, 6000));
   // Identifizieren
-  await openMore();
+  await openManage();
   await clickMenu('/Identifizieren/');
   check('Identifizieren: Fenster mit Suchfeld (Titel und Jahr vorbelegt)', (await waitFor(`!!document.querySelector('.mdl-search')`, 3000)) && (await ctx.run(`document.querySelector('.mdl-search .field').value === 'Papiermonde' && document.querySelector('.mdl-search .year').value === '2020'`)));
   await click('.mdl-search .btn');
@@ -267,8 +286,8 @@ module.exports = async (ctx) => {
   await go(`#/item/${episode.Id}`);
   await waitFor(`!!document.querySelector('.detail-actions button[title="Mehr"]')`, 10000);
   await ctx.wait(500);
-  await openMore();
-  const epEntries = await ctx.run(`[...document.querySelectorAll('.menu .menu-item .lbl')].map((l) => l.textContent.trim())`);
+  await openManage();
+  const epEntries = await ctx.run(`[...${lastMenu}.querySelectorAll('.menu-item .lbl')].map((l) => l.textContent.trim())`);
   check('Folge: Bearbeiten und Loeschen, aber kein Identifizieren (nur Filme und Serien)', epEntries.includes('Metadaten bearbeiten…') && epEntries.includes('Vom Server löschen…') && !epEntries.includes('Identifizieren…'), JSON.stringify(epEntries));
   await press('Escape');
   await ctx.wait(300);
@@ -276,14 +295,14 @@ module.exports = async (ctx) => {
   await go(`#/item/${neon.Id}`);
   await waitFor(`!!document.querySelector('.detail-actions button[title="Mehr"]')`, 10000);
   await ctx.wait(500);
-  await openMore();
+  await openManage();
   await clickMenu('/Vom Server löschen/');
   await ctx.wait(200);
   check('Loeschen: rote Rueckfrage mit dem Titel, Abbrechen hat den Fokus', (await waitFor(`!!document.querySelector('.mdl')`, 3000)) && /Neon Harbor/.test(await dialogTitle()) && (await ctx.run(`document.activeElement?.textContent.trim()`)) === 'Abbrechen');
   await ctx.capture(path.join(out, 'A-09-loeschen.png'));
   await clickDialog('/Abbrechen/');
   check('Abgebrochen: der Eintrag ist noch auf dem Server', (await noDialog()) && items.has(neon.Id) && state.adminData.deleted.length === 0);
-  await openMore();
+  await openManage();
   await clickMenu('/Vom Server löschen/');
   await waitFor(`!!document.querySelector('.mdl')`, 3000);
   await clickDialog('/^Löschen$/');

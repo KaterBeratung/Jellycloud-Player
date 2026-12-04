@@ -68,6 +68,8 @@ data class SeerrDetails(
     val status: Int, val status4k: Int, val latestRequest: Int?, val directors: List<String>, val crew: List<SeerrCrewMember>,
     val furtherCrew: List<SeerrCrewMember>, val cast: List<SeerrCastMember>, val seasons: Int?, val episodes: Int?, val seasonList: List<SeerrSeason>,
     val seriesStatus: String, val trailerKey: String?, val seerrMediaId: Int?, val studios: List<String> = emptyList(), val networks: List<String> = emptyList(),
+    /** Woran sich der Titel in der Mediathek wiederfinden laesst (`LibraryMatch`). */
+    val library: LibraryMatch.Ids = LibraryMatch.Ids(),
 ) {
     val isMovie: Boolean get() = mediaType == "movie"
     fun asResult() = SeerrResult(mediaType, id, title, year, overview, posterPath, status, rating, backdropPath)
@@ -320,7 +322,21 @@ class SeerrClient(baseUrl: String, val cookie: String?, private val language: ()
                 }.take(20),
                 if (movie) null else d.int("numberOfSeasons"), if (movie) null else d.int("numberOfEpisodes"), if (movie) emptyList() else seasons(d),
                 if (movie) "" else d.text("status", 60), trailerKey(d.arr("relatedVideos")), d.obj("mediaInfo")?.int("id"),
-                names(d.arr("productionCompanies"), 3), if (movie) emptyList() else names(d.arr("networks"), 3),
+                names(d.arr("productionCompanies"), 3), if (movie) emptyList() else names(d.arr("networks"), 3), libraryIds(d),
+            )
+        }
+
+        /**
+         * Woran sich der Titel in der Mediathek wiederfinden laesst (seerr.js `library`, Apple 109.4): die Kennung des Eintrags beim Jellyfin-Server,
+         * die Seerr nach seinem Abgleich fuehrt, die IMDb-Kennung und die TVDB-Nummer. Was nicht die erwartete Form hat, entfaellt.
+         */
+        private fun libraryIds(d: JsonObject): LibraryMatch.Ids {
+            val info = d.obj("mediaInfo")
+            val ext = d.obj("externalIds")
+            return LibraryMatch.Ids(
+                jellyfinId = info?.str("jellyfinMediaId", 64)?.takeIf { Regex("^[\\w-]{1,64}$").matches(it) },
+                imdb = (ext?.str("imdbId", 20) ?: d.str("imdbId", 20))?.takeIf { Regex("^tt\\d{1,12}$").matches(it) },
+                tvdb = (ext?.int("tvdbId") ?: info?.int("tvdbId"))?.takeIf { it > 0 },
             )
         }
 

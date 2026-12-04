@@ -171,14 +171,19 @@ module.exports = async (ctx) => {
   const cardHref = f.href;
   await key('Enter');
   const opened = await waitFor(`location.hash.startsWith('#/item/')`, 6000);
-  await waitFor(`!!document.querySelector('#view .btn.primary')`, 6000);
+  await waitFor(`!!document.querySelector('#view .detail-play')`, 6000);
   await ctx.wait(900);
   f = await focusInfo();
   await shot('05-detail');
-  check('OK auf einer Karte: Detailseite, der Fokus steht auf dem Hauptknopf', opened && /primary/.test(f.cls) && f.onScreen, JSON.stringify({ hash: await ev('location.hash'), f }));
+  // seit 1.2.47 ist "Abspielen" eine Glas-Kapsel (Apple Build 112), markiert mit data-tv-autofocus
+  check('OK auf einer Karte: Detailseite, der Fokus steht auf dem Hauptknopf (Abspielen)', opened && /detail-play/.test(f.cls) && f.onScreen, JSON.stringify({ hash: await ev('location.hash'), f }));
   await key('ArrowDown');
+  await ctx.wait(400);
   const fd = await focusInfo();
-  check('Detailseite: Pfeil runter fuehrt weiter in die Seite', fd.tag !== 'BODY' && fd.onScreen && fd.y > f.y - 2, JSON.stringify(fd));
+  // Die Seite scrollt mit (seit 1.2.47 liegt die Besetzung tiefer): verglichen wird die Lage im Dokument, nicht auf dem Bildschirm
+  const after = await ev(`(() => { const p = document.querySelector('#view .detail-play'), a = document.activeElement;
+    return !!p && !!a && a !== p && !!(p.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); })()`);
+  check('Detailseite: Pfeil runter fuehrt weiter in die Seite', fd.tag !== 'BODY' && fd.onScreen && after, JSON.stringify({ ...fd, after }));
 
   const back1 = await ev(`window.JCWeb.back()`);
   await waitFor(`location.hash === '#/home'`, 4000);

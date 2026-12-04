@@ -59,12 +59,15 @@ module.exports = async (ctx) => {
     ctx.win.setContentSize(w, h);
     await ctx.wait(700);
     await ctx.run(`location.hash = '#/item/${movie.Id}'`);
-    await waitFor(`!!document.querySelector('.detail-options')`, 10000);
+    await waitFor(`!!document.querySelector('.detail [data-action="more"]')`, 10000);
     await ctx.wait(900);
 
-    // Untertitel-Menue
-    await ctx.run(`[...document.querySelectorAll('.detail-options .opt')].find((b) => /Untertitel/.test(b.textContent)).click()`);
+    // Untertitel-Menue: seit 1.2.47 ein Untermenue von "…" (Apple Build 112)
+    await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`);
     await waitFor(`!!document.querySelector('.menu')`, 3000);
+    await ctx.wait(300);
+    await clickText('.menu .menu-item', '/Untertitel/');
+    await waitFor(`!!document.querySelector('.menu .menu-head')`, 3000);
     await ctx.wait(400);
     await fit(`[${tag}] Untertitel-Menue (kurz) passt ins Fenster`, '.menu');
     if (w === 920) await ctx.capture(path.join(out, `D-${tag}-untertitel-kurz.png`));
@@ -81,6 +84,15 @@ module.exports = async (ctx) => {
     await ctx.wait(400);
     await fit(`[${tag}] Menue "Mehr" mit Verwalten passt ins Fenster`, '.menu');
     if (w === 920) await ctx.capture(path.join(out, `D-${tag}-mehr.png`));
+    // Verwalten ist ein Untermenue von "…"
+    const manage = async () => {
+      await clickText('.menu .menu-item', '/^Verwalten/');
+      await waitFor(`!!document.querySelector('.menu .menu-head')`, 3000);
+      await ctx.wait(300);
+    };
+    await manage();
+    await fit(`[${tag}] Untermenue "Verwalten" passt ins Fenster`, '.menu');
+    if (w === 920) await ctx.capture(path.join(out, `D-${tag}-verwalten.png`));
     // Bearbeiten
     await clickText('.menu .menu-item', '/Metadaten bearbeiten/');
     await waitFor(`!!document.querySelector('.mdl')`, 3000);
@@ -94,6 +106,7 @@ module.exports = async (ctx) => {
     await ctx.run(`document.querySelector('.detail-actions button[title="Mehr"]').click()`);
     await waitFor(`!!document.querySelector('.menu')`, 3000);
     await ctx.wait(300);
+    await manage();
     await clickText('.menu .menu-item', '/Identifizieren/');
     await waitFor(`!!document.querySelector('.mdl-search')`, 3000);
     await ctx.run(`document.querySelector('.mdl-search .btn').click()`);
@@ -107,6 +120,7 @@ module.exports = async (ctx) => {
     await ctx.run(`document.querySelector('.detail-actions button[title="Mehr"]').click()`);
     await waitFor(`!!document.querySelector('.menu')`, 3000);
     await ctx.wait(300);
+    await manage();
     await clickText('.menu .menu-item', '/Vom Server löschen/');
     await waitFor(`!!document.querySelector('.mdl')`, 3000);
     await ctx.wait(400);

@@ -117,12 +117,19 @@ export function mediaTagRow(tags, { size = 'compact', surface = 'image', short =
   return row;
 }
 
-/** Laesst hintere Tags weg, solange die Reihe breiter ist als ihr Platz. */
+/**
+ * Laesst hintere Tags weg, solange die Reihe breiter ist als ihr Platz. Gemessen wird am letzten gezeigten Tag, nicht an scrollWidth: der Schein der
+ * hervorgehobenen Tags (.tag.hl::before) ragt einige Pixel ueber ihren Rand und zaehlte sonst als Ueberlauf; dann blieb vom Kopf der Detailseite nur das erste Tag.
+ */
 function fitRow(row) {
+  const overflows = (kids) => {
+    const last = kids.findLast((k) => !k.hidden);
+    return !!last && last.getBoundingClientRect().right > row.getBoundingClientRect().right + 0.5;
+  };
   const apply = () => {
     const kids = [...row.children];
     for (const k of kids) k.hidden = false;
-    for (let i = kids.length - 1; i > 0 && row.scrollWidth > row.clientWidth + 0.5; i--) kids[i].hidden = true;
+    for (let i = kids.length - 1; i > 0 && overflows(kids); i--) kids[i].hidden = true;
   };
   new ResizeObserver(apply).observe(row);
 }
@@ -134,6 +141,24 @@ function fitRow(row) {
 export function seerrTitleTag(mediaStatus, { request = null, size = 'compact', surface = 'image', short = false } = {}) {
   const tag = Tags.seerrAvailability(mediaStatus, request, getLocale());
   return tag ? mediaTag(tag, { size, surface, short }) : null;
+}
+
+/**
+ * Ein Link als Tag (IMDb, TMDB; src/shared/external-links.js): im Aussehen der Tags, gross und in den Farben der Seite (ExternalLinkRow der Apple-App,
+ * Build 112.9). Ein Klick oeffnet die Seite im Browser des Systems, nicht in der App.
+ */
+export function linkTag({ site, label, url }) {
+  const a = document.createElement('a');
+  a.className = 'tag-link';
+  a.href = url;
+  a.dataset.site = site;
+  a.setAttribute('aria-label', `${label} – ${url.replace(/^https:\/\/(www\.)?/, '').split('/')[0]}`);
+  a.append(mediaTag(Tags.link(site, label), { size: 'large', surface: 'page' }));
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    window.jc.openExternal(url).catch(() => {});
+  });
+  return a;
 }
 
 /** Karten-Tags eines Eintrags (4K, HDR, Premium-Ton, HD; hoechstens max). */

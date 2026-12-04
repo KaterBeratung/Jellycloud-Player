@@ -47,16 +47,19 @@ module.exports = async (ctx) => {
     return ok;
   };
   const openMenu = async () => {
-    await ctx.run(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Mehr').click()`);
+    await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`);
     await ctx.wait(500);
   };
-  // Seit 1.2.15 (P16, wie die Apple-App) nur noch ueber das Warnschild bei den Knoepfen, nicht mehr zusaetzlich im Menue "Mehr"
+  const lastMenu = `[...document.querySelectorAll('.menu')].at(-1)`;
+  const clickIssueEntry = () => ctx.run(`[...(${lastMenu}?.querySelectorAll('.menu-item') ?? [])].find((b) => b.querySelector('.lbl')?.textContent.trim() === 'Problem melden')?.click()`);
+  // Seit 1.2.47 (Apple Build 112, moreActions) im Menue "…" gleich nach dem Favoriten; 1.2.15 bis 1.2.46 war es ein Warnschild in der Leiste.
   // Erst wenn das vorige Fenster ganz weg ist: beim Ausblenden steht es noch im Dokument (ohne Zeigerereignisse), Klicks per querySelector traefen sonst seine Knoepfe
   const openIssue = async () => {
     await waitFor(`!document.querySelector('.mdl-scrim')`, 3000);
-    await ctx.run(`document.querySelector('.detail-actions [data-action="issue"]').click()`);
+    await openMenu();
+    await clickIssueEntry();
   };
-  const menuLabels = () => ctx.run(`[...document.querySelectorAll('.menu .menu-item .lbl')].map((e) => e.textContent.trim())`);
+  const menuLabels = () => ctx.run(`[...(${lastMenu}?.querySelectorAll('.menu-item .lbl') ?? [])].map((e) => e.textContent.trim())`);
   const closeMenuKey = () => ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   const modal = () => ctx.run(`!!document.querySelector('.mdl-scrim:not(.closing)')`);
   const pickType = (key) => ctx.run(`document.querySelector('.issue-type[data-type="${key}"]').click()`);
@@ -74,7 +77,7 @@ module.exports = async (ctx) => {
   // ---------- Ohne Seerr: kein Eintrag ----------
   await openItem(movie);
   await openMenu();
-  check('Ohne Seerr-Verbindung gibt es im Menue "Mehr" keinen Eintrag "Problem melden"', !(await menuLabels()).some((l) => /Problem melden/.test(l)), (await menuLabels()).join(' | '));
+  check('Ohne Seerr-Verbindung gibt es im Menue "…" keinen Eintrag "Problem melden"',!(await menuLabels()).some((l) => /Problem melden/.test(l)), (await menuLabels()).join(' | '));
   await closeMenuKey();
   check('Ohne Seerr-Verbindung gibt es auch das Warnschild in der Leiste nicht', !(await ctx.run(`!!document.querySelector('.detail-actions [data-action="issue"]')`)));
 
@@ -82,18 +85,15 @@ module.exports = async (ctx) => {
 
   // ---------- Film ----------
   await openItem(movie);
-  const direct = await ctx.run(`(() => { const b = document.querySelector('.detail-actions [data-action="issue"]'); if (!b) return null; const bar = [...b.parentElement.children]; return { label: b.getAttribute('aria-label'), title: b.title, svg: !!b.querySelector('svg'), icon: b.querySelector('svg path')?.getAttribute('d')?.slice(0, 14), index: bar.indexOf(b), more: bar.findIndex((x) => x.getAttribute('aria-label') === 'Mehr'), played: bar.findIndex((x) => x.dataset.action === 'played'), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height), favW: Math.round(b.previousElementSibling.getBoundingClientRect().width), favH: Math.round(b.previousElementSibling.getBoundingClientRect().height) }; })()`);
-  check('Mit Seerr: ein Warnschild "Problem melden" steht gleich in der Leiste der Detailseite, mit Beschriftung fuer Hilfsprogramme', !!direct && direct.label === 'Problem melden' && direct.title === 'Problem melden' && direct.svg, JSON.stringify(direct));
-  check('...nach Favorit und Gesehen, vor "Mehr" (Reihenfolge der Apple-App), gleich gross wie die anderen runden Knoepfe', !!direct && direct.index === direct.played + 1 && direct.index === direct.more - 1 && direct.w === direct.favW && direct.h === direct.favH, JSON.stringify(direct));
-  await ctx.capture(path.join(out, 'SI-warnschild.png'));
-  await ctx.run(`document.querySelector('.detail-actions [data-action="issue"]').click()`);
-  check('Ein Klick auf das Warnschild oeffnet das Fenster (ohne Umweg ueber das Menue)', (await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000)) && /Problem melden: Paper Moons/.test(await ctx.run(`document.querySelector('.mdl-title').textContent`)));
+  await openMenu();
+  const entry = await ctx.run(`(() => { const kids = [...(${lastMenu}?.children ?? [])]; const i = kids.findIndex((b) => b.querySelector('.lbl')?.textContent.trim() === 'Problem melden'); if (i < 0) return null; return { svg: !!kids[i].querySelector('.check svg'), prev: kids[i - 1]?.querySelector('.lbl')?.textContent.trim() ?? '' }; })()`);
+  check('Mit Seerr: "Problem melden" steht im Menue "…" gleich nach dem Favoriten, mit Warnsymbol (Apple Build 112)', !!entry && entry.svg && /Favorit/.test(entry.prev), JSON.stringify(entry));
+  await ctx.capture(path.join(out, 'SI-menue.png'));
+  await clickIssueEntry();
+  check('Ein Klick auf den Eintrag oeffnet das Fenster', (await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000)) && /Problem melden: Paper Moons/.test(await ctx.run(`document.querySelector('.mdl-title').textContent`)));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000);
-  await openMenu();
-  const labels = await menuLabels();
-  check('Mit Seerr: kein zweiter Weg im Menue "Mehr" (nur das Warnschild, wie die Apple-App)', labels.length > 0 && !labels.some((l) => /Problem melden/.test(l)), labels.join(' | '));
-  await closeMenuKey();
+  check('Mit Seerr: kein zweiter Weg (kein Warnschild mehr in der Leiste)', !(await ctx.run(`!!document.querySelector('[data-action="issue"]')`)));
   await openIssue();
   check('Das Fenster oeffnet sich mit dem Titel des Films', (await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000)) && (await ctx.run(`/Problem melden: Paper Moons/.test(document.querySelector('.mdl-title').textContent)`)), await ctx.run(`document.querySelector('.mdl-title')?.textContent`));
   check('...vier Arten: Video, Audio, Untertitel, Sonstiges', JSON.stringify(await ctx.run(`[...document.querySelectorAll('.issue-type')].map((b) => b.textContent.trim())`)) === JSON.stringify(['Video', 'Audio', 'Untertitel', 'Sonstiges']));
@@ -131,7 +131,10 @@ module.exports = async (ctx) => {
 
   // ---------- Serie und Folge ----------
   await openItem(show);
-  check('Serie: das Warnschild ist da', await ctx.run(`!!document.querySelector('.detail-actions [data-action="issue"]')`));
+  await openMenu();
+  check('Serie: der Eintrag "Problem melden" ist im Menue "…"', (await menuLabels()).includes('Problem melden'), (await menuLabels()).join(' | '));
+  await closeMenuKey();
+  await ctx.wait(350);
   await openIssue();
   await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000);
   await pickType('video');

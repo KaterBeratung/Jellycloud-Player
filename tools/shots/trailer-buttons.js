@@ -59,7 +59,8 @@ module.exports = async (ctx) => {
     }
     ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 400 });
     await ctx.wait(300);
-    check(`${label}: beim Darueberfahren bleibt jeder Knopf ohne Weichzeichner (${btns.length} Knoepfe)`, allOk && btns.length >= 4);
+    // Seit 1.2.47 (Apple-App Build 112) stehen in der Reihe nur Abspielen, Gesehen und "…" (mit sichtbarem Trailer dazu der Ton-Knopf)
+    check(`${label}: beim Darueberfahren bleibt jeder Knopf ohne Weichzeichner (${btns.length} Knoepfe)`, allOk && btns.length >= 3);
     check(`${label}: der Zeiger liegt beim Darueberfahren wirklich auf dem Knopf (Hover greift)`, changed === btns.length, `${changed} von ${btns.length}`);
   };
 
@@ -111,12 +112,12 @@ module.exports = async (ctx) => {
   await crop('b-3-nach-einblenden.png');
   await hoverEach('Serie, Trailer sichtbar');
 
-  // ---- 3) Filmseite: Aktionsleiste und Auswahlfelder ----
+  // ---- 3) Filmseite: Aktionsleiste (Abspielen, Gesehen, "…"; Version, Ton und Untertitel sind seit 1.2.47 im Menue "…") ----
   await ctx.run(`location.hash = '#/item/${movie.Id}'`);
-  await waitFor(`!!document.querySelector('.detail-options .opt')`, 15000);
+  await waitFor(`!!document.querySelector('.detail [data-action="more"]')`, 15000);
   await ctx.wait(700);
-  const opts = await ctx.run(`[...document.querySelectorAll('.detail-options .opt')].map((e) => getComputedStyle(e).backdropFilter)`);
-  check('Film: die Auswahlfelder (Version, Ton, Untertitel) haben keinen Weichzeichner', opts.length >= 2 && opts.every((v) => v === 'none'), JSON.stringify(opts));
+  const row = await ctx.run(`[...document.querySelectorAll('.detail-actions > .btn')].map((e) => getComputedStyle(e).backdropFilter)`);
+  check('Film: Abspielen, Gesehen und "…" haben keinen Weichzeichner', row.length >= 3 && row.every((v) => v === 'none'), JSON.stringify(row));
   check('Film: die Knoepfe der Aktionsleiste haben keinen Weichzeichner', allNone(await ctx.run(BTN_JS)));
 
   // ---- 4) Banner der Startseite ----

@@ -49,6 +49,7 @@ import dev.jellycloud.player.design.cardPress
 @Composable
 internal fun TvDetailTop(
     shown: BaseItem, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
+    onToggle: (DetailStore.Toggle) -> Unit,
 ) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
@@ -83,7 +84,7 @@ internal fun TvDetailTop(
             }
             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection) PlayButton(shown, target, store, audioIndex, subtitleIndex)
-                ActionButtons(shown)
+                ActionButtons(shown, onToggle)
             }
             if (store.detailsReady && (shown.isMovie || shown.isEpisode) && source != null) {
                 Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier)

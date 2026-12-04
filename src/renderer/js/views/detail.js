@@ -2,23 +2,26 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
 import { state, updateSettings } from '../state.js';
-import { infoBlock, lazyImage, openMenu, pageStatus, refreshCards, row, showPageStatus, titleOf, toast, closeMenu } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, toast, closeMenu } from '../ui.js';
 import { mediaTagRow } from '../tags.js';
 import { richText, looksLikeHtml } from '../rich-text.js';
 import { setAmbient } from '../ambient.js';
 import { endsAt, fmtBitrate, fmtDuration, fmtSize, langName, ticksToSec } from '../utils.js';
-import { attachItemMenu, itemStateChanged, playItem, toggleFavorite, toggleWatched } from '../actions.js';
+import { attachItemMenu, itemStateChanged, playItem } from '../actions.js';
 import { navigate } from '../router.js';
 import { createTrailer } from '../trailer.js';
+import { seerrState } from '../connection.js';
 import { editMetadata, identifyItem, deleteItem as deleteItemAdmin } from './admin-item.js';
 import { canReportIssue, openIssueDialog } from './issue-dialog.js';
 import { castRow } from './cast-row.js';
+import { requestCard } from './request-card.js';
 
 const Media = window.JCMedia;
 const Tags = window.JCMediaTags; // Tags der Datei in der Reihenfolge der Detailseite (src/shared/media-tags.js)
 const Format = window.JCFormat; // Schreibweisen der Angabenzeilen und von "Abspielen" (src/shared/format.js)
 const SeasonChoice = window.JCSeasonChoice; // welche Staffel zuerst (src/shared/season-choice.js)
 const DetailFacts = window.JCDetailFacts; // Informationsblock (src/shared/detail-facts.js)
+const Links = window.JCExternalLinks; // Links zu IMDb und TMDB (src/shared/external-links.js)
 
 function streamLabel(s) {
   const parts = [];
@@ -31,6 +34,7 @@ function streamLabel(s) {
 }
 
 const MANY_SUBS = 8; // ab mehr Untertitelspuren wird die Liste nach Sprache geordnet und gekuerzt
+const HEAD_GENRES = 3; // so viele Genres nennt die Angabenzeile im Kopf hoechstens (Apple-App 112.34: iPad und Mac drei)
 
 /** Sprachen, die man bei den Untertiteln wahrscheinlich will: die eingestellte Untertitelsprache, die Sprache der Oberflaeche, die der gewaehlten Tonspur, zuletzt Englisch. */
 function wantedSubLanguages(audioLanguage) {
@@ -85,17 +89,33 @@ function groupedSubtitleEntries(streams, selectedIndex, off, expanded) {
   return [...entries, { id: 'more', more: true, label: t('detail.subMore', { n: groups.more.length }), sub: t('detail.subMoreSub', { n: groups.more.reduce((n, g) => n + g.tracks.length, 0) }) }];
 }
 
-/** Platzhalter der Detailseite, solange der Titel laedt (Plakat, Titel, zwei Zeilen). */
-const loadingPlaceholder = () => h('div', { class: 'detail-loading' }, h('div', { class: 'sk sk-poster' }), h('div', { class: 'sk-stack' }, h('div', { class: 'sk sk-title-lg' }), h('div', { class: 'sk sk-line' }), h('div', { class: 'sk sk-line short' })));
+/** Platzhalter der Detailseite, solange der Titel laedt: Logo, Angabenzeile und Knoepfe mittig wie der Kopf. */
+const loadingPlaceholder = () => h('div', { class: 'detail-loading' }, h('div', { class: 'sk sk-title-lg' }), h('div', { class: 'sk sk-line' }), h('div', { class: 'sk sk-line short' }));
 
 /** Eine richtige Staffel (Nummer ueber 0 oder ohne Nummer), keine Extras: so zaehlt die Angabe "3 Staffeln". */
 const realSeason = (s) => s.IndexNumber === null || s.IndexNumber === undefined || Number(s.IndexNumber) > 0;
 const resumes = (it) => Format.resumeSeconds(it) !== null;
 
+/** Folge: das Logo der Serie ueber dem Titel der Folge (ohne Logo ihr Name), ein Weg zur Seite der Serie (Apple-App seriesLink). */
+function seriesLink(item) {
+  const name = item.SeriesName ?? '';
+  const logo = logoOf(item, 760); // bei einer Folge das Logo der Serie (ParentLogoItemId)
+  if (!logo && !name) return null;
+  const text = () => h('span', { class: 'detail-series-name' }, name);
+  const a = h('a', { class: 'detail-series-link', href: `#/item/${item.SeriesId}`, 'aria-label': t('detail.toSeries', { name }), 'data-action': 'series-logo' });
+  if (logo) {
+    const img = h('img', { class: 'detail-series-logo', alt: '', src: logo.url, decoding: 'async' });
+    img.addEventListener('error', () => img.replaceWith(text()));
+    a.append(img);
+  } else a.append(text());
+  return a;
+}
+
 /**
- * Detailseite eines Films, einer Serie oder einer Folge (wie DetailView der Apple-App): Bildkopf mit Trailer, Titel oder Logo, Angabenzeile, Tags (Gesehen,
- * Formate, Wiedergabe), Knoepfe (Abspielen mit "S1 E3 Fortsetzen ab 12:40", Favorit, Gesehen, Problem melden, Mehr; darunter Von vorn und Trailer), Auswahl
- * von Version, Ton und Untertiteln, Handlung und Genres, Staffeln und Folgen, Besetzung, Aehnliche, Informationen.
+ * Detailseite eines Films, einer Serie oder einer Folge (wie DetailView der Apple-App ab Build 112 auf dem Mac): mittig im unteren Teil des Bildes Logo,
+ * Angabenzeile (Genres vorn), die hervorgehobenen Tags (Wiedergabe vorn) und die Knoepfe Abspielen (mit Balken und Restzeit), Gesehen (faehrt zur Kapsel aus)
+ * und "…" (Von vorn, Trailer, Version, Ton, Untertitel, Favorit, Problem melden, dazu was die Windows-App weiter anbietet). Darunter Slogan und Handlung,
+ * Staffeln und Folgen, Besetzung, Empfohlen (Seerr), Aehnliche Titel, Informationen mit den Links zu IMDb und TMDB.
  */
 export function detailView({ id, query }) {
   const el = h('div', { class: 'page detail' });
@@ -107,6 +127,7 @@ export function detailView({ id, query }) {
   let destroyed = false;
   let trailerCtl = null; // Trailer im Hintergrund (trailer.js)
   let page = null; // was die gezeigte Seite weiss (render): fuer Aenderungen am Stand eines Eintrags (itemChanged)
+  let headWatch = null; // passt die Angabenzeile neu ein, wenn sich die Breite aendert (render)
   const scroller = () => $('#view');
   const onScroll = () => {
     const y = scroller()?.scrollTop ?? 0;
@@ -185,29 +206,22 @@ export function detailView({ id, query }) {
     // Informationen am Ende der Seite: folgen der gewaehlten Version und der ermittelten Wiedergabe (paintInfo)
     const infoHost = h('div', { class: 'detail-information' });
 
-    // ----- Kopf -----
-    const poster = isEpisode ? lazyImage(landscapeOf(item, 720), { cls: 'detail-poster landscape', eager: true, fallback: titleOf(item) }) : lazyImage(posterOf(item, 560), { cls: 'detail-poster', eager: true, fallback: titleOf(item) });
-
+    // ----- Kopf: Logo (bei einer Folge das der Serie, darunter ihr Titel) -----
     const info = h('div', { class: 'detail-info' });
-    // Folge: der Weg zur Serie ist ihr Name vorn in der Angabenzeile (Apple-App Build 95, statt Pfeil bzw. Brotkrume ueber dem Titel)
-    const logo = !isEpisode ? logoOf(item, 720) : null;
-    if (logo) {
-      const l = h('img', { class: 'detail-logo', alt: item.Name, src: logo.url, decoding: 'async' });
-      l.addEventListener('error', () => l.replaceWith(h('h1', { class: 'detail-title' }, item.Name)));
-      info.append(l);
-    } else {
-      // Folge: nur ihr Name; "S1 · E3" steht in der Angabenzeile darunter (wie die Apple-App)
-      info.append(h('h1', { class: 'detail-title' }, item.Name));
+    if (isEpisode && item.SeriesId) {
+      const link = seriesLink(item);
+      if (link) info.append(link);
     }
-    if (item.Taglines?.[0] && !isEpisode) info.append(h('p', { class: 'tagline' }, item.Taglines[0]));
+    info.append(isEpisode ? h('h1', { class: 'detail-title episode' }, item.Name) : logoTitle(item));
 
-    // Angabenzeile: alle Schreibweisen aus format.js (Folge, Jahr, Freigabe, Laufzeit, Staffeln, Bewertung); "Endet um" nach der gemerkten Stelle
+    // Angabenzeile (HeadMetaLine der Apple-App): vorn bis zu drei Genres, dann Jahr, Freigabe, Laufzeit, Staffeln, Bewertung und was die Windows-App weiter
+    // nennt (Stand der Serie, Kritiken, Endet um). Sie bleibt einzeilig: passen nicht alle Genres, nennt sie eins weniger, zuletzt keins; erst dann bricht sie
+    // um. Eine Folge nennt vorn den Namen ihrer Serie als Weg zu ihr; passt die Zeile nicht, steht er darueber.
     const meta = h('div', { class: 'detail-meta' });
     const seasonText = isSeries ? Format.seasonCount(seasons.filter(realSeason).length, getLocale()) : '';
-    const paintMeta = () => {
+    const metaBits = () => {
       const parts = [];
       const span = (text, attrs = null) => h('span', attrs, text);
-      if (isEpisode && item.SeriesId && item.SeriesName) parts.push(h('a', { class: 'meta-series', href: `#/item/${item.SeriesId}`, 'data-action': 'series-name', 'aria-label': t('detail.toSeries', { name: item.SeriesName }) }, item.SeriesName));
       if (isEpisode && Format.episodeNumbers(item)) parts.push(span(Format.episodeNumbers(item)));
       if (item.ProductionYear) parts.push(span(String(item.ProductionYear)));
       if (item.OfficialRating) parts.push(span(item.OfficialRating, { class: 'rating-box' }));
@@ -217,15 +231,16 @@ export function detailView({ id, query }) {
       if (Format.score(item.CommunityRating)) parts.push(h('span', { class: 'score' }, icon('star', 14), Format.score(item.CommunityRating)));
       if (item.CriticRating) parts.push(h('span', { class: 'score critic', title: t('detail.critic') }, `${Math.round(item.CriticRating)}%`));
       if (item.RunTimeTicks && !isSeries) parts.push(span(t('detail.endsAt', { time: endsAt(ticksToSec(item.RunTimeTicks - (resumes(item) ? item.UserData.PlaybackPositionTicks : 0))) }), { class: 'muted' }));
-      meta.replaceChildren(...parts);
+      return parts;
     };
+    const seriesName = isEpisode && item.SeriesId && item.SeriesName ? h('a', { class: 'meta-series', href: `#/item/${item.SeriesId}`, 'data-action': 'series-name', 'aria-label': t('detail.toSeries', { name: item.SeriesName }) }, item.SeriesName) : null;
+    const paintMeta = () => fillHeadMeta(meta, { lead: seriesName, genres: isEpisode ? [] : item.Genres ?? [], bits: metaBits(), most: HEAD_GENRES });
     paintMeta();
     info.append(meta);
 
-    // Tags wie in der Apple-App: vorn "Gesehen" in der Akzentfarbe, dann Premium-Aufloesung, HDR-Format, Premium-Ton der gewaehlten Spur, wie der Server
-    // liefern wuerde (Direct Play, Direct Stream, Transcoding; ruhiger als die Formate), dann die weitere Technik; reicht die Zeile nicht, fallen die hinteren
-    // weg. Die Wiedergabe wird ohne abzuspielen erfragt (window.jc.playbackOutlook) fuer die gewaehlte Version und Spuren, nur bei Filmen und Folgen; bis
-    // zur Antwort haelt ein unsichtbarer Platzhalter den Platz.
+    // Tags: nur die hervorgehobenen (Bild, Ton, Wiedergabe), die Wiedergabe vorn (Apple-App 112.17); Codec, Kanaele und gewoehnliche Aufloesung nennt der
+    // Reiter "Info" des Players. Bis 1.2.46 stand davor die Marke "Gesehen"; den Stand zeigt jetzt der Knopf. Die Wiedergabe wird ohne abzuspielen erfragt
+    // (window.jc.playbackOutlook) fuer die gewaehlte Version und Spuren, nur bei Filmen und Folgen; bis zur Antwort haelt ein unsichtbarer Platzhalter den Platz.
     const tagHost = h('div', { class: 'detail-tags' });
     const outlook = { key: null, method: null, pending: false, failed: false };
     const selection = () => {
@@ -263,31 +278,26 @@ export function detailView({ id, query }) {
         audio = (s.MediaStreams ?? []).find((x) => x.Type === 'Audio' && x.Index === ai) ?? null;
       }
       const playback = outlook.method ?? (outlook.pending ? 'DirectStream' : undefined); // Platzhalter in der breitesten Fassung
-      const tags = s ? Tags.source(s, { audio, playback, lang: getLocale().slice(0, 2) }) : [];
-      let tagRow = mediaTagRow(tags, { size: 'regular', surface: 'page', fit: true });
+      const shown = (s ? Tags.source(s, { audio, playback, lang: getLocale().slice(0, 2) }) : []).filter((x) => x.highlighted);
+      const tags = [...shown.filter((x) => x.group === 'playback'), ...shown.filter((x) => x.group !== 'playback')];
+      const tagRow = mediaTagRow(tags, { size: 'regular', surface: 'page', fit: true });
       if (tagRow && !outlook.method && outlook.pending) {
         const ph = tagRow.querySelector('.tag[data-kind="directStream"]');
         if (ph) ph.style.visibility = 'hidden';
-      }
-      if (item.UserData?.Played) {
-        tagRow ??= h('div', { class: 'tags regular on-page' });
-        tagRow.prepend(h('span', { class: 'tag regular on-page watched', 'data-kind': 'watched' }, icon('check', 13), t('detail.watchedTag')));
       }
       tagHost.replaceChildren(...(tagRow ? [tagRow] : []));
       tagHost.hidden = !tagRow;
     };
     const paintInfo = () => {
       const groups = DetailFacts.informationGroups(item, { source: cur(), playback: { method: outlook.method, failed: outlook.failed }, lang: getLocale() });
-      infoHost.replaceChildren(...(groups.length ? [infoBlock(t('detail.information'), groups)] : []));
+      const links = Links.forItem(item);
+      infoHost.replaceChildren(...(groups.length || links.length ? [infoBlock(t('detail.information'), groups, links)] : []));
     };
     paintBadges();
     info.append(tagHost);
 
-    // ----- Knoepfe (wie die Apple-App auf iPad und Mac): Abspielen mit Favorit, Gesehen, Problem melden und Mehr in einer Zeile, darunter Von vorn und
-    // Trailer zu gleichen Teilen, so bleibt die Spalte der Knoepfe ruhig -----
-    const actions = h('div', { class: 'detail-actions stacked' });
-    const mainRow = h('div', { class: 'detail-actions-row' });
-    const moreRow = h('div', { class: 'detail-actions-row fill' });
+    // ----- Knoepfe: Abspielen und Gesehen, daneben "…" (auf dem Mac oben rechts; hier in der Reihe, die Kopfleiste der Windows-App gehoert der Navigation) -----
+    const actions = h('div', { class: 'detail-actions' });
     const startPlay = (fromStart) => {
       if (!target) return;
       const s = cur();
@@ -300,62 +310,161 @@ export function detailView({ id, query }) {
         startTicks: fromStart ? 0 : undefined
       });
     };
-    const playText = h('span', null);
-    const playBtn = h('button', { class: 'btn primary xl', type: 'button', 'data-action': 'play', onclick: () => startPlay(false) }, icon('play', 22), playText);
-    /** "Abspielen", "Fortsetzen ab 12:40", bei Serien mit der Folge davor ("S1 E3 Fortsetzen ab 12:40"; Format.playLabel wie PlayAction der Apple-App). */
-    const paintPlay = () => {
-      const label = Format.playLabel(target, item, getLocale());
-      if (playText.textContent !== label) playText.textContent = label;
-      playBtn.disabled = !target;
-    };
-    const restartBtn = h('button', { class: 'btn glass lg', type: 'button', 'data-action': 'restart', onclick: () => startPlay(true) }, icon('refresh', 18), h('span', null, t('action.fromStart')));
-    const trailerUrl = item.RemoteTrailers?.[0]?.Url;
-    const trailerBtn = trailerUrl ? h('button', { class: 'btn glass lg', type: 'button', 'data-action': 'trailer', onclick: () => window.jc.openExternal(trailerUrl).catch((e) => toast(e.message, { type: 'error' })) }, icon('external', 18), h('span', null, t('action.trailer'))) : null;
-    moreRow.append(restartBtn, ...(trailerBtn ? [trailerBtn] : []));
-    /** Von vorn nur bei angefangenen Filmen und Folgen (bei einer Serie startet "Abspielen" die Folge an ihrer Stelle). */
-    const paintRestart = () => {
-      restartBtn.hidden = isSeries || !resumes(item);
-      moreRow.hidden = restartBtn.hidden && !trailerBtn;
-    };
+    // Abspielen als Glas-Kapsel (Apple-App Build 112) mit Folge, Balken und Restzeit (paintPlayButton)
+    // data-tv-autofocus: der Hauptknopf der Seite bekommt in der TV-Ansicht den ersten Fokus (er ist eine Glas-Kapsel, kein .btn.primary)
+    const playBtn = h('button', { class: 'btn glass lg detail-play', type: 'button', 'data-action': 'play', 'data-tv-autofocus': '', onclick: () => startPlay(false) });
+    const paintPlay = () => paintPlayButton(playBtn, target, item);
 
-    const watchedBtn = h('button', { class: 'btn icon glass lg', type: 'button', 'data-action': 'played' });
-    const favBtn = h('button', { class: 'btn icon glass lg', type: 'button', 'data-action': 'favorite' });
-    const paintToggles = () => {
+    // Gesehen: der runde Knopf faehrt zur Kapsel "✓ Gesehen" aus (Apple-App Build 112); ungesehen bleibt er rund
+    const playedBtn = h('button', { class: 'btn glass played-btn', type: 'button', 'data-action': 'played' }, h('span', { class: 'played-ico' }), h('span', { class: 'played-label' }, t('detail.watchedTag')));
+    const paintPlayed = () => {
       const played = !!item.UserData?.Played;
-      const fav = !!item.UserData?.IsFavorite;
-      const wl = played ? t('action.markUnwatched') : t('action.markWatched');
-      const fl = fav ? t('action.unfavorite') : t('action.favorite');
-      watchedBtn.classList.toggle('on', played);
-      favBtn.classList.toggle('on', fav);
-      watchedBtn.title = wl;
-      watchedBtn.setAttribute('aria-label', wl);
-      favBtn.title = fl;
-      favBtn.setAttribute('aria-label', fl);
-      watchedBtn.replaceChildren(icon(played ? 'check-circle-fill' : 'check-circle', 22));
-      favBtn.replaceChildren(icon(fav ? 'heart-fill' : 'heart', 22));
+      const label = played ? t('action.markUnwatched') : t('action.markWatched');
+      playedBtn.classList.toggle('on', played);
+      playedBtn.title = label;
+      playedBtn.setAttribute('aria-label', label);
+      playedBtn.setAttribute('aria-pressed', String(played));
+      playedBtn.firstChild.replaceChildren(icon(played ? 'check-circle-fill' : 'check-circle', 20));
     };
-    // Ein zweiter Klick waehrend der Antwort zaehlt nicht. Danach zeigen alle Seiten den neuen Stand (auch die im Speicher: Startseite, Mediathek)
-    let toggling = false;
-    const toggle = async (fn) => {
-      if (toggling) return;
-      toggling = true;
+    const pop = (b) => {
+      b.classList.remove('pop');
+      void b.offsetWidth; // Rueckmeldung bei jedem Klick neu (wie der Sprung des Symbols in der Apple-App)
+      b.classList.add('pop');
+    };
+    const repaintState = () => {
+      paintPlayed();
+      paintBadges();
+      paintMeta();
+      paintPlay();
+    };
+    /**
+     * Gesehen und Favorit wechseln sofort (wie die Apple-App); nimmt der Server es nicht an, steht der alte Stand wieder da und ein Hinweis sagt es. Ein zweiter
+     * Klick waehrend der Antwort zaehlt nicht. Danach zeigen alle Seiten den neuen Stand (auch die im Speicher: Startseite, Mediathek).
+     */
+    const saving = { played: false, favorite: false };
+    const setPlayed = async () => {
+      if (saving.played) return;
+      saving.played = true;
+      const before = item.UserData ?? {};
+      const next = !before.Played;
+      item.UserData = { ...before, Played: next, PlaybackPositionTicks: 0, PlayedPercentage: 0 };
+      repaintState();
+      pop(playedBtn);
       try {
-        const ok = await fn(item);
-        if (destroyed) return;
-        paintToggles();
-        paintBadges();
-        paintMeta();
-        paintRestart();
-        paintPlay();
-        if (ok) itemStateChanged(item.Id);
+        await api.setPlayed(item.Id, next);
+        if (!destroyed) itemStateChanged(item.Id);
+      } catch {
+        item.UserData = before;
+        if (!destroyed) repaintState();
+        toast(t('toast.playedNotSaved'), { type: 'error' });
       } finally {
-        toggling = false;
+        saving.played = false;
       }
     };
-    watchedBtn.addEventListener('click', () => toggle(toggleWatched));
-    favBtn.addEventListener('click', () => toggle(toggleFavorite));
-    // Mehr: Ansicht neu laden oder den Server die Metadaten neu holen lassen, Verwalten fuer Administratoren
-    const moreBtn = h('button', { class: 'btn icon glass lg', type: 'button', title: t('action.more'), 'aria-label': t('action.more') }, icon('more', 22));
+    const setFavorite = async () => {
+      if (saving.favorite) return;
+      saving.favorite = true;
+      const before = item.UserData ?? {};
+      const next = !before.IsFavorite;
+      item.UserData = { ...before, IsFavorite: next };
+      try {
+        await api.setFavorite(item.Id, next);
+        toast(next ? t('toast.favAdded') : t('toast.favRemoved')); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
+        if (!destroyed) itemStateChanged(item.Id);
+      } catch {
+        item.UserData = { ...item.UserData, IsFavorite: before.IsFavorite };
+        toast(t('toast.favNotSaved'), { type: 'error' });
+      } finally {
+        saving.favorite = false;
+      }
+    };
+    playedBtn.addEventListener('click', setPlayed);
+
+    // ----- "…": oben Von vorn und Trailer, dann Version, Ton und Untertitel als Untermenues mit dem gewaehlten Wert, dann Favorit und Problem melden (Apple-App
+    // moreActions); darunter, was die Windows-App weiter anbietet: Trailer ausblenden, Neu laden, Metadaten, Verwalten (Administratoren) -----
+    const moreBtn = h('button', { class: 'btn icon glass lg detail-more', type: 'button', 'data-action': 'more', title: t('action.more'), 'aria-label': t('action.more'), 'aria-haspopup': 'menu' }, icon('more', 22));
+    const trailerUrl = item.RemoteTrailers?.[0]?.Url;
+    const audioStreams = () => (cur()?.MediaStreams ?? []).filter((s) => s.Type === 'Audio');
+    const subStreams = () => (cur()?.MediaStreams ?? []).filter((s) => s.Type === 'Subtitle');
+    const audioIndex = () => sel.audio ?? picks().audioIndex;
+    const subIndex = () => sel.sub ?? picks().subtitleIndex;
+    const subOff = (i) => i === undefined || i === null || i < 0;
+    const menuOpts = { align: 'right', minWidth: 280, maxHeight: 640, columns: false };
+    const selectionChanged = () => {
+      paintBadges();
+      paintInfo();
+    };
+    const selectorEntries = () => {
+      if (isSeries || !sources.length) return [];
+      const out = [];
+      if (sources.length > 1) out.push({ id: 'version', next: true, icon: 'layers', label: t('detail.version'), sub: cur()?.Name || `${t('detail.version')} ${sel.source + 1}` });
+      if (audioStreams().length) {
+        const a = audioStreams().find((x) => x.Index === audioIndex()) ?? audioStreams()[0];
+        out.push({ id: 'audio', next: true, icon: 'audio', label: t('detail.audio'), sub: a ? streamLabel(a) : t('detail.none') });
+      }
+      const si = subIndex();
+      const sb = subOff(si) ? null : subStreams().find((x) => x.Index === si);
+      out.push({ id: 'subtitles', next: true, icon: 'subtitles', label: t('detail.subtitles'), sub: sb ? streamLabel(sb) : t('detail.off') });
+      return out;
+    };
+    const moreEntries = () => {
+      const fav = !!item.UserData?.IsFavorite;
+      const sections = [
+        [...(!isSeries && resumes(item) ? [{ id: 'restart', icon: 'restart', label: t('action.fromStart') }] : []), ...(trailerUrl ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])],
+        selectorEntries(),
+        [{ id: 'favorite', icon: fav ? 'heart-fill' : 'heart', label: fav ? t('action.unfavorite') : t('action.favorite') }, ...(canReportIssue(item) ? [{ id: 'issue', icon: 'warning', label: t('issue.title') }] : [])],
+        // Alle Eintraege mit Symbol: ohne staende an seiner Stelle der leere Kreis einer Auswahl (openMenu)
+        [
+          ...(trailerCtl?.isPlaying() ? [{ id: 'hideTrailer', icon: 'x', label: t('trailer.hide') }] : []),
+          { id: 'reload', icon: 'refresh', label: t('action.reload') },
+          { id: 'metadata', next: true, icon: 'info', label: t('detail.metadata') },
+          // Verwalten: nur fuer Administratoren (Richtlinie des Kontos); Folgen lassen sich ebenfalls bearbeiten und loeschen
+          ...(state.isAdmin ? [{ id: 'manage', next: true, icon: 'shield', label: t('admin.manage') }] : [])
+        ]
+      ];
+      return sections.filter((s) => s.length).flatMap((s, i) => (i ? [{ separator: true }, ...s] : s));
+    };
+    const openMore = () => openMenu(moreBtn, moreEntries(), { ...menuOpts, onPick: pickMore });
+    /** Ein Untermenue am selben Knopf: vorn "Zurueck" ins Hauptmenue, darunter seine Ueberschrift. */
+    const openSub = (title, entries, apply) => openMenu(moreBtn, [{ back: true, icon: 'chevron-left', label: t('action.back') }, { header: true, label: title }, ...entries], { ...menuOpts, onPick: (e) => (e.back ? openMore() : apply(e)) });
+    const openVersions = () =>
+      openSub(
+        t('detail.version'),
+        sources.map((s, i) => {
+          const m = Media.describeMedia(s);
+          return { id: i, label: s.Name || `${t('detail.version')} ${i + 1}`, sub: [m.resolution, m.hdrLabel, m.videoCodec, fmtSize(s.Size)].filter(Boolean).join(' · '), selected: i === sel.source };
+        }),
+        (e) => {
+          sel.source = e.id;
+          sel.audio = undefined;
+          sel.sub = undefined;
+          selectionChanged();
+        }
+      );
+    const openAudio = () =>
+      openSub(
+        t('detail.audio'),
+        audioStreams().map((s) => ({ id: s.Index, label: streamLabel(s), sub: [s.Codec && String(s.Codec).toUpperCase(), s.ChannelLayout, s.BitRate && fmtBitrate(s.BitRate)].filter(Boolean).join(' · '), selected: s.Index === audioIndex() })),
+        (e) => {
+          sel.audio = e.id;
+          selectionChanged();
+        }
+      );
+    // Wenige Spuren: eine einfache Liste. Viele: nach Sprache geordnet, nur die bevorzugten Sprachen (und die gewaehlte Spur) gleich zu sehen, der Rest hinter "Weitere Sprachen".
+    const openSubtitles = (expanded = false) => {
+      const curSub = subIndex();
+      const streams = subStreams();
+      const off = { id: -1, label: t('detail.off'), selected: subOff(curSub) };
+      const entries =
+        streams.length <= MANY_SUBS
+          ? [off, ...streams.map((s) => ({ id: s.Index, label: streamLabel(s), sub: [s.IsForced && t('detail.forced'), s.IsExternal && t('detail.external'), s.Codec && String(s.Codec).toUpperCase()].filter(Boolean).join(' · '), selected: s.Index === curSub }))]
+          : groupedSubtitleEntries(streams, curSub, off, expanded);
+      openSub(t('detail.subtitles'), entries, (e) => {
+        if (e.more) return openSubtitles(true);
+        sel.sub = e.id;
+        selectionChanged();
+      });
+    };
     const refreshMeta = async (replaceAll) => {
       try {
         await api.refreshItem(item.Id, { replaceAll });
@@ -366,144 +475,39 @@ export function detailView({ id, query }) {
         toast(e.status === 403 ? t('toast.metaForbidden') : e.message, { type: 'error' });
       }
     };
-    moreBtn.addEventListener('click', () =>
-      openMenu(
-        moreBtn,
-        [
-          ...(trailerCtl?.isPlaying() ? [{ id: 'hideTrailer', label: t('trailer.hide') }] : []),
-          { id: 'reload', label: t('action.reload') },
-          { id: 'meta', label: t('action.refreshMeta'), sub: t('action.refreshMetaSub') },
-          { id: 'metaAll', label: t('action.refreshMetaAll'), sub: t('action.refreshMetaAllSub') },
-          // Verwalten: nur fuer Administratoren (Richtlinie des Kontos); Folgen und Staffeln lassen sich ebenfalls bearbeiten und loeschen
-          ...(state.isAdmin
-            ? [
-                { header: true, label: t('admin.manage') },
-                { id: 'adminEdit', label: t('admin.item.edit') },
-                ...(['Movie', 'Series'].includes(item.Type) ? [{ id: 'adminIdentify', label: t('admin.item.identify'), sub: t('admin.item.identifySub') }] : []),
-                { id: 'adminDelete', label: t('admin.item.delete') }
-              ]
-            : [])
-        ],
-        {
-          align: 'right',
-          onPick: (e) => {
-            if (e.id === 'hideTrailer') {
-              trailerCtl?.destroy();
-              trailerCtl = null;
-            } else if (e.id === 'reload') document.dispatchEvent(new CustomEvent('reload-data'));
-            else if (e.id === 'adminEdit') editMetadata(item);
-            else if (e.id === 'adminIdentify') identifyItem(item);
-            else if (e.id === 'adminDelete') deleteItemAdmin(item);
-            else refreshMeta(e.id === 'metaAll');
-          }
-        }
-      )
-    );
-    // Problem melden: als Warnschild bei den anderen Knoepfen (wie die Apple-App, nicht mehr zusaetzlich im Menue "Mehr"), sobald Seerr verbunden ist und der
-    // Titel sich dort zuordnen laesst (Art Video / Audio / Untertitel / Sonstiges, Kommentar freiwillig)
-    const issueBtn = canReportIssue(item)
-      ? h('button', { class: 'btn icon glass lg issue-btn', type: 'button', title: t('issue.title'), 'aria-label': t('issue.title'), 'data-action': 'issue', onclick: () => openIssueDialog(item) }, icon('warning', 22))
-      : null;
-    mainRow.append(playBtn, favBtn, watchedBtn, ...(issueBtn ? [issueBtn] : []), moreBtn);
-    trailerCtl?.mountControls(mainRow); // Ton und Ausblenden des Trailers: am Ende der Zeile, erst sichtbar, wenn der Trailer laeuft
-    actions.append(mainRow, moreRow);
+    const pickMore = (e) => {
+      if (e.id === 'restart') startPlay(true);
+      else if (e.id === 'trailer') window.jc.openExternal(trailerUrl).catch((err) => toast(err.message, { type: 'error' }));
+      else if (e.id === 'version') openVersions();
+      else if (e.id === 'audio') openAudio();
+      else if (e.id === 'subtitles') openSubtitles();
+      else if (e.id === 'favorite') setFavorite();
+      else if (e.id === 'issue') openIssueDialog(item);
+      else if (e.id === 'hideTrailer') {
+        trailerCtl?.destroy();
+        trailerCtl = null;
+      } else if (e.id === 'reload') document.dispatchEvent(new CustomEvent('reload-data'));
+      else if (e.id === 'metadata') {
+        openSub(t('detail.metadata'), [{ id: 'meta', label: t('action.refreshMeta'), sub: t('action.refreshMetaSub') }, { id: 'metaAll', label: t('action.refreshMetaAll'), sub: t('action.refreshMetaAllSub') }], (x) => refreshMeta(x.id === 'metaAll'));
+      } else if (e.id === 'manage') {
+        openSub(
+          t('admin.manage'),
+          [{ id: 'adminEdit', label: t('admin.item.edit') }, ...(['Movie', 'Series'].includes(item.Type) ? [{ id: 'adminIdentify', label: t('admin.item.identify'), sub: t('admin.item.identifySub') }] : []), { id: 'adminDelete', label: t('admin.item.delete'), danger: true }],
+          (x) => (x.id === 'adminEdit' ? editMetadata(item) : x.id === 'adminIdentify' ? identifyItem(item) : deleteItemAdmin(item))
+        );
+      }
+    };
+    moreBtn.addEventListener('click', openMore);
+    actions.append(playBtn, playedBtn, moreBtn);
+    trailerCtl?.mountControls(actions); // Ton und Ausblenden des Trailers: am Ende der Reihe, erst sichtbar, wenn der Trailer laeuft
     paintPlay();
-    paintRestart();
-    paintToggles();
+    paintPlayed();
     info.append(actions);
 
-    // ----- Version / Audio / Untertitel (Infuse-aehnlich vor dem Start waehlbar) -----
-    if (!isSeries && sources.length) {
-      const opts = h('div', { class: 'detail-options' });
-      const optBtn = (iconName, labelKey) => {
-        const value = h('span', { class: 'val' });
-        const b = h('button', { class: 'opt', type: 'button' }, icon(iconName, 18), h('span', { class: 'lbl' }, t(labelKey)), value, icon('chevron-down', 14));
-        return { b, value };
-      };
-      const audioStreams = () => (cur()?.MediaStreams ?? []).filter((s) => s.Type === 'Audio');
-      const subStreams = () => (cur()?.MediaStreams ?? []).filter((s) => s.Type === 'Subtitle');
-      const ver = optBtn('layers', 'detail.version');
-      const aud = optBtn('audio', 'detail.audio');
-      const sub = optBtn('subtitles', 'detail.subtitles');
-
-      const paintOpts = () => {
-        const s = cur();
-        ver.value.textContent = s?.Name || `${sel.source + 1}`;
-        const ai = sel.audio ?? picks().audioIndex;
-        const a = audioStreams().find((x) => x.Index === ai) ?? audioStreams()[0];
-        aud.value.textContent = a ? streamLabel(a) : t('detail.none');
-        const si = sel.sub ?? picks().subtitleIndex;
-        const sb = si === undefined || si === null || si < 0 ? null : subStreams().find((x) => x.Index === si);
-        sub.value.textContent = sb ? streamLabel(sb) : t('detail.off');
-        paintBadges();
-        paintInfo();
-      };
-      ver.b.addEventListener('click', () =>
-        openMenu(
-          ver.b,
-          sources.map((s, i) => {
-            const m = Media.describeMedia(s);
-            return { id: i, label: s.Name || `${t('detail.version')} ${i + 1}`, sub: [m.resolution, m.hdrLabel, m.videoCodec, fmtSize(s.Size)].filter(Boolean).join(' · '), selected: i === sel.source };
-          }),
-          {
-            onPick: (e) => {
-              sel.source = e.id;
-              sel.audio = undefined;
-              sel.sub = undefined;
-              paintOpts();
-            }
-          }
-        )
-      );
-      aud.b.addEventListener('click', () =>
-        openMenu(
-          aud.b,
-          audioStreams().map((s) => ({ id: s.Index, label: streamLabel(s), sub: [s.Codec && String(s.Codec).toUpperCase(), s.ChannelLayout, s.BitRate && fmtBitrate(s.BitRate)].filter(Boolean).join(' · '), selected: s.Index === (sel.audio ?? picks().audioIndex) })),
-          {
-            maxHeight: 420,
-            onPick: (e) => {
-              sel.audio = e.id;
-              paintOpts();
-            }
-          }
-        )
-      );
-      // Wenige Spuren: eine einfache Liste. Viele: nach Sprache geordnet, nur die bevorzugten Sprachen (und die gewaehlte Spur) gleich zu sehen, der Rest hinter "Weitere Sprachen".
-      const openSubMenu = (expanded = false) => {
-        const curSub = sel.sub ?? picks().subtitleIndex;
-        const streams = subStreams();
-        const off = { id: -1, label: t('detail.off'), selected: curSub === undefined || curSub === null || curSub < 0 };
-        const entries =
-          streams.length <= MANY_SUBS
-            ? [
-                off,
-                ...streams.map((s) => ({
-                  id: s.Index,
-                  label: streamLabel(s),
-                  sub: [s.IsForced && t('detail.forced'), s.IsExternal && t('detail.external'), s.Codec && String(s.Codec).toUpperCase()].filter(Boolean).join(' · '),
-                  selected: s.Index === curSub
-                }))
-              ]
-            : groupedSubtitleEntries(streams, curSub, off, expanded);
-        openMenu(sub.b, entries, {
-          maxHeight: 420,
-          onPick: (e) => {
-            if (e.more) return openSubMenu(true);
-            sel.sub = e.id;
-            paintOpts();
-          }
-        });
-      };
-      sub.b.addEventListener('click', () => openSubMenu());
-      if (sources.length > 1) opts.append(ver.b);
-      if (audioStreams().length) opts.append(aud.b);
-      opts.append(sub.b);
-      paintOpts();
-      info.append(opts);
-    }
-
-    // ----- Handlung und Genres (wie die Apple-App: die Genres in einer Zeile unter der Handlung; Regie steht in der Besetzung, das Studio bei den Informationen) -----
+    // ----- Slogan und Handlung unter dem Kopf (Apple-App 112.33: der Slogan ueber der Handlung; die Genres nennt die Angabenzeile und der Block Informationen) -----
+    const overviewCol = h('section', { class: 'detail-overview' });
     const hideSpoiler = isEpisode && state.settings.general.spoilerProtection && !item.UserData?.Played && !(item.UserData?.PlaybackPositionTicks > 0);
+    if (item.Taglines?.[0] && !isEpisode) overviewCol.append(h('p', { class: 'tagline' }, item.Taglines[0]));
     if (item.Overview) {
       // Handlung mit HTML formatiert (Absaetze, Listen, fett, kursiv, Links; rich-text.js), sonst wie bisher als Text
       const rich = !hideSpoiler && looksLikeHtml(item.Overview);
@@ -513,16 +517,17 @@ export function detailView({ id, query }) {
         const open = p.classList.toggle('clamp');
         more.textContent = open ? t('action.more') : t('action.less');
       });
-      info.append(p, more);
+      overviewCol.append(p, more);
       requestAnimationFrame(() => {
         if (p.scrollHeight > p.clientHeight + 2) more.hidden = false;
       });
     }
-    if (item.Genres?.length) info.append(h('p', { class: 'detail-genres' }, item.Genres.join(' · ')));
 
-    // Die Buehne steht still und schneidet ab, der Kopf darin gleitet im Trailer-Fokus als ein Block nach unten (siehe "Trailer im Vordergrund" in app.css)
-    const head = h('section', { class: 'detail-head' }, poster, info);
-    body.replaceChildren(h('div', { class: 'detail-stage' }, head));
+    const head = h('section', { class: 'detail-head' }, info);
+    body.replaceChildren(head, ...(overviewCol.childElementCount ? [overviewCol] : []));
+    // Die Angabenzeile passt sich ein, sobald sie steht und wenn sich die Breite aendert (Fenster, Seitenleiste)
+    headWatch?.disconnect();
+    headWatch = onWidthChange(info, paintMeta);
 
     // ----- Serien: Staffeln & Folgen / Folge: die Folgen ihrer Staffel -----
     let seasonCtl = null;
@@ -548,33 +553,43 @@ export function detailView({ id, query }) {
     const cast = castRow(window.JCPerson.libraryCast(item.People ?? []));
     if (cast) body.append(cast);
 
-    // ----- Informationen (immer offen, ersetzt die aufklappbaren "Technischen Details"); die Aehnlichen Titel kommen davor, sobald sie da sind -----
-    body.append(infoHost);
+    // ----- Empfohlen (Seerr, Apple-App Build 113) und Aehnliche Titel: feste Plaetze vor den Informationen, damit die Reihen nicht die Reihenfolge tauschen,
+    // je nachdem welche zuerst ankommt. Eine Karte von Seerr oeffnet die Detailseite, wenn der Titel in der Mediathek liegt, sonst seine Seite bei Seerr. -----
+    const recommendedHost = h('div', { class: 'detail-related' });
+    const similarHost = h('div', { class: 'detail-related' });
+    body.append(recommendedHost, similarHost, infoHost);
     paintInfo();
+    const tmdbId = Number(Links.providerId(item, 'tmdb'));
+    if ((item.Type === 'Movie' || isSeries) && Number.isInteger(tmdbId) && tmdbId > 0 && state.seerr && seerrState() === 'connected') {
+      window.jc
+        .seerrRelated({ mediaType: isSeries ? 'tv' : 'movie', tmdbId, kind: 'recommendations' })
+        .then((list) => {
+          if (destroyed || !list?.length || !recommendedHost.isConnected) return;
+          recommendedHost.replaceChildren(row(t('seerr.page.recommended'), list, { render: (r, i) => requestCard(r, i) }));
+        })
+        .catch(() => {});
+    }
     if (!isEpisode) {
       api.getSimilar(item.Id, 14).then((items) => {
-        if (destroyed || !items.length || !infoHost.isConnected) return;
-        infoHost.before(row(t('detail.similar'), items, { onPlay: (it) => playItem({ itemId: it.Id, resume: true }) }));
+        if (destroyed || !items.length || !similarHost.isConnected) return;
+        similarHost.replaceChildren(row(t('detail.similar'), items, { onPlay: (it) => playItem({ itemId: it.Id, resume: true }) }));
       });
     }
 
     /**
      * Der Stand hat sich geaendert (Kontextmenue einer Folge, Gesehen oder Favorit hier oder auf einer anderen Seite): Eintrag und naechste Folge neu vom
-     * Server, dann Haken, Tags, "Abspielen" und die Folgen der gezeigten Staffel, ohne die Seite neu aufzubauen (der Trailer laeuft weiter).
+     * Server, dann Gesehen, Tags, Angaben, "Abspielen" und die Folgen der gezeigten Staffel, ohne die Seite neu aufzubauen (der Trailer laeuft weiter).
+     * Waehrend eine Aenderung hier noch gespeichert wird, gilt der gezeigte Stand.
      */
     let stateSeq = 0;
     const refreshState = async () => {
       const mine = ++stateSeq;
       const [fresh, next] = await Promise.all([api.getItem(item.Id).catch(() => null), isSeries ? api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => undefined) : undefined]);
       if (destroyed || mine !== stateSeq) return;
-      if (fresh) item.UserData = fresh.UserData;
+      if (fresh && !saving.played && !saving.favorite) item.UserData = fresh.UserData;
       if (isSeries && next !== undefined) nextUp = next;
       if (isSeries && nextUp) target = nextUp;
-      paintMeta();
-      paintBadges();
-      paintToggles();
-      paintRestart();
-      paintPlay();
+      repaintState();
       seasonCtl?.reload(); // ohne naechste Folge bestimmt danach die erste Folge der Staffel "Abspielen" (onEpisodes)
     };
     page = { concerns: (changed) => changed === item.Id || changed === target?.Id || !!seasonCtl?.has(changed), refresh: refreshState };
@@ -612,8 +627,8 @@ export function detailView({ id, query }) {
       list.replaceChildren(...eps.map((ep, i) => episodeRow(ep, i, ep.Id === currentId, quiet)));
       if (focusedId) list.querySelector(`.ep[data-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
       onEpisodes?.(eps);
-      const cur = !quiet && list.querySelector('.ep.current');
-      if (cur) requestAnimationFrame(() => cur.scrollIntoView({ block: 'nearest' }));
+      // Die Seite einer Folge beginnt oben beim Kopf mit "Abspielen" (DetailView der Apple-App); bis 1.2.46 sprang sie zur Folge in der Liste darunter.
+      // Dort ist die Folge hervorgehoben (.current).
     }
 
     if (seasons.length) {
@@ -677,6 +692,7 @@ export function detailView({ id, query }) {
     destroy() {
       destroyed = true;
       trailerCtl?.destroy();
+      headWatch?.disconnect();
       closeMenu();
       scroller()?.removeEventListener('scroll', onScroll);
     }

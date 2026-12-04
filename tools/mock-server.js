@@ -134,7 +134,7 @@ function serveVideo(req, res) {
 // limits: Verbindungsart und Bitratengrenzen wie bei einem echten Server (bit/s): local = Client liegt im LAN (dann gilt keine Grenze),
 // user/server = Fern-Grenze der Benutzer-Richtlinie bzw. serverweit (die des Kontos zuerst), serverForbidden = /System/Configuration nur fuer
 // Administratoren, endpointMissing = /System/Endpoint fehlt, meMissing = /Users/Me scheitert (Grenze nicht lesbar)
-// faults: gestellte Fehler je Art (lists, images, favorites):{ how: '500'|'invalid'|'empty'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
+// faults: gestellte Fehler je Art (lists, images, favorites, played):{ how: '500'|'invalid'|'empty'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
 // expired: Sitzung abgelaufen, jede angemeldete Anfrage bekommt 401 bis zur naechsten Anmeldung (POST /__debug/expire)
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
@@ -1662,6 +1662,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { Items: [...set].sort().map((Name) => ({ Name, Id: id32(Name) })) });
   }
   if ((m = /^\/(?:UserPlayedItems|Users\/[0-9a-f]+\/PlayedItems)\/([0-9a-f]+)$/.exec(p))) {
+    const fault = takeFault('played'); // Gesehen scheitert (tools/shots/detail-head.js: die Detailseite nimmt ihren Stand zurueck)
+    if (fault) return sendFault(fault, req, res);
     if (method === 'POST') state.played.add(m[1]);
     else state.played.delete(m[1]);
     state.progress.delete(m[1]);

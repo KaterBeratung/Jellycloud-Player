@@ -67,7 +67,8 @@ const CHECK = `(() => {
   // Uneinheitliche Form: Buttons muessen Kapseln/Kreise sein
   for (const el of document.querySelectorAll('.btn, .opt')) { if (!vis(el)) continue; const r = parseFloat(getComputedStyle(el).borderTopLeftRadius); if (r < rect(el).height / 2 - 1) issues.push('Button nicht als Kapsel: ' + (el.textContent || '').trim().slice(0, 20) + ' r=' + r); }
   const head = document.querySelector('.detail-head');
-  if (head) { const p = head.querySelector('.detail-poster'), i = head.querySelector('.detail-info'); if (p && i && overlap(p, i)) issues.push('Detail Poster x Info'); }
+  // Kopf der Detailseite (seit 1.2.47 ohne Poster): Titel bzw. Logo, Angaben, Tags und Knoepfe liegen untereinander, ohne sich zu ueberdecken
+  if (head) { const kids = [...head.querySelectorAll('.detail-info > *')].filter(vis); for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (overlap(kids[i], kids[j])) issues.push('Detailkopf ' + name(kids[i]) + ' x ' + name(kids[j])); }
   for (const e of document.querySelectorAll('.ep')) { const t = e.querySelector('.ep-thumb'), i = e.querySelector('.ep-info'); if (t && i && overlap(t, i)) issues.push('Episode Bild x Info'); }
   const lib = document.querySelector('.lib-head'); if (lib) { const a = lib.querySelector('.lib-title'), b = lib.querySelector('.lib-controls'); if (a && b && overlap(a, b)) issues.push('Bibliothek Titel x Filter'); }
   for (const img of document.images) { if (img.complete && img.naturalWidth === 0 && vis(img) && !img.closest('.imgbox.failed')) issues.push('Bild nicht geladen: ' + (img.getAttribute('src') || '').slice(0, 60)); }

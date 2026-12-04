@@ -52,6 +52,34 @@ class SeerrClientTest {
         assertEquals(null, jf.itemByTmdb(5501, movie = false))
     }
 
+    /** Seite eines Seerr-Titels (P3, Apple 109.4): den Titel in der Mediathek finden, ueber die TMDB-Nummer und ueber Name und Jahr; Informationen. */
+    @Test fun abgleichUndInformationen() = runBlocking {
+        val jf = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "seerr-test").let { c0 ->
+            val auth = c0.authenticateByName("demo", "demo"); c0.withSession(auth.accessToken, auth.user.id)
+        }
+        // Starfall Station hat im Testserver die TMDB-Nummer 1399
+        val quick = jf.libraryItem(LibraryMatch.quick(1399), movie = false, tmdbId = 1399)
+        assertEquals("Starfall Station", quick?.first?.name)
+        assertTrue("${quick?.second}", quick?.second is LibraryMatch.Step.Provider)
+        // Als Film gesucht: kein Treffer (die Art muss stimmen)
+        assertEquals(null, jf.libraryItem(LibraryMatch.quick(1399), movie = true, tmdbId = 1399))
+        // Die uebrigen Wege (ohne TMDB-Nummer als Weg) finden ihn ueber den Namen; die Nummer am Eintrag muss der von Seerr nicht widersprechen
+        val byTitle = jf.libraryItem(LibraryMatch.remaining(1399, "Starfall Station", null, LibraryMatch.Ids()), movie = false, tmdbId = 1399)
+        assertEquals(quick?.first?.id, byTitle?.first?.id)
+        assertTrue("${byTitle?.second}", byTitle?.second is LibraryMatch.Step.Title)
+        assertEquals(null, jf.libraryItem(LibraryMatch.remaining(999, "Starfall Station", null, LibraryMatch.Ids()), movie = false, tmdbId = 999))
+
+        val d = signedIn().details("tv", 2001)
+        val groups = SeerrFacts.informationGroups(d)
+        val general = groups.first { it.title == "Allgemein" }.rows.associate { it.label to it.value }
+        assertTrue("$general", general["Umfang"].orEmpty().startsWith("3 Staffeln"))
+        assertTrue("$general", general.containsKey("Erstausstrahlung"))
+        assertEquals(listOf("2025"), SeerrFacts.metaParts(d).take(1))
+        assertEquals("Wird fortgesetzt", SeerrFacts.statusLabel("Returning Series"))
+        assertEquals("Etwas Neues", SeerrFacts.statusLabel("Etwas Neues"))
+        assertEquals(null, SeerrFacts.statusLabel(" "))
+    }
+
     @Test fun staffelnAnfragenUndVerwalten() = runBlocking {
         val c = signedIn()
         val d = c.details("tv", 2001)

@@ -2,7 +2,7 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state, updateSettings } from '../state.js';
 import { api, mapImage, itemHref } from '../api.js';
-import { infoBlock, lazyImage, pageStatus, showPageStatus, row, toast } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, closeMenu, paintPlayButton, pageStatus, showPageStatus, row, toast } from '../ui.js';
 import { seerrTitleTag } from '../tags.js';
 import { invalidate } from '../router.js';
 import { playItem, resolveSeriesTarget } from '../actions.js';
@@ -17,6 +17,8 @@ const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-
 const Requests = window.JCSeerrRequests; // was sich noch anfragen laesst, Kontingent (src/shared/seerr-requests.js)
 const Facts = window.JCSeerrFacts; // Freigabe, Angabenzeile, Informationsblock (src/shared/seerr-facts.js)
 const Format = window.JCFormat;
+const Links = window.JCExternalLinks; // Links zu IMDb und TMDB (src/shared/external-links.js)
+const Match = window.JCLibraryMatch; // Abgleich mit der Mediathek (src/shared/library-match.js)
 
 const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
 const tmdb = (size, file) => (typeof file === 'string' && TMDB_PATH.test(file) ? { url: mapImage(`jellycloud://tmdb/${size}${file}`), hash: null } : null);
@@ -26,14 +28,16 @@ const regionOf = () => {
   const m = /^[a-z]{2,3}[-_]([A-Za-z]{2})/.exec(loc);
   return (m ? m[1] : loc.slice(0, 2)).toUpperCase();
 };
+const LOGO_WAIT_MS = 1500; // so lange bleibt der Platz des Titels leer, bis feststeht, ob es ein Logo gibt (danach steht der Name)
 
 /**
- * Seite eines Seerr-Titels (wie SeerrDetailSheet der Apple-App): im Verlauf wie die Detailseite der Mediathek und in ihrer Reihenfolge: Bildkopf, Titel,
- * Angabenzeile (Jahr, Freigabe, Laufzeit, Staffeln, Bewertung), Stand als Tag, Knoepfe, Handlung und Genres, Staffeln, Besetzung, weitere Titel (Filmreihe,
- * Empfohlen, Aehnliche Titel), Informationen. Kein Dialogfenster mehr.
- * - Hauptknopf: "Abspielen", wenn der Titel in der Mediathek liegt (bei Serien die naechste Folge), sonst die Anfrage; eine Anfrage neben "Abspielen" (weitere
- *   Staffeln) ist ergaenzend. Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da, erschoepft ist
- *   der Knopf gesperrt.
+ * Seite eines Seerr-Titels (wie SeerrDetailSheet der Apple-App ab Build 112): aufgebaut wie die Detailseite der Mediathek. Mittig im Bild Logo (aus der
+ * Mediathek, sonst der Titel), Angabenzeile mit den Genres vorn, Stand als Tag und EIN Hauptknopf: "Abspielen", wenn der Titel in der Mediathek liegt (bei
+ * Serien die naechste Folge), sonst die Anfrage. Alles Weitere im Menue "…": Zum Film bzw. Zur Serie, Weitere Staffeln anfragen, Merken, Trailer
+ * (Wunsch des Nutzers vom 3.12.2026). Darunter Slogan und Handlung, Staffeln, Besetzung, Filmreihe, Empfohlen, Aehnliche Titel, Informationen mit Links.
+ * - Den Titel in der Mediathek findet die Seite zuerst ueber die TMDB-Nummer, nennt Seerr ihn vorhanden und fand das nichts, ueber die Kennung von Seerr,
+ *   TVDB, IMDb, zuletzt Name und Jahr (library-match.js, Apple-App 109.4). Jede Antwort wird am Eintrag nachgeprueft.
+ * - Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da, erschoepft ist der Knopf gesperrt.
  * - Serien: Staffelauswahl (vorhandene und angefragte nicht waehlbar). Ein zweiter Klick waehrend einer Anfrage zaehlt nicht; bleibt die Antwort aus, wird
  *   zuerst der Stand bei Seerr gelesen statt erneut zu senden. Danach Startseite, Suche und Anfragen neu.
  */
@@ -57,6 +61,9 @@ export function seerrTitleView({ type, id }) {
   let error = '';
   let destroyed = false;
   let trailerCtl = null;
+  let widthWatch = null;
+  let logoSettled = false; // steht fest, ob der Titel als Logo oder als Name dasteht?
+  let thoroughDone = false; // die uebrigen Wege des Abgleichs sind gegangen (einmal je Seite)
 
   const scroller = () => $('#view');
   const onScroll = () => {
@@ -75,103 +82,179 @@ export function seerrTitleView({ type, id }) {
   const quotaGone = () => Requests.quotaExhausted(quotaOfKind());
   const seasonsPending = () => !movie && !details;
   const playable = () => SeerrState.isPresent(status) && !!playTarget;
+  const inLibrary = () => !!libraryItem && SeerrState.isPresent(status);
+  const onWatchlist = () => (user() && typeof details?.onWatchlist === 'boolean' ? details.onWatchlist : null);
+  const trailerUrl = () => (details?.trailerKey ? `https://www.youtube.com/watch?v=${encodeURIComponent(details.trailerKey)}` : null);
 
   // ---------- Kopf ----------
-  const poster = h('div', { class: 'detail-poster-host' });
-  const title = h('h1', { class: 'detail-title' });
-  const tagline = h('p', { class: 'tagline', hidden: true });
+  const titleHost = h('div', { class: 'detail-title-slot pending' });
   const meta = h('div', { class: 'detail-meta' });
   const tagHost = h('div', { class: 'detail-tags' });
   const actions = h('div', { class: 'detail-actions' });
   const note = h('p', { class: 'seerr-page-note', role: 'status', hidden: true });
+  const info = h('div', { class: 'detail-info' }, titleHost, meta, tagHost, actions, note);
+  const head = h('section', { class: 'detail-head' }, info);
+  const tagline = h('p', { class: 'tagline', hidden: true });
   const overview = h('p', { class: 'overview clamp' });
   const more = h('button', { class: 'link-btn', type: 'button', hidden: true }, t('action.more'));
   more.addEventListener('click', () => {
     const open = overview.classList.toggle('clamp');
     more.textContent = open ? t('action.more') : t('action.less');
   });
-  const genres = h('p', { class: 'seerr-genres', hidden: true });
-  const info = h('div', { class: 'detail-info' }, title, tagline, meta, tagHost, actions, note, overview, more, genres);
-  const head = h('section', { class: 'detail-head' }, poster, info);
+  const overviewCol = h('section', { class: 'detail-overview' }, tagline, overview, more);
   const sections = h('div', { class: 'seerr-sections' });
+
+  /** Titel als Logo, wenn der Titel in der Mediathek eines hat, sonst als Name; bis das feststeht, bleibt sein Platz leer (wie die Apple-App, SeerrLogos). */
+  let titleKey = '';
+  function paintTitle() {
+    const s = shown();
+    if (!s) return;
+    titleHost.classList.toggle('pending', !logoSettled);
+    const key = `${libraryItem?.Id ?? ''}|${s.title}`;
+    if (key === titleKey) return; // dasselbe Logo nicht neu laden (die Seite zeichnet sich nach jeder Anfrage neu)
+    titleKey = key;
+    titleHost.replaceChildren(logoTitle(libraryItem, s.title));
+  }
+  const settleLogo = () => {
+    if (logoSettled || destroyed) return;
+    logoSettled = true;
+    paintTitle();
+  };
+  setTimeout(settleLogo, LOGO_WAIT_MS);
 
   function paintHead() {
     const s = shown();
     if (!s) return;
-    title.textContent = s.title;
-    poster.replaceChildren(lazyImage(tmdb('w500', s.posterPath), { cls: 'detail-poster', eager: true, fallback: s.title }));
-    const back = tmdb('w1280', s.backdropPath);
-    if (back && !bd.querySelector('.detail-bd-img')) bd.prepend(lazyImage(back, { cls: 'detail-bd-img', eager: true }));
+    paintTitle();
+    paintBackdrop(s);
     if (!bd.querySelector('.detail-bd-shade')) bd.append(h('div', { class: 'detail-bd-shade' }));
+    paintMeta();
     tagline.textContent = details?.tagline ?? '';
     tagline.hidden = !details?.tagline;
-    meta.replaceChildren(...Facts.metaParts({ ...s, facts: details?.facts, runtime: details?.runtime, seasons: details?.seasons }, { lang: getLocale(), region: regionOf() }).map((p) => h('span', null, p)));
-    if (Format.score(s.rating)) meta.append(h('span', { class: 'score' }, icon('star', 14), Format.score(s.rating)));
     const text = details?.overview || s.overview || '';
     overview.textContent = text;
     overview.hidden = !text;
     requestAnimationFrame(() => (more.hidden = !(overview.scrollHeight > overview.clientHeight + 2)));
-    genres.textContent = (details?.genres ?? []).join(', ');
-    genres.hidden = !details?.genres?.length;
+    overviewCol.hidden = !text && !details?.tagline;
     paintActions();
   }
 
-  /** "Abspielen" wie auf der Detailseite der Mediathek (Format.playLabel, PlayAction der Apple-App): eine angefangene Serie "S1 E3 Fortsetzen ab 12:40". */
-  function playButton() {
-    const target = libraryItem?.Type === 'Series' ? playTarget?.episode ?? null : libraryItem;
-    return h('button', { class: 'btn primary xl', type: 'button', 'data-action': 'play', disabled: !target, onclick: () => target && playItem({ itemId: target.Id, resume: true }) }, icon('play', 22), h('span', null, Format.playLabel(target, libraryItem, getLocale())));
+  /**
+   * Hintergrundbild: das Bild des Titels, ohne eines sein Plakat (wie die Apple-App: backdropURL ?? posterURL). Die Suche kennt oft nur das Plakat; nennen
+   * die nachgeladenen Angaben das Bild, blendet es im selben Rahmen ueber das Plakat, das danach geht. Laedt es nicht, bleibt das Plakat stehen.
+   */
+  let backUrl = '';
+  function paintBackdrop(s) {
+    const back = tmdb('w1280', s.backdropPath) ?? tmdb('w500', s.posterPath);
+    if (!back || back.url === backUrl) return;
+    backUrl = back.url;
+    const box = bd.querySelector('.detail-bd-img');
+    if (!box) {
+      bd.prepend(lazyImage(back, { cls: 'detail-bd-img', eager: true }));
+      return;
+    }
+    for (const e of box.querySelectorAll('img:not(.loaded)')) e.remove(); // noch nicht zu sehen: wird nicht mehr gebraucht
+    const before = [...box.querySelectorAll('img')];
+    const img = h('img', { alt: '', decoding: 'async', draggable: 'false' });
+    img.style.objectFit = 'cover';
+    img.addEventListener('load', () => {
+      img.classList.add('loaded');
+      const drop = () => before.forEach((e) => e.remove());
+      if (parseFloat(getComputedStyle(img).transitionDuration) > 0) img.addEventListener('transitionend', drop, { once: true });
+      else drop();
+    }, { once: true });
+    img.src = back.url;
+    box.append(img);
   }
 
-  function requestButton(primary) {
-    const kind = Requests.requestKind({ mediaType, status, seasonList: seasonList() });
-    const b = h('button', { class: `btn ${primary ? 'primary xl' : 'glass lg'} seerr-request${busy ? ' loading' : ''}`, type: 'button' }, icon('plus', 20), h('span', null, t(`seerr.page.request.${kind}`)));
+  /** Angabenzeile wie auf der Detailseite: Genres vorn, dann Jahr, Freigabe, Laufzeit, Staffeln, Bewertung (Facts.metaParts). */
+  function paintMeta() {
+    const s = shown();
+    if (!s) return;
+    const bits = Facts.metaParts({ ...s, facts: details?.facts, runtime: details?.runtime, seasons: details?.seasons }, { lang: getLocale(), region: regionOf() }).map((p) => h('span', null, p));
+    if (Format.score(s.rating)) bits.push(h('span', { class: 'score' }, icon('star', 14), Format.score(s.rating)));
+    fillHeadMeta(meta, { genres: details?.genres ?? [], bits });
+  }
+
+  /** Was "Abspielen" startet: bei einer Serie die naechste Folge, sonst der Film. */
+  const playTargetItem = () => (libraryItem?.Type === 'Series' ? playTarget?.episode ?? null : libraryItem);
+
+  function playButton() {
+    const b = h('button', { class: 'btn glass lg detail-play', type: 'button', 'data-action': 'play', 'data-tv-autofocus': '', onclick: () => playTargetItem() && playItem({ itemId: playTargetItem().Id, resume: true }) });
+    paintPlayButton(b, playTargetItem(), libraryItem);
+    return b;
+  }
+
+  const requestTitle = () => t(`seerr.page.request.${Requests.requestKind({ mediaType, status, seasonList: seasonList() })}`);
+  function requestButton() {
+    const b = h('button', { class: `btn primary xl seerr-request${busy ? ' loading' : ''}`, type: 'button' }, icon('plus', 20), h('span', null, requestTitle()));
     b.disabled = busy || quotaGone() || seasonsPending();
     b.addEventListener('click', () => startRequest());
     return b;
   }
 
   /**
-   * "Merken"/"Gemerkt" (wie SeerrDetailSheet.watchlistButton der Apple-App): schaltet sofort um und schickt es an Seerr; scheitert es, steht der Knopf
-   * wieder auf dem alten Stand und ein Hinweis sagt warum. Ein zweiter Klick waehrenddessen zaehlt nicht. Danach zeigt die Startseite die Merkliste neu.
+   * "Merken"/"Gemerkt" (Merkliste von Seerr): schaltet sofort um und schickt es an Seerr; scheitert es, steht der alte Stand wieder da und ein Hinweis sagt
+   * warum. Ein zweiter Klick waehrenddessen zaehlt nicht. Danach zeigt die Startseite die Merkliste neu.
    */
   let watchBusy = false;
-  function watchlistButton() {
-    const on = details.onWatchlist;
-    const b = h('button', { class: `btn glass lg${watchBusy ? ' loading' : ''}`, type: 'button', 'data-action': 'watchlist', 'aria-pressed': String(on) }, icon(on ? 'bookmark-fill' : 'bookmark', 20), h('span', null, t(on ? 'seerr.page.watchlisted' : 'seerr.page.watchlist')));
-    b.disabled = watchBusy;
-    b.addEventListener('click', async () => {
-      if (watchBusy || !details) return;
-      const next = !details.onWatchlist;
-      watchBusy = true;
-      details.onWatchlist = next;
-      paintActions();
-      try {
-        await window.jc.seerrSetWatchlist({ on: next, mediaType, tmdbId, title: titleText() });
-        invalidate();
-        document.dispatchEvent(new CustomEvent('seerr-changed'));
-      } catch (e) {
-        if (destroyed) return;
-        details.onWatchlist = !next;
-        toast(t('seerr.error', { msg: e.message }), { type: 'error' });
-      } finally {
-        watchBusy = false;
-        if (!destroyed) paintActions();
-      }
-    });
-    return b;
+  async function toggleWatchlist() {
+    if (watchBusy || !details) return;
+    const next = !details.onWatchlist;
+    watchBusy = true;
+    details.onWatchlist = next;
+    try {
+      await window.jc.seerrSetWatchlist({ on: next, mediaType, tmdbId, title: titleText() });
+      toast(t(next ? 'seerr.page.watchlistAdded' : 'seerr.page.watchlistRemoved')); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
+      invalidate();
+      document.dispatchEvent(new CustomEvent('seerr-changed'));
+    } catch (e) {
+      if (destroyed) return;
+      details.onWatchlist = !next;
+      toast(t('seerr.error', { msg: e.message }), { type: 'error' });
+    } finally {
+      watchBusy = false;
+    }
   }
+
+  /** Das Menue "…" (SeerrDetailSheet.moreActions): oben was zum Titel in der Mediathek gehoert, darunter Merken und Trailer; ohne Eintrag kein Knopf. */
+  const moreEntries = () => {
+    const sectionsOf = [
+      [
+        ...(inLibrary() ? [{ id: 'library', icon: 'layers', label: t(movie ? 'seerr.page.toMovie' : 'seerr.page.toSeries') }] : []),
+        ...(playable() && canRequestMore() ? [{ id: 'request', icon: 'plus', label: requestTitle(), disabled: busy || quotaGone() || seasonsPending() }] : [])
+      ],
+      [
+        ...(onWatchlist() !== null ? [{ id: 'watchlist', icon: onWatchlist() ? 'bookmark-fill' : 'bookmark', label: t(onWatchlist() ? 'seerr.page.watchlisted' : 'seerr.page.watchlist') }] : []),
+        ...(trailerUrl() ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])
+      ]
+    ];
+    return sectionsOf.filter((s) => s.length).flatMap((s, i) => (i ? [{ separator: true }, ...s] : s));
+  };
+  const moreBtn = h('button', { class: 'btn icon glass lg detail-more', type: 'button', 'data-action': 'more', title: t('action.more'), 'aria-label': t('action.more'), 'aria-haspopup': 'menu' }, icon('more', 22));
+  moreBtn.addEventListener('click', () =>
+    openMenu(moreBtn, moreEntries(), {
+      align: 'right',
+      minWidth: 260,
+      columns: false,
+      onPick: (e) => {
+        if (e.id === 'library' && libraryItem) location.hash = itemHref(libraryItem); // itemHref bringt das "#" mit (navigate setzte ein zweites davor)
+        else if (e.id === 'request') startRequest();
+        else if (e.id === 'watchlist') toggleWatchlist();
+        else if (e.id === 'trailer') window.jc.openExternal(trailerUrl()).catch((err) => toast(err.message, { type: 'error' }));
+      }
+    })
+  );
 
   /** Knoepfe, Stand und Hinweis nach dem tatsaechlichen Stand. */
   function paintActions() {
     const tag = seerrTitleTag(status, { request: details?.latestRequest ?? null, size: 'regular', surface: 'page' });
     tagHost.replaceChildren(...(tag && !(status === SeerrState.SEERR_MEDIA.AVAILABLE && playable()) ? [h('div', { class: 'tags regular on-page' }, tag)] : []));
+    tagHost.hidden = !tagHost.childElementCount;
     const list = [];
     if (playable()) list.push(playButton());
-    if (canRequestMore()) list.push(requestButton(!playable()));
-    // "Mediathek" (Apple-App Build 95): liegt der Titel in der Mediathek und nennt Seerr ihn vorhanden, fuehrt der Knopf zu seiner Detailseite
-    if (libraryItem && SeerrState.isPresent(status)) list.push(h('a', { class: 'btn glass lg', href: itemHref(libraryItem), 'data-action': 'open-library' }, icon('film', 20), h('span', null, t('seerr.page.library'))));
-    // Merkliste (Build 94): nur, wenn Seerr sagt, ob der Titel gemerkt ist (aeltere Fassungen nennen es nicht)
-    if (user() && typeof details?.onWatchlist === 'boolean') list.push(watchlistButton());
+    else if (canRequestMore()) list.push(requestButton());
+    if (moreEntries().length) list.push(moreBtn);
     // Seerr eingerichtet, Benutzer aber (noch) nicht bestaetigt: den Stand sagen statt still keine Anfrage anzubieten
     const s = seerrState();
     if (state.seerr && s !== 'connected') {
@@ -218,7 +301,8 @@ export function seerrTitleView({ type, id }) {
     if (cast) parts.push(cast);
     parts.push(relatedHost);
     const groups = Facts.informationGroups(details, { imdb: extras.imdb, lang: getLocale(), region: regionOf() });
-    if (groups.length) parts.push(infoBlock(t('detail.information'), groups));
+    const links = Links.forSeerr({ mediaType, tmdbId, imdb: details.library?.imdb });
+    if (groups.length || links.length) parts.push(infoBlock(t('detail.information'), groups, links));
     sections.replaceChildren(...parts);
   }
 
@@ -272,15 +356,59 @@ export function seerrTitleView({ type, id }) {
     if (!destroyed) paintActions();
   }
 
-  /** Der Titel in der Mediathek (Abgleich ueber die TMDB-Nummer) und was "Abspielen" startet (Serie: die naechste Folge). */
-  async function findLibraryItem() {
-    const res = await api.getItems({ anyProviderIdEquals: `tmdb.${tmdbId}`, includeItemTypes: movie ? 'Movie' : 'Series', recursive: true, limit: 1 }).catch(() => null);
-    const item = res?.Items?.[0];
-    if (!item || destroyed) return;
+  /** Ein Weg des Abgleichs (library-match.js) als Anfrage an den Server; was zurueckkommt, prueft Match.pick am Eintrag nach. */
+  async function lookUp(step) {
+    const kind = movie ? 'Movie' : 'Series';
+    const fields = ['ProviderIds', 'ProductionYear', 'RunTimeTicks', 'Overview', 'Genres', 'ImageBlurHashes', 'PrimaryImageAspectRatio'];
+    if (step.by === 'jellyfinId') return api.getItem(step.id).catch(() => null);
+    const query = step.by === 'provider' ? { anyProviderIdEquals: `${step.name}.${step.value}`, limit: 5 } : { searchTerm: step.title, limit: 20 };
+    const res = await api.getItems({ ...query, includeItemTypes: kind, recursive: true, fields }).catch(() => null);
+    return res?.Items ?? [];
+  }
+  async function tryWays(steps) {
+    for (const step of steps) {
+      const found = Match.pick(step, await lookUp(step), { movie, tmdbId });
+      if (destroyed) return null;
+      if (found) return { found, step };
+    }
+    return null;
+  }
+
+  /** Den Titel uebernehmen und was "Abspielen" startet (Serie: die naechste Folge). */
+  async function adopt(item) {
+    const target = item.Type === 'Series' ? await resolveSeriesTarget(item.Id).catch(() => null) : { episode: item, resume: true };
+    if (destroyed) return;
     libraryItem = item;
-    playTarget = item.Type === 'Series' ? await resolveSeriesTarget(item.Id).catch(() => null) : { episode: item, resume: true };
-    if (playTarget && item.Type === 'Series' && !playTarget.episode) playTarget = null;
-    if (!destroyed) paintActions();
+    playTarget = item.Type === 'Series' && !target?.episode ? null : target;
+    settleLogo();
+    paintTitle();
+    paintActions();
+  }
+
+  /** Schnell, neben den Einzelheiten von Seerr: die TMDB-Nummer. */
+  async function findLibraryItem() {
+    const hit = await tryWays(Match.quick({ tmdbId }));
+    if (hit && !libraryItem) await adopt(hit.found);
+    else if (!hit && !SeerrState.isPresent(status) && details) settleLogo(); // nicht vorhanden: es gibt nichts weiter zu suchen
+  }
+
+  /** Die uebrigen Wege (Kennung von Seerr, TVDB, IMDb, Name und Jahr), wenn die TMDB-Nummer nichts fand und Seerr den Titel vorhanden nennt. */
+  async function findLibraryItemThoroughly() {
+    if (thoroughDone || libraryItem || !details || !SeerrState.isPresent(status)) {
+      if (details && !SeerrState.isPresent(status)) settleLogo();
+      return;
+    }
+    thoroughDone = true;
+    const hit = await tryWays(Match.remaining({ tmdbId, title: details.title, year: details.year }, details.library ?? {}));
+    if (destroyed || libraryItem) return;
+    // Fuer die Diagnose in den Entwicklerwerkzeugen (die Apple-App schreibt es ins Adminprotokoll)
+    if (hit) {
+      console.info(`Seerr: "${details.title}" in der Mediathek gefunden über ${Match.logText(hit.step)}`);
+      await adopt(hit.found);
+    } else {
+      console.info(`Seerr: "${details.title}" ist bei Seerr vorhanden, in der Mediathek dieses Profils aber nicht zu finden`);
+      settleLogo();
+    }
   }
 
   function startTrailer() {
@@ -347,6 +475,12 @@ export function seerrTitleView({ type, id }) {
   };
   document.addEventListener('connection-state', onConnection);
 
+  const showPage = () => {
+    body.replaceChildren(head, overviewCol, sections);
+    widthWatch?.disconnect();
+    widthWatch = onWidthChange(info, paintMeta);
+  };
+
   async function load() {
     if (!state.seerr) {
       showPageStatus(el, pageStatus({ kind: 'action', symbol: 'tray', title: t('req.noSeerrTitle'), text: t('req.noSeerrText'), action: { label: t('req.connect'), href: '#/settings/seerr' } }));
@@ -354,11 +488,11 @@ export function seerrTitleView({ type, id }) {
     }
     if (known) {
       paintHead();
-      body.replaceChildren(h('div', { class: 'detail-stage' }, head), sections);
+      showPage();
     } else {
-      body.replaceChildren(h('div', { class: 'detail-loading' }, h('div', { class: 'sk sk-poster' }), h('div', { class: 'sk-stack' }, h('div', { class: 'sk sk-title-lg' }), h('div', { class: 'sk sk-line' }), h('div', { class: 'sk sk-line short' }))));
+      body.replaceChildren(h('div', { class: 'detail-loading' }, h('div', { class: 'sk sk-title-lg' }), h('div', { class: 'sk sk-line' }), h('div', { class: 'sk sk-line short' })));
     }
-    findLibraryItem();
+    const quick = findLibraryItem();
     loadQuota();
     await loadDetails();
     if (destroyed) return;
@@ -370,15 +504,18 @@ export function seerrTitleView({ type, id }) {
         return;
       }
       error = detailsError?.code === 'SEERR_AUTH' ? t('seerr.authExpired') : t('seerr.detail.error', { msg: detailsError?.message ?? '' });
+      settleLogo();
       paintActions();
       return;
     }
     known = known ?? details;
     paintHead();
-    body.replaceChildren(h('div', { class: 'detail-stage' }, head), sections);
+    showPage();
     paintSections();
     startTrailer();
     loadExtras();
+    // Erst der schnelle Weg; fand er nichts, die uebrigen (nur fuer Titel, die Seerr vorhanden nennt), ohne die Reihen der Seite aufzuhalten
+    quick.then(() => !destroyed && findLibraryItemThoroughly());
   }
   load();
 
@@ -388,6 +525,8 @@ export function seerrTitleView({ type, id }) {
       destroyed = true;
       trailerCtl?.destroy();
       trailerCtl = null;
+      widthWatch?.disconnect();
+      closeMenu();
       scroller()?.removeEventListener('scroll', onScroll);
       document.removeEventListener('connection-state', onConnection);
     }

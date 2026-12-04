@@ -7,11 +7,14 @@ import android.content.Context
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeasonChoice
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -131,6 +134,70 @@ class DetailStore(val id: String) {
     }
 
     fun applyLocal(item: BaseItem) { if (item.id == id) this.item = item }
+
+    /** "Empfohlen": Empfehlungen von Seerr zu diesem Film bzw. dieser Serie (Apple `loadRecommended`, Build 113). */
+    var recommended by mutableStateOf(emptyList<SeerrResult>())
+        private set
+
+    /**
+     * Nur fuer Filme und Serien mit TMDB-Nummer und nur mit verbundenem, bestaetigtem Seerr-Konto; sonst keine Anfrage und keine Reihe (Jellyfin selbst
+     * nennt nur "Aehnliche Titel"). Ein Fehler oder ein bei Seerr unbekannter Titel laesst die Reihe weg; was schon da war, bleibt bei einem kurzen
+     * Netzfehler stehen.
+     */
+    suspend fun loadRecommended(seerr: SeerrClient?, hasUser: Boolean) {
+        val shown = item ?: return
+        val tmdb = ExternalLinks.providerId(shown, "Tmdb").toIntOrNull()?.takeIf { it > 0 }
+        if (seerr == null || !hasUser || tmdb == null || !(shown.isMovie || shown.isSeries)) {
+            recommended = emptyList()
+            return
+        }
+        recommended = try {
+            seerr.related(if (shown.isMovie) "movie" else "tv", tmdb, "recommendations")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+    }
+
+    enum class Toggle { PLAYED, FAVORITE }
+
+    private val toggling = mutableSetOf<Toggle>()
+
+    /**
+     * Gesehen bzw. Favorit des Titels der Seite (Apple `togglePlayed`, `toggleFavorite`): der neue Stand steht sofort da (die Kapsel faehrt aus, das
+     * Herz im Menue fuellt sich), dann geht er an den Server. Nimmt der Server ihn nicht an, steht der alte wieder da. Ein zweiter Tipp waehrend der
+     * Antwort zaehlt nicht. Ergebnis: true gespeichert, false gescheitert (die Seite sagt es), null nicht ausgefuehrt. Wirft nur bei 401.
+     */
+    suspend fun toggle(client: JellyfinClient, which: Toggle): Boolean? {
+        val before = item ?: return null
+        if (!toggling.add(which)) return null
+        val on = when (which) { Toggle.PLAYED -> before.userData?.played == true; Toggle.FAVORITE -> before.userData?.isFavorite == true }
+        fun with(cur: BaseItem, value: Boolean): BaseItem {
+            val data = cur.userData ?: dev.jellycloud.player.core.UserData()
+            return cur.withUserData(when (which) {
+                // Gesehen setzt die gemerkte Stelle zurueck (so haelt es auch der Server): "Abspielen" beginnt von vorn
+                Toggle.PLAYED -> if (value) data.copy(played = true, playbackPositionTicks = 0, playedPercentage = null) else data.copy(played = false)
+                Toggle.FAVORITE -> data.copy(isFavorite = value)
+            })
+        }
+        item = with(before, !on)
+        try {
+            when (which) {
+                Toggle.PLAYED -> client.setPlayed(before.id, !on)
+                Toggle.FAVORITE -> client.setFavorite(before.id, !on)
+            }
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            item?.let { cur -> item = if (which == Toggle.PLAYED && !on) cur.withUserData(before.userData) else with(cur, on) }
+            if (e is JellyfinError && e.isUnauthorized) throw e
+            return false
+        } finally {
+            toggling.remove(which)
+        }
+    }
 
     private suspend fun <T> safe(work: suspend () -> T): T? = try { work() } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
         if (e.isUnauthorized) throw e

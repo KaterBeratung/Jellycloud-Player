@@ -86,6 +86,9 @@ module.exports = async (ctx) => {
     await waitFor(`!!document.querySelector('.menu')`, 3000);
     await ctx.wait(400);
     await ctx.capture(path.join(out, `T-${tag}-mehr-menue.png`));
+    // Identifizieren steht seit 1.2.47 im Untermenue "Verwalten" von "…"
+    await ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => /^Verwalten$/.test(b.textContent.trim())).click()`);
+    await ctx.wait(400);
     await ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => /Identifizieren/.test(b.textContent)).click()`);
     await waitFor(`!!document.querySelector('.mdl-search')`, 3000);
     await ctx.run(`document.querySelector('.mdl-search .btn').click()`);

@@ -197,6 +197,21 @@ class MediaTagsTest {
         assertEquals(MediaTags.styleOf(MediaTag.Kind.HDR), MediaTags.styleOf(MediaTag.Kind.HDR10))
     }
 
+    @Test fun kopfDerDetailseite() {
+        // Apple pageTagItems (Build 112.17): nur hervorgehobene Tags, die Wiedergabe vorn
+        val film = src(pv(range = "HDR", rangeType = "DOVIWithHDR10"), pa("truehd", channels = 8, spatial = "DolbyAtmos"))
+        assertEquals(listOf("Direct Play", "4K", "Dolby Vision", "Dolby Atmos"), texts(MediaTags.page(film, null, "DirectPlay")))
+        val hd = src(pv(w = 1920, h = 1080), pa("ac3"))
+        assertEquals("keine grauen Tags (HD, Codec, Kanaele)", emptyList<String>(), texts(MediaTags.page(hd)))
+        assertEquals(listOf("Direct Stream"), texts(MediaTags.page(hd, null, "DirectStream")))
+        // Links zu IMDb und TMDB (Block "Informationen"): eigene Farben, keine Wiedergabe
+        val imdb = MediaTags.link("imdb", "IMDb")
+        assertEquals(MediaTag.Kind.IMDB_LINK, imdb.kind)
+        assertEquals(MediaTag.Kind.TMDB_LINK, MediaTags.link("tmdb", "TMDB").kind)
+        assertTrue(imdb.highlighted && MediaTags.paint(imdb.kind) != null)
+        assertEquals(MediaTags.Emphasis(0.6, 0.95), MediaTags.emphasis(MediaTag.Kind.TMDB_LINK, TagSurface.PAGE))
+    }
+
     // ---------- Player (Faelle aus test/player-tags.test.js) ----------
 
     private fun pa(codec: String, channels: Int? = 6, spatial: String? = null, kbps: Int? = null, index: Int = 1) =

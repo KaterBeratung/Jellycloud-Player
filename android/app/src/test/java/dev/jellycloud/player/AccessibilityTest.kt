@@ -65,6 +65,11 @@ class AccessibilityTest {
         settle()
     }
 
+    /** Detailseite geladen: "Abspielen" zeigt seit 1.2.47 Laufzeit bzw. Restzeit (Apple Build 112), in Worten nur fuer Bildschirmleser. */
+    private fun waitPlay() = screen.waitUntil(20_000) {
+        screen.onAllNodes(hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true)).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun label(n: SemanticsNode): String {
         val c = n.config
         return listOfNotNull(
@@ -98,7 +103,7 @@ class AccessibilityTest {
         waitText(" Titel")
         audit("Filme", problems)
         screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
-        waitText("Abspielen")
+        waitPlay()
         audit("Detailseite", problems)
         screen.onNode(hasContentDescription("Suche")).performClick()
         screen.waitUntil(10_000) { screen.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
@@ -135,7 +140,7 @@ class AccessibilityTest {
         settle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/schrift-200-filme.png")
         screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
-        waitText("Abspielen")
+        waitPlay()
         settle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/schrift-200-detail.png")
         screen.onNode(hasContentDescription("Start")).performClick()

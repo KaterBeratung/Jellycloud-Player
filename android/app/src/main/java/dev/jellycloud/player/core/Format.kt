@@ -11,14 +11,16 @@ object Format {
     private data class Words(
         val h: String, val min: String, val season: String, val seasons: String, val one: String, val many: String,
         val kinds: Map<String, String>, val play: String, val resumeAt: String, val playOf: String, val resumeOf: String,
+        /** Restzeit als Wert fuer die Bedienungshilfen ("noch 47 Min."); `%s` ist die Zeit. */
+        val left: String,
     )
 
     private val DE = Words("Std.", "Min.", "Staffel", "Staffeln", "Staffel", "Staffeln",
         mapOf("Movie" to "Film", "Series" to "Serie", "Episode" to "Folge", "Season" to "Staffel", "BoxSet" to "Kollektion"),
-        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ")
+        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s")
     private val EN = Words("h", "min", "Season", "Seasons", "season", "seasons",
         mapOf("Movie" to "Movie", "Series" to "Show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
-        "Play", "Resume from", "Play: ", "Resume: ")
+        "Play", "Resume from", "Play: ", "Resume: ", "%s left")
 
     private fun words(lang: String?) = if (lang.orEmpty().take(2).lowercase() == "en") EN else DE
 
@@ -88,6 +90,29 @@ object Format {
         if (type == "BoxSet") return (if (resume != null) w.resumeOf else w.playOf) + target.name.orEmpty()
         val prefix = if (type == "Series") "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1} " else ""
         return prefix + (if (resume != null) "${w.resumeAt} ${clock(resume)}" else w.play)
+    }
+
+    /**
+     * Inhalt von "Abspielen" (Port von format.js playContent; Vorlage PlayButtonLabel der Apple-App, Build 112.20 und 112.36): `episode` "S1 E3" bei
+     * einer Serie (sonst leer), `progress` 0..1 bei einem angefangenen Titel (sonst null), `time` die Restzeit bzw. die Laufzeit der Folge, `value`
+     * dieselbe Zeit fuer die Bedienungshilfen ("noch 47 Min."). Ein nicht angefangener Film oder eine Folge heisst "Abspielen" (die Laufzeit steht
+     * schon in der Angabenzeile): dann null, ebenso fuer Kollektionen und Ziele ohne Laufzeit. Unter einer Minute Rest steht "1 Min.", nicht "0 Min.".
+     */
+    data class PlayContent(val episode: String, val progress: Double?, val time: String, val value: String)
+
+    fun playContent(target: BaseItem?, shown: BaseItem?, lang: String? = null): PlayContent? {
+        if (target == null || shown?.type == "BoxSet") return null
+        val total = target.runtimeSeconds?.takeIf { it.isFinite() && it > 0 } ?: return null
+        val resume = target.resumeSeconds?.takeIf { it < total }
+        val series = shown?.type == "Series"
+        if (resume == null && !series) return null
+        val time = runtime(if (resume != null) maxOf(total - resume, 60.0) else total, lang) ?: return null
+        return PlayContent(
+            episode = if (series) "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1}" else "",
+            progress = resume?.let { minOf(1.0, it / total) },
+            time = time,
+            value = if (resume != null) words(lang).left.replace("%s", time) else time,
+        )
     }
 }
 

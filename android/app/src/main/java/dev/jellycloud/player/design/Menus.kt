@@ -16,6 +16,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 // Menues der App (Plan 8): auf Handy und Tablet das Menue von Material 3 am Knopf, auf dem Fernseher die Tafel am rechten Rand (`TvPanel`). Die Seiten
@@ -31,7 +33,7 @@ fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, mod
 
 /**
  * Eintrag eines Menues: Symbol (oder `leading`, etwa ein Profilbild) vorn, Titel, auf Wunsch eine Angabe darunter; `checked` mit Haken (die aktuelle
- * Wahl), `danger` (Entfernen, Abmelden) in Rot.
+ * Wahl), `next` mit Pfeil (der Eintrag zeigt ein Untermenue), `danger` (Entfernen, Abmelden) in Rot.
  */
 @Composable
 fun AppMenuItem(
@@ -42,6 +44,7 @@ fun AppMenuItem(
     checked: Boolean = false,
     danger: Boolean = false,
     enabled: Boolean = true,
+    next: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
 ) {
     if (LocalLayout.current.isTV) {
@@ -64,7 +67,11 @@ fun AppMenuItem(
             icon != null -> { { Icon(icon, null, modifier = Modifier.size(24.dp)) } }
             else -> null
         },
-        trailingIcon = if (checked) { { Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) } } else null,
+        trailingIcon = when {
+            checked -> { { Icon(JcIcons.Check, null, modifier = Modifier.size(20.dp)) } }
+            next -> { { Icon(JcIcons.ChevronRight, null, tint = theme.muted, modifier = Modifier.size(20.dp)) } }
+            else -> null
+        },
         enabled = enabled,
         colors = if (danger) MenuDefaults.itemColors(textColor = error, leadingIconColor = error) else MenuDefaults.itemColors(),
     )
@@ -75,6 +82,14 @@ fun AppMenuItem(
 fun AppMenuDivider() {
     if (LocalLayout.current.isTV) Spacer(Modifier.height(12.dp))
     else HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+}
+
+/** Ueberschrift eines Untermenues (unter "Zurueck"), fuer die Bedienungshilfen eine Ueberschrift. */
+@Composable
+fun AppMenuHeading(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge, color = LocalTheme.current.muted,
+        // Links buendig mit dem Text der Eintraege ohne Symbol (DropdownMenuItem: 12 Innenabstand)
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() })
 }
 
 /** Erlaeuternde Zeile ohne Aktion (etwa wer eine Anfrage gestellt hat). */

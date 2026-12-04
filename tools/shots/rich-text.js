@@ -41,9 +41,9 @@ module.exports = async (ctx) => {
   await ctx.wait(800);
 
   await ctx.run(`location.hash = '#/item/${movie.Id}'`);
-  await waitFor(`!!document.querySelector('.detail-info .overview')`, 9000);
+  await waitFor(`!!document.querySelector('.detail-overview .overview')`, 9000);
   await ctx.wait(400);
-  const d = await ctx.run(`(() => { const o = document.querySelector('.detail-info .overview'); return { tag: o.tagName, rich: o.classList.contains('rich'), ps: o.querySelectorAll(':scope > p').length, lis: [...o.querySelectorAll('li')].map((x) => x.textContent), strong: o.querySelector('strong')?.textContent, links: [...o.querySelectorAll('a')].map((a) => a.getAttribute('href')), text: o.textContent, attrs: [...o.querySelectorAll('*')].flatMap((e) => [...e.attributes].map((a) => a.name)).filter((n) => /^on/.test(n)), bad: !!o.querySelector('script, img, style') }; })()`);
+  const d = await ctx.run(`(() => { const o = document.querySelector('.detail-overview .overview'); return { tag: o.tagName, rich: o.classList.contains('rich'), ps: o.querySelectorAll(':scope > p').length, lis: [...o.querySelectorAll('li')].map((x) => x.textContent), strong: o.querySelector('strong')?.textContent, links: [...o.querySelectorAll('a')].map((a) => a.getAttribute('href')), text: o.textContent, attrs: [...o.querySelectorAll('*')].flatMap((e) => [...e.attributes].map((a) => a.name)).filter((n) => /^on/.test(n)), bad: !!o.querySelector('script, img, style') }; })()`);
   check('Handlung mit HTML: zwei Absaetze, Liste, fett', d.tag === 'DIV' && d.rich && d.ps === 2 && JSON.stringify(d.lis) === '["Eins","Zwei"]' && d.strong === 'Absatz', JSON.stringify(d));
   check('Nur http(s)-Links; javascript: wird zu Text', JSON.stringify(d.links) === '["https://example.com/info"]' && /Trick/.test(d.text), JSON.stringify(d.links));
   check('Entitaeten aufgeloest, keine Tags im Text', /Zweiter & letzter/.test(d.text) && !/[<>]/.test(d.text));
@@ -51,9 +51,9 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'RT-detail.png'));
 
   await ctx.run(`location.hash = '#/item/${plain.Id}'`);
-  await waitFor(`!!document.querySelector('.detail-info .overview') && document.querySelector('.detail-title')?.textContent`, 9000);
+  await waitFor(`!!document.querySelector('.detail-overview .overview') && document.querySelector('.detail-title')?.textContent`, 9000);
   await ctx.wait(400);
-  const p = await ctx.run(`(() => { const o = document.querySelector('.detail-info .overview'); return { tag: o.tagName, rich: o.classList.contains('rich'), text: o.textContent }; })()`);
+  const p = await ctx.run(`(() => { const o = document.querySelector('.detail-overview .overview'); return { tag: o.tagName, rich: o.classList.contains('rich'), text: o.textContent }; })()`);
   check('Text ohne HTML: unveraendert als Absatz', p.tag === 'P' && !p.rich && p.text === plain.Overview, JSON.stringify(p));
 
   await ctx.run(`location.hash = '#/item/${series.Id}'`);

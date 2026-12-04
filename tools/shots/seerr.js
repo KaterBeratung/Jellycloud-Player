@@ -109,11 +109,16 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   await openCard('Mock Matrix Resurrection');
   check('Klick auf die Karte oeffnet die Seite des Titels (im Verlauf, kein Fenster)', await waitFor(`location.hash === '#/seerr/movie/603' && document.querySelector('.seerr-page .detail-title')?.textContent === 'Mock Matrix Resurrection'`, 3000) && !(await ctx.run(`!!document.querySelector('[role=dialog]')`)), await ctx.run('location.hash'));
-  check('Sofort sichtbar, was die Suche schon kennt: Beschreibung und Poster (w500)', (await page('.overview')).includes('Ein Testfilm aus dem Mock-Katalog.') && (await page('.detail-poster img', 'getAttribute("src")')) === 'jellycloud://tmdb/w500/mockposter0001.jpg', await page('.detail-poster img', 'getAttribute("src")'));
+  // Seit 1.2.47 (Apple Build 112) ohne Poster im Kopf: Titel bzw. Logo mittig, die Genres vorn in der Angabenzeile
+  check('Sofort sichtbar, was die Suche schon kennt: Beschreibung; kein Poster im Kopf', (await page('.overview')).includes('Ein Testfilm aus dem Mock-Katalog.') && !(await ctx.run(`!!document.querySelector('.seerr-page .detail-poster, .seerr-page .detail-head img.poster')`)));
   check('Angaben werden nachgeladen (eine Abfrage /movie/603)', (await pageLoaded()) && state.log.filter((l) => l.at === 'seerr:GET /movie/603').length === 1, JSON.stringify(state.log.map((l) => l.at)));
-  const metaOf = () => ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > span')].map((s) => s.textContent.trim()).join(' | ')`);
+  const metaOf = () => ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > span:not(.sep):not(.genre)')].map((s) => s.textContent.trim()).join(' | ')`);
+  const genresOf = () => ctx.run(`[...document.querySelectorAll('.seerr-page .detail-meta > .genre')].map((s) => s.textContent.trim()).join(', ')`);
   check('Angabenzeile: Jahr, Freigabe (FSK), Laufzeit (format.js), Bewertung', (await metaOf()) === '2021 | FSK 16 | 2 Std. 28 Min. | 7.3', await metaOf());
-  check('Tagline, Genres, Hintergrundbild ueber das App-Protokoll (w1280)', (await page('.tagline')) === 'Zurueck im Mock.' && (await page('.seerr-genres')) === 'Science Fiction, Action' && (await ctx.run(`document.querySelector('.seerr-page .detail-bd-img img')?.getAttribute('src')`)) === 'jellycloud://tmdb/w1280/mockbackdrop001.jpg');
+  const headBits = { tagline: await page('.tagline'), genres: await genresOf(), backdrop: await ctx.run(`document.querySelector('.seerr-page .detail-bd-img img:last-child')?.getAttribute('src') ?? ''`) };
+  // Die Suche kannte nur das Plakat: das Bild aus den Angaben loest es im selben Rahmen ab (kein zweiter Rahmen)
+  check('Hintergrund: ein Rahmen, das Bild aus den Angaben loest das Plakat ab', (await ctx.run(`document.querySelectorAll('.seerr-page .detail-bd-img').length`)) === 1);
+  check('Tagline, Genres vorn in der Angabenzeile, Hintergrundbild ueber das App-Protokoll (w1280)', headBits.tagline === 'Zurueck im Mock.' && headBits.genres === 'Science Fiction, Action' && headBits.backdrop === 'jellycloud://tmdb/w1280/mockbackdrop001.jpg', JSON.stringify(headBits));
   const cast = await ctx.run(`[...document.querySelectorAll('.seerr-page .person')].map((p) => ({ n: p.querySelector('.l1').textContent, c: p.querySelector('.l2')?.textContent ?? '', img: p.querySelector('img')?.getAttribute('src') ?? '' }))`);
   check('Besetzung wie auf der Detailseite: vorn Regie, dann die Darsteller mit Rolle und Bild (w185)', cast.length === 4 && cast[0].n === 'Mock Regisseurin' && cast[0].c === 'Regie' && cast[1].n === 'Mock Actor Eins' && cast[1].c === 'Neo' && cast[1].img === 'jellycloud://tmdb/w185/mockprofile001.jpg', JSON.stringify(cast));
   check('Neuer Titel: "Film anfragen" als Hauptknopf, kein Stand', (await page('.seerr-request')).includes('Film anfragen') && !(await ctx.run(`!!document.querySelector('.seerr-page .detail-tags .tag')`)));
@@ -130,7 +135,7 @@ module.exports = async (ctx) => {
   check('Serie: Angabenzeile mit Laufzeit und Staffeln, die Schoepfer vorn ("Idee"), "Serie anfragen"', (await metaOf()) === '2011 | 57 Min. | 8 Staffeln | 8.4' && (await page('.person .l2')) === 'Idee' && (await page('.seerr-request')).includes('Serie anfragen'), `${await metaOf()} | ${await page('.person .l2')}`);
   await back('#/search');
   await openCard('Mock Pending Story');
-  check('Schon angefragter Titel: der Stand "Angefragt" als Tag, kein Anfrage-Knopf, ohne Poster der Titel als Ersatz', (await pageLoaded()) && (await page('.detail-tags .tag')) === 'Angefragt' && !(await page('.seerr-request')) && (await page('.detail-poster .fallback-title')) === 'Mock Pending Story' && (await page('.overview')) === 'Wartet schon auf Freigabe.');
+  check('Schon angefragter Titel: der Stand "Angefragt" als Tag, kein Anfrage-Knopf, der Titel (ohne Logo als Text)', (await pageLoaded()) && (await page('.detail-tags .tag')) === 'Angefragt' && !(await page('.seerr-request')) && (await page('.detail-title')) === 'Mock Pending Story' && (await page('.overview')) === 'Wartet schon auf Freigabe.');
   check('Ohne Besetzung keine Besetzungsreihe', await ctx.run(`!document.querySelector('.seerr-page .person')`));
   await back('#/search');
   await openCard('Mock Quota Exceeded');

@@ -84,6 +84,8 @@ const paths = {
   tablet: `<g ${S}><rect x="4" y="2.5" width="16" height="19" rx="2.4"/><path d="M10.5 18.5h3"/></g>`,
   laptop: `<g ${S}><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"/><path d="M2.5 19h19"/></g>`,
   refresh: `<g ${S}><path d="M20 11a8 8 0 0 0-14.3-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.6L20 16"/><path d="M20 20v-4h-4"/></g>`,
+  // Von vorn: ein Pfeil gegen den Uhrzeigersinn (arrow.counterclockwise der Apple-App); refresh (zwei Pfeile) bleibt "Neu laden"
+  restart: `<g ${S}><path d="M6.3 17.7A8 8 0 1 0 5.7 6.4L4 8"/><path d="M4 4v4h4"/></g>`,
   download: `<g ${S}><path d="M12 4v11"/><path d="m7.5 11 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></g>`,
   external: `<g ${S}><path d="M14 4h6v6"/><path d="m20 4-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></g>`,
   layers: `<g ${S}><path d="m12 3.5 8.5 4.5L12 12.5 3.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/></g>`,

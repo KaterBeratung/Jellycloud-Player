@@ -67,6 +67,27 @@ class DetailTest {
         screen.mainClock.advanceTimeBy(1000)
         screen.waitForIdle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/detail-film.png")
+        // P3 (Apple Build 112): Kopf mit Abspielen und der Kapsel "Gesehen", alles Weitere im Menue "…" oben rechts
+        screen.onNode(hasContentDescription("Als gesehen markieren") or hasContentDescription("Als ungesehen markieren")).assertExists()
+        screen.onNode(hasContentDescription("Mehr") and androidx.compose.ui.test.hasClickAction()).performClick()
+        waitText("Untertitel")
+        assertTrue(screen.onAllNodesWithText("Favorit", substring = true).fetchSemanticsNodes().isNotEmpty())
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/detail-film-menue.png")
+        // Ton fuehrt ins Untermenue: vorn "Zurueck", dann die Spuren mit Haken an der gewaehlten
+        screen.onNode(hasText("Ton") and androidx.compose.ui.test.hasClickAction()).performClick()
+        waitText("Zurück")
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/detail-film-menue-ton.png")
+        screen.onNode(hasText("Zurück") and androidx.compose.ui.test.hasClickAction()).performClick()
+        waitText("Untertitel")
+        // Eine Wahl schliesst das Menue: Untertitel aus
+        screen.onNode(hasText("Untertitel") and androidx.compose.ui.test.hasClickAction()).performClick()
+        waitText("Zurück")
+        screen.onNode(hasText("Aus") and androidx.compose.ui.test.hasClickAction()).performClick()
+        screen.waitUntil(5_000) { screen.onAllNodesWithText("Zurück").fetchSemanticsNodes().isEmpty() }
         // Serie aus Serien
         screen.onNode(hasContentDescription("Serien")).performClick()
         waitText(" Titel")

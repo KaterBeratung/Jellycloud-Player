@@ -47,7 +47,7 @@ module.exports = async (ctx) => {
         return { t: Math.round(performance.now() - t0), op: +(+getComputedStyle(curtain).opacity).toFixed(2), layer: !!layer, on: !!layer?.classList.contains('on'), has: !!host?.classList.contains('has-trailer'), focus: !!host?.classList.contains('tr-focus'), frame: !!host?.querySelector('iframe') };
       };
       const first = snap();
-      const btn = [...document.querySelectorAll('.detail-actions .btn, .hero-slide.active .btn')].find((b) => /Von vorn|From start|Abspielen|Play|Fortsetzen/.test(b.textContent));
+      const btn = document.querySelector('.detail-actions [data-action="play"]') ?? [...document.querySelectorAll('.hero-slide.active .btn')].find((b) => /Von vorn|From start|Abspielen|Play|Fortsetzen/.test(b.textContent));
       btn.click();
       (function tick() {
         samples.push(snap());

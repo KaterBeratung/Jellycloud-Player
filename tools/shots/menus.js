@@ -14,13 +14,23 @@ module.exports = async (ctx) => {
   ctx.win.setContentSize(1280, 760);
   await ctx.run(`location.hash = '#/item/${movie.Id}'`);
   await ctx.wait(2400);
-  await ctx.run(`document.querySelectorAll('.detail-options .opt')[1]?.click()`);
+  // Ton und Untertitel: seit 1.2.47 Untermenues von "…"
+  const moreSub = async (re) => {
+    await ctx.run(`document.querySelector('.detail [data-action="more"]')?.click()`);
+    await ctx.wait(400);
+    await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => ${re}.test(b.querySelector('.lbl').textContent))?.click()`);
+    await ctx.wait(800);
+  };
+  await ctx.run(`document.querySelector('.detail [data-action="more"]')?.click()`);
   await ctx.wait(800);
+  await ctx.capture(path.join(out, 'M-00-app-more-menu.png'));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await ctx.wait(300);
+  await moreSub('/^Audio$/');
   await ctx.capture(path.join(out, 'M-01-app-audio-menu.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);
-  await ctx.run(`document.querySelectorAll('.detail-options .opt')[2]?.click()`);
-  await ctx.wait(800);
+  await moreSub('/^Untertitel$/');
   await ctx.capture(path.join(out, 'M-02-app-subtitle-menu.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);

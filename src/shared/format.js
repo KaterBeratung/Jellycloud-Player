@@ -10,8 +10,8 @@
 
   const WORDS = {
     // season/seasons: vor Nummern ("Staffel 3", "Season 3"); one/many: nach einer Anzahl ("1 Staffel", "3 seasons")
-    de: { h: 'Std.', min: 'Min.', season: 'Staffel', seasons: 'Staffeln', one: 'Staffel', many: 'Staffeln', kinds: { Movie: 'Film', Series: 'Serie', Episode: 'Folge', Season: 'Staffel', BoxSet: 'Kollektion' }, play: 'Abspielen', resumeAt: 'Fortsetzen ab', playOf: 'Abspielen: ', resumeOf: 'Fortsetzen: ' },
-    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', kinds: { Movie: 'Movie', Series: 'Show', Episode: 'Episode', Season: 'Season', BoxSet: 'Collection' }, play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ' }
+    de: { h: 'Std.', min: 'Min.', season: 'Staffel', seasons: 'Staffeln', one: 'Staffel', many: 'Staffeln', kinds: { Movie: 'Film', Series: 'Serie', Episode: 'Folge', Season: 'Staffel', BoxSet: 'Kollektion' }, play: 'Abspielen', resumeAt: 'Fortsetzen ab', playOf: 'Abspielen: ', resumeOf: 'Fortsetzen: ', left: (t) => `noch ${t}` },
+    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', kinds: { Movie: 'Movie', Series: 'Show', Episode: 'Episode', Season: 'Season', BoxSet: 'Collection' }, play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ', left: (t) => `${t} left` }
   };
   const words = (lang) => WORDS[String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de'];
   const int = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
@@ -123,5 +123,29 @@
     return prefix + (resume !== null ? `${w.resumeAt} ${clock(resume)}` : w.play);
   }
 
-  return { clock, runtime, seasonCount, seasonList, score, rating, episodeNumbers, episodeLabel, kindName, resumeSeconds, playLabel };
+  /**
+   * Inhalt von "Abspielen" auf der Detailseite und der Seite eines Seerr-Titels (Vorlage: PlayButtonLabel der Apple-App, Build 112.20 und 112.36): ein
+   * angefangener Titel zeigt einen Balken mit dem Stand (progress 0..1) und die Restzeit, eine Serie die Folge ("S1 E3") mit deren Laufzeit bzw. Restzeit.
+   * Ein nicht angefangener Film oder eine Folge heisst "Abspielen" (die Laufzeit steht schon in der Angabenzeile darueber): dann null, ebenso fuer
+   * Kollektionen und Ziele ohne Laufzeit. Fuer Bildschirmleser bleibt die Beschriftung in Worten (playLabel), die Zeit ist ihr Wert (value: "noch 47 Min.").
+   * Unter einer Minute Rest steht "1 Min.", nicht "0 Min.".
+   */
+  function playContent(target, shown, lang) {
+    if (!target || typeof target !== 'object' || (shown && shown.Type === 'BoxSet')) return null;
+    const total = Number(target.RunTimeTicks) / 1e7;
+    if (!Number.isFinite(total) || total <= 0) return null;
+    const resume = resumeSeconds(target);
+    const started = resume !== null && resume < total;
+    const series = !!shown && shown.Type === 'Series';
+    if (!started && !series) return null;
+    const time = runtime(started ? Math.max(total - resume, 60) : total, lang);
+    return {
+      episode: series ? `S${int(target.ParentIndexNumber) ?? 1} E${int(target.IndexNumber) ?? 1}` : '',
+      progress: started ? Math.min(1, resume / total) : null,
+      time,
+      value: started ? words(lang).left(time) : time
+    };
+  }
+
+  return { clock, runtime, seasonCount, seasonList, score, rating, episodeNumbers, episodeLabel, kindName, resumeSeconds, playLabel, playContent };
 });

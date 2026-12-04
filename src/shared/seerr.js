@@ -378,7 +378,14 @@ function normalizeDetails(mediaType, d) {
     // Merkliste (Build 94): nennt Seerr das Feld nicht (aeltere Fassung), null, dann bietet die Seite das Merken nicht an
     onWatchlist: typeof d.onUserWatchlist === 'boolean' ? d.onUserWatchlist : null,
     // Seerrs eigene Nummer des Titels (Als verfuegbar markieren: /media/<n>/available); null ohne Eintrag bei Seerr
-    seerrMediaId: intOf(d.mediaInfo?.id)
+    seerrMediaId: intOf(d.mediaInfo?.id),
+    // Woran sich der Titel in der Mediathek wiederfinden laesst (library-match.js, Apple-App 109.4): die Kennung des Eintrags beim Jellyfin-Server, die
+    // Seerr nach seinem Abgleich fuehrt, und die Nummern bei IMDb und TVDB
+    library: {
+      jellyfinId: /^[\w-]{1,64}$/.test(d.mediaInfo?.jellyfinMediaId ?? '') ? d.mediaInfo.jellyfinMediaId : null,
+      imdb: /^tt\d{1,12}$/.test(d.externalIds?.imdbId ?? d.imdbId ?? '') ? d.externalIds?.imdbId ?? d.imdbId : null,
+      tvdb: intOf(d.externalIds?.tvdbId ?? d.mediaInfo?.tvdbId)
+    }
   };
 }
 

@@ -136,7 +136,8 @@ module.exports = async (ctx) => {
   const targets = await ctx.run(`(() => {
     window.__hvClicks = {};
     const out = [];
-    for (const [i, el] of [...document.querySelectorAll('.detail-actions .btn.icon, .detail-actions .btn.glass')].filter((b) => !/Trailer/.test(b.textContent)).slice(0, 4).entries()) {
+    // Ohne "Abspielen": seit 1.2.47 ebenfalls eine Glas-Kapsel, ein Klick darauf startete den Player, und alle folgenden Pruefungen lagen unter ihm
+    for (const [i, el] of [...document.querySelectorAll('.detail-actions .btn.icon, .detail-actions .btn.glass')].filter((b) => !/Trailer/.test(b.textContent) && !b.classList.contains('detail-play')).slice(0, 4).entries()) {
       el.dataset.edge = String(i); window.__hvClicks[i] = 0; el.addEventListener('click', () => { window.__hvClicks[i]++; });
       out.push(i);
     }
