@@ -141,6 +141,7 @@
         appVersion: () => String(host.version ?? 'web'),
         locale: () => navigator.language || 'de',
         deviceName: host.deviceName,
+        clientName: platform === 'android' ? 'Jellycloud Android' : 'Jellycloud Web',
         extraState: () => ({ platform, mpv: null, autostartSupported: false, update: null, discordBuiltIn: false, justUpdated: false }),
         notifyIo,
         onNotifications: (summary) => listeners.notices.forEach((cb) => cb(summary)),

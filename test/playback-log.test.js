@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Rules = require('../src/shared/player-rules');
-const { PlaybackLog, redact, MAX_LINES } = require('../src/main/playback-log');
+const { PlaybackLog, redact, retentionDays, MAX_LINES, RETENTION_DAYS } = require('../src/main/playback-log');
 
 test('Strom abgerissen: Ende mitten im Titel (mehr als eine Minute bzw. 5 % fehlen), nicht am echten Ende', () => {
   assert.equal(Rules.streamInterrupted({ position: 34.2, runtimeSec: 7200 }), true, 'der gemeldete Fall: 34 s von 2 h');
@@ -67,6 +67,54 @@ test('Protokoll: je Wiedergabe eine Datei, die vorige bleibt als "vorher"; hoech
     assert.ok(lines.some((l) => /weitere Meldungen von mpv weggelassen/.test(l)));
     assert.match(lines.at(-1), /ende \{"grund":"Ende des Titels"\}/, 'das Ende steht immer darin');
     new PlaybackLog(null).begin({}); // ohne Ordner: nichts, kein Fehler
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Aufbewahrung: Protokolle jenseits der Frist fallen weg, die laufende Wiedergabe bleibt (wie LogRetention der Apple-App)', () => {
+  assert.deepEqual(RETENTION_DAYS, [1, 7, 14, 30]);
+  assert.equal(retentionDays(undefined), 7, 'nie gewaehlt: Standard');
+  assert.equal(retentionDays(3), 7, 'unbekannt: Standard');
+  assert.equal(retentionDays(30), 30);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-log-'));
+  const DAY = 86_400_000;
+  const file = (n) => path.join(dir, n);
+  const age = (n, days) => {
+    const t = new Date(Date.now() - days * DAY);
+    fs.utimesSync(file(n), t, t);
+  };
+  try {
+    let days = 7;
+    const log = new PlaybackLog(dir, { days: () => days });
+    log.prune(); // ohne Dateien: nichts, kein Fehler
+    fs.writeFileSync(file('wiedergabe.log'), 'neu');
+    fs.writeFileSync(file('wiedergabe-vorher.log'), 'alt');
+    fs.writeFileSync(file('fremd.txt'), 'bleibt');
+    age('wiedergabe-vorher.log', 8);
+    age('wiedergabe.log', 6);
+    age('fremd.txt', 100);
+    log.prune();
+    assert.equal(fs.existsSync(file('wiedergabe-vorher.log')), false, '8 Tage alt bei 7 Tagen Frist');
+    assert.equal(fs.existsSync(file('wiedergabe.log')), true, '6 Tage alt bleibt');
+    assert.equal(fs.existsSync(file('fremd.txt')), true, 'nur die eigenen Protokolle');
+    // Kuerzere Frist gilt beim naechsten Aufraeumen; die laufende Wiedergabe bleibt dabei
+    log.begin({});
+    assert.equal(fs.existsSync(file('wiedergabe-vorher.log')), true, 'die eben abgeloeste (6 Tage alt) wird zu "vorher" ...');
+    days = 1;
+    age('wiedergabe.log', 2);
+    log.prune();
+    assert.equal(fs.existsSync(file('wiedergabe.log')), true, 'laufende Wiedergabe');
+    assert.equal(fs.existsSync(file('wiedergabe-vorher.log')), false, '... und faellt bei 1 Tag Frist weg');
+    // Neue Wiedergabe: ein abgelaufenes Protokoll wird nicht erst zu "vorher"
+    age('wiedergabe.log', 3);
+    log.begin({});
+    assert.equal(fs.existsSync(file('wiedergabe-vorher.log')), false);
+    assert.match(fs.readFileSync(file('wiedergabe.log'), 'utf8'), /Wiedergabe-Protokoll, begonnen/);
+    // Uhr zurueckgestellt: Protokolle "aus der Zukunft" bleiben
+    const future = new PlaybackLog(dir, { days: () => 1, now: () => Date.now() - 30 * DAY });
+    future.prune();
+    assert.equal(fs.existsSync(file('wiedergabe.log')), true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

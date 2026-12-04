@@ -297,7 +297,11 @@
   function deviceKind(s) {
     const name = String((s && s.deviceName) || '').toLowerCase();
     const app = String((s && s.client) || '').toLowerCase();
-    if (app.includes('android tv') || name.includes('apple tv') || name.includes('appletv')) return 'tv';
+    // Jellycloud nennt seit Apple Build 110 bzw. 1.2.45 die Plattform im Namen der App: sicherer als der Name des Geraets ("Wohnzimmer")
+    if (app.includes('android tv') || app.endsWith('tvos') || name.includes('apple tv') || name.includes('appletv')) return 'tv';
+    if (app.endsWith('ipados')) return 'tablet';
+    if (app.endsWith('macos') || app.endsWith('jellycloud windows')) return 'computer';
+    if (app.endsWith(' ios')) return 'phone';
     if (name.includes('ipad')) return 'tablet';
     if (name.includes('iphone') || name.includes('phone') || app.includes('android')) return 'phone';
     if (name.includes('mac') || name.includes('pc') || name.includes('windows') || name.includes('linux') || app.includes('web')) return 'computer';

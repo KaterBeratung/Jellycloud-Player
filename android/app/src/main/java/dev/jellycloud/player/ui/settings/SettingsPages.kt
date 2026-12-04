@@ -51,6 +51,7 @@ import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.design.ThemeName
@@ -121,7 +122,7 @@ fun PlayerSettingsPage() {
         SettingsGroup {
             ChoiceRow("Standardbild", VIDEO_FORMAT_NAMES, PlaybackRules.videoFormat(prefs.videoFormat), { v -> model.save { it.copy(videoFormat = v) } })
         }
-        SectionNote("Automatisch wählt je nach Video und Bildschirm Einpassen oder Füllen. Einpassen zeigt das ganze Bild mit schwarzen Rändern, Füllen schneidet es an den Rändern ab, Dehnen füllt den Bildschirm ganz. Im Player lässt es sich jederzeit umschalten.")
+        SectionNote("Einpassen zeigt das ganze Bild, Füllen schneidet es an den Rändern ab, Dehnen verzerrt es auf den ganzen Bildschirm. Automatisch wählt Einpassen oder Füllen. Im Player jederzeit umschaltbar.")
 
         SectionTitle("Ton")
         SettingsGroup {
@@ -129,7 +130,7 @@ fun PlayerSettingsPage() {
             PlainDivider()
             ToggleRow("Mehrkanalton behalten", prefs.keepSurround, { on -> model.save { it.copy(keepSurround = on) } })
         }
-        SectionNote("Ohne „Mehrkanalton behalten“ nimmt der Player, wenn es sie gibt, die Stereo-Spur der gewählten Sprache. Mit ihm bleibt Surround erhalten, wenn dein Gerät oder Lautsprecher es wiedergibt. Tonformate, die dein Gerät nicht selbst wiedergibt, wandelt der Server um; das Bild bleibt dabei unverändert.")
+        SectionNote("„Mehrkanalton behalten“ erhält Surround, wenn dein Gerät es wiedergibt; sonst spielt die Stereo-Spur der Sprache. Tonformate, die dein Gerät nicht selbst wiedergibt, wandelt der Server um.")
 
         SectionTitle("Untertitel")
         val needsLanguage = Media.subtitleModeNeedsLanguage(prefs.subtitleMode)
@@ -151,7 +152,7 @@ fun PlayerSettingsPage() {
             ChoiceRow("Bitratengrenze", Bitrate.SETTING_STEPS.map { it to if (it == 0) "Automatisch" else "Höchstens $it Mbit/s" }, prefs.maxBitrateMbps,
                 { v -> model.save { it.copy(maxBitrateMbps = v) } })
         }
-        SectionNote("Automatisch: im Heimnetz ohne Grenze, über das Internet misst die App die Bandbreite zum Server und begrenzt die Datenrate darauf (so ruckelt es nicht). Hat der Server eine Grenze für Streaming über das Internet, hat sie außerhalb des Heimnetzes immer Vorrang. Ob direkt abgespielt oder transcodiert wird, steht auf der Seite des Films oder der Folge.")
+        SectionNote("Automatisch: im Heimnetz ohne Grenze, unterwegs passt die App die Datenrate an die Verbindung an. Eine Grenze des Servers für Streaming über das Internet hat außerhalb des Heimnetzes immer Vorrang.")
 
         SectionTitle("Automatisch")
         SettingsGroup {
@@ -162,7 +163,7 @@ fun PlayerSettingsPage() {
         SettingsGroup {
             ToggleRow("„Auf diesem Gerät fortsetzen“ anzeigen", prefs.showHandoff, { on -> model.save { it.copy(showHandoff = on) } })
         }
-        SectionNote("Läuft auf einem anderen Gerät deines Kontos gerade ein Film oder eine Folge, bietet die Startseite an, hier an derselben Stelle weiterzuschauen; dort hält die Wiedergabe dann an. Die gemerkten Stellen gleicht Jellyfin unabhängig davon weiter zwischen deinen Geräten ab.")
+        SectionNote("Läuft auf einem anderen Gerät deines Kontos etwas, bietet die Startseite an, hier an derselben Stelle weiterzuschauen; dort hält die Wiedergabe an. Gemerkte Stellen gleicht Jellyfin unabhängig davon ab.")
 
         SectionTitle("Überspringen")
         val modes = AppPrefs.SKIP_MODES
@@ -180,7 +181,7 @@ fun PlayerSettingsPage() {
             PlainDivider()
             ChoiceRow("Automatisch springen", AppPrefs.SKIP_DELAYS, PlaybackRules.skipDelay(prefs), { v -> model.save { it.copy(skipDelay = v) } }, enabled = auto)
         }
-        SectionNote("Der Server liefert die Abschnitte (Medien-Segmente, z. B. mit dem Plugin „Intro Skipper“). Bei „Automatisch“ läuft im Knopf eine Füllung und der Player springt nach der gewählten Zeit von selbst weiter; ein Tipp auf den Knopf springt sofort. Springst du zurück, bekommst du nur den Knopf." +
+        SectionNote("Die Abschnitte liefert der Server (z. B. mit dem Plugin „Intro Skipper“). Bei „Automatisch“ springt der Player nach der gewählten Zeit von selbst; der Knopf springt sofort." +
             if (auto) "" else " „Automatisch springen“ gilt nur für Abschnitte auf „Automatisch“.")
     }
 }
@@ -271,16 +272,23 @@ private fun UpdateSection() {
     SectionNote("Neue Versionen kommen aus den Releases von Jellycloud auf GitHub. Vor der Installation prüft die App Größe und Prüfsumme der Datei, und Android fragt dich.")
 }
 
+/** Datenschutzerklaerung von Jellycloud (dieselbe Adresse wie in der Apple-App); auf dem Fernseher in Kurzform gezeigt. */
+private const val PRIVACY_URL = "https://jellycloud.de/datenschutz/"
+private const val PRIVACY_SHOWN = "jellycloud.de/datenschutz"
+
 @Composable
 private fun InfoSettingsContent() {
     val model = LocalAppModel.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs by model.prefs.collectAsState()
     var imageBytes by remember { mutableStateOf<Long?>(null) }
     var hasLog by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    // Abgelaufene Protokolle fallen beim Oeffnen der Seite und beim Aendern der Frist weg (PlaybackLog.prune), danach gilt, was noch da ist
+    LaunchedEffect(prefs.logRetentionDays) {
         withContext(Dispatchers.IO) {
             imageBytes = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull()
+            model.playbackLog.prune(prefs.logRetentionDays)
             hasLog = model.playbackLog.file?.exists() == true
         }
     }
@@ -291,6 +299,12 @@ private fun InfoSettingsContent() {
             InfoRow("Gerät", listOfNotNull(Build.MANUFACTURER?.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "))
             PlainDivider()
             InfoRow("Android", Build.VERSION.RELEASE.orEmpty())
+            PlainDivider()
+            // Datenschutzerklaerung leicht erreichbar wie in der Apple-App (Build 101); der Fernseher hat keinen Browser dafuer und zeigt die Adresse
+            if (LocalLayout.current.isTV) InfoRow("Datenschutzerklärung", PRIVACY_SHOWN)
+            else SettingsRow("Datenschutzerklärung", icon = JcIcons.External, onClick = {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_URL))) }
+            })
         }
         SectionNote("Jellycloud ist ein nativer Jellyfin-Client mit integrierter Medienwiedergabe und optionaler Seerr-Anbindung.")
 
@@ -307,8 +321,11 @@ private fun InfoSettingsContent() {
                         runCatching { context.startActivity(Intent.createChooser(send, "Protokoll teilen")) }
                     }
                 }))
+            PlainDivider()
+            ChoiceRow("Aufbewahren", AppPrefs.LOG_RETENTION_CHOICES.map { it to AppPrefs.logRetentionLabel(it) }, AppPrefs.logRetentionDays(prefs.logRetentionDays),
+                { days -> scope.launch { model.settings.update { it.copy(logRetentionDays = days) } } })
         }
-        SectionNote("Hält fest, wie die letzte Wiedergabe verlief und warum sie endete. Adressen und Zugangsdaten sind geschwärzt, Titel stehen nicht darin. Es bleibt auf dem Gerät, bis du es teilst.")
+        SectionNote("Hält fest, wie die letzte Wiedergabe verlief und warum sie endete. Adressen und Zugangsdaten sind geschwärzt, Titel stehen nicht darin. Es bleibt auf dem Gerät, bis du es teilst oder die Frist abläuft.")
 
         SectionTitle("Bildspeicher")
         SettingsGroup {

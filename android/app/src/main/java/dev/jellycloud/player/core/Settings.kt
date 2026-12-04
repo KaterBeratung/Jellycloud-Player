@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 
@@ -59,12 +60,14 @@ data class AppPrefs(
     val showHandoff: Boolean = true,
     /** Top 10: Zeitraum (day | week | month | all). */
     val rankingWindow: String = "week",
-    // Darstellung
-    val theme: String = "midnight",
+    // Darstellung. Standard seit 1.2.45 AMOLED wie die Apple-App (Build 112); ein bisher gespeichertes Design bleibt (read, write)
+    val theme: String = DEFAULT_THEME,
     val accentHex: String = Accent.DEFAULT_HEX,
     val spoilerProtection: Boolean = false,
     /** Beim Start nach einer neuen Version suchen (K19, wie "automatisch nach Updates suchen" der Windows-App). */
     val autoUpdateCheck: Boolean = true,
+    /** Wiedergabe-Protokolle so viele Tage aufbewahren (1, 7, 14, 30; seit 1.2.45 wie die Apple-App, `PlaybackLog.prune`). */
+    val logRetentionDays: Int = LOG_RETENTION_STANDARD,
     // Ambient Glow (core/Glow): fester Bestandteil, Intensitaet 0 ersetzt den Schalter; Standard Verlauf "Lila zu Blau" wie die Apple-App
     val glowIntensity: Int = 100,
     val glowGradient: Boolean = true,
@@ -113,10 +116,36 @@ data class AppPrefs(
         val SKIP_CHOICES = listOf(10, 15, 30)
         val RATE_CHOICES = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
 
-        /** Liest gespeicherte Einstellungen; unlesbare Felder fallen auf ihren Standard, die uebrigen bleiben. */
-        fun read(text: String?): AppPrefs = lenientDecode(serializer(), text) ?: AppPrefs()
+        const val DEFAULT_THEME = "amoled"
 
-        fun write(prefs: AppPrefs): String = JellyJson.encodeToString(serializer(), prefs)
+        val LOG_RETENTION_CHOICES = listOf(1, 7, 14, 30)
+        const val LOG_RETENTION_STANDARD = 7
+
+        /** Die Frist in Tagen; ein unbekannter Wert ist der Standard. */
+        fun logRetentionDays(stored: Int): Int = if (stored in LOG_RETENTION_CHOICES) stored else LOG_RETENTION_STANDARD
+
+        /** „1 Tag“, „7 Tage“. */
+        fun logRetentionLabel(days: Int): String = if (days == 1) "1 Tag" else "$days Tage"
+
+        /** Standard bis 1.2.44: Einstellungen aus dieser Zeit nennen ihn nicht (Standardwerte werden nicht geschrieben), er gilt fuer sie weiter. */
+        private const val THEME_BEFORE_1_2_45 = "midnight"
+
+        /**
+         * Liest gespeicherte Einstellungen; unlesbare Felder fallen auf ihren Standard, die uebrigen bleiben. Gespeicherte Einstellungen ohne Design
+         * stammen von vor 1.2.45 (seitdem schreibt `write` es immer): fuer sie bleibt Midnight, wie es bisher zu sehen war (Entscheidung des Nutzers
+         * zur Apple-App: „ein gespeichertes midnight soll so bleiben“). Nur eine neue Installation beginnt mit AMOLED.
+         */
+        fun read(text: String?): AppPrefs {
+            val prefs = lenientDecode(serializer(), text) ?: return AppPrefs()
+            val named = runCatching { "theme" in JellyJson.parseToJsonElement(text!!).jsonObject }.getOrDefault(true)
+            return if (named) prefs else prefs.copy(theme = THEME_BEFORE_1_2_45)
+        }
+
+        /** Das Design steht immer darin, auch als Standard: sonst hielte `read` eine neue Installation fuer eine von vor 1.2.45. */
+        fun write(prefs: AppPrefs): String {
+            val obj = JellyJson.encodeToJsonElement(serializer(), prefs).jsonObject
+            return JellyJson.encodeToString(JsonObject.serializer(), if ("theme" in obj) obj else JsonObject(obj + ("theme" to JsonPrimitive(prefs.theme))))
+        }
     }
 }
 

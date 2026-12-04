@@ -19,7 +19,7 @@ const DEFAULT_UPDATE_SOURCE = 'https://github.com/KaterBeratung/Jellycloud-Playe
 const DEFAULT_SETTINGS = {
   language: 'auto', // 'auto' | 'de' | 'en'
   appearance: {
-    theme: 'midnight', // midnight | graphite | amoled | midnightBlue (nur dunkle Designs wie in der Apple-App; ein gespeichertes "daylight" wird midnightBlue)
+    theme: 'amoled', // midnight | graphite | amoled | midnightBlue (nur dunkle Designs wie in der Apple-App; ein gespeichertes "daylight" wird midnightBlue). Seit 1.2.45 AMOLED wie die Apple-App (Build 112): gilt fuer neue Installationen, die Datei jeder bisherigen enthaelt ihr Design schon
     accent: '#f5f5f7', // neutrales Silberweiss wie bei Apple TV; frei waehlbar (Weiss/Grau/Schwarz passen sich dem Theme an)
     posterSize: 176, // Breite einer Poster-Karte in px
     // Eckenradius fest 18 px und keine Animationsstufe mehr (Entscheidung E7, wie in der Apple-App): Bewegung nimmt allein die Systemeinstellung zurueck
@@ -133,6 +133,7 @@ const DEFAULT_SETTINGS = {
     rememberWindow: true, // Fensterposition und -groesse merken
     spoilerProtection: false, // Bilder und Beschreibung ungesehener Folgen ausblenden
     autoUpdate: true, // beim Start und danach alle paar Stunden nach einer neuen Version suchen (laden und installieren nur nach Bestaetigung)
+    logRetentionDays: 7, // Protokolle so viele Tage aufbewahren: 1, 7, 14 oder 30 (seit 1.2.45, wie die Apple-App; src/main/playback-log.js)
     updateSeen: '' // Version, fuer die der Hinweis "Update verfuegbar" schon gezeigt wurde (nur einmal je Version, danach bleibt der Punkt am Zahnrad)
   }
 };

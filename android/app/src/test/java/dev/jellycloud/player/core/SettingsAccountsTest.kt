@@ -31,6 +31,22 @@ class SettingsAccountsTest {
         assertEquals(HomeRowSetup(), round.homeRows("anderes"))
     }
 
+    /** Seit 1.2.45 AMOLED als Standard (Apple Build 112); bisherige Installationen behalten Midnight, auch wenn es nie gewaehlt (also nie geschrieben) war. */
+    @Test fun designStandardAmoledBisherigeBleiben() {
+        assertEquals("amoled", AppPrefs().theme)
+        assertEquals("amoled", AppPrefs.read(null).theme)
+        // Einstellungen von vor 1.2.45 nennen den damaligen Standard nicht
+        assertEquals("midnight", AppPrefs.read("""{"autoPlayNext":false}""").theme)
+        assertEquals("midnight", AppPrefs.read("{}").theme)
+        assertEquals("graphite", AppPrefs.read("""{"theme":"graphite"}""").theme)
+        // Neue Installation: der Standard wird geschrieben und bleibt beim naechsten Lesen AMOLED (Gegenprobe zur Regel oben)
+        val fresh = AppPrefs.write(AppPrefs().copy(autoPlayNext = false))
+        assertTrue(fresh.contains("\"theme\":\"amoled\""))
+        assertEquals("amoled", AppPrefs.read(fresh).theme)
+        assertEquals("midnight", AppPrefs.read(AppPrefs.write(AppPrefs(theme = "midnight"))).theme)
+        assertEquals(dev.jellycloud.player.design.ThemeName.AMOLED, dev.jellycloud.player.design.ThemeName.stored("sepia"))
+    }
+
     @Test fun untertitelHinweise() {
         assertNull(AppPrefs.subtitleLanguageUnusedReason("always"))
         assertEquals("Ohne Untertitel gilt auch keine Untertitelsprache.", AppPrefs.subtitleLanguageUnusedReason("off"))

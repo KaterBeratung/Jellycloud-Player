@@ -169,6 +169,6 @@ object LegacyImport {
     /** Designs: wie ThemeName.stored (das helle "daylight" wurde Midnight Blue), ohne die Oberflaeche zu kennen. */
     private object ThemeIds {
         private val known = setOf("midnight", "graphite", "amoled", "midnightBlue")
-        fun stored(raw: String): String = if (raw == "daylight") "midnightBlue" else raw.takeIf { it in known } ?: "midnight"
+        fun stored(raw: String): String = if (raw == "daylight") "midnightBlue" else raw.takeIf { it in known } ?: AppPrefs.DEFAULT_THEME
     }
 }

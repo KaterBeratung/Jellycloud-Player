@@ -297,8 +297,12 @@ object Handoff {
     fun deviceKind(s: Session?): DeviceKind {
         val name = s?.deviceName.orEmpty().lowercase()
         val app = s?.client.orEmpty().lowercase()
+        // Jellycloud nennt seit Apple Build 110 bzw. 1.2.45 die Plattform im Namen der App: sicherer als der Name des Geraets ("Wohnzimmer")
         return when {
-            "android tv" in app || "apple tv" in name || "appletv" in name -> DeviceKind.TV
+            "android tv" in app || app.endsWith("tvos") || "apple tv" in name || "appletv" in name -> DeviceKind.TV
+            app.endsWith("ipados") -> DeviceKind.TABLET
+            app.endsWith("macos") || app.endsWith("jellycloud windows") -> DeviceKind.COMPUTER
+            app.endsWith(" ios") -> DeviceKind.PHONE
             "ipad" in name -> DeviceKind.TABLET
             "iphone" in name || "phone" in name || "android" in app -> DeviceKind.PHONE
             "mac" in name || "pc" in name || "windows" in name || "linux" in name || "web" in app -> DeviceKind.COMPUTER

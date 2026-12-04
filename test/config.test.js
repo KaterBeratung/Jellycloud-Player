@@ -270,8 +270,8 @@ test('Version 10: nur dunkle Designs; Daylight wird Midnight Blue, ein unbekannt
   };
   assert.equal(theme('daylight'), 'midnightBlue', 'das helle Design ist weg; Midnight Blue tritt an seine Stelle');
   for (const t of ['midnight', 'graphite', 'amoled', 'midnightBlue']) assert.equal(theme(t), t);
-  assert.equal(theme('sepia'), 'midnight', 'ein Design, das diese Version nicht kennt');
-  assert.equal(new ConfigStore(tmp(), fakeSafe).settings.appearance.theme, 'midnight', 'Standard');
+  assert.equal(theme('sepia'), 'amoled', 'ein Design, das diese Version nicht kennt: der Standard');
+  assert.equal(new ConfigStore(tmp(), fakeSafe).settings.appearance.theme, 'amoled', 'Standard bei einer neuen Installation (seit 1.2.45 wie die Apple-App); ein gespeichertes Midnight bleibt (oben)');
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -536,7 +536,7 @@ test('Tolerantes Lesen: ein Feld mit falschem Typ faellt auf seinen Standard, al
 test('Tolerantes Lesen: mehrere unlesbare zugleich, unbekannte Auswahl, Bereiche aus falschem Typ', () => {
   const broken = setAt(setAt(setAt(custom, ['appearance', 'theme'], 'sepia'), ['home', 'heroSlides'], 'acht'), ['player', 'volume'], '40');
   const { c, dir } = loadRaw({ servers: [], settings: { ...broken, trailer: 'kaputt', glow: 7 } });
-  assert.equal(c.settings.appearance.theme, 'midnight');
+  assert.equal(c.settings.appearance.theme, 'amoled');
   assert.equal(c.settings.home.heroSlides, DEFAULT_SETTINGS.home.heroSlides);
   assert.equal(c.settings.player.volume, DEFAULT_SETTINGS.player.volume);
   assert.deepEqual(c.settings.trailer, DEFAULT_SETTINGS.trailer, 'ein ganzer Bereich unlesbar: sein Standard');

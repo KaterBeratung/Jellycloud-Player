@@ -17,7 +17,7 @@ export const isHexColor = (s) => /^#[0-9a-fA-F]{6}$/.test(String(s));
 /** Wendet Erscheinungsbild-Einstellungen sofort auf das ganze Fenster an. Eckenradius (18 px, app.css) und Bewegung (motion.js) sind nicht einstellbar. */
 export function applyAppearance(a) {
   const root = document.documentElement;
-  const theme = THEMES[a.theme] ? a.theme : 'midnight';
+  const theme = THEMES[a.theme] ? a.theme : 'amoled'; // Standard wie DEFAULT_SETTINGS (seit 1.2.45)
   const c = Accent.resolveAccent(a.accent, { bg: THEMES[theme].bg });
   root.dataset.theme = theme;
   root.dataset.blur = a.blur ? 'on' : 'off';

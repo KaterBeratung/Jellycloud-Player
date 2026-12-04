@@ -90,7 +90,7 @@ class PlayerController extends EventEmitter {
     this.episodeCache = new Map();
     this._volTimer = null;
     // Wiedergabe-Protokoll (src/main/playback-log.js): warum eine Wiedergabe endet, im Datenordner unter logs\
-    this.log = new PlaybackLog(paths?.logs ?? null);
+    this.log = new PlaybackLog(paths?.logs ?? null, { days: () => this.getSettings?.()?.general?.logRetentionDays });
     // Abgerissener Strom (PlayerRules.streamInterrupted): wie oft dieser Titel schon neu geladen wurde und an welcher Stelle zuletzt
     this._streamRetry = { itemId: null, n: 0, at: 0 };
     ipcMain.on('player:cmd', (e, cmd) => {

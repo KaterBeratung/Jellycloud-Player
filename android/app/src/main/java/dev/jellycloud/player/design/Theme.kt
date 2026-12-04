@@ -26,8 +26,8 @@ enum class ThemeName(val id: String, val title: String) {
     MIDNIGHT_BLUE("midnightBlue", "Midnight Blue");
 
     companion object {
-        /** Gespeicherter Name, auch aus aelteren Fassungen: das helle "daylight" wurde Midnight Blue. */
-        fun stored(raw: String?): ThemeName = if (raw == "daylight") MIDNIGHT_BLUE else entries.firstOrNull { it.id == raw } ?: MIDNIGHT
+        /** Gespeicherter Name, auch aus aelteren Fassungen: das helle "daylight" wurde Midnight Blue; Unbekanntes ist der Standard (AMOLED, Apple Build 112). */
+        fun stored(raw: String?): ThemeName = if (raw == "daylight") MIDNIGHT_BLUE else entries.firstOrNull { it.id == raw } ?: AMOLED
     }
 }
 

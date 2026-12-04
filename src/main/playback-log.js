@@ -7,11 +7,21 @@
  *   darin, nur Art und Laufzeit des Eintrags.
  * - Meldungen von mpv: gleiche Meldungen hintereinander stehen einmal mit "(n× wiederholt)" (ein fehlendes Segment erzeugt Hunderte je Sekunde), und
  *   hoechstens MAX_LINES Zeilen von mpv je Wiedergabe. Ereignisse des Players (Start, Dateiende, Neuladen, Ende mit Grund) stehen immer darin.
+ * - Aufbewahrung (seit 1.2.45, wie LogRetention der Apple-App, Build 111): Protokolle, die laenger als die gewaehlte Frist (1, 7, 14 oder 30 Tage,
+ *   Standard 7) nicht mehr geschrieben wurden, loescht die App beim Start, vor jeder Wiedergabe, beim Zeigen und beim Aendern der Frist.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const MAX_LINES = 2000;
+const FILES = ['wiedergabe.log', 'wiedergabe-vorher.log'];
+const RETENTION_DAYS = [1, 7, 14, 30];
+const RETENTION_STANDARD = 7;
+
+/** Die gewaehlte Frist in Tagen; ein fehlender oder unbekannter Wert ist der Standard. */
+function retentionDays(v) {
+  return RETENTION_DAYS.includes(v) ? v : RETENTION_STANDARD;
+}
 
 /** Adressen und Zugangsdaten aus einem Text entfernen. */
 function redact(text) {
@@ -22,19 +32,41 @@ function redact(text) {
 }
 
 class PlaybackLog {
-  /** @param {string|null} dir Ordner der Protokolle (null: nichts schreiben, etwa in Tests ohne Datenordner) */
-  constructor(dir) {
+  /**
+   * @param {string|null} dir Ordner der Protokolle (null: nichts schreiben, etwa in Tests ohne Datenordner)
+   * @param {{ days?: () => unknown, now?: () => number }} [o] Frist der Aufbewahrung (gelesen bei jedem Aufraeumen) und Uhr (Tests stellen beide)
+   */
+  constructor(dir, { days = () => RETENTION_STANDARD, now = Date.now } = {}) {
     this.dir = dir;
     this.file = dir ? path.join(dir, 'wiedergabe.log') : null;
+    this.days = days;
+    this.now = now;
     this.t0 = 0;
     this.lines = 0; // Zeilen von mpv in dieser Wiedergabe
     this.recent = []; // die letzten verschiedenen Meldungen von mpv (Fehler kommen oft im Kreis: Anfrage, Fehler, Wiederholung)
     this.repeats = 0; // wie oft seit der letzten geschriebenen Zeile eine davon wiederkam
   }
 
-  /** Neue Wiedergabe: die letzte Datei wird zu "vorher", eine neue beginnt mit den Kopfzeilen. */
+  /** Loescht Protokolle, die laenger als die Frist nicht mehr geschrieben wurden; die laufende Wiedergabe bleibt. Protokolle aus der Zukunft (verstellte Uhr) bleiben. */
+  prune() {
+    if (!this.dir) return;
+    const cutoff = this.now() - retentionDays(this.days()) * 86_400_000;
+    for (const name of FILES) {
+      const file = path.join(this.dir, name);
+      if (this.t0 && file === this.file) continue;
+      try {
+        if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+      } catch {
+        /* fehlt oder gesperrt: beim naechsten Mal */
+      }
+    }
+  }
+
+  /** Neue Wiedergabe: Altes faellt weg (Frist), die letzte Datei wird zu "vorher", eine neue beginnt mit den Kopfzeilen. */
   begin(fields) {
     if (!this.file) return;
+    this.t0 = 0;
+    this.prune();
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       if (fs.existsSync(this.file)) fs.renameSync(this.file, path.join(this.dir, 'wiedergabe-vorher.log'));
@@ -83,4 +115,4 @@ class PlaybackLog {
   }
 }
 
-module.exports = { PlaybackLog, redact, MAX_LINES };
+module.exports = { PlaybackLog, redact, retentionDays, MAX_LINES, RETENTION_DAYS, RETENTION_STANDARD };

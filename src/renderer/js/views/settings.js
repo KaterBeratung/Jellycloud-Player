@@ -35,6 +35,10 @@ const DESKTOP_ONLY = new Set(['video', 'audio', 'discord']);
 // Einstellungen, die Ansichten beim Aufbau lesen (siehe saveSoon): Abschnitt -> Schluessel ('*' = alle)
 const LIVE_VIEW_KEYS = { appearance: ['heroAutoplay', 'posterSize'], general: ['spoilerProtection'], trailer: '*', home: '*' }; // posterSize: die Masse der Top-10-Karten rechnet die Startseite beim Aufbau
 const HomeRows = window.JCHomeRows; // Regeln fuer Reihenfolge und Grenzen der Startseite (src/shared/home-rows.js)
+/** Datenschutzerklaerung von Jellycloud, unter Info leicht erreichbar (wie die Apple-App, Build 101). */
+const PRIVACY_URL = 'https://jellycloud.de/datenschutz/';
+/** Aufbewahrung der Protokolle in Tagen (RETENTION_DAYS in src/main/playback-log.js). */
+const LOG_DAYS = [1, 7, 14, 30];
 
 const LANGS = ['de', 'en', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'ru', 'tr', 'ja', 'ko', 'zh', 'sv', 'da', 'no', 'fi', 'cs', 'hu', 'ar', 'he', 'el', 'uk', 'ro'];
 const SUB_COLORS = ['#ffffff', '#ffe066', '#7ee8fa', '#8cff9e', '#ff9ecb'];
@@ -1068,7 +1072,23 @@ export function settingsView({ section, query: q }) {
             setting(t('set.autoUpdate'), t('set.autoUpdateDesc'), toggle(gen().autoUpdate, (v) => setGeneral({ autoUpdate: v }), t('set.autoUpdate')))
           )
         : null,
-      group(t('set.grp.data'), setting(t('set.cache'), null, h('div', { class: 'row-gap' }, cacheText, clear)), setting(t('set.resetAllLabel'), t('set.resetAllDesc'), resetBtn))
+      group(
+        t('set.grp.data'),
+        setting(t('set.cache'), null, h('div', { class: 'row-gap' }, cacheText, clear)),
+        // Wiedergabe-Protokoll gibt es nur im Desktop-Programm (src/main/playback-log.js); Frist wie LogRetention der Apple-App
+        desktop
+          ? setting(
+              t('set.logRetention'),
+              t('set.logRetentionDesc'),
+              segmented(
+                LOG_DAYS.map((n) => ({ value: n, label: n === 1 ? t('set.days1') : t('set.daysN', { n }) })),
+                LOG_DAYS.includes(gen().logRetentionDays) ? gen().logRetentionDays : 7,
+                (n) => setGeneral({ logRetentionDays: n })
+              )
+            )
+          : null,
+        setting(t('set.resetAllLabel'), t('set.resetAllDesc'), resetBtn)
+      )
     );
   }
 
@@ -1775,7 +1795,7 @@ export function settingsView({ section, query: q }) {
       h(
         'div',
         { class: 'settings-group' },
-        h('div', { class: 'about-card' }, h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)), h('div', null, h('h2', null, 'Jellycloud Player'), h('p', { class: 'setting-desc' }, `${t('set.version')} ${state.appVersion}`), h('p', { class: 'setting-desc' }, t(state.platform === 'desktop' ? 'set.aboutText' : 'set.aboutTextMobile')), state.platform === 'desktop' ? [h('p', { class: 'setting-desc' }, t('set.licensesText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.openNotices().catch((e) => toast(e.message, { type: 'error' })) }, t('set.licenses'))), h('p', { class: 'setting-desc' }, t('set.playbackLogText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.showPlaybackLog().catch((e) => toast(e.message, { type: 'error' })) }, t('set.playbackLog')))] : [h('p', { class: 'setting-desc' }, t('set.licensesTextMobile')), h('p', { class: 'setting-desc' }, diagLine())])),
+        h('div', { class: 'about-card' }, h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)), h('div', null, h('h2', null, 'Jellycloud Player'), h('p', { class: 'setting-desc' }, `${t('set.version')} ${state.appVersion}`), h('p', { class: 'setting-desc' }, t(state.platform === 'desktop' ? 'set.aboutText' : 'set.aboutTextMobile')), h('p', { class: 'setting-desc' }, h('button', { class: 'link-btn', type: 'button', 'data-action': 'privacy', onclick: () => window.jc.openExternal(PRIVACY_URL).catch((e) => toast(e.message, { type: 'error' })) }, t('set.privacy'))), state.platform === 'desktop' ? [h('p', { class: 'setting-desc' }, t('set.licensesText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.openNotices().catch((e) => toast(e.message, { type: 'error' })) }, t('set.licenses'))), h('p', { class: 'setting-desc' }, t('set.playbackLogText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.showPlaybackLog().catch((e) => toast(e.message, { type: 'error' })) }, t('set.playbackLog')))] : [h('p', { class: 'setting-desc' }, t('set.licensesTextMobile')), h('p', { class: 'setting-desc' }, diagLine())])),
         state.platform === 'desktop' ? [h('h3', { class: 'group-title' }, t('upd.title')), updatesBlock()] : null,
         ['ios', 'android'].includes(state.platform) ? null : [h('h3', { class: 'group-title' }, t('set.shortcuts')), h('dl', { class: 'keys' }, keys.flatMap(([k, d]) => [h('dt', null, h('kbd', null, k)), h('dd', null, d)]))] // Tastenkuerzel: auf dem Handy ohne Tastatur sinnlos
       )

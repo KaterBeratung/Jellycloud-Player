@@ -144,6 +144,20 @@ class HandoffTest {
         assertEquals(Handoff.DeviceKind.UNKNOWN, Handoff.deviceKind(session("a", name = "Schlafzimmer")))
     }
 
+    /** Seit Apple Build 110 bzw. 1.2.45 nennt Jellycloud die Plattform im Namen der App; sie gilt vor einem frei gewaehlten Geraetenamen. */
+    @Test fun artDesGeraetsAusDemNamenDerApp() {
+        fun kind(client: String) = Handoff.deviceKind(session("a", name = "Wohnzimmer")!!.copy(client = client))
+        assertEquals(Handoff.DeviceKind.TV, kind("Jellycloud tvOS"))
+        assertEquals(Handoff.DeviceKind.TABLET, kind("Jellycloud iPadOS"))
+        assertEquals(Handoff.DeviceKind.COMPUTER, kind("Jellycloud macOS"))
+        assertEquals(Handoff.DeviceKind.PHONE, kind("Jellycloud iOS"))
+        assertEquals(Handoff.DeviceKind.COMPUTER, kind("Jellycloud Windows"))
+        assertEquals(Handoff.DeviceKind.PHONE, kind("Jellycloud Android"))
+        assertEquals(Handoff.DeviceKind.TV, kind("Jellycloud Android TV"))
+        assertEquals(Handoff.DeviceKind.COMPUTER, kind("Jellycloud Web"))
+        assertEquals(Handoff.DeviceKind.UNKNOWN, kind("Jellyfin Media Player"))
+    }
+
     // ---------- Ablauf der Uebernahme ----------
 
     /** Gestellter Server: Eintrag (gemerkte Stelle vor/nach dem Stopp), frische Sitzungen, Stopp; schreibt die Reihenfolge mit. */

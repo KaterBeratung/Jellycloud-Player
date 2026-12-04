@@ -68,6 +68,8 @@
    * @param {() => string} deps.appVersion Version der App (fuer die Anmeldung beim Server und den Zustand)
    * @param {() => string} deps.locale Sprache des Systems ("de-DE" ...)
    * @param {string} [deps.deviceName] Geraetename fuer den Server (sonst der Rechnername bzw. "Web")
+   * @param {string} [deps.clientName] Name der App mit Plattform ("Jellycloud Windows"), wie die Apple-App seit Build 110 ("Jellycloud macOS"): andere
+   *   Geraete erkennen daran die Art des Geraets (handoff.js deviceKind), auch wenn es "Wohnzimmer" heisst; ohne: "Jellycloud"
    * @param {() => object} [deps.extraState] weitere Felder fuer den Zustand der Oberflaeche (mpv, Updates, Plattform ...)
    * @param {(patch: object, settings: object) => void} [deps.onSettings] nach jeder Aenderung der Einstellungen (Autostart, Discord ...)
    * @param {number} [deps.checkTimeoutMs] Frist der Verbindungspruefung je Dienst (nur in Tests kuerzer)
@@ -81,7 +83,7 @@
    * @param {(host: string) => Promise<string[]>} [deps.resolveHost] DNS des Geraets fuer die Heimnetz-Pruefung: die Adressen eines Namens (Windows: Node,
    *   Android: InetAddress); ein Name mit privater Adresse gilt wie eine private Adresse (".int", Split-DNS); ohne: nur der Name zaehlt (Browser)
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null }) {
     /** @type {InstanceType<typeof JellyfinClient>|null} */
     let client = null;
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
@@ -128,7 +130,7 @@
     /** Schluessel der Top 10 fuer das aktive Profil; null ohne Jellyfin-Anmeldung oder ohne Seerr mit Sitzung (dann keine Quelle, keine Anfrage). */
     const rankingKey = (window) => (client && seerr ? Rankings.cacheKey({ server: client.baseUrl, user: client.userId ?? '', seerrAddress: seerr.baseUrl, window }) : null);
 
-    const newClient = (o = {}) => new JellyfinClient({ deviceId: config.deviceId, clientVersion: appVersion(), ...(deviceName ? { deviceName } : {}), fetch, ...o });
+    const newClient = (o = {}) => new JellyfinClient({ deviceId: config.deviceId, clientVersion: appVersion(), ...(deviceName ? { deviceName } : {}), ...(clientName ? { clientName } : {}), fetch, ...o });
 
     /** Verbindung fuer ein bestimmtes Profil (aktiv oder nicht), ohne das aktive zu wechseln; ohne gueltige Anmeldung 401. */
     function profileClient(id) {

@@ -150,6 +150,20 @@ test('Die Art des Geräts aus Namen und Programm', () => {
   assert.equal(H.deviceKind(session('a', { name: 'Schlafzimmer' })), 'unknown');
 });
 
+test('Die Art des Geräts aus dem Namen der App, auch bei frei gewähltem Gerätenamen (Apple Build 110)', () => {
+  const kind = (client) => H.deviceKind({ ...session('a', { name: 'Wohnzimmer' }), client });
+  assert.equal(kind('Jellycloud tvOS'), 'tv');
+  assert.equal(kind('Jellycloud iPadOS'), 'tablet');
+  assert.equal(kind('Jellycloud macOS'), 'computer');
+  assert.equal(kind('Jellycloud iOS'), 'phone');
+  assert.equal(kind('Jellycloud Windows'), 'computer');
+  assert.equal(kind('Jellycloud Android'), 'phone');
+  assert.equal(kind('Jellycloud Android TV'), 'tv');
+  assert.equal(kind('Jellycloud Web'), 'computer');
+  // Fremde Programme bleiben bei den Regeln nach dem Gerätenamen
+  assert.equal(kind('Jellyfin Media Player'), 'unknown');
+});
+
 // ---------- Anfragen ----------
 
 function stubFetch(answer) {

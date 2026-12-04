@@ -60,7 +60,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Bandbreite zum Server fuer "Automatisch" ueber das Internet (gilt 30 Minuten, je Server neu). */
     val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
     /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
-    val playbackLog = PlaybackLog(logDir(application))
+    val playbackLog = PlaybackLog(logDir(application), days = { settings.prefs.value.logRetentionDays })
     /** Updates in der App (K19): Releases auf GitHub; Tests geben eine eigene Quelle oder keine. */
     val updater = AppUpdater(application, dev.jellycloud.player.BuildConfig.VERSION_NAME, updateApi ?: dev.jellycloud.player.core.AppUpdate.API,
         updateTrusted).also { AppUpdater.current = it }
@@ -151,6 +151,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     init {
         viewModelScope.launch { restore() }
+        // Protokolle jenseits der Aufbewahrungsfrist; die Frist aus dem Speicher, nicht der Standard vor dem Laden (der koennte zu frueh loeschen)
+        viewModelScope.launch(Dispatchers.IO) { playbackLog.prune(settings.current().logRetentionDays) }
         // Beim Start nach einer neuen Version suchen: hoechstens alle 12 Stunden, abschaltbar, still (das Ergebnis steht unter Einstellungen > Info)
         if (updateApi != null) viewModelScope.launch {
             delay(4_000)
@@ -229,8 +231,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     fun clearError() { _error.value = null }
     fun dismissProfileLimitNotice() { _profileLimitNotice.value = false }
 
+    /** Name der App mit Plattform wie die Apple-App seit Build 110: andere Geraete erkennen daran die Art des Geraets (Handoff.deviceKind). */
+    private val clientName = if (dev.jellycloud.player.design.isTelevision(application)) "Jellycloud Android TV" else "Jellycloud Android"
+
     private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String) =
-        JellyfinClient(baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android")
+        JellyfinClient(baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName)
 
     private fun makeClient(a: StoredAccount) = makeClient(a.url, a.token, a.userId, a.deviceId)
 

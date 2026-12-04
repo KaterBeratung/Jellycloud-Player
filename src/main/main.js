@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, protocol, net, shell, Menu, safeStorage, session, screen, webFrameMain, dialog, Notification, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, Menu, safeStorage, session, screen, webFrameMain, dialog, Notification, powerMonitor, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -13,6 +13,7 @@ const { tmdbImageUrl } = require('./seerr');
 const { createBackend } = require('../shared/backend');
 const { Updater } = require('./updater');
 const { ImageCache } = require('./image-cache');
+const { trimLogo } = require('./alpha-bounds');
 const { DiscordPresence, createPosterResolver } = require('./discord-presence');
 const { pipePath: discordPipePath } = require('./discord-ipc');
 const { SystemNotifier } = require('./system-notify');
@@ -145,8 +146,21 @@ async function fetchImage(target, tmdb) {
   if (!tmdb && !backend.client) return { status: 401 };
   const res = await net.fetch(target, tmdb ? {} : { headers: { Authorization: backend.client.authHeader() } });
   if (!res.ok) return { status: res.status };
-  const buf = Buffer.from(await res.arrayBuffer());
-  const type = res.headers.get('content-type') ?? 'image/jpeg';
+  let buf = Buffer.from(await res.arrayBuffer());
+  let type = res.headers.get('content-type') ?? 'image/jpeg';
+  // Logos ohne ihren durchsichtigen Rand (src/main/alpha-bounds.js): einmal hier, danach liegt das zugeschnittene im Bildspeicher. Nur PNG und WebP haben
+  // Transparenz; was sich nicht lesen laesst, bleibt wie geliefert
+  if (!tmdb && /\/Images\/Logo\b/.test(target) && /png|webp/i.test(type)) {
+    try {
+      const cut = trimLogo(buf, nativeImage);
+      if (cut) {
+        buf = cut;
+        type = 'image/png';
+      }
+    } catch {
+      /* Original zeigen */
+    }
+  }
   imageCache.put(target, { buf, type });
   return { buf, type };
 }
@@ -431,6 +445,7 @@ function registerIpc() {
   // Wiedergabe-Protokoll (src/main/playback-log.js) im Explorer zeigen, damit man es weitergeben kann
   ipcMain.handle('app:playbackLog', wrap(async () => {
     const file = path.join(app.getPath('userData'), 'logs', 'wiedergabe.log');
+    player?.log.prune(); // abgelaufene Protokolle zeigt die App nicht mehr
     if (!fs.existsSync(file)) throw new Error('Noch kein Wiedergabe-Protokoll: es entsteht mit der nächsten Wiedergabe.');
     shell.showItemInFolder(file);
     return true;
@@ -487,6 +502,7 @@ async function startUp() {
     fetch: netFetch,
     appVersion: () => app.getVersion(),
     locale: () => app.getLocale(),
+    clientName: 'Jellycloud Windows',
     // Was nur der Desktop kennt: mpv, Autostart, Updates, Discord; "platform" sagt der Oberflaeche, auf welchem Geraet sie laeuft
     extraState: () => ({
       platform: 'desktop',
@@ -504,6 +520,8 @@ async function startUp() {
         if (patch?.general && 'autostart' in patch.general) setAutostart(app, settings.general.autostart);
         if (patch?.discord || patch?.language) presence?.refresh();
       }
+      // Aufbewahrung der Protokolle: eine kuerzere Frist gilt sofort (src/main/playback-log.js)
+      if (patch === null || (patch?.general && 'logRetentionDays' in patch.general)) player?.log.prune();
     },
     // Mitteilungen je Profil und Seerr-Server: Dateien unter userData\notifications; jede Aenderung geht als Zahl an die Oberflaeche (roter Punkt)
     notifyIo: notifyIo(path.join(app.getPath('userData'), 'notifications')),
@@ -579,6 +597,7 @@ async function startUp() {
     fake,
     audioProbe: fake ? null : audioProbe
   });
+  setImmediate(() => player.log.prune()); // Protokolle jenseits der Aufbewahrungsfrist, nicht im Weg des Starts
   player.on('active', (on) => {
     mainWin?.webContents.send('player:active', on);
     // Steuerbar nur waehrend der Wiedergabe: Kanal und Anmeldung der Steuerung kommen und gehen mit dem Player

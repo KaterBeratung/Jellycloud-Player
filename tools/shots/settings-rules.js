@@ -130,6 +130,21 @@ module.exports = async (ctx) => {
   const g1 = await state('Minimiert starten');
   check('Ohne "Mit Windows starten": "Minimiert starten" ausgeschaltet, mit Satz', g1?.off && g1.disabled && /gilt nur, wenn „Mit Windows starten“ an ist/.test(g1.foot), JSON.stringify(g1));
 
+  // ---------- Aufbewahrung der Protokolle und Datenschutz (Apple Build 111 und 101, seit 1.2.45) ----------
+  const keep = () => ctx.run(`(() => { const r = ${row('Protokolle aufbewahren')}; return r ? { labels: [...r.querySelectorAll('.seg')].map((b) => b.textContent), on: r.querySelector('.seg.on')?.textContent ?? '' } : null; })()`);
+  const keep1 = await keep();
+  check('"Protokolle aufbewahren": 1 Tag, 7, 14, 30 Tage, Standard 7', JSON.stringify(keep1) === JSON.stringify({ labels: ['1 Tag', '7 Tage', '14 Tage', '30 Tage'], on: '7 Tage' }), JSON.stringify(keep1));
+  await ctx.run(`[...${row('Protokolle aufbewahren')}.querySelectorAll('.seg')].find((b) => b.textContent === '14 Tage').click()`);
+  check('...gewaehlt und gespeichert', await waitFor(`window.jc.getState().then((s) => s.settings.general.logRetentionDays === 14)`, 3000));
+  await ctx.run(`${row('Protokolle aufbewahren')}.scrollIntoView({ block: 'center' })`);
+  await ctx.wait(400);
+  await ctx.capture(path.join(out, 'settings-general-logs.png'));
+  await set({ general: { logRetentionDays: 7 } });
+  await open('about');
+  const privacy = await ctx.run(`(() => { const b = document.querySelector('.about-card [data-action="privacy"]'); return b ? { text: b.textContent, visible: b.offsetParent !== null } : null; })()`);
+  check('Info: Link "Datenschutzerklärung"', privacy?.text === 'Datenschutzerklärung' && privacy.visible, JSON.stringify(privacy));
+  await ctx.capture(path.join(out, 'settings-about-privacy.png'));
+
   // ---------- Startseite: Unteroptionen nur mit Banner ----------
   await open('home');
   const h1 = await ctx.run(`({ auto: !!${row('Banner wechselt automatisch')} && ${row('Banner wechselt automatisch')}.offsetParent !== null, slides: !!${row('Folien im Banner')} && ${row('Folien im Banner')}.offsetParent !== null })`);
