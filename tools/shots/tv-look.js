@@ -16,11 +16,12 @@ module.exports = async (ctx) => {
     await ctx.run(`location.hash = '#/home'`);
     await ctx.wait(2800);
     await ctx.capture(path.join(out, `T-${w}x${h}-hero.png`));
-    const geo = await ctx.run(`(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; }; return { hero: r('.hero'), content: r('.hero-content'), dots: r('.hero-dots'), pill: r('.navpill'), tools: r('.toolpill'), row: r('.rows .row') }; })()`);
+    const geo = await ctx.run(`(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; }; return { hero: r('.hero'), content: r('.hero-slide.active .hero-content'), play: r('.hero-slide.active .hero-play'), dots: r('.hero-dots'), pill: r('.navpill'), tools: r('.toolpill'), row: r('.rows .row') }; })()`);
     console.log(`[${w}x${h}]`, JSON.stringify(geo));
     const center = geo.pill.x + geo.pill.w / 2;
     check(`[${w}] Navigationskapsel mittig`, Math.abs(center - w / 2) < 14 || Math.abs(center - (w - 15) / 2) < 14, `Mitte ${Math.round(center)} von ${w}`);
-    check(`[${w}] Seitenpunkte mittig und unter dem Hero-Inhalt`, geo.dots && geo.content && Math.abs(geo.dots.x + geo.dots.w / 2 - w / 2) < 14 && geo.dots.y > geo.content.y + geo.content.h, `Punkte y=${geo.dots?.y}, Inhalt endet bei ${geo.content ? geo.content.y + geo.content.h : '?'}`);
+    // Seit 1.2.46 wie am Mac (Apple Build 112): rechts in der Reihe der Knoepfe statt mittig darunter
+    check(`[${w}] Seitenpunkte rechts neben dem Hero-Inhalt, auf der Linie der Knoepfe`, geo.dots && geo.content && geo.play && geo.dots.x > geo.content.x + geo.content.w && Math.abs(geo.dots.y + geo.dots.h / 2 - (geo.play.y + geo.play.h / 2)) <= 2, `Punkte x=${geo.dots?.x} y=${geo.dots?.y}, Inhalt endet bei x=${geo.content ? geo.content.x + geo.content.w : '?'}, Abspielen y=${geo.play?.y}`);
     check(`[${w}] Hero-Inhalt liegt unter der Kopfzeile`, geo.content && geo.content.y >= 100, `y=${geo.content?.y}`);
   }
 

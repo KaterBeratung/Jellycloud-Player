@@ -120,7 +120,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.hero-slide')`, 8000);
   const s3 = await ctx.run(`document.querySelectorAll('.hero-slide').length`);
   check('...das Banner hat hoechstens 3 Folien', s3 >= 1 && s3 <= 3, String(s3));
-  check('...nur Neues aus der Mediathek, auch mit Seerr keine Trend-Folie (Entscheidung E8)', await ctx.run(`[...document.querySelectorAll('.hero-slide .hero-label')].every((l) => /^Neu in (Filme|Serien)$/.test(l.textContent))`));
+  check('...nur Neues aus der Mediathek, auch mit Seerr keine Trend-Folie (Entscheidung E8)', await ctx.run(`[...document.querySelectorAll('.hero-slide')].every((s) => /^(movies|series)$/.test(s.dataset.kind ?? ''))`));
 
   await go('#/settings/home');
   await ctx.run(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Banner anzeigen').querySelector('button.switch').click()`);

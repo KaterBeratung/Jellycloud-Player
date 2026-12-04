@@ -119,7 +119,7 @@ module.exports = async (ctx) => {
   // Vorher: Banner markieren, die Reihe "Neu in Filme" ein Stueck verschieben, Platzhalter beobachten
   await reveal(contCard);
   await ctx.run(`(() => { document.querySelector('.home .hero').__mark = 1; document.querySelector('.home .rows [data-row="${latestRow}"] .scroller').scrollTo({ left: 240, behavior: 'instant' }); window.__sk = 0; const mo = new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches('.skeleton, .hero-skeleton, .top10-row.loading') || n.querySelector('.skeleton, .hero-skeleton'))) window.__sk++; }); mo.observe(document.querySelector('.home'), { childList: true, subtree: true }); })()`);
-  const heroPlay = () => ctx.run(`(() => { const s = [...document.querySelectorAll('.home .hero .hero-slide')].find((x) => (x.querySelector('.hero-logo')?.alt ?? x.querySelector('.hero-title')?.textContent) === ${JSON.stringify(aurora.Name)}); return s ? s.querySelector('.hero-actions .btn.primary').textContent.trim() : null; })()`);
+  const heroPlay = () => ctx.run(`(() => { const s = [...document.querySelectorAll('.home .hero .hero-slide')].find((x) => (x.querySelector('.hero-logo')?.alt ?? x.querySelector('.hero-title')?.textContent) === ${JSON.stringify(aurora.Name)}); return s ? s.querySelector('.hero-play').textContent.trim() : null; })()`);
   const heroBefore = await heroPlay();
   const top0 = await ctx.run(`document.querySelector('#view').scrollTop`);
   const left0 = await ctx.run(`document.querySelector('.home .rows [data-row="${latestRow}"] .scroller').scrollLeft`);
@@ -137,7 +137,7 @@ module.exports = async (ctx) => {
 
   // "Abspielen" einer Serie im Banner: ihre naechste Folge (vorher ging die Serie selbst an den Player, der sie nicht abspielen kann)
   const starfallNext = episodeOf(starfall, 1, 4);
-  const clickedSeries = await ctx.run(`(() => { const s = [...document.querySelectorAll('.home .hero .hero-slide')].find((x) => (x.querySelector('.hero-logo')?.alt ?? x.querySelector('.hero-title')?.textContent) === ${JSON.stringify(starfall.Name)}); if (!s) return false; s.querySelector('.hero-actions .btn.primary').click(); return true; })()`);
+  const clickedSeries = await ctx.run(`(() => { const s = [...document.querySelectorAll('.home .hero .hero-slide')].find((x) => (x.querySelector('.hero-logo')?.alt ?? x.querySelector('.hero-title')?.textContent) === ${JSON.stringify(starfall.Name)}); if (!s) return false; s.querySelector('.hero-play').click(); return true; })()`);
   const startedSeries = clickedSeries && (await (async () => { const end = Date.now() + 8000; while (Date.now() < end && ctx.player.cur?.item?.Id !== starfallNext.Id) await ctx.wait(100); return ctx.player.cur?.item?.Id === starfallNext.Id; })());
   check('Banner: "Abspielen" einer Serie startet ihre naechste Folge (S1 E4)', startedSeries, JSON.stringify({ clickedSeries, playing: ctx.player.cur?.item?.Name ?? null }));
   await ctx.player.stop();

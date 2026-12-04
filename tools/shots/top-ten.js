@@ -79,8 +79,8 @@ module.exports = async (ctx) => {
   await ctx.wait(1200);
   const titles0 = await rowTitles();
   check('Ohne Seerr: weder Top 10 noch "Filme im Trend" noch ein Hinweis zum Einrichten; keine Anfrage an Seerr', !titles0.some((x) => /Top 10|Trend/.test(x)) && !(await ctx.run(`!!document.querySelector('.trend-hint, .top10-row')`)) && seerrCalls() === 0, JSON.stringify(titles0));
-  const labels = await ctx.run(`[...document.querySelectorAll('.home .hero-slide .hero-label')].map((x) => x.textContent)`);
-  check('Banner: nur Neues aus der Mediathek, Filme und Serien abwechselnd (6 Folien)', labels.length === 6 && labels[0] === 'Neu in Filme' && labels[1] === 'Neu in Serien' && labels.every((x) => /^Neu in (Filme|Serien)$/.test(x)), JSON.stringify(labels));
+  const labels = await ctx.run(`[...document.querySelectorAll('.home .hero-slide')].map((x) => x.dataset.kind)`);
+  check('Banner: nur Neues aus der Mediathek, Filme und Serien abwechselnd (6 Folien)', labels.length === 6 && labels[0] === 'movies' && labels[1] === 'series' && labels.every((x) => /^(movies|series)$/.test(x)), JSON.stringify(labels));
   await go('#/settings/home', `!!document.querySelector('.home-rows')`);
   const editor0 = await ctx.run(`[...document.querySelectorAll('.home-row')].map((r) => r.dataset.row + (r.classList.contains('locked') ? ':locked' : '') + (r.querySelector('.switch').disabled ? ':disabled' : ''))`);
   check('Editor ohne Seerr: Top 10 und Trend stehen ausgeschaltet und gesperrt da, mit Grund', ['top10Movies', 'top10Series', 'trending'].every((id) => editor0.includes(`${id}:locked:disabled`)) && /nur mit Seerr/.test(await ctx.run(`document.querySelector('.home-rows-note').textContent`)), JSON.stringify(editor0));

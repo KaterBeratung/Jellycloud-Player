@@ -58,6 +58,9 @@ class HomeStore {
         private set
     var slides by mutableStateOf(emptyList<Slide>())
         private set
+    /** Je Serie (Id der Serie) die Folge fuer "Abspielen" einer Serien-Folie im Banner, aus den Reihen der Startseite (`seriesTargets`). */
+    var seriesTargets by mutableStateOf(emptyMap<String, BaseItem>())
+        private set
     var libraries by mutableStateOf(emptyList<Library>())
         private set
     var loadError by mutableStateOf<String?>(null)
@@ -240,6 +243,7 @@ class HomeStore {
             )
         }
         slides = makeSlides(l.libraries, l.results, prefs)
+        seriesTargets = seriesTargets(l.results)
         emptyByChoice = isEmptyPage && !l.serverDown && HomeRows.hiddenRowsHaveContent(all, setup, ::hasContent)
     }
 
@@ -270,11 +274,12 @@ class HomeStore {
         loaded = l.copy(results = results)
         rows = rows.map { r -> r.copy(items = if (r.id == HomeRows.FAVORITES) results[HomeRows.FAVORITES].orEmpty() else r.items.map { if (it.id == id) fresh else it }) }
         slides = slides.map { if (it.item.id == id) it.copy(item = fresh) else it }
+        seriesTargets = seriesTargets(results)
     }
 
     /** Nach dem Profilwechsel nichts vom alten Profil zeigen. */
     fun clear() {
-        rows = emptyList(); slides = emptyList(); libraries = emptyList(); loaded = null; hasLoaded = false; loadError = null; owner = null
+        rows = emptyList(); slides = emptyList(); seriesTargets = emptyMap(); libraries = emptyList(); loaded = null; hasLoaded = false; loadError = null; owner = null
         seerrRows = emptyMap(); myRequests = emptyList(); ranking = null; seerrKey = null
     }
 
@@ -295,16 +300,35 @@ class HomeStore {
             return out
         }
 
-        /** Hoehe des Banners (Apple `bannerHeight`): `screen` ohne Statusleiste und Reiterleiste. */
+        /**
+         * Je Serie die Folge fuer "Abspielen" im Banner (Apple `HomeStore.seriesTargets`, Build 100), aus dem, was die Startseite ohnehin laedt: zuerst
+         * "Als Naechstes" (angefangene Folgen gehoeren bei Jellyfin dazu), sonst die angefangene aus "Weiterschauen". Fehlt eine Serie in beiden, steht
+         * dort "Abspielen", und erst der Tipp sucht ihre Folge. Bis 1.2.45 fragte jede Serien-Folie ihre Folge selbst beim Server, sobald sie ins Bild kam,
+         * und der Knopf wechselte nach der Antwort von "Abspielen" auf "Fortsetzen", waehrend die Folie zu sehen war.
+         */
+        fun seriesTargets(results: Map<String, List<BaseItem>>): Map<String, BaseItem> {
+            val targets = LinkedHashMap<String, BaseItem>()
+            for (episode in results[HomeRows.NEXT_UP].orEmpty() + results[HomeRows.CONTINUE].orEmpty()) {
+                val series = episode.seriesId ?: continue
+                if (episode.isEpisode && series !in targets) targets[series] = episode
+            }
+            return targets
+        }
+
+        /**
+         * Hoehe des Banners (Apple `bannerHeight`, Build 112: "der banner koennte noch etwas weiter nach unten also mehr flaeche"): `screen` ohne
+         * Statusleiste und Reiterleiste. Handy 96 % (hoechstens 940 dp), darunter bleiben 30 dp fuer die Ueberschrift der ersten Reihe; Tablet 80 %
+         * (hoechstens 1040 dp), darunter 80 dp. Bis 1.2.45 Handy 82 % (800, 75), Tablet 62 % (860, 120).
+         */
         fun bannerHeight(screen: Float, tablet: Boolean): Float {
             val reference = if (tablet) 104f else 92f
             if (tablet) {
-                val room = maxOf(600f, screen - reference - 120f)
-                return minOf(maxOf(screen * 0.62f, 600f), 860f, room) + reference
+                val room = maxOf(600f, screen - reference - 80f)
+                return minOf(maxOf(screen * 0.80f, 600f), 1040f, room) + reference
             }
             val floor = minOf(600f, screen - reference - 120f)
-            val room = maxOf(floor, screen - reference - 75f)
-            return minOf(maxOf(screen * 0.82f, floor), 800f, room) + reference
+            val room = maxOf(floor, screen - reference - 30f)
+            return minOf(maxOf(screen * 0.96f, floor), 940f, room) + reference
         }
     }
 }

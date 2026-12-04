@@ -134,7 +134,7 @@ function serveVideo(req, res) {
 // limits: Verbindungsart und Bitratengrenzen wie bei einem echten Server (bit/s): local = Client liegt im LAN (dann gilt keine Grenze),
 // user/server = Fern-Grenze der Benutzer-Richtlinie bzw. serverweit (die des Kontos zuerst), serverForbidden = /System/Configuration nur fuer
 // Administratoren, endpointMissing = /System/Endpoint fehlt, meMissing = /Users/Me scheitert (Grenze nicht lesbar)
-// faults: gestellte Fehler je Art (lists, images): { how: '500'|'invalid'|'empty'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
+// faults: gestellte Fehler je Art (lists, images, favorites):{ how: '500'|'invalid'|'empty'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
 // expired: Sitzung abgelaufen, jede angemeldete Anfrage bekommt 401 bis zur naechsten Anmeldung (POST /__debug/expire)
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
@@ -1668,6 +1668,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { Played: method === 'POST' });
   }
   if ((m = /^\/(?:UserFavoriteItems|Users\/[0-9a-f]+\/FavoriteItems)\/([0-9a-f]+)$/.exec(p))) {
+    const fault = takeFault('favorites');
+    if (fault) return sendFault(fault, req, res);
     if (method === 'POST') state.fav.add(m[1]);
     else state.fav.delete(m[1]);
     return send(res, 200, { IsFavorite: method === 'POST' });

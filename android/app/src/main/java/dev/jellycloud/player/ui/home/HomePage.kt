@@ -2,14 +2,14 @@ package dev.jellycloud.player.ui.home
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,9 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -40,7 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,11 +60,15 @@ import dev.jellycloud.player.design.Motion
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -233,7 +235,7 @@ fun HomePage() {
             else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                     item("hero") {
-                        if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight)
+                        if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets)
                         else Spacer(Modifier.height(if (layout.isTV) dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top else statusTop + 76.dp))
                     }
                     itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
@@ -327,9 +329,13 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
     }
 }
 
-/** Das Banner: Folien zum Wischen, die gezeigte blaettert alle 8 s weiter (nach einer Beruehrung 6 s Pause), Punkte unten rechts. */
+/**
+ * Das Banner (Handy, Tablet): Folien zum Wischen, die gezeigte blaettert alle 8 s weiter (nach einer Beruehrung 6 s Pause). Ohne Punkte (Apple
+ * Build 112: geblaettert wird mit dem Finger). `targets`: je Serie die Folge fuer "Abspielen" (`HomeStore.seriesTargets`). Hinausgescrollt ruht das
+ * Banner von selbst: die Liste gibt die Folie dann ab (kein Weiterblaettern, kein Zoom), zurueck im Bild steht dieselbe Folie da und zoomt von vorn.
+ */
 @Composable
-fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp) {
+fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp, targets: Map<String, BaseItem>) {
     val n = slides.size
     val start = retained("heroStart") { n * 500 }
     val pager = rememberPagerState(initialPage = start) { n * 1000 }
@@ -343,38 +349,28 @@ fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp) {
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(height)
+    Box(Modifier.fillMaxWidth().height(height)
         .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(pass = PointerEventPass.Initial); lastTouch.longValue = System.currentTimeMillis() } }) {
-        val dotsInRow = maxWidth >= 390.dp
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
-            HeroSlideView(slides[page % n], isCurrent = page == pager.currentPage, bottomInset = if (dotsInRow) 30.dp else 62.dp)
-        }
-        if (n > 1) Dots(pager, n, Modifier.align(if (dotsInRow) Alignment.BottomEnd else Alignment.BottomCenter)
-            .padding(end = if (dotsInRow) LocalLayout.current.pad else 0.dp, bottom = if (dotsInRow) 30.dp + 15.dp else 18.dp))
-    }
-}
-
-@Composable
-private fun Dots(pager: PagerState, n: Int, modifier: Modifier) {
-    val current = pager.currentPage % n
-    Row(modifier.semantics { contentDescription = "Folie ${current + 1} von $n" }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (i in 0 until n) {
-            val w by animateDpAsState(if (i == current) 22.dp else 8.dp, dev.jellycloud.player.design.Motion.move(), label = "dot")
-            Box(Modifier.size(w, 8.dp).background(Color.White.copy(alpha = if (i == current) 0.95f else 0.38f), RoundedCornerShape(50)))
+            val slide = slides[page % n]
+            HeroSlideView(slide, isCurrent = page == pager.currentPage, seriesTarget = if (slide.item.isSeries) targets[slide.item.id] else null)
         }
     }
 }
 
-/** Eine Folie: Bild bis an den oberen Rand (die gezeigte zoomt langsam heraus), unten Marke, Logo oder Titel, Angaben, Abspielen, Details. */
+/**
+ * Eine Folie (Apple `HeroSlideView`, iPhone und iPad seit Build 112): Bild bis an den oberen Rand (die gezeigte zoomt langsam heraus), unten mittig
+ * Logo oder Titel, Angaben, "Abspielen" und das Herz. Ein Tipp auf das Banner oeffnet die Seite des Titels (Build 111: "man soll auf den banner klicken
+ * koennen und das i dann weg"); Logo und Angaben lassen ihn durch, die Knoepfe nehmen ihren eigenen. "Neu in ...", Beschreibung und Tags stehen nicht
+ * mehr darin (sie stehen auf der Seite des Titels). "Abspielen" bleibt der gefuellte Hauptknopf von Material 3 (wie auf der Detailseite).
+ */
 @Composable
-private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInset: Dp) {
+private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarget: BaseItem?) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
     val layout = LocalLayout.current
     val nav = LocalNavigator.current
     val play = LocalPlayItem.current
-    val model = LocalAppModel.current
-    val client by model.client.collectAsState()
     val reduced = LocalMotionReduced.current
     val item = slide.item
     val backdrop = remember(item.id) { artwork?.backdrop(item, 1280) }
@@ -384,14 +380,14 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
         if (reduced) return@LaunchedEffect
         if (isCurrent) zoom.animateTo(1f, tween(16_000, easing = LinearEasing)) else zoom.snapTo(ZOOM)
     }
-    // Bei einer Serie: die Folge, die "Abspielen" startet (naechste oder angefangene)
-    val targets = retained("heroTargets") { mutableStateMapOf<String, BaseItem>() }
-    LaunchedEffect(item.id, client) {
-        if (item.isSeries) client?.let { c -> runCatching { c.getNextUp(1, item.id).firstOrNull() }.getOrNull()?.let { targets[item.id] = it } }
-    }
-    val target = if (item.isSeries) targets[item.id] else item
-    // Beschnitten: das vergroesserte Bild einer Nachbarfolie ragte sonst als Streifen in die gezeigte
-    Box(Modifier.fillMaxSize().clipToBounds()) {
+    // Was "Abspielen" startet: Film oder Folge selbst, bei einer Serie ihre Folge aus den Reihen (fehlt sie, sucht sie erst der Tipp)
+    val target = if (item.isSeries) seriesTarget else item
+    val open = { nav.push(Page.Detail(item.id, item.name)) }
+    // Beschnitten: das vergroesserte Bild einer Nachbarfolie ragte sonst als Streifen in die gezeigte. Die ganze Folie oeffnet die Seite des Titels,
+    // ohne Welle ueber dem Bild; fuer TalkBack heisst die Aktion "Details"
+    Box(Modifier.fillMaxSize().clipToBounds()
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Details", role = Role.Button, onClick = open)
+        .testTag("heroSlide")) {
         RemoteImage(backdrop?.url, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, blurHash = backdrop?.blurHash)
         // Oben eine leichte Abdunklung fuer Uhr und Kopfzeile, unten das untere Drittel fuer Text und Knoepfe
         Box(Modifier.fillMaxWidth().height(160.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
@@ -399,24 +395,26 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
             0f to Color.Transparent, 0.56f to Color.Transparent, 0.73f to theme.bg.copy(alpha = 0.34f), 0.89f to theme.bg.copy(alpha = 0.86f), 1f to theme.bg,
         )))
         Column(
-            Modifier.align(Alignment.BottomStart).widthIn(max = if (layout.isTablet) 720.dp else Dp.Unspecified).padding(start = layout.pad, end = layout.pad, bottom = bottomInset),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = layout.pad, end = layout.pad, bottom = HERO_BOTTOM_INSET),
             verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 16f)
-            Text(slide.label, style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White.copy(alpha = 0.85f))
-            LogoTitle(logo?.url, item.name.orEmpty(), width = 270.dp, height = 84.dp) {
-                Text(item.name.orEmpty(), style = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.03).em, shadow = shadow, lineHeight = 38.sp),
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Logos groesser seit Apple Build 111 (iPhone 112 x 340, iPad 150 x 480); unten mittig in ihrem Rahmen, direkt ueber den Angaben
+            LogoTitle(logo?.url, item.name.orEmpty(), width = if (layout.isTablet) 480.dp else 340.dp, height = if (layout.isTablet) 150.dp else 112.dp,
+                alignment = Alignment.BottomCenter) {
+                Text(item.name.orEmpty(), style = TextStyle(fontSize = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.04).em, shadow = shadow, lineHeight = 40.sp,
+                    textAlign = TextAlign.Center), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             }
-            MetaLine(item)
-            item.overview?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, shadow = shadow), color = Color.White.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            Text(heroMeta(item), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White.copy(alpha = 0.85f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (item.isMovie || item.isEpisode || item.isSeries) {
-                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) }, fullWidth = false, icon = JcIcons.Play)
+                    // Tablet: der Hauptknopf ist breiter (Apple: mindestens 200 pt auf dem iPad)
+                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) },
+                        Modifier.then(if (layout.isTablet) Modifier.widthIn(min = 200.dp) else Modifier), fullWidth = false, icon = JcIcons.Play)
                 }
-                TonalIconButton(JcIcons.Info, "Details", { nav.push(Page.Detail(item.id, item.name)) }, iconSize = 21.dp)
+                if (item.isMovie || item.isSeries) HeroFavoriteButton(item)
             }
         }
     }
@@ -424,13 +422,46 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, bottomInse
 
 private const val ZOOM = 1.08f
 
-/** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung, daneben die Tags (so viele, wie Platz haben). */
+/** Abstand der Knoepfe zum unteren Rand des Banners (Apple Build 112: 16 statt 62 pt, ohne die Punkte darunter rueckt die erste Reihe naeher). */
+private val HERO_BOTTOM_INSET = 16.dp
+
+/**
+ * Favorit im Banner (Apple `HeroFavoriteButton`, Build 112): runder Knopf neben "Abspielen" wie der Favorit der Detailseite. Der Stand kommt aus dem
+ * Titel der Folie (keine eigene Abfrage); der Knopf zeigt den neuen Stand sofort und nimmt ihn mit einem Hinweis zurueck, wenn der Server ihn nicht
+ * annimmt. Danach zeigen alle Seiten den neuen Stand (`itemStateChanged`: Reihe "Favoriten", Banner). Ein zweiter Tipp waehrend der Antwort zaehlt nicht.
+ */
 @Composable
-private fun MetaLine(item: BaseItem) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(heroMeta(item), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.85f), maxLines = 1)
-        MediaTagRow(remember(item.id) { MediaTags.cardTags(item) }, limit = 3)
-    }
+private fun HeroFavoriteButton(item: BaseItem) {
+    val model = LocalAppModel.current
+    val client by model.client.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val server = item.userData?.isFavorite == true
+    var favorite by remember(item.id) { androidx.compose.runtime.mutableStateOf(server) }
+    var saving by remember(item.id) { androidx.compose.runtime.mutableStateOf(false) }
+    // Neuer Stand vom Server (die Startseite hat den Titel neu gelesen); waehrend einer Aenderung gilt der gezeigte
+    LaunchedEffect(server) { if (!saving) favorite = server }
+    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
+        val c = client
+        if (!saving && c != null) {
+            val next = !favorite
+            favorite = next
+            saving = true
+            scope.launch {
+                try {
+                    c.setFavorite(item.id, next)
+                    model.itemStateChanged(item.id)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    favorite = !next
+                    android.widget.Toast.makeText(context, "Der Favorit wurde nicht gespeichert. Der Server ist nicht erreichbar.", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    saving = false
+                }
+            }
+        }
+    }, Modifier.testTag("heroFavorite"), selected = favorite)
 }
 
 /** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung (Banner, Kopfbereich auf dem Fernseher). */

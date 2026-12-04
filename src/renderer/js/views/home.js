@@ -2,10 +2,10 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
 import { state, updateSettings, SUPPORTED_COLLECTIONS } from '../state.js';
-import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, titleOf } from '../ui.js';
-import { cardTags } from '../tags.js';
+import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, titleOf, toast } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
-import { playItem, playSeries } from '../actions.js';
+import { playItem, playSeries, itemStateChanged } from '../actions.js';
+import { isTv } from '../tv.js';
 import { refreshGlow } from '../glow.js';
 import { createTrailer } from '../trailer.js';
 import { requestCard } from './request-card.js';
@@ -61,32 +61,105 @@ function loadTrending() {
   return entry.list;
 }
 
+/**
+ * Angaben unter dem Logo (Apple-App HeroSlideView.metaLine, Mac): Jahr, Freigabe, Laufzeit, Staffeln, das erste Genre, Bewertung. Ohne Qualitaets-Tags
+ * (Build 112: "die qualitaets tags sollen auch nicht da sein"; sie stehen auf Karten und Detailseite).
+ */
 function metaLine(item) {
   const bits = [];
   if (item.Type === 'Episode') bits.push(Format.episodeLabel(item));
   else if (item.ProductionYear) bits.push(String(item.ProductionYear));
   if (item.OfficialRating) bits.push(h('span', { class: 'rating-box' }, item.OfficialRating));
   if (item.RunTimeTicks) bits.push(fmtDuration(ticksToSec(item.RunTimeTicks)));
+  if (item.Type === 'Series' && Format.seasonCount(item.ChildCount, getLocale())) bits.push(Format.seasonCount(item.ChildCount, getLocale()));
+  if (item.Genres?.[0]) bits.push(item.Genres[0]);
   if (Format.score(item.CommunityRating)) bits.push(h('span', { class: 'score' }, icon('star', 14), Format.score(item.CommunityRating)));
   return bits;
 }
 
-function heroSlide(entry, first) {
+/**
+ * Je Serie die Folge fuer "Abspielen" im Banner (Apple HomeStore.seriesTargets, Build 100): zuerst "Als Naechstes" (angefangene Folgen gehoeren bei
+ * Jellyfin dazu), sonst die angefangene aus "Weiterschauen". Fehlt eine Serie in beiden, steht dort "Abspielen", und erst der Klick sucht ihre Folge.
+ * Die Folie fragt nichts selbst beim Server.
+ */
+export function seriesTargets(nextUp, resume) {
+  const targets = new Map();
+  for (const ep of [...(nextUp ?? []), ...(resume ?? [])]) {
+    if (ep?.Type === 'Episode' && ep.SeriesId && !targets.has(ep.SeriesId)) targets.set(ep.SeriesId, ep);
+  }
+  return targets;
+}
+
+/** Was "Abspielen" einer Folie startet: Film oder Folge selbst, bei einer Serie ihre Folge aus den Reihen (oder nichts, dann sucht sie erst der Klick). */
+const playTarget = (item, targets) => (item.Type === 'Series' ? targets.get(item.Id) ?? null : item);
+const playLabel = (item, targets) => ((playTarget(item, targets)?.UserData?.PlaybackPositionTicks ?? 0) > 0 ? t('action.resume') : t('action.play'));
+
+/**
+ * Herz im Banner (Apple HeroFavoriteButton, Build 112): Film oder Serie zu den Favoriten. Zeigt den neuen Stand sofort und nimmt ihn mit einem Hinweis
+ * zurueck, wenn der Server ihn nicht annimmt; danach zeigen alle Seiten den neuen Stand (itemStateChanged: Reihe "Favoriten", Karten). Ein zweiter
+ * Klick waehrend der Antwort zaehlt nicht.
+ */
+function heroFavorite(item) {
+  const btn = h('button', { class: 'btn icon glass lg hero-fav', type: 'button', 'data-action': 'favorite' });
+  let saving = false;
+  const paint = (fav) => {
+    const label = fav ? t('action.unfavorite') : t('action.favorite');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('aria-pressed', String(fav));
+    btn.replaceChildren(icon(fav ? 'heart-fill' : 'heart', 22));
+  };
+  paint(!!item.UserData?.IsFavorite);
+  btn.addEventListener('click', async () => {
+    if (saving) return;
+    saving = true;
+    const next = !item.UserData?.IsFavorite;
+    paint(next);
+    btn.classList.remove('pop');
+    void btn.offsetWidth; // Rueckmeldung bei jedem Klick neu (wie der Sprung des Symbols in der Apple-App)
+    btn.classList.add('pop');
+    try {
+      await api.setFavorite(item.Id, next);
+      item.UserData = { ...(item.UserData ?? {}), IsFavorite: next };
+      itemStateChanged(item.Id);
+    } catch {
+      paint(!next);
+      toast(t('toast.favNotSaved'), { type: 'error' });
+    } finally {
+      saving = false;
+    }
+  });
+  return {
+    el: btn,
+    /** Neuer Stand vom Server (Neu laden der Startseite); waehrend einer Aenderung gilt der gezeigte. */
+    sync() {
+      if (!saving) paint(!!item.UserData?.IsFavorite);
+    }
+  };
+}
+
+/**
+ * Eine Folie des Banners (Apple HeroSlideView, Mac): Bild bis an den oberen Rand, unten links Logo (oder Titel), Angaben und die Knoepfe "Abspielen" und
+ * Favorit. Ein Klick auf das Banner oeffnet die Seite des Titels (Build 111: "man soll auf den banner klicken koennen und das i dann weg"); Logo und
+ * Angaben lassen den Klick durch, die Knoepfe nehmen ihren eigenen. "Neu in ...", Beschreibung und Tags stehen nicht mehr darin (Build 112), sie stehen
+ * auf der Seite des Titels. Fernseher (Fernbedienung, kein Zeiger): wie bisher mit "Neu in ...", Beschreibung und dem Knopf "Details".
+ */
+function heroSlide(entry, first, targets) {
   const { item, kind } = entry;
+  const tv = isTv();
   const bd = backdropOf(item, 1920) ?? landscapeOf(item, 1280);
   const logo = logoOf(item, 640);
-  const label = kind === 'series' ? t('home.newSeries') : t('home.newMovies');
-  const hasProgress = (item.UserData?.PlaybackPositionTicks ?? 0) > 0;
-  const playText = h('span', null, hasProgress ? t('action.resume') : t('action.play'));
+  const playText = h('span', null, playLabel(item, targets));
 
   const slide = h('article', { class: 'hero-slide' });
   slide._playText = playText; // "Fortsetzen" bzw. "Abspielen", folgt dem Stand (createHero refresh)
   slide._hash = bd?.hash ?? null; // Hintergrundton der Seite (ambient.js)
   const bg = lazyImage(bd, { cls: 'hero-bg', eager: first });
   slide.append(bg, h('div', { class: 'hero-shade' }));
+  if (!tv) slide.append(h('a', { class: 'hero-link', href: itemHref(item), 'aria-label': `${t('action.details')}: ${titleOf(item)}` }));
 
   const content = h('div', { class: 'hero-content' });
-  content.append(h('span', { class: 'hero-label' }, label));
+  if (tv) content.append(h('span', { class: 'hero-label' }, kind === 'series' ? t('home.newSeries') : t('home.newMovies')));
   if (logo) {
     const l = h('img', { class: 'hero-logo', alt: titleOf(item), decoding: 'async', src: logo.url });
     l.addEventListener('error', () => {
@@ -96,30 +169,36 @@ function heroSlide(entry, first) {
   } else {
     content.append(h('h1', { class: 'hero-title' }, titleOf(item)));
   }
-  const meta = h('div', { class: 'hero-meta' }, metaLine(item).map((b) => (typeof b === 'string' ? h('span', null, b) : b)));
-  const tags = cardTags(item, { max: 3 }); // Banner: bis zu drei (4K, HDR, Premium-Ton, HD)
-  if (tags) meta.append(tags);
-  content.append(meta);
-  if (item.Overview) content.append(h('p', { class: 'hero-overview' }, item.Overview));
-  content.append(
-    h(
-      'div',
-      { class: 'hero-actions' },
+  content.append(h('div', { class: 'hero-meta' }, metaLine(item).map((b) => (typeof b === 'string' ? h('span', null, b) : b))));
+  if (tv && item.Overview) content.append(h('p', { class: 'hero-overview' }, item.Overview));
+  const actions = h('div', { class: 'hero-actions' });
+  if (['Movie', 'Episode', 'Series', 'Video'].includes(item.Type)) {
+    actions.append(
       h(
         'button',
         {
-          class: 'btn primary lg',
+          // Glas wie die anderen Knoepfe (Build 112: "Abspielen" im Banner ist die Glas-Kapsel des Systems wie auf der Detailseite); Fernseher: weiss wie bisher
+          class: tv ? 'btn primary lg' : 'btn glass lg hero-play',
           type: 'button',
-          // Eine Serie startet ihre naechste Folge, sonst die erste der ersten richtigen Staffel (wie die Apple-App; vorher ging die Serie selbst an den
-          // Player, der sie nicht abspielen kann)
-          onclick: () => (item.Type === 'Series' ? playSeries(item) : playItem({ itemId: item.Id, resume: true }))
+          'data-action': 'play',
+          // Eine Serie startet ihre Folge aus den Reihen; fehlt sie dort, sucht erst der Klick die naechste (die erste der ersten richtigen Staffel)
+          onclick: () => {
+            const target = playTarget(item, targets);
+            return target ? playItem({ itemId: target.Id, resume: true }) : playSeries(item);
+          }
         },
         icon('play', 20),
         playText
-      ),
-      h('a', { class: 'btn glass lg', href: itemHref(item) }, icon('info', 20), h('span', null, t('action.details')))
-    )
-  );
+      )
+    );
+  }
+  if (!tv && (item.Type === 'Movie' || item.Type === 'Series')) {
+    const fav = heroFavorite(item);
+    slide._fav = fav;
+    actions.append(fav.el);
+  }
+  if (tv) actions.append(h('a', { class: 'btn glass lg', href: itemHref(item) }, icon('info', 20), h('span', null, t('action.details'))));
+  content.append(actions);
   slide.append(content);
   return slide;
 }
@@ -127,16 +206,24 @@ function heroSlide(entry, first) {
 /**
  * Hero-Banner mit automatischem Wechsel. Mit `trailers` (die Trailer-Einstellungen) spielt die aktive Folie ihren Trailer im Hintergrund ab (wie auf der
  * Detailseite): das Banner bleibt dann stehen, bis der Trailer zu Ende ist, und geht danach weiter. Laesst er sich nicht abspielen, gilt wieder die normale Zeit.
+ * `targets`: je Serie die Folge fuer "Abspielen" (seriesTargets). Ganz hinausgescrollt ruht das Banner (Apple Build 107, HeroBanner.onScreen): kein
+ * Wechsel, kein Trailer, das Bild steht still in seiner Ruhelage; zurueck im Bild beginnt die gezeigte Folie von vorn.
  */
-function createHero(entries, { autoplay, onActive, trailers = null }) {
+function createHero(entries, { autoplay, onActive, trailers = null, targets: initialTargets = new Map() }) {
   const el = h('section', { class: 'hero', 'aria-roledescription': 'carousel' });
-  const slides = entries.map((e, i) => heroSlide(e, i === 0));
-  const dots = h('div', { class: 'hero-dots' });
+  const targets = new Map(initialTargets); // dieselbe Map fuer alle Folien: refresh setzt den neuen Stand ein
+  const slides = entries.map((e, i) => {
+    const s = heroSlide(e, i === 0, targets);
+    s.dataset.kind = e.kind; // Neues aus Filme oder Serien (ohne sichtbare Zeile "Neu in ...")
+    return s;
+  });
+  const dots = h('div', { class: 'hero-dots', role: 'group', 'aria-label': t('home.heroPages') });
   let index = 0;
   let timer = null;
   let hovering = false;
   let destroyed = false;
   let paused = false; // die Startseite ist gerade nicht zu sehen (im Speicher des Routers): kein Wechsel, kein Trailer
+  let away = false; // das Banner ist ganz aus dem Bild gescrollt (ruht)
   let trailer = null; // Trailer der aktiven Folie
   let hold = false; // ein Trailer startet oder laeuft: nicht von selbst weiterschalten
   const videoIds = new Map(); // Folie -> YouTube-ID (aus dem vollstaendigen Eintrag, bei Folgen von der Serie), jeweils nur einmal geholt
@@ -160,7 +247,7 @@ function createHero(entries, { autoplay, onActive, trailers = null }) {
 
   async function startTrailer(i) {
     const id = await videoIdOf(i);
-    if (destroyed || paused || index !== i || trailer) return; // inzwischen weitergeschaltet (go hat den Halt fuer die neue Folie gesetzt), pausiert oder weg
+    if (destroyed || paused || away || index !== i || trailer) return; // inzwischen weitergeschaltet (go hat den Halt fuer die neue Folie gesetzt), pausiert oder weg
     if (!id) {
       hold = false;
       schedule();
@@ -190,22 +277,25 @@ function createHero(entries, { autoplay, onActive, trailers = null }) {
   }
 
   const dotEls = entries.map((_, i) => {
-    const d = h('button', { class: 'dot', type: 'button', 'aria-label': `${i + 1}`, onclick: () => go(i, true) }, h('i'));
+    const d = h('button', { class: 'dot', type: 'button', 'aria-label': t('home.heroPage', { n: i + 1, count: entries.length }), onclick: () => go(i, true) }, h('i'));
     dots.append(d);
     return d;
   });
-  el.append(...slides, dots);
+  // Die Punkte nur mit mehr als einer Folie (Apple HeroBanner: rechts in der Reihe der Knoepfe)
+  el.append(...slides);
+  if (slides.length > 1) el.append(dots);
 
   function schedule() {
     clearTimeout(timer);
-    dotEls.forEach((d, i) => d.classList.toggle('run', i === index && autoplay && slides.length > 1 && !hovering && !hold));
-    if (!autoplay || slides.length < 2 || hovering || hold) return;
+    const runs = autoplay && slides.length > 1 && !hovering && !hold && !away;
+    dotEls.forEach((d, i) => d.classList.toggle('run', i === index && runs));
+    if (!runs) return;
     timer = setTimeout(() => go((index + 1) % slides.length), HERO_MS);
   }
   function go(i, manual = false) {
     stopTrailer();
     index = i;
-    const again = !!trailers && !played.has(i); // ein schon gespielter Trailer laeuft in diesem Besuch nicht noch einmal
+    const again = !!trailers && !played.has(i) && !away; // ein schon gespielter Trailer laeuft in diesem Besuch nicht noch einmal
     hold = again; // bis sich zeigt, ob die Folie einen Trailer hat und ob er laeuft
     if (again) startTrailer(i);
     slides.forEach((s, k) => {
@@ -233,16 +323,42 @@ function createHero(entries, { autoplay, onActive, trailers = null }) {
     schedule();
   });
   go(0);
+
+  // Ganz hinausgescrollt ruht das Banner (Apple Build 107: bis dahin blaetterte und zoomte es unsichtbar weiter, und die Grafik setzte die ganze Zeit
+  // Bilder zusammen); zurueck im Bild beginnt die gezeigte Folie von vorn (Bild, Trailer, Zeit bis zur naechsten). Beobachtet ab dem naechsten Bild,
+  // wenn das Banner in der Seite steht (vorher meldete der Beobachter es als unsichtbar)
+  const watcher = new IntersectionObserver((list) => {
+    const seen = list[list.length - 1].isIntersecting;
+    if (destroyed || seen === !away) return;
+    away = !seen;
+    el.classList.toggle('resting', away);
+    if (away) {
+      stopTrailer();
+      schedule();
+    } else if (!paused) {
+      go(index);
+    }
+  });
+  requestAnimationFrame(() => {
+    if (!destroyed) watcher.observe(el);
+  });
   return {
     el,
-    /** Neuer Stand der Eintraege (Neu laden nach einer Aenderung): nur die Beschriftung von Abspielen/Fortsetzen, das Banner selbst bleibt (Folie, Trailer). */
-    refresh(byId) {
+    /**
+     * Neuer Stand der Eintraege (Neu laden nach einer Aenderung): nur die Beschriftung von Abspielen/Fortsetzen (mit den Folgen der Serien aus den neuen
+     * Reihen) und das Herz; das Banner selbst bleibt (Folie, Trailer).
+     */
+    refresh(byId, nextTargets) {
+      if (nextTargets) {
+        targets.clear();
+        for (const [k, v] of nextTargets) targets.set(k, v);
+      }
       entries.forEach((e, i) => {
         const fresh = byId.get(e.item.Id);
-        if (!fresh) return;
-        e.item.UserData = fresh.UserData;
-        const text = (fresh.UserData?.PlaybackPositionTicks ?? 0) > 0 ? t('action.resume') : t('action.play');
+        if (fresh) e.item.UserData = fresh.UserData;
+        const text = playLabel(e.item, targets);
         if (slides[i]._playText.textContent !== text) slides[i]._playText.textContent = text;
+        slides[i]._fav?.sync();
       });
     },
     /** Die Startseite verschwindet aus dem Bild, bleibt aber im Speicher: Trailer beenden, nicht weiterschalten. */
@@ -259,6 +375,7 @@ function createHero(entries, { autoplay, onActive, trailers = null }) {
     },
     destroy() {
       destroyed = true;
+      watcher.disconnect();
       stopTrailer();
     }
   };
@@ -427,8 +544,8 @@ export function homeView() {
       }
     }
     if (soft) {
-      // Neu laden nach einer Aenderung: das Banner bleibt stehen, nur "Fortsetzen"/"Abspielen" folgt dem neuen Stand
-      hero?.refresh(new Map(latestPerLib.flatMap((l) => l.items).map((i) => [i.Id, i])));
+      // Neu laden nach einer Aenderung: das Banner bleibt stehen, nur "Fortsetzen"/"Abspielen" und das Herz folgen dem neuen Stand
+      hero?.refresh(new Map(latestPerLib.flatMap((l) => l.items).map((i) => [i.Id, i])), seriesTargets(nextUp, resume));
     } else if (!cfg.hero) {
       /* Banner ausgeschaltet: kein Platzhalter, die Reihen beginnen unter der Kopfleiste (.home.no-hero) */
     } else if (entries.length) {
@@ -436,7 +553,8 @@ export function homeView() {
       hero = createHero(entries, {
         autoplay: state.settings.appearance.heroAutoplay,
         // Trailer im Banner: Einstellungen "Trailer automatisch abspielen" und "Auch auf der Startseite"; ohne Netz gar nicht erst versuchen (sonst wartete jede Folie auf den Zeitablauf)
-        trailers: tr.autoplay && tr.home !== false && navigator.onLine !== false ? tr : null
+        trailers: tr.autoplay && tr.home !== false && navigator.onLine !== false ? tr : null,
+        targets: seriesTargets(nextUp, resume)
       });
       heroHost.append(hero.el);
       if (away) hero.pause(); // schon wieder weg, bevor die Daten da waren: nichts starten

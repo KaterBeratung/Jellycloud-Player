@@ -1,6 +1,12 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -72,6 +78,50 @@ class HomeTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-anpassen.png")
     }
 
+
+    /** Index des Knotens mit `tag`, der ganz im Bild steht (das Banner legt die Nachbarfolien links und rechts daneben). */
+    private fun shownIndex(tag: String): Int {
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        return screen.onAllNodesWithTag(tag).fetchSemanticsNodes().indexOfFirst { val b = it.boundsInRoot; b.width > 0f && b.left >= -1f && b.right <= width + 1f }
+    }
+
+    private fun filledHearts() = screen.onAllNodes(hasTestTag("heroFavorite") and hasContentDescription("Favorit entfernen")).fetchSemanticsNodes().size
+
+    /**
+     * Banner seit Apple Build 111/112 (P2): kein Knopf "Details", das Herz neben "Abspielen" setzt den Favoriten sofort und beim Server, ein Tipp auf
+     * die Folie oeffnet die Seite des Titels. Bildaufnahme start-banner.png.
+     */
+    @Test fun banner() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        screen.waitUntil(20_000) { shownIndex("heroFavorite") >= 0 }
+        Thread.sleep(1500)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-banner.png")
+        assertTrue("kein Details-Knopf", screen.onAllNodes(hasText("Details") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+
+        val c = model().client.value!!
+        val before = runBlocking { c.getFavorites(200).map { it.id }.toSet() }
+        val filled = filledHearts()
+        screen.onAllNodesWithTag("heroFavorite")[shownIndex("heroFavorite")].performClick()
+        // Sofort gefuellt, dann beim Server
+        screen.waitUntil(5_000) { filledHearts() > filled }
+        var added = emptySet<String>()
+        screen.waitUntil(10_000) { added = runBlocking { c.getFavorites(200).map { it.id }.toSet() } - before; added.size == 1 }
+        // Noch einmal: der Favorit geht wieder heraus, beim Knopf und beim Server
+        Thread.sleep(800)
+        screen.waitForIdle()
+        val heart = screen.onAllNodesWithTag("heroFavorite")[shownIndex("heroFavorite")]
+        heart.assert(hasContentDescription("Favorit entfernen"))
+        heart.performClick()
+        screen.waitUntil(5_000) { filledHearts() == filled }
+        screen.waitUntil(10_000) { runBlocking { c.getFavorites(200).map { it.id }.toSet() } == before }
+
+        // Die ganze Folie oeffnet die Seite des Titels
+        screen.onAllNodesWithTag("heroSlide")[shownIndex("heroSlide")].performClick()
+        screen.waitUntil(10_000) { screen.onAllNodes(hasContentDescription("Zurück")).fetchSemanticsNodes().isNotEmpty() }
+    }
 
     @Test fun ladenOrdnenUndEinzelnErsetzen() = runBlocking {
         val probe = JellyfinClient.probe(mock)

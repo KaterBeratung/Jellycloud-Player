@@ -446,6 +446,8 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .hero-bg { position: absolute; inset: 0; }
 .hero-bg img { object-position: center 24%; transform-origin: 72% 38%; }
 .hero-slide.active .hero-bg img { animation: kenburns 18s ease-out both; }
+/* Hinausgescrollt ruht das Banner (home.js): das Bild steht still; zurueck im Bild zoomt es von vorn */
+.hero.resting .hero-slide.active .hero-bg img { animation: none; }
 /* Das Bild zoomt langsam heraus (Apple-App Build 95, DriftingPicture: "man sieht mehr vom Bild"): es steht vergroessert und geht fast auf seine Groesse;
    die letzten 2 % bleiben, damit an keinem Rand eine Kante der Bildflaeche zu sehen ist (Haarlinie am Banner) */
 @keyframes kenburns { from { transform: scale(1.1) translate3d(-1%, -0.7%, 0); } to { transform: scale(1.02); } }
@@ -1031,12 +1033,19 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .arrow.left { left: max(6px, calc(var(--pad) / 2 - 22px)); }
 .arrow.right { right: max(6px, calc(var(--pad) / 2 - 22px)); }
 
-/* Hero: hoeher, Inhalt unten links, Verlauf von unten statt dunkler Wand von links, Seitenpunkte unten mittig in einer Glaskapsel */
-/* ganze 4-px-Schritte: die Unterkante liegt bei 100 bis 200 % Skalierung auf einem Bildpunkt (keine halbe Zeile mit Bildfarben). Seit 1.2.32 hoechstens 940 statt
-   860 px (Build 98 der Apple-App: "der banner ... soll mehr flaeche einnehmen", Mac 860 statt 780 pt): groessere Bildschirme bekommen mehr Banner; bis 1068 px
-   Fensterhoehe bestimmen weiter die 88 % (darunter bleibt die Ueberschrift der ersten Reihe zu sehen). Fernseher unveraendert (wie Apple TV). */
-.hero { height: round(down, min(88vh, 940px), 4px); min-height: 520px; }
-:root[data-form='tv'] .hero { height: round(down, min(88vh, 860px), 4px); }
+/* Hero: hoeher, Inhalt unten links, Verlauf von unten statt dunkler Wand von links, Seitenpunkte rechts in der Reihe der Knoepfe in einer Glaskapsel */
+/* ganze 4-px-Schritte: die Unterkante liegt bei 100 bis 200 % Skalierung auf einem Bildpunkt (keine halbe Zeile mit Bildfarben). Hoehe wie am Mac seit Build 112
+   der Apple-App (HomeView.bannerHeight: "der banner koennte noch etwas weiter nach unten also mehr flaeche"): 80 % der Fensterhoehe und der fruehere Abstand
+   zum oberen Rand (104), hoechstens 1040 + 104 px; darunter bleiben mindestens 80 px fuer die Ueberschrift der ersten Reihe. Bis 1.2.45 88 %, hoechstens 940 px.
+   Fernseher unveraendert (wie Apple TV). */
+.hero { --hero-b: 60px; height: round(down, max(520px, min(80vh + 104px, 1144px, 100vh - 80px)), 4px); min-height: 520px; }
+:root[data-form='tv'] .hero { --hero-b: 118px; height: round(down, min(88vh, 860px), 4px); }
+/* Ein Klick auf das Banner oeffnet die Seite des Titels (Apple Build 111): die Flaeche liegt ueber Bild und Abdunklung, unter Text und Knoepfen; Logo und
+   Angaben lassen den Klick durch, die Knoepfe nehmen ihren eigenen */
+.hero-link { position: absolute; inset: 0; z-index: 1; }
+.hero-link:focus-visible { outline-offset: -6px; border-radius: 12px; }
+.hero-link ~ .hero-content { z-index: 2; pointer-events: none; }
+.hero-link ~ .hero-content .hero-actions { pointer-events: auto; }
 /* Wie bei der Detailseite aus registrierten Zahlen, damit die Abdunklung ueber einem laufenden Trailer weich nachlaesst (Streifen links, Schleier oben und unten) */
 @property --hs-l { syntax: '<percentage>'; inherits: false; initial-value: 62%; }
 @property --hs-m { syntax: '<percentage>'; inherits: false; initial-value: 30%; }
@@ -1049,24 +1058,34 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 /* Im Banner bleibt alles stehen (Titel, Angaben, Beschreibung, Knoepfe), nur ein staerkerer Textschatten haelt sie ueber hellen Szenen lesbar. */
 .hero-slide.has-trailer .hero-bg img { animation-play-state: paused; } /* das Bild darunter muss nicht weiter zoomen (spart Grafikarbeit) */
 .hero-slide.has-trailer .hero-content { text-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 2px 22px rgb(0 0 0 / 0.7); }
-.hero-content { bottom: 118px; width: min(720px, 62%); gap: 16px; }
+/* Knoepfe 30 pt ueber der Unterkante wie am Mac (HeroSlideView.bottomInset); die Reihen ragen 40 px in den Fuss des Banners, ihre erste Ueberschrift steht so
+   rund 52 px unter den Knoepfen (Mac: 30 + 22) */
+.hero-content { bottom: var(--hero-b); width: min(720px, 62%); gap: 16px; }
 .hero-label { height: auto; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; font: 600 15px var(--font); letter-spacing: 0; text-transform: none; color: rgb(255 255 255 / 0.72); }
 .hero-title { font: 700 clamp(40px, 5.2vw, 76px)/1 var(--font-display); letter-spacing: -0.04em; }
-.hero-logo { max-height: 170px; }
+/* Logos groesser seit Build 111 (Mac 150 x 480 pt); sie sind auf ihre sichtbaren Pixel zugeschnitten (1.2.45) und stehen links unten */
+.hero-logo { max-width: min(480px, 100%); max-height: 150px; }
 .hero-meta { font-weight: 600; color: rgb(255 255 255 / 0.85); gap: 6px 12px; }
 .hero-overview { font-size: 16px; line-height: 1.5; max-width: 56ch; -webkit-line-clamp: 2; }
-.hero-actions { margin-top: 8px; }
-.hero-dots { left: 50%; right: auto; bottom: 52px; transform: translateX(-50%); gap: 8px; padding: 9px 12px; border-radius: 999px; background: rgb(255 255 255 / 0.12); border: 1px solid rgb(255 255 255 / 0.2); backdrop-filter: blur(24px) saturate(1.8); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35); }
-.dot { width: 8px; height: 8px; }
-.dot.on { width: 30px; }
+.hero-actions { margin-top: 8px; align-items: center; }
+/* Herz: das Symbol springt kurz bei jedem Klick (wie das Symbol der Apple-App) */
+.hero-fav.pop svg { animation: fav-pop calc(420ms * var(--dur)) var(--ease); }
+@keyframes fav-pop { 40% { transform: scale(1.22); } }
+/* Punkte wie am Mac (HeroDots): rechts in der Reihe der Knoepfe, mittig zu ihnen, in einer Glaskapsel; die gezeigte Folie breit, darin der Zeitbalken bis zur
+   naechsten */
+.hero-dots { left: auto; right: var(--pad); bottom: calc(var(--hero-b) + (var(--control-h) - 25px) / 2); transform: none; gap: 7px; padding: 2px 12px; border-radius: 999px; background: rgb(255 255 255 / 0.12); border: 1px solid rgb(255 255 255 / 0.2); backdrop-filter: blur(24px) saturate(1.8); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35); }
+.hero-dots .dot { width: 7px; height: 7px; margin: 6px 0; background: rgb(255 255 255 / 0.45); }
+.hero-dots .dot:hover { background: rgb(255 255 255 / 0.7); }
+.hero-dots .dot.on { width: 22px; background: rgb(255 255 255 / 0.45); }
+.hero-dots .dot i { background: rgb(255 255 255 / 0.95); }
+:root[data-form='tv'] .hero-dots { left: 50%; right: auto; bottom: 52px; transform: translateX(-50%); }
 @media (max-height: 800px) {
   .hero-title { font-size: clamp(34px, 4.4vw, 56px); }
   .hero-logo { max-height: 120px; }
-  .hero-content { bottom: 104px; gap: 12px; }
+  .hero-content { gap: 12px; }
 }
 @media (max-height: 700px) {
   .hero-logo { max-height: 88px; }
-  .hero-content { bottom: 96px; }
 }
 
 /* Helle Akzentfarbe (Standard Silberweiss): der Reglerkopf bekommt einen feinen Rand, damit er auf der hellen Flaeche sichtbar bleibt. Der Schalter braucht das nicht mehr:
@@ -1077,6 +1096,9 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .lib-title h1, .page-title { font-weight: 700; letter-spacing: -0.032em; }
 .detail-title { font-weight: 700; letter-spacing: -0.038em; }
 .btn.lg { padding: 0 26px; font-size: 16px; font-weight: 650; }
+/* Runde Knoepfe neben grossen (Herz im Banner, Gesehen/Favorit/Mehr der Detailseite, Ton des Trailers) bleiben Kreise (Apple glassIcon, 46 pt): bis 1.2.45 gab
+   ihnen der Innenabstand von .lg 53 x 46 px */
+.btn.icon.lg { padding: 0; }
 
 /* ==========================================================================
    Trailer im Hintergrund der Detailseite (trailer.js)
@@ -1604,7 +1626,8 @@ html[data-compact='on'] .hero-content { left: var(--pad); right: var(--pad); wid
 html[data-compact='on'] .hero-title { font-size: clamp(30px, 9.5vw, 42px); }
 html[data-compact='on'] .hero-logo { max-width: 80%; max-height: 84px; }
 html[data-compact='on'] .hero-overview { font-size: 14px; -webkit-line-clamp: 3; }
-html[data-compact='on'] .hero-dots { bottom: 28px; }
+/* Schmal (Kompaktansicht ohne Wischen): die Punkte bleiben mittig unter den Knoepfen, ueber sie wechselt man die Folie */
+html[data-compact='on'] .hero-dots { left: 50%; right: auto; transform: translateX(-50%); bottom: 28px; }
 html[data-compact='on'] .home .rows { margin-top: -20px; }
 html[data-compact='on'] .row { margin-top: 22px; }
 html[data-compact='on'] .row-head h2 { font-size: 20px; }

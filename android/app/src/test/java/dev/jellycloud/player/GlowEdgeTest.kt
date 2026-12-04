@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -66,7 +67,8 @@ class GlowEdgeTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        waitText("Neu in")
+        // Startseite geladen: das Banner steht (seit 1.2.46 ohne "Neu in ..."), auf dem Fernseher der Kopfbereich
+        screen.waitUntil(20_000) { screen.onAllNodes(hasTestTag("heroSlide") or hasTestTag("tvSpotlight")).fetchSemanticsNodes().isNotEmpty() }
         settle(1200)
     }
 

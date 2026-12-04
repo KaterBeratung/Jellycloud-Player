@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -70,13 +71,13 @@ class ShellTest {
             signIn()
             screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performClick()
             waitText("Profil hinzufügen")
-            // Zeichen fuer "geladen": "Neu in ..." (Banner, Reihen) gibt es mit jeder Mediathek, anders als "Weiterschauen", das andere Tests der
-            // Reihe leeren koennen
-            assertTrue("Startseite laedt noch", screen.onAllNodesWithText("Neu in", substring = true).fetchSemanticsNodes().isEmpty())
+            // Zeichen fuer "geladen": das Banner (Neues mit Hintergrundbild gibt es mit jeder Mediathek des Testservers), anders als
+            // "Weiterschauen", das andere Tests der Reihe leeren koennen; "Neu in ..." steht seit 1.2.46 nicht mehr im Banner
+            assertTrue("Startseite laedt noch", screen.onAllNodesWithTag("heroSlide").fetchSemanticsNodes().isEmpty())
         } finally {
             debug("delay?lists=0")
         }
-        waitText("Neu in")
+        screen.waitUntil(20_000) { screen.onAllNodesWithTag("heroSlide").fetchSemanticsNodes().isNotEmpty() }
         screen.mainClock.advanceTimeBy(600)
         screen.waitForIdle()
         assertTrue("Profilmenue nach dem Laden noch offen", screen.onAllNodesWithText("Profil hinzufügen").fetchSemanticsNodes().isNotEmpty())

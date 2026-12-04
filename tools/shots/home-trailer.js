@@ -57,9 +57,11 @@ module.exports = async (ctx) => {
   await configure({ autoplay: false });
   await home();
   await ctx.wait(1500);
-  const labels = await ctx.run(`[...document.querySelectorAll('.hero-slide .hero-label')].map((l) => l.textContent.trim())`);
+  // Seit 1.2.46 (Apple Build 112) ohne sichtbare Zeile "Neu in ...": woher die Folie kommt, steht in data-kind
+  const labels = await ctx.run(`[...document.querySelectorAll('.hero-slide')].map((s) => s.dataset.kind)`);
   check('Banner: sechs Folien', labels.length === 6, String(labels.length));
-  check('Banner: alle Folien sind Neuzugaenge, Filme und Serien abwechselnd ("Neu in Filme", "Neu in Serien" wie die Apple-App), nicht Weiterschauen oder Als Naechstes', labels.length > 0 && labels.every((l, i) => l === (i % 2 ? 'Neu in Serien' : 'Neu in Filme')), JSON.stringify(labels));
+  check('Banner: alle Folien sind Neuzugaenge, Filme und Serien abwechselnd (wie die Apple-App), nicht Weiterschauen oder Als Naechstes', labels.length > 0 && labels.every((l, i) => l === (i % 2 ? 'series' : 'movies')), JSON.stringify(labels));
+  check('Banner (Build 112): kein "Neu in ...", keine Beschreibung, keine Tags, kein Knopf "Details"', await ctx.run(`!document.querySelector('.hero .hero-label, .hero .hero-overview, .hero .hero-tags, .hero .tag, .hero-actions a.btn')`));
   const titles = await ctx.run(`[...document.querySelectorAll('.hero-slide')].map((s) => s.querySelector('.hero-title')?.textContent.trim() ?? s.querySelector('.hero-logo')?.alt ?? '')`);
   check(`Banner: die neuesten Titel, Filme und Serien abwechselnd (${movies[0].Name}, ${shows[0].Name}, ${movies[1].Name}, ${shows[1].Name} ...)`, titles[0] === movies[0].Name && titles[1] === shows[0].Name && titles[2] === movies[1].Name && titles[3] === shows[1].Name, JSON.stringify(titles));
   const kinds = await ctx.run(`[...document.querySelectorAll('.hero-slide')].map((s) => s.querySelector('.hero-logo') ? 'logo' : s.querySelector('.hero-title') ? 'text' : '?')`);
@@ -84,7 +86,7 @@ module.exports = async (ctx) => {
   check('Trailer laeuft und blendet sich ueber das Bild ein', await waitFor(`!!document.querySelector('.hero-slide.active .trailer.on')`, 40000));
   const tOn = Date.now();
   check('Banner: Zoom gegen schwarze Balken (sichtbare Hoehe hoechstens 74 % der Bildhoehe) und harte Beschneidung der Trailer-Ebene am Banner', await ctx.run(`(() => { const f = document.querySelector('.hero-slide.active .trailer iframe').getBoundingClientRect(); const l = document.querySelector('.hero-slide.active .trailer').getBoundingClientRect(); const s = getComputedStyle(document.querySelector('.hero-slide.active .trailer')); const hs = getComputedStyle(document.querySelector('.hero')); return l.height / f.height <= 0.745 && s.clipPath !== 'none' && hs.clipPath !== 'none' && f.bottom > l.bottom && f.top < l.top; })()`));
-  check('Ton-Knopf in der Knopfleiste des Banners (neben Abspielen und Details)', await waitFor(`!!document.querySelector('.hero-slide.active .hero-actions .trailer-ctl button')`, 3000));
+  check('Ton-Knopf in der Knopfleiste des Banners (neben Abspielen und dem Herz)',await waitFor(`!!document.querySelector('.hero-slide.active .hero-actions .trailer-ctl button')`, 3000));
   check('Standard-Lautstaerke 10 %: die Einbettung meldet sie', await waitFor(`window.__vol?.volume === 10`, 5000), JSON.stringify(await ctx.run('window.__vol')));
   check('Trailer-Einstellungen: Standard Start sofort (0 s), Lautstaerke 10 %', ctx.config.settings.trailer.delaySec === 0 && ctx.config.settings.trailer.volume === 10, JSON.stringify(ctx.config.settings.trailer));
   await ctx.wait(1400); // die Abdunklung blendet in 0,9 s ab
@@ -115,10 +117,10 @@ module.exports = async (ctx) => {
   check('Trailer im Banner laeuft (Text ausblenden nach 5 s eingestellt)', await waitFor(`!!document.querySelector('.hero-slide.active .trailer.on')`, 40000));
   await ctx.wait(9500); // laenger als die 5 s: auf der Detailseite waere der Text jetzt weg
   const shown = {};
-  for (const [name, sel] of [['Label', '.hero-slide.active .hero-label'], ['Titel/Logo', '.hero-slide.active .hero-title, .hero-slide.active .hero-logo'], ['Angaben', '.hero-slide.active .hero-meta'], ['Beschreibung', '.hero-slide.active .hero-overview'], ['Abspielen', '.hero-slide.active .hero-actions .btn.primary'], ['Details', '.hero-slide.active .hero-actions .btn.glass'], ['Ton-Knopf', '.hero-slide.active .trailer-ctl button'], ['Punkte', '.hero-dots']]) shown[name] = await eff(sel);
-  check('Banner: auch nach 9 s ohne Bedienung bleibt alles voll sichtbar (Label, Titel/Logo, Angaben, Beschreibung, Knoepfe, Ton-Knopf, Punkte)', Object.values(shown).every((v) => v === 1), JSON.stringify(shown));
+  for (const [name, sel] of [['Titel/Logo', '.hero-slide.active .hero-title, .hero-slide.active .hero-logo'], ['Angaben', '.hero-slide.active .hero-meta'], ['Abspielen', '.hero-slide.active .hero-play'], ['Herz', '.hero-slide.active .hero-fav'], ['Ton-Knopf', '.hero-slide.active .trailer-ctl button'], ['Punkte', '.hero-dots']]) shown[name] = await eff(sel);
+  check('Banner: auch nach 9 s ohne Bedienung bleibt alles voll sichtbar (Titel/Logo, Angaben, Knoepfe, Ton-Knopf, Punkte)', Object.values(shown).every((v) => v === 1), JSON.stringify(shown));
   check('Banner: es gibt keinen "freien Blick" (kein tr-focus, die Abdunklung bleibt bei der Trailer-Stufe)', await ctx.run(`!document.querySelector('.tr-focus')`) && (await shadeVar('--hs-l')) === '36%', await shadeVar('--hs-l'));
-  check('Banner: die Knoepfe lassen sich bedienen (kein pointer-events: none)', await ctx.run(`(() => { const r = document.querySelector('.hero-slide.active .hero-actions .btn.primary').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.btn.primary'); })()`));
+  check('Banner: die Knoepfe lassen sich bedienen (kein pointer-events: none, nicht unter der Klickflaeche des Banners)', await ctx.run(`['.hero-play', '.hero-fav', '.trailer-ctl button'].every((c) => { const b = document.querySelector('.hero-slide.active ' + c); const r = b?.getBoundingClientRect(); return !!r && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(c) === b; })`));
   await ctx.capture(path.join(out, 'H-04-banner-nach-10s.png'));
 
   // ---------- 4. Aus und Wegnavigieren ----------

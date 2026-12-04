@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -77,6 +79,8 @@ internal data class Spotlight(
     val meta: String,
     val tags: List<MediaTag>,
     val overview: String?,
+    /** Altersfreigabe als Marke neben den Angaben (Apple TV `TVRatingBadge`). */
+    val badge: String? = null,
 ) {
     companion object {
         fun of(item: BaseItem, label: String?, artwork: Artwork?): Spotlight = Spotlight(
@@ -85,9 +89,10 @@ internal data class Spotlight(
             title = if (item.isEpisode) item.seriesName ?: item.name.orEmpty() else item.name.orEmpty(),
             logo = artwork?.logo(item, 700)?.url,
             backdrop = artwork?.backdrop(item, 1280),
-            meta = if (item.isEpisode) listOf(Format.episodeLabel(item), heroMeta(item)).filter { it.isNotEmpty() }.joinToString(" · ") else heroMeta(item),
+            meta = if (item.isEpisode) listOf(Format.episodeLabel(item), kindLine(item)).filter { it.isNotEmpty() }.joinToString(" · ") else kindLine(item),
             tags = MediaTags.cardTags(item),
             overview = item.overview?.takeIf { it.isNotBlank() },
+            badge = item.officialRating?.takeIf { it.isNotBlank() },
         )
 
         fun of(result: SeerrResult, label: String?): Spotlight = Spotlight(
@@ -102,6 +107,25 @@ internal data class Spotlight(
             overview = result.overview.takeIf { it.isNotBlank() },
         )
     }
+}
+
+/**
+ * Angaben im Kopfbereich des Fernsehers (Apple TV `kindLine`, Jahr und Bewertung seit Build 110): "Film · 2024 · Animation · Abenteuer · ★ 8.1"; die
+ * Altersfreigabe steht daneben als Marke (`Spotlight.badge`).
+ */
+internal fun kindLine(item: BaseItem): String = buildList {
+    add(Format.kindName(item.type))
+    item.productionYear?.let { add(it.toString()) }
+    addAll(item.genres.orEmpty().filter { it.isNotBlank() }.take(2))
+    item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
+}.joinToString(" · ")
+
+/** Altersfreigabe als umrandete Marke (Apple TV `TVRatingBadge`), in der Farbe der Angaben daneben. */
+@Composable
+private fun RatingBadge(text: String) {
+    val ink = LocalTheme.current.text.copy(alpha = 0.85f)
+    Text(text, style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1,
+        modifier = Modifier.border(1.dp, ink.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
 }
 
 /** Der Titel mit dem Fokus in den Reihen; null, solange der Fokus nicht in ihnen liegt. */
@@ -157,19 +181,22 @@ private fun SpotlightInfo(shown: Spotlight?, modifier: Modifier) {
     AnimatedContent(shown, modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart, contentKey = { it?.key }, label = "spotlight",
         transitionSpec = { if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0)) else fadeIn(tween(220)) togetherWith fadeOut(tween(150)) }) { s ->
         if (s == null) return@AnimatedContent Box(Modifier.fillMaxSize())
-        // wrapContentWidth: AnimatedContent gibt die volle Breite als Mindestbreite weiter, sonst griffe widthIn nicht
-        Column(Modifier.wrapContentWidth(Alignment.Start).widthIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // wrapContentWidth: AnimatedContent gibt die volle Breite als Mindestbreite weiter, sonst griffe widthIn nicht. Nur die Handlung ist auf 460 dp
+        // begrenzt (zwei lesbare Zeilen); die Angaben mit Freigabe und Tags duerfen breiter sein (seit 1.2.46 mit Art, Genres und Bewertung)
+        Column(Modifier.wrapContentWidth(Alignment.Start), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             s.label?.let { Text(it, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = theme.muted, maxLines = 1) }
             LogoTitle(s.logo, s.title, width = 220.dp, height = 52.dp) {
                 Text(s.title, style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em, lineHeight = 34.sp), color = theme.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 460.dp).semantics { heading() })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (s.meta.isNotEmpty()) Text(s.meta, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = theme.text.copy(alpha = 0.85f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                s.badge?.let { RatingBadge(it) }
                 MediaTagRow(s.tags, limit = 3)
             }
-            s.overview?.let { Text(it, style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp), color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            s.overview?.let { Text(it, style = TextStyle(fontSize = 14.sp, lineHeight = 19.sp), color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 460.dp)) }
         }
     }
 }
