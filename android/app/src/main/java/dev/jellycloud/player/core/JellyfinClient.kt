@@ -250,6 +250,14 @@ class JellyfinClient(
         get("/Genres", ItemsResponse.serializer(), mapOf("userId" to userId, "parentId" to parentId, "includeItemTypes" to includeItemTypes, "sortBy" to "SortName"))
             .items.mapNotNull { it.name }
 
+    /**
+     * Die weiteren Teile eines Films aus mehreren Dateien (nur der erste Teil nennt ihre Zahl, `MovieParts`), mit Laufzeit, Stand und Bildern; leer ohne
+     * weitere Teile oder wenn der Server nicht antwortet (dann gilt der Film als eine Datei).
+     */
+    suspend fun additionalParts(id: String): List<BaseItem> = runCatching {
+        get("/Videos/${checkId(id)}/AdditionalParts", ItemsResponse.serializer(), mapOf("userId" to userId)).items
+    }.getOrElse { if (it is CancellationException) throw it; emptyList() }
+
     suspend fun getSimilar(id: String, limit: Int = 12): List<BaseItem> = runCatching {
         get("/Items/${checkId(id)}/Similar", ItemsResponse.serializer(), mapOf("userId" to userId, "limit" to "$limit", "fields" to LIST_FIELDS)).items
     }.getOrElse { if (it is CancellationException) throw it; emptyList() }

@@ -60,6 +60,8 @@ data class BaseItem(
     @SerialName("CriticRating") val criticRating: Double? = null,
     @SerialName("OfficialRating") val officialRating: String? = null,
     @SerialName("RunTimeTicks") val runTimeTicks: Long? = null,
+    /** Film aus mehreren Dateien: Zahl der Teile, nur am ersten Teil (`MovieParts`). */
+    @SerialName("PartCount") val partCount: Int? = null,
     @SerialName("IndexNumber") val indexNumber: Int? = null,
     @SerialName("IndexNumberEnd") val indexNumberEnd: Int? = null,
     @SerialName("ParentIndexNumber") val parentIndexNumber: Int? = null,

@@ -27,7 +27,7 @@ const TEXT = {
     serverLimit: 'Server-Limit (Internet)',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
-    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft'
+    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version'
   },
   en: {
     minimize: 'Minimize', maximize: 'Maximize', closeWindow: 'Close window',
@@ -47,7 +47,7 @@ const TEXT = {
     serverLimit: 'Server limit (internet)',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
-    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing'
+    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version'
   }
 };
 let lang = 'de';
@@ -198,13 +198,16 @@ const chapBtn = mkBtn('list', tr('chapters'), (e) => togglePopup('chapters', e.c
 // Folgen und Staffeln der laufenden Serie (wie bei Netflix): nur bei Serien mit mehr als einer Folge
 const epsBtn = mkBtn('layers', tr('episodes'), (e) => togglePopup('episodes', e.currentTarget));
 epsBtn.hidden = true;
+// Teile eines Films aus mehreren Dateien (Apple-App 112.35: Reiter "Teile" an der Stelle von "Weiter ansehen"; hier wie "Folgen" ein Knopf mit Liste)
+const partsBtn = mkBtn('parts', tr('parts'), (e) => togglePopup('parts', e.currentTarget));
+partsBtn.hidden = true;
 const speedBtn = h('button', { class: 'chip', type: 'button', title: tr('speed'), onclick: (e) => togglePopup('speed', e.currentTarget) }, '1×');
 // Ein Menue "Qualitaet & Bildformat" direkt nach dem Ton (wie die Apple-App): Qualitaet nur, wenn Transcoding erlaubt ist, das Bildformat immer
 const qualityBtn = mkBtn('settings', tr('qualityFormat'), (e) => togglePopup('quality', e.currentTarget));
 const infoBtn = mkBtn('info', tr('info'), () => toggleInfo());
 const fsBtn = mkBtn('fullscreen', tr('fullscreen'), () => send({ type: 'fullscreen' }));
 // Zwei Glas-Kapseln statt loser Knoepfe (wie die Steuerelement-Gruppen in iOS 26)
-const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, chapBtn, speedBtn, infoBtn, fsBtn));
+const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, fsBtn));
 const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek, tEnd), ctrls);
 
 const infoPanel = h('aside', { class: 'info', hidden: true });
@@ -600,13 +603,23 @@ function fit(el, levels) {
   }
 }
 
-/** Fasst direkte .opt-Kinder in einen Container, damit sie sich bei Bedarf auf zwei Spalten verteilen lassen. */
+/**
+ * Fasst direkte .opt-Kinder in Container, damit sie sich bei Bedarf auf zwei Spalten verteilen lassen: jede zusammenhaengende Folge fuer sich, so bleibt
+ * ein Menue mit Abschnitten (Version, Qualitaet, Bildformat) in seiner Reihenfolge, jede Ueberschrift ueber ihren Zeilen.
+ */
 function groupOpts(container) {
-  const opts = [...container.children].filter((n) => n.classList.contains('opt'));
-  if (!opts.length) return;
-  const wrap = h('div', { class: 'opts' });
-  opts[0].before(wrap);
-  wrap.append(...opts);
+  let wrap = null;
+  for (const n of [...container.children]) {
+    if (!n.classList.contains('opt')) {
+      wrap = null;
+      continue;
+    }
+    if (!wrap) {
+      wrap = h('div', { class: 'opts' });
+      n.before(wrap);
+    }
+    wrap.append(n);
+  }
 }
 
 function toggleInfo(force) {
@@ -635,7 +648,8 @@ function openPopup(kind, btn, el) {
   closePopup();
   root.append(el);
   for (const c of el.classList.contains('cols') ? el.querySelectorAll('.col') : [el]) groupOpts(c);
-  if (kind !== 'episodes') fit(el, ['compact', 'dense', 'tight']); // die Folgenliste scrollt in sich, sie wird nicht verdichtet
+  const shelf = kind === 'episodes' || kind === 'parts';
+  if (!shelf) fit(el, ['compact', 'dense', 'tight']); // die Folgenliste (und die der Teile) scrollt in sich, sie wird nicht verdichtet
   const r = btn.getBoundingClientRect();
   const w = el.offsetWidth;
   const left = Math.max(16, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 16));
@@ -645,12 +659,12 @@ function openPopup(kind, btn, el) {
   popup = { kind, el, btn };
   requestAnimationFrame(() => el.classList.add('open'));
   document.addEventListener('pointerdown', onOutside, true);
-  if (kind === 'episodes') epsScrollToCurrent();
+  if (shelf) epsScrollToCurrent();
   wake();
 }
 function togglePopup(kind, btn) {
   if (popup?.kind === kind) return closePopup();
-  const builders = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup };
+  const builders = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup, parts: buildPartsPopup };
   openPopup(kind, btn, builders[kind]());
 }
 
@@ -779,6 +793,43 @@ function paintEpisodes() {
   if (epsBtn.hidden && popup?.kind === 'episodes') closePopup();
 }
 
+/**
+ * Eine Zeile der Listen "Folgen" und "Teile": Nummer, Bild mit Haken bzw. Fortschritt, Name, darunter "Laeuft" oder die Laufzeit. Ein Klick auf einen anderen
+ * Eintrag schickt `command` mit seiner Kennung; der Hauptprozess wechselt im laufenden Player.
+ */
+function shelfRow(e, { name, image, fallback, command }) {
+  const isCur = e.id === S.itemId;
+  const th = h('div', { class: `ep-th${e.spoiler && !isCur ? ' spoiler' : ''}` });
+  if (e.tag) th.append(h('img', { src: `jellycloud://img/${e.id}/${image}?maxWidth=320&quality=80&tag=${encodeURIComponent(e.tag)}`, alt: '', draggable: 'false' }));
+  else th.append(icon(fallback, 22));
+  if (e.played) th.append(h('span', { class: 'ep-done' }, icon('check', 12)));
+  else if (e.runSec > 0 && e.posSec > 0) {
+    const fill = h('i');
+    fill.style.width = `${Math.min(99, (e.posSec / e.runSec) * 100)}%`;
+    th.append(h('div', { class: 'ep-prog' }, fill));
+  }
+  return h(
+    'button',
+    { class: `ep-row${isCur ? ' cur' : ''}`, type: 'button', 'aria-current': isCur ? 'true' : null, onclick: () => (closePopup(), isCur ? null : send({ type: command, id: e.id })) },
+    h('span', { class: 'ep-n' }, e.index != null ? String(e.index) : ''),
+    th,
+    h('span', { class: 'ep-tx' }, h('span', { class: 'ep-t' }, name), h('span', { class: 'ep-m' }, isCur ? tr('playingNow') : e.runSec ? formatSpan(e.runSec, lang) : ''))
+  );
+}
+
+// ---------- Teile eines Films (Apple-App 112.35) ----------
+// Die Liste kommt aus dem Hauptprozess (S.parts: Nummer, Hintergrundbild, Laufzeit, Stand); ein Klick startet den Teil am Anfang ("play-part"), die Teile danach
+// folgen von selbst.
+function paintParts() {
+  partsBtn.hidden = (S.parts?.length ?? 0) < 2;
+  if (partsBtn.hidden && popup?.kind === 'parts') closePopup();
+}
+
+function buildPartsPopup() {
+  const list = h('div', { class: 'eps-list' }, ...(S.parts ?? []).map((p) => shelfRow(p, { name: tr('partN', { n: p.index }), image: 'Backdrop', fallback: 'film', command: 'play-part' })));
+  return h('div', { class: 'pop eps' }, h('h4', null, S.pauseInfo?.title || tr('parts')), list);
+}
+
 function buildEpisodesPopup() {
   const seasons = epsSeasons();
   const current = (S.episodes ?? []).find((e) => e.id === S.itemId);
@@ -787,25 +838,7 @@ function buildEpisodesPopup() {
   const tabs = h('div', { class: 'eps-tabs', role: 'tablist' });
   const list = h('div', { class: 'eps-list' });
 
-  const row = (e) => {
-    const isCur = e.id === S.itemId;
-    const th = h('div', { class: `ep-th${e.spoiler && !isCur ? ' spoiler' : ''}` });
-    if (e.tag) th.append(h('img', { src: `jellycloud://img/${e.id}/Primary?maxWidth=320&quality=80&tag=${encodeURIComponent(e.tag)}`, alt: '', draggable: 'false' }));
-    else th.append(icon('tv', 22));
-    if (e.played) th.append(h('span', { class: 'ep-done' }, icon('check', 12)));
-    else if (e.runSec > 0 && e.posSec > 0) {
-      const fill = h('i');
-      fill.style.width = `${Math.min(99, (e.posSec / e.runSec) * 100)}%`;
-      th.append(h('div', { class: 'ep-prog' }, fill));
-    }
-    return h(
-      'button',
-      { class: `ep-row${isCur ? ' cur' : ''}`, type: 'button', 'aria-current': isCur ? 'true' : null, onclick: () => (closePopup(), isCur ? null : send({ type: 'play-episode', id: e.id })) },
-      h('span', { class: 'ep-n' }, e.index != null ? String(e.index) : ''),
-      th,
-      h('span', { class: 'ep-tx' }, h('span', { class: 'ep-t' }, e.name || tr('episodeN', { n: e.index ?? '' })), h('span', { class: 'ep-m' }, isCur ? tr('playingNow') : e.runSec ? formatSpan(e.runSec, lang) : ''))
-    );
-  };
+  const row = (e) => shelfRow(e, { name: e.name || tr('episodeN', { n: e.index ?? '' }), image: 'Primary', fallback: 'tv', command: 'play-episode' });
   const paint = () => {
     for (const b of tabs.children) {
       const on = b.dataset.key === String(active.key);
@@ -845,7 +878,15 @@ function buildQualityPopup() {
   const q = S.quality ?? { mbps: 0, choices: [] };
   const cur = q.mbps ?? 0;
   const el = h('div', { class: 'pop' });
-  // Qualitaet zuerst (nur wenn der Server umsetzen darf), dann das Bildformat (wie das Menue "Qualitaet & Bildformat" der Apple-App)
+  // Bei mehreren Fassungen zuerst "Version" (Apple-App 112.37: erster Abschnitt dieses Menues), dann die Qualitaet (nur wenn der Server umsetzen darf), dann
+  // das Bildformat (wie das Menue "Qualitaet & Bildformat" der Apple-App)
+  if (S.versions?.list?.length > 1) {
+    el.append(h('h4', null, tr('version')));
+    for (const v of S.versions.list) {
+      const selected = v.id === S.versions.current;
+      el.append(optRow({ label: v.name, sub: v.detail, selected, onclick: () => { closePopup(); if (!selected) { send({ type: 'version', id: v.id }); showFlash(`${tr('version')}: ${v.name}`); } } }));
+    }
+  }
   if (q.allowed !== false && q.choices?.length) {
     el.append(h('h4', null, tr('quality')));
     const label = (c) =>
@@ -1053,6 +1094,7 @@ window.addEventListener('keydown', (e) => {
     case 'e':
     case 'E':
       if (!epsBtn.hidden) togglePopup('episodes', epsBtn);
+      else if (!partsBtn.hidden) togglePopup('parts', partsBtn);
       break;
     case '[':
     case ']': {
@@ -1123,9 +1165,10 @@ function apply(patch) {
   if (keys.includes('itemId') && pauseShown) hidePause();
   if (keys.includes('itemId')) {
     epsSeasonKey = undefined; // die Folgenliste beginnt wieder bei der Staffel der laufenden Folge
-    if (popup?.kind === 'episodes') closePopup();
+    if (popup?.kind === 'episodes' || popup?.kind === 'parts') closePopup();
   }
   if (keys.includes('episodes')) paintEpisodes();
+  if (keys.includes('parts')) paintParts();
   if (keys.includes('fullscreen')) {
     fsBtn.replaceChildren(icon(S.fullscreen ? 'fullscreen-exit' : 'fullscreen', 24));
     winctl.hidden = !!S.fullscreen; // im Vollbild gibt es keine Fensterknoepfe

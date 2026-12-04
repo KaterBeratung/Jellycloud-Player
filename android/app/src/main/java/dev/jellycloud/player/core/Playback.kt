@@ -407,6 +407,47 @@ object PlaybackRules {
         }.toString()
     }
 
+    /**
+     * Liste "Teile" im Player (Film aus mehreren Dateien, Apple-App 112.35): je Teil Nummer und Angabe (der laufende "Läuft", sonst Gesehen, Restzeit oder
+     * Laufzeit); null, wenn der laufende Eintrag kein Teil ist.
+     */
+    fun partsJson(parts: MovieParts?, currentId: String): String? {
+        if (parts == null || parts.count < 2 || parts.indexOf(currentId) < 0) return null
+        return buildJsonArray {
+            parts.parts.forEachIndexed { i, p ->
+                addJsonObject {
+                    put("id", p.id); put("label", "Teil ${i + 1}"); put("current", p.id == currentId)
+                    put("detail", if (p.id == currentId) "Läuft" else parts.detail(i).orEmpty())
+                }
+            }
+        }.toString()
+    }
+
+    /** Der Teil nach dem laufenden: er spielt am Ende von selbst weiter (ohne Countdown, es ist derselbe Film). */
+    fun nextPartId(parts: MovieParts?, currentId: String): String? = parts?.following(parts.indexOf(currentId))?.firstOrNull()?.id
+
+    /**
+     * Fassungen des laufenden Titels fuer den Knopf "Version" im Player (Apple-App 112.37): Name und Bild (Aufloesung, HDR, Codec); null bei nur einer.
+     * Unter Windows derselbe Abschnitt oben im Menue "Qualitaet & Bildformat" (src/main/player.js `_versionsState`).
+     */
+    fun versionsJson(item: BaseItem, currentSourceId: String?): String? {
+        val all = item.mediaSources.orEmpty().filter { !it.id.isNullOrEmpty() }
+        if (all.size < 2) return null
+        return buildJsonObject {
+            put("current", currentSourceId?.takeIf { id -> all.any { it.id == id } } ?: all[0].id)
+            putJsonArray("list") {
+                all.forEachIndexed { i, s ->
+                    val v = s.video
+                    addJsonObject {
+                        put("id", s.id); put("name", s.name?.takeIf { it.isNotBlank() } ?: "${i + 1}")
+                        put("detail", listOfNotNull(Media.resolutionLabel(v?.width, v?.height), Media.hdrLabel(v)?.label, Media.VIDEO_CODEC_NAMES[v?.codec?.lowercase()])
+                            .joinToString(" · "))
+                    }
+                }
+            }
+        }.toString()
+    }
+
     /** Zeile unter dem Titel: bei Folgen "Serie · S1:E2". */
     fun subtitleLine(item: BaseItem): String = if (!item.isEpisode) "" else listOfNotNull(
         item.seriesName?.takeIf { it.isNotEmpty() },

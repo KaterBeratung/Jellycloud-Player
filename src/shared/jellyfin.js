@@ -427,6 +427,19 @@ class JellyfinClient {
     return (r.Items ?? []).map((g) => g.Name);
   }
 
+  /**
+   * Die weiteren Teile eines Films aus mehreren Dateien in ihrer Reihenfolge (nur der erste Teil nennt ihre Zahl, PartCount); leer, wenn es keine gibt oder
+   * die Anfrage scheitert. Jeder Teil ist beim Server ein eigener Eintrag mit eigener Laufzeit und gemerkter Stelle (movie-parts.js, Apple-App 109.7).
+   */
+  async getAdditionalParts(id) {
+    try {
+      const r = await this.request('GET', `/Videos/${checkId(id)}/AdditionalParts`, { query: { userId: this.userId } });
+      return Array.isArray(r?.Items) ? r.Items : [];
+    } catch {
+      return [];
+    }
+  }
+
   async getSimilar(id, limit = 12) {
     try {
       const r = await this.request('GET', `/Items/${id}/Similar`, { query: { userId: this.userId, limit, fields: LIST_FIELDS } });
@@ -830,7 +843,7 @@ class JellyfinClient {
  * Die Verwaltung ist fuer Administratoren gedacht (die Oberflaeche zeigt sie nur ihnen, der Server prueft es ohnehin und antwortet sonst mit 403).
  */
 const CALLABLE_METHODS = [
-  'getViews', 'getItems', 'getItem', 'getResume', 'getNextUp', 'getLatest', 'getSeasons', 'getEpisodes', 'getSimilar', 'getGenres', 'search', 'setPlayed', 'setFavorite', 'refreshItem', 'getMe',
+  'getViews', 'getItems', 'getItem', 'getResume', 'getNextUp', 'getLatest', 'getSeasons', 'getEpisodes', 'getAdditionalParts', 'getSimilar', 'getGenres', 'search', 'setPlayed', 'setFavorite', 'refreshItem', 'getMe',
   'getPerson', 'getPersonItems', 'personByTmdb', 'refreshPerson',
   'getSystemInfo', 'refreshLibrary', 'getScheduledTasks', 'startTask', 'stopTask', 'getSessions', 'getActivity', 'getUsers', 'createUser', 'setUserDisabled', 'resetUserPassword', 'setUserPassword', 'deleteUser',
   'getItemForEdit', 'updateItem', 'deleteItem', 'searchRemote', 'applyRemoteMatch', 'restartServer', 'shutdownServer'

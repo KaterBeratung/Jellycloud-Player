@@ -303,6 +303,34 @@ class PlaybackRulesTest {
         assertNull(json[1].jsonObject["fill"])
     }
 
+    @Test fun teileUndFassungenFuerDenPlayer() {
+        val min = 60L * Ticks.PER_SECOND
+        val first = BaseItem(id = "a", type = "Movie", runTimeTicks = 50 * min, partCount = 2, userData = UserData(played = true))
+        val parts = MovieParts.create(first, listOf(BaseItem(id = "b", type = "Movie", runTimeTicks = 40 * min), BaseItem(id = "c", type = "Movie", runTimeTicks = 30 * min)))
+        val list = JellyJson.parseToJsonElement(PlaybackRules.partsJson(parts, "b")!!) as JsonArray
+        assertEquals(listOf("Teil 1", "Teil 2", "Teil 3"), list.map { it.jsonObject.s("label") })
+        assertEquals(listOf("Gesehen", "Läuft", Format.runtime(30 * 60.0)), list.map { it.jsonObject.s("detail") })
+        assertEquals(listOf("false", "true", "false"), list.map { it.jsonObject.s("current") })
+        assertEquals("c", PlaybackRules.nextPartId(parts, "b"))
+        assertNull("nach dem letzten Teil kommt keiner", PlaybackRules.nextPartId(parts, "c"))
+        assertNull("ein fremder Eintrag hat keine Teile", PlaybackRules.partsJson(parts, "x"))
+        assertNull(PlaybackRules.nextPartId(parts, "x"))
+        assertNull(PlaybackRules.partsJson(null, "a"))
+
+        fun video(w: Int, h: Int, codec: String, range: String? = null) = MediaStream(index = 0, type = "Video", codec = codec, width = w, height = h, videoRangeType = range)
+        val movie = BaseItem(id = "m", type = "Movie", mediaSources = listOf(
+            MediaSource(id = "s1", name = "4K", mediaStreams = listOf(video(3840, 2160, "hevc", "HDR10"))),
+            MediaSource(id = "s2", name = "", mediaStreams = listOf(video(1920, 1080, "h264"))),
+        ))
+        val v = JellyJson.parseToJsonElement(PlaybackRules.versionsJson(movie, "s2")!!).jsonObject
+        assertEquals("s2", v.s("current"))
+        val rows = v["list"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("4K", "2"), rows.map { it.s("name") })
+        assertEquals(listOf("4K · HDR10 · HEVC", "1080p · H.264"), rows.map { it.s("detail") })
+        assertEquals("unbekannte Fassung: die erste", "s1", JellyJson.parseToJsonElement(PlaybackRules.versionsJson(movie, "zz")!!).jsonObject.s("current"))
+        assertNull("eine Fassung: kein Knopf", PlaybackRules.versionsJson(movie.copy(mediaSources = movie.mediaSources!!.take(1)), "s1"))
+    }
+
     @Test fun protokollOhneAdressenUndZugangsdaten() {
         val text = PlaybackLog.redact("GET https://media.example.org:8920/videos/1/master.m3u8?api_key=abc&x=1 Token=\"geheim\"")
         assertFalse(text, "media.example.org" in text)

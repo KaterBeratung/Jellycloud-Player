@@ -11,13 +11,13 @@
   const WORDS = {
     de: {
       general: 'Allgemein', languages: 'Sprachen', file: 'Datei',
-      genre: 'Genre', released: 'Erschienen', runtime: 'Laufzeit', certification: 'Freigabe', studio: 'Studio',
+      genre: 'Genre', released: 'Erschienen', runtime: 'Laufzeit', parts: 'Teile', certification: 'Freigabe', studio: 'Studio',
       audio: 'Ton', subtitles: 'Untertitel', version: 'Version', video: 'Video', container: 'Datei', playback: 'Wiedergabe',
       pending: 'Wird ermittelt …', failed: 'Nicht ermittelt', mono: 'Mono', stereo: 'Stereo', channels: 'Kanäle'
     },
     en: {
       general: 'General', languages: 'Languages', file: 'File',
-      genre: 'Genre', released: 'Released', runtime: 'Runtime', certification: 'Rating', studio: 'Studio',
+      genre: 'Genre', released: 'Released', runtime: 'Runtime', parts: 'Parts', certification: 'Rating', studio: 'Studio',
       audio: 'Audio', subtitles: 'Subtitles', version: 'Version', video: 'Video', container: 'File', playback: 'Playback',
       pending: 'Checking …', failed: 'Unknown', mono: 'Mono', stereo: 'Stereo', channels: 'channels'
     }
@@ -101,12 +101,14 @@
 
   /**
    * Die Gruppen des Informationsblocks; leere Zeilen und Gruppen entfallen. Bewusst ohne Datenrate, Farbtiefe, Bildrate und Pixelmasse.
-   * - Allgemein: Genre (hoechstens drei), Erschienen (Datum, sonst Jahr), Laufzeit, Freigabe, Studio.
+   * - Allgemein: Genre (hoechstens drei), Erschienen (Datum, sonst Jahr), Laufzeit (bei einem Film aus mehreren Dateien die aller Teile), Teile, Freigabe,
+   *   Studio.
    * - Sprachen: je Tonspur eine Zeile (Sprache, Format, Kanaele); die Untertitel als Sprachen, jede einmal.
    * - Datei (die gewaehlte Version): Version (nur bei mehreren), Video, Datei (Container, Groesse) und bei Filmen und Folgen die Wiedergabe. Die Zeile
    *   "Wiedergabe" steht von Anfang an da ("Wird ermittelt …"), damit das Feld beim Eintreffen der Antwort nicht waechst.
    * @param {object} item Eintrag von Jellyfin (getItem)
-   * @param {{source?: object|null, playback?: {method?: string|null, failed?: boolean}|null, lang?: string}} [o]
+   * @param {{source?: object|null, playback?: {method?: string|null, failed?: boolean}|null, parts?: {count: number, totalSeconds: number|null}|null, lang?: string}} [o]
+   *   parts: Film aus mehreren Dateien (movie-parts.js create)
    * @returns {{title: string, rows: {label: string, value: string}[]}[]}
    */
   function informationGroups(item, o) {
@@ -119,7 +121,9 @@
     const general = [];
     add(general, w.genre, (Array.isArray(it.Genres) ? it.Genres : []).slice(0, 3).join(', '));
     add(general, w.released, day(it.PremiereDate, lang) || (it.ProductionYear ? String(it.ProductionYear) : null));
-    add(general, w.runtime, Format.runtime(Number(it.RunTimeTicks) / 1e7, lang));
+    const parts = opts.parts && opts.parts.count > 1 ? opts.parts : null;
+    add(general, w.runtime, Format.runtime((parts && parts.totalSeconds) || Number(it.RunTimeTicks) / 1e7, lang));
+    if (parts) add(general, w.parts, String(parts.count));
     add(general, w.certification, it.OfficialRating);
     add(general, w.studio, (Array.isArray(it.Studios) ? it.Studios : []).map((s) => s && s.Name).filter(Boolean).slice(0, 3).join(', '));
 

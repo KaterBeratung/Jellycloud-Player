@@ -139,7 +139,9 @@ function serveVideo(req, res) {
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
 // remote: gestellte Wiedergaben anderer Geraete (POST /__debug/session), fuer "Auf diesem Geraet fortsetzen"
-const state = { played: new Set(), fav: new Set(), progress: new Map(), log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [] };
+// lastPlayed: Zeit der letzten gemeldeten Stelle je Eintrag (UserData.LastPlayedDate wie bei Jellyfin)
+// variants: Film aus zwei Teilen und Fassungen wie beim Apple-Testserver (POST /__debug/variants?on=1, MOCK_VARIANTS=1; Plan-Apple-B114 P4)
+const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [] };
 
 /** Tor fuer "festhalten, bis der Test freigibt" (delay=hold): wait() wartet, solange es zu ist, hoechstens 120 s. */
 function makeGate() {
@@ -375,12 +377,40 @@ showAEps.slice(0, 3).forEach((e) => state.played.add(e.Id));
 state.progress.set(showAEps[3].Id, Math.floor(showAEps[3].RunTimeTicks * 0.5));
 state.fav.add(children.get(MOVIES_VIEW.Id)[1]);
 
+// Fassungen und Teile (Apple-Testserver Build 109/112, /__debug/variants): "Paper Moons" besteht aus zwei Dateien (PartCount nur am ersten Teil, den
+// zweiten nennt /Videos/<Id>/AdditionalParts; er ist ein eigener Eintrag ausserhalb der Listen), "Iron Meridian" und die erste Folge von "Harbor Lights"
+// haben zwei Fassungen ("4K" und "1080p"; die zweite ist wirklich eine andere Datei: 1080p, SDR, H.264, so aendern sich Tags und Planung beim Wechsel)
+const VARIANT_PARTS = 'Paper Moons';
+const VARIANT_VERSIONS = 'Iron Meridian';
+const hasVersions = (it) => state.variants && ((it.Type === 'Movie' && it.Name === VARIANT_VERSIONS) || (it.Type === 'Episode' && it.SeriesName === 'Harbor Lights' && it.ParentIndexNumber === 1 && it.IndexNumber === 1));
+const secondVersionId = (it) => id32(`version2:${it.Id}`);
+function versionsOf(it) {
+  const first = { ...it.MediaSources[0], Name: '4K' };
+  const fhd = streamsFor('hd')[0];
+  const streams = it.MediaStreams.map((s) => (s.Type === 'Video' ? fhd : s));
+  return [first, { ...it.MediaSources[0], Id: secondVersionId(it), Name: '1080p', Size: 8_500_000_000, Bitrate: 12_000_000, ETag: secondVersionId(it).slice(0, 12), MediaStreams: streams }];
+}
+/** Der zweite Teil von "Paper Moons": ein eigener Eintrag (eigene Kennung, Laufzeit, Stelle), angelegt bei der ersten Frage danach. */
+function secondPart(parent) {
+  const pid = id32(`part2:${parent.Id}`);
+  if (!items.has(pid)) {
+    const run = Math.round((parent.RunTimeTicks * 0.6) / TICKS) * TICKS;
+    const streams = parent.MediaStreams.map((s) => (s.IsExternal ? extSub(pid) : s));
+    items.set(pid, { ...parent, Id: pid, PartOf: parent.Id, RunTimeTicks: run, MediaStreams: streams, MediaSources: [{ ...parent.MediaSources[0], Id: pid, ETag: pid.slice(0, 12), RunTimeTicks: run, MediaStreams: streams }] });
+  }
+  return items.get(pid);
+}
+
 function decorate(item, { detail = false } = {}) {
   const out = { ...item };
   const played = state.played.has(item.Id);
   const pos = state.progress.get(item.Id) ?? 0;
   out.UserData = { Played: played, IsFavorite: state.fav.has(item.Id), PlaybackPositionTicks: pos, PlayedPercentage: item.RunTimeTicks && pos ? (pos / item.RunTimeTicks) * 100 : 0, PlayCount: played ? 1 : 0 };
+  if (state.lastPlayed.has(item.Id)) out.UserData.LastPlayedDate = state.lastPlayed.get(item.Id);
   if (item.Type === 'Series') out.UserData.UnplayedItemCount = [...items.values()].filter((e) => e.Type === 'Episode' && e.SeriesId === item.Id && !state.played.has(e.Id)).length;
+  if (state.variants && item.Type === 'Movie' && item.Name === VARIANT_PARTS && !item.PartOf) out.PartCount = 2;
+  if (detail && item.MediaSources && hasVersions(item)) out.MediaSources = versionsOf(item);
+  delete out.PartOf;
   if (!detail) {
     delete out.MediaSources;
     delete out.People;
@@ -474,7 +504,8 @@ function authResult() {
 }
 
 function listItems(q) {
-  let list = [...items.values()].filter((i) => !['CollectionFolder'].includes(i.Type));
+  // Weitere Teile eines Films stehen wie bei Jellyfin in keiner Liste, nur der erste
+  let list = [...items.values()].filter((i) => !['CollectionFolder'].includes(i.Type) && !i.PartOf);
   if (q.get('ids')) {
     const ids = q.get('ids').split(',');
     list = ids.map((i) => items.get(i) ?? persons.get(i)).filter(Boolean);
@@ -1208,6 +1239,7 @@ function remoteSessions() {
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
+ *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
  *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv]
  */
@@ -1242,6 +1274,8 @@ function debugControl(p, q) {
       state.played = new Set(INITIAL.played);
       state.fav = new Set(INITIAL.fav);
       state.progress = new Map(INITIAL.progress);
+      state.lastPlayed.clear();
+      state.variants = !!process.env.MOCK_VARIANTS;
       state.remote.length = 0;
       setPngLogo(false);
     }
@@ -1304,6 +1338,11 @@ function debugControl(p, q) {
   if (p === '/__debug/logo') {
     setPngLogo(q.get('png') === '1');
     return [200, { ok: true, logo: items.get(id32('movie:Aurora Protocol')).ImageTags.Logo }];
+  }
+  // Film aus zwei Teilen ("Paper Moons") und Fassungen ("Iron Meridian", erste Folge von "Harbor Lights") an oder aus, wie beim Apple-Testserver
+  if (p === '/__debug/variants') {
+    state.variants = !['0', '', 'off'].includes(q.get('on') ?? '1');
+    return [200, { ok: true, variants: state.variants }];
   }
   if (p === '/__debug/admin') {
     setAdmin(q.get('on') === '1');
@@ -1681,7 +1720,8 @@ const server = http.createServer(async (req, res) => {
     if (state.delays.playbackInfo) await new Promise((r) => setTimeout(r, state.delays.playbackInfo));
     const item = items.get(m[1]);
     if (!item?.MediaSources) return send(res, 200, { MediaSources: [], ErrorCode: 'NoCompatibleStream' });
-    const src = { ...item.MediaSources[0] };
+    // Die gewaehlte Fassung kommt mit ihrer Kennung zurueck, wie bei Jellyfin (/__debug/variants)
+    const src = { ...((hasVersions(item) && b.MediaSourceId === secondVersionId(item) ? versionsOf(item)[1] : null) ?? item.MediaSources[0]) };
     // Wie Jellyfin: die Fern-Grenze des Servers gilt zusaetzlich zu dem, was der Client verlangt (die kleinere zaehlt), sonst kein Direct Play
     const remoteLimit = effectiveRemoteLimit();
     const maxBitrate = remoteLimit > 0 ? Math.min(b.MaxStreamingBitrate ?? remoteLimit, remoteLimit) : b.MaxStreamingBitrate;
@@ -1705,6 +1745,7 @@ const server = http.createServer(async (req, res) => {
     state.log.push({
       at: 'PlaybackInfo',
       itemId: item.Id,
+      mediaSourceId: b.MediaSourceId ?? null,
       hasProfile: !!b.DeviceProfile,
       directPlayProfiles: b.DeviceProfile?.DirectPlayProfiles,
       maxBitrate: b.MaxStreamingBitrate,
@@ -1872,7 +1913,10 @@ const server = http.createServer(async (req, res) => {
   if (p.startsWith('/Sessions/')) {
     const b = method === 'POST' ? await readBody(req) : {};
     state.log.push({ at: p, ...b });
-    if (b.ItemId && p.endsWith('/Stopped') && b.PositionTicks) state.progress.set(b.ItemId, b.PositionTicks);
+    if (b.ItemId && p.endsWith('/Stopped') && b.PositionTicks) {
+      state.progress.set(b.ItemId, b.PositionTicks);
+      state.lastPlayed.set(b.ItemId, new Date().toISOString());
+    }
     // Was die App selbst meldet: Faehigkeiten (steuerbar?) und ihre Wiedergabe (fuer ihre eigene Sitzung in GET /Sessions)
     if (p === '/Sessions/Capabilities/Full') state.capabilities = b;
     if (p === '/Sessions/Playing' && b.ItemId) state.selfPlay = { itemId: b.ItemId, ticks: b.PositionTicks ?? 0, paused: false };
@@ -1880,6 +1924,13 @@ const server = http.createServer(async (req, res) => {
     if (p === '/Sessions/Playing/Stopped') state.selfPlay = null;
     if (p.endsWith('/Stopped') && state.delays.stopped) await new Promise((r) => setTimeout(r, state.delays.stopped));
     return send(res, 204, '');
+  }
+  // Weitere Teile eines Films aus mehreren Dateien (/__debug/variants): nur "Paper Moons" hat einen zweiten
+  if ((m = /^\/Videos\/([0-9a-f]+)\/AdditionalParts$/.exec(p)) && method === 'GET') {
+    const parent = items.get(m[1]);
+    state.log.push({ at: 'AdditionalParts', itemId: m[1] });
+    if (!(state.variants && parent?.Type === 'Movie' && parent.Name === VARIANT_PARTS && !parent.PartOf)) return send(res, 200, { Items: [], TotalRecordCount: 0 });
+    return send(res, 200, { Items: [decorate(secondPart(parent))], TotalRecordCount: 1 });
   }
   if (/^\/Videos\/[0-9a-f]+\/stream(\.\w+)?$/.test(p)) return serveVideo(req, res);
   if (/^\/Videos\/[0-9a-f]+\/[0-9a-f]+\/Subtitles\/\d+\/\d+\/Stream\.\w+$/.test(p)) {

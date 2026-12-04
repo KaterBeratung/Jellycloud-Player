@@ -13,6 +13,17 @@ public interface PlayerHost {
      */
     boolean request(String kind, long positionMs, int audioIndex, int subtitleIndex);
 
+    /**
+     * Ein anderer Eintrag bzw. eine andere Datei derselben Wiedergabe (Film aus mehreren Teilen und Fassungen, Apple-App 112.35/112.37): "part" (gewaehlter
+     * Teil, von Anfang an), "nextPart" (Ende eines Teils: der naechste, der alte gilt als gesehen) oder "version" (andere Fassung an derselben Stelle, Ton
+     * und Untertitel nach den Einstellungen). Antwort wie bei request.
+     *
+     * @return false, wenn die Huelle das nicht kann (so die Capacitor-App, sie schickt weder Teile noch Fassungen); der Player bleibt dann, wie er ist.
+     */
+    default boolean requestItem(String kind, String id, long positionMs) {
+        return false;
+    }
+
     /** Der Player ist zu (Fehlertext und errorKind nur nach einem Fehler, sonst null). */
     void finished(long positionMs, long durationMs, boolean ended, String error, String errorKind);
 }

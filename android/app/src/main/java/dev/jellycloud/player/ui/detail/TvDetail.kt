@@ -76,7 +76,7 @@ internal fun TvDetailTop(
                         modifier = Modifier.semantics { heading() })
                 }
             }
-            val meta = metaLine(shown)
+            val meta = metaLine(shown, store.parts?.totalSeconds)
             if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
             DetailTags(shown, store, source, audio)
             shown.overview?.takeIf { it.isNotBlank() }?.let {

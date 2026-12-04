@@ -22,6 +22,7 @@ const Format = window.JCFormat; // Schreibweisen der Angabenzeilen und von "Absp
 const SeasonChoice = window.JCSeasonChoice; // welche Staffel zuerst (src/shared/season-choice.js)
 const DetailFacts = window.JCDetailFacts; // Informationsblock (src/shared/detail-facts.js)
 const Links = window.JCExternalLinks; // Links zu IMDb und TMDB (src/shared/external-links.js)
+const MovieParts = window.JCMovieParts; // Filme aus mehreren Dateien (src/shared/movie-parts.js)
 
 function streamLabel(s) {
   const parts = [];
@@ -200,8 +201,16 @@ export function detailView({ id, query }) {
         if (destroyed) return;
       }
     }
-    // Was "Abspielen" startet (wie die Apple-App): Film und Folge sich selbst; eine Serie die naechste Folge, sonst die erste Folge der gezeigten Staffel
-    let target = isSeries ? nextUp ?? seasonEpisodes?.[0] ?? null : item;
+    // Film aus mehreren Dateien (Apple-App 109.7): die weiteren Teile kommen, bevor die Seite steht, so sind Laufzeit, "Teil" im Menue und "Von vorn" vom
+    // ersten Bild an richtig. Gewaehlt ist der Teil, in dem es weitergeht (partChoice null); nach dem Player baut sich die Seite neu und es gilt wieder dieser.
+    const movieParts = MovieParts.hasParts(item) ? MovieParts.create(item, await api.getAdditionalParts(item.Id).catch(() => [])) : null;
+    if (destroyed) return;
+    let partChoice = null;
+    const partIndex = () => (movieParts ? movieParts.indexFor(partChoice) : 0);
+
+    // Was "Abspielen" startet (wie die Apple-App): Film und Folge sich selbst (bei Teilen der gewaehlte Teil); eine Serie die naechste Folge, sonst die erste
+    // Folge der gezeigten Staffel
+    let target = isSeries ? nextUp ?? seasonEpisodes?.[0] ?? null : movieParts ? movieParts.parts[partIndex()] : item;
 
     // Informationen am Ende der Seite: folgen der gewaehlten Version und der ermittelten Wiedergabe (paintInfo)
     const infoHost = h('div', { class: 'detail-information' });
@@ -225,12 +234,16 @@ export function detailView({ id, query }) {
       if (isEpisode && Format.episodeNumbers(item)) parts.push(span(Format.episodeNumbers(item)));
       if (item.ProductionYear) parts.push(span(String(item.ProductionYear)));
       if (item.OfficialRating) parts.push(span(item.OfficialRating, { class: 'rating-box' }));
-      if (item.RunTimeTicks) parts.push(span(fmtDuration(ticksToSec(item.RunTimeTicks))));
+      // Laufzeit: bei einem Film aus mehreren Dateien die aller Teile (fehlt sie fuer einen, die des ersten wie bei der Apple-App)
+      const runSec = movieParts?.totalSeconds ?? (item.RunTimeTicks ? ticksToSec(item.RunTimeTicks) : 0);
+      if (runSec) parts.push(span(fmtDuration(runSec)));
       if (seasonText) parts.push(span(seasonText));
       if (isSeries && item.Status) parts.push(span(item.Status === 'Continuing' ? t('detail.continuing') : t('detail.ended')));
       if (Format.score(item.CommunityRating)) parts.push(h('span', { class: 'score' }, icon('star', 14), Format.score(item.CommunityRating)));
       if (item.CriticRating) parts.push(h('span', { class: 'score critic', title: t('detail.critic') }, `${Math.round(item.CriticRating)}%`));
-      if (item.RunTimeTicks && !isSeries) parts.push(span(t('detail.endsAt', { time: endsAt(ticksToSec(item.RunTimeTicks - (resumes(item) ? item.UserData.PlaybackPositionTicks : 0))) }), { class: 'muted' }));
+      // Endet um: ab dem Teil, den "Abspielen" startet, bis zum Ende des Films
+      const left = movieParts ? movieParts.remainingFrom(partIndex()) : item.RunTimeTicks ? ticksToSec(item.RunTimeTicks - (resumes(item) ? item.UserData.PlaybackPositionTicks : 0)) : null;
+      if (left && !isSeries) parts.push(span(t('detail.endsAt', { time: endsAt(left) }), { class: 'muted' }));
       return parts;
     };
     const seriesName = isEpisode && item.SeriesId && item.SeriesName ? h('a', { class: 'meta-series', href: `#/item/${item.SeriesId}`, 'data-action': 'series-name', 'aria-label': t('detail.toSeries', { name: item.SeriesName }) }, item.SeriesName) : null;
@@ -289,7 +302,7 @@ export function detailView({ id, query }) {
       tagHost.hidden = !tagRow;
     };
     const paintInfo = () => {
-      const groups = DetailFacts.informationGroups(item, { source: cur(), playback: { method: outlook.method, failed: outlook.failed }, lang: getLocale() });
+      const groups = DetailFacts.informationGroups(item, { source: cur(), playback: { method: outlook.method, failed: outlook.failed }, parts: movieParts, lang: getLocale() });
       const links = Links.forItem(item);
       infoHost.replaceChildren(...(groups.length || links.length ? [infoBlock(t('detail.information'), groups, links)] : []));
     };
@@ -299,15 +312,20 @@ export function detailView({ id, query }) {
     // ----- Knoepfe: Abspielen und Gesehen, daneben "…" (auf dem Mac oben rechts; hier in der Reihe, die Kopfleiste der Windows-App gehoert der Navigation) -----
     const actions = h('div', { class: 'detail-actions' });
     const startPlay = (fromStart) => {
-      if (!target) return;
+      // "Von vorn" beginnt bei einem Film aus mehreren Dateien beim ersten Teil; die Teile danach spielen von selbst weiter (der Player holt sie zum ersten)
+      const start = movieParts && fromStart ? movieParts.parts[0] : target;
+      if (!start) return;
       const s = cur();
+      // Ein spaeterer Teil ist ein eigener Eintrag mit eigenen Spuren: Fassung, Ton und Untertitel der Seite gehoeren zum ersten
+      const own = isSeries || start.Id !== item.Id;
       playItem({
-        itemId: target.Id,
-        mediaSourceId: !isSeries && s ? s.Id : undefined,
-        audioIndex: !isSeries ? sel.audio : undefined,
-        subtitleIndex: !isSeries ? sel.sub : undefined,
+        itemId: start.Id,
+        mediaSourceId: !own && s ? s.Id : undefined,
+        audioIndex: !own ? sel.audio : undefined,
+        subtitleIndex: !own ? sel.sub : undefined,
         resume: !fromStart,
-        startTicks: fromStart ? 0 : undefined
+        startTicks: fromStart ? 0 : undefined,
+        ...(movieParts ? { partsOf: item.Id } : {})
       });
     };
     // Abspielen als Glas-Kapsel (Apple-App Build 112) mit Folge, Balken und Restzeit (paintPlayButton)
@@ -397,6 +415,10 @@ export function detailView({ id, query }) {
     const selectorEntries = () => {
       if (isSeries || !sources.length) return [];
       const out = [];
+      // Film aus mehreren Dateien: welcher Teil "Abspielen" startet ("1 von 2", Apple-App 109.7). Fassung, Ton und Untertitel gehoeren zum ersten Teil; ist ein
+      // spaeterer gewaehlt, waehlt der Player dort nach den Einstellungen, die Eintraege haetten keine Wirkung und stehen nicht da
+      if (movieParts) out.push({ id: 'part', next: true, icon: 'parts', label: t('detail.part'), sub: t('detail.partOf', { n: partIndex() + 1, count: movieParts.count }) });
+      if (partIndex() > 0) return out;
       if (sources.length > 1) out.push({ id: 'version', next: true, icon: 'layers', label: t('detail.version'), sub: cur()?.Name || `${t('detail.version')} ${sel.source + 1}` });
       if (audioStreams().length) {
         const a = audioStreams().find((x) => x.Index === audioIndex()) ?? audioStreams()[0];
@@ -410,7 +432,8 @@ export function detailView({ id, query }) {
     const moreEntries = () => {
       const fav = !!item.UserData?.IsFavorite;
       const sections = [
-        [...(!isSeries && resumes(item) ? [{ id: 'restart', icon: 'restart', label: t('action.fromStart') }] : []), ...(trailerUrl ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])],
+        // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
+        [...(!isSeries && (resumes(item) || (movieParts?.resumeIndex ?? 0) > 0) ? [{ id: 'restart', icon: 'restart', label: t('action.fromStart') }] : []), ...(trailerUrl ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])],
         selectorEntries(),
         [{ id: 'favorite', icon: fav ? 'heart-fill' : 'heart', label: fav ? t('action.unfavorite') : t('action.favorite') }, ...(canReportIssue(item) ? [{ id: 'issue', icon: 'warning', label: t('issue.title') }] : [])],
         // Alle Eintraege mit Symbol: ohne staende an seiner Stelle der leere Kreis einer Auswahl (openMenu)
@@ -427,6 +450,23 @@ export function detailView({ id, query }) {
     const openMore = () => openMenu(moreBtn, moreEntries(), { ...menuOpts, onPick: pickMore });
     /** Ein Untermenue am selben Knopf: vorn "Zurueck" ins Hauptmenue, darunter seine Ueberschrift. */
     const openSub = (title, entries, apply) => openMenu(moreBtn, [{ back: true, icon: 'chevron-left', label: t('action.back') }, { header: true, label: title }, ...entries], { ...menuOpts, onPick: (e) => (e.back ? openMore() : apply(e)) });
+    // Teile: "Teil 1", "Teil 2" mit Laufzeit bzw. Restzeit; die Wahl aendert "Abspielen" und "Endet um"
+    const openParts = () =>
+      openSub(
+        t('detail.part'),
+        movieParts.parts.map((p, i) => {
+          const run = Number(p.RunTimeTicks) > 0 ? ticksToSec(p.RunTimeTicks) : 0;
+          const rest = resumes(p) ? run - ticksToSec(p.UserData.PlaybackPositionTicks) : 0;
+          const sub = p.UserData?.Played ? t('detail.watchedTag') : rest >= 60 ? t('card.remaining', { time: fmtDuration(rest) }) : run ? fmtDuration(run) : '';
+          return { id: i, label: t('detail.partN', { n: i + 1 }), sub, selected: i === partIndex() };
+        }),
+        (e) => {
+          partChoice = e.id;
+          target = movieParts.parts[partIndex()];
+          paintPlay();
+          paintMeta();
+        }
+      );
     const openVersions = () =>
       openSub(
         t('detail.version'),
@@ -478,6 +518,7 @@ export function detailView({ id, query }) {
     const pickMore = (e) => {
       if (e.id === 'restart') startPlay(true);
       else if (e.id === 'trailer') window.jc.openExternal(trailerUrl).catch((err) => toast(err.message, { type: 'error' }));
+      else if (e.id === 'part') openParts();
       else if (e.id === 'version') openVersions();
       else if (e.id === 'audio') openAudio();
       else if (e.id === 'subtitles') openSubtitles();

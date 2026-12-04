@@ -42,6 +42,11 @@ data class PlayRequest(
     val fromStart: Boolean = false,
     /** Feste Stelle ("Auf diesem Geraet fortsetzen": wo das andere Geraet anhielt); sonst die gemerkte Stelle oder der Anfang. */
     val startTicks: Long? = null,
+    /**
+     * Film aus mehreren Dateien: der erste Teil (Eintrag der Mediathek), wenn ein Teil von der Detailseite startet. Nur der erste nennt die Teile; so kennt
+     * die Wiedergabe sie auch, wenn ein spaeterer startet (Liste "Teile", der naechste am Ende).
+     */
+    val partsOf: String? = null,
 )
 
 /** Startet die Wiedergabe. */

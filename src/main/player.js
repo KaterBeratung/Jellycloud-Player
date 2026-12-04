@@ -16,6 +16,7 @@ const MediaTags = require('../shared/media-tags');
 const { resolveAudioOutput } = require('./audio-output');
 const { buildPauseInfo } = require('./pause-info');
 const { buildEpisodeList, nextEpisode } = require('./episode-list');
+const MovieParts = require('../shared/movie-parts');
 const { coverBounds } = require('./fullscreen-bounds');
 
 class PlayerError extends Error {
@@ -88,6 +89,11 @@ class PlayerController extends EventEmitter {
     this._reports = new Set();
     this._pushedPos = { at: 0, value: 0 };
     this.episodeCache = new Map();
+    // Film aus mehreren Dateien (Apple-App 109.7, 112.35; Regeln in src/shared/movie-parts.js): alle Teile dieser Wiedergabe ({ owner, list }); am Ende
+    // eines Teils spielt der naechste von selbst weiter, der Knopf "Teile" bietet sie zur Wahl. _partsOf: der erste Teil, wie ihn die Detailseite nennt
+    // (nur er traegt PartCount; startet ein spaeterer Teil, kennt der Player die Teile sonst nicht)
+    this.parts = null;
+    this._partsOf = null;
     this._volTimer = null;
     // Wiedergabe-Protokoll (src/main/playback-log.js): warum eine Wiedergabe endet, im Datenordner unter logs\
     this.log = new PlaybackLog(paths?.logs ?? null, { days: () => this.getSettings?.()?.general?.logRetentionDays });
@@ -213,6 +219,8 @@ class PlayerController extends EventEmitter {
     const sid = ++this._session;
     this.log.begin({ fortsetzen: req?.resume !== false, startTicks: req?.startTicks ?? null });
     this._streamRetry = { itemId: null, n: 0, at: 0 }; // jeder neue Start hat wieder alle Versuche
+    this.parts = null;
+    this._partsOf = typeof req?.partsOf === 'string' && /^[0-9a-fA-F-]{8,40}$/.test(req.partsOf) ? req.partsOf : null;
     try {
       const client = this.getClient();
       if (!client) throw new PlayerError('Nicht angemeldet', 'NOT_LOGGED_IN');
@@ -486,8 +494,9 @@ class PlayerController extends EventEmitter {
     try {
       const pos = Math.max(0, this.state.position ?? c.startSec ?? 0);
       const req = { itemId: c.item.Id, mediaSourceId: c.res.mediaSourceId, startTicks: secondsToTicks(pos), resume: false, ...over };
-      if (req.audioIndex === undefined && c.audioIdx != null) req.audioIndex = c.audioIdx;
-      if (req.subtitleIndex === undefined && c.subIdx != null) req.subtitleIndex = c.subIdx;
+      // Die Spuren bleiben, ausser der Aufruf nennt sie ausdruecklich (auch als undefined: eine andere Fassung hat eigene Spuren)
+      if (!('audioIndex' in over) && c.audioIdx != null) req.audioIndex = c.audioIdx;
+      if (!('subtitleIndex' in over) && c.subIdx != null) req.subtitleIndex = c.subIdx;
       this._push({ phase: 'loading', error: null });
       const prepared = await this._prepare(req, { noRewind: true });
       this._ensure(sid);
@@ -588,6 +597,8 @@ class PlayerController extends EventEmitter {
       segments: [],
       next: null,
       episodes: null, // kommt mit der naechsten Folge (siehe unten); bis dahin zeigt der Player den Knopf "Folgen" nicht
+      versions: this._versionsState(item, res),
+      parts: this._partsState(item), // bekannte Teile gleich (Wechsel zwischen ihnen), sonst kommen sie mit _loadParts
       trickplay: this._trickplayFor(item, res.mediaSourceId),
       jfChapters: (item.Chapters ?? []).map((c) => ({ title: c.Name, time: ticksToSeconds(c.StartPositionTicks) })),
       posterTag: item.ImageTags?.Primary ?? null,
@@ -619,6 +630,7 @@ class PlayerController extends EventEmitter {
         this._push({ next: next ? { id: next.Id, title: next.Name, label: Format.episodeNumbers(next) } : null, episodes: list });
       });
     }
+    if (item.Type === 'Movie') this._loadParts(item);
 
     await mpv.load({
       url: res.url,
@@ -648,6 +660,88 @@ class PlayerController extends EventEmitter {
     }
     if (!eps) return { next: null, list: [] };
     return { next: nextEpisode(eps, item.Id), list: buildEpisodeList(eps, { spoilerProtection: !!this.getSettings().general?.spoilerProtection }) };
+  }
+
+  /**
+   * Fassungen des laufenden Titels fuer das Menue "Qualitaet & Bildformat" (Apple-App 112.35/112.37: Abschnitt "Version"): { current, list } mit Name und
+   * Bild (Aufloesung, HDR, Codec); null bei nur einer Fassung.
+   */
+  _versionsState(item, res) {
+    const all = Array.isArray(item.MediaSources) ? item.MediaSources.filter((s) => s && s.Id) : [];
+    if (all.length < 2) return null;
+    return {
+      current: res.mediaSourceId ?? all[0].Id,
+      list: all.map((s, i) => {
+        const m = describeMedia(s);
+        return { id: s.Id, name: s.Name || `${i + 1}`, detail: [m.resolution, m.hdrLabel, m.videoCodec].filter(Boolean).join(' · ') };
+      })
+    };
+  }
+
+  /** Teile fuer den Knopf "Teile" des Players (Liste wie "Folgen": Nummer, Bild, Laufzeit, Stand), null ohne Teile. */
+  _partsState(item) {
+    const list = this.parts?.list;
+    if (!list || !list.some((p) => p.Id === item.Id)) return null;
+    return list.map((p, i) => ({
+      id: p.Id,
+      index: i + 1,
+      tag: p.BackdropImageTags?.[0] ?? null,
+      runSec: ticksToSeconds(p.RunTimeTicks) || 0,
+      posSec: ticksToSeconds(p.UserData?.PlaybackPositionTicks) || 0,
+      played: !!p.UserData?.Played
+    }));
+  }
+
+  /**
+   * Die Teile eines Films aus mehreren Dateien holen (nur der erste Teil nennt ihre Zahl; startet ein spaeterer von der Detailseite, nennt sie den ersten,
+   * _partsOf). Laeuft neben dem Start; gehoert der Titel schon zu den bekannten Teilen (Wechsel, Neuladen), bleibt die Liste.
+   */
+  _loadParts(item) {
+    if (this.parts?.list.some((p) => p.Id === item.Id)) return;
+    const owner = MovieParts.hasParts(item) ? item.Id : this._partsOf;
+    this.parts = null;
+    if (!owner) return;
+    const client = this.getClient();
+    const itemId = item.Id;
+    Promise.all([owner === itemId ? item : client.getItem(owner).catch(() => null), client.getAdditionalParts(owner)]).then(([first, more]) => {
+      if (this.cur?.item.Id !== itemId) return;
+      const found = first ? MovieParts.create(first, more) : null;
+      if (!found || !found.parts.some((p) => p.Id === itemId)) return;
+      this.parts = { owner, list: found.parts };
+      this.log.note('teile', { anzahl: found.count, teil: found.parts.findIndex((p) => p.Id === itemId) + 1 });
+      this._push({ parts: this._partsState(this.cur.item) });
+    });
+  }
+
+  /** Die Teile nach dem laufenden: am Ende des Teils spielt der erste davon weiter. */
+  _upcomingParts() {
+    const list = this.parts?.list ?? [];
+    const i = list.findIndex((p) => p.Id === this.cur?.item.Id);
+    return i >= 0 ? list.slice(i + 1) : [];
+  }
+
+  /**
+   * Einen Teil des laufenden Films starten, am Anfang (Apple-App playPart/playNextPart): am Ende eines Teils der naechste (atEnd: der alte gilt dann beim Server
+   * als zu Ende gesehen), aus dem Knopf "Teile" der gewaehlte. Die Teile danach folgen von selbst; ein zweiter Wechsel waehrend des Ladens zaehlt nicht.
+   */
+  _playPart(id, { atEnd = false } = {}) {
+    const c = this.cur;
+    const list = this.parts?.list ?? [];
+    if (!c || this.busy || this.stopping || id === c.item.Id || !list.some((p) => p.Id === id)) return false;
+    this._hideCountdown();
+    // Der eben zu Ende gespielte Teil steht in der Liste "Teile" gleich als gesehen da (der Server bestaetigt es erst mit der Meldung)
+    if (atEnd) this.parts.list = list.map((p) => (p.Id === c.item.Id ? { ...p, UserData: { ...(p.UserData ?? {}), Played: true, PlaybackPositionTicks: 0 } } : p));
+    this.busy = true;
+    const sid = this._session;
+    this.log.note('teil', { naechster: list.findIndex((p) => p.Id === id) + 1, amEnde: atEnd });
+    this._switchItem({ itemId: id, resume: false, startTicks: 0 }, { atEnd })
+      .catch((e) => {
+        if (!(e instanceof Cancelled) && this._session === sid) this._push({ phase: 'error', error: e.message });
+      })
+      .finally(() => {
+        if (this._session === sid) this.busy = false;
+      });
+    return true;
   }
 
   _trickplayFor(item, mediaSourceId) {
@@ -1061,6 +1155,9 @@ class PlayerController extends EventEmitter {
     }
     c.ended = true;
     this._push({ skip: null });
+    // Film aus mehreren Dateien: der naechste Teil spielt gleich weiter, ohne Countdown und ohne Rueckfrage (es ist derselbe Film)
+    const nextPart = this._upcomingParts()[0];
+    if (nextPart && this._playPart(nextPart.Id, { atEnd: true })) return;
     this._applyCountdown(this.skip.ended(this._skipContext()));
   }
 
@@ -1345,6 +1442,21 @@ class PlayerController extends EventEmitter {
             });
         }
         break;
+      case 'play-part':
+        // Teil aus dem Knopf "Teile": nur ein Teil dieses Films, nicht der laufende; er beginnt am Anfang
+        if (typeof cmd.id === 'string') this._playPart(cmd.id);
+        break;
+      case 'version': {
+        // Andere Fassung (Abschnitt "Version" in "Qualitaet & Bildformat"): neu planen und an derselben Stelle weiter, eine Pause bleibt. Ton und Untertitel
+        // waehlt der Player fuer die neue Datei neu, ihre Spuren haben eigene Nummern (Apple-App selectVersion)
+        const c = this.cur;
+        const known = Array.isArray(c?.item.MediaSources) && c.item.MediaSources.some((s) => s.Id === cmd.id);
+        if (typeof cmd.id === 'string' && known && cmd.id !== c.res.mediaSourceId) {
+          this.log.note('fassung', { wechsel: true });
+          this._reload({ mediaSourceId: cmd.id, audioIndex: undefined, subtitleIndex: undefined, forceTranscode: false });
+        }
+        break;
+      }
       case 'window': {
         // Die Windows-Fensterknoepfe liegen unter dem Video; die Steuerung stellt eigene bereit (auch Verschieben per Ziehen).
         const h = this.host;
@@ -1437,6 +1549,8 @@ class PlayerController extends EventEmitter {
     this._countdown = null;
     this._cdTimer = null;
     this._skipItem = null;
+    this.parts = null;
+    this._partsOf = null;
     this._pictureApplied = '';
     this._limitsP = null; // die Pruefung gehoerte zu dieser Wiedergabe; danach (Detailseite) gilt der Speicher der Rueckseite
     this._seekAcc = 0;

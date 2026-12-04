@@ -26,6 +26,8 @@ final class PlayerTexts {
     final String speed;
     final String normal;
     final String timeline;
+    final String parts;
+    final String version;
     private final String track;
     private final String seconds;
     private final String skipped;
@@ -58,6 +60,8 @@ final class PlayerTexts {
         speed = de ? "Tempo" : "Speed";
         normal = de ? "Normal" : "Normal";
         timeline = de ? "Zeitleiste" : "Timeline";
+        parts = de ? "Teile" : "Parts";
+        version = "Version";
         track = de ? "Spur %d" : "Track %d";
         seconds = "%d s";
         skipped = de ? "%s übersprungen" : "%s skipped";

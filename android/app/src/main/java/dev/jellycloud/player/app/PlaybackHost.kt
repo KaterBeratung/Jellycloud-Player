@@ -15,6 +15,7 @@ import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaSegment
 import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.core.MovieParts
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackProblem
 import dev.jellycloud.player.core.PlaybackRules
@@ -46,10 +47,14 @@ object PlaybackHost : PlayerHost {
     private class Run(
         val app: Context, val model: AppModel, val client: JellyfinClient, val prefs: AppPrefs, val lang: String, val hdr: Boolean,
         var known: BaseItem, var request: PlaybackPlanner.Request,
+        /** Film aus mehreren Dateien: der erste Teil, wie ihn die Detailseite nennt (startet dort ein spaeterer, kennt nur der erste die Teile). */
+        val partsOf: String?,
     ) {
         var forced = false
         var plan: PlaybackPlanner.Plan? = null
         var next: BaseItem? = null
+        /** Alle Teile dieser Wiedergabe (Liste "Teile", der naechste am Ende); null bei einem gewoehnlichen Titel. */
+        var parts: MovieParts? = null
         var segments: List<MediaSegment> = emptyList()
         var outputChannels = 2
         var job: Job? = null
@@ -75,6 +80,7 @@ object PlaybackHost : PlayerHost {
             activity.applicationContext, model, client, prefs, lang, DeviceInfo.isHdr(activity), item,
             PlaybackPlanner.Request(item.id, request.mediaSourceId, request.audioIndex, request.subtitleIndex, startMs = request.startTicks?.let { it / 10_000 },
                 resume = !request.fromStart),
+            request.partsOf,
         )
         try {
             active = run
@@ -121,9 +127,50 @@ object PlaybackHost : PlayerHost {
             else -> return false
         }
         run.model.playbackLog.note("bitte", "$kind bei ${positionMs / 1000} s" + if (kind == "switch") ", Ton $audioIndex, Untertitel $subtitleIndex" else "")
+        plan(run, full = kind == "start" || kind == "next")
+        return true
+    }
+
+    /**
+     * Film aus mehreren Teilen und Fassungen (Apple-App 112.35/112.37, unter Windows `_playPart` und "version" in src/main/player.js): ein Teil aus der Liste
+     * "Teile" beginnt am Anfang, am Ende eines Teils folgt der naechste (der alte steht gleich als gesehen in der Liste, der Server bestaetigt es mit der
+     * Meldung); eine andere Fassung spielt an derselben Stelle weiter, Ton und Untertitel waehlt der Plan fuer ihre Datei neu (eigene Spurnummern).
+     */
+    override fun requestItem(kind: String, id: String, positionMs: Long): Boolean {
+        val run = active ?: return false
+        val full: Boolean
+        when (kind) {
+            "part", "nextPart" -> {
+                val parts = run.parts ?: return false
+                val part = parts.parts.firstOrNull { it.id == id } ?: return false
+                if (part.id == run.known.id) return false
+                if (kind == "nextPart") run.parts = parts.markPlayed(run.known.id)
+                run.known = part
+                run.request = PlaybackPlanner.Request(part.id, resume = false, startMs = 0L)
+                run.forced = false
+                run.next = null
+                run.segments = emptyList()
+                full = true
+            }
+            "version" -> {
+                val sources = run.plan?.item?.mediaSources.orEmpty()
+                if (sources.none { it.id == id } || id == run.request.mediaSourceId) return false
+                run.request = run.request.copy(mediaSourceId = id, audioIndex = null, subtitleIndex = null, startMs = maxOf(0L, positionMs))
+                run.forced = false
+                full = false
+            }
+            else -> return false
+        }
+        run.model.playbackLog.note("bitte", "$kind bei ${positionMs / 1000} s" +
+            if (kind == "version") "" else ", Teil ${(run.parts?.indexOf(id) ?: -1) + 1} von ${run.parts?.count ?: 0}")
+        plan(run, full)
+        return true
+    }
+
+    /** Plant beim Server (eine neue Bitte bricht die laufende ab) und gibt dem Player den Plan; scheitert es, schliesst er mit der Meldung. */
+    private fun plan(run: Run, full: Boolean) {
         run.job?.cancel()
         val revision = ++run.revision
-        val full = kind == "start" || kind == "next"
         run.job = scope.launch {
             val result = try {
                 Result.success(prepare(run, full))
@@ -143,8 +190,10 @@ object PlaybackHost : PlayerHost {
                 )
                 run.played += plan.item.id
                 plan.item.seriesId?.let { run.series += it }
+                val part = run.parts?.indexOf(plan.item.id) ?: -1
                 run.model.playbackLog.note("geladen", "${plan.outlook.label}, ${if (plan.hls) "HLS" else "Datei"}, Start bei ${plan.startMs / 1000} s" +
-                    (if (run.next != null) ", nächste Folge vorhanden" else "") + ", ${run.segments.size} Abschnitte")
+                    (if (run.next != null) ", nächste Folge vorhanden" else "") + (if (part >= 0) ", Teil ${part + 1} von ${run.parts?.count}" else "") +
+                    ", ${run.segments.size} Abschnitte")
                 player.load(bundle(run, plan))
             }, onFailure = { e ->
                 run.model.playbackLog.note("fehler", "${e.javaClass.simpleName}: ${e.message.orEmpty()}")
@@ -153,10 +202,30 @@ object PlaybackHost : PlayerHost {
                 player.closeFromHost()
             })
         }
-        return true
     }
 
-    /** Plan, und beim ersten Plan eines Eintrags daneben naechste Folge und Abschnitte (ohne sie spielt der Player trotzdem). */
+    /**
+     * Die Teile eines Films aus mehreren Dateien (nur der erste nennt ihre Zahl; startet ein spaeterer von der Detailseite, nennt sie den ersten: partsOf).
+     * Gehoert der Eintrag schon zu den bekannten Teilen (Wechsel zwischen ihnen), bleibt die Liste. Ohne Teile, bei einem fremden Eintrag oder einem
+     * Fehler null; ohne Hinweis auf Teile keine Anfrage.
+     */
+    private suspend fun loadParts(run: Run, item: BaseItem): MovieParts? {
+        run.parts?.let { if (it.indexOf(item.id) >= 0) return it }
+        val owner = when {
+            MovieParts.hasParts(item) -> item
+            run.partsOf != null -> try {
+                run.client.getItem(run.partsOf)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return null
+            }
+            else -> return null
+        }
+        return MovieParts.create(owner, run.client.additionalParts(owner.id))?.takeIf { it.indexOf(item.id) >= 0 }
+    }
+
+    /** Plan, und beim ersten Plan eines Eintrags daneben naechste Folge, Abschnitte und Teile (ohne sie spielt der Player trotzdem). */
     private suspend fun prepare(run: Run, full: Boolean): PlaybackPlanner.Plan = coroutineScope {
         // "Abspielen" einer Serie: die naechste Folge an ihrer Stelle, sonst die erste der ersten richtigen Staffel
         if (run.known.isSeries) {
@@ -169,7 +238,8 @@ object PlaybackHost : PlayerHost {
         val extras = if (full) async {
             val segments = async { runCatching { PlaybackPlanner.segments(run.client, known.id) }.getOrDefault(emptyList()) }
             val next = async { PlaybackPlanner.nextEpisode(run.client, known) }
-            segments.await() to next.await()
+            val parts = async { loadParts(run, known) }
+            Triple(segments.await(), next.await(), parts.await())
         } else null
         val device = device(run.app, run.hdr)
         run.outputChannels = device.outputChannels
@@ -180,7 +250,12 @@ object PlaybackHost : PlayerHost {
             forceTranscode = run.forced,
             log = { run.model.playbackLog.note("plan", it) },
         )
-        extras?.await()?.let { (segments, next) -> run.segments = segments; run.next = next }
+        extras?.await()?.let { (segments, next, parts) ->
+            run.segments = segments
+            run.next = next
+            // Nannte der Eintrag beim Start keine Teile (Karte einer Liste ohne diese Angabe), der vollstaendige des Plans aber schon: jetzt holen
+            run.parts = parts ?: if (known.partCount == null && MovieParts.hasParts(plan.item)) loadParts(run, plan.item) else null
+        }
         plan
     }
 
@@ -215,6 +290,10 @@ object PlaybackHost : PlayerHost {
         putString("tags", PlaybackRules.tagsJson(MediaTags.player(r.source, plan.audio, delivery, run.hdr, null)))
         putString("subtitleStyle", PlaybackRules.subtitleStyleJson(run.prefs))
         if (r.hls) putString("tracks", PlaybackRules.tracksJson(r.source.streams, plan.audio?.index ?: -1, plan.subtitle?.index ?: -1))
+        // Film aus mehreren Teilen und Fassungen (Apple-App 112.35/112.37): Liste "Teile", der Teil fuer das Ende und die Fassungen
+        putString("parts", PlaybackRules.partsJson(run.parts, item.id))
+        putString("nextPart", PlaybackRules.nextPartId(run.parts, item.id))
+        putString("versions", PlaybackRules.versionsJson(item, r.mediaSourceId))
         // Scheitert der Decoder, darf der Player einmal um Transcode bitten (bleibt dabei offen)
         putBoolean("canTranscode", !plan.forced && plan.allowTranscode)
     }

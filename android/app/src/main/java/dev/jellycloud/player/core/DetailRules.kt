@@ -44,11 +44,12 @@ object DetailFacts {
         val general: String, val languages: String, val file: String, val genre: String, val released: String, val runtime: String,
         val certification: String, val studio: String, val audio: String, val subtitles: String, val version: String, val video: String,
         val container: String, val playback: String, val pending: String, val failed: String, val mono: String, val stereo: String, val channels: String,
+        val parts: String,
     )
     private val DE = Words("Allgemein", "Sprachen", "Datei", "Genre", "Erschienen", "Laufzeit", "Freigabe", "Studio", "Ton", "Untertitel", "Version", "Video",
-        "Datei", "Wiedergabe", "Wird ermittelt …", "Nicht ermittelt", "Mono", "Stereo", "Kanäle")
+        "Datei", "Wiedergabe", "Wird ermittelt …", "Nicht ermittelt", "Mono", "Stereo", "Kanäle", "Teile")
     private val EN = Words("General", "Languages", "File", "Genre", "Released", "Runtime", "Rating", "Studio", "Audio", "Subtitles", "Version", "Video",
-        "File", "Playback", "Checking …", "Unknown", "Mono", "Stereo", "channels")
+        "File", "Playback", "Checking …", "Unknown", "Mono", "Stereo", "channels", "Parts")
     private fun en(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
     private fun words(lang: String?) = if (en(lang)) EN else DE
     private fun locale(lang: String?) = if (en(lang)) Locale.US else Locale.GERMANY
@@ -112,14 +113,17 @@ object DetailFacts {
     /** Wie der Server liefert: method fuer das Tag, label mit Grund ("Transcoding · Datenrate auf 11 Mbit/s", `PlaybackRules.Outlook`). */
     data class Playback(val method: String? = null, val failed: Boolean = false, val label: String? = null)
 
-    fun informationGroups(item: BaseItem?, source: MediaSource? = null, playback: Playback? = null, lang: String? = null): List<Group> {
+    /** parts: Film aus mehreren Dateien (`MovieParts`): Laufzeit aller Teile und ihre Zahl ("Teile 2", Apple-App 109.7). */
+    fun informationGroups(item: BaseItem?, source: MediaSource? = null, playback: Playback? = null, lang: String? = null, parts: MovieParts? = null): List<Group> {
         val it = item ?: return emptyList()
         val w = words(lang)
         fun MutableList<Row>.add(label: String, value: String?) { if (!value.isNullOrEmpty()) add(Row(label, value)) }
         val general = mutableListOf<Row>()
         general.add(w.genre, it.genres.orEmpty().take(3).joinToString(", "))
         general.add(w.released, day(it.premiereDate, lang) ?: it.productionYear?.toString())
-        general.add(w.runtime, Format.runtime(it.runtimeSeconds, lang))
+        val several = parts?.takeIf { p -> p.count > 1 }
+        general.add(w.runtime, Format.runtime(several?.totalSeconds ?: it.runtimeSeconds, lang))
+        if (several != null) general.add(w.parts, several.count.toString())
         general.add(w.certification, it.officialRating)
         general.add(w.studio, it.studios.orEmpty().mapNotNull { s -> s.name?.takeIf { n -> n.isNotEmpty() } }.take(3).joinToString(", "))
 

@@ -10,6 +10,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.MovieParts
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeasonChoice
@@ -42,6 +43,13 @@ class DetailStore(val id: String) {
         private set
     var similar by mutableStateOf(emptyList<BaseItem>())
         private set
+    /** Film aus mehreren Dateien (Apple-App 109.7): seine Teile, null bei einer Datei. Kommt mit dem Eintrag, bevor die Seite steht. */
+    var parts by mutableStateOf<MovieParts?>(null)
+        private set
+    /** Gewaehlter Teil im Menue "…" (null: der, in dem es weitergeht); nach jedem Laden wieder dieser. */
+    var partChoice by mutableStateOf<Int?>(null)
+    /** Der Teil, den "Abspielen" startet. */
+    val partIndex: Int get() = parts?.indexFor(partChoice) ?: 0
     var detailsReady by mutableStateOf(false)
         private set
     /** Wahl auf der Seite: Fassung, Ton, Untertitel (null: automatisch nach den Einstellungen). */
@@ -81,6 +89,9 @@ class DetailStore(val id: String) {
     suspend fun load(client: JellyfinClient) {
         try {
             val full = client.getItem(id)
+            // Teile vor dem Eintrag setzen: Laufzeit, "Teil" und "Abspielen" stimmen vom ersten Bild an (nach dem Player gilt wieder der Teil zum Weiterspielen)
+            parts = if (MovieParts.hasParts(full)) MovieParts.create(full, client.additionalParts(full.id)) else null
+            partChoice = null
             item = full
             error = null
             coroutineScope {

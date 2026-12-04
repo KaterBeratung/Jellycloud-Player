@@ -73,7 +73,8 @@ import org.json.JSONObject;
  *  - Abspann bis ans Ende: Bildschirm "Naechste Folge" mit Countdown, das Bild laeuft links klein weiter; sonst am Ende der Folge;
  *  - Bildformat (Automatisch, Einpassen, Fuellen, Dehnen), Untertitelstil aus den Einstellungen.
  * Naechste Folge, andere Spur bei HLS und der Rueckfall auf Transcode laufen ueber die Huelle, der Player bleibt dabei offen: er bittet sie um einen neuen
- * Plan (PlayerHost.request) und bekommt ihn mit load(). So blitzt die Oberflaeche nicht auf und das Bild dreht sich nicht zurueck.
+ * Plan (PlayerHost.request) und bekommt ihn mit load(). So blitzt die Oberflaeche nicht auf und das Bild dreht sich nicht zurueck. Ebenso ein anderer Teil
+ * eines Films aus mehreren Dateien (Knopf "Teile", am Ende der naechste ohne Countdown) und eine andere Fassung (Knopf "Version"): PlayerHost.requestItem.
  * Startet die Huelle den Player ohne "url" (nur Sitzung und Darstellung), oeffnet er sofort mit dem Ladekreis und bittet um den ersten Plan ("start").
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -152,6 +153,11 @@ public class PlayerActivity extends AppCompatActivity {
     private SkipRules skip = new SkipRules();
     private JSONObject next;
     private JSONObject tracks;
+    /** Film aus mehreren Dateien (Apple-App 112.35): alle Teile ({ id, label, detail, current }) und der Teil, der am Ende von selbst folgt; sonst null. */
+    private JSONArray parts;
+    private String nextPart;
+    /** Mehrere Fassungen (Apple-App 112.37): { current, list: [{ id, name, detail }] }; sonst null. */
+    private JSONObject versions;
     private long lastPos;
     private long lastDur;
     private boolean ended;
@@ -312,6 +318,10 @@ public class PlayerActivity extends AppCompatActivity {
         prefs = SkipRules.Prefs.fromJson(b.getString("skip"));
         next = parseObject(b.getString("next"));
         tracks = parseObject(b.getString("tracks"));
+        parts = parseArray(b.getString("parts"));
+        String np = b.getString("nextPart");
+        nextPart = np == null || np.isEmpty() ? null : np;
+        versions = parseObject(b.getString("versions"));
         ended = false;
         reportedStart = false;
         errorText = null;
@@ -327,6 +337,8 @@ public class PlayerActivity extends AppCompatActivity {
         controls.tagRow.setTags(b.getString("tags"));
         controls.setDurationHint(durationHint);
         controls.setNextAvailable(next != null);
+        JSONArray versionList = versions == null ? null : versions.optJSONArray("list");
+        controls.setItemButtons(versionList != null && versionList.length() > 1, parts != null && parts.length() > 1);
         List<long[]> marks = new ArrayList<>();
         for (SkipRules.Segment s : segments) marks.add(new long[] { Math.round(s.start * 1000), Math.round(s.end * 1000) });
         controls.setSegments(marks);
@@ -557,6 +569,11 @@ public class PlayerActivity extends AppCompatActivity {
     private void onEnded() {
         ended = true;
         snapshot();
+        // Film aus mehreren Dateien: am Ende eines Teils geht es ohne Countdown im naechsten weiter (derselbe Film, Apple-App playNextPart)
+        if (nextPart != null) {
+            requestItem("nextPart", nextPart);
+            return;
+        }
         String a = skip.ended(next != null, prefs);
         if ("continue".equals(a)) countdownAtEnd();
         else if ("start".equals(a)) showCountdown(prefs.countdown, false);
@@ -627,7 +644,20 @@ public class PlayerActivity extends AppCompatActivity {
      * mit dem Ladekreis warten. Bei einer anderen Spur bleibt das letzte Bild stehen.
      */
     private void requestPlan(String kind, int audio, int subtitle) {
-        if (finishing || loading || player == null) return;
+        if (!endHere(kind)) return;
+        if (!askHost(kind, lastPos, audio, subtitle)) close(); // niemand wartet (sollte nicht vorkommen): nicht ewig laden
+    }
+
+    /** Wie requestPlan, fuer einen anderen Teil ("part", "nextPart") oder eine andere Fassung ("version", das letzte Bild bleibt stehen). */
+    private void requestItem(String kind, String id) {
+        if (!endHere(kind)) return;
+        PlayerHost h = host;
+        if (h == null || !h.requestItem(kind, id, lastPos)) close();
+    }
+
+    /** Beendet diese Wiedergabe fuer einen neuen Plan; false, wenn gerade keiner angenommen wird (laedt schon, schliesst). */
+    private boolean endHere(String kind) {
+        if (finishing || loading || player == null) return false;
         snapshot();
         handler.removeCallbacks(progressTick);
         reporter.stop(lastPos, "transcode".equals(kind));
@@ -638,12 +668,12 @@ public class PlayerActivity extends AppCompatActivity {
         hideSkip();
         hideNotice();
         controls.setActive(false);
-        boolean sameItem = "switch".equals(kind) || "transcode".equals(kind);
+        boolean sameItem = "switch".equals(kind) || "transcode".equals(kind) || "version".equals(kind);
         playerView.setKeepContentOnPlayerReset(sameItem);
         player.stop();
         if (!sameItem) player.clearMediaItems();
         spinner.setVisibility(View.VISIBLE);
-        if (!askHost(kind, lastPos, audio, subtitle)) close(); // niemand wartet (sollte nicht vorkommen): nicht ewig laden
+        return true;
     }
 
     // ---------- Bild: Format und kleines Bild im Abspann ----------
@@ -892,6 +922,47 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
+    /** Liste "Teile" (Apple-App 112.35): der laufende ist abgehakt ("Laeuft"); ein anderer beginnt am Anfang, die Teile danach folgen von selbst. */
+    private void chooseParts() {
+        if (parts == null || parts.length() < 2) return;
+        String[] labels = new String[parts.length()];
+        String[] details = new String[parts.length()];
+        String[] ids = new String[parts.length()];
+        int checked = -1;
+        for (int i = 0; i < parts.length(); i++) {
+            JSONObject p = parts.optJSONObject(i);
+            labels[i] = p == null ? "" : p.optString("label", "");
+            details[i] = p == null ? "" : p.optString("detail", "");
+            ids[i] = p == null ? "" : p.optString("id", "");
+            if (p != null && p.optBoolean("current")) checked = i;
+        }
+        final int current = checked;
+        showChoice(texts.parts, labels, details, checked, which -> {
+            if (which != current && !ids[which].isEmpty()) requestItem("part", ids[which]);
+        });
+    }
+
+    /** Wahl der Fassung (Apple-App 112.37): an derselben Stelle weiter, Ton und Untertitel waehlt der Plan fuer die neue Datei. */
+    private void chooseVersion() {
+        JSONArray list = versions == null ? null : versions.optJSONArray("list");
+        if (list == null || list.length() < 2) return;
+        String current = versions.optString("current", "");
+        String[] labels = new String[list.length()];
+        String[] details = new String[list.length()];
+        String[] ids = new String[list.length()];
+        int checked = -1;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject v = list.optJSONObject(i);
+            labels[i] = v == null ? "" : v.optString("name", "");
+            details[i] = v == null ? "" : v.optString("detail", "");
+            ids[i] = v == null ? "" : v.optString("id", "");
+            if (ids[i].equals(current)) checked = i;
+        }
+        showChoice(texts.version, labels, details, checked, which -> {
+            if (!ids[which].isEmpty() && !ids[which].equals(current)) requestItem("version", ids[which]);
+        });
+    }
+
     /** Glas-Menue oben rechts unter der Kapsel; die Steuerung bleibt stehen, solange es offen ist. */
     private void showChoice(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
         if (finishing || loading || root.getHeight() <= 0) return;
@@ -992,6 +1063,16 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onSpeed() {
                 chooseSpeed();
+            }
+
+            @Override
+            public void onParts() {
+                chooseParts();
+            }
+
+            @Override
+            public void onVersion() {
+                chooseVersion();
             }
 
             @Override
@@ -1145,6 +1226,15 @@ public class PlayerActivity extends AppCompatActivity {
         if (json == null || json.isEmpty() || "null".equals(json)) return null;
         try {
             return new JSONObject(json);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static JSONArray parseArray(String json) {
+        if (json == null || json.isEmpty() || "null".equals(json)) return null;
+        try {
+            return new JSONArray(json);
         } catch (Exception e) {
             return null;
         }

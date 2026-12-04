@@ -233,7 +233,8 @@ fun DetailPage(page: Page.Detail) {
                         if (store.recommended.isNotEmpty()) item("recommended") { SeerrRow("Empfohlen", store.recommended) { opening.open(it, model, nav) } }
                         if (store.similar.isNotEmpty()) item("similar") { CardRow("Ähnliche Titel", store.similar) }
                         item("info") {
-                            val groups = DetailFacts.informationGroups(shown, source, DetailFacts.Playback(store.outlook?.kind?.method, store.outlookFailed, store.outlook?.label))
+                            val groups = DetailFacts.informationGroups(shown, source, DetailFacts.Playback(store.outlook?.kind?.method, store.outlookFailed, store.outlook?.label),
+                                parts = store.parts)
                             // Die Links zu IMDb und TMDB unten im Block (Apple 112.31); auf dem Fernseher oeffnet sich kein Browser
                             val links = if (layout.isTV) emptyList() else ExternalLinks.forItem(shown)
                             if (groups.isNotEmpty() || links.isNotEmpty()) Information(groups, links, Modifier.padding(horizontal = layout.pad, vertical = 18.dp))
@@ -378,19 +379,22 @@ private fun rememberSeriesOpener(shown: BaseItem): () -> Unit {
     }
 }
 
-/** Die Teile der Angabenzeile (Apple `metaLine`): bei Folgen "S1 · E3", Jahr, Freigabe, Laufzeit, Staffeln bzw. Titel einer Kollektion, Bewertung. */
-private fun metaParts(item: BaseItem, collectionCount: Int? = null): List<String> = buildList {
+/**
+ * Die Teile der Angabenzeile (Apple `metaLine`): bei Folgen "S1 · E3", Jahr, Freigabe, Laufzeit (bei einem Film aus mehreren Dateien die aller Teile,
+ * `runtime`), Staffeln bzw. Titel einer Kollektion, Bewertung.
+ */
+private fun metaParts(item: BaseItem, collectionCount: Int? = null, runtime: Double? = null): List<String> = buildList {
     if (item.isEpisode) Format.episodeNumbers(item).takeIf { it.isNotEmpty() }?.let { add(it) }
     item.productionYear?.let { add(it.toString()) }
     item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
-    Format.runtime(item.runtimeSeconds)?.let { add(it) }
+    Format.runtime(runtime ?: item.runtimeSeconds)?.let { add(it) }
     if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
     if (item.isCollection) (collectionCount ?: item.childCount)?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Titel" else "$it Titel") }
     item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
 }
 
 /** Angabenzeile auf dem Fernseher (ohne Genres; die stehen dort nicht im Kopf). */
-internal fun metaLine(item: BaseItem): String = metaParts(item).joinToString(" · ")
+internal fun metaLine(item: BaseItem, runtime: Double? = null): String = metaParts(item, runtime = runtime).joinToString(" · ")
 
 /**
  * Angabenzeile im Kopf (Apple `HeadMetaLine` und `metaBlock`, 112.34): vorn bis zu zwei Genres (Tablet drei), dann Jahr, Freigabe, Laufzeit, Bewertung.
@@ -399,7 +403,7 @@ internal fun metaLine(item: BaseItem): String = metaParts(item).joinToString(" �
  */
 @Composable
 private fun HeadMeta(shown: BaseItem, store: DetailStore, leading: Boolean) {
-    val parts = metaParts(shown, if (store.detailsReady && shown.isCollection) store.collection.size else null)
+    val parts = metaParts(shown, if (store.detailsReady && shown.isCollection) store.collection.size else null, store.parts?.totalSeconds)
     val series = shown.seriesName?.takeIf { shown.isEpisode && shown.seriesId != null && it.isNotEmpty() }
     if (series == null) {
         FittedMetaLine(if (shown.isEpisode) emptyList() else shown.genres.orEmpty(), parts, leading)
@@ -467,7 +471,10 @@ internal fun DetailTags(shown: BaseItem, store: DetailStore, source: MediaSource
         concealed = { it.kind.group == MediaTag.Group.PLAYBACK && outlook == null })
 }
 
-/** Was "Abspielen" startet: der Titel selbst, bei Serien die naechste bzw. angefangene Folge, bei Kollektionen der erste ungesehene Titel. */
+/**
+ * Was "Abspielen" startet: der Titel selbst (bei einem Film aus mehreren Dateien der gewaehlte Teil, sonst der, in dem es weitergeht), bei Serien die
+ * naechste bzw. angefangene Folge, bei Kollektionen der erste ungesehene Titel.
+ */
 @Composable
 internal fun rememberPlayTarget(shown: BaseItem, store: DetailStore): BaseItem? {
     val client by LocalAppModel.current.client.collectAsState()
@@ -478,14 +485,19 @@ internal fun rememberPlayTarget(shown: BaseItem, store: DetailStore): BaseItem? 
     return when {
         shown.isSeries -> seriesTarget
         shown.isCollection -> store.collection.firstOrNull { it.userData?.played != true } ?: store.collection.firstOrNull()
-        else -> shown
+        // Der erste Teil ist der Eintrag der Seite selbst: dessen aktueller Stand (Gesehen-Kapsel), nicht die Abschrift in der Liste der Teile
+        else -> store.parts?.let { p -> p.parts[store.partIndex].takeIf { it.id != shown.id } } ?: shown
     }
 }
 
-/** Startet `target`; beim Titel selbst mit der gewaehlten Fassung und den gewaehlten Spuren. */
+/**
+ * Startet `target`; beim Titel selbst mit der gewaehlten Fassung und den gewaehlten Spuren. Ein spaeterer Teil ist ein eigener Eintrag mit eigenen
+ * Spuren: dort waehlt der Player nach den Einstellungen; die Wiedergabe erfaehrt den ersten Teil, um die Teile zu kennen.
+ */
 private fun playRequest(shown: BaseItem, t: BaseItem, store: DetailStore, audioIndex: Int?, subtitleIndex: Int, fromStart: Boolean = false): PlayRequest {
     val own = t.id == shown.id
-    return PlayRequest(t, store.sourceId.takeIf { own }, audioIndex.takeIf { own }, subtitleIndex.takeIf { own }, fromStart = fromStart)
+    return PlayRequest(t, store.sourceId.takeIf { own }, audioIndex.takeIf { own }, subtitleIndex.takeIf { own }, fromStart = fromStart,
+        partsOf = shown.id.takeIf { store.parts != null })
 }
 
 /** Fernseher: Abspielen bzw. Fortsetzen als Hauptknopf mit Beschriftung. */
@@ -577,7 +589,7 @@ private fun PlayedCapsule(played: Boolean, onToggle: () -> Unit) {
     }
 }
 
-private enum class MoreSub { VERSION, AUDIO, SUBTITLES }
+private enum class MoreSub { PART, VERSION, AUDIO, SUBTITLES }
 
 /**
  * "…" oben rechts (Apple `moreActions`, Build 112): Von vorn und Trailer; Version, Ton und Untertitel als Untermenues mit dem gewaehlten Wert (die
@@ -600,8 +612,12 @@ private fun DetailMoreButton(
     var reporting by remember { mutableStateOf(false) }
     val playable = shown.isMovie || shown.isEpisode
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
-    val canRestart = playable && shown.resumeSeconds != null
+    val parts = store.parts
+    // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
+    val canRestart = playable && (shown.resumeSeconds != null || (parts?.resumeIndex ?: 0) > 0)
     val selectors = playable && store.detailsReady && source != null
+    // Fassung, Ton und Untertitel gehoeren zum ersten Teil; ist ein spaeterer gewaehlt, waehlt der Player dort nach den Einstellungen
+    val firstPart = store.partIndex == 0
     val canReport = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
         dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
     val favorite = shown.userData?.isFavorite == true
@@ -623,11 +639,15 @@ private fun DetailMoreButton(
                         AppMenuDivider()
                     }
                     if (selectors && source != null) {
-                        if (sources.size > 1) AppMenuItem("Version", { sub = MoreSub.VERSION }, JcIcons.Layers, detail = source.name ?: "Version", next = true)
-                        if (audios.isNotEmpty()) AppMenuItem("Ton", { sub = MoreSub.AUDIO }, JcIcons.Audio, next = true,
-                            detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch")
-                        AppMenuItem("Untertitel", { sub = MoreSub.SUBTITLES }, JcIcons.Subtitles, next = true,
-                            detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus")
+                        // Film aus mehreren Dateien: welcher Teil "Abspielen" startet ("1 von 2", Apple-App 109.7)
+                        if (parts != null) AppMenuItem("Teil", { sub = MoreSub.PART }, JcIcons.Parts, detail = "${store.partIndex + 1} von ${parts.count}", next = true)
+                        if (firstPart) {
+                            if (sources.size > 1) AppMenuItem("Version", { sub = MoreSub.VERSION }, JcIcons.Layers, detail = source.name ?: "Version", next = true)
+                            if (audios.isNotEmpty()) AppMenuItem("Ton", { sub = MoreSub.AUDIO }, JcIcons.Audio, next = true,
+                                detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch")
+                            AppMenuItem("Untertitel", { sub = MoreSub.SUBTITLES }, JcIcons.Subtitles, next = true,
+                                detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus")
+                        }
                         AppMenuDivider()
                     }
                     AppMenuItem(if (favorite) "Favorit entfernen" else "Zu Favoriten", {
@@ -636,6 +656,13 @@ private fun DetailMoreButton(
                         onToggle(DetailStore.Toggle.FAVORITE)
                     }, if (favorite) JcIcons.HeartFill else JcIcons.Heart)
                     if (canReport) AppMenuItem("Problem melden", { close(); reporting = true }, JcIcons.Warning)
+                }
+                MoreSub.PART -> {
+                    AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
+                    AppMenuHeading("Teil")
+                    parts?.parts?.indices?.forEach { i ->
+                        AppMenuItem("Teil ${i + 1}", { close(); store.partChoice = i }, checked = i == store.partIndex, detail = parts.detail(i))
+                    }
                 }
                 MoreSub.VERSION -> {
                     AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
@@ -707,21 +734,30 @@ private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
     }
 }
 
-/** Fernseher: Fassung, Ton und Untertitel als Knoepfe nebeneinander mit der Tafel (auf Handy und Tablet im Menue "…"). */
+/**
+ * Fernseher: Teil (Film aus mehreren Dateien), Fassung, Ton und Untertitel als Knoepfe nebeneinander mit der Tafel (auf Handy und Tablet im Menue "…").
+ * Fassung und Spuren gehoeren zum ersten Teil; ist ein spaeterer gewaehlt, stehen sie nicht da.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, store: DetailStore, modifier: Modifier) {
     val audios = source.audios
     val subs = source.subtitles
+    val parts = store.parts
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
-            store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
+        if (parts != null) Choice("Teil", "${store.partIndex + 1} von ${parts.count}", parts.parts.indices.map { "$it" to "Teil ${it + 1}" }, "${store.partIndex}") {
+            store.partChoice = it.toIntOrNull()
         }
-        if (audios.isNotEmpty()) Choice("Ton", audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch",
-            audios.map { "${it.index}" to TrackLabel.menuTitle(it, "Ton", audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
-        Choice("Untertitel", subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus",
-            listOf("-1" to "Aus") + subs.map { "${it.index}" to TrackLabel.menuTitle(it, "Untertitel", subs) }, subtitleIndex.toString()) {
-            store.subtitleIndex = it.toIntOrNull()
+        if (store.partIndex == 0) {
+            if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
+                store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
+            }
+            if (audios.isNotEmpty()) Choice("Ton", audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch",
+                audios.map { "${it.index}" to TrackLabel.menuTitle(it, "Ton", audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
+            Choice("Untertitel", subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus",
+                listOf("-1" to "Aus") + subs.map { "${it.index}" to TrackLabel.menuTitle(it, "Untertitel", subs) }, subtitleIndex.toString()) {
+                store.subtitleIndex = it.toIntOrNull()
+            }
         }
     }
 }

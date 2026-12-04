@@ -74,6 +74,8 @@ const paths = {
   fwd10: `<g ${S}><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"/><path d="M19.5 4.5v4h-4"/></g><text x="12" y="15.2" font-size="6.8" font-weight="700" text-anchor="middle" ${F} font-family="Segoe UI,sans-serif">10</text>`,
   speed: `<g ${S}><path d="M4.5 17a8 8 0 1 1 15 0"/><path d="m12 16 3.6-5.2"/></g>`,
   aspect: `<g ${S}><rect x="3" y="6" width="18" height="12" rx="2.4"/><path d="M7.5 10v4M16.5 10v4"/></g>`,
+  // Teile eines Films (rectangle.split.3x1 der Apple-App): ein Rahmen in drei Felder geteilt
+  parts: `<g ${S}><rect x="3" y="6" width="18" height="12" rx="2.4"/><path d="M9 6v12M15 6v12"/></g>`,
   list: `<path ${S} d="M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01"/>`,
   server: `<g ${S}><rect x="3" y="4" width="18" height="6.5" rx="2.2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2.2"/><path d="M7 7.25h.01M7 16.75h.01"/></g>`,
   user: `<g ${S}><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4"/></g>`,

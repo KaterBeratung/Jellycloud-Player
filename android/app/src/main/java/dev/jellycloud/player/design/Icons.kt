@@ -128,6 +128,8 @@ object JcIcons {
         icon("external") { stroke("M14 4h6v6"); stroke("m20 4-9 9"); stroke("M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10") }
     }
     val Layers by lazy { icon("layers") { stroke("m12 3.5 8.5 4.5L12 12.5 3.5 8z"); stroke("m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5") } }
+    /** Teile eines Films (Datei in drei Stuecken, wie "parts" unter Windows). */
+    val Parts by lazy { icon("parts") { rect(3f, 6f, 18f, 12f, 2.4f); stroke("M9 6v12M15 6v12") } }
     val Trash by lazy { icon("trash") { stroke("M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5") } }
     val Logout by lazy { icon("logout") { stroke("M14 4.5h4.5A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5H14"); stroke("M10 8l-4 4 4 4M6 12h10") } }
     val Link by lazy { icon("link") { stroke("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"); stroke("M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1") } }
