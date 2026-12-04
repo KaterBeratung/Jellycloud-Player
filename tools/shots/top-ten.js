@@ -124,6 +124,39 @@ module.exports = async (ctx) => {
   const rest = await ctx.run(`getComputedStyle(document.querySelector('.home .top10-row .t10-aura')).opacity`);
   check('Am Desktop leuchten Rand und Schein ohne Zeiger zu 80 %', rest === '0.8', rest);
 
+  // ---------- Schatten als eigene Flaeche, Zeiger und Druecken bewegen nur das Plakat (Apple 109.6, 112.1) ----------
+  const CARD = '.home .top10-row[data-kind=movies] .t10-card:not(.ph)';
+  const shade = await ctx.run(`(() => {
+    const cards = [...document.querySelectorAll('.home .top10-row .t10-card:not(.ph)')];
+    const c = cards[0];
+    const t = c.querySelector('.thumb').getBoundingClientRect();
+    const s = c.querySelector('.t10-shade')?.getBoundingClientRect();
+    return { all: cards.every((x) => x.querySelectorAll('.t10-shade').length === 1), same: !!s && Math.abs(s.left - t.left) < 0.5 && Math.abs(s.top - t.top) < 0.5 && Math.abs(s.width - t.width) < 0.5 && Math.abs(s.height - t.height) < 0.5,
+      shadeShadow: getComputedStyle(c.querySelector('.t10-shade')).boxShadow, thumbShadow: getComputedStyle(c.querySelector('.thumb')).boxShadow,
+      under: Number(getComputedStyle(c.querySelector('.t10-shade')).zIndex) < Number(getComputedStyle(c.querySelector('.thumb')).zIndex), placeholders: document.querySelectorAll('.t10-card.ph .t10-shade').length };
+  })()`);
+  check('Den Schatten auf die Ziffer wirft eine eigene Flaeche am Platz des Plakats (unter ihm), nicht das Plakat selbst', shade.all && shade.same && shade.under && /-5px 2px 18px/.test(shade.shadeShadow) && !/-5px/.test(shade.thumbShadow) && shade.placeholders === 0, JSON.stringify(shade));
+  const glowFirst = await ctx.run(`(() => { const cs = [...document.querySelectorAll('.home .top10-row .t10-glow')]; const c = document.querySelector('${CARD} .t10-glow'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 3; i < d.length; i += 4) a += d[i]; return { kinds: cs.map((x) => x.dataset.glow), alpha: a }; })()`);
+  check('Schein der Ziffern: jeder Rang einmal weichgezeichnet, gleiche Raenge (zweite Reihe) kopiert', glowFirst.kinds.filter((k) => k === 'drawn').length <= 10 && glowFirst.kinds.every((k) => k === 'drawn' || k === 'copied') && glowFirst.alpha > 0, JSON.stringify(glowFirst.kinds));
+  const parts = `(() => { const c = document.querySelector('${CARD}'); const r = (s) => { const b = c.querySelector(s).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map((v) => Math.round(v * 10) / 10).join(','); }; const t = getComputedStyle(c.querySelector('.thumb')); const sh = getComputedStyle(c.querySelector('.t10-shade')); return { numeral: r('.t10-numeral-box'), meta: r('.meta'), shade: r('.t10-shade'), halo: r('.t10-halo'), thumb: t.transform, thumbScale: t.scale, shadeScale: sh.scale, shadeTransform: sh.transform, aura: getComputedStyle(c.querySelector('.t10-aura')).opacity }; })()`;
+  const wc = ctx.win.webContents;
+  const pt = await ctx.run(`(() => { const r = document.querySelector('${CARD} .thumb').getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height * 0.2)]; })()`);
+  const before = await ctx.run(parts);
+  wc.sendInputEvent({ type: 'mouseMove', x: pt[0], y: pt[1] });
+  await ctx.wait(500);
+  const hover = await ctx.run(parts);
+  check('Zeiger auf der Karte: nur das Plakat hebt sich; Ziffer, Schatten, Lichtschein und Titel bleiben stehen, Rand und Schein leuchten voll', hover.thumb !== 'none' && hover.numeral === before.numeral && hover.meta === before.meta && hover.shade === before.shade && hover.halo === before.halo && hover.aura === '1', JSON.stringify({ before, hover }));
+  await ctx.capture(path.join(out, 'TT-03-zeiger.png'));
+  wc.sendInputEvent({ type: 'mouseDown', x: pt[0], y: pt[1], button: 'left', clickCount: 1 });
+  await ctx.wait(220);
+  const down = await ctx.run(parts);
+  // Loslassen abseits der Karte: kein Klick, die Startseite bleibt
+  wc.sendInputEvent({ type: 'mouseMove', x: 6, y: 600 });
+  wc.sendInputEvent({ type: 'mouseUp', x: 6, y: 600, button: 'left', clickCount: 1 });
+  await ctx.wait(500);
+  const after = await ctx.run(parts);
+  check('Druecken: Plakat und Schattenflaeche federn zusammen ein (0,95), Ziffer und Titel bleiben stehen; danach zurueck', down.thumbScale === '0.95' && down.shadeScale === '0.95' && down.numeral === before.numeral && down.meta === before.meta && (after.thumbScale === 'none' || after.thumbScale === '1') && (after.shadeScale === 'none' || after.shadeScale === '1') && (await ctx.run(`location.hash`)) === '#/home', JSON.stringify({ down, after }));
+
   // ---------- Zweiter Aufbau: keine Platzhalter, aus dem Speicher ----------
   state.log.length = 0;
   SEERR.trendingDelay = 2000; // die neue Rangfolge kommt spaet: waere die Startseite auf Platzhalter angewiesen, staenden sie jetzt da
@@ -148,6 +181,8 @@ module.exports = async (ctx) => {
   await go('#/home', `document.querySelectorAll('.home .top10-row:not(.loading) .t10-card').length >= 9`);
   await ctx.wait(500);
   check('Startseite mit "Heute": andere Reihenfolge, Paper Moons vorn', (await topCards('movies'))[0] === 'Paper Moons' && /Im Trend heute/.test(await ctx.run(`document.querySelector('.home .top10-row .row-head .sub').textContent`)), JSON.stringify(await topCards('movies')));
+  const glowAgain = await ctx.run(`(() => { const cs = [...document.querySelectorAll('.home .top10-row .t10-glow')]; const c = document.querySelector('${CARD} .t10-glow'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 3; i < d.length; i += 4) a += d[i]; return { kinds: cs.map((x) => x.dataset.glow), alpha: a }; })()`);
+  check('Neu aufgebaute Reihen zeichnen den Schein nicht neu weich: alle kopiert, Bild gleich wie gezeichnet', glowAgain.kinds.length >= 9 && glowAgain.kinds.every((k) => k === 'copied') && glowAgain.alpha === glowFirst.alpha, JSON.stringify({ kinds: glowAgain.kinds, alpha: [glowFirst.alpha, glowAgain.alpha] }));
 
   // ---------- Ambient Glow aus: farbloser Rand, kein Schein ----------
   await ctx.run(`window.jc.setSettings({ glow: { enabled: false } })`);

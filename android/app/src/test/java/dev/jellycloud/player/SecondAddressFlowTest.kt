@@ -113,9 +113,9 @@ class SecondAddressFlowTest {
         screen.runOnUiThread { model().checkAddress() }
         screen.waitUntil(15_000) { used() == alt }
         assertEquals(epoch + 1, model().accountEpoch.value)
-        val prefs = screen.activity.getSharedPreferences("jellycloud", android.content.Context.MODE_PRIVATE)
-        assertEquals("aktiv ${model().account.value?.id}, Profil ${account.id}, gemerkt ${prefs.all.filterKeys { it.startsWith("last") }}", alt,
-            prefs.getString("lastAddress.${account.id}", null))
+        // Gelesen ueber das Modell selbst (dieselben Einstellungen wie beim naechsten Start): ueber den Kontext der Activity sah der Test im vollen
+        // Lauf (Robolectric, nach anderen Tests) leere Einstellungen, obwohl das Modell die Adresse gemerkt hatte
+        assertEquals(alt, model().rememberedAddress(account.id))
         openProfileEditor()
         waitText("localhost")
         shot("zweite-adresse-ausfall")
@@ -125,7 +125,7 @@ class SecondAddressFlowTest {
         screen.runOnUiThread { model().checkAddress() }
         screen.waitUntil(15_000) { used() == mock }
         assertEquals(epoch + 1, model().accountEpoch.value)
-        assertEquals(mock, prefs.getString("lastAddress.${account.id}", null))
+        assertEquals(mock, model().rememberedAddress(account.id))
 
         // Entfernt, waehrend sie benutzt wird: zurueck auf die interne
         debug("/__debug/down?host=$host")

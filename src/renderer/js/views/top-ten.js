@@ -45,9 +45,18 @@ const auraFor = (scope) => Glow.numeralAura(Glow.resolve(state.settings?.glow, s
 const NUMERAL_FONT = '"Bahnschrift", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", sans-serif';
 
 /**
+ * Schon gerechnete Scheine je Rang, Masse, Farbe und Pixeldichte (wie TopTenAuraImages der Apple-App, Build 112): die zweite Reihe und jeder Neuaufbau der
+ * Startseite zeichnen den Schein nicht neu weich, sie kopieren ihn. Gemerkt wird das Canvas der zuletzt gebauten Karte (keine eigene Kopie): solange die
+ * Karten stehen, kostet der Speicher nichts zusaetzlich; nach einem Neuaufbau gibt die neue Karte das alte Canvas frei. Hoechstens zwei Reihen mit je
+ * zehn Raengen.
+ */
+const glowMemory = new Map();
+const GLOW_MEMORY_MAX = 2 * Rankings.LIMIT;
+
+/**
  * Der Schein an der Kontur als Bild: die Form der Ziffer im Verlauf, weichgezeichnet in zwei Lagen, EINMAL in ein Canvas gezeichnet (wie die Apple-App,
  * Canvas abseits der Hauptschleife). Als SVG-Filter hielt der Browser je Ziffer zwei Zwischenflaechen in doppelter Groesse vor: gemessen rund 60 bis 85 MB
- * mehr Arbeitsspeicher fuer zwei Reihen; so ist es ein Bild je Karte.
+ * mehr Arbeitsspeicher fuer zwei Reihen; so ist es ein Bild je Karte. data-glow sagt, ob es gezeichnet ("drawn") oder kopiert ("copied") wurde.
  */
 function glowCanvas(rank, m, aura, w, hgt) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -57,9 +66,22 @@ function glowCanvas(rank, m, aura, w, hgt) {
   c.height = Math.ceil(hgt * dpr);
   c.style.setProperty('width', `${w}px`);
   c.style.setProperty('height', `${hgt}px`);
+  c.style.setProperty('left', `${-m.bleed}px`);
+  c.style.setProperty('top', `${-m.bleed}px`);
   c.setAttribute('aria-hidden', 'true');
   const g = c.getContext('2d');
   if (!g) return c;
+  const key = [rank, m.size, m.posterH, m.bleed, c.width, c.height, dpr, aura.tone, aura.toneEnd, aura.glow].join('|');
+  const known = glowMemory.get(key);
+  glowMemory.delete(key);
+  glowMemory.set(key, c);
+  while (glowMemory.size > GLOW_MEMORY_MAX) glowMemory.delete(glowMemory.keys().next().value);
+  if (known) {
+    g.drawImage(known, 0, 0);
+    c.dataset.glow = 'copied';
+    return c;
+  }
+  c.dataset.glow = 'drawn';
   g.scale(dpr, dpr);
   g.font = `600 ${m.size}px ${NUMERAL_FONT}`;
   if ('fontStretch' in g) g.fontStretch = 'condensed';
@@ -83,8 +105,6 @@ function glowCanvas(rank, m, aura, w, hgt) {
     g.strokeText(text, x, y);
     g.restore();
   }
-  c.style.setProperty('left', `${-m.bleed}px`);
-  c.style.setProperty('top', `${-m.bleed}px`);
   return c;
 }
 
@@ -129,6 +149,8 @@ function paintHalo(el, rank, m, aura) {
  * Eine Karte der Top 10 (TopTenCard): Ziffer, darueber das Plakat (es ueberdeckt die Ziffer seitlich und wirft seinen Schatten nach links), darunter Titel
  * und eine Zeile mit Jahr und Genre. Frueheren Karten liegen ueber spaeteren (der Schein einer Karte liegt unter dem Plakat der Karte davor). item null:
  * Platzhalter beim ersten Laden (gedaempfte Ziffer, leeres Plakat).
+ * Den Schatten auf die Ziffer wirft eine eigene Flaeche am Platz des Plakats (.t10-shade, wie TopTenPosterShadow der Apple-App, Build 112), nicht das
+ * Plakat: hebt sich das Plakat unter dem Zeiger, bleiben Schatten, Ziffer, Schein und Titel stehen; beim Druecken federt die Flaeche mit dem Plakat ein.
  */
 function card(item, rank, { m, aura, index, onPlay }) {
   const placeholder = !item;
@@ -164,7 +186,14 @@ function card(item, rank, { m, aura, index, onPlay }) {
     });
   }
   let numeralEl = numeral(rank, m, aura);
-  figure.append(numeralEl, thumb);
+  figure.append(numeralEl);
+  if (item) {
+    const shade = h('div', { class: 't10-shade', 'aria-hidden': 'true' });
+    shade.style.setProperty('left', `${m.numeralWidth(rank) - m.overlap}px`);
+    shade.style.setProperty('width', `${m.posterW}px`);
+    figure.append(shade);
+  }
+  figure.append(thumb);
   paintHalo(halo, rank, m, aura);
   const meta = h('div', { class: 'meta' }, h('div', { class: 'l1' }, item ? titleOf(item) : ' '), h('div', { class: 'l2' }, detail || ' '));
   meta.style.setProperty('margin-left', `${m.numeralWidth(rank) - m.overlap}px`);

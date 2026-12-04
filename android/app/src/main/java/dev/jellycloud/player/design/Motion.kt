@@ -144,7 +144,8 @@ fun Modifier.cardPress(interaction: InteractionSource): Modifier = composed {
     val ring by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "cardFocus")
     graphicsLayer { scaleX = s; scaleY = s }.drawWithContent {
         drawContent()
-        if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))
+        // Abdunkeln in der Rundung der Karte (bis 1.2.49 ein Rechteck: beim Druecken standen dunkle Ecken neben den runden Ecken)
+        if (dim > 0f) drawRoundRect(Color.Black.copy(alpha = dim), cornerRadius = CornerRadius(radius.toPx()))
         if (ring > 0f) drawRoundRect(Color.White.copy(alpha = ring * 0.95f), cornerRadius = CornerRadius(radius.toPx()), style = Stroke(Motion.FOCUS_RING.toPx()))
     }
 }

@@ -144,6 +144,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         if (url == null) local.edit().remove(key).apply() else local.edit().putString(key, url).apply()
     }
     private fun lastAddressKey(id: String) = "lastAddress.$id"
+    /** Die gemerkte Adresse eines Profils, aus denselben Einstellungen, mit denen seine naechste Verbindung beginnt (fuer Tests). */
+    internal fun rememberedAddress(id: String): String? = lastAddress(lastAddressKey(id))
 
     /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {

@@ -1,15 +1,21 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.ui.home.NumeralLayouts
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -55,6 +61,7 @@ class HomeSeerrTest {
         waitText("Weiterschauen")
         // Ohne Seerr keine Seerr-Reihen, kein Hinweis
         assert(gone("Top 10 Filme") && gone("Filme im Trend"))
+        val measuredBefore = NumeralLayouts.measured
         runBlocking { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
@@ -65,6 +72,29 @@ class HomeSeerrTest {
         screen.mainClock.advanceTimeBy(800)
         screen.waitForIdle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-top10.png")
+
+        // Beide Top-10-Reihen im Bild
+        screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0]
+            .performScrollToNode(hasContentDescription("Platz 2: Harbor Lights", substring = true))
+        screen.mainClock.advanceTimeBy(800)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-top10-reihen.png")
+
+        // Die Ziffern werden je Rang einmal gemessen und von beiden Reihen geteilt (Apple 112.1): Platz 1 und 2 der Serien messen nicht noch einmal
+        val ranks = screen.onAllNodes(hasContentDescription("Platz ", substring = true)).fetchSemanticsNodes()
+            .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.substringAfter("Platz ")?.substringBefore(":") }
+        assertTrue("Karten $ranks", ranks.size > ranks.toSet().size)
+        assertTrue("gemessen ${NumeralLayouts.measured - measuredBefore} fuer $ranks", NumeralLayouts.measured - measuredBefore <= ranks.toSet().size)
+
+        // Druecken: nur das Plakat mit seinem Schatten federt ein, Ziffer und Titel bleiben stehen (Apple 109.6); abgebrochen, damit nichts aufgeht
+        val first = screen.onAllNodes(hasContentDescription("Platz 1:", substring = true))[0]
+        first.performTouchInput { down(center) }
+        screen.mainClock.advanceTimeBy(250)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-top10-druck.png")
+        first.performTouchInput { cancel() }
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
         screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0].performScrollToNode(hasText("Filme im Trend"))
         waitText("Filme im Trend")
     }

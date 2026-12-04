@@ -1299,7 +1299,12 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
 .top10-row .scroller { padding-top: 22px; }
 .t10-card { position: relative; isolation: isolate; }
 .t10-figure { position: relative; }
-.t10-figure .thumb { position: absolute; top: 0; bottom: 0; aspect-ratio: auto; z-index: 2; box-shadow: 0 0 0 1px var(--line), -5px 2px 18px rgb(0 0 0 / 0.5); }
+.t10-figure .thumb { position: absolute; top: 0; bottom: 0; aspect-ratio: auto; z-index: 2; box-shadow: 0 0 0 1px var(--line); }
+/* Der Schatten auf die Ziffer kommt von einer eigenen Flaeche am Platz des Plakats (seit 1.2.50, wie TopTenPosterShadow der Apple-App, Build 112): hebt sich
+   das Plakat unter dem Zeiger, bleibt er stehen (vorher tauschte der Hover-Schatten ihn aus, die Ziffer wurde heller); beim Druecken federt die Flaeche
+   mit dem Plakat ein, sonst stuende ein schwarzer Rand um das gedrueckte Plakat. Schwarz und deckend: die Ziffer scheint auch dann nicht durch. */
+.t10-shade { position: absolute; top: 0; bottom: 0; z-index: 1; border-radius: var(--radius); background: #000; box-shadow: -5px 2px 18px rgb(0 0 0 / 0.5); pointer-events: none; transition: scale var(--t-press-out) var(--ease); }
+.t10-card:active:not(:has(.play-fab:active)) .t10-shade { scale: 0.95; transition: scale var(--t-press-in) ease-out; }
 .t10-numeral-box { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .t10-numeral, .t10-glow { position: absolute; overflow: visible; pointer-events: none; }
 .t10-numeral text { font-family: 'Bahnschrift', 'Roboto Condensed', 'sans-serif-condensed', 'Arial Narrow', sans-serif; font-weight: 600; font-stretch: condensed; font-variation-settings: 'wdth' 75, 'wght' 600; font-variant-numeric: tabular-nums; }
