@@ -53,9 +53,10 @@ module.exports = async (ctx) => {
   check('Einstellungsbereich "Anfragen (Seerr)" ist in der Seitenleiste', await ctx.run(`!![...document.querySelectorAll('.snav')].find((a) => /Seerr/.test(a.innerText))`));
   const ADDR = '.settings-panel input[inputmode=url]';
   const ACCOUNT = '.settings-panel input[autocomplete=username]';
-  check('Formular: Adresse, Jellyfin-Konto (vorbelegt mit dem Konto des Profils), Jellyfin-Passwort', await ctx.run(`document.querySelectorAll('.settings-panel input.field').length === 3 && document.querySelector(${JSON.stringify(ACCOUNT)})?.value === 'demo' && document.querySelector(${JSON.stringify(ACCOUNT)}).placeholder === 'Jellyfin-Konto'`));
-  const visibleFields = () => ctx.run(`[...document.querySelectorAll('.settings-panel input.field')].filter((i) => !i.closest('[hidden]')).map((i) => i.type)`);
-  check('Nur das Jellyfin-Konto: Adresse, Konto, Passwort; keine Wahl der Anmeldung, kein API-Schluessel', JSON.stringify(await visibleFields()) === JSON.stringify(['text', 'text', 'password']) && (await ctx.run(`!document.querySelector('.settings-panel .segmented') && !/API/.test(document.querySelector('.settings-panel').innerText)`)), JSON.stringify(await visibleFields()));
+  // Seit 1.2.49 (Apple-App 113.9/113.11): Felder als Zeilen der Karte, dazu die externe Adresse (optional) schon beim Verbinden
+  check('Formular: interne und externe Adresse, Jellyfin-Konto (vorbelegt mit dem Konto des Profils), Jellyfin-Passwort', await ctx.run(`document.querySelectorAll('.settings-panel input.row-input').length === 4 && document.querySelector(${JSON.stringify(ACCOUNT)})?.value === 'demo' && document.querySelector(${JSON.stringify(ACCOUNT)}).placeholder === 'Jellyfin-Konto'`));
+  const visibleFields = () => ctx.run(`[...document.querySelectorAll('.settings-panel input.row-input')].filter((i) => !i.closest('[hidden]')).map((i) => i.type)`);
+  check('Nur das Jellyfin-Konto: Adressen, Konto, Passwort; keine Wahl der Anmeldung, kein API-Schluessel', JSON.stringify(await visibleFields()) === JSON.stringify(['text', 'text', 'text', 'password']) && (await ctx.run(`!document.querySelector('.settings-panel .segmented') && !/API/.test(document.querySelector('.settings-panel').innerText)`)), JSON.stringify(await visibleFields()));
   check('Hinweis: die Verbindung gilt nur fuer dieses Profil', await ctx.run(`/nur für dieses Profil/.test(document.querySelector('.settings-panel').innerText)`));
   check('"Mit Passwort verbinden" ist gesperrt, bis Adresse und Passwort dastehen', await ctx.run(`document.querySelector('.settings-panel [data-action="seerr-password"]')?.disabled === true`));
   await ctx.capture(path.join(out, 'S-01-seerr-settings.png'));
@@ -193,7 +194,7 @@ module.exports = async (ctx) => {
   await clickText('.settings-panel .link-row.danger', 'Trennen');
   check('Trennen fragt nach und sagt, was dann fehlt', await waitFor(`/Seerr trennen\\?/.test(document.querySelector('.mdl')?.textContent ?? '') && /Anfragen/.test(document.querySelector('.mdl').textContent)`, 3000));
   await clickText('.mdl .btn', 'Trennen');
-  check('Trennen: Zugangsdaten sind geloescht', await waitFor(`!!document.querySelector('.settings-panel input.field')`, 4000) && ctx.config.getSeerr() === null && !JSON.parse(raw()).servers.some((s) => s.seerr));
+  check('Trennen: Zugangsdaten sind geloescht', await waitFor(`!!document.querySelector('.settings-panel input[type=password]')`, 4000) && ctx.config.getSeerr() === null && !JSON.parse(raw()).servers.some((s) => s.seerr));
   await ctx.wait(300);
   check('...die Sitzung ist bei Seerr abgemeldet', SEERR.counters.logouts >= 1, String(SEERR.counters.logouts));
   check('...die Adresse steht zum erneuten Verbinden schon im Formular, der Benutzer auch', await ctx.run(`document.querySelector(${JSON.stringify(ADDR)}).value === 'http://127.0.0.1:8097' && document.querySelector(${JSON.stringify(ACCOUNT)}).value === 'demo'`));

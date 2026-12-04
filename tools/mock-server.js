@@ -141,6 +141,9 @@ function serveVideo(req, res) {
 // remote: gestellte Wiedergaben anderer Geraete (POST /__debug/session), fuer "Auf diesem Geraet fortsetzen"
 // lastPlayed: Zeit der letzten gemeldeten Stelle je Eintrag (UserData.LastPlayedDate wie bei Jellyfin)
 // variants: Film aus zwei Teilen und Fassungen wie beim Apple-Testserver (POST /__debug/variants?on=1, MOCK_VARIANTS=1; Plan-Apple-B114 P4)
+// downHosts: ausgefallene Adressen (Host-Kopf "Name:Port", POST /__debug/down); mockSockets: offene Verbindungen, damit ein Ausfall auch sie trennt
+const downHosts = new Set();
+const mockSockets = new Set();
 const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [] };
 
 /** Tor fuer "festhalten, bis der Test freigibt" (delay=hold): wait() wartet, solange es zu ist, hoechstens 120 s. */
@@ -1240,6 +1243,7 @@ function remoteSessions() {
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
  *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
+ *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
  *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv]
  */
@@ -1269,6 +1273,7 @@ function debugControl(p, q) {
   if (p === '/__debug/reset') {
     state.log.length = 0;
     state.expired = false;
+    downHosts.clear();
     Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
     if (q.get('all')) {
       state.played = new Set(INITIAL.played);
@@ -1338,6 +1343,18 @@ function debugControl(p, q) {
   if (p === '/__debug/logo') {
     setPngLogo(q.get('png') === '1');
     return [200, { ok: true, logo: items.get(id32('movie:Aurora Protocol')).ImageTags.Logo }];
+  }
+  // Ausfall einer Adresse (Plan-Apple-B114 P5, zweite Adresse): Anfragen mit diesem Host (Name:Port, wie die App ihn sendet) enden ohne Antwort, die
+  // Verbindung wird getrennt; derselbe Server bleibt unter einer anderen Adresse (127.0.0.1 statt localhost) erreichbar. Die Steuerung selbst geht immer
+  if (p === '/__debug/down') {
+    const host = String(q.get('host') ?? '').toLowerCase();
+    if (q.get('clear')) downHosts.clear();
+    else if (host) {
+      if (['0', 'off'].includes(q.get('on') ?? '1')) downHosts.delete(host);
+      else downHosts.add(host);
+    }
+    for (const s of mockSockets) if (downHosts.has(s.jcHost)) s.destroy(); // offene (keep-alive) Verbindungen der ausgefallenen Adresse auch
+    return [200, { ok: true, down: [...downHosts] }];
   }
   // Film aus zwei Teilen ("Paper Moons") und Fassungen ("Iron Meridian", erste Folge von "Harbor Lights") an oder aus, wie beim Apple-Testserver
   if (p === '/__debug/variants') {
@@ -1484,6 +1501,11 @@ const server = http.createServer(async (req, res) => {
   const q = url.searchParams;
   const method = req.method;
   let m;
+  // Ausgefallene Adresse (POST /__debug/down): keine Antwort, die Verbindung bricht ab (wie ein Server, der unter dieser Adresse nicht erreichbar ist)
+  const host = String(req.headers.host ?? '').toLowerCase();
+  const control = p.startsWith('/__debug/');
+  if (!control) req.socket.jcHost = host; // Verbindungen der Steuerung trennt ein Ausfall nicht (sonst verloere sie ihre eigene Antwort)
+  if (downHosts.has(host) && !control) return req.socket.destroy();
 
   // CORS wie ein echter Jellyfin-Server (Standard: alle Quellen erlaubt): die Web-/Handy-Fassung ruft den Server direkt aus der Seite auf (tools/shots/web-mode.js)
   res.setHeader('access-control-allow-origin', '*');
@@ -1946,6 +1968,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.on('upgrade', onUpgrade);
+server.on('connection', (socket) => {
+  mockSockets.add(socket);
+  socket.on('close', () => mockSockets.delete(socket));
+});
 
 if (require.main === module) {
   server.listen(PORT, '127.0.0.1', () => console.log(`Mock-Jellyfin laeuft auf http://127.0.0.1:${PORT}  (Benutzer: demo / Passwort: demo)`));

@@ -39,6 +39,11 @@ data class StoredAccount(
     val serverId: String? = null,
     /** Die Seerr-Sitzung dieses Profils (nie das Passwort); gehoert zum Profil und geht mit ihm. */
     val seerr: SeerrAccount? = null,
+    /**
+     * Zweite (externe) Adresse desselben Servers, etwa unterwegs (Tailscale, VPN; `ServerAddresses`). Gesetzt nur, wenn dort derselbe Server
+     * (`serverId`) antwortet und das Profil angemeldet ist. Die Kennung des Profils bleibt an `url`.
+     */
+    val alternateUrl: String? = null,
 ) {
     /** Server und Benutzer bestimmen ein Profil. */
     val id: String get() = "$url|$userId"
@@ -131,8 +136,16 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         val rest = cur.accounts.filter { it.id != account.id }
         if (rest.size >= MAX_PROFILES) throw TooManyProfiles()
         val before = cur.accounts.firstOrNull { it.id == account.id }
-        // Neu angemeldet: eigener Name und Seerr-Sitzung des Profils bleiben
-        write(AccountsFile(rest + account.copy(alias = before?.alias ?: account.alias, seerr = account.seerr ?: before?.seerr), account.id))
+        // Neu angemeldet: eigener Name, Seerr-Sitzung und zweite Adresse des Profils bleiben (wie die Apple-App)
+        write(AccountsFile(rest + account.copy(alias = before?.alias ?: account.alias, seerr = account.seerr ?: before?.seerr,
+            alternateUrl = account.alternateUrl ?: before?.alternateUrl, serverId = account.serverId ?: before?.serverId), account.id))
+    }
+
+    /** Setzt (oder entfernt, null) die zweite Adresse eines Profils samt der Kennung des Servers, unter der sie geprueft wurde. */
+    suspend fun setAlternate(id: String, alternateUrl: String?, serverId: String?) = lock.withLock {
+        val cur = state.value
+        if (cur.accounts.none { it.id == id }) return@withLock
+        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alternateUrl = alternateUrl, serverId = serverId ?: it.serverId) else it }))
     }
 
     /** Setzt (oder entfernt, null) die Seerr-Sitzung eines Profils. */

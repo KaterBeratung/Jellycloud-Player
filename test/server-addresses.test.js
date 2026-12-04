@@ -1,0 +1,46 @@
+'use strict';
+
+// Zwei Adressen eines Profils (src/shared/server-addresses.js): die Faelle der Apple-App (JellycloudTests/ServerAddressesTests.swift, Build 113).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const A = require('../src/shared/server-addresses');
+
+const home = 'http://192.0.2.10:8096';
+const away = 'https://jellyfin.example.org';
+
+test('Ohne zweite Adresse beginnt die Verbindung immer mit der Adresse des Profils', () => {
+  assert.equal(A.start(home, null, null), home);
+  assert.equal(A.start(home, null, away), home);
+  assert.equal(A.start(home, '', away), home);
+});
+
+test('Mit zweiter Adresse beginnt sie mit der zuletzt erreichbaren, sonst mit der ersten', () => {
+  assert.equal(A.start(home, away, null), home);
+  assert.equal(A.start(home, away, home), home);
+  assert.equal(A.start(home, away, away), away);
+  assert.equal(A.start(home, away, away.toUpperCase() + '/'), away);
+});
+
+test('Eine gemerkte Adresse, die nicht mehr zum Profil gehoert, zaehlt nicht', () => {
+  assert.equal(A.start(home, away, 'http://198.51.100.5:8096'), home);
+});
+
+test('Die andere Adresse: von der ersten die zweite und umgekehrt, ohne zweite keine', () => {
+  assert.equal(A.other(home, home, away), away);
+  assert.equal(A.other(away, home, away), home);
+  assert.equal(A.other(away + '/', home, away), home);
+  assert.equal(A.other(home, home, null), null);
+  assert.equal(A.other(home, home, home + '/'), null);
+});
+
+test('Gleich heisst: ohne Gross- und Kleinschreibung, Leerraum und schliessende Schraegstriche', () => {
+  assert.ok(A.same(' HTTP://Jf.Test// ', 'http://jf.test'));
+  assert.ok(!A.same('http://jf.test', 'https://jf.test'));
+  assert.ok(!A.same('http://jf.test:8096', 'http://jf.test'));
+});
+
+test('Fristen wie die Apple-App: Pruefung 8 s, Versuch nach Ausfall 8 s, stiller Weg zurueck 4 s', () => {
+  assert.equal(A.CHECK_MS, 8000);
+  assert.equal(A.TRY_FAILED_MS, 8000);
+  assert.equal(A.TRY_RETURN_MS, 4000);
+});

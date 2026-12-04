@@ -3,9 +3,9 @@
    Wohin gespeichert wird und wie Zugangsdaten verschluesselt werden, steckt in `io` und `codec` (Hauptprozess: Datei und Windows-DPAPI in src/main/config.js,
    Web/Handy: localStorage bzw. der sichere Speicher des Geraets in src/web/jc-web.js). Der Aufbau der Konfiguration und alle Regeln beim Laden sind fuer alle gleich. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./home-rows'), require('./glow'), require('./player-rules'));
-  else root.JCConfig = factory(root.JCHomeRows, root.JCGlow, root.JCPlayerRules);
-})(typeof self !== 'undefined' ? self : this, function (HomeRows, Glow, PlayerRules) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./home-rows'), require('./glow'), require('./player-rules'), require('./server-addresses'));
+  else root.JCConfig = factory(root.JCHomeRows, root.JCGlow, root.JCPlayerRules, root.JCServerAddresses);
+})(typeof self !== 'undefined' ? self : this, function (HomeRows, Glow, PlayerRules, Addresses) {
   'use strict';
 /** Standardwerte aller Einstellungen. Neue Schluessel werden beim Laden automatisch ergaenzt. */
 /**
@@ -164,11 +164,27 @@ const THEMES = ['midnight', 'graphite', 'amoled', 'midnightBlue'];
 /** Hoechstens vier Profile je Geraet. */
 const MAX_PROFILES = 4;
 const cleanLabel = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) : '');
-/** Ein gespeichertes Profil tolerant: eigener Name und Seerr nur, wenn sie lesbar sind (eine leere Sitzung heisst: eingerichtet, aber abgemeldet). */
+/** Eine gemerkte Adresse (zweite Adresse, zuletzt erreichbare): nur ein lesbarer Text, sonst keine. */
+const cleanAddress = (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim()) ? v.trim().slice(0, 300) : '');
+/** Zweite und zuletzt erreichbare Adresse in einen Eintrag (Profil oder Seerr) uebernehmen; leere fallen weg (aeltere Dateien haben keine). */
+function withAddresses(out, src) {
+  const alt = cleanAddress(src?.alternateUrl);
+  const last = cleanAddress(src?.lastUrl);
+  if (alt) out.alternateUrl = alt;
+  else delete out.alternateUrl;
+  if (alt && last) out.lastUrl = last;
+  else delete out.lastUrl;
+  return out;
+}
+/**
+ * Ein gespeichertes Profil tolerant: eigener Name und Seerr nur, wenn sie lesbar sind (eine leere Sitzung heisst: eingerichtet, aber abgemeldet). Zweite
+ * Adresse (Apple-App Build 113, src/shared/server-addresses.js) und die zuletzt erreichbare nur als lesbare Adresse, die zuletzt erreichbare nur mit zweiter.
+ */
 function readProfile(s) {
-  const out = { ...s, label: cleanLabel(s.label) };
+  const out = withAddresses({ ...s, label: cleanLabel(s.label) }, s);
   const z = s.seerr;
-  if (z && typeof z === 'object' && typeof z.url === 'string' && z.url && typeof z.secret === 'string') out.seerr = { url: z.url, userName: String(z.userName ?? ''), jellyfinUserId: typeof z.jellyfinUserId === 'string' ? z.jellyfinUserId : '', secret: z.secret };
+  if (z && typeof z === 'object' && typeof z.url === 'string' && z.url && typeof z.secret === 'string')
+    out.seerr = withAddresses({ url: z.url, userName: String(z.userName ?? ''), jellyfinUserId: typeof z.jellyfinUserId === 'string' ? z.jellyfinUserId : '', secret: z.secret }, z);
   else delete out.seerr;
   return out;
 }
@@ -394,10 +410,11 @@ class ConfigCore {
     return {
       deviceId: this.data.deviceId,
       activeServerId: this.data.activeServerId,
-      servers: this.data.servers.map(({ id, url, name, userId, userName, label }) => ({ id, url, name, userId, userName, label: label || '' })),
+      servers: this.data.servers.map(({ id, url, name, userId, userName, label, alternateUrl }) => ({ id, url, name, userId, userName, label: label || '', alternateUrl: alternateUrl || '' })),
       maxProfiles: MAX_PROFILES,
       // Seerr des aktiven Profils ohne Zugangsdaten; seerrAddress: Adresse zum Vorbelegen (eigene oder aus der Zeit vor Version 10)
-      seerr: active?.seerr ? { url: active.seerr.url, userName: active.seerr.userName } : null,
+      // (die zweite Adresse von Seerr nur, wenn es eine gibt)
+      seerr: active?.seerr ? { url: active.seerr.url, userName: active.seerr.userName, ...(active.seerr.alternateUrl ? { alternateUrl: active.seerr.alternateUrl } : {}) } : null,
       seerrAddress: active?.seerr?.url ?? this.data.seerrAddress ?? null,
       settings: { ...this.data.settings, home: { ...this.data.settings.home, order: rows.order, hidden: rows.hidden } }
     };
@@ -462,7 +479,9 @@ class ConfigCore {
   saveSeerr({ url, userName, jellyfinUserId = '', secret }) {
     const s = this.data.servers.find((x) => x.id === this.data.activeServerId);
     if (!s) throw Object.assign(new Error('Kein Profil angemeldet'), { code: 'NO_PROFILE' });
-    s.seerr = { url, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) };
+    // Erneut angemeldet beim selben Seerr: seine zweite Adresse bleibt (wie die zweite Adresse des Profils bei einer erneuten Anmeldung)
+    const keep = s.seerr && s.seerr.url === url ? s.seerr : null;
+    s.seerr = withAddresses({ url, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) }, keep);
     this.data.seerrAddress = String(url).slice(0, 300); // zuletzt verwendete Adresse: ein anderes Profil findet sie vorbelegt (wie die Apple-App), keine Zugangsdaten
     this._save();
   }
@@ -476,7 +495,28 @@ class ConfigCore {
     const s = this.data.servers.find((x) => x.id === id)?.seerr;
     if (!s) return null;
     const secret = s.secret ? this._decode(s.secret) : null;
-    return { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId || '', secret: secret || '' };
+    // Zweite Adresse und die zuletzt erreichbare nur, wenn es sie gibt
+    return { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId || '', secret: secret || '', ...(s.alternateUrl ? { alternateUrl: s.alternateUrl } : {}), ...(s.lastUrl ? { lastUrl: s.lastUrl } : {}) };
+  }
+
+  /**
+   * Zweite Adresse des Seerr eines Profils setzen ('' entfernt sie, mit ihr die zuletzt erreichbare). Geprueft hat die Rueckseite (dieselbe Sitzung,
+   * dasselbe Konto). Ohne eingerichtetes Seerr: false.
+   */
+  setSeerrAlternate(id, alternateUrl) {
+    const z = this.data.servers.find((x) => x.id === id)?.seerr;
+    if (!z) return false;
+    withAddresses(z, { alternateUrl, lastUrl: alternateUrl ? z.lastUrl : '' });
+    this._save();
+    return true;
+  }
+
+  /** Unter welcher Adresse das Seerr eines Profils zuletzt antwortete (damit beginnt seine naechste Verbindung); nur bei zweiter Adresse. */
+  setSeerrLast(id, url) {
+    const z = this.data.servers.find((x) => x.id === id)?.seerr;
+    if (!z || !z.alternateUrl || (z.lastUrl || '') === (url || '')) return;
+    withAddresses(z, { alternateUrl: z.alternateUrl, lastUrl: url || '' });
+    this._save();
   }
 
   /** Verwirft nur die Sitzung eines Profils (Adresse und Konto bleiben fuer "Erneut anmelden"). */
@@ -500,7 +540,39 @@ class ConfigCore {
   getServer(id = this.data.activeServerId) {
     const s = this.data.servers.find((x) => x.id === id);
     if (!s) return null;
-    return { id: s.id, url: s.url, name: s.name, serverId: typeof s.serverId === 'string' ? s.serverId : '', userId: s.userId, userName: s.userName, label: s.label || '', token: this._decode(s.token) };
+    return {
+      id: s.id,
+      url: s.url,
+      name: s.name,
+      serverId: typeof s.serverId === 'string' ? s.serverId : '',
+      userId: s.userId,
+      userName: s.userName,
+      label: s.label || '',
+      alternateUrl: s.alternateUrl || '',
+      lastUrl: s.lastUrl || '',
+      token: this._decode(s.token)
+    };
+  }
+
+  /**
+   * Zweite Adresse eines Profils setzen ('' entfernt sie, mit ihr die zuletzt erreichbare); serverId: die Kennung des Servers, die dort antwortete.
+   * Geprueft hat die Rueckseite (dieselbe Kennung, die Anmeldung gilt dort). Die Kennung des Profils bleibt an der ersten Adresse.
+   */
+  setAlternate(id, { alternateUrl, serverId = '' }) {
+    const s = this.data.servers.find((x) => x.id === id);
+    if (!s) return false;
+    withAddresses(s, { alternateUrl, lastUrl: alternateUrl ? s.lastUrl : '' });
+    if (alternateUrl && typeof serverId === 'string' && serverId) s.serverId = serverId;
+    this._save();
+    return true;
+  }
+
+  /** Unter welcher Adresse ein Profil zuletzt erreichbar war (damit beginnt seine naechste Verbindung); nur bei zweiter Adresse, nur bei Aenderung gespeichert. */
+  setLastAddress(id, url) {
+    const s = this.data.servers.find((x) => x.id === id);
+    if (!s || !s.alternateUrl || (s.lastUrl || '') === (url || '')) return;
+    withAddresses(s, { alternateUrl: s.alternateUrl, lastUrl: url || '' });
+    this._save();
   }
 
   /**
@@ -513,7 +585,8 @@ class ConfigCore {
     if (i < 0 && !this.mayAddProfile(id)) throw Object.assign(new Error(`Höchstens ${MAX_PROFILES} Profile`), { code: 'PROFILE_LIMIT' });
     const prev = i >= 0 ? this.data.servers[i] : {};
     const sid = typeof serverId === 'string' && serverId ? serverId : typeof prev.serverId === 'string' ? prev.serverId : '';
-    const entry = { id, url, name, ...(sid ? { serverId: sid } : {}), userId, userName, token: this._encode(token), label: prev.label || '', ...(prev.seerr ? { seerr: prev.seerr } : {}) };
+    // Eine erneute Anmeldung behaelt die zweite Adresse des Profils (wie die Apple-App, adopt)
+    const entry = withAddresses({ id, url, name, ...(sid ? { serverId: sid } : {}), userId, userName, token: this._encode(token), label: prev.label || '', ...(prev.seerr ? { seerr: prev.seerr } : {}) }, prev);
     if (i >= 0) this.data.servers[i] = entry;
     else this.data.servers.push(entry);
     this.data.activeServerId = id;
@@ -543,6 +616,8 @@ class ConfigCore {
     s.url = url;
     if (typeof name === 'string' && name) s.name = name;
     if (typeof serverId === 'string' && serverId) s.serverId = serverId;
+    // Die zweite Adresse bleibt; ist die neue erste gerade sie, gibt es keine zweite mehr. Die zuletzt erreichbare gilt neu (die Kennung ist neu)
+    withAddresses(s, { alternateUrl: s.alternateUrl && !Addresses.same(s.alternateUrl, url) ? s.alternateUrl : '', lastUrl: '' });
     if (this.data.activeServerId === id) this.data.activeServerId = next;
     const rows = this.data.homeRowsByProfile;
     if (next !== id && Object.prototype.hasOwnProperty.call(rows, id)) {

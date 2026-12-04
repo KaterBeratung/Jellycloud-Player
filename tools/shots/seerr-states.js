@@ -62,7 +62,7 @@ module.exports = async (ctx) => {
   const toHome = () => go('#/home', `!!document.querySelector('.home .rows .row:not(.skeleton)')`);
 
   // ---------- Verbinden in den Einstellungen ----------
-  await go('#/settings/seerr', `!!document.querySelector('.settings-panel input.field')`);
+  await go('#/settings/seerr', `!!document.querySelector('.settings-panel input[type=password]')`);
   check('Nicht eingerichtet: Adresse, Jellyfin-Konto (vorbelegt "demo") und Jellyfin-Passwort, kein Stand', (await ctx.run(`document.querySelector('.settings-panel input[autocomplete=username]').value === 'demo' && !document.querySelector('.settings-panel .status-row')`)));
   await type('.settings-panel input[inputmode=url]', `127.0.0.1:${PORT}`);
   await type('.settings-panel input[type=password]', 'demo');

@@ -7,8 +7,10 @@ import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrUser
 import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.core.ServerAddresses
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +32,9 @@ class SeerrHub(
     private val onConfirmed: () -> Unit = {},
     /** Seerr wurde fuer das Profil getrennt (Profil-Kennung, Seerr-Adresse): seine Mitteilungen gehen mit. */
     private val onDisconnected: (String, String) -> Unit = { _, _ -> },
+    /** Unter welcher Adresse Seerr eines Profils zuletzt antwortete (zweite Adresse, `ServerAddresses`); null vergisst sie. */
+    private val lastAddress: (String) -> String? = { null },
+    private val rememberAddress: (String, String?) -> Unit = { _, _ -> },
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
     data class Connection(val status: Status, val message: String? = null)
@@ -54,7 +59,10 @@ class SeerrHub(
     /** Das Profil, dem Sitzung und Benutzer gerade gehoeren. */
     val profileId: String? get() = profile?.id
 
-    private fun clientFor(a: SeerrAccount) = SeerrClient(a.url, a.cookie)
+    private fun clientFor(a: SeerrAccount, base: String = a.url) = SeerrClient(base, a.cookie)
+
+    /** Mit zweiter Adresse: die Verbindung beginnt unter der Adresse, die zuletzt antwortete (wie bei Jellyfin, `ServerAddresses.start`). */
+    private fun startClient(p: StoredAccount, a: SeerrAccount) = clientFor(a, ServerAddresses.start(a.url, a.alternateUrl, lastAddress(p.id)))
 
     /** Das aktive Profil hat gewechselt (oder ist weg): seine Sitzung laden und pruefen. */
     fun activate(account: StoredAccount?) {
@@ -63,18 +71,22 @@ class SeerrHub(
         _user.value = null
         _pending.value = 0
         val saved = account?.seerr
-        if (saved == null || saved.cookie.isEmpty()) {
-            _client.value = saved?.let(::clientFor)
+        if (account == null || saved == null || saved.cookie.isEmpty()) {
+            _client.value = saved?.let { clientFor(it) }
             _connection.value = if (saved == null) Connection(Status.NONE) else Connection(Status.UNAUTHORIZED)
             return
         }
-        _client.value = clientFor(saved)
+        _client.value = startClient(account, saved)
         _connection.value = Connection(Status.CHECKING)
         scope.launch { check() }
     }
 
-    /** Prueft die gemerkte Sitzung: erreichbar (status), gueltig (auth/me), dem richtigen Konto. `quiet`: der Stand bleibt waehrend der Pruefung stehen. */
-    suspend fun check(quiet: Boolean = false) {
+    /**
+     * Prueft die gemerkte Sitzung: erreichbar (status), gueltig (auth/me), dem richtigen Konto. `quiet`: der Stand bleibt waehrend der Pruefung stehen.
+     * Mit zweiter Adresse eine kurze Frist; antwortet die benutzte Adresse nicht, kommt die andere an die Reihe, und ein zweiter Durchgang prueft dort
+     * Anmeldung und Rechte (`adopting`).
+     */
+    suspend fun check(quiet: Boolean = false, adopting: Boolean = true) {
         val c = _client.value ?: return
         val p = profile ?: return
         val saved = p.seerr ?: return
@@ -82,8 +94,8 @@ class SeerrHub(
         val mine = ++epoch
         if (!quiet || _connection.value.status == Status.NONE) _connection.value = Connection(Status.CHECKING)
         val result: Connection = try {
-            withTimeout(25_000) {
-                SeerrClient.probe(saved.url)
+            withTimeout(if (saved.alternateUrl != null) ServerAddresses.CHECK_MS else 25_000) {
+                SeerrClient.probe(c.baseUrl)
                 try {
                     val user = c.me()
                     if (mine != epoch) return@withTimeout null
@@ -110,10 +122,81 @@ class SeerrHub(
             Connection(Status.UNREACHABLE, e.message)
         }
         if (mine != epoch) return
+        if (adopting && saved.alternateUrl != null && adoptReachableAddress(c, p, saved, result.status, mine)) {
+            check(quiet, adopting = false)
+            return
+        }
+        if (mine != epoch) return
         _connection.value = result
         if (result.status == Status.CONNECTED) {
             onConfirmed()
             refreshPending()
+        }
+    }
+
+    /**
+     * Wie `AppModel.adoptReachableAddress` fuer Jellyfin: antwortete die benutzte Adresse nicht, die andere versuchen (8 s); antwortete sie und ist die
+     * zweite, still nachsehen, ob die erste wieder geht (4 s). Die Sitzung geht erst an eine Adresse, nachdem dort ein Seerr geantwortet hat (`/status`).
+     * Wahr, wenn die Verbindung jetzt ueber die andere Adresse laeuft; nach einem Ausfall laden Seiten, die Seerr zeigen, neu.
+     */
+    private suspend fun adoptReachableAddress(c: SeerrClient, p: StoredAccount, saved: SeerrAccount, status: Status, mine: Int): Boolean {
+        val other = ServerAddresses.other(c.baseUrl, saved.url, saved.alternateUrl) ?: return false
+        val failed = when (status) {
+            Status.UNREACHABLE -> true
+            Status.CONNECTED -> false
+            else -> return false // abgelehnte Anmeldung haengt nicht an der Adresse
+        }
+        if (!failed && ServerAddresses.same(c.baseUrl, saved.url)) {
+            rememberAddress(p.id, saved.url)
+            return false
+        }
+        val trial = clientFor(saved, other)
+        val reachable = try {
+            withTimeout(if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) {
+                SeerrClient.probe(trial.baseUrl)
+                saved.accepts(trial.me(), p.userId)
+            }
+        } catch (_: TimeoutCancellationException) {
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!reachable || mine != epoch || profile?.id != p.id || _client.value !== c) return false
+        _client.value = trial
+        rememberAddress(p.id, other)
+        if (failed) _requestsTick.value++
+        return true
+    }
+
+    /**
+     * Setzt, aendert oder entfernt (leere Eingabe) die zweite Adresse von Seerr fuer das aktive Profil. Gesetzt wird sie nur, wenn die Sitzung des Profils
+     * dort gilt und denselben Benutzer meldet (Seerr fuehrt Sitzungen bei sich: sie gilt nur beim selben Seerr). Benutzt die App gerade die entfernte
+     * zweite Adresse, geht sie zurueck an die der Verbindung.
+     */
+    suspend fun setAlternate(input: String) {
+        val p = profile ?: return
+        val saved = p.seerr ?: return
+        val text = input.trim()
+        val next = if (text.isEmpty()) saved.copy(alternateUrl = null) else {
+            val url = SeerrClient.probe(text)
+            if (ServerAddresses.same(url, saved.url)) throw SeerrError(SAME_ADDRESS)
+            val known = _user.value ?: throw SeerrError(NOT_CONNECTED)
+            val user = try { clientFor(saved, url).me() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (user == null || user.id != known.id || !saved.accepts(user, p.userId)) throw SeerrError(OTHER_SEERR)
+            saved.copy(alternateUrl = url)
+        }
+        if (profile?.id != p.id) return
+        accounts.setSeerr(p.id, next)
+        profile = p.copy(seerr = next)
+        val c = _client.value
+        if (next.alternateUrl == null) {
+            rememberAddress(p.id, null)
+            if (c != null && !ServerAddresses.same(c.baseUrl, next.url)) {
+                _client.value = clientFor(next)
+                scope.launch { check(quiet = true) }
+            }
         }
     }
 
@@ -149,12 +232,15 @@ class SeerrHub(
             c.logout()
             throw SeerrClient.qcProblem("foreignAccount")
         }
-        val saved = SeerrAccount(base, cookie, userName, user.jellyfinUserId)
+        // Neu angemeldet unter derselben Adresse: die zweite Adresse bleibt (wie in der Windows-App; eine andere Adresse ist ein anderes Seerr)
+        val keep = p.seerr?.takeIf { ServerAddresses.same(it.url, base) }?.alternateUrl
+        val saved = SeerrAccount(base, cookie, userName, user.jellyfinUserId, keep)
         // Die vorige Sitzung dieses Profils bei Seerr abmelden
         p.seerr?.takeIf { it.cookie.isNotEmpty() && it.cookie != cookie }?.let { old -> scope.launch { clientFor(old).logout() } }
         accounts.setSeerr(p.id, saved)
         // Inzwischen das Profil gewechselt: die Sitzung gehoert dem Profil, fuer das sie angelegt wurde
         if (profile?.id != p.id) return
+        rememberAddress(p.id, base)
         profile = p.copy(seerr = saved)
         epoch++
         _client.value = c
@@ -172,6 +258,7 @@ class SeerrHub(
             onDisconnected(p.id, it.url)
         }
         scope.launch { accounts.setSeerr(p.id, null) }
+        rememberAddress(p.id, null)
         profile = p.copy(seerr = null)
         epoch++
         _client.value = null
@@ -196,6 +283,12 @@ class SeerrHub(
         val perms = _user.value?.permissions
         if (!dev.jellycloud.player.core.SeerrState.canManageRequests(perms)) { _pending.value = 0; return }
         _pending.value = try { c.pendingRequestCount() } catch (e: CancellationException) { throw e } catch (_: Exception) { _pending.value }
+    }
+
+    companion object {
+        const val SAME_ADDRESS = "Das ist die Adresse der Verbindung. Trage hier eine andere Adresse desselben Seerr ein."
+        const val NOT_CONNECTED = "Seerr ist gerade nicht verbunden. Die zweite Adresse lässt sich nur eintragen, solange die Verbindung steht."
+        const val OTHER_SEERR = "Unter dieser Adresse antwortet ein anderer Seerr, oder die Anmeldung gilt dort nicht."
     }
 
     /** Eine Anfrage an Seerr wurde mit 401 abgelehnt: die Sitzung gilt nicht mehr (Jellyfin laeuft unberuehrt weiter). */

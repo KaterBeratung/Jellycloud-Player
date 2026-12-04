@@ -2,12 +2,26 @@ import { $ } from './dom.js';
 import { state } from './state.js';
 
 /**
- * Verbindungspruefung (wie die Apple-App, ConnectionCheck): Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst 30 s, ohne Wiederholung, und
- * nie wird dabei etwas geloescht. Der Stand liegt in state.connection ({ profileId, jellyfin, seerr }); jede Aenderung meldet das Ereignis
- * "connection-state". Anlaesse: Start und Profilwechsel (boot), Rueckkehr in die App, Einstellungen > Seerr (beim Oeffnen und alle 20 s).
+ * Verbindungspruefung (wie die Apple-App, ConnectionCheck): Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst 30 s (mit zweiter Adresse 8 s,
+ * dann die andere Adresse), ohne Wiederholung, und nie wird dabei etwas geloescht. Der Stand liegt in state.connection ({ profileId, jellyfin, seerr });
+ * jede Aenderung meldet das Ereignis "connection-state". Anlaesse: Start und Profilwechsel (boot), Rueckkehr in die App, Wechsel des Netzes (nur mit
+ * zweiter Adresse), Einstellungen > Seerr (beim Oeffnen und alle 20 s).
  */
 
 const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
+
+/**
+ * Zweite Adresse (src/shared/server-addresses.js): die Pruefung hat die Verbindung auf die andere Adresse gelegt (switched: "failover" nach einem Ausfall,
+ * "return" still zurueck zur ersten). Die benutzte Adresse ("Verbunden über") steht danach im Zustand; das Ereignis "address-changed" sagt es der Oberflaeche
+ * (app.js baut nach einem Ausfall die Seite neu auf). Ein Ausfall von Seerr verwirft zudem, was Seiten von Seerr geladen haben ("seerr-changed").
+ */
+function adoptSwitch(service, result) {
+  if (!result?.switched) return;
+  if (service === 'jellyfin') state.connectedUrl = result.address;
+  else state.seerrConnectedUrl = result.address;
+  document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: result.switched } }));
+  if (service === 'seerr' && result.switched === 'failover') document.dispatchEvent(new CustomEvent('seerr-changed'));
+}
 
 /** Stand von Seerr fuer das aktive Profil: none (nicht eingerichtet), checking, connected, unreachable, unauthorized (Anmeldung abgelaufen) oder failed. */
 export function seerrState() {
@@ -42,6 +56,8 @@ export async function runSeerrCheck({ quiet = false } = {}) {
   } catch (e) {
     r = { profileId: id, seerr: { state: 'failed', detail: e.message } };
   }
+  // Ein Wechsel der Adresse gilt auch, wenn das Ergebnis selbst ueberholt ist (die Rueckseite benutzt die neue Adresse schon)
+  if (r.profileId === id && id === state.activeServerId) adoptSwitch('seerr', r.seerr);
   if (seq !== seerrSeq || r.profileId !== id || id !== state.activeServerId) return r.seerr;
   setSeerr(id, r.seerr);
   return r.seerr;
@@ -68,6 +84,7 @@ export async function runConnectionCheck({ quiet = false } = {}) {
   } catch (e) {
     r = { profileId: id, jellyfin: { state: 'failed', detail: e.message } };
   }
+  if (r.profileId === id && id === state.activeServerId) adoptSwitch('jellyfin', r.jellyfin);
   if (seq !== checkSeq || r.profileId !== state.activeServerId) return r; // von einer neueren Pruefung oder einem Profilwechsel ueberholt
   state.connection = { ...state.connection, profileId: id, jellyfin: r.jellyfin };
   emit();

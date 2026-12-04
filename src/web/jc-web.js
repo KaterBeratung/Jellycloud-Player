@@ -153,7 +153,9 @@
           return { signature: `${type}|${navigator.onLine}`, viaLocalInterface: type === 'cellular' ? false : null };
         },
         // DNS der Huelle (Android: InetAddress): ein Name mit privater Adresse (".int", Split-DNS) gilt wie eine private Adresse; im Browser keiner
-        resolveHost: typeof host.resolveHost === 'function' ? (name) => host.resolveHost(name) : null
+        resolveHost: typeof host.resolveHost === 'function' ? (name) => host.resolveHost(name) : null,
+        // Zweite Adresse: waehrend einer Wiedergabe (Huelle meldet sie ueber JCWeb.playerActive) wechselt die Verbindung nicht
+        isPlaying: () => playing
       });
       backend.buildSeerr();
       if (config.data.activeServerId) backend.activateServer(config.data.activeServerId);
@@ -177,11 +179,22 @@
     measureBandwidth: (o) => backend.measureBandwidth(o)
   });
 
-  const listeners = { player: new Set(), closed: new Set(), notices: new Set(), open: new Set() };
+  const listeners = { player: new Set(), closed: new Set(), notices: new Set(), open: new Set(), net: new Set() };
   const subscribe = (set) => (cb) => {
     set.add(cb);
     return () => set.delete(cb);
   };
+  let playing = false;
+  // Zweite Adresse: das Netz hat gewechselt (Art der Verbindung, wieder online); nur fuer ein Profil mit zweiter Adresse gemeldet
+  const netChanged = () => {
+    if (backend?.hasAlternate()) listeners.net.forEach((cb) => cb());
+  };
+  window.addEventListener('online', netChanged);
+  try {
+    navigator.connection?.addEventListener?.('change', netChanged);
+  } catch {
+    /* Browser ohne Network Information API */
+  }
   // Eine angetippte Mitteilung des Systems wartet: die Oberflaeche holt ihr Ziel (notificationTakeOpen), sobald sie bereit ist
   try {
     sysNotify?.onTap?.(() => listeners.open.forEach((cb) => cb()));
@@ -189,7 +202,10 @@
     /* Huelle ohne Ereignis: die Oberflaeche fragt beim Start und bei der Rueckkehr in die App nach */
   }
   window.JCWeb = {
-    playerActive: (on) => listeners.player.forEach((cb) => cb(!!on)),
+    playerActive: (on) => {
+      playing = !!on;
+      listeners.player.forEach((cb) => cb(!!on));
+    },
     playerClosed: (info) => listeners.closed.forEach((cb) => cb(info)),
     // Zurueck-Taste des Geraets: die Oberflaeche entscheidet (Ereignis jc-back in src/renderer/js/app.js); behandelt heisst, sie hat etwas getan
     back: () => {
@@ -244,6 +260,7 @@
     logout: () => call(() => backend.logout()),
     switchServer: (id) => call(() => backend.switchServer(id)),
     updateProfile: (p) => call(() => backend.updateProfile(p)),
+    setProfileAlternate: (p) => call(() => backend.profileAlternate({ id: p?.id, url: typeof p?.url === 'string' ? p.url : '' })),
     removeProfile: (id) => call(() => backend.removeProfile(id)),
     checkConnection: (o) => call(() => backend.checkConnection({ seerr: o?.seerr !== false })),
     quickConnectAvailable: (id) => call(() => backend.quickConnectAvailable(id)),
@@ -271,6 +288,7 @@
     seerrWatchlist: () => call(() => backend.seerrWatchlist()),
     seerrSetWatchlist: (p) => call(() => backend.seerrSetWatchlist(p)),
     seerrDisconnect: () => call(() => backend.seerrDisconnect()),
+    seerrSetAlternate: (p) => call(() => backend.seerrSetAlternate({ url: typeof p?.url === 'string' ? p.url : '' })),
     seerrCheck: () => call(() => backend.seerrCheck()),
     seerrSearch: (query, page) => call(() => backend.seerrSearch(query, page)),
     seerrTrending: () => call(() => backend.seerrTrending()),
@@ -355,7 +373,8 @@
     installUpdate: unsupported('Selbst-Aktualisierung'),
     onUpdateState: () => () => {},
     onPlayerActive: subscribe(listeners.player),
-    onPlayerClosed: subscribe(listeners.closed)
+    onPlayerClosed: subscribe(listeners.closed),
+    onNetworkChanged: subscribe(listeners.net)
   };
   document.documentElement.dataset.platform = platform;
 })();

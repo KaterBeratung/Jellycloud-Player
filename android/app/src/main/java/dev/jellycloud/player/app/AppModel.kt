@@ -42,6 +42,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import dev.jellycloud.player.core.ServerAddresses
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -132,10 +135,21 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         onWithdraw = { ids, profile -> systemNotifications.withdraw(ids, profile) },
     )
 
+    /**
+     * Unter welcher seiner Adressen ein Profil (bzw. sein Seerr) zuletzt erreichbar war, nur die Adresse: damit beginnt die naechste Verbindung
+     * (`ServerAddresses.start`). null entfernt sie.
+     */
+    private fun lastAddress(key: String): String? = local.getString(key, null)
+    private fun rememberAddress(key: String, url: String?) {
+        if (url == null) local.edit().remove(key).apply() else local.edit().putString(key, url).apply()
+    }
+    private fun lastAddressKey(id: String) = "lastAddress.$id"
+
     /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
-    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) })
+    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) },
+        lastAddress = { lastAddress("lastSeerrAddress.$it") }, rememberAddress = { id, url -> rememberAddress("lastSeerrAddress.$id", url) })
 
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
@@ -185,7 +199,14 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen und Zahl am Reiter). Solange die App zu sehen ist,
         // alle 15 Minuten von selbst; im Hintergrund nie (Entscheidung A13)
-        viewModelScope.launch { AppVisibility.returns.drop(1).collect { seerr.check(quiet = true) } }
+        viewModelScope.launch { AppVisibility.returns.drop(1).collect { checkAddress(); seerr.check(quiet = true) } }
+        // Zweite Adresse: bei jedem Wechsel des Netzes pruefen, unter welcher Adresse Jellyfin und Seerr jetzt antworten (Apple networkChanged)
+        viewModelScope.launch {
+            homeNetwork.changes().drop(1).collect {
+                checkAddress()
+                if (accounts.active?.seerr?.alternateUrl != null) seerr.check(quiet = true)
+            }
+        }
         viewModelScope.launch {
             AppVisibility.visible.collectLatest { visible ->
                 while (visible) {
@@ -237,7 +258,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String) =
         JellyfinClient(baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName)
 
-    private fun makeClient(a: StoredAccount) = makeClient(a.url, a.token, a.userId, a.deviceId)
+    /** Verbindung eines Profils; ohne Angabe unter der Adresse, die zuletzt antwortete (mit zweiter Adresse, `ServerAddresses.start`). */
+    private fun makeClient(a: StoredAccount, baseUrl: String = startUrl(a)) = makeClient(baseUrl, a.token, a.userId, a.deviceId)
+
+    private fun startUrl(a: StoredAccount) = ServerAddresses.start(a.url, a.alternateUrl, lastAddress(lastAddressKey(a.id)))
 
     /** Geraetekennung fuer eine neue Anmeldung an `url`: die der gemerkten Profile an derselben Adresse (nicht anderswo benutzt), sonst eine neue. */
     private fun deviceIdForLogin(url: String): String {
@@ -257,6 +281,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value = makeClient(active)
             _phase.value = Phase.SIGNED_IN
             _client.value?.let { c -> viewModelScope.launch { c.postCapabilities() } }
+            checkAddress()
         } else {
             _phase.value = Phase.SIGNED_OUT
         }
@@ -373,7 +398,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         val account = StoredAccount(probed.url, probed.name, auth.user.id, auth.user.name.orEmpty(), auth.accessToken, deviceId = deviceId, serverId = probed.id)
         accounts.add(account)
-        val c = makeClient(account)
+        // Eben unter der Adresse des Profils angemeldet: damit beginnt es (auch wenn es eine zweite hat)
+        val c = makeClient(account, account.url)
+        rememberAddress(lastAddressKey(account.id), account.url)
         _client.value = c
         _error.value = null
         _isAddingAccount.value = false
@@ -387,10 +414,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         cancelQuickConnect()
         viewModelScope.launch {
             accounts.activate(target.id)
-            val c = makeClient(target)
+            val c = makeClient(accounts.active ?: target)
             _client.value = c
             _accountEpoch.value++
             _phase.value = Phase.SIGNED_IN
+            checkAddress()
             c.postCapabilities()
         }
     }
@@ -425,7 +453,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             if (e.isUnauthorized) throw JellyfinError("Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an.")
             throw e
         }
-        val updated = target.copy(url = probed.url, serverName = probed.name)
+        // Die zweite Adresse bleibt; ist die neue Adresse gerade sie, gibt es keine zweite mehr (wie die Apple-App)
+        val current = accounts.accounts.value.accounts.firstOrNull { it.id == target.id } ?: target
+        val alternate = current.alternateUrl?.takeUnless { ServerAddresses.same(it, probed.url) }
+        val updated = current.copy(url = probed.url, serverName = probed.name, alternateUrl = alternate, serverId = if (alternate != null) probed.id else current.serverId)
         // Die Mitteilungen ziehen mit, bevor das Profil unter der neuen Kennung aktiv wird
         notifications.move(target.id, updated.id)
         accounts.replace(target.id, updated)
@@ -436,6 +467,107 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _accountEpoch.value++
         }
         return updated
+    }
+
+    // Zweite Adresse (`ServerAddresses`, Apple-App Build 113)
+
+    /**
+     * Setzt, aendert oder entfernt (leere Eingabe) die zweite Adresse eines Profils. Gesetzt wird sie nur, wenn dort derselbe Server antwortet (seine
+     * Kennung) und das Profil angemeldet ist; dafuer muss sie jetzt erreichbar sein. Das Token geht erst nach dem Vergleich der Kennung an die neue
+     * Adresse. Benutzt die App gerade die entfernte zweite Adresse, geht sie zurueck an die des Profils.
+     */
+    suspend fun setAlternateAddress(target: StoredAccount, input: String): StoredAccount {
+        val current = accounts.accounts.value.accounts.firstOrNull { it.id == target.id } ?: return target
+        val text = input.trim()
+        if (text.isEmpty()) {
+            accounts.setAlternate(current.id, null, null)
+            rememberAddress(lastAddressKey(current.id), null)
+            val c = _client.value
+            if (accounts.active?.id == current.id && c != null && !ServerAddresses.same(c.baseUrl, current.url)) {
+                val back = makeClient(current, current.url)
+                _client.value = back
+                viewModelScope.launch { back.postCapabilities() }
+            }
+        } else {
+            val probed = JellyfinClient.probe(text)
+            if (ServerAddresses.same(probed.url, current.url)) throw JellyfinError(SAME_ADDRESS)
+            // Kennung des Servers unter der Adresse des Profils: gemerkt, sonst jetzt gefragt (dafuer muss auch sie gerade antworten)
+            val known = current.serverId ?: try { JellyfinClient.probe(current.url).id } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (known == null) throw JellyfinError(PRIMARY_DOWN)
+            if (!ServerAddresses.sameId(probed.id, known)) throw JellyfinError(ALTERNATE_OTHER_SERVER)
+            val me = try { makeClient(current, probed.url).getMe() } catch (e: JellyfinError) {
+                if (e.isUnauthorized || e.status == 403) throw JellyfinError(PROFILE_UNKNOWN) else throw e
+            }
+            if (!ServerAddresses.sameId(me.id, current.userId)) throw JellyfinError(PROFILE_UNKNOWN)
+            accounts.setAlternate(current.id, probed.url, probed.id)
+        }
+        return accounts.accounts.value.accounts.firstOrNull { it.id == current.id } ?: current
+    }
+
+    private var addressJob: Job? = null
+
+    /**
+     * Profil mit zweiter Adresse: antwortet der Server unter der benutzten Adresse (kurze Frist, `ServerAddresses.CHECK_MS`)? Sonst gilt die andere;
+     * laeuft die Verbindung ueber die zweite, geht sie still zurueck zur ersten, sobald die wieder antwortet. Anlaesse: Start, Profilwechsel, Rueckkehr in
+     * die App, Wechsel des Netzes. Ohne zweite Adresse geschieht nichts.
+     */
+    fun checkAddress() {
+        if (_phase.value != Phase.SIGNED_IN || accounts.active?.alternateUrl == null || addressJob?.isActive == true) return
+        addressJob = viewModelScope.launch { checkAddressNow() }
+    }
+
+    /** Eine Pruefung wie `checkAddress`; wahr, wenn die Verbindung danach ueber die andere Adresse laeuft. */
+    internal suspend fun checkAddressNow(): Boolean {
+        val c = _client.value ?: return false
+        val failed = try {
+            withTimeout(ServerAddresses.CHECK_MS) { c.getMe() }
+            false
+        } catch (_: TimeoutCancellationException) {
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse
+            if (e.isNetworkProblem) true else return false
+        } catch (_: Exception) {
+            return false
+        }
+        return adoptReachableAddress(c, failed)
+    }
+
+    /**
+     * Nach einer Pruefung der Verbindung `c`: antwortete sie nicht (`failed`), die andere Adresse versuchen (8 s); antwortete sie und ist die zweite, still
+     * nachsehen, ob die Adresse des Profils wieder geht (4 s, sie hat Vorrang). Erst die oeffentliche Kennung des Servers, dann die Anmeldung: eine fremde
+     * Adresse im selben Netz bekommt das Token nicht zu sehen. Waehrend einer Wiedergabe wechselt nichts (ihr Strom haengt an seiner Adresse). Nach einem
+     * Ausfall bauen die Seiten neu auf wie nach einem Profilwechsel; der Weg zurueck laesst sie stehen.
+     */
+    private suspend fun adoptReachableAddress(c: JellyfinClient, failed: Boolean): Boolean {
+        val current = accounts.active ?: return false
+        if (PlaybackHost.isActive) return false
+        val other = ServerAddresses.other(c.baseUrl, current.url, current.alternateUrl) ?: return false
+        if (!failed && ServerAddresses.same(c.baseUrl, current.url)) {
+            rememberAddress(lastAddressKey(current.id), current.url)
+            return false
+        }
+        val expected = current.serverId ?: return false
+        val trial = makeClient(current, other)
+        val reachable = try {
+            withTimeout(if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) {
+                ServerAddresses.sameId(trial.getPublicInfo().id, expected) && ServerAddresses.sameId(trial.getMe().id, current.userId)
+            }
+        } catch (_: TimeoutCancellationException) {
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!reachable || accounts.active?.id != current.id || PlaybackHost.isActive || _client.value !== c) return false
+        _client.value = trial
+        rememberAddress(lastAddressKey(current.id), other)
+        if (failed) _accountEpoch.value++
+        viewModelScope.launch { trial.postCapabilities() }
+        return true
     }
 
     fun removeAccount(target: StoredAccount) {
@@ -476,6 +608,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value = makeClient(next)
             _accountEpoch.value++
             _phase.value = Phase.SIGNED_IN
+            checkAddress()
         } else {
             _client.value = null
             _accountEpoch.value++
@@ -491,7 +624,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     companion object {
         const val WRONG_CREDENTIALS = "Benutzername oder Passwort stimmt nicht"
         const val QUICK_CONNECT_EXPIRED = "Der Quick-Connect-Code ist abgelaufen. Bitte noch einmal starten."
-        const val PROFILE_LIMIT = "Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen › Profil), dann kannst du ein weiteres hinzufügen."
+        const val SAME_ADDRESS = "Das ist die Adresse des Profils. Trage hier eine andere Adresse desselben Servers ein."
+        const val PRIMARY_DOWN = "Die Adresse des Profils antwortet gerade nicht. Die zweite Adresse lässt sich nur eintragen, solange beide erreichbar sind."
+        const val ALTERNATE_OTHER_SERVER = "Unter dieser Adresse antwortet ein anderer Server."
+        const val PROFILE_UNKNOWN = "Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an."
+        const val PROFILE_LIMIT ="Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen › Profil), dann kannst du ein weiteres hinzufügen."
         var POLL_MS = 2_000L
         /** Woher die Profile kommen; Tests ersetzen den Keystore (im Test nicht vorhanden) durch einen eigenen Schluessel. */
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }

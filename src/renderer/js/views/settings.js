@@ -57,6 +57,20 @@ function setting(label, desc, control, { wide = false } = {}) {
   return h('div', { class: `setting${wide ? ' wide' : ''}` }, h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, label), desc ? h('div', { class: 'setting-desc' }, desc) : null), h('div', { class: 'setting-control' }, control));
 }
 
+/**
+ * Eingabe als Zeile der Karte (Apple-App 113.11, SettingsFieldRow, wie die Einstellungen von iOS): Bezeichnung links, Eingabe rechts in der Spalte der
+ * Werte, ohne Kapsel. Die ganze Zeile beschriftet das Feld: ein Klick irgendwo darauf setzt den Cursor hinein. Mehrfach aufrufbar (die Seite baut neu auf).
+ */
+function fieldRow(label, input) {
+  input.classList.remove('field');
+  input.classList.add('row-input');
+  if (!input.hasAttribute('aria-label')) input.setAttribute('aria-label', label);
+  return h('label', { class: 'setting field-row' }, h('span', { class: 'setting-label' }, label), input);
+}
+
+/** Adresse ohne Schema und schliessenden Schraegstrich ("192.168.1.10:8096"), wie die Apple-App bei "Verbunden über" (StoredAccount.address). */
+const bareAddress = (url) => String(url ?? '').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+
 
 const group = (title, ...rows) => h('div', { class: 'settings-block' }, title ? h('h3', { class: 'group-title' }, title) : null, h('div', { class: 'settings-group' }, rows));
 /** Gruppe mit Hinweis darunter (Text des Hinweises setzt, wer ihn braucht). */
@@ -1157,7 +1171,8 @@ export function settingsView({ section, query: q }) {
         t('acct.current'),
         infoRow(t('acct.server'), active?.name || '—'),
         infoRow(t('acct.user'), active?.userName ?? '—'),
-        infoRow(t('acct.address'), active?.url ?? '—', { small: true }),
+        // Mit zweiter Adresse: die gerade benutzte (wie die Apple-App)
+        infoRow(t('acct.address'), (active?.alternateUrl && state.connectedUrl) || active?.url || '—', { small: true }),
         infoRow(t('acct.connection'), conn)
       ),
       h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, t('acct.profiles')), h('div', { class: 'settings-group' }, rows, add), foot(t(full ? 'acct.profilesFootFull' : 'acct.profilesFoot', { n: state.maxProfiles ?? 4 }))),
@@ -1165,7 +1180,11 @@ export function settingsView({ section, query: q }) {
     );
   }
 
-  /** Ein Profil bearbeiten: eigener Name (nur auf dem Geraet), Serveradresse (derselbe Server, das Profil bleibt angemeldet), wechseln, entfernen. */
+  /**
+   * Ein Profil bearbeiten (wie ProfileEditor der Apple-App): eigener Name (nur auf dem Geraet), interne Adresse (derselbe Server, das Profil bleibt
+   * angemeldet), externe Adresse (zweite Adresse desselben Servers, optional; src/shared/server-addresses.js), wechseln, entfernen. Die Felder sind Zeilen
+   * der Karte (113.11); "Verbunden über" steht beim aktiven Profil mit zweiter Adresse.
+   */
   function profileEditor(startId) {
     let id = startId;
     let busy = false;
@@ -1173,30 +1192,46 @@ export function settingsView({ section, query: q }) {
     const current = () => state.servers.find((s) => s.id === id);
     const s0 = current();
     const title = h('h2', { class: 'sub-title' }, displayName(s0));
-    const name = h('input', { class: 'field', type: 'text', maxlength: 40, spellcheck: 'false', placeholder: t('profile.namePh', { user: s0.userName }), 'aria-label': t('profile.name') });
+    // Leer gilt der Name des Kontos: er steht als Platzhalter da
+    const name = h('input', { class: 'row-input', type: 'text', maxlength: 40, spellcheck: 'false', placeholder: s0.userName, 'aria-label': t('profile.name') });
     name.value = s0.label || '';
-    const addr = h('input', { class: 'field', type: 'text', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', autocomplete: 'off', 'aria-label': t('profile.address') });
+    const addr = h('input', { class: 'row-input', type: 'text', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', autocomplete: 'off', placeholder: t('profile.addressPh'), 'aria-label': t('profile.address') });
     addr.value = s0.url;
+    const alt = h('input', { class: 'row-input', type: 'text', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', autocomplete: 'off', placeholder: t('profile.optional'), 'aria-label': t('profile.alternate'), 'data-field': 'alternate' });
+    alt.value = s0.alternateUrl || '';
     const err = h('p', { class: 'form-error left', role: 'alert' });
     const saveBtn = h('button', { class: 'btn primary', type: 'button' }, h('span', null, t('profile.save')));
+    const viaValue = h('div', { class: 'info-value small' });
+    const via = h('div', { class: 'setting info-row' }, h('div', { class: 'setting-label' }, t('profile.via')), viaValue);
     const changed = () => {
       const s = current();
-      return !!s && (name.value.trim() !== (s.label || '') || addr.value.trim() !== s.url);
+      return !!s && (name.value.trim() !== (s.label || '') || addr.value.trim() !== s.url || alt.value.trim() !== (s.alternateUrl || ''));
     };
     const paint = () => {
       const dirty = changed();
       saveBtn.disabled = busy || !dirty;
       saveBtn.classList.toggle('loading', busy);
       saveBtn.firstChild.textContent = saved && !dirty ? t('profile.saved') : t('profile.save');
+      // Mit zweiter Adresse: welche das aktive Profil gerade benutzt
+      const s = current();
+      via.hidden = !(s?.alternateUrl && id === state.activeServerId && state.connectedUrl);
+      viaValue.textContent = bareAddress(state.connectedUrl);
     };
-    for (const f of [name, addr]) {
+    // Eingabetaste: ins naechste Feld, im letzten speichern (wie die Apple-App)
+    const fields = [name, addr, alt];
+    fields.forEach((f, i) => {
       f.addEventListener('input', () => {
         f.removeAttribute('aria-invalid');
         paint();
       });
-      f.addEventListener('keydown', (e) => e.key === 'Enter' && save());
-    }
-    const profileError = (e) => (e.code === 'OTHER_SERVER' ? t('profile.otherServer') : e.code === 'PROFILE_EXISTS' ? t('profile.exists') : e.code === 'NO_PROFILE' ? t('profile.missing') : e.message);
+      f.addEventListener('keydown', (e) => e.key === 'Enter' && (i < fields.length - 1 ? fields[i + 1].focus() : save()));
+    });
+    const profileError = (e, second) => {
+      const key = second
+        ? { SAME_ADDRESS: 'profile.sameAddress', PRIMARY_DOWN: 'profile.primaryDown', OTHER_SERVER: 'profile.alternateOther', PROFILE_UNKNOWN: 'profile.unknownThere', NO_PROFILE: 'profile.missing' }[e.code]
+        : { OTHER_SERVER: 'profile.otherServer', PROFILE_EXISTS: 'profile.exists', NO_PROFILE: 'profile.missing' }[e.code];
+      return key ? t(key) : e.message;
+    };
     async function save() {
       if (busy || !changed()) return;
       busy = true;
@@ -1205,26 +1240,38 @@ export function settingsView({ section, query: q }) {
       paint();
       const wasActive = id === state.activeServerId;
       const oldUrl = current()?.url;
+      let second = false; // der Fehler gehoert zur externen Adresse
       try {
         const r = await window.jc.updateProfile({ id, label: name.value, url: addr.value });
-        Object.assign(state, { servers: r.state.servers, activeServerId: r.state.activeServerId });
+        Object.assign(state, { servers: r.state.servers, activeServerId: r.state.activeServerId, connectedUrl: r.state.connectedUrl });
         if (r.id !== id) history.replaceState(null, '', `#/settings/account?profile=${encodeURIComponent(r.id)}`);
         id = r.id;
-        const s = current();
+        let s = current();
         name.value = s?.label || '';
         addr.value = s?.url ?? '';
         title.textContent = displayName(s);
-        saved = true;
         if (wasActive && s && s.url !== oldUrl) invalidate(); // Seiten im Speicher kennen noch die alte Adresse (Bilder)
+        // Danach die externe Adresse, wenn sie sich geaendert hat (eigene Pruefung: derselbe Server, das Profil ist dort angemeldet)
+        if (s && alt.value.trim() !== (s.alternateUrl || '')) {
+          second = true;
+          const a = await window.jc.setProfileAlternate({ id, url: alt.value });
+          Object.assign(state, { servers: a.state.servers, connectedUrl: a.state.connectedUrl });
+          s = current();
+        }
+        alt.value = s?.alternateUrl || '';
+        saved = true;
       } catch (e) {
-        if (e.code !== 'NO_PROFILE' && e.code !== 'PROFILE_EXISTS') addr.setAttribute('aria-invalid', 'true');
-        err.textContent = profileError(e);
+        if (e.code !== 'NO_PROFILE' && e.code !== 'PROFILE_EXISTS') (second ? alt : addr).setAttribute('aria-invalid', 'true');
+        err.textContent = profileError(e, second);
       } finally {
         busy = false;
         paint();
       }
     }
     saveBtn.addEventListener('click', save);
+    const onAddress = () => paint();
+    document.addEventListener('address-changed', onAddress);
+    cleanups.push(() => document.removeEventListener('address-changed', onAddress));
 
     const isActive = () => id === state.activeServerId;
     const switchRow = isActive()
@@ -1273,7 +1320,7 @@ export function settingsView({ section, query: q }) {
         'div',
         { class: 'settings-block' },
         h('h3', { class: 'group-title' }, t('profile.section')),
-        h('div', { class: 'settings-group' }, setting(t('profile.name'), null, name), setting(t('profile.address'), null, addr), infoRow(t('acct.server'), s0.name || '—'), infoRow(t('acct.user'), s0.userName), h('div', { class: 'setting save-row' }, err, saveBtn)),
+        h('div', { class: 'settings-group' }, fieldRow(t('profile.name'), name), fieldRow(t('profile.address'), addr), fieldRow(t('profile.alternate'), alt), via, infoRow(t('acct.server'), s0.name || '—'), infoRow(t('acct.user'), s0.userName), h('div', { class: 'setting save-row' }, err, saveBtn)),
         foot(t('profile.foot'))
       ),
       h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, switchRow, removeRow), foot(t('profile.removeFoot')))
@@ -1295,11 +1342,62 @@ export function settingsView({ section, query: q }) {
   function seerrPanel() {
     const box = h('div', { class: 'settings-stack' });
     let busy = false;
-    const url = h('input', { class: 'field', type: 'text', placeholder: t('seerr.addressPh'), autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', 'aria-label': t('seerr.address') });
+    const url = h('input', { class: 'row-input', type: 'text', placeholder: t('seerr.addressPh'), autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', 'aria-label': t('seerr.address') });
     url.value = state.seerrAddress ?? '';
-    const user = h('input', { class: 'field', type: 'text', placeholder: t('seerr.account'), autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off', 'aria-label': t('seerr.account') });
+    // Zweite (externe) Adresse desselben Seerr: schon beim Verbinden (eingetragen wird sie nach der Anmeldung, wenn dort dasselbe Konto antwortet) und
+    // verbunden im Abschnitt "Zweite Adresse" (Apple-App 113.9/113.11)
+    const alt = h('input', { class: 'row-input', type: 'text', placeholder: t('profile.optional'), autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', inputmode: 'url', 'aria-label': t('seerr.alternate'), 'data-field': 'seerr-alternate' });
+    alt.value = state.seerr?.alternateUrl || '';
+    const user = h('input', { class: 'row-input', type: 'text', placeholder: t('seerr.account'), autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off', 'aria-label': t('seerr.account') });
     user.value = state.seerr?.userName || activeServer()?.userName || '';
-    const pass = h('input', { class: 'field', type: 'password', placeholder: t('seerr.password'), autocomplete: 'current-password', 'aria-label': t('seerr.password') });
+    const pass = h('input', { class: 'row-input', type: 'password', placeholder: t('seerr.password'), autocomplete: 'current-password', 'aria-label': t('seerr.password') });
+    let altBusy = false;
+    const altErr = h('p', { class: 'form-error left', role: 'alert' });
+    const altSave = h('button', { class: 'btn primary', type: 'button', 'data-action': 'seerr-alternate' }, h('span', null, t('profile.save')));
+    const altRow = h('div', { class: 'setting save-row' }, altErr, altSave);
+    const altChanged = () => !!state.seerr && alt.value.trim() !== (state.seerr.alternateUrl || '');
+    /** Meldung und "Speichern" der zweiten Adresse: nur, solange es etwas zu speichern oder zu melden gibt. */
+    const paintAlt = () => {
+      const dirty = altChanged();
+      altSave.hidden = !(dirty || altBusy);
+      altSave.disabled = altBusy;
+      altSave.classList.toggle('loading', altBusy);
+      altRow.hidden = altSave.hidden && !altErr.textContent;
+    };
+    const altError = (e) => {
+      const key = { SEERR_SAME_ADDRESS: 'seerr.sameAddress', SEERR_NOT_CONNECTED: 'seerr.notConnected', SEERR_OTHER: 'seerr.otherSeerr' }[e.code];
+      return key ? t(key) : e.message;
+    };
+    /** Setzt, aendert oder entfernt (leer) die zweite Adresse; scheitert es, bleibt die Eingabe im Feld und die Meldung darunter. */
+    async function saveAlternate() {
+      if (altBusy || !state.seerr) return;
+      altBusy = true;
+      altErr.textContent = '';
+      alt.removeAttribute('aria-invalid');
+      paintAlt();
+      try {
+        const next = await window.jc.seerrSetAlternate({ url: alt.value });
+        Object.assign(state, { seerr: next.seerr, seerrConnectedUrl: next.seerrConnectedUrl });
+        alt.value = next.seerr?.alternateUrl || '';
+      } catch (e) {
+        alt.setAttribute('aria-invalid', 'true');
+        altErr.textContent = altError(e);
+      } finally {
+        altBusy = false;
+        paint(true);
+      }
+    }
+    alt.addEventListener('input', () => {
+      alt.removeAttribute('aria-invalid');
+      altErr.textContent = '';
+      paintAlt();
+    });
+    alt.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      if (seerrState() !== 'none') return altChanged() && saveAlternate(); // verbunden: speichern
+      return pass.value ? connect() : user.focus(); // beim Verbinden: weiter zum Konto
+    });
+    altSave.addEventListener('click', () => saveAlternate());
     const err = h('p', { class: 'form-error left', role: 'alert' });
     const quickErr = h('p', { class: 'form-error left', role: 'alert' });
     // Zwei Wege wie die Apple-App (SeerrSection, Build 94): Hauptknopf "Ohne Passwort verbinden" (Quick Connect mit der Sitzung des Profils), darunter
@@ -1318,7 +1416,7 @@ export function settingsView({ section, query: q }) {
     };
     for (const f of [url, user, pass]) {
       f.addEventListener('input', paintSubmit);
-      f.addEventListener('keydown', (e) => e.key === 'Enter' && (f === url ? (pass.value ? connect() : user.focus()) : f === user ? pass.focus() : connect()));
+      f.addEventListener('keydown', (e) => e.key === 'Enter' && (f === url ? alt.focus() : f === user ? pass.focus() : connect()));
     }
     submit.addEventListener('click', () => connect());
     quick.addEventListener('click', () => connect('quick'));
@@ -1335,12 +1433,15 @@ export function settingsView({ section, query: q }) {
       paintSubmit();
       try {
         const next = way === 'quick' ? await window.jc.seerrConnectQuick({ url: address() }) : await window.jc.seerrConnect({ url: address(), username: user.value.trim(), password: pass.value });
-        state.seerr = next.seerr;
-        state.seerrAddress = next.seerrAddress;
+        Object.assign(state, { seerr: next.seerr, seerrAddress: next.seerrAddress, seerrConnectedUrl: next.seerrConnectedUrl });
         invalidate(); // Seiten im Speicher (Startseite) zeigen noch den alten Stand
         document.dispatchEvent(new CustomEvent('seerr-changed'));
         toast(t('seerr.connected'));
         runSeerrCheck(); // Stand und Rechte des neuen Benutzers
+        // Danach die externe Adresse, wenn eine dasteht (wie die Apple-App, SeerrSection.connected): scheitert das, bleibt die Verbindung bestehen, die
+        // Meldung steht unter "Zweite Adresse" und die Eingabe im Feld. Ein erneutes Anmelden beim selben Seerr behaelt die gemerkte zweite Adresse
+        if (altChanged() && alt.value.trim()) await saveAlternate();
+        else alt.value = state.seerr?.alternateUrl || '';
         offerSystemNotices();
       } catch (e) {
         (way === 'quick' ? quickErr : err).textContent = e.message;
@@ -1378,9 +1479,10 @@ export function settingsView({ section, query: q }) {
       if (!(await confirmDialog({ title: t('seerr.disconnectTitle'), text: t('seerr.disconnectText'), confirmLabel: t('seerr.disconnect'), danger: true }))) return;
       try {
         const next = await window.jc.seerrDisconnect();
-        state.seerr = next.seerr;
-        state.seerrAddress = next.seerrAddress;
+        Object.assign(state, { seerr: next.seerr, seerrAddress: next.seerrAddress, seerrConnectedUrl: next.seerrConnectedUrl });
         url.value = next.seerrAddress ?? '';
+        alt.value = '';
+        altErr.textContent = '';
         invalidate();
         document.dispatchEvent(new CustomEvent('seerr-changed'));
         toast(t('seerr.disconnected'));
@@ -1400,7 +1502,7 @@ export function settingsView({ section, query: q }) {
       }[s];
       return h('div', { class: 'status-row', 'data-state': s, role: 'status' }, h('div', { class: 'status-head' }, mark, h('span', null, t(`seerr.st.${s}`))), h('p', { class: 'status-hint' }, hint ?? ''));
     };
-    const signInRows = () => [setting(t('seerr.account'), null, user), setting(t('seerr.password'), null, pass), h('div', { class: 'setting save-row' }, err, submit)];
+    const signInRows = () => [fieldRow(t('seerr.account'), user), fieldRow(t('seerr.password'), pass), h('div', { class: 'setting save-row' }, err, submit)];
     const quickRow = () => h('div', { class: 'setting save-row' }, quickErr, quick);
     const passwordBlock = (head) => h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, head), h('div', { class: 'settings-group' }, ...signInRows()), foot(t('seerr.foot')));
 
@@ -1409,28 +1511,46 @@ export function settingsView({ section, query: q }) {
     function paint(force = false) {
       const s = seerrState();
       const info = state.connection?.profileId === state.activeServerId ? state.connection.seerr : null;
-      const key = `${s}|${info?.reason ?? ''}|${info?.detail ?? ''}`;
+      const z = state.seerr;
+      // Auch die zweite Adresse und die gerade benutzte gehoeren zum Stand ("Verbunden über")
+      const key = `${s}|${info?.reason ?? ''}|${info?.detail ?? ''}|${z ? `${z.url}|${z.alternateUrl}|${state.seerrConnectedUrl}` : ''}`;
       if (!force && key === shown) return;
       shown = key;
-      const focused = [url, user, pass, quick, submit].find((f) => f === document.activeElement);
+      const focused = [url, alt, user, pass, quick, submit, altSave].find((f) => f === document.activeElement);
       paintSubmit();
-      if (!state.seerr) {
+      paintAlt();
+      if (!z) {
         box.replaceChildren(
-          h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, setting(t('seerr.address'), null, url), quickRow()), foot(t('seerr.quickFoot'))),
+          h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, t('seerr.serverHead')), h('div', { class: 'settings-group' }, fieldRow(t('seerr.address'), url), fieldRow(t('seerr.alternate'), alt), quickRow()), foot(t('seerr.quickFoot'))),
           passwordBlock(t('seerr.orPassword'))
         );
       } else {
-        const z = state.seerr;
+        // Aufgeraeumt wie die Apple-App (SeerrSection): oben der Stand mit "Erneut pruefen", darunter die Verbindung, die zweite Adresse, ganz unten
+        // "Trennen" fuer sich
         const recheck = linkRow({ ico: 'refresh', label: t('seerr.recheck'), chevron: false, onclick: () => runSeerrCheck() });
         recheck.disabled = s === 'checking';
         const out = linkRow({ ico: 'logout', label: t('seerr.disconnect'), danger: true, chevron: false, onclick: disconnect });
         const expired = s === 'unauthorized';
-        const blocks = [h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, statusRow(s, info), infoRow(t('seerr.address'), z.url, { small: true }), infoRow(t('seerr.signIn'), t('seerr.signInValue', { user: z.userName })), expired ? null : recheck, out), expired ? null : foot(t('seerr.foot')))];
-        // Sitzung abgelaufen: hier neu anmelden, aufgebaut wie beim ersten Verbinden (Konto, Passwort, Hauptknopf); Jellyfin laeuft davon unberuehrt weiter
-        if (expired) {
+        const viaRow = z.alternateUrl && state.seerrConnectedUrl ? infoRow(t('profile.via'), state.seerrConnectedUrl, { small: true }) : null;
+        const blocks = [
+          h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, statusRow(s, info), expired ? null : recheck)),
+          h(
+            'div',
+            { class: 'settings-block' },
+            h('h3', { class: 'group-title' }, t('seerr.connectionHead')),
+            h('div', { class: 'settings-group' }, infoRow(t('seerr.address'), z.url, { small: true }), viaRow, infoRow(t('seerr.signIn'), t('seerr.signInValue', { user: z.userName }))),
+            // "Gilt nur für dieses Profil" steht bei abgelaufener Anmeldung schon unter der Anmeldung
+            expired ? null : foot(t('seerr.profileOnly'))
+          )
+        ];
+        if (!expired) {
+          blocks.push(h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, t('seerr.secondHead')), h('div', { class: 'settings-group' }, fieldRow(t('seerr.alternate'), alt), altRow), foot(t('seerr.secondFoot'))));
+        } else {
+          // Sitzung abgelaufen: hier neu anmelden, aufgebaut wie beim ersten Verbinden (Konto, Passwort, Hauptknopf); Jellyfin laeuft davon unberuehrt weiter
           blocks.push(h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, t('seerr.expiredHead')), h('div', { class: 'settings-group' }, quickRow()), foot(t('seerr.quickFoot'))));
           blocks.push(passwordBlock(t('seerr.orPassword')));
         }
+        blocks.push(h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, out)));
         box.replaceChildren(...blocks);
       }
       focused?.focus();

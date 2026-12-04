@@ -77,7 +77,8 @@ class SeerrFlowTest {
         // Ohne Passwort nur ueber https oder im Heimnetz (Robolectric meldet Mobilfunk)
         screen.onNode(hasText("Ohne Passwort verbinden") and hasClickAction()).performClick()
         waitText("Melde dich hier mit Konto und Passwort an.")
-        fields[2].performTextInput("demo")
+        // Felder: interne und externe Adresse (seit 1.2.49), Konto (vorbelegt), Passwort
+        fields[3].performTextInput("demo")
         screen.onNode(hasText("Mit Passwort verbinden") and hasClickAction()).performClick()
         try {
             screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }

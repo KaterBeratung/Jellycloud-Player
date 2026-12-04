@@ -1,0 +1,198 @@
+// Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App 113.8/113.9/113.11), mit dem Mock-Server auf Port 8958:
+//  - Profil bearbeiten: Felder als Zeilen der Karte (Name, Interne Adresse, Externe Adresse "Optional"); Fehler der zweiten Adresse (dieselbe Adresse, ein anderer
+//    Server, keine Antwort) markieren das Feld
+//  - Gespeichert: "Verbunden über" beim aktiven Profil; faellt die interne Adresse aus (Wechsel des Netzes), wechselt die App zur externen (127.0.0.1 faellt
+//    am Mock aus, localhost bleibt), die Seiten laden darueber; ist die interne wieder da, geht es still zurueck
+//  - Entfernt, waehrend sie benutzt wird: zurueck auf die interne
+//  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr
+//   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/second-address.js
+const path = require('node:path');
+const http = require('node:http');
+const { server } = require('../mock-server');
+
+module.exports = async (ctx) => {
+  let pass = 0;
+  let fail = 0;
+  const check = (name, ok, detail = '') => {
+    if (ok) pass++;
+    else fail++;
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` (${detail})` : ''}`);
+  };
+  const out = process.env.SHOT_DIR || path.join(__dirname, '..', '..', 'shots');
+  const consoleErrors = [];
+  ctx.win.webContents.on('console-message', (e) => {
+    if (e.level === 'error' || e.level >= 3) consoleErrors.push(`${e.message} (${e.sourceId}:${e.lineNumber})`);
+  });
+  const PORT = 8958;
+  const BASE = `http://127.0.0.1:${PORT}`;
+  const ALT = `http://localhost:${PORT}`;
+  await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+  // Ein anderer Jellyfin-Server (eigene Kennung) fuer "Unter dieser Adresse antwortet ein anderer Server"
+  const other = http.createServer((req, res) => {
+    res.writeHead(req.url.startsWith('/System/Info/Public') ? 200 : 401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ Id: 'anderer-server', ServerName: 'Fremd', Version: '10.10.3' }));
+  });
+  await new Promise((r) => other.listen(PORT + 100, '127.0.0.1', r));
+  // Die Steuerung geht auch, waehrend 127.0.0.1 "ausgefallen" ist (/__debug/ ist davon ausgenommen)
+  const post = (p) =>
+    new Promise((resolve) => {
+      const r = http.request(`${BASE}${p}`, { method: 'POST', agent: false }, (res) => {
+        res.resume();
+        res.on('end', resolve);
+      });
+      r.on('error', (e) => {
+        console.log(`Steuerung ${p}: ${e.message}`);
+        resolve();
+      });
+      r.end();
+    });
+  const primaryDown = (on) => post(`/__debug/down?host=127.0.0.1:${PORT}&on=${on ? 1 : 0}`);
+  // Wechsel des Netzes, wie ihn der Hauptprozess meldet (watchNetwork in main.js, nur mit zweiter Adresse)
+  const netChanged = () => ctx.win.webContents.send('net:changed');
+
+  ctx.win.setContentSize(1280, 860);
+  await ctx.wait(500);
+  const waitFor = async (js, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await ctx.run(js)) return true;
+      await ctx.wait(80);
+    }
+    return false;
+  };
+  const type = (sel, value) => ctx.run(`(() => { const f = document.querySelector(${JSON.stringify(sel)}); f.focus(); f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const click = (sel) => ctx.run(`document.querySelector(${JSON.stringify(sel)})?.click()`);
+  const clickText = (sel, re) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => ${re}.test(e.textContent))?.click()`);
+  const ALT_FIELD = '.settings-panel .row-input[data-field=alternate]';
+  const SAVE = '.settings-panel .save-row .btn';
+  const ERROR = `(document.querySelector('.settings-panel .save-row .form-error')?.textContent ?? '')`;
+  const viaText = `(() => { const r = [...document.querySelectorAll('.settings-panel .info-row')].find((x) => x.querySelector('.setting-label')?.textContent === 'Verbunden über'); return r && !r.hidden ? r.querySelector('.info-value').textContent : ''; })()`;
+  const server0 = () => ctx.config.data.servers.find((s) => s.id === ctx.config.data.activeServerId);
+  const openEditor = async () => {
+    await ctx.run(`location.hash = '#/settings/account'`);
+    await waitFor(`!!document.querySelector('.settings-panel a.link-row')`, 4000);
+    await click('.settings-panel a.link-row');
+    return waitFor(`/profile=/.test(location.hash) && !!document.querySelector(${JSON.stringify(ALT_FIELD)})`, 4000);
+  };
+  const saveAlternate = async (value) => {
+    await type(ALT_FIELD, value);
+    await click(SAVE);
+    await waitFor(`!document.querySelector(${JSON.stringify(SAVE)}).classList.contains('loading') && (document.querySelector(${JSON.stringify(SAVE)}).textContent === 'Gespeichert' || ${ERROR} !== '')`, 10000);
+  };
+
+  // ---------- Anmeldung an der internen Adresse ----------
+  await ctx.run(`window.jc.login({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  check('Angemeldet (interne Adresse 127.0.0.1)', await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 12000));
+  await ctx.wait(1200);
+  // Wechsel der Adresse, wie ihn die Oberflaeche erfaehrt (connection.js: "address-changed")
+  await ctx.run(`window.__addr = []; document.addEventListener('address-changed', (e) => window.__addr.push(e.detail))`);
+
+  // ---------- Profil bearbeiten: Felder als Zeilen ----------
+  check('Profil bearbeiten oeffnet sich', await openEditor());
+  await ctx.wait(700); // die Seite blendet ein
+  const editor = await ctx.run(`(() => {
+    const rows = [...document.querySelectorAll('.settings-panel .field-row')].map((r) => { const i = r.querySelector('.row-input'); const cs = getComputedStyle(i); return { label: r.querySelector('.setting-label').textContent, value: i.value, ph: i.placeholder, border: cs.borderTopWidth, align: cs.textAlign }; });
+    return { rows, foot: [...document.querySelectorAll('.settings-panel .settings-foot, .settings-panel .group-foot')].map((f) => f.textContent).join(' ') };
+  })()`);
+  const labels = editor.rows.map((r) => r.label);
+  check('Zeilen der Karte: Name, Interne Adresse, Externe Adresse (leer, "Optional"), ohne Kapsel, rechtsbuendig', JSON.stringify(labels) === JSON.stringify(['Name', 'Interne Adresse', 'Externe Adresse']) && editor.rows[1].value === BASE && editor.rows[2].value === '' && editor.rows[2].ph === 'Optional' && editor.rows.every((r) => r.border === '0px' && r.align === 'right'), JSON.stringify(editor.rows));
+  check('Ohne zweite Adresse kein "Verbunden über"', (await ctx.run(viaText)) === '');
+  await ctx.capture(path.join(out, 'SA-01-profil.png'));
+
+  // ---------- Fehler der zweiten Adresse ----------
+  await saveAlternate(BASE);
+  check('Dieselbe Adresse wie die interne: abgelehnt, das Feld markiert', /Adresse des Profils/.test(await ctx.run(ERROR)) && (await ctx.run(`document.querySelector(${JSON.stringify(ALT_FIELD)}).getAttribute('aria-invalid') === 'true'`)), await ctx.run(ERROR));
+  await saveAlternate(`http://127.0.0.1:${PORT + 100}`);
+  check('Adresse eines anderen Servers: abgelehnt', /anderer Server/.test(await ctx.run(ERROR)), await ctx.run(ERROR));
+  await ctx.capture(path.join(out, 'SA-02-profil-fehler.png'));
+  await saveAlternate(`http://127.0.0.1:${PORT + 200}`); // dort lauscht nichts
+  check('Unter der Adresse antwortet nichts: abgelehnt, nichts gespeichert', (await ctx.run(ERROR)) !== '' && !server0().alternateUrl, await ctx.run(ERROR));
+
+  // ---------- Gespeichert ----------
+  await saveAlternate(ALT);
+  check('Externe Adresse gespeichert (localhost, derselbe Server, das Profil ist dort angemeldet)', (await ctx.run(`document.querySelector(${JSON.stringify(SAVE)}).textContent`)) === 'Gespeichert' && server0().alternateUrl === ALT, JSON.stringify({ alt: server0().alternateUrl, err: await ctx.run(ERROR) }));
+  check('"Verbunden über" nennt die benutzte Adresse ohne Schema: die interne', (await ctx.run(viaText)) === `127.0.0.1:${PORT}`, await ctx.run(viaText));
+  await ctx.capture(path.join(out, 'SA-03-profil-zweite-adresse.png'));
+
+  // ---------- Ausfall der internen Adresse: Wechsel zur externen ----------
+  await primaryDown(true);
+  const t0 = Date.now();
+  netChanged();
+  const switched = await waitFor(`${viaText} === 'localhost:${PORT}'`, 15000);
+  const took = Date.now() - t0;
+  check('Interne Adresse faellt aus, das Netz wechselt: die App verbindet sich ueber die externe ("Verbunden über" localhost)', switched, `${took} ms`);
+  check('...die Oberflaeche erfaehrt es als Ausfall (die Seiten bauen neu auf)', await ctx.run(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover')`), JSON.stringify(await ctx.run('window.__addr')));
+  check('...die zuletzt erreichbare Adresse ist gemerkt (naechster Start beginnt dort)', server0().lastUrl === ALT, server0().lastUrl);
+  await ctx.wait(500);
+  await ctx.capture(path.join(out, 'SA-04-profil-ausfall.png'));
+  await ctx.run(`location.hash = '#/settings/account'`);
+  check('Konto: die Adresse ist die gerade benutzte', await waitFor(`document.querySelector('.settings-panel')?.innerText.includes(${JSON.stringify(ALT)})`, 4000));
+  await ctx.run(`location.hash = '#/home'`);
+  const homeOk = await waitFor(`(() => { const imgs = [...document.querySelectorAll('#view img')].filter((i) => i.complete && i.naturalWidth > 0); return imgs.length >= 4 && !document.querySelector('#view .page-status'); })()`, 12000);
+  check('Startseite laedt ueber die externe Adresse (Bilder da, kein Fehlerhinweis), waehrend die interne ausgefallen ist', homeOk, String(await ctx.run(`document.querySelectorAll('#view img').length`)));
+  await ctx.wait(1500); // das Banner blendet ein
+  await ctx.capture(path.join(out, 'SA-05-start-extern.png'));
+
+  // ---------- Interne Adresse wieder da: still zurueck ----------
+  await primaryDown(false);
+  await ctx.run('window.__addr.length = 0');
+  netChanged();
+  check('Interne Adresse wieder erreichbar: still zurueck (kein Neuaufbau, nur "return")', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000) && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)) && server0().lastUrl === BASE, JSON.stringify({ addr: await ctx.run('window.__addr'), last: server0().lastUrl }));
+
+  // ---------- Entfernen, waehrend sie benutzt wird ----------
+  await primaryDown(true);
+  netChanged();
+  await openEditor();
+  check('(wieder ueber die externe verbunden)', await waitFor(`${viaText} === 'localhost:${PORT}'`, 15000));
+  await primaryDown(false);
+  await saveAlternate('');
+  check('Externe Adresse entfernt, waehrend sie benutzt wird: zurueck auf die interne, kein "Verbunden über" mehr', !server0().alternateUrl && (await ctx.run(viaText)) === '' && (await ctx.run(`window.jc.getState().then((s) => s.connectedUrl)`)) === BASE, JSON.stringify({ alt: server0().alternateUrl, err: await ctx.run(ERROR) }));
+  await saveAlternate(ALT); // fuer den Teil mit Seerr: Jellyfin wechselt mit
+
+  // ---------- Seerr: beim Verbinden beide Adressen ----------
+  await ctx.run(`location.hash = '#/settings/seerr'`);
+  await waitFor(`!!document.querySelector('.settings-panel input[type=password]')`, 4000);
+  await ctx.wait(600);
+  const form = await ctx.run(`(() => ({ heads: [...document.querySelectorAll('.settings-panel .group-title')].map((h) => h.textContent), labels: [...document.querySelectorAll('.settings-panel .field-row .setting-label')].map((l) => l.textContent) }))()`);
+  check('Nicht verbunden: Block "Seerr-Server" mit interner und externer Adresse, darunter die Anmeldung mit Passwort', form.heads[0] === 'Seerr-Server' && JSON.stringify(form.labels.slice(0, 2)) === JSON.stringify(['Interne Adresse', 'Externe Adresse']), JSON.stringify(form));
+  await ctx.capture(path.join(out, 'SA-06-seerr-formular.png'));
+  await type('.settings-panel input[inputmode=url]:not([data-field])', BASE);
+  await type('.settings-panel .row-input[data-field=seerr-alternate]', ALT);
+  await type('.settings-panel input[type=password]', 'demo');
+  await clickText('.settings-panel [data-action="seerr-password"]', '/Mit Passwort verbinden/');
+  check('Verbunden', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]')`, 8000));
+  if (await waitFor(`!!document.querySelector('.mdl-scrim .mdl-actions')`, 2000)) await ctx.run(`[...document.querySelectorAll('.mdl-scrim .mdl-actions button')].find((b) => b.textContent === 'Nicht jetzt')?.click()`);
+  check('...die externe Adresse ist nach der Anmeldung eingetragen (dort antwortet dasselbe Konto)', await waitFor(`!!document.querySelector('.settings-panel .row-input[data-field=seerr-alternate]')`, 4000) && (await (async () => { await ctx.wait(800); return ctx.config.getSeerr()?.alternateUrl === ALT; })()), JSON.stringify(ctx.config.getSeerr()?.alternateUrl));
+  await ctx.wait(500);
+  const connected = await ctx.run(`(() => ({ heads: [...document.querySelectorAll('.settings-panel .group-title')].map((h) => h.textContent), text: document.querySelector('.settings-panel').innerText, alt: document.querySelector('.settings-panel .row-input[data-field=seerr-alternate]')?.value }))()`);
+  check('Verbunden: Stand, "Verbindung" (interne Adresse, "Verbunden über", Anmeldung), "Zweite Adresse" mit dem Feld, "Trennen" fuer sich', JSON.stringify(connected.heads) === JSON.stringify(['Verbindung', 'Zweite Adresse']) && /Verbunden über/.test(connected.text) && connected.alt === ALT, JSON.stringify(connected.heads));
+  await ctx.capture(path.join(out, 'SA-07-seerr-verbunden.png'));
+  await type('.settings-panel .row-input[data-field=seerr-alternate]', BASE);
+  await click('.settings-panel [data-action="seerr-alternate"]');
+  check('Seerr: dieselbe Adresse als zweite wird abgelehnt', await waitFor(`/Adresse der Verbindung/.test(document.querySelector('.settings-panel [data-action="seerr-alternate"]')?.closest('.save-row')?.querySelector('.form-error')?.textContent ?? '')`, 6000));
+  await type('.settings-panel .row-input[data-field=seerr-alternate]', ALT);
+  check('...wieder die gespeicherte eingetragen: Meldung und "Speichern" sind weg', await ctx.run(`document.querySelector('.settings-panel [data-action="seerr-alternate"]').closest('.save-row').hidden`));
+
+  // ---------- Ausfall: Jellyfin und Seerr wechseln ----------
+  await ctx.run('window.__addr.length = 0');
+  await primaryDown(true);
+  netChanged();
+  const both = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover') && window.__addr.some((d) => d.service === 'seerr' && d.kind === 'failover')`, 15000);
+  check('Ausfall der internen Adresse: Jellyfin und Seerr wechseln zur externen', both && ctx.config.getSeerr()?.lastUrl === ALT, JSON.stringify(await ctx.run('window.__addr')));
+  await ctx.run(`location.hash = '#/settings/seerr'`);
+  check('Seerr bleibt verbunden, "Verbunden über" nennt die externe Adresse', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]') && document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`, 8000));
+  await ctx.wait(500);
+  await ctx.capture(path.join(out, 'SA-08-seerr-ausfall.png'));
+  await primaryDown(false);
+  await ctx.run('window.__addr.length = 0');
+  netChanged();
+  check('Interne Adresse wieder da: Seerr geht still zurueck', await waitFor(`window.__addr.some((d) => d.service === 'seerr' && d.kind === 'return')`, 10000) && ctx.config.getSeerr()?.lastUrl === BASE, JSON.stringify(await ctx.run('window.__addr')));
+
+  const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
+  check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));
+  console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);
+  await primaryDown(false);
+  other.close();
+  server.close();
+  if (fail) process.exitCode = 1;
+};

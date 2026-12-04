@@ -62,6 +62,21 @@ function networkSignature() {
   }
 }
 
+/**
+ * Zweite Adresse (Apple-App, networkChanged): wechselt das Netz des Rechners (anderes WLAN, VPN an oder aus, Kabel), prueft die Oberflaeche, unter welcher
+ * Adresse Server und Seerr jetzt antworten. Nur fuer ein aktives Profil mit zweiter Adresse; Windows meldet den Wechsel nicht, daher ein Vergleich alle 10 s.
+ */
+function watchNetwork() {
+  let last = networkSignature();
+  const timer = setInterval(() => {
+    const now = networkSignature();
+    if (now === last) return;
+    last = now;
+    if (backend?.hasAlternate() && mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('net:changed');
+  }, 10 * 1000);
+  timer.unref?.();
+}
+
 /** @type {Updater|null} */
 let updater = null;
 
@@ -331,6 +346,7 @@ function registerIpc() {
   ipcMain.handle('auth:switch', wrap((id) => backend.switchServer(id)));
   // Profile (eigener Name, Adresse, entfernen), Verbindungspruefung und Quick Connect fuer andere Geraete (der Code wird nirgends protokolliert)
   ipcMain.handle('profile:update', wrap((p) => backend.updateProfile(p)));
+  ipcMain.handle('profile:alternate', wrap((p) => backend.profileAlternate(p)));
   ipcMain.handle('profile:remove', wrap((id) => backend.removeProfile(id)));
   ipcMain.handle('conn:check', wrap((o) => backend.checkConnection({ seerr: o?.seerr !== false })));
   ipcMain.handle('qc:available', wrap((id) => backend.quickConnectAvailable(id)));
@@ -355,6 +371,7 @@ function registerIpc() {
   ipcMain.handle('seerr:watchlist', wrap(() => backend.seerrWatchlist()));
   ipcMain.handle('seerr:setWatchlist', wrap((p) => backend.seerrSetWatchlist(p)));
   ipcMain.handle('seerr:disconnect', wrap(() => backend.seerrDisconnect()));
+  ipcMain.handle('seerr:alternate', wrap((p) => backend.seerrSetAlternate(p)));
   ipcMain.handle('seerr:check', wrap(() => backend.seerrCheck()));
   ipcMain.handle('seerr:search', wrap((query, page) => backend.seerrSearch(query, page)));
   ipcMain.handle('seerr:trending', wrap(() => backend.seerrTrending()));
@@ -533,9 +550,12 @@ async function startUp() {
     // oder aus), gilt keine gemerkte Einstufung mehr. Ueber welche Schnittstelle eine Verbindung laeuft, laesst sich hier nicht bestimmen (unbekannt).
     connection: () => ({ signature: networkSignature() }),
     // Heimnetz-Pruefung: DNS des Rechners. Ein Name, der im Heimnetz auf eine private Adresse zeigt (".int", Split-DNS), gilt wie eine private Adresse
-    resolveHost: (host) => dns.lookup(host, { all: true }).then((list) => list.map((a) => a.address))
+    resolveHost: (host) => dns.lookup(host, { all: true }).then((list) => list.map((a) => a.address)),
+    // Zweite Adresse: waehrend einer Wiedergabe wechselt die Verbindung nicht (der Stream haengt an der Adresse, mit der er begann)
+    isPlaying: () => !!player?.active
   });
   backend.buildSeerr();
+  watchNetwork();
 
   // Updates: heruntergeladene Installer liegen in userData\updates. Geprueft wird kurz nach dem Start und dann alle paar Stunden, geladen und installiert nur auf Klick.
   updater = new Updater({

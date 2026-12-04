@@ -31,9 +31,12 @@ import kotlin.math.roundToInt
 
 class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message)
 
-/** Die Seerr-Sitzung eines Profils: Adresse, Sitzung (leer nach einer verworfenen), mit welchem Konto angemeldet. */
+/**
+ * Die Seerr-Sitzung eines Profils: Adresse, Sitzung (leer nach einer verworfenen), mit welchem Konto angemeldet, dazu die zweite (externe) Adresse
+ * desselben Seerr (`ServerAddresses`; gesetzt nur, wenn die Sitzung dort gilt und denselben Benutzer meldet).
+ */
 @Serializable
-data class SeerrAccount(val url: String, val cookie: String, val userName: String, val jellyfinUserId: String? = null) {
+data class SeerrAccount(val url: String, val cookie: String, val userName: String, val jellyfinUserId: String? = null, val alternateUrl: String? = null) {
     override fun toString() = "SeerrAccount(url=$url)"
     /** Gilt die Sitzung fuer dieses Konto? Das Konto der Anmeldung, bei alten Eintraegen ohne Angabe das des Profils. */
     fun accepts(user: SeerrUser, profileUserId: String): Boolean {

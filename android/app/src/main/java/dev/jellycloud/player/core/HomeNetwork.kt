@@ -5,6 +5,10 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,6 +36,22 @@ class HomeNetwork(context: Context) {
             NetworkCapabilities.TRANSPORT_VPN to "vpn").filter { caps.hasTransport(it.first) }.joinToString(",") { it.second }
         return "$net|$t"
     }
+
+    /**
+     * Das Kennzeichen des Netzes bei jedem Wechsel (WLAN, Mobilfunk, VPN), zuerst das jetzige: ein Profil mit zweiter Adresse prueft dann, unter welcher
+     * Adresse der Server antwortet (`AppModel.checkAddress`).
+     */
+    fun changes(): Flow<String> = callbackFlow {
+        val cm = connectivity
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { trySend(signature()) }
+            override fun onLost(network: Network) { trySend(signature()) }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(signature()) }
+        }
+        val registered = cm != null && runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
+        trySend(signature())
+        awaitClose { if (registered) runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }.distinctUntilChanged()
 
     /**
      * Laeuft die Verbindung ueber das Netz vor Ort? false ueber Mobilfunk oder ein VPN (ueber WireGuard oder Tailscale erreicht man die Heimadresse

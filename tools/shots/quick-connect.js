@@ -205,26 +205,27 @@ module.exports = async (ctx) => {
   // ---------- Profil bearbeiten ----------
   await click('.settings-panel a.link-row');
   check('Ein Tipp auf das Profil oeffnet das Bearbeiten', await waitFor(`/profile=/.test(location.hash) && !!document.querySelector('.settings-panel .save-row')`, 4000));
-  const editor = await ctx.run(`(() => { const [name, addr] = document.querySelectorAll('.settings-panel .setting .field'); return { name: name.value, ph: name.placeholder, addr: addr.value, save: document.querySelector('.settings-panel .save-row .btn').disabled, rows: [...document.querySelectorAll('.settings-panel .link-row')].map((r) => r.textContent.trim()) }; })()`);
-  check('Name (leer: Benutzername), Serveradresse, "Speichern" erst mit einer Aenderung; das aktive Profil hat kein "Wechseln", aber "Profil entfernen"', editor.name === '' && editor.ph === 'Name (leer: demo)' && editor.addr === BASE && editor.save && editor.rows.includes('Profil entfernen') && !editor.rows.some((r) => /wechseln/.test(r)), JSON.stringify(editor));
+  const editor = await ctx.run(`(() => { const [name, addr] = document.querySelectorAll('.settings-panel .field-row .row-input'); return { name: name.value, ph: name.placeholder, addr: addr.value, save: document.querySelector('.settings-panel .save-row .btn').disabled, rows: [...document.querySelectorAll('.settings-panel .link-row')].map((r) => r.textContent.trim()) }; })()`);
+  // Seit 1.2.49 (Apple-App 113.11): Felder als Zeilen, der Platzhalter des Namens ist der Name des Kontos
+  check('Name (leer: Benutzername), interne Adresse, "Speichern" erst mit einer Aenderung; das aktive Profil hat kein "Wechseln", aber "Profil entfernen"', editor.name === '' && editor.ph === 'demo' && editor.addr === BASE && editor.save && editor.rows.includes('Profil entfernen') && !editor.rows.some((r) => /wechseln/.test(r)), JSON.stringify(editor));
   await ctx.wait(700); // die Seite blendet ein: danach aufnehmen
   await ctx.capture(path.join(out, 'QC-07-profil.png'));
-  await type('.settings-panel .setting .field', 'Wohnzimmer');
+  await type('.settings-panel .field-row .row-input', 'Wohnzimmer');
   await click('.settings-panel .save-row .btn');
   check('Umbenannt: "Gespeichert", der Titel heisst jetzt so', await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert' && document.querySelector('.settings-panel .sub-title').textContent === 'Wohnzimmer'`, 4000));
   // Neue Adresse fuer denselben Server (localhost statt 127.0.0.1): bleibt angemeldet, die Kennung wechselt
   const oldHash = await ctx.run('location.hash');
-  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .setting .field')[1]; f.value = 'http://localhost:${PORT}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .field-row .row-input')[1]; f.value = 'http://localhost:${PORT}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await click('.settings-panel .save-row .btn');
-  const moved = await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert' && document.querySelectorAll('.settings-panel .setting .field')[1].value === 'http://localhost:${PORT}'`, 8000);
+  const moved = await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert' && document.querySelectorAll('.settings-panel .field-row .row-input')[1].value === 'http://localhost:${PORT}'`, 8000);
   check('Neue Adresse desselben Servers: gespeichert, das Profil bleibt angemeldet und aktiv, die Adresse in der Leiste wechselt mit', moved && (await ctx.run(`location.hash !== ${JSON.stringify(oldHash)} && /profile=/.test(location.hash)`)) && ctx.config.data.servers.length === 1 && ctx.config.data.servers[0].url === `http://localhost:${PORT}` && ctx.config.data.servers[0].label === 'Wohnzimmer' && ctx.config.data.activeServerId === ctx.config.data.servers[0].id, JSON.stringify(ctx.config.data.servers.map((s) => ({ url: s.url, label: s.label }))));
   // Fremder Server unter der Adresse: abgelehnt, das Feld rot, nichts aendert sich
-  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .setting .field')[1]; f.value = 'http://127.0.0.1:${PORT + 100}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .field-row .row-input')[1]; f.value = 'http://127.0.0.1:${PORT + 100}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await click('.settings-panel .save-row .btn');
-  check('Adresse eines anderen Servers: abgelehnt mit Erklaerung, das Feld markiert, die alte Adresse bleibt', await waitFor(`/anderer Server/.test(document.querySelector('.settings-panel .save-row .form-error')?.textContent ?? '') && document.querySelectorAll('.settings-panel .setting .field')[1].getAttribute('aria-invalid') === 'true'`, 8000) && ctx.config.data.servers[0].url === `http://localhost:${PORT}`);
+  check('Adresse eines anderen Servers: abgelehnt mit Erklaerung, das Feld markiert, die alte Adresse bleibt', await waitFor(`/anderer Server/.test(document.querySelector('.settings-panel .save-row .form-error')?.textContent ?? '') && document.querySelectorAll('.settings-panel .field-row .row-input')[1].getAttribute('aria-invalid') === 'true'`, 8000) && ctx.config.data.servers[0].url === `http://localhost:${PORT}`);
   await ctx.wait(700); // die Seite blendet ein: danach aufnehmen
   await ctx.capture(path.join(out, 'QC-08-profil-fremder-server.png'));
-  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .setting .field')[1]; f.value = ${JSON.stringify(BASE)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .field-row .row-input')[1]; f.value = ${JSON.stringify(BASE)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await click('.settings-panel .save-row .btn');
   await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert'`, 8000);
   await click('.settings-panel .settings-back');

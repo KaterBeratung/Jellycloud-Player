@@ -52,6 +52,7 @@ setSystemOpener((target) => {
 const root = $('#app');
 let routerStarted = false;
 let splashStarted = false; // die Startanimation gibt es nur beim Start der App, nicht bei jedem Neuaufbau (erneute Anmeldung, Sprache, Neu laden)
+let booting = false; // boot prueft gerade die Verbindung (ein Wechsel der Adresse baut dann nichts neu auf, die Seite entsteht ohnehin erst danach)
 let currentLogin = null;
 
 const Nav = window.JCNav; // die fuenf Reiter (src/shared/nav.js), die einzige Stelle dafuer
@@ -352,12 +353,19 @@ async function boot() {
   let conn;
   try {
     // Bibliotheken und Verbindungspruefung zusammen (Start und Profilwechsel); die Pruefung liest /Users/Me und damit auch, ob das Konto Administrator ist.
-    // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf).
-    [state.views, conn] = await Promise.all([api.getViews(), runConnectionCheck({ quiet: true })]);
+    // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf). Mit zweiter Adresse erst die Pruefung: sie
+    // legt die Verbindung auf die Adresse, die antwortet, und erst dann kommen die Bibliotheken (sonst warteten sie auf eine Adresse, die hier nicht geht)
+    booting = true;
+    if (activeServer()?.alternateUrl) {
+      conn = await runConnectionCheck({ quiet: true });
+      state.views = await api.getViews();
+    } else [state.views, conn] = await Promise.all([api.getViews(), runConnectionCheck({ quiet: true })]);
   } catch (e) {
     // Nur eine abgelaufene Anmeldung fuehrt zur Anmeldung; ein Netz- oder Serverfehler zeigt den Zustand mit "Erneut versuchen" und loescht nichts
     if (e.status === 401) return showLogin({ message: t('toast.sessionExpired') });
     return showStartFailure(e);
+  } finally {
+    booting = false;
   }
   if (conn.jellyfin.state === 'unauthorized') return showLogin({ message: t('toast.sessionExpired') });
   state.isAdmin = !!conn.jellyfin.isAdmin;
@@ -424,6 +432,19 @@ document.addEventListener('visibilitychange', () => {
   if (!hiddenSince) return;
   hiddenSince = 0;
   if (state.loggedIn && $('#view')) runConnectionCheck();
+});
+
+// Zweite Adresse: das Netz hat gewechselt (nur fuer ein Profil mit zweiter Adresse gemeldet) - unter welcher Adresse antworten Server und Seerr jetzt?
+window.jc.onNetworkChanged?.(() => {
+  if (state.loggedIn && $('#view') && !booting) runConnectionCheck();
+});
+
+// Nach einem Ausfall laeuft die Verbindung jetzt ueber die andere Adresse: die sichtbare Seite hat nichts oder Fehler geladen und baut neu auf (wie die
+// Apple-App nach einem Profilwechsel). Der stille Weg zurueck zur ersten Adresse laesst sie stehen; beim Start baut ohnehin alles erst danach auf.
+document.addEventListener('address-changed', (e) => {
+  if (e.detail?.service !== 'jellyfin' || e.detail.kind !== 'failover' || booting || !state.loggedIn || !$('#view')) return;
+  invalidate(); // gemerkte Seiten kennen noch die alte Adresse (Bilder der Web-Fassung)
+  refresh();
 });
 
 // ---------- Neu laden ----------

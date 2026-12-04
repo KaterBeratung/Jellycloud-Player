@@ -386,7 +386,7 @@ fun AdminSettingsPage() {
         SettingsGroup {
             val saved = account?.seerr
             if (saved == null) InfoRow("Stand", "Nicht verbunden") else {
-                InfoRow("Adresse", saved.url)
+                InfoRow("Adresse", model.seerr.client.collectAsState().value?.baseUrl ?: saved.url) // die gerade benutzte (zweite Adresse)
                 PlainDivider()
                 InfoRow("Konto", seerrUser?.let { "${it.displayName} · Nr. ${it.id}" } ?: "–")
                 PlainDivider()

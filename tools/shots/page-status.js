@@ -169,10 +169,16 @@ module.exports = async (ctx) => {
   check('Suche ohne Eingabe: Hinweis in der Mitte des Inhaltsbereichs', !!hint && hint.kind === 'empty' && centred(hint), JSON.stringify(hint));
   check('...das Suchfeld darueber bleibt bedienbar (der Hinweis faengt keine Klicks ab)', await ctx.run(`(() => { const r = document.querySelector('.search-input').getBoundingClientRect(); return document.elementFromPoint(r.left + 40, r.top + r.height / 2) === document.querySelector('.search-input'); })()`));
 
-  // ---------- Felder und Knoepfe: Kapseln gleicher Hoehe ----------
-  await go('#/settings/seerr', `!!document.querySelector('.settings-panel input.field')`);
-  const fields = await ctx.run(`(() => { const f = document.querySelector('.settings-panel input.field'); const b = document.querySelector('.settings-panel .btn.primary'); const fs = getComputedStyle(f); return { f: Math.round(f.getBoundingClientRect().height), b: b ? Math.round(b.getBoundingClientRect().height) : null, radius: parseFloat(fs.borderTopLeftRadius), pad: fs.paddingLeft }; })()`);
-  check('Eingabefeld: Kapsel, so hoch wie der Hauptknopf (48), 20 seitlich', fields.f === 48 && fields.b === 48 && fields.radius >= 24 && fields.pad === '20px', JSON.stringify(fields));
+  // ---------- Felder und Knoepfe ----------
+  // Profil-Editor und Seerr (seit 1.2.49, Apple-App 113.11): Felder als Zeilen der Karte, Bezeichnung links, Eingabe rechts, ohne Kapsel; der Hauptknopf
+  // bleibt eine Kapsel (48). Die uebrigen Felder (Discord, Akzentfarbe) bleiben Kapseln, so hoch wie die Knoepfe
+  await go('#/settings/seerr', `!!document.querySelector('.settings-panel input.row-input')`);
+  const fields = await ctx.run(`(() => { const f = document.querySelector('.settings-panel input.row-input'); const row = f.closest('.field-row'); const label = row.querySelector('.setting-label'); const b = document.querySelector('.settings-panel .btn.primary'); const fs = getComputedStyle(f); return { border: fs.borderTopWidth, bg: fs.backgroundColor, align: fs.textAlign, labelLeft: label.getBoundingClientRect().right <= f.getBoundingClientRect().left, inCard: !!row.closest('.settings-group'), b: b ? Math.round(b.getBoundingClientRect().height) : null }; })()`);
+  check('Eingabefeld der Seerr-Seite: Zeile der Karte ohne Kapsel, Bezeichnung links, Eingabe rechtsbuendig; Hauptknopf 48', fields.border === '0px' && fields.bg === 'rgba(0, 0, 0, 0)' && fields.align === 'right' && fields.labelLeft && fields.inCard && fields.b === 48, JSON.stringify(fields));
+  await go('#/settings/discord', `!!document.querySelector('.settings-panel input.field')`);
+  // Die Discord-Felder stehen neben kleinen Knoepfen: dann sind Feld und Knopf eine Hoehe (36, seit 1.2.33), die Kapsel 16 seitlich
+  const capsule = await ctx.run(`(() => { const f = document.querySelector('.settings-panel input.field'); const b = f.closest('.setting-control').querySelector('.btn.sm'); const fs = getComputedStyle(f); return { f: Math.round(f.getBoundingClientRect().height), b: b ? Math.round(b.getBoundingClientRect().height) : 0, radius: parseFloat(fs.borderTopLeftRadius), pad: fs.paddingLeft }; })()`);
+  check('Uebrige Eingabefelder (Discord): Kapsel so hoch wie der kleine Knopf daneben (36), 16 seitlich', capsule.f === 36 && capsule.b === 36 && capsule.radius >= 18 && capsule.pad === '16px', JSON.stringify(capsule));
   await go('#/settings/appearance', `!!document.querySelector('.field.hex')`);
   await ctx.run(`(() => { const f = document.querySelector('.field.hex'); f.focus(); f.value = '#1234567'; f.dispatchEvent(new Event('input')); })()`);
   await ctx.wait(450); // der Schatten blendet ueber (Uebergang des Felds)

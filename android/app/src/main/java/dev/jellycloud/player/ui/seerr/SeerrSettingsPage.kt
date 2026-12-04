@@ -78,6 +78,7 @@ fun SeerrSettingsPage() {
     val account by model.account.collectAsState()
     val connection by model.seerr.connection.collectAsState()
     val user by model.seerr.user.collectAsState()
+    val seerrClient by model.seerr.client.collectAsState()
     val saved = account?.seerr
     val scope = rememberCoroutineScope()
     var url by rememberSaveable { mutableStateOf(model.lastSeerrUrl) }
@@ -87,6 +88,13 @@ fun SeerrSettingsPage() {
     var error by remember { mutableStateOf<String?>(null) }
     var quickError by remember { mutableStateOf<String?>(null) }
     var confirmDisconnect by remember { mutableStateOf(false) }
+    // Zweite (externe) Adresse desselben Seerr (Apple-App 113.9/113.11): schon beim Verbinden (eingetragen wird sie nach der Anmeldung, wenn dort
+    // dasselbe Konto antwortet) und verbunden im Abschnitt "Zweite Adresse"
+    var alt by rememberSaveable(account?.id) { mutableStateOf(saved?.alternateUrl.orEmpty()) }
+    LaunchedEffect(saved?.alternateUrl) { alt = saved?.alternateUrl.orEmpty() }
+    var altBusy by remember { mutableStateOf(false) }
+    var altError by remember { mutableStateOf<String?>(null) }
+    val altChanged = saved != null && alt.trim() != saved.alternateUrl.orEmpty()
     /** Eben durch den Nutzer verbunden: einmal fragen, ob Mitteilungen des Systems an sein sollen. */
     var offer by remember { mutableStateOf(false) }
     val passwordFocus = remember { FocusRequester() }
@@ -100,14 +108,32 @@ fun SeerrSettingsPage() {
         }
     }
 
+    /** Setzt, aendert oder entfernt (leer) die zweite Adresse; scheitert es, bleibt die Eingabe im Feld und die Meldung darunter. */
+    suspend fun applyAlternate(value: String) {
+        altBusy = true; altError = null
+        try {
+            model.seerr.setAlternate(value)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            alt = value
+            altError = e.message ?: "Die Adresse ließ sich nicht eintragen"
+        } finally { altBusy = false }
+    }
+
+    /** Nach dem Verbinden: eine schon eingetragene externe Adresse uebernehmen. */
+    suspend fun afterConnect(wanted: String) {
+        if (wanted.isNotEmpty()) applyAlternate(wanted)
+    }
+
     fun connect(address: String) {
         if (busy != null) return
         busy = "password"; error = null
+        val wanted = alt.trim()
         scope.launch {
             try {
                 model.seerr.connect(address, userName, password)
                 model.lastSeerrUrl = address.trim()
                 offer = true
+                afterConnect(wanted)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 error = e.message ?: "Verbindung fehlgeschlagen"
             } finally {
@@ -120,15 +146,24 @@ fun SeerrSettingsPage() {
     fun connectQuick(address: String) {
         if (busy != null) return
         busy = "quick"; quickError = null; error = null
+        val wanted = alt.trim()
         scope.launch {
             try {
                 model.seerr.connectQuick(address)
                 model.lastSeerrUrl = address.trim()
                 offer = true
+                afterConnect(wanted)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 quickError = e.message ?: "Verbindung fehlgeschlagen"
             } finally { busy = null }
         }
+    }
+
+    @Composable
+    fun alternateField(onDone: () -> Unit) {
+        CapsuleField(alt, { alt = it; altError = null }, "Optional", label = "Externe Adresse", invalid = altError != null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onDone = { onDone() }))
     }
 
     @Composable
@@ -156,31 +191,51 @@ fun SeerrSettingsPage() {
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally).animateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (saved != null) {
+                    val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
+                    // Aufgeraeumt wie die Apple-App (SeerrSection): oben der Stand mit "Erneut prüfen", darunter die Verbindung, die zweite Adresse,
+                    // ganz unten "Trennen" fuer sich
                     SettingsGroup {
                         StatusRow(connection, user?.displayName)
-                        RowDivider()
-                        SettingsRow("Adresse", subtitle = saved.url, icon = JcIcons.Server, onClick = null)
-                        RowDivider()
-                        SettingsRow("Anmeldung", subtitle = "Jellyfin-Konto (${saved.userName})", icon = JcIcons.User, onClick = null)
-                        if (connection.status != SeerrHub.Status.UNAUTHORIZED) {
+                        if (!expired) {
                             RowDivider()
                             SettingsRow("Erneut prüfen", icon = JcIcons.Refresh, onClick = if (connection.status == SeerrHub.Status.CHECKING) null else ({
                                 scope.launch { model.seerr.check() }
                             }))
                         }
-                        RowDivider()
-                        SettingsRow("Trennen", icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
                     }
-                    if (connection.status == SeerrHub.Status.UNAUTHORIZED) {
+                    SectionTitle("Verbindung")
+                    SettingsGroup {
+                        SettingsRow("Interne Adresse", subtitle = saved.url, icon = JcIcons.Server, onClick = null)
+                        // Mit zweiter Adresse: die gerade benutzte
+                        val used = seerrClient?.baseUrl
+                        if (saved.alternateUrl != null && used != null) {
+                            RowDivider()
+                            SettingsRow("Verbunden über", subtitle = used, icon = JcIcons.Server, onClick = null)
+                        }
+                        RowDivider()
+                        SettingsRow("Anmeldung", subtitle = "Jellyfin-Konto (${saved.userName})", icon = JcIcons.User, onClick = null)
+                    }
+                    if (!expired) {
+                        SectionTitle("Zweite Adresse")
+                        alternateField { if (altChanged && !altBusy) scope.launch { applyAlternate(alt) } }
+                        altError?.let { ErrorText(it) }
+                        if (altChanged || altBusy) PrimaryButton("Speichern", { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
+                        Text("Die interne Adresse (zu Hause) hat Vorrang; ist sie nicht erreichbar, wechselt die App selbst zur externen.",
+                            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
+                    } else {
                         SectionTitle("Anmeldung abgelaufen")
                         quickRows(saved.url, "Ohne Passwort anmelden")
                         SectionTitle("Oder mit Passwort")
                         passwordRows(saved.url, "Mit Passwort anmelden")
                     }
+                    SettingsGroup {
+                        SettingsRow("Trennen", icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
+                    }
                 } else {
-                    SectionTitle("Adresse")
-                    CapsuleField(url, { url = it }, "Adresse (z. B. 192.168.1.10:5055)",
+                    SectionTitle("Seerr-Server")
+                    CapsuleField(url, { url = it }, "z. B. 192.168.1.10:5055", label = "Interne Adresse",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+                    alternateField { }
                     quickRows(url, "Ohne Passwort verbinden")
                     SectionTitle("Oder mit Passwort")
                     passwordRows(url, "Mit Passwort verbinden")

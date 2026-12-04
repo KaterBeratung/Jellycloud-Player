@@ -85,7 +85,7 @@ module.exports = async (ctx) => {
     await clickText('.settings-panel .link-row.danger', 'Trennen');
     await waitFor(`!!document.querySelector('.mdl')`, 3000);
     await clickText('.mdl .btn', 'Trennen');
-    return waitFor(`!!document.querySelector('.settings-panel input.field')`, 4000);
+    return waitFor(`!!document.querySelector('.settings-panel input[type=password]')`, 4000);
   };
 
   // Die Reihen aus Build 94 der Apple-App (Meine Anfragen, Merkliste, Entdecken; seerr-home-rows.js) sind hier ausgeblendet: dieses Szenario prueft allein

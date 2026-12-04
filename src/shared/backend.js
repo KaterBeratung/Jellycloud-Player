@@ -4,9 +4,10 @@
    Die Rueckgaben sind die Werte der IPC-Handler (ohne { ok, data }-Huelle); Fehler sind JellyfinError/SeerrError mit status und code.
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCBackend). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'));
-  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate);
-})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate) {
+  if (typeof module === 'object' && module.exports)
+    module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'), require('./server-addresses'));
+  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate, root.JCServerAddresses);
+})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate, Addresses) {
   'use strict';
 
   const { JellyfinClient, JellyfinError, probeServer, CALLABLE_METHODS } = Jelly;
@@ -46,6 +47,8 @@
   }
 
   const sameUser = (a, b) => String(a ?? '').replace(/-/g, '').toLowerCase() === String(b ?? '').replace(/-/g, '').toLowerCase();
+  /** Dieselbe Kennung eines Servers (/System/Info/Public), mit oder ohne Bindestriche; eine leere gleicht keiner. */
+  const sameServer = (a, b) => !!String(a ?? '') && sameUser(a, b);
 
   /**
    * Gehoert der Seerr-Benutzer, den Seerr unter der gespeicherten Sitzung meldet, zu dem Jellyfin-Konto, mit dem sich das Profil bei Seerr angemeldet
@@ -82,8 +85,9 @@
    *   aendert sich, wenn das Netz wechselt (dann gilt nichts Gemerktes mehr), viaLocalInterface false = Mobilfunk; ohne: unbekannt
    * @param {(host: string) => Promise<string[]>} [deps.resolveHost] DNS des Geraets fuer die Heimnetz-Pruefung: die Adressen eines Namens (Windows: Node,
    *   Android: InetAddress); ein Name mit privater Adresse gilt wie eine private Adresse (".int", Split-DNS); ohne: nur der Name zaehlt (Browser)
+   * @param {() => boolean} [deps.isPlaying] laeuft gerade eine Wiedergabe? Dann wechselt keine Adresse (der Stream haengt an der, mit der er begann)
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false }) {
     /** @type {InstanceType<typeof JellyfinClient>|null} */
     let client = null;
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
@@ -128,9 +132,24 @@
     });
 
     /** Schluessel der Top 10 fuer das aktive Profil; null ohne Jellyfin-Anmeldung oder ohne Seerr mit Sitzung (dann keine Quelle, keine Anfrage). */
-    const rankingKey = (window) => (client && seerr ? Rankings.cacheKey({ server: client.baseUrl, user: client.userId ?? '', seerrAddress: seerr.baseUrl, window }) : null);
+    // Server und Seerr werden ueber ihre erste Adresse benannt: ein Wechsel auf die zweite (derselbe Dienst) behaelt die Rangfolge
+    const rankingKey = (window) => (client && seerr ? Rankings.cacheKey({ server: primaryUrl() || client.baseUrl, user: client.userId ?? '', seerrAddress: seerrAccount?.url || seerr.baseUrl, window }) : null);
+    /** Erste Adresse des aktiven Profils (ohne Entschluesseln des Tokens). */
+    const primaryUrl = () => config.data.servers.find((x) => x.id === config.data.activeServerId)?.url ?? '';
 
     const newClient = (o = {}) => new JellyfinClient({ deviceId: config.deviceId, clientVersion: appVersion(), ...(deviceName ? { deviceName } : {}), ...(clientName ? { clientName } : {}), fetch, ...o });
+
+    /** Mit welcher Adresse die Verbindung eines Profils beginnt: der zuletzt erreichbaren seiner beiden (src/shared/server-addresses.js). */
+    const startUrl = (s) => Addresses.start(s.url, s.alternateUrl, s.lastUrl);
+    /** Frist der Verbindungspruefung: mit zweiter Adresse kurz (8 s), dann kommt gleich die andere an die Reihe. */
+    const checkMs = (alternate) => (alternate ? Math.min(checkTimeoutMs, Addresses.CHECK_MS) : checkTimeoutMs);
+    const playing = () => {
+      try {
+        return isPlaying() === true;
+      } catch {
+        return false;
+      }
+    };
 
     /** Verbindung fuer ein bestimmtes Profil (aktiv oder nicht), ohne das aktive zu wechseln; ohne gueltige Anmeldung 401. */
     function profileClient(id) {
@@ -138,7 +157,7 @@
       if (!s) throw Object.assign(new JellyfinError('Unbekanntes Profil', { status: 404 }), { code: 'NO_PROFILE' });
       if (!s.token) throw new JellyfinError('Nicht angemeldet', { status: 401 });
       if (client && s.id === config.data.activeServerId) return client;
-      return newClient({ baseUrl: s.url, token: s.token, userId: s.userId });
+      return newClient({ baseUrl: startUrl(s), token: s.token, userId: s.userId });
     }
 
     // ---------- Seerr ----------
@@ -159,8 +178,9 @@
       seerrUser = null;
       seerrCheckRun = null;
       rankings.reset(); // die Top 10 des vorigen Profils oder Seerr gelten nicht mehr
-      seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId } : null;
-      seerr = s?.secret ? seerrClient(s.url, s.secret) : null;
+      seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId, alternateUrl: s.alternateUrl || '' } : null;
+      // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete
+      seerr = s?.secret ? seerrClient(Addresses.start(s.url, s.alternateUrl, s.lastUrl), s.secret) : null;
       // Mitteilungen gelten je Profil und Seerr-Server; dasselbe bleibt beim erneuten Anmelden bestehen, ein anderes Seerr beginnt still
       const owner = config.data.activeServerId;
       notices.activate(owner && seerrAccount ? { profile: owner, seerr: seerrAccount.url } : null);
@@ -295,23 +315,21 @@
     function checkSeerr() {
       const epoch = seerrEpoch;
       if (seerrCheckRun?.epoch === epoch) return seerrCheckRun.run;
-      const s = seerr;
       const account = seerrAccount;
       const owner = config.data.activeServerId;
       const profileUserId = config.getServer(owner)?.userId ?? '';
-      const run = (async () => {
-        if (!account) return { state: 'none' };
-        if (!s) return { state: 'unauthorized', reason: foreignDropped.has(owner) ? 'foreign' : 'noSession' };
+      /** Eine Pruefung unter der Adresse von s; stale: inzwischen eine andere Sitzung (deren Stand zaehlt). */
+      const pass = async (s) => {
         let me;
         try {
-          me = await withDeadline(checkTimeoutMs, async (signal) => {
+          me = await withDeadline(checkMs(account.alternateUrl), async (signal) => {
             await s.request('GET', '/status', { signal, timeout: checkTimeoutMs });
             return s.me({ signal, timeout: checkTimeoutMs });
           });
         } catch (e) {
           return serviceState(e);
         }
-        if (epoch !== seerrEpoch) return checkSeerr(); // inzwischen andere Sitzung: deren Stand zaehlt
+        if (epoch !== seerrEpoch) return { stale: true };
         if (!acceptsSeerrUser(me, account, profileUserId)) {
           s.logout();
           foreignDropped.add(owner);
@@ -321,6 +339,18 @@
         }
         seerrUser = { id: me.id, displayName: me.displayName, permissions: me.permissions };
         return { state: 'connected', user: { ...seerrUser } };
+      };
+      const run = (async () => {
+        if (!account) return { state: 'none' };
+        if (!seerr) return { state: 'unauthorized', reason: foreignDropped.has(owner) ? 'foreign' : 'noSession' };
+        const first = await pass(seerr);
+        if (first.stale) return checkSeerr();
+        // Zweite Adresse: laeuft die Verbindung jetzt ueber die andere, prueft ein zweiter Durchgang dort Anmeldung und Rechte
+        const moved = account.alternateUrl ? await adoptReachableSeerrAddress(first, { account, owner, profileUserId, epoch }) : null;
+        if (!moved) return first;
+        const second = await pass(seerr);
+        if (second.stale) return checkSeerr();
+        return { ...second, switched: moved.kind, address: moved.address };
       })();
       const mine = { epoch, run };
       seerrCheckRun = mine;
@@ -330,6 +360,44 @@
         })
         .catch(() => {}); // der Fehler geht an den Aufrufer, nicht noch einmal ins Leere
       return run;
+    }
+
+    /**
+     * Wie adoptReachableAddress fuer Jellyfin (Apple-App, adoptReachableSeerrAddress): antwortet die benutzte Adresse von Seerr nicht, die andere
+     * versuchen; ist die Verbindung erreichbar und laeuft ueber die zweite, still nachsehen, ob die erste wieder geht (sie hat Vorrang). Die Sitzung geht
+     * erst an eine Adresse, nachdem dort ein Seerr geantwortet hat (/status ohne Sitzung), und gilt nur, wenn Seerr dort das Konto des Profils meldet.
+     * @returns {Promise<{kind:'failover'|'return', address:string}|null>} die Verbindung laeuft jetzt ueber die andere Adresse; null: nichts gewechselt
+     */
+    async function adoptReachableSeerrAddress(result, { account, owner, profileUserId, epoch }) {
+      const current = seerr;
+      if (!current || epoch !== seerrEpoch) return null;
+      const used = current.baseUrl;
+      const other = Addresses.other(used, account.url, account.alternateUrl);
+      if (!other) return null;
+      const failed = result.state === 'unreachable';
+      // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse
+      if (!failed && result.state !== 'connected') return null;
+      // Erreichbar und schon auf der ersten Adresse: nur merken, dass sie antwortete
+      if (!failed && Addresses.same(used, account.url)) {
+        config.setSeerrLast(owner, used);
+        return null;
+      }
+      const trial = seerrClient(other, current.cookie);
+      let user = null;
+      try {
+        user = await withDeadline(Math.min(checkTimeoutMs, failed ? Addresses.TRY_FAILED_MS : Addresses.TRY_RETURN_MS), async (signal) => {
+          const status = await seerrClient(other, null).request('GET', '/status', { signal, timeout: checkTimeoutMs });
+          if (typeof status?.version !== 'string') return null; // dort antwortet kein Seerr: die Sitzung geht nicht hin
+          return trial.me({ signal, timeout: checkTimeoutMs });
+        });
+      } catch {
+        user = null;
+      }
+      if (!user || !acceptsSeerrUser(user, account, profileUserId)) return null;
+      if (epoch !== seerrEpoch || seerr !== current || config.data.activeServerId !== owner) return null;
+      seerr = trial;
+      config.setSeerrLast(owner, other);
+      return { kind: failed ? 'failover' : 'return', address: other };
     }
 
     // ---------- Heimnetz und Bitratengrenze (Plan P21) ----------
@@ -396,7 +464,8 @@
     // ---------- Server und Konto ----------
     function activateServer(id) {
       const server = config.getServer(id);
-      client = server?.token ? newClient({ baseUrl: server.url, token: server.token, userId: server.userId }) : null;
+      // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete (die Pruefung danach wechselt, wenn noetig)
+      client = server?.token ? newClient({ baseUrl: startUrl(server), token: server.token, userId: server.userId }) : null;
       resetLimits();
       if (client) refreshLimits().catch(() => {});
       buildSeerr(); // jedes Profil hat sein eigenes Seerr
@@ -406,6 +475,9 @@
     function publicState() {
       return {
         ...config.publicState(),
+        // Die gerade benutzten Adressen (nur mit zweiter Adresse sichtbar: "Verbunden über")
+        connectedUrl: client?.baseUrl ?? '',
+        seerrConnectedUrl: seerr?.baseUrl ?? '',
         loggedIn: !!client,
         appVersion: appVersion(),
         locale: locale(),
@@ -450,14 +522,60 @@
       return publicState();
     }
 
-    /** Jellyfin des aktiven Profils: /Users/Me (verlangt eine gueltige Anmeldung). Liefert dazu, ob das Konto Administrator ist (die Oberflaeche braucht es beim Start). */
-    async function checkJellyfin(c) {
+    /**
+     * Jellyfin des aktiven Profils: /Users/Me (verlangt eine gueltige Anmeldung). Liefert dazu, ob das Konto Administrator ist (die Oberflaeche braucht es
+     * beim Start). ms: Frist (mit zweiter Adresse kurz, CHECK_MS).
+     */
+    async function checkJellyfin(c, ms = checkTimeoutMs) {
       try {
-        const me = await withDeadline(checkTimeoutMs, (signal) => c.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs }));
+        const me = await withDeadline(ms, (signal) => c.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs }));
         return { state: 'connected', isAdmin: !!me?.Policy?.IsAdministrator };
       } catch (e) {
         return serviceState(e);
       }
+    }
+
+    /**
+     * Nach einer Pruefung der Verbindung, nur fuer Profile mit zweiter Adresse (Apple-App, adoptReachableAddress). Antwortet die benutzte Adresse nicht: die
+     * andere versuchen. Antwortet sie und ist die zweite: still nachsehen, ob die erste wieder geht (sie hat Vorrang). Erst die oeffentliche Kennung des
+     * Servers, dann die Anmeldung: eine fremde Adresse im selben Netz bekommt das Token nicht zu sehen. Waehrend einer Wiedergabe wechselt nichts (ihr
+     * Stream haengt an der Adresse, mit der er begann).
+     * @returns {Promise<object|null>} Ergebnis der Pruefung unter der neuen Adresse mit switched ('failover' | 'return') und address; null: nichts gewechselt
+     */
+    async function adoptReachableAddress(c, result, id) {
+      const current = config.getServer(id);
+      if (!current?.alternateUrl || client !== c || playing()) return null;
+      const used = c.baseUrl;
+      const other = Addresses.other(used, current.url, current.alternateUrl);
+      if (!other) return null;
+      const failed = result.state === 'unreachable';
+      // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse
+      if (!failed && result.state !== 'connected') return null;
+      // Erreichbar und schon auf der ersten Adresse: nur merken, dass sie antwortete
+      if (!failed && Addresses.same(used, current.url)) {
+        config.setLastAddress(id, used);
+        return null;
+      }
+      const trial = newClient({ baseUrl: other, token: current.token, userId: current.userId });
+      let me = null;
+      try {
+        me = await withDeadline(Math.min(checkTimeoutMs, failed ? Addresses.TRY_FAILED_MS : Addresses.TRY_RETURN_MS), async (signal) => {
+          const info = await newClient({ baseUrl: other }).request('GET', '/System/Info/Public', { signal, timeout: checkTimeoutMs });
+          if (!sameServer(info?.Id, current.serverId)) return null;
+          return trial.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs });
+        });
+      } catch {
+        me = null;
+      }
+      if (!me || !sameUser(me.Id, current.userId)) return null;
+      if (client !== c || config.data.activeServerId !== id || playing()) return null;
+      client = trial;
+      config.setLastAddress(id, other);
+      // Heimnetz und Grenze haengen an der Adresse: neu bestimmen
+      resetLimits();
+      refreshLimits().catch(() => {});
+      trial.postCapabilities();
+      return { state: 'connected', isAdmin: !!me?.Policy?.IsAdministrator, switched: failed ? 'failover' : 'return', address: other };
     }
 
     return {
@@ -553,6 +671,54 @@
       },
 
       /**
+       * Setzt, aendert oder entfernt (leere Eingabe) die zweite (externe) Adresse eines Profils (Apple-App, setAlternateAddress). Gesetzt wird sie nur, wenn
+       * dort derselbe Server antwortet (seine Kennung) und das Profil dort angemeldet ist; dafuer muss sie jetzt erreichbar sein. Das Token geht erst nach
+       * dem Vergleich der Kennung an die neue Adresse. Laeuft die Verbindung gerade ueber eine entfernte zweite Adresse, geht sie zurueck an die erste.
+       */
+      async profileAlternate({ id, url } = {}) {
+        const fail = (message, code) => Object.assign(new JellyfinError(message), { code });
+        const server = config.getServer(id);
+        if (!server) throw Object.assign(new JellyfinError('Unbekanntes Profil', { status: 404 }), { code: 'NO_PROFILE' });
+        const input = typeof url === 'string' ? url.trim() : '';
+        if (!input) {
+          config.setAlternate(id, { alternateUrl: '' });
+          if (config.data.activeServerId === id && client && !Addresses.same(client.baseUrl, server.url)) {
+            client = newClient({ baseUrl: server.url, token: server.token, userId: server.userId });
+            check = null;
+            resetLimits();
+            refreshLimits().catch(() => {});
+            client.postCapabilities();
+          }
+          return { id, state: publicState() };
+        }
+        const probed = await probe(input);
+        if (Addresses.same(probed.url, server.url)) throw fail('Das ist die Adresse des Profils', 'SAME_ADDRESS');
+        // Kennung des Servers unter der Adresse des Profils: gemerkt, sonst jetzt gefragt (dafuer muss auch sie gerade antworten)
+        const known = server.serverId || (await probe(server.url).then((r) => r.id).catch(() => ''));
+        if (!known) throw fail('Die Adresse des Profils antwortet gerade nicht', 'PRIMARY_DOWN');
+        if (!sameServer(probed.id, known)) throw fail('Unter dieser Adresse antwortet ein anderer Server', 'OTHER_SERVER');
+        if (!server.token) throw new JellyfinError('Nicht angemeldet', { status: 401 });
+        let me;
+        try {
+          me = await newClient({ baseUrl: probed.url, token: server.token, userId: server.userId }).getMe();
+        } catch (e) {
+          if (e.status === 401 || e.status === 403) throw fail('Dieser Server kennt das Profil nicht', 'PROFILE_UNKNOWN');
+          throw e;
+        }
+        if (!sameUser(me?.Id, server.userId)) throw fail('Dieser Server kennt das Profil nicht', 'PROFILE_UNKNOWN');
+        // Waehrend der Pruefung entfernt oder umgezogen: nichts mehr zu tun
+        if (!config.getServer(id)) throw Object.assign(new JellyfinError('Unbekanntes Profil', { status: 404 }), { code: 'NO_PROFILE' });
+        config.setAlternate(id, { alternateUrl: probed.url, serverId: probed.id });
+        return { id, state: publicState() };
+      },
+
+      /** Hat das aktive Profil (oder sein Seerr) eine zweite Adresse? Dann lohnt es, Wechsel des Netzes zu beachten. */
+      hasAlternate() {
+        const s = config.data.servers.find((x) => x.id === config.data.activeServerId);
+        return !!(s?.alternateUrl || s?.seerr?.alternateUrl);
+      },
+
+      /**
        * Entfernt ein Profil von diesem Geraet und meldet es am Server ab (das Konto auf dem Server bleibt). Das aktive Profil entfernen heisst abmelden:
        * dann wird das naechste gemerkte aktiv (sonst erscheint die Anmeldung).
        */
@@ -579,8 +745,15 @@
         // Mit seerr: false nur Jellyfin: die Oberflaeche wartet beim Start nur darauf, Seerr meldet sich ueber seerrCheck nach (ein haengendes Seerr haelt
         // den Start nicht bis zum Ende seiner Frist auf)
         if (check?.client !== client) {
-          const mine = { client };
-          mine.run = checkJellyfin(client).finally(() => {
+          const c = client;
+          const mine = { client: c };
+          mine.run = (async () => {
+            // Mit zweiter Adresse eine kurze Frist; antwortet die benutzte nicht (oder ist sie die zweite), kommt die andere an die Reihe
+            const alternate = !!config.getServer(id)?.alternateUrl;
+            const first = await checkJellyfin(c, checkMs(alternate));
+            if (!alternate) return first;
+            return (await adoptReachableAddress(c, first, id)) ?? first;
+          })().finally(() => {
             if (check === mine) check = null;
           });
           check = mine;
@@ -694,6 +867,39 @@
           foreignDropped.delete(config.data.activeServerId);
           buildSeerr();
           if (z) seerrLogout(z.url, z.secret);
+          return publicState();
+        }),
+      /**
+       * Setzt, aendert oder entfernt (leere Eingabe) die zweite (externe) Adresse von Seerr fuer das aktive Profil (Apple-App, setSeerrAlternateAddress).
+       * Gesetzt wird sie nur, wenn die Sitzung des Profils dort gilt und denselben Benutzer meldet (Seerr fuehrt Sitzungen bei sich: eine Sitzung gilt nur
+       * beim selben Seerr). Laeuft die Verbindung gerade ueber eine entfernte zweite Adresse, geht sie zurueck an die erste.
+       */
+      seerrSetAlternate: ({ url } = {}) =>
+        seerrCall(async () => {
+          const fail = (message, code) => new SeerrError(message, { code });
+          const owner = config.data.activeServerId;
+          const saved = owner ? config.getSeerr(owner) : null;
+          if (!saved || !seerrAccount) throw new SeerrError('Seerr ist nicht verbunden');
+          const epoch = seerrEpoch;
+          const input = typeof url === 'string' ? url.trim() : '';
+          if (!input) {
+            config.setSeerrAlternate(owner, '');
+            seerrAccount = { ...seerrAccount, alternateUrl: '' };
+            if (seerr && !Addresses.same(seerr.baseUrl, saved.url)) seerr = seerrClient(saved.url, seerr.cookie);
+            return publicState();
+          }
+          const probed = await probeSeerr(input, fetch);
+          if (Addresses.same(probed.url, saved.url)) throw fail('Das ist die Adresse der Verbindung', 'SEERR_SAME_ADDRESS');
+          const known = seerrUser;
+          if (!known || !seerr) throw fail('Seerr ist gerade nicht verbunden', 'SEERR_NOT_CONNECTED');
+          const profileUserId = config.getServer(owner)?.userId ?? '';
+          const user = await seerrClient(probed.url, seerr.cookie)
+            .me()
+            .catch(() => null);
+          if (!user || user.id !== known.id || !acceptsSeerrUser(user, seerrAccount, profileUserId)) throw fail('Unter dieser Adresse antwortet ein anderer Seerr', 'SEERR_OTHER');
+          if (epoch !== seerrEpoch || config.data.activeServerId !== owner) throw new SeerrError('Das Profil wurde inzwischen gewechselt');
+          config.setSeerrAlternate(owner, probed.url);
+          seerrAccount = { ...seerrAccount, alternateUrl: probed.url };
           return publicState();
         }),
       /** Prueft nur Seerr (Einstellungen > Seerr: beim Oeffnen und alle 20 s); dasselbe Ergebnis wie in checkConnection. */

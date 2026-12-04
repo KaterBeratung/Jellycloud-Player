@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('jc', {
   logout: () => call('auth:logout'),
   switchServer: (id) => call('auth:switch', id),
   updateProfile: (p) => call('profile:update', p),
+  setProfileAlternate: (p) => call('profile:alternate', p),
   removeProfile: (id) => call('profile:remove', id),
   checkConnection: (o) => call('conn:check', { seerr: o?.seerr !== false }),
   quickConnectAvailable: (id) => call('qc:available', id),
@@ -49,6 +50,7 @@ contextBridge.exposeInMainWorld('jc', {
   seerrWatchlist: () => call('seerr:watchlist'),
   seerrSetWatchlist: (p) => call('seerr:setWatchlist', p),
   seerrDisconnect: () => call('seerr:disconnect'),
+  seerrSetAlternate: (p) => call('seerr:alternate', p),
   seerrCheck: () => call('seerr:check'),
   seerrSearch: (query, page) => call('seerr:search', query, page),
   seerrTrending: () => call('seerr:trending'),
@@ -124,5 +126,11 @@ contextBridge.exposeInMainWorld('jc', {
     const h = (_e, data) => cb(data);
     ipcRenderer.on('player:closed', h);
     return () => ipcRenderer.removeListener('player:closed', h);
+  },
+  // Das Netz des Rechners hat gewechselt (nur mit zweiter Adresse gemeldet): die Oberflaeche prueft die Verbindung
+  onNetworkChanged: (cb) => {
+    const h = () => cb();
+    ipcRenderer.on('net:changed', h);
+    return () => ipcRenderer.removeListener('net:changed', h);
   }
 });
