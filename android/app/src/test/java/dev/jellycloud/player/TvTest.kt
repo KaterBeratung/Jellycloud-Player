@@ -1,6 +1,10 @@
 package dev.jellycloud.player
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Looper
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -29,6 +33,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.PlaybackHost
+import dev.jellycloud.player.design.JcTheme
+import dev.jellycloud.player.design.ThemeName
+import dev.jellycloud.player.playback.PlayerActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -39,10 +47,14 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
+import kotlin.math.abs
 
 /**
  * Fernseher (K17) gegen den Testserver: obere Leiste statt der Leiste unten, Fokus zu Beginn auf "Start", mit der Fernbedienung nach rechts wechselt
@@ -273,6 +285,183 @@ class TvTest {
         screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isNotEmpty() }
         screen.waitUntil(5_000) { panelFocus().contains("Mit Kontur") }
         captureScreenRoboImage("build/outputs/roborazzi/tv-auswahl-tafel.png")
+    }
+
+    private val http = OkHttpClient()
+    private fun debug(path: String) =
+        http.newCall(Request.Builder().url("${mock.trimEnd('/')}$path").post("".toRequestBody()).build()).execute().use { it.body?.string().orEmpty() }
+    private fun log() = http.newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/state").build()).execute().use { it.body?.string().orEmpty() }
+    /** Laesst beide Uhren laufen (Abfrage und Uebernahme warten auf dem Hauptfaden bzw. in Effekten der Oberflaeche), dann die Bedingung. */
+    private fun waitPumped(ms: Long = 20_000, cond: () -> Boolean) = screen.waitUntil(ms) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        screen.mainClock.advanceTimeBy(200)
+        cond()
+    }
+    private fun tab(title: String) = screen.onNode(hasContentDescription(title) and hasClickAction() and hasAnyAncestor(hasTestTag("tvTopBar")))
+    private fun selected(title: String) = tab(title).fetchSemanticsNode().config.getOrElse(SemanticsProperties.Selected) { false }
+    private fun shot(name: String): Bitmap {
+        val path = "build/outputs/roborazzi/$name.png"
+        screen.onRoot().captureRoboImage(path)
+        return BitmapFactory.decodeFile(path)
+    }
+    /**
+     * Liegt unter dem Reiter die kurze Linie in der Akzentfarbe (gewaehlt, ohne Fokus)? Gezaehlt werden Punkte in der Akzentfarbe im unteren Streifen des
+     * Reiters; Schrift, Kapsel des Fokus und Hintergrund haben sie nicht.
+     */
+    private fun lineUnder(img: Bitmap, title: String): Int {
+        val p = model().prefs.value
+        val accent = JcTheme.make(ThemeName.stored(p.theme), p.accentHex).accentFg.toArgb()
+        val b = tab(title).fetchSemanticsNode().boundsInRoot
+        val d = screen.activity.resources.displayMetrics.density
+        var n = 0
+        for (y in (b.bottom - 7 * d).toInt() until b.bottom.toInt()) for (x in (b.center.x - 14 * d).toInt()..(b.center.x + 14 * d).toInt()) {
+            val c = img.getPixel(x, y)
+            val diff = abs(((c shr 16) and 255) - ((accent shr 16) and 255)) + abs(((c shr 8) and 255) - ((accent shr 8) and 255)) + abs((c and 255) - (accent and 255))
+            if (diff <= 60) n++
+        }
+        return n
+    }
+
+    /**
+     * Apple Build 101.1: als gewaehlt erscheint sofort der Reiter mit dem Fokus, nicht erst nach dem Seitenwechsel (vorher zog die Linie hinter dem
+     * Fokus her). Mitten im Wechsel (Fokus auf "Filme", die Seite ist noch "Start") traegt "Start" keine Linie mehr; liegt der Fokus im Inhalt, traegt
+     * der Reiter der Seite sie. Bild tv-reiter-fokus.
+     */
+    @Test fun reiterFolgtDemFokus() {
+        signIn()
+        // Fokus im Inhalt: "Start" ist gewaehlt und traegt die Linie (zugleich die Probe, dass die Zaehlung sie findet)
+        key(Key.DirectionDown)
+        settle(700)
+        val resting = shot("tv-reiter-inhalt")
+        assertTrue("Linie unter Start, Fokus im Inhalt: ${lineUnder(resting, "Start")}", lineUnder(resting, "Start") >= 20)
+        assertEquals("keine Linie unter Filme", 0, lineUnder(resting, "Filme"))
+        key(Key.DirectionUp)
+        screen.waitUntil(5_000) { focusedLabel().startsWith("Start") }
+
+        // Nach rechts, die Uhr angehalten: der Fokus liegt auf "Filme", die Seite wechselt erst nach kurzer Ruhe
+        screen.mainClock.autoAdvance = false
+        screen.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+        screen.mainClock.advanceTimeBy(170)
+        assertTrue("Fokus auf Filme: '${focusedLabel()}'", focusedLabel().startsWith("Filme"))
+        assertTrue("Seite noch Start", selected("Start") && !selected("Filme"))
+        val moving = shot("tv-reiter-fokus")
+        assertEquals("Start ohne Linie, sobald der Fokus auf Filme liegt", 0, lineUnder(moving, "Start"))
+        screen.mainClock.advanceTimeBy(400)
+        screen.mainClock.autoAdvance = true
+        settle(600)
+        assertTrue("Seite Filme", selected("Filme") && !selected("Start"))
+        waitText(" Titel")
+        // In das Raster: jetzt traegt "Filme" die Linie
+        key(Key.DirectionDown)
+        key(Key.DirectionDown)
+        settle(500)
+        val grid = shot("tv-reiter-filme")
+        assertTrue("Linie unter Filme: ${lineUnder(grid, "Filme")}", lineUnder(grid, "Filme") >= 20)
+        assertEquals(0, lineUnder(grid, "Start"))
+    }
+
+    /**
+     * Apple Build 98/100.5 auf dem Fernseher: laeuft auf einem anderen Geraet des Kontos etwas, steht "Hier fortsetzen" mit Pause/Abspielen links in der
+     * oberen Leiste, die Reiter ruecken nach rechts (nichts liegt ueber ihnen). Mit der Fernbedienung: Pause auf dem anderen Geraet, dann uebernehmen;
+     * danach ist das Angebot fort und der Fokus auf dem gewaehlten Reiter. Bilder tv-fortsetzen-leiste, tv-fortsetzen-pausiert.
+     */
+    @Test fun hierFortsetzenAnDerLeiste() {
+        debug("/__debug/reset")
+        debug("/__debug/session?clear=1")
+        debug("/__debug/session?device=Lenas%20iPad&user=other")
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&at=600")
+        try {
+            signIn()
+            val offer = hasContentDescription("Auf diesem Gerät fortsetzen", substring = true) and hasClickAction()
+            waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
+            settle(900)
+            assertTrue("ein fremdes Konto wird nicht angeboten", screen.onAllNodes(hasContentDescription("Lenas iPad", substring = true)).fetchSemanticsNodes().isEmpty())
+            // Neben den Reitern, nicht darueber: das Angebot endet vor der Suche, alle Reiter liegen rechts davon, auf derselben Hoehe
+            val o = screen.onNode(hasTestTag("tvHandoffOffer")).fetchSemanticsNode().boundsInRoot
+            listOf("Suche", "Start", "Filme", "Serien", "Anfragen").forEach { t ->
+                val b = tab(t).fetchSemanticsNode().boundsInRoot
+                assertTrue("$t rechts neben dem Angebot: $b / $o", b.left >= o.right)
+                assertTrue("$t auf der Hoehe des Angebots", b.center.y in o.top..o.bottom)
+            }
+            shot("tv-fortsetzen-leiste")
+
+            // Von "Start" ueber die Suche nach links: Pause/Abspielen, dann "Hier fortsetzen"
+            assertTrue(focusedLabel().startsWith("Start"))
+            key(Key.DirectionLeft)
+            key(Key.DirectionLeft)
+            assertEquals("Auf „Wohnzimmer Apple TV“ pausieren", focusedLabel())
+            key(Key.DirectionCenter)
+            waitPumped { log().contains("\"RemotePlaystate\"") && log().contains("\"Command\":\"Pause\"") }
+            waitPumped { focusedLabel() == "Auf „Wohnzimmer Apple TV“ abspielen" }
+            settle(400)
+            shot("tv-fortsetzen-pausiert")
+
+            key(Key.DirectionLeft)
+            assertTrue("Fokus auf Hier fortsetzen: '${focusedLabel()}'", focusedLabel().startsWith("Auf diesem Gerät fortsetzen") &&
+                focusedLabel().contains("Wohnzimmer Apple TV"))
+            key(Key.DirectionCenter)
+            waitPumped { log().contains("\"RemoteStop\"") }
+            var started: Intent? = null
+            waitPumped {
+                started = started ?: shadowOf(screen.activity).nextStartedActivity
+                started != null
+            }
+            val intent = started!!
+            assertEquals("dev.jellycloud.player.playback.PlayerActivity", intent.component?.className)
+            val startMs = intent.getLongExtra("startMs", -1)
+            assertTrue("Start an der Stelle des anderen Geraets: $startMs", startMs in 595_000..700_000)
+            // Uebernommen: das Angebot ist fort, der Fokus liegt auf dem gewaehlten Reiter (nicht nirgends)
+            waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isEmpty() }
+            settle(600)
+            val focus = focusedLabel()
+            assertTrue("Fokus auf einem Reiter: '$focus'", listOf("Suche", "Start", "Filme", "Serien", "Anfragen").any { focus.startsWith(it) })
+            // Der Player oeffnet und schliesst wie ueblich (die Huelle gilt danach nicht mehr als belegt)
+            val player = Robolectric.buildActivity(PlayerActivity::class.java, intent).setup()
+            player.get().closeFromHost()
+            waitPumped { !PlaybackHost.isActive }
+            player.pause().stop().destroy()
+        } finally {
+            debug("/__debug/session?clear=1")
+            debug("/__debug/reset?all=1")
+        }
+    }
+
+    /**
+     * Mehrere Geraete: "Hier fortsetzen" nennt das erste "und 1 weitere", ohne Pause/Abspielen (unklar, welches gemeint waere); ein Druck fragt in der
+     * Tafel, von welchem Geraet. Bild tv-fortsetzen-auswahl.
+     */
+    @Test fun hierFortsetzenMehrereGeraete() {
+        debug("/__debug/reset")
+        debug("/__debug/session?clear=1")
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&at=600")
+        debug("/__debug/session?device=Arbeitszimmer%20Mac&at=300")
+        try {
+            signIn()
+            val offer = hasContentDescription("Auf diesem Gerät fortsetzen", substring = true) and hasClickAction()
+            waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
+            settle(900)
+            assertTrue("kein Pause/Abspielen bei mehreren", screen.onAllNodes(hasContentDescription("pausieren", substring = true)).fetchSemanticsNodes().isEmpty())
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+            key(Key.DirectionLeft)
+            key(Key.DirectionLeft)
+            assertTrue("Fokus auf Hier fortsetzen: '${focusedLabel()}'", focusedLabel().startsWith("Auf diesem Gerät fortsetzen"))
+            key(Key.DirectionCenter)
+            settle(800)
+            screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isNotEmpty() }
+            waitText("Von welchem Gerät fortsetzen?")
+            assertTrue(screen.onAllNodes(hasText("Wohnzimmer Apple TV") and hasAnyAncestor(hasTestTag("tvPanel"))).fetchSemanticsNodes().isNotEmpty())
+            assertTrue(screen.onAllNodes(hasText("Arbeitszimmer Mac") and hasAnyAncestor(hasTestTag("tvPanel"))).fetchSemanticsNodes().isNotEmpty())
+            screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+            captureScreenRoboImage("build/outputs/roborazzi/tv-fortsetzen-auswahl.png")
+            // Zurueck schliesst die Tafel, ohne etwas zu uebernehmen
+            androidx.test.espresso.Espresso.pressBack()
+            settle(600)
+            assertTrue("Tafel zu", screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty())
+            assertTrue("nichts angehalten", !log().contains("\"RemoteStop\""))
+        } finally {
+            debug("/__debug/session?clear=1")
+            debug("/__debug/reset?all=1")
+        }
     }
 
     /** Im Startbildschirm des Fernsehers: die Activity nimmt LEANBACK_LAUNCHER an, die App hat ein Banner. */

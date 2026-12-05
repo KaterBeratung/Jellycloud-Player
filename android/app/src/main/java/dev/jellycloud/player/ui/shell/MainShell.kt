@@ -38,6 +38,8 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
+import dev.jellycloud.player.ui.home.HandoffPolling
+import dev.jellycloud.player.ui.home.TvHandoffOffer
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -108,12 +110,17 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             val pending by model.seerr.pending.collectAsState()
             val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
             if (tv) {
+                // Sitzungen auf anderen Geraeten: abgefragt, solange die Leiste mit "Hier fortsetzen" steht (erste Seite jedes Reiters, wie Apple TV)
+                // und die Anzeige eingeschaltet ist
+                val prefs by model.prefs.collectAsState()
+                HandoffPolling(front = prefs.showHandoff && nav.top.page is Page.Root)
                 // Nur auf der ersten Seite eines Reiters (Google TV): Unterseiten haben das ganze Bild, Zurueck ist die Taste der Fernbedienung.
                 // Die Leiste gleitet beim Erscheinen; ihre Flaeche blendet nur, damit ihr Schein deckungsgleich mit dem der Seite bleibt
                 AnimatedVisibility(nav.top.page is Page.Root, Modifier.align(Alignment.TopCenter),
                     enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
                     TvTopBar(nav, firstFocus, badges = badges, barModifier = Modifier.animateEnterExit(
-                        enter = slideInVertically(Motion.fade()) { -it / 3 }, exit = slideOutVertically(Motion.fade()) { -it / 3 }))
+                        enter = slideInVertically(Motion.fade()) { -it / 3 }, exit = slideOutVertically(Motion.fade()) { -it / 3 }),
+                        leading = { TvHandoffOffer(scope, firstFocus) })
                 }
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))

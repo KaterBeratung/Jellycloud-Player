@@ -3,8 +3,10 @@ package dev.jellycloud.player.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -33,25 +35,34 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -68,7 +79,12 @@ import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.Handoff
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.TonalIconButton
+import dev.jellycloud.player.design.TvFill
+import dev.jellycloud.player.design.TvFocus
+import dev.jellycloud.player.design.TvSurface
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
@@ -86,6 +102,7 @@ import dev.jellycloud.player.ui.shell.TAB_BAR_MAX_WIDTH
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.ProfileButton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -95,6 +112,7 @@ import kotlinx.coroutines.launch
 // Steuerkarte wachsen: je Geraet (hoechstens drei) Bild, Titel, Folge, Geraet, Stelle; Pause/Abspielen steuert das andere Geraet, "Hier fortsetzen"
 // holt die Wiedergabe hierher. Ein Bedienelement ueber dem Inhalt: es schiebt nichts, solange es zu sehen ist bekommt das Ende der Seite Platz.
 // "Laeuft gerade": Knopf links neben dem Profil, nur solange etwas laeuft; ein Blatt mit allen Streams (einem Administrator nennt der Server alle Konten).
+// Fernseher: "Hier fortsetzen" und Pause/Abspielen links an der oberen Leiste (`TvHandoffOffer`, Apple TV), auf der ersten Seite jedes Reiters.
 
 private const val MAX_ROWS = 3
 /** Hoehe der Kapsel samt Abstand: so viel Platz bekommt das Ende der Startseite, solange sie zu sehen ist. */
@@ -195,6 +213,66 @@ private fun PositionLine(s: Handoff.Session, paused: Boolean, now: Long, prefix:
     }
 }
 
+/**
+ * "Hier fortsetzen", Pause/Abspielen und die Meldungen dazu, gemeinsam fuer die Kapsel (Handy, Tablet) und die obere Leiste (Fernseher). Die Uebernahme
+ * laeuft in `scope`: sie ueberdauert das Zuklappen der Karte, nicht die Seite bzw. Huelle, der `scope` gehoert.
+ */
+@Stable
+private class HandoffActions(private val model: AppModel, private val scope: CoroutineScope, private val play: (PlayRequest) -> Unit) {
+    /** Titel und Text einer Meldung (gescheiterte Uebernahme, nicht angenommener Befehl). */
+    var failure by mutableStateOf<Pair<String, String>?>(null)
+
+    /** Haelt die Wiedergabe dort an und startet sie hier an derselben Stelle; waehrend einer Uebernahme geschieht nichts. */
+    fun takeOver(s: Handoff.Session) {
+        if (model.handoff.takingOver.value) return
+        scope.launch {
+            val wanted = { AppVisibility.visible.value && !PlaybackHost.isActive }
+            when (val r = model.handoff.takeOver(s, wanted)) {
+                is Handoff.Result.Play -> {
+                    // Der normale Weg der Wiedergabe: dieses Geraet plant nach seinen eigenen Regeln (Spuren, Qualitaet) und wird selbst steuerbar
+                    val c = model.client.value ?: return@launch
+                    val item = try { c.getItem(r.itemId) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
+                        if (e.isUnauthorized) model.sessionExpired(c)
+                        failure = "Fortsetzen nicht möglich" to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
+                        return@launch
+                    }
+                    if (wanted()) play(PlayRequest(item, startTicks = r.startTicks))
+                }
+                is Handoff.Result.Fail -> failure = "Fortsetzen nicht möglich" to Handoff.failText(r.reason, r.device)
+                Handoff.Result.Abort -> Unit
+            }
+        }
+    }
+
+    /** Pause oder Abspielen auf dem anderen Geraet; ein Befehl unterwegs nimmt keinen zweiten an (`HandoffHub.togglePause`). */
+    fun toggle(s: Handoff.Session) {
+        scope.launch { model.handoff.togglePause(s, ::remoteFailed) }
+    }
+
+    fun remoteFailed(device: String) {
+        failure = "Steuerung nicht möglich" to "„$device“ hat den Befehl nicht angenommen."
+    }
+}
+
+@Composable
+private fun rememberHandoffActions(scope: CoroutineScope): HandoffActions {
+    val model = LocalAppModel.current
+    val play by rememberUpdatedState(LocalPlayItem.current)
+    return remember(model, scope) { HandoffActions(model, scope) { play(it) } }
+}
+
+@Composable
+private fun HandoffFailure(actions: HandoffActions) {
+    actions.failure?.let { (title, text) ->
+        AlertDialog(
+            onDismissRequest = { actions.failure = null },
+            title = { Text(title) },
+            text = { Text(text) },
+            confirmButton = { TextButton({ actions.failure = null }) { Text("OK") } },
+        )
+    }
+}
+
 /** Runder Knopf Pause/Abspielen fuer ein anderes Geraet. */
 @Composable
 private fun RemoteToggle(model: AppModel, s: Handoff.Session, paused: Boolean, busy: Boolean, enabled: Boolean, onError: (String) -> Unit) {
@@ -226,10 +304,8 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     val offers = if (prefs.showHandoff) feed.offers else emptyList()
     val visible = offers.isNotEmpty() && !layout.isTV
     var open by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val play = LocalPlayItem.current
     // Die Uebernahme lebt so lange wie die Startseite im Stapel (sie gilt weiter, wenn eine Unterseite darueber kommt)
-    val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
+    val actions = rememberHandoffActions(LocalEntry.current?.scope ?: rememberCoroutineScope())
     LaunchedEffect(visible) { onVisible(visible); if (!visible) open = false }
     LaunchedEffect(taking) { if (taking) open = false }
     BackHandler(open) { open = false }
@@ -238,23 +314,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     fun takeOver(s: Handoff.Session) {
         if (taking) return
         open = false
-        scope.launch {
-            val wanted = { AppVisibility.visible.value && !PlaybackHost.isActive }
-            when (val r = model.handoff.takeOver(s, wanted)) {
-                is Handoff.Result.Play -> {
-                    // Der normale Weg der Wiedergabe: dieses Geraet plant nach seinen eigenen Regeln (Spuren, Qualitaet) und wird selbst steuerbar
-                    val c = model.client.value ?: return@launch
-                    val item = try { c.getItem(r.itemId) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
-                        if (e.isUnauthorized) model.sessionExpired(c)
-                        failure = "Fortsetzen nicht möglich" to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
-                        return@launch
-                    }
-                    if (wanted()) play(PlayRequest(item, startTicks = r.startTicks))
-                }
-                is Handoff.Result.Fail -> failure = "Fortsetzen nicht möglich" to Handoff.failText(r.reason, r.device)
-                Handoff.Result.Abort -> Unit
-            }
-        }
+        actions.takeOver(s)
     }
 
     // Klick daneben klappt zu: die Flaeche gibt es nur, solange die Karte offen ist
@@ -300,9 +360,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                                         Text(s.deviceName ?: "Das andere Gerät", style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                RemoteToggle(model, s, paused, s.id in sending, !taking) { device ->
-                                    failure = "Steuerung nicht möglich" to "„$device“ hat den Befehl nicht angenommen."
-                                }
+                                RemoteToggle(model, s, paused, s.id in sending, !taking, actions::remoteFailed)
                             }
                             PositionLine(s, paused, now, if (paused) "Pausiert" else null)
                             PrimaryButton("Hier fortsetzen", { takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
@@ -337,14 +395,116 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
         }
     }
 
-    failure?.let { (title, text) ->
-        AlertDialog(
-            onDismissRequest = { failure = null },
-            title = { Text(title) },
-            text = { Text(text) },
-            confirmButton = { TextButton({ failure = null }) { Text("OK") } },
-        )
+    HandoffFailure(actions)
+}
+
+/**
+ * Fernseher (Apple TV Build 98 und 100.5): links an der oberen Leiste "Hier fortsetzen" (Geraet, Titel), daneben Pause/Abspielen, wenn genau ein Geraet
+ * angeboten wird (bei mehreren waere unklar, welches gemeint ist; "Hier fortsetzen" fragt dann in der Tafel nach). Steht in der Reihe der Leiste vor den
+ * Reitern (`TvTopBar.leading`): die Reiter ruecken beim Erscheinen nach rechts und liegen nie darunter (bei Apple lag der Knopf ueber "Start"). Von den
+ * Reitern ist es ein Schritt nach links ueber die Suche; rechts laege es hinter allen Reitern, und der Weg dorthin wechselte sie der Reihe nach.
+ * Die Knoepfe werden nie gesperrt (ein gesperrter Knopf verloere den Fokus); ein zweiter Druck waehrend einer Uebernahme oder eines Befehls bewirkt
+ * nichts. Geht das Angebot, waehrend der Fokus darauf liegt, wandert er auf den gewaehlten Reiter (`fallback`); beim Ausblenden nimmt es nichts mehr an.
+ * `scope`: die Uebernahme ueberdauert den Wechsel auf eine Unterseite (die Leiste verschwindet dort).
+ */
+@Composable
+fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
+    val model = LocalAppModel.current
+    val theme = LocalTheme.current
+    val reduced = LocalMotionReduced.current
+    val feed by model.handoff.feed.collectAsState()
+    val prefs by model.prefs.collectAsState()
+    val taking by model.handoff.takingOver.collectAsState()
+    val sending by model.handoff.sending.collectAsState()
+    model.handoff.expected.collectAsState().value // der erwartete Stand gehoert zum gezeigten
+    val offers = if (prefs.showHandoff) feed.offers else emptyList()
+    val visible = offers.isNotEmpty()
+    val active by rememberUpdatedState(visible)
+    // Beim Ausblenden bleibt das letzte Angebot stehen, bis es fort ist: die Reiter ruecken gleichmaessig zurueck
+    var last by remember { mutableStateOf(offers) }
+    LaunchedEffect(offers) { if (offers.isNotEmpty()) last = offers }
+    val actions = rememberHandoffActions(scope)
+    var choosing by remember { mutableStateOf(false) }
+    var focusInside by remember { mutableStateOf(false) }
+    var enterable by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible) {
+        if (visible) { enterable = true; return@LaunchedEffect }
+        choosing = false
+        // Erst den Fokus auf den Reiter, dann sperren (ein Knopf, der den Fokus verliert, liesse ihn sonst nirgends)
+        if (focusInside) runCatching { fallback.requestFocus() }
+        enterable = false
     }
+
+    AnimatedVisibility(
+        visible,
+        enter = if (reduced) fadeIn(Motion.fade()) else fadeIn(Motion.fade()) + expandHorizontally(Motion.move(), expandFrom = Alignment.Start),
+        exit = if (reduced) fadeOut(Motion.fade()) else fadeOut(Motion.fade()) + shrinkHorizontally(Motion.move(), shrinkTowards = Alignment.Start),
+    ) {
+        val shown = offers.ifEmpty { last }
+        val first = shown.firstOrNull() ?: return@AnimatedVisibility
+        val device = first.deviceName ?: "einem anderen Gerät"
+        val title = Handoff.titleLine(first)
+        val more = shown.size - 1
+        val remote = shown.size == 1
+        val paused = model.handoff.pausedOf(first)
+        val focusable = Modifier.focusProperties { canFocus = enterable }
+        Row(
+            // 16 dp bis zur Suche (8 hier, 8 der Leiste): das Angebot gehoert nicht zu den Reitern
+            Modifier.padding(end = 8.dp).testTag("tvHandoffOffer").onFocusChanged { focusInside = it.hasFocus },
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvSurface(
+                { if (active) { if (remote) actions.takeOver(first) else choosing = true } },
+                focusable.heightIn(min = 40.dp).semantics {
+                    contentDescription = "Auf diesem Gerät fortsetzen: $title, läuft auf $device"
+                    if (taking) stateDescription = "Wird übernommen"
+                },
+                enabled = true, shape = CircleShape, focusScale = TvFocus.BUTTON, container = TvFill, content = theme.text,
+            ) { ink ->
+                // Waechst und schrumpft mit dem Text ("· pausiert"), weich: die Reiter rechts daneben gleiten mit, statt zu springen
+                Row(Modifier.clearAndSetSemantics { }.then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move()))
+                    .padding(start = 14.dp, end = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Waehrend der Uebernahme der Kreisel an der Stelle des Geraetesymbols: der Knopf behaelt seine Breite
+                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                        if (taking) CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)
+                        else Icon(kindIcon(Handoff.deviceKind(first)), null, tint = ink, modifier = Modifier.size(20.dp))
+                    }
+                    // So breit wie der Text, hoechstens 220 dp (mit dem Knopf fuer Pause/Abspielen daneben 180 dp: "Hier fortsetzen · pausiert"
+                    // passt ganz); laengere Titel kuerzen sich
+                    Column(Modifier.widthIn(max = if (remote) 180.dp else 220.dp)) {
+                        Text(if (paused) "Hier fortsetzen · pausiert" else "Hier fortsetzen",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(if (more > 0) "$title und $more weitere" else title, style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.7f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            if (remote) {
+                val busy = first.id in sending
+                TvSurface(
+                    { if (active) actions.toggle(first) },
+                    focusable.size(40.dp).semantics {
+                        contentDescription = if (paused) "Auf „${first.deviceName ?: "Das andere Gerät"}“ abspielen"
+                            else "Auf „${first.deviceName ?: "Das andere Gerät"}“ pausieren"
+                    },
+                    enabled = true, shape = CircleShape, focusScale = TvFocus.ICON, container = TvFill, content = theme.text,
+                ) { ink ->
+                    Icon(if (paused) JcIcons.Play else JcIcons.Pause, null, tint = ink, modifier = Modifier.size(20.dp).alpha(if (busy) 0.5f else 1f))
+                }
+            }
+        }
+    }
+
+    // Mehrere Geraete: welches gemeint ist, in der Tafel am rechten Rand (Apple TV: Rueckfrage des Systems)
+    AppMenu(choosing, { choosing = false }, title = "Von welchem Gerät fortsetzen?") {
+        offers.forEach { s ->
+            AppMenuItem(s.deviceName ?: "Anderes Gerät", { choosing = false; actions.takeOver(s) }, kindIcon(Handoff.deviceKind(s)),
+                detail = Handoff.titleLine(s))
+        }
+    }
+    HandoffFailure(actions)
 }
 
 /** "Läuft gerade": wer gerade was schaut. Pause/Abspielen nur bei eigenen Streams, die sich steuern lassen; fremde nur ansehen. */

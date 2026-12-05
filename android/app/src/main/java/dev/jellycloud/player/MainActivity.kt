@@ -70,6 +70,8 @@ import dev.jellycloud.player.ui.shell.glowScope
 /** Die eine Activity der Oberflaeche (dazu die PlayerActivity aus dem Modul android/player). Kanten bis zum Rand, Systemleisten durchsichtig. */
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
+    /** Abspielen fuer die ganze Hauptansicht: die Seiten und die obere Leiste des Fernsehers ("Hier fortsetzen" steht dort, nicht in einer Seite). */
+    private val play: (PlayRequest) -> Unit = { request -> PlaybackHost.start(this, model, request) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
@@ -78,7 +80,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) model.openNotification(SystemNotifications.takeTarget(intent))
         setContent {
             RootView(model) {
-                MainShell { entry -> AppPage(entry) { request -> PlaybackHost.start(this, model, request) } }
+                CompositionLocalProvider(LocalPlayItem provides play) { MainShell { entry -> AppPage(entry) } }
             }
         }
     }
@@ -91,51 +93,49 @@ class MainActivity : ComponentActivity() {
 
 /** Die Seiten der App je Eintrag eines Seitenstapels. */
 @Composable
-private fun AppPage(entry: Entry, play: (PlayRequest) -> Unit) {
+private fun AppPage(entry: Entry) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val client by model.client.collectAsState()
     // Ambient Glow hinter der Seite, im Bereich, zu dem sie gehoert (die Startseite zeichnet ihren eigenen: der untere Schein endet unter dem Banner)
     entry.page.glowScope()?.takeIf { it != Glow.Scope.HOME }?.let { AmbientGlow(it) }
-    CompositionLocalProvider(LocalPlayItem provides play) {
-        when (val page = entry.page) {
-            is Page.Root -> when (page.tab) {
-                MainTab.HOME -> HomePage()
-                MainTab.MOVIES, MainTab.SHOWS -> LibraryTabPage(page.tab)
-                MainTab.REQUESTS -> RequestsPage()
-                MainTab.SEARCH -> SearchPage()
-            }
-            is Page.Detail -> DetailPage(page)
-            Page.Settings -> SettingsPage()
-            is Page.ProfileEdit -> Column(Modifier.fillMaxSize()) {
-                SubpageHeader("Profil", { nav.pop() })
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
-                    ProfileEditor(model, page.accountId, onClose = { nav.pop() })
-                    BottomBarSpace()
-                }
-            }
-            Page.QuickConnectAuthorize -> Column(Modifier.fillMaxSize()) {
-                SubpageHeader("Quick Connect", { nav.pop() })
-                Box(Modifier.fillMaxWidth().padding(LocalLayout.current.pad), contentAlignment = Alignment.TopCenter) {
-                    client?.let { QuickConnectAuthorizeScreen(it, { nav.pop() }) }
-                }
-            }
-            Page.HomeRowsEditor -> HomeRowsEditor()
-            is Page.Library -> LibraryPushedPage(page)
-            is Page.Person -> PersonPage(page)
-            is Page.SeerrPerson -> PersonPage(page)
-            Page.SeerrSettings -> SeerrSettingsPage()
-            is Page.SeerrTitle -> SeerrTitlePage(page)
-            Page.SeerrIssues -> SeerrIssuesPage()
-            is Page.SeerrIssue -> SeerrIssuePage(page)
-            Page.Notifications -> NotificationsPage()
-            Page.NotificationSettings -> NotificationSettingsPage()
-            Page.SettingsAccount -> AccountSettingsPage()
-            Page.SettingsPlayer -> PlayerSettingsPage()
-            Page.SettingsAppearance -> AppearanceSettingsPage()
-            Page.SettingsInfo -> InfoSettingsPage()
-            Page.SettingsAdmin -> AdminSettingsPage()
-            is Page.SettingsGlowArea -> GlowAreaPage(page)
+    when (val page = entry.page) {
+        is Page.Root -> when (page.tab) {
+            MainTab.HOME -> HomePage()
+            MainTab.MOVIES, MainTab.SHOWS -> LibraryTabPage(page.tab)
+            MainTab.REQUESTS -> RequestsPage()
+            MainTab.SEARCH -> SearchPage()
         }
+        is Page.Detail -> DetailPage(page)
+        Page.Settings -> SettingsPage()
+        is Page.ProfileEdit -> Column(Modifier.fillMaxSize()) {
+            SubpageHeader("Profil", { nav.pop() })
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
+                ProfileEditor(model, page.accountId, onClose = { nav.pop() })
+                BottomBarSpace()
+            }
+        }
+        Page.QuickConnectAuthorize -> Column(Modifier.fillMaxSize()) {
+            SubpageHeader("Quick Connect", { nav.pop() })
+            Box(Modifier.fillMaxWidth().padding(LocalLayout.current.pad), contentAlignment = Alignment.TopCenter) {
+                client?.let { QuickConnectAuthorizeScreen(it, { nav.pop() }) }
+            }
+        }
+        Page.HomeRowsEditor -> HomeRowsEditor()
+        is Page.Library -> LibraryPushedPage(page)
+        is Page.Person -> PersonPage(page)
+        is Page.SeerrPerson -> PersonPage(page)
+        Page.SeerrSettings -> SeerrSettingsPage()
+        is Page.SeerrTitle -> SeerrTitlePage(page)
+        Page.SeerrIssues -> SeerrIssuesPage()
+        is Page.SeerrIssue -> SeerrIssuePage(page)
+        Page.Notifications -> NotificationsPage()
+        Page.NotificationSettings -> NotificationSettingsPage()
+        Page.SettingsAccount -> AccountSettingsPage()
+        Page.SettingsPlayer -> PlayerSettingsPage()
+        Page.SettingsAppearance -> AppearanceSettingsPage()
+        Page.SettingsInfo -> InfoSettingsPage()
+        Page.SettingsAdmin -> AdminSettingsPage()
+        is Page.SettingsGlowArea -> GlowAreaPage(page)
     }
 }

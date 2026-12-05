@@ -173,8 +173,9 @@ fun HomePage() {
 
     // Steht die Startseite (oder ist sie gescheitert), darf die Startanimation loslaufen
     LaunchedEffect(store.hasLoaded, store.loadError) { if (store.hasLoaded || store.loadError != null) model.markStartReady() }
-    // Sitzungen auf anderen Geraeten: abgefragt nur, solange die Startseite vorne ist (erste Seite des Reiters Start)
-    HandoffPolling(front = nav.tab == MainTab.HOME && nav.stack(MainTab.HOME).size == 1)
+    // Sitzungen auf anderen Geraeten: abgefragt nur, solange die Startseite vorne ist (erste Seite des Reiters Start). Fernseher: die Huelle fragt ab,
+    // solange die obere Leiste mit "Hier fortsetzen" steht (`MainShell`)
+    if (!LocalLayout.current.isTV) HandoffPolling(front = nav.tab == MainTab.HOME && nav.stack(MainTab.HOME).size == 1)
     var handoffShown by remember { androidx.compose.runtime.mutableStateOf(false) }
 
     val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
