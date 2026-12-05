@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import okhttp3.OkHttpClient
@@ -84,6 +85,28 @@ class ShellTest {
         // Und es bedient sich weiter
         screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
         waitText("Erscheinungsbild")
+    }
+
+    /**
+     * Ein Tipp auf das Profil, waehrend die Startseite fertig laedt (der Finger liegt noch, als der Inhalt kommt), oeffnet das Menue. Bis 1.2.53 baute
+     * die Seite ihre Kopfzeile dabei an anderer Stelle neu auf: das Loslassen traf einen neuen Knopf, der das Druecken nie gesehen hatte, und der Tipp
+     * ging verloren (in der vollen Reihe liess das SettingsFlowTest und SecondAddressFlowTest wackeln, die gleich nach der Anmeldung tippen).
+     */
+    @Test fun tippAufsProfilUeberstehtDasFertigeLaden() {
+        debug("delay?lists=hold")
+        try {
+            signIn()
+            shot("start-laedt")
+            screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performTouchInput { down(center) }
+            assertTrue("Startseite laedt noch", screen.onAllNodesWithTag("heroSlide").fetchSemanticsNodes().isEmpty())
+        } finally {
+            debug("delay?lists=0")
+        }
+        screen.waitUntil(20_000) { screen.onAllNodesWithTag("heroSlide").fetchSemanticsNodes().isNotEmpty() }
+        screen.onRoot().performTouchInput { up() }
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        assertTrue("Profilmenue nach dem Tipp offen", screen.onAllNodesWithText("Profil hinzufügen").fetchSemanticsNodes().isNotEmpty())
     }
 
     private fun debug(query: String) = OkHttpClient().newCall(

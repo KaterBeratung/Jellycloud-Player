@@ -268,8 +268,8 @@ fun ProfileButton(inTopBar: Boolean = false) {
     val account by model.account.collectAsState()
     val saved by model.savedAccounts.collectAsState()
     val notices by model.notifications.state.collectAsState()
-    // Offen oder zu gehoert zur Seite, nicht zu dieser Stelle im Aufbau: wechselt die Seite vom Laden zum Inhalt (Startseite, Mediathek), baut sie
-    // ihre Kopfzeile neu auf, und ein eben geoeffnetes Menue schloss sich sonst wieder (ausserhalb einer Seite, obere Leiste des TV: wie remember)
+    // Offen oder zu gehoert zur Seite, nicht zu dieser Stelle im Aufbau: baut eine Seite ihre Kopfzeile neu auf, bleibt ein eben geoeffnetes Menue
+    // offen (bis 1.2.42 schloss es sich, wenn die Startseite fertig lud; ausserhalb einer Seite, obere Leiste des TV: wie remember)
     var open by retained("profileMenu") { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val spoken = stringResource(R.string.profile_a11y, account?.displayName.orEmpty()) +

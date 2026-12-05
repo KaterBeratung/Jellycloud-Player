@@ -186,11 +186,6 @@ fun HomePage() {
     val layout = LocalLayout.current
     // Fernseher: das Banner fuellt den Bildschirm wie ein Tablet (die Leiste steht oben ueber ihm, unten schaut die erste Reihe hervor)
     val bannerHeight = HomeStore.bannerHeight(screenHeight - statusTop.value - TAB_BAR_HEIGHT - 24f, layout.isTablet || layout.isTV).dp
-    // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
-    val header: @Composable () -> Unit = {
-        if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
-        else PageHeader(stringResource(R.string.tab_home), trailing = { HomeHeaderTrailing() })
-    }
     // Flaechen oben (`GlowVeil`, wie homeBar in HomeView+iOS.swift): laeuft Inhalt unter die feste Kopfzeile, liegt hinter ihr die Flaeche der Seite;
     // in Ruhe ueber dem Banner bleibt sie weg. Der Glow darin und unter der Statusleiste erst, wenn das Banner ganz hinaus ist, mit 120 dp Vorlauf:
     // beim Zurueckscrollen ist er weg, bevor die Unterkante des Banners erscheint (Schein des Banners und Ambient Glow liegen nie uebereinander).
@@ -209,61 +204,89 @@ fun HomePage() {
         if (layout.isTV) entry.veil = Veil.NONE
         else snapshotFlow { bannerGone }.collect { entry.veil = if (it) Veil.GLOW else Veil.PLAIN }
     }
+    // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
+    val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
     Box(Modifier.fillMaxSize()) {
         // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage. Der Fernseher hat kein Banner (sein
         // Kopfbereich zeigt das Bild oben rechts): dort reichen beide Scheine so weit wie auf jeder Seite
         dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = if (layout.isTV) null else
             dev.jellycloud.player.core.Glow.homeReach(screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null,
                 dev.jellycloud.player.design.glowReachLimit()).dp)
-        when {
-            !store.hasLoaded && store.loadError == null -> Column(Modifier.fillMaxSize()) {
-                header()
-                PageStatus(PageState.Loading, Modifier.weight(1f))
-            }
-            store.loadError != null && store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                header()
-                PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
-            }
-            store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
-                header()
-                PageStatus(
-                    if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Home, stringResource(R.string.home_all_hidden_message),
-                        stringResource(R.string.home_customize)) { nav.push(Page.HomeRowsEditor) }
-                    else PageState.Empty(stringResource(R.string.home_empty), JcIcons.Film, stringResource(R.string.home_empty_message)),
-                    Modifier.weight(1f),
-                )
-            }
-            // Fernseher: Kopfbereich zum Titel mit dem Fokus statt des Banners, Reihen darunter (kein Ziehen zum Aktualisieren)
-            layout.isTV -> TvHome(store, list)
-            else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
-                LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    item("hero") {
-                        if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets)
-                        else Spacer(Modifier.height(if (layout.isTV) dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top else statusTop + 76.dp))
-                    }
-                    itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
-                    item("footer") {
-                        BottomBarSpace()
-                        // Solange die Kapsel "Auf diesem Geraet fortsetzen" zu sehen ist, bekommt das Ende der Seite ihren Platz
-                        if (handoffShown) Spacer(Modifier.height(HANDOFF_SPACE))
+        HeaderAbove(
+            overlap = content,
+            body = {
+                when {
+                    !store.hasLoaded && store.loadError == null -> PageStatus(PageState.Loading, Modifier.fillMaxSize())
+                    store.loadError != null && store.isEmptyPage ->
+                        PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload() }, Modifier.fillMaxSize())
+                    store.isEmptyPage -> PageStatus(
+                        if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Home, stringResource(R.string.home_all_hidden_message),
+                            stringResource(R.string.home_customize)) { nav.push(Page.HomeRowsEditor) }
+                        else PageState.Empty(stringResource(R.string.home_empty), JcIcons.Film, stringResource(R.string.home_empty_message)),
+                        Modifier.fillMaxSize(),
+                    )
+                    // Fernseher: Kopfbereich zum Titel mit dem Fokus statt des Banners, Reihen darunter (kein Ziehen zum Aktualisieren)
+                    layout.isTV -> TvHome(store, list)
+                    else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
+                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                            item("hero") {
+                                if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets)
+                                else Spacer(Modifier.height(statusTop + 76.dp))
+                            }
+                            itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
+                            item("footer") {
+                                BottomBarSpace()
+                                // Solange die Kapsel "Auf diesem Geraet fortsetzen" zu sehen ist, bekommt das Ende der Seite ihren Platz
+                                if (handoffShown) Spacer(Modifier.height(HANDOFF_SPACE))
+                            }
+                        }
                     }
                 }
-                // Kopfzeile bleibt oben stehen: auf dem Banner ohne eigene Flaeche, mit der Flaeche der Seite, sobald Inhalt unter sie laeuft (vorher
-                // liefen die Reihen sichtbar durch "Start" und das Profil). Hinter Titel und Profil deckend (die Apple-App hat dort ihre Glaskapsel),
-                // darunter laeuft sie auf 16 dp aus
-                var barHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-                Box(Modifier.fillMaxWidth().onSizeChanged { barHeight = it.height }) {
+            },
+            // Flaeche hinter der Kopfzeile, sobald Reihen unter sie laufen (vorher liefen sie sichtbar durch "Start" und das Profil); auf dem Banner ohne.
+            // Hinter Titel und Profil deckend (die Apple-App hat dort ihre Glaskapsel), darunter laeuft sie auf 16 dp aus
+            veil = {
+                if (content && !layout.isTV) {
+                    var veilHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
                     val shown by animateFloatAsState(if (underBar) 1f else 0f, Motion.fade(), label = "homeBar")
-                    val solid = if (barHeight > 0) (1f - with(density) { BAR_FADE.toPx() } / barHeight).coerceIn(0f, 1f) else 0.7f
-                    GlowVeil(Glow.Scope.HOME, bannerGone, Modifier.matchParentSize().graphicsLayer { alpha = shown }, 0f to 1f, solid to 1f, 1f to 0f)
-                    Column {
-                        header()
-                        Spacer(Modifier.height(BAR_FADE))
-                    }
+                    val solid = if (veilHeight > 0) (1f - with(density) { BAR_FADE.toPx() } / veilHeight).coerceIn(0f, 1f) else 0.7f
+                    GlowVeil(Glow.Scope.HOME, bannerGone, Modifier.onSizeChanged { veilHeight = it.height }.graphicsLayer { alpha = shown },
+                        0f to 1f, solid to 1f, 1f to 0f)
                 }
-            }
-        }
+            },
+            // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
+            header = {
+                if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
+                else PageHeader(stringResource(R.string.tab_home), trailing = { HomeHeaderTrailing() })
+            },
+        )
         HandoffCapsule { handoffShown = it }
+    }
+}
+
+/**
+ * Kopfzeile ueber dem Inhalt der Startseite, in jedem Zustand an derselben Stelle im Aufbau: kommt der Inhalt, waehrend ein Finger auf dem Profil liegt,
+ * bleibt es derselbe Knopf, und das Loslassen oeffnet das Menue (bis 1.2.53 baute die Seite die Kopfzeile beim Wechsel vom Laden zum Inhalt an anderer
+ * Stelle neu auf, und der Tipp ging verloren). `overlap`: der Inhalt beginnt oben und laeuft unter der Kopfzeile durch (Reihen), sonst steht er
+ * darunter (Laden, Fehler, leere Seite). `veil` liegt zwischen beiden und ist so hoch wie die Kopfzeile und [BAR_FADE].
+ */
+@Composable
+private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @Composable () -> Unit, header: @Composable () -> Unit) {
+    val fade = with(LocalDensity.current) { BAR_FADE.roundToPx() }
+    androidx.compose.ui.layout.Layout(listOf(body, veil, header), Modifier.fillMaxSize()) { (bodies, veils, headers), constraints ->
+        val free = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)
+        val heads = headers.map { it.measure(free) }
+        val top = heads.maxOfOrNull { it.height } ?: 0
+        val bodyTop = if (overlap) 0 else top
+        val bodyHeight = (constraints.maxHeight - bodyTop).coerceAtLeast(0)
+        val shown = bodies.map { it.measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, bodyHeight)) }
+        val veilHeight = (top + fade).coerceAtMost(constraints.maxHeight)
+        val veiled = veils.map { it.measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, veilHeight)) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            shown.forEach { it.place(0, bodyTop) }
+            veiled.forEach { it.place(0, 0) }
+            heads.forEach { it.place(0, 0) }
+        }
     }
 }
 
