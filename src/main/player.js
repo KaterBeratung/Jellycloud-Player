@@ -50,8 +50,10 @@ class PlayerController extends EventEmitter {
   /**
    * @param {{getClient:()=>import('./jellyfin').JellyfinClient|null, getSettings:()=>any, saveSettings:(patch:any)=>void, paths:{preload:string, playerHtml:string, icon?:string, resources:string, appRoot:string}, fake?:{exe:string, prefix:string[], env:object}|null, audioProbe?:import('./audio-output').AudioOutputProbe|null}} o
    */
-  constructor({ getClient, getSettings, saveSettings, getUi = null, getHostWindow = null, paths, fake = null, audioProbe = null, getLimits = null, refreshLimits = null, measureBandwidth = null }) {
+  constructor({ getClient, getSettings, saveSettings, getUi = null, getHostWindow = null, paths, fake = null, audioProbe = null, getLimits = null, refreshLimits = null, measureBandwidth = null, nowPlayingArt = null }) {
     super();
+    // Bild fuer „Laeuft gerade“ von Windows (src/main/now-playing-art.js): forItem(item) -> Datei oder null
+    this.nowPlayingArt = nowPlayingArt;
     // Heimnetz und Grenze des Servers (JellyfinClient.getStreamingLimits, gemerkt von der Rueckseite): zuletzt bekannter Stand und neue Pruefung (force)
     this.getLimits = getLimits;
     this.refreshLimits = refreshLimits;
@@ -770,6 +772,17 @@ class PlayerController extends EventEmitter {
     clearInterval(this.reportTimer);
     this.reportTimer = setInterval(() => this._report('TimeUpdate'), 10000);
     this._watchAudio(c);
+    this._attachArtwork(c);
+  }
+
+  /**
+   * Bild fuer „Laeuft gerade“ des Systems (Medienfenster von mpv, Apple-App 105.3): nach jedem Laden (auch beim Wechsel von Ton oder Qualitaet, dann
+   * ohne neues Bild) als Cover-Spur angehaengt, nicht ausgewaehlt. Ist inzwischen etwas anderes geladen, verfaellt es.
+   */
+  async _attachArtwork(c) {
+    const file = await this.nowPlayingArt?.forItem(c.item).catch(() => null);
+    if (!file || this.cur !== c || !this.mpv) return;
+    await this.mpv.command('video-add', file, 'auto', 'Jellycloud', '', 'yes').catch(() => {});
   }
 
   _onEndFile({ reason, error }) {

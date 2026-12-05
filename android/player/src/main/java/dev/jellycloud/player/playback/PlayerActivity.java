@@ -115,6 +115,15 @@ public class PlayerActivity extends AppCompatActivity {
     private ExoPlayer player;
     private PlayerView playerView;
     private FrameLayout root;
+    /** Alles ueber dem schwarzen Grund (Bild, Steuerung, Einblendungen): haengt beim Herunterwischen am Finger. */
+    private FrameLayout stage;
+    /** Runde Ecken des Bildes beim Herunterwischen. */
+    private PictureCorners corners;
+    /** Herunterwischen (PullClose): der Finger zieht gerade; Rest einer gefangenen Feder; die Feder zurueck; Schliessen per Wisch. */
+    private boolean pullActive;
+    private float pullCarry;
+    private android.animation.ValueAnimator settle;
+    private boolean pullClosing;
     /** Eigene Steuerung (Zurueck, Titel, Tags, Spuren, Abspielen, Zeitleiste, Gesten). */
     private PlayerControls controls;
     private CountdownButton skipButton;
@@ -130,6 +139,8 @@ public class PlayerActivity extends AppCompatActivity {
     private JellyfinReporter reporter;
     /** Steuerkanal waehrend der Wiedergabe (Plan P19): ein anderes Geraet desselben Kontos kann hier anhalten und dort weiterspielen. */
     private RemoteChannel channel;
+    /** „Laeuft gerade“ des Systems (Mediensitzung, auf Handy und Tablet mit Mitteilung), solange der Player offen ist. */
+    private NowPlaying nowPlaying;
     private PlayerTexts texts = PlayerTexts.of("de");
 
     // ---- fuer die ganze Sitzung (auch ueber mehrere Folgen) ----
@@ -222,6 +233,7 @@ public class PlayerActivity extends AppCompatActivity {
         finishing = true;
         handler.removeCallbacksAndMessages(null);
         if (channel != null) channel.close();
+        if (nowPlaying != null) nowPlaying.release();
         try {
             if (player != null) {
                 player.release();
@@ -256,6 +268,8 @@ public class PlayerActivity extends AppCompatActivity {
         format = validFormat(b.getString("videoFormat"));
         autoFillTolerance = b.getFloat("autoFillTolerance", 0.12f);
         tv = DeviceInfo.isTv(this);
+        // Fernseher: nur die Sitzung (keine Mitteilung); das Symbol der Statusleiste gibt die Huelle mit
+        nowPlaying = new NowPlaying(this, tv ? 0 : b.getInt("nowPlayingIcon", 0), texts, nowPlayingCommands);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -304,8 +318,9 @@ public class PlayerActivity extends AppCompatActivity {
         if (finishing || player == null) return;
         String url = b.getString("url", "");
         String newItem = b.getString("itemId", "");
+        boolean sameItem = newItem.equals(itemId);
         // Ueberspringen je Eintrag neu; dieselbe Folge neu geladen (Spur, Transcode) behaelt, was schon uebersprungen ist
-        if (!newItem.equals(itemId)) skip = new SkipRules();
+        if (!sameItem) skip = new SkipRules();
         else skip.dropCountdown();
         itemId = newItem;
         String method = b.getString("method", "DirectPlay");
@@ -334,6 +349,9 @@ public class PlayerActivity extends AppCompatActivity {
         String title = b.getString("title", "");
         String subtitle = b.getString("subtitle", "");
         controls.setTitle(title, subtitle);
+        // „Laeuft gerade“: Titel wie bei Apple (Folge: "S2 · E5 · Name" unter der Serie); das Bild erbittet der Player einmal je Eintrag
+        nowPlaying.setItem(itemId, b.getString("nowPlayingTitle", title), b.getString("nowPlayingArtist", subtitle), durationHint);
+        if (!sameItem) requestArtwork(itemId);
         controls.tagRow.setTags(b.getString("tags"));
         controls.setDurationHint(durationHint);
         controls.setNextAvailable(next != null);
@@ -376,6 +394,7 @@ public class PlayerActivity extends AppCompatActivity {
         controls.setActive(true);
         controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
         layoutPicture();
+        updateNowPlaying();
     }
 
     /**
@@ -438,6 +457,13 @@ public class PlayerActivity extends AppCompatActivity {
         public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
             // Wer im Abspann anhaelt, will nicht gleich in der naechsten Folge landen: der Countdown verschwindet und kommt erst am Ende wieder
             if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !ended && !loading && skip.paused()) hideCountdown();
+        }
+
+        @Override
+        public void onEvents(Player p, Player.Events events) {
+            // „Laeuft gerade“: einmal je Schub von Aenderungen (Abspielen, Pause, Puffern, Sprung, Tempo, Laenge)
+            if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TIMELINE_CHANGED)) updateNowPlaying();
         }
 
         @Override
@@ -1007,6 +1033,69 @@ public class PlayerActivity extends AppCompatActivity {
     // ---------- Steuerkanal ----------
 
     /** Befehl ueber den Steuerkanal (auf dem Hauptfaden). */
+    /** Springen (Knoepfe ±10 s, Doppeltippen, Zeitleiste des Systems): innerhalb der Laenge, nicht beim Laden. */
+    private void seekTo(long positionMs) {
+        if (player == null || loading || finishing) return;
+        long dur = player.getDuration();
+        long to = Math.max(0L, positionMs);
+        if (dur != C.TIME_UNSET && dur > 0) to = Math.min(to, dur);
+        player.seekTo(to);
+    }
+
+    private void seekBy(long deltaMs) {
+        if (player != null) seekTo(player.getCurrentPosition() + deltaMs);
+    }
+
+    /** Abspielen/Pause; am Ende beginnt Abspielen von vorn. */
+    private void togglePlay() {
+        if (player == null || loading || finishing) return;
+        if (player.getPlaybackState() == Player.STATE_ENDED) {
+            player.seekTo(0L);
+            player.play();
+        } else if (player.getPlayWhenReady()) player.pause();
+        else player.play();
+    }
+
+    /** Befehle aus „Laeuft gerade“ des Systems (Schnelleinstellungen, Sperrbildschirm, Kopfhoerer) wie die eigenen Knoepfe. */
+    private final NowPlaying.Commands nowPlayingCommands = new NowPlaying.Commands() {
+        @Override
+        public void play() {
+            if (player != null && !player.getPlayWhenReady()) togglePlay();
+        }
+
+        @Override
+        public void pause() {
+            if (player != null && player.getPlayWhenReady()) player.pause();
+        }
+
+        @Override
+        public void seekTo(long positionMs) {
+            PlayerActivity.this.seekTo(positionMs);
+        }
+
+        @Override
+        public void seekBy(long deltaMs) {
+            PlayerActivity.this.seekBy(deltaMs);
+        }
+    };
+
+    /** Stand der Wiedergabe an „Laeuft gerade“ (bei jeder Aenderung; die Stelle rechnet das System selbst weiter). */
+    private void updateNowPlaying() {
+        if (nowPlaying == null || player == null || finishing) return;
+        long d = player.getDuration();
+        nowPlaying.setPlayback(player.getPlayWhenReady(), player.isPlaying(), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
+            player.getPlaybackParameters().speed);
+    }
+
+    /** Bild fuer „Laeuft gerade“ bei der Huelle erbitten; es gilt nur, wenn dann noch derselbe Eintrag spielt. */
+    private void requestArtwork(String id) {
+        PlayerHost h = host;
+        if (h == null || nowPlaying == null) return;
+        h.artwork(id, bitmap -> {
+            if (!finishing && nowPlaying != null) nowPlaying.setArtwork(id, bitmap);
+        });
+    }
+
     private void onRemoteCommand(String command) {
         if (finishing || player == null) return;
         switch (command) {
@@ -1034,10 +1123,16 @@ public class PlayerActivity extends AppCompatActivity {
     private void buildViews() {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
+        // Alles ueber dem schwarzen Grund liegt auf einer Buehne: beim Herunterwischen (PullClose) haengt sie als Ganzes am Finger, der Grund bleibt stehen
+        stage = new FrameLayout(this);
+        root.addView(stage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         playerView = new PlayerView(this);
         playerView.setUseController(false); // Steuerung: PlayerControls
         playerView.setShutterBackgroundColor(Color.BLACK);
-        root.addView(playerView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
+        stage.addView(playerView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
+        corners = new PictureCorners(this);
+        corners.setVideo(playerView.getVideoSurfaceView());
+        stage.addView(corners, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         controls = new PlayerControls(this, texts, new PlayerControls.Host() {
             @Override
@@ -1088,21 +1183,12 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onSeekBy(long deltaMs) {
-                if (player == null || loading || finishing) return;
-                long dur = player.getDuration();
-                long to = Math.max(0L, player.getCurrentPosition() + deltaMs);
-                if (dur != C.TIME_UNSET && dur > 0) to = Math.min(to, dur);
-                player.seekTo(to);
+                seekBy(deltaMs);
             }
 
             @Override
             public void onTogglePlay() {
-                if (player == null || loading || finishing) return;
-                if (player.getPlaybackState() == Player.STATE_ENDED) {
-                    player.seekTo(0L);
-                    player.play();
-                } else if (player.getPlayWhenReady()) player.pause();
-                else player.play();
+                togglePlay();
             }
 
             @Override
@@ -1114,16 +1200,40 @@ public class PlayerActivity extends AppCompatActivity {
                 SubtitleView sv = playerView.getSubtitleView();
                 if (sv != null) sv.animate().translationY(shown ? -lift * 0.6f : 0f).setDuration(220).start();
             }
+
+            @Override
+            public boolean canPull() {
+                // Nur mit Touch (kein Fernseher), nicht beim Laden, ueber "Naechste Folge", mit offenem Menue oder beim Schliessen
+                return !tv && !finishing && !loading && !countdownOn && !menu.isOpen();
+            }
+
+            @Override
+            public void onPull(float pullPx) {
+                if (!pullActive) {
+                    // Faengt der Finger den Player beim Zurueckfedern, geht es von dort weiter (kein Sprung)
+                    pullActive = true;
+                    pullCarry = settle != null ? pullPx() : 0f;
+                    if (settle != null) settle.cancel();
+                }
+                pullTo(pullCarry + pullPx);
+            }
+
+            @Override
+            public void onPullEnd(boolean closes, float velocityPx) {
+                pullActive = false;
+                if (closes && !finishing) closeFromPull();
+                else settlePull(velocityPx);
+            }
         });
         controls.setAccent(accent);
-        root.addView(controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stage.addView(controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         menu = new GlassMenu(this);
 
         skipButton = new CountdownButton(this, false);
         skipButton.setText(texts.skipIntro);
         skipButton.setVisibility(View.GONE);
         skipButton.setOnClickListener(v -> onSkipPressed());
-        root.addView(skipButton, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END));
+        stage.addView(skipButton, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END));
 
         notice = new TextView(this);
         notice.setTextColor(Color.WHITE);
@@ -1136,7 +1246,7 @@ public class PlayerActivity extends AppCompatActivity {
         nb.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         notice.setBackground(nb);
         notice.setVisibility(View.GONE);
-        root.addView(notice, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        stage.addView(notice, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         upnext = new UpNextView(this);
         upnext.play.setOnClickListener(v -> {
@@ -1147,12 +1257,12 @@ public class PlayerActivity extends AppCompatActivity {
         upnext.hide.setOnClickListener(v -> {
             if (countdownOn && !loading) onCountdownCancel();
         });
-        root.addView(upnext, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stage.addView(upnext, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         spinner = new ProgressBar(this);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.WHITE));
         spinner.setVisibility(View.GONE);
-        root.addView(spinner, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
+        stage.addView(spinner, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
 
         // Kerbe und Systemleisten: Steuerung und Knoepfe ruecken darunter weg
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -1172,6 +1282,65 @@ public class PlayerActivity extends AppCompatActivity {
             if (r - l != or - ol || b - t != ob - ot) handler.post(this::layoutPicture);
         });
         setContentView(root);
+    }
+
+    // ---------- Herunterwischen (PullClose) ----------
+
+    /** So weit (px) haengt der Player unter seiner Ruhelage. */
+    private float pullPx() {
+        return stage == null ? 0f : stage.getTranslationY();
+    }
+
+    /** Lage beim Ziehen: eins zu eins mit dem Finger, etwas kleiner (um die Mitte), runde Ecken, die Steuerung blendet aus. */
+    private void pullTo(float px) {
+        float p = Math.max(0f, px);
+        float density = getResources().getDisplayMetrics().density;
+        float s = PullClose.scale(p / density);
+        stage.setTranslationY(p);
+        stage.setScaleX(s);
+        stage.setScaleY(s);
+        controls.setAlpha(PullClose.controlsOpacity(p / density));
+        corners.setRadius(PullClose.cornerRadius(p / density) * density);
+    }
+
+    /** Zurueck in die Ruhelage, mit dem Tempo des Fingers als Anfangstempo (keine Naht zwischen Ziehen und Federn). */
+    private void settlePull(float velocityPx) {
+        float from = pullPx();
+        if (settle != null) settle.cancel();
+        if (from <= 0f) {
+            pullTo(0f);
+            return;
+        }
+        float start = PullClose.springVelocity(from, velocityPx);
+        // Feste Zeitachse von 0,6 s (danach steht die Feder); die Animationsdauer des Systems (Bewegung reduzieren) verkuerzt sie mit
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        a.setDuration(600);
+        a.setInterpolator(new android.view.animation.LinearInterpolator());
+        a.addUpdateListener(v -> pullTo(from * PullClose.settleRemaining(v.getAnimatedFraction() * 0.6f, start)));
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (settle == animation) settle = null;
+                if (!cancelled) pullTo(0f);
+            }
+        });
+        settle = a;
+        a.start();
+    }
+
+    /** Herunterwischen schliesst: der Player bleibt, wo der Finger ihn losgelassen hat, das Fenster gleitet von dort nach unten hinaus. */
+    private void closeFromPull() {
+        if (finishing) return;
+        if (settle != null) settle.cancel();
+        pullClosing = true;
+        close();
     }
 
     /** Tasten: Zurueck schliesst zuerst ein offenes Menue (onBack), Medientasten und Pfeile gehen an die Steuerung. */
@@ -1309,10 +1478,14 @@ public class PlayerActivity extends AppCompatActivity {
         snapshot();
         finishing = true;
         handler.removeCallbacksAndMessages(null);
+        if (settle != null) settle.cancel();
         dismissDialog();
         if (!loading && reporter != null && (reportedStart || errorText == null)) reporter.stop(lastPos, errorText != null);
         if (channel != null) channel.close(); // nicht mehr steuerbar: Kanal zu, Steuerung abgemeldet
+        if (nowPlaying != null) nowPlaying.release(); // „Laeuft gerade“ und Mitteilung weg
         if (player != null) {
+            // Per Wisch geschlossen: das letzte Bild bleibt stehen, waehrend das Fenster hinausgleitet (keine schwarze Blende davor)
+            if (pullClosing) playerView.setShutterBackgroundColor(Color.TRANSPARENT);
             playerView.setPlayer(null);
             player.release();
             player = null;
@@ -1320,7 +1493,15 @@ public class PlayerActivity extends AppCompatActivity {
         upnext.release();
         controls.release();
         notifyFinished(lastPos, lastDur, ended, errorText, errorKind);
+        if (pullClosing) finishSlidingOut();
+        else finish();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void finishSlidingOut() {
+        if (android.os.Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, R.anim.jc_player_pull_out);
         finish();
+        if (android.os.Build.VERSION.SDK_INT < 34) overridePendingTransition(0, R.anim.jc_player_pull_out);
     }
 
     /**
@@ -1332,6 +1513,8 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         if (player == null || finishing) return;
+        // „Laeuft gerade“ bietet ab jetzt kein Abspielen an (ein Tippen darauf holt die App zurueck)
+        if (nowPlaying != null) nowPlaying.setVisible(false);
         player.pause();
         snapshot();
         if (reportedStart && !loading) reporter.progress(lastPos, true);
@@ -1351,6 +1534,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (nowPlaying != null && !finishing) nowPlaying.setVisible(true);
         if (leftAt < 0) return;
         long away = SystemClock.elapsedRealtime() - leftAt;
         leftAt = -1L;
@@ -1370,6 +1554,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (settle != null) settle.cancel();
         if (!finishing) {
             snapshot();
             finishing = true;
@@ -1381,6 +1566,7 @@ public class PlayerActivity extends AppCompatActivity {
             notifyFinished(lastPos, lastDur, ended, null, null);
         }
         if (channel != null) channel.close();
+        if (nowPlaying != null) nowPlaying.release();
         dismissDialog();
         if (upnext != null) upnext.release();
         if (open.get() == this) open.clear();

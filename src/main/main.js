@@ -14,6 +14,7 @@ const { createBackend } = require('../shared/backend');
 const { Updater } = require('./updater');
 const { ImageCache } = require('./image-cache');
 const { trimLogo } = require('./alpha-bounds');
+const { createNowPlayingArt } = require('./now-playing-art');
 const { DiscordPresence, createPosterResolver } = require('./discord-presence');
 const { pipePath: discordPipePath } = require('./discord-ipc');
 const { SystemNotifier } = require('./system-notify');
@@ -180,6 +181,31 @@ async function fetchImage(target, tmdb) {
   return { buf, type };
 }
 
+/** Aus dem Bildspeicher oder geholt; laufende Abrufe derselben Adresse werden geteilt. */
+function cachedImage(target, tmdb) {
+  const hit = imageCache.get(target);
+  if (hit) return Promise.resolve(hit);
+  let run = imageFetches.get(target);
+  if (!run) {
+    run = fetchImage(target, tmdb).finally(() => imageFetches.delete(target));
+    imageFetches.set(target, run);
+  }
+  return run;
+}
+
+/** Ein Bild des Servers ueber seine jellycloud://-Adresse, fuer den Hauptprozess selbst (Bild fuer „Laeuft gerade“): { buf, type } oder null. */
+async function loadImage(address) {
+  let target = null;
+  try {
+    target = resolveImageTarget(new URL(address));
+  } catch {
+    return null;
+  }
+  if (!target || !backend.client) return null;
+  const r = await cachedImage(target, false).catch(() => null);
+  return r?.buf ? r : null;
+}
+
 const imageReply = ({ buf, type }) => new Response(buf, { headers: { 'content-type': type, 'cache-control': 'public, max-age=86400' } });
 
 function registerImageProtocol() {
@@ -196,15 +222,8 @@ function registerImageProtocol() {
       return new Response(null, { status: 400 }); // kaputte Adresse (etwa eine abgeschnittene Prozent-Kodierung)
     }
     if (!target) return new Response(null, { status: 400 });
-    const hit = imageCache.get(target);
-    if (hit) return imageReply(hit);
     try {
-      let run = imageFetches.get(target);
-      if (!run) {
-        run = fetchImage(target, tmdb).finally(() => imageFetches.delete(target));
-        imageFetches.set(target, run);
-      }
-      const r = await run;
+      const r = await cachedImage(target, tmdb);
       return r.buf ? imageReply(r) : new Response(null, { status: r.status });
     } catch {
       return new Response(null, { status: 502 });
@@ -615,7 +634,9 @@ async function startUp() {
       logs: path.join(app.getPath('userData'), 'logs') // Wiedergabe-Protokoll (src/main/playback-log.js)
     },
     fake,
-    audioProbe: fake ? null : audioProbe
+    audioProbe: fake ? null : audioProbe,
+    // Bild fuer „Laeuft gerade“ von Windows (Logo auf Schwarz, sonst Plakat; src/main/now-playing-art.js)
+    nowPlayingArt: createNowPlayingArt({ loadImage, nativeImage, dir: path.join(app.getPath('userData'), 'now-playing') })
   });
   setImmediate(() => player.log.prune()); // Protokolle jenseits der Aufbewahrungsfrist, nicht im Weg des Starts
   player.on('active', (on) => {

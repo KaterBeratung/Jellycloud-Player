@@ -3,11 +3,14 @@ package dev.jellycloud.player.app
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import dev.jellycloud.player.R
 import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.DeviceProfile
 import dev.jellycloud.player.core.JellyJson
@@ -34,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.function.Consumer
 
 /**
  * Wiedergabe ueber den gemeinsamen Player (android/player; Vorlage: play() in mobile/host-capacitor.js, PlayerModel der Apple-App). Der Player
@@ -97,6 +101,8 @@ object PlaybackHost : PlayerHost {
                 putString("videoFormat", PlaybackRules.videoFormat(prefs.videoFormat))
                 putFloat("autoFillTolerance", PlaybackRules.AUTO_FILL_TOLERANCE)
                 putLong("startMs", request.startTicks?.let { it / 10_000 } ?: if (request.fromStart) 0L else (item.userData?.playbackPositionTicks ?: 0L) / 10_000)
+                // „Laeuft gerade“ des Systems: Symbol der Mitteilung in der Statusleiste (die Wolke wie bei den Mitteilungen zu Anfragen)
+                putInt("nowPlayingIcon", R.drawable.ic_stat_notify)
             }
             activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtras(session))
         } catch (e: Exception) {
@@ -271,6 +277,8 @@ object PlaybackHost : PlayerHost {
         putString("itemId", item.id)
         putString("title", item.name.orEmpty())
         putString("subtitle", PlaybackRules.subtitleLine(item))
+        putString("nowPlayingTitle", PlaybackRules.nowPlayingTitle(item))
+        putString("nowPlayingArtist", PlaybackRules.nowPlayingArtist(item))
         putString("url", r.url)
         putString("method", plan.method)
         putBoolean("hls", r.hls)
@@ -296,6 +304,26 @@ object PlaybackHost : PlayerHost {
         putString("versions", PlaybackRules.versionsJson(item, r.mediaSourceId))
         // Scheitert der Decoder, darf der Player einmal um Transcode bitten (bleibt dabei offen)
         putBoolean("canTranscode", !plan.forced && plan.allowTranscode)
+    }
+
+    /**
+     * Bild fuer „Laeuft gerade“ (`NowPlayingArtwork`): nur fuer den Eintrag des laufenden Plans, ueber den Bildlader der App (Logo zugeschnitten, aus
+     * ihrem Zwischenspeicher). Kommt die Antwort, wenn die Wiedergabe schon zu ist, verfaellt sie.
+     */
+    override fun artwork(itemId: String, done: Consumer<Bitmap?>) {
+        val run = active ?: return done.accept(null)
+        val item = run.plan?.item?.takeIf { it.id == itemId } ?: return done.accept(null)
+        val art = Artwork(run.client.baseUrl)
+        scope.launch {
+            val image = try {
+                NowPlayingArtwork.load(run.app, art.logo(item, NowPlayingArtwork.SIDE)?.url, art.poster(item, NowPlayingArtwork.SIDE)?.url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (run === active) done.accept(image)
+        }
     }
 
     override fun finished(positionMs: Long, durationMs: Long, ended: Boolean, error: String?, errorKind: String?) {

@@ -24,6 +24,15 @@ public interface PlayerHost {
         return false;
     }
 
+    /**
+     * Bild fuer „Laeuft gerade“ des Systems zu diesem Eintrag (Apple: NowPlayingArtwork, Build 105): das Logo mittig auf einem schwarzen Quadrat, ohne
+     * Logo das Plakat. Die Antwort kommt spaeter auf dem Hauptfaden, mit null, wenn es keins gibt; der Player nimmt sie nur fuer den Eintrag, der dann noch
+     * spielt. Ohne diese Methode (Capacitor-App) zeigt das System nur Titel und Stelle.
+     */
+    default void artwork(String itemId, java.util.function.Consumer<android.graphics.Bitmap> done) {
+        done.accept(null);
+    }
+
     /** Der Player ist zu (Fehlertext und errorKind nur nach einem Fehler, sonst null). */
     void finished(long positionMs, long durationMs, boolean ended, String error, String errorKind);
 }

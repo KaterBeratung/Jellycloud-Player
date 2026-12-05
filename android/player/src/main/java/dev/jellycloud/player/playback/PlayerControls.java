@@ -68,6 +68,15 @@ final class PlayerControls extends FrameLayout {
 
         /** Die Steuerung erscheint oder verschwindet (Knopf "Intro ueberspringen", Meldung und Untertitel ruecken mit). */
         void onChromeChanged(boolean shown);
+
+        /** Herunterwischen (PullClose) darf beginnen: Handy oder Tablet, kein Menue offen, nicht beim Schliessen. */
+        boolean canPull();
+
+        /** Der Player haengt so weit (px) unter seiner Ruhelage. */
+        void onPull(float pullPx);
+
+        /** Losgelassen: schliessen oder mit dem Tempo des Fingers (px/s, nach unten positiv) zurueckfedern. */
+        void onPullEnd(boolean closes, float velocityPx);
     }
 
     private static final long HIDE_MS = 3500L;
@@ -550,6 +559,12 @@ final class PlayerControls extends FrameLayout {
             hideNow();
             rewindFeedback.clear();
             forwardFeedback.clear();
+            // Ein laufender Wisch bekommt kein Loslassen mehr (Laden, "Naechste Folge"): der Player federt zurueck
+            if (pulling) {
+                pulling = false;
+                host.onPullEnd(false, 0f);
+            }
+            pullDecided = true;
         }
         updatePlayState();
     }
@@ -666,13 +681,96 @@ final class PlayerControls extends FrameLayout {
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         // Ausgeblendet (auch waehrend des Ausblendens) bekommt kein Knopf den Druck: Tippen blendet ein, Doppeltippen spult
         if (!shown) return true;
-        return false;
+        // Eingeblendet: ein Wisch nach unten, der auf einem Knopf beginnt, gehoert dem Wisch (wie bei Apple); der Knopf bekommt dann CANCEL
+        return trackPull(ev);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
+        if (trackPull(ev)) return true;
         gestures.onTouchEvent(ev);
         return true;
+    }
+
+    // ---------- Herunterwischen (PullClose) ----------
+
+    private boolean pullDecided;
+    private boolean pulling;
+    private float pullDownX;
+    private float pullDownY;
+    private float pullStartY;
+    private long pullDownTime = -1L;
+    private android.view.VelocityTracker pullVelocity;
+
+    /**
+     * Verfolgt einen Wisch nach unten auf der Steuerung, auch wenn er auf einem Knopf beginnt (onInterceptTouchEvent); die Zeitleiste behaelt ihren
+     * Finger (sie verbietet das Abfangen). Gemessen am Bildschirm (getRawY), nicht an der Ansicht: die haengt beim Ziehen selbst am Finger. Wahr, solange
+     * der Wisch den Finger hat; Tippen, Doppeltippen und Knoepfe bekommen ihn dann nicht mehr.
+     */
+    private boolean trackPull(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                // Derselbe Druck kommt erst ueber onInterceptTouchEvent und, wenn kein Knopf ihn nimmt, noch einmal ueber onTouchEvent
+                if (ev.getDownTime() == pullDownTime) return false;
+                pullDownTime = ev.getDownTime();
+                pullDecided = false;
+                pulling = false;
+                pullDownX = ev.getRawX();
+                pullDownY = ev.getRawY();
+                if (pullVelocity != null) pullVelocity.clear();
+                else pullVelocity = android.view.VelocityTracker.obtain();
+                addPullMovement(ev);
+                return false;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                // Ein zweiter Finger vor der Entscheidung: kein Wisch
+                if (!pullDecided) pullDecided = true;
+                return pulling;
+            case MotionEvent.ACTION_MOVE: {
+                addPullMovement(ev);
+                if (!pullDecided) {
+                    float dx = ev.getRawX() - pullDownX;
+                    float dy = ev.getRawY() - pullDownY;
+                    if (Math.hypot(dx, dy) < PullClose.MINIMUM_DISTANCE * d) return false;
+                    pullDecided = true;
+                    pulling = PullClose.begins(dx, dy) && host.canPull();
+                    if (!pulling) return false;
+                    // Gezaehlt wird ab hier, damit nichts springt; Tippen und Doppeltippen verfallen
+                    pullStartY = ev.getRawY();
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    gestures.onTouchEvent(cancel);
+                    cancel.recycle();
+                    handler.removeCallbacks(hideLater);
+                }
+                if (!pulling) return false;
+                host.onPull(Math.max(0f, ev.getRawY() - pullStartY));
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (!pulling) return false;
+                pulling = false;
+                boolean up = ev.getActionMasked() == MotionEvent.ACTION_UP;
+                addPullMovement(ev);
+                pullVelocity.computeCurrentVelocity(1000);
+                float velocityPx = up ? pullVelocity.getYVelocity() : 0f;
+                float travelled = ev.getRawY() - pullStartY;
+                host.onPullEnd(up && PullClose.closes(travelled / d, velocityPx / d), velocityPx);
+                if (shown) poke();
+                return true;
+            }
+            default:
+                return pulling;
+        }
+    }
+
+    /** Bewegung in Bildschirmkoordinaten fuer das Tempo (die Ansicht selbst bewegt sich mit). */
+    private void addPullMovement(MotionEvent ev) {
+        if (pullVelocity == null) return;
+        MotionEvent raw = MotionEvent.obtain(ev);
+        raw.setLocation(ev.getRawX(), ev.getRawY());
+        pullVelocity.addMovement(raw);
+        raw.recycle();
     }
 
     @Override
@@ -766,6 +864,11 @@ final class PlayerControls extends FrameLayout {
         handler.removeCallbacksAndMessages(null);
         if (player != null) player.removeListener(playerListener);
         player = null;
+        pulling = false;
+        if (pullVelocity != null) {
+            pullVelocity.recycle();
+            pullVelocity = null;
+        }
     }
 
     /** Rueckmeldung beim Spulen per Doppeltippen: Glaskreis mit Pfeil und der Summe der Sprunge ("20 s"), blendet nach kurzer Zeit aus. */

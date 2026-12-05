@@ -454,6 +454,12 @@ object PlaybackRules {
         if (item.parentIndexNumber != null && item.indexNumber != null) "S${item.parentIndexNumber}:E${item.indexNumber}" else null,
     ).joinToString(" · ")
 
+    /** Titel in „Laeuft gerade“ des Systems (Apple: updateNowPlaying): bei einer Folge "S2 · E5 · Name", sonst der Name. */
+    fun nowPlayingTitle(item: BaseItem): String = if (item.isEpisode) Format.episodeLabel(item) else item.name.orEmpty()
+
+    /** Zeile darunter: bei einer Folge die Serie, sonst der Name der App. */
+    fun nowPlayingArtist(item: BaseItem): String = if (item.isEpisode) item.seriesName.orEmpty() else "Jellycloud"
+
     /** Akzentfarbe fuer Schrift auf dem dunklen Grund des Players. */
     fun accentOnDark(hex: String?): String = hex(Accent.resolve(hex, 0x07080c).fg)
 }

@@ -28,6 +28,8 @@ final class PlayerTexts {
     final String timeline;
     final String parts;
     final String version;
+    /** Name der Mitteilungskategorie fuer „Laeuft gerade“ (Einstellungen des Systems). */
+    final String playback;
     private final String track;
     private final String seconds;
     private final String skipped;
@@ -62,6 +64,7 @@ final class PlayerTexts {
         timeline = de ? "Zeitleiste" : "Timeline";
         parts = de ? "Teile" : "Parts";
         version = "Version";
+        playback = de ? "Wiedergabe" : "Playback";
         track = de ? "Spur %d" : "Track %d";
         seconds = "%d s";
         skipped = de ? "%s übersprungen" : "%s skipped";
