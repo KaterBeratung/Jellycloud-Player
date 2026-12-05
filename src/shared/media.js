@@ -268,5 +268,112 @@
     return null;
   }
 
-  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, LANG_ALIASES: LANG_ALIASES };
+  // ----- Bezeichnung einer Ton- oder Untertitelspur (Apple TrackLabel in Format.swift, Android core/TrackLabel): die Sprache in der Sprache der
+  // Oberflaeche ("Englisch"), sonst ein brauchbarer Titel, sonst "Ton 1"; dahinter Format, Kanaele und Besonderheiten. Der Text des Servers
+  // (DisplayTitle "English - AAC - Stereo") ist immer englisch und wiederholt, was dahinter ohnehin steht. `lang`: Sprache der Oberflaeche. -----
+  var TRACK_WORDS = {
+    de: { channels: ' Kanäle', forced: 'Erzwungen', external: 'Extern', image: 'Bild', standard: 'Standard' },
+    en: { channels: ' channels', forced: 'Forced', external: 'External', image: 'Image', standard: 'Default' }
+  };
+  var CODEC_NAMES = {
+    ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus', truehd: 'Dolby TrueHD', dts: 'DTS', aac: 'AAC', flac: 'FLAC', opus: 'Opus', mp3: 'MP3',
+    subrip: 'SRT', srt: 'SRT', ass: 'ASS', ssa: 'ASS', webvtt: 'WebVTT', vtt: 'WebVTT', mov_text: 'Text', pgssub: 'PGS', hdmv_pgs_subtitle: 'PGS',
+    dvdsub: 'DVD', dvd_subtitle: 'DVD'
+  };
+  var TRACK_JUNK = ['handler', 'gpac', 'mainconcept', 'lavf', 'mediainfo']; // Namen von Programmen, die beim Erzeugen der Datei einen Titel eintragen
+
+  function uiLang(lang) {
+    return String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de';
+  }
+
+  function languageIn(two, lang) {
+    try {
+      return new Intl.DisplayNames([lang], { type: 'language' }).of(two) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** Die Sprache einer Spur ausgeschrieben ("Englisch"); null, wenn der Code unbekannt ist. */
+  function trackLanguage(t, lang) {
+    var two = langCode(t && t.Language);
+    if (two.length !== 2) return null;
+    var shown = uiLang(lang);
+    var name = languageIn(two, shown);
+    if (!name || name.toLowerCase() === two) return null;
+    return name.charAt(0).toLocaleUpperCase(shown) + name.slice(1);
+  }
+
+  /** Der Titel einer Spur, wenn er etwas sagt (nicht "SoundHandler", "GPAC ISO Audio Handler"). */
+  function usefulTitle(t) {
+    var title = String((t && t.Title) || '').trim();
+    if (!title) return null;
+    var low = title.toLowerCase();
+    return TRACK_JUNK.some(function (j) { return low.indexOf(j) >= 0; }) ? null : title;
+  }
+
+  function sameText(list, text) {
+    var low = String(text).toLowerCase();
+    return list.some(function (x) { return String(x).toLowerCase() === low; });
+  }
+
+  /** Kurzangaben einer Spur: Format, Kanaele, Atmos; bei Untertiteln Erzwungen, SDH, Extern, Bild; Standard; ein Titel, der mehr als die Sprache sagt. */
+  /** Format einer Spur, wie man es kennt ("subrip" -> "SRT", "eac3" -> "Dolby Digital Plus"); null ohne Angabe. */
+  function codecName(codec) {
+    var c = String(codec || '').toLowerCase();
+    return c ? CODEC_NAMES[c] || c.toUpperCase() : null;
+  }
+
+  function trackDetails(t, lang) {
+    var w = TRACK_WORDS[uiLang(lang)];
+    var out = [];
+    var c = codecName(t.Codec);
+    if (c) out.push(c);
+    if (t.Type === 'Audio') {
+      var n = t.Channels;
+      if (n === 1) out.push('Mono');
+      else if (n === 2) out.push('Stereo');
+      else if (n === 6) out.push('5.1');
+      else if (n === 8) out.push('7.1');
+      else if (n) out.push(n + w.channels);
+      if (/atmos/i.test(String(t.AudioSpatialFormat || ''))) out.push('Atmos');
+    } else {
+      if (t.IsForced) out.push(w.forced);
+      if (t.IsHearingImpaired) out.push('SDH');
+      if (t.IsExternal) out.push(w.external);
+      if (t.DeliveryMethod === 'Encode' || t.IsTextSubtitleStream === false) out.push(w.image);
+    }
+    if (t.IsDefault) out.push(w.standard);
+    var extra = usefulTitle(t);
+    if (extra && trackLanguage(t, lang)) {
+      var two = langCode(t.Language);
+      var names = [String(t.Language || '').toLowerCase(), languageIn(two, 'de'), languageIn(two, 'en')];
+      if (!sameText(names, extra) && !sameText(out, extra)) out.push(extra);
+    }
+    return out;
+  }
+
+  /** Hauptzeile einer Spur: die Sprache, sonst ihr Titel, sonst "Ton 1" (gezaehlt unter `among`, den Spuren dieser Art). */
+  function trackName(t, kind, among, lang) {
+    var l = trackLanguage(t, lang);
+    if (l) return l;
+    var title = usefulTitle(t);
+    if (title) return title;
+    var list = among || [];
+    for (var i = 0; i < list.length; i++) if (list[i].Index === t.Index) return kind + ' ' + (i + 1);
+    return kind + ' ' + t.Index;
+  }
+
+  var trackLabel = {
+    language: trackLanguage,
+    codec: codecName,
+    details: trackDetails,
+    name: trackName,
+    /** Eine Zeile mit zwei Angaben ("Deutsch · Dolby Digital Plus · 5.1"). */
+    menuTitle: function (t, kind, among, lang) { return [trackName(t, kind, among, lang)].concat(trackDetails(t, lang).slice(0, 2)).join(' · '); },
+    /** Kurz, als Wert neben "Ton" oder "Untertitel" ("Englisch · Dolby TrueHD"). */
+    fieldTitle: function (t, kind, among, lang) { return [trackName(t, kind, among, lang)].concat(trackDetails(t, lang).slice(0, 1)).join(' · '); }
+  };
+
+  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, trackLabel: trackLabel, LANG_ALIASES: LANG_ALIASES };
 });

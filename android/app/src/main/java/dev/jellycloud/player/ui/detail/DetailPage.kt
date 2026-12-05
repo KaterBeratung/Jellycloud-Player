@@ -431,11 +431,17 @@ private fun HeadMeta(shown: BaseItem, store: DetailStore, leading: Boolean) {
         } else {
             Column(horizontalAlignment = if (leading) Alignment.Start else Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(buildAnnotatedString { withLink(link) { append(series) } }, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (line.isNotEmpty()) Text(line, style = style, color = muted, textAlign = if (leading) TextAlign.Start else TextAlign.Center)
+                if (line.isNotEmpty()) Text(wrappingLine(parts), style = style, color = muted, textAlign = if (leading) TextAlign.Start else TextAlign.Center)
             }
         }
     }
 }
+
+/**
+ * Angabenzeile, die umbrechen muss (grosse Schrift, schmale Spalte): nur nach einem Punkt, nie innerhalb einer Angabe ("1 Std. 30 Min.", "★ 6.3"
+ * stand sonst als "★" am Zeilenende und "6.3" allein darunter) und nie vor dem Punkt (eine Zeile beginnt nicht mit "·").
+ */
+private fun wrappingLine(parts: List<String>): String = parts.joinToString(" · ") { it.replace(' ', ' ') }
 
 /**
  * Einzeilige Angabenzeile mit den Genres vorn (Apple `HeadMetaLine`): bis zu zwei Genres (Tablet drei), passen nicht alle, eins weniger, zuletzt
@@ -454,7 +460,7 @@ internal fun FittedMetaLine(genres: List<String>, parts: List<String>, leading: 
         val single = (most downTo 0).map { n -> (names.take(n) + parts).joinToString(" · ") }
             .firstOrNull { it.isNotEmpty() && measurer.measure(it, style, softWrap = false, maxLines = 1).size.width <= max }
         if (single != null) Text(single, style = style, color = muted, maxLines = 1, softWrap = false)
-        else Text(parts.ifEmpty { names.take(1) }.joinToString(" · "), style = style, color = muted, textAlign = if (leading) TextAlign.Start else TextAlign.Center)
+        else Text(wrappingLine(parts.ifEmpty { names.take(1) }), style = style, color = muted, textAlign = if (leading) TextAlign.Start else TextAlign.Center)
     }
 }
 

@@ -24,15 +24,7 @@ const DetailFacts = window.JCDetailFacts; // Informationsblock (src/shared/detai
 const Links = window.JCExternalLinks; // Links zu IMDb und TMDB (src/shared/external-links.js)
 const MovieParts = window.JCMovieParts; // Filme aus mehreren Dateien (src/shared/movie-parts.js)
 
-function streamLabel(s) {
-  const parts = [];
-  const lang = langName(s.Language);
-  if (s.DisplayTitle) return s.DisplayTitle;
-  if (lang) parts.push(lang);
-  if (s.Codec) parts.push(String(s.Codec).toUpperCase());
-  if (s.Channels) parts.push(`${s.Channels}ch`);
-  return parts.join(' · ') || `#${s.Index}`;
-}
+const Track = Media.trackLabel; // Spurbezeichnung wie TrackLabel der Apple-App ("Englisch · Dolby TrueHD"), nicht der englische Text des Servers
 
 const MANY_SUBS = 8; // ab mehr Untertitelspuren wird die Liste nach Sprache geordnet und gekuerzt
 const HEAD_GENRES = 3; // so viele Genres nennt die Angabenzeile im Kopf hoechstens (Apple-App 112.34: iPad und Mac drei)
@@ -78,7 +70,7 @@ function groupedSubtitleEntries(streams, selectedIndex, off, expanded) {
       const same = kinds.filter((k) => k === kind).length;
       seen[kind] = (seen[kind] ?? 0) + 1;
       const label = [`${lang}${same > 1 ? ` ${seen[kind]}` : ''}`, kindText[kind]].filter(Boolean).join(' · ');
-      const detail = [kind === 'full' && informativeTitle(s), s.IsExternal && t('detail.external'), s.Codec && String(s.Codec).toUpperCase()].filter(Boolean).join(' · ');
+      const detail = [kind === 'full' && informativeTitle(s), s.IsExternal && t('detail.external'), Track.codec(s.Codec)].filter(Boolean).join(' · ');
       return { id: s.Index, label, sub: detail, selected: s.Index === selectedIndex };
     });
   };
@@ -422,11 +414,11 @@ export function detailView({ id, query }) {
       if (sources.length > 1) out.push({ id: 'version', next: true, icon: 'layers', label: t('detail.version'), sub: cur()?.Name || `${t('detail.version')} ${sel.source + 1}` });
       if (audioStreams().length) {
         const a = audioStreams().find((x) => x.Index === audioIndex()) ?? audioStreams()[0];
-        out.push({ id: 'audio', next: true, icon: 'audio', label: t('detail.audio'), sub: a ? streamLabel(a) : t('detail.none') });
+        out.push({ id: 'audio', next: true, icon: 'audio', label: t('detail.audio'), sub: a ? Track.fieldTitle(a, t('detail.audio'), audioStreams(), getLocale()) : t('detail.none') });
       }
       const si = subIndex();
       const sb = subOff(si) ? null : subStreams().find((x) => x.Index === si);
-      out.push({ id: 'subtitles', next: true, icon: 'subtitles', label: t('detail.subtitles'), sub: sb ? streamLabel(sb) : t('detail.off') });
+      out.push({ id: 'subtitles', next: true, icon: 'subtitles', label: t('detail.subtitles'), sub: sb ? Track.fieldTitle(sb, t('detail.subtitles'), subStreams(), getLocale()) : t('detail.off') });
       return out;
     };
     const moreEntries = () => {
@@ -484,7 +476,8 @@ export function detailView({ id, query }) {
     const openAudio = () =>
       openSub(
         t('detail.audio'),
-        audioStreams().map((s) => ({ id: s.Index, label: streamLabel(s), sub: [s.Codec && String(s.Codec).toUpperCase(), s.ChannelLayout, s.BitRate && fmtBitrate(s.BitRate)].filter(Boolean).join(' · '), selected: s.Index === audioIndex() })),
+        // Sprache vorn, darunter Format, Kanaele, Besonderheiten und Datenrate
+        audioStreams().map((s, _, all) => ({ id: s.Index, label: Track.name(s, t('detail.audio'), all, getLocale()), sub: [...Track.details(s, getLocale()), s.BitRate && fmtBitrate(s.BitRate)].filter(Boolean).join(' · '), selected: s.Index === audioIndex() })),
         (e) => {
           sel.audio = e.id;
           selectionChanged();
@@ -497,7 +490,7 @@ export function detailView({ id, query }) {
       const off = { id: -1, label: t('detail.off'), selected: subOff(curSub) };
       const entries =
         streams.length <= MANY_SUBS
-          ? [off, ...streams.map((s) => ({ id: s.Index, label: streamLabel(s), sub: [s.IsForced && t('detail.forced'), s.IsExternal && t('detail.external'), s.Codec && String(s.Codec).toUpperCase()].filter(Boolean).join(' · '), selected: s.Index === curSub }))]
+          ? [off, ...streams.map((s) => ({ id: s.Index, label: Track.name(s, t('detail.subtitles'), streams, getLocale()), sub: Track.details(s, getLocale()).join(' · '), selected: s.Index === curSub }))]
           : groupedSubtitleEntries(streams, curSub, off, expanded);
       openSub(t('detail.subtitles'), entries, (e) => {
         if (e.more) return openSubtitles(true);

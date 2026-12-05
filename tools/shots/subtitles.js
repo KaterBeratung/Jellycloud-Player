@@ -89,7 +89,7 @@ module.exports = async (ctx) => {
   const otherLangs = new Set(added.map((s) => s.Language ?? 'und').filter((l) => !['ger', 'eng'].includes(l))).size;
   check('"Weitere Sprachen (n)": n ist die Zahl der uebrigen Sprachen', moreN === otherLangs, `${moreN} von ${otherLangs}`);
   check('Die Zeile verrät, wie viele Spuren dahinterstecken', /\d+ weitere Spuren/.test(e1.at(-1).sub), e1.at(-1).sub);
-  check('Zusatz je Spur: Format (SRT) in der zweiten Zeile', e1[1].sub === 'SUBRIP', e1[1].sub);
+  check('Zusatz je Spur: Format (SRT) in der zweiten Zeile', e1[1].sub === 'SRT', e1[1].sub);
   await ctx.capture(path.join(out, 'S-01-detail-menue-kurz.png'));
 
   await clickEntry(labels1.at(-1));

@@ -185,16 +185,16 @@ object TrackLabel {
         val out = mutableListOf<String>()
         if (t.isAudio) {
             codecName(t.codec)?.let { out += it }
-            when (val n = t.channels) { null -> {}; 1 -> out += "Mono"; 2 -> out += "Stereo"; 6 -> out += "5.1"; 8 -> out += "7.1"; else -> out += "$n Kanäle" }
+            when (val n = t.channels) { null -> {}; 1 -> out += "Mono"; 2 -> out += "Stereo"; 6 -> out += "5.1"; 8 -> out += "7.1"; else -> out += UiLanguage.text("$n Kanäle", "$n channels") }
             if (t.audioSpatialFormat.orEmpty().contains("atmos", ignoreCase = true)) out += "Atmos"
         } else {
             codecName(t.codec)?.let { out += it }
             if (t.isForced == true) out += "Forced"
             if (t.isHearingImpaired == true) out += "SDH"
-            if (t.isExternal == true) out += "Extern"
-            if (t.deliveryMethod == "Encode" || t.isTextSubtitleStream == false) out += "Bild"
+            if (t.isExternal == true) out += UiLanguage.text("Extern", "External")
+            if (t.deliveryMethod == "Encode" || t.isTextSubtitleStream == false) out += UiLanguage.text("Bild", "Image")
         }
-        if (t.isDefault == true) out += "Standard"
+        if (t.isDefault == true) out += UiLanguage.text("Standard", "Default")
         val extra = usefulTitle(t)
         if (language(t) != null && extra != null && languageNames(t).none { it.equals(extra, ignoreCase = true) } && out.none { it.equals(extra, ignoreCase = true) }) out += extra
         return out

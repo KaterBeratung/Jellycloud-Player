@@ -96,6 +96,9 @@ class LocalizationTest {
         assertEquals("1,234 titles", Libraries.countLabel(1234))
         assertEquals("English", dev.jellycloud.player.core.TrackLabel.language(dev.jellycloud.player.core.MediaStream(language = "eng")))
         assertEquals("German", dev.jellycloud.player.core.TrackLabel.language(dev.jellycloud.player.core.MediaStream(language = "deu")))
+        // Angaben hinter der Spur (Menue "…" der Detailseite): Standard, Extern, Bild und Kanaele in der Sprache der Oberflaeche
+        assertEquals(listOf("DTS", "3 channels", "Default"), dev.jellycloud.player.core.TrackLabel.details(dev.jellycloud.player.core.MediaStream(type = "Audio", codec = "dts", channels = 3, isDefault = true)))
+        assertEquals(listOf("PGS", "External", "Image"), dev.jellycloud.player.core.TrackLabel.details(dev.jellycloud.player.core.MediaStream(type = "Subtitle", codec = "pgssub", isExternal = true, isTextSubtitleStream = false)))
         waitText("Sign in")
         settle()
         assertNoGerman("Anmeldung")
