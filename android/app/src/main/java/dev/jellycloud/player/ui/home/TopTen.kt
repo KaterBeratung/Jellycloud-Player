@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,7 +76,7 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
     val posterH = m.posterH.dp
     val overlap = m.overlap.dp
     val detail = Rankings.detailLine(item)
-    val label = "Platz $rank: ${item.name.orEmpty()}" + (if (detail.isNotEmpty()) ", $detail" else "")
+    val label = stringResource(R.string.top10_rank_a11y, rank, item.name.orEmpty()) + (if (detail.isNotEmpty()) ", $detail" else "")
     Column(modifier.width(m.cardWidth(rank).dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Numeral(rank, m, aura, Modifier.size(numeralW, posterH))

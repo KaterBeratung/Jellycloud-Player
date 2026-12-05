@@ -41,13 +41,21 @@ object SeerrRequests {
         }
     }
 
-    enum class Filter(val title: String) { OPEN("Offen"), CLOSED("Abgeschlossen") }
+    enum class Filter(private val de: String, private val en: String) {
+        OPEN("Offen", "Open"), CLOSED("Abgeschlossen", "Completed");
+
+        val title: String get() = UiLanguage.text(de, en)
+    }
 
     fun matches(r: SeerrRequest, filter: Filter): Boolean = if (filter == Filter.CLOSED) !SeerrState.isOpen(r.facts) else SeerrState.isOpen(r.facts)
 
-    enum class Action(val title: String, val destructive: Boolean = false, val confirmed: Boolean = false) {
-        APPROVE("Genehmigen"), DECLINE("Ablehnen", destructive = true), RETRY("Erneut versuchen"), SEASONS("Staffeln ändern"), EDIT("Anfrage ändern"),
-        AVAILABLE("Als verfügbar markieren", confirmed = true), WITHDRAW("Zurückziehen", destructive = true), REMOVE("Entfernen", destructive = true),
+    enum class Action(private val de: String, private val en: String, val destructive: Boolean = false, val confirmed: Boolean = false) {
+        APPROVE("Genehmigen", "Approve"), DECLINE("Ablehnen", "Decline", destructive = true), RETRY("Erneut versuchen", "Try again"),
+        SEASONS("Staffeln ändern", "Change seasons"), EDIT("Anfrage ändern", "Edit request"),
+        AVAILABLE("Als verfügbar markieren", "Mark as available", confirmed = true), WITHDRAW("Zurückziehen", "Withdraw", destructive = true),
+        REMOVE("Entfernen", "Remove", destructive = true);
+
+        val title: String get() = UiLanguage.text(de, en)
     }
 
     /**
@@ -73,38 +81,40 @@ object SeerrRequests {
 
     /** Tag einer Zeitangabe von Seerr in der Zeitzone des Geraets ("12. November 2026"). */
     private fun date(iso: String?, lang: String?): String? =
-        Dates.parseIso(iso)?.let { Dates.format(Dates.Day.ofEpochMillis(it), lang.orEmpty().startsWith("en")) }
+        Dates.parseIso(iso)?.let { Dates.format(Dates.Day.ofEpochMillis(it), UiLanguage.english(lang)) }
 
-    /** Einzelheiten: wer sie wann gestellt hat und, wenn jemand anderes entschieden hat, wer. Eigene heissen "von dir". */
+    /** Einzelheiten: wer sie wann gestellt hat und, wenn jemand anderes entschieden hat, wer. Eigene heissen "von dir" ("by you"). */
     fun detailLines(r: SeerrRequest?, userId: Int?, lang: String? = null): List<String> {
         r ?: return emptyList()
+        val en = UiLanguage.english(lang)
         fun me(id: Int?) = userId != null && id == userId
-        val who = if (me(r.requesterId)) "dir" else r.requesterName.takeIf { it.isNotEmpty() }
+        val who = if (me(r.requesterId)) (if (en) "you" else "dir") else r.requesterName.takeIf { it.isNotEmpty() }
         val d = date(r.created, lang)
         val out = mutableListOf(when {
-            who != null && d != null -> "Angefragt von $who am $d"
-            who != null -> "Angefragt von $who"
-            d != null -> "Angefragt am $d"
-            else -> "Angefragt"
+            who != null && d != null -> if (en) "Requested by $who on $d" else "Angefragt von $who am $d"
+            who != null -> if (en) "Requested by $who" else "Angefragt von $who"
+            d != null -> if (en) "Requested on $d" else "Angefragt am $d"
+            else -> if (en) "Requested" else "Angefragt"
         })
         val verb = when (r.status) {
-            SeerrState.Request.APPROVED, SeerrState.Request.COMPLETED -> "Genehmigt"
-            SeerrState.Request.DECLINED -> "Abgelehnt"
+            SeerrState.Request.APPROVED, SeerrState.Request.COMPLETED -> if (en) "Approved" else "Genehmigt"
+            SeerrState.Request.DECLINED -> if (en) "Declined" else "Abgelehnt"
             else -> null
         }
         if (verb != null && r.modifierId != null && r.modifierId != r.requesterId) {
-            val name = if (me(r.modifierId)) "dir" else r.modifierName.takeIf { it.isNotEmpty() }
-            if (name != null) out += "$verb von $name"
+            val name = if (me(r.modifierId)) (if (en) "you" else "dir") else r.modifierName.takeIf { it.isNotEmpty() }
+            if (name != null) out += if (en) "$verb by $name" else "$verb von $name"
         }
         return out
     }
 
     /** Kurze Angabe unter dem Plakat: Jahr, bei Serien die Staffeln (sonst Film bzw. Serie), 4K, im Verwalten der Anfragende. */
-    fun detailLine(r: SeerrRequest, year: Int?, manage: Boolean): String = buildList {
+    fun detailLine(r: SeerrRequest, year: Int?, manage: Boolean, lang: String? = null): String = buildList {
         if (year != null) add("$year")
-        if (r.mediaType != "movie" && r.seasons.isNotEmpty()) add(Format.seasonList(r.seasons)) else add(if (r.mediaType == "movie") "Film" else "Serie")
+        if (r.mediaType != "movie" && r.seasons.isNotEmpty()) add(Format.seasonList(r.seasons, lang))
+        else add(Format.kindName(if (r.mediaType == "movie") "Movie" else "Series", lang))
         if (r.is4k) add("4K")
-        if (manage && r.requesterName.isNotEmpty()) add("von ${r.requesterName}")
+        if (manage && r.requesterName.isNotEmpty()) add(UiLanguage.text("von ${r.requesterName}", "by ${r.requesterName}", lang))
     }.joinToString(" · ")
 
     // ---------- Anfragen auf der Seite eines Titels ----------
@@ -122,9 +132,10 @@ object SeerrRequests {
 
     /** Beschriftung des Anfrage-Knopfs. */
     fun requestLabel(mediaType: String, status: Int, seasonList: List<SeerrSeason>?): String = when {
-        mediaType == "movie" -> "Film anfragen"
-        status == SeerrState.Media.PARTIALLY_AVAILABLE || seasonList.orEmpty().any { SeerrState.isTaken(it.status) } -> "Weitere Staffeln anfragen"
-        else -> "Serie anfragen"
+        mediaType == "movie" -> UiLanguage.text("Film anfragen", "Request movie")
+        status == SeerrState.Media.PARTIALLY_AVAILABLE || seasonList.orEmpty().any { SeerrState.isTaken(it.status) } ->
+            UiLanguage.text("Weitere Staffeln anfragen", "Request more seasons")
+        else -> UiLanguage.text("Serie anfragen", "Request TV show")
     }
 
     fun quotaExhausted(q: SeerrQuota?): Boolean = q != null && (q.restricted || (q.remaining != null && q.remaining <= 0))
@@ -145,8 +156,10 @@ object SeerrRequests {
 
         /** "Video · Staffel 2, Folge 5"; ohne Staffel und Folge nur die Art. */
         fun subject(issue: SeerrIssue): String = buildList {
-            add(SeerrClient.ISSUE_TYPES[issue.type] ?: "Problem")
-            if (issue.mediaType == "tv" && issue.season > 0) add(if (issue.episode > 0) "Staffel ${issue.season}, Folge ${issue.episode}" else "Staffel ${issue.season}")
+            add(SeerrClient.issueTypes()[issue.type] ?: "Problem")
+            if (issue.mediaType == "tv" && issue.season > 0) add(
+                if (issue.episode > 0) UiLanguage.text("Staffel ${issue.season}, Folge ${issue.episode}", "Season ${issue.season}, episode ${issue.episode}")
+                else UiLanguage.text("Staffel ${issue.season}", "Season ${issue.season}"))
         }.joinToString(" · ")
 
         fun canAnswer(issue: SeerrIssue, viewer: Int?, perms: Long?) = SeerrState.has(perms, SeerrState.Permission.MANAGE_ISSUES) ||

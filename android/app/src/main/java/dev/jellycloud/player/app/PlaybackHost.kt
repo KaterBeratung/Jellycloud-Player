@@ -23,6 +23,7 @@ import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackProblem
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeasonChoice
+import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.playback.DeviceCodecs
 import dev.jellycloud.player.playback.DeviceInfo
 import dev.jellycloud.player.playback.PlayerActivity
@@ -95,8 +96,8 @@ object PlaybackHost : PlayerHost {
                 putString("authorization", client.authHeader)
                 putString("baseUrl", client.baseUrl)
                 putString("deviceId", client.deviceId)
-                // Texte des Players in der Sprache der Oberflaeche (Deutsch); die Sprache des Geraets gilt nur fuer die Wahl der Spuren
-                putString("lang", "de")
+                // Texte des Players in der Sprache der Oberflaeche (Deutsch oder Englisch, P9); die Sprache des Geraets gilt nur fuer die Wahl der Spuren
+                putString("lang", UiLanguage.code)
                 putString("accent", PlaybackRules.accentOnDark(prefs.accentHex))
                 putString("videoFormat", PlaybackRules.videoFormat(prefs.videoFormat))
                 putFloat("autoFillTolerance", PlaybackRules.AUTO_FILL_TOLERANCE)
@@ -236,7 +237,7 @@ object PlaybackHost : PlayerHost {
         // "Abspielen" einer Serie: die naechste Folge an ihrer Stelle, sonst die erste der ersten richtigen Staffel
         if (run.known.isSeries) {
             val target = SeasonChoice.seriesTarget(run.client, run.known.id)
-            val episode = target.episode ?: throw PlaybackProblem("Diese Serie hat noch keine Folgen.")
+            val episode = target.episode ?: throw PlaybackProblem(UiLanguage.text("Diese Serie hat noch keine Folgen.", "This TV show doesn’t have any episodes yet."))
             run.known = episode
             run.request = run.request.copy(itemId = episode.id, mediaSourceId = null, audioIndex = null, subtitleIndex = null, resume = target.resume)
         }
@@ -346,7 +347,7 @@ object PlaybackHost : PlayerHost {
             is PlaybackProblem -> e.message
             is JellyfinError -> e.message
             else -> null
-        } ?: "Wiedergabe fehlgeschlagen. Prüfe die Verbindung zum Server."
+        } ?: UiLanguage.text("Wiedergabe fehlgeschlagen. Prüfe die Verbindung zum Server.", "Playback failed. Check the connection to the server.")
         Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
     }
 }

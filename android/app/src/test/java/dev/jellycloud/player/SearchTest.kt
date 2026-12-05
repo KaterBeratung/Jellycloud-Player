@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Suche (K9) gegen den Testserver: Hinweis bei leerem Feld, Treffer als Raster, "Keine Ergebnisse" nur fuer den beantworteten Text, Feld leeren. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h852dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
 class SearchTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

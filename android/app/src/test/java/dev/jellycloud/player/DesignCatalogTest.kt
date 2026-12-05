@@ -62,7 +62,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [31], qualifiers = "w393dp-h1720dp-port-night-xhdpi")
+@Config(sdk = [31], qualifiers = "de-rDE-w393dp-h1720dp-port-night-xhdpi")
 class DesignCatalogTest {
     @get:Rule val compose = createComposeRule()
 
@@ -83,7 +83,7 @@ class DesignCatalogTest {
     @Test fun midnightBlue() = shoot("midnight-blue", ThemeName.MIDNIGHT_BLUE)
     @Test fun koenigsblau() = shoot("koenigsblau", ThemeName.MIDNIGHT, accent = "#4169e1")
     @Test fun kontrast() = shoot("kontrast", ThemeName.MIDNIGHT, contrast = true)
-    @Test @Config(qualifiers = "w393dp-h2300dp-port-night-xhdpi")
+    @Test @Config(qualifiers = "de-rDE-w393dp-h2300dp-port-night-xhdpi")
     fun grosseSchrift() = shoot("grosse-schrift", ThemeName.MIDNIGHT, fontScale = 1.6f)
 }
 

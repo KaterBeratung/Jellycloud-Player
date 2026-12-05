@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.Artwork
+import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.PersonRules
@@ -54,7 +55,7 @@ fun SeerrRow(title: String, results: List<SeerrResult>, modifier: Modifier = Mod
 }
 
 /** Unter dem Titel einer Karte der Filmografie: Jahr und Rolle bzw. Aufgabe. */
-fun creditDetail(r: SeerrResult): String = listOfNotNull(r.year?.toString(), PersonRules.roleLabel(r.roles).ifEmpty { if (r.isMovie) "Film" else "Serie" })
+fun creditDetail(r: SeerrResult): String = listOfNotNull(r.year?.toString(), PersonRules.roleLabel(r.roles).ifEmpty { Format.kindName(if (r.isMovie) "Movie" else "Series") })
     .joinToString(" · ")
 
 /**

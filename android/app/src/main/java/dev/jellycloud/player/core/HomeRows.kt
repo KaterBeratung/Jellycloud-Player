@@ -21,12 +21,15 @@ object HomeRows {
     const val WATCHLIST = "seerrWatchlist"
     const val WATCHLIST_LIMIT = 20
 
-    data class Discover(val path: String, val mediaType: String, val browse: Boolean, val title: String)
+    data class Discover(val path: String, val mediaType: String, val browse: Boolean, private val de: String, private val en: String) {
+        /** Titel der Reihe in der Sprache der App. */
+        val title: String get() = UiLanguage.text(de, en)
+    }
     val DISCOVER: Map<String, Discover> = linkedMapOf(
-        "seerrPopularMovies" to Discover("/discover/movies", "movie", true, "Beliebte Filme"),
-        "seerrPopularSeries" to Discover("/discover/tv", "tv", true, "Beliebte Serien"),
-        "seerrUpcomingMovies" to Discover("/discover/movies/upcoming", "movie", false, "Demnächst im Kino"),
-        "seerrUpcomingSeries" to Discover("/discover/tv/upcoming", "tv", false, "Demnächst als Serie"),
+        "seerrPopularMovies" to Discover("/discover/movies", "movie", true, "Beliebte Filme", "Popular movies"),
+        "seerrPopularSeries" to Discover("/discover/tv", "tv", true, "Beliebte Serien", "Popular TV shows"),
+        "seerrUpcomingMovies" to Discover("/discover/movies/upcoming", "movie", false, "Demnächst im Kino", "Upcoming movies"),
+        "seerrUpcomingSeries" to Discover("/discover/tv/upcoming", "tv", false, "Demnächst als Serie", "Upcoming TV shows"),
     )
     val DISCOVER_ROWS = DISCOVER.keys.toList()
     val STATIC_ROWS = listOf(CONTINUE, NEXT_UP, MY_REQUESTS, WATCHLIST, TOP_MOVIES, TOP_SERIES, FAVORITES, TRENDING) + DISCOVER_ROWS
@@ -34,6 +37,27 @@ object HomeRows {
     val SEERR_ROWS = listOf(TRENDING, MY_REQUESTS, WATCHLIST) + RANKING_ROWS + DISCOVER_ROWS
 
     fun latest(libraryId: String) = "latest:$libraryId"
+
+    /** "Neu in Filme" bzw. "New in Movies": Reihe der neuesten Titel einer Bibliothek (auch eine Folie des Banners). */
+    fun newIn(libraryName: String?, lang: String? = null): String {
+        val name = libraryName ?: UiLanguage.text("Bibliothek", "Library", lang)
+        return UiLanguage.text("Neu in $name", "New in $name", lang)
+    }
+
+    /** Name einer Reihe der Startseite (dieselben Namen in Einstellungen > Startseite). Bibliotheken: `newIn` mit ihrem Namen. */
+    fun title(id: String, libraryName: String? = null, lang: String? = null): String {
+        fun t(de: String, en: String) = UiLanguage.text(de, en, lang)
+        return when (id) {
+            CONTINUE -> t("Weiterschauen", "Continue watching")
+            NEXT_UP -> t("Als Nächstes", "Up next")
+            FAVORITES -> t("Favoriten", "Favorites")
+            TRENDING -> t("Filme im Trend", "Trending movies")
+            MY_REQUESTS -> t("Meine Anfragen", "My requests")
+            TOP_MOVIES -> t("Top 10 Filme", "Top 10 movies")
+            TOP_SERIES -> t("Top 10 Serien", "Top 10 TV shows")
+            else -> DISCOVER[id]?.title ?: if (id.startsWith("latest:")) newIn(libraryName, lang) else id
+        }
+    }
 
     fun clampSlides(v: Number?): Int {
         val d = v?.toDouble()

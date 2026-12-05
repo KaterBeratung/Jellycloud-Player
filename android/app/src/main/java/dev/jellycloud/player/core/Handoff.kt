@@ -274,7 +274,7 @@ object Handoff {
         return if (run > 0) "${clock(pos)} / ${clock(run)}" to min(1f, pos.toFloat() / run) else clock(pos) to 0f
     }
 
-    private fun english(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
+    private fun english(lang: String?) = UiLanguage.english(lang)
 
     /** Titel und zweite Zeile eines Eintrags: Folge "Serie" und "S1 · F3 · Name" (englisch "E3"), Film nur der Titel. */
     fun itemLines(s: Session?, lang: String? = null): Pair<String, String?> {
@@ -312,9 +312,17 @@ object Handoff {
     }
 
     /** Gruende einer gescheiterten Uebernahme in Worten (wie i18n handoff.fail.* der Windows-App). */
-    fun failText(reason: String, device: String?): String {
-        val d = device ?: "Das andere Gerät"
-        return when (reason) {
+    fun failText(reason: String, device: String?, lang: String? = null): String {
+        val en = english(lang)
+        val d = device ?: if (en) "The other device" else "Das andere Gerät"
+        return if (en) when (reason) {
+            "notAvailable" -> "This title isn’t available for this profile. Playback on the other device continues."
+            "notPlayable" -> "This title can’t be played on this device. Playback on the other device continues."
+            "otherItem" -> "Something else is now playing on “$d”."
+            "notStoppable" -> "“$d” isn’t accepting the stop right now. Playback there continues; try again in a moment."
+            "stopFailed" -> "“$d” couldn’t be stopped. Playback there continues."
+            else -> "The server isn’t responding. Playback on the other device continues."
+        } else when (reason) {
             "notAvailable" -> "Dieser Titel ist für dieses Profil nicht verfügbar. Die Wiedergabe auf dem anderen Gerät läuft weiter."
             "notPlayable" -> "Dieser Titel lässt sich auf diesem Gerät nicht abspielen. Die Wiedergabe auf dem anderen Gerät läuft weiter."
             "otherItem" -> "Auf „$d“ läuft inzwischen etwas anderes."

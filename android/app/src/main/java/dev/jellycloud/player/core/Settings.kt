@@ -92,25 +92,38 @@ data class AppPrefs(
     fun homeRows(profile: String?): HomeRowSetup = profile?.let { homeRowsByProfile[it] } ?: HomeRowSetup()
 
     companion object {
-        val SKIP_DELAYS = listOf(0 to "Sofort", 3 to "Nach 3 Sekunden", 5 to "Nach 5 Sekunden", 8 to "Nach 8 Sekunden", 10 to "Nach 10 Sekunden")
-        val SKIP_MODES = listOf("button" to "Knopf zeigen", "auto" to "Automatisch", "off" to "Aus")
-        val LANGUAGES = listOf(
-            "server" to "Vorgabe des Servers", "de" to "Deutsch", "en" to "Englisch", "fr" to "Französisch", "es" to "Spanisch", "it" to "Italienisch",
-            "ja" to "Japanisch", "ko" to "Koreanisch", "tr" to "Türkisch", "ru" to "Russisch", "pl" to "Polnisch", "nl" to "Niederländisch",
+        // Auswahllisten in der Sprache der App (UiLanguage), deshalb bei jedem Zugriff neu
+        private fun t(de: String, en: String) = UiLanguage.text(de, en)
+        val SKIP_DELAYS: List<Pair<Int, String>> get() = listOf(0 to t("Sofort", "Immediately")) +
+            listOf(3, 5, 8, 10).map { it to t("Nach $it Sekunden", "After $it seconds") }
+        val SKIP_MODES: List<Pair<String, String>> get() = listOf("button" to t("Knopf zeigen", "Show button"), "auto" to t("Automatisch", "Automatic"),
+            "off" to t("Aus", "Off"))
+        val LANGUAGES: List<Pair<String, String>> get() = listOf(
+            "server" to t("Vorgabe des Servers", "Server default"), "de" to t("Deutsch", "German"), "en" to t("Englisch", "English"),
+            "fr" to t("Französisch", "French"), "es" to t("Spanisch", "Spanish"), "it" to t("Italienisch", "Italian"), "ja" to t("Japanisch", "Japanese"),
+            "ko" to t("Koreanisch", "Korean"), "tr" to t("Türkisch", "Turkish"), "ru" to t("Russisch", "Russian"), "pl" to t("Polnisch", "Polish"),
+            "nl" to t("Niederländisch", "Dutch"),
         )
         data class SubtitleMode(val code: String, val name: String, val hint: String)
-        val SUBTITLE_MODES = listOf(
-            SubtitleMode("server", "Vorgabe des Servers", "Die Spur, die Jellyfin nach den Untertitel-Einstellungen deines Kontos vorschlägt."),
-            SubtitleMode("off", "Aus", "Nie Untertitel anzeigen."),
-            SubtitleMode("forced", "Nur erzwungene", "Nur Stellen, die in einer Fremdsprache gesprochen werden, in der gewählten Untertitelsprache."),
-            SubtitleMode("always", "Immer", "Immer Untertitel in der gewählten Untertitelsprache."),
-            SubtitleMode("smart", "Intelligent", "Ist der Ton in der gewählten Untertitelsprache, nur erzwungene Untertitel, sonst volle."),
+        val SUBTITLE_MODES: List<SubtitleMode> get() = listOf(
+            SubtitleMode("server", t("Vorgabe des Servers", "Server default"),
+                t("Die Spur, die Jellyfin nach den Untertitel-Einstellungen deines Kontos vorschlägt.",
+                    "The track Jellyfin suggests from the subtitle settings of your account.")),
+            SubtitleMode("off", t("Aus", "Off"), t("Nie Untertitel anzeigen.", "Never show subtitles.")),
+            SubtitleMode("forced", t("Nur erzwungene", "Forced only"),
+                t("Nur Stellen, die in einer Fremdsprache gesprochen werden, in der gewählten Untertitelsprache.",
+                    "Only scenes spoken in a foreign language, in the chosen subtitle language.")),
+            SubtitleMode("always", t("Immer", "Always"), t("Immer Untertitel in der gewählten Untertitelsprache.",
+                "Always subtitles in the chosen subtitle language.")),
+            SubtitleMode("smart", t("Intelligent", "Smart"), t("Ist der Ton in der gewählten Untertitelsprache, nur erzwungene Untertitel, sonst volle.",
+                "If the audio is in the chosen subtitle language, only forced subtitles, otherwise full ones.")),
         )
 
         fun subtitleLanguageUnusedReason(mode: String): String? = when {
             Media.subtitleModeNeedsLanguage(mode) -> null
-            mode == "off" -> "Ohne Untertitel gilt auch keine Untertitelsprache."
-            else -> "Die Untertitelsprache der App gilt hier nicht; die Sprache stellst du in Jellyfin ein, in deinem Konto unter Einstellungen › Untertitel."
+            mode == "off" -> t("Ohne Untertitel gilt auch keine Untertitelsprache.", "With subtitles off, no subtitle language applies.")
+            else -> t("Die Untertitelsprache der App gilt hier nicht; die Sprache stellst du in Jellyfin ein, in deinem Konto unter Einstellungen › Untertitel.",
+                "The app’s subtitle language doesn’t apply here; you set the language in Jellyfin, in your account under Settings › Subtitles.")
         }
 
         val SKIP_CHOICES = listOf(10, 15, 30)
@@ -125,7 +138,7 @@ data class AppPrefs(
         fun logRetentionDays(stored: Int): Int = if (stored in LOG_RETENTION_CHOICES) stored else LOG_RETENTION_STANDARD
 
         /** „1 Tag“, „7 Tage“. */
-        fun logRetentionLabel(days: Int): String = if (days == 1) "1 Tag" else "$days Tage"
+        fun logRetentionLabel(days: Int): String = if (days == 1) t("1 Tag", "1 day") else t("$days Tage", "$days days")
 
         /** Standard bis 1.2.44: Einstellungen aus dieser Zeit nennen ihn nicht (Standardwerte werden nicht geschrieben), er gilt fuer sie weiter. */
         private const val THEME_BEFORE_1_2_45 = "midnight"

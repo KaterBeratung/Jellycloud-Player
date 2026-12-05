@@ -243,7 +243,7 @@ public class PlayerActivity extends AppCompatActivity {
             // schon freigegeben
         }
         String msg = e.getMessage();
-        notifyFinished(0L, 0L, false, "Der Player konnte nicht starten: " + e.getClass().getSimpleName() + (msg == null || msg.isEmpty() ? "" : " (" + msg + ")"), "other");
+        notifyFinished(0L, 0L, false, texts.startFailed(e.getClass().getSimpleName() + (msg == null || msg.isEmpty() ? "" : " (" + msg + ")")), "other");
         finish();
     }
 
@@ -1453,15 +1453,16 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private static String describe(PlaybackException e) {
+    /** Meldung zum Fehler in der Sprache der App. */
+    private String describe(PlaybackException e) {
         switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
             case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
-                return "Der Server ist nicht erreichbar";
+                return texts.serverUnreachable;
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
-                return "Der Server hat die Wiedergabe abgelehnt";
+                return texts.serverRefused;
             default:
-                return "Die Wiedergabe ist fehlgeschlagen (" + e.getErrorCodeName() + ")";
+                return texts.playbackFailed(e.getErrorCodeName());
         }
     }
 

@@ -7,7 +7,7 @@ package dev.jellycloud.player.core
 
 object PersonRules {
     private val ID = Regex("^[0-9a-fA-F-]{8,40}$")
-    private fun en(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
+    private fun en(lang: String?) = UiLanguage.english(lang)
 
     // ---------- Ziel ----------
 

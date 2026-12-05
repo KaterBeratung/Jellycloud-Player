@@ -171,7 +171,7 @@ object MediaTags {
         n == 2 -> "Stereo"
         n == 6 -> "5.1"
         n == 8 -> "7.1"
-        n != null && n > 0 -> if (lang == "en") "$n channels" else "$n Kanäle"
+        n != null && n > 0 -> if (UiLanguage.english(lang)) "$n channels" else "$n Kanäle"
         else -> null
     }
 

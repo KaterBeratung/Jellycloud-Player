@@ -101,7 +101,7 @@ internal data class Spotlight(
             title = result.title,
             logo = null,
             backdrop = SeerrClient.imageUrl("w1280", result.backdropPath)?.let { Artwork.Image(it, null) },
-            meta = listOfNotNull(result.year?.toString(), if (result.isMovie) "Film" else "Serie", Format.rating(result.rating).takeIf { it.isNotEmpty() })
+            meta = listOfNotNull(result.year?.toString(), Format.kindName(if (result.isMovie) "Movie" else "Series"), Format.rating(result.rating).takeIf { it.isNotEmpty() })
                 .joinToString(" · "),
             tags = emptyList(),
             overview = result.overview.takeIf { it.isNotBlank() },

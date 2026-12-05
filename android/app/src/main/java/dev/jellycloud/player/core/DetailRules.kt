@@ -50,7 +50,7 @@ object DetailFacts {
         "Datei", "Wiedergabe", "Wird ermittelt …", "Nicht ermittelt", "Mono", "Stereo", "Kanäle", "Teile")
     private val EN = Words("General", "Languages", "File", "Genre", "Released", "Runtime", "Rating", "Studio", "Audio", "Subtitles", "Version", "Video",
         "File", "Playback", "Checking …", "Unknown", "Mono", "Stereo", "channels", "Parts")
-    private fun en(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
+    private fun en(lang: String?) = UiLanguage.english(lang)
     private fun words(lang: String?) = if (en(lang)) EN else DE
     private fun locale(lang: String?) = if (en(lang)) Locale.US else Locale.GERMANY
     private val PLAYABLE = setOf("Movie", "Episode", "Video", "MusicVideo")

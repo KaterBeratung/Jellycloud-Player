@@ -17,7 +17,7 @@ object SeerrFacts {
         "Extent", "episode", "episodes", "Status", "Network", "Studio",
         mapOf("Returning Series" to "Returning", "Ended" to "Ended", "Canceled" to "Canceled", "In Production" to "In production",
             "Post Production" to "Post production", "Planned" to "Planned", "Pilot" to "Pilot"))
-    private fun en(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
+    private fun en(lang: String?) = UiLanguage.english(lang)
     private fun words(lang: String?) = if (en(lang)) EN else DE
 
     /** Stand der Produktion einer Serie in Worten (seerr-facts.js `statusLabel`); Unbekanntes bleibt, wie Seerr es nennt. */

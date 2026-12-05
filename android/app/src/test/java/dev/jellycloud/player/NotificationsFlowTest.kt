@@ -41,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1000dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1000dp-port-night-xxhdpi")
 class NotificationsFlowTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

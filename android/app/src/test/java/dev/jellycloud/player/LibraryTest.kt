@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Mediathek (K6) gegen den Testserver: Laden, Sortieren, Filter, Nachladen ohne Doppelte; Bildaufnahmen mediathek-*.png. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h851dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
 class LibraryTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

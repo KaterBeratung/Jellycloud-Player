@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.connect
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,24 +80,25 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
         when (view.phase) {
             QuickConnect.Phase.CHECKING -> {
                 CircularProgressIndicator(Modifier.size(28.dp), color = theme.muted, strokeWidth = 2.5.dp)
-                Text("Verbindung wird geprüft …", style = JcType.subheadline, color = theme.muted)
+                Text(stringResource(R.string.qc_checking), style = JcType.subheadline, color = theme.muted)
             }
             QuickConnect.Phase.DISABLED -> {
-                Text("Quick Connect ist auf diesem Server ausgeschaltet. Ein Administrator kann es in Jellyfin unter Dashboard › Allgemein einschalten.",
+                Text(stringResource(R.string.qc_off),
                     style = JcType.subheadline, color = theme.muted, textAlign = TextAlign.Center)
-                SecondaryButton("Erneut prüfen", { scope.launch { authorizer.prepare() } })
+                SecondaryButton(stringResource(R.string.qc_check_again), { scope.launch { authorizer.prepare() } })
             }
             QuickConnect.Phase.DONE -> {
                 Icon(JcIcons.CheckCircleFill, null, tint = JcTheme.SwitchOn, modifier = Modifier.size(48.dp))
-                Text("Das Gerät ist angemeldet.", style = JcType.headline, color = theme.text,
+                Text(stringResource(R.string.qc_signed_in), style = JcType.headline, color = theme.text,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                PrimaryButton("Fertig", onClose, fullWidth = false)
+                PrimaryButton(stringResource(R.string.done), onClose, fullWidth = false)
             }
             QuickConnect.Phase.READY, QuickConnect.Phase.WORKING -> {
-                Text("Gib den Code ein, den das andere Gerät unter „Mit Quick Connect anmelden“ zeigt.",
+                Text(stringResource(R.string.qc_enter_code),
                     style = JcType.subheadline, color = theme.muted, textAlign = TextAlign.Center)
                 val invalid = QuickConnect.concernsCode(view.error)
                 // Das Eingabefeld ist das Element fuer Tastatur und TalkBack; die Kacheln sind nur sein Bild
+                val codeLabel = stringResource(R.string.qc_other_code)
                 Box(contentAlignment = Alignment.Center) {
                     QuickConnectDigits(view.code, entry = true, focused = focused, invalid = invalid)
                     BasicTextField(
@@ -106,7 +109,7 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { scope.launch { authorizer.submit() } }),
                         modifier = Modifier.matchParentSizeCompat().alpha(0.01f).focusRequester(input).onFocusChanged { focused = it.isFocused }
-                            .semantics { contentDescription = "Code des anderen Geräts" },
+                            .semantics { contentDescription = codeLabel },
                     )
                 }
                 view.error?.let {
@@ -114,8 +117,8 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Abbrechen", { authorizer.cancel(); onClose() })
-                    PrimaryButton("Bestätigen", { scope.launch { authorizer.submit() } }, fullWidth = false, enabled = view.canSubmit,
+                    SecondaryButton(stringResource(R.string.cancel), { authorizer.cancel(); onClose() })
+                    PrimaryButton(stringResource(R.string.confirm), { scope.launch { authorizer.submit() } }, fullWidth = false, enabled = view.canSubmit,
                         busy = view.phase == QuickConnect.Phase.WORKING)
                 }
             }

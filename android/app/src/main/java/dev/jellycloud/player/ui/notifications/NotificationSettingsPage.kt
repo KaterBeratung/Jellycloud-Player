@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.notifications
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -110,12 +112,12 @@ fun NotificationSettingsPage() {
     fun note(text: String) = dev.jellycloud.player.ui.settings.SectionNote(text)
 
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader("Mitteilungen", { nav.pop() })
+        SubpageHeader(stringResource(R.string.notifications), { nav.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!state.active) {
                     SettingsGroup {
-                        SettingsRow("Seerr verbinden", subtitle = "Mitteilungen gibt es zu deinen Anfragen bei Seerr.", icon = JcIcons.Tray) {
+                        SettingsRow(stringResource(R.string.seerr_connect), subtitle = stringResource(R.string.notif_need_seerr), icon = JcIcons.Tray) {
                             nav.push(dev.jellycloud.player.ui.shell.Page.SeerrSettings)
                         }
                     }
@@ -123,50 +125,48 @@ fun NotificationSettingsPage() {
                     return@Column
                 }
                 SettingsGroup {
-                    toggle("Mitteilungen", "Meldet, wenn sich bei deinen Anfragen etwas tut", prefs.enabled) { on ->
+                    toggle(stringResource(R.string.notifications), stringResource(R.string.notif_enabled_detail), prefs.enabled) { on ->
                         model.notifications.setPreferences(prefs.copy(enabled = on))
                     }
                 }
                 // Was "Aus" bedeutet und wofuer die Einstellung gilt ("Trennen" nimmt Mitteilungen und Einstellungen mit)
-                note((if (prefs.enabled) "" else "Ausgeschaltet fragt die App Seerr nicht nach Änderungen, und am Profilsymbol erscheint kein Punkt; bisherige Mitteilungen bleiben in der Übersicht. ") +
-                    "Gilt für dieses Profil an diesem Seerr-Server; trennst du Seerr, gehen die Mitteilungen und diese Einstellungen mit. Die Übersicht öffnest du über das Profilsymbol.")
+                note((if (prefs.enabled) "" else stringResource(R.string.notif_off_note) + " ") + stringResource(R.string.notif_scope_note))
 
                 if (prefs.enabled) {
                     // Der Schalter ist der Wunsch fuer dieses Profil, die Erlaubnis gilt fuer das Geraet: "Ein" nur, wenn beides stimmt. Nimmt der Nutzer
                     // der App die Erlaubnis, bleibt der Wunsch gemerkt; gibt er sie wieder, kommen die Mitteilungen ohne weiteren Schritt zurueck
                     val denied = permission.state == Permission.DENIED
-                    dev.jellycloud.player.ui.settings.SectionTitle("Mitteilungen des Systems")
+                    dev.jellycloud.player.ui.settings.SectionTitle(stringResource(R.string.notif_system))
                     SettingsGroup {
-                        toggle("Mitteilungen des Systems", "Auch auf dem Sperrbildschirm und in der Mitteilungsleiste",
+                        toggle(stringResource(R.string.notif_system), stringResource(R.string.notif_system_detail),
                             prefs.system && permission.state == Permission.GRANTED) { on ->
                             if (on != prefs.system) model.notifications.setPreferences(prefs.copy(system = on))
                             if (on) permission.ask {}
                         }
                         if (denied) {
                             RowDivider()
-                            SettingsRow("Systemeinstellungen öffnen", icon = JcIcons.External) {
+                            SettingsRow(stringResource(R.string.open_system_settings), icon = JcIcons.External) {
                                 runCatching { context.startActivity(model.systemNotifications.settingsIntent()) }
                             }
                         }
                     }
-                    note((if (denied) "Mitteilungen sind für Jellycloud in den Systemeinstellungen ausgeschaltet. " else "") +
-                        "Mitteilungen des Systems kommen, solange die App geöffnet ist; wurde sie geschlossen, kommen sie beim nächsten Öffnen.")
+                    note((if (denied) stringResource(R.string.notif_denied_note) + " " else "") + stringResource(R.string.notif_system_note))
 
-                    dev.jellycloud.player.ui.settings.SectionTitle("Mitteilung bei")
+                    dev.jellycloud.player.ui.settings.SectionTitle(stringResource(R.string.notif_when))
                     SettingsGroup {
-                        toggle("Verfügbar", "Ein angefragter Film, eine Serie oder Staffel ist da", Kind.AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.AVAILABLE, it) }
+                        toggle(stringResource(R.string.notif_available), stringResource(R.string.notif_available_detail), Kind.AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.AVAILABLE, it) }
                         RowDivider()
-                        toggle("Erste Folgen verfügbar", null, Kind.PARTIALLY_AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.PARTIALLY_AVAILABLE, it) }
+                        toggle(stringResource(R.string.notif_partial), null, Kind.PARTIALLY_AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.PARTIALLY_AVAILABLE, it) }
                         RowDivider()
-                        toggle("Genehmigt", null, Kind.APPROVED in prefs.kinds) { model.notifications.setKind(Kind.APPROVED, it) }
+                        toggle(stringResource(R.string.notif_approved), null, Kind.APPROVED in prefs.kinds) { model.notifications.setKind(Kind.APPROVED, it) }
                         RowDivider()
-                        toggle("Abgelehnt", null, Kind.DECLINED in prefs.kinds) { model.notifications.setKind(Kind.DECLINED, it) }
+                        toggle(stringResource(R.string.notif_declined), null, Kind.DECLINED in prefs.kinds) { model.notifications.setKind(Kind.DECLINED, it) }
                         RowDivider()
-                        toggle("Fehlgeschlagen", null, Kind.FAILED in prefs.kinds) { model.notifications.setKind(Kind.FAILED, it) }
+                        toggle(stringResource(R.string.notif_failed), null, Kind.FAILED in prefs.kinds) { model.notifications.setKind(Kind.FAILED, it) }
                         // Nur fuer Konten, die bei Seerr alle Anfragen sehen: sonst gibt es diese Nachricht nicht
                         if (SeerrState.canViewAllRequests(user?.permissions)) {
                             RowDivider()
-                            toggle("Neue Anfragen", "Jemand hat etwas angefragt", Kind.NEW_REQUEST in prefs.kinds) { model.notifications.setKind(Kind.NEW_REQUEST, it) }
+                            toggle(stringResource(R.string.notif_new_requests), stringResource(R.string.notif_new_requests_detail), Kind.NEW_REQUEST in prefs.kinds) { model.notifications.setKind(Kind.NEW_REQUEST, it) }
                         }
                     }
                 }
@@ -201,10 +201,10 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
 
     if (showing) AlertDialog(
         onDismissRequest = { showing = false },
-        title = { Text("Mitteilungen aktivieren?") },
-        text = { Text("Jellycloud kann dir als Mitteilung des Systems sagen, wenn sich bei deinen Anfragen etwas tut, solange die App geöffnet ist. Das lässt sich jederzeit unter Einstellungen › Mitteilungen ändern.") },
+        title = { Text(stringResource(R.string.notif_offer_title)) },
+        text = { Text(stringResource(R.string.notif_offer_text)) },
         confirmButton = {
-            TextButton("Aktivieren", {
+            TextButton(stringResource(R.string.notif_turn_on), {
                 showing = false
                 val p = model.notifications.preferences
                 model.notifications.setPreferences(p.copy(enabled = true, system = true))
@@ -213,6 +213,6 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
                 }
             })
         },
-        dismissButton = { TextButton("Nicht jetzt", { showing = false }) },
+        dismissButton = { TextButton(stringResource(R.string.not_now), { showing = false }) },
     )
 }

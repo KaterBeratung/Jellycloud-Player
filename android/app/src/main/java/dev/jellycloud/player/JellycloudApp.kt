@@ -1,6 +1,7 @@
 package dev.jellycloud.player
 
 import android.app.Application
+import android.content.res.Configuration
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -9,6 +10,7 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import dev.jellycloud.player.app.AppVisibility
+import dev.jellycloud.player.core.UiLanguage
 import okio.Path.Companion.toOkioPath
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -17,7 +19,14 @@ import java.util.concurrent.TimeUnit
 class JellycloudApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        UiLanguage.code = getString(R.string.app_language)
         AppVisibility.install(this)
+    }
+
+    /** Sprache gewechselt (Geraet oder App in den Einstellungen des Systems): der Kern spricht ab jetzt die neue. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        UiLanguage.code = getString(R.string.app_language)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

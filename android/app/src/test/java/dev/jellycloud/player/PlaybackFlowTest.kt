@@ -43,7 +43,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1400dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1400dp-port-night-xxhdpi")
 class PlaybackFlowTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

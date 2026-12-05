@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.notifications
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -106,15 +108,15 @@ fun NotificationsPage() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader("Mitteilungen", { nav.pop() }, trailing = { MoreMenu(model, state.items.isNotEmpty(), state.unread > 0) })
+        SubpageHeader(stringResource(R.string.notifications), { nav.pop() }, trailing = { MoreMenu(model, state.items.isNotEmpty(), state.unread > 0) })
         if (state.items.isEmpty()) {
             // Ohne Seerr, ausgeschaltet oder einfach noch nichts: die leere Seite sagt, was gilt
             val message = when {
-                !state.active -> "Mitteilungen gibt es zu deinen Anfragen bei Seerr. Verbinde Seerr in den Einstellungen."
-                state.preferences.enabled -> "Hier steht, wenn sich bei deinen Anfragen etwas tut: genehmigt, abgelehnt oder verfügbar."
-                else -> "Mitteilungen sind ausgeschaltet. Einschalten kannst du sie unter Einstellungen › Mitteilungen."
+                !state.active -> stringResource(R.string.notifications_need_seerr)
+                state.preferences.enabled -> stringResource(R.string.notifications_empty_on)
+                else -> stringResource(R.string.notifications_empty_off)
             }
-            PageStatus(PageState.Empty("Keine Mitteilungen", JcIcons.Bell, message), Modifier.weight(1f))
+            PageStatus(PageState.Empty(stringResource(R.string.notifications_none), JcIcons.Bell, message), Modifier.weight(1f))
             return@Column
         }
         val now = remember(state.items) { System.currentTimeMillis() }
@@ -129,7 +131,7 @@ fun NotificationsPage() {
             }
             if (!state.preferences.enabled) {
                 item(key = "footer") {
-                    Text("Mitteilungen sind ausgeschaltet: die App fragt Seerr nicht nach Änderungen. Einschalten kannst du sie unter Einstellungen › Mitteilungen.",
+                    Text(stringResource(R.string.notifications_off_note),
                         style = JcType.footnote, color = theme.muted, modifier = Modifier.widthIn(max = layout.readable).fillMaxWidth().padding(horizontal = 6.dp))
                 }
             }
@@ -142,10 +144,10 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     Box {
-        PlainIconButton(JcIcons.More, "Mehr", { open = true }, enabled = enabled)
-        AppMenu(open, { open = false }, title = "Mitteilungen") {
-            MenuItem("Alle gelesen", JcIcons.EnvelopeOpen, enabled = anyUnread) { open = false; model.notifications.markAllRead() }
-            MenuItem("Alle entfernen", JcIcons.Trash, danger = true) { open = false; model.notifications.removeAll() }
+        PlainIconButton(JcIcons.More, stringResource(R.string.more), { open = true }, enabled = enabled)
+        AppMenu(open, { open = false }, title = stringResource(R.string.notifications)) {
+            MenuItem(stringResource(R.string.mark_all_read), JcIcons.EnvelopeOpen, enabled = anyUnread) { open = false; model.notifications.markAllRead() }
+            MenuItem(stringResource(R.string.remove_all), JcIcons.Trash, danger = true) { open = false; model.notifications.removeAll() }
         }
     }
 }
@@ -165,7 +167,9 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
     val shape = RoundedCornerShape(18.dp)
     val headline = remember(n.id, n.kind) { Notifications.headline(n) }
     val message = remember(n.id, n.kind) { Notifications.message(n) }
-    val toggleLabel = if (n.read) "Als ungelesen markieren" else "Als gelesen markieren"
+    val toggleLabel = stringResource(if (n.read) R.string.mark_unread else R.string.mark_read)
+    val removeLabel = stringResource(R.string.remove)
+    val unreadLabel = stringResource(R.string.unread)
     val toggle = { model.notifications.markRead(n.id, !n.read) }
     val remove = { model.notifications.remove(n.id) }
     val interaction = remember { MutableInteractionSource() }
@@ -199,11 +203,11 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
             Row(
                 // Fuer TalkBack eine Einheit (Ungelesen, Ueberschrift, Text, Stand, Zeit) mit den Aktionen des Wischens
                 Modifier.fillMaxWidth().clip(shape).contentCard().pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(18.dp))
-                    .combinedClickable(interaction, null, role = Role.Button, onClickLabel = "Titel öffnen", onLongClick = { menu = true }, onClick = onOpen)
+                    .combinedClickable(interaction, null, role = Role.Button, onClickLabel = stringResource(R.string.open_title), onLongClick = { menu = true }, onClick = onOpen)
                     .semantics {
                         customActions = listOf(
                             CustomAccessibilityAction(toggleLabel) { toggle(); true },
-                            CustomAccessibilityAction("Entfernen") { remove(); true },
+                            CustomAccessibilityAction(removeLabel) { remove(); true },
                         )
                     }
                     .padding(12.dp),
@@ -213,7 +217,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
                     placeholderTitle = n.title)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!n.read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = "Ungelesen" })
+                        if (!n.read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
                         Text(headline, style = JcType.body.copy(fontWeight = if (n.read) FontWeight.Medium else FontWeight.SemiBold), color = theme.text,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -226,7 +230,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
             }
             AppMenu(menu, { menu = false }, title = headline) {
                 MenuItem(toggleLabel, if (n.read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
-                MenuItem("Entfernen", JcIcons.Trash, danger = true) { menu = false; remove() }
+                MenuItem(stringResource(R.string.remove), JcIcons.Trash, danger = true) { menu = false; remove() }
             }
         }
     }

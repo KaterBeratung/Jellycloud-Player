@@ -1,8 +1,5 @@
 package dev.jellycloud.player.core
 
-import java.text.NumberFormat
-import java.util.Locale
-
 // Welche Bibliotheken des Servers in die Reiter "Filme" und "Serien" gehoeren und welche gewaehlt ist. Port von ownLibraries/pickLibrary in
 // src/shared/nav.js (Vorlage: LibraryTab.own der Apple-App); Windows und Android behalten Heim- und Musikvideos unter Filme (E6).
 
@@ -29,15 +26,28 @@ object Libraries {
         else -> "Movie"
     }
 
-    /** "1.234 Titel": die Zahl einer Mediathek in ihrer Kopfzeile. */
-    fun countLabel(total: Int): String = NumberFormat.getIntegerInstance(Locale.GERMANY).format(maxOf(0, total)) + " Titel"
+    /**
+     * "1.234 Titel" bzw. "1,234 titles", "1 title": die Zahl einer Mediathek in ihrer Kopfzeile, mit Einzahl/Mehrzahl und dem Tausendertrennzeichen
+     * der Sprache (Apple Build 103.1).
+     */
+    fun countLabel(total: Int, lang: String? = null): String {
+        val n = maxOf(0, total)
+        val number = UiLanguage.count(n, lang)
+        return if (UiLanguage.english(lang)) "$number ${if (n == 1) "title" else "titles"}" else "$number Titel"
+    }
 
-    data class Sort(val key: String, val name: String, val descending: Boolean)
-    val SORTS = listOf(Sort("SortName", "Name", false), Sort("DateCreated", "Hinzugefügt", true), Sort("ProductionYear", "Erscheinungsjahr", true),
-        Sort("CommunityRating", "Bewertung", true))
+    /** `name` in der Sprache der App. */
+    data class Sort(val key: String, private val de: String, private val en: String, val descending: Boolean) {
+        val name: String get() = UiLanguage.text(de, en)
+    }
+    val SORTS = listOf(Sort("SortName", "Name", "Name", false), Sort("DateCreated", "Hinzugefügt", "Date added", true),
+        Sort("ProductionYear", "Erscheinungsjahr", "Release year", true), Sort("CommunityRating", "Bewertung", "Rating", true))
 
-    enum class Filter(val title: String, val apiFilter: String?) {
-        ALL("Alle", null), UNPLAYED("Ungesehen", "IsUnplayed"), PLAYED("Gesehen", "IsPlayed"), FAVORITES("Favoriten", "IsFavorite")
+    enum class Filter(private val de: String, private val en: String, val apiFilter: String?) {
+        ALL("Alle", "All", null), UNPLAYED("Ungesehen", "Unwatched", "IsUnplayed"), PLAYED("Gesehen", "Watched", "IsPlayed"),
+        FAVORITES("Favoriten", "Favorites", "IsFavorite");
+
+        val title: String get() = UiLanguage.text(de, en)
     }
 
     data class Query(

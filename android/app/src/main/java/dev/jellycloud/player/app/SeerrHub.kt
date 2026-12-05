@@ -8,6 +8,7 @@ import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrUser
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.core.ServerAddresses
+import dev.jellycloud.player.core.UiLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
@@ -117,7 +118,7 @@ class SeerrHub(
                 }
             } ?: return
         } catch (e: CancellationException) {
-            if (e is kotlinx.coroutines.TimeoutCancellationException) Connection(Status.UNREACHABLE, "Zeitüberschreitung") else throw e
+            if (e is kotlinx.coroutines.TimeoutCancellationException) Connection(Status.UNREACHABLE, UiLanguage.text("Zeitüberschreitung", "Timed out")) else throw e
         } catch (e: Exception) {
             Connection(Status.UNREACHABLE, e.message)
         }
@@ -202,7 +203,7 @@ class SeerrHub(
 
     /** Anmelden mit einem Jellyfin-Konto (ueblich: das des Profils). Gespeichert wird nur die Sitzung. */
     suspend fun connect(url: String, username: String, password: String) {
-        val p = profile ?: throw SeerrError("Kein Profil angemeldet")
+        val p = profile ?: throw SeerrError(NO_PROFILE)
         val base = SeerrClient.probe(url)
         val cookie = SeerrClient.loginWithJellyfin(base, username.trim(), password)
         adopt(cookie, base, username.trim(), p, mustBelongToProfile = false)
@@ -210,8 +211,8 @@ class SeerrHub(
 
     /** Ohne Passwort: Quick Connect ueber Seerr, bestaetigt mit der Sitzung des Profils am Jellyfin. Genau ein Code, sofort bestaetigt, nie wiederholt. */
     suspend fun connectQuick(url: String) {
-        val p = profile ?: throw SeerrError("Kein Profil angemeldet")
-        val jf = jellyfin() ?: throw SeerrError("Kein Profil angemeldet")
+        val p = profile ?: throw SeerrError(NO_PROFILE)
+        val jf = jellyfin() ?: throw SeerrError(NO_PROFILE)
         val base = SeerrClient.probe(url)
         if (!SeerrClient.quickConnectAllowed(base, onHomeNetwork())) throw SeerrClient.qcProblem("notAllowed")
         val (code, secret) = SeerrClient.quickConnectInitiate(base)
@@ -226,7 +227,8 @@ class SeerrHub(
         val user = c.me()
         if (user.jellyfinUserId.isEmpty()) {
             c.logout()
-            throw SeerrError("Seerr nennt zu dieser Anmeldung kein Jellyfin-Konto. Melde dich mit einem Jellyfin-Konto an.")
+            throw SeerrError(UiLanguage.text("Seerr nennt zu dieser Anmeldung kein Jellyfin-Konto. Melde dich mit einem Jellyfin-Konto an.",
+                "Seerr doesn’t report a Jellyfin account for this sign-in. Sign in with a Jellyfin account."))
         }
         if (mustBelongToProfile && !user.belongsTo(p.userId)) {
             c.logout()
@@ -286,9 +288,13 @@ class SeerrHub(
     }
 
     companion object {
-        const val SAME_ADDRESS = "Das ist die Adresse der Verbindung. Trage hier eine andere Adresse desselben Seerr ein."
-        const val NOT_CONNECTED = "Seerr ist gerade nicht verbunden. Die zweite Adresse lässt sich nur eintragen, solange die Verbindung steht."
-        const val OTHER_SEERR = "Unter dieser Adresse antwortet ein anderer Seerr, oder die Anmeldung gilt dort nicht."
+        val SAME_ADDRESS get() = UiLanguage.text("Das ist die Adresse der Verbindung. Trage hier eine andere Adresse desselben Seerr ein.",
+            "This is the connection’s address. Enter a different address of the same Seerr here.")
+        val NOT_CONNECTED get() = UiLanguage.text("Seerr ist gerade nicht verbunden. Die zweite Adresse lässt sich nur eintragen, solange die Verbindung steht.",
+            "Seerr is not connected right now. The second address can only be entered while the connection is up.")
+        val OTHER_SEERR get() = UiLanguage.text("Unter dieser Adresse antwortet ein anderer Seerr, oder die Anmeldung gilt dort nicht.",
+            "A different Seerr responds at this address, or the sign-in is not valid there.")
+        private val NO_PROFILE get() = UiLanguage.text("Kein Profil angemeldet", "No profile signed in")
     }
 
     /** Eine Anfrage an Seerr wurde mit 401 abgelehnt: die Sitzung gilt nicht mehr (Jellyfin laeuft unberuehrt weiter). */

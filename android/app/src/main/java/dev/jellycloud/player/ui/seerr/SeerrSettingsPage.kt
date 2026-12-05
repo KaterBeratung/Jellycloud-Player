@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -98,6 +100,9 @@ fun SeerrSettingsPage() {
     /** Eben durch den Nutzer verbunden: einmal fragen, ob Mitteilungen des Systems an sein sollen. */
     var offer by remember { mutableStateOf(false) }
     val passwordFocus = remember { FocusRequester() }
+    // Fuer die Meldungen aus den Coroutinen unten vorab geholt
+    val addressFailed = stringResource(R.string.seerr_alternate_failed)
+    val connectFailed = stringResource(R.string.connection_failed)
 
     LaunchedEffect(saved?.url, saved?.cookie?.isNotEmpty()) {
         if (saved == null || saved.cookie.isEmpty()) return@LaunchedEffect
@@ -115,7 +120,7 @@ fun SeerrSettingsPage() {
             model.seerr.setAlternate(value)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             alt = value
-            altError = e.message ?: "Die Adresse ließ sich nicht eintragen"
+            altError = e.message ?: addressFailed
         } finally { altBusy = false }
     }
 
@@ -135,7 +140,7 @@ fun SeerrSettingsPage() {
                 offer = true
                 afterConnect(wanted)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                error = e.message ?: "Verbindung fehlgeschlagen"
+                error = e.message ?: connectFailed
             } finally {
                 busy = null
                 password = ""
@@ -154,14 +159,14 @@ fun SeerrSettingsPage() {
                 offer = true
                 afterConnect(wanted)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                quickError = e.message ?: "Verbindung fehlgeschlagen"
+                quickError = e.message ?: connectFailed
             } finally { busy = null }
         }
     }
 
     @Composable
     fun alternateField(onDone: () -> Unit) {
-        CapsuleField(alt, { alt = it; altError = null }, "Optional", label = "Externe Adresse", invalid = altError != null,
+        CapsuleField(alt, { alt = it; altError = null }, stringResource(R.string.optional), label = stringResource(R.string.external_address), invalid = altError != null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { onDone() }))
     }
@@ -174,9 +179,9 @@ fun SeerrSettingsPage() {
 
     @Composable
     fun passwordRows(address: String, title: String) {
-        CapsuleField(userName, { userName = it }, "Jellyfin-Konto", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
+        CapsuleField(userName, { userName = it }, stringResource(R.string.jellyfin_account), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }), contentType = ContentType.Username)
-        CapsuleField(password, { password = it }, "Jellyfin-Passwort", Modifier.focusRequester(passwordFocus),
+        CapsuleField(password, { password = it }, stringResource(R.string.jellyfin_password), Modifier.focusRequester(passwordFocus),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { if (password.isNotEmpty()) connect(address) }),
             visualTransformation = PasswordVisualTransformation(), contentType = ContentType.Password)
@@ -198,50 +203,49 @@ fun SeerrSettingsPage() {
                         StatusRow(connection, user?.displayName)
                         if (!expired) {
                             RowDivider()
-                            SettingsRow("Erneut prüfen", icon = JcIcons.Refresh, onClick = if (connection.status == SeerrHub.Status.CHECKING) null else ({
+                            SettingsRow(stringResource(R.string.qc_check_again), icon = JcIcons.Refresh, onClick = if (connection.status == SeerrHub.Status.CHECKING) null else ({
                                 scope.launch { model.seerr.check() }
                             }))
                         }
                     }
-                    SectionTitle("Verbindung")
+                    SectionTitle(stringResource(R.string.connection))
                     SettingsGroup {
-                        SettingsRow("Interne Adresse", subtitle = saved.url, icon = JcIcons.Server, onClick = null)
+                        SettingsRow(stringResource(R.string.internal_address), subtitle = saved.url, icon = JcIcons.Server, onClick = null)
                         // Mit zweiter Adresse: die gerade benutzte
                         val used = seerrClient?.baseUrl
                         if (saved.alternateUrl != null && used != null) {
                             RowDivider()
-                            SettingsRow("Verbunden über", subtitle = used, icon = JcIcons.Server, onClick = null)
+                            SettingsRow(stringResource(R.string.connected_via), subtitle = used, icon = JcIcons.Server, onClick = null)
                         }
                         RowDivider()
-                        SettingsRow("Anmeldung", subtitle = "Jellyfin-Konto (${saved.userName})", icon = JcIcons.User, onClick = null)
+                        SettingsRow(stringResource(R.string.sign_in_section), subtitle = stringResource(R.string.jellyfin_account_named, saved.userName), icon = JcIcons.User, onClick = null)
                     }
                     if (!expired) {
-                        SectionTitle("Zweite Adresse")
+                        SectionTitle(stringResource(R.string.second_address))
                         alternateField { if (altChanged && !altBusy) scope.launch { applyAlternate(alt) } }
                         altError?.let { ErrorText(it) }
-                        if (altChanged || altBusy) PrimaryButton("Speichern", { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
-                        Text("Die interne Adresse (zu Hause) hat Vorrang; ist sie nicht erreichbar, wechselt die App selbst zur externen.",
+                        if (altChanged || altBusy) PrimaryButton(stringResource(R.string.save), { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
+                        Text(stringResource(R.string.seerr_alternate_note),
                             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
                     } else {
-                        SectionTitle("Anmeldung abgelaufen")
-                        quickRows(saved.url, "Ohne Passwort anmelden")
-                        SectionTitle("Oder mit Passwort")
-                        passwordRows(saved.url, "Mit Passwort anmelden")
+                        SectionTitle(stringResource(R.string.sign_in_expired))
+                        quickRows(saved.url, stringResource(R.string.seerr_sign_in_quick))
+                        SectionTitle(stringResource(R.string.seerr_or_password))
+                        passwordRows(saved.url, stringResource(R.string.seerr_sign_in_password))
                     }
                     SettingsGroup {
-                        SettingsRow("Trennen", icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
+                        SettingsRow(stringResource(R.string.disconnect), icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
                     }
                 } else {
-                    SectionTitle("Seerr-Server")
-                    CapsuleField(url, { url = it }, "z. B. 192.168.1.10:5055", label = "Interne Adresse",
+                    SectionTitle(stringResource(R.string.seerr_server))
+                    CapsuleField(url, { url = it }, stringResource(R.string.seerr_url_example), label = stringResource(R.string.internal_address),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
                     alternateField { }
-                    quickRows(url, "Ohne Passwort verbinden")
-                    SectionTitle("Oder mit Passwort")
-                    passwordRows(url, "Mit Passwort verbinden")
+                    quickRows(url, stringResource(R.string.seerr_connect_quick))
+                    SectionTitle(stringResource(R.string.seerr_or_password))
+                    passwordRows(url, stringResource(R.string.seerr_connect_password))
                 }
-                Text("Gilt nur für dieses Profil. Ohne Passwort geht es über eine https-Adresse oder im Heimnetz, mit dem Konto dieses Profils. " +
-                    "Gespeichert wird nur die Sitzung, nie das Passwort.", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
+                Text(stringResource(R.string.seerr_profile_note), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
                 BottomBarSpace()
             }
         }
@@ -249,11 +253,10 @@ fun SeerrSettingsPage() {
 
     if (confirmDisconnect) AlertDialog(
         onDismissRequest = { confirmDisconnect = false },
-        title = { Text("Seerr trennen?") },
-        text = { Text("Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. " +
-            "Die bisherigen Mitteilungen gehen mit.") },
-        confirmButton = { TextButton("Trennen", { confirmDisconnect = false; model.seerr.disconnect() }, color = JcTheme.Danger) },
-        dismissButton = { TextButton("Abbrechen", { confirmDisconnect = false }) },
+        title = { Text(stringResource(R.string.seerr_disconnect_q)) },
+        text = { Text(stringResource(R.string.seerr_disconnect_text)) },
+        confirmButton = { TextButton(stringResource(R.string.disconnect), { confirmDisconnect = false; model.seerr.disconnect() }, color = JcTheme.Danger) },
+        dismissButton = { TextButton(stringResource(R.string.cancel), { confirmDisconnect = false }) },
     )
     SystemNotificationOffer(offer) { offer = false }
 }
@@ -263,11 +266,10 @@ fun SeerrSettingsPage() {
 private fun StatusRow(c: SeerrHub.Connection, userName: String?) {
     val theme = LocalTheme.current
     val (title, hint) = when (c.status) {
-        SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> "Verbindung wird geprüft …" to null
-        SeerrHub.Status.CONNECTED -> "Verbunden" to userName?.takeIf { it.isNotEmpty() }?.let { "Angemeldet als $it" }
-        SeerrHub.Status.UNREACHABLE -> "Seerr ist nicht erreichbar" to ("Unter der Adresse antwortet kein Seerr-Server. Prüfe, ob Seerr läuft und ob dein Gerät " +
-            "im selben Netz ist." + (c.message?.let { "\n$it" } ?: ""))
-        SeerrHub.Status.UNAUTHORIZED -> "Anmeldung nicht mehr gültig" to "Die Sitzung bei Seerr ist abgelaufen oder das Konto hat keinen Zugriff mehr. Melde dich neu an."
+        SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> stringResource(R.string.qc_checking) to null
+        SeerrHub.Status.CONNECTED -> stringResource(R.string.connected) to userName?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.signed_in_as, it) }
+        SeerrHub.Status.UNREACHABLE -> stringResource(R.string.seerr_unreachable) to (stringResource(R.string.seerr_unreachable_hint) + (c.message?.let { "\n$it" } ?: ""))
+        SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.seerr_session_invalid) to stringResource(R.string.seerr_session_invalid_hint)
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {

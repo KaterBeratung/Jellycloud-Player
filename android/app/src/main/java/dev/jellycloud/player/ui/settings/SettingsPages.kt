@@ -1,5 +1,8 @@
 package dev.jellycloud.player.ui.settings
 
+import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.background
@@ -79,110 +82,111 @@ fun AccountSettingsPage() {
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
-    SettingsScaffold("Konto") {
-        SectionTitle("Profile")
+    SettingsScaffold(stringResource(R.string.account)) {
+        SectionTitle(stringResource(R.string.profiles))
         SettingsGroup {
             saved.forEachIndexed { i, a ->
                 if (i > 0) RowDivider()
-                SettingsRow(a.displayName, subtitle = a.serverName + (if (a.id == active?.id) " · aktiv" else ""), leading = { Avatar(a, 34.dp) }) {
+                SettingsRow(a.displayName, subtitle = a.serverName + (if (a.id == active?.id) " · " + stringResource(R.string.active) else ""), leading = { Avatar(a, 34.dp) }) {
                     nav.push(Page.ProfileEdit(a.id))
                 }
             }
             RowDivider()
-            SettingsRow("Profil hinzufügen", icon = JcIcons.Plus) { model.beginAddAccount() }
+            SettingsRow(stringResource(R.string.profile_add), icon = JcIcons.Plus) { model.beginAddAccount() }
         }
-        SectionNote("Höchstens vier Profile auf diesem Gerät, über alle Server zusammen.")
+        SectionNote(stringResource(R.string.profiles_limit))
         SettingsGroup {
-            SettingsRow("Quick Connect", subtitle = "Ein anderes Gerät mit diesem Profil anmelden", icon = JcIcons.QuickConnect) { nav.push(Page.QuickConnectAuthorize) }
+            SettingsRow("Quick Connect", subtitle = stringResource(R.string.qc_other_device), icon = JcIcons.QuickConnect) { nav.push(Page.QuickConnectAuthorize) }
         }
         SettingsGroup {
-            SettingsRow("Abmelden", icon = JcIcons.Logout, danger = true) { confirmSignOut = true }
+            SettingsRow(stringResource(R.string.sign_out), icon = JcIcons.Logout, danger = true) { confirmSignOut = true }
         }
     }
     if (confirmSignOut) AlertDialog(
         onDismissRequest = { confirmSignOut = false },
-        title = { Text("Abmelden?") },
-        text = { Text("„${active?.displayName.orEmpty()}“ wird auf diesem Gerät abgemeldet. Gemerkte Stellen, Favoriten und Gesehenes bleiben auf dem Server.") },
-        confirmButton = { TextButton("Abmelden", { confirmSignOut = false; model.signOut() }, color = JcTheme.Danger) },
-        dismissButton = { TextButton("Abbrechen", { confirmSignOut = false }) },
+        title = { Text(stringResource(R.string.sign_out_q)) },
+        text = { Text(stringResource(R.string.sign_out_message, active?.displayName.orEmpty())) },
+        confirmButton = { TextButton(stringResource(R.string.sign_out), { confirmSignOut = false; model.signOut() }, color = JcTheme.Danger) },
+        dismissButton = { TextButton(stringResource(R.string.cancel), { confirmSignOut = false }) },
     )
 }
 
 // ---------- Player ----------
 
 private val SUBTITLE_SIZES = listOf(0.6, 0.8, 1.0, 1.2, 1.5, 2.0)
-private val VIDEO_FORMAT_NAMES = listOf("auto" to "Automatisch", "fit" to "Einpassen", "fill" to "Füllen", "stretch" to "Dehnen")
 
 @Composable
 fun PlayerSettingsPage() {
     val model = LocalAppModel.current
     val prefs by model.prefs.collectAsState()
+    val videoFormats = listOf("auto" to stringResource(R.string.automatic), "fit" to stringResource(R.string.video_fit),
+        "fill" to stringResource(R.string.video_fill), "stretch" to stringResource(R.string.video_stretch))
     SettingsScaffold("Player") {
-        SectionTitle("Bild")
+        SectionTitle(stringResource(R.string.video))
         SettingsGroup {
-            ChoiceRow("Standardbild", VIDEO_FORMAT_NAMES, PlaybackRules.videoFormat(prefs.videoFormat), { v -> model.save { it.copy(videoFormat = v) } })
+            ChoiceRow(stringResource(R.string.default_aspect), videoFormats, PlaybackRules.videoFormat(prefs.videoFormat), { v -> model.save { it.copy(videoFormat = v) } })
         }
-        SectionNote("Einpassen zeigt das ganze Bild, Füllen schneidet es an den Rändern ab, Dehnen verzerrt es auf den ganzen Bildschirm. Automatisch wählt Einpassen oder Füllen. Im Player jederzeit umschaltbar.")
+        SectionNote(stringResource(R.string.video_format_note))
 
-        SectionTitle("Ton")
+        SectionTitle(stringResource(R.string.audio))
         SettingsGroup {
-            ChoiceRow("Tonsprache", AppPrefs.LANGUAGES, prefs.audioLanguage, { v -> model.save { it.copy(audioLanguage = v) } })
+            ChoiceRow(stringResource(R.string.audio_language), AppPrefs.LANGUAGES, prefs.audioLanguage, { v -> model.save { it.copy(audioLanguage = v) } })
             PlainDivider()
-            ToggleRow("Mehrkanalton behalten", prefs.keepSurround, { on -> model.save { it.copy(keepSurround = on) } })
+            ToggleRow(stringResource(R.string.keep_surround), prefs.keepSurround, { on -> model.save { it.copy(keepSurround = on) } })
         }
-        SectionNote("„Mehrkanalton behalten“ erhält Surround, wenn dein Gerät es wiedergibt; sonst spielt die Stereo-Spur der Sprache. Tonformate, die dein Gerät nicht selbst wiedergibt, wandelt der Server um.")
+        SectionNote(stringResource(R.string.keep_surround_note))
 
-        SectionTitle("Untertitel")
+        SectionTitle(stringResource(R.string.subtitles))
         val needsLanguage = Media.subtitleModeNeedsLanguage(prefs.subtitleMode)
         SettingsGroup {
-            ChoiceRow("Untertitel", AppPrefs.SUBTITLE_MODES.map { it.code to it.name }, prefs.subtitleMode, { v -> model.save { it.copy(subtitleMode = v) } })
+            ChoiceRow(stringResource(R.string.subtitles), AppPrefs.SUBTITLE_MODES.map { it.code to it.name }, prefs.subtitleMode, { v -> model.save { it.copy(subtitleMode = v) } })
             PlainDivider()
-            ChoiceRow("Untertitelsprache", AppPrefs.LANGUAGES.map { (code, name) -> code to if (code == "server") "Wie die Oberfläche" else name }, prefs.subtitleLanguage,
+            ChoiceRow(stringResource(R.string.subtitle_language), AppPrefs.LANGUAGES.map { (code, name) -> code to if (code == "server") stringResource(R.string.same_as_app) else name }, prefs.subtitleLanguage,
                 { v -> model.save { it.copy(subtitleLanguage = v) } }, enabled = needsLanguage)
             PlainDivider()
-            ChoiceRow("Untertitelstil", listOf(false to "Mit Kontur", true to "Mit Hintergrund"), prefs.subtitleBackground, { v -> model.save { it.copy(subtitleBackground = v) } })
+            ChoiceRow(stringResource(R.string.subtitle_style), listOf(false to stringResource(R.string.subtitle_outline), true to stringResource(R.string.subtitle_background)), prefs.subtitleBackground, { v -> model.save { it.copy(subtitleBackground = v) } })
             PlainDivider()
             val sizes = (SUBTITLE_SIZES + prefs.subtitleScale).distinct().sorted()
-            ChoiceRow("Untertitelgröße", sizes.map { it to "${Math.round(it * 100)} %" }, prefs.subtitleScale, { v -> model.save { it.copy(subtitleScale = v) } })
+            ChoiceRow(stringResource(R.string.subtitle_size), sizes.map { it to stringResource(R.string.percent, Math.round(it * 100)) }, prefs.subtitleScale, { v -> model.save { it.copy(subtitleScale = v) } })
         }
         SectionNote(listOfNotNull(AppPrefs.SUBTITLE_MODES.firstOrNull { it.code == prefs.subtitleMode }?.hint, AppPrefs.subtitleLanguageUnusedReason(prefs.subtitleMode)).joinToString(" "))
 
-        SectionTitle("Qualität")
+        SectionTitle(stringResource(R.string.quality))
         SettingsGroup {
-            ChoiceRow("Bitratengrenze", Bitrate.SETTING_STEPS.map { it to if (it == 0) "Automatisch" else "Höchstens $it Mbit/s" }, prefs.maxBitrateMbps,
+            ChoiceRow(stringResource(R.string.bitrate_limit), Bitrate.SETTING_STEPS.map { it to if (it == 0) stringResource(R.string.automatic) else stringResource(R.string.bitrate_at_most, it) }, prefs.maxBitrateMbps,
                 { v -> model.save { it.copy(maxBitrateMbps = v) } })
         }
-        SectionNote("Automatisch: im Heimnetz ohne Grenze, unterwegs passt die App die Datenrate an die Verbindung an. Eine Grenze des Servers für Streaming über das Internet hat außerhalb des Heimnetzes immer Vorrang.")
+        SectionNote(stringResource(R.string.bitrate_note))
 
-        SectionTitle("Automatisch")
+        SectionTitle(stringResource(R.string.automatic))
         SettingsGroup {
-            ToggleRow("Nächste Folge automatisch", prefs.autoPlayNext, { on -> model.save { it.copy(autoPlayNext = on) } })
+            ToggleRow(stringResource(R.string.autoplay_next), prefs.autoPlayNext, { on -> model.save { it.copy(autoPlayNext = on) } })
         }
 
-        SectionTitle("Andere Geräte")
+        SectionTitle(stringResource(R.string.other_devices))
         SettingsGroup {
-            ToggleRow("„Auf diesem Gerät fortsetzen“ anzeigen", prefs.showHandoff, { on -> model.save { it.copy(showHandoff = on) } })
+            ToggleRow(stringResource(R.string.show_handoff), prefs.showHandoff, { on -> model.save { it.copy(showHandoff = on) } })
         }
-        SectionNote("Läuft auf einem anderen Gerät deines Kontos etwas, bietet die Startseite an, hier an derselben Stelle weiterzuschauen; dort hält die Wiedergabe an. Gemerkte Stellen gleicht Jellyfin unabhängig davon ab.")
+        SectionNote(stringResource(R.string.handoff_note))
 
-        SectionTitle("Überspringen")
+        SectionTitle(stringResource(R.string.skip))
         val modes = AppPrefs.SKIP_MODES
         val noButton = modes.filter { it.first != "button" }
         val auto = listOf("Intro", "Outro", "Recap", "Preview").any { PlaybackRules.skipMode(prefs, it) == "auto" }
         SettingsGroup {
             ChoiceRow("Intro", modes, PlaybackRules.skipMode(prefs, "Intro"), { v -> model.save { it.copy(skipIntro = v) } })
             PlainDivider()
-            ChoiceRow("Abspann", modes, PlaybackRules.skipMode(prefs, "Outro"), { v -> model.save { it.copy(skipOutro = v) } })
+            ChoiceRow(stringResource(R.string.skip_credits), modes, PlaybackRules.skipMode(prefs, "Outro"), { v -> model.save { it.copy(skipOutro = v) } })
             PlainDivider()
             // Rueckblick und Vorschau haben keinen Knopf (player-rules.js): nur Automatisch oder Aus
-            ChoiceRow("Rückblick", noButton, PlaybackRules.skipMode(prefs, "Recap"), { v -> model.save { it.copy(skipRecap = v) } })
+            ChoiceRow(stringResource(R.string.skip_recap), noButton, PlaybackRules.skipMode(prefs, "Recap"), { v -> model.save { it.copy(skipRecap = v) } })
             PlainDivider()
-            ChoiceRow("Vorschau", noButton, PlaybackRules.skipMode(prefs, "Preview"), { v -> model.save { it.copy(skipPreview = v) } })
+            ChoiceRow(stringResource(R.string.skip_preview), noButton, PlaybackRules.skipMode(prefs, "Preview"), { v -> model.save { it.copy(skipPreview = v) } })
             PlainDivider()
-            ChoiceRow("Automatisch springen", AppPrefs.SKIP_DELAYS, PlaybackRules.skipDelay(prefs), { v -> model.save { it.copy(skipDelay = v) } }, enabled = auto)
+            ChoiceRow(stringResource(R.string.auto_skip), AppPrefs.SKIP_DELAYS, PlaybackRules.skipDelay(prefs), { v -> model.save { it.copy(skipDelay = v) } }, enabled = auto)
         }
-        SectionNote("Die Abschnitte liefert der Server (z. B. mit dem Plugin „Intro Skipper“). Bei „Automatisch“ springt der Player nach der gewählten Zeit von selbst; der Knopf springt sofort." +
-            if (auto) "" else " „Automatisch springen“ gilt nur für Abschnitte auf „Automatisch“.")
+        SectionNote(stringResource(R.string.skip_note) +
+            if (auto) "" else " " + stringResource(R.string.skip_note_auto))
     }
 }
 
@@ -194,13 +198,13 @@ fun AppearanceSettingsPage() {
     val model = LocalAppModel.current
     val theme = LocalTheme.current
     val prefs by model.prefs.collectAsState()
-    SettingsScaffold("Erscheinungsbild") {
-        SectionTitle("Design")
+    SettingsScaffold(stringResource(R.string.appearance)) {
+        SectionTitle(stringResource(R.string.design))
         SettingsGroup {
-            ChoiceRow("Design", ThemeName.entries.map { it.id to it.title }, ThemeName.stored(prefs.theme).id, { v -> model.save { it.copy(theme = v) } })
+            ChoiceRow(stringResource(R.string.design), ThemeName.entries.map { it.id to it.title }, ThemeName.stored(prefs.theme).id, { v -> model.save { it.copy(theme = v) } })
             PlainDivider()
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Akzentfarbe", style = MaterialTheme.typography.bodyLarge, color = theme.text)
+                Text(stringResource(R.string.accent_color), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Accent.SWATCHES.forEach { s ->
                         val selected = prefs.accentHex.equals(s.hex, ignoreCase = true)
@@ -220,12 +224,12 @@ fun AppearanceSettingsPage() {
             }
         }
         GlowSection()
-        SectionTitle("Spoilerschutz")
+        SectionTitle(stringResource(R.string.spoiler_protection))
         SettingsGroup {
-            ToggleRow("Nächste Folge ohne Vorschau", prefs.spoilerProtection, { on -> model.save { it.copy(spoilerProtection = on) } },
-                detail = "Die Karte „Nächste Folge“ im Player zeigt bei ungesehenen Folgen kein Bild und keine Beschreibung")
+            ToggleRow(stringResource(R.string.spoiler_next), prefs.spoilerProtection, { on -> model.save { it.copy(spoilerProtection = on) } },
+                detail = stringResource(R.string.spoiler_detail))
         }
-        SectionNote("Die Bewegung der App folgt „Animationen entfernen“ des Systems (Bedienungshilfen).")
+        SectionNote(stringResource(R.string.motion_note))
     }
 }
 
@@ -248,28 +252,28 @@ private fun UpdateSection() {
     val check: () -> Unit = { scope.launch { model.updater.check() } }
     SettingsGroup {
         when (val s = state) {
-            is dev.jellycloud.player.app.AppUpdater.State.Available -> SettingsRow("Version ${s.release.version} installieren",
-                subtitle = "Lädt die neue Fassung, prüft sie und übergibt sie an Android", icon = JcIcons.Download, onClick = {
+            is dev.jellycloud.player.app.AppUpdater.State.Available -> SettingsRow(stringResource(R.string.update_install, s.release.version),
+                subtitle = stringResource(R.string.update_install_detail), icon = JcIcons.Download, onClick = {
                     scope.launch {
                         // Darf die App noch keine Apps installieren, fuehrt Android selbst zu der Erlaubnis und dann zur Installation
                         val file = model.updater.download(s.release) ?: return@launch
                         model.updater.install(s.release, file)
                     }
                 })
-            is dev.jellycloud.player.app.AppUpdater.State.Downloading -> InfoRow("Version ${s.release.version}", "Lädt … ${(s.share * 100).toInt()} %")
-            is dev.jellycloud.player.app.AppUpdater.State.Installing -> InfoRow("Version ${s.release.version}", "Android fragt nach der Installation")
-            is dev.jellycloud.player.app.AppUpdater.State.Failed -> SettingsRow("Noch einmal versuchen", subtitle = s.message, icon = JcIcons.Refresh,
+            is dev.jellycloud.player.app.AppUpdater.State.Downloading -> InfoRow("Version ${s.release.version}", stringResource(R.string.update_loading, (s.share * 100).toInt()))
+            is dev.jellycloud.player.app.AppUpdater.State.Installing -> InfoRow("Version ${s.release.version}", stringResource(R.string.update_installing))
+            is dev.jellycloud.player.app.AppUpdater.State.Failed -> SettingsRow(stringResource(R.string.update_retry), subtitle = s.message, icon = JcIcons.Refresh,
                 onClick = check)
-            dev.jellycloud.player.app.AppUpdater.State.Checking -> InfoRow("Nach Updates suchen", "Sucht …")
-            dev.jellycloud.player.app.AppUpdater.State.UpToDate -> SettingsRow("Nach Updates suchen", subtitle = "Du hast die neueste Version.",
+            dev.jellycloud.player.app.AppUpdater.State.Checking -> InfoRow(stringResource(R.string.check_updates), stringResource(R.string.update_searching))
+            dev.jellycloud.player.app.AppUpdater.State.UpToDate -> SettingsRow(stringResource(R.string.check_updates), subtitle = stringResource(R.string.update_current),
                 icon = JcIcons.Refresh, onClick = check)
-            dev.jellycloud.player.app.AppUpdater.State.Idle -> SettingsRow("Nach Updates suchen", icon = JcIcons.Refresh, onClick = check)
+            dev.jellycloud.player.app.AppUpdater.State.Idle -> SettingsRow(stringResource(R.string.check_updates), icon = JcIcons.Refresh, onClick = check)
         }
         PlainDivider()
-        ToggleRow("Automatisch suchen", prefs.autoUpdateCheck, { on -> scope.launch { model.settings.update { it.copy(autoUpdateCheck = on) } } },
-            detail = "Beim Start, höchstens zweimal am Tag")
+        ToggleRow(stringResource(R.string.auto_check), prefs.autoUpdateCheck, { on -> scope.launch { model.settings.update { it.copy(autoUpdateCheck = on) } } },
+            detail = stringResource(R.string.auto_check_detail))
     }
-    SectionNote("Neue Versionen kommen aus den Releases von Jellycloud auf GitHub. Vor der Installation prüft die App Größe und Prüfsumme der Datei, und Android fragt dich.")
+    SectionNote(stringResource(R.string.update_note))
 }
 
 /** Datenschutzerklaerung von Jellycloud (dieselbe Adresse wie in der Apple-App); auf dem Fernseher in Kurzform gezeigt. */
@@ -296,42 +300,43 @@ private fun InfoSettingsContent() {
         SettingsGroup {
             InfoRow("Version", "${context.getString(dev.jellycloud.player.R.string.app_name)} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             PlainDivider()
-            InfoRow("Gerät", listOfNotNull(Build.MANUFACTURER?.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "))
+            InfoRow(stringResource(R.string.device), listOfNotNull(Build.MANUFACTURER?.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "))
             PlainDivider()
             InfoRow("Android", Build.VERSION.RELEASE.orEmpty())
             PlainDivider()
             // Datenschutzerklaerung leicht erreichbar wie in der Apple-App (Build 101); der Fernseher hat keinen Browser dafuer und zeigt die Adresse
-            if (LocalLayout.current.isTV) InfoRow("Datenschutzerklärung", PRIVACY_SHOWN)
-            else SettingsRow("Datenschutzerklärung", icon = JcIcons.External, onClick = {
+            if (LocalLayout.current.isTV) InfoRow(stringResource(R.string.privacy_policy), PRIVACY_SHOWN)
+            else SettingsRow(stringResource(R.string.privacy_policy), icon = JcIcons.External, onClick = {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_URL))) }
             })
         }
-        SectionNote("Jellycloud ist ein nativer Jellyfin-Client mit integrierter Medienwiedergabe und optionaler Seerr-Anbindung.")
+        SectionNote(stringResource(R.string.about_note))
 
         SectionTitle("Updates")
         UpdateSection()
 
-        SectionTitle("Wiedergabe-Protokoll")
+        SectionTitle(stringResource(R.string.playback_log))
         SettingsGroup {
-            SettingsRow("Protokoll teilen", subtitle = if (hasLog) "Letzte Wiedergabe" else "Noch keine Wiedergabe", icon = JcIcons.External,
+            SettingsRow(stringResource(R.string.log_share), subtitle = if (hasLog) stringResource(R.string.log_last) else stringResource(R.string.log_none), icon = JcIcons.External,
                 onClick = if (!hasLog) null else ({
                     scope.launch {
                         val text = withContext(Dispatchers.IO) { runCatching { model.playbackLog.file?.readText() }.getOrNull() } ?: return@launch
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Jellycloud Wiedergabe-Protokoll").putExtra(Intent.EXTRA_TEXT, text)
-                        runCatching { context.startActivity(Intent.createChooser(send, "Protokoll teilen")) }
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.log_share_subject)).putExtra(Intent.EXTRA_TEXT, text)
+                        runCatching { context.startActivity(Intent.createChooser(send, context.getString(R.string.log_share))) }
                     }
                 }))
             PlainDivider()
-            ChoiceRow("Aufbewahren", AppPrefs.LOG_RETENTION_CHOICES.map { it to AppPrefs.logRetentionLabel(it) }, AppPrefs.logRetentionDays(prefs.logRetentionDays),
+            ChoiceRow(stringResource(R.string.log_keep), AppPrefs.LOG_RETENTION_CHOICES.map { it to AppPrefs.logRetentionLabel(it) }, AppPrefs.logRetentionDays(prefs.logRetentionDays),
                 { days -> scope.launch { model.settings.update { it.copy(logRetentionDays = days) } } })
         }
-        SectionNote("Hält fest, wie die letzte Wiedergabe verlief und warum sie endete. Adressen und Zugangsdaten sind geschwärzt, Titel stehen nicht darin. Es bleibt auf dem Gerät, bis du es teilst oder die Frist abläuft.")
+        SectionNote(stringResource(R.string.log_note))
 
-        SectionTitle("Bildspeicher")
+        SectionTitle(stringResource(R.string.image_cache))
         SettingsGroup {
-            InfoRow("Belegt", imageBytes?.let { if (it <= 0) "leer" else "%.1f MB".format(java.util.Locale.GERMAN, it / 1_048_576.0) } ?: "Wird ermittelt …")
+            InfoRow(stringResource(R.string.cache_used), imageBytes?.let { if (it <= 0) stringResource(R.string.cache_empty) else "%.1f MB".format(UiLanguage.locale(), it / 1_048_576.0) } ?: stringResource(R.string.determining))
             PlainDivider()
-            SettingsRow("Bildspeicher leeren", icon = JcIcons.Trash, onClick = {
+            SettingsRow(stringResource(R.string.clear_image_cache), icon = JcIcons.Trash, onClick = {
                 scope.launch {
                     val loader = SingletonImageLoader.get(context)
                     loader.memoryCache?.clear()
@@ -339,7 +344,7 @@ private fun InfoSettingsContent() {
                 }
             })
         }
-        SectionNote("Bilder lädt die App bei Bedarf wieder vom Server.")
+        SectionNote(stringResource(R.string.image_cache_note))
     }
 }
 
@@ -359,44 +364,44 @@ fun AdminSettingsPage() {
         network = try { model.homeNetwork.limits(c) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
     SettingsScaffold("Admin") {
-        SectionTitle("Netz")
+        SectionTitle(stringResource(R.string.network))
         SettingsGroup {
-            InfoRow("Einstufung", network?.let { if (it.home) "Heimnetz" else "Extern" } ?: "Wird geprüft …")
+            InfoRow(stringResource(R.string.connection_type), network?.let { if (it.home) stringResource(R.string.home_network) else stringResource(R.string.network_external) } ?: stringResource(R.string.being_checked))
             PlainDivider()
-            InfoRow("Grenze des Servers", network?.let { n ->
+            InfoRow(stringResource(R.string.server_limit), network?.let { n ->
                 when {
-                    n.home -> "Gilt im Heimnetz nicht"
-                    n.limitBps > 0 -> "%.1f Mbit/s".format(java.util.Locale.GERMAN, n.limitBps / 1_000_000.0)
-                    else -> "Keine"
+                    n.home -> stringResource(R.string.limit_not_home)
+                    n.limitBps > 0 -> "%.1f Mbit/s".format(UiLanguage.locale(), n.limitBps / 1_000_000.0)
+                    else -> stringResource(R.string.none)
                 }
             } ?: "–")
         }
-        SectionNote("Im Heimnetz setzt die App keine eigene Grenze; über das Internet gilt die Grenze des Servers für Streaming über das Internet immer.")
+        SectionNote(stringResource(R.string.admin_network_note))
 
         SectionTitle("Jellyfin")
         SettingsGroup {
             InfoRow("Server", account?.serverName ?: "–")
             PlainDivider()
-            InfoRow("Adresse", client?.baseUrl ?: "–")
+            InfoRow(stringResource(R.string.address), client?.baseUrl ?: "–")
             PlainDivider()
-            InfoRow("Konto", (account?.userName ?: "–") + " · Administrator")
+            InfoRow(stringResource(R.string.account), (account?.userName ?: "–") + " · Administrator")
         }
 
         SectionTitle("Seerr")
         SettingsGroup {
             val saved = account?.seerr
-            if (saved == null) InfoRow("Stand", "Nicht verbunden") else {
-                InfoRow("Adresse", model.seerr.client.collectAsState().value?.baseUrl ?: saved.url) // die gerade benutzte (zweite Adresse)
+            if (saved == null) InfoRow(stringResource(R.string.status), stringResource(R.string.not_connected)) else {
+                InfoRow(stringResource(R.string.address), model.seerr.client.collectAsState().value?.baseUrl ?: saved.url) // die gerade benutzte (zweite Adresse)
                 PlainDivider()
-                InfoRow("Konto", seerrUser?.let { "${it.displayName} · Nr. ${it.id}" } ?: "–")
+                InfoRow(stringResource(R.string.account), seerrUser?.let { stringResource(R.string.seerr_account_id, it.displayName, it.id.toString()) } ?: "–")
                 PlainDivider()
-                InfoRow("Rechte", seerrUser?.let { rights(it.permissions) } ?: "–")
+                InfoRow(stringResource(R.string.permissions), seerrUser?.let { rights(it.permissions) } ?: "–")
                 PlainDivider()
-                InfoRow("Stand", when (connection.status) {
-                    SeerrHub.Status.CONNECTED -> "Verbunden"
-                    SeerrHub.Status.UNAUTHORIZED -> "Anmeldung abgelaufen"
-                    SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar" + (connection.message?.let { " ($it)" } ?: "")
-                    else -> "Wird geprüft …"
+                InfoRow(stringResource(R.string.status), when (connection.status) {
+                    SeerrHub.Status.CONNECTED -> stringResource(R.string.connected)
+                    SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.sign_in_expired)
+                    SeerrHub.Status.UNREACHABLE -> stringResource(R.string.unreachable) + (connection.message?.let { " ($it)" } ?: "")
+                    else -> stringResource(R.string.being_checked)
                 })
             }
         }
@@ -406,14 +411,15 @@ fun AdminSettingsPage() {
 /** Rechte eines Seerr-Kontos in Worten. */
 private fun rights(perms: Long): String {
     val p = SeerrState.Permission
+    val t = UiLanguage::text
     if ((perms and p.ADMIN) != 0L) return "Administrator"
     return listOfNotNull(
-        "Anfragen".takeIf { SeerrState.canRequest(perms, true) || SeerrState.canRequest(perms, false) },
-        "Anfragen verwalten".takeIf { SeerrState.canManageRequests(perms) },
-        "Alle Anfragen sehen".takeIf { SeerrState.canViewAllRequests(perms) && !SeerrState.canManageRequests(perms) },
-        "Probleme melden".takeIf { SeerrState.has(perms, p.CREATE_ISSUES) },
-        "Probleme verwalten".takeIf { SeerrState.has(perms, p.MANAGE_ISSUES) },
-    ).joinToString(", ").ifEmpty { "Keine" }
+        t("Anfragen", "Requests", null).takeIf { SeerrState.canRequest(perms, true) || SeerrState.canRequest(perms, false) },
+        t("Anfragen verwalten", "Manage requests", null).takeIf { SeerrState.canManageRequests(perms) },
+        t("Alle Anfragen sehen", "View all requests", null).takeIf { SeerrState.canViewAllRequests(perms) && !SeerrState.canManageRequests(perms) },
+        t("Probleme melden", "Report issues", null).takeIf { SeerrState.has(perms, p.CREATE_ISSUES) },
+        t("Probleme verwalten", "Manage issues", null).takeIf { SeerrState.has(perms, p.MANAGE_ISSUES) },
+    ).joinToString(", ").ifEmpty { t("Keine", "None", null) }
 }
 
 /** Schriftzug des aktiven Profils oben auf der ersten Seite: Kreis, Name, Server und Adresse. */
@@ -421,6 +427,6 @@ private fun rights(perms: Long): String {
 fun AccountHeader(onClick: () -> Unit) {
     val model = LocalAppModel.current
     val active by model.account.collectAsState()
-    SettingsRow(active?.displayName ?: "Konto", subtitle = active?.let { "${it.serverName} · ${it.url}" } ?: "Nicht angemeldet",
+    SettingsRow(active?.displayName ?: stringResource(R.string.account), subtitle = active?.let { "${it.serverName} · ${it.url}" } ?: stringResource(R.string.not_signed_in),
         leading = { Avatar(active, 34.dp) }, onClick = onClick)
 }

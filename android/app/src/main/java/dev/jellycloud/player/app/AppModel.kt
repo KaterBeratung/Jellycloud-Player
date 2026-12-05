@@ -24,6 +24,7 @@ import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SettingsStore
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.core.notificationSource
+import dev.jellycloud.player.core.UiLanguage
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -251,7 +252,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
     fun refreshAll() { _refresh.value++ }
-    fun clearError() { _error.value = null }
+    fun clearError() { _error.value = null; _loginProblem.value = null }
     fun dismissProfileLimitNotice() { _profileLimitNotice.value = false }
 
     /** Name der App mit Plattform wie die Apple-App seit Build 110: andere Geraete erkennen daran die Art des Geraets (Handoff.deviceKind). */
@@ -313,6 +314,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private suspend fun perform(work: suspend () -> Unit) {
         _isBusy.value = true
         _error.value = null
+        _loginProblem.value = null
         try {
             work()
         } catch (e: CancellationException) {
@@ -320,10 +322,26 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         } catch (e: JellyfinError) {
             _error.value = e.message
         } catch (e: Exception) {
-            _error.value = e.message ?: "Unbekannter Fehler"
+            _error.value = e.message ?: UNKNOWN_ERROR
         } finally {
             _isBusy.value = false
         }
+    }
+
+    /**
+     * Woran die letzte Anmeldung scheiterte, fuer die Markierung der Felder (Apple `AppModel.serverRejected`, Build 103.1): an der Pruefung der
+     * Adresse oder an Name und Passwort. Erkannt am Ergebnis, nicht am Wortlaut der Meldung (der folgt der Sprache).
+     */
+    enum class LoginProblem { SERVER, CREDENTIALS }
+    private val _loginProblem = MutableStateFlow<LoginProblem?>(null)
+    val loginProblem: StateFlow<LoginProblem?> = _loginProblem.asStateFlow()
+
+    /** Prueft die Adresse einer Anmeldung; scheitert sie, liegt es an der Adresse. */
+    private suspend fun probeForLogin(server: String): JellyfinClient.Companion.ProbedServer = try {
+        JellyfinClient.probe(server)
+    } catch (e: JellyfinError) {
+        _loginProblem.value = LoginProblem.SERVER
+        throw e
     }
 
     fun login(server: String, username: String, password: String) {
@@ -331,12 +349,14 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         lastServer = server.trim()
         viewModelScope.launch {
             perform {
-                val probed = JellyfinClient.probe(server)
+                val probed = probeForLogin(server)
                 val device = deviceIdForLogin(probed.url)
                 val auth = try {
                     makeClient(probed.url, deviceId = device).authenticateByName(username.trim(), password)
                 } catch (e: JellyfinError) {
-                    if (e.isUnauthorized) throw JellyfinError(WRONG_CREDENTIALS, 401) else throw e
+                    if (!e.isUnauthorized) throw e
+                    _loginProblem.value = LoginProblem.CREDENTIALS
+                    throw JellyfinError(WRONG_CREDENTIALS, 401)
                 }
                 adopt(probed, auth, device)
             }
@@ -348,9 +368,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         lastServer = server.trim()
         viewModelScope.launch {
             perform {
-                val probed = JellyfinClient.probe(server)
+                val probed = probeForLogin(server)
                 val c = makeClient(probed.url, deviceId = deviceIdForLogin(probed.url))
-                if (!c.quickConnectEnabled()) throw JellyfinError("Quick Connect ist auf diesem Server nicht aktiviert")
+                if (!c.quickConnectEnabled()) throw JellyfinError(QUICK_CONNECT_OFF)
                 val state = c.quickConnectInitiate()
                 _quickConnectCode.value = state.code
                 quickConnectJob = viewModelScope.launch { pollQuickConnect(c, probed, state.secret) }
@@ -452,7 +472,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         val probed = JellyfinClient.probe(input)
         val trial = makeClient(probed.url, target.token, target.userId, target.deviceId)
         try { trial.getViews() } catch (e: JellyfinError) {
-            if (e.isUnauthorized) throw JellyfinError("Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an.")
+            if (e.isUnauthorized) throw JellyfinError(PROFILE_UNKNOWN)
             throw e
         }
         // Die zweite Adresse bleibt; ist die neue Adresse gerade sie, gibt es keine zweite mehr (wie die Apple-App)
@@ -596,7 +616,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         if (_phase.value != Phase.SIGNED_IN || rejected.token == null || rejected.token != _client.value?.token) return
         viewModelScope.launch {
             dropCurrentAccount()
-            if (_phase.value == Phase.SIGNED_OUT) _error.value = "Die Sitzung ist abgelaufen. Bitte neu anmelden."
+            if (_phase.value == Phase.SIGNED_OUT) _error.value = SESSION_EXPIRED
         }
     }
 
@@ -624,13 +644,22 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     companion object {
-        const val WRONG_CREDENTIALS = "Benutzername oder Passwort stimmt nicht"
-        const val QUICK_CONNECT_EXPIRED = "Der Quick-Connect-Code ist abgelaufen. Bitte noch einmal starten."
-        const val SAME_ADDRESS = "Das ist die Adresse des Profils. Trage hier eine andere Adresse desselben Servers ein."
-        const val PRIMARY_DOWN = "Die Adresse des Profils antwortet gerade nicht. Die zweite Adresse lässt sich nur eintragen, solange beide erreichbar sind."
-        const val ALTERNATE_OTHER_SERVER = "Unter dieser Adresse antwortet ein anderer Server."
-        const val PROFILE_UNKNOWN = "Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an."
-        const val PROFILE_LIMIT ="Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen › Profil), dann kannst du ein weiteres hinzufügen."
+        // Meldungen in der Sprache der App (UiLanguage, wie die Regeln im Kern; die Oberflaeche selbst nimmt ihre Ressourcen)
+        private fun t(de: String, en: String) = UiLanguage.text(de, en)
+        val WRONG_CREDENTIALS get() = t("Benutzername oder Passwort stimmt nicht", "Username or password is incorrect")
+        val QUICK_CONNECT_EXPIRED get() = t("Der Quick-Connect-Code ist abgelaufen. Bitte noch einmal starten.", "The Quick Connect code has expired. Start again.")
+        val SAME_ADDRESS get() = t("Das ist die Adresse des Profils. Trage hier eine andere Adresse desselben Servers ein.",
+            "This is the profile’s address. Enter a different address of the same server here.")
+        val PRIMARY_DOWN get() = t("Die Adresse des Profils antwortet gerade nicht. Die zweite Adresse lässt sich nur eintragen, solange beide erreichbar sind.",
+            "The profile’s address isn’t responding right now. The second address can only be added while both can be reached.")
+        val ALTERNATE_OTHER_SERVER get() = t("Unter dieser Adresse antwortet ein anderer Server.", "A different server responds at this address.")
+        val PROFILE_UNKNOWN get() = t("Dieser Server kennt das Profil nicht (anderer Server oder Sitzung abgelaufen). Lege dafür ein neues Profil an.",
+            "This server doesn’t know the profile (a different server or the session has expired). Add a new profile for it.")
+        val PROFILE_LIMIT get() = t("Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen › Profil), dann kannst du ein weiteres hinzufügen.",
+            "This device allows up to four profiles. Remove a profile first (Settings › Profile), then you can add another one.")
+        val SESSION_EXPIRED get() = t("Die Sitzung ist abgelaufen. Bitte neu anmelden.", "The session has expired. Sign in again.")
+        val QUICK_CONNECT_OFF get() = t("Quick Connect ist auf diesem Server nicht aktiviert", "Quick Connect isn’t enabled on this server")
+        val UNKNOWN_ERROR get() = t("Unbekannter Fehler", "Unknown error")
         var POLL_MS = 2_000L
         /** Woher die Profile kommen; Tests ersetzen den Keystore (im Test nicht vorhanden) durch einen eigenen Schluessel. */
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }

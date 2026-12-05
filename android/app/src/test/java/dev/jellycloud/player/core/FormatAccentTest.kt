@@ -83,14 +83,17 @@ class FormatAccentTest {
         assertEquals("Abspielen", Format.playLabel(movie.copy(userData = at(0)), movie))
         assertEquals("Fortsetzen: Teil 2", Format.playLabel(movie.copy(name = "Teil 2", userData = at(10)), BaseItem(id = "b", type = "BoxSet")))
         assertEquals("Abspielen: Teil 1", Format.playLabel(movie.copy(name = "Teil 1"), BaseItem(id = "b", type = "BoxSet")))
-        assertEquals("S1 E3 Resume from 12:40", Format.playLabel(ep.copy(userData = at(760)), series, "en"))
+        // Englisch mit eigener Wortstellung (Apple 104.1; bis 1.2.52 "S1 E3 Resume from 12:40" und "S1 E1 Play")
+        assertEquals("Resume S1 E3 from 12:40", Format.playLabel(ep.copy(userData = at(760)), series, "en"))
+        assertEquals("Play S1 E3", Format.playLabel(ep, series, "en"))
+        assertEquals("Resume from 12:40", Format.playLabel(movie.copy(userData = at(760)), movie, "en"))
         assertEquals("Play", Format.playLabel(null, movie, "en"))
     }
 
     @Test fun artEinesEintrags() {
         assertEquals(listOf("Film", "Serie", "Folge", "Staffel", "Kollektion", "Film"),
             listOf("Movie", "Series", "Episode", "Season", "BoxSet", "Video").map { Format.kindName(it) })
-        assertEquals("Show", Format.kindName("Series", "en"))
+        assertEquals("TV show", Format.kindName("Series", "en"))
     }
 
     // ---------- Akzentfarbe (test/accent.test.js) ----------

@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.shell
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -152,6 +154,8 @@ private fun TvTabItem(
     LaunchedEffect(focused) {
         if (focused && !current) { delay(TV_FOCUS_SWITCH_MS); rest() }
     }
+    val title = tab.title
+    val spoken = if (badge > 0) stringResource(R.string.tab_badge_a11y, title, badge) else title
     Row(
         modifier.height(36.dp)
             .then(if (iconOnly) Modifier.width(36.dp) else Modifier)
@@ -168,12 +172,12 @@ private fun TvTabItem(
             }
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; focusChange(it.isFocused) } }
             .selectable(current, interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = tab.title + if (badge > 0) ", $badge neu" else "" }
+            .semantics { contentDescription = spoken }
             .padding(horizontal = if (iconOnly) 0.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (iconOnly) Icon(tab.icon, null, tint = ink, modifier = Modifier.size(20.dp))
-        else Text(tab.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+        else Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
         if (badge > 0) Box(Modifier.size(18.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
             Text(if (badge > 9) "9+" else "$badge", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }

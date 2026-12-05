@@ -1,5 +1,9 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -170,7 +174,8 @@ private fun NowPlayingButton() {
     var open by dev.jellycloud.player.ui.shell.retained("nowPlaying") { mutableStateOf(false) }
     val n = feed.streams.size
     if (n > 0 && !LocalLayout.current.isTV) {
-        TonalIconButton(JcIcons.PlayCircle, "Läuft gerade, ${if (n == 1) "1 Stream" else "$n Streams"}", { open = true }, size = 46.dp, iconSize = 21.dp)
+        TonalIconButton(JcIcons.PlayCircle, stringResource(R.string.now_playing) + ", " + pluralStringResource(R.plurals.streams, n, n), { open = true },
+            size = 46.dp, iconSize = 21.dp)
     }
     if (open) NowPlayingSheet { open = false }
 }
@@ -233,12 +238,12 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
                     val c = model.client.value ?: return@launch
                     val item = try { c.getItem(r.itemId) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
                         if (e.isUnauthorized) model.sessionExpired(c)
-                        failure = "Fortsetzen nicht möglich" to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
+                        failure = resumeFailed() to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
                         return@launch
                     }
                     if (wanted()) play(PlayRequest(item, startTicks = r.startTicks))
                 }
-                is Handoff.Result.Fail -> failure = "Fortsetzen nicht möglich" to Handoff.failText(r.reason, r.device)
+                is Handoff.Result.Fail -> failure = resumeFailed() to Handoff.failText(r.reason, r.device)
                 Handoff.Result.Abort -> Unit
             }
         }
@@ -250,9 +255,14 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
     }
 
     fun remoteFailed(device: String) {
-        failure = "Steuerung nicht möglich" to "„$device“ hat den Befehl nicht angenommen."
+        failure = UiLanguage.text("Steuerung nicht möglich", "Can’t control playback") to notAccepted(device)
     }
+
+    private fun resumeFailed() = UiLanguage.text("Fortsetzen nicht möglich", "Can’t resume")
 }
+
+/** Meldung, wenn das andere Geraet Pause oder Abspielen nicht annimmt (Text in der Sprache der Oberflaeche). */
+private fun notAccepted(device: String) = UiLanguage.text("„$device“ hat den Befehl nicht angenommen.", "“$device” didn’t accept the command.")
 
 @Composable
 private fun rememberHandoffActions(scope: CoroutineScope): HandoffActions {
@@ -277,9 +287,9 @@ private fun HandoffFailure(actions: HandoffActions) {
 @Composable
 private fun RemoteToggle(model: AppModel, s: Handoff.Session, paused: Boolean, busy: Boolean, enabled: Boolean, onError: (String) -> Unit) {
     val scope = rememberCoroutineScope()
-    val device = s.deviceName ?: "Das andere Gerät"
+    val device = s.deviceName ?: stringResource(R.string.other_device)
     Box(contentAlignment = Alignment.Center) {
-        TonalIconButton(if (paused) JcIcons.Play else JcIcons.Pause, if (paused) "Auf „$device“ abspielen" else "Auf „$device“ pausieren",
+        TonalIconButton(if (paused) JcIcons.Play else JcIcons.Pause, stringResource(if (paused) R.string.play_on_device else R.string.pause_on_device, device),
             { scope.launch { model.handoff.togglePause(s, onError) } }, size = 44.dp, iconSize = 18.dp, enabled = enabled && !busy)
         if (busy) CircularProgressIndicator(Modifier.size(44.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
     }
@@ -341,9 +351,9 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
-                        Text("Auf diesem Gerät fortsetzen", style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted,
+                        Text(stringResource(R.string.continue_on_device), style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted,
                             modifier = Modifier.weight(1f))
-                        TonalIconButton(JcIcons.ChevronDown, "Zuklappen", { open = false }, size = 38.dp, iconSize = 18.dp)
+                        TonalIconButton(JcIcons.ChevronDown, stringResource(R.string.collapse), { open = false }, size = 38.dp, iconSize = 18.dp)
                     }
                     offers.take(MAX_ROWS).forEach { s ->
                         val paused = model.handoff.pausedOf(s, now)
@@ -357,27 +367,28 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                                     episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Icon(kindIcon(Handoff.deviceKind(s)), null, tint = theme.muted, modifier = Modifier.size(13.dp))
-                                        Text(s.deviceName ?: "Das andere Gerät", style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(s.deviceName ?: stringResource(R.string.other_device), style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 RemoteToggle(model, s, paused, s.id in sending, !taking, actions::remoteFailed)
                             }
-                            PositionLine(s, paused, now, if (paused) "Pausiert" else null)
-                            PrimaryButton("Hier fortsetzen", { takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
+                            PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
+                            PrimaryButton(stringResource(R.string.resume_here), { takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
                         }
                     }
                 }
             } else {
                 // Zu: Geraet, wo es laeuft (und ob dort angehalten), Titel; der ganze Streifen klappt auf
-                val device = first.deviceName ?: "einem anderen Gerät"
-                val head = if (offers.size > 1) "Läuft auf ${offers.size} Geräten"
-                    else if (model.handoff.pausedOf(first, now)) "Pausiert auf $device" else "Läuft auf $device"
+                val device = first.deviceName ?: stringResource(R.string.another_device)
+                val head = if (offers.size > 1) stringResource(R.string.playing_on_devices, offers.size)
+                    else stringResource(if (model.handoff.pausedOf(first, now)) R.string.paused_on else R.string.playing_on, device)
                 val title = Handoff.titleLine(first)
+                val takingOver = stringResource(R.string.taking_over)
                 val interaction = remember { MutableInteractionSource() }
                 Row(
                     Modifier.fillMaxWidth().height(56.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
-                        .clickable(interaction, null, enabled = !taking, role = Role.Button, onClickLabel = "Aufklappen") { open = true }
-                        .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = "Wird übernommen" }
+                        .clickable(interaction, null, enabled = !taking, role = Role.Button, onClickLabel = stringResource(R.string.expand)) { open = true }
+                        .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = takingOver }
                         .padding(start = 10.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -442,11 +453,15 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
     ) {
         val shown = offers.ifEmpty { last }
         val first = shown.firstOrNull() ?: return@AnimatedVisibility
-        val device = first.deviceName ?: "einem anderen Gerät"
+        val device = first.deviceName ?: stringResource(R.string.another_device)
         val title = Handoff.titleLine(first)
         val more = shown.size - 1
         val remote = shown.size == 1
         val paused = model.handoff.pausedOf(first)
+        val spoken = stringResource(R.string.continue_on_device_a11y, title, device)
+        val takingOver = stringResource(R.string.taking_over)
+        val toggleLabel = stringResource(if (paused) R.string.play_on_device else R.string.pause_on_device,
+            first.deviceName ?: stringResource(R.string.other_device))
         val focusable = Modifier.focusProperties { canFocus = enterable }
         Row(
             // 16 dp bis zur Suche (8 hier, 8 der Leiste): das Angebot gehoert nicht zu den Reitern
@@ -456,8 +471,8 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
             TvSurface(
                 { if (active) { if (remote) actions.takeOver(first) else choosing = true } },
                 focusable.heightIn(min = 40.dp).semantics {
-                    contentDescription = "Auf diesem Gerät fortsetzen: $title, läuft auf $device"
-                    if (taking) stateDescription = "Wird übernommen"
+                    contentDescription = spoken
+                    if (taking) stateDescription = takingOver
                 },
                 enabled = true, shape = CircleShape, focusScale = TvFocus.BUTTON, container = TvFill, content = theme.text,
             ) { ink ->
@@ -473,10 +488,10 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
                     // So breit wie der Text, hoechstens 220 dp (mit dem Knopf fuer Pause/Abspielen daneben 180 dp: "Hier fortsetzen · pausiert"
                     // passt ganz); laengere Titel kuerzen sich
                     Column(Modifier.widthIn(max = if (remote) 180.dp else 220.dp)) {
-                        Text(if (paused) "Hier fortsetzen · pausiert" else "Hier fortsetzen",
+                        Text(stringResource(if (paused) R.string.resume_here_paused else R.string.resume_here),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
-                        Text(if (more > 0) "$title und $more weitere" else title, style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.7f),
+                        Text(if (more > 0) stringResource(R.string.title_and_more, title, more) else title, style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.7f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -485,10 +500,7 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
                 val busy = first.id in sending
                 TvSurface(
                     { if (active) actions.toggle(first) },
-                    focusable.size(40.dp).semantics {
-                        contentDescription = if (paused) "Auf „${first.deviceName ?: "Das andere Gerät"}“ abspielen"
-                            else "Auf „${first.deviceName ?: "Das andere Gerät"}“ pausieren"
-                    },
+                    focusable.size(40.dp).semantics { contentDescription = toggleLabel },
                     enabled = true, shape = CircleShape, focusScale = TvFocus.ICON, container = TvFill, content = theme.text,
                 ) { ink ->
                     Icon(if (paused) JcIcons.Play else JcIcons.Pause, null, tint = ink, modifier = Modifier.size(20.dp).alpha(if (busy) 0.5f else 1f))
@@ -498,9 +510,9 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
     }
 
     // Mehrere Geraete: welches gemeint ist, in der Tafel am rechten Rand (Apple TV: Rueckfrage des Systems)
-    AppMenu(choosing, { choosing = false }, title = "Von welchem Gerät fortsetzen?") {
+    AppMenu(choosing, { choosing = false }, title = stringResource(R.string.resume_from_which)) {
         offers.forEach { s ->
-            AppMenuItem(s.deviceName ?: "Anderes Gerät", { choosing = false; actions.takeOver(s) }, kindIcon(Handoff.deviceKind(s)),
+            AppMenuItem(s.deviceName ?: stringResource(R.string.other_device_short), { choosing = false; actions.takeOver(s) }, kindIcon(Handoff.deviceKind(s)),
                 detail = Handoff.titleLine(s))
         }
     }
@@ -520,8 +532,8 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
     val now = rememberTicker(true)
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("Läuft gerade", style = JcType.title2, color = theme.text)
-            if (feed.streams.isEmpty()) Text("Gerade läuft nichts.", style = JcType.body, color = theme.muted)
+            Text(stringResource(R.string.now_playing), style = JcType.title2, color = theme.text)
+            if (feed.streams.isEmpty()) Text(stringResource(R.string.nothing_playing), style = JcType.body, color = theme.muted)
             feed.streams.forEach { s ->
                 val mine = model.handoff.controllable(s)
                 val paused = if (mine) model.handoff.pausedOf(s, now) else s.isPaused
@@ -534,9 +546,9 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
                         Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         Spacer(Modifier.height(2.dp))
-                        PositionLine(s, paused, now, if (paused) "Pausiert" else null)
+                        PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
                     }
-                    if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = "„$device“ hat den Befehl nicht angenommen." }
+                    if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = notAccepted(device) }
                 }
             }
         }
@@ -544,7 +556,7 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
     failure?.let { text ->
         AlertDialog(
             onDismissRequest = { failure = null },
-            title = { Text("Steuerung nicht möglich") },
+            title = { Text(stringResource(R.string.control_failed)) },
             text = { Text(text) },
             confirmButton = { TextButton({ failure = null }) { Text("OK") } },
         )

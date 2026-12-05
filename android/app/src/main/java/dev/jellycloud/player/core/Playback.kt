@@ -185,7 +185,7 @@ object PlaybackRules {
      * Token dorthin).
      */
     fun absolute(base: String, rel: String): String {
-        val root = base.trimEnd('/').toHttpUrlOrNull() ?: throw PlaybackProblem("Die Serveradresse ist ungültig.")
+        val root = base.trimEnd('/').toHttpUrlOrNull() ?: throw PlaybackProblem(UiLanguage.text("Die Serveradresse ist ungültig.", "The server address is invalid."))
         val origin = "${root.scheme}://${root.host}" + (if (root.port != okhttp3.HttpUrl.defaultPort(root.scheme)) ":${root.port}" else "")
         val prefix = root.encodedPath.trimEnd('/')
         val full = when {
@@ -194,9 +194,9 @@ object PlaybackRules {
             prefix.isNotEmpty() && rel.startsWith("$prefix/") -> origin + rel
             else -> base.trimEnd('/') + (if (rel.startsWith("/")) "" else "/") + rel
         }
-        val u = full.toHttpUrlOrNull() ?: throw PlaybackProblem("Die Stream-Adresse ist ungültig.")
+        val u = full.toHttpUrlOrNull() ?: throw PlaybackProblem(UiLanguage.text("Die Stream-Adresse ist ungültig.", "The stream address is invalid."))
         if (u.scheme != root.scheme || u.host != root.host || u.port != root.port || u.username.isNotEmpty() || u.password.isNotEmpty()) {
-            throw PlaybackProblem("Der Stream liegt außerhalb des angemeldeten Servers.")
+            throw PlaybackProblem(UiLanguage.text("Der Stream liegt außerhalb des angemeldeten Servers.", "The stream is outside the signed-in server."))
         }
         return Bitrate.withoutAccessToken(full)!!
     }
@@ -218,9 +218,9 @@ object PlaybackRules {
     )
 
     fun errorText(code: String?): String = when (code) {
-        "NotAllowed" -> "Für diesen Titel fehlt die Wiedergabeberechtigung."
-        "RateLimitExceeded" -> "Der Server lässt zurzeit keinen weiteren Stream zu."
-        else -> "Der Server hat keinen kompatiblen Stream angeboten."
+        "NotAllowed" -> UiLanguage.text("Für diesen Titel fehlt die Wiedergabeberechtigung.", "You don’t have permission to play this title.")
+        "RateLimitExceeded" -> UiLanguage.text("Der Server lässt zurzeit keinen weiteren Stream zu.", "The server doesn’t allow another stream right now.")
+        else -> UiLanguage.text("Der Server hat keinen kompatiblen Stream angeboten.", "The server didn’t offer a compatible stream.")
     }
 
     /** Adresse und Untertitel aus der Antwort auf PlaybackInfo. */
@@ -239,7 +239,7 @@ object PlaybackRules {
             source.supportsDirectPlay == true && !forceTranscode -> Triple(static(), true, false)
             transcoding != null -> Triple(absolute(base, transcoding), false, true)
             source.supportsDirectStream == true -> Triple(static(), false, false)
-            else -> throw PlaybackProblem("Der Server kann diese Datei für dieses Gerät nicht abspielen.")
+            else -> throw PlaybackProblem(UiLanguage.text("Der Server kann diese Datei für dieses Gerät nicht abspielen.", "The server can’t play this file on this device."))
         }
         // Untertitel als eigene Datei: bei HLS alle, die der Server so liefert (im Strom stehen keine), sonst die neben der Datei
         val external = source.streams.filter { s ->
@@ -247,7 +247,7 @@ object PlaybackRules {
                 (s.deliveryMethod == "External" || (s.deliveryMethod.isNullOrEmpty() && s.isExternal == true))
         }.mapNotNull { s ->
             val address = runCatching { absolute(base, s.deliveryUrl!!) }.getOrNull() ?: return@mapNotNull null
-            ExternalSubtitle(s.index, address, s.displayTitle ?: s.title ?: s.language ?: "Extern", s.language.orEmpty())
+            ExternalSubtitle(s.index, address, s.displayTitle ?: s.title ?: s.language ?: UiLanguage.text("Extern", "External"), s.language.orEmpty())
         }
         return Resolved(url, direct, hls, source, info.playSessionId, source.id ?: mediaSourceId, external)
     }
@@ -303,6 +303,8 @@ object PlaybackRules {
         DIRECT_PLAY("DirectPlay", "Direct Play"), DIRECT_STREAM("DirectStream", "Direct Stream"), TRANSCODE("Transcode", "Transcoding")
     }
 
+    private val REASON_BITRATE get() = UiLanguage.text("Datenrate", "Bitrate")
+
     data class Outlook(val kind: Kind, val reason: String? = null) {
         /** "Transcoding · Datenrate auf 11 Mbit/s" */
         val label: String get() = reason?.let { "${kind.title} · $it" } ?: kind.title
@@ -324,16 +326,17 @@ object PlaybackRules {
         val videoOverTarget = videoTarget != null && videoTarget > 0 && (video?.bitRate?.toDouble() ?: 0.0) > videoTarget
         if (overBitrate && !copies) {
             val total = (videoTarget ?: 0.0) + (q["audiobitrate"]?.toDoubleOrNull() ?: 0.0)
-            return Outlook(Kind.TRANSCODE, "Datenrate" + if (total > 0) " auf ${Math.round(total / 1_000_000)} Mbit/s" else "")
+            val mbit = Math.round(total / 1_000_000)
+            return Outlook(Kind.TRANSCODE, if (total > 0) UiLanguage.text("Datenrate auf $mbit Mbit/s", "Bitrate limited to $mbit Mbit/s") else REASON_BITRATE)
         }
-        if (reasons.any { r -> AGAINST_VIDEO.any { r.startsWith(it) } }) return Outlook(Kind.TRANSCODE, "Videoformat")
-        if (reasons.any { it.startsWith("Subtitle") } || subtitleBurnedIn) return Outlook(Kind.TRANSCODE, "Untertitel im Bild")
+        if (reasons.any { r -> AGAINST_VIDEO.any { r.startsWith(it) } }) return Outlook(Kind.TRANSCODE, UiLanguage.text("Videoformat", "Video format"))
+        if (reasons.any { it.startsWith("Subtitle") } || subtitleBurnedIn) return Outlook(Kind.TRANSCODE, UiLanguage.text("Untertitel im Bild", "Burned-in subtitles"))
         if (reasons.any { it.startsWith("Audio") || it.startsWith("SecondaryAudio") }) {
-            return if (videoOverTarget) Outlook(Kind.TRANSCODE, "Datenrate") else Outlook(Kind.DIRECT_STREAM, "Tonformat")
+            return if (videoOverTarget) Outlook(Kind.TRANSCODE, REASON_BITRATE) else Outlook(Kind.DIRECT_STREAM, UiLanguage.text("Tonformat", "Audio format"))
         }
-        if (copies) return Outlook(Kind.DIRECT_STREAM, "Datenrate des Tons")
+        if (copies) return Outlook(Kind.DIRECT_STREAM, UiLanguage.text("Datenrate des Tons", "Audio bitrate"))
         if (reasons.any { it.startsWith("Container") }) {
-            return if (videoOverTarget) Outlook(Kind.TRANSCODE, "Datenrate") else Outlook(Kind.DIRECT_STREAM, "Dateiformat")
+            return if (videoOverTarget) Outlook(Kind.TRANSCODE, REASON_BITRATE) else Outlook(Kind.DIRECT_STREAM, UiLanguage.text("Dateiformat", "File format"))
         }
         // Kein Grund genannt (Umsetzung von der App verlangt): das Bild bleibt, wenn der Server es kopieren darf und kann
         val offered = q["videocodec"].orEmpty().lowercase().split(',').map { it.trim() }
@@ -372,8 +375,8 @@ object PlaybackRules {
     fun tracksJson(streams: List<MediaStream>, audioIndex: Int, subtitleIndex: Int): String {
         fun label(s: MediaStream, fallback: String) = s.displayTitle ?: s.title ?: s.language ?: "$fallback ${s.index}"
         return buildJsonObject {
-            putJsonArray("audio") { streams.filter { it.isAudio }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, "Spur")); put("selected", s.index == audioIndex) } } }
-            putJsonArray("subtitles") { streams.filter { it.isSubtitle }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, "Untertitel")); put("selected", s.index == subtitleIndex) } } }
+            putJsonArray("audio") { streams.filter { it.isAudio }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, UiLanguage.text("Spur", "Track"))); put("selected", s.index == audioIndex) } } }
+            putJsonArray("subtitles") { streams.filter { it.isSubtitle }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, UiLanguage.text("Untertitel", "Subtitles"))); put("selected", s.index == subtitleIndex) } } }
         }.toString()
     }
 
@@ -416,8 +419,8 @@ object PlaybackRules {
         return buildJsonArray {
             parts.parts.forEachIndexed { i, p ->
                 addJsonObject {
-                    put("id", p.id); put("label", "Teil ${i + 1}"); put("current", p.id == currentId)
-                    put("detail", if (p.id == currentId) "Läuft" else parts.detail(i).orEmpty())
+                    put("id", p.id); put("label", UiLanguage.text("Teil ${i + 1}", "Part ${i + 1}")); put("current", p.id == currentId)
+                    put("detail", if (p.id == currentId) UiLanguage.text("Läuft", "Playing") else parts.detail(i).orEmpty())
                 }
             }
         }.toString()
@@ -495,7 +498,7 @@ object PlaybackPlanner {
         val item = itemTask.await()
         val net = netTask.await()
         val sources = item.mediaSources.orEmpty()
-        if (sources.isEmpty()) throw PlaybackProblem("Für diesen Eintrag gibt es keine Mediendatei.")
+        if (sources.isEmpty()) throw PlaybackProblem(UiLanguage.text("Für diesen Eintrag gibt es keine Mediendatei.", "There’s no media file for this item."))
         val chosen = sources.firstOrNull { it.id == request.mediaSourceId } ?: sources.first()
         // Tonspur: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe
         val pre = Media.pickStreams(chosen, prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, device.outputChannels))

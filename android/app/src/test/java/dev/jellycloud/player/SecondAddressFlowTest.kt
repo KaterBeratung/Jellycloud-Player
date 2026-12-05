@@ -42,7 +42,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1300dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1300dp-port-night-xxhdpi")
 class SecondAddressFlowTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()
@@ -64,8 +64,7 @@ class SecondAddressFlowTest {
     @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/down?clear=1") }
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
-    private fun waitText(text: String, ms: Long = 20_000) =
-        screen.waitUntil(ms) { screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitText(text: String, ms: Long = 20_000) = screen.waitForText(text, ms)
     private fun has(text: String) = screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
     private fun shot(name: String) {
         screen.mainClock.advanceTimeBy(900)

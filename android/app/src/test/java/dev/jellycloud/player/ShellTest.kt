@@ -33,7 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h851dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
 class ShellTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()
@@ -125,7 +125,7 @@ class ShellTest {
     }
 
     /** Tablet quer: dieselbe schwebende Leiste unten (hoechstens 520 dp breit, mittig), die Seiten reichen bis an den Rand. */
-    @Test @Config(qualifiers = "w1280dp-h800dp-land-night-xhdpi")
+    @Test @Config(qualifiers = "de-rDE-w1280dp-h800dp-land-night-xhdpi")
     fun tabletMitLeisteUnten() {
         signIn()
         Thread.sleep(1500)

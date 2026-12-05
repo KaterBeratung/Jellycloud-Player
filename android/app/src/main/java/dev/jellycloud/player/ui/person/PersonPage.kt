@@ -1,5 +1,8 @@
 package dev.jellycloud.player.ui.person
 
+import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,7 +117,7 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
     /** Person eines Seerr-Titels: Angaben und Filmografie von Seerr; dazu ihre Titel der Mediathek, wenn die Mediathek dieselbe Person kennt (TMDB-Nummer). */
     suspend fun loadFromSeerr(seerr: SeerrClient?, client: JellyfinClient) {
         val tmdb = seerrId ?: return
-        if (seerr == null) { error = "Seerr ist nicht verbunden."; loaded = true; return }
+        if (seerr == null) { error = UiLanguage.text("Seerr ist nicht verbunden.", "Seerr isn’t connected."); loaded = true; return }
         coroutineScope {
             val credits = async { runCatching { seerr.filmography(tmdb) }.getOrNull() }
             val person = try { seerr.person(tmdb) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message; null }
@@ -136,7 +139,7 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
         }
         if (person != null) profile = PersonRules.fillGaps(profile(client, person, imageWidth), profile)
         if (list != null) items = list
-        error = if (person == null && list == null && profile == null) error ?: "Die Angaben zu dieser Person ließen sich nicht laden." else null
+        error = if (person == null && list == null && profile == null) error ?: UiLanguage.text("Die Angaben zu dieser Person ließen sich nicht laden.", "The details for this person couldn’t be loaded.") else null
         loaded = true
         extendFromSeerr(seerr, person?.tmdbId?.toIntOrNull())
         if (person != null && person.overview.isNullOrBlank() && person.premiereDate == null && profile?.biography.isNullOrEmpty() && safe { client.refreshPerson(id) } == true) {
@@ -207,18 +210,18 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
                 item("bio") {
                     Column(Modifier.appearRise(1).padding(start = layout.pad, end = layout.pad, top = 30.dp).widthIn(max = if (layout.isTablet) layout.readable else androidx.compose.ui.unit.Dp.Infinity),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Biografie", style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                        Text(stringResource(R.string.biography), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
                         ExpandableText(bio)
                     }
                 }
             }
             when {
                 store.error != null && rows.isEmpty() && store.profile == null -> item("error") {
-                    PageStatus(PageState.Failed("Person nicht geladen", store.error.orEmpty()) { guarded { store.load(c, (photoWidth.value * 3).toInt()) } },
+                    PageStatus(PageState.Failed(stringResource(R.string.person_failed), store.error.orEmpty()) { guarded { store.load(c, (photoWidth.value * 3).toInt()) } },
                         Modifier.fillMaxWidth().height(320.dp))
                 }
                 store.loaded && rows.isEmpty() -> item("empty") {
-                    Text(if (store.filmography == null) "Von $name gibt es nichts in deiner Bibliothek." else "Zu $name sind keine Titel bekannt.",
+                    Text(if (store.filmography == null) stringResource(R.string.person_nothing_in_library, name) else stringResource(R.string.person_no_titles, name),
                         style = JcType.subheadline, color = theme.muted, modifier = Modifier.padding(horizontal = layout.pad, vertical = 30.dp))
                 }
             }

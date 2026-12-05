@@ -99,7 +99,7 @@ class JellyfinClient(
     }
 
     fun url(path: String, query: Map<String, String?> = emptyMap()): String {
-        val b = (baseUrl + path).toHttpUrlOrNull()?.newBuilder() ?: throw JellyfinError("Ungültige Adresse")
+        val b = (baseUrl + path).toHttpUrlOrNull()?.newBuilder() ?: throw JellyfinError(t("Ungültige Adresse", "Invalid address"))
         for ((k, v) in query.toSortedMap()) if (!v.isNullOrEmpty()) b.addQueryParameter(k, v)
         return b.build().toString()
     }
@@ -111,8 +111,9 @@ class JellyfinClient(
             if (!r.isSuccessful) {
                 val text = runCatching { r.body?.string() }.getOrNull()
                 val message = when {
-                    r.code == 401 -> "Nicht angemeldet"
-                    r.code in 300..399 -> "Der Server leitet die Anfrage um. Bitte die endgültige Serveradresse eingeben."
+                    r.code == 401 -> t("Nicht angemeldet", "Not signed in")
+                    r.code in 300..399 -> t("Der Server leitet die Anfrage um. Bitte die endgültige Serveradresse eingeben.",
+                        "The server redirects the request. Enter the final server address.")
                     else -> "HTTP ${r.code}"
                 }
                 throw JellyfinError(message, r.code, text)
@@ -139,9 +140,9 @@ class JellyfinClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterruptedIOException) {
-            throw JellyfinError("Zeitüberschreitung bei der Anfrage", code = JellyfinError.Code.TIMEOUT)
+            throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT)
         } catch (e: IOException) {
-            throw JellyfinError("Netzwerkfehler: ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE)
+            throw JellyfinError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE)
         }
     }
 
@@ -160,7 +161,7 @@ class JellyfinClient(
                 last = e
             }
         }
-        throw last ?: JellyfinError("Nicht gefunden")
+        throw last ?: JellyfinError(t("Nicht gefunden", "Not found"))
     }
 
     // ---------- Anmeldung ----------
@@ -216,7 +217,7 @@ class JellyfinClient(
 
     suspend fun getItem(id: String): BaseItem =
         getItems(mapOf("ids" to checkId(id), "fields" to DETAIL_FIELDS, "imageTypeLimit" to "3")).items.firstOrNull()
-            ?: throw JellyfinError("Eintrag nicht gefunden", 404)
+            ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)
 
     suspend fun getResume(limit: Int = 16): List<BaseItem> = decode(requestFirst("GET", listOf("/UserItems/Resume", "/Users/$userId/Items/Resume"),
         mapOf("userId" to userId, "limit" to "$limit", "mediaTypes" to "Video", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1")),
@@ -339,7 +340,7 @@ class JellyfinClient(
 
     suspend fun getPerson(id: String): BaseItem {
         val person = getItems(mapOf("ids" to checkId(id), "fields" to "Overview,PremiereDate,EndDate,ProductionLocations,ProviderIds", "enableImageTypes" to "Primary,Backdrop")).items.firstOrNull()
-        if (person == null || (person.type != null && person.type != "Person")) throw JellyfinError("Person nicht gefunden", 404)
+        if (person == null || (person.type != null && person.type != "Person")) throw JellyfinError(t("Person nicht gefunden", "Person not found"), 404)
         return person
     }
 
@@ -388,7 +389,7 @@ class JellyfinClient(
     suspend fun handoffItem(id: String, timeoutMs: Long = 8_000): HandoffItem {
         val r = json("GET", "/Items", mapOf("userId" to userId, "ids" to checkId(id), "fields" to "MediaSources", "enableUserData" to "true",
             "enableImages" to "false"), timeoutMs = timeoutMs) as? JsonObject
-        val item = (r?.get("Items") as? JsonArray)?.firstOrNull() as? JsonObject ?: throw JellyfinError("Eintrag nicht gefunden", 404)
+        val item = (r?.get("Items") as? JsonArray)?.firstOrNull() as? JsonObject ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)
         val ticks = ((item["UserData"] as? JsonObject)?.get("PlaybackPositionTicks") as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()
         return HandoffItem(ticks, (item["MediaSources"] as? JsonArray)?.isNotEmpty() == true)
     }
@@ -536,28 +537,33 @@ class JellyfinClient(
         /** Kennungen (Eintraege, Benutzer, Aufgaben) nur aus Hex-Ziffern und Bindestrichen, bevor sie in einen Pfad gelangen. */
         fun checkId(id: String?): String {
             val s = id.orEmpty()
-            if (!ID.matches(s)) throw JellyfinError("Ungueltige Kennung", 400)
+            if (!ID.matches(s)) throw JellyfinError(t("Ungültige Kennung", "Invalid ID"), 400)
             return s
         }
 
         private fun encode(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+        /** Meldungen in der Sprache der App. */
+        private fun t(de: String, en: String) = UiLanguage.text(de, en)
+
         /** Der Kopf darf nur ASCII enthalten: alles andere wird zu "?", Anfuehrungszeichen zu "'". */
         fun asciiOnly(s: String): String = s.map { c -> if (c.code !in 0x20..0x7e) '?' else if (c == '"') '\'' else c }.joinToString("")
 
         fun <T> decode(text: String?, strategy: DeserializationStrategy<T>): T {
-            if (text == null) throw JellyfinError("Die Antwort des Servers ist nicht lesbar")
+            if (text == null) throw JellyfinError(t("Die Antwort des Servers ist nicht lesbar", "The server’s response can’t be read"))
             return try { JellyJson.decodeFromString(strategy, text) } catch (e: Exception) {
-                throw JellyfinError("Die Antwort des Servers ist nicht lesbar")
+                throw JellyfinError(t("Die Antwort des Servers ist nicht lesbar", "The server’s response can’t be read"))
             }
         }
 
         fun normalizeServerUrl(input: String): String = try { ServerAddress.normalize(input, ADDRESS_REST) } catch (e: ServerAddress.AddressException) {
-            throw JellyfinError(if (e.problem == ServerAddress.Problem.MISSING) "Server-Adresse fehlt" else "Ungültige Server-Adresse")
+            throw JellyfinError(if (e.problem == ServerAddress.Problem.MISSING) t("Server-Adresse fehlt", "Server address missing")
+                else t("Ungültige Server-Adresse", "Invalid server address"))
         }
 
         fun candidateUrls(input: String): List<String> = try { ServerAddress.candidates(input, ADDRESS_REST, 8096) } catch (e: ServerAddress.AddressException) {
-            throw JellyfinError(if (e.problem == ServerAddress.Problem.MISSING) "Server-Adresse fehlt" else "Ungültige Server-Adresse")
+            throw JellyfinError(if (e.problem == ServerAddress.Problem.MISSING) t("Server-Adresse fehlt", "Server address missing")
+                else t("Ungültige Server-Adresse", "Invalid server address"))
         }
 
         data class ProbedServer(val url: String, val name: String, val version: String?, val id: String)
@@ -577,7 +583,7 @@ class JellyfinClient(
                 val client = JellyfinClient(url, deviceId = "probe", http = http)
                 try {
                     val info = client.get("/System/Info/Public", PublicInfo.serializer(), timeoutMs = 6_000)
-                    val id = info.id ?: throw JellyfinError("Das ist kein Jellyfin-Server")
+                    val id = info.id ?: throw JellyfinError(t("Das ist kein Jellyfin-Server", "This isn’t a Jellyfin server"))
                     return ProbedServer(url, info.serverName ?: url.toHttpUrlOrNull()?.host ?: "Jellyfin", info.version, id)
                 } catch (e: CancellationException) {
                     throw e
@@ -588,9 +594,10 @@ class JellyfinClient(
             }
             val b = best
             if (b != null && !b.isNetworkProblem) {
-                throw JellyfinError("Unter dieser Adresse antwortet kein Jellyfin-Server (${b.message}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?")
+                throw JellyfinError(t("Unter dieser Adresse antwortet kein Jellyfin-Server (${b.message}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?",
+                    "No Jellyfin server responds at this address (${b.message}). Does the address include a path, for example server.com/jellyfin?"))
             }
-            throw JellyfinError("Server nicht erreichbar" + (b?.message?.let { ": $it" } ?: ""), code = b?.code ?: JellyfinError.Code.OFFLINE)
+            throw JellyfinError(t("Server nicht erreichbar", "Server can’t be reached") + (b?.message?.let { ": $it" } ?: ""), code = b?.code ?: JellyfinError.Code.OFFLINE)
         }
 
         /** Folgt der Weiterleitung und liefert die Adresse der Web-Oberflaeche ohne "/web...": https://demo.jellyfin.org -> .../stable. */

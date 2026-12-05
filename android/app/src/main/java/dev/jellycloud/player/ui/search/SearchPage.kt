@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.search
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -185,19 +187,20 @@ fun SearchPage() {
         snapshotFlow { grid.isScrollInProgress }.distinctUntilChanged().collect { if (it) { keyboard?.hide(); focusManager.clearFocus() } }
     }
 
+    val searchTitle = stringResource(R.string.tab_search)
     Column(Modifier.fillMaxSize()) {
         Row(
             // Fuer TalkBack die Ueberschrift der Seite ("Suche"; das Feld selbst traegt seine eigene Beschriftung); Fernseher: unter der oberen Leiste
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-                .semantics { heading(); contentDescription = "Suche" }
+                .semantics { heading(); contentDescription = searchTitle }
                 .padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SearchField(
-                store.text, { store.text = it }, "Filme, Serien, Folgen",
-                Modifier.weight(1f).focusRequester(focus), label = "Suche",
+                store.text, { store.text = it }, stringResource(R.string.search_hint),
+                Modifier.weight(1f).focusRequester(focus), label = stringResource(R.string.tab_search),
                 trailing = if (store.text.isEmpty()) null else {
-                    { PlainIconButton(JcIcons.Close, "Suchtext löschen", { store.text = "" }) }
+                    { PlainIconButton(JcIcons.Close, stringResource(R.string.search_clear), { store.text = "" }) }
                 },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),
@@ -224,8 +227,8 @@ fun SearchPage() {
                     if (requestable.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "seerrHead") {
                             Column(Modifier.padding(top = if (store.results.isEmpty()) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Nicht in der Bibliothek", style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
-                                Text("Über Seerr anfragen", style = JcType.footnote, color = theme.muted)
+                                Text(stringResource(R.string.search_not_in_library), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                                Text(stringResource(R.string.search_request_seerr), style = JcType.footnote, color = theme.muted)
                             }
                         }
                         itemsIndexed(requestable, key = { _, r -> "seerr-" + r.key }) { i, r ->
@@ -241,9 +244,9 @@ fun SearchPage() {
                 }
             } else {
                 when (val s = store.status) {
-                    SearchStatus.Status.Prompt -> PageStatus(PageState.Empty("Suche", JcIcons.Search, "Filme, Serien und Folgen finden."))
+                    SearchStatus.Status.Prompt -> PageStatus(PageState.Empty(stringResource(R.string.tab_search), JcIcons.Search, stringResource(R.string.search_prompt)))
                     SearchStatus.Status.Loading -> PageStatus(PageState.Loading)
-                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed("Suche", s.message) {
+                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message) {
                         try { store.search(c, "${c.userId}|${store.term}|$ended", quiet = false) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
                     })
                     is SearchStatus.Status.NoResults -> PageStatus(PageState.NoResults(s.term))

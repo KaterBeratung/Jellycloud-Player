@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Startseite mit Seerr (K12): Top 10 aus der eigenen Mediathek in der Reihenfolge der Trends, Filme im Trend; ohne Seerr fehlen sie. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1600dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1600dp-port-night-xxhdpi")
 class HomeSeerrTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

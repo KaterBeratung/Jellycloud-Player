@@ -39,7 +39,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1400dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1400dp-port-night-xxhdpi")
 class LogoTitleTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()
@@ -131,7 +131,7 @@ class LogoTitleTest {
     }
 
     /** Fernseher: der Kopfbereich der Startseite zeigt beim Start die erste Folie des Banners ("Aurora Protocol"); vorher stand dort eine Luecke. */
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
+    @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
     fun fernseherKopfbereichMitNamen() {
         signIn()
         waitText("Neu in")

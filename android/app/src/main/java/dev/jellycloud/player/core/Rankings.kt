@@ -184,7 +184,7 @@ object Rankings {
 
     // ---------- Texte ----------
 
-    private fun en(lang: String?) = lang.orEmpty().take(2).lowercase() == "en"
+    private fun en(lang: String?) = UiLanguage.english(lang)
     private fun phrase(window: String?, lang: String?) = if (normWindow(window) == "day") (if (en(lang)) "today" else "heute") else (if (en(lang)) "this week" else "diese Woche")
 
     /** "Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr". */
@@ -211,7 +211,7 @@ object Rankings {
 
     fun footer(connected: Boolean, honors: Boolean?, lang: String? = null): String {
         val e = en(lang)
-        var text = if (e) "The rows “Top 10 Movies” and “Top 10 Shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown."
+        var text = if (e) "The rows “Top 10 movies” and “Top 10 TV shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown."
         else "Die Reihen „Top 10 Filme“ und „Top 10 Serien“ zeigen, welche Titel deiner Mediathek gerade im Trend liegen: die Rangfolge kommt von Seerr, gezeigt wird nur, was es bei dir gibt und was dein Profil sehen darf."
         if (!connected) text += if (e) " Without Seerr, the rows stay off." else " Ohne Seerr bleiben die Reihen aus."
         if (connected && honors == false) text += if (e) " This Seerr server only provides today’s trends." else " Dieser Seerr-Server liefert nur die Trends von heute."

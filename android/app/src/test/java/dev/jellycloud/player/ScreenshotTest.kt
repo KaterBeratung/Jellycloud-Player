@@ -28,9 +28,9 @@ class ScreenshotTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
-    @Test @Config(sdk = [31], qualifiers = "w393dp-h851dp-port-night-xxhdpi")
+    @Test @Config(sdk = [31], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
     fun anmelden() = signIn("anmelden")
 
-    @Test @Config(sdk = [31], qualifiers = "w360dp-h640dp-port-night-xhdpi")
+    @Test @Config(sdk = [31], qualifiers = "de-rDE-w360dp-h640dp-port-night-xhdpi")
     fun anmeldenKlein() = signIn("anmelden-klein")
 }

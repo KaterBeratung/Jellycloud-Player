@@ -1,5 +1,7 @@
 package dev.jellycloud.player.design
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,11 +50,12 @@ fun PageStatus(state: PageState, modifier: Modifier = Modifier, inline: Boolean 
     val gap = 18.dp
     val content: @Composable () -> Unit = {
         when (state) {
-            PageState.Loading -> CircularProgressIndicator(
-                Modifier.size(30.dp).semantics { contentDescription = "Wird geladen" }, color = LocalTheme.current.muted, strokeWidth = 2.5.dp,
-            )
+            PageState.Loading -> {
+                val loading = stringResource(R.string.loading)
+                CircularProgressIndicator(Modifier.size(30.dp).semantics { contentDescription = loading }, color = LocalTheme.current.muted, strokeWidth = 2.5.dp)
+            }
             is PageState.Empty -> Notice(state.icon, state.title, state.message)
-            is PageState.NoResults -> Notice(JcIcons.Search, "Keine Ergebnisse", "Für „${state.query}“ wurde nichts gefunden. Prüfe die Schreibweise oder versuche eine andere Suche.")
+            is PageState.NoResults -> Notice(JcIcons.Search, stringResource(R.string.no_results), stringResource(R.string.no_results_message, state.query))
             is PageState.Failed -> Notice(JcIcons.Warning, state.title, state.message)
             is PageState.Action -> Notice(state.icon, state.title, state.message)
         }
@@ -106,7 +109,7 @@ private fun Notice(icon: ImageVector, title: String, message: String) {
 private fun RetryButton(retry: suspend () -> Unit) {
     var retrying by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    SecondaryButton("Erneut versuchen", onClick = {
+    SecondaryButton(stringResource(R.string.try_again), onClick = {
         if (!retrying) {
             retrying = true
             scope.launch { try { retry() } finally { retrying = false } }

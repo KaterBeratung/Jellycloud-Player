@@ -1,5 +1,6 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -29,6 +30,7 @@ import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
 import dev.jellycloud.player.app.SystemNotifications
 import dev.jellycloud.player.core.Glow
+import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.design.AmbientGlow
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalLayout
@@ -76,6 +78,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        // Die Sprache der Texte (nach einem Wechsel im System entsteht die Activity neu, mit den Ressourcen der neuen Sprache)
+        UiLanguage.code = getString(R.string.app_language)
         // Start durch das Antippen einer Mitteilung: das Ziel wartet, bis die Hauptansicht steht (nach dem Drehen nicht noch einmal)
         if (savedInstanceState == null) model.openNotification(SystemNotifications.takeTarget(intent))
         setContent {
@@ -109,7 +113,7 @@ private fun AppPage(entry: Entry) {
         is Page.Detail -> DetailPage(page)
         Page.Settings -> SettingsPage()
         is Page.ProfileEdit -> Column(Modifier.fillMaxSize()) {
-            SubpageHeader("Profil", { nav.pop() })
+            SubpageHeader(stringResource(R.string.profile), { nav.pop() })
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
                 ProfileEditor(model, page.accountId, onClose = { nav.pop() })
                 BottomBarSpace()

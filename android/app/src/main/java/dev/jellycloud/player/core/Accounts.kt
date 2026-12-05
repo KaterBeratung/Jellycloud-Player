@@ -117,7 +117,7 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
             try {
                 val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeBytes(sealer.seal(plain))
-                if (!tmp.renameTo(file)) { file.delete(); if (!tmp.renameTo(file)) throw IOException("Die Profile konnten nicht gespeichert werden.") }
+                if (!tmp.renameTo(file)) { file.delete(); if (!tmp.renameTo(file)) throw IOException(UiLanguage.text("Die Profile konnten nicht gespeichert werden.", "The profiles couldn’t be saved.")) }
             } finally {
                 plain.fill(0)
             }
@@ -187,7 +187,7 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         state.value = AccountsFile()
     }
 
-    class TooManyProfiles : IllegalStateException("Höchstens $MAX_PROFILES Profile")
+    class TooManyProfiles : IllegalStateException(UiLanguage.text("Höchstens $MAX_PROFILES Profile", "Up to $MAX_PROFILES profiles"))
 
     companion object {
         const val MAX_PROFILES = 4

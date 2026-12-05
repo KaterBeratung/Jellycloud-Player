@@ -98,8 +98,9 @@ class SystemNotifications(private val context: Context) {
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Anfragen", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Neuigkeiten zu deinen Anfragen bei Seerr"
+        // Name und Beschreibung folgen der Sprache: erneutes Anlegen aendert sie beim System
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.notify_channel_name), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = context.getString(R.string.notify_channel_description)
         })
     }
 

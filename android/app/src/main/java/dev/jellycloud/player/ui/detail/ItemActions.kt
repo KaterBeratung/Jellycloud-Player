@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.detail
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,19 +56,19 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
         }
     }
     AppMenu(expanded, onDismiss, title = item.name) {
-        if (playable || item.isSeries) Row(if (item.resumeSeconds != null) "Fortsetzen" else "Abspielen", JcIcons.Play) { onDismiss(); play(PlayRequest(item)) }
+        if (playable || item.isSeries) Row(if (item.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), JcIcons.Play) { onDismiss(); play(PlayRequest(item)) }
         if (playable && item.resumeSeconds != null) {
-            Row("Von vorn", JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
+            Row(stringResource(R.string.start_over), JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
             // Jellyfin kennt kein eigenes "Entfernen": als ungesehen markiert verliert der Eintrag seine Stelle und faellt aus der Reihe
-            Row("Aus „Weiterschauen“ entfernen", JcIcons.Close) { change { it.setPlayed(item.id, false) } }
+            Row(stringResource(R.string.remove_from_continue), JcIcons.Close) { change { it.setPlayed(item.id, false) } }
         }
-        Row(if (played) "Als ungesehen markieren" else "Als gesehen markieren", if (played) JcIcons.Circle else JcIcons.CheckCircle) {
+        Row(if (played) stringResource(R.string.mark_unwatched) else stringResource(R.string.mark_watched), if (played) JcIcons.Circle else JcIcons.CheckCircle) {
             change { it.setPlayed(item.id, !played) }
         }
-        Row(if (favorite) "Favorit entfernen" else "Zu Favoriten", if (favorite) JcIcons.HeartOff else JcIcons.Heart) {
+        Row(if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), if (favorite) JcIcons.HeartOff else JcIcons.Heart) {
             change { it.setFavorite(item.id, !favorite) }
         }
-        if (item.isEpisode && item.seriesId != null) Row("Zur Serie", JcIcons.Tv) { onDismiss(); nav.push(Page.Detail(item.seriesId, item.seriesName)) }
+        if (item.isEpisode && item.seriesId != null) Row(stringResource(R.string.go_to_show), JcIcons.Tv) { onDismiss(); nav.push(Page.Detail(item.seriesId, item.seriesName)) }
     }
 }
 

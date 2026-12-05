@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -226,20 +228,20 @@ fun RequestsPage() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        PageHeader("Anfragen", trailing = {
+        PageHeader(stringResource(R.string.tab_requests), trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)) {
-                    PlainIconButton(JcIcons.Warning, "Gemeldete Probleme", { nav.push(Page.SeerrIssues) })
+                    PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), { nav.push(Page.SeerrIssues) })
                 }
                 ProfileButton()
             }
         })
         when {
-            model.account.value?.seerr == null -> PageStatus(PageState.Action("Seerr nicht verbunden", JcIcons.Tray,
-                "Verbinde Seerr, um Filme und Serien anzufragen und den Stand deiner Anfragen zu sehen.", "Seerr verbinden") { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
-            connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action("Seerr-Anmeldung abgelaufen", JcIcons.KeyOff,
-                "Melde dich in den Einstellungen neu bei Seerr an.", "Zu den Einstellungen") { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
-            connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed("Seerr ist nicht erreichbar", connection.message.orEmpty()) {
+            model.account.value?.seerr == null -> PageStatus(PageState.Action(stringResource(R.string.seerr_not_connected), JcIcons.Tray,
+                stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+            connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
+                stringResource(R.string.seerr_expired_note), stringResource(R.string.to_settings)) { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+            connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed(stringResource(R.string.seerr_unreachable), connection.message.orEmpty()) {
                 model.seerr.check()
             }, Modifier.weight(1f))
             user == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
@@ -247,7 +249,7 @@ fun RequestsPage() {
                 // Auf dem Handy untereinander (nebeneinander wuerde "Abgeschlossen" abgeschnitten), auf breiten Bildschirmen nebeneinander
                 val both = SeerrState.canViewAllRequests(perms)
                 val filterControl = @Composable { m: Modifier -> Segmented(SeerrRequests.Filter.entries.map { it to it.title }, store.filter, { store.filter = it }, m) }
-                val scopeControl = @Composable { m: Modifier -> Segmented(listOf(false to "Meine", true to "Alle"), store.all, { store.all = it }, m) }
+                val scopeControl = @Composable { m: Modifier -> Segmented(listOf(false to stringResource(R.string.requests_mine), true to stringResource(R.string.requests_all)), store.all, { store.all = it }, m) }
                 if (both && layout.width >= 600.dp) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         filterControl(Modifier.weight(1f)); scopeControl(Modifier.weight(1f))
@@ -265,10 +267,10 @@ fun RequestsPage() {
                 Box(Modifier.weight(1f)) {
                     when {
                         !store.hasLoaded -> PageStatus(PageState.Loading)
-                        store.error != null && store.requests.isEmpty() -> PageStatus(PageState.Failed("Anfragen", store.error.orEmpty()) { store.reload(model) })
+                        store.error != null && store.requests.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model) })
                         shown.isEmpty() && !store.paging.hasMore -> PageStatus(PageState.Empty(
-                            if (store.filter == SeerrRequests.Filter.OPEN) "Keine offenen Anfragen" else "Keine abgeschlossenen Anfragen", JcIcons.Tray,
-                            if (store.filter == SeerrRequests.Filter.OPEN) "Was du anfragst, steht hier, bis es da ist." else "Erledigte und abgelehnte Anfragen stehen hier."))
+                            if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
+                            if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)))
                         else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
                             LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
@@ -311,18 +313,18 @@ fun RequestsPage() {
     }
 
     confirm?.let { (r, a) ->
-        val title = store.media["${r.mediaType}-${r.tmdbId}"]?.title ?: "diese Anfrage"
+        val title = store.media["${r.mediaType}-${r.tmdbId}"]?.title ?: stringResource(R.string.this_request)
         val (question, text) = when (a) {
-            SeerrRequests.Action.DECLINE -> "Anfrage ablehnen?" to "„$title“ wird abgelehnt. Die Person, die angefragt hat, sieht das bei ihrer Anfrage."
-            SeerrRequests.Action.WITHDRAW -> "Anfrage zurückziehen?" to "Deine Anfrage für „$title“ wird entfernt."
-            SeerrRequests.Action.REMOVE -> "Anfrage entfernen?" to "Die Anfrage für „$title“ wird entfernt. Der Titel und seine Dateien bleiben."
-            else -> "Als verfügbar markieren?" to "„$title“ gilt dann bei Seerr für alle als verfügbar."
+            SeerrRequests.Action.DECLINE -> stringResource(R.string.request_decline_q) to stringResource(R.string.request_decline_text, title)
+            SeerrRequests.Action.WITHDRAW -> stringResource(R.string.request_withdraw_q) to stringResource(R.string.request_withdraw_text, title)
+            SeerrRequests.Action.REMOVE -> stringResource(R.string.request_remove_q) to stringResource(R.string.request_remove_text, title)
+            else -> stringResource(R.string.request_available_q) to stringResource(R.string.request_available_text, title)
         }
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(question) }, text = { Text(text) },
             confirmButton = { TextButton(a.title, { confirm = null; scope.launch { perform(r, a) } }, color = if (a.destructive) JcTheme.Danger else null) },
-            dismissButton = { TextButton("Abbrechen", { confirm = null }) },
+            dismissButton = { TextButton(stringResource(R.string.cancel), { confirm = null }) },
         )
     }
 }

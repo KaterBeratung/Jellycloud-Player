@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.detail
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -94,6 +96,7 @@ import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.DetailFacts
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.Format
+import dev.jellycloud.player.core.Libraries
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.MediaSource
@@ -185,7 +188,7 @@ fun DetailPage(page: Page.Detail) {
         when {
             shown == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.name ?: "Titel", store.error.orEmpty()) { guarded { store.load(c) } }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.name ?: stringResource(R.string.title), store.error.orEmpty()) { guarded { store.load(c) } }, Modifier.weight(1f))
             }
             shown == null -> PageStatus(PageState.Loading)
             else -> {
@@ -217,7 +220,7 @@ fun DetailPage(page: Page.Detail) {
                         if (!layout.isTV) item("overview") { Overview(shown, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 10.dp)) }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
                             item("seasons") {
-                                TabChips(store.seasons.map { it.id to (it.name ?: "Staffel ${it.indexNumber ?: ""}") }, store.selectedSeason,
+                                TabChips(store.seasons.map { it.id to (it.name ?: stringResource(R.string.season_n, (it.indexNumber ?: "").toString())) }, store.selectedSeason,
                                     { id -> scope.launch { guarded { store.selectSeason(c, id) } } },
                                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), PaddingValues(horizontal = layout.pad))
                             }
@@ -225,13 +228,13 @@ fun DetailPage(page: Page.Detail) {
                             else itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { _, e -> EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp)) }
                         }
                         if (shown.isCollection && store.collection.isNotEmpty()) item("collection") {
-                            CardRow("Titel der Kollektion", store.collection)
+                            CardRow(stringResource(R.string.collection_titles), store.collection)
                         }
                         val cast = PersonRules.libraryCast(shown.people)
                         if (cast.isNotEmpty()) item("cast") { CastRow(cast) }
                         // Wie auf der Seite eines Seerr-Titels (Apple Build 113): ueber "Aehnliche Titel", bei Filmen und Serien
-                        if (store.recommended.isNotEmpty()) item("recommended") { SeerrRow("Empfohlen", store.recommended) { opening.open(it, model, nav) } }
-                        if (store.similar.isNotEmpty()) item("similar") { CardRow("Ähnliche Titel", store.similar) }
+                        if (store.recommended.isNotEmpty()) item("recommended") { SeerrRow(stringResource(R.string.recommended), store.recommended) { opening.open(it, model, nav) } }
+                        if (store.similar.isNotEmpty()) item("similar") { CardRow(stringResource(R.string.similar), store.similar) }
                         item("info") {
                             val groups = DetailFacts.informationGroups(shown, source, DetailFacts.Playback(store.outlook?.kind?.method, store.outlookFailed, store.outlook?.label),
                                 parts = store.parts)
@@ -267,8 +270,8 @@ internal fun rememberToggle(store: DetailStore): (DetailStore.Toggle) -> Unit {
                     val saved = try { store.toggle(c, which) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c); null }
                     when (saved) {
                         true -> model.itemStateChanged(store.id)
-                        false -> Toast.makeText(context, if (which == DetailStore.Toggle.PLAYED) "„Gesehen“ wurde nicht gespeichert. Der Server ist nicht erreichbar."
-                            else "Der Favorit wurde nicht gespeichert. Der Server ist nicht erreichbar.", Toast.LENGTH_LONG).show()
+                        false -> Toast.makeText(context, context.getString(if (which == DetailStore.Toggle.PLAYED) R.string.watched_not_saved
+                            else R.string.favorite_not_saved), Toast.LENGTH_LONG).show()
                         null -> Unit
                     }
                 }
@@ -351,11 +354,12 @@ private fun SeriesLogoLink(shown: BaseItem, logoUrl: String?, alignment: Alignme
     val tablet = LocalLayout.current.isTablet
     val open = rememberSeriesOpener(shown)
     val name = shown.seriesName.orEmpty()
+    val spoken = stringResource(R.string.go_to_named_show, name)
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier.pressFeedback(interaction, 0.96f, fade = false, focusShape = RoundedCornerShape(12.dp))
             .clickable(interaction, null, role = Role.Button, onClick = open)
-            .clearAndSetSemantics { contentDescription = "Zur Serie $name"; role = Role.Button },
+            .clearAndSetSemantics { contentDescription = spoken; role = Role.Button },
     ) {
         LogoTitle(logoUrl, name, width = if (tablet) 380.dp else 270.dp, height = if (tablet) 110.dp else 80.dp, alignment = alignment) {
             Text(name, style = JcType.headline, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -389,7 +393,7 @@ private fun metaParts(item: BaseItem, collectionCount: Int? = null, runtime: Dou
     item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
     Format.runtime(runtime ?: item.runtimeSeconds)?.let { add(it) }
     if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
-    if (item.isCollection) (collectionCount ?: item.childCount)?.takeIf { it > 0 }?.let { add(if (it == 1) "1 Titel" else "$it Titel") }
+    if (item.isCollection) (collectionCount ?: item.childCount)?.takeIf { it > 0 }?.let { add(Libraries.countLabel(it)) }
     item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
 }
 
@@ -562,7 +566,8 @@ private fun PlayedCapsule(played: Boolean, onToggle: () -> Unit) {
     val container by animateColorAsState(if (played) scheme.primaryContainer else scheme.secondaryContainer, if (reduced) snap() else Motion.fade(), label = "played")
     val ink by animateColorAsState(if (played) scheme.onPrimaryContainer else scheme.onSecondaryContainer, if (reduced) snap() else Motion.fade(), label = "playedInk")
     val pad by animateDpAsState(if (played) 14.dp else 0.dp, if (reduced) snap() else Motion.move(), label = "playedPad")
-    val label = if (played) "Als ungesehen markieren" else "Als gesehen markieren"
+    val label = stringResource(if (played) R.string.mark_unwatched else R.string.mark_watched)
+    val state = stringResource(if (played) R.string.watched else R.string.not_watched)
     // So hoch wie die runden Knoepfe (Apple `GlassStateButtonStyle`: 46, hier die Mindestgroesse fuer Beruehrung); mittig neben "Abspielen"
     Row(
         Modifier.height(48.dp).widthIn(min = 48.dp)
@@ -572,7 +577,7 @@ private fun PlayedCapsule(played: Boolean, onToggle: () -> Unit) {
                 haptic.performHapticFeedback(if (played) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
                 onToggle()
             }
-            .clearAndSetSemantics { contentDescription = label; stateDescription = if (played) "Gesehen" else "Nicht gesehen"; role = Role.Button }
+            .clearAndSetSemantics { contentDescription = label; stateDescription = state; role = Role.Button }
             .padding(horizontal = pad),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -583,7 +588,7 @@ private fun PlayedCapsule(played: Boolean, onToggle: () -> Unit) {
             exit = if (reduced) fadeOut(snap()) else fadeOut(Motion.fade()) + shrinkHorizontally(Motion.move(), shrinkTowards = Alignment.Start),
         ) {
             CappedFontScale {
-                Text("Gesehen", style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
+                Text(stringResource(R.string.watched), style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 6.dp))
             }
         }
     }
@@ -625,12 +630,12 @@ private fun DetailMoreButton(
     val subs = source?.subtitles.orEmpty()
     fun close() { open = false }
     Box(modifier) {
-        TonalIconButton(JcIcons.More, "Mehr", { sub = null; open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
+        TonalIconButton(JcIcons.More, stringResource(R.string.more), { sub = null; open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
         AppMenu(open, ::close, title = shown.name, modifier = Modifier.animateContentSize(if (LocalMotionReduced.current) snap() else Motion.move())) {
             when (sub) {
                 null -> {
                     if (canRestart || trailer != null) {
-                        if (canRestart) AppMenuItem("Von vorn", { close(); play(playRequest(shown, shown, store, audioIndex, subtitleIndex, fromStart = true)) }, JcIcons.Refresh)
+                        if (canRestart) AppMenuItem(stringResource(R.string.start_over), { close(); play(playRequest(shown, shown, store, audioIndex, subtitleIndex, fromStart = true)) }, JcIcons.Refresh)
                         // Trailer (YouTube): in der YouTube-App oder im Browser des Geraets (YouTube verweigert eingebettete Videos in WebViews)
                         if (trailer != null) AppMenuItem("Trailer", {
                             close()
@@ -640,47 +645,47 @@ private fun DetailMoreButton(
                     }
                     if (selectors && source != null) {
                         // Film aus mehreren Dateien: welcher Teil "Abspielen" startet ("1 von 2", Apple-App 109.7)
-                        if (parts != null) AppMenuItem("Teil", { sub = MoreSub.PART }, JcIcons.Parts, detail = "${store.partIndex + 1} von ${parts.count}", next = true)
+                        if (parts != null) AppMenuItem(stringResource(R.string.part), { sub = MoreSub.PART }, JcIcons.Parts, detail = stringResource(R.string.n_of_m, store.partIndex + 1, parts.count), next = true)
                         if (firstPart) {
                             if (sources.size > 1) AppMenuItem("Version", { sub = MoreSub.VERSION }, JcIcons.Layers, detail = source.name ?: "Version", next = true)
-                            if (audios.isNotEmpty()) AppMenuItem("Ton", { sub = MoreSub.AUDIO }, JcIcons.Audio, next = true,
-                                detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch")
-                            AppMenuItem("Untertitel", { sub = MoreSub.SUBTITLES }, JcIcons.Subtitles, next = true,
-                                detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus")
+                            if (audios.isNotEmpty()) AppMenuItem(stringResource(R.string.audio), { sub = MoreSub.AUDIO }, JcIcons.Audio, next = true,
+                                detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.audio), audios) } ?: stringResource(R.string.automatic))
+                            AppMenuItem(stringResource(R.string.subtitles), { sub = MoreSub.SUBTITLES }, JcIcons.Subtitles, next = true,
+                                detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.subtitles), subs) } ?: stringResource(R.string.off))
                         }
                         AppMenuDivider()
                     }
-                    AppMenuItem(if (favorite) "Favorit entfernen" else "Zu Favoriten", {
+                    AppMenuItem(if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), {
                         close()
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onToggle(DetailStore.Toggle.FAVORITE)
                     }, if (favorite) JcIcons.HeartFill else JcIcons.Heart)
-                    if (canReport) AppMenuItem("Problem melden", { close(); reporting = true }, JcIcons.Warning)
+                    if (canReport) AppMenuItem(stringResource(R.string.report_problem), { close(); reporting = true }, JcIcons.Warning)
                 }
                 MoreSub.PART -> {
-                    AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading("Teil")
+                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
+                    AppMenuHeading(stringResource(R.string.part))
                     parts?.parts?.indices?.forEach { i ->
-                        AppMenuItem("Teil ${i + 1}", { close(); store.partChoice = i }, checked = i == store.partIndex, detail = parts.detail(i))
+                        AppMenuItem(stringResource(R.string.part_n, i + 1), { close(); store.partChoice = i }, checked = i == store.partIndex, detail = parts.detail(i))
                     }
                 }
                 MoreSub.VERSION -> {
-                    AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
+                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
                     AppMenuHeading("Version")
                     sources.forEach { s ->
                         AppMenuItem(s.name ?: "Version", { close(); store.sourceId = s.id; store.audioIndex = null; store.subtitleIndex = null }, checked = s.id == source?.id)
                     }
                 }
                 MoreSub.AUDIO -> {
-                    AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading("Ton")
-                    audios.forEach { a -> AppMenuItem(TrackLabel.menuTitle(a, "Ton", audios), { close(); store.audioIndex = a.index }, checked = a.index == audioIndex) }
+                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
+                    AppMenuHeading(stringResource(R.string.audio))
+                    audios.forEach { a -> AppMenuItem(TrackLabel.menuTitle(a, stringResource(R.string.audio), audios), { close(); store.audioIndex = a.index }, checked = a.index == audioIndex) }
                 }
                 MoreSub.SUBTITLES -> {
-                    AppMenuItem("Zurück", { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading("Untertitel")
-                    AppMenuItem("Aus", { close(); store.subtitleIndex = -1 }, checked = subs.none { it.index == subtitleIndex })
-                    subs.forEach { s -> AppMenuItem(TrackLabel.menuTitle(s, "Untertitel", subs), { close(); store.subtitleIndex = s.index }, checked = s.index == subtitleIndex) }
+                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
+                    AppMenuHeading(stringResource(R.string.subtitles))
+                    AppMenuItem(stringResource(R.string.off), { close(); store.subtitleIndex = -1 }, checked = subs.none { it.index == subtitleIndex })
+                    subs.forEach { s -> AppMenuItem(TrackLabel.menuTitle(s, stringResource(R.string.subtitles), subs), { close(); store.subtitleIndex = s.index }, checked = s.index == subtitleIndex) }
                 }
             }
         }
@@ -694,9 +699,9 @@ internal fun ActionButtons(shown: BaseItem, onToggle: (DetailStore.Toggle) -> Un
     val model = LocalAppModel.current
     val played = shown.userData?.played == true
     val favorite = shown.userData?.isFavorite == true
-    TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) "Als ungesehen markieren" else "Als gesehen markieren",
+    TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) stringResource(R.string.mark_unwatched) else stringResource(R.string.mark_watched),
         { onToggle(DetailStore.Toggle.PLAYED) }, selected = played)
-    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten",
+    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
         { onToggle(DetailStore.Toggle.FAVORITE) }, selected = favorite)
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
     if (trailer != null) {
@@ -711,11 +716,11 @@ internal fun ActionButtons(shown: BaseItem, onToggle: (DetailStore.Toggle) -> Un
     var reporting by remember { mutableStateOf(false) }
     if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
         dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
-        TonalIconButton(JcIcons.Warning, "Problem melden", { reporting = true })
+        TonalIconButton(JcIcons.Warning, stringResource(R.string.report_problem), { reporting = true })
     }
     var more by remember { mutableStateOf(false) }
     Box {
-        TonalIconButton(JcIcons.More, "Mehr", { more = true })
+        TonalIconButton(JcIcons.More, stringResource(R.string.more), { more = true })
         ItemActionsMenu(shown, more) { more = false }
     }
     if (reporting) ReportSheet(shown) { reporting = false }
@@ -745,17 +750,17 @@ internal fun Selectors(item: BaseItem, sources: List<MediaSource>, source: Media
     val subs = source.subtitles
     val parts = store.parts
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (parts != null) Choice("Teil", "${store.partIndex + 1} von ${parts.count}", parts.parts.indices.map { "$it" to "Teil ${it + 1}" }, "${store.partIndex}") {
+        if (parts != null) Choice(stringResource(R.string.part), stringResource(R.string.n_of_m, store.partIndex + 1, parts.count), parts.parts.indices.map { "$it" to stringResource(R.string.part_n, it + 1) }, "${store.partIndex}") {
             store.partChoice = it.toIntOrNull()
         }
         if (store.partIndex == 0) {
             if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
                 store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
             }
-            if (audios.isNotEmpty()) Choice("Ton", audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, "Ton", audios) } ?: "Automatisch",
-                audios.map { "${it.index}" to TrackLabel.menuTitle(it, "Ton", audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
-            Choice("Untertitel", subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, "Untertitel", subs) } ?: "Aus",
-                listOf("-1" to "Aus") + subs.map { "${it.index}" to TrackLabel.menuTitle(it, "Untertitel", subs) }, subtitleIndex.toString()) {
+            if (audios.isNotEmpty()) Choice(stringResource(R.string.audio), audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.audio), audios) } ?: stringResource(R.string.automatic),
+                audios.map { "${it.index}" to TrackLabel.menuTitle(it, stringResource(R.string.audio), audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
+            Choice(stringResource(R.string.subtitles), subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.subtitles), subs) } ?: stringResource(R.string.off),
+                listOf("-1" to stringResource(R.string.off)) + subs.map { "${it.index}" to TrackLabel.menuTitle(it, stringResource(R.string.subtitles), subs) }, subtitleIndex.toString()) {
                 store.subtitleIndex = it.toIntOrNull()
             }
         }
@@ -792,10 +797,10 @@ fun ExpandableText(text: String, collapsedLines: Int = 4) {
     val theme = LocalTheme.current
     var expanded by remember(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
-    Column(Modifier.animateContentSize().clickable(enabled = overflows || expanded, onClickLabel = if (expanded) "Weniger" else "Mehr") { expanded = !expanded }) {
+    Column(Modifier.animateContentSize().clickable(enabled = overflows || expanded, onClickLabel = if (expanded) stringResource(R.string.less) else stringResource(R.string.more)) { expanded = !expanded }) {
         Text(text, style = JcType.body, color = theme.text, maxLines = if (expanded) Int.MAX_VALUE else collapsedLines, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow })
-        if (overflows || expanded) Text(if (expanded) "Weniger" else "Mehr", style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.accentFg,
+        if (overflows || expanded) Text(if (expanded) stringResource(R.string.less) else stringResource(R.string.more), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.accentFg,
             modifier = Modifier.padding(top = 4.dp))
     }
 }
@@ -812,7 +817,7 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
     WithItemActions(e) { onLong ->
         Row(modifier.fillMaxWidth().contentCard(22.dp).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(150.dp).height(84.dp).cardPress(interaction).cardChrome(14.dp)
-                .clickable(interaction, null, role = Role.Button, onClickLabel = "Abspielen") { play(PlayRequest(e)) }) {
+                .clickable(interaction, null, role = Role.Button, onClickLabel = stringResource(R.string.play)) { play(PlayRequest(e)) }) {
                 RemoteImage(thumb?.url, Modifier.fillMaxSize(), placeholderTitle = e.name, blurHash = thumb?.blurHash)
                 Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(30.dp))
                 val p = e.userData?.playedPercentage
@@ -820,7 +825,7 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
                 Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
             }
             Column(
-                Modifier.weight(1f).combinedClickable(onClickLabel = "Folge öffnen", onLongClickLabel = "Mehr", onClick = { nav.push(Page.Detail(e.id, e.name)) }, onLongClick = onLong),
+                Modifier.weight(1f).combinedClickable(onClickLabel = stringResource(R.string.open_episode), onLongClickLabel = stringResource(R.string.more), onClick = { nav.push(Page.Detail(e.id, e.name)) }, onLongClick = onLong),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" "), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold),
@@ -902,7 +907,7 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
     val metrics = castMetrics()
     val pixels = with(LocalDensity.current) { metrics.image.roundToPx() }
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle("Besetzung", Modifier.padding(horizontal = layout.pad))
+        RowTitle(stringResource(R.string.cast), Modifier.padding(horizontal = layout.pad))
         dev.jellycloud.player.design.TvRowScroll {
             LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(metrics.spacing)) {
                 items(cast, key = { it.key }) { c ->
@@ -920,7 +925,7 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
 internal fun Information(groups: List<DetailFacts.Group>, links: List<ExternalLinks.Link>, modifier: Modifier) {
     val theme = LocalTheme.current
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Informationen", style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.information), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
         Column(Modifier.fillMaxWidth().contentCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             groups.forEach { g ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -948,7 +953,7 @@ private fun LinkTags(links: List<ExternalLinks.Link>) {
             val interaction = remember { MutableInteractionSource() }
             Box(
                 Modifier.minimumInteractiveComponentSize().pressFeedback(interaction, 0.96f, fade = false, focusShape = CircleShape)
-                    .clickable(interaction, null, role = Role.Button, onClickLabel = "Im Browser öffnen") {
+                    .clickable(interaction, null, role = Role.Button, onClickLabel = stringResource(R.string.open_in_browser)) {
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) }
                     },
                 contentAlignment = Alignment.Center,

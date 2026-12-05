@@ -1,5 +1,8 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,56 +56,55 @@ fun HomeRowsEditor() {
     LaunchedEffect(client) {
         client?.let { c ->
             libraries = runCatching { c.getViews() }.getOrDefault(emptyList())
-                .filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }.map { it.id to (it.name ?: "Bibliothek") }
+                .filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }.map { it.id to (it.name ?: UiLanguage.text("Bibliothek", "Library")) }
         }
     }
     val setup = prefs.homeRows(profile)
     val seerrConnection by model.seerr.connection.collectAsState()
     val connected = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED
     // Seerr-Reihen nur mit Seerr; ohne stehen sie nicht in der Liste (ihr Platz und "ausgeblendet" bleiben gespeichert). Die Merkliste fehlt noch.
-    val seerrNames = if (!connected) emptyMap() else mapOf(HomeRows.MY_REQUESTS to "Meine Anfragen", HomeRows.TOP_MOVIES to "Top 10 Filme",
-        HomeRows.TOP_SERIES to "Top 10 Serien", HomeRows.TRENDING to "Filme im Trend") + HomeRows.DISCOVER.mapValues { it.value.title }
-    val names = mapOf(HomeRows.CONTINUE to "Weiterschauen", HomeRows.NEXT_UP to "Als Nächstes", HomeRows.FAVORITES to "Favoriten") +
-        libraries.associate { (id, name) -> HomeRows.latest(id) to "Neu in $name" } + seerrNames
+    val seerrRows = if (!connected) emptyList() else listOf(HomeRows.MY_REQUESTS, HomeRows.TOP_MOVIES, HomeRows.TOP_SERIES, HomeRows.TRENDING) + HomeRows.DISCOVER_ROWS
+    val names = listOf(HomeRows.CONTINUE, HomeRows.NEXT_UP, HomeRows.FAVORITES).associateWith { HomeRows.title(it) } +
+        libraries.associate { (id, name) -> HomeRows.latest(id) to HomeRows.newIn(name) } + seerrRows.associateWith { HomeRows.title(it) }
     val present = HomeRows.defaultOrder(libraries.map { it.first }).filter { it in names }
     val all = HomeRows.arrangeAll(present, setup.order)
     fun save(next: HomeRowSetup) = scope.launch { model.settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile + (profile to next)) } }
 
-    SettingsScaffold("Startseite") {
+    SettingsScaffold(stringResource(R.string.home_page)) {
         SectionTitle("Banner")
         SettingsGroup {
-            ToggleRow("Banner zeigen", prefs.homeHero, { on -> scope.launch { model.settings.update { it.copy(homeHero = on) } } })
+            ToggleRow(stringResource(R.string.home_show_banner), prefs.homeHero, { on -> scope.launch { model.settings.update { it.copy(homeHero = on) } } })
             if (prefs.homeHero) {
                 RowDivider()
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Folien im Banner", style = MaterialTheme.typography.bodyLarge, color = theme.text)
+                    Text(stringResource(R.string.home_banner_slides), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                     Segmented(listOf(3 to "3", 6 to "6", 10 to "10"), listOf(3, 6, 10).minBy { kotlin.math.abs(it - prefs.heroSlides) },
                         { n -> scope.launch { model.settings.update { it.copy(heroSlides = HomeRows.clampSlides(n)) } } })
                 }
             }
         }
-        SectionTitle("Reihen")
+        SectionTitle(stringResource(R.string.home_rows))
         SettingsGroup {
             all.forEachIndexed { i, id ->
                 if (i > 0) RowDivider()
                 val visible = id !in setup.hidden
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlainIconButton(JcIcons.ChevronUp, "${names[id]} nach oben", { save(setup.copy(order = HomeRows.moveRow(all, id, -1))) }, enabled = i > 0)
-                    PlainIconButton(JcIcons.ChevronDown, "${names[id]} nach unten", { save(setup.copy(order = HomeRows.moveRow(all, id, 1))) }, enabled = i < all.lastIndex)
+                    PlainIconButton(JcIcons.ChevronUp, stringResource(R.string.row_move_up, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, -1))) }, enabled = i > 0)
+                    PlainIconButton(JcIcons.ChevronDown, stringResource(R.string.row_move_down, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, 1))) }, enabled = i < all.lastIndex)
                     Text(names[id] ?: id, style = MaterialTheme.typography.bodyLarge, color = if (visible) theme.text else theme.faint, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 12.dp))
                     JcSwitch(visible, { on -> save(setup.copy(order = all, hidden = if (on) setup.hidden - id else setup.hidden + id)) },
-                        label = "${names[id]} zeigen")
+                        label = stringResource(R.string.row_show, names[id].orEmpty()))
                 }
             }
         }
-        SectionNote("Gilt für dieses Profil. Neue Bibliotheken erscheinen hinter der Reihe, hinter der sie in der Standardfolge stünden.")
-        SecondaryButton("Standard wiederherstellen", { save(HomeRowSetup()) }, fullWidth = true, enabled = setup != HomeRowSetup())
+        SectionNote(stringResource(R.string.home_rows_note))
+        SecondaryButton(stringResource(R.string.restore_default), { save(HomeRowSetup()) }, fullWidth = true, enabled = setup != HomeRowSetup())
         // Top 10 (Apple TopTenSettings): Zeitraum der Rangfolge, was die Reihen gerade zeigen, woher sie stammen
         SectionTitle("Top 10")
         SettingsGroup {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Zeitraum", style = MaterialTheme.typography.bodyLarge, color = theme.text)
+                Text(stringResource(R.string.time_period), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                 Segmented(dev.jellycloud.player.core.Rankings.windows(null).map { it to dev.jellycloud.player.core.Rankings.windowTitle(it) },
                     dev.jellycloud.player.core.Rankings.normWindow(prefs.rankingWindow),
                     { w -> scope.launch { model.settings.update { it.copy(rankingWindow = w) } } }, Modifier.fillMaxWidth())

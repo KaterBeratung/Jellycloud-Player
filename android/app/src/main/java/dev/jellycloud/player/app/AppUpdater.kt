@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import dev.jellycloud.player.core.AppUpdate
+import dev.jellycloud.player.core.UiLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,8 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+
+private fun t(de: String, en: String) = UiLanguage.text(de, en)
 
 /**
  * Updates in der App (A12, K19): sucht die neueste Android-Fassung unter den Releases (`AppUpdate`), laedt die APK in den Zwischenspeicher, prueft
@@ -62,14 +65,14 @@ class AppUpdater(
             val body = withContext(Dispatchers.IO) { get(api).use { r -> if (r.isSuccessful) r.body?.string() else null } }
             val release = body?.let { AppUpdate.latest(it, trusted) }
             when {
-                body == null -> State.Failed("Die Liste der Versionen ist gerade nicht abrufbar.")
+                body == null -> State.Failed(t("Die Liste der Versionen ist gerade nicht abrufbar.", "The list of versions can’t be loaded right now."))
                 release != null && AppUpdate.newer(release.version, currentVersion) -> State.Available(release)
                 else -> State.UpToDate
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            State.Failed("Keine Verbindung zu GitHub.")
+            State.Failed(t("Keine Verbindung zu GitHub.", "Can’t connect to GitHub."))
         }
         _state.value = next
         return next
@@ -81,21 +84,21 @@ class AppUpdater(
         return try {
             withContext(Dispatchers.IO) {
                 val manifest = get(release.manifestUrl).use { r -> r.body?.string()?.takeIf { r.isSuccessful } }?.let { AppUpdate.manifest(it, release) }
-                    ?: throw IllegalStateException("Die Beschreibung der Version passt nicht.")
+                    ?: throw IllegalStateException(t("Die Beschreibung der Version passt nicht.", "The version description doesn’t match."))
                 val dir = File(context.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
                 val file = File(dir, manifest.file.replace(Regex("[^A-Za-z0-9._-]"), "_"))
                 val digest = MessageDigest.getInstance("SHA-512")
                 var read = 0L
                 get(release.apkUrl).use { r ->
-                    if (!r.isSuccessful) throw IllegalStateException("Die Datei ist nicht abrufbar.")
-                    val input = r.body?.byteStream() ?: throw IllegalStateException("Leere Antwort.")
+                    if (!r.isSuccessful) throw IllegalStateException(t("Die Datei ist nicht abrufbar.", "The file can’t be downloaded."))
+                    val input = r.body?.byteStream() ?: throw IllegalStateException(t("Leere Antwort.", "Empty response."))
                     file.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
                             read += n
-                            if (read > manifest.size) throw IllegalStateException("Die Datei ist groesser als angegeben.")
+                            if (read > manifest.size) throw IllegalStateException(t("Die Datei ist größer als angegeben.", "The file is larger than stated."))
                             out.write(buf, 0, n)
                             digest.update(buf, 0, n)
                             _state.value = State.Downloading(release, read.toFloat() / manifest.size)
@@ -103,14 +106,14 @@ class AppUpdater(
                     }
                 }
                 val hex = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!AppUpdate.verifies(manifest, read, hex)) { file.delete(); throw IllegalStateException("Die Datei ist beschaedigt (Pruefsumme passt nicht).") }
+                if (!AppUpdate.verifies(manifest, read, hex)) { file.delete(); throw IllegalStateException(t("Die Datei ist beschädigt (Prüfsumme passt nicht).", "The file is damaged (checksum doesn’t match).")) }
                 file
             }
         } catch (e: CancellationException) {
             _state.value = State.Available(release)
             throw e
         } catch (e: Exception) {
-            _state.value = State.Failed(e.message ?: "Laden fehlgeschlagen.", release)
+            _state.value = State.Failed(e.message ?: t("Laden fehlgeschlagen.", "Download failed."), release)
             null
         }
     }
@@ -139,7 +142,7 @@ class AppUpdater(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.value = State.Failed("Der Installer liess sich nicht starten.", release)
+            _state.value = State.Failed(t("Der Installer ließ sich nicht starten.", "Couldn’t start the installer."), release)
         }
     }
 
@@ -151,7 +154,8 @@ class AppUpdater(
             PackageInstaller.STATUS_PENDING_USER_ACTION -> Unit
             PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
             PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = release?.let { State.Available(it) } ?: State.Idle
-            else -> _state.value = State.Failed(message?.takeIf { it.isNotBlank() }?.let { "Installation fehlgeschlagen: $it" } ?: "Installation fehlgeschlagen.", release)
+            else -> _state.value = State.Failed(message?.takeIf { it.isNotBlank() }?.let { t("Installation fehlgeschlagen: $it", "Installation failed: $it") }
+                ?: t("Installation fehlgeschlagen.", "Installation failed."), release)
         }
     }
 

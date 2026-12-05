@@ -13,16 +13,18 @@ object Format {
         val kinds: Map<String, String>, val play: String, val resumeAt: String, val playOf: String, val resumeOf: String,
         /** Restzeit als Wert fuer die Bedienungshilfen ("noch 47 Min."); `%s` ist die Zeit. */
         val left: String,
+        /** Folge einer Serie: `%1$s` "S1 E3", `%2$s` die Stelle. */
+        val playEpisode: String, val resumeEpisode: String,
     )
 
     private val DE = Words("Std.", "Min.", "Staffel", "Staffeln", "Staffel", "Staffeln",
         mapOf("Movie" to "Film", "Series" to "Serie", "Episode" to "Folge", "Season" to "Staffel", "BoxSet" to "Kollektion"),
-        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s")
+        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s", "%1\$s Abspielen", "%1\$s Fortsetzen ab %2\$s")
     private val EN = Words("h", "min", "Season", "Seasons", "season", "seasons",
-        mapOf("Movie" to "Movie", "Series" to "Show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
-        "Play", "Resume from", "Play: ", "Resume: ", "%s left")
+        mapOf("Movie" to "Movie", "Series" to "TV show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
+        "Play", "Resume from", "Play: ", "Resume: ", "%s left", "Play %1\$s", "Resume %1\$s from %2\$s")
 
-    private fun words(lang: String?) = if (lang.orEmpty().take(2).lowercase() == "en") EN else DE
+    private fun words(lang: String?) = if (UiLanguage.english(lang)) EN else DE
 
     /** "1:05" bzw. "1:02:05". */
     fun clock(seconds: Double?): String {
@@ -72,6 +74,9 @@ object Format {
 
     fun rating(value: Double?): String = score(value).let { if (it.isEmpty()) "" else "★ $it" }
 
+    /** Restzeit: "noch 47 Min." bzw. "47 min left". */
+    fun timeLeft(time: String, lang: String? = null): String = words(lang).left.replace("%s", time)
+
     /** "S1 · E3". */
     fun episodeNumbers(item: BaseItem?): String =
         listOfNotNull(item?.parentIndexNumber?.let { "S$it" }, item?.indexNumber?.let { "E$it" }).joinToString(" · ")
@@ -88,8 +93,10 @@ object Format {
         val resume = target.resumeSeconds
         val type = shown?.type
         if (type == "BoxSet") return (if (resume != null) w.resumeOf else w.playOf) + target.name.orEmpty()
-        val prefix = if (type == "Series") "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1} " else ""
-        return prefix + (if (resume != null) "${w.resumeAt} ${clock(resume)}" else w.play)
+        if (type != "Series") return if (resume != null) "${w.resumeAt} ${clock(resume)}" else w.play
+        // Ein ganzer Satz je Fall (Apple Build 104.1): "S1 E1 Abspielen" heisst "Play S1 E1", nicht "S1 E1 Play"
+        val episode = "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1}"
+        return if (resume != null) w.resumeEpisode.format(episode, clock(resume)) else w.playEpisode.format(episode)
     }
 
     /**
@@ -124,8 +131,9 @@ object TrackLabel {
 
     fun language(t: MediaStream): String? {
         val two = languageCode(t) ?: return null
-        val name = Locale(two).getDisplayLanguage(Locale.GERMAN)
-        return name.takeIf { it.isNotEmpty() && !it.equals(two, ignoreCase = true) }?.replaceFirstChar { it.titlecase(Locale.GERMAN) }
+        val shown = UiLanguage.locale()
+        val name = Locale(two).getDisplayLanguage(shown)
+        return name.takeIf { it.isNotEmpty() && !it.equals(two, ignoreCase = true) }?.replaceFirstChar { it.titlecase(shown) }
     }
 
     private fun languageNames(t: MediaStream): List<String> {

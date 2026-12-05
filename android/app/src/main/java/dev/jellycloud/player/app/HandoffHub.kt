@@ -2,6 +2,7 @@ package dev.jellycloud.player.app
 
 import dev.jellycloud.player.core.Handoff
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.UiLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -97,7 +98,7 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
             throw e
         } catch (_: Exception) {
             // Nach einem Profilwechsel waehrend des Sendens wird nichts mehr angezeigt
-            if (client() === c) onError(s.deviceName ?: "Das andere Gerät")
+            if (client() === c) onError(s.deviceName ?: UiLanguage.text("Das andere Gerät", "The other device"))
         } finally {
             _sending.value = _sending.value - s.id
         }

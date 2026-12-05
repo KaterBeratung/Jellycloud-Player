@@ -51,10 +51,10 @@ class MovieParts private constructor(val parts: List<BaseItem>) {
     /** Angabe zu einem Teil (Menue "Teil" der Detailseite, Liste "Teile" im Player): Gesehen, sonst die Restzeit (ab einer Minute), sonst die Laufzeit. */
     fun detail(index: Int): String? {
         val p = parts.getOrNull(index) ?: return null
-        if (p.userData?.played == true) return "Gesehen"
+        if (p.userData?.played == true) return UiLanguage.text("Gesehen", "Watched")
         val run = p.runtimeSeconds ?: 0.0
         val rest = p.resumeSeconds?.let { run - it } ?: 0.0
-        return if (rest >= 60) "noch ${Format.runtime(rest)}" else Format.runtime(p.runtimeSeconds)
+        return if (rest >= 60) Format.timeLeft(Format.runtime(rest).orEmpty()) else Format.runtime(p.runtimeSeconds)
     }
 
     /** Dieselben Teile, einer zu Ende gesehen: am Ende eines Teils, bevor der Server es mit der Meldung bestaetigt. */

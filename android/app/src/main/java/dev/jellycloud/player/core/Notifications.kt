@@ -200,7 +200,7 @@ object Notifications {
         preview = "News about a request",
     )
 
-    private fun words(lang: String?): Words = if (lang.orEmpty().take(2).lowercase() == "en") EN else DE
+    private fun words(lang: String?): Words = if (UiLanguage.english(lang)) EN else DE
 
     /** Ueberschrift ("Dein angefragter Film ist jetzt verfügbar"); "jetzt verfügbar" steht nur bei Titeln, die wirklich da sind. */
     fun headline(n: AppNotification, lang: String? = null): String {

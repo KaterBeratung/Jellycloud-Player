@@ -46,6 +46,12 @@ android {
         compose true
         buildConfig true
     }
+    // Deutsch (Quelle, res/values) und Englisch (res/values-en), Apple Build 103.1: nur diese zwei Sprachen in der App, auch aus den Bibliotheken;
+    // ab Android 13 waehlbar unter Einstellungen > Apps > Jellycloud > Sprache (Liste aus res/resources.properties und den Ordnern erzeugt)
+    androidResources {
+        generateLocaleConfig true
+        localeFilters.addAll(['de', 'en'])
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

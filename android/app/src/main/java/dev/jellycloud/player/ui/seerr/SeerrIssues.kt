@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,13 +110,13 @@ fun SeerrIssuesPage() {
         if (store.loadedKey != key) { store.loadedKey = key; store.load(model) }
     }
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader("Gemeldete Probleme", { nav.pop() })
-        Segmented(listOf(true to "Offen", false to "Gelöst"), store.open, { store.open = it }, Modifier.padding(horizontal = layout.pad, vertical = 6.dp).fillMaxWidth())
+        SubpageHeader(stringResource(R.string.issues_title), { nav.pop() })
+        Segmented(listOf(true to stringResource(R.string.issue_open), false to stringResource(R.string.issue_resolved)), store.open, { store.open = it }, Modifier.padding(horizontal = layout.pad, vertical = 6.dp).fillMaxWidth())
         when {
             !store.loaded -> PageStatus(PageState.Loading, Modifier.weight(1f))
-            store.error != null && store.issues.isEmpty() -> PageStatus(PageState.Failed("Gemeldete Probleme", store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
-            store.issues.isEmpty() -> PageStatus(PageState.Empty(if (store.open) "Keine offenen Probleme" else "Keine gelösten Probleme", JcIcons.CheckCircle,
-                "Gemeldete Probleme mit Bild, Ton oder Untertiteln stehen hier."), Modifier.weight(1f))
+            store.error != null && store.issues.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.issues_title), store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
+            store.issues.isEmpty() -> PageStatus(PageState.Empty(if (store.open) stringResource(R.string.issues_none_open) else stringResource(R.string.issues_none_resolved), JcIcons.CheckCircle,
+                stringResource(R.string.issues_empty_note)), Modifier.weight(1f))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(store.issues, key = { it.id }) { i ->
@@ -137,7 +139,8 @@ fun SeerrIssuesPage() {
 }
 
 /** Stand als Tag in vorhandenen Farbpaaren: "Offen" wie "In Bearbeitung", "Gelöst" wie "Verfügbar". */
-private fun stateTag(i: SeerrIssue) = if (i.open) MediaTag(MediaTag.Kind.SEERR_PROCESSING, "Offen") else MediaTag(MediaTag.Kind.SEERR_AVAILABLE, "Gelöst")
+@Composable
+private fun stateTag(i: SeerrIssue) = if (i.open) MediaTag(MediaTag.Kind.SEERR_PROCESSING, stringResource(R.string.issue_open)) else MediaTag(MediaTag.Kind.SEERR_AVAILABLE, stringResource(R.string.issue_resolved))
 
 @Composable
 fun SeerrIssuePage(page: Page.SeerrIssue) {
@@ -175,9 +178,9 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     }
     val i = issue
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader(title ?: "Problem", { nav.pop() })
+        SubpageHeader(title ?: stringResource(R.string.issue), { nav.pop() })
         when {
-            i == null && error != null -> PageStatus(PageState.Failed("Problem", error.orEmpty()) { load() }, Modifier.weight(1f))
+            i == null && error != null -> PageStatus(PageState.Failed(stringResource(R.string.issue), error.orEmpty()) { load() }, Modifier.weight(1f))
             i == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -189,7 +192,7 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
                 }
                 items(i.comments, key = { it.id }) { c ->
                     Column(Modifier.fillMaxWidth().contentCard().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(c.author.ifEmpty { "Unbekannt" }, style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted)
+                        Text(c.author.ifEmpty { stringResource(R.string.unknown) }, style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted)
                         Text(c.message, style = JcType.body, color = theme.text)
                     }
                 }
@@ -197,16 +200,16 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
                 val perms = user?.permissions
                 if (SeerrRequests.Issues.canAnswer(i, viewer, perms)) item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        CapsuleField(comment, { comment = it }, "Antwort", singleLine = false)
-                        SecondaryButton("Antworten", {
+                        CapsuleField(comment, { comment = it }, stringResource(R.string.issue_reply_hint), singleLine = false)
+                        SecondaryButton(stringResource(R.string.issue_reply), {
                             val text = SeerrRequests.Issues.comment(comment) ?: return@SecondaryButton
                             act { it.commentIssue(i.id, text); comment = "" }
                         }, fullWidth = true, enabled = !busy && comment.isNotBlank())
-                        SecondaryButton(if (i.open) "Als gelöst markieren" else "Wieder öffnen", { act { it.setIssueResolved(i.id, i.open) } }, fullWidth = true, enabled = !busy)
+                        SecondaryButton(if (i.open) stringResource(R.string.issue_mark_resolved) else stringResource(R.string.issue_reopen), { act { it.setIssueResolved(i.id, i.open) } }, fullWidth = true, enabled = !busy)
                     }
                 }
                 if (SeerrRequests.Issues.canDelete(i, viewer, perms)) item {
-                    SecondaryButton("Meldung löschen", { confirmDelete = true }, fullWidth = true, danger = true, enabled = !busy)
+                    SecondaryButton(stringResource(R.string.issue_delete), { confirmDelete = true }, fullWidth = true, danger = true, enabled = !busy)
                 }
                 error?.let { e -> item { ErrorText(e) } }
                 item { BottomBarSpace() }
@@ -215,9 +218,9 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("Meldung löschen?") }, text = { Text("Die Meldung und ihr Verlauf werden bei Seerr entfernt.") },
-        confirmButton = { TextButton("Löschen", { confirmDelete = false; act { s -> s.deleteIssue(page.id); nav.pop() } }, color = JcTheme.Danger) },
-        dismissButton = { TextButton("Abbrechen", { confirmDelete = false }) },
+        title = { Text(stringResource(R.string.issue_delete_q)) }, text = { Text(stringResource(R.string.issue_delete_text)) },
+        confirmButton = { TextButton(stringResource(R.string.delete), { confirmDelete = false; act { s -> s.deleteIssue(page.id); nav.pop() } }, color = JcTheme.Danger) },
+        dismissButton = { TextButton(stringResource(R.string.cancel), { confirmDelete = false }) },
     )
 }
 
@@ -234,17 +237,22 @@ fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
     var comment by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Fuer die Coroutine unten vorab geholt
+    val noTmdb = stringResource(R.string.issue_no_tmdb)
+    val fallbackComment = stringResource(R.string.issue_fallback_comment)
+    val reported = stringResource(R.string.issue_reported)
+    val reportFailed = stringResource(R.string.issue_report_failed)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp).widthIn(max = 640.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Problem melden", style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.report_problem), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
         Text(listOfNotNull(if (item.isEpisode) item.seriesName else item.name,
-            if (item.isEpisode) "Staffel ${item.parentIndexNumber ?: 0}, Folge ${item.indexNumber ?: 0}" else null).joinToString(" · "),
+            if (item.isEpisode) stringResource(R.string.season_episode, item.parentIndexNumber ?: 0, item.indexNumber ?: 0) else null).joinToString(" · "),
             style = JcType.subheadline, color = theme.muted)
-        Segmented(SeerrClient.ISSUE_TYPES.entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
-        CapsuleField(comment, { comment = it }, "Was ist passiert? (freiwillig)", singleLine = false)
+        Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
+        CapsuleField(comment, { comment = it }, stringResource(R.string.issue_comment_hint), singleLine = false)
         error?.let { ErrorText(it) }
         Spacer(Modifier.height(4.dp))
-        PrimaryButton("Melden", {
+        PrimaryButton(stringResource(R.string.issue_report), {
             val seerr = model.seerr.client.value ?: return@PrimaryButton
             val client = model.client.value ?: return@PrimaryButton
             busy = true; error = null
@@ -254,17 +262,17 @@ fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
                         val series = if (item.isSeries) item else item.seriesId?.let { client.getItem(it) }
                         "tv" to series?.tmdbId?.toIntOrNull()
                     } else "movie" to item.tmdbId?.toIntOrNull()
-                    if (tmdb == null) throw SeerrError("Zu diesem Titel kennt die Mediathek keine TMDB-Nummer; Seerr kann ihn nicht zuordnen.")
-                    seerr.reportIssue(mediaType, tmdb, type, comment, "Gemeldet über Jellycloud", if (item.isEpisode) item.parentIndexNumber ?: 0 else 0,
+                    if (tmdb == null) throw SeerrError(noTmdb)
+                    seerr.reportIssue(mediaType, tmdb, type, comment, fallbackComment, if (item.isEpisode) item.parentIndexNumber ?: 0 else 0,
                         if (item.isEpisode) item.indexNumber ?: 0 else 0)
                     model.seerr.requested()
-                    onDone("Problem gemeldet.")
+                    onDone(reported)
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     if (e is SeerrError && e.status == 401) model.seerr.sessionExpired()
-                    error = e.message ?: "Melden fehlgeschlagen"
+                    error = e.message ?: reportFailed
                 } finally { busy = false }
             }
         }, enabled = !busy, busy = busy)
-        TextButton("Abbrechen", { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
+        TextButton(stringResource(R.string.cancel), { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
     }
 }

@@ -203,7 +203,7 @@ class NotificationCenter(
         known["${r.mediaType}-${r.tmdbId}"]?.takeIf { it.title.isNotEmpty() }?.let { return it }
         titles[k]?.let { return it }
         val m = source.media(r.mediaType, r.tmdbId)
-        if (m == null || m.title.isEmpty()) throw SeerrError("Titel fehlt")
+        if (m == null || m.title.isEmpty()) throw SeerrError(UiLanguage.text("Titel fehlt", "Title missing"))
         titles[k] = m
         return m
     }

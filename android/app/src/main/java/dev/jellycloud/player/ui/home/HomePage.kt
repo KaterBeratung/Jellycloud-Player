@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -187,7 +189,7 @@ fun HomePage() {
     // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
     val header: @Composable () -> Unit = {
         if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
-        else PageHeader("Start", trailing = { HomeHeaderTrailing() })
+        else PageHeader(stringResource(R.string.tab_home), trailing = { HomeHeaderTrailing() })
     }
     // Flaechen oben (`GlowVeil`, wie homeBar in HomeView+iOS.swift): laeuft Inhalt unter die feste Kopfzeile, liegt hinter ihr die Flaeche der Seite;
     // in Ruhe ueber dem Banner bleibt sie weg. Der Glow darin und unter der Statusleiste erst, wenn das Banner ganz hinaus ist, mit 120 dp Vorlauf:
@@ -220,14 +222,14 @@ fun HomePage() {
             }
             store.loadError != null && store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
                 header()
-                PageStatus(PageState.Failed("Startseite nicht geladen", store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload() }, Modifier.weight(1f))
             }
             store.isEmptyPage -> Column(Modifier.fillMaxSize()) {
                 header()
                 PageStatus(
-                    if (store.emptyByChoice) PageState.Action("Alle Reihen ausgeblendet", JcIcons.Home, "Du hast alle Reihen mit Inhalt ausgeblendet.",
-                        "Startseite anpassen") { nav.push(Page.HomeRowsEditor) }
-                    else PageState.Empty("Noch nichts da", JcIcons.Film, "Sobald es in deiner Mediathek etwas gibt, erscheint es hier."),
+                    if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Home, stringResource(R.string.home_all_hidden_message),
+                        stringResource(R.string.home_customize)) { nav.push(Page.HomeRowsEditor) }
+                    else PageState.Empty(stringResource(R.string.home_empty), JcIcons.Film, stringResource(R.string.home_empty_message)),
                     Modifier.weight(1f),
                 )
             }
@@ -289,7 +291,7 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
     Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.padding(horizontal = layout.pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             RowTitle(row.title, showsChevron = row.libraryId != null && !tv,
-                onClick = row.libraryId?.takeIf { !tv }?.let { id -> { nav.push(Page.Library(id, row.title.removePrefix("Neu in "), row.libraryKind.orEmpty())) } })
+                onClick = row.libraryId?.takeIf { !tv }?.let { id -> { nav.push(Page.Library(id, row.libraryName ?: row.title, row.libraryKind.orEmpty())) } })
             row.caption?.let { Text(it, style = JcType.caption.copy(fontWeight = FontWeight.Medium), color = LocalTheme.current.muted, maxLines = 1) }
         }
         val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }
@@ -387,7 +389,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
     // Beschnitten: das vergroesserte Bild einer Nachbarfolie ragte sonst als Streifen in die gezeigte. Die ganze Folie oeffnet die Seite des Titels,
     // ohne Welle ueber dem Bild; fuer TalkBack heisst die Aktion "Details"
     Box(Modifier.fillMaxSize().clipToBounds()
-        .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Details", role = Role.Button, onClick = open)
+        .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = stringResource(R.string.details), role = Role.Button, onClick = open)
         .testTag("heroSlide")) {
         RemoteImage(backdrop?.url, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, blurHash = backdrop?.blurHash)
         // Oben eine leichte Abdunklung fuer Uhr und Kopfzeile, unten das untere Drittel fuer Text und Knoepfe
@@ -412,7 +414,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (item.isMovie || item.isEpisode || item.isSeries) {
                     // Tablet: der Hauptknopf ist breiter (Apple: mindestens 200 pt auf dem iPad)
-                    PrimaryButton(if (target?.resumeSeconds != null) "Fortsetzen" else "Abspielen", { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) },
+                    PrimaryButton(if (target?.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) },
                         Modifier.then(if (layout.isTablet) Modifier.widthIn(min = 200.dp) else Modifier), fullWidth = false, icon = JcIcons.Play)
                 }
                 if (item.isMovie || item.isSeries) HeroFavoriteButton(item)
@@ -442,7 +444,7 @@ private fun HeroFavoriteButton(item: BaseItem) {
     var saving by remember(item.id) { androidx.compose.runtime.mutableStateOf(false) }
     // Neuer Stand vom Server (die Startseite hat den Titel neu gelesen); waehrend einer Aenderung gilt der gezeigte
     LaunchedEffect(server) { if (!saving) favorite = server }
-    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) "Favorit entfernen" else "Zu Favoriten", {
+    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), {
         val c = client
         if (!saving && c != null) {
             val next = !favorite
@@ -456,7 +458,7 @@ private fun HeroFavoriteButton(item: BaseItem) {
                     throw e
                 } catch (_: Exception) {
                     favorite = !next
-                    android.widget.Toast.makeText(context, "Der Favorit wurde nicht gespeichert. Der Server ist nicht erreichbar.", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, context.getString(R.string.favorite_not_saved), android.widget.Toast.LENGTH_SHORT).show()
                 } finally {
                     saving = false
                 }

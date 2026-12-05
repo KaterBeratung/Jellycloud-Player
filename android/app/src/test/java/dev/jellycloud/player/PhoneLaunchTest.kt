@@ -10,7 +10,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31], qualifiers = "w393dp-h780dp-port")
+@Config(sdk = [31], qualifiers = "de-rDE-w393dp-h780dp-port")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PhoneLaunchTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()

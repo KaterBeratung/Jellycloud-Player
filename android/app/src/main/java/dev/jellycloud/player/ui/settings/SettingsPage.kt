@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.settings
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,37 +47,37 @@ fun SettingsPage() {
     val connection by model.seerr.connection.collectAsState()
     val notices by model.notifications.state.collectAsState()
     val admin by model.serverAdmin.collectAsState()
-    SettingsScaffold("Einstellungen") {
+    SettingsScaffold(stringResource(R.string.settings)) {
         SettingsGroup { AccountHeader { nav.push(Page.SettingsAccount) } }
         SettingsGroup {
-            CategoryRow("Player", "Bild, Ton, Sprache und Untertitel", JcIcons.Play, Color(0xff0a84ff)) { nav.push(Page.SettingsPlayer) }
+            CategoryRow("Player", stringResource(R.string.settings_player_detail), JcIcons.Play, Color(0xff0a84ff)) { nav.push(Page.SettingsPlayer) }
             RowDivider()
-            CategoryRow("Erscheinungsbild", "Design, Farben und Glow", JcIcons.Palette, Color(0xffbf5af2), ThemeName.stored(prefs.theme).title) {
+            CategoryRow(stringResource(R.string.appearance), stringResource(R.string.settings_appearance_detail), JcIcons.Palette, Color(0xffbf5af2), ThemeName.stored(prefs.theme).title) {
                 nav.push(Page.SettingsAppearance)
             }
             RowDivider()
-            CategoryRow("Startseite", "Banner, Reihen und Top 10", JcIcons.Home, Color(0xffff9f0a), if (prefs.homeHero) "Banner an" else "Banner aus") {
+            CategoryRow(stringResource(R.string.home_page), stringResource(R.string.settings_home_detail), JcIcons.Home, Color(0xffff9f0a), if (prefs.homeHero) stringResource(R.string.banner_on) else stringResource(R.string.banner_off)) {
                 nav.push(Page.HomeRowsEditor)
             }
         }
         SettingsGroup {
             val seerrValue = when {
-                active?.seerr == null -> "Nicht verbunden"
-                connection.status == SeerrHub.Status.CONNECTED -> "Verbunden"
-                connection.status == SeerrHub.Status.UNAUTHORIZED -> "Abgelaufen"
-                connection.status == SeerrHub.Status.UNREACHABLE -> "Nicht erreichbar"
-                else -> "Prüft …"
+                active?.seerr == null -> stringResource(R.string.not_connected)
+                connection.status == SeerrHub.Status.CONNECTED -> stringResource(R.string.connected)
+                connection.status == SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.expired)
+                connection.status == SeerrHub.Status.UNREACHABLE -> stringResource(R.string.unreachable)
+                else -> stringResource(R.string.checking)
             }
-            CategoryRow("Seerr", "Anfragen und Trends", JcIcons.Tray, Color(0xff30b0c7), seerrValue) { nav.push(Page.SeerrSettings) }
+            CategoryRow("Seerr", stringResource(R.string.settings_seerr_detail), JcIcons.Tray, Color(0xff30b0c7), seerrValue) { nav.push(Page.SeerrSettings) }
             RowDivider()
-            CategoryRow("Mitteilungen", "Zu deinen Anfragen bei Seerr", JcIcons.Bell, Color(0xffff453a),
-                if (!notices.active) "Nicht verfügbar" else if (notices.preferences.enabled) "An" else "Aus") { nav.push(Page.NotificationSettings) }
+            CategoryRow(stringResource(R.string.notifications), stringResource(R.string.settings_notifications_detail), JcIcons.Bell, Color(0xffff453a),
+                if (!notices.active) stringResource(R.string.unavailable) else if (notices.preferences.enabled) stringResource(R.string.on) else stringResource(R.string.off)) { nav.push(Page.NotificationSettings) }
             if (admin) {
                 RowDivider()
-                CategoryRow("Admin", "Diagnose und Verbindung", JcIcons.Shield, Color(0xff5e5ce6)) { nav.push(Page.SettingsAdmin) }
+                CategoryRow("Admin", stringResource(R.string.settings_admin_detail), JcIcons.Shield, Color(0xff5e5ce6)) { nav.push(Page.SettingsAdmin) }
             }
             RowDivider()
-            CategoryRow("Info", "Version, Gerät und Protokoll", JcIcons.Info, Color(0xff8e8e93), BuildConfig.VERSION_NAME) { nav.push(Page.SettingsInfo) }
+            CategoryRow("Info", stringResource(R.string.settings_info_detail), JcIcons.Info, Color(0xff8e8e93), BuildConfig.VERSION_NAME) { nav.push(Page.SettingsInfo) }
         }
     }
 }

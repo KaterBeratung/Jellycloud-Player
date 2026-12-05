@@ -1,5 +1,12 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithText
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.AccountStore
 import dev.jellycloud.player.core.Sealer
@@ -21,6 +28,22 @@ class TestSealer : Sealer {
         c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
         c.doFinal(data, 12, data.size - 12)
     }.getOrNull()
+}
+
+/** Wartet auf `text` (auch als Teil); kommt er nicht, nennt der Fehler, was stattdessen in allen Fenstern steht (Menues haben eigene Wurzeln). */
+fun ComposeTestRule.waitForText(text: String, ms: Long = 20_000) {
+    try {
+        waitUntil(ms) { onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    } catch (e: ComposeTimeoutException) {
+        val shown = mutableListOf<String>()
+        fun walk(n: SemanticsNode) {
+            n.config.getOrNull(SemanticsProperties.Text)?.forEach { shown += it.text }
+            n.config.getOrNull(SemanticsProperties.ContentDescription)?.let { shown += it }
+            n.children.forEach(::walk)
+        }
+        runCatching { onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach(::walk) }
+        throw AssertionError("\"$text\" kam nicht; auf dem Bildschirm: ${shown.take(40)}", e)
+    }
 }
 
 /** Das App-Modell der Tests: Profile in einer eigenen Datei mit `TestSealer`, kurze Abfragen bei Quick Connect. */

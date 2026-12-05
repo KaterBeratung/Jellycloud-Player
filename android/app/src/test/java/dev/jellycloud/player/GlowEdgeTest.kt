@@ -42,7 +42,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1400dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1400dp-port-night-xxhdpi")
 class GlowEdgeTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()
@@ -98,7 +98,7 @@ class GlowEdgeTest {
     }
 
     /** Normale Hoehe eines Handys: auf 1400 dp ist die Startseite zu kurz, um das Banner ganz hinauszuscrollen. */
-    @Test @Config(qualifiers = "w393dp-h852dp-port-night-xxhdpi")
+    @Test @Config(qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
     fun handyStartseiteObenErstOhneBanner() {
         signIn()
         // Solange das Banner unter der Statusleiste liegt, steht dort nur die Seitenfarbe (Schein des Banners und Ambient Glow nie uebereinander)
@@ -114,7 +114,7 @@ class GlowEdgeTest {
     }
 
     /** Fernseher: Startseite (keine Flaeche unter der Leiste, unten so weit wie oben), dann Filme (Flaeche mit dem Schein der Seite). */
-    @Test @Config(qualifiers = "w960dp-h540dp-land-television-night-xhdpi")
+    @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
     fun fernseherVonGanzObenUndUnten() {
         signIn()
         val home = shot("glow-tv-start")

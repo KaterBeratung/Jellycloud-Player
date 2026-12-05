@@ -1,5 +1,8 @@
 package dev.jellycloud.player.ui.shell
 
+import androidx.compose.ui.res.pluralStringResource
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -150,13 +153,15 @@ private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modif
     val interaction = remember { MutableInteractionSource() }
     val pill by animateFloatAsState(if (selected) 1f else 0f, Motion.move(), label = "tabPill")
     val color by animateColorAsState(if (selected) theme.text else theme.muted, Motion.fade(), label = "tabColor")
+    val title = tab.title
+    val spoken = if (badge > 0) stringResource(R.string.tab_badge_a11y, title, badge) else title
     Box(
         modifier
             .clip(RoundedCornerShape(percent = 50))
             .background(Color.White.copy(alpha = 0.13f * pill), RoundedCornerShape(percent = 50))
             .pressFeedback(interaction, fade = false)
             .selectable(selected, interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = tab.title + if (badge > 0) ", $badge neu" else "" },
+            .semantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -167,7 +172,7 @@ private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modif
                 }
             }
             CappedFontScale(1.15f) {
-                Text(tab.title, style = JcType.caption2.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium), color = color, maxLines = 1)
+                Text(title, style = JcType.caption2.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium), color = color, maxLines = 1)
             }
         }
     }
@@ -267,15 +272,14 @@ fun ProfileButton(inTopBar: Boolean = false) {
     // ihre Kopfzeile neu auf, und ein eben geoeffnetes Menue schloss sich sonst wieder (ausserhalb einer Seite, obere Leiste des TV: wie remember)
     var open by retained("profileMenu") { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
+    val spoken = stringResource(R.string.profile_a11y, account?.displayName.orEmpty()) +
+        if (notices.notice > 0) ", " + pluralStringResource(R.plurals.new_notifications, notices.notice, notices.notice) else ""
     Box {
         // Das Profilbild selbst ist der Knopf (wie die Profilbilder oben rechts in den Apps von Android), mit Welle beim Tippen
         Box(
             Modifier.size(if (inTopBar) 40.dp else 48.dp).pressFeedback(interaction, scale = 1f, fade = false).clip(CircleShape)
-                .clickable(interaction, ripple(), role = Role.Button, onClickLabel = "Profil") { open = true }
-                .semantics {
-                    contentDescription = "Profil: ${account?.displayName.orEmpty()}" +
-                        if (notices.notice > 0) ", ${notices.notice} ${if (notices.notice == 1) "neue Mitteilung" else "neue Mitteilungen"}" else ""
-                },
+                .clickable(interaction, ripple(), role = Role.Button, onClickLabel = stringResource(R.string.profile)) { open = true }
+                .semantics { contentDescription = spoken },
             contentAlignment = Alignment.Center,
         ) { Avatar(account, if (inTopBar) 32.dp else 38.dp) }
         if (notices.notice > 0) {
@@ -284,7 +288,7 @@ fun ProfileButton(inTopBar: Boolean = false) {
                 .background(JcTheme.Badge, CircleShape))
         }
         // Handy: Menue am Profilbild; Fernseher: Tafel am rechten Rand
-        AppMenu(open, { open = false }, title = "Profil", modifier = Modifier.widthIn(min = 260.dp)) {
+        AppMenu(open, { open = false }, title = stringResource(R.string.profile), modifier = Modifier.widthIn(min = 260.dp)) {
             saved.forEach { a ->
                 AppMenuItem(a.displayName, { open = false; model.switchAccount(a) }, detail = a.serverName, checked = a.id == account?.id,
                     leading = { Avatar(a, 32.dp) })
@@ -292,14 +296,14 @@ fun ProfileButton(inTopBar: Boolean = false) {
             AppMenuDivider()
             // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)
             if (notices.active) {
-                AppMenuItem("Mitteilungen", { open = false; nav.push(Page.Notifications) }, JcIcons.Bell,
-                    detail = if (notices.notice > 0) "${notices.notice} neue" else null)
+                AppMenuItem(stringResource(R.string.notifications), { open = false; nav.push(Page.Notifications) }, JcIcons.Bell,
+                    detail = if (notices.notice > 0) stringResource(R.string.count_new, notices.notice) else null)
             }
-            AppMenuItem("Profil hinzufügen", { open = false; model.beginAddAccount() }, JcIcons.Plus)
+            AppMenuItem(stringResource(R.string.profile_add), { open = false; model.beginAddAccount() }, JcIcons.Plus)
             AppMenuItem("Quick Connect", { open = false; nav.push(Page.QuickConnectAuthorize) }, JcIcons.QuickConnect)
-            AppMenuItem("Einstellungen", { open = false; nav.push(Page.Settings) }, JcIcons.Settings)
+            AppMenuItem(stringResource(R.string.settings), { open = false; nav.push(Page.Settings) }, JcIcons.Settings)
             AppMenuDivider()
-            AppMenuItem("Abmelden", { open = false; model.signOut() }, JcIcons.Logout, danger = true)
+            AppMenuItem(stringResource(R.string.sign_out), { open = false; model.signOut() }, JcIcons.Logout, danger = true)
         }
     }
 }

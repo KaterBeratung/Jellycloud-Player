@@ -1,5 +1,7 @@
 package dev.jellycloud.player.design
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -295,14 +297,14 @@ fun PlainIconButton(
 @Composable
 fun BackArrowButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (LocalLayout.current.isTV) return
-    PlainIconButton(JcIcons.ArrowBack, "Zurück", onClick, modifier)
+    PlainIconButton(JcIcons.ArrowBack, stringResource(R.string.back), onClick, modifier)
 }
 
 /** Zurueck-Pfeil oben links ueber Bildern (Detailseite, Person): auf dunklem Schleier, auf jedem Bild lesbar. Auf dem Fernseher keiner. */
 @Composable
 fun ImageBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (LocalLayout.current.isTV) return
-    TonalIconButton(JcIcons.ArrowBack, "Zurück", onClick, modifier, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
+    TonalIconButton(JcIcons.ArrowBack, stringResource(R.string.back), onClick, modifier, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
 }
 
 /** Knopf als reiner Text (Kopfzeilen, "Alle anzeigen", Dialoge): Textknopf von Material in der Akzentschrift. */

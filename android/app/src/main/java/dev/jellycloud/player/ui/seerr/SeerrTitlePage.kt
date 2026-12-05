@@ -1,5 +1,9 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -142,7 +146,7 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
      * Eintrag nachgeprueft (`LibraryMatch.pick`). Die Seite erscheint erst danach: Logo und Hauptknopf stehen gleich richtig da.
      */
     suspend fun load(model: AppModel) {
-        val seerr = model.seerr.client.value ?: run { error = "Seerr ist nicht verbunden."; return }
+        val seerr = model.seerr.client.value ?: run { error = UiLanguage.text("Seerr ist nicht verbunden.", "Seerr isn’t connected."); return }
         val client = model.client.value
         val movie = mediaType == "movie"
         try {
@@ -273,7 +277,7 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         when {
             d == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.title ?: "Titel", store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.title ?: stringResource(R.string.title), store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
             }
             d == null || offer == null -> PageStatus(PageState.Loading)
             else -> LazyColumn(Modifier.fillMaxSize(), state = list) {
@@ -287,8 +291,8 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
                     d.cast.map { PersonRules.CastEntry(it.name, listOf(if (it.character.isNotEmpty()) PersonRules.Role(text = it.character) else PersonRules.Role(key = "acting")), seerrId = it.id, profilePath = it.profilePath) } +
                     crewEntries(d.furtherCrew)
                 if (cast.isNotEmpty()) item("cast") { SeerrCastRow(cast) { c -> c.seerrId?.let { nav.push(Page.SeerrPerson(it, c.name)) } } }
-                if (store.recommendations.isNotEmpty()) item("rec") { SeerrRow("Empfohlen", store.recommendations) { opening.open(it, model, nav) } }
-                if (store.similar.isNotEmpty()) item("sim") { SeerrRow("Ähnliche Titel", store.similar) { opening.open(it, model, nav) } }
+                if (store.recommendations.isNotEmpty()) item("rec") { SeerrRow(stringResource(R.string.recommended), store.recommendations) { opening.open(it, model, nav) } }
+                if (store.similar.isNotEmpty()) item("sim") { SeerrRow(stringResource(R.string.similar), store.similar) { opening.open(it, model, nav) } }
                 item("info") {
                     val groups = remember(d) { SeerrFacts.informationGroups(d) }
                     // Die Links zu IMDb und TMDB unten im Block (Apple 112.31); auf dem Fernseher oeffnet sich kein Browser
@@ -374,7 +378,7 @@ private fun Top(
                         offer.playable -> PrimaryButton(Format.playLabel(store.playTarget, library), onPlay, icon = JcIcons.Play)
                         offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, enabled = offer.requestEnabled, busy = store.requesting, icon = JcIcons.Plus)
                     }
-                    if (offer.inLibrary) TonalIconButton(JcIcons.Layers, if (d.isMovie) "Zum Film" else "Zur Serie", onLibrary)
+                    if (offer.inLibrary) TonalIconButton(JcIcons.Layers, if (d.isMovie) stringResource(R.string.go_to_movie) else stringResource(R.string.go_to_show), onLibrary)
                     if (offer.playable && offer.canRequest) TonalIconButton(JcIcons.Plus, offer.requestLabel, onRequest, enabled = offer.requestEnabled)
                     if (d.trailerKey != null) TonalIconButton(JcIcons.PlayRect, "Trailer", openTrailer)
                 }
@@ -383,9 +387,9 @@ private fun Top(
                 offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.padding(top = 4.dp), fullWidth = false, enabled = offer.requestEnabled,
                     busy = store.requesting, icon = JcIcons.Plus)
             }
-            if (offer.canRequest && offer.exhausted) Text("Dein Kontingent für Anfragen ist erreicht.", style = JcType.footnote, color = theme.muted, textAlign = textAlign)
+            if (offer.canRequest && offer.exhausted) Text(stringResource(R.string.seerr_quota_reached), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
             if (!offer.canRequest && !offer.playable && !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status)) {
-                Text("Dein Seerr-Konto darf keine ${if (d.isMovie) "Filme" else "Serien"} anfragen.", style = JcType.footnote, color = theme.muted, textAlign = textAlign)
+                Text(stringResource(if (d.isMovie) R.string.seerr_no_movie_requests else R.string.seerr_no_show_requests), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
             }
             store.requestError?.let { ErrorText(it) }
         }
@@ -401,9 +405,9 @@ private fun MoreButton(d: SeerrDetails, offer: Offer, onLibrary: () -> Unit, onR
     if (!offer.inLibrary && !requestEntry && trailer == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        TonalIconButton(JcIcons.More, "Mehr", { open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
+        TonalIconButton(JcIcons.More, stringResource(R.string.more), { open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
         AppMenu(open, { open = false }, title = d.title) {
-            if (offer.inLibrary) AppMenuItem(if (d.isMovie) "Zum Film" else "Zur Serie", { open = false; onLibrary() }, JcIcons.Layers)
+            if (offer.inLibrary) AppMenuItem(if (d.isMovie) stringResource(R.string.go_to_movie) else stringResource(R.string.go_to_show), { open = false; onLibrary() }, JcIcons.Layers)
             if (requestEntry) AppMenuItem(offer.requestLabel, { open = false; onRequest() }, JcIcons.Plus, enabled = offer.requestEnabled)
             if (trailer != null) {
                 if (offer.inLibrary || requestEntry) AppMenuDivider()
@@ -437,12 +441,12 @@ private fun Seasons(seasons: List<SeerrSeason>) {
     // Erst begrenzen, dann fuellen: fillMaxWidth davor setzte die volle Breite als Mindestmass, und die Grenze wirkte nicht
     Column(Modifier.padding(horizontal = layout.pad, vertical = 12.dp).widthIn(max = if (layout.isTV) layout.readable else Dp.Infinity).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        RowTitle("Staffeln")
+        RowTitle(stringResource(R.string.seasons))
         seasons.forEach { s ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text(s.name.ifEmpty { "Staffel ${s.number}" }, style = JcType.body, color = theme.text)
-                    if (s.episodes > 0) Text(if (s.episodes == 1) "1 Folge" else "${s.episodes} Folgen", style = JcType.footnote, color = theme.muted)
+                    Text(s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }, style = JcType.body, color = theme.text)
+                    if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
                 }
                 MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.PAGE) }
             }
@@ -460,7 +464,7 @@ fun SeerrCastRow(cast: List<PersonRules.CastEntry>, onOpen: (PersonRules.CastEnt
     val metrics = castMetrics()
     val size = if (with(LocalDensity.current) { metrics.image.roundToPx() } > 185) "h632" else "w185"
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle("Besetzung", Modifier.padding(horizontal = layout.pad))
+        RowTitle(stringResource(R.string.cast), Modifier.padding(horizontal = layout.pad))
         dev.jellycloud.player.design.TvRowScroll {
             LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(metrics.spacing)) {
                 items(cast, key = { it.key }) { c ->
@@ -478,12 +482,12 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
     val open = SeerrRequests.openSeasons(seasons).map { it.number }
     var chosen by remember { mutableStateOf(open.toSet()) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Staffeln anfragen", style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.request_seasons_title), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
         val colors = CheckboxDefaults.colors(checkedColor = theme.accent, checkmarkColor = theme.accentFg, uncheckedColor = theme.muted)
         Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { chosen = if (chosen.size == open.size) emptySet() else open.toSet() },
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(chosen.size == open.size && open.isNotEmpty(), null, colors = colors)
-            Text("Alle offenen Staffeln", style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, modifier = Modifier.padding(start = 8.dp))
+            Text(stringResource(R.string.all_open_seasons), style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, modifier = Modifier.padding(start = 8.dp))
         }
         seasons.forEach { s ->
             val selectable = s.number in open
@@ -491,14 +495,14 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(s.number in chosen || !selectable, null, enabled = selectable, colors = colors)
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text(s.name.ifEmpty { "Staffel ${s.number}" }, style = JcType.body, color = if (selectable) theme.text else theme.muted)
-                    if (s.episodes > 0) Text(if (s.episodes == 1) "1 Folge" else "${s.episodes} Folgen", style = JcType.footnote, color = theme.muted)
+                    Text(s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }, style = JcType.body, color = if (selectable) theme.text else theme.muted)
+                    if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
                 }
                 if (!selectable) MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.DARK) }
             }
         }
         Spacer(Modifier.height(8.dp))
-        PrimaryButton(if (chosen.size == 1) "1 Staffel anfragen" else "${chosen.size} Staffeln anfragen", { onRequest(chosen.sorted()) }, enabled = chosen.isNotEmpty())
-        dev.jellycloud.player.design.TextButton("Abbrechen", onCancel, Modifier.align(Alignment.CenterHorizontally))
+        PrimaryButton(pluralStringResource(R.plurals.request_seasons, chosen.size, chosen.size), { onRequest(chosen.sorted()) }, enabled = chosen.isNotEmpty())
+        dev.jellycloud.player.design.TextButton(stringResource(R.string.cancel), onCancel, Modifier.align(Alignment.CenterHorizontally))
     }
 }

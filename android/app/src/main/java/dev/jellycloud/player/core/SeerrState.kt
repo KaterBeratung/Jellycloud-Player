@@ -23,9 +23,14 @@ object SeerrState {
         const val COMPLETED = 5
     }
 
-    enum class State(val label: String, val short: String = label) {
-        REQUESTED("Angefragt"), APPROVED("Genehmigt"), PROCESSING("In Bearbeitung"),
-        PARTIALLY_AVAILABLE("Teilweise verfügbar", "Teilweise"), AVAILABLE("Verfügbar"), DECLINED("Abgelehnt"), FAILED("Fehlgeschlagen");
+    /** `label` und `short` in der Sprache der App; Englisch wie Seerr selbst (Glossar der Apple-App). */
+    enum class State(private val de: String, private val en: String, private val shortDe: String = de, private val shortEn: String = en) {
+        REQUESTED("Angefragt", "Requested"), APPROVED("Genehmigt", "Approved"), PROCESSING("In Bearbeitung", "Processing"),
+        PARTIALLY_AVAILABLE("Teilweise verfügbar", "Partially available", "Teilweise", "Partial"), AVAILABLE("Verfügbar", "Available"),
+        DECLINED("Abgelehnt", "Declined"), FAILED("Fehlgeschlagen", "Failed");
+
+        val label: String get() = UiLanguage.text(de, en)
+        val short: String get() = UiLanguage.text(shortDe, shortEn)
 
         val tagKind: MediaTag.Kind
             get() = when (this) {
@@ -39,8 +44,8 @@ object SeerrState {
             }
     }
 
-    const val LABEL_COMPLETED = "Abgeschlossen"
-    const val LABEL_UNKNOWN = "Unbekannt"
+    val LABEL_COMPLETED: String get() = UiLanguage.text("Abgeschlossen", "Completed")
+    val LABEL_UNKNOWN: String get() = UiLanguage.text("Unbekannt", "Unknown")
 
     private fun media(status: Int?): Int = status ?: 0
     private fun asRequest(status: Int?): Int? = status?.takeIf { it in Request.PENDING..Request.COMPLETED }

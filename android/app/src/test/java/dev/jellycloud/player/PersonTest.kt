@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 /** Seite einer Person (K10) gegen den Testserver: aus der Besetzung eines Films, Lebensdaten, Kapsel der Mediathek, Reihen; nur Gastrolle. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w393dp-h1200dp-port-night-xxhdpi")
+@Config(sdk = [34], qualifiers = "de-rDE-w393dp-h1200dp-port-night-xxhdpi")
 class PersonTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

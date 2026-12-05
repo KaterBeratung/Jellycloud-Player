@@ -1,0 +1,467 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Texte der App auf Englisch (Apple Build 103.1); Quelle und Regeln in values/strings.xml. -->
+<resources>
+    <string name="app_language">en</string>
+
+    <!-- ui/connect/ConnectScreen.kt -->
+    <string name="connect_add_subtitle">Add another server or profile</string>
+    <string name="connect_subtitle">Connect to your Jellyfin server</string>
+    <string name="connect_qc_instructions">Open Jellyfin on a signed-in device (app or website), choose Settings › Quick Connect, and enter this code:</string>
+    <string name="connect_qc_waiting">Waiting for confirmation…</string>
+    <string name="back">Back</string>
+    <string name="connect_server_hint">Server (e.g., 192.168.1.10:8096)</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="sign_in">Sign in</string>
+    <string name="connect_sign_in_qc">Sign in with Quick Connect</string>
+    <string name="connect_code_a11y">Code %1$s</string>
+
+    <!-- app/SystemNotifications.kt -->
+    <string name="notify_channel_name">Requests</string>
+    <string name="notify_channel_description">Updates on your requests in Seerr</string>
+
+    <!-- ui/shell/Pages.kt -->
+    <string name="tab_home">Home</string>
+    <string name="tab_movies">Movies</string>
+    <string name="tab_shows">TV shows</string>
+    <string name="tab_requests">Requests</string>
+    <string name="tab_search">Search</string>
+
+    <!-- ui/shell/Chrome.kt -->
+    <string name="tab_badge_a11y">%1$s, %2$d new</string>
+    <string name="profile">Profile</string>
+    <string name="profile_a11y">Profile: %1$s</string>
+    <plurals name="new_notifications">
+        <item quantity="one">%d new notification</item>
+        <item quantity="other">%d new notifications</item>
+    </plurals>
+    <string name="notifications">Notifications</string>
+    <string name="profile_add">Add profile</string>
+    <string name="settings">Settings</string>
+    <string name="sign_out">Sign out</string>
+    <string name="count_new">%1$d new</string>
+
+    <!-- design/PageStatus.kt -->
+    <string name="loading">Loading</string>
+    <string name="no_results">No results</string>
+    <string name="no_results_message">Nothing found for “%1$s”. Check the spelling or try a different search.</string>
+    <string name="try_again">Try again</string>
+
+    <!-- design/Cards.kt -->
+    <string name="more">More</string>
+    <string name="watched">Watched</string>
+
+    <!-- design/Fields.kt -->
+    <string name="invalid_input">Invalid input</string>
+
+    <!-- ui/home/TopTen.kt -->
+    <string name="top10_rank_a11y">Number %1$d: %2$s</string>
+
+    <!-- ui/home/HomePage.kt -->
+    <string name="home_failed">Home didn’t load</string>
+    <string name="home_all_hidden">All rows hidden</string>
+    <string name="home_all_hidden_message">You’ve hidden all rows that have content.</string>
+    <string name="home_customize">Customize Home</string>
+    <string name="home_empty">Nothing here yet</string>
+    <string name="home_empty_message">As soon as there’s something in your library, it appears here.</string>
+    <string name="details">Details</string>
+    <string name="resume">Resume</string>
+    <string name="play">Play</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_not_saved">The favorite wasn’t saved. The server can’t be reached.</string>
+
+    <!-- ui/home/HomeRowsEditor.kt -->
+    <string name="home_page">Home</string>
+    <string name="home_show_banner">Show banner</string>
+    <string name="home_banner_slides">Slides in the banner</string>
+    <string name="home_rows">Rows</string>
+    <string name="row_move_up">Move %1$s up</string>
+    <string name="row_move_down">Move %1$s down</string>
+    <string name="row_show">Show %1$s</string>
+    <string name="home_rows_note">Applies to this profile. New libraries appear after the row they would follow in the default order.</string>
+    <string name="restore_default">Restore default</string>
+    <string name="time_period">Time period</string>
+
+    <!-- ui/home/HandoffOffer.kt -->
+    <string name="now_playing">Now playing</string>
+    <plurals name="streams">
+        <item quantity="one">%d stream</item>
+        <item quantity="other">%d streams</item>
+    </plurals>
+    <string name="other_device">The other device</string>
+    <string name="other_device_short">Other device</string>
+    <string name="another_device">another device</string>
+    <string name="play_on_device">Play on “%1$s”</string>
+    <string name="pause_on_device">Pause on “%1$s”</string>
+    <string name="continue_on_device">Continue on this device</string>
+    <string name="continue_on_device_a11y">Continue on this device: %1$s, playing on %2$s</string>
+    <string name="collapse">Collapse</string>
+    <string name="expand">Expand</string>
+    <string name="paused">Paused</string>
+    <string name="resume_here">Resume here</string>
+    <string name="resume_here_paused">Resume here · paused</string>
+    <string name="playing_on_devices">Playing on %1$d devices</string>
+    <string name="paused_on">Paused on %1$s</string>
+    <string name="playing_on">Playing on %1$s</string>
+    <string name="taking_over">Taking over</string>
+    <string name="title_and_more">%1$s and %2$d more</string>
+    <string name="resume_from_which">Resume from which device?</string>
+    <string name="nothing_playing">Nothing is playing right now.</string>
+    <string name="control_failed">Can’t control playback</string>
+
+    <!-- ui/detail/DetailPage.kt -->
+    <string name="watched_not_saved">“Watched” wasn’t saved. The server can’t be reached.</string>
+    <string name="go_to_named_show">Go to %1$s</string>
+    <string name="mark_watched">Mark as watched</string>
+    <string name="mark_unwatched">Mark as unwatched</string>
+    <string name="not_watched">Not watched</string>
+    <string name="title">Title</string>
+    <string name="season_n">Season %1$s</string>
+    <string name="collection_titles">Titles in this collection</string>
+    <string name="recommended">Recommended</string>
+    <string name="similar">More like this</string>
+    <string name="start_over">Start over</string>
+    <string name="part">Part</string>
+    <string name="n_of_m">%1$d of %2$d</string>
+    <string name="part_n">Part %1$d</string>
+    <string name="audio">Audio</string>
+    <string name="automatic">Automatic</string>
+    <string name="subtitles">Subtitles</string>
+    <string name="off">Off</string>
+    <string name="report_problem">Report a problem</string>
+    <string name="less">Less</string>
+    <string name="open_episode">Open episode</string>
+    <string name="cast">Cast</string>
+    <string name="information">Information</string>
+    <string name="open_in_browser">Open in browser</string>
+
+    <!-- ui/detail/ItemActions.kt -->
+    <string name="remove_from_continue">Remove from “Continue watching”</string>
+    <string name="go_to_show">Go to TV show</string>
+
+    <!-- ui/library/LibraryPage.kt -->
+    <string name="collections">Collections</string>
+    <string name="library_none_of_kind">There’s no library of this kind on the server.</string>
+    <string name="library_switch">Switch library</string>
+    <string name="library">Library</string>
+    <string name="sort">Sort</string>
+    <string name="all_genres">All genres</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="library_no_match">There are no titles for this selection.</string>
+    <string name="library_empty">There are no titles in this library.</string>
+
+    <!-- ui/search/SearchPage.kt -->
+    <string name="search_hint">Movies, TV shows, episodes</string>
+    <string name="search_clear">Clear search</string>
+    <string name="search_not_in_library">Not in your library</string>
+    <string name="search_request_seerr">Request with Seerr</string>
+    <string name="search_prompt">Find movies, TV shows, and episodes.</string>
+
+    <!-- ui/person/PersonPage.kt -->
+    <string name="biography">Biography</string>
+    <string name="person_failed">Couldn’t load person</string>
+    <string name="person_nothing_in_library">There’s nothing with %1$s in your library.</string>
+    <string name="person_no_titles">No titles are known for %1$s.</string>
+
+    <!-- ui/connect/QuickConnectAuthorizeScreen.kt -->
+    <string name="qc_checking">Checking connection…</string>
+    <string name="qc_off">Quick Connect is turned off on this server. An administrator can turn it on in Jellyfin under Dashboard › General.</string>
+    <string name="qc_check_again">Check again</string>
+    <string name="qc_signed_in">The device is signed in.</string>
+    <string name="done">Done</string>
+    <string name="qc_enter_code">Enter the code the other device shows under “Sign in with Quick Connect”.</string>
+    <string name="qc_other_code">Code from the other device</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+
+    <!-- ui/notifications/NotificationsPage.kt -->
+    <string name="notifications_need_seerr">Notifications are about your requests in Seerr. Connect Seerr in Settings.</string>
+    <string name="notifications_empty_on">You’ll see here when something happens with your requests: approved, declined, or available.</string>
+    <string name="notifications_empty_off">Notifications are turned off. You can turn them on in Settings › Notifications.</string>
+    <string name="notifications_none">No notifications</string>
+    <string name="notifications_off_note">Notifications are turned off, so the app doesn’t check Seerr for changes. You can turn them on in Settings › Notifications.</string>
+    <string name="mark_all_read">Mark all as read</string>
+    <string name="remove_all">Remove all</string>
+    <string name="mark_read">Mark as read</string>
+    <string name="mark_unread">Mark as unread</string>
+    <string name="remove">Remove</string>
+    <string name="unread">Unread</string>
+    <string name="open_title">Open title</string>
+
+    <!-- ui/settings/SettingsPage.kt -->
+    <string name="settings_player_detail">Video, audio, language, and subtitles</string>
+    <string name="appearance">Appearance</string>
+    <string name="settings_appearance_detail">Theme, colors, and glow</string>
+    <string name="settings_home_detail">Banner, rows, and Top 10</string>
+    <string name="banner_on">Banner on</string>
+    <string name="banner_off">Banner off</string>
+    <string name="not_connected">Not connected</string>
+    <string name="connected">Connected</string>
+    <string name="expired">Expired</string>
+    <string name="unreachable">Unreachable</string>
+    <string name="checking">Checking…</string>
+    <string name="settings_seerr_detail">Requests and trends</string>
+    <string name="settings_notifications_detail">About your requests in Seerr</string>
+    <string name="unavailable">Unavailable</string>
+    <string name="on">On</string>
+    <string name="settings_admin_detail">Diagnostics and connection</string>
+    <string name="settings_info_detail">Version, device, and log</string>
+
+    <!-- ui/settings/SettingsComponents.kt -->
+    <string name="choose_x">Choose %1$s</string>
+
+    <!-- ui/settings/ProfileEditor.kt -->
+    <string name="profile_name_hint">Name (blank: %1$s)</string>
+    <string name="profile_name">Profile name</string>
+    <string name="server_address">Server address</string>
+    <string name="internal_address">Internal address</string>
+    <string name="optional">Optional</string>
+    <string name="external_address">External address</string>
+    <string name="saved">Saved</string>
+    <string name="save">Save</string>
+    <string name="profile_note">The name applies only on this device. With a new address, the app checks whether the same server responds there. The internal address (at home) takes priority; if it can’t be reached, the app switches to the external one by itself.</string>
+    <string name="connected_via">Connected via</string>
+    <string name="user">User</string>
+    <string name="profile_switch">Switch to this profile</string>
+    <string name="profile_remove">Remove profile</string>
+    <string name="profile_remove_note">Removing deletes the profile from this device and signs it out of the server. Your account on the server remains.</string>
+    <string name="profile_remove_q">Remove profile?</string>
+    <string name="profile_remove_current">This is your current profile: the app signs it out and switches to the next profile (otherwise the sign-in screen appears).</string>
+    <string name="profile_remove_other">The profile “%1$s” will be removed from this device and signed out of the server.</string>
+
+    <!-- ui/settings/SettingsPages.kt -->
+    <string name="account">Account</string>
+    <string name="profiles">Profiles</string>
+    <string name="active">active</string>
+    <string name="profiles_limit">At most four profiles on this device, across all servers.</string>
+    <string name="qc_other_device">Sign in another device with this profile</string>
+    <string name="sign_out_q">Sign out?</string>
+    <string name="sign_out_message">“%1$s” will be signed out on this device. Resume positions, favorites, and watched status stay on the server.</string>
+    <string name="video_fit">Fit</string>
+    <string name="video_fill">Fill</string>
+    <string name="video_stretch">Stretch</string>
+    <string name="video">Video</string>
+    <string name="default_aspect">Default aspect ratio</string>
+    <string name="video_format_note">Fit shows the whole picture, Fill crops its edges, and Stretch distorts it to cover the screen. Automatic picks Fit or Fill. You can switch at any time in the player.</string>
+    <string name="audio_language">Audio language</string>
+    <string name="keep_surround">Keep surround sound</string>
+    <string name="keep_surround_note">“Keep surround sound” keeps surround when your device can play it; otherwise the language’s stereo track plays. The server converts audio formats your device can’t play itself.</string>
+    <string name="subtitle_language">Subtitle language</string>
+    <string name="same_as_app">Same as app</string>
+    <string name="subtitle_style">Subtitle style</string>
+    <string name="subtitle_outline">Outline</string>
+    <string name="subtitle_background">Background</string>
+    <string name="subtitle_size">Subtitle size</string>
+    <string name="percent">%1$d%%</string>
+    <string name="quality">Quality</string>
+    <string name="bitrate_limit">Bitrate limit</string>
+    <string name="bitrate_at_most">Up to %1$d Mbit/s</string>
+    <string name="bitrate_note">Automatic: no limit on your home network; away from home, the app adapts the bitrate to the connection. Outside your home network, a server limit for internet streaming always takes priority.</string>
+    <string name="autoplay_next">Autoplay next episode</string>
+    <string name="other_devices">Other devices</string>
+    <string name="show_handoff">Show “Continue on this device”</string>
+    <string name="handoff_note">If something is playing on another device of your account, Home offers to continue here at the same position, and playback pauses there. Jellyfin syncs resume positions either way.</string>
+    <string name="skip">Skip</string>
+    <string name="skip_credits">Credits</string>
+    <string name="skip_recap">Recap</string>
+    <string name="skip_preview">Preview</string>
+    <string name="auto_skip">Auto-skip</string>
+    <string name="skip_note">The server provides the segments (for example with the “Intro Skipper” plugin). With “Automatic”, the player skips by itself after the chosen time; the button skips right away.</string>
+    <string name="skip_note_auto">“Auto-skip” only applies to segments set to “Automatic”.</string>
+    <string name="design">Theme</string>
+    <string name="accent_color">Accent color</string>
+    <string name="spoiler_protection">Spoiler protection</string>
+    <string name="spoiler_next">Up next without preview</string>
+    <string name="spoiler_detail">The “Up next” card in the player shows no image and no description for unwatched episodes</string>
+    <string name="motion_note">The app’s motion follows the system setting “Remove animations” (Accessibility).</string>
+    <string name="update_install">Install version %1$s</string>
+    <string name="update_install_detail">Downloads the new version, verifies it, and hands it to Android</string>
+    <string name="update_loading">Downloading… %1$d%%</string>
+    <string name="update_installing">Android asks to install it</string>
+    <string name="update_retry">Try again</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="update_searching">Checking…</string>
+    <string name="update_current">You have the latest version.</string>
+    <string name="auto_check">Check automatically</string>
+    <string name="auto_check_detail">At launch, at most twice a day</string>
+    <string name="update_note">New versions come from the Jellycloud releases on GitHub. Before installing, the app checks the file’s size and checksum, and Android asks you.</string>
+    <string name="device">Device</string>
+    <string name="privacy_policy">Privacy policy</string>
+    <string name="about_note">Jellycloud is a native Jellyfin client with built-in media playback and optional Seerr integration.</string>
+    <string name="playback_log">Playback log</string>
+    <string name="log_share">Share log</string>
+    <string name="log_last">Last playback</string>
+    <string name="log_none">No playback yet</string>
+    <string name="log_share_subject">Jellycloud playback log</string>
+    <string name="log_keep">Keep for</string>
+    <string name="log_note">Records how the last playback went and why it ended. Addresses and credentials are redacted, and titles aren’t included. It stays on the device until you share it or the period runs out.</string>
+    <string name="image_cache">Image cache</string>
+    <string name="cache_used">Used</string>
+    <string name="cache_empty">empty</string>
+    <string name="determining">Determining…</string>
+    <string name="clear_image_cache">Clear image cache</string>
+    <string name="image_cache_note">The app reloads images from the server when needed.</string>
+    <string name="network">Network</string>
+    <string name="connection_type">Connection</string>
+    <string name="home_network">Home network</string>
+    <string name="network_external">External</string>
+    <string name="being_checked">Checking…</string>
+    <string name="server_limit">Server limit</string>
+    <string name="limit_not_home">Doesn’t apply on your home network</string>
+    <string name="none">None</string>
+    <string name="admin_network_note">On your home network, the app sets no limit of its own; over the internet, the server’s limit for internet streaming always applies.</string>
+    <string name="address">Address</string>
+    <string name="status">Status</string>
+    <string name="seerr_account_id">%1$s · ID %2$s</string>
+    <string name="permissions">Permissions</string>
+    <string name="sign_in_expired">Sign-in expired</string>
+    <string name="not_signed_in">Not signed in</string>
+
+    <!-- ui/settings/GlowSettings.kt -->
+    <string name="intensity">Intensity</string>
+    <string name="percent_spoken">%1$d percent</string>
+    <string name="glow_gradient">Gradient</string>
+    <string name="glow_single">Single color</string>
+    <string name="glow_first_color">First color</string>
+    <string name="glow_second_color">Second color</string>
+    <string name="glow_own_color">Custom color</string>
+    <string name="glow_gradient_note">Two muted colors run across the glow. Very bright colors are darkened for the background so text on it stays legible.</string>
+    <string name="glow_single_note">One muted color; if it’s very bright, it’s darkened for the background so text on it stays legible. At 0%, there’s no glow.</string>
+    <string name="choose_color">Choose color</string>
+    <string name="color_chosen">%1$s, selected</string>
+    <string name="color_preview">Preview %1$s</string>
+    <string name="hue">Hue</string>
+    <string name="saturation">Saturation</string>
+    <string name="brightness">Brightness</string>
+    <string name="hex_color">Hex color value</string>
+    <string name="apply">Apply</string>
+    <string name="glow_areas">Areas</string>
+    <string name="glow_own_off">Custom: off</string>
+    <string name="glow_own_value">Custom: %1$d%%</string>
+    <string name="glow_general">General</string>
+    <string name="glow_areas_note">Each area follows the general setting or has its own. There’s no glow in the player, on detail pages, in menus, or in dialogs.</string>
+    <string name="glow_reset">Reset Ambient Glow</string>
+    <string name="glow_own_setting">Custom setting</string>
+    <string name="glow_own_detail">Color and intensity apply only here</string>
+    <string name="glow_follows">Follows the general setting</string>
+
+    <!-- ui/notifications/NotificationSettingsPage.kt -->
+    <string name="seerr_connect">Connect Seerr</string>
+    <string name="notif_need_seerr">Notifications are about your requests in Seerr.</string>
+    <string name="notif_enabled_detail">Lets you know when something changes with your requests</string>
+    <string name="notif_off_note">When off, the app doesn’t ask Seerr for changes and no dot appears on the profile icon; earlier notifications stay in the overview.</string>
+    <string name="notif_scope_note">Applies to this profile on this Seerr server; if you disconnect Seerr, the notifications and these settings go with it. Open the overview from the profile icon.</string>
+    <string name="notif_system">System notifications</string>
+    <string name="notif_system_detail">Also on the lock screen and in the notification shade</string>
+    <string name="open_system_settings">Open system settings</string>
+    <string name="notif_denied_note">Notifications for Jellycloud are turned off in system settings.</string>
+    <string name="notif_system_note">System notifications arrive while the app is open; if it was closed, they arrive the next time you open it.</string>
+    <string name="notif_when">Notify when</string>
+    <string name="notif_available">Available</string>
+    <string name="notif_available_detail">A requested movie, TV show, or season is here</string>
+    <string name="notif_partial">First episodes available</string>
+    <string name="notif_approved">Approved</string>
+    <string name="notif_declined">Declined</string>
+    <string name="notif_failed">Failed</string>
+    <string name="notif_new_requests">New requests</string>
+    <string name="notif_new_requests_detail">Someone requested something</string>
+    <string name="notif_offer_title">Turn on notifications?</string>
+    <string name="notif_offer_text">Jellycloud can send you a system notification when something changes with your requests, while the app is open. You can change this at any time in Settings › Notifications.</string>
+    <string name="notif_turn_on">Turn on</string>
+    <string name="not_now">Not now</string>
+
+    <!-- ui/seerr/SeerrSettingsPage.kt -->
+    <string name="seerr_alternate_failed">Couldn’t set the address</string>
+    <string name="connection_failed">Connection failed</string>
+    <string name="jellyfin_account">Jellyfin account</string>
+    <string name="jellyfin_password">Jellyfin password</string>
+    <string name="connection">Connection</string>
+    <string name="sign_in_section">Sign-in</string>
+    <string name="jellyfin_account_named">Jellyfin account (%1$s)</string>
+    <string name="second_address">Second address</string>
+    <string name="seerr_alternate_note">The internal address (at home) takes priority; if it can’t be reached, the app switches to the external one by itself.</string>
+    <string name="seerr_sign_in_quick">Sign in without a password</string>
+    <string name="seerr_or_password">Or with a password</string>
+    <string name="seerr_sign_in_password">Sign in with a password</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="seerr_server">Seerr server</string>
+    <string name="seerr_url_example">e.g., 192.168.1.10:5055</string>
+    <string name="seerr_connect_quick">Connect without a password</string>
+    <string name="seerr_connect_password">Connect with a password</string>
+    <string name="seerr_profile_note">Applies only to this profile. Without a password, it works over an https address or on your home network, using this profile’s account. Only the session is saved, never the password.</string>
+    <string name="seerr_disconnect_q">Disconnect Seerr?</string>
+    <string name="seerr_disconnect_text">Requests, notifications, trending movies, and Top 10 will no longer be available for this profile until you connect Seerr again. Existing notifications are removed too.</string>
+    <string name="signed_in_as">Signed in as %1$s</string>
+    <string name="seerr_unreachable">Seerr can’t be reached</string>
+    <string name="seerr_unreachable_hint">No Seerr server responds at this address. Check that Seerr is running and that your device is on the same network.</string>
+    <string name="seerr_session_invalid">Sign-in no longer valid</string>
+    <string name="seerr_session_invalid_hint">The Seerr session has expired or the account no longer has access. Sign in again.</string>
+
+    <!-- ui/seerr/SeerrIssues.kt -->
+    <string name="issues_title">Reported problems</string>
+    <string name="issue_open">Open</string>
+    <string name="issue_resolved">Resolved</string>
+    <string name="issues_none_open">No open problems</string>
+    <string name="issues_none_resolved">No resolved problems</string>
+    <string name="issues_empty_note">Reported problems with video, audio, or subtitles appear here.</string>
+    <string name="issue">Problem</string>
+    <string name="unknown">Unknown</string>
+    <string name="issue_reply_hint">Reply</string>
+    <string name="issue_reply">Reply</string>
+    <string name="issue_mark_resolved">Mark as resolved</string>
+    <string name="issue_reopen">Reopen</string>
+    <string name="issue_delete">Delete report</string>
+    <string name="issue_delete_q">Delete report?</string>
+    <string name="issue_delete_text">The report and its history will be removed from Seerr.</string>
+    <string name="delete">Delete</string>
+    <string name="season_episode">Season %1$d, episode %2$d</string>
+    <string name="issue_comment_hint">What happened? (optional)</string>
+    <string name="issue_report">Report</string>
+    <string name="issue_no_tmdb">The library has no TMDB ID for this title, so Seerr can’t match it.</string>
+    <string name="issue_fallback_comment">Reported via Jellycloud</string>
+    <string name="issue_reported">Problem reported.</string>
+    <string name="issue_report_failed">Report failed</string>
+
+    <!-- ui/seerr/RequestsPage.kt -->
+    <string name="seerr_not_connected">Seerr not connected</string>
+    <string name="requests_connect_note">Connect Seerr to request movies and TV shows and to see the status of your requests.</string>
+    <string name="seerr_expired">Seerr sign-in expired</string>
+    <string name="seerr_expired_note">Sign in to Seerr again in Settings.</string>
+    <string name="to_settings">Go to Settings</string>
+    <string name="requests_mine">Mine</string>
+    <string name="requests_all">All</string>
+    <string name="requests_none_open">No open requests</string>
+    <string name="requests_none_done">No completed requests</string>
+    <string name="requests_open_note">What you request appears here until it’s available.</string>
+    <string name="requests_done_note">Completed and declined requests appear here.</string>
+    <string name="this_request">this request</string>
+    <string name="request_decline_q">Decline request?</string>
+    <string name="request_decline_text">“%1$s” will be declined. The person who requested it will see this on their request.</string>
+    <string name="request_withdraw_q">Withdraw request?</string>
+    <string name="request_withdraw_text">Your request for “%1$s” will be removed.</string>
+    <string name="request_remove_q">Remove request?</string>
+    <string name="request_remove_text">The request for “%1$s” will be removed. The title and its files stay.</string>
+    <string name="request_available_q">Mark as available?</string>
+    <string name="request_available_text">“%1$s” will then be available for everyone in Seerr.</string>
+
+    <!-- ui/seerr/SeerrTitlePage.kt -->
+    <string name="go_to_movie">Go to movie</string>
+    <string name="seerr_quota_reached">You’ve reached your request limit.</string>
+    <string name="seerr_no_movie_requests">Your Seerr account can’t request movies.</string>
+    <string name="seerr_no_show_requests">Your Seerr account can’t request TV shows.</string>
+    <string name="seasons">Seasons</string>
+    <plurals name="episodes">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <string name="request_seasons_title">Request seasons</string>
+    <string name="all_open_seasons">All open seasons</string>
+    <plurals name="request_seasons">
+        <item quantity="one">Request %1$d season</item>
+        <item quantity="other">Request %1$d seasons</item>
+    </plurals>
+
+    <!-- design/Cards.kt -->
+    <string name="unwatched_n">%1$d unwatched</string>
+</resources>

@@ -39,6 +39,11 @@ final class PlayerTexts {
     private final String segOutro;
     private final String segRecap;
     private final String segPreview;
+    /** Meldungen, wenn die Wiedergabe scheitert (gehen an die Oberflaeche zurueck). */
+    final String serverUnreachable;
+    final String serverRefused;
+    private final String playbackFailed;
+    private final String startFailed;
 
     private PlayerTexts(boolean de) {
         back = de ? "Zurück" : "Back";
@@ -74,6 +79,20 @@ final class PlayerTexts {
         segOutro = de ? "Abspann" : "Credits";
         segRecap = de ? "Rückblick" : "Recap";
         segPreview = de ? "Vorschau" : "Preview";
+        serverUnreachable = de ? "Der Server ist nicht erreichbar" : "The server can’t be reached";
+        serverRefused = de ? "Der Server hat die Wiedergabe abgelehnt" : "The server refused playback";
+        playbackFailed = de ? "Die Wiedergabe ist fehlgeschlagen (%s)" : "Playback failed (%s)";
+        startFailed = de ? "Der Player konnte nicht starten: %s" : "The player couldn’t start: %s";
+    }
+
+    /** "Die Wiedergabe ist fehlgeschlagen (ERROR_CODE_...)". */
+    String playbackFailed(String code) {
+        return String.format(java.util.Locale.ROOT, playbackFailed, code);
+    }
+
+    /** "Der Player konnte nicht starten: IllegalStateException (...)". */
+    String startFailed(String what) {
+        return String.format(java.util.Locale.ROOT, startFailed, what);
     }
 
     static PlayerTexts of(String lang) {

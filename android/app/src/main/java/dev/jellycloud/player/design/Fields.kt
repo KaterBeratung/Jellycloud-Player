@@ -1,5 +1,7 @@
 package dev.jellycloud.player.design
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +52,7 @@ fun CapsuleField(
     /** Art des Inhalts fuer das Autofill des Systems (Passwortmanager). */
     contentType: androidx.compose.ui.autofill.ContentType? = null,
 ) {
+    val invalidText = stringResource(R.string.invalid_input)
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -57,7 +60,7 @@ fun CapsuleField(
             .fillMaxWidth()
             .semantics {
                 if (contentType != null) this.contentType = contentType
-                if (invalid) error("Eingabe fehlerhaft")
+                if (invalid) error(invalidText)
             },
         enabled = enabled,
         label = { Text(label, maxLines = 1) },

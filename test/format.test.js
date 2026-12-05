@@ -86,7 +86,10 @@ test('"Abspielen" (PlayAction.label der Apple-App): Serie mit der Folge davor, a
   assert.equal(F.playLabel({ ...movie, UserData: at(0) }, movie), 'Abspielen', 'Stelle 0 gilt nicht als angefangen');
   assert.equal(F.playLabel({ ...movie, Name: 'Teil 2', UserData: at(10) }, { Type: 'BoxSet' }), 'Fortsetzen: Teil 2');
   assert.equal(F.playLabel({ ...movie, Name: 'Teil 1' }, { Type: 'BoxSet' }), 'Abspielen: Teil 1');
-  assert.equal(F.playLabel({ ...ep, UserData: at(760) }, series, 'en'), 'S1 E3 Resume from 12:40');
+  // Englisch mit eigener Wortstellung (Apple 104.1; bis 1.2.52 "S1 E3 Resume from 12:40" und "S1 E1 Play")
+  assert.equal(F.playLabel({ ...ep, UserData: at(760) }, series, 'en'), 'Resume S1 E3 from 12:40');
+  assert.equal(F.playLabel(ep, series, 'en'), 'Play S1 E3');
+  assert.equal(F.playLabel({ ...movie, UserData: at(760) }, movie, 'en'), 'Resume from 12:40');
   assert.equal(F.playLabel(null, movie, 'en'), 'Play');
   assert.equal(F.resumeSeconds({ UserData: at(90) }), 90);
   assert.equal(F.resumeSeconds({ UserData: {} }), null);

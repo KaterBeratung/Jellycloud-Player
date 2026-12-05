@@ -1,5 +1,7 @@
 package dev.jellycloud.player.design
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -184,7 +186,7 @@ internal fun Modifier.cardClick(interaction: MutableInteractionSource, label: St
         .then(if (memory != null) Modifier.focusRequester(requester) else Modifier)
         .combinedClickable(
         interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = label,
-        onLongClickLabel = if (onLongClick != null) "Mehr" else null,
+        onLongClickLabel = if (onLongClick != null) stringResource(R.string.more) else null,
         onLongClick = onLongClick?.let { { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); it() } },
         onClick = onClick,
     )
@@ -213,16 +215,18 @@ fun PlayedMark(item: BaseItem) {
     val theme = LocalTheme.current
     val played = item.userData?.played == true
     val unplayed = item.userData?.unplayedItemCount ?: 0
+    val watched = stringResource(R.string.watched)
     CappedFontScale {
         if (played) {
             Box(
-                Modifier.size(24.dp).shadow(4.dp, CircleShape).background(theme.accent, CircleShape).semantics { contentDescription = "Gesehen" },
+                Modifier.size(24.dp).shadow(4.dp, CircleShape).background(theme.accent, CircleShape).semantics { contentDescription = watched },
                 contentAlignment = Alignment.Center,
             ) { Icon(JcIcons.Check, null, tint = theme.ink, modifier = Modifier.size(14.dp)) }
         } else if (item.groupsChildren && unplayed > 0) {
+            val spoken = stringResource(R.string.unwatched_n, unplayed)
             Box(
                 Modifier.defaultMinSize(24.dp, 24.dp).shadow(4.dp, CircleShape).background(theme.accent, RoundedCornerShape(50))
-                    .padding(horizontal = 7.dp).semantics { contentDescription = "$unplayed ungesehen" },
+                    .padding(horizontal = 7.dp).semantics { contentDescription = spoken },
                 contentAlignment = Alignment.Center,
             ) { Text("$unplayed", style = JcType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = theme.ink) }
         }

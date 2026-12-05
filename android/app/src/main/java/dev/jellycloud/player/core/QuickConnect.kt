@@ -29,19 +29,26 @@ object QuickConnect {
 
     enum class Kind { DISABLED, UNKNOWN_CODE, ALREADY_AUTHORIZED, REJECTED, FORBIDDEN, SIGNED_OUT, UNREACHABLE, TIMED_OUT, FAILED }
     data class Reason(val kind: Kind, val status: Int? = null, val text: String? = null) {
-        /** Die Meldung unter den Kacheln (wie QuickConnectAuthorizeError der Apple-App). */
+        /** Die Meldung unter den Kacheln (wie QuickConnectAuthorizeError der Apple-App), in der Sprache der App. */
         val message: String
             get() = when (kind) {
-                Kind.DISABLED -> "Quick Connect ist auf diesem Server ausgeschaltet."
-                Kind.UNKNOWN_CODE -> "Diesen Code kennt der Server nicht. Er ist falsch oder abgelaufen; lass dir auf dem anderen Gerät einen neuen zeigen."
-                Kind.ALREADY_AUTHORIZED -> "Dieser Code ist schon bestätigt."
-                Kind.REJECTED -> "Der Server hat den Code nicht angenommen. Prüfe ihn und versuche es erneut."
-                Kind.FORBIDDEN -> "Dein Konto darf keine anderen Geräte anmelden."
-                Kind.SIGNED_OUT -> "Deine Anmeldung ist abgelaufen. Melde dich neu an und versuche es erneut."
-                Kind.UNREACHABLE -> "Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal."
-                Kind.TIMED_OUT -> "Der Server hat nicht rechtzeitig geantwortet. Vielleicht kam der Code trotzdem an: sieh auf dem anderen Gerät nach."
-                Kind.FAILED -> text?.takeIf { it.isNotEmpty() } ?: "Bestätigen fehlgeschlagen${status?.let { " (HTTP $it)" }.orEmpty()}."
+                Kind.DISABLED -> t("Quick Connect ist auf diesem Server ausgeschaltet.", "Quick Connect is turned off on this server.")
+                Kind.UNKNOWN_CODE -> t("Diesen Code kennt der Server nicht. Er ist falsch oder abgelaufen; lass dir auf dem anderen Gerät einen neuen zeigen.",
+                    "The server doesn’t know this code. It’s wrong or has expired; show a new one on the other device.")
+                Kind.ALREADY_AUTHORIZED -> t("Dieser Code ist schon bestätigt.", "This code has already been confirmed.")
+                Kind.REJECTED -> t("Der Server hat den Code nicht angenommen. Prüfe ihn und versuche es erneut.",
+                    "The server didn’t accept the code. Check it and try again.")
+                Kind.FORBIDDEN -> t("Dein Konto darf keine anderen Geräte anmelden.", "Your account isn’t allowed to sign in other devices.")
+                Kind.SIGNED_OUT -> t("Deine Anmeldung ist abgelaufen. Melde dich neu an und versuche es erneut.",
+                    "Your sign-in has expired. Sign in again and try once more.")
+                Kind.UNREACHABLE -> t("Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
+                    "The server can’t be reached right now. Try again in a moment.")
+                Kind.TIMED_OUT -> t("Der Server hat nicht rechtzeitig geantwortet. Vielleicht kam der Code trotzdem an: sieh auf dem anderen Gerät nach.",
+                    "The server didn’t respond in time. The code may have arrived anyway: check the other device.")
+                Kind.FAILED -> text?.takeIf { it.isNotEmpty() } ?: (t("Bestätigen fehlgeschlagen", "Confirming failed") + status?.let { " (HTTP $it)" }.orEmpty() + ".")
             }
+
+        private fun t(de: String, en: String) = UiLanguage.text(de, en)
     }
 
     /** Ordnet einen Fehler der Bestaetigung ein; `enabled` zaehlt nur bei 401 (ausgeschaltet oder ungueltiges Token). */

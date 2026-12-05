@@ -1,6 +1,10 @@
 package dev.jellycloud.player.ui.shell
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.res.stringResource
+import dev.jellycloud.player.R
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -22,13 +26,17 @@ import kotlinx.serialization.Serializable
 // den Zustand verdeckter Seiten ohne eigene ViewModels noch die Vorschau der Zurueck-Geste fuer Seiten in der App.
 
 /** Die fuenf Reiter in ihrer Reihenfolge: Start, Filme, Serien, Anfragen, Suche (immer alle fuenf, auch ohne Seerr). */
-enum class MainTab(val title: String, val icon: ImageVector) {
-    HOME("Start", JcIcons.Home),
-    MOVIES("Filme", JcIcons.Film),
-    SHOWS("Serien", JcIcons.Tv),
-    REQUESTS("Anfragen", JcIcons.Tray),
-    SEARCH("Suche", JcIcons.Search),
+enum class MainTab(@StringRes val titleRes: Int, val icon: ImageVector) {
+    HOME(R.string.tab_home, JcIcons.Home),
+    MOVIES(R.string.tab_movies, JcIcons.Film),
+    SHOWS(R.string.tab_shows, JcIcons.Tv),
+    REQUESTS(R.string.tab_requests, JcIcons.Tray),
+    SEARCH(R.string.tab_search, JcIcons.Search),
 }
+
+/** Name des Reiters in der Sprache der Oberflaeche (P9). */
+val MainTab.title: String
+    @Composable @ReadOnlyComposable get() = stringResource(titleRes)
 
 /** Eine Seite in einem Stapel. Serialisierbar, damit die Stapel ein Beenden der App durch das System ueberstehen. */
 @Serializable

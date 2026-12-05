@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.settings
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,18 +70,18 @@ fun GlowControls(target: Glow.Scope?) {
     SettingsGroup {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Intensität", style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
-                Text(if (shown == 0) "Aus" else "$shown %", style = MaterialTheme.typography.bodyMedium, color = theme.muted)
+                Text(stringResource(R.string.intensity), style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
+                Text(if (shown == 0) stringResource(R.string.off) else stringResource(R.string.percent, shown), style = MaterialTheme.typography.bodyMedium, color = theme.muted)
             }
             JcSlider(shown, { dragging = it.toFloat() }, {
                 val v = dragging.toInt()
                 dragging = -1f
                 if (v >= 0) model.saveGlow { Glow.setIntensity(it, target, v) }
-            }, label = "Intensität", valueText = if (shown == 0) "Aus" else "$shown Prozent")
+            }, label = stringResource(R.string.intensity), valueText = if (shown == 0) stringResource(R.string.off) else stringResource(R.string.percent_spoken, shown))
         }
         PlainDivider()
         Box(Modifier.padding(16.dp)) {
-            Segmented(listOf(true to "Verlauf", false to "Einzelfarbe"), fields.gradient, { on -> model.saveGlow { Glow.setGradient(it, target, on) } })
+            Segmented(listOf(true to stringResource(R.string.glow_gradient), false to stringResource(R.string.glow_single)), fields.gradient, { on -> model.saveGlow { Glow.setGradient(it, target, on) } })
         }
         PlainDivider()
         FlowRow(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -102,16 +104,16 @@ fun GlowControls(target: Glow.Scope?) {
         // Eigene Farben (Apple: Farbwaehler des Systems; Android hat keinen, daher ein eigener, `ColorPickerSheet`)
         PlainDivider()
         if (fields.gradient) {
-            OwnColorRow("Erste Farbe", hexRgb(fields.firstHex)) { hex -> model.saveGlow { Glow.setFirstHex(it, target, hex) } }
+            OwnColorRow(stringResource(R.string.glow_first_color), hexRgb(fields.firstHex)) { hex -> model.saveGlow { Glow.setFirstHex(it, target, hex) } }
             PlainDivider()
-            OwnColorRow("Zweite Farbe", hexRgb(fields.secondHex)) { hex -> model.saveGlow { Glow.setSecondHex(it, target, hex) } }
+            OwnColorRow(stringResource(R.string.glow_second_color), hexRgb(fields.secondHex)) { hex -> model.saveGlow { Glow.setSecondHex(it, target, hex) } }
         } else {
             val own = hexRgb(fields.customHex)
-            OwnColorRow("Eigene Farbe", own ?: Glow.COLORS[fields.color], chosen = own != null) { hex -> model.saveGlow { Glow.setCustomHex(it, target, hex) } }
+            OwnColorRow(stringResource(R.string.glow_own_color), own ?: Glow.COLORS[fields.color], chosen = own != null) { hex -> model.saveGlow { Glow.setCustomHex(it, target, hex) } }
         }
     }
-    SectionNote(if (fields.gradient) "Zwei gedeckte Farben laufen quer über den Lichtschein. Sehr helle Farben werden für den Hintergrund abgedunkelt, damit Schrift darauf lesbar bleibt."
-        else "Eine gedeckte Farbe; ist sie sehr hell, wird sie für den Hintergrund abgedunkelt, damit Schrift darauf lesbar bleibt. Bei 0 % gibt es keinen Lichtschein.")
+    SectionNote(if (fields.gradient) stringResource(R.string.glow_gradient_note)
+        else stringResource(R.string.glow_single_note))
 }
 
 private fun hexRgb(hex: String?): Int? = Glow.normHex(hex).takeIf { it.isNotEmpty() }?.drop(1)?.toInt(16)
@@ -122,9 +124,10 @@ private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: 
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
     val current = rgb ?: Glow.COLORS.getValue("purple")
+    val state = if (chosen) stringResource(R.string.color_chosen, Glow.hex(current)) else Glow.hex(current)
     SettingsLine(
-        Modifier.rowClick(label = "Farbe wählen") { open = true }
-            .semantics(mergeDescendants = true) { stateDescription = if (chosen) "${Glow.hex(current)}, gewählt" else Glow.hex(current) },
+        Modifier.rowClick(label = stringResource(R.string.choose_color)) { open = true }
+            .semantics(mergeDescendants = true) { stateDescription = state },
     ) {
         val ink = LocalRowInk.current
         Text(title, style = MaterialTheme.typography.bodyLarge, color = ink ?: theme.text, modifier = Modifier.weight(1f))
@@ -160,8 +163,9 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
     androidx.compose.material3.ModalBottomSheet(onClose) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                val preview = stringResource(R.string.color_preview, Glow.hex(rgb))
                 Box(Modifier.size(48.dp).background(rgbColor(rgb), CircleShape).border(1.dp, theme.line2, CircleShape)
-                    .semantics { contentDescription = "Vorschau ${Glow.hex(rgb)}" })
+                    .semantics { contentDescription = preview })
                 Text(title, style = MaterialTheme.typography.titleLarge, color = theme.text, modifier = Modifier.weight(1f).semantics { heading() })
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -170,20 +174,20 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
                 }
             }
             val hues = remember { Brush.horizontalGradient((0..6).map { rgbColor(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f % 360f, 1f, 1f)) and 0xffffff) }) }
-            PickerSlider("Farbton", "${hue.toInt()}°", hue.toInt(), 0..359, hues) { hue = it.toFloat(); moved() }
-            PickerSlider("Sättigung", "${(sat * 100).toInt()} %", (sat * 100).toInt(), 0..100,
+            PickerSlider(stringResource(R.string.hue), "${hue.toInt()}°", hue.toInt(), 0..359, hues) { hue = it.toFloat(); moved() }
+            PickerSlider(stringResource(R.string.saturation), stringResource(R.string.percent, (sat * 100).toInt()), (sat * 100).toInt(), 0..100,
                 Brush.horizontalGradient(listOf(rgbColor(rgbOf(hue, 0f, value)), rgbColor(rgbOf(hue, 1f, value))))) { sat = it / 100f; moved() }
-            PickerSlider("Helligkeit", "${(value * 100).toInt()} %", (value * 100).toInt(), 0..100,
+            PickerSlider(stringResource(R.string.brightness), stringResource(R.string.percent, (value * 100).toInt()), (value * 100).toInt(), 0..100,
                 Brush.horizontalGradient(listOf(Color.Black, rgbColor(rgbOf(hue, sat, 1f))))) { value = it / 100f; moved() }
             dev.jellycloud.player.design.CapsuleField(hexText, { t ->
                 hexText = t
                 hexRgb(t)?.let { c -> take(c, keepText = true) }
-            }, placeholder = "#5e3abe", label = "Hex-Farbwert", invalid = hexRgb(hexText) == null,
+            }, placeholder = "#5e3abe", label = stringResource(R.string.hex_color), invalid = hexRgb(hexText) == null,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                dev.jellycloud.player.design.SecondaryButton("Abbrechen", onClose, Modifier.weight(1f), fullWidth = true)
-                dev.jellycloud.player.design.PrimaryButton("Übernehmen", { onPick(Glow.hex(rgb)) }, Modifier.weight(1f))
+                dev.jellycloud.player.design.SecondaryButton(stringResource(R.string.cancel), onClose, Modifier.weight(1f), fullWidth = true)
+                dev.jellycloud.player.design.PrimaryButton(stringResource(R.string.apply), { onPick(Glow.hex(rgb)) }, Modifier.weight(1f))
             }
         }
     }
@@ -221,20 +225,20 @@ fun GlowSection() {
     val prefs by model.prefs.collectAsState()
     SectionTitle("Ambient Glow")
     GlowControls(null)
-    SectionTitle("Bereiche")
+    SectionTitle(stringResource(R.string.glow_areas))
     SettingsGroup {
         Glow.Scope.entries.forEachIndexed { i, scope ->
             if (i > 0) PlainDivider()
             val own = Glow.area(prefs, scope).own
-            InfoRowButton(scope.title, if (own) Glow.area(prefs, scope).intensity.let { if (it == 0) "Eigene: aus" else "Eigene: $it %" } else "Allgemein") {
+            InfoRowButton(scope.title, if (own) Glow.area(prefs, scope).intensity.let { if (it == 0) stringResource(R.string.glow_own_off) else stringResource(R.string.glow_own_value, it) } else stringResource(R.string.glow_general)) {
                 nav.push(Page.SettingsGlowArea(scope.id))
             }
         }
     }
-    SectionNote("Jeder Bereich folgt der allgemeinen Einstellung oder hat eine eigene. Kein Lichtschein im Player, auf Detailseiten, in Menüs und Dialogen.")
+    SectionNote(stringResource(R.string.glow_areas_note))
     if (!Glow.isStandard(prefs)) {
         SettingsGroup {
-            SettingsRow("Ambient Glow zurücksetzen", icon = JcIcons.Refresh, onClick = { model.saveGlow { Glow.reset(it) } })
+            SettingsRow(stringResource(R.string.glow_reset), icon = JcIcons.Refresh, onClick = { model.saveGlow { Glow.reset(it) } })
         }
     }
 }
@@ -254,8 +258,8 @@ fun GlowAreaPage(page: Page.SettingsGlowArea) {
     val own = Glow.area(prefs, scope).own
     SettingsScaffold(scope.title) {
         SettingsGroup {
-            ToggleRow("Eigene Einstellung", own, { on -> model.saveGlow { Glow.setAreaOwn(it, scope, on) } },
-                detail = if (own) "Farbe und Intensität gelten nur hier" else "Folgt der allgemeinen Einstellung")
+            ToggleRow(stringResource(R.string.glow_own_setting), own, { on -> model.saveGlow { Glow.setAreaOwn(it, scope, on) } },
+                detail = if (own) stringResource(R.string.glow_own_detail) else stringResource(R.string.glow_follows))
         }
         SectionNote(scope.detail)
         if (own) GlowControls(scope)

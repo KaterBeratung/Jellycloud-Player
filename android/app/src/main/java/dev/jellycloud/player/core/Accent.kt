@@ -9,13 +9,16 @@ import kotlin.math.roundToInt
 object Accent {
     const val DEFAULT_HEX = "#f5f5f7"
 
-    data class Swatch(val id: String, val name: String, val hex: String)
+    /** `name` in der Sprache der App. */
+    data class Swatch(val id: String, private val de: String, private val en: String, val hex: String) {
+        val name: String get() = UiLanguage.text(de, en)
+    }
 
     /** Farbfelder (Einstellungen > Darstellung), dieselben acht wie Windows und Apple, Silber (Standard) zuerst. */
     val SWATCHES = listOf(
-        Swatch("silver", "Silber", DEFAULT_HEX), Swatch("royalBlue", "Königsblau", "#4169e1"), Swatch("violet", "Violett", "#8b5cf6"),
-        Swatch("pink", "Rosa", "#ec4899"), Swatch("red", "Rot", "#ef4444"), Swatch("orange", "Orange", "#f59e0b"),
-        Swatch("green", "Grün", "#22c55e"), Swatch("teal", "Türkis", "#14b8a6"),
+        Swatch("silver", "Silber", "Silver", DEFAULT_HEX), Swatch("royalBlue", "Königsblau", "Royal blue", "#4169e1"),
+        Swatch("violet", "Violett", "Violet", "#8b5cf6"), Swatch("pink", "Rosa", "Pink", "#ec4899"), Swatch("red", "Rot", "Red", "#ef4444"),
+        Swatch("orange", "Orange", "Orange", "#f59e0b"), Swatch("green", "Grün", "Green", "#22c55e"), Swatch("teal", "Türkis", "Turquoise", "#14b8a6"),
     )
 
     fun parse(hex: String?): Int? {

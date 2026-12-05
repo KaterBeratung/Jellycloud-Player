@@ -101,5 +101,5 @@ object Dates {
         return if (english) "${EN_MONTHS[d.month - 1]} ${d.day}, $year" else "${d.day}. ${DE_MONTHS[d.month - 1]} $year"
     }
 
-    fun english(lang: String?): Boolean = lang.orEmpty().take(2).lowercase(Locale.ROOT) == "en"
+    fun english(lang: String?): Boolean = UiLanguage.english(lang)
 }

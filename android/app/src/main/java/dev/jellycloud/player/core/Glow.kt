@@ -19,7 +19,10 @@ object Glow {
     val COLORS: Map<String, Int> = linkedMapOf(
         "purple" to 0x5e3abe, "blue" to 0x264ebe, "violet" to 0x943ec8, "teal" to 0x148c8e, "red" to 0xb02838, "neutral" to 0x848a9c,
     )
-    val COLOR_TITLES = mapOf("purple" to "Dunkles Lila", "blue" to "Dunkelblau", "violet" to "Violett", "teal" to "Türkis", "red" to "Rot", "neutral" to "Neutral")
+    /** Namen der Einzelfarben in der Sprache der App. */
+    val COLOR_TITLES: Map<String, String> get() = mapOf("purple" to t("Dunkles Lila", "Dark purple"), "blue" to t("Dunkelblau", "Dark blue"),
+        "violet" to t("Violett", "Violet"), "teal" to t("Türkis", "Turquoise"), "red" to t("Rot", "Red"), "neutral" to "Neutral")
+    private fun t(de: String, en: String) = UiLanguage.text(de, en)
 
     /**
      * Zwoelf weitere Farben fuer eine eigene Wahl (Apple `GlowColor.palette`, dort fuer Apple TV): der Farbkreis in 30-Grad-Schritten bei
@@ -41,31 +44,43 @@ object Glow {
         fun ch(v: Double) = Math.round((v + m) * 255).toInt()
         Accent.rgb(ch(r), ch(g), ch(b))
     }
-    val PALETTE_NAMES = listOf("Rot", "Orange", "Gelb", "Gelbgrün", "Grün", "Mintgrün", "Türkis", "Himmelblau", "Blau", "Violett", "Magenta", "Pink")
+    val PALETTE_NAMES: List<String> get() = if (UiLanguage.english())
+        listOf("Red", "Orange", "Yellow", "Yellow-green", "Green", "Mint green", "Turquoise", "Sky blue", "Blue", "Violet", "Magenta", "Pink")
+    else listOf("Rot", "Orange", "Gelb", "Gelbgrün", "Grün", "Mintgrün", "Türkis", "Himmelblau", "Blau", "Violett", "Magenta", "Pink")
 
-    data class Preset(val id: String, val title: String, val from: Int, val to: Int)
+    data class Preset(val id: String, private val de: String, private val en: String, val from: Int, val to: Int) {
+        val title: String get() = t(de, en)
+    }
 
     /** Vorgegebene Verlaeufe (erste -> zweite Farbe), der erste ist der Standard. Gespeichert wird ein Verlauf als seine zwei Farben. */
     val GRADIENTS = listOf(
-        Preset("aurora", "Lila zu Blau", 0x5e3abe, 0x264ebe), Preset("tide", "Blau zu Cyan", 0x264ebe, 0x1284b2),
-        Preset("night", "Dunkelblau zu Violett", 0x1e308c, 0x7c3ac4), Preset("orchid", "Violett zu Magenta", 0x7838c4, 0xb02c96),
-        Preset("dusk", "Lila zu Pink", 0x943ec8, 0xbe3480), Preset("rose", "Pink zu Rot", 0xba327c, 0xb02838),
-        Preset("ember", "Rot zu Orange", 0xb02838, 0xba6222), Preset("amber", "Orange zu Gold", 0xb85c1e, 0xa07c20),
-        Preset("lagoon", "Türkis zu Blau", 0x148c8e, 0x264ebe), Preset("reef", "Türkis zu Grün", 0x14888a, 0x228a48),
-        Preset("meadow", "Grün zu Mint", 0x248440, 0x289476), Preset("emerald", "Smaragdgrün zu Dunkelblau", 0x107a58, 0x1e308c),
-        Preset("gilt", "Gold zu Champagner", 0xa07c20, 0x96805c), Preset("frost", "Silber zu Dunkelblau", 0x80869a, 0x1e308c),
+        Preset("aurora", "Lila zu Blau", "Purple to blue", 0x5e3abe, 0x264ebe), Preset("tide", "Blau zu Cyan", "Blue to cyan", 0x264ebe, 0x1284b2),
+        Preset("night", "Dunkelblau zu Violett", "Dark blue to violet", 0x1e308c, 0x7c3ac4), Preset("orchid", "Violett zu Magenta", "Violet to magenta", 0x7838c4, 0xb02c96),
+        Preset("dusk", "Lila zu Pink", "Purple to pink", 0x943ec8, 0xbe3480), Preset("rose", "Pink zu Rot", "Pink to red", 0xba327c, 0xb02838),
+        Preset("ember", "Rot zu Orange", "Red to orange", 0xb02838, 0xba6222), Preset("amber", "Orange zu Gold", "Orange to gold", 0xb85c1e, 0xa07c20),
+        Preset("lagoon", "Türkis zu Blau", "Turquoise to blue", 0x148c8e, 0x264ebe), Preset("reef", "Türkis zu Grün", "Turquoise to green", 0x14888a, 0x228a48),
+        Preset("meadow", "Grün zu Mint", "Green to mint", 0x248440, 0x289476), Preset("emerald", "Smaragdgrün zu Dunkelblau", "Emerald to dark blue", 0x107a58, 0x1e308c),
+        Preset("gilt", "Gold zu Champagner", "Gold to champagne", 0xa07c20, 0x96805c), Preset("frost", "Silber zu Dunkelblau", "Silver to dark blue", 0x80869a, 0x1e308c),
     )
 
     /** Bereiche mit eigenem Ambient Glow. Kein Glow im Player, auf Detailseiten, in Menues und Dialogen. */
-    enum class Scope(val id: String, val title: String, val detail: String) {
-        HOME("home", "Startseite", "Ein Lichtschein vom oberen und unteren Rand hinter den Reihen; oben liegt er hinter dem Banner."),
-        MOVIES("movies", "Filme", "Seite Filme, die Seiten von Personen und die Rangziffern von „Top 10 Filme“."),
-        SERIES("series", "Serien", "Seite Serien und die Rangziffern von „Top 10 Serien“."),
-        SEARCH("search", "Suche", "Die Suche, leer und mit Treffern, auch mit Titeln aus Seerr."),
-        REQUESTS("requests", "Anfragen", "Der Bereich Anfragen mit Seerr."),
-        LIBRARIES("libraries", "Mediatheken", "Mediatheken, die von der Startseite aus geöffnet werden."),
-        SIGN_IN("signIn", "Anmeldung", "Anmeldung sowie Server oder Profil hinzufügen."),
-        SETTINGS("settings", "Einstellungen", "Alle Seiten der Einstellungen und die Übersicht der Mitteilungen.");
+    enum class Scope(val id: String, private val de: String, private val en: String, private val detailDe: String, private val detailEn: String) {
+        HOME("home", "Startseite", "Home", "Ein Lichtschein vom oberen und unteren Rand hinter den Reihen; oben liegt er hinter dem Banner.",
+            "A glow from the top and bottom edges behind the rows; at the top it sits behind the banner."),
+        MOVIES("movies", "Filme", "Movies", "Seite Filme, die Seiten von Personen und die Rangziffern von „Top 10 Filme“.",
+            "The Movies page, people’s pages, and the rank numbers of “Top 10 movies”."),
+        SERIES("series", "Serien", "TV shows", "Seite Serien und die Rangziffern von „Top 10 Serien“.",
+            "The TV shows page and the rank numbers of “Top 10 TV shows”."),
+        SEARCH("search", "Suche", "Search", "Die Suche, leer und mit Treffern, auch mit Titeln aus Seerr.",
+            "Search, empty and with results, including titles from Seerr."),
+        REQUESTS("requests", "Anfragen", "Requests", "Der Bereich Anfragen mit Seerr.", "The Requests tab, with Seerr."),
+        LIBRARIES("libraries", "Mediatheken", "Libraries", "Mediatheken, die von der Startseite aus geöffnet werden.", "Libraries that open from Home."),
+        SIGN_IN("signIn", "Anmeldung", "Sign-in", "Anmeldung sowie Server oder Profil hinzufügen.", "Sign-in and adding a server or profile."),
+        SETTINGS("settings", "Einstellungen", "Settings", "Alle Seiten der Einstellungen und die Übersicht der Mitteilungen.",
+            "All settings pages and the notifications overview.");
+
+        val title: String get() = UiLanguage.text(de, en)
+        val detail: String get() = UiLanguage.text(detailDe, detailEn)
 
         companion object {
             fun of(id: String?) = entries.firstOrNull { it.id == id }

@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [31], qualifiers = "w393dp-h851dp-port-night-xxhdpi")
+@Config(sdk = [31], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
 class ConnectFlowTest {
     private val temp = TemporaryFolder()
     private val screen = createAndroidComposeRule<MainActivity>()

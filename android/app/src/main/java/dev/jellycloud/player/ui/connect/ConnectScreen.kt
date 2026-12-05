@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.connect
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
@@ -87,6 +89,7 @@ fun ConnectScreen(model: AppModel) {
     val adding by model.isAddingAccount.collectAsState()
     val busy by model.isBusy.collectAsState()
     val error by model.errorMessage.collectAsState()
+    val problem by model.loginProblem.collectAsState()
     val code by model.quickConnectCode.collectAsState()
     var server by rememberSaveable { mutableStateOf(model.lastServer) }
     var username by rememberSaveable { mutableStateOf("") }
@@ -108,23 +111,23 @@ fun ConnectScreen(model: AppModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                ConnectBrand(if (adding) "Weiteren Server oder weiteres Profil hinzufügen" else "Mit deinem Jellyfin-Server verbinden", topPadding = if (adding) 64.dp else 28.dp)
+                ConnectBrand(if (adding) stringResource(R.string.connect_add_subtitle) else stringResource(R.string.connect_subtitle), topPadding = if (adding) 64.dp else 28.dp)
                 AnimatedContent(code, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "connect") { shown ->
                     if (shown != null) {
                         Column(Modifier.fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(18.dp)) {
                             QuickConnectHeader()
-                            Text("Öffne Jellyfin auf einem angemeldeten Gerät (App oder Webseite), wähle Einstellungen › Quick Connect und gib diesen Code ein:",
+                            Text(stringResource(R.string.connect_qc_instructions),
                                 style = JcType.subheadline, color = theme.muted, textAlign = TextAlign.Center)
                             QuickConnectDigits(shown)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 CircularProgressIndicator(Modifier.size(18.dp), color = theme.muted, strokeWidth = 2.dp)
-                                Text("Warte auf Bestätigung …", style = JcType.subheadline, color = theme.muted)
+                                Text(stringResource(R.string.connect_qc_waiting), style = JcType.subheadline, color = theme.muted)
                             }
-                            SecondaryButton("Zurück", model::cancelQuickConnect)
+                            SecondaryButton(stringResource(R.string.back), model::cancelQuickConnect)
                         }
                     } else {
-                        SignInForm(server, { server = it }, username, { username = it }, password, { password = it }, error, busy, canLogin, login) {
+                        SignInForm(server, { server = it }, username, { username = it }, password, { password = it }, error, problem, busy, canLogin, login) {
                             focus.clearFocus()
                             model.startQuickConnect(server)
                         }
@@ -141,21 +144,22 @@ fun ConnectScreen(model: AppModel) {
 @Composable
 private fun SignInForm(
     server: String, onServer: (String) -> Unit, username: String, onUser: (String) -> Unit, password: String, onPassword: (String) -> Unit,
-    error: String?, busy: Boolean, canLogin: Boolean, login: () -> Unit, quickConnect: () -> Unit,
+    error: String?, problem: AppModel.LoginProblem?, busy: Boolean, canLogin: Boolean, login: () -> Unit, quickConnect: () -> Unit,
 ) {
     val userFocus = remember { FocusRequester() }
     val passFocus = remember { FocusRequester() }
-    val serverRejected = error?.let { it.startsWith("Server nicht erreichbar") || it.startsWith("Unter dieser Adresse") || it.startsWith("Das ist kein Jellyfin") || it.startsWith("Ungültige Server") || it.startsWith("Server-Adresse") } == true
-    val credentialsRejected = error == AppModel.WRONG_CREDENTIALS
+    // Welches Feld rot umrandet wird, entscheidet das Ergebnis der Pruefung, nicht der Wortlaut der Meldung (Apple 103.1, AppModel.serverRejected)
+    val serverRejected = problem == AppModel.LoginProblem.SERVER
+    val credentialsRejected = problem == AppModel.LoginProblem.CREDENTIALS
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.fillMaxWidth().appearRise(3, stepMs = 80, limit = 100), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CapsuleField(server, onServer, "Server (z. B. 192.168.1.10:8096)", label = "Server", invalid = serverRejected,
+            CapsuleField(server, onServer, stringResource(R.string.connect_server_hint), label = "Server", invalid = serverRejected,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onNext = { userFocus.requestFocus() }))
-            CapsuleField(username, onUser, "Benutzername", modifier = Modifier.focusRequester(userFocus), invalid = credentialsRejected,
+            CapsuleField(username, onUser, stringResource(R.string.username), modifier = Modifier.focusRequester(userFocus), invalid = credentialsRejected,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onNext = { passFocus.requestFocus() }), contentType = ContentType.Username)
-            CapsuleField(password, onPassword, "Passwort", modifier = Modifier.focusRequester(passFocus), invalid = credentialsRejected,
+            CapsuleField(password, onPassword, stringResource(R.string.password), modifier = Modifier.focusRequester(passFocus), invalid = credentialsRejected,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { login() }), visualTransformation = PasswordVisualTransformation(), contentType = ContentType.Password)
         }
@@ -163,8 +167,8 @@ private fun SignInForm(
             Text(error, style = JcType.callout, color = JcTheme.Danger, textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        PrimaryButton("Anmelden", login, Modifier.appearRise(4, stepMs = 80, limit = 100), enabled = canLogin, busy = busy)
-        SecondaryButton("Mit Quick Connect anmelden", quickConnect, Modifier.appearRise(5, stepMs = 80, limit = 100), fullWidth = true,
+        PrimaryButton(stringResource(R.string.sign_in), login, Modifier.appearRise(4, stepMs = 80, limit = 100), enabled = canLogin, busy = busy)
+        SecondaryButton(stringResource(R.string.connect_sign_in_qc), quickConnect, Modifier.appearRise(5, stepMs = 80, limit = 100), fullWidth = true,
             enabled = server.isNotBlank() && !busy, icon = JcIcons.QuickConnect)
     }
 }
@@ -204,9 +208,10 @@ fun QuickConnectDigits(code: String, entry: Boolean = false, focused: Boolean = 
     val digits = code.toList()
     val count = if (entry) QuickConnect.LENGTH else digits.size
     val shape = RoundedCornerShape(12.dp)
+    val spoken = stringResource(R.string.connect_code_a11y, code.toList().joinToString(" "))
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.semantics(mergeDescendants = !entry) { if (!entry) contentDescription = "Code " + code.toList().joinToString(" ") },
+        modifier = Modifier.semantics(mergeDescendants = !entry) { if (!entry) contentDescription = spoken },
     ) {
         for (i in 0 until count) {
             val border = when {

@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.settings
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -180,7 +182,7 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, on
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second.orEmpty()
     SettingsLine(
-        Modifier.alpha(if (enabled) 1f else 0.38f).rowClick(enabled, label = "$title wählen") { open = true },
+        Modifier.alpha(if (enabled) 1f else 0.38f).rowClick(enabled, label = stringResource(R.string.choose_x, title)) { open = true },
         twoLine = true,
     ) { RowText(title, current, Modifier.weight(1f)) }
     if (open) ChoiceDialog(title, options, selected, onDismiss = { open = false }) { key ->
@@ -220,7 +222,7 @@ fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T,
                 }
             }
         },
-        confirmButton = { TextButton("Abbrechen", onDismiss) },
+        confirmButton = { TextButton(stringResource(R.string.cancel), onDismiss) },
     )
 }
 

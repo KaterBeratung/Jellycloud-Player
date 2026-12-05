@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.core.UiLanguage
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +32,8 @@ class HomeStore {
         val style: Style,
         val items: List<BaseItem> = emptyList(),
         val libraryId: String? = null,
+        /** Name der Bibliothek (Titel der Seite, die der Titel der Reihe oeffnet). */
+        val libraryName: String? = null,
         val libraryKind: String? = null,
         /** Seerr-Titel (Trend, Entdecken). */
         val seerr: List<SeerrResult> = emptyList(),
@@ -109,7 +112,7 @@ class HomeStore {
             val views = client.getViews()
             // Nur Video-Bibliotheken: Filme, Serien oder gemischt (ohne Art)
             val libs = views.filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }
-            libraries = libs.map { Library(it.id, it.name ?: "Bibliothek", it.collectionType ?: "movies") }
+            libraries = libs.map { Library(it.id, it.name ?: UiLanguage.text("Bibliothek", "Library"), it.collectionType ?: "movies") }
             val jobs = mutableListOf<Pair<String, suspend () -> List<BaseItem>>>(
                 HomeRows.CONTINUE to { client.getResume() },
                 HomeRows.NEXT_UP to { client.getNextUp() },
@@ -126,7 +129,7 @@ class HomeStore {
                             if (e.isUnauthorized) throw e
                             Triple(id, emptyList(), e.message)
                         } catch (e: Exception) {
-                            Triple(id, emptyList(), e.message ?: "Fehler")
+                            Triple(id, emptyList(), e.message ?: UiLanguage.text("Fehler", "Error"))
                         }
                     }
                 }.awaitAll().forEach { (id, items, error) ->
@@ -211,9 +214,6 @@ class HomeStore {
     /** Bildet Reihen und Folien aus dem zuletzt Geladenen nach den Einstellungen (ohne Anfrage an den Server). */
     fun arrange(prefs: AppPrefs, profile: String?) {
         val l = loaded ?: return
-        val fixed = mapOf(HomeRows.CONTINUE to "Weiterschauen", HomeRows.NEXT_UP to "Als Nächstes", HomeRows.FAVORITES to "Favoriten",
-            HomeRows.TRENDING to "Filme im Trend", HomeRows.MY_REQUESTS to "Meine Anfragen", HomeRows.TOP_MOVIES to "Top 10 Filme",
-            HomeRows.TOP_SERIES to "Top 10 Serien") + HomeRows.DISCOVER.mapValues { it.value.title }
         val byRow = l.libraries.associateBy { HomeRows.latest(it.id) }
         val top = ranking
         fun topItems(id: String) = when (id) { HomeRows.TOP_MOVIES -> top?.movies.orEmpty(); HomeRows.TOP_SERIES -> top?.series.orEmpty(); else -> emptyList() }
@@ -226,7 +226,7 @@ class HomeStore {
             val lib = byRow[id]
             Row(
                 id = id,
-                title = fixed[id] ?: lib?.let { "Neu in ${it.name ?: "Bibliothek"}" } ?: id,
+                title = HomeRows.title(id, lib?.name),
                 style = when {
                     id in HomeRows.TOP_ROWS -> Style.THUMB
                     id in HomeRows.RANKING_ROWS -> Style.TOP_TEN
@@ -236,6 +236,7 @@ class HomeStore {
                 },
                 items = if (id in HomeRows.RANKING_ROWS) topItems(id) else l.results[id].orEmpty(),
                 libraryId = lib?.id,
+                libraryName = lib?.let { it.name ?: UiLanguage.text("Bibliothek", "Library") },
                 libraryKind = lib?.let { it.collectionType ?: "movies" },
                 seerr = seerrRows[id].orEmpty(),
                 requests = if (id == HomeRows.MY_REQUESTS) myRequests else emptyList(),
@@ -293,8 +294,8 @@ class HomeStore {
             val out = mutableListOf<Slide>()
             var i = 0
             while (out.size < own && i < maxOf(movies.size, shows.size)) {
-                if (i < movies.size && out.size < own) out += Slide(movies[i], "Neu in Filme")
-                if (i < shows.size && out.size < own) out += Slide(shows[i], "Neu in Serien")
+                if (i < movies.size && out.size < own) out += Slide(movies[i], UiLanguage.text("Neu in Filme", "New in Movies"))
+                if (i < shows.size && out.size < own) out += Slide(shows[i], UiLanguage.text("Neu in Serien", "New in TV shows"))
                 i++
             }
             return out

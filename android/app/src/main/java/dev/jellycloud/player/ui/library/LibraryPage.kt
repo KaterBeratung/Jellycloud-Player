@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.library
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +62,7 @@ import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ProfileButton
 import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.title
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -72,7 +75,7 @@ fun LibraryTabPage(tab: MainTab) {
     val model = LocalAppModel.current
     val client by model.client.collectAsState()
     val c = client ?: return
-    val title = if (tab == MainTab.SHOWS) "Serien" else "Filme"
+    val title = tab.title
     val views = retained("views") { mutableStateOf<List<BaseItem>?>(null) }
     val failed = retained("viewsFailed") { mutableStateOf<String?>(null) }
     val selected = retained("selected") { mutableStateOf<String?>(null) }
@@ -87,7 +90,7 @@ fun LibraryTabPage(tab: MainTab) {
     when {
         library != null -> {
             val collections = library.collectionType == "boxsets"
-            LibraryGrid(library.id, if (collections) "Kollektionen" else title, if (collections) "boxsets" else (library.collectionType ?: "movies"),
+            LibraryGrid(library.id, if (collections) stringResource(R.string.collections) else title, if (collections) "boxsets" else (library.collectionType ?: "movies"),
                 pushed = false, libraries = own, onSelect = { selected.value = it })
         }
         else -> Column(Modifier.fillMaxSize()) {
@@ -95,7 +98,7 @@ fun LibraryTabPage(tab: MainTab) {
             PageStatus(
                 when {
                     failed.value != null -> PageState.Failed(title, failed.value.orEmpty()) { load() }
-                    views.value != null -> PageState.Empty(title, if (tab == MainTab.SHOWS) JcIcons.Tv else JcIcons.Film, "Auf dem Server gibt es keine Bibliothek dieser Art.")
+                    views.value != null -> PageState.Empty(title, if (tab == MainTab.SHOWS) JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_none_of_kind))
                     else -> PageState.Loading
                 },
                 Modifier.weight(1f),
@@ -157,12 +160,12 @@ private fun LibraryGrid(
     val cells = layout.grid()
     Column(Modifier.fillMaxSize()) {
         LibraryHeader(title, if (store.hasLoaded) Libraries.countLabel(store.total) else null, pushed) {
-            if (libraries.size > 1) MenuButton(JcIcons.Layers, "Bibliothek wechseln") { close ->
+            if (libraries.size > 1) MenuButton(JcIcons.Layers, stringResource(R.string.library_switch)) { close ->
                 libraries.forEach { lib ->
-                    MenuItem(if (lib.collectionType == "boxsets") "Kollektionen" else lib.name ?: "Bibliothek", lib.id == libraryId) { close(); onSelect(lib.id) }
+                    MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library), lib.id == libraryId) { close(); onSelect(lib.id) }
                 }
             }
-            MenuButton(JcIcons.List, "Sortieren") { close ->
+            MenuButton(JcIcons.List, stringResource(R.string.sort)) { close ->
                 Libraries.SORTS.forEach { s ->
                     MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key) {
                         close()
@@ -177,7 +180,7 @@ private fun LibraryGrid(
                 Libraries.Filter.entries.forEach { f -> MenuItem(f.title, store.query.filter == f) { close(); store.change(store.query.copy(filter = f)) } }
                 if (store.genres.isNotEmpty()) {
                     dev.jellycloud.player.design.AppMenuDivider()
-                    MenuItem("Alle Genres", store.query.genre == null) { close(); store.change(store.query.copy(genre = null)) }
+                    MenuItem(stringResource(R.string.all_genres), store.query.genre == null) { close(); store.change(store.query.copy(genre = null)) }
                     store.genres.forEach { g -> MenuItem(g, store.query.genre == g) { close(); store.change(store.query.copy(genre = g)) } }
                 }
             }
@@ -189,8 +192,8 @@ private fun LibraryGrid(
                 store.error != null && store.items.isEmpty() -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } })
                 store.items.isEmpty() -> PageStatus(
                     if (store.query.filter != Libraries.Filter.ALL || store.query.genre != null)
-                        PageState.Empty("Nichts gefunden", JcIcons.Search, "Für diese Auswahl gibt es keine Titel.")
-                    else PageState.Empty(title, if (kind == "tvshows") JcIcons.Tv else JcIcons.Film, "In dieser Bibliothek sind keine Titel."),
+                        PageState.Empty(stringResource(R.string.nothing_found), JcIcons.Search, stringResource(R.string.library_no_match))
+                    else PageState.Empty(title, if (kind == "tvshows") JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_empty)),
                 )
                 else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; model.refreshAll() }) {
                     LazyVerticalGrid(

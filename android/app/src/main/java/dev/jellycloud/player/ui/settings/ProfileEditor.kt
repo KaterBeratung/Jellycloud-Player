@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.settings
 
+import dev.jellycloud.player.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -92,41 +94,41 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
     val uri = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)
     // Wie ein Formular von Android: Felder auf der Seite, darunter der Knopf; Angaben, die sich nicht aendern lassen, als Gruppe
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("Profil")
-        CapsuleField(alias, { alias = it; done = false }, "Name (leer: ${account.userName})", label = "Name des Profils",
+        SectionTitle(stringResource(R.string.profile))
+        CapsuleField(alias, { alias = it; done = false }, stringResource(R.string.profile_name_hint, account.userName), label = stringResource(R.string.profile_name),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
-        CapsuleField(address, { address = it; done = false; if (errorField == "address") errorField = null }, "Serveradresse", label = "Interne Adresse",
+        CapsuleField(address, { address = it; done = false; if (errorField == "address") errorField = null }, stringResource(R.string.server_address), label = stringResource(R.string.internal_address),
             invalid = errorField == "address", keyboardOptions = uri)
-        CapsuleField(alternate, { alternate = it; done = false; if (errorField == "alternate") errorField = null }, "Optional", label = "Externe Adresse",
+        CapsuleField(alternate, { alternate = it; done = false; if (errorField == "alternate") errorField = null }, stringResource(R.string.optional), label = stringResource(R.string.external_address),
             invalid = errorField == "alternate", keyboardOptions = uri.copy(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }))
         error?.let { ErrorText(it) }
-        PrimaryButton(if (done && !changed) "Gespeichert" else "Speichern", save, enabled = changed && !busy, busy = busy)
-        SectionNote("Der Name gilt nur auf diesem Gerät. Bei einer neuen Adresse prüft die App, ob dort derselbe Server antwortet. Die interne Adresse (zu Hause) hat Vorrang; ist sie nicht erreichbar, wechselt die App selbst zur externen.")
+        PrimaryButton(if (done && !changed) stringResource(R.string.saved) else stringResource(R.string.save), save, enabled = changed && !busy, busy = busy)
+        SectionNote(stringResource(R.string.profile_note))
         SettingsGroup {
             // Mit zweiter Adresse: welche das aktive Profil gerade benutzt
             val used = client?.baseUrl
             if (isActive && account.alternateUrl != null && used != null) {
-                InfoRow("Verbunden über", ServerAddress.display(used))
+                InfoRow(stringResource(R.string.connected_via), ServerAddress.display(used))
                 RowDivider()
             }
             InfoRow("Server", account.serverName)
             RowDivider()
-            InfoRow("Benutzer", account.userName)
+            InfoRow(stringResource(R.string.user), account.userName)
         }
-        if (!isActive) SecondaryButton("Zu diesem Profil wechseln", { model.switchAccount(account); onClose() }, fullWidth = true, icon = JcIcons.Swap)
-        SecondaryButton("Profil entfernen", { confirmRemove = true }, fullWidth = true, danger = true, icon = JcIcons.Trash)
-        SectionNote("Entfernen löscht das Profil von diesem Gerät und meldet es auf dem Server ab. Dein Konto auf dem Server bleibt bestehen.")
+        if (!isActive) SecondaryButton(stringResource(R.string.profile_switch), { model.switchAccount(account); onClose() }, fullWidth = true, icon = JcIcons.Swap)
+        SecondaryButton(stringResource(R.string.profile_remove), { confirmRemove = true }, fullWidth = true, danger = true, icon = JcIcons.Trash)
+        SectionNote(stringResource(R.string.profile_remove_note))
     }
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
-            title = { Text("Profil entfernen?") },
+            title = { Text(stringResource(R.string.profile_remove_q)) },
             text = {
-                Text(if (isActive) "Das ist dein aktuelles Profil: die App meldet es ab und wechselt zum nächsten Profil (sonst erscheint die Anmeldung)."
-                else "Das Profil „${account.displayName}“ wird von diesem Gerät entfernt und auf dem Server abgemeldet.")
+                Text(if (isActive) stringResource(R.string.profile_remove_current)
+                else stringResource(R.string.profile_remove_other, account.displayName))
             },
-            confirmButton = { TextButton("Entfernen", { confirmRemove = false; model.removeAccount(account); onClose() }, color = JcTheme.Danger) },
-            dismissButton = { TextButton("Abbrechen", { confirmRemove = false }) },
+            confirmButton = { TextButton(stringResource(R.string.remove), { confirmRemove = false; model.removeAccount(account); onClose() }, color = JcTheme.Danger) },
+            dismissButton = { TextButton(stringResource(R.string.cancel), { confirmRemove = false }) },
         )
     }
 }
