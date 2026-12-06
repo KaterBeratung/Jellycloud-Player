@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { api, isFolder } from '../api.js';
 import { state } from '../state.js';
-import { card, openMenu, pageStatus, segmented } from '../ui.js';
+import { card, openMenu, pageStatus, resultSwap, segmented } from '../ui.js';
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
@@ -94,6 +94,9 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     grid.append(chunk);
   }
 
+  // Eine neue Auswahl blendet das bisherige Raster aus, statt es sofort durch Platzhalter zu ersetzen; mit ihrer ersten Seite geht es nach oben (Apple 115.5)
+  const swap = resultSwap(grid, { placeholder: skeletons, top: () => el.isConnected && el.parentElement?.scrollTo?.({ top: 0 }) });
+
   /** Beobachter neu anlegen lassen: er meldet sich sofort, wenn das Ende der Liste im Blick ist. Noetig, weil er sich nur bei einer Aenderung meldet (siehe loadMore). */
   function rearm() {
     if (!observer || destroyed) return;
@@ -112,13 +115,12 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       total = Infinity;
       loadError = null;
       letterIds = null;
-      grid.replaceChildren();
+      swap.begin();
     }
     if (start >= total) return;
     loading = true;
     const gen = generation;
     const first = start === 0;
-    if (first) skeletons();
     try {
       if (prefs.letter && !letterIds) {
         // Buchstabe (Apple 115.3): die Titel aus dem Katalog der Abfrage ohne Buchstaben, in der Reihenfolge des Servers; der Server filtert nie selbst
@@ -150,7 +152,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         total = r.TotalRecordCount ?? start + items.length;
         if (!items.length) total = start; // eine leere Seite beendet die Liste, auch wenn der Server mehr verspricht (sonst fragte das Nachladen endlos weiter)
       }
-      if (first) grid.replaceChildren();
+      if (first) swap.settle();
       // Jede Seite ein eigener Block (siehe .grid-chunk im CSS)
       if (items.length) {
         const chunk = h('div', { class: 'grid-chunk' });
@@ -169,7 +171,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (first) {
         // Nichts geladen: der Fehler fuer die ganze Seite
         loadError = pageStatus({ kind: 'failed', text: e.message, retry: () => loadMore(true) });
-        grid.replaceChildren(loadError);
+        swap.settle();
+        grid.append(loadError);
       } else {
         // Weiterblaettern gescheitert: was schon da ist, bleibt; der Fehler steht am Ende der Liste (wie in der Apple-App)
         loadError = pageStatus({ kind: 'failed', text: e.message, inline: true, retry: () => {
@@ -194,6 +197,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         SORTS.map((s, i) => ({ id: i, label: t(s.key), selected: i === prefs.sort })),
         {
           onPick: (e) => {
+            if (e.id === prefs.sort) return; // dieselbe Wahl: das Raster bleibt, wie es ist
             prefs.sort = e.id;
             persist();
           }
@@ -206,6 +210,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       openMenu(genreBtn, [{ id: '', label: t('lib.allGenres'), selected: !prefs.genre }, ...genres.map((g) => ({ id: g, label: g, selected: g === prefs.genre }))], {
         maxHeight: 420,
         onPick: (e) => {
+          if ((e.id || '') === (prefs.genre || '')) return;
           prefs.genre = e.id;
           persist();
         }
@@ -219,6 +224,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       ],
       prefs.filter,
       (v) => {
+        if (v === prefs.filter) return;
         prefs.filter = v;
         persist(false);
       }
@@ -305,9 +311,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     rememberSelection(id, prefs);
     if (rebuild) buildControls();
     else if (resetBtn) resetBtn.hidden = !LF.isFiltering(prefs);
-    window.scrollTo?.(0, 0);
-    el.parentElement?.scrollTo?.({ top: 0 });
-    loadMore(true);
+    loadMore(true); // nach oben erst mit dem neuen Ergebnis (resultSwap), bis dahin bleibt die Seite stehen
   }
 
   /** Zeigt eine Bibliothek: ihre gemerkte Auswahl (Filter, Genre, Buchstabe, Sortierung; nur wenn das Profil merkt), Steuerung, erste Seite. */
@@ -332,7 +336,6 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     }
     observer.disconnect();
     observer.observe(sentinel);
-    el.parentElement?.scrollTo?.({ top: 0 });
     loadMore(true);
   }
 

@@ -632,33 +632,68 @@ export function detailView({ id, query }) {
   /**
    * Staffel-Reiter und Folgenliste. preloaded: die Folgen der ersten Staffel, schon geholt; onEpisodes(folgen): nach jedem Laden einer Staffel.
    * reload(): die gezeigte Staffel still neu (ohne Platzhalter und ohne Einblenden, der Fokus bleibt auf seiner Folge); has(id): steht diese Folge in der Liste?
+   * Wechsel der Staffel (Apple 115.5): die Folgen der vorigen blenden aus und nehmen nichts mehr an, bis die neuen da sind; solange steht oben ein Kreisel, die
+   * Liste behaelt ihre Hoehe, die Seite springt nicht und rollt nicht zurueck. Dann erscheinen alle neuen gemeinsam. Nur die Antwort zur gewaehlten Staffel zaehlt.
+   * Kommen die Folgen nicht, steht "Folgen nicht geladen" mit dem Grund und "Erneut versuchen" da, nicht "keine Folgen" (R115-15); scheitert nur das stille
+   * Neuladen der gezeigten Staffel, bleiben ihre Folgen. Eine leere Staffel sagt es ("Keine Folgen in dieser Staffel.").
    */
   function seasonSection(series, seasons, seasonId, currentId, { singleName = '', preloaded = null, onEpisodes = null } = {}) {
     const sec = h('section', { class: 'seasons' });
     const tabs = h('div', { class: 'season-tabs' });
-    const list = h('div', { class: 'episodes' });
+    const list = h('div', { class: 'episodes swappable' });
+    const swapMark = h('div', { class: 'season-swap', 'aria-hidden': 'true' }, h('span', { class: 'spinner' }));
     let active = seasonId;
     let token = 0;
     let shown = [];
+    let shownFor = null; // Staffel, deren Folgen (oder deren Grund, warum sie fehlen) gerade dastehen
+    let failed = false;
 
-    async function showSeason(sid, { quiet = false, given = null } = {}) {
+    const swapping = (on) => {
+      list.classList.toggle('swapping', on);
+      list.inert = on;
+      sec.classList.toggle('season-swapping', on);
+    };
+
+    async function showSeason(sid, { quiet = false, given = null, retry = false } = {}) {
       active = sid;
       tabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.id === sid));
       const my = ++token;
-      if (!quiet && !given) list.replaceChildren(h('div', { class: 'sk sk-ep' }), h('div', { class: 'sk sk-ep' }), h('div', { class: 'sk sk-ep' }));
+      // Zurueck zur gezeigten Staffel, waehrend eine andere laedt: ihre Folgen blenden wieder ein und werden still erneuert
+      const back = shownFor === sid && !quiet && !given && !retry;
+      if (back) swapping(false);
+      else if (!quiet && !given && !retry) {
+        // Eine andere Staffel steht da: sie blendet aus (und ihr Platz bleibt); sonst (erstes Laden) Platzhalter in Form der Folgen
+        if (shownFor !== null && list.firstElementChild) swapping(true);
+        else list.replaceChildren(h('div', { class: 'sk sk-ep' }), h('div', { class: 'sk sk-ep' }), h('div', { class: 'sk sk-ep' }));
+      }
       let eps = given;
+      let error = null;
       if (!eps) {
         try {
           eps = await api.getEpisodes(series.Id, sid);
         } catch (e) {
-          if (my === token && !destroyed && !quiet) list.replaceChildren(pageStatus({ kind: 'failed', text: e.message, inline: true, retry: () => showSeason(sid) }));
-          return;
+          error = e;
         }
       }
       if (destroyed || my !== token) return;
+      if (error) {
+        if (error.status === 401) return void document.dispatchEvent(new CustomEvent('session-expired')); // die Anmeldung kommt, kein Grund in der Liste
+        // Dieselbe Staffel steht schon da (stilles Neuladen nach einer Aenderung): ihre Folgen bleiben, wie sie sind
+        if (shownFor === sid && !failed && shown.length) return;
+        swapping(false);
+        shown = [];
+        shownFor = sid;
+        failed = true;
+        list.replaceChildren(pageStatus({ kind: 'failed', title: t('detail.episodesFailed'), text: error.message, inline: true, retry: () => showSeason(sid, { retry: true }) }));
+        return;
+      }
       const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.ep')?.dataset.id : null;
+      swapping(false);
       shown = eps;
-      list.replaceChildren(...eps.map((ep, i) => episodeRow(ep, i, ep.Id === currentId, quiet)));
+      shownFor = sid;
+      failed = false;
+      if (eps.length) list.replaceChildren(...eps.map((ep) => episodeRow(ep, ep.Id === currentId, quiet || back)));
+      else list.replaceChildren(h('p', { class: 'eps-empty' }, t('detail.noEpisodes')));
       if (focusedId) list.querySelector(`.ep[data-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
       onEpisodes?.(eps);
       // Die Seite einer Folge beginnt oben beim Kopf mit "Abspielen" (DetailView der Apple-App); bis 1.2.46 sprang sie zur Folge in der Liste darunter.
@@ -667,19 +702,21 @@ export function detailView({ id, query }) {
 
     if (seasons.length) {
       for (const s of seasons) {
-        const b = h('button', { class: 'tab', type: 'button', 'data-id': s.Id, onclick: () => showSeason(s.Id) }, s.Name);
+        // Die gewaehlte Staffel noch einmal: bleibt, wie sie ist (laeuft sie noch, laeuft sie weiter; gescheitert: "Erneut versuchen" in der Liste)
+        const b = h('button', { class: 'tab', type: 'button', 'data-id': s.Id, onclick: () => s.Id !== active && showSeason(s.Id) }, s.Name);
         tabs.append(b);
       }
       sec.append(tabs);
     } else {
       sec.append(h('div', { class: 'row-head' }, h('h2', null, singleName || t('detail.episodes'))));
     }
-    sec.append(list);
+    sec.append(h('div', { class: 'episodes-host' }, list, swapMark));
     showSeason(active, { given: preloaded });
     return { el: sec, reload: () => showSeason(active, { quiet: true }), has: (epId) => shown.some((ep) => ep.Id === epId) };
   }
 
-  function episodeRow(ep, i, isCurrent, settled = false) {
+  /** Eine Folge. Alle einer Staffel steigen gemeinsam ein, ohne Versatz (Apple pageArrival(1) seit 115.5; settled: ohne Einsteigen). */
+  function episodeRow(ep, isCurrent, settled = false) {
     const img = landscapeOf(ep, 520);
     const watched = !!ep.UserData?.Played || ep.UserData?.PlaybackPositionTicks > 0;
     const spoiler = state.settings.general.spoilerProtection && !watched;
@@ -704,7 +741,6 @@ export function detailView({ id, query }) {
         ep.Overview ? h('p', { class: 'ep-ov' }, spoiler ? t('detail.spoilerHidden') : richText(ep.Overview, { compact: true })) : null
       )
     );
-    a.style.setProperty('--i', Math.min(i, 14));
     thumb.addEventListener('click', () => playItem({ itemId: ep.Id, resume: true }));
     a.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target === a) playItem({ itemId: ep.Id, resume: true });

@@ -118,6 +118,8 @@
     <string name="not_watched">Not watched</string>
     <string name="title">Title</string>
     <string name="season_n">Season %1$s</string>
+    <string name="episodes_failed">Couldn’t Load Episodes</string>
+    <string name="no_episodes">No episodes in this season.</string>
     <string name="collection_titles">Titles in this collection</string>
     <string name="recommended">Recommended</string>
     <string name="similar">More like this</string>

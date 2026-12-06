@@ -3,7 +3,7 @@
 // Titel, Wahl des Genres oben rechts, Karten zum Anfragen (request-card.js). Jeder Titel einmal (TMDB wiederholt Titel ueber Seitengrenzen).
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
-import { openMenu, pageStatus } from '../ui.js';
+import { openMenu, pageStatus, resultSwap } from '../ui.js';
 import { requestCard } from './request-card.js';
 
 const HomeRows = window.JCHomeRows;
@@ -34,6 +34,8 @@ export function discoverView({ type }) {
     for (let i = 0; i < n; i++) chunk.append(h('div', { class: 'card poster sk-card' }, h('div', { class: 'thumb sk' }), h('div', { class: 'meta' }, h('div', { class: 'sk sk-line' }))));
     grid.append(chunk);
   }
+  // Ein anderes Genre blendet das bisherige Raster aus; mit seiner ersten Seite geht es nach oben (Apple 115.5, wie die Mediathek)
+  const swap = resultSwap(grid, { placeholder: skeletons, top: () => el.isConnected && el.parentElement?.scrollTo?.({ top: 0 }) });
 
   const observer = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && loadMore(), { rootMargin: '900px 0px' });
   const rearm = () => {
@@ -51,16 +53,15 @@ export function discoverView({ type }) {
       hasMore = true;
       loadError = null;
       seen.clear();
-      grid.replaceChildren();
+      swap.begin();
     }
     if (!hasMore) return;
     loading = true;
     const gen = generation;
-    if (page === 0) skeletons();
     try {
       const r = await window.jc.seerrDiscover({ path, page: page + 1, genre: genre?.id ?? null });
       if (gen !== generation || destroyed) return;
-      if (page === 0) grid.replaceChildren();
+      if (page === 0) swap.settle();
       page = r.page;
       const fresh = r.titles.filter((x) => !seen.has(x.id));
       fresh.forEach((x) => seen.add(x.id));
@@ -78,7 +79,8 @@ export function discoverView({ type }) {
       if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
       if (page === 0) {
         loadError = pageStatus({ kind: 'failed', text: e.message, retry: () => loadMore(true) });
-        grid.replaceChildren(loadError);
+        swap.settle();
+        grid.append(loadError);
       } else {
         loadError = pageStatus({ kind: 'failed', text: e.message, inline: true, retry: () => {
           loadError?.remove();
@@ -100,10 +102,10 @@ export function discoverView({ type }) {
       openMenu(btn, [{ id: 0, label: t('lib.allGenres'), selected: !genre }, ...genres.map((g) => ({ id: g.id, label: g.name, selected: g.id === genre?.id }))], {
         maxHeight: 420,
         onPick: (e) => {
+          if ((e.id || null) === (genre?.id ?? null)) return; // dieselbe Wahl: das Raster bleibt, wie es ist
           genre = e.id ? genres.find((g) => g.id === e.id) ?? null : null;
           buildControls();
-          el.parentElement?.scrollTo?.({ top: 0 });
-          loadMore(true);
+          loadMore(true); // nach oben erst mit dem neuen Ergebnis (resultSwap)
         }
       });
     });

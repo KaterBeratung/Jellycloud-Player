@@ -28,6 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -185,6 +188,24 @@ fun Modifier.appearRise(index: Int = 0, stepMs: Int = 35, limit: Int = 8, enable
         scaleX = s
         scaleY = s
     }
+}
+
+/**
+ * Inhalt, der das Ergebnis einer Abfrage zeigt (Apple Build 115.5, `resultSwap`; Regel in `ResultSwapRule`): solange eine andere Abfrage laeuft
+ * (`hidden`), blendet er aus (nur Deckkraft, 0,25 s, auch bei zurueckgenommener Bewegung) und nimmt nichts mehr an: kein Tippen, kein Fokus der
+ * Fernbedienung, fuer Bildschirmleser verborgen (unsichtbare Ansichten fangen keine Eingaben ab). Den neuen Inhalt (`key(shown)`: alle Karten treten neu
+ * auf) und das Zurueckrollen macht die Seite; er steht ohne eigenes Einblenden da, seine Karten steigen mit `appearRise` auf.
+ */
+fun Modifier.resultSwap(hidden: Boolean): Modifier = composed {
+    val alpha by animateFloatAsState(if (hidden) 0f else 1f, Motion.fade(), label = "resultSwap")
+    graphicsLayer { this.alpha = alpha }.then(
+        if (!hidden) Modifier
+        else Modifier
+            .clearAndSetSemantics { }
+            .focusProperties { onEnter = { cancelFocusChange() } }
+            .focusGroup()
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } },
+    )
 }
 
 /** Heller Streifen, der ueber einen Platzhalter laeuft, solange das Bild noch laedt (nicht bei zurueckgenommener Bewegung). */

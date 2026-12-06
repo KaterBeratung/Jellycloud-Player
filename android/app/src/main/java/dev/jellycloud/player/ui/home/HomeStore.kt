@@ -41,7 +41,16 @@ class HomeStore {
         val requests: List<Pair<SeerrRequest, SeerrResult?>> = emptyList(),
         /** Zeile unter dem Titel (Top 10: Quelle und Zeitraum). */
         val caption: String? = null,
-    )
+        /**
+         * Stand des Inhalts (Apple Build 115.5, `HomeStore.revised`): zaehlt weiter, sobald die Reihe andere Eintraege zeigt oder dieselben in anderer
+         * Reihenfolge. Die Karten gehoeren zu diesem Stand (`HomeRowView`): ein anderer Stand ist ein neuer Inhalt, dessen Karten gemeinsam auftreten
+         * und der vorn beginnt; derselbe Stand (neue Stelle, "gesehen", neues Bild) laesst die Karten stehen, wo sie sind.
+         */
+        val content: Int = 0,
+    ) {
+        /** Kennungen der Eintraege in ihrer Reihenfolge (Titel, Seerr-Titel, Anfragen; eine Reihe hat nur eine dieser Arten). */
+        val entryIds: List<String> get() = items.map { it.id } + seerr.map { it.key } + requests.map { "anfrage-" + it.first.id }
+    }
 
     data class Slide(val item: BaseItem, val label: String) {
         val id: String get() = "item-" + item.id
@@ -59,6 +68,11 @@ class HomeStore {
 
     var rows by mutableStateOf(emptyList<Row>())
         private set
+    /**
+     * Fernseher: die Reihe, in der der Fokus liegt (`TvHome` meldet sie; null, sobald er im Kopfbereich oder in der oberen Leiste ist). Sie behaelt beim
+     * Neuladen ihren Stand (`revised`), sonst ersetzte ein neuer Stand die Karte mit dem Fokus und er ginge verloren. Keine Ansicht haengt daran.
+     */
+    var focusedRow: String? = null
     var slides by mutableStateOf(emptyList<Slide>())
         private set
     /** Je Serie (Id der Serie) die Folge fuer "Abspielen" einer Serien-Folie im Banner, aus den Reihen der Startseite (`seriesTargets`). */
@@ -222,7 +236,7 @@ class HomeStore {
         val all = HomeRows.defaultOrder(l.libraries.map { it.id })
         val setup = prefs.homeRows(profile)
         val present = if (l.serverDown) emptyList() else HomeRows.arrangeRows(all, setup.order, setup.hidden)
-        rows = present.filter(::hasContent).map { id ->
+        rows = revised(present.filter(::hasContent).map { id ->
             val lib = byRow[id]
             Row(
                 id = id,
@@ -242,7 +256,7 @@ class HomeStore {
                 requests = if (id == HomeRows.MY_REQUESTS) myRequests else emptyList(),
                 caption = if (id in HomeRows.RANKING_ROWS) Rankings.caption(top?.window) else null,
             )
-        }
+        }, rows, focusedRow)
         slides = makeSlides(l.libraries, l.results, prefs)
         seriesTargets = seriesTargets(l.results)
         emptyByChoice = isEmptyPage && !l.serverDown && HomeRows.hiddenRowsHaveContent(all, setup, ::hasContent)
@@ -251,10 +265,11 @@ class HomeStore {
     /** Der Player wurde geschlossen: Karten dieses Titels zeigen die neue Stelle sofort; Weiterschauen bekommt ihn vorn. */
     fun applyLocalStop(item: BaseItem, seconds: Double) {
         val updated = item.resuming(seconds)
-        rows = rows.map { r ->
+        // Neu vorn in "Weiterschauen" ist ein anderer Inhalt der Reihe (`revised`); nur eine neue Stelle laesst die Karten stehen
+        rows = revised(rows.map { r ->
             val items = r.items.map { if (it.id == item.id) it.resuming(seconds) else it }
             if (r.id == HomeRows.CONTINUE && items.none { it.id == item.id }) r.copy(items = listOf(updated) + items) else r.copy(items = items)
-        }
+        }, rows, focusedRow)
     }
 
     /**
@@ -273,7 +288,8 @@ class HomeStore {
             else -> favs
         }
         loaded = l.copy(results = results)
-        rows = rows.map { r -> r.copy(items = if (r.id == HomeRows.FAVORITES) results[HomeRows.FAVORITES].orEmpty() else r.items.map { if (it.id == id) fresh else it }) }
+        rows = revised(rows.map { r -> r.copy(items = if (r.id == HomeRows.FAVORITES) results[HomeRows.FAVORITES].orEmpty() else r.items.map { if (it.id == id) fresh else it }) },
+            rows, focusedRow)
         slides = slides.map { if (it.item.id == id) it.copy(item = fresh) else it }
         seriesTargets = seriesTargets(results)
     }
@@ -285,6 +301,17 @@ class HomeStore {
     }
 
     companion object {
+        /**
+         * Fuehrt den Stand des Inhalts jeder Reihe fort (Apple Build 115.5): gleiche Eintraege in gleicher Reihenfolge behalten den Stand der vorigen Reihe
+         * mit derselben Kennung, alles andere bekommt den naechsten. Bis dahin trugen die Karten allein die Kennung ihres Titels: kam beim Neuladen eine
+         * geaenderte Reihe, sprangen die schon geladenen Karten ohne Uebergang an ihren neuen Platz, und nur die neuen traten dazwischen auf. `held`:
+         * Fernseher, die Reihe mit dem Fokus; sie behaelt ihren Stand auch bei anderen Eintraegen (der Fokus bleibt auf seiner Karte).
+         */
+        fun revised(new: List<Row>, previous: List<Row>, held: String? = null): List<Row> = new.map { row ->
+            val before = previous.firstOrNull { it.id == row.id } ?: return@map row
+            row.copy(content = if (before.entryIds == row.entryIds || row.id == held) before.content else before.content + 1)
+        }
+
         /** Banner: nur Neues aus der Mediathek mit Hintergrundbild, Filme und Serien abwechselnd. */
         fun makeSlides(libraries: List<BaseItem>, results: Map<String, List<BaseItem>>, prefs: AppPrefs): List<Slide> {
             if (!prefs.homeHero) return emptyList()

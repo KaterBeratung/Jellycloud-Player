@@ -161,9 +161,10 @@ internal fun TvHome(store: HomeStore, list: LazyListState) {
             SpotlightInfo(shown, Modifier.padding(horizontal = layout.pad).height(SpotlightHeight).testTag("tvSpotlight"))
             // Die Reihe mit dem Fokus rueckt selbst nach oben (snapRow); verlaesst der Fokus die Reihen, zeigt der Kopfbereich wieder das Banner
             CompositionLocalProvider(LocalBringIntoViewSpec provides TvScroll.Manual) {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().onFocusChanged { if (!it.hasFocus) spotlight.focused = null }, state = list) {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().onFocusChanged { if (!it.hasFocus) { spotlight.focused = null; store.focusedRow = null } }, state = list) {
                     itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row ->
-                        HomeRowView(row, Modifier.snapRow(list, index), spotlight)
+                        // Die Reihe mit dem Fokus behaelt beim Neuladen ihre Karten (`HomeStore.revised`), der Fokus bleibt auf seiner Karte
+                        HomeRowView(row, Modifier.snapRow(list, index).onFocusChanged { if (it.hasFocus) store.focusedRow = row.id }, spotlight)
                     }
                     item("footer") { Spacer(Modifier.height(27.dp)) }
                 }

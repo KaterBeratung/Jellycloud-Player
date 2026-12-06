@@ -54,7 +54,8 @@ module.exports = async (ctx) => {
     return false;
   };
   const shot = (name) => ctx.capture(path.join(out, name));
-  const cards = () => ctx.run(`[...document.querySelectorAll('.library .grid .card:not(.sk-card)')].map((a) => a.title)`);
+  // Nur das gezeigte Ergebnis zaehlt: beim Wechsel blendet das alte noch aus (`.swapping`, Apple 115.5), bis das neue da ist
+  const cards = () => ctx.run(`[...document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)')].map((a) => a.title)`);
   const head = () =>
     ctx.run(`(() => {
       const c = document.querySelector('.library .lib-controls');
@@ -81,7 +82,7 @@ module.exports = async (ctx) => {
     await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
     await ctx.wait(1500);
     await ctx.run(`location.hash = '#/movies'`);
-    return waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0 && !!document.querySelector('.library .lib-letter')`, 10000);
+    return waitFor(`document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length > 0 && !!document.querySelector('.library .lib-letter')`, 10000);
   };
   const catalogCalls = () => state.log.filter((l) => l.at === '/Items list' && (l.fields ?? '').split(',').includes('SortName'));
   const memoryKeys = () => ctx.run(`Object.keys(localStorage).filter((k) => k.startsWith('jc:libfilters:') && k !== 'jc:libfilters:migrated')`);
@@ -125,7 +126,7 @@ module.exports = async (ctx) => {
   const before = await ctx.run(ctlPos);
   await pick('L');
   await waitFor(`/A–Z: L/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
-  await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === ${titlesOf('L').length}`);
+  await waitFor(`document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === ${titlesOf('L').length}`);
   const hL = await head();
   check('"L": genau die Titel mit Sortiername auf L ("The Last Lighthouse" ohne Artikel), in der Reihenfolge des Servers', JSON.stringify(await cards()) === JSON.stringify(titlesOf('L')), JSON.stringify(await cards()));
   check('...Zahl der Titel, Knopf "A–Z: L", "Filter zurücksetzen" steht da', hL.count === `${titlesOf('L').length} Titel` && hL.letter === 'A–Z: L' && hL.reset, JSON.stringify(hL));
@@ -140,11 +141,11 @@ module.exports = async (ctx) => {
   await openLetters();
   await pick('A');
   await waitFor(`/A–Z: A/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
-  await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === ${titlesOf('A').length}`);
+  await waitFor(`document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === ${titlesOf('A').length}`);
   check('"A": "Ärger im Paradies" steht unter A (Umlaut unter seinem Grundbuchstaben)', (await cards()).includes('Ärger im Paradies'), JSON.stringify(await cards()));
   await openLetters();
   await pick('#');
-  await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === 1 && /A–Z: #/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
+  await waitFor(`document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === 1 && /A–Z: #/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
   check('"#": nur "2001: Odyssee"', JSON.stringify(await cards()) === JSON.stringify(['2001: Odyssee']), JSON.stringify(await cards()));
 
   // Sortierung, dann zuruecksetzen: die Sortierung bleibt
@@ -157,7 +158,7 @@ module.exports = async (ctx) => {
   check('Buchstabe bleibt bei anderer Sortierung und Ansicht', (await head()).letter === 'A–Z: #' && (await head()).seg === 'Ungesehen', JSON.stringify(await head()));
   await ctx.run(`document.querySelector('.library .lib-reset').click()`);
   await waitFor(`/A–Z: Alle/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
-  await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === ${movies.length}`);
+  await waitFor(`document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === ${movies.length}`);
   const hR = await head();
   check('"Filter zurücksetzen": Buchstabe und Ansicht zurueck auf alle, alle Titel, die Sortierung bleibt ("Hinzugefügt"), der Knopf verschwindet', hR.letter === 'A–Z: Alle' && hR.seg === 'Alle' && /Hinzugefügt/.test(hR.sort ?? '') && !hR.reset && (await cards()).length === movies.length, JSON.stringify(hR));
   await ctx.run(`[...document.querySelectorAll('.library .lib-controls .seg')].find((b) => /Favoriten/.test(b.textContent)).click()`);
@@ -204,14 +205,14 @@ module.exports = async (ctx) => {
   await waitFor(`/A–Z: S/.test(document.querySelector('.library .lib-letter')?.textContent ?? '')`);
   const mem1 = await memory();
   check('Merken an: die Auswahl steht je Bibliothek im Profil (Sortierung 1, Buchstabe S)', mem1?.remember === true && mem1.libraries?.[MOVIES_VIEW.Id]?.sort === 1 && mem1.libraries[MOVIES_VIEW.Id].letter === 'S', JSON.stringify(mem1));
-  const reopened = (await openMovies()) && (await waitFor(`/A–Z: S/.test(document.querySelector('.library .lib-letter')?.textContent ?? '') && document.querySelectorAll('.library .grid .card:not(.sk-card)').length === ${titlesOf('S').length}`));
+  const reopened = (await openMovies()) && (await waitFor(`/A–Z: S/.test(document.querySelector('.library .lib-letter')?.textContent ?? '') && document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === ${titlesOf('S').length}`));
   check('...neu geoeffnet mit "Hinzugefügt" und "S" (nur die S-Titel)', reopened && /Hinzugefügt/.test((await head()).sort ?? ''), JSON.stringify({ head: await head(), cards: await cards() }));
 
   // Gemerkter Buchstabe ohne Titel: nur er faellt auf "Alle"
   const [key] = await memoryKeys();
   await ctx.run(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify({ remember: true, libraries: { [MOVIES_VIEW.Id]: { sort: 1, filter: 'all', genre: '', letter: 'X' } } }))})`);
   await openMovies();
-  const fellBack = await waitFor(`/A–Z: Alle/.test(document.querySelector('.library .lib-letter')?.textContent ?? '') && document.querySelectorAll('.library .grid .card:not(.sk-card)').length === ${movies.length}`);
+  const fellBack = await waitFor(`/A–Z: Alle/.test(document.querySelector('.library .lib-letter')?.textContent ?? '') && document.querySelectorAll('.library .grid:not(.swapping) .card:not(.sk-card)').length === ${movies.length}`);
   const mem2 = await memory();
   check('Gemerkter Buchstabe ohne Titel ("X"): faellt auf "Alle", die Sortierung bleibt, gemerkt ohne Buchstaben', fellBack && /Hinzugefügt/.test((await head()).sort ?? '') && mem2?.libraries?.[MOVIES_VIEW.Id]?.letter === null && mem2.libraries[MOVIES_VIEW.Id].sort === 1, JSON.stringify({ head: await head(), mem2 }));
 

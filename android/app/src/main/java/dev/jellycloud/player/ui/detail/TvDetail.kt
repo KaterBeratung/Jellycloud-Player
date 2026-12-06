@@ -12,9 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,8 +40,10 @@ import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.ProgressBar
 import dev.jellycloud.player.design.TvBackdrop
 import dev.jellycloud.player.design.TvRowScroll
+import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardClick
 import dev.jellycloud.player.design.cardPress
+import dev.jellycloud.player.design.resultSwap
 
 // Detailseite auf dem Fernseher (Plan 8 T2, Vorbild Google TV und Swiftly Player): Bild oben rechts, das nach links und unten auslaeuft; links Titel
 // (Logo), Angaben, Tags, drei Zeilen Handlung, eine Reihe Knoepfe (Abspielen, Gesehen, Favorit, ..., Mehr) und die Spuren als Knoepfe (Tafel). Der
@@ -93,19 +96,33 @@ internal fun TvDetailTop(
     }
 }
 
-/** Folgen einer Staffel als Querformat-Karten nebeneinander; Auswaehlen spielt die Folge, langes Druecken oeffnet ihr Menue. */
+/**
+ * Folgen einer Staffel als Querformat-Karten nebeneinander; Auswaehlen spielt die Folge, langes Druecken oeffnet ihr Menue. Eine andere Staffel
+ * (Apple 115.5): die Reihe blendet aus und nimmt keinen Fokus mehr an, bis die neue da ist; deren Karten treten gestaffelt auf, die Reihe beginnt vorn.
+ */
 @Composable
-internal fun TvEpisodeRow(episodes: List<BaseItem>) {
+internal fun TvEpisodeRow(store: DetailStore, arrival: EpisodeArrival, retry: suspend () -> Unit) {
     val layout = LocalLayout.current
-    TvRowScroll {
-        LazyRow(Modifier.padding(vertical = 8.dp), contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-            items(episodes, key = { "ep-" + it.id }) { e -> WithItemActions(e) { long -> EpisodeCard(e, long) } }
+    val shownFor = store.episodesFor
+    val swapping = store.seasonSwapping
+    if (store.episodes.isEmpty()) return EpisodesNote(store, swapping, retry, Modifier.padding(horizontal = layout.pad, vertical = 8.dp))
+    Box(Modifier.fillMaxWidth()) {
+        key(shownFor) {
+            TvRowScroll {
+                LazyRow(Modifier.padding(vertical = 8.dp).resultSwap(swapping), contentPadding = PaddingValues(horizontal = layout.pad),
+                    horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+                    itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { i, e ->
+                        WithItemActions(e) { long -> EpisodeCard(e, long, Modifier.appearRise(i, enabled = arrival.rises(shownFor, e.id))) }
+                    }
+                }
+            }
         }
+        SeasonSwapSpinner(swapping)
     }
 }
 
 @Composable
-private fun EpisodeCard(e: BaseItem, onLongClick: () -> Unit) {
+private fun EpisodeCard(e: BaseItem, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
     val play = LocalPlayItem.current
@@ -113,7 +130,7 @@ private fun EpisodeCard(e: BaseItem, onLongClick: () -> Unit) {
     val image = remember(e.id, e.imageTags, artwork) { artwork?.thumb(e, 640) }
     val interaction = remember { MutableInteractionSource() }
     val title = listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" ")
-    Column(Modifier.width(width).cardClick(interaction, title.ifEmpty { e.id }, { play(PlayRequest(e)) }, onLongClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.width(width).cardClick(interaction, title.ifEmpty { e.id }, { play(PlayRequest(e)) }, onLongClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         CardImage(image, width, width * 9f / 16f, e.name, Modifier.cardPress(interaction)) {
             val p = e.userData?.playedPercentage
             if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))

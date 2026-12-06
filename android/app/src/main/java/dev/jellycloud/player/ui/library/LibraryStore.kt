@@ -10,6 +10,7 @@ import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.LetterCatalog
 import dev.jellycloud.player.core.Libraries
 import dev.jellycloud.player.core.LibraryFilter
+import dev.jellycloud.player.core.ResultSwapRule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
@@ -60,19 +61,23 @@ class LibraryStore(initial: Libraries.Query) {
     var letterMenu by mutableStateOf<LetterMenu?>(null)
         private set
 
-    val canLoadMore: Boolean get() = hasLoaded && error == null && (letterIds?.let { consumed < it.size } ?: (items.size < total))
+    /**
+     * Die Abfrage, deren Ergebnis gerade dasteht (null vor dem ersten). Ist es eine andere als `query`, laeuft ein Wechsel (`swapping`, Apple 115.5):
+     * das alte Raster bleibt bis zur Antwort stehen, ausgeblendet und ohne Eingaben; `items`, `total` und das Nachladen gehoeren bis dahin noch zu ihm.
+     */
+    var shownQuery by mutableStateOf<Libraries.Query?>(null)
+        private set
+    val swapping: Boolean get() = ResultSwapRule.hidesOld(shownQuery, query)
 
+    val canLoadMore: Boolean get() = hasLoaded && error == null && !swapping && (letterIds?.let { consumed < it.size } ?: (items.size < total))
+
+    /** Eine andere Auswahl: gilt sofort (eine laufende aeltere Antwort wird verworfen); das bisherige Ergebnis bleibt bis zur neuen Antwort stehen. */
     fun change(next: Libraries.Query) {
         if (next == query) return
         query = next
         generation++
         restoringLetter = false
-        items = emptyList()
-        total = 0
-        hasLoaded = false
         error = null
-        letterIds = null
-        consumed = 0
     }
 
     /** Erste Seite (neu) laden. Wirft nur bei 401. */
@@ -89,6 +94,7 @@ class LibraryStore(initial: Libraries.Query) {
                 letterIds = null
                 consumed = 0
                 items = page.items
+                shownQuery = q
                 total = page.totalRecordCount ?: page.items.size
                 hasLoaded = true
                 noteTotal(q, total)
@@ -109,6 +115,7 @@ class LibraryStore(initial: Libraries.Query) {
             letterIds = ids
             consumed = first.size
             items = page
+            shownQuery = q
             total = ids.size
             hasLoaded = true
         } catch (e: CancellationException) {
@@ -123,7 +130,7 @@ class LibraryStore(initial: Libraries.Query) {
 
     /** Die naechste Seite, wenn das Ende des Rasters naht; eine zur Zeit. */
     suspend fun loadMore(client: JellyfinClient) {
-        if (isLoading || !canLoadMore) return
+        if (isLoading || !canLoadMore) return // auch nicht waehrend eines Wechsels (`canLoadMore`): das alte Raster ist nur noch ausgeblendet
         val mine = generation
         isLoading = true
         try {

@@ -134,7 +134,7 @@ function serveVideo(req, res) {
 // limits: Verbindungsart und Bitratengrenzen wie bei einem echten Server (bit/s): local = Client liegt im LAN (dann gilt keine Grenze),
 // user/server = Fern-Grenze der Benutzer-Richtlinie bzw. serverweit (die des Kontos zuerst), serverForbidden = /System/Configuration nur fuer
 // Administratoren, endpointMissing = /System/Endpoint fehlt, meMissing = /Users/Me scheitert (Grenze nicht lesbar)
-// faults: gestellte Fehler je Art (lists, images, favorites, played):{ how: '500'|'invalid'|'empty'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
+// faults: gestellte Fehler je Art (lists, images, episodes, favorites, played):{ how: '500'|'invalid'|'empty'|'none'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
 // expired: Sitzung abgelaufen, jede angemeldete Anfrage bekommt 401 bis zur naechsten Anmeldung (POST /__debug/expire)
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
@@ -175,6 +175,7 @@ function makeGate() {
   };
 }
 const listGate = makeGate();
+const episodesGate = makeGate(); // nur die Folgen einer Staffel (POST /__debug/delay?episodes=hold|0)
 const sleep = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
 /** Naechster gestellter Fehler dieser Art (lists, images) oder null; zaehlt "count" herunter. */
@@ -193,6 +194,7 @@ function sendFault(how, req, res) {
   if (how === 'drop') return req.socket.destroy();
   if (how === 'invalid') return send(res, 200, '{"Items": [', 'application/json');
   if (how === 'empty') return send(res, 200, '', 'application/json');
+  if (how === 'none') return send(res, 200, { Items: [], TotalRecordCount: 0, StartIndex: 0 }); // gueltige, leere Liste (Staffel ohne Folgen)
   return send(res, Number(how), { Message: `Mock: gestellter Fehler ${how}` });
 }
 /** Vorspann jeder Liste (Start, Bibliothek): festhalten, verzoegern, gestellter Fehler. Wahr, wenn die Anfrage damit beantwortet ist. */
@@ -1238,10 +1240,12 @@ function remoteSessions() {
  * Steuerung der Tests: liefert [Status, Antwort]. Zeiten in Sekunden wie beim Apple-Testserver.
  *   GET  /__debug/state                       Protokoll (letzte 60), Gesehen, Positionen, Stoerungen, Quick Connect, Sitzungen, Seerr-Zaehler
  *   POST /__debug/reset[?all=1][&seerr=1]     Protokoll leeren, Sitzung gueltig, Quick Connect aus; all: Gesehen/Favoriten/Positionen; seerr: Seerr wie beim Start
- *   POST /__debug/delay?lists=<s>|hold&images=<s>&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold
+ *   POST /__debug/delay?lists=<s>|hold&images=<s>&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&episodes=hold|0
  *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
- *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists)
- *   POST /__debug/fault?lists=<400-599|invalid|empty|drop|off>&images=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
+ *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
+ *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0)
+ *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
+ *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen)
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
  *   POST /__debug/expire                      Sitzung abgelaufen (401) bis zur naechsten Anmeldung
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
@@ -1307,6 +1311,10 @@ function debugControl(p, q) {
           listGate.release();
         }
       }
+      if (q.has('episodes')) {
+        if (q.get('episodes') === 'hold') episodesGate.hold();
+        else episodesGate.release();
+      }
       if (q.has('requests')) {
         if (q.get('requests') === 'hold') seerrGate.hold();
         else {
@@ -1325,15 +1333,16 @@ function debugControl(p, q) {
       Object.assign(state.delays, { lists: 0, images: 0, auth: 0 });
       Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
       listGate.release();
+      episodesGate.release();
       return [200, { ok: true, faults: {} }];
     }
     const count = /^\d+$/.test(q.get('count') ?? '') ? Number(q.get('count')) : null;
-    for (const kind of ['lists', 'images']) {
+    for (const kind of ['lists', 'images', 'episodes']) {
       const how = q.get(kind);
       if (how == null) continue;
       if (how === 'off' || count === 0) delete state.faults[kind];
-      else if (['invalid', 'empty', 'drop'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
-      else return [400, { error: 'lists/images: <HTTP-Status 400-599>, invalid, empty, drop oder off' }];
+      else if (['invalid', 'empty', 'none', 'drop'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
+      else return [400, { error: 'lists/images/episodes: <HTTP-Status 400-599>, invalid, empty, none, drop oder off' }];
     }
     return [200, { ok: true, faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])) }];
   }
@@ -1719,6 +1728,10 @@ const server = http.createServer(async (req, res) => {
   }
   if ((m = /^\/Shows\/([0-9a-f]+)\/Seasons$/.exec(p))) return send(res, 200, { Items: (children.get(m[1]) ?? []).map((i) => decorate(items.get(i))), TotalRecordCount: 1 });
   if ((m = /^\/Shows\/([0-9a-f]+)\/Episodes$/.exec(p))) {
+    // Folgen einer Staffel eigens festhalten bzw. scheitern lassen (Wechsel der Staffel, "Folgen nicht geladen"; Plan-Apple-B115 N2)
+    await episodesGate.wait();
+    const how = takeFault('episodes');
+    if (how) return sendFault(how, req, res);
     const seasonId = q.get('seasonId');
     let eps = [...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === m[1]);
     if (seasonId) eps = eps.filter((e) => e.SeasonId === seasonId);

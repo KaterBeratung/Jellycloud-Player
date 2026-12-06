@@ -28,7 +28,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.testTag
+import dev.jellycloud.player.core.ResultSwapRule
+import dev.jellycloud.player.design.Motion
+import dev.jellycloud.player.design.resultSwap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -176,6 +182,15 @@ private fun LibraryGrid(
         }
     }
     val cells = layout.grid()
+    // Kommt das Ergebnis einer anderen Abfrage, beginnt das Raster oben (Apple 115.5; nicht beim ersten Ergebnis und nicht beim Aktualisieren). Vor dem
+    // Messen des neuen Rasters angefordert: es steht gleich oben, statt erst an der alten Stelle zu erscheinen
+    val lastShown = remember { arrayOf(store.shownQuery) }
+    val toTop = ResultSwapRule.scrollsToTop(lastShown[0], store.shownQuery)
+    SideEffect {
+        if (toTop) grid.requestScrollToItem(0)
+        lastShown[0] = store.shownQuery
+    }
+    val swapping = store.swapping
     Column(Modifier.fillMaxSize()) {
         LibraryHeader(title, if (store.hasLoaded) Libraries.countLabel(store.total) else null, pushed) {
             if (libraries.size > 1) MenuButton(JcIcons.Layers, stringResource(R.string.library_switch)) { close ->
@@ -206,30 +221,39 @@ private fun LibraryGrid(
         val insets = LocalChromeInsets.current
         Box(Modifier.weight(1f)) {
             when {
-                !store.hasLoaded && store.error == null -> PageStatus(PageState.Loading)
-                store.error != null && store.items.isEmpty() -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } })
+                // Eine andere Abfrage ist gescheitert: der Grund fuer die ganze Seite (das alte Ergebnis bleibt ausgeblendet), wie ohne Ergebnis
+                store.error != null && (store.items.isEmpty() || swapping) -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } })
+                !store.hasLoaded || (store.items.isEmpty() && swapping) -> PageStatus(PageState.Loading)
                 store.items.isEmpty() -> PageStatus(
                     if (LibraryFilter.isFiltering(store.query))
                         PageState.Empty(stringResource(R.string.nothing_found), JcIcons.Search, stringResource(R.string.library_no_match))
                     else PageState.Empty(title, if (kind == "tvshows") JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_empty)),
                 )
                 else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; model.refreshAll() }) {
-                    LazyVerticalGrid(
-                        GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
-                            dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
-                                    onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                    // Ein anderes Ergebnis ist ein neuer Inhalt: alle Karten treten gemeinsam auf, keine bleibt stehen (Apple 115.5, `resultSwap`)
+                    key(store.shownQuery) {
+                        LazyVerticalGrid(
+                            GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize().resultSwap(swapping).testTag("libraryGrid"),
+                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
+                                dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
+                                    PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
+                                        onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                                }
+                            }
+                            if (store.canLoadMore || (store.isLoading && store.hasLoaded && !swapping)) item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
+                                }
                             }
                         }
-                        if (store.canLoadMore || (store.isLoading && store.hasLoaded)) item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
-                            }
-                        }
+                    }
+                    // Bis das andere Ergebnis da ist: der Ladehinweis der Seite an Stelle des ausgeblendeten Rasters; er blendet ein und aus wie das Raster
+                    androidx.compose.animation.AnimatedVisibility(swapping, Modifier.fillMaxSize(),
+                        enter = androidx.compose.animation.fadeIn(Motion.fade()), exit = androidx.compose.animation.fadeOut(Motion.fade())) {
+                        PageStatus(PageState.Loading, Modifier.fillMaxSize())
                     }
                 }
             }

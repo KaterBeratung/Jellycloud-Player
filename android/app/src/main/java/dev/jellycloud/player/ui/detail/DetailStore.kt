@@ -13,6 +13,7 @@ import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MovieParts
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackRules
+import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.core.SeasonChoice
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrResult
@@ -33,10 +34,20 @@ class DetailStore(val id: String) {
     var seasons by mutableStateOf(emptyList<BaseItem>())
         private set
     var selectedSeason by mutableStateOf<String?>(null)
+    /** Die Folgen der Staffel `episodesFor` (Apple `episodes`). */
     var episodes by mutableStateOf(emptyList<BaseItem>())
         private set
-    var episodesLoading by mutableStateOf(false)
+    /** Staffel, deren Folgen (oder deren Grund, warum sie fehlen) gerade dastehen (Apple `episodesFor`); null, bis die erste Antwort da ist. */
+    var episodesFor by mutableStateOf<String?>(null)
         private set
+    /**
+     * Die Folgen von `episodesFor` kamen nicht (Netz, Server): der Grund, darunter "Erneut versuchen" (Apple R115-15). Bis dahin stand dann nichts da
+     * bzw. blieben die Folgen der vorigen Staffel unter dem Namen der gewaehlten stehen.
+     */
+    var episodesError by mutableStateOf<String?>(null)
+        private set
+    /** Eine andere Staffel laedt, die Folgen der gezeigten sind ausgeblendet (`ResultSwapRule`, Apple 115.5). */
+    val seasonSwapping: Boolean get() = ResultSwapRule.hidesOld(episodesFor, selectedSeason)
     var nextUp by mutableStateOf<BaseItem?>(null)
         private set
     var collection by mutableStateOf(emptyList<BaseItem>())
@@ -105,7 +116,7 @@ class DetailStore(val id: String) {
                         nextUp = n
                         val wanted = selectedSeason?.takeIf { sel -> s.any { it.id == sel } } ?: SeasonChoice.initial(s, n)?.id
                         selectedSeason = wanted
-                        if (wanted != null) episodes = safe { client.getEpisodes(full.id, wanted) }.orEmpty()
+                        if (wanted != null) loadEpisodes(client)
                     }
                     full.isCollection -> collection = safe {
                         client.getItems(mapOf("parentId" to full.id, "sortBy" to "ProductionYear,SortName", "sortOrder" to "Ascending")).items
@@ -123,18 +134,42 @@ class DetailStore(val id: String) {
         }
     }
 
-    /** Eine andere Staffel: ihre Folgen laden (die alte Liste bleibt bis zur Antwort stehen, kein leerer Zwischenstand). */
+    /**
+     * Eine andere Staffel (Apple 115.5): die Folgen der gezeigten bleiben bis zur Antwort stehen, ausgeblendet und ohne Eingaben (`seasonSwapping`);
+     * zurueck zur gezeigten Staffel blendet sie wieder ein. Wirft nur bei 401.
+     */
     suspend fun selectSeason(client: JellyfinClient, seasonId: String) {
         if (seasonId == selectedSeason) return
         selectedSeason = seasonId
-        val series = item ?: return
-        episodesLoading = true
-        try {
-            val list = safe { client.getEpisodes(series.id, seasonId) }
-            if (selectedSeason == seasonId && list != null) episodes = list
-        } finally {
-            if (selectedSeason == seasonId) episodesLoading = false
+        loadEpisodes(client)
+    }
+
+    /**
+     * Die Folgen der gewaehlten Staffel (Apple `loadEpisodes`). true: die Antwort steht jetzt da (Folgen oder der Grund, warum sie fehlen); false:
+     * verworfen (inzwischen eine andere Staffel gewaehlt) oder die Folgen derselben Staffel blieben stehen (Neuladen nach der Wiedergabe gescheitert).
+     * Wirft nur bei 401.
+     */
+    suspend fun loadEpisodes(client: JellyfinClient): Boolean {
+        val series = item ?: return false
+        val asked = selectedSeason ?: return false
+        var failure: String? = null
+        val loaded = try {
+            client.getEpisodes(series.id, asked)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) throw e
+            failure = e.message ?: dev.jellycloud.player.core.UiLanguage.text("Fehler", "Error")
+            emptyList()
         }
+        // Nur die Antwort zur gewaehlten Staffel zaehlt: wer rasch wechselt, bekam sonst die Folgen der Staffel, deren Antwort zuletzt kam
+        if (selectedSeason != asked) return false
+        // Dieselbe Staffel steht schon da: scheitert das Neuladen, bleiben ihre Folgen, wie sie sind
+        if (failure != null && episodesFor == asked && episodesError == null && episodes.isNotEmpty()) return false
+        episodes = loaded
+        episodesError = failure
+        episodesFor = asked
+        return true
     }
 
     /** Ein Eintrag hat seinen Stand geaendert (diese Seite, eine Folge, ein Titel der Kollektion): neu lesen und ersetzen. */

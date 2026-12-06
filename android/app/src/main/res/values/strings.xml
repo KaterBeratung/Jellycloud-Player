@@ -124,6 +124,8 @@
     <string name="not_watched">Nicht gesehen</string>
     <string name="title">Titel</string>
     <string name="season_n">Staffel %1$s</string>
+    <string name="episodes_failed">Folgen nicht geladen</string>
+    <string name="no_episodes">Keine Folgen in dieser Staffel.</string>
     <string name="collection_titles">Titel der Kollektion</string>
     <string name="recommended">Empfohlen</string>
     <string name="similar">Ähnliche Titel</string>

@@ -406,6 +406,9 @@ export function homeView() {
   let loadSeq = 0; // juengstes Laden: ein ueberholtes (zwei Aenderungen kurz hintereinander) setzt nichts mehr ein
   let stale = false; // der Stand eines Eintrags hat sich geaendert, waehrend die Startseite im Speicher lag
   let loadedOnce = false; // die Reihen standen schon einmal (erst dann gibt es ein Banner, das beim Neuladen stehen bleiben kann)
+  // Titel jeder Reihe der Mediathek beim letzten Aufbau (Kennungen in ihrer Folge): beim Neuladen bleibt eine Reihe mit denselben Titeln stehen, wie sie war,
+  // eine mit anderen beginnt vorn und ihre Karten steigen neu ein (Apple 115.5, HomeStore.revised)
+  let shownTitles = new Map();
   const reload = () => load({ soft: loadedOnce }).catch(() => {}); // scheitert es, bleibt die Startseite, wie sie war
 
   /**
@@ -567,13 +570,17 @@ export function homeView() {
     // der Nutzer kann sie umordnen und ausblenden (Einstellungen > Startseite, je Profil). Die Reihen von Seerr (Top 10, Filme im Trend) gibt es nur mit
     // Seerr; sie kommen als Platz an ihre Stelle und fuellen sich, sobald Seerr geantwortet hat.
     const builders = new Map();
-    const offer = (id, build) => builders.set(id, build);
-    if (resume.length) offer('continue', () => row(t('home.continue'), resume, { variant: 'landscape', onPlay }));
+    const titles = new Map(); // Reihe der Mediathek -> ihre Titel (siehe shownTitles)
+    const offer = (id, build, items = null) => {
+      builders.set(id, build);
+      if (items) titles.set(id, items.map((i) => i.Id).join(','));
+    };
+    if (resume.length) offer('continue', () => row(t('home.continue'), resume, { variant: 'landscape', onPlay }), resume);
     for (const { view, items } of latestPerLib) {
-      if (items.length) offer(`latest:${view.Id}`, () => row(t('home.latestIn', { name: view.Name }), items, { href: `#/library/${view.Id}`, onPlay: onPlaySeries }));
+      if (items.length) offer(`latest:${view.Id}`, () => row(t('home.latestIn', { name: view.Name }), items, { href: `#/library/${view.Id}`, onPlay: onPlaySeries }), items);
     }
-    if (nextUp.length) offer('nextUp', () => row(t('home.nextUp'), nextUp, { variant: 'landscape', onPlay }));
-    if (favorites.length) offer('favorites', () => row(t('home.favorites'), favorites, { onPlay: onPlaySeries }));
+    if (nextUp.length) offer('nextUp', () => row(t('home.nextUp'), nextUp, { variant: 'landscape', onPlay }), nextUp);
+    if (favorites.length) offer('favorites', () => row(t('home.favorites'), favorites, { onPlay: onPlaySeries }), favorites);
     const contentRows = builders.size;
     let trendSlot = null;
     const topSlots = {};
@@ -594,9 +601,15 @@ export function homeView() {
     for (const id of shown) {
       const node = builders.get(id)();
       node.dataset.row = id;
+      if (soft && titles.has(id) && shownTitles.get(id) !== titles.get(id)) {
+        // Andere Titel (oder die Reihe ist neu): sie beginnt vorn, ihre Karten steigen ein (.rows.settled > .revised im CSS)
+        node.classList.add('revised');
+        keptScroll.delete(id);
+      }
       rows.append(node);
       restoreScroll(node);
     }
+    shownTitles = titles;
     loadedOnce = true;
     if (!contentRows) {
       // Nichts aus der Mediathek (und damit auch kein Banner): "Noch nichts da" fuer die ganze Seite; kommt eine Reihe von Seerr, geht der Hinweis

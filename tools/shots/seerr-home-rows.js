@@ -2,7 +2,7 @@
 //  - "Meine Anfragen" (mit Stand als Tag), "Merkliste", "Beliebte Filme/Serien", "Demnächst: Filme/Serien" in der Standardreihenfolge der Apple-App
 //  - eine ausgeblendete Reihe fragt Seerr nicht ab; ohne Seerr keine dieser Reihen
 //  - Titel "Beliebte Filme" -> ganze Liste mit Genre-Wahl (Genre schraenkt ein, Nachladen beim Scrollen)
-//  - Seite eines Seerr-Titels: "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Knopf; "Mediathek" bei vorhandenen Titeln
+//  - Seite eines Seerr-Titels, Menue "…": "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Eintrag; "Zum Film" bei vorhandenen Titeln
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-home-rows.js
 const path = require('node:path');
 const { server, SEERR } = require('../mock-server');
@@ -102,38 +102,57 @@ module.exports = async (ctx) => {
   check('Genre gewaehlt: Abfrage mit genre=28, Liste neu', action?.genre === 28 && action.page === 1 && ids.length > 0, JSON.stringify({ action, n: ids.length }));
   await ctx.capture(path.join(out, 'SH-discover.png'));
 
-  // ---------- Merken auf der Seite eines Seerr-Titels ----------
-  await ctx.run(`location.hash = '#/seerr/movie/603'`);
-  const hasBtn = await waitFor(`!!document.querySelector('[data-action="watchlist"]')`, 9000);
-  const b0 = await ctx.run(`({ text: document.querySelector('[data-action="watchlist"]').textContent, pressed: document.querySelector('[data-action="watchlist"]').getAttribute('aria-pressed') })`);
-  check('Seerr-Titel: Knopf "Merken"', hasBtn && b0.text === 'Merken' && b0.pressed === 'false', JSON.stringify(b0));
-  await ctx.run(`document.querySelector('[data-action="watchlist"]').click()`);
-  await waitFor(`document.querySelector('[data-action="watchlist"]')?.textContent === 'Gemerkt' && !document.querySelector('[data-action="watchlist"]').disabled`, 6000);
-  check('Merken: Knopf "Gemerkt", bei Seerr gemerkt', SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie'), JSON.stringify(SEERR.watchlist));
-  await ctx.capture(path.join(out, 'SH-watchlist-button.png'));
+  // ---------- Merken auf der Seite eines Seerr-Titels (seit 1.2.47 im Menue "…", wie SeerrDetailSheet der Apple-App) ----------
+  const moreSel = '.seerr-page .detail-actions [data-action="more"]';
+  const moreLabels = async () => {
+    await ctx.run(`document.querySelector('${moreSel}')?.click()`);
+    await waitFor(`!!document.querySelector('.menu')`, 2000);
+    await ctx.wait(300);
+    const l = await ctx.run(`[...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-item .lbl') ?? [])].map((x) => x.textContent.trim())`);
+    await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await ctx.wait(350);
+    return l;
+  };
+  const pickMore = async (label) => {
+    await ctx.run(`document.querySelector('${moreSel}').click()`);
+    await waitFor(`!!document.querySelector('.menu')`, 2000);
+    await ctx.wait(300);
+    await ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl').textContent.trim() === ${JSON.stringify(label)})?.click()`);
+  };
+  const openSeerr = async (hash) => {
+    await ctx.run(`location.hash = '${hash}'`);
+    const ok = await waitFor(`location.hash === '${hash}' && !!document.querySelector('${moreSel}')`, 9000);
+    await ctx.wait(400);
+    return ok;
+  };
+  const has603 = await openSeerr('#/seerr/movie/603');
+  const m0 = has603 ? await moreLabels() : [];
+  check('Seerr-Titel: im Menue "…" steht "Merken"', m0.includes('Merken'), JSON.stringify(m0));
+  await pickMore('Merken');
+  await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 6000);
+  check('Merken: bei Seerr gemerkt, danach heisst der Eintrag "Gemerkt"', SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie') && (await moreLabels()).includes('Gemerkt'), JSON.stringify(SEERR.watchlist));
   await ctx.run(`location.hash = '#/home'`);
   await waitFor(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return !!s && [...s.querySelectorAll('.l1')].some((x) => x.textContent === 'Mock Matrix Resurrection'); })()`, 9000);
   check('Startseite zeigt den gemerkten Titel in der Merkliste', await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return !!s && [...s.querySelectorAll('.l1')].map((x) => x.textContent).join('|'); })()`) === 'Mock Matrix Resurrection|Mock Thrones');
-  await ctx.run(`location.hash = '#/seerr/movie/603'`);
-  await waitFor(`document.querySelector('[data-action="watchlist"]')?.textContent === 'Gemerkt'`, 9000);
-  await ctx.run(`document.querySelector('[data-action="watchlist"]').click()`);
-  await waitFor(`document.querySelector('[data-action="watchlist"]')?.textContent === 'Merken' && !document.querySelector('[data-action="watchlist"]').disabled`, 6000);
-  check('Entfernen: wieder "Merken", bei Seerr entfernt', !SEERR.watchlist.some((w) => w.tmdbId === 603));
+  await openSeerr('#/seerr/movie/603');
+  await pickMore('Gemerkt');
+  await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 6000);
+  check('Entfernen: wieder "Merken", bei Seerr entfernt', !SEERR.watchlist.some((w) => w.tmdbId === 603) && (await moreLabels()).includes('Merken'), JSON.stringify(SEERR.watchlist));
   SEERR.noWatchlistField = true;
   await ctx.run(`location.hash = '#/seerr/tv/1399'`);
   await waitFor(`!!document.querySelector('.seerr-page .detail-title')?.textContent`, 9000);
   await ctx.wait(1200);
-  check('Aeltere Seerr-Fassung (kein Feld): kein Knopf', !(await ctx.run(`!!document.querySelector('[data-action="watchlist"]')`)));
+  const m1 = (await ctx.run(`!!document.querySelector('${moreSel}')`)) ? await moreLabels() : [];
+  check('Aeltere Seerr-Fassung (kein Feld): kein "Merken"/"Gemerkt" im Menue', !m1.includes('Merken') && !m1.includes('Gemerkt'), JSON.stringify(m1));
   SEERR.noWatchlistField = false;
 
-  // ---------- Mediathek-Knopf ----------
-  await ctx.run(`location.hash = '#/seerr/movie/4242'`);
-  const lib = await waitFor(`!!document.querySelector('[data-action="open-library"]')`, 9000);
-  const href = lib ? await ctx.run(`document.querySelector('[data-action="open-library"]').getAttribute('href')`) : null;
-  check('Vorhandener Titel: Knopf "Mediathek" fuehrt zur Detailseite', lib && /^#\/item\//.test(href ?? ''), href);
-  if (lib) {
-    await ctx.run(`document.querySelector('[data-action="open-library"]').click()`);
-    check('Klick oeffnet die Detailseite der Mediathek', await waitFor(`/^#\\/item\\//.test(location.hash) && !!document.querySelector('.detail-title')`, 8000));
+  // ---------- Titel in der Mediathek: "Zum Film" im Menue "…" ----------
+  const has4242 = await openSeerr('#/seerr/movie/4242');
+  const m2 = has4242 ? await moreLabels() : [];
+  check('Vorhandener Titel: im Menue "…" steht "Zum Film"', m2.includes('Zum Film'), JSON.stringify(m2));
+  if (m2.includes('Zum Film')) {
+    await pickMore('Zum Film');
+    check('"Zum Film" oeffnet die Detailseite der Mediathek', await waitFor(`/^#\\/item\\//.test(location.hash) && !!document.querySelector('.detail-title')`, 8000));
   }
 
   // ---------- Ohne Seerr ----------

@@ -358,7 +358,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .card { position: relative; display: block; width: var(--poster-w); flex: none; scroll-snap-align: start; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * 32ms); -webkit-user-drag: none; }
 .card.landscape { width: calc(var(--poster-w) * 1.95); }
 /* Mit frischem Stand an ihrem Platz neu gebaut (Kontextmenue, actions.js itemStateChanged): nicht noch einmal einsteigen, sonst flackert die Reihe */
-.card.settled, .rows.settled .card, .ep.settled { animation: none; }
+.card.settled, .rows.settled > :not(.revised) .card, .ep.settled { animation: none; }
 /* Langes Druecken oeffnet das Kontextmenue: keine Textauswahl und kein Menue des Systems darueber */
 .card, .ep { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .card .thumb { position: relative; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 10px 26px -14px rgb(0 0 0 / 0.7); transition: transform var(--t-med) var(--ease), box-shadow var(--t-med) var(--ease); }
@@ -413,6 +413,9 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
    und Bloecke ausserhalb des Sichtbereichs kosten kaum Layout (content-visibility). Das Polster oben und unten laesst Platz fuer das Anheben
    und den Schatten der Karten am Blockrand; die negativen Abstaende gleichen es wieder aus (zwischen Reihen bleiben 30 px). */
 .grid.chunked { display: block; padding: 0; }
+/* Ein anderes Ergebnis kommt (Apple Build 115.5; resultSwap in ui.js): der alte Inhalt blendet aus (0,25 s wie Motion.fade, nur Deckkraft) und ist inert */
+.swappable { transition: opacity calc(250ms * var(--dur)) var(--ease); }
+.swappable.swapping { opacity: 0; }
 .grid-chunk { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr)); gap: 30px 20px; padding: 36px var(--pad); margin: -21px 0; content-visibility: auto; contain-intrinsic-size: auto 3000px; }
 .grid-chunk:first-child { margin-top: -30px; }
 .grid-chunk .card { width: auto; }
@@ -593,6 +596,11 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 /* Jede Folge auf einer gemeinsamen Karte (Apple-App Build 95, EpisodeRow): deckende Flaeche des Designs, feine Kante, kein Glas (viele Zeilen in einer
    scrollenden Liste); die Rundung umschliesst die des Bildes im Abstand des Innenrands. Bild spielt ab, der Titel oeffnet die Seite der Folge. */
 .episodes { display: flex; flex-direction: column; gap: 10px; padding: 8px var(--pad) 0; max-width: calc(1180px - 2 * 14px + 2 * var(--pad)); }
+/* Wechsel der Staffel (Apple 115.5): der Kreisel oben ueber der ausgeblendeten Liste (dieselbe Breite), die Liste behaelt ihre Hoehe */
+.episodes-host { position: relative; }
+.season-swap { position: absolute; top: 0; left: 0; width: 100%; max-width: calc(1180px - 2 * 14px + 2 * var(--pad)); padding: 20px var(--pad) 0; display: flex; justify-content: center; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity calc(250ms * var(--dur)) var(--ease); }
+.seasons.season-swapping .season-swap { opacity: 1; }
+.eps-empty { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
 .ep { display: flex; gap: 20px; padding: 12px; margin: 0; border-radius: calc(var(--radius) * 0.8 + 12px); background: var(--surface2); box-shadow: 0 0 0 1px var(--line); cursor: default; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * 36ms); transition: background var(--t-fast), box-shadow var(--t-fast); }
 .ep:hover { background: color-mix(in srgb, var(--surface2) 90%, var(--text)); }
 .ep:focus-visible { box-shadow: 0 0 0 2px var(--ring); }

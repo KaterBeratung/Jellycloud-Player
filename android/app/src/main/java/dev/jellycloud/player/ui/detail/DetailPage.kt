@@ -20,6 +20,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -45,6 +47,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -135,10 +138,12 @@ import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.TabChips
 import dev.jellycloud.player.design.TagSize
 import dev.jellycloud.player.design.TonalIconButton
+import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardChrome
 import dev.jellycloud.player.design.cardPress
 import dev.jellycloud.player.design.contentCard
 import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.design.resultSwap
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrRow
 import dev.jellycloud.player.ui.shell.BottomBarSpace
@@ -171,6 +176,7 @@ fun DetailPage(page: Page.Detail) {
     val opening = remember { SeerrOpening(scope) }
     val context = LocalContext.current
     val toggle = rememberToggle(store)
+    val arrival = remember { EpisodeArrival() }
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
     // Nach einer Wiedergabe (vom Server bestaetigt) still nachlesen: Stelle, Gesehen, naechste Folge
     LaunchedEffect(c, refresh, ended) {
@@ -224,8 +230,22 @@ fun DetailPage(page: Page.Detail) {
                                     { id -> scope.launch { guarded { store.selectSeason(c, id) } } },
                                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), PaddingValues(horizontal = layout.pad))
                             }
-                            if (layout.isTV) item("episodes") { TvEpisodeRow(store.episodes) }
-                            else itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { _, e -> EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp)) }
+                            // Eine andere Staffel (Apple 115.5): die gezeigten Folgen blenden aus und nehmen nichts mehr an, oben dreht ein Kreisel; die
+                            // Hoehe bleibt, die Seite rollt nicht. Die neuen treten gemeinsam auf (Fernseher: gestaffelt)
+                            val shownFor = store.episodesFor
+                            val swapping = store.seasonSwapping
+                            val retry: suspend () -> Unit = { guarded { store.loadEpisodes(c) } }
+                            when {
+                                layout.isTV -> item("episodes") { TvEpisodeRow(store, arrival, retry) }
+                                store.episodes.isEmpty() -> item("episodes-note") { EpisodesNote(store, swapping, retry, Modifier.padding(horizontal = layout.pad)) }
+                                else -> itemsIndexed(store.episodes, key = { _, e -> "ep-$shownFor-${e.id}" }) { i, e ->
+                                    Box {
+                                        EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp).resultSwap(swapping)
+                                            .appearRise(enabled = i < 6 && arrival.rises(shownFor, e.id)))
+                                        if (i == 0) SeasonSwapSpinner(swapping)
+                                    }
+                                }
+                            }
                         }
                         if (shown.isCollection && store.collection.isNotEmpty()) item("collection") {
                             CardRow(stringResource(R.string.collection_titles), store.collection)
@@ -840,6 +860,52 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
                 e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
         }
+    }
+}
+
+/**
+ * Welche Folgen auftreten: die einer Staffel, die an die Stelle einer anderen tritt (Apple 115.5, `pageArrival`), jede einmal; beim Zurueckrollen
+ * zu ihr steht sie einfach da. Die Folgen, mit denen die Seite oeffnet, stehen mit ihr da.
+ */
+internal class EpisodeArrival {
+    private var season: String? = null
+    private var swapped = false
+    private val risen = HashSet<String>()
+
+    fun rises(shownFor: String?, id: String): Boolean {
+        if (shownFor == null) return false
+        if (shownFor != season) { swapped = season != null; season = shownFor; risen.clear() }
+        return swapped && risen.add(id)
+    }
+}
+
+/** Kreisel ueber der ausgeblendeten Staffel (Apple: oben, 12 Abstand); zaehlt fuer die Groesse nicht mit, die Hoehe der Liste bleibt. */
+@Composable
+internal fun BoxScope.SeasonSwapSpinner(visible: Boolean) {
+    Box(Modifier.matchParentSize().wrapContentSize(Alignment.TopCenter, unbounded = true)) {
+        AnimatedVisibility(visible, Modifier.padding(top = 12.dp), enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
+            val loading = stringResource(R.string.loading)
+            CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = loading }, color = LocalTheme.current.muted, strokeWidth = 2.dp)
+        }
+    }
+}
+
+/**
+ * Statt der Folgen: bis zur ersten Antwort der Kreisel; kamen sie nicht, der Grund mit "Erneut versuchen" (Apple R115-15, sonst stand
+ * faelschlich "keine Folgen" da); hat die Staffel keine, ein Satz. Blendet beim Wechsel der Staffel aus wie die Folgen.
+ */
+@Composable
+internal fun EpisodesNote(store: DetailStore, swapping: Boolean, retry: suspend () -> Unit, modifier: Modifier) {
+    val theme = LocalTheme.current
+    Box(modifier.fillMaxWidth()) {
+        val note = Modifier.resultSwap(swapping)
+        val error = store.episodesError
+        when {
+            store.episodesFor == null -> PageStatus(PageState.Loading, note, inline = true)
+            error != null -> PageStatus(PageState.Failed(stringResource(R.string.episodes_failed), error, retry), note, inline = true)
+            else -> Text(stringResource(R.string.no_episodes), style = JcType.subheadline, color = theme.muted, modifier = note.padding(vertical = 6.dp))
+        }
+        SeasonSwapSpinner(swapping)
     }
 }
 

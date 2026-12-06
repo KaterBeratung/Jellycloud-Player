@@ -339,6 +339,56 @@ export function onWidthChange(el, fn) {
   };
 }
 
+/** Laengste Uebergangsdauer eines Elements in ms (aus dem CSS, dort schon mit --dur fuer "Bewegung reduzieren" gerechnet). */
+function transitionMs(el) {
+  const style = getComputedStyle(el);
+  return Math.max(0, ...style.transitionDuration.split(',').map((s) => parseFloat(s) * (s.trim().endsWith('ms') ? 1 : 1000) || 0));
+}
+
+/**
+ * Ein Bereich bekommt gleich das Ergebnis einer anderen Abfrage (Filter, Sortierung, Genre, Buchstabe, Staffel; Apple Build 115.5, `resultSwap`).
+ * Vorher wechselte er hart auf Platzhalter, auch wenn die Antwort sofort kam (Karten, Platzhalter, Karten). Jetzt blendet begin() den alten Inhalt aus
+ * (nur Deckkraft, auch bei "Bewegung reduzieren"); er nimmt nichts mehr an (inert: kein Klick, kein Fokus, kein Bildschirmleser) und behaelt seinen
+ * Platz, die Seite springt nicht. Kommt die Antwort, bevor er ganz weg ist, folgt gleich das Ergebnis; sonst steht danach placeholder() an seiner Stelle
+ * (das Ausblenden selbst ist dann schon der Hinweis, dass etwas kommt). settle() unmittelbar vor dem Einsetzen des Ergebnisses: der alte Inhalt geht,
+ * mit top die Seite nach oben, und die neuen Karten treten alle gemeinsam auf (keine bleibt stehen oder springt an einen anderen Platz). Ohne alten
+ * Inhalt (erstes Laden) stehen gleich die Platzhalter da; stehen sie schon (eine vorige Abfrage laeuft noch), bleiben sie.
+ */
+export function resultSwap(host, { placeholder, top = null }) {
+  let timer = 0;
+  host.classList.add('swappable');
+  const settle = () => {
+    clearTimeout(timer);
+    timer = 0;
+    host.classList.remove('swapping');
+    host.inert = false;
+    host.replaceChildren();
+    top?.();
+  };
+  return {
+    begin() {
+      // Ein Wechsel laeuft schon (der alte Inhalt blendet aus) oder die Platzhalter stehen schon: dabei bleibt es
+      if (timer || host.querySelector('.sk')) return;
+      if (!host.firstElementChild) {
+        settle();
+        placeholder();
+        return;
+      }
+      host.classList.add('swapping');
+      host.inert = true;
+      timer = setTimeout(() => {
+        settle();
+        placeholder();
+      }, transitionMs(host));
+    },
+    settle,
+    /** Laeuft gerade ein Wechsel (der alte Inhalt ist ausgeblendet oder dabei)? */
+    get swapping() {
+      return host.classList.contains('swapping');
+    },
+  };
+}
+
 /** Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek. */
 export function row(title, items, { variant = 'poster', href = null, onPlay, sub = '', render = null } = {}) {
   const scroller = h('div', { class: 'scroller' });

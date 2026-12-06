@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.core.SearchStatus
 import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.SearchField
@@ -91,6 +93,15 @@ class SearchStore {
     /** Treffer von Seerr (leer ohne Seerr oder wenn Seerr nicht antwortet). */
     var seerrResults by mutableStateOf(emptyList<SeerrResult>())
         private set
+    /**
+     * Der Suchtext, zu dem `results` bzw. `seerrResults` gehoeren (Apple `resultsTerm`, `seerrTerm`; Build 115.5): die Identitaet der Treffer. Andere
+     * Treffer sind ein neuer Inhalt, alle Karten treten gemeinsam auf und das Raster beginnt oben; bis dahin bleiben die alten stehen (kein Ausblenden
+     * beim Tippen).
+     */
+    var resultsTerm by mutableStateOf<String?>(null)
+        private set
+    var seerrTerm by mutableStateOf<String?>(null)
+        private set
     /** Was es in der Bibliothek (noch) nicht gibt: zum Anfragen. */
     val requestable: List<SeerrResult> get() = SearchStatus.requestable(seerrResults, results)
     var searching by mutableStateOf(false)
@@ -112,6 +123,7 @@ class SearchStore {
         val term = term
         if (term.isEmpty()) {
             results = emptyList(); seerrResults = emptyList(); error = null; answered = term; doneKey = key
+            resultsTerm = term; seerrTerm = term
             return
         }
         if (quiet) delay(SearchStatus.QUIET_MS)
@@ -128,7 +140,9 @@ class SearchStore {
                     error = e.message
                     results = emptyList()
                 }
+                resultsTerm = term
                 seerrResults = fromSeerr.await().orEmpty()
+                seerrTerm = term
             }
         } catch (e: CancellationException) {
             throw e
@@ -210,6 +224,15 @@ fun SearchPage() {
         val insets = LocalChromeInsets.current
         val cells = layout.grid()
         val requestable = store.requestable
+        // Andere Treffer: das Raster beginnt oben (vor dem Messen angefordert, nicht beim ersten und nicht bei denselben Treffern; Apple 115.5)
+        val lastTerm = remember { arrayOf(store.resultsTerm) }
+        val toTop = ResultSwapRule.scrollsToTop(lastTerm[0], store.resultsTerm)
+        SideEffect {
+            if (toTop) grid.requestScrollToItem(0)
+            lastTerm[0] = store.resultsTerm
+        }
+        val shownTerm = store.resultsTerm
+        val seerrTerm = store.seerrTerm
         Box(Modifier.weight(1f)) {
             if (store.term.isNotEmpty() && (store.results.isNotEmpty() || requestable.isNotEmpty())) {
                 LazyVerticalGrid(
@@ -217,7 +240,9 @@ fun SearchPage() {
                     contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    itemsIndexed(store.results, key = { _, it -> it.id }) { i, item ->
+                    // Der Suchtext gehoert zur Kennung der Karte: ein Titel, der schon unter dem vorigen Text stand, steht nicht sofort da, waehrend die
+                    // uebrigen aufsteigen (Apple 115.5)
+                    itemsIndexed(store.results, key = { _, it -> "$shownTerm|${it.id}" }) { i, item ->
                         WithItemActions(item) { long ->
                             PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
                                 onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
@@ -231,7 +256,7 @@ fun SearchPage() {
                                 Text(stringResource(R.string.search_request_seerr), style = JcType.footnote, color = theme.muted)
                             }
                         }
-                        itemsIndexed(requestable, key = { _, r -> "seerr-" + r.key }) { i, r ->
+                        itemsIndexed(requestable, key = { _, r -> "seerr-$seerrTerm|${r.key}" }) { i, r ->
                             SeerrPosterCard(r, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell) {
                                 nav.push(Page.SeerrTitle(r.mediaType, r.id, r.title))
                             }

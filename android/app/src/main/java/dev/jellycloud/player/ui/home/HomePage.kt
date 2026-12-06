@@ -319,14 +319,23 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
             row.caption?.let { Text(it, style = JcType.caption.copy(fontWeight = FontWeight.Medium), color = LocalTheme.current.muted, maxLines = 1) }
         }
         val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }
+        // Ein anderer Stand des Inhalts (`HomeStore.revised`, Apple 115.5) beginnt vorn: vor dem Messen der neuen Karten angefordert. Die Karten tragen
+        // den Stand in ihrer Kennung (`c`) und treten damit gemeinsam neu auf; derselbe Stand laesst sie stehen, wo sie sind
+        val lastContent = remember { intArrayOf(row.content) }
+        val restart = lastContent[0] != row.content
+        androidx.compose.runtime.SideEffect {
+            if (restart) state.requestScrollToItem(0)
+            lastContent[0] = row.content
+        }
+        val c = row.content
         dev.jellycloud.player.design.TvRowScroll {
             LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap),
                 verticalAlignment = Alignment.Top) {
                 when (row.style) {
-                    HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> it.key }) { i, r ->
+                    HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> "$c|${it.key}" }) { i, r ->
                         dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).then(spot { Spotlight.of(r, null) })) { opening.open(r, model, nav) }
                     }
-                    HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> it.first.id }) { i, (req, media) ->
+                    HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> "$c|${it.first.id}" }) { i, (req, media) ->
                         val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
                         PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image,
                             Modifier.appearRise(i).then(if (media != null) spot { Spotlight.of(media, null) } else Modifier),
@@ -337,7 +346,7 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                         // Rand und Schein in der Farbe des Ambient Glow ihres Bereichs ("Top 10 Filme": Filme, "Top 10 Serien": Serien)
                         val scope = if (row.id == dev.jellycloud.player.core.HomeRows.TOP_SERIES) dev.jellycloud.player.core.Glow.Scope.SERIES else dev.jellycloud.player.core.Glow.Scope.MOVIES
                         val aura = dev.jellycloud.player.core.Rankings.auraFor(dev.jellycloud.player.core.Glow.resolve(prefs, scope))
-                        itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                        itemsIndexed(row.items, key = { _, it -> "$c|${it.id}" }) { i, item ->
                             // Jede Karte unter der vorigen: Schein und Lichtschein einer Ziffer reichen nach links und liegen hinter dem Plakat davor
                             // (Apple: "das Plakat der Karte davor, die ueber ihm liegt"), nicht darauf
                             Box(Modifier.zIndex(-i.toFloat())) {
@@ -347,7 +356,7 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                             }
                         }
                     }
-                    else -> itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
+                    else -> itemsIndexed(row.items, key = { _, it -> "$c|${it.id}" }) { i, item ->
                         val m = Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) })
                         when (row.style) {
                             HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
