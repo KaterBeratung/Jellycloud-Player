@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -337,8 +338,12 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                         val scope = if (row.id == dev.jellycloud.player.core.HomeRows.TOP_SERIES) dev.jellycloud.player.core.Glow.Scope.SERIES else dev.jellycloud.player.core.Glow.Scope.MOVIES
                         val aura = dev.jellycloud.player.core.Rankings.auraFor(dev.jellycloud.player.core.Glow.resolve(prefs, scope))
                         itemsIndexed(row.items, key = { _, it -> it.id }) { i, item ->
-                            dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                TopTenCard(i + 1, item, aura, Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) }), onLongClick = long) { open(item) }
+                            // Jede Karte unter der vorigen: Schein und Lichtschein einer Ziffer reichen nach links und liegen hinter dem Plakat davor
+                            // (Apple: "das Plakat der Karte davor, die ueber ihm liegt"), nicht darauf
+                            Box(Modifier.zIndex(-i.toFloat())) {
+                                dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
+                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) }), onLongClick = long) { open(item) }
+                                }
                             }
                         }
                     }

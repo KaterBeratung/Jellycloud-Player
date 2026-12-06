@@ -10,9 +10,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -62,6 +64,7 @@ class HomeSeerrTest {
         // Ohne Seerr keine Seerr-Reihen, kein Hinweis
         assert(gone("Top 10 Filme") && gone("Filme im Trend"))
         val measuredBefore = NumeralLayouts.measured
+        val glowsBefore = NumeralGlows.rendered
         runBlocking { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
@@ -85,6 +88,16 @@ class HomeSeerrTest {
             .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.substringAfter("Platz ")?.substringBefore(":") }
         assertTrue("Karten $ranks", ranks.size > ranks.toSet().size)
         assertTrue("gemessen ${NumeralLayouts.measured - measuredBefore} fuer $ranks", NumeralLayouts.measured - measuredBefore <= ranks.toSet().size)
+        // Der Schein ist je Rang und Farbe ein fertiges, weichgezeichnetes Bild (W3, 1.2.58): gezeichnet, und hoechstens einmal je Rang und Reihe
+        // (die Bilder bleiben fuer die Sitzung: eine fruehere Pruefung im selben Prozess kann sie schon gezeichnet haben)
+        val glows = NumeralGlows.rendered - glowsBefore
+        assertTrue("Scheine $glows fuer $ranks", NumeralGlows.rendered > 0 && glows <= 2 * ranks.toSet().size)
+        // Plakate so gross wie in den uebrigen Reihen (Handy 118 dp) und im Seitenverhaeltnis 2:3: bis 1.2.57 liess die Zeile dem Plakat nur die Breite ohne
+        // die Ueberlappung mit der Ziffer, es war schmaler und wirkte zu hoch (W3)
+        // Gemessen an Platz 1 der Serien: die Reihe steht hier ganz im Bild (die der Filme ist oben schon halb hinausgerollt, ihre Grenzen waeren beschnitten)
+        val poster = screen.onNode(hasContentDescription("Platz 1: Starfall Station", substring = true)).fetchSemanticsNode().boundsInRoot
+        val wanted = with(screen.density) { 118.dp.toPx() }
+        assertTrue("Plakat ${poster.width} x ${poster.height}, erwartet $wanted breit", kotlin.math.abs(poster.width - wanted) <= 2f && kotlin.math.abs(poster.height / poster.width - 1.5f) < 0.02f)
 
         // Druecken: nur das Plakat mit seinem Schatten federt ein, Ziffer und Titel bleiben stehen (Apple 109.6); abgebrochen, damit nichts aufgeht
         val first = screen.onAllNodes(hasContentDescription("Platz 1:", substring = true))[0]

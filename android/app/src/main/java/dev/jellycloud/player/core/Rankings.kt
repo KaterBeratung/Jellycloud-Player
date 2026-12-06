@@ -174,9 +174,12 @@ object Rankings {
         val haloLift: Double get() = size * 0.35
     }
 
-    /** Plakat 1,12 x so breit wie in den uebrigen Reihen, Ziffer 1,2 x Plakathoehe; das Plakat schiebt sich um 13 % der Schriftgroesse ueber sie. */
+    /**
+     * Plakat so gross wie in den uebrigen Reihen (Wunsch des Nutzers vom 5.12.2026, W3: "normal grosse Poster"; Apple nimmt 1,12 x), Ziffer 1,2 x
+     * Plakathoehe; das Plakat schiebt sich um 13 % der Schriftgroesse ueber sie.
+     */
     fun metrics(baseWidth: Int): Metrics {
-        val posterW = (baseWidth * 1.12).roundToInt()
+        val posterW = baseWidth
         val posterH = (posterW * 1.5).roundToInt()
         val size = (posterH * 1.2).roundToInt()
         return Metrics(posterW, posterH, size, (size * 0.13).roundToInt())
