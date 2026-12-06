@@ -90,6 +90,11 @@ class HandoffFlowTest {
         waitFor { hasDescription("Läuft gerade, 1 Stream") }
         assertTrue("ein fremdes Konto wird nicht angeboten", !has("Lenas iPad"))
         shot("fortsetzen-kapsel")
+        // "Läuft gerade" ist so gross wie das Profil daneben und steht auf derselben Hoehe (W5, 1.2.59; bis 1.2.58 ein groesserer, dunkler Knopf)
+        val now = screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val profile = screen.onNode(hasContentDescription("Profil: ", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("Läuft gerade $now, Profil $profile", kotlin.math.abs(now.width - profile.width) < 1f && kotlin.math.abs(now.height - profile.height) < 1f &&
+            kotlin.math.abs(now.center.y - profile.center.y) < 1f)
 
         // "Läuft gerade": ein Blatt mit dem Stream (Konto · Programm · Geraet, Titel, Stelle)
         screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()

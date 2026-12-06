@@ -104,6 +104,8 @@ import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.TAB_BAR_MAX_WIDTH
 import dev.jellycloud.player.ui.shell.LocalEntry
+import dev.jellycloud.player.ui.shell.HeaderCircle
+import dev.jellycloud.player.ui.shell.HeaderCircleButton
 import dev.jellycloud.player.ui.shell.ProfileButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -174,8 +176,11 @@ private fun NowPlayingButton() {
     var open by dev.jellycloud.player.ui.shell.retained("nowPlaying") { mutableStateOf(false) }
     val n = feed.streams.size
     if (n > 0 && !LocalLayout.current.isTV) {
-        TonalIconButton(JcIcons.PlayCircle, stringResource(R.string.now_playing) + ", " + pluralStringResource(R.plurals.streams, n, n), { open = true },
-            size = 46.dp, iconSize = 21.dp)
+        // Wie das Profilbild daneben (W5, 1.2.59; Apple: play.circle.fill in der Groesse des Profilsymbols): derselbe Kreis in derselben Groesse, darin
+        // das gefuellte Abspielen-Zeichen so hoch wie der Buchstabe des Profils. Bis 1.2.58 ein groesserer (46 dp), fast schwarzer Knopf mit Umriss-Symbol
+        HeaderCircleButton(stringResource(R.string.now_playing) + ", " + pluralStringResource(R.plurals.streams, n, n), { open = true }) {
+            HeaderCircle(38.dp) { Icon(JcIcons.Play, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+        }
     }
     if (open) NowPlayingSheet { open = false }
 }

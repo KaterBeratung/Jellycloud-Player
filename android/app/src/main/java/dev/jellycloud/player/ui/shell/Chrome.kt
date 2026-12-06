@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -226,16 +227,35 @@ fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifi
     }
 }
 
-/** Ein Profil als Kreis: Bild des Benutzers vom Server, sonst der Anfangsbuchstabe auf einem Verlauf in der Akzentfarbe. */
+/** Kreis oben rechts (Profilbild, "Läuft gerade"): Verlauf in der Akzentfarbe, darauf Buchstabe, Bild oder Symbol in Weiss. */
 @Composable
-fun Avatar(account: StoredAccount?, size: Dp = 38.dp) {
+internal fun HeaderCircle(size: Dp, content: @Composable BoxScope.() -> Unit) {
     val theme = LocalTheme.current
-    val artwork = LocalArtwork.current
     Box(
         Modifier.size(size).clip(CircleShape)
             .background(Brush.linearGradient(listOf(theme.accentTint.copy(alpha = 0.75f), theme.accentTint.copy(alpha = 0.3f)))),
         contentAlignment = Alignment.Center,
-    ) {
+        content = content,
+    )
+}
+
+/** Knopf um einen `HeaderCircle`: die ganze Flaeche (`size`) ist die Tippflaeche, mit Welle beim Tippen (wie die Profilbilder in den Apps von Android). */
+@Composable
+internal fun HeaderCircleButton(label: String, onClick: () -> Unit, size: Dp = 48.dp, onClickLabel: String? = null, content: @Composable () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(size).pressFeedback(interaction, scale = 1f, fade = false).clip(CircleShape)
+            .clickable(interaction, ripple(), role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** Ein Profil als Kreis: Bild des Benutzers vom Server, sonst der Anfangsbuchstabe auf einem Verlauf in der Akzentfarbe. */
+@Composable
+fun Avatar(account: StoredAccount?, size: Dp = 38.dp) {
+    val artwork = LocalArtwork.current
+    HeaderCircle(size) {
         Text(account?.displayName?.take(1)?.uppercase().orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
             fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() })
         if (account != null && artwork != null) {
@@ -271,17 +291,13 @@ fun ProfileButton(inTopBar: Boolean = false) {
     // Offen oder zu gehoert zur Seite, nicht zu dieser Stelle im Aufbau: baut eine Seite ihre Kopfzeile neu auf, bleibt ein eben geoeffnetes Menue
     // offen (bis 1.2.42 schloss es sich, wenn die Startseite fertig lud; ausserhalb einer Seite, obere Leiste des TV: wie remember)
     var open by retained("profileMenu") { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
     val spoken = stringResource(R.string.profile_a11y, account?.displayName.orEmpty()) +
         if (notices.notice > 0) ", " + pluralStringResource(R.plurals.new_notifications, notices.notice, notices.notice) else ""
     Box {
-        // Das Profilbild selbst ist der Knopf (wie die Profilbilder oben rechts in den Apps von Android), mit Welle beim Tippen
-        Box(
-            Modifier.size(if (inTopBar) 40.dp else 48.dp).pressFeedback(interaction, scale = 1f, fade = false).clip(CircleShape)
-                .clickable(interaction, ripple(), role = Role.Button, onClickLabel = stringResource(R.string.profile)) { open = true }
-                .semantics { contentDescription = spoken },
-            contentAlignment = Alignment.Center,
-        ) { Avatar(account, if (inTopBar) 32.dp else 38.dp) }
+        // Das Profilbild selbst ist der Knopf
+        HeaderCircleButton(spoken, { open = true }, if (inTopBar) 40.dp else 48.dp, onClickLabel = stringResource(R.string.profile)) {
+            Avatar(account, if (inTopBar) 32.dp else 38.dp)
+        }
         if (notices.notice > 0) {
             // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)

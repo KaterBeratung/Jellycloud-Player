@@ -1,11 +1,13 @@
 package dev.jellycloud.player.design
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -15,6 +17,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -23,12 +26,30 @@ import androidx.compose.ui.unit.dp
 // Menues der App (Plan 8): auf Handy und Tablet das Menue von Material 3 am Knopf, auf dem Fernseher die Tafel am rechten Rand (`TvPanel`). Die Seiten
 // beschreiben nur die Eintraege; wie sie erscheinen, entscheidet das Geraet.
 
+// Form wie die Menues der Windows-App und der Apple-App (W4, 1.2.59): stark gerundet, Eintraege eingerueckt mit konzentrischen Ecken, eine Stufe heller
+// als die Seite, feiner heller Rand und weicher Schatten. Bis 1.2.58 Material-Vorgaben: 4 dp Ecken, fast so dunkel wie der Grund, Trennlinien und
+// Markierung bis an den Rand
+private val MENU_RADIUS = 28.dp
+/** Einzug der Eintraege; die Hoehe gibt das Menue selbst vor (8 dp oben und unten). */
+private val MENU_INSET = 8.dp
+private val MENU_SHAPE = RoundedCornerShape(MENU_RADIUS)
+private val ITEM_SHAPE = RoundedCornerShape(MENU_RADIUS - MENU_INSET)
+/** Text der Eintraege ohne Symbol: Einzug plus Innenabstand von `DropdownMenuItem` (12 dp). */
+private val TEXT_START = MENU_INSET + 12.dp
+
 /** Ein Menue. `title`: Ueberschrift der Tafel auf dem Fernseher (am Knopf ohne Ueberschrift, wie bei Android). */
 @Composable
 fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (LocalLayout.current.isTV) {
         if (expanded) TvPanel(title, onDismiss, content)
-    } else DropdownMenu(expanded, onDismiss, modifier, content = content)
+    } else DropdownMenu(
+        expanded, onDismiss, modifier,
+        shape = MENU_SHAPE,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, LocalTheme.current.line2),
+        content = content,
+    )
 }
 
 /**
@@ -54,6 +75,8 @@ fun AppMenuItem(
     val theme = LocalTheme.current
     val error = MaterialTheme.colorScheme.error
     DropdownMenuItem(
+        // Markierung beim Druecken eingerueckt und gerundet wie in der Windows-App
+        modifier = Modifier.padding(horizontal = MENU_INSET).clip(ITEM_SHAPE),
         text = {
             Column {
                 Text(text)
@@ -81,15 +104,16 @@ fun AppMenuItem(
 @Composable
 fun AppMenuDivider() {
     if (LocalLayout.current.isTV) Spacer(Modifier.height(12.dp))
-    else HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+    // Wie `.menu-sep` der Windows-App: nicht bis an den Rand
+    else HorizontalDivider(modifier = Modifier.padding(horizontal = TEXT_START, vertical = 6.dp))
 }
 
 /** Ueberschrift eines Untermenues (unter "Zurueck"), fuer die Bedienungshilfen eine Ueberschrift. */
 @Composable
 fun AppMenuHeading(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge, color = LocalTheme.current.muted,
-        // Links buendig mit dem Text der Eintraege ohne Symbol (DropdownMenuItem: 12 Innenabstand)
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() })
+        // Links buendig mit dem Text der Eintraege ohne Symbol (Tafel des Fernsehers wie bisher)
+        modifier = Modifier.padding(horizontal = if (LocalLayout.current.isTV) 12.dp else TEXT_START, vertical = 6.dp).semantics { heading() })
 }
 
 /** Erlaeuternde Zeile ohne Aktion (etwa wer eine Anfrage gestellt hat). */
@@ -97,5 +121,6 @@ fun AppMenuHeading(text: String) {
 fun AppMenuNote(text: String) {
     val tv = LocalLayout.current.isTV
     Text(text, style = if (tv) MaterialTheme.typography.bodyMedium else JcType.footnote, color = LocalTheme.current.muted,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        // Handy: buendig mit dem Text der Eintraege (bis 1.2.58 4 dp daneben); Tafel des Fernsehers wie bisher
+        modifier = Modifier.padding(horizontal = if (tv) 16.dp else TEXT_START, vertical = 4.dp))
 }
