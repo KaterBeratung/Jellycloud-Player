@@ -421,7 +421,7 @@ export function settingsView({ section, query: q }) {
 
     return h(
       'div',
-      null,
+      { class: 'settings-stack' }, // Bloecke im selben Abstand wie in jedem anderen Bereich (vorher klebten Top 10 und Reihen am Block davor)
       group(
         t('set.homeBannerGroup'),
         setting(
@@ -1644,7 +1644,7 @@ export function settingsView({ section, query: q }) {
     function paint() {
       if (!data) return;
       if (!data.active || !state.seerr) {
-        box.replaceChildren(h('div', { class: 'settings-block' }, foot(t('notify.set.noSeerr')), h('div', { class: 'settings-group' }, linkRow({ ico: 'plus', label: t('set.sec.seerr'), href: '#/settings/seerr' }))));
+        box.replaceChildren(h('div', { class: 'settings-block' }, h('div', { class: 'settings-group' }, linkRow({ ico: 'plus', label: t('set.sec.seerr'), href: '#/settings/seerr' })), foot(t('notify.set.noSeerr'))));
         return;
       }
       const p = data.preferences;
@@ -1778,7 +1778,7 @@ export function settingsView({ section, query: q }) {
     return h(
       'div',
       { class: 'settings-stack' },
-      h('p', { class: 'setting-desc dc-intro' }, t('dc.intro')),
+      h('p', { class: 'settings-intro' }, t('dc.intro')),
       group(
         t('dc.grpMain'),
         setting(t('dc.enable'), t('dc.enableDesc'), toggle(!!dc().enabled, (v) => setDiscord({ enabled: v }), t('dc.enable'))),
@@ -1909,16 +1909,16 @@ export function settingsView({ section, query: q }) {
       ['0 – 9', t('key.jump')],
       ['Esc', t('key.back')]
     ];
+    // Karte, Updates und Tastenkuerzel je ein eigener Block mit dem Titel ueber der Gruppe, wie jeder andere Bereich (vorher drei Teile in einer Gruppe)
     return h(
       'div',
       { class: 'settings-stack' },
-      h(
-        'div',
-        { class: 'settings-group' },
-        h('div', { class: 'about-card' }, h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)), h('div', null, h('h2', null, 'Jellycloud Player'), h('p', { class: 'setting-desc' }, `${t('set.version')} ${state.appVersion}`), h('p', { class: 'setting-desc' }, t(state.platform === 'desktop' ? 'set.aboutText' : 'set.aboutTextMobile')), h('p', { class: 'setting-desc' }, h('button', { class: 'link-btn', type: 'button', 'data-action': 'privacy', onclick: () => window.jc.openExternal(PRIVACY_URL).catch((e) => toast(e.message, { type: 'error' })) }, t('set.privacy'))), state.platform === 'desktop' ? [h('p', { class: 'setting-desc' }, t('set.licensesText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.openNotices().catch((e) => toast(e.message, { type: 'error' })) }, t('set.licenses'))), h('p', { class: 'setting-desc' }, t('set.playbackLogText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.showPlaybackLog().catch((e) => toast(e.message, { type: 'error' })) }, t('set.playbackLog')))] : [h('p', { class: 'setting-desc' }, t('set.licensesTextMobile')), h('p', { class: 'setting-desc' }, diagLine())])),
-        state.platform === 'desktop' ? [h('h3', { class: 'group-title' }, t('upd.title')), updatesBlock()] : null,
-        ['ios', 'android'].includes(state.platform) ? null : [h('h3', { class: 'group-title' }, t('set.shortcuts')), h('dl', { class: 'keys' }, keys.flatMap(([k, d]) => [h('dt', null, h('kbd', null, k)), h('dd', null, d)]))] // Tastenkuerzel: auf dem Handy ohne Tastatur sinnlos
-      )
+      group(
+        null,
+        h('div', { class: 'about-card' }, h('div', { class: 'brand-mark lg' }, icon('cloud-logo', 64)), h('div', null, h('h2', null, 'Jellycloud Player'), h('p', { class: 'setting-desc' }, `${t('set.version')} ${state.appVersion}`), h('p', { class: 'setting-desc' }, t(state.platform === 'desktop' ? 'set.aboutText' : 'set.aboutTextMobile')), h('p', { class: 'setting-desc' }, h('button', { class: 'link-btn', type: 'button', 'data-action': 'privacy', onclick: () => window.jc.openExternal(PRIVACY_URL).catch((e) => toast(e.message, { type: 'error' })) }, t('set.privacy'))), state.platform === 'desktop' ? [h('p', { class: 'setting-desc' }, t('set.licensesText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.openNotices().catch((e) => toast(e.message, { type: 'error' })) }, t('set.licenses'))), h('p', { class: 'setting-desc' }, t('set.playbackLogText'), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => window.jc.showPlaybackLog().catch((e) => toast(e.message, { type: 'error' })) }, t('set.playbackLog')))] : [h('p', { class: 'setting-desc' }, t('set.licensesTextMobile')), h('p', { class: 'setting-desc' }, diagLine())]))
+      ),
+      state.platform === 'desktop' ? group(t('upd.title'), updatesBlock()) : null,
+      ['ios', 'android'].includes(state.platform) ? null : group(t('set.shortcuts'), h('dl', { class: 'keys' }, keys.flatMap(([k, d]) => [h('dt', null, h('kbd', null, k)), h('dd', null, d)]))) // Tastenkuerzel: auf dem Handy ohne Tastatur sinnlos
     );
   }
 

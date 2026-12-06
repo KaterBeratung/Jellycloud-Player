@@ -114,10 +114,11 @@ module.exports = async (ctx) => {
   // ---------- Stil beim Ausblenden (Ecke oder Poster) ----------
   await go('#/settings/behavior');
   const styleRow = () => ctx.run(`(() => { const s = [...document.querySelectorAll('.setting')].find((x) => /Stil beim Ausblenden/.test(x.querySelector('.setting-label')?.textContent ?? '')); return s ? [...s.querySelectorAll('.seg')].map((b) => b.textContent.trim() + (b.classList.contains('on') ? '*' : '')) : null; })()`);
-  check('Einstellungen > Trailer: "Stil beim Ausblenden" mit "Logo in die Ecke" (Standard) und "Poster bleibt"', (await styleRow())?.join('|') === 'Logo in die Ecke*|Poster bleibt', JSON.stringify(await styleRow()));
-  await ctx.run(`[...[...document.querySelectorAll('.setting')].find((x) => /Stil beim Ausblenden/.test(x.querySelector('.setting-label')?.textContent ?? '')).querySelectorAll('.seg')].find((b) => /Poster bleibt/.test(b.textContent)).click()`);
+  // Seit dem Banner ohne Poster (Apple B114 P2) heisst die zweite Wahl "Logo unten mittig" (Wert weiter 'poster')
+  check('Einstellungen > Trailer: "Stil beim Ausblenden" mit "Logo in die Ecke" (Standard) und "Logo unten mittig"', (await styleRow())?.join('|') === 'Logo in die Ecke*|Logo unten mittig', JSON.stringify(await styleRow()));
+  await ctx.run(`[...[...document.querySelectorAll('.setting')].find((x) => /Stil beim Ausblenden/.test(x.querySelector('.setting-label')?.textContent ?? '')).querySelectorAll('.seg')].find((b) => /Logo unten mittig/.test(b.textContent)).click()`);
   await ctx.wait(500);
-  check('Auswahl "Poster bleibt" wird gespeichert', ctx.config.settings.trailer.focusStyle === 'poster', String(ctx.config.settings.trailer.focusStyle));
+  check('Auswahl "Logo unten mittig" wird gespeichert', ctx.config.settings.trailer.focusStyle === 'poster', String(ctx.config.settings.trailer.focusStyle));
   await ctx.run(`[...[...document.querySelectorAll('.setting')].find((x) => /Stil beim Ausblenden/.test(x.querySelector('.setting-label')?.textContent ?? '')).querySelectorAll('.seg')].find((b) => /Logo in die Ecke/.test(b.textContent)).click()`);
   await ctx.wait(500);
   check('...und "Logo in die Ecke" wieder zurueck', ctx.config.settings.trailer.focusStyle === 'corner');

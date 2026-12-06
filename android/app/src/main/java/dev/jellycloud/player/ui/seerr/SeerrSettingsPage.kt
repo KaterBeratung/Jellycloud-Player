@@ -4,10 +4,12 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -37,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -57,8 +58,11 @@ import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.notifications.SystemNotificationOffer
 import dev.jellycloud.player.ui.settings.RowDivider
+import dev.jellycloud.player.ui.settings.RowText
+import dev.jellycloud.player.ui.settings.SectionNote
 import dev.jellycloud.player.ui.settings.SectionTitle
 import dev.jellycloud.player.ui.settings.SettingsGroup
+import dev.jellycloud.player.ui.settings.SettingsLine
 import dev.jellycloud.player.ui.settings.SettingsRow
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -75,7 +79,6 @@ import kotlinx.coroutines.launch
 fun SeerrSettingsPage() {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
-    val theme = LocalTheme.current
     val layout = LocalLayout.current
     val account by model.account.collectAsState()
     val connection by model.seerr.connection.collectAsState()
@@ -193,8 +196,9 @@ fun SeerrSettingsPage() {
     Column(Modifier.fillMaxSize()) {
         SubpageHeader("Seerr", { nav.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
+            // Abstand der Bloecke wie in jeder Seite der Einstellungen (SettingsScaffold)
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally).animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (saved != null) {
                     val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
                     // Aufgeraeumt wie die Apple-App (SeerrSection): oben der Stand mit "Erneut prüfen", darunter die Verbindung, die zweite Adresse,
@@ -225,14 +229,15 @@ fun SeerrSettingsPage() {
                         alternateField { if (altChanged && !altBusy) scope.launch { applyAlternate(alt) } }
                         altError?.let { ErrorText(it) }
                         if (altChanged || altBusy) PrimaryButton(stringResource(R.string.save), { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
-                        Text(stringResource(R.string.seerr_alternate_note),
-                            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
+                        SectionNote(stringResource(R.string.seerr_alternate_note))
                     } else {
                         SectionTitle(stringResource(R.string.sign_in_expired))
                         quickRows(saved.url, stringResource(R.string.seerr_sign_in_quick))
                         SectionTitle(stringResource(R.string.seerr_or_password))
                         passwordRows(saved.url, stringResource(R.string.seerr_sign_in_password))
                     }
+                    // Eigener Abschnitt ohne Titel (wie in der Apple-App): im Abstand eines Abschnitts, nicht dicht am Hinweis darueber
+                    Spacer(Modifier.height(8.dp))
                     SettingsGroup {
                         SettingsRow(stringResource(R.string.disconnect), icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
                     }
@@ -245,7 +250,7 @@ fun SeerrSettingsPage() {
                     SectionTitle(stringResource(R.string.seerr_or_password))
                     passwordRows(url, stringResource(R.string.seerr_connect_password))
                 }
-                Text(stringResource(R.string.seerr_profile_note), style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted, modifier = Modifier.padding(horizontal = 16.dp))
+                SectionNote(stringResource(R.string.seerr_profile_note))
                 BottomBarSpace()
             }
         }
@@ -271,17 +276,16 @@ private fun StatusRow(c: SeerrHub.Connection, userName: String?) {
         SeerrHub.Status.UNREACHABLE -> stringResource(R.string.seerr_unreachable) to (stringResource(R.string.seerr_unreachable_hint) + (c.message?.let { "\n$it" } ?: ""))
         SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.seerr_session_invalid) to stringResource(R.string.seerr_session_invalid_hint)
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    // Wie jede Zeile mit Symbol: das Zeichen in der Spalte von 40 dp, Titel und Hinweis buendig daneben (nicht der Hinweis unter dem Symbol)
+    SettingsLine(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, twoLine = hint != null) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             when (c.status) {
                 SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> CircularProgressIndicator(Modifier.size(22.dp), color = theme.muted, strokeWidth = 2.dp)
                 SeerrHub.Status.CONNECTED -> Icon(JcIcons.CheckCircleFill, null, tint = Color(0xff34c759), modifier = Modifier.size(24.dp))
                 SeerrHub.Status.UNAUTHORIZED -> Icon(JcIcons.KeyOff, null, tint = Color(0xffff9f0a), modifier = Modifier.size(24.dp))
                 SeerrHub.Status.UNREACHABLE -> Icon(JcIcons.Warning, null, tint = Color(0xffff9f0a), modifier = Modifier.size(24.dp))
             }
-            Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = theme.text)
         }
-        hint?.let { Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = theme.muted) }
+        RowText(title, hint, Modifier.weight(1f), emphasis = true)
     }
 }

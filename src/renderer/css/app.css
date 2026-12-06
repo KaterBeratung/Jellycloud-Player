@@ -702,6 +702,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .mpv-status.bad { color: #ffb020; }
 .mpv-status .setting-label { color: var(--text); }
 .account-card, .about-card { display: flex; align-items: center; gap: 18px; padding: 22px; border-bottom: 1px solid var(--line); }
+.about-card:last-child { border-bottom: 0; }
 .avatar-lg { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--surface3); color: var(--muted); }
 /* Konto (wie die Apple-App): Zeilen mit Wert, Zeilen, die etwas oeffnen (Profil, Hinzufuegen, Quick Connect) oder ausloesen (Abmelden), Text unter einer Gruppe */
 .info-row { flex-wrap: nowrap; }
@@ -751,11 +752,11 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .save-row .form-error { flex: 1; }
 .btn-row { display: flex; gap: 12px; padding: 18px 22px; }
 .group-title { padding: 18px 22px 8px; font: 700 13px var(--font); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-.keys { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; padding: 6px 22px 22px; margin: 0; }
+.keys { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; padding: 18px 22px; margin: 0; }
 .keys dd { margin: 0; color: var(--muted); align-self: center; }
 
 /* Updates: Statuszeile, Fortschrittsbalken, Neuigkeiten und Knoepfe (Einstellungen > Info), Punkt am Zahnrad */
-.upd { display: flex; flex-direction: column; gap: 12px; padding: 4px 22px 22px; }
+.upd { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
 .upd-text { margin: 0; max-width: 62ch; font-size: 14px; color: var(--text); }
 .upd-text.bad { color: var(--danger-fg); font-weight: 600; }
 .upd-bar { height: 6px; max-width: 62ch; border-radius: 999px; background: var(--glass2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
@@ -1399,7 +1400,8 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .issue-comment { height: auto; min-height: 96px; padding: 10px 14px; resize: vertical; font: inherit; line-height: 1.45; }
 @media (max-width: 560px) { .issue-types { grid-template-columns: repeat(2, 1fr); } }
 /* Discord Rich Presence (Einstellungen > Discord): Eingabefeld der Application-ID, Statuszeile mit Punkt, Ergebnis des Tests, Anleitung */
-.dc-intro { margin: 0 0 6px; max-width: 70ch; }
+/* Einleitung eines Bereichs ueber dem ersten Block: eingerueckt wie Gruppentitel und Hinweise, im Abstand des Stapels */
+.settings-intro { margin: 0; padding: 0 8px; color: var(--muted); font-size: 13px; max-width: 70ch; }
 .dc-id { width: min(100%, 280px); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .dc-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dc-name-input { width: min(100%, 230px); }
