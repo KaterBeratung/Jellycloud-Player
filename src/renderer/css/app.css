@@ -1179,9 +1179,10 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .detail:has(.detail-bd.has-trailer) .detail-actions .btn.glass:not(.on):hover,
 .hero-slide.has-trailer .btn.glass:not(.on):hover { background: linear-gradient(180deg, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.12)), rgb(16 18 30 / 0.5); }
 /* Trailer im Vordergrund (trailer.js setzt tr-focus nach einer Weile ohne Bedienung): Angaben, Tags, Knoepfe und alles unter dem Kopf (Handlung, Staffeln,
-   Besetzung, Reihen, Informationen) blenden schnell aus (45 % der Zeit --tr-fade, Standard 4 s); nur der Titel bzw. das Logo bleibt. Er startet nach 30 % der Zeit,
+   Besetzung, Reihen, Informationen) blenden schnell aus (45 % der Zeit --tr-fade, Standard 4 s); der Titel bzw. das Logo bleibt. Er startet nach 30 % der Zeit,
    wenn die Zeilen unter ihm schon fast weg sind, mit sanftem Anlauf, wird kleiner (80 %, um seine Mitte) und kommt abgebremst an seinem Platz an (--tr-tx, --tr-ty,
-   von trailer.js gemessen): Stil "Ecke" (Standard) in der linken unteren Ecke, "Logo unten mittig" mittig am unteren Rand des Bildes. Mausbewegung, Taste oder
+   von trailer.js gemessen): Stil "Ecke" (Standard) in der linken unteren Ecke, "Logo unten mittig" mittig am unteren Rand des Bildes, jeweils ueber den Angaben
+   (.tr-info, seit 1.2.57: Angabenzeile, Tags und Beschreibung bleiben beim Logo). Mausbewegung, Taste oder
    Rad bringen alles zurueck, schneller als es ging (der Uebergang gilt immer fuer den Zielzustand); die Texte kommen erst, wenn der Titel fast an seinem Platz
    ist. Bis 1.2.46 sank dazu das Poster mit und eine Buehne schnitt den Kopf unten ab; die Seite hat seit P3 kein Poster mehr. */
 :where(.detail-info > *) { transition: opacity calc(450ms * var(--dur)) var(--ease) calc(150ms * var(--dur)); }
@@ -1192,6 +1193,20 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .detail-body > :not(.detail-head) { transition: opacity calc(450ms * var(--dur)) var(--ease); }
 .detail:has(.detail-bd.tr-focus) .detail-body > :not(.detail-head) { opacity: 0; pointer-events: none; transition: opacity calc(var(--tr-fade, 4s) * 0.45 * var(--dur)) ease-out; }
 .detail-bd.tr-focus::after { opacity: 0; transition-duration: calc(var(--tr-fade, 4s) * var(--dur)); }
+/* Angaben im freien Blick (Wunsch des Nutzers vom 5.12.2026, Plan-Apple-B115 Q2): Angabenzeile, Tags und Beschreibung bleiben beim Logo, kompakt wie im Banner der
+   Startseite (Breite min(720px, 62 %), Beschreibung 56 Zeichen breit, hoechstens drei Zeilen). trailer.js legt die Abschrift an und setzt ihren Platz (--tr-il: linke Kante
+   des Kopfes, --tr-ib: 90 % der sichtbaren Hoehe, dort steht ihre Unterkante). Sie blendet ein, wenn die Knoepfe weg sind und das Logo fast angekommen ist (ab 65 % der
+   Zeit), und geht beim Zurueckkommen sofort, bevor die Angaben im Kopf wiederkommen (die kommen nach 150 ms): nie doppelt zu sehen. */
+.tr-info { position: absolute; top: var(--tr-ib, 0px); left: var(--tr-il, var(--pad)); width: min(720px, 62%); display: flex; flex-direction: column; align-items: flex-start; gap: 10px; text-align: left; transform: translateY(-100%); opacity: 0; pointer-events: none; text-shadow: 0 1px 2px rgb(0 0 0 / 0.6), 0 2px 22px rgb(0 0 0 / 0.7); transition: opacity calc(120ms * var(--dur)) ease-out; }
+.tr-info[data-style='poster'] { left: 50%; align-items: center; text-align: center; transform: translate(-50%, -100%); }
+.tr-info > * { max-width: 100%; }
+.tr-info .detail-meta { justify-content: flex-start; flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 4px; color: color-mix(in srgb, var(--text) 90%, transparent); }
+/* Im freien Blick fehlt der dunkle Verlauf unter dem Kopf (.detail-bd::after blendet aus): die gedaempften Teile heller als im Kopf, sonst verschwinden sie vor hellem Bild */
+.tr-info .detail-meta :is(.muted, .rating-box) { color: color-mix(in srgb, var(--text) 80%, transparent); }
+.tr-info .detail-tags { justify-content: flex-start; padding: 0; }
+.tr-info[data-style='poster'] :is(.detail-meta, .detail-tags) { justify-content: center; }
+.tr-info .overview { max-width: 56ch; -webkit-line-clamp: 3; color: var(--text); }
+.detail:has(.detail-bd.tr-focus) .tr-info { opacity: 1; transition: opacity calc(var(--tr-fade, 4s) * 0.35 * var(--dur)) ease-out calc(var(--tr-fade, 4s) * 0.65 * var(--dur)); }
 .trailer-ctl[hidden] { display: none; }
 /* Ton-Knopf mit Lautstaerke: Knopf und Leiste sind EIN Glasteil. Beim Daruebergehen waechst hinter dem Knopf eine Kapsel nach rechts (frei ueber dem Bild, die Aktionsleiste springt nicht);
    sie hat genau das Glas des Knopfes (gleiche Fuellung, Kante, Kanten-Licht, Schatten, Unschaerfe), waehrend sie offen ist, ist der Knopf selbst durchsichtig: so gibt es keine Naht und

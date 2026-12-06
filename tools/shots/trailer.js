@@ -199,8 +199,9 @@ module.exports = async (ctx) => {
   const vr = await volRow();
   check('Einstellungen > Trailer: Lautstaerke-Regler (5 bis 100 %), zeigt den gespeicherten Wert (hier gesetzt: 100 %)', !!vr && vr.v === 100 && vr.out === '100%', JSON.stringify(vr));
 
-  // ---------- 4d. Trailer im Vordergrund (Stil "Logo unten mittig"): Angaben, Tags und Knoepfe blenden aus, nur der Titel bzw. das Logo bleibt und sinkt
-  // kleiner werdend mittig an den unteren Rand des Bildes. Seit 1.2.47 (Apple Build 112) ohne Poster und ohne gleitenden Block. ----------
+  // ---------- 4d. Trailer im Vordergrund (Stil "Logo unten mittig"): Angaben, Tags und Knoepfe im Kopf blenden aus, der Titel bzw. das Logo sinkt kleiner werdend
+  // mittig an den unteren Rand des Bildes. Seit 1.2.47 (Apple Build 112) ohne Poster und ohne gleitenden Block; seit 1.2.57 (Plan-Apple-B115 Q2) stehen Angabenzeile,
+  // Tags und Beschreibung kompakt unter dem Logo (.tr-info), ihre Unterkante bei 90 %. ----------
   const T = '.detail-info > :is(.detail-title, .detail-logo, .detail-title-slot)';
   const opac = (sel) => ctx.run(`+getComputedStyle(document.querySelector('${sel}')).opacity`);
   // wirksame Deckkraft: Deckkraft des Elements mal die aller Vorfahren (die Knopfleiste blendet als Ganzes aus)
@@ -236,10 +237,11 @@ module.exports = async (ctx) => {
   const scale = await ctx.run(`new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${T}')).transform).a`);
   check('Fokus: der Titel/das Logo ist am Ende kleiner geworden (rund 80 %), wie bei Netflix', scale > 0.75 && scale < 0.85, String(Math.round(scale * 100) / 100));
   const end = { title: await eff(T), meta: await eff('.detail-meta'), overview: await eff('.detail-overview'), play: await eff('.detail-actions button'), more: await eff('.detail [data-action="more"]'), sound: await eff('.trailer-ctl button') };
-  check('Fokus: am Ende bleibt nur der Titel/das Logo stehen (voll sichtbar)', end.title === 1, JSON.stringify(end));
-  check('Fokus: Angaben, Beschreibung und Knoepfe (Abspielen, "…", Ton) sind ganz weg', end.meta === 0 && end.overview === 0 && end.play === 0 && end.more === 0 && end.sound === 0, JSON.stringify(end));
-  const tpos = await ctx.run(`(() => { const t = document.querySelector('${T}').getBoundingClientRect(); const h = document.querySelector('.detail-head').getBoundingClientRect(); const bd = document.querySelector('.detail-bd').getBoundingClientRect(); return { dx: Math.round((t.left + t.right) / 2 - (h.left + h.right) / 2), bottom: Math.round(t.bottom), floor: Math.round(bd.top + Math.min(bd.height, innerHeight) * 0.9) }; })()`);
-  check('Fokus: der Titel/das Logo bleibt mittig (+-3 px) und steht mit der Unterkante bei 90 % der sichtbaren Hoehe des Bildes (+-4 px)', Math.abs(tpos.dx) <= 3 && Math.abs(tpos.bottom - tpos.floor) <= 4, JSON.stringify(tpos));
+  const kept = { title: end.title, info: await eff('.tr-info'), meta: await eff('.tr-info .detail-meta'), overview: await eff('.tr-info .overview') };
+  check('Fokus: am Ende stehen der Titel/das Logo und darunter Angabenzeile und Beschreibung (voll sichtbar)', kept.title === 1 && kept.info === 1 && kept.meta === 1 && kept.overview === 1, JSON.stringify(kept));
+  check('Fokus: im Kopf sind Angaben, Beschreibung und Knoepfe (Abspielen, "…", Ton) ganz weg', end.meta === 0 && end.overview === 0 && end.play === 0 && end.more === 0 && end.sound === 0, JSON.stringify(end));
+  const tpos = await ctx.run(`(() => { const t = document.querySelector('${T}').getBoundingClientRect(); const i = document.querySelector('.tr-info').getBoundingClientRect(); const h = document.querySelector('.detail-head').getBoundingClientRect(); const bd = document.querySelector('.detail-bd').getBoundingClientRect(); const c = (h.left + h.right) / 2; return { dx: Math.round((t.left + t.right) / 2 - c), dxi: Math.round((i.left + i.right) / 2 - c), gap: Math.round(i.top - t.bottom), bottom: Math.round(i.bottom), floor: Math.round(bd.top + Math.min(bd.height, innerHeight) * 0.9) }; })()`);
+  check('Fokus: Titel/Logo und Angaben bleiben mittig (+-3 px), die Angaben mit der Unterkante bei 90 % der sichtbaren Hoehe des Bildes (+-4 px), das Logo 12 px darueber', Math.abs(tpos.dx) <= 3 && Math.abs(tpos.dxi) <= 3 && Math.abs(tpos.bottom - tpos.floor) <= 4 && Math.abs(tpos.gap - 12) <= 3, JSON.stringify(tpos));
   check('Fokus: der ausgeblendete Kopf faengt keine Klicks ab', await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents === 'none'`));
   check('Fokus: die Abdunklung links ist weg (freier Blick auf den Trailer)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '0'`, 3000));
   check('Fokus: auch die Seitenfarbe links ist weg, nur der Uebergang unten in die Seite bleibt (ab 74 % der Hoehe)', (await fog('--sh-l')) === '0%' && (await fog('--sh-t')) === '0%' && (await fog('--sh-p')) === '74%' && (await fog('--sh-e')) === '100%', `${await fog('--sh-l')} ${await fog('--sh-p')}`);
@@ -251,8 +253,8 @@ module.exports = async (ctx) => {
   await mouse(360, 340);
   check('Fokus: echte Mausbewegung bringt alles zurueck', await waitFor(`!document.querySelector('.detail-bd.tr-focus')`, 2000));
   await ctx.wait(1100);
-  const back = { title: await eff(T), meta: await eff('.detail-meta'), play: await eff('.detail-actions button'), sound: await eff('.trailer-ctl button'), below: await eff('.detail-body > :not(.detail-head)'), titleY: (await shift(T)).y, titleScale: await ctx.run(`new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${T}')).transform).a`), events: await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents`) };
-  check('Fokus: danach ist alles wieder voll da und am Platz, auch alles unterhalb und der Titel in voller Groesse (schneller zurueck als es ging)', back.title === 1 && back.meta === 1 && back.play === 1 && back.sound === 1 && back.below === 1 && back.titleY === 0 && back.titleScale === 1 && back.events === 'auto', JSON.stringify(back));
+  const back = { title: await eff(T), meta: await eff('.detail-meta'), play: await eff('.detail-actions button'), sound: await eff('.trailer-ctl button'), below: await eff('.detail-body > :not(.detail-head)'), titleY: (await shift(T)).y, titleScale: await ctx.run(`new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${T}')).transform).a`), events: await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents`), info: await eff('.tr-info') };
+  check('Fokus: danach ist alles wieder voll da und am Platz, auch alles unterhalb und der Titel in voller Groesse (schneller zurueck als es ging); die Angaben unter dem Logo sind weg', back.title === 1 && back.meta === 1 && back.play === 1 && back.sound === 1 && back.below === 1 && back.titleY === 0 && back.titleScale === 1 && back.events === 'auto' && back.info === 0, JSON.stringify(back));
   check('Fokus: die Knoepfe sind wieder bedienbar', await ctx.run(`(() => { const r = document.querySelector('.trailer-ctl').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.trailer-ctl'); })()`));
   check('Fokus: nach weiteren 5 s ohne Bedienung beginnt es wieder', await waitFor(`!!document.querySelector('.detail-bd.tr-focus')`, 9000));
   await ctx.wait(3000); // mitten im Ausblenden: Bedienung bringt es sofort wieder zurueck, ohne Sprung
@@ -290,7 +292,11 @@ module.exports = async (ctx) => {
   await open(noTrailer);
   await ctx.wait(2500);
   check('Ohne YouTube-Link (nur anderer Link): kein Trailer', await ctx.run(`!document.querySelector('.trailer, .trailer-ctl')`));
-  check('Der "Trailer"-Knopf (extern oeffnen) bleibt davon unberuehrt', await ctx.run(`!!document.querySelector('.detail-actions') && [...document.querySelectorAll('.detail-actions button')].some((b) => /Trailer/.test(b.innerText))`));
+  // Seit 1.2.47 (P3, Apple Build 112) steht "Trailer" im Menue "…", nicht mehr als eigener Knopf in der Aktionsleiste (bis 1.2.57 pruefte das Szenario noch den Knopf)
+  await ctx.run(`document.querySelector('.detail-actions button[title="Mehr"]')?.click()`);
+  await ctx.wait(300);
+  check('"Trailer" (extern oeffnen) im Menue "…" bleibt davon unberuehrt', await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].some((x) => /^\\s*Trailer\\s*$/.test(x.querySelector('.lbl')?.textContent ?? x.textContent))`));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   const pass = results.filter(Boolean).length;
   console.log(`\nErgebnis: ${pass}/${results.length} Pruefungen bestanden`);

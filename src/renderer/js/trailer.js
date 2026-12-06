@@ -38,8 +38,8 @@ export const trailerTier = (v) => (String(v) in TRAILER_TIERS ? String(v) : '216
  * @param {{ host: HTMLElement, controlsHost?: HTMLElement|null, videoId: string, muted?: boolean, delaySec?: number, quality?: string|number, volume?: number, onVolume?: (v: number) => void }} o
  *   host: Hintergrund-Container (.detail-bd), controlsHost: optional, Container fuer die Knoepfe (Ton, Ausblenden); sonst spaeter mit mountControls,
  *   quality: Hoechststufe ("2160" = bis 4K, "1080", "720"; siehe TRAILER_TIERS), volume: Lautstaerke 5 bis 100 (Regler und Mausrad aendern sie, onVolume
- *   meldet den neuen Wert zum Speichern), focusSec: nach so vielen Sekunden ohne Bedienung bekommt host die Klasse "tr-focus" (die Seite senkt Poster, Titel und
- *   Angaben langsam ab und blendet sie aus, Poster und Titel bis auf die Haelfte, damit der Trailer frei zu sehen ist; 0 = nie), fadeSec: Dauer dieses Ausblendens
+ *   meldet den neuen Wert zum Speichern), focusSec: nach so vielen Sekunden ohne Bedienung bekommt host die Klasse "tr-focus" (die Seite blendet Knoepfe und alles
+ *   unter dem Kopf aus, das Logo gleitet verkleinert nach unten, Angaben und Beschreibung stehen kompakt darunter, damit der Trailer frei zu sehen ist; 0 = nie), fadeSec: Dauer dieses Ausblendens
  *   (Standard 4 s); Mausbewegung, Taste, Mausrad oder Scrollen bringen alles zurueck,
  *   onDone: wird einmal gerufen, wenn der Trailer zu Ende ist ("ended") oder sich nicht abspielen laesst ("failed"; nicht, wenn der Aufrufer ihn mit destroy beendet),
  *   restMs: so lange darf er verdeckt oder aus dem Blick sein, bevor der Player abgebaut wird (danach startet er beim Zurueckkommen von vorn; Standard REST_RELEASE_MS).
@@ -218,16 +218,50 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
   const idleSec = Math.max(0, Number(focusSec) || 0);
   let focusTimer = null;
   let anchor = null; // Mausposition der letzten Bedienung: erst eine echte Bewegung zaehlt (nachgeschobene Mausereignisse nach einem Layout nicht)
-  // tr-focus: Angaben, Tags, Knoepfe und alles unter dem Kopf blenden aus (Dauer --tr-fade), nur der Titel bzw. das Logo bleibt und gleitet, kleiner werdend, an seinen
-  // Platz (--tr-tx, --tr-ty).
+  // tr-focus: Knoepfe und alles unter dem Kopf blenden aus (Dauer --tr-fade), der Titel bzw. das Logo gleitet, kleiner werdend, an seinen Platz (--tr-tx, --tr-ty).
+  // Angabenzeile, Tags und Beschreibung bleiben beim Logo (Wunsch des Nutzers vom 5.12.2026, Plan-Apple-B115 Q2): im Kopf stehen sie mittig und die Beschreibung
+  // in voller Breite darunter, im freien Blick kompakt unter dem Logo wie im Banner der Startseite. Dafuer steht dort eine Abschrift (.tr-info, nur zum Ansehen),
+  // die einblendet, waehrend die Originale ausblenden; das Logo landet ueber ihr.
   const fadeHost = host.closest('.detail') ?? host; // Kopf und Angaben sind Geschwister des Hintergrunds, die Variablen muessen also eine Ebene hoeher liegen
   fadeHost.style.setProperty('--tr-fade', `${Math.max(0.2, Number(fadeSec) || 4)}s`);
   // corner: in die linke untere Ecke; poster (Name aus der Zeit mit Poster, bis 1.2.46 "Poster bleibt"): mittig an den unteren Rand
   const style = focusStyle === 'poster' ? 'poster' : 'corner';
   const FOCUS_SCALE = 0.8; // so klein wird der Titel (CSS: scale(0.8))
+  const INFO_GAP = 12; // Abstand zwischen dem verkleinerten Logo und den Angaben darunter
+  let focusInfo = null; // die Angaben im freien Blick (.tr-info)
   /**
-   * Strecken fuer den Titel bzw. das Logo (null: keiner da). Skaliert wird um seine Mitte; seine Unterkante landet nach dem Verkleinern bei 90 % der Hoehe des
-   * Bildes (bzw. des Fensters, wenn das Bild hoeher ist), beim Stil "corner" seine linke Kante am linken Seitenrand des Kopfes, sonst bleibt er mittig.
+   * Legt die Angaben fuer den freien Blick neu an (Stand dieses Augenblicks): Angabenzeile, Tags und die Beschreibung (hoechstens drei Zeilen). Eine Abschrift ohne
+   * Bedienung (aria-hidden, inert): Vorlesen und Tastatur bleiben bei den Originalen. null, wenn es nichts davon gibt.
+   */
+  const buildInfo = (head) => {
+    focusInfo?.remove();
+    focusInfo = null;
+    const parts = [];
+    const meta = head.querySelector('.detail-info > .detail-meta');
+    if (meta?.textContent.trim()) parts.push(meta.cloneNode(true));
+    const tags = head.querySelector('.detail-info > .detail-tags');
+    if (tags && !tags.hidden && tags.childElementCount) parts.push(tags.cloneNode(true));
+    const text = fadeHost.querySelector('.detail-overview > .overview');
+    if (text?.textContent.trim()) {
+      const copy = text.cloneNode(true);
+      copy.classList.add('clamp'); // auch wenn das Original gerade ganz aufgeklappt ist ("Mehr")
+      parts.push(copy);
+    }
+    if (!parts.length) return null;
+    focusInfo = document.createElement('div');
+    focusInfo.className = 'tr-info';
+    // Stil als Datenattribut, nicht als Klasse: "corner" und "poster" sind schon Klassen der Karten (Eck-Abzeichen, Plakatkarte) und brachten deren Regeln mit
+    focusInfo.dataset.style = style;
+    focusInfo.setAttribute('aria-hidden', 'true');
+    focusInfo.inert = true;
+    focusInfo.append(...parts);
+    head.append(focusInfo);
+    return focusInfo;
+  };
+  /**
+   * Strecken fuer den Titel bzw. das Logo (null: keiner da) und Platz der Angaben. Skaliert wird um seine Mitte. Die Unterkante des Ganzen (Angaben, sonst das Logo)
+   * liegt bei 90 % der Hoehe des Bildes (bzw. des Fensters, wenn das Bild hoeher ist), das Logo mit INFO_GAP darueber; beim Stil "corner" alles an der linken Kante des
+   * Kopfes (Innenabstand), sonst mittig.
    */
   const focusDistances = () => {
     const title = fadeHost.querySelector('.detail-info > :is(.detail-title, .detail-logo, .detail-title-slot)');
@@ -239,13 +273,19 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
     const cx = (r.left + r.right) / 2 - m.m41;
     const cy = (r.top + r.bottom) / 2 - m.m42;
     const b = host.getBoundingClientRect();
-    const targetCy = b.top + Math.min(b.height, innerHeight) * 0.9 - hgt / 2;
-    let tx = 0;
-    if (style === 'corner') {
-      const head = title.closest('.detail-head');
-      const left = head ? head.getBoundingClientRect().left + (parseFloat(getComputedStyle(head).paddingLeft) || 0) : b.left + 48;
-      tx = left + w / 2 - cx;
+    const head = title.closest('.detail-head');
+    const left = head ? head.getBoundingClientRect().left + (parseFloat(getComputedStyle(head).paddingLeft) || 0) : b.left + 48;
+    let floor = b.top + Math.min(b.height, innerHeight) * 0.9;
+    const box = head ? buildInfo(head) : null;
+    if (box?.offsetParent) {
+      // Bezug ist der Inhalt der Seite (.detail-body, position: relative); die Abfrage der Lage legt die Ausgangswerte fest (Deckkraft 0), so blendet sie danach ein
+      const base = box.offsetParent.getBoundingClientRect();
+      box.style.setProperty('--tr-il', `${Math.round(left - base.left)}px`);
+      box.style.setProperty('--tr-ib', `${Math.round(floor - base.top)}px`);
+      floor = box.getBoundingClientRect().top - INFO_GAP;
     }
+    const targetCy = floor - hgt / 2;
+    const tx = style === 'corner' ? left + w / 2 - cx : 0;
     return { tx: Math.round(tx), ty: Math.round(targetCy - cy) };
   };
   const setFocus = (on) => {
@@ -278,6 +318,8 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
   if (idleSec > 0) {
     for (const type of ACTIVITY) document.addEventListener(type, onActivity, { passive: true });
     document.addEventListener('scroll', onActivity, { passive: true, capture: true });
+    // Neue Fenstergroesse: die Plaetze im freien Blick sind fuer die alte gemessen, also zurueck und nach der Ruhezeit neu
+    window.addEventListener('resize', onActivity, { passive: true });
   }
 
   /** Zeigt den Trailer (blendet ihn ueber das Hintergrundbild ein) und die Knoepfe. */
@@ -482,6 +524,9 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
       clearTimeout(closingTimer);
       for (const type of ACTIVITY) document.removeEventListener(type, onActivity);
       document.removeEventListener('scroll', onActivity, true);
+      window.removeEventListener('resize', onActivity);
+      focusInfo?.remove();
+      focusInfo = null;
       host.classList.remove('has-trailer', 'tr-focus');
       fadeHost.style.removeProperty('--tr-fade');
       fadeHost.style.removeProperty('--tr-ty');
