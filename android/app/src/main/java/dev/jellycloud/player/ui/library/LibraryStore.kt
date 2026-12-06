@@ -7,11 +7,16 @@ import androidx.compose.runtime.setValue
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.LetterCatalog
 import dev.jellycloud.player.core.Libraries
+import dev.jellycloud.player.core.LibraryFilter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 
 // Raster einer Bibliothek (Vorlage: LibraryGridView der Apple-App): seitenweise je 60 Titel, Sortierung, Genre und Filter; ein neuer Wunsch (andere
 // Sortierung) laedt von vorn und verwirft ein noch laufendes aelteres Ergebnis (Generation). Die Zahl fuer die Kopfzeile meldet der Server.
+// Buchstabenfilter "A–Z" (Apple Build 115.3, LetterCatalogStore): die Titel eines Buchstabens kommen aus dem Katalog der Abfrage ohne ihn (Sortiernamen
+// aller Titel, in der gewaehlten Sortierung), geladen in Bloecken zu 60 Kennungen; Menue und Liste rechnen mit derselben Regel (`LibraryLetters`).
 
 class LibraryStore(initial: Libraries.Query) {
     var query by mutableStateOf(initial)
@@ -28,22 +33,46 @@ class LibraryStore(initial: Libraries.Query) {
         private set
     var genres by mutableStateOf(emptyList<String>())
         private set
+    /** Die Genres sind geladen (auch wenn es keine gibt): erst dann fehlt der Eintrag "Genre" einer Bibliothek ohne Genres. */
+    var genresLoaded by mutableStateOf(false)
+        private set
     private var generation = 0
     /** Fuer welchen Stand des Aktualisierens zuletzt geladen wurde (kein Neuladen bei jeder Rueckkehr). */
     var loadedKey: String? = null
+    /** Das zuletzt eingearbeitete Aktualisieren (`AppModel.refresh`): ein neues holt auch die Kataloge neu. */
+    var loadedRefresh: Int? = null
     /** Das zuletzt eingearbeitete Ende einer Wiedergabe (`AppModel.playbackEndedTick`); null: die Seite ist neu. */
     var seenEnded: Int? = null
 
-    val canLoadMore: Boolean get() = hasLoaded && items.size < total && error == null
+    /** Kennungen der Titel des gewaehlten Buchstabens in der Reihenfolge des Katalogs; null ohne Buchstaben. */
+    private var letterIds: List<String>? = null
+    /** Wie viele davon schon geladen sind (ein Titel, den der Server nicht mehr kennt, zaehlt mit). */
+    private var consumed by mutableIntStateOf(0)
+    /** Mit einem gemerkten Buchstaben geoeffnet: gibt es zu ihm keinen Titel mehr, faellt nur er auf "Alle" (ein selbst gewaehlter bleibt). */
+    private var restoringLetter = initial.letter != null
+
+    /** Kataloge je Abfrage ohne Buchstaben: fertige und laufende (eine Abfrage zur Zeit je Schluessel). */
+    private val catalogs = HashMap<Libraries.Query, LetterCatalog>()
+    private val running = HashMap<Libraries.Query, CompletableDeferred<LetterCatalog>>()
+
+    /** Was das Untermenue "A–Z" zeigt: die Buchstaben der Abfrage `base` (null, solange sie laden), oder gescheitert. */
+    data class LetterMenu(val base: Libraries.Query, val letters: List<String>?, val failed: Boolean = false)
+    var letterMenu by mutableStateOf<LetterMenu?>(null)
+        private set
+
+    val canLoadMore: Boolean get() = hasLoaded && error == null && (letterIds?.let { consumed < it.size } ?: (items.size < total))
 
     fun change(next: Libraries.Query) {
         if (next == query) return
         query = next
         generation++
+        restoringLetter = false
         items = emptyList()
         total = 0
         hasLoaded = false
         error = null
+        letterIds = null
+        consumed = 0
     }
 
     /** Erste Seite (neu) laden. Wirft nur bei 401. */
@@ -52,10 +81,35 @@ class LibraryStore(initial: Libraries.Query) {
         isLoading = true
         error = null
         try {
-            val page = client.getItems(query.params(0, PAGE))
+            val q = query
+            val letter = q.letter
+            if (letter == null) {
+                val page = client.getItems(q.params(0, PAGE))
+                if (mine != generation) return
+                letterIds = null
+                consumed = 0
+                items = page.items
+                total = page.totalRecordCount ?: page.items.size
+                hasLoaded = true
+                noteTotal(q, total)
+                return
+            }
+            val catalog = catalog(client, q.withoutLetter)
             if (mine != generation) return
-            items = page.items
-            total = page.totalRecordCount ?: page.items.size
+            if (restoringLetter) {
+                restoringLetter = false
+                val kept = LibraryFilter.keepingLetter(q, catalog)
+                // Die Seite laedt mit der neuen Auswahl von vorn (sie wird auch so gemerkt)
+                if (kept != q) { change(kept); return }
+            }
+            val ids = catalog.ids(letter)
+            val first = ids.take(PAGE)
+            val page = itemsFor(client, first)
+            if (mine != generation) return
+            letterIds = ids
+            consumed = first.size
+            items = page
+            total = ids.size
             hasLoaded = true
         } catch (e: CancellationException) {
             throw e
@@ -73,6 +127,15 @@ class LibraryStore(initial: Libraries.Query) {
         val mine = generation
         isLoading = true
         try {
+            val ids = letterIds
+            if (ids != null) {
+                val next = ids.drop(consumed).take(PAGE)
+                val page = itemsFor(client, next)
+                if (mine != generation) return
+                consumed += next.size
+                items = (items + page).distinctBy { it.id }
+                return
+            }
             val page = client.getItems(query.params(items.size, PAGE))
             if (mine != generation) return
             items = (items + page.items).distinctBy { it.id }
@@ -88,13 +151,91 @@ class LibraryStore(initial: Libraries.Query) {
         }
     }
 
+    /** Titel zu Kennungen des Katalogs, in dessen Reihenfolge (der Server liefert sie in seiner eigenen); verschwundene fehlen einfach. */
+    private suspend fun itemsFor(client: JellyfinClient, ids: List<String>): List<BaseItem> {
+        if (ids.isEmpty()) return emptyList()
+        val byId = client.getItems(mapOf("ids" to ids.joinToString(","))).items.associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
+    }
+
     suspend fun loadGenres(client: JellyfinClient) {
-        if (genres.isNotEmpty()) return
-        genres = runCatching { client.getGenres(query.parentId, query.includeTypes) }.getOrDefault(emptyList())
+        if (genresLoaded) return
+        genres = runCatching { client.getGenres(query.parentId, query.includeTypes) }
+            .onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        genresLoaded = true
+    }
+
+    /**
+     * Die Buchstaben fuer das Untermenue "A–Z" (geholt, wenn das Menue aufgeht; das Untermenue wartet nicht darauf, bis dahin "Wird geladen …").
+     * Wirft nur bei 401.
+     */
+    suspend fun loadLetters(client: JellyfinClient) {
+        val base = query.withoutLetter
+        if (letterMenu?.base == base && letterMenu?.letters != null) return
+        letterMenu = LetterMenu(base, catalogs[base]?.letters)
+        if (letterMenu?.letters != null) return
+        val next = try {
+            LetterMenu(base, catalog(client, base).letters)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) throw e
+            LetterMenu(base, null, failed = true)
+        }
+        if (query.withoutLetter == base) letterMenu = next
+    }
+
+    /** Der Katalog einer Abfrage ohne Buchstaben; laeuft er schon, wird auf ihn gewartet. */
+    private suspend fun catalog(client: JellyfinClient, base: Libraries.Query): LetterCatalog {
+        while (true) {
+            catalogs[base]?.let { return it }
+            val waiting = running[base]
+            if (waiting != null) {
+                try { return waiting.await() } catch (_: Abandoned) { continue }
+            }
+            val job = CompletableDeferred<LetterCatalog>()
+            running[base] = job
+            try {
+                val catalog = LetterCatalog(client.getSortNames(base.catalogParams()))
+                if (running[base] === job) { running.remove(base); catalogs[base] = catalog }
+                job.complete(catalog)
+                return catalog
+            } catch (e: CancellationException) {
+                // Wer darauf wartet, holt ihn selbst (der Abbruch gilt nur dem, der ihn angestossen hat)
+                if (running[base] === job) running.remove(base)
+                job.completeExceptionally(Abandoned())
+                throw e
+            } catch (e: Exception) {
+                if (running[base] === job) running.remove(base)
+                job.completeExceptionally(e)
+                throw e
+            }
+        }
+    }
+
+    private class Abandoned : Exception()
+
+    /** Kennt der Server eine andere Zahl von Titeln als der Katalog derselben Abfrage, ist der Katalog veraltet (Apple: `noteTotal`). */
+    private fun noteTotal(q: Libraries.Query, total: Int) {
+        val catalog = catalogs[q] ?: return
+        if (catalog.count != total) dropCatalog(q)
+    }
+
+    private fun dropCatalog(base: Libraries.Query) {
+        catalogs.remove(base)
+        if (letterMenu?.base == base) letterMenu = null
+    }
+
+    /** Aktualisieren, Gesehen oder Favorit: die Buchstaben koennen sich geaendert haben, die Kataloge werden beim naechsten Bedarf neu geholt. */
+    fun invalidateCatalogs() {
+        catalogs.clear()
+        running.clear()
+        letterMenu = null
     }
 
     /** Ein Eintrag hat seinen Stand geaendert: einzeln ersetzen. */
     suspend fun refreshItem(client: JellyfinClient, id: String) {
+        invalidateCatalogs()
         if (items.none { it.id == id }) return
         val fresh = runCatching { client.getItem(id) }.getOrNull() ?: return
         items = items.map { if (it.id == id) fresh else it }

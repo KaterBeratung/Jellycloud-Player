@@ -66,6 +66,8 @@ sealed interface Page {
     @Serializable data object SettingsAccount : Page
     @Serializable data object SettingsPlayer : Page
     @Serializable data object SettingsAppearance : Page
+    /** Mediatheken: "Filter und Sortierung merken" (Apple Build 115.4). */
+    @Serializable data object SettingsLibraries : Page
     @Serializable data object SettingsInfo : Page
     @Serializable data object SettingsAdmin : Page
     /** Ambient Glow eines Bereichs (Kennung von Glow.Scope). */
@@ -89,7 +91,7 @@ fun Page.glowScope(): Glow.Scope? = when (this) {
     is Page.Person, is Page.SeerrPerson -> Glow.Scope.MOVIES
     Page.SeerrIssues, is Page.SeerrIssue -> Glow.Scope.REQUESTS
     Page.Settings, is Page.ProfileEdit, Page.QuickConnectAuthorize, Page.HomeRowsEditor, Page.SeerrSettings, Page.Notifications, Page.NotificationSettings,
-    Page.SettingsAccount, Page.SettingsPlayer, Page.SettingsAppearance, Page.SettingsInfo, Page.SettingsAdmin -> Glow.Scope.SETTINGS
+    Page.SettingsAccount, Page.SettingsPlayer, Page.SettingsAppearance, Page.SettingsLibraries, Page.SettingsInfo, Page.SettingsAdmin -> Glow.Scope.SETTINGS
     // Die Seite eines Bereichs zeigt dessen Glow (Vorschau der Wahl)
     is Page.SettingsGlowArea -> Glow.Scope.of(scope) ?: Glow.Scope.SETTINGS
 }

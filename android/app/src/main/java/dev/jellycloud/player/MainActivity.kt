@@ -56,6 +56,7 @@ import dev.jellycloud.player.ui.settings.AdminSettingsPage
 import dev.jellycloud.player.ui.settings.AppearanceSettingsPage
 import dev.jellycloud.player.ui.settings.GlowAreaPage
 import dev.jellycloud.player.ui.settings.InfoSettingsPage
+import dev.jellycloud.player.ui.settings.LibrariesSettingsPage
 import dev.jellycloud.player.ui.settings.PlayerSettingsPage
 import dev.jellycloud.player.ui.settings.ProfileEditor
 import dev.jellycloud.player.ui.settings.SettingsPage
@@ -138,6 +139,7 @@ private fun AppPage(entry: Entry) {
         Page.SettingsAccount -> AccountSettingsPage()
         Page.SettingsPlayer -> PlayerSettingsPage()
         Page.SettingsAppearance -> AppearanceSettingsPage()
+        Page.SettingsLibraries -> LibrariesSettingsPage()
         Page.SettingsInfo -> InfoSettingsPage()
         Page.SettingsAdmin -> AdminSettingsPage()
         is Page.SettingsGlowArea -> GlowAreaPage(page)

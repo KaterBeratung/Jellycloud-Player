@@ -58,6 +58,8 @@ data class AppPrefs(
     /** Reihen der Startseite je Profil (Schluessel: `StoredAccount.id`). */
     val homeRowsByProfile: Map<String, HomeRowSetup> = emptyMap(),
     val showHandoff: Boolean = true,
+    /** "Filter und Sortierung merken" je Profil (Schluessel: `StoredAccount.id`): Antwort und gemerkte Auswahl je Bibliothek (Apple Build 115.4). */
+    val libraryFiltersByProfile: Map<String, LibraryFilterMemory> = emptyMap(),
     /** Top 10: Zeitraum (day | week | month | all). */
     val rankingWindow: String = "week",
     // Darstellung. Standard seit 1.2.45 AMOLED wie die Apple-App (Build 112); ein bisher gespeichertes Design bleibt (read, write)
@@ -90,6 +92,8 @@ data class AppPrefs(
     val streamPrefs: Media.StreamPrefs get() = Media.StreamPrefs(audioLanguage, subtitleMode, subtitleLanguage)
 
     fun homeRows(profile: String?): HomeRowSetup = profile?.let { homeRowsByProfile[it] } ?: HomeRowSetup()
+
+    fun libraryFilters(profile: String?): LibraryFilterMemory = profile?.let { libraryFiltersByProfile[it] } ?: LibraryFilterMemory()
 
     companion object {
         // Auswahllisten in der Sprache der App (UiLanguage), deshalb bei jedem Zugriff neu

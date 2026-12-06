@@ -157,6 +157,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
 
+    /** "Filter und Sortierung merken" der Mediatheken und die Frage danach (Apple Build 115.4). */
+    val libraryFilters = LibraryFilterHub(settings, viewModelScope) { account.value?.id }
+
     /** Die Oberflaeche steht (Startseite geladen oder gescheitert): die Startanimation darf aus ihrem ersten Bild loslaufen. */
     private val _startReady = MutableStateFlow(false)
     val startReady: StateFlow<Boolean> = _startReady.asStateFlow()
@@ -482,8 +485,12 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         // Die Mitteilungen ziehen mit, bevor das Profil unter der neuen Kennung aktiv wird
         notifications.move(target.id, updated.id)
         accounts.replace(target.id, updated)
-        val rows = settings.current().homeRowsByProfile[target.id]
-        if (rows != null) settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile - target.id + (updated.id to rows)) }
+        // Reihen der Startseite und "Filter und Sortierung merken" ziehen mit (wie die Apple-App)
+        val before = settings.current()
+        if (before.homeRowsByProfile[target.id] != null || before.libraryFiltersByProfile[target.id] != null) settings.update { p ->
+            fun <T> Map<String, T>.moved(): Map<String, T> = this[target.id]?.let { this - target.id + (updated.id to it) } ?: this
+            p.copy(homeRowsByProfile = p.homeRowsByProfile.moved(), libraryFiltersByProfile = p.libraryFiltersByProfile.moved())
+        }
         if (accounts.active?.id == updated.id) {
             _client.value = makeClient(updated)
             _accountEpoch.value++

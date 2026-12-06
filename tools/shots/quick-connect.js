@@ -215,10 +215,17 @@ module.exports = async (ctx) => {
   check('Umbenannt: "Gespeichert", der Titel heisst jetzt so', await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert' && document.querySelector('.settings-panel .sub-title').textContent === 'Wohnzimmer'`, 4000));
   // Neue Adresse fuer denselben Server (localhost statt 127.0.0.1): bleibt angemeldet, die Kennung wechselt
   const oldHash = await ctx.run('location.hash');
+  // "Filter und Sortierung merken" gehoert zum Profil und zieht mit der Kennung um (Plan-Apple-B115 N1, wie die Apple-App)
+  const oldId = ctx.config.data.servers[0].id;
+  const memory = { remember: true, libraries: { lib1: { sort: 2, filter: 'all', genre: '', letter: 'B' } } };
+  await ctx.run(`localStorage.setItem(${JSON.stringify(`jc:libfilters:${oldId}`)}, ${JSON.stringify(JSON.stringify(memory))})`);
   await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .field-row .row-input')[1]; f.value = 'http://localhost:${PORT}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await click('.settings-panel .save-row .btn');
   const moved = await waitFor(`document.querySelector('.settings-panel .save-row .btn').textContent === 'Gespeichert' && document.querySelectorAll('.settings-panel .field-row .row-input')[1].value === 'http://localhost:${PORT}'`, 8000);
   check('Neue Adresse desselben Servers: gespeichert, das Profil bleibt angemeldet und aktiv, die Adresse in der Leiste wechselt mit', moved && (await ctx.run(`location.hash !== ${JSON.stringify(oldHash)} && /profile=/.test(location.hash)`)) && ctx.config.data.servers.length === 1 && ctx.config.data.servers[0].url === `http://localhost:${PORT}` && ctx.config.data.servers[0].label === 'Wohnzimmer' && ctx.config.data.activeServerId === ctx.config.data.servers[0].id, JSON.stringify(ctx.config.data.servers.map((s) => ({ url: s.url, label: s.label }))));
+  const newId = ctx.config.data.servers[0].id;
+  const after = await ctx.run(`({ old: localStorage.getItem(${JSON.stringify(`jc:libfilters:${oldId}`)}), now: localStorage.getItem(${JSON.stringify(`jc:libfilters:${newId}`)}) })`);
+  check('Neue Adresse: "Filter und Sortierung merken" zieht mit der Kennung des Profils um', newId !== oldId && after.old === null && JSON.stringify(JSON.parse(after.now ?? 'null')) === JSON.stringify(memory), JSON.stringify(after));
   // Fremder Server unter der Adresse: abgelehnt, das Feld rot, nichts aendert sich
   await ctx.run(`(() => { const f = document.querySelectorAll('.settings-panel .field-row .row-input')[1]; f.value = 'http://127.0.0.1:${PORT + 100}'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await click('.settings-panel .save-row .btn');

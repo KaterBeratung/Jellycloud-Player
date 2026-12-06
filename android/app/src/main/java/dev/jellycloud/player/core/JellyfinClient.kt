@@ -215,6 +215,10 @@ class JellyfinClient(
     suspend fun getItems(extra: Map<String, String?> = emptyMap(), timeoutMs: Long = 20_000): ItemsResponse =
         get("/Items", ItemsResponse.serializer(), listQuery(extra), timeoutMs)
 
+    /** Sortiernamen aller Titel einer Abfrage ohne Grenze (Katalog des Buchstabenfilters, `LetterCatalog`); grosse Mediatheken brauchen etwas laenger. */
+    suspend fun getSortNames(query: Map<String, String?>): List<SortNameItem> =
+        get("/Items", SortNamePage.serializer(), mapOf("userId" to userId) + query, timeoutMs = 60_000).items
+
     suspend fun getItem(id: String): BaseItem =
         getItems(mapOf("ids" to checkId(id), "fields" to DETAIL_FIELDS, "imageTypeLimit" to "3")).items.firstOrNull()
             ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)

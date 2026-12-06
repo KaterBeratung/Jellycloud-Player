@@ -5,7 +5,7 @@
 const path = require('node:path');
 const { server } = require('../mock-server');
 
-const SECTIONS = ['account', 'behavior', 'subtitles', 'network', 'video', 'audio', 'appearance', 'home', 'seerr', 'notifications', 'discord', 'general', 'about'];
+const SECTIONS = ['account', 'behavior', 'subtitles', 'network', 'video', 'audio', 'appearance', 'home', 'libraries', 'seerr', 'notifications', 'discord', 'general', 'about'];
 
 module.exports = async (ctx) => {
   const out = process.env.SHOT_DIR || path.join(__dirname, '..', '..', 'shots');

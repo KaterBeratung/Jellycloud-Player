@@ -506,13 +506,20 @@ function authResult() {
   return { User: { Id: USER.Id, Name: USER.Name, ServerId: SERVER_ID }, AccessToken: TOKEN, ServerId: SERVER_ID };
 }
 
+/**
+ * Wie Jellyfin: der Sortiername ohne fuehrenden Artikel ("The Last Lighthouse" steht unter L, "A Quiet Orbit" unter Q), nur auf Verlangen (fields=SortName,
+ * Buchstabenfilter der Mediatheken). Die Sortierung des Testservers bleibt beim Namen, damit sich die Reihenfolge der uebrigen Szenarien nicht aendert.
+ */
+const sortNameOf = (name) => String(name ?? '').replace(/^(the|a|an)\s+/i, '');
+const withSortName = (out, q) => ((q.get('fields') ?? '').split(',').includes('SortName') ? { ...out, SortName: sortNameOf(out.Name) } : out);
+
 function listItems(q) {
   // Weitere Teile eines Films stehen wie bei Jellyfin in keiner Liste, nur der erste
   let list = [...items.values()].filter((i) => !['CollectionFolder'].includes(i.Type) && !i.PartOf);
   if (q.get('ids')) {
     const ids = q.get('ids').split(',');
     list = ids.map((i) => items.get(i) ?? persons.get(i)).filter(Boolean);
-    return { Items: list.map((i) => decorate(i, { detail: true })), TotalRecordCount: list.length };
+    return { Items: list.map((i) => withSortName(decorate(i, { detail: true }), q)), TotalRecordCount: list.length };
   }
   const parentId = q.get('parentId');
   if (parentId) {
@@ -544,7 +551,7 @@ function listItems(q) {
   const start = Number(q.get('startIndex') ?? 0);
   const limit = Number(q.get('limit') ?? 100);
   list = list.slice(start, limit ? start + limit : undefined);
-  return { Items: list.map((i) => decorate(i)), TotalRecordCount: total, StartIndex: start };
+  return { Items: list.map((i) => withSortName(decorate(i), q)), TotalRecordCount: total, StartIndex: start };
 }
 
 // Serie mit der TMDB-Nummer von "Mock Thrones" (Seerr 1399): daran haengt "Problem melden" bei Serien und Folgen
@@ -1668,6 +1675,11 @@ const server = http.createServer(async (req, res) => {
   if (p === '/Items' && method === 'GET') {
     // Suchen der Mediathek mitschreiben (Ruhe vor der Suche, verworfene Antworten, ProviderIds fuer den Abgleich mit Seerr)
     if (q.get('searchTerm')) state.log.push({ at: '/Items search', term: q.get('searchTerm'), fields: q.get('fields') ?? '', t: Date.now() });
+    // Seiten der Mediathek und ihr Buchstaben-Katalog (fields=SortName) mitschreiben: welche Abfrage, mit welchem Ausschnitt, mit oder ohne Bilder
+    if (q.get('parentId') || (q.get('ids') ?? '').includes(',')) {
+      const pick = ['parentId', 'ids', 'fields', 'sortBy', 'sortOrder', 'filters', 'genres', 'startIndex', 'limit', 'enableImages', 'enableUserData', 'enableTotalRecordCount'];
+      state.log.push({ at: '/Items list', ...Object.fromEntries(pick.filter((k) => q.has(k)).map((k) => [k, q.get(k)])), t: Date.now() });
+    }
     if (await listPrelude(req, res)) return;
     if (state.delays.items) await new Promise((r) => setTimeout(r, state.delays.items));
     const body = JSON.stringify(listItems(q));

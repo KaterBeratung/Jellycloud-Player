@@ -287,6 +287,46 @@ class TvTest {
         captureScreenRoboImage("build/outputs/roborazzi/tv-auswahl-tafel.png")
     }
 
+    /**
+     * Buchstabenfilter auf dem Fernseher (Plan-Apple-B115 N1): das Menue "Filter" ist eine Tafel; nach "A–Z" wechseln die Zeilen, der Fokus geht auf die
+     * gewaehlte ("Alle"), nicht verloren. Ein Buchstabe filtert und schliesst die Tafel; die Frage "Filter und Sortierung merken?" kommt auf dem Fernseher
+     * nie (dort nur der Schalter, wie auf dem Mac). Bildaufnahme tv-mediathek-az.png.
+     */
+    @Test fun buchstabenInDerTafel() {
+        signIn()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val c = model().client.value!!
+        val movies = runBlocking { dev.jellycloud.player.core.Libraries.own(c.getViews(), dev.jellycloud.player.core.Libraries.Tab.MOVIES).first() }
+        val base = dev.jellycloud.player.core.Libraries.Query(movies.id, dev.jellycloud.player.core.Libraries.includeTypes(movies.collectionType))
+        val catalog = runBlocking { dev.jellycloud.player.core.LetterCatalog(c.getSortNames(base.catalogParams())) }
+        val letter = catalog.letters.first()
+        key(Key.DirectionRight)
+        settle(500)
+        waitText(" Titel")
+        val inPanel = hasAnyAncestor(hasTestTag("tvPanel"))
+        screen.onNode(hasContentDescription("Filter") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText("A–Z") and inPanel).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+        screen.onNode(hasText("A–Z") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
+        settle(600)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText(catalog.letters.last()) and inPanel).fetchSemanticsNodes().isNotEmpty() }
+        runCatching { screen.waitUntil(5_000) { panelFocus().startsWith("Alle") } }
+            .onFailure { throw AssertionError("Fokus nach dem Wechsel ins Untermenue: '${panelFocus()}'", it) }
+        captureScreenRoboImage("build/outputs/roborazzi/tv-mediathek-az.png")
+        // Mit der Fernbedienung eine Zeile tiefer auf den ersten Buchstaben und auswaehlen
+        screen.onNode(hasTestTag("tvPanel")).performKeyInput { pressKey(Key.DirectionDown) }
+        settle(300)
+        assertEquals("Fokus auf dem ersten Buchstaben", letter, panelFocus())
+        screen.onNode(hasTestTag("tvPanel")).performKeyInput { pressKey(Key.DirectionCenter) }
+        settle(800)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty() }
+        waitText(dev.jellycloud.player.core.Libraries.countLabel(catalog.ids(letter).size))
+        settle(600)
+        assertTrue("Keine Frage auf dem Fernseher", screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty())
+        assertEquals(null, model().libraryFilters.question.value)
+    }
+
     private val http = OkHttpClient()
     private fun debug(path: String) =
         http.newCall(Request.Builder().url("${mock.trimEnd('/')}$path").post("".toRequestBody()).build()).execute().use { it.body?.string().orEmpty() }

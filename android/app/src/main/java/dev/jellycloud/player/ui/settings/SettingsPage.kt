@@ -59,6 +59,10 @@ fun SettingsPage() {
             CategoryRow(stringResource(R.string.home_page), stringResource(R.string.settings_home_detail), JcIcons.Home, Color(0xffff9f0a), if (prefs.homeHero) stringResource(R.string.banner_on) else stringResource(R.string.banner_off)) {
                 nav.push(Page.HomeRowsEditor)
             }
+            RowDivider()
+            // Mediatheken (Apple Build 115.4, Symbol und Farbe wie dort: Stapel, gruen)
+            CategoryRow(stringResource(R.string.libraries), stringResource(R.string.settings_libraries_detail), JcIcons.Layers, Color(0xff30d158),
+                stringResource(if (prefs.libraryFilters(active?.id).remember == true) R.string.on else R.string.off)) { nav.push(Page.SettingsLibraries) }
         }
         SettingsGroup {
             val seerrValue = when {

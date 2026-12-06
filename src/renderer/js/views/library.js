@@ -5,8 +5,10 @@ import { state } from '../state.js';
 import { card, openMenu, pageStatus, segmented } from '../ui.js';
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
+import { libraryMemory, rememberSelection } from '../library-memory.js';
 
 const PAGE = 60;
+const LF = window.JCLibraryFilter; // Buchstabenfilter, Auswahl und ihr Gedaechtnis (src/shared/library-filter.js)
 
 const SORTS = [
   { id: 'SortName', order: 'Ascending', key: 'sort.name' },
@@ -33,8 +35,21 @@ function queryFor(parent) {
 
 const Nav = window.JCNav; // Reiter und Bibliotheken je Reiter (src/shared/nav.js)
 
+/** Die Abfrage einer Auswahl ohne Buchstaben (Seiten des Rasters und Katalog der Buchstaben teilen sie). */
+function listQuery(id, base, prefs) {
+  const sort = SORTS[prefs.sort] ?? SORTS[0];
+  return {
+    parentId: id,
+    ...base,
+    sortBy: sort.id === 'SortName' ? 'SortName' : `${sort.id},SortName`,
+    sortOrder: sort.order,
+    filters: prefs.filter === 'unwatched' ? 'IsUnplayed' : prefs.filter === 'favorites' ? 'IsFavorite' : undefined,
+    genres: prefs.genre || undefined
+  };
+}
+
 /**
- * Raster einer Bibliothek mit Filtern, Genre und Sortierung; laedt seitenweise nach.
+ * Raster einer Bibliothek mit Filtern, Genre, Buchstabe und Sortierung; laedt seitenweise nach.
  * - Als Reiter (tab "movies" oder "shows", wie LibraryTab der Apple-App): alle Bibliotheken dieser Art, Wahl der Bibliothek neben dem Titel
  *   (nur bei mehr als einer; Kollektionen unter Filme), Titel "Filme" bzw. "Serien" (bei Kollektionen "Kollektionen"). Die Kopfzeile steht ab
  *   dem ersten Bild; die Wahl wird je Reiter gemerkt. Ambient Glow: Filme (auch Kollektionen) bzw. Serien.
@@ -51,8 +66,14 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   el.append(h('header', { class: 'lib-head' }, h('div', { class: 'lib-title' }, titleEl, switchHost, countEl), controls), grid, sentinel);
 
   let id = openedId;
-  let prefs = { sort: 0, filter: 'all', genre: '' };
+  let prefs = { ...LF.DEFAULTS };
   let parent = null;
+  // Katalog der Buchstaben je Abfrage ohne Buchstaben (LF.catalogKey), solange die Seite steht: das Menue "A–Z" und die Titel eines Buchstabens
+  let catalogs = new Map();
+  // Titel des gewaehlten Buchstabens in der Reihenfolge des Servers; seitenweise ueber ihre Kennungen geladen
+  let letterIds = null;
+  // Die Auswahl kam aus dem Gedaechtnis: gibt es zu ihrem Buchstaben keinen Titel mehr, faellt nur er auf "Alle" (Apple 115.4)
+  let restoringLetter = false;
   let base = {};
   let start = 0;
   let total = Infinity;
@@ -90,29 +111,46 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       start = 0;
       total = Infinity;
       loadError = null;
+      letterIds = null;
       grid.replaceChildren();
     }
     if (start >= total) return;
     loading = true;
     const gen = generation;
-    if (start === 0) skeletons();
-    const sort = SORTS[prefs.sort] ?? SORTS[0];
+    const first = start === 0;
+    if (first) skeletons();
     try {
-      const r = await api.getItems({
-        parentId: id,
-        ...base,
-        sortBy: sort.id === 'SortName' ? 'SortName' : `${sort.id},SortName`,
-        sortOrder: sort.order,
-        startIndex: start,
-        limit: PAGE,
-        filters: prefs.filter === 'unwatched' ? 'IsUnplayed' : prefs.filter === 'favorites' ? 'IsFavorite' : undefined,
-        genres: prefs.genre || undefined
-      });
-      if (gen !== generation || destroyed) return;
-      if (start === 0) grid.replaceChildren();
-      const items = r.Items ?? [];
-      total = r.TotalRecordCount ?? start + items.length;
-      if (!items.length) total = start; // eine leere Seite beendet die Liste, auch wenn der Server mehr verspricht (sonst fragte das Nachladen endlos weiter)
+      if (prefs.letter && !letterIds) {
+        // Buchstabe (Apple 115.3): die Titel aus dem Katalog der Abfrage ohne Buchstaben, in der Reihenfolge des Servers; der Server filtert nie selbst
+        const cat = await catalogFor(prefs);
+        if (gen !== generation || destroyed) return;
+        if (restoringLetter && !cat.ids(prefs.letter).length) {
+          // Zum gemerkten Buchstaben gibt es keinen Titel mehr: nur er faellt auf "Alle", der Rest der Auswahl bleibt
+          restoringLetter = false;
+          prefs = LF.keepingLetter(prefs, cat);
+          return persist();
+        }
+        letterIds = cat.ids(prefs.letter);
+      }
+      restoringLetter = false;
+      let items;
+      if (letterIds) {
+        const page = letterIds.slice(start, start + PAGE);
+        const r = page.length ? await api.getItems({ ids: page.join(',') }) : { Items: [] };
+        if (gen !== generation || destroyed) return;
+        // In der Reihenfolge des Katalogs (der Server liefert Kennungen in eigener Folge); was es nicht mehr gibt, faellt weg
+        const at = new Map(page.map((x, i) => [x, i]));
+        items = (r.Items ?? []).filter((it) => at.has(it.Id)).sort((a, b) => at.get(a.Id) - at.get(b.Id));
+        total = page.length ? letterIds.length : start;
+        start += page.length - items.length; // fehlende zaehlen trotzdem als gelesen, sonst stuende die naechste Seite versetzt
+      } else {
+        const r = await api.getItems({ ...listQuery(id, base, prefs), startIndex: start, limit: PAGE });
+        if (gen !== generation || destroyed) return;
+        items = r.Items ?? [];
+        total = r.TotalRecordCount ?? start + items.length;
+        if (!items.length) total = start; // eine leere Seite beendet die Liste, auch wenn der Server mehr verspricht (sonst fragte das Nachladen endlos weiter)
+      }
+      if (first) grid.replaceChildren();
       // Jede Seite ein eigener Block (siehe .grid-chunk im CSS)
       if (items.length) {
         const chunk = h('div', { class: 'grid-chunk' });
@@ -121,14 +159,14 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       }
       start += items.length;
       countEl.textContent = t('lib.count', { n: total });
-      if (!items.length && start === 0) grid.append(pageStatus({ symbol: 'film', title: t('lib.emptyTitle'), text: t('lib.emptyText') }));
+      if (first && !items.length) grid.append(pageStatus({ symbol: 'film', title: t('lib.emptyTitle'), text: t('lib.emptyText') }));
       // Alles geladen: kein Beobachter mehr noetig. Sonst weiter, solange das Ende der Liste noch im Blick ist: der Beobachter meldet sich nur bei einer Aenderung, auf einem grossen
       // Bildschirm fuellt die erste Seite den Ansichtsbereich aber nicht, dann kaeme ohne diesen Anstoss nichts mehr nach. Er wird nach jeder Seite neu angelegt (Anstoss ueber die erste Meldung).
       if (start >= total) observer?.disconnect();
       else rearm();
     } catch (e) {
       if (gen !== generation || destroyed) return;
-      if (start === 0) {
+      if (first) {
         // Nichts geladen: der Fehler fuer die ganze Seite
         loadError = pageStatus({ kind: 'failed', text: e.message, retry: () => loadMore(true) });
         grid.replaceChildren(loadError);
@@ -149,7 +187,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
 
   function buildControls() {
     controls.replaceChildren();
-    const sortBtn = h('button', { class: 'btn glass sm', type: 'button' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${t(SORTS[prefs.sort].key)}`), icon('chevron-down', 14));
+    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${t(SORTS[prefs.sort].key)}`), icon('chevron-down', 14));
     sortBtn.addEventListener('click', () =>
       openMenu(
         sortBtn,
@@ -162,7 +200,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         }
       )
     );
-    const genreBtn = h('button', { class: 'btn glass sm', type: 'button' }, icon('layers', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
+    const genreBtn = h('button', { class: 'btn glass sm lib-genre', type: 'button' }, icon('layers', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
     genreBtn.addEventListener('click', async () => {
       if (!genres) genres = await api.getGenres(id, base.includeItemTypes).catch(() => []);
       openMenu(genreBtn, [{ id: '', label: t('lib.allGenres'), selected: !prefs.genre }, ...genres.map((g) => ({ id: g, label: g, selected: g === prefs.genre }))], {
@@ -185,22 +223,100 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         persist(false);
       }
     );
-    controls.append(seg, genreBtn, sortBtn);
+    // "Filter zurücksetzen" (Apple 115.3): nur, solange etwas gefiltert ist; Genre, Buchstabe und Ansicht zurueck auf alle, die Sortierung bleibt.
+    // Vorn in der Zeile: die Knoepfe stehen rechtsbuendig, so rueckt beim Erscheinen und Verschwinden keiner der anderen
+    resetBtn = h('button', { class: 'btn glass sm lib-reset', type: 'button', hidden: !LF.isFiltering(prefs) }, icon('x', 16), h('span', null, t('lib.resetFilters')));
+    resetBtn.addEventListener('click', () => {
+      prefs = LF.clearing(prefs);
+      persist();
+    });
+    controls.append(resetBtn, seg, genreBtn, letterButton(), sortBtn);
+  }
+  let resetBtn = null;
+
+  /**
+   * Knopf "A–Z" (Apple 115.3, auf dem Mac ein Untermenue unter "Genre"): "Alle", dann die Buchstaben, zu denen es mit den uebrigen Filtern Titel gibt
+   * (A bis Z, "#" ganz unten), der gewaehlte mit Haken, auch wenn es zu ihm gerade nichts gibt. Die Buchstaben kommen, sobald der Zeiger auf den Knopf
+   * kommt oder er den Fokus bekommt (wie der Mac beim Hover); fehlen sie beim Klick noch, steht bis dahin "Wird geladen …" im Menue.
+   */
+  function letterButton() {
+    const label = t('lib.letter', { l: prefs.letter ?? t('lib.filterAll') });
+    const b = h('button', { class: 'btn glass sm lib-letter', type: 'button', 'aria-haspopup': 'menu' }, icon('az', 16), h('span', null, label), icon('chevron-down', 14));
+    const prepare = () => catalogFor(prefs).catch(() => {});
+    b.addEventListener('pointerenter', prepare);
+    b.addEventListener('focus', prepare);
+    const entries = (cat, failed) => {
+      const all = { id: null, label: t('lib.filterAll'), selected: !prefs.letter };
+      // Ohne Buchstaben ein ruhiger Hinweis statt eines Eintrags (kein Kreis, nicht waehlbar), wie "Wird geladen …" der Apple-App
+      if (!cat) return [all, { header: true, note: true, label: failed ? t('lib.lettersFailed') : t('lib.lettersLoading') }];
+      const letters = LF.ordered([...cat.letters, ...(prefs.letter ? [prefs.letter] : [])]);
+      return [all, ...letters.map((l) => ({ id: l, label: l, selected: l === prefs.letter }))];
+    };
+    const open = (list) =>
+      openMenu(b, list, {
+        maxHeight: 420,
+        minWidth: 120,
+        onPick: (e) => {
+          if (e.id === prefs.letter) return;
+          prefs.letter = e.id;
+          persist();
+        }
+      });
+    b.addEventListener('click', async () => {
+      const key = LF.catalogKey(id, prefs);
+      const ready = catalogs.get(key)?.value;
+      if (ready) return open(entries(ready));
+      const menu = open(entries(null));
+      let cat = null;
+      try {
+        cat = await catalogFor(prefs);
+      } catch {
+        /* unten: "nicht verfuegbar" */
+      }
+      // Nur, solange dieses Menue noch offen ist und dieselbe Auswahl gilt
+      if (destroyed || !menu.isConnected || menu.classList.contains('closing') || LF.catalogKey(id, prefs) !== key) return;
+      open(entries(cat, !cat));
+    });
+    return b;
+  }
+
+  /**
+   * Katalog der Buchstaben zu einer Auswahl (ihre Abfrage ohne Buchstaben): Kennung und Sortiername aller Titel mit denselben Filtern und derselben
+   * Sortierung wie das Raster, ohne Bilder, ohne Stand des Nutzers, ohne Gesamtzahl (Apple getSortNames). Je Abfrage einmal, solange die Seite steht;
+   * eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt.
+   */
+  function catalogFor(f) {
+    const key = LF.catalogKey(id, f);
+    const known = catalogs.get(key);
+    if (known) return known.promise;
+    const entry = { value: null, promise: null };
+    entry.promise = api
+      .getItems({ ...listQuery(id, base, f), fields: 'SortName', enableImages: false, enableImageTypes: undefined, imageTypeLimit: undefined, enableUserData: false, enableTotalRecordCount: false })
+      .then((r) => (entry.value = LF.catalog(r.Items)))
+      .catch((e) => {
+        if (catalogs.get(key) === entry) catalogs.delete(key);
+        throw e;
+      });
+    catalogs.set(key, entry);
+    return entry.promise;
   }
 
   function persist(rebuild = true) {
-    store.set(`lib:${id}`, prefs);
+    rememberSelection(id, prefs);
     if (rebuild) buildControls();
+    else if (resetBtn) resetBtn.hidden = !LF.isFiltering(prefs);
     window.scrollTo?.(0, 0);
     el.parentElement?.scrollTo?.({ top: 0 });
     loadMore(true);
   }
 
-  /** Zeigt eine Bibliothek: ihre gemerkte Auswahl (Filter, Genre, Sortierung), Steuerung, erste Seite. */
+  /** Zeigt eine Bibliothek: ihre gemerkte Auswahl (Filter, Genre, Buchstabe, Sortierung; nur wenn das Profil merkt), Steuerung, erste Seite. */
   function show(lib) {
     id = lib.Id;
     parent = lib;
-    prefs = store.get(`lib:${id}`, { sort: 0, filter: 'all', genre: '' });
+    prefs = { ...(libraryMemory(SORTS.length).libraries[id] ?? LF.DEFAULTS) };
+    restoringLetter = !!prefs.letter;
+    catalogs = new Map();
     genres = null;
     base = queryFor(parent);
     if (tab) titleEl.textContent = lib.CollectionType === 'boxsets' ? t('lib.collections') : t(tab === 'shows' ? 'nav.shows' : 'nav.movies');

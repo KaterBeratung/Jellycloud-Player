@@ -125,6 +125,8 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
+                // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter)
+                FilterQuestionCapsule()
             }
         } }
     }

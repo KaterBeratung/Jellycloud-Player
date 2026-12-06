@@ -46,8 +46,8 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.snav.on')`);
   const nav = await ctx.run(`({ order: [...document.querySelectorAll('.settings-nav .snav')].map((a) => a.getAttribute('href').split('/').pop()), active: document.querySelector('.snav.on')?.getAttribute('href') })`);
   check(
-    'Bereiche in der Reihenfolge der Apple-App (Konto; Player = Wiedergabe, Untertitel, Netzwerk; Erscheinungsbild, Startseite; Seerr, Mitteilungen; Info), Windows-eigene dazwischen',
-    JSON.stringify(nav.order) === JSON.stringify(['account', 'behavior', 'subtitles', 'network', 'video', 'audio', 'appearance', 'home', 'seerr', 'notifications', 'discord', 'general', 'about']),
+    'Bereiche in der Reihenfolge der Apple-App (Konto; Player = Wiedergabe, Untertitel, Netzwerk; Erscheinungsbild, Startseite, Mediatheken; Seerr, Mitteilungen; Info), Windows-eigene dazwischen',
+    JSON.stringify(nav.order) === JSON.stringify(['account', 'behavior', 'subtitles', 'network', 'video', 'audio', 'appearance', 'home', 'libraries', 'seerr', 'notifications', 'discord', 'general', 'about']),
     nav.order.join(' ')
   );
   check('Ohne Bereich in der Adresse ist das Konto offen (der erste Bereich)', nav.active === '#/settings/account', nav.active);

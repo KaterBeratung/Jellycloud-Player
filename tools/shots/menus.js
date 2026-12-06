@@ -39,7 +39,7 @@ module.exports = async (ctx) => {
   const lib = await ctx.run(`document.querySelectorAll('.nav-link')[1].getAttribute('href')`);
   await ctx.run(`location.hash = '${lib}'`);
   await ctx.wait(2200);
-  await ctx.run(`document.querySelectorAll('.lib-controls .btn')[1]?.click()`);
+  await ctx.run(`document.querySelector('.lib-controls .lib-sort')?.click()`);
   await ctx.wait(800);
   await ctx.capture(path.join(out, 'M-03-app-genre-menu.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

@@ -21,7 +21,7 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.setSettings({ trailer: { autoplay: false, home: false } })`);
   const wc = ctx.win.webContents;
   const move = (x, y) => wc.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) });
-  const pages = (process.env.LOOK_PAGES || 'appearance,home,video,audio,subtitles,behavior,network,general,seerr,notifications,discord,account,about').split(',');
+  const pages = (process.env.LOOK_PAGES || 'appearance,home,libraries,video,audio,subtitles,behavior,network,general,seerr,notifications,discord,account,about').split(',');
   const SEL = '.btn, .switch, .seg, [role="radio"], .select, .snav, .slist-row, .swatch, .theme-tile, .stepper button, .chip-btn, .tool, .link-row, .setting a, .settings-back, .tab, .opt, .acct-row, .profile-row, .row-link';
   const STYLE = `(el) => { const s = getComputedStyle(el); return { bg: s.backgroundColor, bgi: s.backgroundImage.slice(0, 60), bd: s.borderColor, bs: s.boxShadow.slice(0, 90), tf: s.transform, sc: s.scale, color: s.color, op: s.opacity, tr: s.transitionProperty.slice(0, 80) + ' ' + s.transitionDuration.slice(0, 30), rad: s.borderRadius, outline: s.outlineStyle }; }`;
   const report = [];

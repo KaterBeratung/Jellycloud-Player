@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,6 +47,12 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Libraries
+import dev.jellycloud.player.core.LibraryFilter
+import dev.jellycloud.player.core.LibraryLetters
+import dev.jellycloud.player.design.AppMenuDivider
+import dev.jellycloud.player.design.AppMenuHeading
+import dev.jellycloud.player.design.AppMenuItem
+import dev.jellycloud.player.design.AppMenuNote
 import dev.jellycloud.player.design.BackArrowButton
 import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.JcIcons
@@ -67,7 +74,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 // Reiter "Filme" und "Serien" und eine Bibliothek, die von der Startseite aus geoeffnet wird (Vorlage: LibraryTab, LibraryGridView der Apple-App):
-// Raster, das seitenweise nachlaedt, Kopfzeile mit Zahl der Titel, Bibliothek wechseln, Sortierung, Filter und Genre, Ziehen zum Aktualisieren.
+// Raster, das seitenweise nachlaedt, Kopfzeile mit Zahl der Titel, Bibliothek wechseln, Sortierung, Filter, Genre und Buchstabe "A–Z" (Apple Build
+// 115.3), "Filter und Sortierung merken" je Profil und Bibliothek (115.4), Ziehen zum Aktualisieren.
 
 /** Erste Seite des Reiters Filme oder Serien: die Bibliotheken des Servers dieser Art, wechselbar. */
 @Composable
@@ -130,7 +138,8 @@ private fun LibraryGrid(
     val client by model.client.collectAsState()
     val refresh by model.refresh.collectAsState()
     val c = client ?: return
-    val store = retained("lib-$libraryId") { LibraryStore(Libraries.Query(libraryId, Libraries.includeTypes(kind))) }
+    // Oeffnet mit der gemerkten Auswahl, wenn das Profil merkt ("Filter und Sortierung merken", Apple Build 115.4)
+    val store = retained("lib-$libraryId") { LibraryStore(model.libraryFilters.opening(libraryId, Libraries.Query(libraryId, Libraries.includeTypes(kind)))) }
     val grid = retained("grid-$libraryId") { LazyGridState() }
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }
@@ -139,10 +148,19 @@ private fun LibraryGrid(
     }
     LaunchedEffect(c, refresh, store.query) {
         val key = "${c.userId}|$refresh|${store.query}"
+        if (store.loadedRefresh != null && store.loadedRefresh != refresh) store.invalidateCatalogs()
+        store.loadedRefresh = refresh
         if (store.loadedKey != key) { store.loadedKey = key; guarded { store.reload(c) } }
         pulling = false
     }
     LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    // Jede Aenderung der Auswahl wird gemerkt, solange das Profil merkt; schaltet es das Merken ein (Haken der Frage), gleich die, die gerade gilt
+    val prefs by model.prefs.collectAsState()
+    val account by model.account.collectAsState()
+    val remembering = prefs.libraryFilters(account?.id).remember == true
+    LaunchedEffect(store.query, remembering) { if (remembering) model.libraryFilters.remember(libraryId, store.query) }
+    // Unbeantwortet geht die Frage mit der Seite (anderer Reiter, Seite darueber, andere Bibliothek, anderes Profil) und kommt spaeter wieder
+    DisposableEffect(libraryId) { onDispose { model.libraryFilters.drop(libraryId) } }
     // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist)
     val ended by model.playbackEndedTick.collectAsState()
     LaunchedEffect(c, ended) {
@@ -165,7 +183,9 @@ private fun LibraryGrid(
                     MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library), lib.id == libraryId) { close(); onSelect(lib.id) }
                 }
             }
-            MenuButton(JcIcons.List, stringResource(R.string.sort)) { close ->
+            // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
+            val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
+            MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
                 Libraries.SORTS.forEach { s ->
                     MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key) {
                         close()
@@ -174,15 +194,13 @@ private fun LibraryGrid(
                     }
                 }
             }
-            MenuButton(JcIcons.Settings, "Filter", active = store.query.filter != Libraries.Filter.ALL || store.query.genre != null, onOpen = {
+            var sub by remember { mutableStateOf<FilterSub?>(null) }
+            MenuButton(JcIcons.Settings, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
+                sub = null
                 scope.launch { store.loadGenres(c) }
-            }) { close ->
-                Libraries.Filter.entries.forEach { f -> MenuItem(f.title, store.query.filter == f) { close(); store.change(store.query.copy(filter = f)) } }
-                if (store.genres.isNotEmpty()) {
-                    dev.jellycloud.player.design.AppMenuDivider()
-                    MenuItem(stringResource(R.string.all_genres), store.query.genre == null) { close(); store.change(store.query.copy(genre = null)) }
-                    store.genres.forEach { g -> MenuItem(g, store.query.genre == g) { close(); store.change(store.query.copy(genre = g)) } }
-                }
+                scope.launch { guarded { store.loadLetters(c) } }
+            }, onClose = asked) { close ->
+                FilterMenu(store, sub, { sub = it }, close)
             }
         }
         val insets = LocalChromeInsets.current
@@ -191,7 +209,7 @@ private fun LibraryGrid(
                 !store.hasLoaded && store.error == null -> PageStatus(PageState.Loading)
                 store.error != null && store.items.isEmpty() -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } })
                 store.items.isEmpty() -> PageStatus(
-                    if (store.query.filter != Libraries.Filter.ALL || store.query.genre != null)
+                    if (LibraryFilter.isFiltering(store.query))
                         PageState.Empty(stringResource(R.string.nothing_found), JcIcons.Search, stringResource(R.string.library_no_match))
                     else PageState.Empty(title, if (kind == "tvshows") JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_empty)),
                 )
@@ -242,15 +260,70 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
     }
 }
 
-/** Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter). `active`: eine Auswahl weicht vom Standard ab. */
+/** Untermenues von "Filter" (wie "Genre" und "A–Z" im Menue der Apple-App). */
+private enum class FilterSub { GENRE, LETTERS }
+
+/**
+ * Menue "Filter": Ansicht (Alle, Ungesehen, Gesehen, Favoriten), darunter "Genre" und "A–Z" als Untermenue mit der aktuellen Wahl, "Filter zurücksetzen",
+ * sobald etwas gefiltert ist (die Sortierung bleibt). Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur solche mit Titeln
+ * (passend zu den uebrigen Filtern); das Untermenue steht von Anfang an da und zeigt bis dahin "Wird geladen …". Ein gewaehlter Buchstabe bleibt darin,
+ * auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue.
+ */
 @Composable
-private fun MenuButton(icon: ImageVector, label: String, active: Boolean = false, onOpen: () -> Unit = {}, items: @Composable (close: () -> Unit) -> Unit) {
+private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?) -> Unit, close: () -> Unit) {
+    val q = store.query
+    val letters = store.letterMenu?.takeIf { it.base == q.withoutLetter }
+    val allLetters = stringResource(R.string.letters_all)
+    when (sub) {
+        null -> {
+            Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f) { close(); store.change(q.copy(filter = f)) } }
+            val genres = q.genre != null || !store.genresLoaded || store.genres.isNotEmpty()
+            val hasLetters = q.letter != null || letters?.letters?.isEmpty() != true
+            if (genres || hasLetters) AppMenuDivider()
+            if (genres) AppMenuItem(stringResource(R.string.genre), { onSub(FilterSub.GENRE) }, detail = q.genre ?: stringResource(R.string.all_genres), next = true)
+            if (hasLetters) AppMenuItem(stringResource(R.string.letters), { onSub(FilterSub.LETTERS) }, detail = q.letter ?: allLetters, next = true)
+            if (LibraryFilter.isFiltering(q)) {
+                AppMenuDivider()
+                AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) })
+            }
+        }
+        FilterSub.GENRE -> {
+            AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)
+            AppMenuHeading(stringResource(R.string.genre))
+            MenuItem(stringResource(R.string.all_genres), q.genre == null) { close(); store.change(q.copy(genre = null)) }
+            if (!store.genresLoaded) AppMenuNote(stringResource(R.string.letters_loading))
+            (store.genres + listOfNotNull(q.genre?.takeIf { it !in store.genres })).forEach { g -> MenuItem(g, q.genre == g) { close(); store.change(q.copy(genre = g)) } }
+        }
+        FilterSub.LETTERS -> {
+            AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)
+            AppMenuHeading(stringResource(R.string.letters))
+            MenuItem(allLetters, q.letter == null) { close(); store.change(q.copy(letter = null)) }
+            val shown = letters?.letters
+            when {
+                shown != null -> LibraryLetters.ordered(shown + listOfNotNull(q.letter)).forEach { l ->
+                    MenuItem(l, q.letter == l) { close(); store.change(q.copy(letter = l)) }
+                }
+                letters?.failed == true -> AppMenuNote(stringResource(R.string.letters_failed))
+                else -> AppMenuNote(stringResource(R.string.letters_loading))
+            }
+        }
+    }
+}
+
+/**
+ * Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter). `active`: eine Auswahl weicht vom Standard ab. `onClose`: das Menue ist zu, ob mit einer
+ * Wahl, Zurueck oder einem Tipp daneben.
+ */
+@Composable
+private fun MenuButton(icon: ImageVector, label: String, active: Boolean = false, onOpen: () -> Unit = {}, onClose: () -> Unit = {},
+    items: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val close = { if (open) { open = false; onClose() } }
     Box {
         PlainIconButton(icon, label, { onOpen(); open = true }, selected = active)
-        dev.jellycloud.player.design.AppMenu(open, { open = false }, title = label) { items { open = false } }
+        dev.jellycloud.player.design.AppMenu(open, close, title = label) { items(close) }
     }
 }
 
 @Composable
-private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = dev.jellycloud.player.design.AppMenuItem(title, onClick, checked = checked)
+private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = AppMenuItem(title, onClick, checked = checked)

@@ -470,4 +470,19 @@
 
     <!-- design/Cards.kt -->
     <string name="unwatched_n">%1$d ungesehen</string>
+
+    <!-- Buchstabenfilter und Filter merken (Apple Build 115, 115.3 und 115.4) -->
+    <string name="genre">Genre</string>
+    <string name="letters">A–Z</string>
+    <string name="letters_all">Alle</string>
+    <string name="letters_loading">Wird geladen …</string>
+    <string name="letters_failed">Buchstaben nicht verfügbar</string>
+    <string name="reset_filters">Filter zurücksetzen</string>
+    <string name="libraries">Mediatheken</string>
+    <string name="settings_libraries_detail">Filter und Sortierung</string>
+    <string name="remember_filters">Filter und Sortierung merken</string>
+    <string name="remember_filters_note">Filme und Serien öffnen mit der zuletzt gewählten Sortierung und den Filtern, je Mediathek. Gilt für dieses Profil.</string>
+    <string name="remember_filters_question">Filter und Sortierung merken?</string>
+    <string name="remember_filters_yes">Merken</string>
+    <string name="remember_filters_no">Nicht merken</string>
 </resources>

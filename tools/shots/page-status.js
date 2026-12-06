@@ -146,7 +146,7 @@ module.exports = async (ctx) => {
     const up = await ctx.run(read);
     return { down, up };
   };
-  const sortBtn = '.lib-controls .btn:last-child';
+  const sortBtn = '.lib-controls .lib-sort';
   const p1 = await press(sortBtn);
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);

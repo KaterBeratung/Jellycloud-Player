@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,6 +101,8 @@ fun TvPanel(title: String?, onDismiss: () -> Unit, content: @Composable ColumnSc
         val focus = remember { PanelFocus() }
         val inputMode = LocalInputModeManager.current
         val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+        var opened by remember { mutableStateOf(false) }
+        var focusInside by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             // Eigenes Fenster: auch hier bedient die Fernbedienung (Eingabeart Tastatur), und der Fokus geht in die Tafel, sobald die Zeilen stehen.
             // Die Zeilen haengen erst nach dem ersten Bild an ihrem FocusRequester: darum je Bild erneut, hoechstens eine halbe Sekunde lang
@@ -107,13 +110,27 @@ fun TvPanel(title: String?, onDismiss: () -> Unit, content: @Composable ColumnSc
             repeat(30) {
                 withFrameNanos { }
                 if (inputMode.inputMode == InputMode.Keyboard && focus.owner != null &&
-                    runCatching { focus.requester.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+                    runCatching { focus.requester.requestFocus() }.getOrDefault(false)) {
+                    opened = true
+                    return@LaunchedEffect
+                }
+            }
+        }
+        // Untermenue ("A–Z", "Genre", Version, Ton ...): die Zeilen wechseln, und die mit dem Fokus geht mit den alten; ohne das stuende der Fokus nirgends
+        // (keine Zeile hell, erst ein Druck auf die Fernbedienung holte ihn zurueck). Dann bekommt wie beim Oeffnen die gewaehlte der neuen Zeilen den Fokus
+        // (sonst die erste). Steht er noch in der Tafel (es kamen nur Zeilen dazu, etwa geladene Genres), bleibt er, wo er ist
+        LaunchedEffect(focus.owner) {
+            if (!opened || focus.owner == null) return@LaunchedEffect
+            repeat(10) {
+                withFrameNanos { }
+                if (focusInside || runCatching { focus.requester.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             }
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
             AnimatedVisibility(shown, enter = slideInHorizontally(tween(220, easing = Motion.Ease)) { it / 4 } + fadeIn(tween(180))) {
                 Column(
                     Modifier.fillMaxHeight().width(PanelWidth).testTag("tvPanel")
+                        .onFocusChanged { focusInside = it.hasFocus }
                         .background(MaterialTheme.colorScheme.surfaceContainer)
                         .verticalScroll(rememberScrollState())
                         // Oben und unten der Sicherheitsrand des Bildes (Overscan)

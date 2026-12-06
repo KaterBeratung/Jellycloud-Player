@@ -1,6 +1,14 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
@@ -56,6 +64,71 @@ class LibraryTest {
         screen.onNode(hasContentDescription("Sortieren")).performClick()
         waitText("Hinzugefügt")
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-sortieren.png")
+    }
+
+    /**
+     * Buchstabenfilter "A–Z", "Filter zurücksetzen" und "Filter und Sortierung merken" (Apple Build 115.3 und 115.4; Plan-Apple-B115 N1): Untermenue mit
+     * den Buchstaben, die es gibt ("#" zuletzt), ein Buchstabe filtert (Zahl in der Kopfzeile), nach dem Schliessen des Menues die Frage in der Kapsel,
+     * der Haken merkt die Auswahl, Zuruecksetzen behaelt die Sortierung, der Schalter unter Einstellungen › Mediatheken zeigt die Antwort. Bilder
+     * mediathek-az-*.png.
+     */
+    @Test fun buchstabenFrageUndMerken() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        val profile = model().account.value!!.id
+        assertEquals("Standard: keine Antwort", null, model().prefs.value.libraryFilters(profile).remember)
+        // Erwartung aus den Sortiernamen des Testservers (dieselbe Regel wie die App)
+        val c = model().client.value!!
+        val movies = runBlocking { Libraries.own(c.getViews(), Libraries.Tab.MOVIES).first() }
+        val base = Libraries.Query(movies.id, Libraries.includeTypes(movies.collectionType))
+        val catalog = runBlocking { dev.jellycloud.player.core.LetterCatalog(c.getSortNames(base.catalogParams())) }
+        assertTrue("Testserver mit mehreren Buchstaben", catalog.letters.size > 2)
+        val letter = catalog.letters.first()
+
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        waitText(" Titel")
+        screen.onNode(hasContentDescription("Filter")).performClick()
+        waitText("A–Z")
+        screen.onNode(hasText("A–Z") and hasClickAction()).performClick()
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText(catalog.letters.last()) and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-az-buchstaben.png")
+        // Nur vorhandene Buchstaben, in der Reihenfolge des Menues ("#" zuletzt); nur im Menue gesucht (Plakate ohne Bild zeigen ihren Anfangsbuchstaben)
+        val inMenu = { text: String -> hasText(text) and hasAnyAncestor(isPopup()) }
+        val entries = screen.onAllNodes(hasAnyAncestor(isPopup()) and hasClickAction()).fetchSemanticsNodes()
+            .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
+        assertEquals(listOf("Zurück", "Alle") + catalog.letters, entries)
+        screen.onNode(inMenu(letter)).performClick()
+        waitText(Libraries.countLabel(catalog.ids(letter).size))
+        // Nach dem Schliessen des Menues: die Frage (einmal je Profil, bis es antwortet)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(600)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-az-frage.png")
+        screen.onNode(hasContentDescription("Merken")).performClick()
+        screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).selection(movies.id)?.letter == letter }
+        assertEquals(true, model().prefs.value.libraryFilters(profile).remember)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty() }
+        // Zuruecksetzen: der Buchstabe geht, die Grundeinstellung ist kein eigener Eintrag mehr
+        screen.onNode(hasContentDescription("Filter")).performClick()
+        waitText("Filter zurücksetzen")
+        screen.onNode(hasText("Filter zurücksetzen")).performClick()
+        screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).selection(movies.id) == null }
+        assertTrue("keine zweite Frage nach der Antwort", screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty())
+        // Der Schalter unter Einstellungen › Mediatheken zeigt dieselbe Antwort
+        screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
+        waitText("Einstellungen")
+        screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
+        waitText("Mediatheken")
+        screen.onNode(hasText("Mediatheken")).performClick()
+        waitText("Filter und Sortierung merken")
+        screen.onNode(hasText("Filter und Sortierung merken")).assertIsOn()
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-az-einstellungen.png")
+        // Aus verwirft und fragt nicht wieder
+        screen.onNode(hasText("Filter und Sortierung merken")).performClick()
+        screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).remember == false }
     }
 
     @Test fun ladenSortierenFiltern() = runBlocking {

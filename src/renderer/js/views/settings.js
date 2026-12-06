@@ -9,6 +9,7 @@ import { trailerTier } from '../trailer.js';
 import { invalidate } from '../router.js';
 import { runSeerrCheck, seerrState } from '../connection.js';
 import { applyNotices } from '../notices.js';
+import { libraryMemory, setRemembering, moveLibraryMemory } from '../library-memory.js';
 
 // Bereiche der Einstellungen (Icon fuer die Seitenleiste)
 // Reihenfolge der Apple-App (SettingsView: Konto; Player, Erscheinungsbild, Startseite; Seerr, Mitteilungen, Info, Plan P23). Der Player der
@@ -23,6 +24,7 @@ const SECTIONS = [
   ['audio', 'audio'],
   ['appearance', 'palette'],
   ['home', 'home'],
+  ['libraries', 'layers'],
   ['seerr', 'plus'],
   ['notifications', 'bell'],
   ['discord', 'gamepad'],
@@ -122,7 +124,7 @@ const onOff = (labelOn, labelOff) => [
 const MOBILE_GROUPS = [
   ['set.list.account', ['account']],
   ['set.list.playback', ['behavior', 'subtitles', 'network']],
-  ['set.list.look', ['appearance', 'home']],
+  ['set.list.look', ['appearance', 'home', 'libraries']],
   ['set.list.more', ['seerr', 'notifications', 'general', 'about']]
 ];
 
@@ -132,6 +134,7 @@ function sectionList(sections) {
   const sub = {
     account: activeServer()?.label || activeServer()?.userName || '',
     seerr: state.seerr?.userName ?? '',
+    libraries: t(libraryMemory().remember === true ? 'set.on' : 'set.off'),
     about: state.appVersion ? `${t('set.version')} ${state.appVersion}` : ''
   };
   const groups = MOBILE_GROUPS.map(([title, ids]) => [title, ids.filter((id) => id in icons)]);
@@ -447,6 +450,17 @@ export function settingsView({ section, query: q }) {
       ),
       group(t('set.homeRowsGroup'), h('div', { class: 'home-rows-note' }, t('set.homeRowsDesc') + (state.seerr ? '' : ` ${t('set.homeRowsNoSeerr')}`)), list),
       group(null, setting(t('set.homeReset'), t('set.homeResetDesc'), resetBtn))
+    );
+  }
+
+  // ---------- Mediatheken (Apple Build 115, 115.4: LibrariesSettingsSection) ----------
+  // Ob Filme und Serien Sortierung und Filter je Bibliothek merken; gilt fuer das aktive Profil, Standard aus. Auf Windows nur dieser Schalter, ohne die
+  // Frage in der Kapsel (wie der Mac, Entscheidung E2). Ausschalten verwirft die gemerkte Auswahl (library-memory.js).
+  function librariesPanel() {
+    return h(
+      'div',
+      { class: 'settings-stack' },
+      groupWithFoot(null, foot(t('set.rememberFiltersFoot')), setting(t('set.rememberFilters'), null, toggle(libraryMemory().remember === true, (v) => setRemembering(v), t('set.rememberFilters'))))
     );
   }
 
@@ -1244,7 +1258,10 @@ export function settingsView({ section, query: q }) {
       try {
         const r = await window.jc.updateProfile({ id, label: name.value, url: addr.value });
         Object.assign(state, { servers: r.state.servers, activeServerId: r.state.activeServerId, connectedUrl: r.state.connectedUrl });
-        if (r.id !== id) history.replaceState(null, '', `#/settings/account?profile=${encodeURIComponent(r.id)}`);
+        if (r.id !== id) {
+          moveLibraryMemory(id, r.id); // "Filter und Sortierung merken" gehoert weiter zum Profil
+          history.replaceState(null, '', `#/settings/account?profile=${encodeURIComponent(r.id)}`);
+        }
         id = r.id;
         let s = current();
         name.value = s?.label || '';
@@ -1922,7 +1939,7 @@ export function settingsView({ section, query: q }) {
     );
   }
 
-  const panels = { appearance: appearancePanel, home: homePanel, video: videoPanel, audio: audioPanel, subtitles: subtitlesPanel, behavior: behaviorPanel, network: networkPanel, general: generalPanel, seerr: seerrPanel, notifications: notificationsPanel, discord: discordPanel, account: accountPanel, about: aboutPanel };
+  const panels = { appearance: appearancePanel, home: homePanel, libraries: librariesPanel, video: videoPanel, audio: audioPanel, subtitles: subtitlesPanel, behavior: behaviorPanel, network: networkPanel, general: generalPanel, seerr: seerrPanel, notifications: notificationsPanel, discord: discordPanel, account: accountPanel, about: aboutPanel };
   const sections = SECTIONS.filter(([id]) => state.platform === 'desktop' || !DESKTOP_ONLY.has(id));
   const known = (id) => !!panels[id] && sections.some(([sid]) => sid === id);
   const active = known(section) ? section : sections[0][0]; // ohne Bereich in der Adresse der erste (Konto, wie die Apple-App)

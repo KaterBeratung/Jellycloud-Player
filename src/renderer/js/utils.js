@@ -76,5 +76,23 @@ export const store = {
     } catch {
       /* z.B. Speicher gesperrt */
     }
+  },
+  remove(key) {
+    memory.delete(key);
+    try {
+      localStorage.removeItem(`jc:${key}`);
+    } catch {
+      /* z.B. Speicher gesperrt */
+    }
+  },
+  /** Alle Schluessel mit diesem Anfang (ohne "jc:"). */
+  keys(prefix) {
+    try {
+      return Object.keys(localStorage)
+        .filter((k) => k.startsWith(`jc:${prefix}`))
+        .map((k) => k.slice(3));
+    } catch {
+      return [...memory.keys()].filter((k) => k.startsWith(prefix));
+    }
   }
 };

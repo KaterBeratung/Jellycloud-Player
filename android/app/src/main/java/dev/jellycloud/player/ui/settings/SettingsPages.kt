@@ -233,6 +233,25 @@ fun AppearanceSettingsPage() {
     }
 }
 
+// ---------- Mediatheken ----------
+
+/**
+ * "Filter und Sortierung merken" je Profil (Apple Build 115.4): zeigt und aendert dieselbe Antwort wie die Frage in der Kapsel (Handy und Tablet); auf
+ * dem Fernseher gibt es nur ihn. Standard aus; aus verwirft die gemerkte Auswahl.
+ */
+@Composable
+fun LibrariesSettingsPage() {
+    val model = LocalAppModel.current
+    val prefs by model.prefs.collectAsState()
+    val active by model.account.collectAsState()
+    SettingsScaffold(stringResource(R.string.libraries)) {
+        SettingsGroup {
+            ToggleRow(stringResource(R.string.remember_filters), prefs.libraryFilters(active?.id).remember == true, { on -> model.libraryFilters.setRemembering(on) })
+        }
+        SectionNote(stringResource(R.string.remember_filters_note))
+    }
+}
+
 // ---------- Info ----------
 
 @Composable

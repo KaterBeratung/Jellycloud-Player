@@ -309,17 +309,34 @@ export function fillHeadMeta(meta, { lead = null, genres = [], bits = [], most =
   meta.classList.add(lead ? 'stack' : 'wrap');
 }
 
-/** Ruft fn, sobald el auf der Seite steht und wenn sich seine Breite aendert (Fenster, Seitenleiste); disconnect() beendet es. */
+/**
+ * Ruft fn, sobald el auf der Seite steht und wenn sich seine Breite aendert (Fenster, Seitenleiste); disconnect() beendet es. fn darf die Hoehe von el
+ * aendern (die Angabenzeile bricht um). Deshalb ruft es nie der ResizeObserver selbst: Aendert ein Aufruf des Observers die Groesse des Elements, das er
+ * beobachtet, bleibt dessen Meldung in diesem Bild unzugestellt und Chromium meldet "ResizeObserver loop completed with undelivered notifications"
+ * (schmale Fenster, Plan-Apple-B115 N1). Steht el schon auf der Seite, passt fn sofort ein (vor dem ersten Bild); jede spaetere Breite passt das naechste
+ * Bild ein.
+ */
 export function onWidthChange(el, fn) {
   let last = -1;
-  const ro = new ResizeObserver(([entry]) => {
-    const w = Math.round(entry.contentRect.width);
-    if (w === last) return;
-    last = w;
+  let frame = 0;
+  const fit = () => {
+    frame = 0;
+    if (!el.isConnected || el.clientWidth === last) return;
+    last = el.clientWidth;
     fn();
+  };
+  const ro = new ResizeObserver(() => {
+    if (!frame && el.clientWidth !== last) frame = requestAnimationFrame(fit);
   });
+  fit();
   ro.observe(el);
-  return ro;
+  return {
+    disconnect() {
+      ro.disconnect();
+      cancelAnimationFrame(frame);
+      frame = 0;
+    },
+  };
 }
 
 /** Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek. */
@@ -674,7 +691,17 @@ export function segmented(options, value, onChange) {
     onChange(v);
   }
   requestAnimationFrame(place);
-  new ResizeObserver(place).observe(wrap);
+  // Groessenaenderung: erst im naechsten Bild messen. place liest die Lage der Knoepfe (offsetWidth/offsetLeft) und erzwingt damit mitten in der Zustellung
+  // der Beobachter ein Layout; brach die Steuerzeile dabei um (Mediatheken auf dem Handy, seit dem Knopf "A–Z" in drei Zeilen), blieben Meldungen liegen
+  // ("ResizeObserver loop completed with undelivered notifications")
+  let pending = 0;
+  new ResizeObserver(() => {
+    if (pending) return;
+    pending = requestAnimationFrame(() => {
+      pending = 0;
+      place();
+    });
+  }).observe(wrap);
   return wrap;
 }
 

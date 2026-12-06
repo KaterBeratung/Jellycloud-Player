@@ -464,4 +464,19 @@
 
     <!-- design/Cards.kt -->
     <string name="unwatched_n">%1$d unwatched</string>
+
+    <!-- Letter filter and remembered filters (Apple build 115, 115.3 and 115.4) -->
+    <string name="genre">Genre</string>
+    <string name="letters">A–Z</string>
+    <string name="letters_all">All</string>
+    <string name="letters_loading">Loading …</string>
+    <string name="letters_failed">Letters unavailable</string>
+    <string name="reset_filters">Reset filters</string>
+    <string name="libraries">Libraries</string>
+    <string name="settings_libraries_detail">Filters and sorting</string>
+    <string name="remember_filters">Remember filters and sorting</string>
+    <string name="remember_filters_note">Movies and TV shows open with the sorting and filters you chose last, per library. Applies to this profile.</string>
+    <string name="remember_filters_question">Remember filters and sorting?</string>
+    <string name="remember_filters_yes">Remember</string>
+    <string name="remember_filters_no">Don’t remember</string>
 </resources>

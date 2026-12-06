@@ -50,6 +50,7 @@ object Libraries {
         val title: String get() = UiLanguage.text(de, en)
     }
 
+    /** Die Auswahl eines Rasters. `letter` ("A" bis "Z" oder "#", `LibraryLetters`) filtert in der App ueber den Katalog der Abfrage ohne ihn. */
     data class Query(
         val parentId: String,
         val includeTypes: String,
@@ -57,11 +58,26 @@ object Libraries {
         val descending: Boolean = false,
         val genre: String? = null,
         val filter: Filter = Filter.ALL,
+        val letter: String? = null,
     ) {
-        fun params(startIndex: Int, limit: Int): Map<String, String?> = mapOf(
+        /** Dieselbe Abfrage ohne Buchstaben: zu ihr gehoert ein Katalog. */
+        val withoutLetter: Query get() = if (letter == null) this else copy(letter = null)
+
+        private fun base(): Map<String, String?> = mapOf(
             "parentId" to parentId, "includeItemTypes" to includeTypes, "recursive" to "true", "sortBy" to "$sortBy,SortName",
             "sortOrder" to if (descending) "Descending" else "Ascending", "genres" to genre, "filters" to filter.apiFilter,
-            "startIndex" to "$startIndex", "limit" to "$limit", "enableTotalRecordCount" to "true",
+        )
+
+        fun params(startIndex: Int, limit: Int): Map<String, String?> =
+            base() + mapOf("startIndex" to "$startIndex", "limit" to "$limit", "enableTotalRecordCount" to "true")
+
+        /**
+         * Sortiernamen aller Titel mit denselben Filtern und derselben Sortierung, ohne Grenze (je Titel nur Kennung, Name, Sortiername; wie die
+         * Apple-App: `fields=SortName`, keine Bilder, kein Stand, keine Gesamtzahl).
+         */
+        fun catalogParams(): Map<String, String?> = base() + mapOf(
+            "fields" to "SortName", "enableImages" to "false", "enableImageTypes" to null, "imageTypeLimit" to null, "enableUserData" to "false",
+            "enableTotalRecordCount" to "false",
         )
     }
 }
