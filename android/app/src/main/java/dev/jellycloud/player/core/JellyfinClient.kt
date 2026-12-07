@@ -29,9 +29,16 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -39,7 +46,8 @@ import kotlin.coroutines.resumeWithException
 // Rueckfaelle fuer aeltere Server, gleiche Fehlertexte. Angemeldete Anfragen folgen keiner Weiterleitung: Token und Passwort gehen nur an den
 // eingetragenen Server (eine Weiterleitung wird als Fehler gemeldet).
 
-class JellyfinError(message: String, val status: Int = 0, val body: String? = null, val code: Code? = null) : IOException(message) {
+/** `cause`: der Fehler des Netzes dahinter (fuer den Grund in der Adresspruefung, `JellyfinClient.probeReason`). */
+class JellyfinError(message: String, val status: Int = 0, val body: String? = null, val code: Code? = null, cause: Throwable? = null) : IOException(message, cause) {
     enum class Code { OFFLINE, TIMEOUT }
 
     val isUnauthorized: Boolean get() = status == 401
@@ -140,9 +148,9 @@ class JellyfinClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterruptedIOException) {
-            throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT)
+            throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT, cause = e)
         } catch (e: IOException) {
-            throw JellyfinError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE)
+            throw JellyfinError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = JellyfinError.Code.OFFLINE, cause = e)
         }
     }
 
@@ -573,12 +581,65 @@ class JellyfinClient(
         data class ProbedServer(val url: String, val name: String, val version: String?, val id: String)
 
         /**
-         * Findet einen erreichbaren Jellyfin-Server. Leitet eine Adresse auf eine Web-Oberflaeche unter einem Pfad um (demo.jellyfin.org/stable,
-         * Reverse-Proxy /jellyfin), geht es dort weiter. Im Fehlerfall zaehlt der aussagekraeftigste Fehler (ein Server, der antwortet, aber kein
-         * Jellyfin ist, schlaegt einen Verbindungsfehler).
+         * Grund eines gescheiterten Versuchs der Adresspruefung und wie viel er ueber den Server sagt (`rank`, Apple JellyfinClient.meaning, Build 115.9):
+         * 3 er antwortete, ist aber kein Jellyfin; 2 Name unbekannt, Frist, kein Netz und Uebriges (gilt fuer die ganze Adresse); 1 die sichere Verbindung
+         * scheiterte (betrifft nur https); 0 abgelehnt oder abgebrochen (an diesem Port lauscht nichts; unter anderem Schema oder Port kann der Server
+         * laufen). `code`: Fehlernummer des Systems (ECONNREFUSED …) oder die Art des Fehlers, fuers Protokoll; der Text allein sagt nicht immer, was geschah.
          */
-        suspend fun probe(input: String, http: OkHttpClient = Http.shared, probing: OkHttpClient = Http.probing): ProbedServer {
-            var best: JellyfinError? = null
+        data class ProbeReason(val rank: Int, val code: String, val de: String, val en: String) {
+            /** Der Grund in der Sprache der App (Meldung); das Protokoll schreibt ihn deutsch wie das Wiedergabe-Protokoll. */
+            val text: String get() = t(de, en)
+            val timedOut: Boolean get() = code == TIMEOUT_CODE
+        }
+
+        private const val TIMEOUT_CODE = "TIMEOUT"
+        private val ERRNO = Regex("\\b(E[A-Z]{4,})\\b")
+
+        fun probeReason(e: Throwable): ProbeReason {
+            if (e is JellyfinError && !e.isNetworkProblem) {
+                val m = e.message.orEmpty()
+                return ProbeReason(3, if (e.status > 0) e.status.toString() else "", m, m)
+            }
+            // Android meldet die Fehlernummer im Text der Ausnahme ("ECONNREFUSED (Connection refused)"), die JVM der Tests nur die Art
+            val chain = generateSequence(e) { it.cause }.take(8).toList()
+            val errno = chain.firstNotNullOfOrNull { ERRNO.find(it.message.orEmpty())?.value }
+            val root = chain.lastOrNull { it !is JellyfinError } ?: e
+            val code = errno ?: root.javaClass.simpleName
+            fun has(type: Class<out Throwable>) = chain.any { type.isInstance(it) }
+            return when {
+                errno in UNREACHABLE || has(NoRouteToHostException::class.java) -> ProbeReason(2, code, "Netz nicht erreichbar", "Network unreachable")
+                (e as? JellyfinError)?.code == JellyfinError.Code.TIMEOUT || has(InterruptedIOException::class.java) || errno == "ETIMEDOUT" ->
+                    ProbeReason(2, TIMEOUT_CODE, "Zeitüberschreitung", "Timed out")
+                has(UnknownHostException::class.java) -> ProbeReason(2, code, "Name des Servers unbekannt", "Server name unknown")
+                has(SSLException::class.java) || has(CertificateException::class.java) -> ProbeReason(1, code, "Sichere Verbindung gescheitert", "Secure connection failed")
+                errno in REFUSED || has(ConnectException::class.java) || has(EOFException::class.java) ||
+                    chain.any { it is SocketException && it.message.orEmpty().contains("reset", ignoreCase = true) } ->
+                    ProbeReason(0, code, "Verbindung abgelehnt", "Connection refused")
+                else -> (root.message ?: root.javaClass.simpleName).let { ProbeReason(2, code, it, it) }
+            }
+        }
+
+        private val UNREACHABLE = setOf("ENETUNREACH", "EHOSTUNREACH", "ENONET")
+        private val REFUSED = setOf("ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE")
+
+        /** Die Adresse eines Versuchs fuer das Protokoll: Schema, Name, Port und Pfad; nie Benutzer, Kennwort, Abfrage oder Anker (Apple JellyfinClient.traced). */
+        fun traced(url: String): String {
+            val u = url.toHttpUrlOrNull() ?: return "?"
+            val host = if (u.host.contains(':')) "[${u.host}]" else u.host
+            val port = if (u.port == okhttp3.HttpUrl.defaultPort(u.scheme)) "" else ":${u.port}"
+            return "${u.scheme}://$host$port${u.encodedPath.takeIf { it != "/" }.orEmpty()}"
+        }
+
+        /**
+         * Findet einen erreichbaren Jellyfin-Server. Leitet eine Adresse auf eine Web-Oberflaeche unter einem Pfad um (demo.jellyfin.org/stable,
+         * Reverse-Proxy /jellyfin), geht es dort weiter. Im Fehlerfall nennt die Meldung den Grund, der am meisten sagt (`probeReason`; gleich viel: der
+         * zuerst gefundene, https vor http), nicht den letzten: Apple 115.9, eine Adresse ohne Schema, deren Server nur http spricht, meldete sonst die
+         * abgelehnte Verbindung von https. Jeder Versuch steht mit Adresse und Grund im Verbindungsprotokoll (`log`), ohne Zugangsdaten.
+         */
+        suspend fun probe(input: String, http: OkHttpClient = Http.shared, probing: OkHttpClient = Http.probing, log: ((String) -> Unit)? = null): ProbedServer {
+            // Das Protokoll ist Beiwerk: ein Fehler dort aendert an der Pruefung nichts
+            fun note(line: String) { try { log?.invoke(line) } catch (_: Exception) { } }
+            var best: ProbeReason? = null
             val tried = mutableSetOf<String>()
             val queue = ArrayDeque(candidateUrls(input))
             while (queue.isNotEmpty()) {
@@ -588,20 +649,24 @@ class JellyfinClient(
                 try {
                     val info = client.get("/System/Info/Public", PublicInfo.serializer(), timeoutMs = 6_000)
                     val id = info.id ?: throw JellyfinError(t("Das ist kein Jellyfin-Server", "This isn’t a Jellyfin server"))
+                    note("Adressprüfung: Jellyfin unter ${traced(url)}")
                     return ProbedServer(url, info.serverName ?: url.toHttpUrlOrNull()?.host ?: "Jellyfin", info.version, id)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: JellyfinError) {
-                    if (best == null || (best.isNetworkProblem && !e.isNetworkProblem)) best = e
+                    val reason = probeReason(e)
+                    note("Adressprüfung: ${traced(url)} – ${reason.de}${if (reason.code.isEmpty()) "" else " (Code ${reason.code})"}")
+                    if (best == null || reason.rank > best.rank) best = reason
                     if (!e.isNetworkProblem) webBase(url, probing)?.let { if (it !in tried) queue.addFirst(it) }
                 }
             }
             val b = best
-            if (b != null && !b.isNetworkProblem) {
-                throw JellyfinError(t("Unter dieser Adresse antwortet kein Jellyfin-Server (${b.message}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?",
-                    "No Jellyfin server responds at this address (${b.message}). Does the address include a path, for example server.com/jellyfin?"))
+            if (b != null && b.rank == 3) {
+                throw JellyfinError(t("Unter dieser Adresse antwortet kein Jellyfin-Server (${b.text}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?",
+                    "No Jellyfin server responds at this address (${b.text}). Does the address include a path, for example server.com/jellyfin?"))
             }
-            throw JellyfinError(t("Server nicht erreichbar", "Server can’t be reached") + (b?.message?.let { ": $it" } ?: ""), code = b?.code ?: JellyfinError.Code.OFFLINE)
+            throw JellyfinError(t("Server nicht erreichbar", "Server can’t be reached") + (b?.let { ": ${it.text}" } ?: ""),
+                code = if (b?.timedOut == true) JellyfinError.Code.TIMEOUT else JellyfinError.Code.OFFLINE)
         }
 
         /** Folgt der Weiterleitung und liefert die Adresse der Web-Oberflaeche ohne "/web...": https://demo.jellyfin.org -> .../stable. */

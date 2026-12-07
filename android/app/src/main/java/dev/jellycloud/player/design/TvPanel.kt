@@ -57,6 +57,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -165,6 +166,7 @@ internal fun TvPanelItem(
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     role: Role = Role.Button,
+    detailMiddle: Boolean = false,
 ) {
     val theme = LocalTheme.current
     val error = MaterialTheme.colorScheme.error
@@ -204,7 +206,11 @@ internal fun TvPanelItem(
             }
             Column(Modifier.weight(1f)) {
                 Text(text, style = MaterialTheme.typography.bodyLarge, color = ink)
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = sub)
+                // Eine Adresse kuerzt in der Mitte auf einer Zeile (Apple 115.9: Anfang und Port bleiben lesbar)
+                if (detail != null) {
+                    if (detailMiddle) Text(detail, style = MaterialTheme.typography.bodyMedium, color = sub, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    else Text(detail, style = MaterialTheme.typography.bodyMedium, color = sub)
+                }
             }
             if (checked) Icon(JcIcons.Check, null, tint = ink, modifier = Modifier.size(20.dp))
         }

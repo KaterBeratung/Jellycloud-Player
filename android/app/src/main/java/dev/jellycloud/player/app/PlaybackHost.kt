@@ -34,6 +34,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -71,9 +74,17 @@ object PlaybackHost : PlayerHost {
     private val scope = MainScope()
     private val main = Handler(Looper.getMainLooper())
     private var active: Run? = null
+        set(value) {
+            field = value
+            _open.value = value != null
+        }
 
     /** Laeuft gerade eine Wiedergabe (Player offen oder beim Oeffnen)? */
     val isActive: Boolean get() = active != null
+
+    /** `isActive` zum Beobachten: der Hinweis "Verbunden über …" entfaellt bzw. weicht, sobald der Player aufgeht (Apple 115.9). */
+    private val _open = MutableStateFlow(false)
+    val open: StateFlow<Boolean> = _open.asStateFlow()
 
     fun start(activity: Activity, model: AppModel, request: PlayRequest) {
         if (activity.isFinishing || activity.isDestroyed || active != null || PlayerActivity.current() != null) return

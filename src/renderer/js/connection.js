@@ -1,5 +1,6 @@
 import { $ } from './dom.js';
-import { state } from './state.js';
+import { state, activeServer } from './state.js';
+import { announceAddress } from './notice-capsule.js';
 
 /**
  * Verbindungspruefung (wie die Apple-App, ConnectionCheck): Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst 30 s (mit zweiter Adresse 8 s,
@@ -16,11 +17,20 @@ const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
  * (app.js baut nach einem Ausfall die Seite neu auf). Ein Ausfall von Seerr verwirft zudem, was Seiten von Seerr geladen haben ("seerr-changed").
  */
 function adoptSwitch(service, result) {
-  if (!result?.switched) return;
+  if (!result?.switched) return false;
   if (service === 'jellyfin') state.connectedUrl = result.address;
   else state.seerrConnectedUrl = result.address;
   document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: result.switched } }));
   if (service === 'seerr' && result.switched === 'failover') document.dispatchEvent(new CustomEvent('seerr-changed'));
+  // Wechselt die App selbst die Adresse des Servers, nennt sie sie immer (Apple 115.9, adoptReachableAddress)
+  if (service === 'jellyfin') announceUsed();
+  return true;
+}
+
+/** "Verbunden über …" fuer das aktive Profil (notice-capsule.js; nur mit zweiter Adresse). */
+function announceUsed() {
+  const s = activeServer();
+  if (s?.alternateUrl && state.connectedUrl) announceAddress({ used: state.connectedUrl, primary: s.url, alternate: s.alternateUrl });
 }
 
 /** Stand von Seerr fuer das aktive Profil: none (nicht eingerichtet), checking, connected, unreachable, unauthorized (Anmeldung abgelaufen) oder failed. */
@@ -66,9 +76,10 @@ export async function runSeerrCheck({ quiet = false } = {}) {
 let checkSeq = 0;
 /**
  * Prueft Jellyfin und Seerr des aktiven Profils. Das Versprechen wartet nur auf Jellyfin (der Start haengt davon ab); Seerr laeuft daneben und meldet
- * sich, wenn es so weit ist. quiet: eine abgelehnte Jellyfin-Anmeldung nicht selbst melden (boot entscheidet dann).
+ * sich, wenn es so weit ist. quiet: eine abgelehnte Jellyfin-Anmeldung nicht selbst melden (boot entscheidet dann). announce: danach "Verbunden über …"
+ * nennen, wenn die Verbindung steht (Start der App und Profilwechsel, Apple 115.9; nicht bei jeder Rueckkehr in die App).
  */
-export async function runConnectionCheck({ quiet = false } = {}) {
+export async function runConnectionCheck({ quiet = false, announce = false } = {}) {
   const seq = ++checkSeq;
   const id = state.activeServerId;
   state.connection = { profileId: id, jellyfin: { state: 'checking' }, seerr: { state: state.seerr ? 'checking' : 'none' } };
@@ -84,10 +95,12 @@ export async function runConnectionCheck({ quiet = false } = {}) {
   } catch (e) {
     r = { profileId: id, jellyfin: { state: 'failed', detail: e.message } };
   }
-  if (r.profileId === id && id === state.activeServerId) adoptSwitch('jellyfin', r.jellyfin);
+  const switched = r.profileId === id && id === state.activeServerId && adoptSwitch('jellyfin', r.jellyfin);
   if (seq !== checkSeq || r.profileId !== state.activeServerId) return r; // von einer neueren Pruefung oder einem Profilwechsel ueberholt
   state.connection = { ...state.connection, profileId: id, jellyfin: r.jellyfin };
   emit();
+  // Start oder Profilwechsel: die Adresse nennen, wenn die Verbindung steht (bei einem Wechsel hat adoptSwitch sie schon genannt); ohne Verbindung keiner
+  if (announce && !switched && r.jellyfin.state === 'connected') announceUsed();
   if (!quiet && r.jellyfin.state === 'unauthorized' && state.loggedIn && $('#view')) document.dispatchEvent(new CustomEvent('session-expired'));
   return r;
 }

@@ -36,5 +36,62 @@
     return same(current, alternate) ? primary : alternate;
   }
 
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, start, other };
+  /** Adresse ohne Schema und schliessenden Schraegstrich ("192.0.2.10:8096"), wie StoredAccount.address der Apple-App. */
+  function bare(url) {
+    return String(url ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  }
+
+  /**
+   * Welche Adresse ein Profil zeigt (Apple 115.9, Profilmenue, Einstellungen): mit zweiter Adresse die, ueber die die App gerade verbunden ist;
+   * ohne zweite Adresse, ohne Verbindung (used leer) oder bei einer fremden Adresse die des Profils.
+   */
+  function shown(used, primary, alternate) {
+    if (!used || !alternate || same(primary, alternate) || !same(used, alternate)) return primary;
+    return alternate;
+  }
+
+  /**
+   * Der Hinweis "Verbunden über <Adresse> (intern|extern)" (Apple 115.9): nur fuer Profile mit zweiter Adresse; die Adresse des Profils heisst
+   * "intern", die zweite "extern". null, wenn used keine der beiden ist.
+   * @returns {{kind:'internal'|'external', address:string}|null}
+   */
+  function notice(used, primary, alternate) {
+    if (!used || !alternate || same(primary, alternate)) return null;
+    if (same(used, primary)) return { kind: 'internal', address: bare(used) };
+    if (same(used, alternate)) return { kind: 'external', address: bare(used) };
+    return null;
+  }
+
+  /**
+   * Umbruchstellen ohne Breite (U+200B) nach Punkt und Schraegstrich und vor dem Doppelpunkt eines Ports (Apple AddressText.breakable): eine lange
+   * Domain bricht an ihren Teilen um statt mitten in einem, der Port bleibt ganz. Sichtbar aendert sich nichts.
+   */
+  function breakable(address) {
+    const chars = [...String(address ?? '')];
+    let out = '';
+    chars.forEach((c, i) => {
+      if (c === ':' && /[0-9]/.test(chars[i + 1] ?? '')) out += '​';
+      out += c;
+      if (c === '.' || c === '/') out += '​';
+    });
+    return out;
+  }
+
+  /**
+   * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung;
+   * steht "Auf diesem Gerät fortsetzen" oder spielt der Player, entfaellt er (er wartet nicht darauf, dass beides geht); waehrend der
+   * Startanimation und solange ein anderer Hinweis steht, wartet er.
+   * @returns {'wait'|'show'|'drop'}
+   */
+  function noticeStep({ splash = false, otherNotice = false, handoff = false, playing = false } = {}) {
+    if (handoff || playing) return 'drop';
+    return splash || otherNotice ? 'wait' : 'show';
+  }
+
+  /** Ein schon sichtbarer Hinweis "Verbunden über …" weicht, sobald "Auf diesem Gerät fortsetzen" erscheint oder der Player aufgeht (Apple keepsAddressNotice). */
+  function keepsNotice({ handoff = false, playing = false } = {}) {
+    return !handoff && !playing;
+  }
+
+  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, start, other, bare, shown, notice, breakable, noticeStep, keepsNotice };
 });

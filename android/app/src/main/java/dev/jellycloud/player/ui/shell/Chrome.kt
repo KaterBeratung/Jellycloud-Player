@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.design.CappedFontScale
 import dev.jellycloud.player.design.JcIcons
@@ -303,11 +304,16 @@ fun ProfileButton(inTopBar: Boolean = false) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
                 .background(JcTheme.Badge, CircleShape))
         }
-        // Handy: Menue am Profilbild; Fernseher: Tafel am rechten Rand
-        AppMenu(open, { open = false }, title = stringResource(R.string.profile), modifier = Modifier.widthIn(min = 260.dp)) {
+        // Handy: Menue am Profilbild; Fernseher: Tafel am rechten Rand. Hoechstens 360 dp breit: eine lange Adresse kuerzt dann in der Mitte
+        val client by model.client.collectAsState()
+        AppMenu(open, { open = false }, title = stringResource(R.string.profile), modifier = Modifier.widthIn(min = 260.dp, max = 360.dp)) {
             saved.forEach { a ->
-                AppMenuItem(a.displayName, { open = false; model.switchAccount(a) }, detail = a.serverName, checked = a.id == account?.id,
-                    leading = { Avatar(a, 32.dp) })
+                // Unter dem Namen die Adresse (Apple 115.9), beim aktiven Profil die, ueber die die App gerade verbunden ist
+                val on = a.id == account?.id
+                val address = if (on) ServerAddresses.shown(client?.baseUrl, a.url, a.alternateUrl) else a.url
+                AppMenuItem(a.displayName, { open = false; model.switchAccount(a) },
+                    detail = if (on) stringResource(R.string.active_address, address) else address, checked = on,
+                    leading = { Avatar(a, 32.dp) }, detailMiddle = true)
             }
             AppMenuDivider()
             // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)

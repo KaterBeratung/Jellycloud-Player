@@ -33,6 +33,42 @@ test('Server wird gefunden, auch ohne Schema', async () => {
   await assert.rejects(() => probeServer('127.0.0.1:1'), /nicht erreichbar|Zeitueberschreitung/);
 });
 
+// 115.9 (Apple JellycloudTests/ServerAddressesTests.swift): eine Adresse ohne Schema, deren Server nur http spricht, meldete die abgelehnte
+// Verbindung von https statt des eigentlichen Grundes des http-Versuchs
+test('Adresspruefung: die Meldung nennt den Grund, der etwas sagt, und jeder Versuch steht im Protokoll', async () => {
+  const { probeReason, tracedUrl } = require('../src/main/jellyfin');
+  const netError = (code) => Object.assign(new TypeError(`net::${code}`));
+  const fake = (url) => Promise.reject(url.startsWith('https:') ? netError('ERR_CONNECTION_REFUSED') : url.includes(':8096') ? netError('ERR_CONNECTION_REFUSED') : netError('ERR_CONNECTION_TIMED_OUT'));
+  const lines = [];
+  await assert.rejects(
+    () => probeServer('nur-http.jellyfin.test', fake, { log: (l) => lines.push(l) }),
+    (e) => e.message === 'Server nicht erreichbar: Zeitüberschreitung' && e.code === 'TIMEOUT'
+  );
+  assert.deepEqual(lines, [
+    'Adressprüfung: https://nur-http.jellyfin.test – Verbindung abgelehnt (Code ERR_CONNECTION_REFUSED)',
+    'Adressprüfung: http://nur-http.jellyfin.test – Zeitüberschreitung (Code ERR_CONNECTION_TIMED_OUT)',
+    'Adressprüfung: http://nur-http.jellyfin.test:8096 – Verbindung abgelehnt (Code ERR_CONNECTION_REFUSED)'
+  ]);
+  // Gefunden: auch das steht im Protokoll
+  const found = [];
+  const ok = (url) => (url.startsWith('https:') ? Promise.reject(netError('ERR_CONNECTION_REFUSED')) : Promise.resolve(new Response(JSON.stringify({ Id: 'srv', ServerName: 'Zuhause' }), { status: 200 })));
+  const r = await probeServer('gefunden.jellyfin.test', ok, { log: (l) => found.push(l) });
+  assert.equal(r.url, 'http://gefunden.jellyfin.test');
+  assert.equal(found.at(-1), 'Adressprüfung: Jellyfin unter http://gefunden.jellyfin.test');
+  // Rangfolge: Antwort ohne Jellyfin vor Name, Frist und Netz, vor sicherer Verbindung, vor Ablehnung
+  const rank = (e) => probeReason(e).rank;
+  assert.ok(rank(new JellyfinError('Server antwortet mit 404', { status: 404 })) > rank(netError('ERR_NAME_NOT_RESOLVED')));
+  assert.ok(rank(netError('ERR_NAME_NOT_RESOLVED')) > rank(netError('ERR_CERT_AUTHORITY_INVALID')));
+  assert.ok(rank(Object.assign(new Error('x'), { name: 'AbortError' })) > rank(netError('ERR_CONNECTION_REFUSED')));
+  assert.ok(rank(netError('ERR_INTERNET_DISCONNECTED')) > rank(netError('ERR_CONNECTION_REFUSED')));
+  assert.ok(rank(netError('ERR_SSL_PROTOCOL_ERROR')) > rank(netError('ERR_CONNECTION_RESET')));
+  // Node-Codes (fetch von Node, Tests) werden ebenso erkannt
+  assert.equal(probeReason(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } })).text, 'Verbindung abgelehnt');
+  assert.equal(probeReason(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })).text, 'Name des Servers unbekannt');
+  // Im Protokoll nie Benutzer, Kennwort, Abfrage oder Anker
+  assert.equal(tracedUrl('https://ich:geheim@jellyfin.example.org:8920/jellyfin?api_key=abc#x'), 'https://jellyfin.example.org:8920/jellyfin');
+});
+
 test('Anmeldung: falsches Passwort -> 401, richtiges -> Token', async () => {
   const c = new JellyfinClient({ baseUrl: base, deviceId: 'dev-test' });
   await assert.rejects(() => c.authenticateByName('demo', 'falsch'), (e) => e.status === 401);

@@ -147,6 +147,8 @@ export function handoffOffer(page) {
     // Abfragen ruht
     const visible = !!first && !destroyed && active && (running || takingOver) && !playing() && !document.documentElement.classList.contains('covered');
     page.classList.toggle('has-handoff', visible);
+    // Fuer die Hinweis-Kapsel an derselben Stelle (notice-capsule.js): solange das Angebot steht, weicht "Verbunden über …"
+    document.documentElement.toggleAttribute('data-handoff', visible);
     if (!visible) {
       setOpen(false);
       if (shown) {
@@ -357,6 +359,7 @@ export function handoffOffer(page) {
       el.remove();
       scrim.remove();
       page.classList.remove('has-handoff');
+      document.documentElement.removeAttribute('data-handoff');
     }
   };
 }

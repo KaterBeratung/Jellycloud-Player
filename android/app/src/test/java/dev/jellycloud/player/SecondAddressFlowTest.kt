@@ -2,7 +2,10 @@ package dev.jellycloud.player
 
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -12,9 +15,11 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.SeerrError
+import dev.jellycloud.player.ui.shell.ADDRESS_NOTICE_MS
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,9 +77,27 @@ class SecondAddressFlowTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
     private fun used() = model().client.value?.baseUrl
-    private fun openProfileEditor() {
+    /** Was die Kapsel "Verbunden über …" gerade sagt (fuer die Bedienungshilfen, ohne Umbruchstellen); null ohne Kapsel. */
+    private fun notice(): String? = screen.onAllNodes(hasTestTag("addressNotice")).fetchSemanticsNodes().firstOrNull()
+        ?.config?.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+
+    /**
+     * Wartet Bild fuer Bild auf `ok`, bei angehaltener Uhr der Oberflaeche (vorher `mainClock.autoAdvance = false`): sonst liessen die Animationen einer
+     * neu ladenden Startseite die vier Sekunden des Hinweises verstreichen, bevor der Test hinsieht.
+     */
+    private fun frames(what: String, ms: Long = 20_000, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!ok()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("$what: Kapsel ${notice()}, bereit ${model().addressNotice.value}, " +
+                "faellig ${model().addressNoticeDue.value}, Fortsetzen ${model().handoff.capsuleShown.value}, Player ${PlaybackHost.open.value}, Adresse ${used()}")
+            screen.mainClock.advanceTimeByFrame()
+            Thread.sleep(5)
+        }
+    }
+    private fun openProfileEditor(inMenu: () -> Unit = {}) {
         screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
         waitText("Einstellungen")
+        inMenu()
         screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
         waitText("Erscheinungsbild")
         screen.onNode(hasText("demo") and hasClickAction()).performClick()
@@ -106,25 +129,52 @@ class SecondAddressFlowTest {
         assertTrue(has(host))
         shot("zweite-adresse-profil")
 
-        // Ausfall der internen Adresse: die App wechselt zur externen, die Seiten bauen neu auf, die Adresse ist fuer den naechsten Start gemerkt
+        // Pruefung wie bei Start und Profilwechsel (mit Ansage): die Kapsel nennt die benutzte Adresse, auch ohne Wechsel; nach 4 s geht sie
+        screen.mainClock.autoAdvance = false
+        screen.runOnUiThread { model().checkAddress(announce = true) }
+        frames("Hinweis intern") { notice() == "Verbunden über $host (intern)" }
+        assertEquals(false, model().addressNoticeDue.value)
+        screen.mainClock.advanceTimeBy(ADDRESS_NOTICE_MS - 1_000)
+        assertEquals("nach 3 s noch da", "Verbunden über $host (intern)", notice())
+        screen.mainClock.advanceTimeBy(2_000)
+        frames("Hinweis geht nach 4 s", 5_000) { notice() == null }
+
+        // Ausfall der internen Adresse: die App wechselt zur externen, die Seiten bauen neu auf, die Adresse ist fuer den naechsten Start gemerkt.
+        // Apple 115.9: der Wechsel nennt die Adresse unten in der Kapsel und steht im Verbindungsprotokoll (ohne Zugangsdaten)
         val epoch = model().accountEpoch.value
         debug("/__debug/down?host=$host")
         screen.runOnUiThread { model().checkAddress() }
-        screen.waitUntil(15_000) { used() == alt }
+        frames("Hinweis extern") { notice()?.contains("(extern)") == true }
+        assertEquals(alt, used())
+        assertEquals("Verbunden über ${alt.removePrefix("http://")} (extern)", notice())
+        shot("zweite-adresse-hinweis")
+        screen.mainClock.autoAdvance = true
         assertEquals(epoch + 1, model().accountEpoch.value)
         // Gelesen ueber das Modell selbst (dieselben Einstellungen wie beim naechsten Start): ueber den Kontext der Activity sah der Test im vollen
         // Lauf (Robolectric, nach anderen Tests) leere Einstellungen, obwohl das Modell die Adresse gemerkt hatte
         assertEquals(alt, model().rememberedAddress(account.id))
-        openProfileEditor()
+        model().connectionLog.flush()
+        val logText = model().connectionLog.file!!.readText()
+        assertTrue(logText, logText.contains("Jellyfin: Adresse gewechselt auf $alt (die bisherige antwortet nicht)"))
+        // Profilmenue und Einstellungen nennen die benutzte Adresse
+        openProfileEditor(inMenu = {
+            assertTrue(has("Aktiv · $alt"))
+            shot("zweite-adresse-profilmenue")
+        })
         waitText("localhost")
         shot("zweite-adresse-ausfall")
 
-        // Die interne ist wieder da: still zurueck (kein Neuaufbau)
+        // Die interne ist wieder da: still zurueck (kein Neuaufbau); der Hinweis nennt sie
+        screen.mainClock.autoAdvance = false
         debug("/__debug/down?host=$host&on=0")
         screen.runOnUiThread { model().checkAddress() }
-        screen.waitUntil(15_000) { used() == mock }
+        frames("Hinweis zurueck") { notice() == "Verbunden über $host (intern)" }
+        screen.mainClock.autoAdvance = true
+        assertEquals(mock, used())
         assertEquals(epoch + 1, model().accountEpoch.value)
         assertEquals(mock, model().rememberedAddress(account.id))
+        model().connectionLog.flush()
+        assertTrue(model().connectionLog.file!!.readText().contains("Jellyfin: Adresse gewechselt auf $mock (Adresse des Profils wieder erreichbar)"))
 
         // Entfernt, waehrend sie benutzt wird: zurueck auf die interne
         debug("/__debug/down?host=$host")

@@ -48,9 +48,11 @@ import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.Accent
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Bitrate
+import dev.jellycloud.player.core.ConnectionLog
 import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeerrState
+import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -81,13 +83,18 @@ fun AccountSettingsPage() {
     val theme = LocalTheme.current
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
+    val client by model.client.collectAsState()
     var confirmSignOut by remember { mutableStateOf(false) }
     SettingsScaffold(stringResource(R.string.account)) {
         SectionTitle(stringResource(R.string.profiles))
         SettingsGroup {
             saved.forEachIndexed { i, a ->
                 if (i > 0) RowDivider()
-                SettingsRow(a.displayName, subtitle = a.serverName + (if (a.id == active?.id) " · " + stringResource(R.string.active) else ""), leading = { Avatar(a, 34.dp) }) {
+                // Server und Adresse (Apple 115.9: beim aktiven Profil die, ueber die die App gerade verbunden ist), eine lange kuerzt in der Mitte
+                val on = a.id == active?.id
+                val address = if (on) ServerAddresses.shown(client?.baseUrl, a.url, a.alternateUrl) else a.url
+                SettingsRow(a.displayName, subtitle = "${a.serverName} · $address" + (if (on) " · " + stringResource(R.string.active) else ""),
+                    leading = { Avatar(a, 34.dp) }, subtitleMiddle = true) {
                     nav.push(Page.ProfileEdit(a.id))
                 }
             }
@@ -307,12 +314,26 @@ private fun InfoSettingsContent() {
     val prefs by model.prefs.collectAsState()
     var imageBytes by remember { mutableStateOf<Long?>(null) }
     var hasLog by remember { mutableStateOf(false) }
-    // Abgelaufene Protokolle fallen beim Oeffnen der Seite und beim Aendern der Frist weg (PlaybackLog.prune), danach gilt, was noch da ist
+    var hasConnectionLog by remember { mutableStateOf(false) }
+    // Abgelaufene Protokolle fallen beim Oeffnen der Seite und beim Aendern der Frist weg (PlaybackLog.prune, ConnectionLog.prune), danach gilt, was
+    // noch da ist
     LaunchedEffect(prefs.logRetentionDays) {
         withContext(Dispatchers.IO) {
             imageBytes = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull()
             model.playbackLog.prune(prefs.logRetentionDays)
             hasLog = model.playbackLog.file?.exists() == true
+            model.connectionLog.prune(prefs.logRetentionDays)
+            model.connectionLog.flush()
+            hasConnectionLog = model.connectionLog.file?.exists() == true
+        }
+    }
+    // Teilt ein Protokoll als Text (Mail, Nachricht); bei Verbindungen auch die vorige Datei, damit ein eben begonnenes nicht allein steht
+    fun share(subject: Int, read: () -> String?) {
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching(read).getOrNull() }?.takeIf { it.isNotBlank() } ?: return@launch
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, context.getString(subject)).putExtra(Intent.EXTRA_TEXT, text)
+            runCatching { context.startActivity(Intent.createChooser(send, context.getString(subject))) }
         }
     }
     SettingsScaffold("Info") {
@@ -334,15 +355,20 @@ private fun InfoSettingsContent() {
         SectionTitle("Updates")
         UpdateSection()
 
-        SectionTitle(stringResource(R.string.playback_log))
+        SectionTitle(stringResource(R.string.logs))
         SettingsGroup {
             SettingsRow(stringResource(R.string.log_share), subtitle = if (hasLog) stringResource(R.string.log_last) else stringResource(R.string.log_none), icon = JcIcons.External,
-                onClick = if (!hasLog) null else ({
-                    scope.launch {
-                        val text = withContext(Dispatchers.IO) { runCatching { model.playbackLog.file?.readText() }.getOrNull() } ?: return@launch
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.log_share_subject)).putExtra(Intent.EXTRA_TEXT, text)
-                        runCatching { context.startActivity(Intent.createChooser(send, context.getString(R.string.log_share))) }
+                onClick = if (!hasLog) null else ({ share(R.string.log_share_subject) { model.playbackLog.file?.readText() } }))
+            PlainDivider()
+            // Verbindungsprotokoll (Apple 115.9, E4): jede versuchte Adresse mit Grund und jeder Wechsel der Adresse
+            SettingsRow(stringResource(R.string.connection_log_share),
+                subtitle = stringResource(if (hasConnectionLog) R.string.connection_log_some else R.string.connection_log_none), icon = JcIcons.External,
+                onClick = if (!hasConnectionLog) null else ({
+                    share(R.string.connection_log_subject) {
+                        model.connectionLog.flush()
+                        val dir = model.connectionLog.file?.parentFile
+                        listOfNotNull(dir?.let { java.io.File(it, ConnectionLog.PREVIOUS) }, model.connectionLog.file)
+                            .filter { it.exists() }.joinToString("") { it.readText() }
                     }
                 }))
             PlainDivider()
@@ -401,7 +427,7 @@ fun AdminSettingsPage() {
         SettingsGroup {
             InfoRow("Server", account?.serverName ?: "–")
             PlainDivider()
-            InfoRow(stringResource(R.string.address), client?.baseUrl ?: "–")
+            InfoRow(stringResource(R.string.address), client?.baseUrl ?: "–", middle = true)
             PlainDivider()
             InfoRow(stringResource(R.string.account), (account?.userName ?: "–") + " · Administrator")
         }
@@ -410,7 +436,7 @@ fun AdminSettingsPage() {
         SettingsGroup {
             val saved = account?.seerr
             if (saved == null) InfoRow(stringResource(R.string.status), stringResource(R.string.not_connected)) else {
-                InfoRow(stringResource(R.string.address), model.seerr.client.collectAsState().value?.baseUrl ?: saved.url) // die gerade benutzte (zweite Adresse)
+                InfoRow(stringResource(R.string.address), model.seerr.client.collectAsState().value?.baseUrl ?: saved.url, middle = true) // die gerade benutzte (zweite Adresse)
                 PlainDivider()
                 InfoRow(stringResource(R.string.account), seerrUser?.let { stringResource(R.string.seerr_account_id, it.displayName, it.id.toString()) } ?: "–")
                 PlainDivider()
@@ -446,6 +472,9 @@ private fun rights(perms: Long): String {
 fun AccountHeader(onClick: () -> Unit) {
     val model = LocalAppModel.current
     val active by model.account.collectAsState()
-    SettingsRow(active?.displayName ?: stringResource(R.string.account), subtitle = active?.let { "${it.serverName} · ${it.url}" } ?: stringResource(R.string.not_signed_in),
-        leading = { Avatar(active, 34.dp) }, onClick = onClick)
+    val client by model.client.collectAsState()
+    // Die Adresse, ueber die die App gerade verbunden ist (Apple 115.9), eine lange kuerzt in der Mitte
+    SettingsRow(active?.displayName ?: stringResource(R.string.account),
+        subtitle = active?.let { "${it.serverName} · ${ServerAddresses.shown(client?.baseUrl, it.url, it.alternateUrl)}" } ?: stringResource(R.string.not_signed_in),
+        leading = { Avatar(active, 34.dp) }, subtitleMiddle = true, onClick = onClick)
 }

@@ -114,6 +114,8 @@ fun SettingsRow(
     danger: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** Die Unterzeile nennt eine Adresse: eine Zeile, zu lang in der Mitte gekuerzt (`RowText`). */
+    subtitleMiddle: Boolean = false,
     onClick: (() -> Unit)?,
 ) {
     val theme = LocalTheme.current
@@ -125,7 +127,7 @@ fun SettingsRow(
                 icon != null -> Icon(icon, null, tint = LocalRowInk.current ?: color ?: theme.muted, modifier = Modifier.size(24.dp))
             }
         }
-        RowText(title, subtitle, Modifier.weight(1f), titleColor = color)
+        RowText(title, subtitle, Modifier.weight(1f), titleColor = color, summaryMiddle = subtitleMiddle)
         trailing?.invoke()
     }
 }

@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, setLocale, getLocale } from '../i18n.js';
 import { state, updateSettings, activeServer } from '../state.js';
 import { applyAppearance, THEMES, SWATCHES, DEFAULT_ACCENT, isHexColor } from '../theme.js';
-import { openMenu, segmented, slider, toast, toggle, confirmDialog } from '../ui.js';
+import { openMenu, segmented, slider, toast, toggle, confirmDialog, middleText } from '../ui.js';
 import { glowSection } from './glow-settings.js';
 import { debounce, langName, fmtSize } from '../utils.js';
 import { trailerTier } from '../trailer.js';
@@ -1150,17 +1150,34 @@ export function settingsView({ section, query: q }) {
     cleanups.push(() => document.removeEventListener('connection-state', paintConn));
 
     const full = state.servers.length >= (state.maxProfiles ?? 4);
+    // Beim aktiven Profil die Adresse, ueber die die App gerade verbunden ist, wie im Profilmenue (Apple 115.9); eine lange kuerzt in der Mitte
+    const shownUrl = (s) => (s.id === state.activeServerId ? window.JCServerAddresses.shown(state.connectedUrl, s.url, s.alternateUrl) : s.url);
+    const rowSub = (s) => middleText(`${s.name || s.url} · ${shownUrl(s)}`);
+    let activeSub = null;
     const rows = state.servers.map((s) => {
       const on = s.id === state.activeServerId;
+      const sub = rowSub(s);
+      if (on) activeSub = sub;
       return linkRow({
         ico: on ? 'check-circle-fill' : 'person-circle',
         label: displayName(s),
-        sub: `${s.name || s.url} · ${s.url}`,
+        sub,
         trail: on ? h('span', { class: 'link-row-tag' }, t('set.active')) : null,
         href: `#/settings/account?profile=${encodeURIComponent(s.id)}`,
         cls: on ? 'on' : ''
       });
     });
+    const addressValue = h('span', null, active ? middleText(shownUrl(active)) : '—');
+    // Wechselt die App die Adresse, waehrend die Seite offen ist: Zeile "Adresse" und Profilzeile nennen die neue
+    const onAddress = () => {
+      if (!active || active.id !== state.activeServerId) return;
+      addressValue.replaceChildren(middleText(shownUrl(active)));
+      const next = rowSub(active);
+      activeSub?.replaceWith(next);
+      activeSub = next;
+    };
+    document.addEventListener('address-changed', onAddress);
+    cleanups.push(() => document.removeEventListener('address-changed', onAddress));
     // Voll (vier Profile): der Hinweis gleich hier, statt erst nach der Anmeldung (die der Server dann wieder abmelden muesste)
     const add = linkRow({ ico: 'plus', label: t('acct.add'), chevron: false, onclick: () => (full ? toast(t('login.profileLimit', { n: state.maxProfiles ?? 4 }), { type: 'error' }) : document.dispatchEvent(new CustomEvent('add-server'))) });
     const out = linkRow({
@@ -1186,7 +1203,7 @@ export function settingsView({ section, query: q }) {
         infoRow(t('acct.server'), active?.name || '—'),
         infoRow(t('acct.user'), active?.userName ?? '—'),
         // Mit zweiter Adresse: die gerade benutzte (wie die Apple-App)
-        infoRow(t('acct.address'), (active?.alternateUrl && state.connectedUrl) || active?.url || '—', { small: true }),
+        infoRow(t('acct.address'), addressValue, { small: true }),
         infoRow(t('acct.connection'), conn)
       ),
       h('div', { class: 'settings-block' }, h('h3', { class: 'group-title' }, t('acct.profiles')), h('div', { class: 'settings-group' }, rows, add), foot(t(full ? 'acct.profilesFootFull' : 'acct.profilesFoot', { n: state.maxProfiles ?? 4 }))),
@@ -1229,7 +1246,7 @@ export function settingsView({ section, query: q }) {
       // Mit zweiter Adresse: welche das aktive Profil gerade benutzt
       const s = current();
       via.hidden = !(s?.alternateUrl && id === state.activeServerId && state.connectedUrl);
-      viaValue.textContent = bareAddress(state.connectedUrl);
+      viaValue.replaceChildren(middleText(bareAddress(state.connectedUrl))); // eine lange Adresse kuerzt in der Mitte (115.9)
     };
     // Eingabetaste: ins naechste Feld, im letzten speichern (wie die Apple-App)
     const fields = [name, addr, alt];

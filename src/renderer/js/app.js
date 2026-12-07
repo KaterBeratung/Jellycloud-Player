@@ -4,7 +4,7 @@ import { state, refreshState, activeServer, updateSettings } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, start, refresh, navigate, invalidate } from './router.js';
-import { toast, closeMenu, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal } from './ui.js';
+import { toast, closeMenu, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
 import { requestsView } from './views/requests.js';
 import { syncAmbient } from './ambient.js';
@@ -27,6 +27,7 @@ import { playSplash, splashActive, afterSplash, splashReady } from './splash.js'
 document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
+import { clearNotices } from './notice-capsule.js';
 import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
 import { nowPlayingButton } from './now-playing.js';
 import { itemStateChanged } from './actions.js';
@@ -53,6 +54,7 @@ const root = $('#app');
 let routerStarted = false;
 let splashStarted = false; // die Startanimation gibt es nur beim Start der App, nicht bei jedem Neuaufbau (erneute Anmeldung, Sprache, Neu laden)
 let booting = false; // boot prueft gerade die Verbindung (ein Wechsel der Adresse baut dann nichts neu auf, die Seite entsteht ohnehin erst danach)
+let shownProfile = null; // Profil, dessen Oberflaeche zuletzt aufgebaut wurde: ein anderes ist ein Start oder Profilwechsel ("Verbunden über …")
 let currentLogin = null;
 
 const Nav = window.JCNav; // die fuenf Reiter (src/shared/nav.js), die einzige Stelle dafuer
@@ -125,7 +127,9 @@ function openProfileMenu(anchor) {
     { header: true, label: t('acct.profiles') },
     ...state.servers.map((s) => {
       const on = s.id === state.activeServerId;
-      return { id: 'profile', profile: s.id, label: s.label || s.userName, sub: on ? `${t('set.active')} · ${s.url}` : s.url, selected: on };
+      // Beim aktiven die Adresse, ueber die die App gerade verbunden ist (Apple 115.9); eine lange kuerzt in der Mitte
+      const address = on ? window.JCServerAddresses.shown(state.connectedUrl, s.url, s.alternateUrl) : s.url;
+      return { id: 'profile', profile: s.id, label: s.label || s.userName, sub: middleText(on ? `${t('set.active')} · ${address}` : address), selected: on };
     }),
     { separator: true },
     ...(state.seerr && notices.active ? [{ id: 'notifications', label: t('notify.title'), sub: notices.notice ? t('notify.newCount', { n: notices.notice }) : '', icon: 'bell' }] : []),
@@ -138,6 +142,7 @@ function openProfileMenu(anchor) {
   openMenu(anchor, entries, {
     align: 'right',
     minWidth: 280,
+    maxWidth: 360,
     maxHeight: 640,
     columns: false,
     onPick: async (e) => {
@@ -336,6 +341,7 @@ function buildShell() {
 
 async function boot() {
   closeMenu();
+  clearNotices(); // ein Hinweis unten spricht vom vorigen Stand (Profil, Sprache)
   try {
     await refreshState();
   } catch (e) {
@@ -356,10 +362,12 @@ async function boot() {
     // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf). Mit zweiter Adresse erst die Pruefung: sie
     // legt die Verbindung auf die Adresse, die antwortet, und erst dann kommen die Bibliotheken (sonst warteten sie auf eine Adresse, die hier nicht geht)
     booting = true;
+    // "Verbunden über …" beim Start der App und nach einem Profilwechsel (Apple 115.9), nicht beim Neuaufbau desselben Profils (Sprache, Neu laden)
+    const announce = state.activeServerId !== shownProfile;
     if (activeServer()?.alternateUrl) {
-      conn = await runConnectionCheck({ quiet: true });
+      conn = await runConnectionCheck({ quiet: true, announce });
       state.views = await api.getViews();
-    } else [state.views, conn] = await Promise.all([api.getViews(), runConnectionCheck({ quiet: true })]);
+    } else [state.views, conn] = await Promise.all([api.getViews(), runConnectionCheck({ quiet: true, announce })]);
   } catch (e) {
     // Nur eine abgelaufene Anmeldung fuehrt zur Anmeldung; ein Netz- oder Serverfehler zeigt den Zustand mit "Erneut versuchen" und loescht nichts
     if (e.status === 401) return showLogin({ message: t('toast.sessionExpired') });
@@ -369,6 +377,7 @@ async function boot() {
   }
   if (conn.jellyfin.state === 'unauthorized') return showLogin({ message: t('toast.sessionExpired') });
   state.isAdmin = !!conn.jellyfin.isAdmin;
+  shownProfile = state.activeServerId;
   buildShell();
   readNotices(); // Punkt am Profilsymbol gleich mit dem gemerkten Stand; der Abgleich folgt, sobald Seerr bestaetigt ist
   if (state.justUpdated && !announcedUpdate) {

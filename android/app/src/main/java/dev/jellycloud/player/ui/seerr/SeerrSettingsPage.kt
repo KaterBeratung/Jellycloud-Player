@@ -219,7 +219,7 @@ fun SeerrSettingsPage() {
                         val used = seerrClient?.baseUrl
                         if (saved.alternateUrl != null && used != null) {
                             RowDivider()
-                            SettingsRow(stringResource(R.string.connected_via), subtitle = used, icon = JcIcons.Server, onClick = null)
+                            SettingsRow(stringResource(R.string.connected_via), subtitle = used, icon = JcIcons.Server, subtitleMiddle = true, onClick = null)
                         }
                         RowDivider()
                         SettingsRow(stringResource(R.string.sign_in_section), subtitle = stringResource(R.string.jellyfin_account_named, saved.userName), icon = JcIcons.User, onClick = null)

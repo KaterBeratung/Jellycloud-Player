@@ -108,7 +108,7 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
             // Mit zweiter Adresse: welche das aktive Profil gerade benutzt
             val used = client?.baseUrl
             if (isActive && account.alternateUrl != null && used != null) {
-                InfoRow(stringResource(R.string.connected_via), ServerAddress.display(used))
+                InfoRow(stringResource(R.string.connected_via), ServerAddress.display(used), middle = true) // lang: in der Mitte gekuerzt (115.9)
                 RowDivider()
             }
             InfoRow("Server", account.serverName)

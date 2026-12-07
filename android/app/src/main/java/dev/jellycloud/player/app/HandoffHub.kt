@@ -29,6 +29,8 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
     /** Eine Uebernahme laeuft (die Kapsel zeigt den Kreisel, nimmt nichts an). */
     private val _takingOver = MutableStateFlow(false)
     val takingOver: StateFlow<Boolean> = _takingOver.asStateFlow()
+    /** Die Kapsel "Auf diesem Gerät fortsetzen" steht gerade im Bild (`HandoffCapsule`): der Hinweis "Verbunden über …" entfaellt bzw. weicht. */
+    val capsuleShown = MutableStateFlow(false)
 
     /** Zaehlt Wechsel (Profil, Ende der Abfrage): eine aeltere Antwort zaehlt nicht mehr. */
     private var generation = 0

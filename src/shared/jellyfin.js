@@ -93,14 +93,49 @@ async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 20000) {
   }
 }
 
-/** Findet einen erreichbaren Jellyfin-Server und liefert die oeffentlichen Infos. */
-async function probeServer(input, fetchImpl = globalThis.fetch) {
-  let lastErr = null;
-  let answered = false; // unter einer der Adressen hat etwas geantwortet (auch etwas, das kein Jellyfin ist): dann ist es kein Netzfehler
+/**
+ * Grund eines gescheiterten Versuchs der Adresspruefung und wie viel er ueber den Server sagt (Apple JellyfinClient.meaning, Build 115.9):
+ * 3 er antwortete, ist aber kein Jellyfin; 2 Name unbekannt, Frist, kein Netz und Uebriges (gilt fuer die ganze Adresse); 1 die sichere Verbindung
+ * scheiterte (betrifft nur https); 0 abgelehnt oder abgebrochen (an diesem Port lauscht nichts, unter anderem Schema oder Port kann der Server laufen).
+ * code: der Fehlercode des Netzes (Chromium "ERR_…", Node "E…"), fuer das Protokoll; der Text allein sagt nicht immer, was geschah.
+ * @returns {{rank:number, code:string, text:string}}
+ */
+function probeReason(e) {
+  if (e instanceof JellyfinError) return { rank: 3, code: e.status ? String(e.status) : '', text: e.message };
+  const raw = `${e?.cause?.code ?? e?.code ?? ''} ${e?.message ?? ''}`;
+  const code = (raw.match(/\b(ERR_[A-Z0-9_]+)/) ?? raw.match(/\b(E[A-Z]{4,}|UND_ERR_[A-Z_]+|CERT_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_[A-Z_]+)\b/))?.[1] ?? '';
+  if (e?.name === 'AbortError' || /TIMED_OUT|ETIMEDOUT|CONNECT_TIMEOUT/.test(code)) return { rank: 2, code: code || 'TIMEOUT', text: 'Zeitüberschreitung' };
+  if (/NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ENOTFOUND|EAI_AGAIN/.test(code)) return { rank: 2, code, text: 'Name des Servers unbekannt' };
+  if (/INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|NETWORK_CHANGED|NETWORK_ACCESS_DENIED|ENETUNREACH|EHOSTUNREACH/.test(code)) return { rank: 2, code, text: 'Netz nicht erreichbar' };
+  if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_|EPROTO/.test(code)) return { rank: 1, code, text: 'Sichere Verbindung gescheitert' };
+  if (/CONNECTION_REFUSED|ECONNREFUSED|CONNECTION_RESET|ECONNRESET|CONNECTION_CLOSED|CONNECTION_ABORTED|EMPTY_RESPONSE|UND_ERR_SOCKET|EPIPE/.test(code)) {
+    return { rank: 0, code, text: 'Verbindung abgelehnt' };
+  }
+  return { rank: 2, code, text: String(e?.message || e || 'Netzwerkfehler') };
+}
+
+/** Die Adresse eines Versuchs fuer das Protokoll: Schema, Name, Port und Pfad; nie Benutzer, Kennwort, Abfrage oder Anker (Apple JellyfinClient.traced). */
+function tracedUrl(url) {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname}`;
+  } catch {
+    return '?';
+  }
+}
+
+/**
+ * Findet einen erreichbaren Jellyfin-Server und liefert die oeffentlichen Infos. Ohne Schema der Reihe nach https, http, http mit Port 8096. Im
+ * Fehlerfall nennt die Meldung den Grund, der am meisten sagt (probeReason; gleich viel: der zuerst gefundene, https vor http), nicht den letzten:
+ * Apple 115.9, eine Adresse ohne Schema, deren Server nur http spricht, meldete sonst die abgelehnte Verbindung von https. Jeder Versuch steht mit
+ * Adresse und Grund im Protokoll (log), ohne Zugangsdaten.
+ * @param {(line:string)=>void} [log]
+ */
+async function probeServer(input, fetchImpl = globalThis.fetch, { log = null } = {}) {
+  let best = null;
   for (const url of candidateUrls(input)) {
     try {
       const res = await fetchWithTimeout(fetchImpl, `${url}/System/Info/Public`, { headers: { Accept: 'application/json' } }, 6000);
-      answered = true;
       if (!res.ok) throw new JellyfinError(`Server antwortet mit ${res.status}`, { status: res.status });
       let info = null;
       try {
@@ -109,14 +144,17 @@ async function probeServer(input, fetchImpl = globalThis.fetch) {
         /* kein JSON: kein Jellyfin */
       }
       if (!info || !info.Id) throw new JellyfinError('Das ist kein Jellyfin-Server');
+      log?.(`Adressprüfung: Jellyfin unter ${tracedUrl(url)}`);
       return { url, info };
     } catch (e) {
-      lastErr = e;
+      const reason = probeReason(e);
+      log?.(`Adressprüfung: ${tracedUrl(url)} – ${reason.text}${reason.code ? ` (Code ${reason.code})` : ''}`);
+      if (!best || reason.rank > best.rank) best = reason;
     }
   }
-  const timedOut = !answered && !!lastErr && lastErr.name === 'AbortError';
-  throw new JellyfinError(timedOut ? 'Zeitueberschreitung beim Verbinden' : `Server nicht erreichbar${lastErr ? `: ${lastErr.message}` : ''}`, {
-    code: answered ? null : timedOut ? 'TIMEOUT' : 'OFFLINE'
+  const answered = best?.rank === 3; // etwas hat geantwortet (auch etwas, das kein Jellyfin ist): dann ist es kein Netzfehler
+  throw new JellyfinError(`Server nicht erreichbar${best ? `: ${best.text}` : ''}`, {
+    code: answered ? null : best?.text === 'Zeitüberschreitung' ? 'TIMEOUT' : 'OFFLINE'
   });
 }
 
@@ -859,6 +897,8 @@ return {
   normalizeServerUrl,
   candidateUrls,
   probeServer,
+  probeReason,
+  tracedUrl,
   ticksToSeconds,
   secondsToTicks,
   withoutAccessToken,

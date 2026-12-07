@@ -447,9 +447,10 @@ export function closeMenu() {
  * next: der Eintrag fuehrt in ein Untermenue (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
  * schliesst es dann auch auf dem Anker. Ein Seitenwechsel und das Mausrad ausserhalb des Menues schliessen jedes Menue (es bliebe sonst ohne seinen Anker stehen).
- * @param {{id?:any,label?:string,sub?:string,selected?:boolean,header?:boolean,separator?:boolean,disabled?:boolean,icon?:string,danger?:boolean}[]} entries
+ * maxWidth: breiter wird das Menue nicht (Profilmenue: eine lange Adresse kuerzt dann in der Mitte, middleText).
+ * @param {{id?:any,label?:string,sub?:string|Node,selected?:boolean,header?:boolean,separator?:boolean,disabled?:boolean,icon?:string,danger?:boolean}[]} entries
  */
-export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 200, maxHeight = 360, columns = true, at = null } = {}) {
+export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 200, maxWidth = 0, maxHeight = 360, columns = true, at = null } = {}) {
   closeMenu();
   const el = h('div', { class: 'menu', role: 'menu' });
   let active = -1;
@@ -492,6 +493,7 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   }
   document.body.append(el);
   el.style.minWidth = `${Math.max(minWidth, at ? 0 : anchor.getBoundingClientRect().width)}px`;
+  if (maxWidth) el.style.maxWidth = `${Math.max(maxWidth, minWidth)}px`;
   el.style.maxHeight = `${Math.min(maxHeight, innerHeight - 40)}px`;
   const place = () => {
     const mw = el.offsetWidth;
@@ -572,6 +574,40 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   return el;
 }
 
+// ---------- Text in der Mitte gekuerzt ----------
+
+/** So viele Zeichen am Ende bleiben einer gekuerzten Zeile hoechstens (Port und Ende der Domain), der Rest kuerzt davor. */
+const MIDDLE_TAIL = 24;
+
+/**
+ * Eine Zeile, die zu lang ist, kuerzt in der Mitte statt am Ende (Apple truncationMode(.middle), 115.9): Anfang und Ende einer Adresse bleiben lesbar
+ * ("https://jellyfin-wohnz…example.org:8920"). Zwei Teile nebeneinander in einer Zeile: der vordere hat hoechstens die Breite der Zeile ohne den
+ * hinteren (--tail, einmal gemessen) und kuerzt mit "…", der hintere (hoechstens MIDDLE_TAIL Zeichen) bleibt ganz. Passt alles, steht der Text
+ * unveraendert da. Gekuerzt wird nur im Bild: im Dokument steht der ganze Text am Stueck (Bildschirmleser, Kopieren; beide Teile sind inline), dazu im
+ * Tooltip. Die Breite haengt nur am Platz der Zeile: kein Beobachter, kein Nachrechnen beim Groessenwechsel.
+ */
+export function middleText(text, cls = '') {
+  const s = String(text ?? '');
+  const n = Math.min(MIDDLE_TAIL, Math.floor(s.length / 2));
+  const tail = h('span', { class: 'mid-b' }, s.slice(s.length - n));
+  const el = h('span', { class: `mid-trunc${cls ? ` ${cls}` : ''}`, title: s }, h('span', { class: 'mid-a' }, s.slice(0, s.length - n)), tail);
+  measureTail(el, tail);
+  return el;
+}
+
+/** Breite des hinteren Teils, sobald die Zeile im Dokument steht (vor dem ersten Bild: requestAnimationFrame laeuft vor dem Zeichnen). */
+function measureTail(el, tail, tries = 0) {
+  requestAnimationFrame(() => {
+    if (!el.isConnected) {
+      if (tries < 20) measureTail(el, tail, tries + 1);
+      return;
+    }
+    // Genau, nicht aufgerundet: in einer Zelle, die so breit ist wie ihr Text (Werte rechts in den Einstellungen), kuerzte schon ein Bruchteil eines
+    // Pixels zu viel den vorderen Teil ("http://1… 0.0.1:8956", am Bild gesehen); den Rest an Rundung faengt das CSS ab (.mid-a, +0.25px)
+    el.style.setProperty('--tail', `${tail.getBoundingClientRect().width}px`);
+  });
+}
+
 // ---------- Toasts ----------
 
 export function toast(message, { type = 'info', action = null, duration = 4200 } = {}) {
@@ -597,11 +633,19 @@ export function toast(message, { type = 'info', action = null, duration = 4200 }
       )
     );
   }
+  let gone = false;
   const dismiss = () => {
+    if (gone) return;
+    gone = true;
     el.classList.remove('in');
-    setTimeout(() => el.remove(), 260);
+    setTimeout(() => {
+      el.remove();
+      document.dispatchEvent(new CustomEvent('toast-change', { detail: { shown: false } }));
+    }, 260);
   };
   host.append(el);
+  // Die Hinweis-Kapsel unten (notice-capsule.js) weicht einem neuen Toast und wartet, bis keiner mehr steht
+  document.dispatchEvent(new CustomEvent('toast-change', { detail: { shown: true } }));
   requestAnimationFrame(() => el.classList.add('in'));
   setTimeout(dismiss, duration);
   return dismiss;

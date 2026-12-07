@@ -132,6 +132,13 @@ object JcIcons {
     val Parts by lazy { icon("parts") { rect(3f, 6f, 18f, 12f, 2.4f); stroke("M9 6v12M15 6v12") } }
     val Trash by lazy { icon("trash") { stroke("M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5") } }
     val Logout by lazy { icon("logout") { stroke("M14 4.5h4.5A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5H14"); stroke("M10 8l-4 4 4 4M6 12h10") } }
+    // "Verbunden über …" (Apple 115.9: house.fill intern, globe extern), dieselben Pfade wie icons.js der Windows-App
+    val HouseFill by lazy {
+        icon("house-fill") {
+            fill("M12 3.2a1 1 0 0 1 .65.24l8.2 7a1 1 0 0 1-1.3 1.52l-.55-.47v8.01a1.5 1.5 0 0 1-1.5 1.5h-3v-5.2a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V21h-3A1.5 1.5 0 0 1 5 19.5v-8.01l-.55.47a1 1 0 1 1-1.3-1.52l8.2-7A1 1 0 0 1 12 3.2z")
+        }
+    }
+    val Globe by lazy { icon("globe") { circle(12f, 12f, 9f); stroke("M3 12h18M4.6 7.5h14.8M4.6 16.5h14.8"); stroke("M12 3a13.5 13.5 0 0 1 0 18a13.5 13.5 0 0 1 0-18z") } }
     val Link by lazy { icon("link") { stroke("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"); stroke("M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1") } }
     val Shield by lazy { icon("shield") { stroke("M12 3.2 5 6v5.6c0 4.4 3 8 7 9.4 4-1.4 7-5 7-9.4V6z"); stroke("m9 12 2.2 2.2L15.4 10") } }
     val Edit by lazy { icon("edit") { stroke("M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"); stroke("m14 7 3 3") } }

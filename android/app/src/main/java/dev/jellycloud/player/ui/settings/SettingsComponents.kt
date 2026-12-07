@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.FieldLabel
 import dev.jellycloud.player.design.JcSwitch
@@ -134,14 +135,22 @@ internal fun SettingsLine(modifier: Modifier = Modifier, twoLine: Boolean = fals
 
 private val TvRowShape = RoundedCornerShape(12.dp)
 
-/** Titel und Kurzbeschreibung einer Zeile in den Rollen der Listen von Android. */
+/**
+ * Titel und Kurzbeschreibung einer Zeile in den Rollen der Listen von Android. `summaryMiddle`: die Kurzbeschreibung nennt eine Adresse und steht auf
+ * einer Zeile, zu lang kuerzt sie in der Mitte (Apple 115.9: Anfang und Port bleiben lesbar).
+ */
 @Composable
-internal fun RowText(title: String, summary: String?, modifier: Modifier = Modifier, titleColor: Color? = null, emphasis: Boolean = false) {
+internal fun RowText(title: String, summary: String?, modifier: Modifier = Modifier, titleColor: Color? = null, emphasis: Boolean = false, summaryMiddle: Boolean = false) {
     val theme = LocalTheme.current
     val ink = LocalRowInk.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(title, style = if (emphasis) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = ink ?: titleColor ?: theme.text)
-        if (!summary.isNullOrEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = ink?.copy(alpha = 0.7f) ?: theme.muted)
+        if (!summary.isNullOrEmpty()) {
+            val style = MaterialTheme.typography.bodyMedium
+            val color = ink?.copy(alpha = 0.7f) ?: theme.muted
+            if (summaryMiddle) Text(summary, style = style, color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            else Text(summary, style = style, color = color)
+        }
     }
 }
 
@@ -248,8 +257,8 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, deta
 
 /** Reine Angabe: Titel, darunter der Wert (wie "Info zum Telefon" von Android). */
 @Composable
-fun InfoRow(title: String, value: String) {
-    SettingsLine(twoLine = true) { RowText(title, value, Modifier.weight(1f)) }
+fun InfoRow(title: String, value: String, middle: Boolean = false) {
+    SettingsLine(twoLine = true) { RowText(title, value, Modifier.weight(1f), summaryMiddle = middle) }
 }
 
 /** Fuge zwischen zwei Zeilen einer Gruppe (Android: schmaler Spalt in der Farbe der Seite statt einer Linie). */

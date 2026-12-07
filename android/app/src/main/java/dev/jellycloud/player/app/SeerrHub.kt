@@ -36,6 +36,8 @@ class SeerrHub(
     /** Unter welcher Adresse Seerr eines Profils zuletzt antwortete (zweite Adresse, `ServerAddresses`); null vergisst sie. */
     private val lastAddress: (String) -> String? = { null },
     private val rememberAddress: (String, String?) -> Unit = { _, _ -> },
+    /** Verbindungsprotokoll (Apple 115.9): jeder Wechsel zwischen den beiden Adressen, ohne Zugangsdaten. */
+    private val log: (String) -> Unit = {},
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
     data class Connection(val status: Status, val message: String? = null)
@@ -167,6 +169,7 @@ class SeerrHub(
         if (!reachable || mine != epoch || profile?.id != p.id || _client.value !== c) return false
         _client.value = trial
         rememberAddress(p.id, other)
+        log("Seerr: Adresse gewechselt auf ${JellyfinClient.traced(other)} (${if (failed) "die bisherige antwortet nicht" else "Adresse des Profils wieder erreichbar"})")
         if (failed) _requestsTick.value++
         return true
     }

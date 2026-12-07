@@ -13,6 +13,9 @@ const paths = {
   search: `<g ${S}><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></g>`,
   settings: `<g ${S}><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></g>`,
   home: `<g ${S}><path d="M3.5 11 12 3.8l8.5 7.2"/><path d="M5.5 9.8V20h4.2v-5.6h4.6V20h4.2V9.8"/></g>`,
+  // Hinweis "Verbunden über … (intern|extern)" (Apple 115.9: house.fill und globe)
+  'house-fill': `<path ${F} d="M12 3.2a1 1 0 0 1 .65.24l8.2 7a1 1 0 0 1-1.3 1.52l-.55-.47v8.01a1.5 1.5 0 0 1-1.5 1.5h-3v-5.2a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V21h-3A1.5 1.5 0 0 1 5 19.5v-8.01l-.55.47a1 1 0 1 1-1.3-1.52l8.2-7A1 1 0 0 1 12 3.2z"/>`,
+  globe: `<g ${S}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M4.6 7.5h14.8M4.6 16.5h14.8"/><path d="M12 3a13.5 13.5 0 0 1 0 18a13.5 13.5 0 0 1 0-18z"/></g>`,
   film: `<g ${S}><rect x="3.5" y="4" width="17" height="16" rx="2.4"/><path d="M8 4v16M16 4v16M3.5 9h4.5M3.5 15h4.5M16 9h4.5M16 15h4.5"/></g>`,
   tv: `<g ${S}><rect x="3" y="5" width="18" height="12.5" rx="2.4"/><path d="M8 21h8M12 17.5V21"/></g>`,
   folder: `<path ${S} d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>`,

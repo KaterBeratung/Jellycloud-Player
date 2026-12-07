@@ -73,7 +73,8 @@ module.exports = async (ctx) => {
   const up = logAt('socket:upgrade')[0];
   check('Waehrend der Wiedergabe: Steuerung angemeldet (SupportsMediaControl) und Steuerkanal /socket offen', upgraded && caps?.SupportsMediaControl === true && up?.path === '/socket', JSON.stringify({ caps: caps?.SupportsMediaControl, up }));
   const selfClient = (await sessionsNow()).find((s) => s.DeviceId === up?.deviceId)?.Client;
-  check('...das Token nur im Kopf, nie in der Adresse; Programmname "Jellycloud"', up?.authHeader === true && up?.tokenInUrl === false && selfClient === 'Jellycloud', JSON.stringify({ ...up, client: selfClient }));
+  // Programmname mit Plattform seit 1.2.45 (Apple Build 110: "Jellycloud macOS")
+  check('...das Token nur im Kopf, nie in der Adresse; Programmname "Jellycloud Windows"', up?.authHeader === true && up?.tokenInUrl === false && selfClient === 'Jellycloud Windows', JSON.stringify({ ...up, client: selfClient }));
   check('...auf die Forderung nach Lebenszeichen antwortet die App', await until(() => logAt('socket:KeepAlive').length > 0, 4000));
   const self = (await sessionsNow()).find((s) => s.DeviceId === up?.deviceId);
   check('Fuer andere Geraete steuerbar: die eigene Sitzung mit SupportsRemoteControl und dem laufenden Titel', self?.SupportsRemoteControl === true && self?.NowPlayingItem?.Id === movieA.Id, JSON.stringify(self));

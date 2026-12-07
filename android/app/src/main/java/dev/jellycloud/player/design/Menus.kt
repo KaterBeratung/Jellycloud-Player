@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 // Menues der App (Plan 8): auf Handy und Tablet das Menue von Material 3 am Knopf, auf dem Fernseher die Tafel am rechten Rand (`TvPanel`). Die Seiten
@@ -54,7 +55,8 @@ fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, mod
 
 /**
  * Eintrag eines Menues: Symbol (oder `leading`, etwa ein Profilbild) vorn, Titel, auf Wunsch eine Angabe darunter; `checked` mit Haken (die aktuelle
- * Wahl), `next` mit Pfeil (der Eintrag zeigt ein Untermenue), `danger` (Entfernen, Abmelden) in Rot.
+ * Wahl), `next` mit Pfeil (der Eintrag zeigt ein Untermenue), `danger` (Entfernen, Abmelden) in Rot. `detailMiddle`: die Angabe ist eine Adresse und
+ * kuerzt in der Mitte (Apple 115.9), sonst am Ende.
  */
 @Composable
 fun AppMenuItem(
@@ -67,9 +69,10 @@ fun AppMenuItem(
     enabled: Boolean = true,
     next: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    detailMiddle: Boolean = false,
 ) {
     if (LocalLayout.current.isTV) {
-        TvPanelItem(text, onClick, icon, detail, checked, danger, enabled, leading)
+        TvPanelItem(text, onClick, icon, detail, checked, danger, enabled, leading, detailMiddle = detailMiddle)
         return
     }
     val theme = LocalTheme.current
@@ -80,7 +83,8 @@ fun AppMenuItem(
         text = {
             Column {
                 Text(text)
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1)
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1,
+                    overflow = if (detailMiddle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
             }
         },
         onClick = onClick,

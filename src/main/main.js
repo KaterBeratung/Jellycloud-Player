@@ -7,6 +7,7 @@ const os = require('node:os');
 const dns = require('node:dns').promises;
 const { ConfigStore, notifyIo, DEFAULT_UPDATE_SOURCE } = require('./config');
 const { PlayerController } = require('./player');
+const { ConnectionLog } = require('./connection-log');
 const { AudioOutputProbe } = require('./audio-output');
 const { autostartSupported, setAutostart, syncAutostart, shouldStartMinimized } = require('./autostart');
 const { tmdbImageUrl } = require('./seerr');
@@ -42,6 +43,8 @@ let config;
 let backend;
 /** @type {PlayerController} */
 let player;
+/** @type {ConnectionLog} Verbindungsprotokoll (src/main/connection-log.js) */
+let connectionLog;
 const audioProbe = new AudioOutputProbe();
 let quitting = false;
 /** Wahr, sobald die IPC-Handler stehen. Vorher darf kein Fenster entstehen: die Oberflaeche bekaeme auf "state:get" keine Antwort und zeigt "Start fehlgeschlagen". */
@@ -478,12 +481,24 @@ function registerIpc() {
     return true;
   }));
 
-  // Wiedergabe-Protokoll (src/main/playback-log.js) im Explorer zeigen, damit man es weitergeben kann
+  // Protokolle im Explorer zeigen, damit man sie weitergeben kann: Wiedergabe (src/main/playback-log.js) und Verbindung (src/main/connection-log.js,
+  // seit 1.2.62); markiert ist das zuletzt geschriebene
   ipcMain.handle('app:playbackLog', wrap(async () => {
-    const file = path.join(app.getPath('userData'), 'logs', 'wiedergabe.log');
+    const dir = path.join(app.getPath('userData'), 'logs');
     player?.log.prune(); // abgelaufene Protokolle zeigt die App nicht mehr
-    if (!fs.existsSync(file)) throw new Error('Noch kein Wiedergabe-Protokoll: es entsteht mit der nächsten Wiedergabe.');
-    shell.showItemInFolder(file);
+    connectionLog?.prune();
+    const newest = ['wiedergabe.log', 'verbindung.log']
+      .map((name) => {
+        try {
+          return { file: path.join(dir, name), at: fs.statSync(path.join(dir, name)).mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.at - a.at)[0];
+    if (!newest) throw new Error('Noch kein Protokoll: es entsteht mit der nächsten Wiedergabe oder Verbindung.');
+    shell.showItemInFolder(newest.file);
     return true;
   }));
 
@@ -533,6 +548,8 @@ async function startUp() {
   Menu.setApplicationMenu(null);
   config = new ConfigStore(app.getPath('userData'), safeStorage);
   bestEffort('Autostart', () => syncAutostart(app, config.settings.general.autostart));
+  // Verbindungsprotokoll (Apple 115.9): Versuche der Adresspruefung mit Grund und Wechsel der Adresse; Frist wie das Wiedergabe-Protokoll
+  connectionLog = new ConnectionLog(path.join(app.getPath('userData'), 'logs'), { days: () => config.settings.general.logRetentionDays });
   backend = createBackend({
     config,
     fetch: netFetch,
@@ -556,9 +573,13 @@ async function startUp() {
         if (patch?.general && 'autostart' in patch.general) setAutostart(app, settings.general.autostart);
         if (patch?.discord || patch?.language) presence?.refresh();
       }
-      // Aufbewahrung der Protokolle: eine kuerzere Frist gilt sofort (src/main/playback-log.js)
-      if (patch === null || (patch?.general && 'logRetentionDays' in patch.general)) player?.log.prune();
+      // Aufbewahrung der Protokolle: eine kuerzere Frist gilt sofort (src/main/playback-log.js, src/main/connection-log.js)
+      if (patch === null || (patch?.general && 'logRetentionDays' in patch.general)) {
+        player?.log.prune();
+        connectionLog.prune();
+      }
     },
+    log: (line) => connectionLog.note(line),
     // Mitteilungen je Profil und Seerr-Server: Dateien unter userData\notifications; jede Aenderung geht als Zahl an die Oberflaeche (roter Punkt)
     notifyIo: notifyIo(path.join(app.getPath('userData'), 'notifications')),
     onNotifications: (summary) => {
@@ -638,7 +659,11 @@ async function startUp() {
     // Bild fuer „Laeuft gerade“ von Windows (Logo auf Schwarz, sonst Plakat; src/main/now-playing-art.js)
     nowPlayingArt: createNowPlayingArt({ loadImage, nativeImage, dir: path.join(app.getPath('userData'), 'now-playing') })
   });
-  setImmediate(() => player.log.prune()); // Protokolle jenseits der Aufbewahrungsfrist, nicht im Weg des Starts
+  // Protokolle jenseits der Aufbewahrungsfrist, nicht im Weg des Starts
+  setImmediate(() => {
+    player.log.prune();
+    connectionLog.prune();
+  });
   player.on('active', (on) => {
     mainWin?.webContents.send('player:active', on);
     // Steuerbar nur waehrend der Wiedergabe: Kanal und Anmeldung der Steuerung kommen und gehen mit dem Player

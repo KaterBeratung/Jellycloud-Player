@@ -11,6 +11,7 @@ import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.AuthResult
 import dev.jellycloud.player.core.BandwidthMeter
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.ConnectionLog
 import dev.jellycloud.player.core.HomeNetwork
 import dev.jellycloud.player.core.PlaybackLog
 import java.io.File
@@ -47,6 +48,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
 import dev.jellycloud.player.core.ServerAddresses
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 // Der Zustand der App (Vorlage: AppModel.swift der Apple-App): Phase (Start, abgemeldet, angemeldet), gemerkte Profile, aktive Verbindung,
@@ -65,6 +68,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
     /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
     val playbackLog = PlaybackLog(logDir(application), days = { settings.prefs.value.logRetentionDays })
+    /** Verbindungsprotokoll (logs/verbindung.log, Apple 115.9): Versuche der Adresspruefung mit Grund, Wechsel zwischen zwei Adressen. */
+    val connectionLog = ConnectionLog(logDir(application), days = { settings.prefs.value.logRetentionDays })
     /** Updates in der App (K19): Releases auf GitHub; Tests geben eine eigene Quelle oder keine. */
     val updater = AppUpdater(application, dev.jellycloud.player.BuildConfig.VERSION_NAME, updateApi ?: dev.jellycloud.player.core.AppUpdate.API,
         updateTrusted).also { AppUpdater.current = it }
@@ -152,7 +157,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
     }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) },
-        lastAddress = { lastAddress("lastSeerrAddress.$it") }, rememberAddress = { id, url -> rememberAddress("lastSeerrAddress.$id", url) })
+        lastAddress = { lastAddress("lastSeerrAddress.$it") }, rememberAddress = { id, url -> rememberAddress("lastSeerrAddress.$id", url) },
+        log = connectionLog::note)
 
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
@@ -172,7 +178,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     init {
         viewModelScope.launch { restore() }
         // Protokolle jenseits der Aufbewahrungsfrist; die Frist aus dem Speicher, nicht der Standard vor dem Laden (der koennte zu frueh loeschen)
-        viewModelScope.launch(Dispatchers.IO) { playbackLog.prune(settings.current().logRetentionDays) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val days = settings.current().logRetentionDays
+            playbackLog.prune(days)
+            connectionLog.prune(days)
+        }
         // Beim Start nach einer neuen Version suchen: hoechstens alle 12 Stunden, abschaltbar, still (das Ergebnis steht unter Einstellungen > Info)
         if (updateApi != null) viewModelScope.launch {
             delay(4_000)
@@ -287,7 +297,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value = makeClient(active)
             _phase.value = Phase.SIGNED_IN
             _client.value?.let { c -> viewModelScope.launch { c.postCapabilities() } }
-            checkAddress()
+            checkAddress(announce = true)
         } else {
             _phase.value = Phase.SIGNED_OUT
         }
@@ -339,9 +349,12 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private val _loginProblem = MutableStateFlow<LoginProblem?>(null)
     val loginProblem: StateFlow<LoginProblem?> = _loginProblem.asStateFlow()
 
+    /** Sucht den Jellyfin-Server unter einer Eingabe; jeder Versuch steht mit Grund im Verbindungsprotokoll (Apple 115.9). */
+    private suspend fun probe(input: String) = JellyfinClient.probe(input, log = connectionLog::note)
+
     /** Prueft die Adresse einer Anmeldung; scheitert sie, liegt es an der Adresse. */
     private suspend fun probeForLogin(server: String): JellyfinClient.Companion.ProbedServer = try {
-        JellyfinClient.probe(server)
+        probe(server)
     } catch (e: JellyfinError) {
         _loginProblem.value = LoginProblem.SERVER
         throw e
@@ -443,7 +456,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value = c
             _accountEpoch.value++
             _phase.value = Phase.SIGNED_IN
-            checkAddress()
+            checkAddress(announce = true)
             c.postCapabilities()
         }
     }
@@ -472,7 +485,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
      * der das Token des Profils annimmt; sonst bleibt alles, wie es war. Liefert das geaenderte Profil.
      */
     suspend fun changeServerAddress(target: StoredAccount, input: String): StoredAccount {
-        val probed = JellyfinClient.probe(input)
+        val probed = probe(input)
         val trial = makeClient(probed.url, target.token, target.userId, target.deviceId)
         try { trial.getViews() } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw JellyfinError(PROFILE_UNKNOWN)
@@ -518,10 +531,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 viewModelScope.launch { back.postCapabilities() }
             }
         } else {
-            val probed = JellyfinClient.probe(text)
+            val probed = probe(text)
             if (ServerAddresses.same(probed.url, current.url)) throw JellyfinError(SAME_ADDRESS)
             // Kennung des Servers unter der Adresse des Profils: gemerkt, sonst jetzt gefragt (dafuer muss auch sie gerade antworten)
-            val known = current.serverId ?: try { JellyfinClient.probe(current.url).id } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val known = current.serverId ?: try { probe(current.url).id } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (known == null) throw JellyfinError(PRIMARY_DOWN)
             if (!ServerAddresses.sameId(probed.id, known)) throw JellyfinError(ALTERNATE_OTHER_SERVER)
             val me = try { makeClient(current, probed.url).getMe() } catch (e: JellyfinError) {
@@ -536,32 +549,84 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private var addressJob: Job? = null
 
     /**
+     * Hinweis "Verbunden über <Adresse> (intern|extern)" fuer das aktive Profil (Apple 115.9), bereitgestellt nach der Pruefung von Start und
+     * Profilwechsel und bei jedem eigenen Wechsel der Adresse. Die Kapsel ueber der Reiterleiste (`AddressNoticeCapsule`) zeigt ihn, sobald nichts
+     * Vorrang hat, oder laesst ihn fallen; in beiden Faellen nimmt sie ihn (`takeAddressNotice`).
+     */
+    data class AddressNotice(val id: Long, val profile: String, val kind: ServerAddresses.Kind, val address: String)
+    private val _addressNotice = MutableStateFlow<AddressNotice?>(null)
+    val addressNotice: StateFlow<AddressNotice?> = _addressNotice.asStateFlow()
+    private var noticeSeq = 0L
+    /** Die Pruefung von Start oder Profilwechsel laeuft noch und nennt danach die Adresse (Apple `addressNoticeDue`). */
+    private val _addressNoticeDue = MutableStateFlow(false)
+    val addressNoticeDue: StateFlow<Boolean> = _addressNoticeDue.asStateFlow()
+    /** Der Fernseher hat keine Kapsel ueber einer Reiterleiste: dort gibt es den Hinweis nicht (wie Apple TV). */
+    private val television = dev.jellycloud.player.design.isTelevision(application)
+
+    /** Stellt den Hinweis fuer die Adresse bereit, ueber die die App gerade verbunden ist; nur fuer Profile mit zweiter Adresse. */
+    private fun announceAddress() {
+        _addressNoticeDue.value = false
+        if (television) return
+        val a = accounts.active ?: return
+        val used = _client.value?.baseUrl ?: return
+        val n = ServerAddresses.notice(used, a.url, a.alternateUrl) ?: return
+        _addressNotice.value = AddressNotice(++noticeSeq, a.id, n.kind, n.address)
+    }
+
+    /** Die Kapsel hat den Hinweis gezeigt oder fallen lassen: er ist verbraucht (ein neuerer bleibt). */
+    fun takeAddressNotice(id: Long) {
+        if (_addressNotice.value?.id == id) _addressNotice.value = null
+    }
+
+    /**
      * Profil mit zweiter Adresse: antwortet der Server unter der benutzten Adresse (kurze Frist, `ServerAddresses.CHECK_MS`)? Sonst gilt die andere;
      * laeuft die Verbindung ueber die zweite, geht sie still zurueck zur ersten, sobald die wieder antwortet. Anlaesse: Start, Profilwechsel, Rueckkehr in
-     * die App, Wechsel des Netzes. Ohne zweite Adresse geschieht nichts.
+     * die App, Wechsel des Netzes. Ohne zweite Adresse geschieht nichts. `announce` (Start, Profilwechsel): danach nennt der Hinweis die Adresse; eine
+     * Pruefung, die noch fuer das vorige Profil laeuft, zaehlt dann nicht mehr (bis 1.2.61 blieb das neue Profil in diesem Fall ungeprueft).
      */
-    fun checkAddress() {
-        if (_phase.value != Phase.SIGNED_IN || accounts.active?.alternateUrl == null || addressJob?.isActive == true) return
-        addressJob = viewModelScope.launch { checkAddressNow() }
+    fun checkAddress(announce: Boolean = false) {
+        // Start oder Profilwechsel: ein noch nicht gezeigter Hinweis spricht vom vorigen Stand und geht (Apple: addressNotice wird nil)
+        if (announce) _addressNotice.value = null
+        if (_phase.value != Phase.SIGNED_IN || accounts.active?.alternateUrl == null) {
+            if (announce) _addressNoticeDue.value = false
+            return
+        }
+        if (announce) {
+            addressJob?.cancel()
+            _addressNoticeDue.value = true
+        } else if (addressJob?.isActive == true) return
+        addressJob = viewModelScope.launch { checkAddressNow(announce) }
     }
 
     /** Eine Pruefung wie `checkAddress`; wahr, wenn die Verbindung danach ueber die andere Adresse laeuft. */
-    internal suspend fun checkAddressNow(): Boolean {
-        val c = _client.value ?: return false
-        val failed = try {
-            withTimeout(ServerAddresses.CHECK_MS) { c.getMe() }
-            false
-        } catch (_: TimeoutCancellationException) {
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: JellyfinError) {
-            // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse
-            if (e.isNetworkProblem) true else return false
-        } catch (_: Exception) {
-            return false
+    internal suspend fun checkAddressNow(announce: Boolean = false): Boolean {
+        var connected = false
+        var switched = false
+        try {
+            val c = _client.value ?: return false
+            val failed = try {
+                withTimeout(ServerAddresses.CHECK_MS) { c.getMe() }
+                false
+            } catch (_: TimeoutCancellationException) {
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: JellyfinError) {
+                // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse
+                if (e.isNetworkProblem) true else return false
+            } catch (_: Exception) {
+                return false
+            }
+            switched = adoptReachableAddress(c, failed)
+            connected = !failed && _client.value === c
+            return switched
+        } finally {
+            // Start oder Profilwechsel: die Adresse nennen, wenn die Verbindung steht (einen Wechsel hat adoptReachableAddress schon genannt); ohne
+            // Verbindung entfaellt der Hinweis. Abgebrochen (ein neues Profil): nichts, dessen Pruefung laeuft schon
+            if (announce && currentCoroutineContext().isActive) {
+                if (connected && !switched) announceAddress() else _addressNoticeDue.value = false
+            }
         }
-        return adoptReachableAddress(c, failed)
     }
 
     /**
@@ -594,6 +659,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         if (!reachable || accounts.active?.id != current.id || PlaybackHost.isActive || _client.value !== c) return false
         _client.value = trial
         rememberAddress(lastAddressKey(current.id), other)
+        connectionLog.note("Jellyfin: Adresse gewechselt auf ${JellyfinClient.traced(other)} (${if (failed) "die bisherige antwortet nicht" else "Adresse des Profils wieder erreichbar"})")
+        // Jeder eigene Wechsel nennt die Adresse (Apple 115.9), auch der stille Weg zurueck
+        announceAddress()
         if (failed) _accountEpoch.value++
         viewModelScope.launch { trial.postCapabilities() }
         return true

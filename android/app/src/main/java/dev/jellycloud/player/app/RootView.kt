@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,9 @@ data class PlayRequest(
 /** Startet die Wiedergabe. */
 val LocalPlayItem = staticCompositionLocalOf<(PlayRequest) -> Unit> { {} }
 
+/** Die Startanimation steht noch ueber der Oberflaeche: ein Hinweis unten ("Verbunden über …") wartet, bis sie geht (Apple 115.9). */
+val LocalStartAnimation = compositionLocalOf { false }
+
 /**
  * Wurzel der Oberflaeche (Vorlage: RootView.swift der Apple-App): Design aus den Einstellungen, dann je nach Phase die Anmeldung (auch beim
  * Hinzufuegen eines Profils) oder die Hauptansicht. Beim Start steht bis zum Lesen der Profile nur die Seitenfarbe da (kein Aufblitzen der Anmeldung).
@@ -80,14 +84,16 @@ fun RootView(model: AppModel, main: @Composable () -> Unit) {
                     alpha = reveal
                     if (!reduced) { scaleX = 1.06f - 0.06f * reveal; scaleY = scaleX }
                 }) {
-                    AnimatedContent(screen, transitionSpec = { fadeIn(Motion.fade<Float>()) togetherWith fadeOut(Motion.fade<Float>()) }, label = "root") { s ->
-                        when (s) {
-                            0 -> Box(Modifier.fillMaxSize())
-                            1 -> Box(Modifier.fillMaxSize()) {
-                                dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.SIGN_IN)
-                                ConnectScreen(model)
+                    CompositionLocalProvider(LocalStartAnimation provides splash) {
+                        AnimatedContent(screen, transitionSpec = { fadeIn(Motion.fade<Float>()) togetherWith fadeOut(Motion.fade<Float>()) }, label = "root") { s ->
+                            when (s) {
+                                0 -> Box(Modifier.fillMaxSize())
+                                1 -> Box(Modifier.fillMaxSize()) {
+                                    dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.SIGN_IN)
+                                    ConnectScreen(model)
+                                }
+                                else -> main()
                             }
-                            else -> main()
                         }
                     }
                 }

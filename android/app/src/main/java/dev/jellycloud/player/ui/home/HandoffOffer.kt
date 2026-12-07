@@ -44,6 +44,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -322,6 +323,9 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     // Die Uebernahme lebt so lange wie die Startseite im Stapel (sie gilt weiter, wenn eine Unterseite darueber kommt)
     val actions = rememberHandoffActions(LocalEntry.current?.scope ?: rememberCoroutineScope())
     LaunchedEffect(visible) { onVisible(visible); if (!visible) open = false }
+    // Fuer die Kapsel "Verbunden über …" (AddressNoticeCapsule): auch wenn die Startseite geht, steht diese Kapsel nicht mehr
+    LaunchedEffect(visible) { model.handoff.capsuleShown.value = visible }
+    DisposableEffect(Unit) { onDispose { model.handoff.capsuleShown.value = false } }
     LaunchedEffect(taking) { if (taking) open = false }
     BackHandler(open) { open = false }
     val now = rememberTicker(open)

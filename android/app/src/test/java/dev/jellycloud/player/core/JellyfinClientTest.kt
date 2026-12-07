@@ -157,6 +157,63 @@ class JellyfinClientTest {
         }
     }
 
+    // ---------- Apple 115.9: Gruende der Adresspruefung, Protokoll ----------
+
+    @Test fun gruendeDerAdresspruefung() {
+        val net = JellyfinError.Code.OFFLINE
+        fun offline(cause: Throwable) = JellyfinError("Server nicht erreichbar", code = net, cause = cause)
+        val refused = JellyfinClient.probeReason(offline(java.net.ConnectException("failed to connect: ECONNREFUSED (Connection refused)")))
+        assertEquals(0, refused.rank)
+        assertEquals("ECONNREFUSED", refused.code)
+        assertEquals("Verbindung abgelehnt", refused.de)
+        // Die JVM der Tests nennt keine Fehlernummer: dann die Art des Fehlers
+        assertEquals("ConnectException", JellyfinClient.probeReason(offline(java.net.ConnectException("Connection refused"))).code)
+        val timeout = JellyfinClient.probeReason(JellyfinError("Zeitüberschreitung", code = JellyfinError.Code.TIMEOUT))
+        assertEquals(2, timeout.rank)
+        assertTrue(timeout.timedOut)
+        assertEquals("Name des Servers unbekannt", JellyfinClient.probeReason(offline(java.net.UnknownHostException("jf.invalid"))).de)
+        assertEquals(2, JellyfinClient.probeReason(offline(java.net.UnknownHostException("jf.invalid"))).rank)
+        val tls = JellyfinClient.probeReason(offline(javax.net.ssl.SSLHandshakeException("Unrecognized SSL message")))
+        assertEquals(1, tls.rank)
+        assertEquals("Sichere Verbindung gescheitert", tls.de)
+        assertEquals("Netz nicht erreichbar", JellyfinClient.probeReason(offline(java.net.SocketException("connect failed: ENETUNREACH (Network is unreachable)"))).de)
+        assertEquals("Netz nicht erreichbar", JellyfinClient.probeReason(offline(java.net.NoRouteToHostException("No route"))).de)
+        // Er antwortet, ist aber kein Jellyfin: sagt am meisten
+        val other = JellyfinClient.probeReason(JellyfinError("Serverfehler", status = 500))
+        assertEquals(3, other.rank)
+        assertEquals("500", other.code)
+    }
+
+    @Test fun adresseImProtokollOhneZugangsdaten() {
+        assertEquals("https://jf.example.org/jellyfin", JellyfinClient.traced("https://nutzer:geheim@jf.example.org:443/jellyfin?api_key=x#a"))
+        assertEquals("http://192.0.2.10:8096", JellyfinClient.traced("http://192.0.2.10:8096/"))
+        assertEquals("http://[::1]:8096", JellyfinClient.traced("http://[::1]:8096"))
+        assertEquals("?", JellyfinClient.traced("kein url"))
+    }
+
+    @Test fun pruefungNenntDenGrundMitDerMeistenAussage() = runBlocking {
+        // Port ohne Server: beide Versuche (https, http) abgelehnt; jeder steht im Protokoll
+        val closed = java.net.ServerSocket(0).use { it.localPort }
+        val lines = mutableListOf<String>()
+        val e = runCatching { JellyfinClient.probe("127.0.0.1:$closed", log = { lines += it }) }.exceptionOrNull() as JellyfinError
+        assertEquals("Server nicht erreichbar: Verbindung abgelehnt", e.message)
+        assertEquals(JellyfinError.Code.OFFLINE, e.code)
+        assertTrue(lines.toString(), lines.size >= 2 && lines.all { it.startsWith("Adressprüfung: ") && it.contains("127.0.0.1:$closed – Verbindung abgelehnt") })
+        assertTrue(lines.toString(), lines.any { it.startsWith("Adressprüfung: https://") } && lines.any { it.startsWith("Adressprüfung: http://") })
+
+        // https bekommt vom Server, der nur http spricht, keine Antwort (Frist, Rang 2), http antwortet ohne Jellyfin (Rang 3): die Meldung nennt den
+        // zweiten, gleich in welcher Reihenfolge sie kamen (bis 1.2.61 galt der letzte Fehler)
+        web.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(500)
+        }
+        web.start()
+        lines.clear()
+        val bad = runCatching { JellyfinClient.probe("127.0.0.1:${web.port}", log = { lines += it }) }.exceptionOrNull() as JellyfinError
+        assertTrue(bad.message, bad.message!!.startsWith("Unter dieser Adresse antwortet kein Jellyfin-Server ("))
+        assertTrue(lines.toString(), lines.any { it.startsWith("Adressprüfung: https://127.0.0.1:${web.port} – ") } && lines.any { it.contains("(Code 500)") })
+        assertFalse(lines.toString(), lines.any { it.contains("geheim") })
+    }
+
     @Test fun kopfNurAscii() {
         assertEquals("Pixel ?'x'", JellyfinClient.asciiOnly("Pixel é\"x\""))
         assertEquals(null, JellyfinClient("http://a.test", token = "t", deviceId = "d").authorization("http://b.test/Items/1/Images/Primary"))

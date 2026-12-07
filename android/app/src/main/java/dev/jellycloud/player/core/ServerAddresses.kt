@@ -36,4 +36,63 @@ object ServerAddresses {
     }
 
     private fun key(url: String): String = url.trim().lowercase().trimEnd('/')
+
+    // ---------- Apple Build 115.9: welche Adresse gerade gilt ----------
+
+    /** Adresse ohne Schema und schliessenden Schraegstrich ("192.0.2.10:8096"), wie StoredAccount.address der Apple-App. */
+    fun bare(url: String): String = url.trim().replace(SCHEME, "").trimEnd('/')
+
+    private val SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
+
+    /**
+     * Welche Adresse ein Profil zeigt (Profilmenue, Einstellungen, Profiltafel des Fernsehers): mit zweiter Adresse die, ueber die die App gerade
+     * verbunden ist; ohne zweite Adresse, ohne Verbindung (`used` null) oder bei einer fremden Adresse die des Profils.
+     */
+    fun shown(used: String?, primary: String, alternate: String?): String =
+        if (used == null || alternate == null || same(primary, alternate) || !same(used, alternate)) primary else alternate
+
+    enum class Kind { INTERNAL, EXTERNAL }
+
+    /** Inhalt des Hinweises "Verbunden über <Adresse> (intern|extern)": die Adresse ohne Schema und welche der beiden es ist. */
+    data class Notice(val kind: Kind, val address: String)
+
+    /** Der Hinweis nach Start, Profilwechsel und eigenem Wechsel; nur fuer Profile mit zweiter Adresse, null bei einer fremden Adresse. */
+    fun notice(used: String?, primary: String, alternate: String?): Notice? {
+        if (used == null || alternate == null || same(primary, alternate)) return null
+        return when {
+            same(used, primary) -> Notice(Kind.INTERNAL, bare(used))
+            same(used, alternate) -> Notice(Kind.EXTERNAL, bare(used))
+            else -> null
+        }
+    }
+
+    /**
+     * Umbruchstellen ohne Breite (U+200B) nach Punkt und Schraegstrich und vor dem Doppelpunkt eines Ports (Apple AddressText.breakable): eine lange
+     * Domain bricht an ihren Teilen um statt mitten in einem, der Port bleibt ganz. Sichtbar aendert sich nichts; vorgelesen wird der Text ohne sie.
+     */
+    fun breakable(address: String): String = buildString {
+        address.forEachIndexed { i, c ->
+            if (c == ':' && address.getOrNull(i + 1)?.isDigit() == true) append(ZERO_WIDTH_SPACE)
+            append(c)
+            if (c == '.' || c == '/') append(ZERO_WIDTH_SPACE)
+        }
+    }
+
+    const val ZERO_WIDTH_SPACE = '​'
+
+    enum class Step { WAIT, SHOW, DROP }
+
+    /**
+     * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung; steht
+     * "Auf diesem Gerät fortsetzen" oder spielt der Player, entfaellt er (er wartet nicht darauf, dass beides geht); waehrend der Startanimation und
+     * solange ein anderer Hinweis steht, wartet er.
+     */
+    fun noticeStep(splash: Boolean, otherNotice: Boolean, handoff: Boolean, playing: Boolean): Step = when {
+        handoff || playing -> Step.DROP
+        splash || otherNotice -> Step.WAIT
+        else -> Step.SHOW
+    }
+
+    /** Ein schon sichtbarer Hinweis weicht, sobald "Auf diesem Gerät fortsetzen" erscheint oder der Player aufgeht (Apple keepsAddressNotice). */
+    fun keepsNotice(handoff: Boolean, playing: Boolean): Boolean = !handoff && !playing
 }

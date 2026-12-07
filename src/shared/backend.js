@@ -86,8 +86,20 @@
    * @param {(host: string) => Promise<string[]>} [deps.resolveHost] DNS des Geraets fuer die Heimnetz-Pruefung: die Adressen eines Namens (Windows: Node,
    *   Android: InetAddress); ein Name mit privater Adresse gilt wie eine private Adresse (".int", Split-DNS); ohne: nur der Name zaehlt (Browser)
    * @param {() => boolean} [deps.isPlaying] laeuft gerade eine Wiedergabe? Dann wechselt keine Adresse (der Stream haengt an der, mit der er begann)
+   * @param {(line: string) => void} [deps.log] Verbindungsprotokoll (Apple 115.9, Windows: src/main/connection-log.js): jeder Versuch der Adresspruefung mit
+   *   Grund und jeder Wechsel zwischen den beiden Adressen eines Profils, nie Zugangsdaten; ohne: nichts
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null }) {
+    /** Eine Zeile ins Verbindungsprotokoll; ein Fehler dort aendert an der Verbindung nichts. */
+    const note = (line) => {
+      try {
+        log?.(line);
+      } catch {
+        /* Protokoll ist Beiwerk */
+      }
+    };
+    /** Eine Adresse fuer das Protokoll: ohne Zugangsdaten, Abfrage und Anker (src/shared/jellyfin.js tracedUrl). */
+    const traced = (url) => Jelly.tracedUrl(url);
     /** @type {InstanceType<typeof JellyfinClient>|null} */
     let client = null;
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
@@ -397,6 +409,7 @@
       if (epoch !== seerrEpoch || seerr !== current || config.data.activeServerId !== owner) return null;
       seerr = trial;
       config.setSeerrLast(owner, other);
+      note(`Seerr: Adresse gewechselt auf ${traced(other)} (${failed ? 'die bisherige antwortet nicht' : 'Adresse des Profils wieder erreichbar'})`);
       return { kind: failed ? 'failover' : 'return', address: other };
     }
 
@@ -503,7 +516,7 @@
     }
 
     async function probe(url) {
-      const r = await probeServer(url, fetch);
+      const r = await probeServer(url, fetch, { log: note });
       return { url: r.url, name: r.info.ServerName, version: r.info.Version, id: typeof r.info.Id === 'string' ? r.info.Id : '' };
     }
 
@@ -571,6 +584,7 @@
       if (client !== c || config.data.activeServerId !== id || playing()) return null;
       client = trial;
       config.setLastAddress(id, other);
+      note(`Jellyfin: Adresse gewechselt auf ${traced(other)} (${failed ? 'die bisherige antwortet nicht' : 'Adresse des Profils wieder erreichbar'})`);
       // Heimnetz und Grenze haengen an der Adresse: neu bestimmen
       resetLimits();
       refreshLimits().catch(() => {});
