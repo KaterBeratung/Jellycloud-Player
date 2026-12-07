@@ -418,6 +418,7 @@ function registerIpc() {
   ipcMain.handle('notify:readAll', wrap(() => backend.notificationsReadAll()));
   ipcMain.handle('notify:remove', wrap((id) => backend.notificationRemove(String(id ?? '').slice(0, 120))));
   ipcMain.handle('notify:removeAll', wrap(() => backend.notificationsRemoveAll()));
+  ipcMain.handle('notify:newsAnnounced', wrap(() => backend.notificationsNewsAnnounced()));
   ipcMain.handle('notify:prefs', wrap((p) => backend.notificationPrefs(p && typeof p === 'object' ? p : {})));
   // Mitteilungen des Systems (Plan P18): Windows fragt nicht nach einer Erlaubnis und sagt nicht, ob es sie zeigt; der Weg fuehrt in seine Einstellungen
   ipcMain.handle('notify:systemStatus', wrap(() => notifier.status()));

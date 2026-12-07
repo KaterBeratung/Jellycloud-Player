@@ -116,11 +116,13 @@ fun NotificationSettingsPage() {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!state.active) {
+                    // Ohne Seerr gibt es die Neuerungen der App (Apple 115.10); Mitteilungen zu Anfragen kommen mit Seerr dazu
                     SettingsGroup {
-                        SettingsRow(stringResource(R.string.seerr_connect), subtitle = stringResource(R.string.notif_need_seerr), icon = JcIcons.Tray) {
+                        SettingsRow(stringResource(R.string.seerr_connect), icon = JcIcons.Tray) {
                             nav.push(dev.jellycloud.player.ui.shell.Page.SeerrSettings)
                         }
                     }
+                    note(stringResource(R.string.notif_need_seerr))
                     BottomBarSpace()
                     return@Column
                 }

@@ -37,7 +37,9 @@ class MemoryNotificationIo : NotificationIo {
  * gehen in Reihenfolge auf einem eigenen Faden, nie auf dem Hauptthread. Was dort noch aussteht, sieht das naechste Lesen schon.
  */
 class NotificationFiles(private val dir: File, private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "jc-notifications").apply { isDaemon = true } }) : NotificationIo {
-    private val NAME = Regex("^[0-9a-f]{12}-[0-9a-f]{12}$")
+    // "<Profil>-<Seerr>" (Mitteilungen zu Seerr) und "<Profil>-news" (Neuerungen der App), je als Kurzkennung ohne Adresse oder Name; dazu das Merkmal
+    // des Geraets "news-prepared" (`NotificationCenter.prepareNews`)
+    private val NAME = Regex("^(?:[0-9a-f]{12}-(?:[0-9a-f]{12}|news)|news-prepared)$")
     private var cache: MutableMap<String, String>? = null
 
     @Synchronized private fun files(): MutableMap<String, String> = cache ?: LinkedHashMap<String, String>().also { map ->
@@ -81,6 +83,10 @@ class NotificationFiles(private val dir: File, private val writer: ExecutorServi
  * Mitteilungen des Systems: `onDeliver(items, profile)` bekommt nur, was ein Abgleich neu eintraegt, und nur, wenn der Nutzer sie fuer das Profil
  * eingeschaltet hat; `onWithdraw(ids, profile)` nimmt sie zurueck, wenn ein Eintrag gelesen oder entfernt ist (wieder ungelesen holt keine zurueck), mit
  * ids = null alle des Profils (Profil entfernt, abgemeldet, Seerr getrennt).
+ * Neuerungen der App (Plan-Apple-B115 N4, Apple 115.10, `AppNews`): je Profil ein Speicher "<Profil>-news" in derselben Ablage (zieht mit dem Profil um,
+ * geht mit ihm, bleibt beim Trennen von Seerr); `newsBuild` liefert die Version der App als Zahl (null: nicht lesbar, dann bleibt der Speicher unberuehrt),
+ * `newsPlatform`, welche Neuerungen hier gelten. Sie zaehlen zu unread und notice, ausser die Mitteilungen zu Seerr sind ausgeschaltet (dann kein Punkt
+ * und keine Kapsel, die Eintraege bleiben).
  */
 class NotificationCenter(
     private val io: NotificationIo = MemoryNotificationIo(),
@@ -88,6 +94,9 @@ class NotificationCenter(
     private val onChange: (State) -> Unit = {},
     private val onDeliver: (List<AppNotification>, String) -> Unit = { _, _ -> },
     private val onWithdraw: (List<String>?, String) -> Unit = { _, _ -> },
+    private val newsBuild: () -> Long? = { null },
+    private val newsPlatform: AppNews.Platform = AppNews.Platform.PHONE,
+    private val newsCatalog: List<AppNews.Item> = AppNews.catalog,
 ) {
     /** Was Seerr fuer den Abgleich liefern muss (SeerrClient; Tests stellen es nach). */
     interface Source {
@@ -95,16 +104,43 @@ class NotificationCenter(
         suspend fun media(mediaType: String, tmdbId: Int): SeerrResult?
     }
 
-    /** Stand fuer die Oberflaeche: active (Seerr eingerichtet), Liste, ungelesene, Zahl fuer den Punkt (aus: 0), Einstellungen. */
+    /** Ein Eintrag der Uebersicht: eine Mitteilung zu Seerr oder eine Neuerung der App. */
+    sealed interface Entry {
+        val id: String
+        val date: Long
+        val read: Boolean
+
+        data class Seerr(val item: AppNotification) : Entry {
+            override val id get() = item.id
+            override val date get() = item.date
+            override val read get() = item.read
+        }
+
+        data class News(val note: AppNews.Entry) : Entry {
+            override val id get() = note.id
+            override val date get() = note.date
+            override val read get() = note.read
+        }
+    }
+
+    /**
+     * Stand fuer die Oberflaeche: active (Seerr eingerichtet), items (die Mitteilungen zu Seerr), unread (beide Arten, fuer "Alle gelesen"), notice (Zahl
+     * fuer Punkt und Profilmenue; aus: 0), Einstellungen; profile (wem der Stand gehoert), available (ein Profil ist aktiv: es gibt die Uebersicht, mit
+     * Neuerungen auch ohne Seerr), entries (beide Arten gemischt, neueste zuerst), announce (Kennungen der Neuerungen, fuer die die Kapsel "Neu: …" aussteht).
+     */
     data class State(
         val active: Boolean = false, val items: List<AppNotification> = emptyList(), val unread: Int = 0, val notice: Int = 0,
         val preferences: Preferences = Preferences(), val offered: Boolean = false,
+        val profile: String? = null, val available: Boolean = false, val entries: List<Entry> = emptyList(), val announce: List<String> = emptyList(),
     )
 
     private data class Key(val profile: String, val seerr: String, val name: String)
 
     private var key: Key? = null
     private var store: Store? = null
+    /** Profil, dessen Neuerungen geladen sind (auch ohne Seerr), und sein Speicher. */
+    private var newsProfile: String? = null
+    private var news: AppNews.Store? = null
     /** Zaehlt jeden Wechsel (Profil, Seerr, an/aus): ein laufender Abgleich eines frueheren Stands traegt nichts ein. */
     private var generation = 0
     private var gate = Mutex()
@@ -120,10 +156,19 @@ class NotificationCenter(
     private fun prefixOf(profile: String) = "${Notifications.shortHash(profile)}-"
     private fun nameOf(profile: String, seerr: String) = prefixOf(profile) + Notifications.shortHash(seerr)
 
+    private fun newsName(profile: String) = prefixOf(profile) + "news"
+    private val PREPARED = "news-prepared"
+
     private fun persist() {
         val k = key ?: return
         val s = store ?: return
         runCatching { io.write(k.name, s.serialize()) }
+    }
+
+    private fun persistNews() {
+        val p = newsProfile ?: return
+        val n = news ?: return
+        runCatching { io.write(newsName(p), n.serialize()) }
     }
 
     private fun reset() {
@@ -133,14 +178,45 @@ class NotificationCenter(
         quiet = HashSet()
     }
 
+    /** Die Neuerungen des Profils, die diese App noch kennt (eine spaeter gestrichene faellt weg), in der Reihenfolge der Lieferung. */
+    private fun newsNotes(): List<AppNews.Entry> {
+        val n = news ?: return emptyList()
+        val known = newsCatalog.mapTo(HashSet()) { it.id }
+        return n.entries.filter { it.id in known }
+    }
+
     private fun publish() {
         val s = store
-        val next = if (s == null) State() else State(true, s.items, s.unread, s.notice, s.preferences, s.offered)
+        val notes = newsNotes()
+        val newsUnread = notes.count { !it.read }
+        val silenced = s != null && !s.preferences.enabled
+        // Neueste zuerst; bei gleicher Zeit Neuerungen vor Mitteilungen, jede Art in ihrer Reihenfolge (sortiert stabil)
+        val entries = (notes.map { Entry.News(it) } + s?.items.orEmpty().map { Entry.Seerr(it) }).sortedByDescending { it.date }
+        val next = State(
+            active = s != null, items = s?.items.orEmpty(), unread = (s?.unread ?: 0) + newsUnread,
+            notice = (s?.notice ?: 0) + (if (silenced) 0 else newsUnread), preferences = s?.preferences ?: Preferences(), offered = s?.offered ?: false,
+            profile = newsProfile, available = news != null, entries = entries,
+            announce = if (silenced) emptyList() else AppNews.pendingAnnouncement(news, newsCatalog),
+        )
         _state.value = next
         runCatching { onChange(next) }
     }
 
     private fun changed() { persist(); publish() }
+    private fun newsChanged() { persistNews(); publish() }
+
+    /**
+     * Nimmt die faelligen Neuerungen des aktiven Profils auf (Start, Profilwechsel). Ist die Version der App nicht lesbar, bleibt der Speicher unberuehrt.
+     * Liefert, ob sich etwas geaendert hat.
+     */
+    private fun deliverNews(): Boolean {
+        val n = news ?: return false
+        val before = n.seenThrough
+        val added = n.deliver(runCatching { newsBuild() }.getOrNull(), newsPlatform, now(), newsCatalog)
+        if (added.isEmpty() && n.seenThrough == before) return false
+        persistNews()
+        return true
+    }
 
     /** Mitteilungen des Systems zu diesen Eintraegen zuruecknehmen (auch wenn keine gezeigt wurde: das System kennt sie dann nicht). */
     private fun withdraw(ids: List<String>) { key?.let { k -> runCatching { onWithdraw(ids, k.profile) } } }
@@ -152,18 +228,50 @@ class NotificationCenter(
     val seerrUrl: String? get() = key?.seerr
     val preferences: Preferences get() = store?.preferences ?: Preferences()
 
-    /** Mitteilungen des Profils an diesem Seerr (`seerr` null: ohne Seerr). Derselbe Stand bleibt, wie er ist. */
+    /**
+     * Mitteilungen des Profils an diesem Seerr (`seerr` null: ohne Seerr; `profile` null: kein Profil). Derselbe Stand bleibt, wie er ist. Die Neuerungen
+     * gehoeren dem Profil: sie werden nur bei einem anderen Profil neu geladen; faellige kommen dazu.
+     */
     fun activate(profile: String?, seerr: String?) {
-        val name = if (!profile.isNullOrEmpty() && !seerr.isNullOrEmpty()) nameOf(profile, seerr) else null
-        if (name == key?.name) return
-        reset()
-        titles.clear()
-        key = name?.let { Key(profile!!, seerr!!, it) }
-        store = key?.let { k -> Store(runCatching { io.read(k.name) }.getOrNull()) }
-        publish()
+        val p = profile?.takeIf { it.isNotEmpty() }
+        val name = if (p != null && !seerr.isNullOrEmpty()) nameOf(p, seerr) else null
+        var changed = false
+        if (name != key?.name) {
+            reset()
+            titles.clear()
+            key = name?.let { Key(p!!, seerr!!, it) }
+            store = key?.let { k -> Store(runCatching { io.read(k.name) }.getOrNull()) }
+            changed = true
+        }
+        if (p != newsProfile) {
+            newsProfile = p
+            news = p?.let { AppNews.Store(runCatching { io.read(newsName(it)) }.getOrNull()) }
+            changed = true
+        }
+        if (deliverNews()) changed = true
+        if (changed) publish()
     }
 
-    /** Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet), mit `seerr` nur das an diesem Seerr-Server (Seerr getrennt). */
+    /**
+     * Erster Start einer Version mit Neuerungen, einmal je Geraet (Apple AppNewsStore.prepare): die schon gespeicherten Profile kommen von einer aelteren
+     * Version und bekommen die Neuerungen ab `AppNews.FIRST`. Jedes spaeter angemeldete Profil ist neu und bekommt keine. Das Merkmal liegt in derselben
+     * Ablage wie die Neuerungen (`PREPARED`): beide gehen und bleiben zusammen.
+     */
+    fun prepareNews(profiles: List<String>) {
+        if (runCatching { io.read(PREPARED) }.getOrNull() != null) return
+        for (p in profiles) {
+            if (p.isEmpty()) continue
+            val name = newsName(p)
+            val s = AppNews.Store(runCatching { io.read(name) }.getOrNull())
+            if (s.prepare()) runCatching { io.write(name, s.serialize()) }
+        }
+        runCatching { io.write(PREPARED, "1") }
+    }
+
+    /**
+     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen gehen mit), mit `seerr` nur das an diesem
+     * Seerr-Server (Seerr getrennt: die Neuerungen bleiben).
+     */
     fun forget(profile: String, seerr: String? = null) {
         val prefix = prefixOf(profile)
         val only = seerr?.let { nameOf(profile, it) }
@@ -171,12 +279,19 @@ class NotificationCenter(
             if (if (only != null) n == only else n.startsWith(prefix)) runCatching { io.remove(n) }
         }
         runCatching { onWithdraw(null, profile) } // ihre Mitteilungen des Systems gehen mit (ein Profil hat hoechstens ein Seerr)
+        var changed = false
         val k = key
         if (k != null && k.profile == profile && (only == null || k.name == only)) {
             reset()
             store = Store()
-            publish()
+            changed = true
         }
+        if (only == null && newsProfile == profile) {
+            news = null
+            newsProfile = null
+            changed = true
+        }
+        if (changed) publish()
     }
 
     /** Das Profil hat eine neue Kennung bekommen (Adresse des Servers geaendert): sein Bestand zieht mit, fuer jeden Seerr-Server. */
@@ -193,6 +308,7 @@ class NotificationCenter(
             runCatching { io.remove(n) }
         }
         key?.takeIf { it.profile == oldProfile }?.let { key = Key(newProfile, it.seerr, nameOf(newProfile, it.seerr)) }
+        if (newsProfile == oldProfile) newsProfile = newProfile // die Neuerungen zogen mit ("<Profil>-news")
     }
 
     /** Die Anfrage aendert der Nutzer gleich selbst in der App (genehmigen, ablehnen, erneut versuchen, zurueckziehen): ihr neuer Stand wird nicht gemeldet. */
@@ -298,31 +414,48 @@ class NotificationCenter(
     }
 
     fun markRead(id: String, read: Boolean = true) {
+        if (AppNews.isNews(id)) {
+            if (news?.markRead(id, read) == true) newsChanged()
+            return
+        }
         val s = store ?: return
         if (!s.markRead(id, read)) return
         if (read) withdraw(listOf(id))
         changed()
     }
 
+    /** Alle als gelesen, Mitteilungen zu Seerr und Neuerungen. */
     fun markAllRead() {
         val ids = store?.markAllRead().orEmpty()
-        if (ids.isEmpty()) return
-        withdraw(ids)
-        changed()
+        val fromNews = news?.markAllRead() == true
+        if (ids.isNotEmpty()) { withdraw(ids); persist() }
+        if (fromNews) persistNews()
+        if (ids.isNotEmpty() || fromNews) publish()
     }
 
     fun remove(id: String) {
+        if (AppNews.isNews(id)) {
+            if (news?.remove(id) == true) newsChanged()
+            return
+        }
         val s = store ?: return
         if (!s.remove(id)) return
         withdraw(listOf(id))
         changed()
     }
 
+    /** Entfernt alle Eintraege (Menue "Alle entfernen"), auch die Neuerungen; entfernte kommen nicht wieder. */
     fun removeAll() {
         val ids = store?.removeAll().orEmpty()
-        if (ids.isEmpty()) return
-        withdraw(ids)
-        changed()
+        val fromNews = news?.removeAll() == true
+        if (ids.isNotEmpty()) { withdraw(ids); persist() }
+        if (fromNews) persistNews()
+        if (ids.isNotEmpty() || fromNews) publish()
+    }
+
+    /** Die Kapsel "Neu: …" ist erschienen: fuer diese Lieferung kommt sie nicht wieder (auch nicht nach einem Neustart). */
+    fun newsAnnounced() {
+        if (news?.announced() == true) newsChanged()
     }
 }
 

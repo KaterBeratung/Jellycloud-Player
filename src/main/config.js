@@ -33,10 +33,11 @@ function fileIo(dir) {
 
 /**
  * Ablage der Mitteilungen (src/shared/notifications.js): je Profil und Seerr-Server eine Datei <name>.json im Ordner notifications des Datenordners. Die Namen
- * sind Pruefsummen (keine Adressen, keine Kennungen); andere Namen werden nie gelesen oder geschrieben. Keine Zugangsdaten darin.
+ * sind Pruefsummen (keine Adressen, keine Kennungen); andere Namen werden nie gelesen oder geschrieben. Keine Zugangsdaten darin. Dazu je Profil die Neuerungen
+ * der App: <Profil>-news.json (src/shared/app-news.js, seit 1.2.63).
  */
 function notifyIo(dir) {
-  const ok = (name) => typeof name === 'string' && /^[0-9a-f]{1,32}-[0-9a-f]{1,32}$/.test(name);
+  const ok = (name) => typeof name === 'string' && /^[0-9a-f]{1,32}-(?:[0-9a-f]{1,32}|news)$/.test(name);
   const fileOf = (name) => path.join(dir, `${name}.json`);
   return {
     read(name) {

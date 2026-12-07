@@ -1525,6 +1525,8 @@ html.splash-calm.splash-reveal #app { animation-name: sp-app-fade; }
 .notice-card:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .notice-poster { position: relative; flex: none; width: 46px; height: 69px; border-radius: 8px; overflow: hidden; background: var(--surface); }
 .notice-poster .fallback-title { font-size: 9px; line-height: 1.2; padding: 4px; }
+/* Neuerung der App (N4, Apple PosterInfoRow mit Symbol): das Symbol auf dem Platz des Plakats, frei in Textfarbe, ohne Flaeche */
+.notice-poster.notice-symbol { display: grid; place-items: center; background: none; color: var(--text); }
 .notice-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .notice-title { display: flex; align-items: baseline; gap: 6px; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .notice-card.unread .notice-title { font-weight: 650; }

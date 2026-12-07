@@ -47,9 +47,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.annotation.StringRes
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.core.AppNews
 import dev.jellycloud.player.core.MediaTags
+import dev.jellycloud.player.core.NotificationCenter
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Notifications.AppNotification
 import dev.jellycloud.player.core.SeerrClient
@@ -69,6 +72,9 @@ import dev.jellycloud.player.design.contentCard
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.MainTab
+import dev.jellycloud.player.ui.shell.Navigator
+import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.SubpageHeader
 import dev.jellycloud.player.ui.shell.pageContentPadding
 import dev.jellycloud.player.ui.shell.retained
@@ -80,8 +86,34 @@ import kotlinx.coroutines.launch
 // merkt die Mitteilung als gelesen. Wischen nach links entfernt, nach rechts gelesen/ungelesen (wie die Wischaktionen der Apple-App); langes Druecken
 // zeigt dieselben Aktionen. "Mehr": Alle gelesen, Alle entfernen (ohne Rueckfrage, wie die Mitteilungszentrale). Beim Oeffnen einmal ausdruecklich
 // abgleichen, bei der Rueckkehr von einem Titel mit Mindestabstand.
+// Seit 1.2.63 (Plan-Apple-B115 N4, Apple 115.10) stehen hier auch die Neuerungen der App, fuer jedes Profil, mit oder ohne Seerr: dieselbe Karte, an der
+// Stelle des Plakats ein Symbol (frei, ohne Flaeche), kein Tag, nur die Zeit. Antippen merkt sie als gelesen und fuehrt an ihre Stelle (Profil, Filme,
+// Einstellungen › Mediatheken).
 
 private class Opened { var done = false }
+
+/** Texte und Symbol einer Neuerung der App (`AppNews.catalog`); null fuer eine, die diese App nicht kennt. */
+internal class NewsLook(@StringRes val title: Int, @StringRes val text: Int, val icon: ImageVector)
+
+internal fun newsLook(id: String): NewsLook? = when (id) {
+    "news-115-zwei-adressen" -> NewsLook(R.string.news_two_addresses_title, R.string.news_two_addresses_text, JcIcons.Globe)
+    "news-115-buchstaben" -> NewsLook(R.string.news_letters_title, R.string.news_letters_text, JcIcons.Az)
+    "news-115-filter-merken" -> NewsLook(R.string.news_remember_filters_title, R.string.news_remember_filters_text, JcIcons.FilterCircle)
+    else -> null
+}
+
+/**
+ * Wohin eine Neuerung fuehrt (Apple AppNewsTarget), nie startet dabei etwas: Profil und Einstellungen › Mediatheken als Seite ueber den Mitteilungen,
+ * Filme als Reiter auf seiner ersten Seite.
+ */
+internal fun openNews(target: AppNews.Target?, nav: Navigator, accountId: String?) {
+    when (target) {
+        AppNews.Target.PROFILE_EDITOR -> accountId?.let { nav.push(Page.ProfileEdit(it)) }
+        AppNews.Target.LIBRARIES_SETTINGS -> nav.push(Page.SettingsLibraries)
+        AppNews.Target.MOVIES -> nav.showRoot(MainTab.MOVIES)
+        null -> Unit
+    }
+}
 
 @Composable
 fun NotificationsPage() {
@@ -107,9 +139,16 @@ fun NotificationsPage() {
         opening.open(Notifications.knownTitle(n), model, nav)
     }
 
+    fun open(note: AppNews.Entry) {
+        if (!note.read) model.notifications.markRead(note.id)
+        openNews(AppNews.byId(note.id)?.target, nav, model.account.value?.id)
+    }
+
+    // Eine Neuerung, die diese Fassung nicht beschreiben kann, steht nicht da
+    val entries = remember(state.entries) { state.entries.filter { it !is NotificationCenter.Entry.News || newsLook(it.id) != null } }
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader(stringResource(R.string.notifications), { nav.pop() }, trailing = { MoreMenu(model, state.items.isNotEmpty(), state.unread > 0) })
-        if (state.items.isEmpty()) {
+        SubpageHeader(stringResource(R.string.notifications), { nav.pop() }, trailing = { MoreMenu(model, entries.isNotEmpty(), entries.any { !it.read }) })
+        if (entries.isEmpty()) {
             // Ohne Seerr, ausgeschaltet oder einfach noch nichts: die leere Seite sagt, was gilt
             val message = when {
                 !state.active -> stringResource(R.string.notifications_need_seerr)
@@ -119,17 +158,22 @@ fun NotificationsPage() {
             PageStatus(PageState.Empty(stringResource(R.string.notifications_none), JcIcons.Bell, message), Modifier.weight(1f))
             return@Column
         }
-        val now = remember(state.items) { System.currentTimeMillis() }
+        val now = remember(state.entries) { System.currentTimeMillis() }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 6.dp, bottom = pageContentPadding().calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            items(state.items, key = { it.id }) { n ->
-                NotificationCard(n, now, model, Modifier.widthIn(max = layout.readable).then(if (reduced) Modifier else Modifier.animateItem())) { open(n) }
+            items(entries, key = { it.id }) { e ->
+                val m = Modifier.widthIn(max = layout.readable).then(if (reduced) Modifier else Modifier.animateItem())
+                when (e) {
+                    is NotificationCenter.Entry.Seerr -> NotificationCard(e.item, now, model, m) { open(e.item) }
+                    is NotificationCenter.Entry.News -> NewsCard(e.note, now, model, m) { open(e.note) }
+                }
             }
-            if (!state.preferences.enabled) {
+            // Der Satz zum Ausschalten gilt den Anfragen bei Seerr: ohne Seerr steht er nicht da
+            if (state.active && !state.preferences.enabled) {
                 item(key = "footer") {
                     Text(stringResource(R.string.notifications_off_note),
                         style = JcType.footnote, color = theme.muted, modifier = Modifier.widthIn(max = layout.readable).fillMaxWidth().padding(horizontal = 6.dp))
@@ -156,22 +200,54 @@ private fun MoreMenu(model: AppModel, enabled: Boolean, anyUnread: Boolean) {
 private fun MenuItem(title: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) =
     AppMenuItem(title, onClick, icon, danger = danger, enabled = enabled)
 
-/** Eine Mitteilung als Karte. Wischen nach links entfernt, nach rechts schaltet gelesen/ungelesen um und gleitet zurueck. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Eine Mitteilung zu Seerr: Plakat, Ueberschrift und Text der Aenderung, Stand als Tag und Zeit. */
 @Composable
 private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, modifier: Modifier, onOpen: () -> Unit) {
+    val headline = remember(n.id, n.kind) { Notifications.headline(n) }
+    val message = remember(n.id, n.kind) { Notifications.message(n) }
+    EntryCard(n.id, n.read, headline, message, stringResource(R.string.open_title), model, modifier, onOpen,
+        art = {
+            RemoteImage(SeerrClient.imageUrl("w185", n.posterPath), Modifier.size(width = 54.dp, height = 81.dp).clip(RoundedCornerShape(8.dp)),
+                placeholderTitle = n.title)
+        },
+        meta = {
+            MediaTagChip(MediaTags.seerr(Notifications.stateOf(n)), surface = TagSurface.PAGE)
+            Text(Notifications.relativeTime(n.date, now), style = JcType.caption, color = LocalTheme.current.faint, maxLines = 1)
+        })
+}
+
+/** Eine Neuerung der App: Symbol statt Plakat (frei, ohne Flaeche), kein Tag (Tags gehoeren zu Titeln), nur die Zeit. */
+@Composable
+private fun NewsCard(note: AppNews.Entry, now: Long, model: AppModel, modifier: Modifier, onOpen: () -> Unit) {
+    val look = newsLook(note.id) ?: return
+    val theme = LocalTheme.current
+    EntryCard(note.id, note.read, stringResource(look.title), stringResource(look.text), stringResource(R.string.news_opens), model, modifier, onOpen,
+        art = {
+            Box(Modifier.size(width = 54.dp, height = 81.dp), contentAlignment = Alignment.Center) {
+                Icon(look.icon, null, tint = theme.text, modifier = Modifier.size(28.dp))
+            }
+        },
+        meta = { Text(Notifications.relativeTime(note.date, now), style = JcType.caption, color = theme.faint, maxLines = 1) })
+}
+
+/**
+ * Ein Eintrag als Karte: links `art`, daneben Ueberschrift (ungelesen halbfett mit rotem Punkt), Text und `meta`. Wischen nach links entfernt, nach
+ * rechts schaltet gelesen/ungelesen um und gleitet zurueck; langes Druecken zeigt dieselben Aktionen.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EntryCard(id: String, read: Boolean, headline: String, message: String, openLabel: String, model: AppModel, modifier: Modifier,
+                      onOpen: () -> Unit, art: @Composable () -> Unit, meta: @Composable () -> Unit) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val swipe = rememberSwipeToDismissBoxState()
     val shape = RoundedCornerShape(18.dp)
-    val headline = remember(n.id, n.kind) { Notifications.headline(n) }
-    val message = remember(n.id, n.kind) { Notifications.message(n) }
-    val toggleLabel = stringResource(if (n.read) R.string.mark_unread else R.string.mark_read)
+    val toggleLabel = stringResource(if (read) R.string.mark_unread else R.string.mark_read)
     val removeLabel = stringResource(R.string.remove)
     val unreadLabel = stringResource(R.string.unread)
-    val toggle = { model.notifications.markRead(n.id, !n.read) }
-    val remove = { model.notifications.remove(n.id) }
+    val toggle = { model.notifications.markRead(id, !read) }
+    val remove = { model.notifications.remove(id) }
     val interaction = remember { MutableInteractionSource() }
 
     SwipeToDismissBox(
@@ -180,7 +256,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
             val direction = swipe.dismissDirection
             val (icon, tint) = when (direction) {
                 SwipeToDismissBoxValue.EndToStart -> JcIcons.Trash to JcTheme.Danger
-                else -> (if (n.read) JcIcons.Envelope else JcIcons.EnvelopeOpen) to theme.text
+                else -> (if (read) JcIcons.Envelope else JcIcons.EnvelopeOpen) to theme.text
             }
             Box(
                 Modifier.fillMaxSize().clip(shape).background(theme.surface2, shape).padding(horizontal = 22.dp),
@@ -203,7 +279,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
             Row(
                 // Fuer TalkBack eine Einheit (Ungelesen, Ueberschrift, Text, Stand, Zeit) mit den Aktionen des Wischens
                 Modifier.fillMaxWidth().clip(shape).contentCard().pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(18.dp))
-                    .combinedClickable(interaction, null, role = Role.Button, onClickLabel = stringResource(R.string.open_title), onLongClick = { menu = true }, onClick = onOpen)
+                    .combinedClickable(interaction, null, role = Role.Button, onClickLabel = openLabel, onLongClick = { menu = true }, onClick = onOpen)
                     .semantics {
                         customActions = listOf(
                             CustomAccessibilityAction(toggleLabel) { toggle(); true },
@@ -213,23 +289,21 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RemoteImage(SeerrClient.imageUrl("w185", n.posterPath), Modifier.size(width = 54.dp, height = 81.dp).clip(RoundedCornerShape(8.dp)),
-                    placeholderTitle = n.title)
+                art()
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!n.read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
-                        Text(headline, style = JcType.body.copy(fontWeight = if (n.read) FontWeight.Medium else FontWeight.SemiBold), color = theme.text,
+                        if (!read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
+                        Text(headline, style = JcType.body.copy(fontWeight = if (read) FontWeight.Medium else FontWeight.SemiBold), color = theme.text,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Text(message, style = JcType.subheadline, color = theme.muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MediaTagChip(MediaTags.seerr(Notifications.stateOf(n)), surface = TagSurface.PAGE)
-                        Text(Notifications.relativeTime(n.date, now), style = JcType.caption, color = theme.faint, maxLines = 1)
+                        meta()
                     }
                 }
             }
             AppMenu(menu, { menu = false }, title = headline) {
-                MenuItem(toggleLabel, if (n.read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
+                MenuItem(toggleLabel, if (read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
                 MenuItem(stringResource(R.string.remove), JcIcons.Trash, danger = true) { menu = false; remove() }
             }
         }

@@ -3,11 +3,13 @@
    und der Abgleich (createCenter: wann, wie oft, nie zwei zugleich, was der Nutzer waehrenddessen tut, bleibt). Die Oberflaeche zeichnet nur.
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCNotifications; in der Web-/Handy-Fassung mit der Rueckseite in der Seite).
    Vorlage: Core/AppNotifications.swift, Features/Notifications/NotificationText.swift, die Tests NotificationRulesTests und NotificationCenterTests und
-   Notizen/seerr-integration.md ("Mitteilungen") der Apple-App (Build 93). Keine Zugangsdaten in der Ablage. */
+   Notizen/seerr-integration.md ("Mitteilungen") der Apple-App (Build 93). Keine Zugangsdaten in der Ablage.
+   Seit 1.2.63 (Plan-Apple-B115 N4, Apple 115.10) stehen hier auch die Neuerungen der App (src/shared/app-news.js): fuer jedes aktive Profil, auch ohne
+   Seerr, aus einem eigenen Speicher je Profil; das Verbinden oder Trennen von Seerr laesst sie stehen. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./seerr-state'), require('./format'));
-  else root.JCNotifications = factory(root.JCSeerrState, root.JCFormat);
-})(typeof self !== 'undefined' ? self : this, function (SeerrState, Format) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./seerr-state'), require('./format'), require('./app-news'));
+  else root.JCNotifications = factory(root.JCSeerrState, root.JCFormat, root.JCAppNews);
+})(typeof self !== 'undefined' ? self : this, function (SeerrState, Format, AppNews) {
   'use strict';
 
   /** Arten einer Mitteilung, wichtigste zuerst. newRequest: jemand anders hat etwas angefragt (nur fuer Konten, die alle Anfragen sehen). */
@@ -434,11 +436,16 @@
    * Mitteilungen des Systems (Plan P18): onDeliver(items, profile) bekommt nur, was ein Abgleich neu eintraegt, und nur, wenn der Nutzer sie fuer das Profil
    * eingeschaltet hat; onWithdraw(ids, profile) nimmt sie zurueck, wenn ein Eintrag gelesen oder entfernt ist (wieder ungelesen holt keine zurueck), mit
    * ids = null alle des Profils (Profil entfernt, abgemeldet, Seerr getrennt).
+   * Neuerungen der App (N4, Apple 115.10): je Profil ein Speicher "<Profil>-news" in derselben Ablage (zieht mit dem Profil um, geht mit ihm); newsBuild()
+   * liefert die Version der App als Zahl (AppNews.versionCode; null: nicht lesbar, dann bleibt der Speicher unberuehrt). Sie zaehlen zu unread und notice,
+   * ausser die Mitteilungen zu Seerr sind ausgeschaltet (dann kein Punkt und keine Kapsel, die Eintraege bleiben); announce nennt die Kennungen fuer die Kapsel.
    */
-  function createCenter({ io = memoryIo(), hash, now = () => Date.now(), onChange = () => {}, onDeliver = () => {}, onWithdraw = () => {} } = {}) {
+  function createCenter({ io = memoryIo(), hash, now = () => Date.now(), onChange = () => {}, onDeliver = () => {}, onWithdraw = () => {}, newsBuild = () => null, newsCatalog = AppNews.ITEMS } = {}) {
     if (typeof hash !== 'function') throw new Error('hash fehlt');
     let key = null; // { profile, seerr, name }
     let store = null;
+    let newsProfile = null; // Profil, dessen Neuerungen geladen sind (auch ohne Seerr)
+    let news = null; // AppNews.createStore des aktiven Profils
     let generation = 0; // zaehlt jeden Wechsel (Profil, Seerr, an/aus): ein laufender Abgleich eines frueheren Stands traegt nichts ein
     let chain = Promise.resolve();
     let lastRun = 0; // Beginn des letzten Abgleichs (fuer den Mindestabstand); nur im Speicher
@@ -457,6 +464,10 @@
     const persist = () => {
       if (key && store) safe(() => io.write(key.name, store.serialize()));
     };
+    const newsName = (profile) => `${prefixOf(profile)}news`;
+    const persistNews = () => {
+      if (newsProfile && news) safe(() => io.write(newsName(newsProfile), news.serialize()));
+    };
     const reset = () => {
       generation++;
       chain = Promise.resolve();
@@ -464,8 +475,31 @@
       quiet = new Set();
     };
 
+    /** Die Neuerungen des Profils, die diese App noch kennt (eine spaeter gestrichene faellt weg), in der Reihenfolge der Lieferung. */
+    const newsNotes = () => {
+      if (!news) return [];
+      const known = new Set(newsCatalog.map((x) => x.id));
+      return news.entries.filter((x) => known.has(x.id));
+    };
+
+    /**
+     * Stand fuer die Oberflaeche: active (Seerr eingerichtet), available (ein Profil ist aktiv: es gibt die Uebersicht, mit Neuerungen auch ohne Seerr),
+     * enabled (Mitteilungen zu Seerr an), unread (fuer "Alle gelesen"), notice (Punkt und Profilmenue) und announce (Kennungen fuer die Kapsel "Neu: …").
+     * Ausgeschaltet (der Schalter gilt mit Seerr): auch fuer Neuerungen kein Punkt und keine Kapsel; die Eintraege bleiben. profile: wem der Stand gehoert
+     * (die Oberflaeche zeigt die Kapsel erst, wenn sie fuer dieses Profil aufgebaut ist; ein Wechsel meldet sich, bevor sie neu steht).
+     */
     function summary() {
-      return { active: !!store, enabled: store ? store.preferences.enabled : false, unread: store ? store.unread : 0, notice: store ? store.notice : 0 };
+      const newsUnread = newsNotes().filter((x) => !x.read).length;
+      const silenced = !!store && !store.preferences.enabled;
+      return {
+        profile: newsProfile,
+        active: !!store,
+        available: !!news,
+        enabled: store ? store.preferences.enabled : false,
+        unread: (store ? store.unread : 0) + newsUnread,
+        notice: (store ? store.notice : 0) + (silenced ? 0 : newsUnread),
+        announce: silenced ? [] : AppNews.pendingAnnouncement(news, newsCatalog)
+      };
     }
     const publish = () => safe(() => onChange(summary()));
     const copy = (x) => ({ ...x, seasons: [...x.seasons] });
@@ -474,28 +508,77 @@
       if (key) safe(() => onWithdraw([...ids], key.profile));
     };
 
-    /** Mitteilungen des Profils an diesem Seerr (next: { profile, seerr } oder null ohne Seerr). Derselbe Stand bleibt, wie er ist. */
-    function activate(next) {
-      const name = next && next.profile && next.seerr ? nameOf(next.profile, next.seerr) : null;
-      if (name === (key ? key.name : null)) return;
-      reset();
-      titles.clear();
-      key = name ? { profile: String(next.profile), seerr: String(next.seerr), name } : null;
-      store = key ? createStore(safe(() => io.read(key.name), null)) : null;
-      publish();
+    /**
+     * Nimmt die faelligen Neuerungen des aktiven Profils auf (Start, Profilwechsel, Verbinden von Seerr). Ist die Version der App nicht lesbar, bleibt der
+     * Speicher unberuehrt: vorhandene Eintraege stehen weiter, ein neues Profil bleibt neu. Liefert, ob sich etwas geaendert hat.
+     */
+    function deliverNews() {
+      if (!news) return false;
+      const before = news.seenThrough;
+      const added = news.deliver({ build: safe(() => newsBuild(), null), now: now(), catalog: newsCatalog });
+      if (!added.length && news.seenThrough === before) return false;
+      persistNews();
+      return true;
     }
 
-    /** Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet), mit seerr nur das an diesem Seerr-Server (Seerr getrennt). */
+    /**
+     * Mitteilungen des Profils an diesem Seerr (next: { profile, seerr }, seerr null ohne Seerr; next null ohne Profil). Derselbe Stand bleibt, wie er ist.
+     * Die Neuerungen gehoeren dem Profil: sie werden nur bei einem anderen Profil neu geladen; faellige kommen dazu.
+     */
+    function activate(next) {
+      const profile = next && next.profile ? String(next.profile) : null;
+      const name = profile && next.seerr ? nameOf(profile, next.seerr) : null;
+      let changed = false;
+      if (name !== (key ? key.name : null)) {
+        reset();
+        titles.clear();
+        key = name ? { profile, seerr: String(next.seerr), name } : null;
+        store = key ? createStore(safe(() => io.read(key.name), null)) : null;
+        changed = true;
+      }
+      if (profile !== newsProfile) {
+        newsProfile = profile;
+        news = profile ? AppNews.createStore(safe(() => io.read(newsName(profile)), null)) : null;
+        changed = true;
+      }
+      if (deliverNews()) changed = true;
+      if (changed) publish();
+    }
+
+    /**
+     * Erster Start einer Version mit Neuerungen (das Merkmal des Geraets haelt der Aufrufer): die schon gespeicherten Profile kommen von einer aelteren
+     * Version und bekommen die Neuerungen ab AppNews.FIRST. Jedes spaeter angemeldete Profil ist neu und bekommt keine (eine Neuinstallation hat dann kein Profil).
+     */
+    function prepareNews(profiles) {
+      for (const p of Array.isArray(profiles) ? profiles : []) {
+        if (!p) continue;
+        const name = newsName(String(p));
+        const s = AppNews.createStore(safe(() => io.read(name), null));
+        if (s.prepare()) safe(() => io.write(name, s.serialize()));
+      }
+    }
+
+    /**
+     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen gehen mit), mit seerr nur das an diesem Seerr-Server
+     * (Seerr getrennt: die Neuerungen bleiben).
+     */
     function forget(profile, seerr = null) {
       const prefix = prefixOf(profile);
       const only = seerr ? nameOf(profile, seerr) : null;
       for (const n of safe(() => io.names(), [])) if (only ? n === only : n.startsWith(prefix)) safe(() => io.remove(n));
       safe(() => onWithdraw(null, String(profile))); // ihre Mitteilungen des Systems gehen mit (ein Profil hat hoechstens ein Seerr)
+      let changed = false;
       if (key && key.profile === String(profile) && (!only || key.name === only)) {
         reset();
         store = createStore(null);
-        publish();
+        changed = true;
       }
+      if (!only && newsProfile === String(profile)) {
+        news = null;
+        newsProfile = null;
+        changed = true;
+      }
+      if (changed) publish();
     }
 
     /** Das Profil hat eine neue Kennung bekommen (Adresse des Servers geaendert): sein Bestand zieht mit, fuer jeden Seerr-Server. */
@@ -512,6 +595,7 @@
         safe(() => io.remove(n));
       }
       if (key && key.profile === String(oldProfile)) key = { profile: String(newProfile), seerr: key.seerr, name: nameOf(newProfile, key.seerr) };
+      if (newsProfile === String(oldProfile)) newsProfile = String(newProfile); // die Neuerungen zogen mit ("<Profil>-news")
     }
 
     /** Die Anfrage aendert der Nutzer gleich selbst in der App (genehmigen, ablehnen, erneut versuchen, zurueckziehen): ihr neuer Stand wird nicht gemeldet. */
@@ -589,6 +673,22 @@
       persist();
       publish();
     };
+    const newsChanged = () => {
+      persistNews();
+      publish();
+    };
+
+    /**
+     * Was die Uebersicht zeigt: Mitteilungen zu Seerr ({ type: 'seerr', … }) und Neuerungen der App ({ type: 'news', id, date, read }), neueste zuerst; bei
+     * gleicher Zeit Neuerungen vor Mitteilungen und jede Art in ihrer Reihenfolge (Neuerungen in ihrer Rangfolge).
+     */
+    function entries() {
+      const all = [...newsNotes().map((x) => ({ type: 'news', ...x })), ...(store ? store.items.map((x) => ({ type: 'seerr', ...copy(x) })) : [])];
+      return all
+        .map((x, i) => [x, i])
+        .sort((a, b) => (a[0].date < b[0].date ? 1 : a[0].date > b[0].date ? -1 : a[1] - b[1]))
+        .map(([x]) => x);
+    }
 
     return {
       activate,
@@ -597,12 +697,26 @@
       willChange,
       sync,
       summary,
+      prepareNews,
       get active() {
         return !!store;
       },
-      /** Liste und Einstellungen fuer die Oberflaeche (Kopien). */
+      /** Ein Profil ist aktiv: es gibt die Uebersicht (Neuerungen auch ohne Seerr). */
+      get available() {
+        return !!news;
+      },
+      /** Liste und Einstellungen fuer die Oberflaeche (Kopien); items nur die Mitteilungen zu Seerr, entries beide Arten gemischt. */
       list() {
-        return { ...summary(), items: store ? store.items.map(copy) : [], preferences: store ? { ...store.preferences, kinds: [...store.preferences.kinds] } : defaultPreferences() };
+        return {
+          ...summary(),
+          items: store ? store.items.map(copy) : [],
+          entries: entries(),
+          preferences: store ? { ...store.preferences, kinds: [...store.preferences.kinds] } : defaultPreferences()
+        };
+      },
+      /** Die Kapsel "Neu: …" ist erschienen: fuer diese Lieferung kommt sie nicht wieder (auch nicht nach einem Neustart). */
+      newsAnnounced() {
+        if (news && news.announced()) newsChanged();
       },
       /** Das aktive Profil (fuer die Mitteilungen des Systems: gehoert eine angetippte dazu?), sonst null. */
       get profile() {
@@ -620,26 +734,46 @@
         changed();
       },
       markRead(id, read = true) {
-        if (!store || !store.markRead(String(id), read)) return;
-        if (read) withdraw([String(id)]);
+        const s = String(id);
+        if (AppNews.isNews(s)) {
+          if (news && news.markRead(s, read)) newsChanged();
+          return;
+        }
+        if (!store || !store.markRead(s, read)) return;
+        if (read) withdraw([s]);
         changed();
       },
+      /** Alle als gelesen, Mitteilungen zu Seerr und Neuerungen. */
       markAllRead() {
         const ids = store ? store.markAllRead() : [];
-        if (!ids.length) return;
-        withdraw(ids);
-        changed();
+        const fromNews = news ? news.markAllRead() : false;
+        if (ids.length) {
+          withdraw(ids);
+          persist();
+        }
+        if (fromNews) persistNews();
+        if (ids.length || fromNews) publish();
       },
       remove(id) {
-        if (!store || !store.remove(String(id))) return;
-        withdraw([String(id)]);
+        const s = String(id);
+        if (AppNews.isNews(s)) {
+          if (news && news.remove(s)) newsChanged();
+          return;
+        }
+        if (!store || !store.remove(s)) return;
+        withdraw([s]);
         changed();
       },
+      /** Entfernt alle Eintraege (Menue "Alle entfernen"), auch die Neuerungen; entfernte kommen nicht wieder. */
       removeAll() {
         const ids = store ? store.removeAll() : [];
-        if (!ids.length) return;
-        withdraw(ids);
-        changed();
+        const fromNews = news ? news.removeAll() : false;
+        if (ids.length) {
+          withdraw(ids);
+          persist();
+        }
+        if (fromNews) persistNews();
+        if (ids.length || fromNews) publish();
       }
     };
   }

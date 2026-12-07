@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('jc', {
   notificationsReadAll: () => call('notify:readAll'),
   notificationRemove: (id) => call('notify:remove', id),
   notificationsRemoveAll: () => call('notify:removeAll'),
+  notificationsNewsAnnounced: () => call('notify:newsAnnounced'),
   notificationPrefs: (p) => call('notify:prefs', p),
   onNotifications: (cb) => {
     const h = (_e, s) => cb(s);

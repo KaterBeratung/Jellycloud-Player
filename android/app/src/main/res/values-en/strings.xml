@@ -178,8 +178,8 @@
     <string name="confirm">Confirm</string>
 
     <!-- ui/notifications/NotificationsPage.kt -->
-    <string name="notifications_need_seerr">Notifications are about your requests in Seerr. Connect Seerr in Settings.</string>
-    <string name="notifications_empty_on">You’ll see here when something happens with your requests: approved, declined, or available.</string>
+    <string name="notifications_need_seerr">This is where app news appear and, once Seerr is connected, changes to your requests.</string>
+    <string name="notifications_empty_on">This is where app news appear, along with what happens to your requests: approved, declined, or available.</string>
     <string name="notifications_empty_off">Notifications are turned off. You can turn them on in Settings › Notifications.</string>
     <string name="notifications_none">No notifications</string>
     <string name="notifications_off_note">Notifications are turned off, so the app doesn’t check Seerr for changes. You can turn them on in Settings › Notifications.</string>
@@ -204,8 +204,7 @@
     <string name="unreachable">Unreachable</string>
     <string name="checking">Checking…</string>
     <string name="settings_seerr_detail">Requests and trends</string>
-    <string name="settings_notifications_detail">About your requests in Seerr</string>
-    <string name="unavailable">Unavailable</string>
+    <string name="settings_notifications_detail">News and requests</string>
     <string name="on">On</string>
     <string name="settings_admin_detail">Diagnostics and connection</string>
     <string name="settings_info_detail">Version, device, and log</string>
@@ -358,9 +357,20 @@
 
     <!-- ui/notifications/NotificationSettingsPage.kt -->
     <string name="seerr_connect">Connect Seerr</string>
-    <string name="notif_need_seerr">Notifications are about your requests in Seerr.</string>
+    <string name="notif_need_seerr">App news appear here. Notifications about your requests are added once Seerr is connected (Settings › Seerr).</string>
     <string name="notif_enabled_detail">Lets you know when something changes with your requests</string>
-    <string name="notif_off_note">When off, the app doesn’t ask Seerr for changes and no dot appears on the profile icon; earlier notifications stay in the overview.</string>
+    <string name="notif_off_note">When off, the app doesn’t ask Seerr for changes and no dot appears on the profile icon, not even for app news; earlier notifications stay in the overview.</string>
+    <!-- App news under Notifications (Apple build 115.10) -->
+    <string name="news_two_addresses_title">Two addresses per profile</string>
+    <string name="news_two_addresses_text">A profile can have an internal and an external address. The app uses whichever one answers.</string>
+    <string name="news_letters_title">Filter by letter</string>
+    <string name="news_letters_text">In Movies and Shows, “A–Z” now also filters by first letter.</string>
+    <string name="news_remember_filters_title">Remember filters and sorting</string>
+    <string name="news_remember_filters_text">If you like, the app remembers filters and sorting for each library, even after a restart.</string>
+    <string name="news_opens">Open that place in the app</string>
+    <string name="news_capsule">New: %1$s</string>
+    <string name="news_capsule_more">New: %1$s · +%2$d</string>
+    <string name="news_capsule_hint">Open Notifications</string>
     <string name="notif_scope_note">Applies to this profile on this Seerr server; if you disconnect Seerr, the notifications and these settings go with it. Open the overview from the profile icon.</string>
     <string name="notif_system">System notifications</string>
     <string name="notif_system_detail">Also on the lock screen and in the notification shade</string>

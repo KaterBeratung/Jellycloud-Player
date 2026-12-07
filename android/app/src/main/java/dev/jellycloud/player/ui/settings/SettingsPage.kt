@@ -74,8 +74,9 @@ fun SettingsPage() {
             }
             CategoryRow("Seerr", stringResource(R.string.settings_seerr_detail), JcIcons.Tray, Color(0xff30b0c7), seerrValue) { nav.push(Page.SeerrSettings) }
             RowDivider()
+            // Ohne Seerr ohne Wert (Apple 115.10: dort stehen dann nur die Neuerungen der App, es gibt nichts ein- oder auszuschalten)
             CategoryRow(stringResource(R.string.notifications), stringResource(R.string.settings_notifications_detail), JcIcons.Bell, Color(0xffff453a),
-                if (!notices.active) stringResource(R.string.unavailable) else if (notices.preferences.enabled) stringResource(R.string.on) else stringResource(R.string.off)) { nav.push(Page.NotificationSettings) }
+                if (!notices.active) null else if (notices.preferences.enabled) stringResource(R.string.on) else stringResource(R.string.off)) { nav.push(Page.NotificationSettings) }
             if (admin) {
                 RowDivider()
                 CategoryRow("Admin", stringResource(R.string.settings_admin_detail), JcIcons.Shield, Color(0xff5e5ce6)) { nav.push(Page.SettingsAdmin) }

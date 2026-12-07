@@ -5,9 +5,9 @@
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCBackend). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports)
-    module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'), require('./server-addresses'));
-  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate, root.JCServerAddresses);
-})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate, Addresses) {
+    module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'), require('./server-addresses'), require('./app-news'));
+  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate, root.JCServerAddresses, root.JCAppNews);
+})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate, Addresses, AppNews) {
   'use strict';
 
   const { JellyfinClient, JellyfinError, probeServer, CALLABLE_METHODS } = Jelly;
@@ -140,8 +140,16 @@
       hash,
       onChange: (s) => onNotifications(s),
       onDeliver: (items, profile) => toSystem((sys) => sys.show(items.map((n) => Notifications.systemNotificationOf(n, { profile, hash, lang: noticeLanguage() })))),
-      onWithdraw: (ids, profile) => toSystem((sys) => (ids ? sys.withdraw(ids.map((id) => Notifications.systemId(id, profile, hash))) : sys.withdrawProfile(Notifications.profileKey(profile, hash))))
+      onWithdraw: (ids, profile) => toSystem((sys) => (ids ? sys.withdraw(ids.map((id) => Notifications.systemId(id, profile, hash))) : sys.withdrawProfile(Notifications.profileKey(profile, hash)))),
+      // Neuerungen der App (N4, Apple 115.10): faellig bis zu dieser Version; nicht lesbar (Web-Fassung "web"): der Speicher bleibt unberuehrt
+      newsBuild: () => AppNews.versionCode(appVersion())
     });
+    // Erster Start einer Version mit Neuerungen: die schon gespeicherten Profile kommen von einer aelteren Version und bekommen die Neuerungen; jedes
+    // spaeter angemeldete Profil ist neu (Apple: AppModel, einmal je Geraet). Ohne das Merkmal (aeltere Ablage) einmal hier.
+    if (!config.newsPrepared) {
+      notices.prepareNews(config.data.servers.map((s) => s.id));
+      config.markNewsPrepared?.();
+    }
 
     /** Schluessel der Top 10 fuer das aktive Profil; null ohne Jellyfin-Anmeldung oder ohne Seerr mit Sitzung (dann keine Quelle, keine Anfrage). */
     // Server und Seerr werden ueber ihre erste Adresse benannt: ein Wechsel auf die zweite (derselbe Dienst) behaelt die Rangfolge
@@ -193,9 +201,10 @@
       seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId, alternateUrl: s.alternateUrl || '' } : null;
       // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete
       seerr = s?.secret ? seerrClient(Addresses.start(s.url, s.alternateUrl, s.lastUrl), s.secret) : null;
-      // Mitteilungen gelten je Profil und Seerr-Server; dasselbe bleibt beim erneuten Anmelden bestehen, ein anderes Seerr beginnt still
+      // Mitteilungen gelten je Profil und Seerr-Server; dasselbe bleibt beim erneuten Anmelden bestehen, ein anderes Seerr beginnt still. Die Neuerungen
+      // der App gehoeren dem Profil, auch ohne Seerr (N4)
       const owner = config.data.activeServerId;
-      notices.activate(owner && seerrAccount ? { profile: owner, seerr: seerrAccount.url } : null);
+      notices.activate(owner ? { profile: owner, seerr: seerrAccount ? seerrAccount.url : null } : null);
       return !!seerr;
     }
 
@@ -1053,6 +1062,11 @@
       },
       notificationsRemoveAll() {
         notices.removeAll();
+        return noticesState();
+      },
+      /** Die Kapsel "Neu: …" ist erschienen (N4): fuer diese Lieferung kommt sie nicht wieder, auch nicht nach einem Neustart. */
+      notificationsNewsAnnounced() {
+        notices.newsAnnounced();
         return noticesState();
       },
       /** Einstellungen der Mitteilungen (an/aus, je Art); nur bekannte Felder mit dem richtigen Typ. */

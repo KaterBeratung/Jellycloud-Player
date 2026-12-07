@@ -1,5 +1,6 @@
 // Mitteilungen in der App (P17, nach NotificationsView, AppNotifications und NotificationCenterModel der Apple-App), Mock-Server mit Seerr auf Port 8985:
-//  - ohne Seerr kein Eintrag im Profilmenue und kein Punkt; mit Seerr: erster Abgleich still, danach je Aenderung eine Mitteilung
+//  - ohne Seerr steht "Mitteilungen" im Profilmenue (seit 1.2.63 mit den Neuerungen der App, tools/shots/app-news.js), ohne Zahl und Punkt (ein neues
+//    Profil hat keine Neuerungen); mit Seerr: erster Abgleich still, danach je Aenderung eine Mitteilung
 //  - roter Punkt am Profilsymbol, "n neue" im Profilmenue, Uebersicht mit Karten (Plakat, Ueberschrift, Text, Stand, Zeit), Kontextmenue, "Alle gelesen",
 //    "Alle entfernen", Antippen oeffnet den Titel; Einstellungen > Mitteilungen: aus = kein Abgleich und kein Punkt, wieder an = still; Verwalter: Neue Anfrage
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/notifications.js
@@ -66,7 +67,9 @@ module.exports = async (ctx) => {
 
   // ---------- Ohne Seerr ----------
   await go('#/home', `!!document.querySelector('.home .rows .row')`);
-  check('Ohne Seerr: kein Eintrag "Mitteilungen" im Profilmenue, kein Punkt', (await profileEntry()) === null && !(await dot()).shown);
+  // Seit 1.2.63 (N4): die Uebersicht gibt es fuer jedes Profil (Neuerungen der App); ein neu angemeldetes Profil hat keine, also ohne Zahl und Punkt
+  const noSeerr = await profileEntry();
+  check('Ohne Seerr: "Mitteilungen" im Profilmenue ohne Zahl, kein Punkt', noSeerr !== null && noSeerr.sub === '' && !(await dot()).shown, JSON.stringify(noSeerr));
 
   // ---------- Seerr verbunden: der erste Abgleich ist still ----------
   SEERR.permissions = 32; // anfragen, ohne Anfragen zu verwalten
@@ -183,9 +186,10 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.seerrDisconnect().then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`!!document.querySelector('.topbar')`, 9000);
   await ctx.wait(800);
-  check('Seerr getrennt: kein Eintrag im Profilmenue, kein Punkt', (await profileEntry()) === null && !(await dot()).shown);
+  const disconnected = await profileEntry();
+  check('Seerr getrennt: "Mitteilungen" bleibt im Profilmenue, ohne Zahl, kein Punkt', disconnected !== null && disconnected.sub === '' && !(await dot()).shown, JSON.stringify(disconnected));
   await openOverview();
-  check('...die Uebersicht sagt, dass es Mitteilungen nur mit Seerr gibt', /Verbinde Seerr/.test(await ctx.run(`document.querySelector('.notices-page .page-status')?.textContent ?? ''`)));
+  check('...die Mitteilungen zu Seerr sind weg; die Uebersicht sagt, was ohne Seerr dort steht', /Hier stehen Neuerungen der App und, wenn Seerr verbunden ist/.test(await ctx.run(`document.querySelector('.notices-page .page-status')?.textContent ?? ''`)) && (await ctx.run(`document.querySelectorAll('.notices-list .notice-card').length`)) === 0);
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`!!document.querySelector('.topbar')`, 9000);
   await ctx.wait(800);

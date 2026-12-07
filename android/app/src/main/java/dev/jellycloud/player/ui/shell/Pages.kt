@@ -201,6 +201,20 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
         if (s.size > size) pop()
     }
 
+    /**
+     * Ein Reiter auf seiner ersten Seite (Ziel einer Neuerung der App, Apple: Reiter waehlen und seinen Pfad leeren). Der gewaehlte geht wie beim erneuten
+     * Tippen zurueck; ein anderer verliert seine Unterseiten ungesehen und wird dann gewaehlt.
+     */
+    fun showRoot(t: MainTab) {
+        if (t == tab) {
+            if (stack().size > 1) popTo(1)
+            return
+        }
+        val s = stack(t)
+        while (s.size > 1) s.removeAt(s.lastIndex).dispose()
+        select(t)
+    }
+
     /** Neues Profil: alle Stapel zurueck auf ihre erste Seite, deren Speicher geleert. */
     fun resetAll() {
         leaving?.dispose()

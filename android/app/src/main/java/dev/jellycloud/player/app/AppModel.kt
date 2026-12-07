@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.BuildConfig
 import dev.jellycloud.player.core.AccountStore
+import dev.jellycloud.player.core.AppNews
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.AuthResult
 import dev.jellycloud.player.core.BandwidthMeter
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -134,11 +136,16 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     /** Mitteilungen des Systems (Erlaubnis, Zeigen, Zuruecknehmen). */
     val systemNotifications = SystemNotifications(application)
-    /** Mitteilungen der App fuer das aktive Profil an seinem Seerr-Server (Ablage im Ordner der App, ohne Zugangsdaten). */
+    /**
+     * Mitteilungen der App fuer das aktive Profil an seinem Seerr-Server und Neuerungen der App je Profil (Ablage im Ordner der App, ohne Zugangsdaten).
+     * Die Neuerungen, die hier gelten: Handy/Tablet oder Fernseher (`television` ist hier noch nicht gesetzt, daher direkt gefragt).
+     */
     val notifications = NotificationCenter(
         NotificationFiles(notificationDir(application)),
         onDeliver = { items, profile -> systemNotifications.deliver(items, profile, silent = AppVisibility.visible.value) },
         onWithdraw = { ids, profile -> systemNotifications.withdraw(ids, profile) },
+        newsBuild = { AppNews.versionCode(BuildConfig.VERSION_NAME) },
+        newsPlatform = if (dev.jellycloud.player.design.isTelevision(application)) AppNews.Platform.TV else AppNews.Platform.PHONE,
     )
 
     /**
@@ -206,8 +213,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
         // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)
         viewModelScope.launch { account.distinctUntilChangedBy { it?.id }.collect { seerr.activate(it) } }
-        // Mitteilungen je Profil und Seerr-Server; ist Seerr schon bestaetigt (eben verbunden), gleich der stille erste Abgleich
+        // Mitteilungen je Profil und Seerr-Server; ist Seerr schon bestaetigt (eben verbunden), gleich der stille erste Abgleich. Erst nach dem Laden der
+        // Profile (restore bereitet dort die Neuerungen der schon gespeicherten vor; vorher galte ein Profil als neu und bekaeme keine)
         viewModelScope.launch {
+            phase.first { it != Phase.LAUNCHING }
             account.map { it?.id to it?.seerr?.url }.distinctUntilChanged().collect { (id, url) ->
                 notifications.activate(id, url)
                 if (seerr.isConnected) launch { syncNotifications() }
@@ -292,6 +301,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var file = accounts.load()
         // Erster Start nach der Abloesung der Capacitor-App (K19): ihre Profile und Einstellungen uebernehmen, einmal
         if (file.accounts.isEmpty()) file = importLegacy() ?: file
+        // Erster Start einer Version mit Neuerungen (einmal je Geraet, das Merkmal haelt die Ablage der Mitteilungen): die schon gespeicherten Profile
+        // kommen von einer aelteren Version und bekommen sie; jedes spaeter angemeldete ist neu und bekommt keine (Apple AppNewsStore.prepare)
+        notifications.prepareNews(file.accounts.map { it.id })
         val active = file.accounts.firstOrNull { it.id == file.activeId }
         if (active != null) {
             _client.value = makeClient(active)

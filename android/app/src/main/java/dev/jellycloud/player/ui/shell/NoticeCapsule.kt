@@ -50,7 +50,9 @@ import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalStartAnimation
 import dev.jellycloud.player.app.PlaybackHost
+import dev.jellycloud.player.core.AppNews
 import dev.jellycloud.player.core.ServerAddresses
+import dev.jellycloud.player.ui.notifications.newsLook
 import kotlinx.coroutines.delay
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
@@ -61,14 +63,24 @@ import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.pressFeedback
 
 // Kapseln ueber der Reiterleiste (Vorlage: NoticeCapsule.swift der Apple-App), Handy und Tablet: die Frage "Filter und Sortierung merken?" (Apple Build
-// 115.4) und der Hinweis "Verbunden über …" (115.9). In Form, Hoehe und Breite wie "Auf diesem Gerät fortsetzen" (`HandoffCapsule`), buendig mit der
-// Reiterleiste und 8 dp darueber; ein Bedienelement ueber dem Inhalt, es schiebt nichts. Nie zwei Kapseln zugleich (Apple BottomCapsule): "Auf diesem
-// Gerät fortsetzen" steht nur auf der Startseite, die Frage nur auf einer Mediathek; ein Hinweis steht vor der Frage, sie wartet hinter ihm.
+// 115.4), der Hinweis "Verbunden über …" (115.9) und "Neu: …" (115.10). In Form, Hoehe und Breite wie "Auf diesem Gerät fortsetzen" (`HandoffCapsule`),
+// buendig mit der Reiterleiste und 8 dp darueber; ein Bedienelement ueber dem Inhalt, es schiebt nichts. Nie zwei Kapseln zugleich (Apple BottomCapsule):
+// "Auf diesem Gerät fortsetzen" steht nur auf der Startseite, die Frage nur auf einer Mediathek; ein Hinweis steht vor der Frage, sie wartet hinter ihm.
 
-/** Der Hinweis, der gerade ueber der Reiterleiste steht (Apple `AppModel.notice`); gehalten von `MainShell`, damit die Frage hinter ihm wartet. */
+/** "Neu: …" fuer diese Neuerungen eines Profils (Kennungen in ihrer Rangfolge); `seq` zaehlt jede gezeigte Kapsel. */
+data class NewsNotice(val seq: Long, val profile: String, val ids: List<String>)
+
+/**
+ * Der Hinweis, der gerade ueber der Reiterleiste steht (Apple `AppModel.notice`): "Verbunden über …" oder "Neu: …", nie beide; gehalten von
+ * `MainShell`, damit die Frage und ein anderer Hinweis hinter ihm warten.
+ */
 @Stable
 class BottomNotice {
     var shown by mutableStateOf<AppModel.AddressNotice?>(null)
+    var news by mutableStateOf<NewsNotice?>(null)
+    internal var newsSeq = 0L
+    /** Ein Hinweis steht (die Frage und ein weiterer Hinweis warten). */
+    val busy: Boolean get() = shown != null || news != null
 }
 
 /**
@@ -127,9 +139,6 @@ internal const val ADDRESS_NOTICE_MS = 4_000L
 @Composable
 fun BoxScope.AddressNoticeCapsule(state: BottomNotice) {
     val model = LocalAppModel.current
-    val theme = LocalTheme.current
-    val insets = LocalChromeInsets.current
-    val reduced = LocalMotionReduced.current
     val splash = LocalStartAnimation.current
     val pending by model.addressNotice.collectAsState()
     val account by model.account.collectAsState()
@@ -143,10 +152,10 @@ fun BoxScope.AddressNoticeCapsule(state: BottomNotice) {
         if (!ServerAddresses.keepsNotice(handoff, playing) || s.profile != account?.id) shown = null
     }
     // Ein bereitgestellter erscheint, wartet oder entfaellt
-    LaunchedEffect(pending, splash, handoff, playing, shown, account?.id) {
+    LaunchedEffect(pending, splash, handoff, playing, shown, state.news, account?.id) {
         val n = pending ?: return@LaunchedEffect
         if (n.profile != account?.id) return@LaunchedEffect model.takeAddressNotice(n.id)
-        when (ServerAddresses.noticeStep(splash, shown != null, handoff, playing)) {
+        when (ServerAddresses.noticeStep(splash, state.busy, handoff, playing)) {
             ServerAddresses.Step.DROP -> model.takeAddressNotice(n.id)
             ServerAddresses.Step.SHOW -> { shown = n; model.takeAddressNotice(n.id) }
             ServerAddresses.Step.WAIT -> Unit
@@ -161,38 +170,109 @@ fun BoxScope.AddressNoticeCapsule(state: BottomNotice) {
     // Beim Ausblenden steht noch der Text des gehenden Hinweises da
     var last by remember { mutableStateOf<AppModel.AddressNotice?>(null) }
     shown?.let { last = it }
-    val bottom = TransformOrigin(0.5f, 1f)
-    AnimatedVisibility(
-        shown != null, Modifier.align(Alignment.BottomCenter),
-        enter = if (reduced) fadeIn() else fadeIn(Motion.fade()) + scaleIn(Motion.move(), initialScale = 0.92f, transformOrigin = bottom),
-        exit = if (reduced) fadeOut() else fadeOut(Motion.fade()) + scaleOut(Motion.move(), targetScale = 0.92f, transformOrigin = bottom),
-    ) {
-        val n = last ?: return@AnimatedVisibility
+    NoticeFrame(shown != null) {
+        val n = last ?: return@NoticeFrame
         val internal = n.kind == ServerAddresses.Kind.INTERNAL
         val text = stringResource(if (internal) R.string.address_internal else R.string.address_external, n.address)
-        val label = text.replace(n.address, ServerAddresses.breakable(n.address))
-        val dismiss = stringResource(R.string.notice_dismiss)
-        val shape = RoundedCornerShape(28.dp)
-        val interaction = remember { MutableInteractionSource() }
-        Row(
-            Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
-                .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
-                // Dieselbe dichtere Fuellung und dasselbe Glas wie "Auf diesem Gerät fortsetzen"; gedrueckt gibt die Kapsel leicht nach
-                .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)
-                .pressFeedback(interaction, 0.98f, focusShape = shape)
-                // Ein ausblendender Hinweis nimmt kein Tippen mehr an
-                .clickable(interaction, null, enabled = shown != null, role = Role.Button, onClickLabel = dismiss) { shown = null }
-                .semantics { contentDescription = text; liveRegion = LiveRegionMode.Polite }
-                .heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
-                .testTag("addressNotice"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(Modifier.size(40.dp).background(theme.text.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (internal) JcIcons.HouseFill else JcIcons.Globe, null, tint = theme.text, modifier = Modifier.size(20.dp))
-            }
-            Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
-                modifier = Modifier.weight(1f).clearAndSetSemantics { })
+        NoticeRow(if (internal) JcIcons.HouseFill else JcIcons.Globe, text.replace(n.address, ServerAddresses.breakable(n.address)), text,
+            stringResource(R.string.notice_dismiss), enabled = shown != null, tag = "addressNotice") { shown = null }
+    }
+}
+
+/**
+ * "Neu: <Neuerung>" (· +N) (Apple 115.10): einmal je Profil und Update, wenn es Neuerungen der App gibt (`NotificationCenter.State.announce`, aus nur
+ * fuer Profile, die vor dem Update schon gespeichert waren); ein Tippen oeffnet die Mitteilungen. Sie entfaellt nie, bevor sie erschien
+ * (`AppNews.capsuleStep`): sie wartet auf die Startanimation, einen anderen Hinweis, "Verbunden über …" (der zuerst kommt, auch solange seine Pruefung
+ * fuer ein Profil mit zweiter Adresse noch laeuft), "Auf diesem Gerät fortsetzen" und den geschlossenen Player; eine sichtbare weicht den beiden letzten
+ * (die Neuerungen bleiben ungelesen mit Punkt). Erscheint sie, merkt die Mitteilungszentrale es: fuer diese Lieferung kommt sie nicht wieder, auch
+ * nicht nach einem Neustart. Vier Sekunden oder ein Tippen. Nur Handy und Tablet.
+ */
+@Composable
+fun BoxScope.NewsNoticeCapsule(state: BottomNotice) {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val splash = LocalStartAnimation.current
+    val notices by model.notifications.state.collectAsState()
+    val account by model.account.collectAsState()
+    val address by model.addressNotice.collectAsState()
+    val addressDue by model.addressNoticeDue.collectAsState()
+    val handoff by model.handoff.capsuleShown.collectAsState()
+    val playing by PlaybackHost.open.collectAsState()
+
+    // Eine sichtbare weicht "Auf diesem Gerät fortsetzen", dem Player und einem anderen Profil
+    LaunchedEffect(state.news, handoff, playing, account?.id) {
+        val s = state.news ?: return@LaunchedEffect
+        if (!ServerAddresses.keepsNotice(handoff, playing) || s.profile != account?.id) state.news = null
+    }
+    // Ausstehende Neuerungen erscheinen oder warten; nur fuer das Profil, dem der Stand gehoert und das gerade aktiv ist (ein Wechsel meldet sich, bevor
+    // beide zusammenpassen)
+    val ids = notices.announce.filter { newsLook(it) != null }
+    LaunchedEffect(ids, notices.profile, account?.id, splash, state.busy, address, addressDue, handoff, playing) {
+        val profile = notices.profile
+        if (ids.isEmpty() || profile == null || profile != account?.id) return@LaunchedEffect
+        val step = AppNews.capsuleStep(splash, state.busy, AppNews.addressPending(address != null, addressDue, account?.alternateUrl != null), handoff, playing)
+        if (step != AppNews.Step.SHOW) return@LaunchedEffect
+        state.news = NewsNotice(++state.newsSeq, profile, ids)
+        model.notifications.newsAnnounced()
+    }
+    LaunchedEffect(state.news?.seq) {
+        if (state.news == null) return@LaunchedEffect
+        delay(ADDRESS_NOTICE_MS)
+        state.news = null
+    }
+
+    var last by remember { mutableStateOf<NewsNotice?>(null) }
+    state.news?.let { last = it }
+    NoticeFrame(state.news != null) {
+        val n = last ?: return@NoticeFrame
+        val title = stringResource(newsLook(n.ids.first())?.title ?: return@NoticeFrame)
+        val text = if (n.ids.size > 1) stringResource(R.string.news_capsule_more, title, n.ids.size - 1) else stringResource(R.string.news_capsule, title)
+        NoticeRow(JcIcons.Sparkle, text, text, stringResource(R.string.news_capsule_hint), enabled = state.news != null, tag = "newsNotice") {
+            state.news = null
+            if (nav.top.page != Page.Notifications) nav.push(Page.Notifications)
         }
+    }
+}
+
+/** Ein- und Ausblenden einer Kapsel ueber der Reiterleiste (aus ihrer Unterkante, bei "Bewegung reduzieren" nur in der Deckkraft). */
+@Composable
+private fun BoxScope.NoticeFrame(visible: Boolean, content: @Composable () -> Unit) {
+    val reduced = LocalMotionReduced.current
+    val bottom = TransformOrigin(0.5f, 1f)
+    AnimatedVisibility(
+        visible, Modifier.align(Alignment.BottomCenter),
+        enter = if (reduced) fadeIn() else fadeIn(Motion.fade()) + scaleIn(Motion.move(), initialScale = 0.92f, transformOrigin = bottom),
+        exit = if (reduced) fadeOut() else fadeOut(Motion.fade()) + scaleOut(Motion.move(), targetScale = 0.92f, transformOrigin = bottom),
+    ) { content() }
+}
+
+/**
+ * Ein Hinweis als Kapsel: links das Symbol im Kreis, daneben `label` (im Bild) bzw. `spoken` (vorgelesen, sobald er erscheint). Ein Tippen (`clickLabel`)
+ * fuehrt `onClick` aus; ein ausblendender Hinweis (`enabled` falsch) nimmt keines mehr an.
+ */
+@Composable
+private fun NoticeRow(icon: ImageVector, label: String, spoken: String, clickLabel: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val insets = LocalChromeInsets.current
+    val shape = RoundedCornerShape(28.dp)
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
+            .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
+            // Dieselbe dichtere Fuellung und dasselbe Glas wie "Auf diesem Gerät fortsetzen"; gedrueckt gibt die Kapsel leicht nach
+            .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)
+            .pressFeedback(interaction, 0.98f, focusShape = shape)
+            .clickable(interaction, null, enabled = enabled, role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
+            .semantics { contentDescription = spoken; liveRegion = LiveRegionMode.Polite }
+            .heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(40.dp).background(theme.text.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = theme.text, modifier = Modifier.size(20.dp))
+        }
+        Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
+            modifier = Modifier.weight(1f).clearAndSetSemantics { })
     }
 }
 

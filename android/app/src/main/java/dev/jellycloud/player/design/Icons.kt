@@ -108,6 +108,10 @@ object JcIcons {
     }
     val SkipNext by lazy { icon("skip-next") { fill("M5.5 5.2v13.6a.9.9 0 0 0 1.4.75l9.6-6.8a.9.9 0 0 0 0-1.5L6.9 4.45a.9.9 0 0 0-1.4.75z"); stroke("M19 5v14") } }
     val List by lazy { icon("list") { stroke("M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01") } }
+    /** Buchstabenfilter der Mediatheken (Neuerung "Nach Buchstaben filtern"). */
+    val Az by lazy { icon("az") { stroke("M3.5 18 7.5 6l4 12M5 14h5M14 6h6.5L14 18h6.5") } }
+    /** Filter im Kreis (Neuerung "Filter und Sortierung merken"; Apple line.3.horizontal.decrease.circle). */
+    val FilterCircle by lazy { icon("filter") { circle(12f, 12f, 9f); stroke("M7.5 9h9M9.5 12h5M11 15h2") } }
     val Server by lazy { icon("server") { rect(3f, 4f, 18f, 6.5f, 2.2f); rect(3f, 13.5f, 18f, 6.5f, 2.2f); stroke("M7 7.25h.01M7 16.75h.01") } }
     val User by lazy { icon("user") { circle(12f, 8.5f, 3.8f); stroke("M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4") } }
     val Palette by lazy {

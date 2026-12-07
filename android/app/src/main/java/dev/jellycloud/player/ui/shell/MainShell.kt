@@ -125,11 +125,12 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
-                // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" an
-                // derselben Stelle (Apple 115.9; der Fernseher bekommt keinen), die Frage wartet hinter ihm
+                // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
+                // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen
                 val bottomNotice = remember { BottomNotice() }
-                FilterQuestionCapsule(waiting = bottomNotice.shown != null)
+                FilterQuestionCapsule(waiting = bottomNotice.busy)
                 AddressNoticeCapsule(bottomNotice)
+                NewsNoticeCapsule(bottomNotice)
             }
         } }
     }

@@ -316,8 +316,8 @@ fun ProfileButton(inTopBar: Boolean = false) {
                     leading = { Avatar(a, 32.dp) }, detailMiddle = true)
             }
             AppMenuDivider()
-            // Mitteilungen nur mit Seerr; "n neue" (ausgeschaltet: ohne Zahl)
-            if (notices.active) {
+            // Mitteilungen fuer jedes aktive Profil, auch ohne Seerr (Neuerungen der App, Apple 115.10); "n neue" (ausgeschaltet: ohne Zahl)
+            if (notices.available) {
                 AppMenuItem(stringResource(R.string.notifications), { open = false; nav.push(Page.Notifications) }, JcIcons.Bell,
                     detail = if (notices.notice > 0) stringResource(R.string.count_new, notices.notice) else null)
             }

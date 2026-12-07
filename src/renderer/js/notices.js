@@ -9,13 +9,27 @@ import { state } from './state.js';
  */
 const Notifications = window.JCNotifications;
 
-/** Stand fuer die Oberflaeche: active (Seerr eingerichtet), enabled (Mitteilungen an), unread, notice (Zahl fuer Punkt und Menue; aus: 0). */
-export const notices = { active: false, enabled: false, unread: 0, notice: 0 };
+/**
+ * Stand fuer die Oberflaeche: profile (wem er gehoert), active (Seerr eingerichtet), available (ein Profil ist aktiv: Uebersicht mit den Neuerungen der App, auch ohne Seerr),
+ * enabled (Mitteilungen zu Seerr an), unread, notice (Zahl fuer Punkt und Menue, Neuerungen eingeschlossen; aus: 0) und announce (Kennungen der Neuerungen,
+ * fuer die die Kapsel "Neu: …" aussteht; notice-capsule.js).
+ */
+export const notices = { profile: null, active: false, available: false, enabled: false, unread: 0, notice: 0, announce: [] };
+
+const same = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : a === b);
 
 function take(s) {
   if (!s || typeof s !== 'object') return;
-  const next = { active: !!s.active, enabled: !!s.enabled, unread: Number(s.unread) || 0, notice: Number(s.notice) || 0 };
-  if (Object.keys(next).every((k) => next[k] === notices[k])) return;
+  const next = {
+    profile: typeof s.profile === 'string' ? s.profile : null,
+    active: !!s.active,
+    available: !!s.available,
+    enabled: !!s.enabled,
+    unread: Number(s.unread) || 0,
+    notice: Number(s.notice) || 0,
+    announce: Array.isArray(s.announce) ? s.announce.filter((x) => typeof x === 'string') : []
+  };
+  if (Object.keys(next).every((k) => same(next[k], notices[k]))) return;
   Object.assign(notices, next);
   document.dispatchEvent(new CustomEvent('notices-changed'));
 }
@@ -102,3 +116,12 @@ export function syncNotices({ force = false } = {}) {
 
 /** Nach einer Aenderung in der Oberflaeche (gelesen, entfernt, Einstellung): den Stand uebernehmen, den die Rueckseite zurueckgibt. */
 export const applyNotices = (s) => (take(s), s);
+
+/** Die Kapsel "Neu: …" ist erschienen (notice-capsule.js): fuer diese Lieferung kommt sie nicht wieder, auch nicht nach einem Neustart. */
+export function newsAnnounced() {
+  if (!window.jc.notificationsNewsAnnounced) return Promise.resolve(null);
+  return window.jc.notificationsNewsAnnounced().then(
+    (s) => (take(s), s),
+    () => null
+  );
+}

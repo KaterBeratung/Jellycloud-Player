@@ -27,7 +27,7 @@ import { playSplash, splashActive, afterSplash, splashReady } from './splash.js'
 document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
-import { clearNotices } from './notice-capsule.js';
+import { clearNotices, shellReady } from './notice-capsule.js';
 import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
 import { nowPlayingButton } from './now-playing.js';
 import { itemStateChanged } from './actions.js';
@@ -119,7 +119,8 @@ function buildTabbar() {
 /**
  * Profilmenue am Profilsymbol (wie die Apple-App, Notiz design-system "Profilmenue"): Abschnitt Profile (der Haken beim aktiven, darunter
  * "Aktiv · Adresse"; die anderen mit ihrer Adresse), dann Quick Connect, Server oder Profil hinzufuegen, Einstellungen und zuletzt Abmelden.
- * Haken und Symbole stehen in einer Spalte. Mitteilungen (Plan P17) nur mit Seerr, mit "n neue" (aus: ohne Zahl).
+ * Haken und Symbole stehen in einer Spalte. Mitteilungen (Plan P17) mit "n neue" (aus: ohne Zahl); seit 1.2.63 fuer jedes Profil, auch ohne Seerr: dort
+ * stehen die Neuerungen der App (N4, Apple 115.10).
  */
 function openProfileMenu(anchor) {
   const max = state.maxProfiles ?? 4;
@@ -132,7 +133,7 @@ function openProfileMenu(anchor) {
       return { id: 'profile', profile: s.id, label: s.label || s.userName, sub: middleText(on ? `${t('set.active')} · ${address}` : address), selected: on };
     }),
     { separator: true },
-    ...(state.seerr && notices.active ? [{ id: 'notifications', label: t('notify.title'), sub: notices.notice ? t('notify.newCount', { n: notices.notice }) : '', icon: 'bell' }] : []),
+    ...(notices.available ? [{ id: 'notifications', label: t('notify.title'), sub: notices.notice ? t('notify.newCount', { n: notices.notice }) : '', icon: 'bell' }] : []),
     { id: 'qc', label: t('qc.title'), icon: 'qc' },
     { id: 'add', label: t('acct.add'), icon: 'plus' },
     { id: 'settings', label: t('nav.settings'), icon: 'settings' },
@@ -212,7 +213,7 @@ function buildShell() {
   const noticeDot = h('span', { class: 'notice-dot', 'aria-hidden': 'true', hidden: true });
   who.append(noticeDot);
   const paintNotice = () => {
-    const n = state.seerr ? notices.notice : 0;
+    const n = notices.available ? notices.notice : 0;
     noticeDot.hidden = n === 0;
     who.setAttribute('aria-label', n ? `${t('nav.profileMenu')}, ${t('notify.newCount', { n })}` : t('nav.profileMenu'));
   };
@@ -341,7 +342,7 @@ function buildShell() {
 
 async function boot() {
   closeMenu();
-  clearNotices(); // ein Hinweis unten spricht vom vorigen Stand (Profil, Sprache)
+  const noticeToken = clearNotices(); // ein Hinweis unten spricht vom vorigen Stand (Profil, Sprache); "Neu: …" wartet auf diesen Aufbau
   try {
     await refreshState();
   } catch (e) {
@@ -379,7 +380,9 @@ async function boot() {
   state.isAdmin = !!conn.jellyfin.isAdmin;
   shownProfile = state.activeServerId;
   buildShell();
-  readNotices(); // Punkt am Profilsymbol gleich mit dem gemerkten Stand; der Abgleich folgt, sobald Seerr bestaetigt ist
+  // Punkt am Profilsymbol gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
+  // "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
+  readNotices().then(() => shellReady(noticeToken));
   if (state.justUpdated && !announcedUpdate) {
     announcedUpdate = true;
     afterSplash(() => toast(t('upd.done', { v: state.appVersion }))); // unter der Startanimation sah man ihn nicht

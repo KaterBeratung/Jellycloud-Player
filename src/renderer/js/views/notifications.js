@@ -5,10 +5,20 @@ import { lazyImage, openMenu, pageStatus, showPageStatus, toast } from '../ui.js
 import { mediaTag } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { applyNotices, readNotices, syncNotices } from '../notices.js';
+import { navigate } from '../router.js';
+import { state } from '../state.js';
 
 const N = window.JCNotifications; // Wortlaut, Stand (src/shared/notifications.js)
+const News = window.JCAppNews; // Neuerungen der App (src/shared/app-news.js)
 const Tags = window.JCMediaTags;
 const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
+
+/** Wohin eine Neuerung fuehrt (Apple AppNewsTarget): an ihre Stelle in der App, als Seite; nie startet dabei etwas. */
+const NEWS_TARGETS = {
+  profileEditor: () => (state.activeServerId ? `/settings/account?profile=${encodeURIComponent(state.activeServerId)}` : '/settings/account'),
+  movies: () => '/movies',
+  librariesSettings: () => '/settings/libraries'
+};
 
 /** "vor 3 Minuten", "gestern" in der Sprache der Oberflaeche. */
 function relative(iso) {
@@ -28,6 +38,9 @@ function relative(iso) {
  * Antippen oeffnet den Titel (Detailseite der Mediathek, sonst seine Seite bei Seerr; nie eine Wiedergabe) und merkt die Mitteilung als gelesen. Rechtsklick,
  * langes Druecken und die Menue-Taste: gelesen/ungelesen, entfernen (statt Wischen, E11). "Mehr": Alle gelesen, Alle entfernen (ohne Rueckfrage, wie die
  * Mitteilungszentrale). Beim Oeffnen einmal ausdruecklich abgleichen.
+ * Seit 1.2.63 (Plan-Apple-B115 N4, Apple 115.10) stehen hier auch die Neuerungen der App, fuer jedes Profil, mit oder ohne Seerr: dieselbe Karte, an der
+ * Stelle des Plakats ein Symbol (frei, ohne Flaeche), kein Tag, nur die Zeit. Ein Klick merkt sie als gelesen und fuehrt an ihre Stelle (Profil, Filme,
+ * Einstellungen › Mediatheken); ohne Stelle wird sie nur gelesen.
  */
 export function notificationsView() {
   const el = h('div', { class: 'page notices-page', 'data-glow': 'settings' });
@@ -45,11 +58,15 @@ export function notificationsView() {
     paint();
   };
 
+  /** Beide Arten gemischt, neueste zuerst (createCenter list().entries); aeltere Rueckseiten ohne entries: nur die Mitteilungen zu Seerr. */
+  const entriesOf = (d) => (Array.isArray(d?.entries) ? d.entries : (d?.items ?? []).map((x) => ({ type: 'seerr', ...x })));
+
   function paint() {
-    const items = data?.items ?? [];
-    moreBtn.disabled = !items.length;
-    foot.hidden = !items.length;
-    if (!items.length) {
+    const entries = entriesOf(data).filter((x) => x.type !== 'news' || News.byId(x.id));
+    moreBtn.disabled = !entries.length;
+    // Der Satz zum Abgleich gilt den Anfragen bei Seerr: ohne Seerr steht er nicht da
+    foot.hidden = !entries.length || !data?.active;
+    if (!entries.length) {
       list.replaceChildren();
       // Ohne Seerr, ausgeschaltet oder einfach noch nichts: die leere Seite sagt, was gilt
       const text = !data?.active ? t('notify.emptyNoSeerr') : data.preferences?.enabled ? t('notify.emptyText') : t('notify.emptyOff');
@@ -58,35 +75,33 @@ export function notificationsView() {
     }
     showPageStatus(el, null);
     const focusedId = document.activeElement?.closest?.('.notice-card')?.dataset.id ?? null;
-    list.replaceChildren(...items.map(card));
+    list.replaceChildren(...entries.map((x) => (x.type === 'news' ? newsCard(x) : card(x))));
     if (focusedId) list.querySelector(`.notice-card[data-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
   }
 
   const act = (fn) => fn().then(take, (e) => toast(e.message, { type: 'error' }));
 
-  function card(n) {
-    const lang = getLocale();
-    const poster = lazyImage(TMDB_PATH.test(n.posterPath ?? '') ? { url: mapImage(`jellycloud://tmdb/w185${n.posterPath}`), hash: null } : null, { cls: 'notice-poster', fallback: n.title });
-    const tag = Tags.seerr(N.stateOf(n), lang);
-    const title = N.headline(n, lang);
-    const text = N.message(n, lang);
+  /** Karte mit Ueberschrift, Text und Fusszeile; art steht an der Stelle des Plakats. Klick, Enter/Leertaste und Kontextmenue wie bei jeder Mitteilung. */
+  function shell(n, { art, title, text, meta, hint = null, open }) {
     const c = h(
       'div',
-      { class: `notice-card${n.read ? '' : ' unread'}`, role: 'button', tabindex: '0', 'data-id': n.id, 'aria-label': `${n.read ? '' : `${t('notify.unread')}. `}${title}. ${text}` },
-      poster,
+      {
+        class: `notice-card${n.read ? '' : ' unread'}`,
+        role: 'button',
+        tabindex: '0',
+        'data-id': n.id,
+        'aria-label': `${n.read ? '' : `${t('notify.unread')}. `}${title}. ${text}`,
+        ...(hint ? { 'aria-description': hint } : {})
+      },
+      art,
       h(
         'div',
         { class: 'notice-text' },
         h('div', { class: 'notice-title' }, n.read ? null : h('span', { class: 'unread-dot', 'aria-hidden': 'true' }), h('span', null, title)),
         h('p', { class: 'notice-message' }, text),
-        h('div', { class: 'notice-meta' }, tag ? mediaTag(tag, { size: 'compact', surface: 'page' }) : null, h('time', { datetime: n.date, title: new Date(n.date).toLocaleString(lang) }, relative(n.date)))
+        h('div', { class: 'notice-meta' }, ...meta)
       )
     );
-    const open = () => {
-      if (!n.read) act(() => window.jc.notificationRead({ id: n.id }));
-      // Was die Mitteilung ueber den Titel weiss, zeigt seine Seite sofort, mit einem Stand, der zur Nachricht passt (kein "Anfragen" fuer einen Augenblick)
-      openSeerrTitle({ mediaType: n.mediaType, tmdbId: n.tmdbId, known: N.knownTitle(n) });
-    };
     c.addEventListener('click', open);
     c.addEventListener('keydown', (e) => {
       if (e.target !== c || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -115,13 +130,50 @@ export function notificationsView() {
     return c;
   }
 
+  const timeOf = (n, lang) => h('time', { datetime: n.date, title: new Date(n.date).toLocaleString(lang) }, relative(n.date));
+
+  /** Eine Neuerung der App: Symbol statt Plakat, kein Tag (Tags gehoeren zu Titeln), nur die Zeit. */
+  function newsCard(n) {
+    const lang = getLocale();
+    const item = News.byId(n.id);
+    const go = NEWS_TARGETS[item.target];
+    return shell(n, {
+      art: h('span', { class: 'notice-poster notice-symbol', 'aria-hidden': 'true' }, icon(item.symbol, 24)),
+      title: t(`news.${item.key}.title`),
+      text: t(`news.${item.key}.text`),
+      meta: [timeOf(n, lang)],
+      hint: go ? t('news.opens') : null,
+      open: () => {
+        if (!n.read) act(() => window.jc.notificationRead({ id: n.id }));
+        if (go) navigate(go());
+      }
+    });
+  }
+
+  function card(n) {
+    const lang = getLocale();
+    const poster = lazyImage(TMDB_PATH.test(n.posterPath ?? '') ? { url: mapImage(`jellycloud://tmdb/w185${n.posterPath}`), hash: null } : null, { cls: 'notice-poster', fallback: n.title });
+    const tag = Tags.seerr(N.stateOf(n), lang);
+    return shell(n, {
+      art: poster,
+      title: N.headline(n, lang),
+      text: N.message(n, lang),
+      meta: [tag ? mediaTag(tag, { size: 'compact', surface: 'page' }) : null, timeOf(n, lang)],
+      open: () => {
+        if (!n.read) act(() => window.jc.notificationRead({ id: n.id }));
+        // Was die Mitteilung ueber den Titel weiss, zeigt seine Seite sofort, mit einem Stand, der zur Nachricht passt (kein "Anfragen" fuer einen Augenblick)
+        openSeerrTitle({ mediaType: n.mediaType, tmdbId: n.tmdbId, known: N.knownTitle(n) });
+      }
+    });
+  }
+
   moreBtn.addEventListener('click', () => {
-    const items = data?.items ?? [];
-    if (!items.length) return;
+    const entries = entriesOf(data);
+    if (!entries.length) return;
     openMenu(
       moreBtn,
       [
-        { id: 'readAll', label: t('notify.readAll'), icon: 'envelope-open', disabled: !items.some((n) => !n.read) },
+        { id: 'readAll', label: t('notify.readAll'), icon: 'envelope-open', disabled: !entries.some((n) => !n.read) },
         { id: 'removeAll', label: t('notify.removeAll'), icon: 'trash', danger: true }
       ],
       { align: 'right', columns: false, minWidth: 220, onPick: (x) => act(() => (x.id === 'removeAll' ? window.jc.notificationsRemoveAll() : window.jc.notificationsReadAll())) }

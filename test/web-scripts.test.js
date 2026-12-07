@@ -26,5 +26,8 @@ test('Gemeinsame Module stehen in beiden Seiten vor app.js, library-match.js nac
     assert.ok(app > 0, `${file}: app.js eingebunden`);
     for (const name of sharedScripts(file)) assert.ok(html.indexOf(`shared/${name}`) < app, `${file}: ${name} vor app.js`);
     assert.ok(html.indexOf('shared/external-links.js') < html.indexOf('shared/library-match.js'), `${file}: library-match.js braucht external-links.js`);
+    // Neuerungen der App (N4): notifications.js (und backend.js in der Web-Fassung) brauchen window.JCAppNews schon beim Laden
+    const news = html.indexOf('shared/app-news.js');
+    assert.ok(news > 0 && news < html.indexOf('shared/notifications.js'), `${file}: app-news.js vor notifications.js`);
   }
 });

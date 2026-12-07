@@ -296,6 +296,7 @@ class ConfigCore {
       play.videoFormat = PlayerRules.videoFormat(play.videoFormat);
       if (typeof raw.seerrAddress === 'string' && raw.seerrAddress) this.data.seerrAddress = raw.seerrAddress.slice(0, 300);
       if (raw.noticesOffered === true) this.data.noticesOffered = true;
+      if (raw.newsPrepared === true) this.data.newsPrepared = true;
       // Seerr bis Version 9: eine Verbindung fuer das ganze Geraet. Sie geht an das aktive Profil, wenn der Benutzername passt (Jellyfin-Konto); sonst wird
       // nur die Adresse vorbelegt. Verbindungen mit API-Schluessel verfallen (Entscheidung E12): einmal mit dem Jellyfin-Konto neu anmelden.
       if (ver < 10 && raw.seerr && typeof raw.seerr === 'object' && typeof raw.seerr.url === 'string' && raw.seerr.url) {
@@ -372,6 +373,20 @@ class ConfigCore {
   markNoticesOffered() {
     if (this.data.noticesOffered === true) return;
     this.data.noticesOffered = true;
+    this._save();
+  }
+
+  /**
+   * Die Neuerungen der App (src/shared/app-news.js, seit 1.2.63) haben die schon gespeicherten Profile erfasst: jedes spaeter angemeldete Profil ist neu und
+   * bekommt keine alten Neuerungen. Ein Merkmal des Geraets wie noticesOffered (bleibt bei "Einstellungen zuruecksetzen").
+   */
+  get newsPrepared() {
+    return this.data.newsPrepared === true;
+  }
+
+  markNewsPrepared() {
+    if (this.data.newsPrepared === true) return;
+    this.data.newsPrepared = true;
     this._save();
   }
 

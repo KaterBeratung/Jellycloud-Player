@@ -184,8 +184,8 @@
     <string name="confirm">Bestätigen</string>
 
     <!-- ui/notifications/NotificationsPage.kt -->
-    <string name="notifications_need_seerr">Mitteilungen gibt es zu deinen Anfragen bei Seerr. Verbinde Seerr in den Einstellungen.</string>
-    <string name="notifications_empty_on">Hier steht, wenn sich bei deinen Anfragen etwas tut: genehmigt, abgelehnt oder verfügbar.</string>
+    <string name="notifications_need_seerr">Hier stehen Neuerungen der App und, wenn Seerr verbunden ist, Änderungen an deinen Anfragen.</string>
+    <string name="notifications_empty_on">Hier stehen Neuerungen der App und was sich bei deinen Anfragen tut: genehmigt, abgelehnt oder verfügbar.</string>
     <string name="notifications_empty_off">Mitteilungen sind ausgeschaltet. Einschalten kannst du sie unter Einstellungen › Mitteilungen.</string>
     <string name="notifications_none">Keine Mitteilungen</string>
     <string name="notifications_off_note">Mitteilungen sind ausgeschaltet: die App fragt Seerr nicht nach Änderungen. Einschalten kannst du sie unter Einstellungen › Mitteilungen.</string>
@@ -210,8 +210,7 @@
     <string name="unreachable">Nicht erreichbar</string>
     <string name="checking">Prüft …</string>
     <string name="settings_seerr_detail">Anfragen und Trends</string>
-    <string name="settings_notifications_detail">Zu deinen Anfragen bei Seerr</string>
-    <string name="unavailable">Nicht verfügbar</string>
+    <string name="settings_notifications_detail">Neuerungen und Anfragen</string>
     <string name="on">An</string>
     <string name="settings_admin_detail">Diagnose und Verbindung</string>
     <string name="settings_info_detail">Version, Gerät und Protokoll</string>
@@ -364,9 +363,20 @@
 
     <!-- ui/notifications/NotificationSettingsPage.kt -->
     <string name="seerr_connect">Seerr verbinden</string>
-    <string name="notif_need_seerr">Mitteilungen gibt es zu deinen Anfragen bei Seerr.</string>
+    <string name="notif_need_seerr">Hier erscheinen Neuerungen der App. Mitteilungen zu deinen Anfragen kommen dazu, wenn Seerr verbunden ist (Einstellungen › Seerr).</string>
     <string name="notif_enabled_detail">Meldet, wenn sich bei deinen Anfragen etwas tut</string>
-    <string name="notif_off_note">Ausgeschaltet fragt die App Seerr nicht nach Änderungen, und am Profilsymbol erscheint kein Punkt; bisherige Mitteilungen bleiben in der Übersicht.</string>
+    <string name="notif_off_note">Ausgeschaltet fragt die App Seerr nicht nach Änderungen, und am Profilsymbol erscheint kein Punkt, auch nicht für Neuerungen der App; bisherige Mitteilungen bleiben in der Übersicht.</string>
+    <!-- Neuerungen der App unter Mitteilungen (Apple Build 115.10) -->
+    <string name="news_two_addresses_title">Zwei Adressen je Profil</string>
+    <string name="news_two_addresses_text">Ein Profil kann eine interne und eine externe Adresse haben. Die App nimmt selbst die, die gerade antwortet.</string>
+    <string name="news_letters_title">Nach Buchstaben filtern</string>
+    <string name="news_letters_text">Unter Filme und Serien filterst du mit „A–Z“ jetzt auch nach dem ersten Buchstaben.</string>
+    <string name="news_remember_filters_title">Filter und Sortierung merken</string>
+    <string name="news_remember_filters_text">Auf Wunsch merkt sich die App Filter und Sortierung je Mediathek, auch nach einem Neustart.</string>
+    <string name="news_opens">Stelle in der App öffnen</string>
+    <string name="news_capsule">Neu: %1$s</string>
+    <string name="news_capsule_more">Neu: %1$s · +%2$d</string>
+    <string name="news_capsule_hint">Mitteilungen öffnen</string>
     <string name="notif_scope_note">Gilt für dieses Profil an diesem Seerr-Server; trennst du Seerr, gehen die Mitteilungen und diese Einstellungen mit. Die Übersicht öffnest du über das Profilsymbol.</string>
     <string name="notif_system">Mitteilungen des Systems</string>
     <string name="notif_system_detail">Auch auf dem Sperrbildschirm und in der Mitteilungsleiste</string>

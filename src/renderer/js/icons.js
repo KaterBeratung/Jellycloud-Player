@@ -81,6 +81,8 @@ const paths = {
   parts: `<g ${S}><rect x="3" y="6" width="18" height="12" rx="2.4"/><path d="M9 6v12M15 6v12"/></g>`,
   list: `<path ${S} d="M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01"/>`,
   az: `<path ${S} d="M3.5 18 7.5 6l4 12M5 14h5M14 6h6.5L14 18h6.5"/>`, // Buchstabenfilter der Mediatheken
+  // Filter und Sortierung (line.3.horizontal.decrease.circle der Apple-App): drei kuerzer werdende Linien im Kreis; Neuerung "Filter und Sortierung merken"
+  filter: `<g ${S}><circle cx="12" cy="12" r="9"/><path d="M7.5 9h9M9.5 12h5M11 15h2"/></g>`,
   server: `<g ${S}><rect x="3" y="4" width="18" height="6.5" rx="2.2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2.2"/><path d="M7 7.25h.01M7 16.75h.01"/></g>`,
   user: `<g ${S}><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4"/></g>`,
   palette: `<g ${S}><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.5-2-.4-1.2.3-2.2 1.6-2.2H17a3.5 3.5 0 0 0 3.5-3.5C20.5 7 16.8 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1" fill="currentColor"/><circle cx="10.5" cy="7.6" r="1" fill="currentColor"/><circle cx="15" cy="8" r="1" fill="currentColor"/></g>`,
