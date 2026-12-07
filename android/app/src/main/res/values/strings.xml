@@ -31,6 +31,9 @@
     <string name="tab_movies">Filme</string>
     <string name="tab_shows">Serien</string>
     <string name="tab_requests">Anfragen</string>
+    <!-- Kurzbefehle am App-Symbol (Apple Build 115.1); "Suche" und "Anfragen" heissen wie ihre Reiter -->
+    <string name="shortcut_resume">Weiterschauen</string>
+    <string name="quick_resume_unreachable">„Weiterschauen“ ist gerade nicht möglich. Der Server ist nicht erreichbar.</string>
     <string name="tab_search">Suche</string>
 
     <!-- ui/shell/Chrome.kt -->
@@ -373,6 +376,8 @@
     <string name="news_letters_text">Unter Filme und Serien filterst du mit „A–Z“ jetzt auch nach dem ersten Buchstaben.</string>
     <string name="news_remember_filters_title">Filter und Sortierung merken</string>
     <string name="news_remember_filters_text">Auf Wunsch merkt sich die App Filter und Sortierung je Mediathek, auch nach einem Neustart.</string>
+    <string name="news_shortcuts_title">Kurzbefehle am App-Symbol</string>
+    <string name="news_shortcuts_text">Halte das App-Symbol gedrückt: Weiterschauen, Suche und Anfragen.</string>
     <string name="news_opens">Stelle in der App öffnen</string>
     <string name="news_capsule">Neu: %1$s</string>
     <string name="news_capsule_more">Neu: %1$s · +%2$d</string>

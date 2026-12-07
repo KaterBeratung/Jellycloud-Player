@@ -99,6 +99,7 @@ internal fun newsLook(id: String): NewsLook? = when (id) {
     "news-115-zwei-adressen" -> NewsLook(R.string.news_two_addresses_title, R.string.news_two_addresses_text, JcIcons.Globe)
     "news-115-buchstaben" -> NewsLook(R.string.news_letters_title, R.string.news_letters_text, JcIcons.Az)
     "news-115-filter-merken" -> NewsLook(R.string.news_remember_filters_title, R.string.news_remember_filters_text, JcIcons.FilterCircle)
+    AppNews.SHORTCUTS -> NewsLook(R.string.news_shortcuts_title, R.string.news_shortcuts_text, JcIcons.HandTap)
     else -> null
 }
 
@@ -216,12 +217,16 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
         })
 }
 
-/** Eine Neuerung der App: Symbol statt Plakat (frei, ohne Flaeche), kein Tag (Tags gehoeren zu Titeln), nur die Zeit. */
+/**
+ * Eine Neuerung der App: Symbol statt Plakat (frei, ohne Flaeche), kein Tag (Tags gehoeren zu Titeln), nur die Zeit. Eine ohne Ziel (Kurzbefehle am
+ * App-Symbol) nennt keine Aktion: Antippen merkt sie nur als gelesen.
+ */
 @Composable
 private fun NewsCard(note: AppNews.Entry, now: Long, model: AppModel, modifier: Modifier, onOpen: () -> Unit) {
     val look = newsLook(note.id) ?: return
     val theme = LocalTheme.current
-    EntryCard(note.id, note.read, stringResource(look.title), stringResource(look.text), stringResource(R.string.news_opens), model, modifier, onOpen,
+    val opens = if (AppNews.byId(note.id)?.target != null) stringResource(R.string.news_opens) else null
+    EntryCard(note.id, note.read, stringResource(look.title), stringResource(look.text), opens, model, modifier, onOpen,
         art = {
             Box(Modifier.size(width = 54.dp, height = 81.dp), contentAlignment = Alignment.Center) {
                 Icon(look.icon, null, tint = theme.text, modifier = Modifier.size(28.dp))
@@ -236,7 +241,7 @@ private fun NewsCard(note: AppNews.Entry, now: Long, model: AppModel, modifier: 
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun EntryCard(id: String, read: Boolean, headline: String, message: String, openLabel: String, model: AppModel, modifier: Modifier,
+private fun EntryCard(id: String, read: Boolean, headline: String, message: String, openLabel: String?, model: AppModel, modifier: Modifier,
                       onOpen: () -> Unit, art: @Composable () -> Unit, meta: @Composable () -> Unit) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()

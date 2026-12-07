@@ -35,6 +35,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Kurzbefehle am App-Symbol (app/AppShortcuts): unsichtbare Zwischenstation in einer eigenen, kurzlebigen Aufgabe; holt die Aufgabe der App
+             nach vorn, wie sie war (auch mit offenem Player). Nur das System startet sie ueber die angemeldeten Kurzbefehle -->
+        <activity
+            android:name=".app.QuickActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Ergebnis des Installers bei einem Update (nur das System sendet hierher, ueber die PendingIntent der Sitzung) -->
         <receiver android:name=".app.UpdateResultReceiver" android:exported="false" />
     </application>

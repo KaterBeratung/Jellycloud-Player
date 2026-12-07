@@ -9,6 +9,7 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.QuickActions
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrRequest
@@ -101,6 +102,13 @@ class HomeStore {
     private var loaded: Loaded? = null
     private var pending: Request? = null
 
+    /**
+     * Meldet nach jedem Laden den Titel fuer den Kurzbefehl "Weiterschauen" am App-Symbol (`QuickActions.resumeCandidate`, Apple 115.1) mit dem Profil,
+     * fuer das geladen wurde (`AppModel.rememberResume`). Nur, wenn "Weiterschauen" und "Als Nächstes" beide geladen sind: scheitert eine der beiden
+     * Abfragen, bleibt der bisherige Eintrag stehen.
+     */
+    var onResume: ((BaseItem?, String?) -> Unit)? = null
+
     val isEmptyPage: Boolean get() = rows.isEmpty() && slides.isEmpty()
 
     suspend fun load(client: JellyfinClient, prefs: AppPrefs, profile: String?) {
@@ -135,6 +143,7 @@ class HomeStore {
             for (lib in libs) jobs += HomeRows.latest(lib.id) to { client.getLatest(lib.id) }
             val results = mutableMapOf<String, List<BaseItem>>()
             val failures = mutableListOf<String>()
+            val failed = HashSet<String>()
             var anySucceeded = false
             coroutineScope {
                 jobs.map { (id, work) ->
@@ -148,8 +157,11 @@ class HomeStore {
                     }
                 }.awaitAll().forEach { (id, items, error) ->
                     results[id] = items
-                    if (error != null) failures += error else anySucceeded = true
+                    if (error != null) { failures += error; failed += id } else anySucceeded = true
                 }
+            }
+            if (HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed) {
+                onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
             }
             if (!anySucceeded && failures.isNotEmpty()) loadError = failures.first()
             loaded = Loaded(libs, results, !anySucceeded && failures.isNotEmpty())

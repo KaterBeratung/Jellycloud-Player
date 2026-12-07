@@ -27,7 +27,11 @@ import dev.jellycloud.player.core.SettingsStore
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.core.notificationSource
 import dev.jellycloud.player.core.UiLanguage
+import android.widget.Toast
+import dev.jellycloud.player.R
+import dev.jellycloud.player.core.QuickActions
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -146,6 +150,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         onWithdraw = { ids, profile -> systemNotifications.withdraw(ids, profile) },
         newsBuild = { AppNews.versionCode(BuildConfig.VERSION_NAME) },
         newsPlatform = if (dev.jellycloud.player.design.isTelevision(application)) AppNews.Platform.TV else AppNews.Platform.PHONE,
+        // Kurzbefehle am App-Symbol gibt es erst ab Android 7.1: davor kein Eintrag dazu
+        newsCatalog = if (AppShortcuts.supported) AppNews.catalog else AppNews.catalog.filter { it.id != AppNews.SHORTCUTS },
     )
 
     /**
@@ -172,6 +178,50 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     /** "Filter und Sortierung merken" der Mediatheken und die Frage danach (Apple Build 115.4). */
     val libraryFilters = LibraryFilterHub(settings, viewModelScope) { account.value?.id }
+
+    // ---------- Kurzbefehle am App-Symbol (Plan-Apple-B115 N5, Apple 115.1; Regeln: QuickActions) ----------
+
+    /** Der Titel fuer "Weiterschauen" am App-Symbol und das Profil, fuer das die Startseite ihn gelesen hat (`HomeStore.onResume`). */
+    private data class ResumeShortcut(val item: BaseItem?, val profile: String)
+    private val resumeShortcut = MutableStateFlow<ResumeShortcut?>(null)
+
+    /** Nur fuer das aktive Profil: eine Antwort, die nach einem Wechsel des Profils noch fuer das vorige kommt, zaehlt nicht. */
+    fun rememberResume(item: BaseItem?, profile: String?) {
+        if (profile == null || profile != account.value?.id) return
+        resumeShortcut.value = ResumeShortcut(item, profile)
+    }
+
+    /** Die Kurzbefehle, die gerade am App-Symbol stehen sollen (`QuickActions.entries`); `AppShortcuts` meldet sie dem System. */
+    val quickActionEntries: StateFlow<List<QuickActions.Entry>> = combine(phase, account, resumeShortcut) { p, a, r ->
+        QuickActions.entries(p == Phase.SIGNED_IN, a?.id, r?.item, r?.profile, seerrConnected = a?.seerr != null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val shortcuts = AppShortcuts(application)
+    /** Handy und Tablet ab Android 7.1; der Fernseher kennt keine Kurzbefehle am App-Symbol. */
+    private val shortcutsHere = AppShortcuts.supported && !dev.jellycloud.player.design.isTelevision(application)
+
+    /** Meldet die Kurzbefehle noch einmal (neue Activity, etwa nach einem Wechsel der Sprache: dieselben Eintraege mit den Texten der neuen). */
+    fun publishShortcuts() {
+        if (shortcutsHere && phase.value != Phase.LAUNCHING) shortcuts.publish(quickActionEntries.value)
+    }
+
+    /**
+     * "Weiterschauen" am App-Symbol: holt den Titel mit seinem aktuellen Stand beim Server (die gemerkte Stelle kann sich auf einem anderen Geraet
+     * geaendert haben); null, wenn es nichts abzuspielen gibt. Lehnt der Server die Anmeldung ab, gilt die Sitzung als abgelaufen (wie ueberall); ist er
+     * nicht erreichbar, sagt es ein Hinweis.
+     */
+    suspend fun quickResumeItem(itemId: String): BaseItem? {
+        val c = _client.value ?: return null
+        return try {
+            c.getItem(itemId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is JellyfinError && e.isUnauthorized) sessionExpired(c)
+            else Toast.makeText(getApplication(), getApplication<Application>().getString(R.string.quick_resume_unreachable), Toast.LENGTH_LONG).show()
+            null
+        }
+    }
 
     /** Die Oberflaeche steht (Startseite geladen oder gescheitert): die Startanimation darf aus ihrem ersten Bild loslaufen. */
     private val _startReady = MutableStateFlow(false)
@@ -211,8 +261,26 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
-        // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen)
-        viewModelScope.launch { account.distinctUntilChangedBy { it?.id }.collect { seerr.activate(it) } }
+        // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen); ebenso "Weiterschauen" am App-Symbol
+        viewModelScope.launch {
+            account.distinctUntilChangedBy { it?.id }.collect {
+                resumeShortcut.value = null
+                seerr.activate(it)
+            }
+        }
+        // Kurzbefehle am App-Symbol: bei jeder Aenderung (Weiterschauen geladen, Profil gewechselt, abgemeldet, Seerr verbunden oder getrennt) und noch
+        // einmal beim Gang in den Hintergrund (falls das System zuvor abgelehnt hat); nicht waehrend des Starts, solange die Profile nicht gelesen sind
+        if (shortcutsHere) viewModelScope.launch {
+            combine(phase, quickActionEntries, AppVisibility.visible) { p, e, _ -> p to e }.collect { (p, e) ->
+                if (p != Phase.LAUNCHING) shortcuts.publish(e)
+            }
+        }
+        // Ein wartender Kurzbefehl verfaellt ohne Anmeldung (er gehoerte zu einem Profil, das es nicht mehr gibt, und kaeme sonst nach einer spaeteren
+        // Anmeldung hinterher) und waehrend "Profil hinzufügen" (Apple: eine Maske ueber der App unterbricht er nicht)
+        viewModelScope.launch {
+            combine(phase, isAddingAccount, QuickActionInbox.pending) { p, adding, q -> q != null && (p == Phase.SIGNED_OUT || adding) }
+                .collect { if (it) QuickActionInbox.clear() }
+        }
         // Mitteilungen je Profil und Seerr-Server; ist Seerr schon bestaetigt (eben verbunden), gleich der stille erste Abgleich. Erst nach dem Laden der
         // Profile (restore bereitet dort die Neuerungen der schon gespeicherten vor; vorher galte ein Profil als neu und bekaeme keine)
         viewModelScope.launch {

@@ -30,9 +30,20 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.app.LocalStartAnimation
+import dev.jellycloud.player.app.PlayRequest
+import dev.jellycloud.player.app.PlaybackHost
+import dev.jellycloud.player.app.QuickActionInbox
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
+import dev.jellycloud.player.core.QuickActions
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import dev.jellycloud.player.design.LocalGlowCanvas
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.Motion
@@ -97,6 +108,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         if (pendingNote == null || account == null) return@LaunchedEffect
         model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
     }
+    QuickActionIntake(nav)
     CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
         BoxWithConstraints(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
@@ -133,5 +145,48 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 NewsNoticeCapsule(bottomNotice)
             }
         } }
+    }
+}
+
+/**
+ * Nimmt einen angetippten Kurzbefehl am App-Symbol ab (`QuickActionInbox`; Apple 115.1, Regeln: `QuickActions`), sobald die Startanimation zu Ende ist
+ * (beim Start durch den Kurzbefehl wechselt die Oberflaeche nicht unter ihr, und die Tastatur der Suche kommt nicht ueber das Logo) und die Hauptansicht
+ * vorn steht. Nichts, solange der Player laeuft; "Weiterschauen" nur im Profil seines Titels.
+ * Suche und Anfragen: der Reiter auf seiner ersten Seite (eine offene Unterseite schliesst), wie ein Tipp auf den Reiter; die Suche mit dem Fokus im
+ * Feld und der Tastatur. Weiterschauen: die Wiedergabe beginnt, sobald der Server den Titel geliefert hat; tut der Nutzer bis dahin etwas anderes
+ * (anderer Reiter, Seite geoeffnet oder geschlossen, anderes Profil, eine andere Wiedergabe), verfaellt sie.
+ */
+@Composable
+private fun QuickActionIntake(nav: Navigator) {
+    val model = LocalAppModel.current
+    val account by model.account.collectAsState()
+    val waiting by QuickActionInbox.pending.collectAsState()
+    val splash = LocalStartAnimation.current
+    val front = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    val play = LocalPlayItem.current
+    val scope = rememberCoroutineScope()
+    val resuming = remember { arrayOfNulls<Job>(1) }
+    LaunchedEffect(waiting, splash, front, account?.id) {
+        val profile = account?.id
+        if (waiting == null || splash || !front || profile == null) return@LaunchedEffect
+        val target = QuickActionInbox.take() ?: return@LaunchedEffect
+        if (!QuickActions.runs(target, signedIn = true, activeProfile = profile, covered = PlaybackHost.isActive)) return@LaunchedEffect
+        when (target.action) {
+            QuickActions.Action.SEARCH -> {
+                nav.showRoot(MainTab.SEARCH)
+                nav.requestSearchField()
+            }
+            QuickActions.Action.REQUESTS -> nav.showRoot(MainTab.REQUESTS)
+            QuickActions.Action.RESUME -> {
+                val id = target.itemId ?: return@LaunchedEffect
+                val moved = nav.tab to nav.moves
+                resuming[0]?.cancel()
+                // Nicht in diesem Effekt: er endet, sobald der Kurzbefehl abgenommen ist
+                resuming[0] = scope.launch {
+                    val item = model.quickResumeItem(id) ?: return@launch
+                    if ((nav.tab to nav.moves) == moved && model.account.value?.id == profile && !PlaybackHost.isActive) play(PlayRequest(item))
+                }
+            }
+        }
     }
 }

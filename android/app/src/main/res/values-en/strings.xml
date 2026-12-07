@@ -25,6 +25,9 @@
     <string name="tab_movies">Movies</string>
     <string name="tab_shows">TV shows</string>
     <string name="tab_requests">Requests</string>
+    <!-- Shortcuts on the app icon (Apple build 115.1); "Search" and "Requests" are named like their tabs -->
+    <string name="shortcut_resume">Continue watching</string>
+    <string name="quick_resume_unreachable">“Continue watching” isn’t possible right now. The server can’t be reached.</string>
     <string name="tab_search">Search</string>
 
     <!-- ui/shell/Chrome.kt -->
@@ -367,6 +370,8 @@
     <string name="news_letters_text">In Movies and Shows, “A–Z” now also filters by first letter.</string>
     <string name="news_remember_filters_title">Remember filters and sorting</string>
     <string name="news_remember_filters_text">If you like, the app remembers filters and sorting for each library, even after a restart.</string>
+    <string name="news_shortcuts_title">Shortcuts on the app icon</string>
+    <string name="news_shortcuts_text">Touch and hold the app icon: Continue watching, Search, and Requests.</string>
     <string name="news_opens">Open that place in the app</string>
     <string name="news_capsule">New: %1$s</string>
     <string name="news_capsule_more">New: %1$s · +%2$d</string>

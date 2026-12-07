@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import dev.jellycloud.player.R
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -214,6 +215,16 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
         while (s.size > 1) s.removeAt(s.lastIndex).dispose()
         select(t)
     }
+
+    /**
+     * Kurzbefehl "Suche" am App-Symbol (Apple `searchFieldRequest`): zaehlt jede Bitte, das Suchfeld zu fokussieren und die Tastatur zu zeigen. Die Suche
+     * nimmt sie ab, auch wenn sie erst mit dem Wechsel auf ihren Reiter entsteht (`searchHandled`).
+     */
+    var searchRequest by mutableIntStateOf(0)
+        private set
+    var searchHandled = 0
+
+    fun requestSearchField() { searchRequest++ }
 
     /** Neues Profil: alle Stapel zurueck auf ihre erste Seite, deren Speicher geleert. */
     fun resetAll() {

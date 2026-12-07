@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kurzbefehl "Anfragen": das Fach des Reiters (JcIcons.Tray), weiss, 36 dp in der Mitte der 108 dp des adaptiven Symbols -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="1.5" android:scaleY="1.5" android:translateX="36" android:translateY="36">
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M3.5,13.5L6,5.5h12l2.5,8V18a1.5,1.5 0,0 1,-1.5 1.5H5A1.5,1.5 0,0 1,3.5 18z" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M3.5,13.5h4.6l1.2,2.2h5.4l1.2,-2.2h4.6M8.5,9h7M9.5,11.5h5" />
+    </group>
+</vector>

@@ -112,20 +112,27 @@ class NewsFlowTest {
 
         // Die Kapsel nennt die erste Neuerung und wie viele noch kommen; erschienen, kommt sie fuer diese Lieferung nicht wieder
         frames("Kapsel") { capsule() }
-        screen.onNode(hasTestTag("newsNotice") and hasContentDescription("Neu: Zwei Adressen je Profil · +2")).assertExists()
+        screen.onNode(hasTestTag("newsNotice") and hasContentDescription("Neu: Zwei Adressen je Profil · +3")).assertExists()
         assertTrue(model().notifications.state.value.announce.isEmpty())
-        assertEquals(3, notice())
+        assertEquals(4, notice())
         screen.mainClock.advanceTimeBy(1_000)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/neuerungen-kapsel.png")
         assertTrue("nach 1 s noch da", capsule())
 
-        // Antippen oeffnet die Mitteilungen: drei Neuerungen, je mit Symbol statt Plakat
+        // Antippen oeffnet die Mitteilungen: vier Neuerungen, je mit Symbol statt Plakat
         screen.onNode(hasTestTag("newsNotice")).performClick()
         screen.mainClock.autoAdvance = true
         waitText("Nach Buchstaben filtern")
         waitText("Zwei Adressen je Profil")
         waitText("Filter und Sortierung merken")
+        waitText("Kurzbefehle am App-Symbol")
         shot("neuerungen-liste")
+
+        // Kurzbefehle am App-Symbol (N5): ohne Ziel, Antippen merkt sie nur als gelesen, die Mitteilungen bleiben stehen
+        card("Kurzbefehle am App-Symbol").performClick()
+        screen.waitUntil(5_000) { notice() == 3 }
+        settle()
+        waitText("Zwei Adressen je Profil")
 
         // Profil: die Seite des aktiven Profils mit der externen Adresse; die Neuerung ist gelesen
         card("Zwei Adressen je Profil").performClick()

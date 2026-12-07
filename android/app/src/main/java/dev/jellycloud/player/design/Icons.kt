@@ -112,6 +112,13 @@ object JcIcons {
     val Az by lazy { icon("az") { stroke("M3.5 18 7.5 6l4 12M5 14h5M14 6h6.5L14 18h6.5") } }
     /** Filter im Kreis (Neuerung "Filter und Sortierung merken"; Apple line.3.horizontal.decrease.circle). */
     val FilterCircle by lazy { icon("filter") { circle(12f, 12f, 9f); stroke("M7.5 9h9M9.5 12h5M11 15h2") } }
+    /** Zeigefinger tippt, darueber zwei Boegen (Neuerung "Kurzbefehle am App-Symbol"; Apple hand.tap). */
+    val HandTap by lazy {
+        icon("hand-tap") {
+            stroke("M10 15.5V8.5a1.4 1.4 0 0 1 2.8 0v4.7l3.5.5c1.3.2 2.1 1.4 1.9 2.7l-.5 3.1a2.6 2.6 0 0 1-2.6 2.2h-3.4a2.6 2.6 0 0 1-2.1-1.1l-2.9-4a1.3 1.3 0 0 1 1.9-1.8l1.4 1.2z")
+            stroke("M8.46 6.6a3.4 3.4 0 0 1 5.88 0M6.2 5.3a6 6 0 0 1 10.4 0")
+        }
+    }
     val Server by lazy { icon("server") { rect(3f, 4f, 18f, 6.5f, 2.2f); rect(3f, 13.5f, 18f, 6.5f, 2.2f); stroke("M7 7.25h.01M7 16.75h.01") } }
     val User by lazy { icon("user") { circle(12f, 8.5f, 3.8f); stroke("M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4") } }
     val Palette by lazy {

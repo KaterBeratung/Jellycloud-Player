@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Die Sprache der Texte (nach einem Wechsel im System entsteht die Activity neu, mit den Ressourcen der neuen Sprache)
         UiLanguage.code = getString(R.string.app_language)
+        // Die Kurzbefehle am App-Symbol in dieser Sprache (die Eintraege selbst aendern sich dabei nicht)
+        model.publishShortcuts()
         // Start durch das Antippen einer Mitteilung: das Ziel wartet, bis die Hauptansicht steht (nach dem Drehen nicht noch einmal)
         if (savedInstanceState == null) model.openNotification(SystemNotifications.takeTarget(intent))
         setContent {

@@ -39,11 +39,15 @@ object AppNews {
 
     private val ALL = setOf(Platform.PHONE, Platform.TV)
 
+    /** Kurzbefehle am App-Symbol (N5, Apple 115.1): nur Handy und Tablet ab Android 7.1, ohne Ziel (sie stehen am Symbol, nicht in der App). */
+    const val SHORTCUTS = "news-115-kurzbefehle"
+
     /** Alle Neuerungen, in ihrer Rangfolge (die erste nennt die Kapsel). Nur, was ein Nutzer selbst tun oder sehen kann, keine Fehlerkorrekturen. */
     val catalog: List<Item> = listOf(
         Item("news-115-zwei-adressen", FIRST, ALL, Target.PROFILE_EDITOR),
         Item("news-115-buchstaben", FIRST, ALL, Target.MOVIES),
         Item("news-115-filter-merken", FIRST, ALL, Target.LIBRARIES_SETTINGS),
+        Item(SHORTCUTS, versionCode("1.2.64")!!, setOf(Platform.PHONE), null),
     )
 
     /** Eine Neuerung der App ("news-…"), keine Mitteilung zu Seerr ("seerr-…"). */

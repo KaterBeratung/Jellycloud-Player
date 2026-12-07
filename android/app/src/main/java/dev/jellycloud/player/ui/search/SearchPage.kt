@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -194,6 +195,17 @@ fun SearchPage() {
     LaunchedEffect(nav) {
         snapshotFlow { nav.reselect to nav.tab }.drop(1).distinctUntilChanged().collect { (_, tab) ->
             if (tab == MainTab.SEARCH) runCatching { focus.requestFocus() }
+        }
+    }
+    // Kurzbefehl "Suche" am App-Symbol: Fokus ins Feld, die Tastatur erscheint (auch wenn diese Seite erst mit dem Wechsel auf den Reiter entstand;
+    // ein Bild warten, bis das Feld steht)
+    LaunchedEffect(nav) {
+        snapshotFlow { nav.searchRequest }.collect { n ->
+            if (n <= nav.searchHandled) return@collect
+            nav.searchHandled = n
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+            keyboard?.show()
         }
     }
     // Scrollen der Treffer schliesst die Tastatur

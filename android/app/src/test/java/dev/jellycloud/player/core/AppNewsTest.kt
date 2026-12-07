@@ -26,8 +26,17 @@ class AppNewsTest {
 
     @Test fun katalog() {
         val ids = AppNews.catalog.map { it.id }
-        assertEquals(listOf("news-115-zwei-adressen", "news-115-buchstaben", "news-115-filter-merken"), ids)
+        assertEquals(listOf("news-115-zwei-adressen", "news-115-buchstaben", "news-115-filter-merken", "news-115-kurzbefehle"), ids)
         assertTrue(ids.all(AppNews::isNews))
+        // Kurzbefehle am App-Symbol (N5): seit 1.2.64, nur Handy und Tablet, ohne Ziel; wer 1.2.63 schon hatte, bekommt nur sie
+        val shortcuts = AppNews.byId(AppNews.SHORTCUTS)!!
+        assertNull(shortcuts.target)
+        assertEquals(setOf(AppNews.Platform.PHONE), shortcuts.platforms)
+        val next = AppNews.versionCode("1.2.64")!!
+        assertEquals(listOf(AppNews.SHORTCUTS), AppNews.due(build, next, AppNews.Platform.PHONE).map { it.id })
+        assertEquals(0, AppNews.due(build, next, AppNews.Platform.TV).size)
+        assertEquals(4, AppNews.due(build - 1, next, AppNews.Platform.PHONE).size)
+        assertEquals(3, AppNews.due(build - 1, next, AppNews.Platform.TV).size)
         assertFalse(AppNews.isNews("seerr-1-available"))
         assertEquals(ids.toSet().size, ids.size)
         assertEquals(AppNews.Target.MOVIES, AppNews.byId("news-115-buchstaben")?.target)

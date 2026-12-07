@@ -130,6 +130,8 @@ fun HomePage() {
     val ended by model.playbackEndedTick.collectAsState()
     val stopped by model.playbackStoppedTick.collectAsState()
     val store = retained("home") { HomeStore().also { it.seenStop = model.playbackStoppedTick.value } }
+    // Was geladen wurde, nennt der Kurzbefehl "Weiterschauen" am App-Symbol
+    store.onResume = model::rememberResume
     val scope = rememberCoroutineScope()
     val profile = account?.id
     val c = client ?: return

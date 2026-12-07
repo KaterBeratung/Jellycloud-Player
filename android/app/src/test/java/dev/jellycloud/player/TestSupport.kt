@@ -57,4 +57,6 @@ fun useTestAccounts(dir: File) {
     AppModel.legacySource = { null }
     // Keine Suche nach Updates im Netz (UpdateTest gibt einen eigenen Server)
     AppModel.updateApi = null
+    // Ein Kurzbefehl am App-Symbol gehoert dem Prozess (Robolectric behaelt ihn zwischen Tests): keiner aus einem vorigen Test
+    dev.jellycloud.player.app.QuickActionInbox.clear()
 }
