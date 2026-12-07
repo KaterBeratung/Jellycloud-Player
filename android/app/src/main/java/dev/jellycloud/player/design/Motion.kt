@@ -64,8 +64,16 @@ class FocusMemory {
      * sobald der Nutzer selbst eine Karte waehlt.
      */
     internal var wantsPrimary by mutableStateOf(false)
-    /** Gibt der zuletzt fokussierten Karte den Fokus zurueck, sonst dem Hauptknopf; false, wenn es beides (noch) nicht gibt. */
+    /** Die Reihe oder das Raster, in dem die Karte mit dem Fokus zuletzt lag (`CardFocusList`). */
+    internal var list: CardFocusList? = null
+    /**
+     * Gibt der zuletzt fokussierten Karte den Fokus zurueck, sonst dem Hauptknopf; false, wenn es beides (noch) nicht gibt. Lag sie in einer Reihe oder
+     * einem Raster (`list`), entscheidet die Liste: sie kennt genau diese Karte, der Titel allein nicht (derselbe Titel steht etwa in "Weiterschauen"
+     * und "Als Naechstes"). Ist die Karte fort (gesehen, aus "Weiterschauen" gefallen), bekommt ihn die an ihrem Platz in ihrer Reihe (Apple 115.6);
+     * vorher die erste Karte der Seite, die an den Anfang rollte, bzw. dieselbe Folge in einer anderen Reihe.
+     */
     fun restore(): Boolean {
+        if (focused != null && list?.refocus() == true) return true
         val card = focused?.let { requesters[it] }
         if (card != null && runCatching { card.requestFocus() }.getOrDefault(false)) return true
         if (primary?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true) return true

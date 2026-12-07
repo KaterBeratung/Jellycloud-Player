@@ -183,7 +183,7 @@ fun DetailPage(page: Page.Detail) {
         val key = "${c.userId}|$refresh|$ended"
         if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c) } }
     }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> guarded { store.refresh(c, id) } } }
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> guarded { store.refresh(c, id) } }
     // "Empfohlen" (Seerr): neu, wenn der Titel geladen ist oder sich Seerr bzw. das Konto dort aendert
     LaunchedEffect(store.item?.id, ExternalLinks.providerId(store.item, "Tmdb"), seerrClient, seerrUser?.id) {
         store.loadRecommended(seerrClient, seerrUser != null)

@@ -190,7 +190,7 @@ fun SearchPage() {
             if (e.isUnauthorized) model.sessionExpired(c)
         }
     }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Reiter Suche erneut gewaehlt (auf seiner ersten Seite): das Suchfeld bekommt den Fokus
     LaunchedEffect(nav) {
         snapshotFlow { nav.reselect to nav.tab }.drop(1).distinctUntilChanged().collect { (_, tab) ->

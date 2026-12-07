@@ -159,7 +159,7 @@ private fun LibraryGrid(
         if (store.loadedKey != key) { store.loadedKey = key; guarded { store.reload(c) } }
         pulling = false
     }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Jede Aenderung der Auswahl wird gemerkt, solange das Profil merkt; schaltet es das Merken ein (Haken der Frage), gleich die, die gerade gilt
     val prefs by model.prefs.collectAsState()
     val account by model.account.collectAsState()

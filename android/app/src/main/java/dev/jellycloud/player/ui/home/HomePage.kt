@@ -100,6 +100,9 @@ import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.ThumbCard
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.CardFocusList
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainTab
@@ -159,7 +162,8 @@ fun HomePage() {
     }
     // Nur die Anordnung hat sich geaendert (Reihen, Banner, Folien): ohne Anfrage an den Server
     LaunchedEffect(prefs.homeRows(profile), prefs.homeHero, prefs.heroSlides) { store.arrange(prefs, profile) }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> store.refreshItem(c, id) } }
+    // Auch unter einer Detailseite: als gesehen markiert oder aus den Favoriten genommen, ist die Karte bei der Rueckkehr schon fort
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Seerr-Reihen (Filme im Trend, Top 10, Meine Anfragen, Entdecken): neben der Startseite her, sobald sie steht; neu bei einer Anfrage, beim
     // Aktualisieren, nach einer Wiedergabe und wenn sich der Zeitraum der Top 10 aendert. Ohne Seerr fallen sie weg.
     val seerrConnection by model.seerr.connection.collectAsState()
@@ -314,7 +318,9 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
     // Kopfbereich der Startseite auf dem Fernseher: ohne Namen der Reihe, die steht mit ihrem Titel direkt darunter
     fun spot(make: () -> Spotlight): Modifier =
         if (spotlight == null) Modifier else Modifier.onFocusChanged { if (it.hasFocus) spotlight.focused = make() }
-    Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Fernseher: verschwindet die Karte mit dem Fokus (Menue der Karte, neu geladene Reihe), bekommt ihn die an ihrem Platz (Apple 115.6)
+    val cards = if (tv) retained("cards-" + row.id) { CardFocusList() } else null
+    Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp).testTag("homeRow-" + row.id), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.padding(horizontal = layout.pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             RowTitle(row.title, showsChevron = row.libraryId != null && !tv,
                 onClick = row.libraryId?.takeIf { !tv }?.let { id -> { nav.push(Page.Library(id, row.libraryName ?: row.title, row.libraryKind.orEmpty())) } })
@@ -330,17 +336,24 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
             lastContent[0] = row.content
         }
         val c = row.content
+        val ids: List<Any> = if (cards == null) emptyList() else when (row.style) {
+            HomeStore.Style.SEERR -> row.seerr.map { it.key }
+            HomeStore.Style.REQUESTS -> row.requests.map { it.first.id }
+            else -> row.items.map { it.id }
+        }
         dev.jellycloud.player.design.TvRowScroll {
-            LazyRow(state = state, contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap),
-                verticalAlignment = Alignment.Top) {
+            LazyRow(Modifier.cardFocusList(cards, ids), state = state, contentPadding = PaddingValues(horizontal = layout.pad),
+                horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalAlignment = Alignment.Top) {
                 when (row.style) {
                     HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> "$c|${it.key}" }) { i, r ->
-                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).then(spot { Spotlight.of(r, null) })) { opening.open(r, model, nav) }
+                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).cardFocusSlot(cards, r.key, i).then(spot { Spotlight.of(r, null) })) {
+                            opening.open(r, model, nav)
+                        }
                     }
                     HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> "$c|${it.first.id}" }) { i, (req, media) ->
                         val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
                         PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image,
-                            Modifier.appearRise(i).then(if (media != null) spot { Spotlight.of(media, null) } else Modifier),
+                            Modifier.appearRise(i).cardFocusSlot(cards, req.id, i).then(if (media != null) spot { Spotlight.of(media, null) } else Modifier),
                             tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
                             onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
                     }
@@ -353,13 +366,14 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                             // (Apple: "das Plakat der Karte davor, die ueber ihm liegt"), nicht darauf
                             Box(Modifier.zIndex(-i.toFloat())) {
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) }), onLongClick = long) { open(item) }
+                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).cardFocusSlot(cards, item.id, i).then(spot { Spotlight.of(item, null, artwork) }),
+                                        onLongClick = long) { open(item) }
                                 }
                             }
                         }
                     }
                     else -> itemsIndexed(row.items, key = { _, it -> "$c|${it.id}" }) { i, item ->
-                        val m = Modifier.appearRise(i).then(spot { Spotlight.of(item, null, artwork) })
+                        val m = Modifier.appearRise(i).cardFocusSlot(cards, item.id, i).then(spot { Spotlight.of(item, null, artwork) })
                         when (row.style) {
                             HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
                             else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }

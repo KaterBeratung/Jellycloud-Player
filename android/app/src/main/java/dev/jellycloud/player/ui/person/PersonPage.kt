@@ -194,7 +194,9 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
         val key = "${c.userId}|$refresh|$ended|${seerrClient?.baseUrl}|$seerrTick"
         if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } }
     }
-    LaunchedEffect(c) { model.itemChanged.collect { id -> if (store.items.any { it.id == id }) guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } } }
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id ->
+        if (store.items.any { it.id == id }) guarded { store.load(c, (photoWidth.value * 3).toInt(), model.seerr.client.value) }
+    }
 
     val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: pageName.orEmpty()
     val rows = remember(store.items, store.filmography) { PersonRules.rows(store.items, store.filmography) }

@@ -46,6 +46,7 @@ import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.design.PlainIconButton
+import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -56,6 +57,8 @@ import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -177,6 +180,8 @@ fun RequestsPage() {
     val tick by model.seerr.requestsTick.collectAsState()
     val store = retained("requests") { RequestsStore() }
     val grid = retained("requestsGrid") { LazyGridState() }
+    // Fernseher: schliesst eine Aktion im Menue eine Anfrage ab (sie faellt aus "Offen"), geht der Fokus auf die Karte an ihrem Platz (Apple 115.6)
+    val cards = if (layout.isTV) retained("requestsCards") { CardFocusList() } else null
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     var pulling by remember { mutableStateOf(false) }
@@ -272,7 +277,8 @@ fun RequestsPage() {
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)))
                         else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
-                            LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
+                            LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid,
+                                modifier = Modifier.fillMaxSize().cardFocusList(cards, shown.map { it.id }),
                                 contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 itemsIndexed(shown, key = { _, r -> r.id }) { i, r ->
@@ -283,7 +289,7 @@ fun RequestsPage() {
                                         PosterCard(
                                             title = m?.title ?: "…", subtitle = SeerrRequests.detailLine(r, m?.year, manage && store.all),
                                             image = m?.posterPath?.let { p -> SeerrClient.imageUrl("w342", p)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } },
-                                            modifier = Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell,
+                                            modifier = Modifier.appearRise(i, limit = cells.columns * 3).cardFocusSlot(cards, r.id, i), width = cells.cell,
                                             tags = listOf(MediaTags.seerrRequest(r.facts)), placeholderTitle = m?.title,
                                             onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
                                             onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },

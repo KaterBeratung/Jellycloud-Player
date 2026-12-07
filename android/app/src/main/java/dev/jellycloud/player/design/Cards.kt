@@ -180,7 +180,12 @@ internal fun Modifier.cardClick(interaction: MutableInteractionSource, label: St
         onDispose { if (memory.requesters[label] === requester) memory.requesters.remove(label) }
     }
     androidx.compose.runtime.LaunchedEffect(focused) {
-        if (focused && memory != null) { memory.focused = label; memory.wantsPrimary = false }
+        if (focused && memory != null) {
+            memory.focused = label
+            memory.wantsPrimary = false
+            // Eine Karte ausserhalb jeder Reihe mit Gedaechtnis (`cardFocusSlot`): die Liste von vorhin entscheidet nicht mehr ueber die Rueckkehr
+            if (memory.list?.hasFocus != true) memory.list = null
+        }
     }
     return this.zIndex(if (focused) 1f else 0f)
         .then(if (memory != null) Modifier.focusRequester(requester) else Modifier)

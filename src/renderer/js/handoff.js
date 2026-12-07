@@ -1,5 +1,5 @@
 import { h, icon, $ } from './dom.js';
-import { t, getLocale } from './i18n.js';
+import { t } from './i18n.js';
 import { state } from './state.js';
 import { openModal } from './ui.js';
 import { playItem } from './actions.js';
@@ -81,7 +81,7 @@ export function handoffOffer(page) {
     const first = items[0];
     const device = first.deviceName || t('handoff.otherDevice');
     const head = items.length > 1 ? t('handoff.onDevices', { n: items.length }) : t(pausedOf(first) ? 'handoff.pausedOn' : 'handoff.playingOn', { device });
-    return { head, title: Handoff.titleLine(first, getLocale()) };
+    return { head, title: Handoff.titleLine(first) };
   }
 
   function paintRow(s) {
@@ -109,7 +109,7 @@ export function handoffOffer(page) {
       rows.set(s.id, r);
     }
     r.s = s;
-    const { title, episode } = Handoff.itemLines(s, getLocale());
+    const { title, episode } = Handoff.itemLines(s);
     r.title.textContent = title;
     r.title.title = title; // laenger als zwei Zeilen: ganz im Tooltip
     r.episode.textContent = episode ?? '';

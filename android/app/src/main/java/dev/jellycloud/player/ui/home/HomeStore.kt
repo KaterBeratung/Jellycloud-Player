@@ -63,6 +63,8 @@ class HomeStore {
         val libraries: List<BaseItem>,
         val results: Map<String, List<BaseItem>>,
         val serverDown: Boolean,
+        /** Beide Reihen fuer den Kurzbefehl "Weiterschauen" kamen (`onResume`). */
+        val resumeRowsLoaded: Boolean = false,
     )
 
     private data class Request(val client: JellyfinClient, val prefs: AppPrefs, val profile: String?)
@@ -160,11 +162,10 @@ class HomeStore {
                     if (error != null) { failures += error; failed += id } else anySucceeded = true
                 }
             }
-            if (HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed) {
-                onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
-            }
+            val resumeRows = HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed
+            if (resumeRows) onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
             if (!anySucceeded && failures.isNotEmpty()) loadError = failures.first()
-            loaded = Loaded(libs, results, !anySucceeded && failures.isNotEmpty())
+            loaded = Loaded(libs, results, !anySucceeded && failures.isNotEmpty(), resumeRows)
             owner = r.profile
             arrange(r.prefs, r.profile)
             hasLoaded = true
@@ -286,7 +287,9 @@ class HomeStore {
 
     /**
      * Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit): er wird einzeln neu gelesen und in Reihen und Banner ersetzt, ohne Neuaufbau
-     * der Seite (wie `itemStateChanged` unter Windows 1.2.36). Favoriten: ein neuer Favorit kommt dazu, ein entfernter faellt weg.
+     * der Seite (wie `itemStateChanged` unter Windows 1.2.36). Favoriten: ein neuer Favorit kommt dazu, ein entfernter faellt weg. "Weiterschauen":
+     * ohne gemerkte Stelle (gesehen, "Aus „Weiterschauen“ entfernen") faellt er heraus wie in der Antwort des Servers; bis 1.2.64 blieb die Karte
+     * ohne Balken stehen, und "Entfernen" tat sichtbar nichts.
      */
     suspend fun refreshItem(client: JellyfinClient, id: String) {
         val fresh = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
@@ -299,9 +302,20 @@ class HomeStore {
             !favorite -> favs.filter { it.id != id }
             else -> favs
         }
+        val leftContinue = fresh.resumeSeconds == null && results[HomeRows.CONTINUE].orEmpty().any { it.id == id }
+        if (leftContinue) results[HomeRows.CONTINUE] = results[HomeRows.CONTINUE].orEmpty().filter { it.id != id }
         loaded = l.copy(results = results)
-        rows = revised(rows.map { r -> r.copy(items = if (r.id == HomeRows.FAVORITES) results[HomeRows.FAVORITES].orEmpty() else r.items.map { if (it.id == id) fresh else it }) },
-            rows, focusedRow)
+        // Der Kurzbefehl "Weiterschauen" zeigt nicht mehr auf einen Titel, der aus der Reihe gefallen ist
+        if (leftContinue && l.resumeRowsLoaded) {
+            onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), owner)
+        }
+        rows = revised(rows.map { r ->
+            r.copy(items = when (r.id) {
+                HomeRows.FAVORITES -> results[HomeRows.FAVORITES].orEmpty()
+                HomeRows.CONTINUE -> r.items.filter { it.id != id || fresh.resumeSeconds != null }.map { if (it.id == id) fresh else it }
+                else -> r.items.map { if (it.id == id) fresh else it }
+            })
+        }, rows, focusedRow)
         slides = slides.map { if (it.item.id == id) it.copy(item = fresh) else it }
         seriesTargets = seriesTargets(results)
     }

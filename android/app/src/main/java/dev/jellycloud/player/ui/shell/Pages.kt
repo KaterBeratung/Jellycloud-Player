@@ -17,8 +17,11 @@ import dev.jellycloud.player.design.JcIcons
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 // Reiter und Seitenstapel (Vorlage: MainTab.swift, StackPages.swift, MainTabView.swift der Apple-App; nav.js der Windows-App).
@@ -116,8 +119,17 @@ class Entry(val page: Page, val key: Long) {
     var veil by mutableStateOf(Veil.GLOW)
     /** Arbeit der Seite (Laden), endet, wenn die Seite den Stapel verlaesst. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val kept = HashMap<String, Pair<Any?, Job>>()
+    /** Arbeit, die laeuft, solange die Seite im Stapel liegt (`CollectInStack`): eine je `name`, ein anderer `key` ersetzt sie. */
+    internal fun keep(name: String, key: Any?, work: suspend CoroutineScope.() -> Unit) {
+        val old = kept[name]
+        if (old != null && old.first == key && old.second.isActive) return
+        old?.second?.cancel()
+        kept[name] = key to scope.launch(block = work)
+    }
     internal fun dispose() {
         scope.cancel()
+        kept.clear()
         store.values.forEach { (it as? AutoCloseable)?.close() }
         store.clear()
     }
@@ -253,4 +265,18 @@ val LocalEntry = staticCompositionLocalOf<Entry?> { null }
 fun <T> retained(key: String, init: () -> T): T {
     val entry = LocalEntry.current ?: return androidx.compose.runtime.remember(key) { init() }
     return entry.store.getOrPut(key) { init() } as T
+}
+
+/**
+ * Hoert auf `flow`, solange die Seite im Stapel liegt, auch unter einer anderen Seite oder in einem anderen Reiter, wo sie nicht aufgebaut ist: was
+ * dort geschieht (gesehen, Favorit, aus "Weiterschauen" entfernt), steht bei der Rueckkehr schon richtig da. Bis 1.2.64 hoerte die Seite nur, solange
+ * sie zu sehen war, und verpasste es. `action` darf daher nur Werte nutzen, die die Seite ueberdauern (`retained`, AppModel, `key`); ein anderer `key`
+ * (anderer Server oder Benutzer) beginnt neu. Ausserhalb einer Seite (Vorschau, Tests) wie `LaunchedEffect`.
+ */
+@Composable
+fun <T> CollectInStack(name: String, key: Any?, flow: Flow<T>, action: suspend (T) -> Unit) {
+    val entry = LocalEntry.current
+    androidx.compose.runtime.LaunchedEffect(entry, key) {
+        if (entry == null) flow.collect { action(it) } else entry.keep(name, key) { flow.collect { action(it) } }
+    }
 }

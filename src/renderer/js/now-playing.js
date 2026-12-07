@@ -1,5 +1,5 @@
 import { h, icon } from './dom.js';
-import { t, getLocale } from './i18n.js';
+import { t } from './i18n.js';
 import { openModal } from './ui.js';
 import { feed, subscribe, controllable, pausedOf, isSending, togglePause } from './sessions-feed.js';
 import { positionOf, streamThumb } from './handoff.js';
@@ -81,7 +81,7 @@ export function openNowPlaying() {
       r.thumb.replaceChildren(streamThumb(s, 'np-thumb'));
     }
     r.meta.textContent = [s.userName, s.client, s.deviceName].filter(Boolean).join(' · ');
-    const lines = Handoff.itemLines(s, getLocale());
+    const lines = Handoff.itemLines(s);
     r.title.textContent = lines.title;
     r.title.title = lines.title; // laenger als zwei Zeilen: ganz im Tooltip
     r.episode.textContent = lines.episode ?? '';

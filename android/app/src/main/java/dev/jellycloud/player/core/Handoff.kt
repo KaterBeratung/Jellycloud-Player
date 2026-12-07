@@ -276,19 +276,24 @@ object Handoff {
 
     private fun english(lang: String?) = UiLanguage.english(lang)
 
-    /** Titel und zweite Zeile eines Eintrags: Folge "Serie" und "S1 · F3 · Name" (englisch "E3"), Film nur der Titel. */
-    fun itemLines(s: Session?, lang: String? = null): Pair<String, String?> {
+    /**
+     * Staffel und Folge in der Form der Karten und des Players ("S1 · E2", wie `Format.episodeNumbers`; was fehlt, entfaellt samt Trennzeichen). Bis 1.2.64
+     * stand hier eine eigene Form „S1 · F2“ (Apple Build 115.8).
+     */
+    private fun episodeNumbers(it: NowPlaying): String = listOfNotNull(it.season?.let { n -> "S$n" }, it.episode?.let { n -> "E$n" }).joinToString(" · ")
+
+    /** Titel und zweite Zeile eines Eintrags: Folge "Serie" und "S1 · E3 · Name", Film nur der Titel. */
+    fun itemLines(s: Session?): Pair<String, String?> {
         val it = s?.nowPlaying ?: return "" to null
         if (it.type != "Episode" || it.seriesName == null) return it.name.orEmpty() to null
-        val parts = listOfNotNull(it.season?.let { n -> "S$n" }, it.episode?.let { n -> "${if (english(lang)) "E" else "F"}$n" }, it.name)
-        return it.seriesName to parts.joinToString(" · ").ifEmpty { null }
+        return it.seriesName to listOf(episodeNumbers(it), it.name.orEmpty()).filter { p -> p.isNotEmpty() }.joinToString(" · ").ifEmpty { null }
     }
 
-    /** "Harbor Lights · S1 · F2" (englisch "S1 · E2") oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */
-    fun titleLine(s: Session?, lang: String? = null): String {
+    /** "Harbor Lights · S1 · E2" oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */
+    fun titleLine(s: Session?): String {
         val it = s?.nowPlaying ?: return s?.deviceName.orEmpty()
         if (it.type != "Episode" || it.seriesName == null) return it.name.orEmpty()
-        return if (it.season != null && it.episode != null) "${it.seriesName} · S${it.season} · ${if (english(lang)) "E" else "F"}${it.episode}" else it.seriesName
+        return listOf(it.seriesName, episodeNumbers(it)).filter { p -> p.isNotEmpty() }.joinToString(" · ")
     }
 
     enum class DeviceKind { PHONE, TABLET, COMPUTER, TV, UNKNOWN }

@@ -136,8 +136,8 @@ test('Eine Sitzung in der Form des echten Servers wird gelesen', () => {
   assert.ok(first.id === 'abc123' && first.userId === 'd3344cfd' && first.deviceId === 'geraet-a');
   assert.equal(first.supportsRemoteControl, true);
   assert.equal(first.positionTicks / H.TICKS_PER_SECOND, 31);
-  assert.equal(H.titleLine(first, 'de'), 'Harbor Lights · S1 · F2');
-  assert.equal(H.titleLine(first, 'en'), 'Harbor Lights · S1 · E2');
+  // Staffel und Folge wie auf den Karten und im Player, in jeder Sprache (Apple Build 115.8; bis 1.2.64 deutsch „S1 · F2“)
+  assert.equal(H.titleLine(first), 'Harbor Lights · S1 · E2');
   assert.equal(H.deviceKind(first), 'phone');
   assert.ok(first.lastActivity !== null);
   assert.equal(sessions[1].nowPlaying, null);
@@ -391,11 +391,16 @@ test('Stelle in der Anzeige: laufend hoechstens 12 s ueber die Meldung, nie uebe
   assert.equal(H.clock(3725 * 1e7), '1:02:05');
 });
 
-test('Titel und Folge: "Serie" und "S1 · F3 · Name" (englisch E3), Film nur der Titel', () => {
+test('Titel und Folge: "Serie" und "S1 · E3 · Name" (wie die Karten), Film nur der Titel; was fehlt, entfaellt samt Trennzeichen', () => {
   const ep = H.normalizeSession({ Id: 'x', NowPlayingItem: { Id: 'e', Type: 'Episode', Name: 'Pilot', SeriesName: 'Harbor', ParentIndexNumber: 1, IndexNumber: 3 } });
-  assert.deepEqual(H.itemLines(ep, 'de'), { title: 'Harbor', episode: 'S1 · F3 · Pilot' });
-  assert.deepEqual(H.itemLines(ep, 'en-US'), { title: 'Harbor', episode: 'S1 · E3 · Pilot' });
-  assert.deepEqual(H.itemLines(session('f'), 'de'), { title: 'Film f', episode: null });
+  assert.deepEqual(H.itemLines(ep), { title: 'Harbor', episode: 'S1 · E3 · Pilot' });
+  assert.deepEqual(H.itemLines(session('f')), { title: 'Film f', episode: null });
+  const noSeason = H.normalizeSession({ Id: 'y', NowPlayingItem: { Id: 'e', Type: 'Episode', Name: 'Pilot', SeriesName: 'Harbor', IndexNumber: 3 } });
+  assert.deepEqual(H.itemLines(noSeason), { title: 'Harbor', episode: 'E3 · Pilot' });
+  assert.equal(H.titleLine(noSeason), 'Harbor · E3');
+  const bare = H.normalizeSession({ Id: 'z', NowPlayingItem: { Id: 'e', Type: 'Episode', SeriesName: 'Harbor' } });
+  assert.deepEqual(H.itemLines(bare), { title: 'Harbor', episode: null });
+  assert.equal(H.titleLine(bare), 'Harbor');
 });
 
 test('Bildfelder des laufenden Eintrags: nur Kennungen und Bildkennungen, Laenge und Kontoname gelesen', () => {

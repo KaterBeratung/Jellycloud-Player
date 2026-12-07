@@ -130,8 +130,8 @@ class HandoffTest {
         val first = sessions[0]
         assertTrue(first.userId == "d3344cfd" && first.deviceId == "geraet-a" && first.supportsRemoteControl)
         assertEquals(31, first.positionTicks / Handoff.TICKS_PER_SECOND)
-        assertEquals("Harbor Lights · S1 · F2", Handoff.titleLine(first, "de"))
-        assertEquals("Harbor Lights · S1 · E2", Handoff.titleLine(first, "en"))
+        // Staffel und Folge wie auf den Karten und im Player, in jeder Sprache (Apple Build 115.8; bis 1.2.64 deutsch „S1 · F2“)
+        assertEquals("Harbor Lights · S1 · E2", Handoff.titleLine(first))
         assertEquals(Handoff.DeviceKind.PHONE, Handoff.deviceKind(first))
         assertNotNull(first.lastActivity)
         assertNull(sessions[1].nowPlaying)
@@ -275,11 +275,17 @@ class HandoffTest {
         assertEquals("10:05 / 10:10", Handoff.position(s, false, now + 5000).first)
     }
 
+    /** "Serie" und "S1 · E3 · Name" wie die Karten, Film nur der Titel; was fehlt, entfaellt samt Trennzeichen. */
     @Test fun titelUndFolge() {
         val ep = Handoff.normalizeSession(JellyJson.parseToJsonElement("""{"Id":"x","NowPlayingItem":{"Id":"e","Type":"Episode","Name":"Pilot","SeriesName":"Harbor","ParentIndexNumber":1,"IndexNumber":3}}"""))
-        assertEquals("Harbor" to "S1 · F3 · Pilot", Handoff.itemLines(ep, "de"))
-        assertEquals("Harbor" to "S1 · E3 · Pilot", Handoff.itemLines(ep, "en-US"))
-        assertEquals("Film f" to null, Handoff.itemLines(session("f"), "de"))
+        assertEquals("Harbor" to "S1 · E3 · Pilot", Handoff.itemLines(ep))
+        assertEquals("Film f" to null, Handoff.itemLines(session("f")))
+        val noSeason = Handoff.normalizeSession(JellyJson.parseToJsonElement("""{"Id":"y","NowPlayingItem":{"Id":"e","Type":"Episode","Name":"Pilot","SeriesName":"Harbor","IndexNumber":3}}"""))
+        assertEquals("Harbor" to "E3 · Pilot", Handoff.itemLines(noSeason))
+        assertEquals("Harbor · E3", Handoff.titleLine(noSeason))
+        val bare = Handoff.normalizeSession(JellyJson.parseToJsonElement("""{"Id":"z","NowPlayingItem":{"Id":"e","Type":"Episode","SeriesName":"Harbor"}}"""))
+        assertEquals("Harbor" to null, Handoff.itemLines(bare))
+        assertEquals("Harbor", Handoff.titleLine(bare))
     }
 
     @Test fun bildfelderNurKennungen() {

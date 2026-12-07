@@ -267,30 +267,30 @@
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   }
 
-  /** Titel und zweite Zeile eines Eintrags: Folge "Serie" und "S1 · F3 · Name" (englisch "E3"), Film nur der Titel. */
-  function itemLines(s, lang) {
+  /**
+   * Staffel und Folge in der Form der Karten und des Players ("S1 · E2", wie format.js episodeNumbers; was fehlt, entfaellt samt Trennzeichen). Bis 1.2.64
+   * stand hier eine eigene Form „S1 · F2“ (Apple Build 115.8).
+   */
+  function episodeNumbers(it) {
+    return [it.season !== null ? `S${it.season}` : '', it.episode !== null ? `E${it.episode}` : ''].filter(Boolean).join(' · ');
+  }
+
+  /** Titel und zweite Zeile eines Eintrags: Folge "Serie" und "S1 · E3 · Name", Film nur der Titel. */
+  function itemLines(s) {
     const it = s && s.nowPlaying;
     if (!it) return { title: '', episode: null };
     if (it.type !== 'Episode' || !it.seriesName) return { title: it.name || '', episode: null };
-    const en = String(lang || '').slice(0, 2).toLowerCase() === 'en';
-    const parts = [];
-    if (it.season !== null) parts.push(`S${it.season}`);
-    if (it.episode !== null) parts.push(`${en ? 'E' : 'F'}${it.episode}`);
-    if (it.name) parts.push(it.name);
-    return { title: it.seriesName, episode: parts.join(' · ') || null };
+    return { title: it.seriesName, episode: [episodeNumbers(it), it.name || ''].filter(Boolean).join(' · ') || null };
   }
 
   // ---------- Anzeige ----------
 
-  /** "Harbor Lights · S1 · F2" (englisch "S1 · E2") oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */
-  function titleLine(s, lang) {
+  /** "Harbor Lights · S1 · E2" oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */
+  function titleLine(s) {
     const it = s && s.nowPlaying;
     if (!it) return (s && s.deviceName) || '';
     if (it.type !== 'Episode' || !it.seriesName) return it.name || '';
-    const parts = [it.seriesName];
-    const en = String(lang || '').slice(0, 2).toLowerCase() === 'en';
-    if (it.season !== null && it.episode !== null) parts.push(`S${it.season} · ${en ? 'E' : 'F'}${it.episode}`);
-    return parts.join(' · ');
+    return [it.seriesName, episodeNumbers(it)].filter(Boolean).join(' · ');
   }
 
   /** Art des Geraets, aus Namen und Programm geraten (mehr nennt der Server nicht): phone, tablet, computer, tv, unknown. */

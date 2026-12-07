@@ -1,6 +1,7 @@
 package dev.jellycloud.player.design
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -97,10 +101,20 @@ fun <T> TabChips(options: List<Pair<T, String>>, selected: T?, onSelect: (T) -> 
     // Fernseher: Reiter wie in der Leiste oben (gewaehlter mit 10 % Weiss, mit dem Fokus weiss mit dunkler Schrift)
     if (LocalLayout.current.isTV) {
         val theme = LocalTheme.current
-        Row(modifier.horizontalScroll(rememberScrollState()).padding(contentPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val chosen = remember { FocusRequester() }
+        val hasChosen = selected != null && options.any { it.first == selected }
+        Row(
+            modifier.horizontalScroll(rememberScrollState()).padding(contentPadding)
+                // Wer von oben oder unten in die Reihe kommt, landet auf der gewaehlten Staffel, nicht auf der naechstgelegenen (Apple 115.8: "hoch"
+                // von "Erneut versuchen" fuehrt zum Staffelmenue); erst als Fokusgruppe greift das
+                .focusProperties { onEnter = { if (hasChosen) runCatching { chosen.requestFocus() } } }
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             options.forEach { (value, title) ->
                 val on = value == selected
-                TvSurface({ onSelect(value) }, Modifier.heightIn(min = 36.dp).semantics { this.selected = on }, true, CircleShape, TvFocus.BUTTON,
+                TvSurface({ onSelect(value) }, Modifier.heightIn(min = 36.dp).then(if (on) Modifier.focusRequester(chosen) else Modifier).semantics { this.selected = on },
+                    true, CircleShape, TvFocus.BUTTON,
                     container = if (on) TvFill else Color.Transparent, content = if (on) theme.text else theme.muted, role = Role.Tab) { ink ->
                     Text(title, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp))
                 }
