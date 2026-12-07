@@ -763,9 +763,11 @@ app.on('window-all-closed', () => {
 app.on('before-quit', (e) => {
   presence?.shutdown().catch(() => {}); // Anzeige in Discord entfernen (ohnehin weg, sobald die Verbindung mit dem Prozess endet)
   if (quitting || !player) return;
-  if (!player.active && !player.cur && !player.hasPendingReports()) return;
-  e.preventDefault();
+  // Ab hier oeffnet "closed" des Players kein Hauptfenster mehr, auch wenn nichts mehr zu warten ist (Fenster waehrend der Wiedergabe geschlossen)
   quitting = true;
+  // stopping: das Ende laeuft schon (Hauptfenster geschlossen), mpv ist vielleicht noch nicht beendet
+  if (!player.active && !player.cur && !player.stopping && !player.hasPendingReports()) return;
+  e.preventDefault();
   Promise.race([player.stop().then(() => player.flushReports(2500)), new Promise((r) => setTimeout(r, 4000))])
     .catch(() => {})
     .finally(() => app.quit());

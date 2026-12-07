@@ -438,7 +438,20 @@ class PlayerController extends EventEmitter {
           this.stop(false, 'Fenster geschlossen');
         }
       });
+    } else {
+      // Host ist das Hauptfenster: schliesst man es waehrend der Wiedergabe (X der Fensterkapsel, Taskleiste), endet mit ihm die App. Die Wiedergabe endet
+      // dann wie beim eigenen Schliessen (Stelle und Ende an den Server, mpv beenden). Vorher lief sie unsichtbar weiter, die App blieb im Hintergrund und
+      // der Server zeigte den Strom weiter an (Nutzerbericht 7.12.2026: pausiert, App geschlossen, Tracearr zeigt ihn noch).
+      on('close', () => {
+        if (!this.stopping) this.stop(false, 'Hauptfenster geschlossen');
+      });
     }
+    // Alt+F4 trifft die Steuerung (sie hat den Fokus): wie das Schliessen des Fensters darunter behandeln, nicht nur die Steuerung schliessen
+    overlay.on('close', (e) => {
+      if (this.stopping || this.overlay !== overlay || host.isDestroyed()) return;
+      e.preventDefault();
+      host.close();
+    });
     this._offHost = () => {
       if (host.isDestroyed()) return;
       for (const [ev, fn] of listeners) host.off(ev, fn);
