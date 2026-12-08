@@ -824,8 +824,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var showStartAnimation = true
         /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */
         var logDir: (Application) -> File = { File(it.filesDir, "logs") }
-        /** Quelle der Updates (null: nicht automatisch suchen, so in den Tests) und welche Adressen geladen werden duerfen. */
-        var updateApi: String? = dev.jellycloud.player.core.AppUpdate.API
+        /**
+         * Quelle der Updates (null: nicht automatisch suchen, so in den Tests und in der Fassung fuer Google Play, die nur der Play Store
+         * aktualisiert) und welche Adressen geladen werden duerfen.
+         */
+        var updateApi: String? = if (BuildConfig.IN_APP_UPDATES) dev.jellycloud.player.core.AppUpdate.API else null
         var updateTrusted: (String) -> Boolean = dev.jellycloud.player.core.AppUpdate::trusted
         /** Konfiguration der abgeloesten Capacitor-App (Tests: eigener Text oder keine). */
         var legacySource: (Application) -> dev.jellycloud.player.core.LegacyImport.Source? = { dev.jellycloud.player.core.LegacyImport.deviceSource(it) }

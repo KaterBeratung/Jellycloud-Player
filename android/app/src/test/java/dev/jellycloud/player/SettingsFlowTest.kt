@@ -116,6 +116,9 @@ class SettingsFlowTest {
         waitText("Version")
         assertTrue(has(BuildConfig.VERSION_NAME))
         assertTrue(has("Noch keine Wiedergabe"))
+        // Updates in der App nur in der Fassung von GitHub; die Fassung fuer Google Play (Bauart play, testPlayUnitTest) aktualisiert der Play Store
+        assertEquals(BuildConfig.IN_APP_UPDATES, has("Nach Updates suchen"))
+        assertEquals(BuildConfig.IN_APP_UPDATES, has("Automatisch suchen"))
         shot("einstellungen-info")
         back()
 

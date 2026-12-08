@@ -14,6 +14,10 @@ def appParts = appVersion.tokenize('.').collect { it.toInteger() }
 // -PjcNext: zum Ausprobieren neben der installierten App (Kennung .next, Name "Jellycloud Next", keine Uebernahme der alten Daten);
 // sonst dieselbe Kennung wie die Capacitor-App, die sie als Update ersetzt (A3)
 def sideBySide = project.hasProperty('jcNext')
+// Google Play (Bauart play, tools\build-play.ps1): eigener Upload-Schluessel ausserhalb des Projekts (tools\make-play-key.ps1, Alias "upload").
+// Das Passwort gibt der Nutzer beim Bauen ein; es steht in keiner Datei und kommt nur ueber die Umgebung dieses einen Aufrufs
+def playKeystore = file(System.getenv('JC_PLAY_KEYSTORE') ?: "${System.getProperty('user.home')}/.jellycloud/play-upload.jks")
+def playPassword = System.getenv('JC_PLAY_KEY_PASSWORD') ?: ''
 
 android {
     namespace 'dev.jellycloud.player'
@@ -25,6 +29,8 @@ android {
         versionCode appParts[0] * 10000 + appParts[1] * 100 + appParts[2]
         versionName appVersion
         resValue 'string', 'app_name', sideBySide ? 'Jellycloud Next' : 'Jellycloud'
+        // Updates in der App aus den Releases auf GitHub (K19); die Fassung fuer Google Play bekommt Updates nur ueber den Play Store
+        buildConfigField 'boolean', 'IN_APP_UPDATES', 'true'
     }
     // Signatur wie die Capacitor-App (mobile/android/app/build.gradle): der Debug-Schluessel der Android-Werkzeuge. Derselbe Schluessel ist die
     // Voraussetzung dafuer, dass die native App die alte spaeter als Update abloesen kann (A3).
@@ -35,11 +41,27 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Google Play nimmt keine mit dem Debug-Schluessel signierte App an. Play signiert die Fassung fuer die Geraete selbst (Play App Signing),
+        // dieser Schluessel weist nur das Hochladen aus
+        play {
+            storeFile playKeystore
+            storePassword playPassword
+            keyAlias 'upload'
+            keyPassword playPassword
+        }
     }
     buildTypes {
         release {
             minifyEnabled false
             signingConfig signingConfigs.release
+        }
+        // Fassung fuer Google Play: wie release, aber ohne Updates in der App (Richtlinie des Play Store: eine App aktualisiert sich nur ueber
+        // Google Play), ohne die Erlaubnis, Pakete zu installieren (src/play/AndroidManifest.xml), mit dem Upload-Schluessel. Gebaut als App-Bundle
+        play {
+            initWith release
+            signingConfig signingConfigs.play
+            matchingFallbacks = ['release']
+            buildConfigField 'boolean', 'IN_APP_UPDATES', 'false'
         }
     }
     buildFeatures {
@@ -68,6 +90,15 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
+    }
+}
+
+// Ohne Schluessel oder Passwort bricht der Bau fuer Play gleich zu Beginn mit einem klaren Hinweis ab (nicht erst beim Signieren)
+gradle.taskGraph.whenReady { graph ->
+    def packaging = graph.allTasks.any { it.project == project && it.name in ['bundlePlay', 'assemblePlay', 'packagePlay', 'signPlayBundle'] }
+    if (packaging && (!playKeystore.isFile() || !playPassword)) {
+        throw new GradleException('Fassung fuer Google Play: Upload-Schluessel mit tools\\make-play-key.ps1 anlegen und mit tools\\build-play.ps1 bauen ' +
+            '(fragt nach dem Passwort). Erwartet: ' + playKeystore)
     }
 }
 

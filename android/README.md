@@ -69,6 +69,9 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 - `-Next` baut die Fassung „Jellycloud Next“ (eigene Kennung, neben der installierten App).
 - Veröffentlichen (nur nach Freigabe): `tools\publish-android.ps1` prüft Kennung und Version der APK, legt sie mit `android-latest.json` nach `dist` und
   lädt mit `-Publish` als Vorabversion `android-v<Version>` hoch.
+- Google Play (seit 1.2.67, noch nicht eingereicht): Bauart `play` ohne Updates in der App und ohne Installationserlaubnis, eigener Upload-Schlüssel;
+  `tools\make-play-key.ps1` (einmalig), `tools\build-play.ps1` (App-Bundle nach `dist`), `-Play` führt die Tests in dieser Fassung aus. Ablauf,
+  Texte und Angaben in [play/README.md](play/README.md).
 
 | Test | Prüft |
 |---|---|

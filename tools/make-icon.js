@@ -11,6 +11,8 @@
 //    Startbildschirm von Android 12+ zeigt den Vordergrund (weisse Wolke) auf dunklem Grund.
 //  - Android TV: drawable-xhdpi/tv_banner.png (320 x 180), Verlauf, Wolke und Name.
 // Start: npm run icon (Electron; Chromium skaliert mit hoher Qualitaet)
+// Mit --play nur die Bilder fuer den Eintrag in Google Play (android/play/grafik): Symbol 512 x 512 (volles Quadrat, Play rundet selbst),
+// Titelbild 1024 x 500 und TV-Banner 1280 x 720 (Verlauf, Wolke und Name in der Mitte)
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -83,7 +85,10 @@ async function build(srcs, jobs) {
     c.width = W; c.height = H;
     const g = c.getContext('2d');
     quality(g);
-    if (job.kind === 'rounded') {
+    if (job.kind === 'square') {
+      gradient(g, 0, 0, W);
+      symbol(g, 0, 0, W);
+    } else if (job.kind === 'rounded') {
       const pad = Math.round(W * (1 - job.scale) / 2), S = W - 2 * pad;
       roundRect(g, pad, pad, S);
       g.clip();
@@ -105,14 +110,16 @@ async function build(srcs, jobs) {
       const cover = Math.max(W / back.width, H / back.height);
       g.drawImage(back, (W - back.width * cover) / 2, (H - back.height * cover) / 2, back.width * cover, back.height * cover);
       const ch = H * 0.42, scale = ch / box.h, cw = box.w * scale;
-      const cx = H * 0.2, cy = (H - ch) / 2;
+      const fontOf = (s) => '600 ' + s + "px 'Segoe UI Variable Display', 'Segoe UI', sans-serif";
+      let fs = Math.round(H * 0.2);
+      g.font = fontOf(fs);
+      // center: Wolke und Name als Gruppe mittig (Titelbild und Banner fuer Google Play), sonst links wie im Startbildschirm des Fernsehers
+      const gap = H * 0.1;
+      const cx = job.center ? (W - (cw + gap + g.measureText(job.text).width)) / 2 : H * 0.2, cy = (H - ch) / 2;
       g.drawImage(cloud, cx - box.x * scale, cy - box.y * scale, LW * scale, LH * scale);
       g.drawImage(play, cx - box.x * scale, cy - box.y * scale, LW * scale, LH * scale);
-      const tx = cx + cw + H * 0.1;
+      const tx = cx + cw + gap;
       const room = W - tx - H * 0.14;
-      let fs = Math.round(H * 0.2);
-      const fontOf = (s) => '600 ' + s + "px 'Segoe UI Variable Display', 'Segoe UI', sans-serif";
-      g.font = fontOf(fs);
       while (fs > 10 && g.measureText(job.text).width > room) g.font = fontOf(--fs);
       g.shadowColor = 'rgba(0,0,0,0.45)';
       g.shadowBlur = H * 0.04;
@@ -133,22 +140,27 @@ app.whenReady().then(async () => {
     return fs.readFileSync(file).toString('base64');
   };
   const srcs = { back: read('hintergrund.png'), cloud: read('wolke.png'), play: read('play.png') };
-  const jobs = [{ name: 'build/icon.png', kind: 'rounded', size: 1024, scale: 1 }];
-  for (const [dpi, [legacy, adaptive]] of Object.entries(DENSITIES)) {
+  const forPlay = process.argv.includes('--play');
+  const jobs = forPlay ? [
+    { name: 'android/play/grafik/symbol-512.png', kind: 'square', size: 512 },
+    { name: 'android/play/grafik/titelbild-1024x500.png', kind: 'banner', size: 500, width: 1024, text: 'Jellycloud', center: true },
+    { name: 'android/play/grafik/tv-banner-1280x720.png', kind: 'banner', size: 720, width: 1280, text: 'Jellycloud', center: true }
+  ] : [{ name: 'build/icon.png', kind: 'rounded', size: 1024, scale: 1 }];
+  if (!forPlay) for (const [dpi, [legacy, adaptive]] of Object.entries(DENSITIES)) {
     jobs.push({ name: `mipmap-${dpi}/ic_launcher.png`, kind: 'rounded', size: legacy, scale: 0.92 });
     jobs.push({ name: `mipmap-${dpi}/ic_launcher_round.png`, kind: 'circle', size: legacy });
     jobs.push({ name: `mipmap-${dpi}/ic_launcher_background.png`, kind: 'adaptive-back', size: adaptive });
     jobs.push({ name: `mipmap-${dpi}/ic_launcher_foreground.png`, kind: 'adaptive-front', size: adaptive });
   }
   // TV-Banner im Startbildschirm von Android TV (320 x 180 dp, hier fuer xhdpi; Google empfiehlt den Namen im Banner)
-  jobs.push({ name: 'drawable-xhdpi/tv_banner.png', kind: 'banner', size: 180, width: 320, text: 'Jellycloud' });
+  if (!forPlay) jobs.push({ name: 'drawable-xhdpi/tv_banner.png', kind: 'banner', size: 180, width: 320, text: 'Jellycloud' });
   const win = new BrowserWindow({ show: false, webPreferences: { offscreen: true } });
   await win.loadURL('data:text/html;charset=utf-8,<!doctype html><title>icon</title>');
   await win.webContents.executeJavaScript(PAGE_SCRIPT);
   const { out, box } = await win.webContents.executeJavaScript(`build(${JSON.stringify(srcs)}, ${JSON.stringify(jobs)})`);
   console.log(`Wolke in der Ebene: ${box.x},${box.y} ${box.w} x ${box.h}`);
   for (const [name, b64] of Object.entries(out)) {
-    const files = name.startsWith('build/') ? [path.join(ROOT, name)] : RES_DIRS.map((res) => path.join(res, name));
+    const files = name.startsWith('build/') || name.startsWith('android/') ? [path.join(ROOT, name)] : RES_DIRS.map((res) => path.join(res, name));
     for (const file of files) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, Buffer.from(b64, 'base64'));

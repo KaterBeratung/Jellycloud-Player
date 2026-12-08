@@ -352,8 +352,11 @@ private fun InfoSettingsContent() {
         }
         SectionNote(stringResource(R.string.about_note))
 
-        SectionTitle("Updates")
-        UpdateSection()
+        // Die Fassung fuer Google Play bekommt Updates nur ueber den Play Store (BuildConfig.IN_APP_UPDATES, Bauart play)
+        if (BuildConfig.IN_APP_UPDATES) {
+            SectionTitle("Updates")
+            UpdateSection()
+        }
 
         SectionTitle(stringResource(R.string.logs))
         SettingsGroup {

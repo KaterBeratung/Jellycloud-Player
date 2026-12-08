@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Nur die Fassung fuer Google Play (Bauart play): Updates kommen aus dem Play Store, die App installiert nichts selbst
+     (Richtlinie von Google Play). Deshalb ohne die Erlaubnis dazu und ohne den Empfaenger fuer das Ergebnis des Installers. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+
+    <application>
+        <receiver android:name="dev.jellycloud.player.app.UpdateResultReceiver" tools:node="remove" />
+    </application>
+</manifest>

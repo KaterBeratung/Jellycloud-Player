@@ -4,8 +4,9 @@
 #   ... -Mobile                                                                              dazu die Capacitor-App (mobile/), die das Player-Modul mitbenutzt
 #   ... -Tests 'dev.jellycloud.player.ScreenshotTest'                                       nur bestimmte Testklassen der App (Gradle --tests, mehrere mit Komma)
 #   ... -Next                                                                                die APK zum Ausprobieren neben der installierten App ("Jellycloud Next")
+#   ... -Play                                                                                die Tests der App in der Fassung fuer Google Play (Bauart play) statt debug
 # Der Testserver (tools/mock-server.js, Zugang demo/demo) laeuft dabei auf -Port (Standard 8099, nicht 8097: den nutzen die Szenarien der Windows-App).
-param([switch]$Apk, [switch]$Mobile, [int]$Port = 8099, [string]$Tests, [switch]$Next)
+param([switch]$Apk, [switch]$Mobile, [int]$Port = 8099, [string]$Tests, [switch]$Next, [switch]$Play)
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $env:LOCALAPPDATA 'jc-android'
@@ -27,7 +28,7 @@ if (-not $up) { "Testserver startet nicht auf Port $Port (belegt?), siehe $log.e
 
 $code = 0
 try {
-    $tasks = @(':player:testDebugUnitTest', ':app:testDebugUnitTest')
+    $tasks = @(':player:testDebugUnitTest', $(if ($Play) { ':app:testPlayUnitTest' } else { ':app:testDebugUnitTest' }))
     # Mehrere Muster mit Komma: je eines ein --tests
     if ($Tests) { foreach ($t in $Tests.Split(',')) { if ($t.Trim()) { $tasks += @('--tests', $t.Trim()) } } }
     if ($Apk) { $tasks += ':app:assembleRelease' }
