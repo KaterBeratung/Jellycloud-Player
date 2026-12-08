@@ -207,9 +207,8 @@ fun HomePage() {
     val bannerGone by remember(list, banner, leadPx) {
         derivedStateOf { !banner || list.firstVisibleItemIndex > 1 || (list.firstVisibleItemIndex == 1 && list.firstVisibleItemScrollOffset > leadPx) }
     }
-    if (entry != null) LaunchedEffect(entry, layout.isTV, banner, leadPx) {
-        if (layout.isTV) entry.veil = Veil.NONE
-        else snapshotFlow { bannerGone }.collect { entry.veil = if (it) Veil.GLOW else Veil.PLAIN }
+    if (entry != null && !layout.isTV) LaunchedEffect(entry, banner, leadPx) {
+        snapshotFlow { bannerGone }.collect { entry.veil = if (it) Veil.GLOW else Veil.PLAIN }
     }
     // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage

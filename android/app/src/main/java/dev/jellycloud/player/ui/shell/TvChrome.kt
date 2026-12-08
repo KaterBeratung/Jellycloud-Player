@@ -5,18 +5,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,103 +29,171 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.foundation.focusGroup
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.jellycloud.player.design.GlowVeil
+import dev.jellycloud.player.design.Backdrop
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TvFocus
 import dev.jellycloud.player.design.TvInk
+import dev.jellycloud.player.design.floatingGlass
 import kotlinx.coroutines.delay
 
-// Obere Leiste auf dem Fernseher (Plan 8 T1, wie Google TV und Swiftly Player): ohne Flaeche am oberen Rand, links die Suche als Symbol und die
-// Reiter als Text, rechts das Profil. Mit dem Fokus eine weisse Kapsel mit dunkler Schrift, leicht vergroessert; der gewaehlte Reiter ohne Fokus
-// in voller Schrift mit einer kurzen Linie in der Akzentfarbe. Ein Reiter wechselt schon mit dem Fokus (kurz verzoegert, damit beim Durchwandern
-// nicht jeder Reiter dazwischen aufgebaut wird). Die Leiste steht nur auf der ersten Seite eines Reiters; Unterseiten nutzen das ganze Bild.
-// Vor den Reitern steht, was `leading` bringt ("Hier fortsetzen", Apple Build 98/100.5): in derselben Reihe, die Reiter ruecken dafuer nach rechts
-// und liegen nie darunter.
+// Obere Leiste auf dem Fernseher wie Apple TV (`TVTopBar`, Apple Build 118; Wunsch des Nutzers vom 8.12.2026: „ist die leiste beim tv so wie bei
+// apple also so schwebend“ – „Ja, wie Apple TV“): eine schwebende Glaskapsel in der Mitte mit den Reitern in der Reihenfolge der Hauptnavigation
+// (Start, Filme, Serien, Anfragen, Suche; je Symbol und Name) und dem Profil. Mit dem Fokus ein weisser Platz mit dunkler Schrift, leicht vergroessert;
+// der gewaehlte Reiter ohne Fokus mit heller Linse. Ein Reiter wechselt schon mit dem Fokus (kurz verzoegert, damit beim Durchwandern nicht jeder
+// Reiter dazwischen aufgebaut wird). Hinter der Leiste liegt keine Flaeche: was nach oben scrollt, laeuft unter dem Glas bis an den Bildrand.
+// Auf der ersten Seite eines Reiters steht die Leiste immer. Auf Unterseiten (Detailseite, Person, Einstellungen ...) ist sie verborgen, solange der
+// Fokus im Inhalt liegt (`TvBarRule`, Apple `TopBarRule`): sie zeichnet nichts, ihre Knoepfe bleiben und nehmen den Fokus an; "nach oben" fuehrt in
+// sie, dann erscheint sie. Zurueck bleibt die Taste der Fernbedienung und schliesst die Unterseite.
+// Bis 1.2.67 war die Leiste wie Google TV gebaut (Plan 8 T1): ohne Glas, links die Suche als Symbol, das Profil rechts aussen, gewaehlt mit einer
+// Linie in der Akzentfarbe, darunter ein Schleier, auf Unterseiten gar keine Leiste.
+// Links neben der Kapsel steht, was `leading` bringt ("Hier fortsetzen", Apple Build 98/100.5); reicht der Platz neben der mittigen Kapsel nicht,
+// rueckt sie so weit nach rechts wie noetig und liegt nie darueber.
 
-/** Abstand der Leiste zum oberen Rand (Sicherheitsrand des Fernsehers, Overscan) und ihre Hoehe. */
+/** Abstand der Leiste zum oberen Rand (Sicherheitsrand des Fernsehers, Overscan) und Hoehe der Kapsel. */
 const val TV_BAR_TOP = 24
 const val TV_BAR_HEIGHT = 40
+/** Abstand der Auswahl zum Rand der Kapsel, ringsum gleich (die Auswahl ist eine Kapsel in der Kapsel). */
+private const val TV_BAR_INSET = 4
+/** Hoehe eines Reiters und des Profils in der Kapsel. */
+internal const val TV_TAB_HEIGHT = TV_BAR_HEIGHT - 2 * TV_BAR_INSET
+/** Abstand zwischen den Knoepfen der Kapsel (der Knopf mit dem Fokus waechst und stiesse sonst an die Nachbarn). */
+private const val TV_BAR_GAP = 8
+/** Mindestabstand zwischen "Hier fortsetzen" und der Kapsel. */
+private const val TV_OFFER_GAP = 16
 /** Wie lange der Fokus auf einem Reiter liegen muss, bis er gewechselt wird. */
 private const val TV_FOCUS_SWITCH_MS = 220L
 
-/** Platz, den die erste Seite eines Reiters oben fuer die Leiste freilaesst. */
+/**
+ * Platz, den die Seiten oben fuer die Leiste freilassen, auch die Unterseiten (wie Apple TV): erscheint die Leiste dort, liegt sie ueber keinem Titel.
+ */
 val TV_CONTENT_TOP = (TV_BAR_TOP + TV_BAR_HEIGHT + 16).dp
-/** Oberer Rand von Unterseiten (ohne Leiste): der Sicherheitsrand des Bildes. */
-val TV_SAFE_TOP = 27.dp
 
-/** Reihenfolge in der Leiste: die Suche vorn als Symbol (Google TV), dann die Reiter. */
-private val TvTabs = listOf(MainTab.SEARCH, MainTab.HOME, MainTab.MOVIES, MainTab.SHOWS, MainTab.REQUESTS)
+/** Fuer Tests: die Leiste ist verborgen (`TvBarRule.concealed`), ihre Knoepfe nehmen den Fokus trotzdem an. */
+val TvBarConcealed = SemanticsPropertyKey<Boolean>("TvBarConcealed")
+private var SemanticsPropertyReceiver.tvBarConcealed by TvBarConcealed
+
+/** Regeln der Leiste, ohne Oberflaeche pruefbar. */
+internal object TvBarRule {
+    /** Verborgen (Apple `TopBarRule.hidden`): auf einer Unterseite, solange der Fokus nicht in der Leiste liegt. */
+    fun concealed(atRoot: Boolean, barHasFocus: Boolean): Boolean = !atRoot && !barHasFocus
+
+    /**
+     * Linke Kante der Kapsel in einer Reihe der Breite `width`: mittig; braucht, was links neben ihr steht (`reserved`, samt Abstand), mehr Platz,
+     * so weit nach rechts wie noetig, hoechstens bis an den rechten Rand (Apple `TVTopBar.barShift`).
+     */
+    fun capsuleX(width: Int, capsule: Int, reserved: Int): Int = maxOf((width - capsule) / 2, reserved).coerceAtMost(width - capsule).coerceAtLeast(0)
+}
 
 /**
  * Welcher Reiter als gewaehlt erscheint (Apple Build 101.1, `TVTopBar.shownTab`): liegt der Fokus auf einem Reiter, dieser, sofort, wie in der Leiste
  * des Systems; die Seite wechselt erst, wenn er kurz ruht. Sonst (Fokus auf dem Profil, "Hier fortsetzen" oder im Inhalt) der Reiter der Seite. Bis
  * 1.2.51 blieb die Auswahl auf dem Reiter der Seite und sprang erst mit dem Seitenwechsel nach: wanderte man schnell von "Start" nach "Anfragen",
- * zog die Linie hinter dem Fokus her.
+ * zog sie hinter dem Fokus her.
  */
 internal fun shownTab(focused: MainTab?, page: MainTab): MainTab = focused ?: page
 
 /**
- * `barModifier`: fuer die Leiste allein (sie gleitet beim Erscheinen; ihre Flaeche steht, damit deren Schein deckungsgleich mit dem der Seite bleibt).
- * `leading`: links vor den Reitern in derselben Reihe.
+ * `first`: der gewaehlte Reiter. `page`: die oberste Seite (`StackHost`). `backdrop`: die Seiten darunter, ab Android 12 weichgezeichnet im Glas (wie
+ * die Reiterleiste auf dem Handy). `leading`: links neben der Kapsel.
  */
 @Composable
 fun TvTopBar(
-    nav: Navigator, first: FocusRequester, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap(), barModifier: Modifier = Modifier,
-    leading: @Composable () -> Unit = {},
+    nav: Navigator, first: FocusRequester, page: FocusRequester, backdrop: Backdrop, modifier: Modifier = Modifier,
+    badges: Map<MainTab, Int> = emptyMap(), leading: @Composable () -> Unit = {},
 ) {
     val layout = LocalLayout.current
-    // Der Reiter mit dem Fokus (null: der Fokus liegt woanders). Gesetzt im selben Ereignis, das den Fokus wechselt: Kapsel und Auswahl wechseln im
+    val theme = LocalTheme.current
+    val focusManager = LocalFocusManager.current
+    // Der Reiter mit dem Fokus (null: der Fokus liegt woanders). Gesetzt im selben Ereignis, das den Fokus wechselt: Platz und Auswahl wechseln im
     // selben Bild
     var focusedTab by remember { mutableStateOf<MainTab?>(null) }
+    var barHasFocus by remember { mutableStateOf(false) }
     val shown = shownTab(focusedTab, nav.tab)
-    Box(modifier.fillMaxWidth()) {
-        // Was unter der Leiste durchlaeuft, bleibt hinter ihrer Schrift zurueck; der Ambient Glow der Seite kommt trotzdem von ganz oben
-        val top = nav.top
-        if (top.veil != Veil.NONE) GlowVeil(top.page.glowScope(), top.veil == Veil.GLOW, Modifier.matchParentSize(), 0f to 0.9f, 0.7f to 0.5f, 1f to 0f)
+    val concealed = TvBarRule.concealed(atRoot = nav.top.page is Page.Root, barHasFocus = barHasFocus)
+    val visibility by animateFloatAsState(if (concealed) 0f else 1f, Motion.fade(), label = "tvBarVisibility")
+    val shape = RoundedCornerShape(percent = 50)
+    TvBarRow(
+        modifier.fillMaxWidth()
+            .padding(start = layout.pad, end = layout.pad, top = TV_BAR_TOP.dp)
+            // Verborgen: nichts zu sehen, die Knoepfe bleiben an ihrem Platz und nehmen den Fokus an
+            .graphicsLayer { alpha = visibility }
+            .testTag("tvTopBar")
+            .semantics { tvBarConcealed = concealed }
+            .onFocusChanged { barHasFocus = it.hasFocus }
+            // Nach unten in die Seite. Reicht sie unter die Leiste (das Bild der Detailseite geht bis an den oberen Rand), liegt fuer die Suche der
+            // Fernbedienung nichts darunter: sie nimmt nur, was ganz unterhalb des Reiters beginnt, und die Seite beginnt ueber ihm. Dann dorthin, wo
+            // der Fokus in der Seite war (Apple: der Inhalt ist ein eigener Fokusbereich unter der Leiste, `focusSection`)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                if (!focusManager.moveFocus(FocusDirection.Down)) runCatching { page.requestFocus() }
+                true
+            }
+            // Wer von unten in die Leiste kommt, landet auf dem gewaehlten Reiter, nicht auf dem naechstgelegenen: sonst wechselte der Reiter, nur
+            // weil der Fokus aus einer Karte nach oben ging. Erst als Fokusgruppe greift das: sonst sucht der Fokus unter den Reitern einzeln den
+            // naechstgelegenen
+            .focusRestorer(first)
+            .focusGroup(),
+        leading = leading,
+    ) {
         Row(
-            barModifier.fillMaxWidth()
-                .padding(start = layout.pad, end = layout.pad, top = TV_BAR_TOP.dp, bottom = 16.dp)
+            // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
+            (if (visibility > 0f) Modifier.floatingGlass(shape, elevation = 12.dp, fill = barFill(theme, backdrop), backdrop = backdrop) else Modifier)
                 .height(TV_BAR_HEIGHT.dp)
-                .testTag("tvTopBar")
-                // Wer von unten in die Leiste kommt, landet auf dem gewaehlten Reiter, nicht auf dem naechstgelegenen: sonst wechselte der Reiter,
-                // nur weil der Fokus aus einer Karte nach oben ging. Erst als Fokusgruppe greift das: sonst sucht der Fokus unter den Reitern
-                // einzeln den naechstgelegenen
-                .focusRestorer(first)
-                .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(TV_BAR_INSET.dp),
+            horizontalArrangement = Arrangement.spacedBy(TV_BAR_GAP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            leading()
-            TvTabs.forEach { t ->
-                TvTabItem(t, shown = t == shown, current = t == nav.tab, badges[t] ?: 0, iconOnly = t == MainTab.SEARCH,
+            MainTab.entries.forEach { t ->
+                TvTabItem(t, shown = t == shown, current = t == nav.tab, badges[t] ?: 0,
                     modifier = if (t == nav.tab) Modifier.focusRequester(first) else Modifier,
                     onFocusChange = { has -> if (has) focusedTab = t else if (focusedTab == t) focusedTab = null },
                     onRest = { if (nav.tab != t) nav.select(t) }) { nav.select(t) }
             }
-            Spacer(Modifier.weight(1f))
             ProfileButton(inTopBar = true)
+        }
+    }
+}
+
+/** Reihe der Leiste: `leading` am linken Rand, die Kapsel mittig oder, wenn `leading` den Platz braucht, rechts daneben (`TvBarRule.capsuleX`). */
+@Composable
+private fun TvBarRow(modifier: Modifier, leading: @Composable () -> Unit, capsule: @Composable () -> Unit) {
+    Layout(contents = listOf(leading, capsule), modifier = modifier) { (lead, bar), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val offer = lead.map { it.measure(loose) }
+        val glass = bar.map { it.measure(loose) }
+        val offerWidth = offer.maxOfOrNull { it.width } ?: 0
+        val height = maxOf(offer.maxOfOrNull { it.height } ?: 0, glass.maxOfOrNull { it.height } ?: 0)
+        val width = constraints.maxWidth
+        val x = TvBarRule.capsuleX(width, glass.maxOfOrNull { it.width } ?: 0, if (offerWidth > 0) offerWidth + TV_OFFER_GAP.dp.roundToPx() else 0)
+        layout(width, height) {
+            offer.forEach { it.place(0, (height - it.height) / 2) }
+            glass.forEach { it.place(x, (height - it.height) / 2) }
         }
     }
 }
@@ -136,19 +204,18 @@ fun TvTopBar(
  */
 @Composable
 private fun TvTabItem(
-    tab: MainTab, shown: Boolean, current: Boolean, badge: Int, iconOnly: Boolean, modifier: Modifier,
+    tab: MainTab, shown: Boolean, current: Boolean, badge: Int, modifier: Modifier,
     onFocusChange: (Boolean) -> Unit, onRest: () -> Unit, onClick: () -> Unit,
 ) {
     val theme = LocalTheme.current
     val interaction = remember { MutableInteractionSource() }
     // Aus demselben Ereignis wie die Auswahl der Leiste (`onFocusChange`), nicht aus den Interaktionen (die kommen einen Takt spaeter)
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) TvFocus.BUTTON else 1f, Motion.focus(), label = "tvTabScale")
-    val fill by animateColorAsState(if (focused) Color.White else Color.Transparent, Motion.focus(), label = "tvTabFill")
-    val ink by animateColorAsState(
-        when { focused -> TvInk; shown -> theme.text; else -> theme.muted }, Motion.focus(), label = "tvTabInk")
-    val line by animateFloatAsState(if (shown && !focused) 1f else 0f, Motion.focus(), label = "tvTabLine")
-    val accent = theme.accentFg
+    val lift by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "tvTabLift")
+    // Mit dem Fokus Weiss; gewaehlt die helle Linse (Schrift der Seite zu 18 %, Apple `TVBarItemStyle`); sonst nichts
+    val fill by animateColorAsState(
+        when { focused -> Color.White; shown -> theme.text.copy(alpha = 0.18f); else -> theme.text.copy(alpha = 0f) }, Motion.focus(), label = "tvTabFill")
+    val ink by animateColorAsState(if (focused) TvInk else theme.text, Motion.focus(), label = "tvTabInk")
     val rest by rememberUpdatedState(onRest)
     val focusChange by rememberUpdatedState(onFocusChange)
     LaunchedEffect(focused) {
@@ -157,27 +224,25 @@ private fun TvTabItem(
     val title = tab.title
     val spoken = if (badge > 0) stringResource(R.string.tab_badge_a11y, title, badge) else title
     Row(
-        modifier.height(36.dp)
-            .then(if (iconOnly) Modifier.width(36.dp) else Modifier)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(fill)
-            // Der gewaehlte Reiter: kurze Linie in der Akzentfarbe unter dem Namen
-            .drawBehind {
-                if (line > 0f) {
-                    val w = 18.dp.toPx() * line
-                    val h = 2.5.dp.toPx()
-                    drawRoundRect(accent, Offset((size.width - w) / 2f, size.height - h - 2.dp.toPx()), Size(w, h), CornerRadius(h / 2f))
-                }
+        modifier.height(TV_TAB_HEIGHT.dp)
+            .graphicsLayer {
+                val s = 1f + (TvFocus.BUTTON - 1f) * lift
+                scaleX = s
+                scaleY = s
+                // Mit dem Fokus ein weicher Schatten unter dem weissen Platz
+                shadowElevation = 6.dp.toPx() * lift
+                shape = CircleShape
+                clip = true
             }
+            .background(fill)
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; focusChange(it.isFocused) } }
             .selectable(current, interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = spoken }
-            .padding(horizontal = if (iconOnly) 0.dp else 16.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        if (iconOnly) Icon(tab.icon, null, tint = ink, modifier = Modifier.size(20.dp))
-        else Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+        Icon(tab.icon, null, tint = ink, modifier = Modifier.size(18.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
         if (badge > 0) Box(Modifier.size(18.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
             Text(if (badge > 9) "9+" else "$badge", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }

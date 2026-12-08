@@ -4,7 +4,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Looper
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,9 +33,8 @@ import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlaybackHost
-import dev.jellycloud.player.design.JcTheme
-import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.playback.PlayerActivity
+import dev.jellycloud.player.ui.shell.TvBarConcealed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -57,9 +55,10 @@ import java.time.Duration
 import kotlin.math.abs
 
 /**
- * Fernseher (K17) gegen den Testserver: obere Leiste statt der Leiste unten, Fokus zu Beginn auf "Start", mit der Fernbedienung nach rechts wechselt
- * der Reiter (nach kurzer Ruhe), nach unten in die Karten, Auswaehlen oeffnet die Detailseite, Zurueck schliesst sie. Dazu: die App steht im
- * Startbildschirm des Fernsehers (LEANBACK_LAUNCHER, Banner). Bildaufnahmen tv-*.png.
+ * Fernseher (K17) gegen den Testserver: obere Leiste (Glaskapsel wie Apple TV) statt der Leiste unten, Fokus zu Beginn auf "Start", mit der
+ * Fernbedienung nach rechts wechselt der Reiter (nach kurzer Ruhe), nach unten in die Karten, Auswaehlen oeffnet die Detailseite (Leiste verborgen,
+ * nach oben erscheint sie), Zurueck schliesst sie. Dazu: die App steht im Startbildschirm des Fernsehers (LEANBACK_LAUNCHER, Banner). Bildaufnahmen
+ * tv-*.png.
  */
 @OptIn(ExperimentalTestApi::class, ExperimentalRoborazziApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -198,8 +197,9 @@ class TvTest {
             screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
             settle(800)
         }
-        // Nach links auf die Suche
-        key(Key.DirectionLeft)
+        // Nach rechts bis zur Suche (der letzte Reiter, wie Apple TV)
+        repeat(4) { key(Key.DirectionRight) }
+        assertTrue("Fokus auf Suche: '${focusedLabel()}'", focusedLabel().startsWith("Suche"))
         settle(600)
         screen.onNode(hasSetTextAction()).performTextInput("Wintersignale")
         val card = hasText("Wintersignale") and hasClickAction() and !hasSetTextAction()
@@ -212,13 +212,28 @@ class TvTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-seerr-titel.png")
     }
 
+    /**
+     * Obere Leiste wie Apple TV (1.2.68): eine Glaskapsel in der Mitte (Reiter Start bis Suche, dann das Profil), auf der Startseite sichtbar. Auf der
+     * Detailseite verborgen; nach oben geht der Fokus in sie (auf den gewaehlten Reiter) und sie erscheint, nach unten ist sie wieder verborgen.
+     * Bilder tv-start, tv-filme, tv-fokus-karte, tv-nach-auswahl, tv-detail, tv-detail-leiste.
+     */
     @Test fun obereLeisteUndFernbedienung() {
         signIn()
-        // Obere Leiste da, keine Leiste unten
+        // Obere Leiste da und sichtbar, keine Leiste unten
         assertTrue(screen.onAllNodes(hasTestTag("tvTopBar")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Leiste auf der Startseite sichtbar", !concealed())
         assertTrue(screen.onAllNodes(hasTestTag("tabBar")).fetchSemanticsNodes().isEmpty())
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start.png")
         assertTrue("Fokus zu Beginn auf dem gewaehlten Reiter: '${focusedLabel()}'", focusedLabel().startsWith("Start"))
+        // Reihenfolge der Hauptnavigation, Profil am Ende in der Kapsel; die Kapsel steht mittig (ohne "Hier fortsetzen")
+        val order = listOf("Start", "Filme", "Serien", "Anfragen", "Suche").map { tab(it).fetchSemanticsNode().boundsInRoot }
+        assertTrue("Reiter von links nach rechts: $order", order.zipWithNext().all { (a, b) -> a.right <= b.left })
+        val profile = screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("tvTopBar")))
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("Profil hinter der Suche: $profile", profile.left >= order.last().right)
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val middle = (order.first().left + profile.right) / 2
+        assertTrue("Kapsel mittig: $middle / ${width / 2}", abs(middle - width / 2) <= 8 * density())
 
         // Nach rechts: Fokus auf "Filme", nach kurzer Ruhe wechselt der Reiter
         key(Key.DirectionRight)
@@ -234,19 +249,31 @@ class TvTest {
         assertTrue("Fokus in den Karten: '$card'", card.isNotEmpty() && !card.startsWith("Filme"))
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-karte.png")
 
-        // Auswaehlen oeffnet die Detailseite (ohne Leiste oben und ohne Zurueck-Knopf: Zurueck ist die Taste), Zurueck schliesst sie wieder
+        // Auswaehlen oeffnet die Detailseite (Leiste verborgen, kein Zurueck-Knopf: Zurueck ist die Taste), Zurueck schliesst sie wieder
         key(Key.DirectionCenter)
         settle(800)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-nach-auswahl.png")
         // Der Fokus geht in die neue Seite, nicht in die obere Leiste (dort wechselte er sonst den Reiter)
         screen.waitUntil(20_000) { focusedLabel().contains("Abspielen") }
         settle(800)
-        assertTrue("Leiste auf der Detailseite ausgeblendet", screen.onAllNodes(hasTestTag("tvTopBar")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Leiste auf der Detailseite verborgen", concealed())
         assertTrue("Kein Zurueck-Knopf auf dem Fernseher", screen.onAllNodes(hasContentDescription("Zurück")).fetchSemanticsNodes().isEmpty())
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail.png")
+        // Nach oben: der Fokus geht in die verborgene Leiste, auf den gewaehlten Reiter (kein Wechsel), und sie erscheint
+        key(Key.DirectionUp)
+        settle(400)
+        assertTrue("Nach oben auf den gewaehlten Reiter: '${focusedLabel()}'", focusedLabel().startsWith("Filme"))
+        assertTrue("Leiste erscheint mit dem Fokus", !concealed())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-leiste.png")
+        // Nach unten: zurueck in die Seite, dorthin, wo der Fokus war (die Seite reicht unter die Leiste; die Suche der Fernbedienung allein faende
+        // darunter nichts), die Leiste ist wieder verborgen
+        key(Key.DirectionDown)
+        settle(400)
+        assertTrue("Fokus wieder auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen") && !focusInBar())
+        assertTrue("Leiste wieder verborgen", concealed())
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         settle(800)
-        assertTrue("Detailseite geschlossen, Leiste wieder da", screen.onAllNodes(hasTestTag("tvTopBar")).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Detailseite geschlossen, Leiste wieder sichtbar", !concealed())
         // Zurueck: der Fokus liegt wieder auf der Karte, von der aus die Seite aufging
         assertEquals("Fokus wieder auf der Karte", card, focusedLabel())
         assertTrue(screen.onAllNodes(hasContentDescription("Filme") and hasClickAction()).fetchSemanticsNodes().isNotEmpty())
@@ -270,7 +297,7 @@ class TvTest {
         settle(800)
         waitText("Erscheinungsbild")
         assertTrue("Tafel geschlossen", screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty())
-        assertTrue("Keine Leiste auf den Einstellungen", screen.onAllNodes(hasTestTag("tvTopBar")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Leiste auf den Einstellungen verborgen", concealed())
         // Der Fokus liegt in der Seite; eine Zeile tiefer ist die erste Rubrik hell hinterlegt
         screen.waitUntil(5_000) { focusedLabel().isNotEmpty() }
         key(Key.DirectionDown)
@@ -339,65 +366,69 @@ class TvTest {
     }
     private fun tab(title: String) = screen.onNode(hasContentDescription(title) and hasClickAction() and hasAnyAncestor(hasTestTag("tvTopBar")))
     private fun selected(title: String) = tab(title).fetchSemanticsNode().config.getOrElse(SemanticsProperties.Selected) { false }
+    /** Die obere Leiste ist verborgen (Unterseite, Fokus im Inhalt). */
+    private fun concealed(): Boolean = screen.onNode(hasTestTag("tvTopBar")).fetchSemanticsNode().config.getOrElse(TvBarConcealed) { false }
+    private fun focusInBar(): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvTopBar"))).fetchSemanticsNodes().isNotEmpty()
+    private fun density(): Float = screen.activity.resources.displayMetrics.density
     private fun shot(name: String): Bitmap {
         val path = "build/outputs/roborazzi/$name.png"
         screen.onRoot().captureRoboImage(path)
         return BitmapFactory.decodeFile(path)
     }
     /**
-     * Liegt unter dem Reiter die kurze Linie in der Akzentfarbe (gewaehlt, ohne Fokus)? Gezaehlt werden Punkte in der Akzentfarbe im unteren Streifen des
-     * Reiters; Schrift, Kapsel des Fokus und Hintergrund haben sie nicht.
+     * Helligkeit im linken Innenrand eines Reiters (vor dem Symbol: weder Schrift noch Symbol), 0 bis 255. Die helle Linse des gewaehlten Reiters hebt
+     * sie deutlich an. Nur vergleichbar mit demselben Reiter oder einem Nachbarn in der Mitte: das Glas ist an den Enden der Kapsel heller.
      */
-    private fun lineUnder(img: Bitmap, title: String): Int {
-        val p = model().prefs.value
-        val accent = JcTheme.make(ThemeName.stored(p.theme), p.accentHex).accentFg.toArgb()
+    private fun lens(img: Bitmap, title: String): Double {
         val b = tab(title).fetchSemanticsNode().boundsInRoot
-        val d = screen.activity.resources.displayMetrics.density
+        val d = density()
+        var sum = 0.0
         var n = 0
-        for (y in (b.bottom - 7 * d).toInt() until b.bottom.toInt()) for (x in (b.center.x - 14 * d).toInt()..(b.center.x + 14 * d).toInt()) {
+        for (y in (b.center.y - 6 * d).toInt()..(b.center.y + 6 * d).toInt()) for (x in (b.left + 4 * d).toInt()..(b.left + 10 * d).toInt()) {
             val c = img.getPixel(x, y)
-            val diff = abs(((c shr 16) and 255) - ((accent shr 16) and 255)) + abs(((c shr 8) and 255) - ((accent shr 8) and 255)) + abs((c and 255) - (accent and 255))
-            if (diff <= 60) n++
+            sum += (((c shr 16) and 255) + ((c shr 8) and 255) + (c and 255)) / 3.0
+            n++
         }
-        return n
+        return sum / n
     }
 
     /**
-     * Apple Build 101.1: als gewaehlt erscheint sofort der Reiter mit dem Fokus, nicht erst nach dem Seitenwechsel (vorher zog die Linie hinter dem
-     * Fokus her). Mitten im Wechsel (Fokus auf "Filme", die Seite ist noch "Start") traegt "Start" keine Linie mehr; liegt der Fokus im Inhalt, traegt
+     * Apple Build 101.1: als gewaehlt erscheint sofort der Reiter mit dem Fokus, nicht erst nach dem Seitenwechsel (vorher zog die Auswahl hinter dem
+     * Fokus her). Mitten im Wechsel (Fokus auf "Filme", die Seite ist noch "Start") traegt "Start" keine Linse mehr; liegt der Fokus im Inhalt, traegt
      * der Reiter der Seite sie. Bild tv-reiter-fokus.
      */
     @Test fun reiterFolgtDemFokus() {
         signIn()
-        // Fokus im Inhalt: "Start" ist gewaehlt und traegt die Linie (zugleich die Probe, dass die Zaehlung sie findet)
+        // Fokus im Inhalt: "Start" ist gewaehlt und traegt die Linse (zugleich die Probe, dass die Messung sie findet)
         key(Key.DirectionDown)
         settle(700)
         val resting = shot("tv-reiter-inhalt")
-        assertTrue("Linie unter Start, Fokus im Inhalt: ${lineUnder(resting, "Start")}", lineUnder(resting, "Start") >= 20)
-        assertEquals("keine Linie unter Filme", 0, lineUnder(resting, "Filme"))
         key(Key.DirectionUp)
         screen.waitUntil(5_000) { focusedLabel().startsWith("Start") }
 
-        // Nach rechts, die Uhr angehalten: der Fokus liegt auf "Filme", die Seite wechselt erst nach kurzer Ruhe
+        // Nach rechts, die Uhr angehalten: der Fokus liegt auf "Filme", die Seite wechselt erst nach kurzer Ruhe (220 ms); nach 200 ms ist der weisse
+        // Platz von "Start" verblasst (Motion.focus, 150 ms ab dem naechsten Bild). Taste ohne Haltezeit (`pressKey` hielte sie 50 ms, die Uhr liefe
+        // dabei weiter)
         screen.mainClock.autoAdvance = false
-        screen.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-        screen.mainClock.advanceTimeBy(170)
+        screen.onRoot().performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
+        screen.mainClock.advanceTimeBy(200)
         assertTrue("Fokus auf Filme: '${focusedLabel()}'", focusedLabel().startsWith("Filme"))
         assertTrue("Seite noch Start", selected("Start") && !selected("Filme"))
         val moving = shot("tv-reiter-fokus")
-        assertEquals("Start ohne Linie, sobald der Fokus auf Filme liegt", 0, lineUnder(moving, "Start"))
+        // "Start" mit sich selbst verglichen (dieselbe Stelle, dieselbe Seite dahinter): das Glas ist am Ende der Kapsel heller als in der Mitte
+        assertTrue("Start ohne Linse, sobald der Fokus auf Filme liegt: ${lens(resting, "Start")} mit Linse / ${lens(moving, "Start")}",
+            lens(resting, "Start") - lens(moving, "Start") >= 12)
         screen.mainClock.advanceTimeBy(400)
         screen.mainClock.autoAdvance = true
         settle(600)
         assertTrue("Seite Filme", selected("Filme") && !selected("Start"))
         waitText(" Titel")
-        // In das Raster: jetzt traegt "Filme" die Linie
+        // In das Raster: jetzt traegt "Filme" die Linse
         key(Key.DirectionDown)
         key(Key.DirectionDown)
         settle(500)
         val grid = shot("tv-reiter-filme")
-        assertTrue("Linie unter Filme: ${lineUnder(grid, "Filme")}", lineUnder(grid, "Filme") >= 20)
-        assertEquals(0, lineUnder(grid, "Start"))
+        assertTrue("Linse an Filme: ${lens(grid, "Filme")} / ${lens(grid, "Serien")}", lens(grid, "Filme") - lens(grid, "Serien") >= 12)
     }
 
     /**
@@ -416,18 +447,17 @@ class TvTest {
             waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
             settle(900)
             assertTrue("ein fremdes Konto wird nicht angeboten", screen.onAllNodes(hasContentDescription("Lenas iPad", substring = true)).fetchSemanticsNodes().isEmpty())
-            // Neben den Reitern, nicht darueber: das Angebot endet vor der Suche, alle Reiter liegen rechts davon, auf derselben Hoehe
+            // Neben der Kapsel, nicht darunter: das Angebot endet vor "Start", alle Reiter liegen rechts davon, auf derselben Hoehe
             val o = screen.onNode(hasTestTag("tvHandoffOffer")).fetchSemanticsNode().boundsInRoot
-            listOf("Suche", "Start", "Filme", "Serien", "Anfragen").forEach { t ->
+            listOf("Start", "Filme", "Serien", "Anfragen", "Suche").forEach { t ->
                 val b = tab(t).fetchSemanticsNode().boundsInRoot
                 assertTrue("$t rechts neben dem Angebot: $b / $o", b.left >= o.right)
                 assertTrue("$t auf der Hoehe des Angebots", b.center.y in o.top..o.bottom)
             }
             shot("tv-fortsetzen-leiste")
 
-            // Von "Start" ueber die Suche nach links: Pause/Abspielen, dann "Hier fortsetzen"
+            // Von "Start" nach links: Pause/Abspielen, dann "Hier fortsetzen"
             assertTrue(focusedLabel().startsWith("Start"))
-            key(Key.DirectionLeft)
             key(Key.DirectionLeft)
             assertEquals("Auf „Wohnzimmer Apple TV“ pausieren", focusedLabel())
             key(Key.DirectionCenter)
@@ -482,7 +512,6 @@ class TvTest {
             settle(900)
             assertTrue("kein Pause/Abspielen bei mehreren", screen.onAllNodes(hasContentDescription("pausieren", substring = true)).fetchSemanticsNodes().isEmpty())
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-            key(Key.DirectionLeft)
             key(Key.DirectionLeft)
             assertTrue("Fokus auf Hier fortsetzen: '${focusedLabel()}'", focusedLabel().startsWith("Auf diesem Gerät fortsetzen"))
             key(Key.DirectionCenter)

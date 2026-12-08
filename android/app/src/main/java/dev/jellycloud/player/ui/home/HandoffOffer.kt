@@ -419,13 +419,13 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
 }
 
 /**
- * Fernseher (Apple TV Build 98 und 100.5): links an der oberen Leiste "Hier fortsetzen" (Geraet, Titel), daneben Pause/Abspielen, wenn genau ein Geraet
- * angeboten wird (bei mehreren waere unklar, welches gemeint ist; "Hier fortsetzen" fragt dann in der Tafel nach). Steht in der Reihe der Leiste vor den
- * Reitern (`TvTopBar.leading`): die Reiter ruecken beim Erscheinen nach rechts und liegen nie darunter (bei Apple lag der Knopf ueber "Start"). Von den
- * Reitern ist es ein Schritt nach links ueber die Suche; rechts laege es hinter allen Reitern, und der Weg dorthin wechselte sie der Reihe nach.
+ * Fernseher (Apple TV Build 98 und 100.5): links neben der Glaskapsel der oberen Leiste "Hier fortsetzen" (Geraet, Titel), daneben Pause/Abspielen, wenn
+ * genau ein Geraet angeboten wird (bei mehreren waere unklar, welches gemeint ist; "Hier fortsetzen" fragt dann in der Tafel nach). Steht am linken Rand
+ * der Leiste (`TvTopBar.leading`); reicht der Platz neben der mittigen Kapsel nicht, rueckt sie nach rechts und liegt nie darueber. Von "Start" ist es
+ * ein Schritt nach links; rechts laege es hinter allen Reitern, und der Weg dorthin wechselte sie der Reihe nach.
  * Die Knoepfe werden nie gesperrt (ein gesperrter Knopf verloere den Fokus); ein zweiter Druck waehrend einer Uebernahme oder eines Befehls bewirkt
  * nichts. Geht das Angebot, waehrend der Fokus darauf liegt, wandert er auf den gewaehlten Reiter (`fallback`); beim Ausblenden nimmt es nichts mehr an.
- * `scope`: die Uebernahme ueberdauert den Wechsel auf eine Unterseite (die Leiste verschwindet dort).
+ * `scope`: die Uebernahme ueberdauert den Wechsel auf eine Unterseite (die Leiste ist dort verborgen).
  */
 @Composable
 fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
@@ -473,8 +473,8 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
             first.deviceName ?: stringResource(R.string.other_device))
         val focusable = Modifier.focusProperties { canFocus = enterable }
         Row(
-            // 16 dp bis zur Suche (8 hier, 8 der Leiste): das Angebot gehoert nicht zu den Reitern
-            Modifier.padding(end = 8.dp).testTag("tvHandoffOffer").onFocusChanged { focusInside = it.hasFocus },
+            // Den Abstand zur Kapsel haelt die Leiste (`TvTopBar`)
+            Modifier.testTag("tvHandoffOffer").onFocusChanged { focusInside = it.hasFocus },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             TvSurface(

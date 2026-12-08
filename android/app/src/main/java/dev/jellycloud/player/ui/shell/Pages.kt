@@ -100,14 +100,15 @@ fun Page.glowScope(): Glow.Scope? = when (this) {
     is Page.SettingsGlowArea -> Glow.Scope.of(scope) ?: Glow.Scope.SETTINGS
 }
 
-/** Was die Flaeche unter der oberen Leiste ueber einer Seite zeigt (`GlowVeil`). */
+/**
+ * Was die Flaeche unter der Statusleiste ueber einer Seite zeigt (`TopVeil`, Handy und Tablet). Der Fernseher hat keine: dort laeuft der Inhalt unter
+ * dem Glas der oberen Leiste bis an den Rand (wie Apple TV).
+ */
 enum class Veil {
     /** Seitenfarbe mit dem oberen Ambient Glow der Seite, deckungsgleich mit ihm (Standard). */
     GLOW,
     /** Nur die Seitenfarbe: die Startseite, solange ihr Banner darunter liegt (Schein des Banners und Ambient Glow liegen nie uebereinander). */
     PLAIN,
-    /** Keine Flaeche: unter der Leiste laeuft nichts durch (Startseite auf dem Fernseher; ihr Bild reicht bis an den oberen Rand). */
-    NONE,
 }
 
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */

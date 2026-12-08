@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.coerceIn
@@ -77,6 +79,7 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.GlowVeil
+import dev.jellycloud.player.design.TvFocus
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
@@ -240,10 +243,33 @@ internal fun HeaderCircle(size: Dp, content: @Composable BoxScope.() -> Unit) {
     )
 }
 
-/** Knopf um einen `HeaderCircle`: die ganze Flaeche (`size`) ist die Tippflaeche, mit Welle beim Tippen (wie die Profilbilder in den Apps von Android). */
+/**
+ * Knopf um einen `HeaderCircle`: die ganze Flaeche (`size`) ist die Tippflaeche, mit Welle beim Tippen (wie die Profilbilder in den Apps von Android).
+ * `tv`: in der Glaskapsel des Fernsehers (`TvTopBar`): mit dem Fokus ein weisser Platz um das Bild, leicht vergroessert, wie die Reiter daneben.
+ */
 @Composable
-internal fun HeaderCircleButton(label: String, onClick: () -> Unit, size: Dp = 48.dp, onClickLabel: String? = null, content: @Composable () -> Unit) {
+internal fun HeaderCircleButton(label: String, onClick: () -> Unit, size: Dp = 48.dp, onClickLabel: String? = null, tv: Boolean = false, content: @Composable () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
+    if (tv) {
+        val focused by interaction.collectIsFocusedAsState()
+        val lift by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "tvCircleLift")
+        Box(
+            Modifier.size(size)
+                .graphicsLayer {
+                    val s = 1f + (TvFocus.BUTTON - 1f) * lift
+                    scaleX = s
+                    scaleY = s
+                    shadowElevation = 6.dp.toPx() * lift
+                    shape = CircleShape
+                    clip = true
+                }
+                .background(Color.White.copy(alpha = lift))
+                .clickable(interaction, indication = null, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { content() }
+        return
+    }
     Box(
         Modifier.size(size).pressFeedback(interaction, scale = 1f, fade = false).clip(CircleShape)
             .clickable(interaction, ripple(), role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
@@ -296,8 +322,9 @@ fun ProfileButton(inTopBar: Boolean = false) {
         if (notices.notice > 0) ", " + pluralStringResource(R.plurals.new_notifications, notices.notice, notices.notice) else ""
     Box {
         // Das Profilbild selbst ist der Knopf
-        HeaderCircleButton(spoken, { open = true }, if (inTopBar) 40.dp else 48.dp, onClickLabel = stringResource(R.string.profile)) {
-            Avatar(account, if (inTopBar) 32.dp else 38.dp)
+        // Fernseher: rund in der Glaskapsel, so hoch wie die Reiter
+        HeaderCircleButton(spoken, { open = true }, if (inTopBar) TV_TAB_HEIGHT.dp else 48.dp, onClickLabel = stringResource(R.string.profile), tv = inTopBar) {
+            Avatar(account, if (inTopBar) 24.dp else 38.dp)
         }
         if (notices.notice > 0) {
             // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt
@@ -339,7 +366,6 @@ private val VEIL_BELOW_STATUS = 18.dp
  */
 @Composable
 fun TopVeil(entry: Entry, modifier: Modifier = Modifier) {
-    if (entry.veil == Veil.NONE) return
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     GlowVeil(entry.page.glowScope(), entry.veil == Veil.GLOW, modifier.fillMaxWidth().height(top + VEIL_BELOW_STATUS), 0f to 0.92f, 0.6f to 0.55f, 1f to 0f)
 }

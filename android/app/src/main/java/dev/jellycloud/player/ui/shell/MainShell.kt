@@ -1,11 +1,6 @@
 package dev.jellycloud.player.ui.shell
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -46,7 +41,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.jellycloud.player.design.LocalGlowCanvas
 import dev.jellycloud.player.design.LocalLayout
-import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
 import dev.jellycloud.player.ui.home.HandoffPolling
@@ -82,13 +76,13 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     val tv = LocalLayout.current.isTV
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val frame = TabBarFrame.of(navBottom)
-    // Fernseher: die Leiste steht oben, nur auf der ersten Seite eines Reiters; Unterseiten beginnen am Sicherheitsrand des Bildes (Overscan, 5 %),
-    // unten bleibt er ebenso frei
+    // Fernseher: die Leiste steht oben, alle Seiten beginnen darunter (auf Unterseiten ist sie verborgen, bis der Fokus in sie geht); unten bleibt der
+    // Sicherheitsrand des Bildes frei (Overscan, 5 %)
     val pad = LocalLayout.current.pad
     val insets = if (tv) ChromeInsets(bottom = 27.dp, side = pad, top = TV_CONTENT_TOP) else ChromeInsets(bottom = frame.top, side = frame.side)
-    val subInsets = if (tv) ChromeInsets(bottom = 27.dp, side = pad, top = TV_SAFE_TOP) else insets
     val backdrop = rememberBackdrop()
     val firstFocus = remember { FocusRequester() }
+    val pageFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     // Fernseher: zu Beginn liegt der Fokus auf dem gewaehlten Reiter (sonst laege er nirgends, bis eine Taste ihn irgendwohin setzt). Bedient wird mit
     // Tasten, nie durch Beruehren: die Eingabeart ist die der Tastatur (im Beruehrmodus nehmen Knoepfe keinen Fokus an)
@@ -114,9 +108,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                StackHost(nav) { entry ->
-                    CompositionLocalProvider(LocalChromeInsets provides if (entry.page is Page.Root) insets else subInsets) { page(entry) }
-                }
+                StackHost(nav, pageFocus) { entry -> page(entry) }
             }
             // Zahl am Reiter Anfragen: wartende Anfragen fuer Verwalter (Apple Build 98)
             val pending by model.seerr.pending.collectAsState()
@@ -126,14 +118,10 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 // und die Anzeige eingeschaltet ist
                 val prefs by model.prefs.collectAsState()
                 HandoffPolling(front = prefs.showHandoff && nav.top.page is Page.Root)
-                // Nur auf der ersten Seite eines Reiters (Google TV): Unterseiten haben das ganze Bild, Zurueck ist die Taste der Fernbedienung.
-                // Die Leiste gleitet beim Erscheinen; ihre Flaeche blendet nur, damit ihr Schein deckungsgleich mit dem der Seite bleibt
-                AnimatedVisibility(nav.top.page is Page.Root, Modifier.align(Alignment.TopCenter),
-                    enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
-                    TvTopBar(nav, firstFocus, badges = badges, barModifier = Modifier.animateEnterExit(
-                        enter = slideInVertically(Motion.fade()) { -it / 3 }, exit = slideOutVertically(Motion.fade()) { -it / 3 }),
-                        leading = { TvHandoffOffer(scope, firstFocus) })
-                }
+                // Glaskapsel wie Apple TV: auf der ersten Seite eines Reiters immer da, auf Unterseiten verborgen, bis der Fokus in sie geht
+                // ("nach oben"); Zurueck ist die Taste der Fernbedienung
+                TvTopBar(nav, firstFocus, pageFocus, backdrop, Modifier.align(Alignment.TopCenter), badges = badges,
+                    leading = { TvHandoffOffer(scope, firstFocus) })
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)

@@ -50,8 +50,9 @@ import kotlinx.coroutines.launch
 private const val PUSH_MS = 340
 private const val BELOW_SHIFT = 0.25f
 
+/** `pageFocus`: Fernseher, der Fokus der obersten Seite (haengt immer an ihr; das Erste der Seite bzw. dort, wo er in ihr war). */
 @Composable
-fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
+fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (Entry) -> Unit) {
     val holder = rememberSaveableStateHolder()
     val stack = nav.stack()
     val top = stack.last()
@@ -94,9 +95,9 @@ fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
     }
 
     // Fernseher (Fernbedienung): nach dem Oeffnen oder Schliessen einer Seite geht der Fokus in die neue oberste Seite; zurueck auf einer Seite liegt er
-    // wieder dort, wo er war (`focusRestorer`). Der Wechsel des Reiters zaehlt nicht: dort bleibt der Fokus in der oberen Leiste.
+    // wieder dort, wo er war (`focusRestorer`). Der Wechsel des Reiters zaehlt nicht: dort bleibt der Fokus in der oberen Leiste. `pageFocus` haengt
+    // an der obersten Seite (auch die obere Leiste fuehrt damit "nach unten" in sie, `TvTopBar`)
     val tv = dev.jellycloud.player.design.LocalLayout.current.isTV
-    val topFocus = remember(top.key) { FocusRequester() }
     var topHasFocus by remember(top.key) { mutableStateOf(false) }
     var handledMoves by remember { mutableIntStateOf(nav.moves) }
     if (tv) LaunchedEffect(top.key, nav.moves) {
@@ -108,7 +109,7 @@ fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
         // Viele Seiten laden ihren Inhalt erst (Person, Seerr-Titel): bis etwas darin den Fokus nehmen kann, je Bild noch einmal (hoechstens etwa
         // 5 s); sonst stuende die Seite ohne Fokus da. Hat die Seite ihn inzwischen (eigene Anfrage oder eine Taste), bleibt es dabei
         repeat(300) {
-            if (topHasFocus || runCatching { topFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            if (topHasFocus || runCatching { pageFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
             withFrameNanos { }
         }
     }
@@ -126,7 +127,7 @@ fun StackHost(nav: Navigator, content: @Composable (Entry) -> Unit) {
         }
         Layer(holder, top, content = content, interactive = !pushing && preview == 0f && leaving == null,
             dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f,
-            focus = if (tv) Modifier.focusRequester(topFocus).onFocusChanged { topHasFocus = it.hasFocus }.focusRestorer() else Modifier) {
+            focus = if (tv) Modifier.focusRequester(pageFocus).onFocusChanged { topHasFocus = it.hasFocus }.focusRestorer() else Modifier) {
             when {
                 leaving != null -> translationX = -BELOW_SHIFT * width * (1f - exit.value)
                 pushing -> translationX = (1f - enter.value) * width
