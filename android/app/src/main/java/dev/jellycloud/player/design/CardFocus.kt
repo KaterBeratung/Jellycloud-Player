@@ -1,5 +1,6 @@
 package dev.jellycloud.player.design
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -8,18 +9,22 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import dev.jellycloud.player.core.CardFocusRules
 import kotlinx.coroutines.launch
 
 /**
- * Fernseher: Fokus-Gedaechtnis einer Reihe oder eines Rasters von Karten (Vorlage: `CardFocusMemory` der Apple-App, Build 115.6; Regeln in
- * `CardFocusRules`). Es kennt die Karte, die zuletzt den Fokus hatte, und ihren Platz. Verschwindet sie, waehrend sie den Fokus hat (Aktion im Menue
- * der Karte, neu geladene Reihe), gibt die Liste ihn selbst der Karte an ihrem Platz; ohne das lag er nirgends, und der naechste Druck der
- * Fernbedienung fing oben links auf der Seite an. Kehrt man auf die Seite zurueck und fehlt die Karte, gilt dasselbe (`FocusMemory.restore`).
- * Lebt so lange wie die Seite (`retained`), damit es die Rueckkehr auf eine neu aufgebaute Seite ueberdauert.
+ * Fernseher: Fokus-Gedaechtnis einer Reihe oder eines Rasters von Karten (Vorlage: `cardFocusMemory` der Apple-App; Regeln in `CardFocusRules`). Es
+ * kennt die Karte, die zuletzt den Fokus hatte, und ihren Platz. Wer von aussen hineinwandert (obere Leiste, andere Reihe, Kopf der Seite), landet auf
+ * ihr, beim ersten Mal auf der ersten Karte (Apple Build 118, Plan-Apple-B118 TV1); vorher bekam ihn die Karte, die zufaellig unter dem Ausgangspunkt
+ * stand. Verschwindet sie, waehrend sie den Fokus hat (Aktion im Menue der Karte, neu geladene Reihe), gibt die Liste ihn selbst der Karte an ihrem
+ * Platz (Apple 115.6); ohne das lag er nirgends, und der naechste Druck der Fernbedienung fing oben links auf der Seite an. Kehrt man auf die Seite
+ * zurueck und fehlt die Karte, gilt dasselbe (`FocusMemory.restore`). Lebt so lange wie die Seite (`retained`), damit es die Rueckkehr auf eine neu
+ * aufgebaute Seite ueberdauert.
  */
 class CardFocusList {
     internal var last: Any? = null
@@ -35,11 +40,26 @@ class CardFocusList {
         val requester = requesters[target] ?: return false
         return runCatching { requester.requestFocus() }.getOrDefault(false)
     }
+
+    /**
+     * Von aussen hinein: die Karte aus `CardFocusRules.entry`. Steht sie gerade nicht (die Liste ist weit von ihr weg gerollt, etwa an den Anfang der
+     * Seite, weil der Fokus in der oberen Leiste war), die erste Karte; steht auch die nicht, false (dann die naechste Karte in Richtung der Taste).
+     */
+    internal fun enter(): Boolean {
+        val target = CardFocusRules.entry(last, ids, place) ?: return false
+        val requester = requesters[target] ?: ids.firstOrNull()?.let { requesters[it] } ?: return false
+        return runCatching { requester.requestFocus() }.getOrDefault(false)
+    }
+
+    /** Ein anderes Ergebnis (`resultSwap`): der Platz gehoert zum alten (Apple: neue Identitaet des Gedaechtnisses); die gemerkte Karte zaehlt weiter. */
+    fun forgetPlace() { place = null }
 }
 
 /**
- * Die Liste selbst (Reihe oder Raster) mit den Kennungen ihrer Karten in ihrer Reihenfolge. Verliert sie den Fokus, weil die Karte mit ihm verschwunden
- * ist, geht er an die Karte an ihrem Platz. Ohne Gedaechtnis (nicht auf dem Fernseher) unveraendert.
+ * Die Liste selbst (Reihe oder Raster) mit den Kennungen ihrer Karten in ihrer Reihenfolge, als eigene Fokusgruppe: wer mit einer Pfeiltaste von
+ * aussen hineinkommt, landet auf der Karte des Gedaechtnisses (`CardFocusList.enter`); ein ausdruecklicher Wunsch (Rueckkehr auf die Seite, eine
+ * Karte, die sich selbst den Fokus nimmt) bleibt, wie er ist. Verliert sie den Fokus, weil die Karte mit ihm verschwunden ist, geht er an die Karte
+ * an ihrem Platz. Ohne Gedaechtnis (nicht auf dem Fernseher) unveraendert.
  */
 fun Modifier.cardFocusList(list: CardFocusList?, ids: List<Any>): Modifier = if (list == null) this else composed {
     val scope = rememberCoroutineScope()
@@ -58,6 +78,15 @@ fun Modifier.cardFocusList(list: CardFocusList?, ids: List<Any>): Modifier = if 
         // Liste kennt dann ihre neuen Karten) bekommt ihn die an ihrem Platz, noch bevor das naechste Bild ohne Fokus gezeichnet ist
         scope.launch { if (CardFocusRules.vanished(list.last, list.ids)) list.refocus() }
     }
+        .focusProperties {
+            onEnter = {
+                when (requestedFocusDirection) {
+                    FocusDirection.Up, FocusDirection.Down, FocusDirection.Left, FocusDirection.Right -> list.enter()
+                    else -> Unit
+                }
+            }
+        }
+        .focusGroup()
 }
 
 /** Eine Karte der Liste (`key` wie in `ids`, `index` ihr Platz): meldet ihren Fokus der Liste und der Seite und nimmt ihn auf Bitte der Liste. */

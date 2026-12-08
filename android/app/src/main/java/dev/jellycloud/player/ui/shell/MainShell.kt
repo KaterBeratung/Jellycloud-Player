@@ -81,7 +81,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     val pad = LocalLayout.current.pad
     val insets = if (tv) ChromeInsets(bottom = 27.dp, side = pad, top = TV_CONTENT_TOP) else ChromeInsets(bottom = frame.top, side = frame.side)
     val backdrop = rememberBackdrop()
-    val firstFocus = remember { FocusRequester() }
+    val bar = remember { TvBarFocus() }
     val pageFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     // Fernseher: zu Beginn liegt der Fokus auf dem gewaehlten Reiter (sonst laege er nirgends, bis eine Taste ihn irgendwohin setzt). Bedient wird mit
@@ -89,9 +89,13 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     if (tv) LaunchedEffect(epoch) {
         withFrameNanos { }
         inputMode.requestInputMode(InputMode.Keyboard)
-        runCatching { firstFocus.requestFocus() }
+        bar.focus()
     }
+    // Zurueck auf der ersten Seite eines anderen Reiters: nach "Start"
     BackHandler(enabled = nav.tab != MainTab.HOME && nav.stack().size == 1) { nav.select(MainTab.HOME) }
+    // Fernseher, Fokus im Inhalt der ersten Seite eines Reiters: zuerst in die Leiste, die Seite rollt an ihren Anfang (Apple `menuFocusesTopBar`);
+    // erst aus der Leiste nach "Start" bzw. aus der App. Bis 1.2.68 wechselte Zurueck sofort nach "Start", der Fokus lag danach nirgends
+    BackHandler(enabled = tv && nav.stack().size == 1 && !bar.focused) { bar.focus() }
     // Eine angetippte Mitteilung des Systems: ihr Titel (Detailseite der Mediathek, sonst seine Seite bei Seerr; nie eine Wiedergabe), nur im Profil, zu
     // dem sie gehoert
     val pendingNote by model.pendingNotification.collectAsState()
@@ -103,7 +107,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
     }
     QuickActionIntake(nav)
-    CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets) {
+    CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
         BoxWithConstraints(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
@@ -120,8 +124,8 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 HandoffPolling(front = prefs.showHandoff && nav.top.page is Page.Root)
                 // Glaskapsel wie Apple TV: auf der ersten Seite eines Reiters immer da, auf Unterseiten verborgen, bis der Fokus in sie geht
                 // ("nach oben"); Zurueck ist die Taste der Fernbedienung
-                TvTopBar(nav, firstFocus, pageFocus, backdrop, Modifier.align(Alignment.TopCenter), badges = badges,
-                    leading = { TvHandoffOffer(scope, firstFocus) })
+                TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter), badges = badges,
+                    leading = { TvHandoffOffer(scope, bar.first) })
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)

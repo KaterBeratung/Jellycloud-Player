@@ -25,15 +25,16 @@ data class JcLayout(
     val height: Dp,
 ) {
     // Fernseher: ein Bild in Full HD ist 960 x 540 dp gross (halb so viele Einheiten wie Punkte auf Apple TV); die Masse sind die von Apple TV
-    // halbiert (Rand 80 -> 48 dp, auch der Sicherheitsrand fuer Overscan; Plakate 230 -> 128 dp)
+    // halbiert (Plakate 230 -> 115 dp, Raster ab 220 -> 110 dp, Abstand 28 -> 14 dp: 7 Spalten wie Apple TV, bis 1.2.68 waren es 6; Plan-Apple-B118
+    // TV1 f). Nur der Rand bleibt mit 48 dp breiter als 80 / 2: er ist auch der Sicherheitsrand fuer Overscan, den Android-Fernseher verlangen
     val pad: Dp get() = if (isTV) 48.dp else if (isTablet) 28.dp else 16.dp
-    val posterWidth: Dp get() = if (isTV) 128.dp else if (isTablet) 150.dp else 118.dp
+    val posterWidth: Dp get() = if (isTV) 115.dp else if (isTablet) 150.dp else 118.dp
     val landscapeWidth: Dp get() = posterWidth * 1.9f
-    val gridMin: Dp get() = if (isTV) 124.dp else if (isTablet) 150.dp else 96.dp
+    val gridMin: Dp get() = if (isTV) 110.dp else if (isTablet) 150.dp else 96.dp
     val readable: Dp get() = if (isTV) 620.dp else 760.dp
     /** Spalte der Knopfreihe einer Detailseite auf Tablets und dem Fernseher; auf dem Handy die volle Breite. */
     val actionColumn: Dp get() = if (isTablet || isTV) 560.dp else Dp.Infinity
-    val gap: Dp get() = if (isTV) 16.dp else 12.dp
+    val gap: Dp get() = if (isTV) 14.dp else 12.dp
 
     data class Grid(val columns: Int, val cell: Dp)
 

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
@@ -66,7 +67,8 @@ class TvFocusTest {
 
     @Before fun needsServer() {
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
-        debug("reset")
+        // Auch Gesehenes und Fortschritt wie am Anfang: in der ganzen Suite haben andere Tests "Weiterschauen" bis auf eine Karte geleert
+        debug("reset?all=1")
     }
     @After fun aufraeumen() { if (mock.isNotEmpty()) { debug("fault?clear=1"); debug("reset") } }
 
@@ -215,6 +217,136 @@ class TvFocusTest {
         // Nach unten: in das neue Raster
         key(Key.DirectionDown)
         waitFocus("im Raster") { it.isNotEmpty() && !it.startsWith("Filter") }
+    }
+
+    private fun back() {
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(600)
+    }
+    private fun focusInBar(): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvTopBar"))).fetchSemanticsNodes().isNotEmpty()
+    private fun tabSelected(title: String): Boolean =
+        screen.onNode(hasContentDescription(title) and hasClickAction() and hasAnyAncestor(hasTestTag("tvTopBar"))).fetchSemanticsNode()
+            .config.getOrElse(SemanticsProperties.Selected) { false }
+    /** Die Reihe der Startseite, in der der Fokus liegt (`homeRow-…`), sonst "". */
+    private fun focusedRow(): String {
+        var n = screen.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull()
+        while (n != null) {
+            n.config.getOrElse(SemanticsProperties.TestTag) { "" }.let { if (it.startsWith("homeRow-")) return it }
+            n = n.parent
+        }
+        return ""
+    }
+    /** Karten unter `tag` in Lesereihenfolge (Zeile, dann Spalte; nach der Mitte, die bleibt, wenn die Karte mit dem Fokus waechst). */
+    private fun cardsIn(tag: String): List<SemanticsNode> = screen.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasClickAction()).fetchSemanticsNodes()
+        .sortedWith(compareBy({ it.boundsInRoot.center.y.toInt() / 8 }, { it.boundsInRoot.center.x }))
+    private fun focusIn(tag: String): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag(tag))).fetchSemanticsNodes().isNotEmpty()
+    /** Mit der Fernbedienung nach unten, bis der Fokus im Raster der Mediathek liegt. */
+    private fun toGrid() {
+        repeat(4) { if (!focusIn("libraryGrid")) key(Key.DirectionDown) }
+        assertTrue("Fokus im Raster: '${focusedLabel()}'", focusIn("libraryGrid"))
+    }
+    private fun toMovies() {
+        key(Key.DirectionRight)
+        settle(600)
+        screen.waitUntil(20_000) { screen.onAllNodesWithText(" Titel", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(600)
+    }
+
+    /**
+     * Plan-Apple-B118 TV1 a (Apple `cardFocusMemory`): wer von aussen in das Raster wandert, landet beim ersten Mal auf der ersten Karte, danach auf der
+     * zuletzt gewaehlten, auch aus der oberen Leiste (bis 1.2.68: auf der Karte, die zufaellig unter dem Reiter stand).
+     */
+    @Test fun rasterMerktSichDieKarte() {
+        signIn()
+        toMovies()
+        toGrid()
+        assertEquals("zum ersten Mal: die erste Karte", label(cardsIn("libraryGrid").first()), focusedLabel())
+        // Weit nach rechts (nicht unter dem Reiter "Filme"): von dort hinauf in die Leiste; gemerkt ist die letzte Karte vor der Leiste
+        repeat(5) { key(Key.DirectionRight) }
+        val row = cardsIn("libraryGrid")
+        assertEquals("sechste Karte der ersten Zeile", label(row[5]), focusedLabel())
+        var remembered = focusedLabel()
+        repeat(4) {
+            if (focusInBar()) return@repeat
+            if (focusIn("libraryGrid")) remembered = focusedLabel()
+            key(Key.DirectionUp)
+        }
+        assertTrue("Fokus in der Leiste: '${focusedLabel()}'", focusInBar() && focusedLabel().startsWith("Filme"))
+        toGrid()
+        assertEquals("wieder auf der gemerkten Karte, nicht auf der unter dem Reiter", remembered, focusedLabel())
+    }
+
+    /**
+     * Plan-Apple-B118 TV1 a fuer die Reihen der Startseite: in eine neue Reihe beim ersten Mal auf ihre erste Karte (nicht die darunter), zurueck in die
+     * vorige auf die Karte, die dort zuletzt den Fokus hatte.
+     */
+    @Test fun reihenMerkenSichDieKarte() {
+        signIn()
+        key(Key.DirectionDown)
+        settle(600)
+        val first = focusedRow()
+        assertTrue("Fokus in einer Reihe: '${focusedLabel()}'", first.isNotEmpty())
+        runCatching { screen.waitUntil(20_000) { settle(100); cardsIn(first).size >= 3 } }
+            .onFailure { throw AssertionError("mindestens drei Karten in $first: ${cardsIn(first).map { label(it) }}", it) }
+        key(Key.DirectionRight)
+        key(Key.DirectionRight)
+        val third = focusedLabel()
+        assertEquals("dritte Karte", label(cardsIn(first)[2]), third)
+        key(Key.DirectionDown)
+        settle(600)
+        val second = focusedRow()
+        assertTrue("in der naechsten Reihe: $second", second.isNotEmpty() && second != first)
+        assertEquals("zum ersten Mal in der Reihe: ihre erste Karte", label(cardsIn(second).first()), focusedLabel())
+        key(Key.DirectionUp)
+        settle(600)
+        assertEquals("zurueck in $first", first, focusedRow())
+        assertEquals("auf der gemerkten Karte", third, focusedLabel())
+    }
+
+    /**
+     * Plan-Apple-B118 TV1 d (Apple `menuFocusesTopBar`, `PageScroll`): Zurueck aus dem Inhalt der ersten Seite eines Reiters geht in die Leiste und die
+     * Seite rollt an ihren Anfang; erst aus der Leiste nach "Start". Bis 1.2.68 wechselte Zurueck sofort nach "Start".
+     */
+    @Test fun zurueckErstInDieLeiste() {
+        signIn()
+        toMovies()
+        toGrid()
+        val top = cardsIn("libraryGrid").first().boundsInRoot.top
+        repeat(3) { key(Key.DirectionDown) }
+        settle(600)
+        assertTrue("Fokus im Raster: '${focusedLabel()}'", focusIn("libraryGrid"))
+        back()
+        waitFocus("Zurueck aus dem Raster") { it.startsWith("Filme") }
+        assertTrue("Fokus in der Leiste", focusInBar())
+        assertTrue("Seite bleibt Filme", tabSelected("Filme"))
+        settle(1200)
+        val again = cardsIn("libraryGrid").first().boundsInRoot.top
+        assertEquals("Raster wieder am Anfang", top, again, 2f)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-zurueck-leiste.png")
+        back()
+        screen.waitUntil(5_000) { settle(100); tabSelected("Start") }
+    }
+
+    /** Plan-Apple-B118 TV1 b: in den Treffern der Suche nach unten behaelt eine Karte den Fokus (bis 1.2.68 nahm ihn jedes Rollen weg). */
+    @Test fun sucheBehaeltDenFokus() {
+        signIn()
+        repeat(4) { key(Key.DirectionRight) }
+        assertTrue("Fokus auf Suche: '${focusedLabel()}'", focusedLabel().startsWith("Suche"))
+        settle(600)
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("o")
+        val result = hasClickAction() and hasText("Aurora Protocol")
+        screen.waitUntil(20_000) { screen.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        screen.onNode(result).performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFocus("erste Karte der Treffer") { it.contains("Aurora Protocol") }
+        val seen = mutableListOf(focusedLabel())
+        repeat(3) {
+            key(Key.DirectionDown)
+            settle(500)
+            seen += focusedLabel()
+            assertTrue("Fokus auf einer Karte nach unten: $seen", focusedLabel().isNotEmpty())
+        }
+        assertTrue("der Fokus ist gewandert: $seen", seen.distinct().size > 1)
     }
 
     /** Apple 115.8: kamen die Folgen nicht, geht "hoch" von "Erneut versuchen" auf die gewaehlte Staffel (nicht auf die Knoepfe oben). */

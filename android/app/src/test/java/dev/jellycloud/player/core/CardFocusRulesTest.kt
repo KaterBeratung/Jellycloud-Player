@@ -29,6 +29,16 @@ class CardFocusRulesTest {
         assertFalse(CardFocusRules.vanished(null, listOf("a")))
     }
 
+    /** Von aussen hinein (Plan-Apple-B118 TV1 a; Faelle wie `CardFocusDefaultTests` der Apple-App): Gedaechtnis, sonst die erste Karte. */
+    @Test fun hineinwandern() {
+        assertEquals("die gemerkte", "c", CardFocusRules.entry("c", listOf("a", "b", "c"), 2))
+        assertEquals("zum ersten Mal: die erste", "a", CardFocusRules.entry(null, listOf("a", "b"), null))
+        assertEquals("ohne Platz und fort: die erste", "a", CardFocusRules.entry("z", listOf("a", "b"), null))
+        assertEquals("fort: die an ihrem Platz", "b", CardFocusRules.entry("z", listOf("a", "b", "c"), 1))
+        assertNull("leer: keine", CardFocusRules.entry("a", emptyList<String>(), 0))
+        assertEquals("ein Platz ohne gemerkte Karte zaehlt nicht", "a", CardFocusRules.entry(null, listOf("a", "b"), 1))
+    }
+
     @Test fun derPlatzWandertMit() {
         assertEquals(2, CardFocusRules.place("b", listOf("x", "a", "b"), 1))
         assertEquals("fehlt sie, bleibt der alte", 1, CardFocusRules.place("b", listOf("a", "c"), 1))

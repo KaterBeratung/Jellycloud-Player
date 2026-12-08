@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
@@ -41,6 +42,15 @@ object JcType {
 
     /** Groesste Schriftstufe fuer Knopfbeschriftungen und Tags: darueber braechen sie mitten im Wort um (Apple: `controlLimit`). */
     const val CONTROL_FONT_LIMIT = 1.3f
+
+    /**
+     * Fernseher: alle Schrift mal 0,875 (in `JellycloudTheme`). Apple TV nimmt die Rollen oben mal 1,75 auf 1080 Punkten Hoehe; unser Fernseher hat
+     * 540 dp, ohne den Faktor stand jede Rolle doppelt so gross da, 14 % groesser als bei Apple (Plan-Apple-B118 TV1 f).
+     */
+    const val TV_TEXT_SCALE = 0.875f
+
+    /** Eine feste Schriftgroesse von Apple TV (Punkte auf 1920 x 1080) fuer den Fernseher: die Haelfte in sp, ohne den Faktor `TV_TEXT_SCALE`. */
+    fun tvPoints(points: Float): TextUnit = (points / 2f / TV_TEXT_SCALE).sp
 }
 
 /** Inhalt waechst mit der Systemschrift hoechstens bis `limit` (Knoepfe, Tags, Kennzeichen). */

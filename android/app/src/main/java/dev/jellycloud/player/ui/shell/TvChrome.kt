@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,11 +24,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -51,10 +55,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.design.Backdrop
 import dev.jellycloud.player.design.JcTheme
+import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TvFocus
@@ -119,21 +124,61 @@ internal object TvBarRule {
 internal fun shownTab(focused: MainTab?, page: MainTab): MainTab = focused ?: page
 
 /**
- * `first`: der gewaehlte Reiter. `page`: die oberste Seite (`StackHost`). `backdrop`: die Seiten darunter, ab Android 12 weichgezeichnet im Glas (wie
- * die Reiterleiste auf dem Handy). `leading`: links neben der Kapsel.
+ * Fernseher: ob der Fokus in der oberen Leiste liegt (Apple `topBarFocused`) und der Weg dorthin, auf den gewaehlten Reiter (Apple `focusTopBar`).
+ * Stellt `MainShell` (`LocalTvBar`); die Seiten rollen an ihren Anfang, sobald er in die Leiste geht (`TvTopOnBar`).
+ */
+@Stable
+class TvBarFocus {
+    /** Haengt am gewaehlten Reiter. */
+    val first = FocusRequester()
+    var focused by mutableStateOf(false)
+        internal set
+
+    fun focus(): Boolean = runCatching { first.requestFocus() }.getOrDefault(false)
+}
+
+val LocalTvBar = staticCompositionLocalOf<TvBarFocus?> { null }
+
+/**
+ * Fernseher: geht der Fokus in die obere Leiste (Zurueck, "nach oben"), rollt die Liste der Seite an ihren Anfang (Apple `PageScroll`, 0,3 s): sonst
+ * blieb sie gescrollt stehen und die Leiste lag ueber ihren Karten. Steht die Seite gerade erst da (anderer Reiter), ohne Bewegung.
+ */
+@Composable
+fun TvTopOnBar(toTop: suspend (animate: Boolean) -> Unit) {
+    val bar = LocalTvBar.current ?: return
+    val reduced = LocalMotionReduced.current
+    val shown = remember { booleanArrayOf(false) }
+    val focused = bar.focused
+    LaunchedEffect(focused) {
+        val animate = shown[0] && !reduced
+        shown[0] = true
+        if (focused) toTop(animate)
+    }
+}
+
+@Composable
+fun TvTopOnBar(list: LazyListState) = TvTopOnBar { animate -> if (animate) list.animateScrollToItem(0) else list.scrollToItem(0) }
+
+@Composable
+fun TvTopOnBar(grid: LazyGridState) = TvTopOnBar { animate -> if (animate) grid.animateScrollToItem(0) else grid.scrollToItem(0) }
+
+/**
+ * `bar`: Fokus der Leiste (`TvBarFocus`). `page`: die oberste Seite (`StackHost`). `backdrop`: die Seiten darunter, ab Android 12 weichgezeichnet im
+ * Glas (wie die Reiterleiste auf dem Handy). `leading`: links neben der Kapsel.
  */
 @Composable
 fun TvTopBar(
-    nav: Navigator, first: FocusRequester, page: FocusRequester, backdrop: Backdrop, modifier: Modifier = Modifier,
+    nav: Navigator, bar: TvBarFocus, page: FocusRequester, backdrop: Backdrop, modifier: Modifier = Modifier,
     badges: Map<MainTab, Int> = emptyMap(), leading: @Composable () -> Unit = {},
 ) {
     val layout = LocalLayout.current
     val theme = LocalTheme.current
     val focusManager = LocalFocusManager.current
+    val first = bar.first
     // Der Reiter mit dem Fokus (null: der Fokus liegt woanders). Gesetzt im selben Ereignis, das den Fokus wechselt: Platz und Auswahl wechseln im
     // selben Bild
     var focusedTab by remember { mutableStateOf<MainTab?>(null) }
-    var barHasFocus by remember { mutableStateOf(false) }
+    val barHasFocus = bar.focused
     val shown = shownTab(focusedTab, nav.tab)
     val concealed = TvBarRule.concealed(atRoot = nav.top.page is Page.Root, barHasFocus = barHasFocus)
     val visibility by animateFloatAsState(if (concealed) 0f else 1f, Motion.fade(), label = "tvBarVisibility")
@@ -145,7 +190,7 @@ fun TvTopBar(
             .graphicsLayer { alpha = visibility }
             .testTag("tvTopBar")
             .semantics { tvBarConcealed = concealed }
-            .onFocusChanged { barHasFocus = it.hasFocus }
+            .onFocusChanged { bar.focused = it.hasFocus }
             // Nach unten in die Seite. Reicht sie unter die Leiste (das Bild der Detailseite geht bis an den oberen Rand), liegt fuer die Suche der
             // Fernbedienung nichts darunter: sie nimmt nur, was ganz unterhalb des Reiters beginnt, und die Seite beginnt ueber ihm. Dann dorthin, wo
             // der Fokus in der Seite war (Apple: der Inhalt ist ein eigener Fokusbereich unter der Leiste, `focusSection`)
@@ -242,9 +287,10 @@ private fun TvTabItem(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(tab.icon, null, tint = ink, modifier = Modifier.size(18.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+        // Groesse der Reiter von Apple TV (29 pt halbfett), nicht verkleinert wie die Rollen (`JcType.TV_TEXT_SCALE`)
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = JcType.tvPoints(29f), fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
         if (badge > 0) Box(Modifier.size(18.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
-            Text(if (badge > 9) "9+" else "$badge", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (badge > 9) "9+" else "$badge", fontSize = JcType.tvPoints(20f), fontWeight = FontWeight.Bold, color = Color.White)
         }
     }
 }

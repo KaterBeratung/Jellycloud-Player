@@ -117,6 +117,8 @@ object Motion {
     /** Mit dem Fokus (Apple TV: Knoepfe 1,06, Karten 1,07) und der helle Rand darum. */
     const val FOCUS_SCALE = 1.06f
     const val FOCUS_CARD_SCALE = 1.07f
+    /** Zusaetzlicher Schatten einer Karte mit dem Fokus (zum festen von `cardChrome`). */
+    val FOCUS_CARD_SHADOW = 16.dp
     val FOCUS_RING = 3.dp
 }
 
@@ -143,7 +145,8 @@ fun Modifier.pressFeedback(
 
 /**
  * Karte als Knopf: federt beim Druecken leicht ein und dunkelt kurz ab (Bilder werden nicht blasser wie Knoepfe). Mit dem Fokus angehoben wie auf
- * Apple TV (`TVCardStyle` 1,07) und mit hellem Rand in der Rundung der Karte.
+ * Apple TV (`TVCardStyle` 1,07), mit hellem Rand in der Rundung der Karte und einem tieferen Schatten (Apple `Cards.swift`: Radius 24 statt 10,
+ * Plan-Apple-B118 TV1 e); er kommt zum festen Schatten der Karte (`cardChrome`) hinzu und waechst mit dem Fokus.
  */
 fun Modifier.cardPress(interaction: InteractionSource): Modifier = composed {
     val pressed by interaction.collectIsPressedAsState()
@@ -153,7 +156,18 @@ fun Modifier.cardPress(interaction: InteractionSource): Modifier = composed {
     val s by animateFloatAsState(target, if (pressed) Motion.pressIn() else if (focused) Motion.focus() else Motion.pressOut(), label = "cardPress")
     val dim by animateFloatAsState(if (pressed) 0.18f else 0f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "cardDim")
     val ring by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "cardFocus")
-    graphicsLayer { scaleX = s; scaleY = s }.drawWithContent {
+    val outline = remember(radius) { RoundedCornerShape(radius) }
+    graphicsLayer {
+        scaleX = s
+        scaleY = s
+        if (ring > 0f) {
+            shadowElevation = Motion.FOCUS_CARD_SHADOW.toPx() * ring
+            shape = outline
+            clip = false
+            ambientShadowColor = Color.Black.copy(alpha = 0.5f)
+            spotShadowColor = Color.Black.copy(alpha = 0.55f)
+        }
+    }.drawWithContent {
         drawContent()
         // Abdunkeln in der Rundung der Karte (bis 1.2.49 ein Rechteck: beim Druecken standen dunkle Ecken neben den runden Ecken)
         if (dim > 0f) drawRoundRect(Color.Black.copy(alpha = dim), cornerRadius = CornerRadius(radius.toPx()))

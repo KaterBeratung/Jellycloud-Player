@@ -13,6 +13,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import dev.jellycloud.player.core.Accent
 
 // Designs und Akzentfarbe wie in der Windows- und der Apple-App (app.css :root[data-theme=...], Theme.swift). Jellycloud ist ausschliesslich
@@ -171,6 +173,20 @@ fun JellycloudTheme(
     val layout = rememberLayout()
     val scheme = remember(colors) { materialColors(colors) }
     CompositionLocalProvider(LocalTheme provides colors, LocalLayout provides layout, LocalMotionReduced provides reduced) {
-        MaterialTheme(colorScheme = scheme, typography = JcType.material) { content() }
+        MaterialTheme(colorScheme = scheme, typography = JcType.material) {
+            if (layout.isTV) TvBase(content) else content()
+        }
     }
+}
+
+/**
+ * Fernseher: Schrift wie Apple TV (`JcType.TV_TEXT_SCALE`, die Schriftgroesse des Systems wirkt weiter) und Scrollen zum Fokus wie tvOS
+ * (`TvScroll.Page`; Reihen setzen ihren eigenen Rand, `TvRowScroll`).
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TvBase(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val scaled = remember(density) { Density(density.density, density.fontScale * JcType.TV_TEXT_SCALE) }
+    CompositionLocalProvider(LocalDensity provides scaled, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides TvScroll.Page, content = content)
 }

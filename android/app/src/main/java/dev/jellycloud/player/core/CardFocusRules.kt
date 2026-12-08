@@ -15,6 +15,12 @@ object CardFocusRules {
         return ids[minOf(place, ids.size - 1)]
     }
 
+    /**
+     * Wohin der Fokus geht, wenn man von aussen in die Liste wandert (obere Leiste, andere Reihe, Kopf der Seite; Apple `CardFocusDefault.target`):
+     * die gemerkte Karte bzw. die an ihrem Platz, sonst (zum ersten Mal, neues Ergebnis) die erste; in einer leeren Liste keine.
+     */
+    fun <K> entry(last: K?, ids: List<K>, place: Int?): K? = target(last, ids, place) ?: ids.firstOrNull()
+
     /** Der Platz der gemerkten Karte in einer neuen Liste: rueckt sie nur weiter (Nachladen, neu sortiert), wandert er mit; fehlt sie, bleibt der alte. */
     fun <K> place(last: K?, ids: List<K>, place: Int?): Int? = last?.let { ids.indexOf(it).takeIf { i -> i >= 0 } } ?: place
 

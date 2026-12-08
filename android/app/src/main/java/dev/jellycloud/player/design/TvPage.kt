@@ -28,34 +28,49 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalDensity
 import dev.jellycloud.player.core.Artwork
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Seiten auf dem Fernseher (Plan 8 T2, Vorbild Google TV und Swiftly Player): Bild oben rechts, das nach links und unten in die Seite auslaeuft,
-// Reihen, in denen die Karte mit dem Fokus auf einem festen Platz steht, und Seiten aus Reihen, die mit dem Fokus Reihe fuer Reihe nach oben ruecken.
+// Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`) und das Bild oben rechts, das nach links und unten
+// in die Seite auslaeuft (noch aus Plan 8 T2; der grosse Bildkopf wie Apple TV folgt mit TV2).
 
 @OptIn(ExperimentalFoundationApi::class)
 object TvScroll {
-    /** Reihe: die Karte mit dem Fokus rueckt auf 30 % der Breite (Pivot wie bei Google TV); am Anfang und am Ende bleibt die Reihe stehen. */
-    val Pivot: BringIntoViewSpec = object : BringIntoViewSpec {
-        override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - containerSize * 0.3f
+    /** Rollt so weit wie noetig, damit das Element mit dem Fokus mindestens `margin` (Pixel, aus der Groesse der Liste) vom Rand bleibt. */
+    fun edge(margin: (containerSize: Float) -> Float): BringIntoViewSpec = object : BringIntoViewSpec {
+        override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+            dev.jellycloud.player.core.TvScrollRule.distance(offset, size, containerSize, margin(containerSize))
     }
 
-    /** Seite aus Reihen: scrollt nicht selbst zum Fokus, die Reihe mit dem Fokus rueckt ganz nach oben (`snapRow`). */
+    /**
+     * Seiten (fuer den ganzen Fernseher gesetzt, `JellycloudTheme`): ein Sechstel der Hoehe Abstand zum Rand wie tvOS. Ersetzt auch den Drehpunkt bei
+     * 30 %, den Android auf Fernsehern sonst fuer jede Liste nimmt.
+     */
+    val Page: BringIntoViewSpec = edge { it / 6f }
+
+    /** Startseite (bis TV2): scrollt nicht selbst zum Fokus, die Reihe mit dem Fokus rueckt ganz nach oben (`snapRow`). */
     val Manual: BringIntoViewSpec = object : BringIntoViewSpec {
         override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
     }
 }
 
-/** Waagerechte Reihe von Karten: auf dem Fernseher mit dem Pivot (`TvScroll.Pivot`), sonst unveraendert. */
+/**
+ * Waagerechte Reihe von Karten: auf dem Fernseher rollt sie nur so weit, dass die Karte mit dem Fokus den Seitenrand (`Layout.pad`) frei laesst
+ * (bis 1.2.68 Drehpunkt bei 30 % der Breite wie Google TV), sonst unveraendert.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvRowScroll(content: @Composable () -> Unit) {
-    if (LocalLayout.current.isTV) CompositionLocalProvider(LocalBringIntoViewSpec provides TvScroll.Pivot, content = content) else content()
+    val layout = LocalLayout.current
+    if (!layout.isTV) return content()
+    val margin = with(LocalDensity.current) { layout.pad.toPx() }
+    val spec = remember(margin) { TvScroll.edge { margin } }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
-/** Bekommt etwas in Eintrag `index` von `list` den Fokus, rueckt der Eintrag an den oberen Rand der Liste (mit `TvScroll.Manual`). */
+/** Bekommt etwas in Eintrag `index` von `list` den Fokus, rueckt der Eintrag an den oberen Rand der Liste (mit `TvScroll.Manual`; Startseite bis TV2). */
 fun Modifier.snapRow(list: LazyListState, index: Int): Modifier = composed {
     val scope = rememberCoroutineScope()
     val reduced = LocalMotionReduced.current

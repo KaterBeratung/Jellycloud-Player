@@ -151,6 +151,8 @@ internal fun TvHome(store: HomeStore, list: LazyListState) {
             slide = (slide + 1) % slides.size
         }
     }
+    // Geht der Fokus in die obere Leiste, stehen die Reihen wieder am Anfang (Apple: der Banner kommt zurueck)
+    dev.jellycloud.player.ui.shell.TvTopOnBar(list)
     val shown = spotlight.focused
         ?: slides.getOrNull(slide % slides.size.coerceAtLeast(1))?.let { Spotlight.of(it.item, it.label, artwork) }
         ?: store.rows.firstOrNull()?.items?.firstOrNull()?.let { Spotlight.of(it, store.rows.first().title, artwork) }

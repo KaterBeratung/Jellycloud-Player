@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +94,11 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
     }
 
     // Fernseher (Fernbedienung): nach dem Oeffnen oder Schliessen einer Seite geht der Fokus in die neue oberste Seite; zurueck auf einer Seite liegt er
-    // wieder dort, wo er war (`focusRestorer`). Der Wechsel des Reiters zaehlt nicht: dort bleibt der Fokus in der oberen Leiste. `pageFocus` haengt
-    // an der obersten Seite (auch die obere Leiste fuehrt damit "nach unten" in sie, `TvTopBar`)
+    // wieder dort, wo er war (`FocusMemory`). Der Wechsel des Reiters zaehlt nicht: dort bleibt der Fokus in der oberen Leiste. `pageFocus` haengt
+    // an der obersten Seite (auch die obere Leiste fuehrt damit "nach unten" in sie, `TvTopBar`).
+    // Bis 1.2.68 hing hier zusaetzlich ein `focusRestorer` ohne eigene Fokusgruppe: seine Regeln fuer Hinein und Hinaus galten damit fuer jede
+    // Fokusgruppe direkt in der Seite und ersetzten deren eigene (aeussere Regeln gewinnen), etwa die Sperre eines ausgeblendeten Rasters
+    // (`resultSwap`) und das Gedaechtnis der Reihen (`cardFocusList`).
     val tv = dev.jellycloud.player.design.LocalLayout.current.isTV
     var topHasFocus by remember(top.key) { mutableStateOf(false) }
     var handledMoves by remember { mutableIntStateOf(nav.moves) }
@@ -127,7 +129,7 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
         }
         Layer(holder, top, content = content, interactive = !pushing && preview == 0f && leaving == null,
             dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f,
-            focus = if (tv) Modifier.focusRequester(pageFocus).onFocusChanged { topHasFocus = it.hasFocus }.focusRestorer() else Modifier) {
+            focus = if (tv) Modifier.focusRequester(pageFocus).onFocusChanged { topHasFocus = it.hasFocus } else Modifier) {
             when {
                 leaving != null -> translationX = -BELOW_SHIFT * width * (1f - exit.value)
                 pushing -> translationX = (1f - enter.value) * width

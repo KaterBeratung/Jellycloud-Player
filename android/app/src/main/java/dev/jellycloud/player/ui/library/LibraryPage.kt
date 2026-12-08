@@ -35,6 +35,9 @@ import androidx.compose.ui.platform.testTag
 import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.resultSwap
+import dev.jellycloud.player.design.CardFocusList
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -147,6 +150,9 @@ private fun LibraryGrid(
     // Oeffnet mit der gemerkten Auswahl, wenn das Profil merkt ("Filter und Sortierung merken", Apple Build 115.4)
     val store = retained("lib-$libraryId") { LibraryStore(model.libraryFilters.opening(libraryId, Libraries.Query(libraryId, Libraries.includeTypes(kind)))) }
     val grid = retained("grid-$libraryId") { LazyGridState() }
+    // Fernseher: das Raster merkt sich die Karte mit dem Fokus (aus der oberen Leiste oder dem Kopf hinein: diese Karte, Apple `cardFocusMemory`)
+    val cards = if (layout.isTV) retained("cards-$libraryId") { CardFocusList() } else null
+    dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }
     suspend fun guarded(work: suspend () -> Unit) {
@@ -187,7 +193,7 @@ private fun LibraryGrid(
     val lastShown = remember { arrayOf(store.shownQuery) }
     val toTop = ResultSwapRule.scrollsToTop(lastShown[0], store.shownQuery)
     SideEffect {
-        if (toTop) grid.requestScrollToItem(0)
+        if (toTop) { grid.requestScrollToItem(0); cards?.forgetPlace() }
         lastShown[0] = store.shownQuery
     }
     val swapping = store.swapping
@@ -233,13 +239,14 @@ private fun LibraryGrid(
                     // Ein anderes Ergebnis ist ein neuer Inhalt: alle Karten treten gemeinsam auf, keine bleibt stehen (Apple 115.5, `resultSwap`)
                     key(store.shownQuery) {
                         LazyVerticalGrid(
-                            GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize().resultSwap(swapping).testTag("libraryGrid"),
+                            GridCells.Fixed(cells.columns), state = grid,
+                            modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
                             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                    PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
+                                    PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3).cardFocusSlot(cards, item.id, i), width = cells.cell, onLongClick = long,
                                         onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
                                 }
                             }

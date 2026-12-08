@@ -182,6 +182,7 @@ fun RequestsPage() {
     val grid = retained("requestsGrid") { LazyGridState() }
     // Fernseher: schliesst eine Aktion im Menue eine Anfrage ab (sie faellt aus "Offen"), geht der Fokus auf die Karte an ihrem Platz (Apple 115.6)
     val cards = if (layout.isTV) retained("requestsCards") { CardFocusList() } else null
+    dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     var pulling by remember { mutableStateOf(false) }

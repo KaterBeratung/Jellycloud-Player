@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,6 +175,7 @@ fun SearchPage() {
     val c = client ?: return
     val store = retained("search") { SearchStore() }
     val grid = retained("searchGrid") { LazyGridState() }
+    dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -208,9 +210,10 @@ fun SearchPage() {
             keyboard?.show()
         }
     }
-    // Scrollen der Treffer schliesst die Tastatur
+    // Ziehen in den Treffern (Finger, Maus) schliesst die Tastatur. Nur das Ziehen: der Fokus der Fernbedienung rollt das Raster auch, und bis 1.2.68
+    // nahm ihm jedes Rollen den Fokus (auf dem Fernseher lag er danach nirgends, Plan-Apple-B118 TV1)
     LaunchedEffect(grid) {
-        snapshotFlow { grid.isScrollInProgress }.distinctUntilChanged().collect { if (it) { keyboard?.hide(); focusManager.clearFocus() } }
+        grid.interactionSource.interactions.collect { if (it is DragInteraction.Start) { keyboard?.hide(); focusManager.clearFocus() } }
     }
 
     val searchTitle = stringResource(R.string.tab_search)
