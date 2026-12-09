@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.min
 
 // Bewegung der App (Vorlage: Motion.swift der Apple-App, app.css der Windows-App): kritisch gedaempfte Federn ohne Ueberschwingen, Rueckmeldung
@@ -179,6 +181,31 @@ fun Modifier.cardPress(interaction: InteractionSource): Modifier = composed {
 object RiseRule {
     fun rises(index: Int, limit: Int): Boolean = index < limit
     fun delayMs(index: Int, stepMs: Int, limit: Int): Int = min(index, limit) * stepMs
+
+    /**
+     * Raster (Apple 117.4, `PosterGrid`): die Karten einer Zeile treten zusammen auf, Zeile fuer Zeile von oben nach unten; die Staffel einer Karte ist
+     * ihre Zeile. Bis 1.2.80 war jede Karte einzeln gestaffelt (das Raster baute sich von links nach rechts auf) und nur die ersten drei Zeilen traten auf.
+     */
+    fun gridRow(index: Int, columns: Int): Int = index / max(columns, 1)
+
+    /** Abstand zwischen zwei Zeilen eines Rasters (Apple `RiseRule.gridStep`, 0,05 s). */
+    const val GRID_STEP_MS = 50
+
+    /**
+     * Zeilen eines Rasters, die auftreten: alle, die auf den Bildschirm passen, aufgerundet und eine dazu (Apple `gridRows`); was tiefer liegt, kommt
+     * erst beim Rollen ins Bild und steht dann sofort da. `row`: Hoehe einer Zeile (Plakat, Text, Abstand), `screen`: Hoehe des Bildschirms.
+     */
+    fun gridRows(row: Float, screen: Float): Int = if (row <= 0f || screen <= 0f) 3 else ceil(screen / row).toInt() + 1
+
+    /** Zeilen, deren Plakate das Raster vorab laedt (Apple `PosterGrid.ahead`). */
+    const val GRID_AHEAD = 3
+
+    /** Karten, deren Plakate vorab geladen werden, wenn die Zeile mit der Karte `index` ins Bild kommt: die der naechsten drei Zeilen. */
+    fun preload(index: Int, columns: Int, count: Int): IntRange {
+        val c = max(columns, 1)
+        val first = (index / c + 1) * c
+        return first until min(first + GRID_AHEAD * c, count)
+    }
 }
 
 /**

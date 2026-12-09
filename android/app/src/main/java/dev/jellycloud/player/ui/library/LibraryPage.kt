@@ -77,7 +77,9 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
-import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.gridRise
+import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.ui.shell.FILTER_RESET_RESERVED
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
@@ -267,6 +269,8 @@ private fun LibraryGrid(
                 else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; model.refreshAll() }) {
                     // Ein anderes Ergebnis ist ein neuer Inhalt: alle Karten treten gemeinsam auf, keine bleibt stehen (Apple 115.5, `resultSwap`)
                     key(store.shownQuery) {
+                        val artwork = LocalArtwork.current
+                        val rise = rememberGridRise(grid, cells, store.shownQuery, store.items.size) { i -> store.items.getOrNull(i)?.let { artwork?.poster(it, maxWidth = 400)?.url } }
                         LazyVerticalGrid(
                             GridCells.Fixed(cells.columns), state = grid,
                             modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
@@ -277,7 +281,7 @@ private fun LibraryGrid(
                         ) {
                             itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                    PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3).cardFocusSlot(cards, item.id, i), width = cells.cell, onLongClick = long,
+                                    PosterCard(item, Modifier.gridRise(rise, i).cardFocusSlot(cards, item.id, i), width = cells.cell, onLongClick = long,
                                         onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
                                 }
                             }

@@ -64,7 +64,8 @@ import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.Segmented
-import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.gridRise
+import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.TextButton
@@ -290,6 +291,9 @@ fun RequestsPage() {
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)), inner)
                         else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
+                            val rise = rememberGridRise(grid, cells, store.filter to store.all, shown.size) { i ->
+                                shown.getOrNull(i)?.let { r -> store.media["${r.mediaType}-${r.tmdbId}"]?.posterPath?.let { SeerrClient.imageUrl("w342", it) } }
+                            }
                             LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid,
                                 modifier = Modifier.fillMaxSize().cardFocusList(cards, shown.map { it.id }),
                                 contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (tv) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
@@ -302,7 +306,7 @@ fun RequestsPage() {
                                         PosterCard(
                                             title = m?.title ?: "…", subtitle = SeerrRequests.detailLine(r, m?.year, manage && store.all),
                                             image = m?.posterPath?.let { p -> SeerrClient.imageUrl("w342", p)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } },
-                                            modifier = Modifier.appearRise(i, limit = cells.columns * 3).cardFocusSlot(cards, r.id, i), width = cells.cell,
+                                            modifier = Modifier.gridRise(rise, i).cardFocusSlot(cards, r.id, i), width = cells.cell,
                                             tags = listOf(MediaTags.seerrRequest(r.facts)), placeholderTitle = m?.title,
                                             onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
                                             onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },

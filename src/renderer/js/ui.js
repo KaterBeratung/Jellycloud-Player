@@ -162,6 +162,97 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
 }
 
 /**
+ * Der Rollbereich der Seiten (#view). Wurzel fuer Beobachter, die vorausschauen (Nachladen 900 px vor dem Ende): ein Rand (rootMargin) wirkt nur an der
+ * Wurzel; mit dem Fenster als Wurzel schnitt der Rollbereich alles ausserhalb ab, und die naechste Seite kam erst, wenn das Ende schon im Bild war.
+ */
+export const pageScroller = () => document.getElementById('view');
+
+/**
+ * Auftritt eines Plakatrasters (Apple 117.4–117.4c, `PosterGrid`; Plan-Apple-B118 R6): Zeile fuer Zeile von oben nach unten, die Karten einer Zeile
+ * zusammen, je Zeile 50 ms spaeter (.card.grid-rise im CSS), und nur die Zeilen, die im Bild sind; was tiefer liegt, steht sofort da, wenn man hinrollt.
+ * Bis 1.2.80 stieg jede Karte einzeln auf (von links nach rechts, 32 ms je Karte), auch die Karten jeder nachgeladenen Seite.
+ * Fuer die Karten eines neuen Bestands (erste Seite, andere Suche, andere Anzeige), sobald sie im Dokument stehen und bevor das naechste Bild gezeichnet
+ * wird: die Lage wird gemessen. Mehrere Raster untereinander (Suche) in einem Aufruf zaehlen ihre Zeilen fort. `firstRow`: Zeilen davor (nachgeladene
+ * Karten bei offener Schranke, `riseGate`); gibt die naechste Zeile zurueck. Was zu einem schon stehenden Bestand dazukommt, nimmt `settleCards`.
+ */
+export function riseGrid(cards, firstRow = 0) {
+  const list = [...cards].filter((c) => c.classList?.contains('card') && !c.classList.contains('sk-card'));
+  if (!list.length || !list[0].isConnected) return firstRow;
+  const view = pageScroller();
+  const bottom = view ? view.getBoundingClientRect().bottom : window.innerHeight;
+  // Alle Karten stehen beim Messen am Anfang ihres Auftritts (gleicher Versatz), auch wiederverwendete, die schon standen (Anfragen): ihre Oberkante
+  // trennt die Zeilen. Erst alles messen, dann setzen (sonst rechnete jede Messung die Stile neu)
+  for (const c of list) c.classList.remove('settled', 'grid-rise', 'grid-still');
+  // Eine frisch eingesetzte Seite (.grid-chunk, content-visibility: auto) gilt bis zum naechsten Bild als nicht sichtbar, und Chromium lieferte fuer sie
+  // zu hohe Zeilen (gemessen mit Zoom 0,5): gemessen wird sie gezeichnet
+  const chunks = [...new Set(list.map((c) => c.parentElement))].filter((p) => p?.classList.contains('grid-chunk'));
+  for (const p of chunks) p.style.contentVisibility = 'visible';
+  const tops = list.map((c) => c.getBoundingClientRect().top);
+  for (const p of chunks) p.style.contentVisibility = '';
+  let row = firstRow - 1;
+  let rowTop = -Infinity;
+  for (const [k, c] of list.entries()) {
+    const top = tops[k];
+    if (top > rowTop + 2) {
+      row++;
+      rowTop = top;
+    }
+    // Gemessen mit dem Versatz des Auftritts (16 px tiefer): eine Zeile, die gerade noch hereinragt, steigt mit auf
+    if (top >= bottom + 24) c.classList.add('grid-still');
+    else {
+      c.classList.add('grid-rise');
+      c.style.setProperty('--row', row);
+    }
+  }
+  return row + 1;
+}
+
+/**
+ * Karten, die zu einem schon stehenden Raster dazukommen oder darin neu eingesetzt werden: stehen sofort da (siehe riseGrid). Ihr Auftritt ist beim
+ * Einsetzen schon vorbei (.card.grid-still), statt ganz zu fehlen wie bei .settled: so liegen sie wie die aufgestiegenen Karten auf eigenen Ebenen, und
+ * das Ausblenden des Rasters (resultSwap) muss sie nicht neu zeichnen (mit `animation: none` begann es auf der VM erst nach ueber 90 ms).
+ */
+export function settleCards(cards) {
+  for (const c of cards) {
+    if (!c.classList?.contains('card')) continue;
+    c.classList.remove('grid-rise');
+    c.classList.add('grid-still');
+  }
+}
+
+/**
+ * Schranke des Auftritts eines Rasters mit Nachladen (Apple `RiseGate`): `open(cards)` mit den ersten Karten eines neuen Bestands (sie treten auf, die
+ * Schranke ist offen); `add(cards)` mit nachgeladenen: solange die Seite nicht gerollt wurde (mehr als 8 px), treten sie in den Zeilen darunter auf
+ * (passt die erste Seite ganz ins Bild, kommt die zweite sofort nach und stuende sonst ohne Auftritt neben der steigenden); danach stehen sie sofort
+ * da. `close()` beim Abbau der Seite.
+ */
+export function riseGate() {
+  let rows = 0;
+  let off = null;
+  const close = () => {
+    off?.();
+    off = null;
+  };
+  return {
+    open(cards) {
+      close();
+      rows = riseGrid(cards);
+      const view = pageScroller();
+      if (!view) return;
+      const start = view.scrollTop;
+      const onScroll = () => Math.abs(view.scrollTop - start) > 8 && close();
+      view.addEventListener('scroll', onScroll, { passive: true });
+      off = () => view.removeEventListener('scroll', onScroll);
+    },
+    add(cards) {
+      if (off) rows = riseGrid(cards, rows);
+      else settleCards(cards);
+    },
+    close
+  };
+}
+
+/**
  * Baut die Karten eines Eintrags in den Ansichten unter roots (auch solchen im Speicher des Routers, ausserhalb des Dokuments) mit dem Stand des Servers
  * neu, an ihrem Platz: ohne Einblenden (nichts flackert), der Fokus bleibt auf der Karte. Der Eintrag wird nur einmal geholt; ist er nicht zu holen,
  * bleibt alles, wie es war.

@@ -94,10 +94,12 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.menu.open')`, 4000);
   const menu = await ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].map((x) => x.textContent.trim())`);
   check('Genre-Menue: "Alle Genres", dann Action und Drama (leere Namen fallen weg)', menu.length === 3 && /Action/.test(menu[1]) && /Drama/.test(menu[2]), JSON.stringify(menu));
+  const before = SEERR.discoverLog.length;
   await ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].find((x) => /Action/.test(x.textContent)).click()`);
   await waitFor(`document.querySelector('.discover [data-action="genre"]')?.textContent.includes('Action')`, 4000);
   await ctx.wait(1200);
-  const action = SEERR.discoverLog.at(-1);
+  // Die erste Abfrage nach der Wahl (seit 1.2.81 holt die Seite gleich weiter, solange das Ende keine 900 px entfernt ist)
+  const action = SEERR.discoverLog[before];
   const ids = await ctx.run(`[...document.querySelectorAll('.discover .grid .card .l1')].map((x) => x.textContent)`);
   check('Genre gewaehlt: Abfrage mit genre=28, Liste neu', action?.genre === 28 && action.page === 1 && ids.length > 0, JSON.stringify({ action, n: ids.length }));
   await ctx.capture(path.join(out, 'SH-discover.png'));

@@ -2,7 +2,7 @@ import { h, icon, $ } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { state } from '../state.js';
-import { card, pageStatus } from '../ui.js';
+import { card, pageStatus, riseGrid } from '../ui.js';
 import { debounce } from '../utils.js';
 import { playItem } from '../actions.js';
 import { navigate } from '../router.js';
@@ -67,6 +67,7 @@ export function searchView({ query }) {
   let seerrCards = new Map(); // "art-nummer" -> Objekt der stehenden Karte
   let statusSig = '';
   let statusNode = null;
+  const freshGrids = []; // seit dem letzten Zeichnen neu gebaute Raster (riseGrid nach dem Einsetzen)
 
   function libraryGroups() {
     if (libraryShown === items) return libraryNodes;
@@ -83,6 +84,7 @@ export function searchView({ query }) {
         if (!list.length) return null;
         const grid = h('div', { class: 'grid' });
         list.forEach((it, i) => grid.append(card(it, { index: i, onPlay })));
+        freshGrids.push(grid);
         return h('section', { class: 'search-group' }, h('div', { class: 'row-head' }, h('h2', null, label), h('span', { class: 'sub' }, String(list.length))), grid);
       })
       .filter(Boolean);
@@ -106,6 +108,7 @@ export function searchView({ query }) {
       seerrCards.set(`${r.mediaType}-${r.id}`, r);
       grid.append(requestCard(r, i));
     });
+    freshGrids.push(grid);
     seerrNode = h(
       'section',
       { class: 'search-group seerr-group' },
@@ -173,6 +176,8 @@ export function searchView({ query }) {
       return;
     }
     arrange([...(q ? noteNodes() : []), ...libraryGroups(), ...(reqs.length ? [seerrGroup(reqs)] : [])]);
+    // Neu gebaute Raster treten zeilenweise auf, untereinander fortlaufend (Apple 117.4); stehende bleiben, wie sie sind
+    if (freshGrids.length) riseGrid(freshGrids.splice(0).flatMap((g) => [...g.children]));
   }
 
   // ---------- Suchen ----------

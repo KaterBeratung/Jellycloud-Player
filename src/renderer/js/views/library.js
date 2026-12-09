@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { api, isFolder } from '../api.js';
 import { state } from '../state.js';
-import { card, openMenu, pageStatus, resultSwap, segmented } from '../ui.js';
+import { card, openMenu, pageScroller, pageStatus, resultSwap, riseGate, segmented } from '../ui.js';
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
@@ -87,6 +87,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   let loadError = null;
   // Was jede Karte im Raster zeigt (Kennung -> Eintrag als Text): beim stillen Nachladen bleiben unveraenderte Karten, wie sie sind (refreshQuietly)
   let shown = new Map();
+  const rise = riseGate(); // Auftritt der Karten (Apple 117.4)
 
   const onPlay = (item) => playSeries(item); // Serie: die naechste Folge (actions.js), sonst der Titel an seiner Stelle
 
@@ -160,8 +161,12 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (items.length) {
         const chunk = h('div', { class: 'grid-chunk' });
         items.forEach((it, i) => chunk.append(card(it, { index: i, onPlay: isFolder(it) ? undefined : onPlay })));
+        // Die ersten Karten der Auswahl treten zeilenweise auf, weitere Seiten nur, solange nicht gerollt wurde (Apple 117.4, riseGate)
+        const opening = !shown.size;
         items.forEach((it) => shown.set(it.Id, JSON.stringify(it)));
         grid.append(chunk);
+        if (opening) rise.open(chunk.children);
+        else rise.add(chunk.children);
       }
       start += items.length;
       countEl.textContent = t('lib.count', { n: total });
@@ -405,7 +410,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         (entries) => {
           if (entries.some((x) => x.isIntersecting)) loadMore();
         },
-        { rootMargin: '900px 0px' }
+        { root: pageScroller(), rootMargin: '900px 0px' }
       );
     }
     observer.disconnect();
@@ -491,6 +496,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     destroy() {
       destroyed = true;
       observer?.disconnect();
+      rise.close();
     }
   };
 }

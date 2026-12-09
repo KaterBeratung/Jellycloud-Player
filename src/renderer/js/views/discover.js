@@ -3,7 +3,7 @@
 // Titel, Wahl des Genres oben rechts, Karten zum Anfragen (request-card.js). Jeder Titel einmal (TMDB wiederholt Titel ueber Seitengrenzen).
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
-import { openMenu, pageStatus, resultSwap } from '../ui.js';
+import { openMenu, pageScroller, pageStatus, resultSwap, riseGate } from '../ui.js';
 import { requestCard } from './request-card.js';
 
 const HomeRows = window.JCHomeRows;
@@ -28,6 +28,7 @@ export function discoverView({ type }) {
   let destroyed = false;
   let generation = 0;
   const seen = new Set();
+  const rise = riseGate(); // Auftritt der Karten (Apple 117.4)
 
   function skeletons(n = 18) {
     const chunk = h('div', { class: 'grid-chunk' });
@@ -37,7 +38,7 @@ export function discoverView({ type }) {
   // Ein anderes Genre blendet das bisherige Raster aus; mit seiner ersten Seite geht es nach oben (Apple 115.5, wie die Mediathek)
   const swap = resultSwap(grid, { placeholder: skeletons, top: () => el.isConnected && el.parentElement?.scrollTo?.({ top: 0 }) });
 
-  const observer = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && loadMore(), { rootMargin: '900px 0px' });
+  const observer = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && loadMore(), { root: pageScroller(), rootMargin: '900px 0px' });
   const rearm = () => {
     if (destroyed) return;
     observer.unobserve(sentinel);
@@ -63,6 +64,7 @@ export function discoverView({ type }) {
       if (gen !== generation || destroyed) return;
       if (page === 0) swap.settle();
       page = r.page;
+      const opening = !seen.size; // noch keine Karte da: diese treten auf
       const fresh = r.titles.filter((x) => !seen.has(x.id));
       fresh.forEach((x) => seen.add(x.id));
       // Eine Seite ohne neue Titel beendet die Liste, auch wenn Seerr mehr verspricht (sonst fragte das Nachladen endlos weiter)
@@ -71,6 +73,9 @@ export function discoverView({ type }) {
         const chunk = h('div', { class: 'grid-chunk' });
         fresh.forEach((x, i) => chunk.append(requestCard(x, i)));
         grid.append(chunk);
+        // Die ersten Karten treten zeilenweise auf, weitere Seiten nur, solange nicht gerollt wurde (Apple 117.4, riseGate)
+        if (opening) rise.open(chunk.children);
+        else rise.add(chunk.children);
       }
       if (!seen.size) grid.append(pageStatus({ symbol: 'film', title: t('discover.emptyTitle'), text: t('discover.emptyText') }));
       if (hasMore) rearm();
@@ -120,6 +125,7 @@ export function discoverView({ type }) {
     destroy() {
       destroyed = true;
       observer.disconnect();
+      rise.close();
     }
   };
 }

@@ -64,7 +64,10 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
-import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.LocalArtwork
+import dev.jellycloud.player.design.RiseRule
+import dev.jellycloud.player.design.gridRise
+import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.ui.detail.WithItemActions
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -250,6 +253,13 @@ fun SearchPage() {
         val seerrTerm = store.seerrTerm
         Box(Modifier.weight(1f)) {
             if (store.term.isNotEmpty() && (store.results.isNotEmpty() || requestable.isNotEmpty())) {
+                // Zwei Raster in einem: die Treffer der Mediathek, darunter die bei Seerr (nach der Ueberschrift, eine Zeile); jedes tritt mit seinem
+                // eigenen Bestand auf, die von Seerr nach denen der Mediathek
+                val artwork = LocalArtwork.current
+                val results = store.results
+                val libraryRise = rememberGridRise(grid, cells, shownTerm, results.size) { i -> results.getOrNull(i)?.let { artwork?.poster(it, maxWidth = 400)?.url } }
+                val seerrRise = rememberGridRise(grid, cells, seerrTerm, requestable.size) { i -> requestable.getOrNull(i)?.let { SeerrClient.imageUrl("w342", it.posterPath) } }
+                val seerrFirstRow = if (results.isEmpty()) 0 else RiseRule.gridRow(results.size - 1, cells.columns) + 2
                 LazyVerticalGrid(
                     GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
@@ -259,7 +269,7 @@ fun SearchPage() {
                     // uebrigen aufsteigen (Apple 115.5)
                     itemsIndexed(store.results, key = { _, it -> "$shownTerm|${it.id}" }) { i, item ->
                         WithItemActions(item) { long ->
-                            PosterCard(item, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell, onLongClick = long,
+                            PosterCard(item, Modifier.gridRise(libraryRise, i), width = cells.cell, onLongClick = long,
                                 onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
                         }
                     }
@@ -272,7 +282,7 @@ fun SearchPage() {
                             }
                         }
                         itemsIndexed(requestable, key = { _, r -> "seerr-$seerrTerm|${r.key}" }) { i, r ->
-                            SeerrPosterCard(r, Modifier.appearRise(i, limit = cells.columns * 3), width = cells.cell) {
+                            SeerrPosterCard(r, Modifier.gridRise(seerrRise, i, seerrFirstRow), width = cells.cell) {
                                 nav.push(Page.SeerrTitle(r.mediaType, r.id, r.title))
                             }
                         }

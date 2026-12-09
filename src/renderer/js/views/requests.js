@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
 import { mapImage } from '../api.js';
-import { pageStatus, showPageStatus, lazyImage, openMenu, segmented, toast, confirmDialog, attachTilt } from '../ui.js';
+import { pageStatus, showPageStatus, lazyImage, openMenu, segmented, toast, confirmDialog, attachTilt, pageScroller, riseGate, settleCards } from '../ui.js';
 import { mediaTag } from '../tags.js';
 import { invalidate } from '../router.js';
 import { seerrState, runSeerrCheck } from '../connection.js';
@@ -64,6 +64,8 @@ export function requestsView() {
   let shownState = null;
   let shownPerms = null;
   let userKey = null;
+  let risen = null; // Anzeige ("Anzeige|Ansicht"), deren Plakate zuletzt aufgestiegen sind; null, solange keine Plakate dastehen
+  const rise = riseGate(); // Auftritt der Plakate (Apple 117.4)
   const busy = new Set();
   const cards = new Map(); // Anfrage-Nummer -> { el, r, paint }
 
@@ -399,12 +401,14 @@ export function requestsView() {
     const s = seerrState();
     grid.hidden = s !== 'connected';
     note.hidden = true;
+    const list = shown();
+    // Stehen danach keine Plakate da, tritt das naechste Raster wieder auf
+    if (s !== 'connected' || !loaded || !list.length || (firstLoading && !paging.requests.length) || (listError && !paging.requests.length)) risen = null;
     if (s !== 'connected') {
       grid.replaceChildren();
       showPageStatus(el, statusFor(s));
       return;
     }
-    const list = shown();
     if (!loaded || (firstLoading && !paging.requests.length)) {
       showPageStatus(el, null);
       grid.replaceChildren(...skeletons());
@@ -439,8 +443,23 @@ export function requestsView() {
       card.style.setProperty('--i', Math.min(i, 18));
       return card;
     });
-    const same = els.length === grid.children.length && els.every((x, i) => grid.children[i] === x);
-    if (!same) grid.replaceChildren(...els);
+    const kids = [...grid.children];
+    const same = els.length === kids.length && els.every((x, i) => kids[i] === x);
+    // Eine andere Anzeige tritt zeilenweise auf (Apple 117.4). Die naechste Seite haengt nur die neuen Plakate an (die stehenden bleiben, wo sie
+    // sind) und tritt nur auf, solange nicht gerollt wurde (riseGate); neu geordnet steht alles sofort da: ein Plakat, das neu eingesetzt wird,
+    // begaenne seinen Auftritt sonst von vorn
+    const set = `${filter}|${scope}`;
+    if (risen === set && kids.length < els.length && kids.every((x, i) => els[i] === x)) {
+      const added = els.slice(kids.length);
+      grid.append(...added);
+      rise.add(added);
+    } else if (!same) {
+      grid.replaceChildren(...els);
+      if (risen !== set) {
+        risen = set;
+        rise.open(els);
+      } else settleCards(els);
+    }
     if (moreError) grid.append(pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: moreError.message, inline: true, retry: () => ((moreError = null), loadMore()) }));
     rearm();
   }
@@ -463,7 +482,7 @@ export function requestsView() {
 
   // Das Ende der Liste kommt in Sicht: die naechste Seite (wie das Raster unter Filme und Serien). Der Beobachter meldet sich nur bei einer
   // Aenderung; nach jedem Zeichnen wird er neu angelegt, damit er sich meldet, wenn das Ende schon im Blick ist.
-  const observer = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && loadMore(), { rootMargin: '900px 0px' });
+  const observer = new IntersectionObserver((entries) => entries.some((x) => x.isIntersecting) && loadMore(), { root: pageScroller(), rootMargin: '900px 0px' });
   function rearm() {
     observer.unobserve(sentinel);
     if (paging.hasMore && !moreError) observer.observe(sentinel);
@@ -517,6 +536,7 @@ export function requestsView() {
       destroyed = true;
       remember();
       observer.disconnect();
+      rise.close();
       document.removeEventListener('connection-state', onConnection);
     }
   };
