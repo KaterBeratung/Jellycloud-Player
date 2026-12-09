@@ -684,6 +684,10 @@ export function homeView() {
       if (away) stale = true;
       else reload();
     },
+    /** Die offenen Seiten laden still nach (actions.js contentChanged): wie nach einer Aenderung am Stand, die Reihen bleiben bis zur Antwort stehen. */
+    refreshContent() {
+      this.itemChanged();
+    },
     destroy() {
       destroyed = true;
       hero?.destroy();

@@ -173,7 +173,11 @@ module.exports = async (ctx) => {
   await ctx.wait(800);
   await go('#/settings/notifications', `!!document.querySelector('.settings-panel .setting')`);
   await waitFor(`!!(${systemToggle})`, 4000);
-  check('Neu verbunden: Mitteilungen des Systems wieder aus (die Einstellungen gingen mit Seerr)', !(await toggleOn(systemToggle)));
+  // Seit 1.2.70 gehoeren die Einstellungen dem Profil (Apple 116.6): sie ueberstehen Trennen und Neuverbinden (bis 1.2.69 gingen sie mit Seerr)
+  check('Neu verbunden: Mitteilungen des Systems bleiben an (Einstellungen je Profil)', await toggleOn(systemToggle));
+  // Fuer den naechsten Teil wieder aus: die Frage nach der Erlaubnis beginnt beim ausgeschalteten Schalter
+  await ctx.run(`${systemToggle}.click()`);
+  check('...ausgeschaltet bleibt es aus', await waitFor(`window.jc.notifications().then((d) => d.preferences.system === false)`, 4000));
 
   // ---------- Erlaubnis wie auf Android (nachgestellt: Stand und Anfrage der Attrappe vorgegeben; Windows selbst fragt nicht) ----------
   const realStatus = ctx.notifier.status;

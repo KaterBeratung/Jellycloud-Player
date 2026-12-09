@@ -37,9 +37,9 @@ class MemoryNotificationIo : NotificationIo {
  * gehen in Reihenfolge auf einem eigenen Faden, nie auf dem Hauptthread. Was dort noch aussteht, sieht das naechste Lesen schon.
  */
 class NotificationFiles(private val dir: File, private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "jc-notifications").apply { isDaemon = true } }) : NotificationIo {
-    // "<Profil>-<Seerr>" (Mitteilungen zu Seerr) und "<Profil>-news" (Neuerungen der App), je als Kurzkennung ohne Adresse oder Name; dazu das Merkmal
-    // des Geraets "news-prepared" (`NotificationCenter.prepareNews`)
-    private val NAME = Regex("^(?:[0-9a-f]{12}-(?:[0-9a-f]{12}|news)|news-prepared)$")
+    // "<Profil>-<Seerr>" (Mitteilungen zu Seerr), "<Profil>-news" (Neuerungen der App) und "<Profil>-prefs" (Einstellungen der Mitteilungen, seit 1.2.70),
+    // je als Kurzkennung ohne Adresse oder Name; dazu das Merkmal des Geraets "news-prepared" (`NotificationCenter.prepareNews`)
+    private val NAME = Regex("^(?:[0-9a-f]{12}-(?:[0-9a-f]{12}|news|prefs)|news-prepared)$")
     private var cache: MutableMap<String, String>? = null
 
     @Synchronized private fun files(): MutableMap<String, String> = cache ?: LinkedHashMap<String, String>().also { map ->
@@ -159,10 +159,28 @@ class NotificationCenter(
     private fun newsName(profile: String) = prefixOf(profile) + "news"
     private val PREPARED = "news-prepared"
 
+    /**
+     * Die Einstellungen der Mitteilungen je Profil, unabhaengig vom Seerr-Server (Apple 116.6, `profilePreferences`): "<Profil>-prefs". Sie gelten fuer jede
+     * neue Verbindung (Seerr getrennt und neu verbunden, andere Adresse eingetragen), gehen mit dem Profil und ziehen mit ihm um. Bis 1.2.69 begann ein neuer
+     * Bestand mit dem Standard, "Mitteilungen des Systems" also wieder aus.
+     */
+    private fun prefsName(profile: String) = prefixOf(profile) + "prefs"
+
     private fun persist() {
         val k = key ?: return
         val s = store ?: return
         runCatching { io.write(k.name, s.serialize()) }
+        val text = Notifications.preferencesJson(s.preferences).toString()
+        if (runCatching { io.read(prefsName(k.profile)) }.getOrNull() != text) runCatching { io.write(prefsName(k.profile), text) }
+    }
+
+    /** Bestand eines Profils an einem Seerr; ist nichts Lesbares gespeichert, mit den Einstellungen des Profils. */
+    private fun openStore(profile: String, text: String?): Store {
+        val s = Store(text)
+        if (!s.fresh) return s
+        val kept = runCatching { io.read(prefsName(profile)) }.getOrNull() ?: return s
+        s.setPreferences(Notifications.readPreferences(runCatching { JellyJson.parseToJsonElement(kept) }.getOrNull()))
+        return s
     }
 
     private fun persistNews() {
@@ -240,7 +258,7 @@ class NotificationCenter(
             reset()
             titles.clear()
             key = name?.let { Key(p!!, seerr!!, it) }
-            store = key?.let { k -> Store(runCatching { io.read(k.name) }.getOrNull()) }
+            store = key?.let { k -> openStore(k.profile, runCatching { io.read(k.name) }.getOrNull()) }
             changed = true
         }
         if (p != newsProfile) {
@@ -269,8 +287,8 @@ class NotificationCenter(
     }
 
     /**
-     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen gehen mit), mit `seerr` nur das an diesem
-     * Seerr-Server (Seerr getrennt: die Neuerungen bleiben).
+     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen und Einstellungen gehen mit), mit `seerr` nur das an
+     * diesem Seerr-Server (Seerr getrennt: Neuerungen und Einstellungen des Profils bleiben fuer die naechste Verbindung).
      */
     fun forget(profile: String, seerr: String? = null) {
         val prefix = prefixOf(profile)
@@ -283,7 +301,7 @@ class NotificationCenter(
         val k = key
         if (k != null && k.profile == profile && (only == null || k.name == only)) {
             reset()
-            store = Store()
+            store = if (only != null) openStore(k.profile, null) else Store()
             changed = true
         }
         if (only == null && newsProfile == profile) {

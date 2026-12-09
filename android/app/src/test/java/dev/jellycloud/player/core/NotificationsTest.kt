@@ -366,7 +366,7 @@ class NotificationsTest {
         assertTrue(!s.center.active && s.center.state.value.items.isEmpty())
         s.center.activate("server|anna", "https://melden.seerr.test")
         assertEquals(listOf("seerr-1-available"), s.ids())
-        assertTrue("Namen der Ablage ohne Adresse und Kennung", s.io.names().all { Regex("^[0-9a-f]{12}-[0-9a-f]{12}$").matches(it) })
+        assertTrue("Namen der Ablage ohne Adresse und Kennung", s.io.names().all { Regex("^[0-9a-f]{12}-(?:[0-9a-f]{12}|prefs)$").matches(it) })
         s.center.forget("server|anna")
         assertEquals("das aktive Profil vergessen: sofort leer", emptyList<String>(), s.ids())
         s.center.activate(null, null)
@@ -390,7 +390,54 @@ class NotificationsTest {
         s.center.activate("neu|anna", "https://anderer.seerr.test")
         s.center.setPreferences(s.center.preferences.copy(system = true))
         s.center.forget("neu|anna", "https://melden.seerr.test")
-        assertEquals("nur der Bestand am getrennten Seerr ist weg", 1, s.io.names().size)
+        assertEquals("nur der Bestand am getrennten Seerr ist weg", 1, s.io.names().count { !it.endsWith("-prefs") })
+        assertTrue("die Einstellungen des Profils zogen mit und bleiben", s.io.names().any { it.endsWith("-prefs") })
+    }
+
+    /** Apple 116.6 (`Build116Tests.preferencesSurviveReconnect`): die Einstellungen gehoeren dem Profil, nicht dem Bestand an einem Seerr. */
+    @Test fun einstellungenJeProfil() = runTest {
+        val s = Setup()
+        s.center.setPreferences(s.center.preferences.copy(system = true, kinds = Kind.entries.toSet() - Kind.NEW_REQUEST))
+        val chosen = s.center.preferences
+        // Seerr getrennt (der Bestand an diesem Seerr geht) und wieder verbunden
+        s.center.forget("server|anna", "https://melden.seerr.test")
+        assertEquals("gleich nach dem Trennen", chosen, s.center.preferences)
+        s.center.activate("server|anna", null)
+        s.center.activate("server|anna", "https://melden.seerr.test")
+        assertEquals("neu verbunden: dieselbe Wahl, Mitteilungen des Systems bleiben an", chosen, s.center.preferences)
+        s.seerr.set(1, 1, 2)
+        s.sync(force = true) // der erste Abgleich legt den Bestand an diesem Seerr an
+        // Andere Adresse von Seerr: neuer Bestand, dieselbe Wahl
+        s.center.activate("server|anna", "https://anderer.seerr.test")
+        assertEquals(chosen, s.center.preferences)
+        // Ein anderes Profil hat seine eigene (den Standard)
+        s.center.activate("server|ben", "https://melden.seerr.test")
+        assertEquals(false, s.center.preferences.system)
+        // Ein Bestand, der schon besteht, behaelt seine eigene Wahl; ein neuer nimmt die zuletzt gewaehlte
+        s.center.activate("server|anna", "https://anderer.seerr.test")
+        s.center.setPreferences(s.center.preferences.copy(enabled = false))
+        s.center.activate("server|anna", "https://melden.seerr.test")
+        assertEquals("der gespeicherte Bestand dieses Seerr", true, s.center.preferences.enabled)
+        s.center.activate("server|anna", "https://dritter.seerr.test")
+        assertEquals("ein neuer Bestand nimmt die zuletzt gewaehlte", false, s.center.preferences.enabled)
+        // Profil entfernt: auch seine Einstellungen
+        s.center.forget("server|anna")
+        s.center.activate(null, null)
+        s.center.activate("server|anna", "https://melden.seerr.test")
+        assertEquals("nach dem Entfernen wieder der Standard", Notifications.Preferences(), s.center.preferences)
+        assertTrue(s.io.names().none { it.endsWith("-prefs") })
+    }
+
+    /** Apple 116.10 (`Build116Tests.openAppRefresh`): alle fuenf Minuten, die Inhalte jede Viertelstunde, nie unter dem Player, nie im Hintergrund. */
+    @Test fun abgleichBeiOffenerApp() {
+        assertEquals(5 * 60 * 1000L, Notifications.INTERVAL_MS)
+        assertEquals(15 * 60 * 1000L, Notifications.INTERVAL_MS * Notifications.CONTENT_EVERY)
+        assertFalse(Notifications.reloadsContent(1, playerOpen = false, active = true))
+        assertTrue(Notifications.reloadsContent(3, playerOpen = false, active = true))
+        assertTrue(Notifications.reloadsContent(6, playerOpen = false, active = true))
+        assertFalse(Notifications.reloadsContent(3, playerOpen = true, active = true))
+        assertFalse(Notifications.reloadsContent(6, playerOpen = false, active = false))
+        assertFalse(Notifications.reloadsContent(0, playerOpen = false, active = true))
     }
 
     @Test fun alleEntfernen() = runTest {
@@ -589,6 +636,11 @@ class NotificationsTest {
         files.remove("aaaaaaaaaaaa-bbbbbbbbbbbb")
         pool.submit {}.get()
         assertEquals(emptyList<String>(), NotificationFiles(dir, pool).names())
+        // Die Einstellungen je Profil (seit 1.2.70): "<Profil>-prefs", gelesen auch nach einem Neustart
+        files.write("aaaaaaaaaaaa-prefs", "{\"system\":true}")
+        files.write("aaaaaaaaaaaa-prefs2", "nein")
+        pool.submit {}.get()
+        assertEquals(listOf("aaaaaaaaaaaa-prefs"), NotificationFiles(dir, pool).names())
         dir.deleteRecursively()
     }
 

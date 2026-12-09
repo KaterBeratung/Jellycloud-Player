@@ -9,6 +9,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { server } = require('../mock-server');
+// Stand der App als Zahl wie in app-news.js (1.2.70 -> 1002070): ein neues Profil hat ihn schon gesehen (bis 1.2.69 stand hier fest 1.2.63)
+const BUILD = require('../../package.json').version.split('.').map(Number).reduce((n, x) => n * 1000 + x, 0);
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -93,7 +95,7 @@ module.exports = async (ctx) => {
   const A = ctx.config.data.activeServerId;
   check('Neues Profil: keine Kapsel "Neu: …"', !(await waitFor(CAP, 2000)));
   const fresh = readNews(A);
-  check('...sein Speicher nennt nur den Stand der App (1.2.63), keine Eintraege', fresh?.seenThrough === 1002063 && fresh.entries.length === 0, JSON.stringify(fresh));
+  check('...sein Speicher nennt nur den Stand der App, keine Eintraege', fresh?.seenThrough === BUILD && fresh.entries.length === 0, JSON.stringify(fresh));
   const items0 = await menuItems();
   const entry0 = items0.find((x) => x.lbl === 'Mitteilungen');
   check('Profilmenue: "Mitteilungen" auch ohne Seerr, ohne Zahl', !!entry0 && entry0.sub === '', JSON.stringify(items0));

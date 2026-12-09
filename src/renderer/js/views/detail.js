@@ -759,6 +759,10 @@ export function detailView({ id, query }) {
       for (const id of [changed, ...related]) refreshCards(id, [el]);
       if (page && [changed, ...related].some(page.concerns)) page.refresh();
     },
+    /** Die offenen Seiten laden still nach (actions.js contentChanged): Stand, "Abspielen" und Folgen an ihrem Platz. */
+    refreshContent() {
+      if (!destroyed) page?.refresh();
+    },
     destroy() {
       destroyed = true;
       trailerCtl?.destroy();

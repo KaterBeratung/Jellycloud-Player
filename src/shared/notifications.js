@@ -21,8 +21,15 @@
   const MIN_GAP_MS = 2 * 60 * 1000;
   /** Spielraum fuer Uhren, die voneinander abweichen: die Zeit des Abgleichs wird so viel frueher gemerkt. */
   const CLOCK_MARGIN_MS = 2 * 60 * 1000;
-  /** Bei offener App hoechstens so oft von selbst (die Oberflaeche stellt den Takt). */
-  const INTERVAL_MS = 15 * 60 * 1000;
+  /**
+   * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen alle fuenf Minuten (die Oberflaeche stellt den
+   * Takt; bis 1.2.69 alle 15), die Inhalte der offenen Seiten jeden dritten Takt (jede Viertelstunde), nie unter einem laufenden Player und nie im
+   * Hintergrund. Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart.
+   */
+  const INTERVAL_MS = 5 * 60 * 1000;
+  const CONTENT_EVERY = 3;
+  /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
+  const reloadsContent = (pass, { playerOpen = false, active = true } = {}) => Number.isInteger(pass) && pass > 0 && pass % CONTENT_EVERY === 0 && !playerOpen && !!active;
   /** Der Abgleich liest die neuesten Anfragen jeder Liste. */
   const TAKE = 50;
 
@@ -320,7 +327,8 @@
       raw = null;
     }
     const data = { items: [], snapshot: null, lastSync: null, preferences: defaultPreferences(), removed: [] };
-    if (isObject(raw)) {
+    const fresh = !isObject(raw);
+    if (!fresh) {
       data.items = (Array.isArray(raw.items) ? raw.items : []).map(readItem).filter(Boolean);
       const seen = new Set();
       data.items = data.items.filter((x) => !seen.has(x.id) && seen.add(x.id)).sort(newestFirst).slice(0, LIMIT);
@@ -330,6 +338,10 @@
       data.removed = Array.isArray(raw.removed) ? raw.removed.filter((x) => typeof x === 'string').slice(-REMOVED_LIMIT) : [];
     }
     return {
+      /** Neu angelegt (nichts Lesbares gespeichert): Seerr eben verbunden, unter anderer Adresse eingetragen oder die Datei unlesbar. */
+      get fresh() {
+        return fresh;
+      },
       get items() {
         return data.items;
       },
@@ -461,8 +473,25 @@
         return fallback;
       }
     };
+    /**
+     * Die Einstellungen der Mitteilungen je Profil, unabhaengig vom Seerr-Server (Apple 116.6, `profilePreferences`): "<Profil>-prefs". Sie gelten fuer jede
+     * neue Verbindung (Seerr getrennt und neu verbunden, andere Adresse eingetragen), gehen mit dem Profil und ziehen mit ihm um. Bis 1.2.69 begann ein
+     * neuer Bestand mit dem Standard, "Mitteilungen des Systems" also wieder aus.
+     */
+    const prefsName = (profile) => `${prefixOf(profile)}prefs`;
     const persist = () => {
-      if (key && store) safe(() => io.write(key.name, store.serialize()));
+      if (!key || !store) return;
+      safe(() => io.write(key.name, store.serialize()));
+      const text = JSON.stringify(store.preferences);
+      if (safe(() => io.read(prefsName(key.profile)), null) !== text) safe(() => io.write(prefsName(key.profile), text));
+    };
+    /** Bestand eines Profils an einem Seerr; ist nichts Lesbares gespeichert, mit den Einstellungen des Profils. */
+    const openStore = (profile, text) => {
+      const s = createStore(text);
+      if (!s.fresh) return s;
+      const kept = safe(() => io.read(prefsName(profile)), null);
+      if (kept !== null) s.setPreferences(safe(() => JSON.parse(kept), null));
+      return s;
     };
     const newsName = (profile) => `${prefixOf(profile)}news`;
     const persistNews = () => {
@@ -533,7 +562,7 @@
         reset();
         titles.clear();
         key = name ? { profile, seerr: String(next.seerr), name } : null;
-        store = key ? createStore(safe(() => io.read(key.name), null)) : null;
+        store = key ? openStore(profile, safe(() => io.read(key.name), null)) : null;
         changed = true;
       }
       if (profile !== newsProfile) {
@@ -559,8 +588,8 @@
     }
 
     /**
-     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen gehen mit), mit seerr nur das an diesem Seerr-Server
-     * (Seerr getrennt: die Neuerungen bleiben).
+     * Entfernt, was zu einem Profil gespeichert ist (Profil entfernt oder abgemeldet; seine Neuerungen und Einstellungen gehen mit), mit seerr nur das an diesem
+     * Seerr-Server (Seerr getrennt: Neuerungen und Einstellungen des Profils bleiben fuer die naechste Verbindung).
      */
     function forget(profile, seerr = null) {
       const prefix = prefixOf(profile);
@@ -570,7 +599,7 @@
       let changed = false;
       if (key && key.profile === String(profile) && (!only || key.name === only)) {
         reset();
-        store = createStore(null);
+        store = only ? openStore(key.profile, null) : createStore(null);
         changed = true;
       }
       if (!only && newsProfile === String(profile)) {
@@ -785,6 +814,8 @@
     MIN_GAP_MS,
     CLOCK_MARGIN_MS,
     INTERVAL_MS,
+    CONTENT_EVERY,
+    reloadsContent,
     TAKE,
     detect,
     notificationOf,

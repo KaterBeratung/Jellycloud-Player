@@ -353,7 +353,7 @@ test('Profilwechsel: das andere Profil sieht nichts; zurück ist alles wieder da
   assert.ok(!center.active && center.list().items.length === 0);
   center.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
   assert.deepEqual(ids(center), ['seerr-1-available']);
-  assert.ok(io.names().every((n) => /^[0-9a-f]{12}-[0-9a-f]{12}$/.test(n)), 'Namen der Ablage ohne Adresse und Kennung im Klartext');
+  assert.ok(io.names().every((n) => /^[0-9a-f]{12}-(?:[0-9a-f]{12}|prefs)$/.test(n)), 'Namen der Ablage ohne Adresse und Kennung im Klartext');
   center.forget('server|anna');
   assert.deepEqual(ids(center), [], 'das aktive Profil vergessen: sofort leer');
   center.activate(null);
@@ -377,7 +377,76 @@ test('Neue Kennung des Profils (andere Adresse des Servers): der Bestand zieht m
   center.activate({ profile: 'neu|anna', seerr: 'https://anderer.seerr.test' });
   center.setPreferences({ system: true }); // legt den zweiten Bestand an
   center.forget('neu|anna', 'https://melden.seerr.test');
-  assert.equal(io.names().length, 1, 'nur der Bestand am getrennten Seerr ist weg');
+  assert.equal(io.names().filter((n) => !n.endsWith('-prefs')).length, 1, 'nur der Bestand am getrennten Seerr ist weg');
+  assert.ok(io.names().includes(`${hash('neu|anna')}-prefs`), 'die Einstellungen des Profils zogen mit und bleiben');
+});
+
+test('Einstellungen je Profil (Apple 116.6): Seerr getrennt und neu verbunden oder unter anderer Adresse gilt die Wahl weiter; mit dem Profil gehen sie', async () => {
+  const { center, seerr, io } = setup();
+  center.setPreferences({ system: true, kinds: N.KINDS.filter((k) => k !== 'newRequest') });
+  const chosen = center.preferences;
+  // Seerr getrennt (der Bestand an diesem Seerr geht) und wieder verbunden
+  center.forget('server|anna', 'https://melden.seerr.test');
+  assert.deepEqual(center.preferences, chosen, 'gleich nach dem Trennen');
+  center.activate({ profile: 'server|anna', seerr: null });
+  center.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+  assert.deepEqual(center.preferences, chosen, 'neu verbunden: dieselbe Wahl, „Mitteilungen des Systems“ bleibt an');
+  seerr.set(1, 1, 2);
+  await center.sync({ seerr, user, force: true }); // der erste Abgleich legt den Bestand an diesem Seerr an
+  // Andere Adresse von Seerr: neuer Bestand, dieselbe Wahl
+  center.activate({ profile: 'server|anna', seerr: 'https://anderer.seerr.test' });
+  assert.deepEqual(center.preferences, chosen);
+  // Ein anderes Profil hat seine eigene (den Standard)
+  center.activate({ profile: 'server|ben', seerr: 'https://melden.seerr.test' });
+  assert.equal(center.preferences.system, false);
+  // Ein Bestand, der schon besteht, behaelt seine eigene Wahl
+  center.activate({ profile: 'server|anna', seerr: 'https://anderer.seerr.test' });
+  center.setPreferences({ enabled: false });
+  center.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+  assert.equal(center.preferences.enabled, true, 'der gespeicherte Bestand dieses Seerr');
+  center.activate({ profile: 'server|anna', seerr: 'https://dritter.seerr.test' });
+  assert.equal(center.preferences.enabled, false, 'ein neuer Bestand nimmt die zuletzt gewählte');
+  // Profil entfernt: auch seine Einstellungen
+  center.forget('server|anna');
+  center.activate(null);
+  center.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+  assert.deepEqual(center.preferences, N.createStore(null).preferences, 'nach dem Entfernen wieder der Standard');
+  assert.ok(!io.names().includes(`${hash('server|anna')}-prefs`));
+});
+
+test('Windows: die Einstellungen je Profil liegen als "<Profil>-prefs" im Datenordner und gelten nach einem Neustart', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { notifyIo } = require('../src/main/config');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-prefs-'));
+  try {
+    const io = notifyIo(dir);
+    const first = N.createCenter({ io, hash });
+    first.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+    first.setPreferences({ system: true });
+    first.forget('server|anna', 'https://melden.seerr.test');
+    assert.deepEqual(io.names(), [`${hash('server|anna')}-prefs`]);
+    io.write(`${hash('server|anna')}-prefs2`, 'x');
+    assert.equal(io.read(`${hash('server|anna')}-prefs2`), null, 'andere Namen nie');
+    const restarted = N.createCenter({ io, hash });
+    restarted.activate({ profile: 'server|anna', seerr: 'https://neu.seerr.test' });
+    assert.equal(restarted.preferences.system, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Abgleich bei offener App (Apple 116.10): alle fünf Minuten, die Inhalte jede Viertelstunde, nie unter dem Player und nie im Hintergrund', () => {
+  assert.equal(N.INTERVAL_MS, 5 * 60 * 1000);
+  assert.equal(N.INTERVAL_MS * N.CONTENT_EVERY, 15 * 60 * 1000);
+  assert.equal(N.reloadsContent(1), false);
+  assert.equal(N.reloadsContent(2), false);
+  assert.equal(N.reloadsContent(3), true);
+  assert.equal(N.reloadsContent(6), true);
+  assert.equal(N.reloadsContent(3, { playerOpen: true }), false);
+  assert.equal(N.reloadsContent(6, { active: false }), false);
+  assert.equal(N.reloadsContent(0), false);
 });
 
 test('Alle entfernen: die Liste ist leer, nichts kommt wieder; ohne Einträge geschieht nichts', async () => {

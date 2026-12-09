@@ -19,6 +19,7 @@ import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.Libraries
 import dev.jellycloud.player.ui.library.LibraryStore
 import kotlinx.coroutines.runBlocking
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -151,5 +152,48 @@ class LibraryTest {
         store.change(store.query.copy(filter = Libraries.Filter.FAVORITES))
         store.reload(c)
         assertTrue(store.items.all { it.userData?.isFavorite == true })
+    }
+
+    private fun debug(path: String) =
+        okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url(mock.trimEnd('/') + path).post("".toRequestBody()).build()).execute().close()
+
+    /**
+     * Apple 116.10 (`reload(keepLoaded:)`): Aktualisieren liest so viele Titel neu, wie schon da sind, statt auf die erste Seite zurueckzufallen
+     * (bis 1.2.69 sprang das Raster so nach oben); danach geht das Nachladen ohne Doppelte weiter. Mit Buchstabe ebenso, ueber die Kennungen in Bloecken.
+     */
+    @Test fun aktualisierenBehaeltDieGeladenenTitel() = runBlocking {
+        debug("/__debug/movies?count=150")
+        try {
+            val probe = JellyfinClient.probe(mock)
+            val c0 = JellyfinClient(probe.url, deviceId = "lib-test")
+            val auth = c0.authenticateByName("demo", "demo")
+            val c = c0.withSession(auth.accessToken, auth.user.id)
+            val movies = Libraries.own(c.getViews(), Libraries.Tab.MOVIES).first()
+            val store = LibraryStore(Libraries.Query(movies.id, Libraries.includeTypes(movies.collectionType)))
+            store.reload(c)
+            store.loadMore(c)
+            assertEquals("zwei Seiten", 2 * LibraryStore.PAGE, store.items.size)
+            val before = store.items.map { it.id }
+            store.reload(c, keep = store.loaded)
+            assertEquals("so viele wie vorher, dieselben", before, store.items.map { it.id })
+            store.reload(c)
+            assertEquals("ohne keep: nur die erste Seite", LibraryStore.PAGE, store.items.size)
+            store.reload(c, keep = 2 * LibraryStore.PAGE)
+            store.loadMore(c)
+            assertEquals("weiter ohne Doppelte", store.items.size, store.items.distinctBy { it.id }.size)
+            assertTrue(store.items.size > 2 * LibraryStore.PAGE)
+
+            store.change(store.query.copy(letter = "T"))
+            store.reload(c)
+            store.loadMore(c)
+            val letter = store.items.map { it.id }
+            assertTrue("mit Buchstabe mehr als eine Seite: ${letter.size}", letter.size > LibraryStore.PAGE)
+            store.invalidateCatalogs()
+            store.reload(c, keep = store.loaded)
+            assertEquals("mit Buchstabe dieselben, in der Reihenfolge des Katalogs", letter, store.items.map { it.id })
+            assertTrue(store.items.all { it.name.orEmpty().startsWith("T") })
+        } finally {
+            debug("/__debug/movies?count=0")
+        }
     }
 }

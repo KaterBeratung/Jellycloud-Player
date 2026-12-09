@@ -85,6 +85,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   // Hinweis eines gescheiterten Ladens: bis "Erneut versuchen" (oder eine neue Auswahl) laedt nichts von selbst nach. Sonst meldete sich der Beobachter am Listenende
   // gleich danach, lud ungefragt erneut und raeumte den Hinweis wieder weg (oder versuchte es beim Scrollen immer wieder).
   let loadError = null;
+  // Was jede Karte im Raster zeigt (Kennung -> Eintrag als Text): beim stillen Nachladen bleiben unveraenderte Karten, wie sie sind (refreshQuietly)
+  let shown = new Map();
 
   const onPlay = (item) => playSeries(item); // Serie: die naechste Folge (actions.js), sonst der Titel an seiner Stelle
 
@@ -115,6 +117,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       total = Infinity;
       loadError = null;
       letterIds = null;
+      shown = new Map();
       swap.begin();
     }
     if (start >= total) return;
@@ -157,6 +160,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (items.length) {
         const chunk = h('div', { class: 'grid-chunk' });
         items.forEach((it, i) => chunk.append(card(it, { index: i, onPlay: isFolder(it) ? undefined : onPlay })));
+        items.forEach((it) => shown.set(it.Id, JSON.stringify(it)));
         grid.append(chunk);
       }
       start += items.length;
@@ -185,6 +189,76 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
     } finally {
       if (gen === generation) loading = false; // eine veraltete Anfrage darf die laufende der neuen Auswahl nicht freigeben
+    }
+  }
+
+  /**
+   * Still nachladen (Apple 116.10, `reload(keepLoaded:)`; bei offener App jede Viertelstunde, actions.js contentChanged): so viele Titel, wie schon da sind, in
+   * einer Anfrage, und das Raster an seinem Platz ersetzen. Kein Sprung an den Anfang, keine Platzhalter; unveraenderte Karten bleiben, wie sie sind (kein
+   * Flackern), der Fokus bleibt auf seinem Titel. Laeuft gerade ein Laden, steht ein Fehler da oder ist noch nichts geladen, geschieht nichts; ein Fehler
+   * dabei laesst alles stehen.
+   */
+  async function refreshQuietly() {
+    if (destroyed || !parent || loading || loadError || !start) return;
+    loading = true;
+    const gen = generation;
+    // Neue oder verschwundene Titel aendern auch die Buchstaben: die Kataloge ("A–Z") entstehen beim naechsten Bedarf neu
+    catalogs = new Map();
+    try {
+      let items;
+      if (prefs.letter) {
+        // Die Titel des Buchstabens koennen sich geaendert haben: aus dem neuen Katalog so viele Kennungen wie bisher gelesen
+        const ids = (await catalogFor(prefs)).ids(prefs.letter);
+        if (gen !== generation || destroyed) return;
+        const wanted = ids.slice(0, Math.max(start, PAGE));
+        // Je Anfrage hoechstens eine Seite Kennungen: die Adresse bleibt kurz, auch wenn schon viele Titel gelesen sind
+        const blocks = [];
+        for (let i = 0; i < wanted.length; i += PAGE) blocks.push(wanted.slice(i, i + PAGE));
+        const answers = await Promise.all(blocks.map((b) => api.getItems({ ids: b.join(',') })));
+        if (gen !== generation || destroyed) return;
+        const at = new Map(wanted.map((x, i) => [x, i]));
+        items = answers.flatMap((r) => r.Items ?? []).filter((it) => at.has(it.Id)).sort((a, b) => at.get(a.Id) - at.get(b.Id));
+        letterIds = ids;
+        start = wanted.length;
+        total = ids.length;
+      } else {
+        const r = await api.getItems({ ...listQuery(id, base, prefs), startIndex: 0, limit: Math.max(start, PAGE) });
+        if (gen !== generation || destroyed) return;
+        items = r.Items ?? [];
+        start = items.length;
+        total = r.TotalRecordCount ?? items.length;
+      }
+      const focusedId = grid.contains(document.activeElement) ? document.activeElement.closest('.card')?.dataset.itemId : null;
+      const old = new Map([...grid.querySelectorAll('.card[data-item-id]')].map((c) => [c.dataset.itemId, c]));
+      const next = new Map();
+      const chunks = [];
+      for (let i = 0; i < items.length; i += PAGE) {
+        const chunk = h('div', { class: 'grid-chunk' });
+        items.slice(i, i + PAGE).forEach((it, j) => {
+          const text = JSON.stringify(it);
+          const kept = old.get(it.Id);
+          let c = kept && shown.get(it.Id) === text ? kept : null;
+          if (c) old.delete(it.Id);
+          else {
+            c = card(it, { index: j, onPlay: isFolder(it) ? undefined : onPlay });
+            c.classList.add('settled'); // ohne Einblenden: nichts flackert
+          }
+          next.set(it.Id, text);
+          chunk.append(c);
+        });
+        chunks.push(chunk);
+      }
+      shown = next;
+      grid.replaceChildren(...chunks);
+      if (!items.length) grid.append(pageStatus({ symbol: 'film', title: t('lib.emptyTitle'), text: t('lib.emptyText') }));
+      countEl.textContent = t('lib.count', { n: total });
+      if (focusedId) grid.querySelector(`.card[data-item-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+      if (start >= total) observer?.disconnect();
+      else rearm();
+    } catch (e) {
+      if (e?.status === 401 && gen === generation && !destroyed) document.dispatchEvent(new CustomEvent('session-expired'));
+    } finally {
+      if (gen === generation) loading = false;
     }
   }
 
@@ -410,6 +484,10 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
 
   return {
     el,
+    /** Die offenen Seiten laden still nach (actions.js contentChanged): das Raster an seinem Platz. */
+    refreshContent() {
+      refreshQuietly();
+    },
     destroy() {
       destroyed = true;
       observer?.disconnect();

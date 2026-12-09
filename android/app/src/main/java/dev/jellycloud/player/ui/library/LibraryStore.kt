@@ -71,6 +71,9 @@ class LibraryStore(initial: Libraries.Query) {
 
     val canLoadMore: Boolean get() = hasLoaded && error == null && !swapping && (letterIds?.let { consumed < it.size } ?: (items.size < total))
 
+    /** Wie viele Titel schon gelesen sind (mit Buchstaben die Kennungen des Katalogs, auch verschwundene): so viele laedt das Aktualisieren neu. */
+    val loaded: Int get() = if (letterIds != null) consumed else items.size
+
     /** Eine andere Auswahl: gilt sofort (eine laufende aeltere Antwort wird verworfen); das bisherige Ergebnis bleibt bis zur neuen Antwort stehen. */
     fun change(next: Libraries.Query) {
         if (next == query) return
@@ -80,16 +83,20 @@ class LibraryStore(initial: Libraries.Query) {
         error = null
     }
 
-    /** Erste Seite (neu) laden. Wirft nur bei 401. */
-    suspend fun reload(client: JellyfinClient) {
+    /**
+     * Erste Seite (neu) laden. `keep`: so viele Titel, wie schon zu sehen sind (Aktualisieren, Apple `reload(keepLoaded:)`, 116.10): das Raster bleibt an
+     * seiner Stelle, statt auf die erste Seite zurueckzufallen (bis 1.2.69 sprang es nach oben). Wirft nur bei 401.
+     */
+    suspend fun reload(client: JellyfinClient, keep: Int = 0) {
         val mine = ++generation
         isLoading = true
         error = null
+        val count = maxOf(keep, PAGE)
         try {
             val q = query
             val letter = q.letter
             if (letter == null) {
-                val page = client.getItems(q.params(0, PAGE))
+                val page = client.getItems(q.params(0, count))
                 if (mine != generation) return
                 letterIds = null
                 consumed = 0
@@ -109,7 +116,7 @@ class LibraryStore(initial: Libraries.Query) {
                 if (kept != q) { change(kept); return }
             }
             val ids = catalog.ids(letter)
-            val first = ids.take(PAGE)
+            val first = ids.take(count)
             val page = itemsFor(client, first)
             if (mine != generation) return
             letterIds = ids
@@ -158,10 +165,14 @@ class LibraryStore(initial: Libraries.Query) {
         }
     }
 
-    /** Titel zu Kennungen des Katalogs, in dessen Reihenfolge (der Server liefert sie in seiner eigenen); verschwundene fehlen einfach. */
+    /**
+     * Titel zu Kennungen des Katalogs, in dessen Reihenfolge (der Server liefert sie in seiner eigenen); verschwundene fehlen einfach. Je Anfrage hoechstens
+     * eine Seite Kennungen (die Adresse bleibt kurz, auch wenn das Aktualisieren viele Titel neu liest).
+     */
     private suspend fun itemsFor(client: JellyfinClient, ids: List<String>): List<BaseItem> {
         if (ids.isEmpty()) return emptyList()
-        val byId = client.getItems(mapOf("ids" to ids.joinToString(","))).items.associateBy { it.id }
+        val byId = HashMap<String, BaseItem>()
+        for (block in ids.chunked(PAGE)) client.getItems(mapOf("ids" to block.joinToString(","))).items.forEach { byId[it.id] = it }
         return ids.mapNotNull { byId[it] }
     }
 

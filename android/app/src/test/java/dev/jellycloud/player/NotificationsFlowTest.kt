@@ -14,6 +14,8 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.app.SystemNotifications
+import dev.jellycloud.player.core.Notifications
+import dev.jellycloud.player.core.SeerrState
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -170,5 +172,35 @@ class NotificationsFlowTest {
         waitText("Keine Mitteilungen")
         assertTrue(model().notifications.state.value.items.isEmpty())
         assertTrue(gone("Anfrage genehmigt"))
+    }
+
+    /**
+     * Apple 116.7: "verfügbar" fuehrt zum Titel der Mediathek, auch wenn ihn die TMDB-Nummer dort nicht findet (der Film der Mediathek hat keine): dann
+     * ueber die Angaben von Seerr (hier Name und Jahr). Nennt Seerr den Titel nicht vorhanden, bleibt es bei seiner Seite bei Seerr.
+     */
+    @Test fun verfuegbarFuehrtOhneTmdbNummerZurMediathek() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        // "Neon Harbor" (2022) liegt in der Mediathek ohne TMDB-Nummer; Seerr fuehrt denselben Film unter 90001
+        fun open(state: SeerrState.State) {
+            val profile = Notifications.profileKey(model().account.value!!.id)
+            screen.runOnUiThread { model().openNotification(Notifications.Target("seerr-1-available", "movie", 90001, "Neon Harbor", profile, state)) }
+            screen.mainClock.advanceTimeBy(800)
+            screen.waitForIdle()
+        }
+        debug("/__debug/media?tmdb=90001&status=5&title=Neon%20Harbor&year=2022")
+        open(SeerrState.State.AVAILABLE)
+        waitText("A tense, beautifully shot story") // die Beschreibung der Mediathek
+        assertTrue("nicht die Seite bei Seerr", gone("Ein Titel aus den gestellten Anfragen."))
+        shot("mitteilung-verfuegbar-mediathek")
+        back()
+        // Seerr nennt ihn nicht (mehr) vorhanden: die Seite bei Seerr, auch wenn die Mitteilung "verfügbar" sagt
+        debug("/__debug/media?tmdb=90001&status=2")
+        open(SeerrState.State.AVAILABLE)
+        waitText("Ein Titel aus den gestellten Anfragen.")
+        assertTrue(gone("A tense, beautifully shot story"))
     }
 }

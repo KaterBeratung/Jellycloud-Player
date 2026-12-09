@@ -1,14 +1,14 @@
 import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state, updateSettings } from '../state.js';
-import { api, mapImage, itemHref } from '../api.js';
+import { mapImage, itemHref } from '../api.js';
 import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, closeMenu, paintPlayButton, pageStatus, showPageStatus, row, toast } from '../ui.js';
 import { seerrTitleTag } from '../tags.js';
 import { invalidate } from '../router.js';
 import { playItem, resolveSeriesTarget } from '../actions.js';
 import { createTrailer } from '../trailer.js';
 import { seerrState, runSeerrCheck } from '../connection.js';
-import { takeKnownTitle } from '../seerr-open.js';
+import { findInLibrary, takeKnownTitle } from '../seerr-open.js';
 import { requestCard } from './request-card.js';
 import { chooseSeasons } from './season-chooser.js';
 import { castRow } from './cast-row.js';
@@ -356,23 +356,8 @@ export function seerrTitleView({ type, id }) {
     if (!destroyed) paintActions();
   }
 
-  /** Ein Weg des Abgleichs (library-match.js) als Anfrage an den Server; was zurueckkommt, prueft Match.pick am Eintrag nach. */
-  async function lookUp(step) {
-    const kind = movie ? 'Movie' : 'Series';
-    const fields = ['ProviderIds', 'ProductionYear', 'RunTimeTicks', 'Overview', 'Genres', 'ImageBlurHashes', 'PrimaryImageAspectRatio'];
-    if (step.by === 'jellyfinId') return api.getItem(step.id).catch(() => null);
-    const query = step.by === 'provider' ? { anyProviderIdEquals: `${step.name}.${step.value}`, limit: 5 } : { searchTerm: step.title, limit: 20 };
-    const res = await api.getItems({ ...query, includeItemTypes: kind, recursive: true, fields }).catch(() => null);
-    return res?.Items ?? [];
-  }
-  async function tryWays(steps) {
-    for (const step of steps) {
-      const found = Match.pick(step, await lookUp(step), { movie, tmdbId });
-      if (destroyed) return null;
-      if (found) return { found, step };
-    }
-    return null;
-  }
+  /** Die Wege des Abgleichs (library-match.js) der Reihe nach; gemeinsam mit dem Oeffnen von Karten und Mitteilungen (seerr-open.js). */
+  const tryWays = (steps) => findInLibrary(steps, { movie, tmdbId, stale: () => destroyed });
 
   /** Den Titel uebernehmen und was "Abspielen" startet (Serie: die naechste Folge). */
   async function adopt(item) {

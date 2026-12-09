@@ -160,9 +160,12 @@ private fun LibraryGrid(
     }
     LaunchedEffect(c, refresh, store.query) {
         val key = "${c.userId}|$refresh|${store.query}"
-        if (store.loadedRefresh != null && store.loadedRefresh != refresh) store.invalidateCatalogs()
+        val refreshed = store.loadedRefresh != null && store.loadedRefresh != refresh
+        if (refreshed) store.invalidateCatalogs()
         store.loadedRefresh = refresh
-        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.reload(c) } }
+        // Aktualisieren (Ziehen, bei offener App jede Viertelstunde, Apple 116.10) liest so viele Titel neu, wie schon da sind: das Raster bleibt, wo es ist
+        val keep = if (refreshed && store.shownQuery == store.query) store.loaded else 0
+        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.reload(c, keep) } }
         pulling = false
     }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }

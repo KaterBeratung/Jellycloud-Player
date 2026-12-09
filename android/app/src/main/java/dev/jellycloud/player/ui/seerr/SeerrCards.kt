@@ -14,8 +14,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.Artwork
+import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.LibraryMatch
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.PersonRules
 import dev.jellycloud.player.core.SeerrClient
@@ -59,9 +61,9 @@ fun creditDetail(r: SeerrResult): String = listOfNotNull(r.year?.toString(), Per
     .joinToString(" · ")
 
 /**
- * Oeffnet einen Seerr-Titel (Vorlage: SeerrTitleOpening.swift): liegt er (auch teilweise) in der Mediathek, seine Detailseite dort (Abgleich nur ueber
- * die TMDB-Nummer); sonst seine Seite bei Seerr. Ein Oeffnen zur Zeit: ein weiteres Antippen ersetzt das laufende; ist man inzwischen anderswo, bleibt
- * es ohne Wirkung.
+ * Oeffnet einen Seerr-Titel (Vorlage: SeerrTitleOpening.swift): liegt er (auch teilweise) in der Mediathek, seine Detailseite dort; sonst seine Seite bei
+ * Seerr. Gesucht wird zuerst ueber die TMDB-Nummer; fand sie nichts, ueber die uebrigen Wege wie "Zur Serie" der Seerr-Seite (`thorough`). Ein Oeffnen zur
+ * Zeit: ein weiteres Antippen ersetzt das laufende; ist man inzwischen anderswo, bleibt es ohne Wirkung.
  */
 class SeerrOpening(private val scope: CoroutineScope) {
     private var job: Job? = null
@@ -73,7 +75,9 @@ class SeerrOpening(private val scope: CoroutineScope) {
         job = scope.launch {
             val client = model.client.value
             val item = if (SeerrState.isPresent(r.status) && client != null) {
-                try { client.itemByTmdb(r.id, r.isMovie) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
+                try {
+                    client.itemByTmdb(r.id, r.isMovie) ?: thorough(r, model)
+                } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
                     if (e.isUnauthorized) model.sessionExpired(client)
                     null
                 }
@@ -81,5 +85,20 @@ class SeerrOpening(private val scope: CoroutineScope) {
             if (nav.tab != tab || nav.stack().size != depth) return@launch
             if (item != null) nav.push(Page.Detail(item.id, item.cardTitle)) else nav.push(Page.SeerrTitle(r.mediaType, r.id, r.title))
         }
+    }
+
+    /**
+     * Die uebrigen Wege zum Eintrag der Mediathek (Kennung von Seerr, TVDB, IMDb, Name und Jahr; `LibraryMatch.remaining`), wenn die TMDB-Nummer nichts fand
+     * und Seerr den Titel auch in seinen Einzelheiten vorhanden nennt (Apple 116.7, `thoroughLibraryItem`). Jellyfin fuehrt Serien oft nur mit TVDB-Nummer:
+     * bis 1.2.69 ging dann die Seite bei Seerr auf, auch ueber die Mitteilung "verfügbar". Ohne Seerr oder bei einem Fehler dort: null (dann die Seerr-Seite).
+     */
+    private suspend fun thorough(r: SeerrResult, model: AppModel): BaseItem? {
+        val client = model.client.value ?: return null
+        val seerr = model.seerr.client.value ?: return null
+        val details = try { seerr.details(r.mediaType, r.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
+        if (!SeerrState.isPresent(details.status)) return null
+        val steps = LibraryMatch.remaining(r.id, details.title, details.year, details.library)
+        if (steps.isEmpty()) return null
+        return client.libraryItem(steps, r.isMovie, r.id)?.first
     }
 }

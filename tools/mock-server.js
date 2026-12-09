@@ -318,6 +318,13 @@ function addMovies(n) {
   for (let k = 0; k < n; k++) addMovie([`Testfilm ${String(k).padStart(5, '0')}`, 1980 + (k % 45), [genres[k % 6], genres[(k + 2) % 6]], ['hd', '4k-hdr', '4k-dv'][k % 3]], base + k);
 }
 
+/** Genau n weitere Filme ("Testfilm …", aelter als alle anderen); 0 nimmt sie wieder weg (POST /__debug/movies?count=<n>, auch reset?all=1). */
+function setExtraMovies(n) {
+  for (const [id, it] of [...items]) if (it.Type === 'Movie' && it.Name.startsWith('Testfilm ')) items.delete(id);
+  children.set(MOVIES_VIEW.Id, (children.get(MOVIES_VIEW.Id) ?? []).filter((id) => items.has(id)));
+  addMovies(n);
+}
+
 SERIES_DATA.forEach(([name, year, genres, seasons, eps], si) => {
   const s = baseDto(name, year, genres, 'series');
   Object.assign(s, { Type: 'Series', Status: si % 2 ? 'Ended' : 'Continuing', DateCreated: new Date(Date.now() - si * 2 * 864e5).toISOString(), ParentId: SHOWS_VIEW.Id, RunTimeTicks: 2700 * TICKS });
@@ -579,6 +586,7 @@ const SEERR = {
   old: !!process.env.MOCK_SEERR_OLD, // aelteres Seerr: /discover/trending uebergeht mediaType und timeWindow und liefert gemischt
   identity: null, // Jellyfin-Kennung, die /auth/me nennt (POST /__debug/identity?jellyfin=...); null: die des Testbenutzers
   media: new Map(), // gestellter Stand eines Titels ("movie:<tmdb>" -> Stand), geht allem vor (POST /__debug/media?tmdb=&status=&type=)
+  named: new Map(), // gestellter Name und Jahr eines Titels der Anfragen ("movie:<tmdb>" -> { title, year }; POST /__debug/media?...&title=&year=)
   requestDelay: 0, // ms, Antwortzeit der Liste der Anfragen (POST /__debug/delay?requests=<s>|hold)
   quota: { movie: { limit: 0, days: 7, used: 0 }, tv: { limit: 0, days: 7, used: 0 } }, // Kontingent (limit 0 = unbegrenzt), GET /user/<id>/quota
   counters: { apiRequests: 0, listRequests: 0, tmdbRequests: 0, sessionRequests: 0, logouts: 0, trendRequests: 0 },
@@ -793,6 +801,7 @@ function resetSeerr() {
   SEERR.requests.length = 0;
   SEERR.statuses = new Map(SEERR_INITIAL.statuses);
   SEERR.media.clear();
+  SEERR.named.clear();
   SEERR.mode = 'ok';
   SEERR.qc = 'ok';
   SEERR.watchlist = [];
@@ -861,6 +870,8 @@ function seerrDebug(p, q) {
     const key = `${q.get('type') === 'tv' ? 'tv' : 'movie'}:${int('tmdb')}`;
     if (int('status') != null) SEERR.media.set(key, int('status'));
     else SEERR.media.delete(key);
+    // Name und Jahr eines Titels der Anfragen (90001 und folgende) bei Seerr, etwa wie ein Titel der Mediathek ohne TMDB-Nummer (gruendliche Suche beim Oeffnen)
+    if (q.get('title')) SEERR.named.set(key, { title: q.get('title').slice(0, 200), year: int('year') });
     return [200, { media: Object.fromEntries(SEERR.media) }];
   }
   return null;
@@ -998,7 +1009,8 @@ async function handleSeerr(req, res, p, q, method) {
   const dm = /^\/(movie|tv)\/(\d+)$/.exec(sub);
   if (dm && method === 'GET') {
     // Titel der Anfragen, die /__debug/requests anlegt (TMDB 90001 und folgende): ein erfundener Eintrag mit Namen und Jahr
-    const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: '2025-05-01', overview: 'Ein Titel aus den gestellten Anfragen.', ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
+    const named = SEERR.named.get(`${dm[1]}:${dm[2]}`);
+    const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: named?.title ?? `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: `${named?.year ?? 2025}-05-01`, overview: 'Ein Titel aus den gestellten Anfragen.', ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
     const entry = SEERR.catalog.find((r) => r.mediaType === dm[1] && String(r.id) === dm[2]) ?? SEERR.trending.find((r) => r.mediaType === dm[1] && String(r.id) === dm[2]) ?? made;
     if (!entry) return json(404, { message: 'Not found' });
     if (entry.id === 9999) return json(500, { message: 'Mock: Details nicht verfuegbar' });
@@ -1294,9 +1306,15 @@ function debugControl(p, q) {
       state.variants = !!process.env.MOCK_VARIANTS;
       state.remote.length = 0;
       setPngLogo(false);
+      setExtraMovies(0);
     }
     if (q.get('seerr')) resetSeerr();
     return [200, { ok: true }];
+  }
+  if (p === '/__debug/movies') {
+    const n = Math.max(0, Math.min(5000, Number(q.get('count')) || 0));
+    setExtraMovies(n);
+    return [200, { movies: [...items.values()].filter((i) => i.Type === 'Movie').length }];
   }
   if (p === '/__debug/delay') {
     try {

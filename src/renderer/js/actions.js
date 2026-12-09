@@ -102,6 +102,14 @@ export function itemStateChanged(id, related = []) {
   return Promise.all([id, ...others].map((x) => refreshCards(x, plain)));
 }
 
+/**
+ * Die offenen Seiten laden still nach (Apple 116.10, bei offener App jede Viertelstunde; app.js): jede lebende Ansicht mit refreshContent() fuer sich, an ihrem
+ * Platz (kein Sprung an den Anfang, keine Platzhalter). Startseite, Detailseite und Mediathek; die uebrigen bleiben, bis man sie wieder oeffnet.
+ */
+export function contentChanged() {
+  for (const view of liveViews()) if (typeof view.refreshContent === 'function') view.refreshContent();
+}
+
 // ---------- Kontextmenue einer Karte ----------
 
 const PLAYABLE = new Set(['Movie', 'Episode', 'Video', 'MusicVideo']);

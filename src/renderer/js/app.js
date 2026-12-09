@@ -30,7 +30,7 @@ import { runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
 import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
 import { nowPlayingButton } from './now-playing.js';
-import { itemStateChanged } from './actions.js';
+import { contentChanged, itemStateChanged } from './actions.js';
 import { installPendingBadge } from './pending-requests.js';
 import { notificationsView } from './views/notifications.js';
 import { openSeerrTitle } from './seerr-open.js';
@@ -525,6 +525,18 @@ document.addEventListener('visibilitychange', announceUpdate);
 
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
+
+// Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen gleichen alle fuenf Minuten ab (notices.js,
+// pending-requests.js), die offenen Seiten laden jeden dritten Takt still nach, nie unter dem Player und nie mit verdecktem Fenster. Bis 1.2.69 kam Neues
+// der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
+let openPass = 0;
+setInterval(() => {
+  if (!state.loggedIn || !$('#view')) return;
+  openPass += 1;
+  const html = document.documentElement;
+  const playerOpen = html.classList.contains('playing') || html.classList.contains('is-starting');
+  if (window.JCNotifications.reloadsContent(openPass, { playerOpen, active: document.visibilityState === 'visible' })) contentChanged();
+}, window.JCNotifications.INTERVAL_MS);
 
 /**
  * Nach der Wiedergabe zeigen die Seiten den neuen Stand (Fortschritt, Weiterschauen, "Fortsetzen") an ihrem Platz, wie nach "Gesehen" im Kontextmenue

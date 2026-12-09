@@ -290,8 +290,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 if (seerr.isConnected) launch { syncNotifications() }
             }
         }
-        // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen und Zahl am Reiter). Solange die App zu sehen ist,
-        // alle 15 Minuten von selbst; im Hintergrund nie (Entscheidung A13)
+        // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen und Zahl am Reiter). Solange die App zu sehen ist, alle fuenf
+        // Minuten von selbst (bis 1.2.69 alle 15) und jeden dritten Takt still die offenen Seiten (Apple 116.10, `Notifications.reloadsContent`: nie unter dem
+        // Player); im Hintergrund nie (Entscheidung A13)
         viewModelScope.launch { AppVisibility.returns.drop(1).collect { checkAddress(); seerr.check(quiet = true) } }
         // Zweite Adresse: bei jedem Wechsel des Netzes pruefen, unter welcher Adresse Jellyfin und Seerr jetzt antworten (Apple networkChanged)
         viewModelScope.launch {
@@ -302,10 +303,15 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         viewModelScope.launch {
             AppVisibility.visible.collectLatest { visible ->
+                var pass = 0
                 while (visible) {
                     delay(Notifications.INTERVAL_MS)
+                    pass++
                     syncNotifications()
                     seerr.refreshPending()
+                    // Die Seiten laden wie nach "Ziehen zum Aktualisieren", still und an ihrer Stelle (Mediathek: `LibraryStore.reload(keep)`)
+                    if (phase.value == Phase.SIGNED_IN &&
+                        Notifications.reloadsContent(pass, PlaybackHost.isActive, AppVisibility.visible.value)) refreshAll()
                 }
             }
         }

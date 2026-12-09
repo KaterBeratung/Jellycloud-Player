@@ -6,11 +6,11 @@ import { state } from './state.js';
  * Zahl der wartenden Anfragen am Reiter "Anfragen" (Build 98 der Apple-App, 98.7): als Kennzeichen wie das des Systems (roter Kreis mit weisser Zahl), nur fuer
  * ein Seerr-Konto, das Anfragen verwalten darf (sonst meldet die Rueckseite null). Quelle Seerr GET /request/count (pending).
  * Neu gelesen: beim Aufbau des Rahmens, nach einer bestaetigten Verbindung zu Seerr (Start, Rueckkehr, Profilwechsel), nach jeder Aenderung an Anfragen
- * (Genehmigen, Ablehnen, neue Anfrage, Seerr verbunden oder getrennt: "seerr-changed"), beim Oeffnen des Reiters und alle 15 Minuten. Nicht auf dem
- * Fernseher (wie Apple TV).
+ * (Genehmigen, Ablehnen, neue Anfrage, Seerr verbunden oder getrennt: "seerr-changed"), beim Oeffnen des Reiters und im Takt der Mitteilungen (alle fuenf
+ * Minuten, Apple 116.10; bis 1.2.69 alle 15). Nicht auf dem Fernseher (wie Apple TV).
  * @param {HTMLElement[]} targets die Reiter "Anfragen" (Kapsel am Desktop, Reiterleiste auf dem Handy)
  */
-const EVERY_MS = 15 * 60 * 1000;
+const EVERY_MS = window.JCNotifications.INTERVAL_MS;
 
 export function installPendingBadge(targets) {
   let count = 0;

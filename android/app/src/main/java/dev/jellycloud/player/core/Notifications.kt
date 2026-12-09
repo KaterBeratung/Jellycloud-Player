@@ -38,8 +38,15 @@ object Notifications {
     const val MIN_GAP_MS = 2 * 60 * 1000L
     /** Spielraum fuer Uhren, die voneinander abweichen: die Zeit des Abgleichs wird so viel frueher gemerkt. */
     const val CLOCK_MARGIN_MS = 2 * 60 * 1000L
-    /** Bei offener App hoechstens so oft von selbst. */
-    const val INTERVAL_MS = 15 * 60 * 1000L
+    /**
+     * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen alle fuenf Minuten (bis 1.2.69 alle 15), die
+     * Inhalte der offenen Seiten jeden dritten Takt (jede Viertelstunde), nie unter einem laufenden Player und nie im Hintergrund. Bis 1.2.69 kam Neues der
+     * Mediathek bei offener App erst nach einem Neustart oder "Ziehen zum Aktualisieren".
+     */
+    const val INTERVAL_MS = 5 * 60 * 1000L
+    const val CONTENT_EVERY = 3
+    /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
+    fun reloadsContent(pass: Int, playerOpen: Boolean, active: Boolean): Boolean = pass > 0 && pass % CONTENT_EVERY == 0 && !playerOpen && active
     /** Der Abgleich liest die neuesten Anfragen jeder Liste. */
     const val TAKE = 50
 
@@ -360,6 +367,12 @@ object Notifications {
         return Preferences(bool("enabled") ?: d.enabled, bool("system") ?: d.system, kinds ?: d.kinds)
     }
 
+    /** Die Einstellungen als JSON, wie sie im Bestand und in der Ablage je Profil stehen (`readPreferences` liest sie). */
+    fun preferencesJson(p: Preferences): JsonObject = buildJsonObject {
+        put("enabled", p.enabled); put("system", p.system)
+        putJsonArray("kinds") { Kind.entries.filter { it in p.kinds }.forEach { add(JsonPrimitive(it.key)) } }
+    }
+
     /** Darf eine Mitteilung dieser Art entstehen? Aus heisst: keine. */
     fun allows(prefs: Preferences?, kind: Kind): Boolean = prefs != null && prefs.enabled && kind in prefs.kinds
 
@@ -411,9 +424,12 @@ object Notifications {
         /** Die Frage nach den Mitteilungen des Systems wurde fuer dieses Profil schon gestellt. */
         var offered: Boolean = false
         private var removed: List<String> = emptyList()
+        /** Neu angelegt (nichts Lesbares gespeichert): Seerr eben verbunden, unter anderer Adresse eingetragen oder die Datei unlesbar. */
+        val fresh: Boolean
 
         init {
             val raw = text?.let { runCatching { JellyJson.parseToJsonElement(it) }.getOrNull() } as? JsonObject
+            fresh = raw == null
             if (raw != null) {
                 val seen = HashSet<String>()
                 items = (raw["items"] as? JsonArray).orEmpty().mapNotNull(::readItem).filter { seen.add(it.id) }.sortedWith(newestFirst).take(LIMIT)
@@ -497,10 +513,7 @@ object Notifications {
                 s.forEach { (id, seen) -> putJsonObject(id.toString()) { put("state", seen.state); put("own", seen.own); seen.media?.let { put("media", it) } } }
             }
             put("lastSync", lastSync)
-            putJsonObject("preferences") {
-                put("enabled", preferences.enabled); put("system", preferences.system)
-                putJsonArray("kinds") { Kind.entries.filter { it in preferences.kinds }.forEach { add(JsonPrimitive(it.key)) } }
-            }
+            put("preferences", preferencesJson(preferences))
             put("offered", offered)
             putJsonArray("removed") { removed.forEach { add(JsonPrimitive(it)) } }
         }.toString()
