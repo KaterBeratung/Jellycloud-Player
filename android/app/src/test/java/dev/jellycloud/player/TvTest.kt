@@ -210,6 +210,12 @@ class TvTest {
             .onFailure { throw AssertionError("Fokus auf dem Seerr-Titel: '${focusedLabel()}'", it) }
         settle(800)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-seerr-titel.png")
+        // Staffelwahl (Apple TV 117.2): die vorhandene Staffel 1 ist eine Angabe mit dem Stand als Wert, kein angehaktes, gesperrtes Kaestchen
+        key(Key.DirectionCenter)
+        waitText("Alle offenen Staffeln")
+        screen.onNode(hasTestTag("takenSeason") and hasText("Staffel 1") and hasText("Verfügbar")).assertExists()
+        settle(800)
+        captureScreenRoboImage("build/outputs/roborazzi/tv-staffelwahl.png")
     }
 
     /**

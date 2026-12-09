@@ -1,6 +1,6 @@
 // Seite eines Seerr-Titels (P12, nach SeerrDetailSheet der Apple-App), mit dem Mock-Server auf Port 8990:
 //  - Serie mit Staffeln ("Wintersignale": Staffel 1 da, 2 und 3 offen): Staffeluebersicht mit Stand, "Weitere Staffeln anfragen", Staffelauswahl (vorhandene
-//    nicht waehlbar, offene vorausgewaehlt), Anfrage nur der gewaehlten Staffel, danach als angefragt markiert; ein zweiter Klick waehrend der Anfrage zaehlt nicht
+//    als Angabe ohne Schalter mit Stand-Tag, Apple 117.2; offene vorausgewaehlt), Anfrage nur der gewaehlten Staffel, danach als angefragt markiert; ein zweiter Klick waehrend der Anfrage zaehlt nicht
 //  - Kontingent: vorher als Hinweis, erschoepft ist der Knopf gesperrt; ohne Recht keine Anfrage, sondern der Grund
 //  - weitere Titel: eine Karte oeffnet die Seite des anderen Titels, ein Titel der Mediathek (ueber die TMDB-Nummer) die Detailseite dort
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-title.js
@@ -71,10 +71,14 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   await ctx.run(`document.querySelector('.seerr-page .seerr-request').click()`);
   check('"Weitere Staffeln anfragen" oeffnet die Staffelauswahl', await waitFor(`/Staffeln anfragen/.test(document.querySelector('.mdl .mdl-title')?.textContent ?? '')`, 3000));
-  const chooser = await ctx.run(`[...document.querySelectorAll('.mdl .season-pick')].map((r) => ({ n: r.querySelector('.setting-label').textContent, d: r.querySelector('.setting-desc')?.textContent ?? '', on: r.querySelector('.switch').classList.contains('on'), off: r.querySelector('.switch').disabled }))`);
-  check('Auswahl: Staffel 1 da (an, gesperrt, "Verfügbar"), 2 und 3 vorausgewaehlt', JSON.stringify(chooser) === JSON.stringify([{ n: 'Staffel 1', d: 'Verfügbar', on: true, off: true }, { n: 'Staffel 2', d: '8 Folgen', on: true, off: false }, { n: 'Staffel 3', d: '8 Folgen', on: true, off: false }]), JSON.stringify(chooser));
+  const chooser = await ctx.run(`[...document.querySelectorAll('.mdl .season-pick')].map((r) => { const sw = r.querySelector('.switch'); return { n: r.querySelector('.setting-label').textContent, d: r.querySelector('.setting-desc')?.textContent ?? '', sw: sw ? (sw.classList.contains('on') ? 'an' : 'aus') : null, tag: r.querySelector('.tag')?.textContent ?? null, focus: !!r.querySelector('button, input, [tabindex]') }; })`);
+  // Apple 117.2: bis 1.2.71 stand Staffel 1 als eingeschalteter, gesperrter Schalter da (sah aus, als wuerde sie mit angefragt)
+  check('Auswahl: Staffel 1 da (Angabe ohne Schalter, Folgen, rechts der Tag "Verfügbar"), 2 und 3 vorausgewaehlt',
+    JSON.stringify(chooser) === JSON.stringify([{ n: 'Staffel 1', d: '8 Folgen', sw: null, tag: 'Verfügbar', focus: false }, { n: 'Staffel 2', d: '8 Folgen', sw: 'an', tag: null, focus: true }, { n: 'Staffel 3', d: '8 Folgen', sw: 'an', tag: null, focus: true }]), JSON.stringify(chooser));
+  check('...der Name der vergebenen Staffel ist nicht blasser als die der offenen', await ctx.run(`(() => { const c = [...document.querySelectorAll('.mdl .season-pick .setting-label')].map((l) => getComputedStyle(l).color); return c[0] === c[1]; })()`));
   check('Die Schalter stehen ganz im Fenster (nichts abgeschnitten), das Fenster blendet ein', await ctx.run(`(() => { const g = document.querySelector('.mdl .settings-group').getBoundingClientRect(); return [...document.querySelectorAll('.mdl .switch')].every((s) => s.getBoundingClientRect().right <= g.right - 8) && getComputedStyle(document.querySelector('.mdl')).animationName === 'mdl-pop'; })()`));
   check('Der Fokus liegt auf der ersten offenen Staffel, nicht auf "Anfragen"', await waitFor(`document.activeElement?.closest('.season-pick')?.querySelector('.setting-label')?.textContent === 'Staffel 2'`, 2000));
+  await ctx.wait(500); // das Fenster ist ganz eingeblendet (sonst scheint die Seite durch)
   await ctx.capture(path.join(out, 'ST-02-staffelauswahl.png'));
   await ctx.run(`[...document.querySelectorAll('.mdl .season-pick')].find((r) => r.querySelector('.setting-label').textContent === 'Staffel 3').querySelector('.switch').click()`);
   await ctx.run(`[...document.querySelectorAll('.mdl .season-pick')].find((r) => r.querySelector('.setting-label').textContent === 'Staffel 2').querySelector('.switch').click()`);

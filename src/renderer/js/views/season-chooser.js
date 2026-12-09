@@ -1,12 +1,13 @@
 import { h } from '../dom.js';
-import { t, getLocale } from '../i18n.js';
+import { t } from '../i18n.js';
 import { openModal, toggle } from '../ui.js';
+import { seerrTitleTag } from '../tags.js';
 
 const SeerrState = window.JCSeerrState;
 
 /**
- * Auswahl der Staffeln beim Anfragen einer Serie (wie SeasonChooser der Apple-App): schon vorhandene oder angefragte Staffeln stehen da, mit ihrem Stand,
- * sind aber nicht waehlbar; vorausgewaehlt sind alle noch offenen. Die Schalter der Einstellungen (feste gruene Bahn). "Anfragen" ist gesperrt, solange
+ * Auswahl der Staffeln beim Anfragen einer Serie (wie SeasonChooser der Apple-App): schon vorhandene oder angefragte Staffeln stehen da, als Angabe ohne
+ * Schalter mit ihrem Stand als Tag (Apple 117.2); vorausgewaehlt sind alle noch offenen. Die Schalter der Einstellungen (feste gruene Bahn). "Anfragen" ist gesperrt, solange
  * keine Staffel gewaehlt ist. Antwortet mit den gewaehlten Nummern (aufsteigend) oder null (abgebrochen, Escape, Klick daneben).
  * Aendern-Modus (own: die Staffeln einer ausstehenden Anfrage, Apple-App Build 94): vorausgewaehlt sind genau sie, waehlbar sind sie und alle offenen;
  * "Speichern" erst, wenn sich etwas geaendert hat und mindestens eine gewaehlt ist (keine Staffel hiesse zurueckziehen, dafuer gibt es die eigene Aktion).
@@ -31,16 +32,17 @@ export function chooseSeasons({ title, seasons, own = null }) {
       if (modal) modal.buttons[1].disabled = !ready();
     };
     const rows = seasons.map((s) => {
-      const taken = isTaken(s);
       const episodes = s.episodes ? t(s.episodes === 1 ? 'seerr.season.oneEpisode' : 'seerr.season.episodes', { n: s.episodes }) : '';
-      const detail = taken ? SeerrState.label(SeerrState.titleState(s.status) ?? 'unknown', getLocale()) || episodes : episodes;
-      const sw = toggle(taken || chosen.has(s.number), (on) => {
+      const text = h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, s.name), episodes ? h('div', { class: 'setting-desc' }, episodes) : null);
+      // Vergebene Staffeln (vorhanden oder schon angefragt) sind eine Angabe ohne Schalter (Apple 117.2): bis 1.2.71 stand dort ein eingeschalteter,
+      // gesperrter Schalter, der aussah, als wuerde die Staffel mit angefragt. Rechts ihr Stand als Tag wie in der Staffelliste der Seite.
+      if (isTaken(s)) return h('div', { class: 'setting season-pick taken' }, text, h('div', { class: 'setting-control' }, seerrTitleTag(s.status, { surface: 'page' })));
+      const sw = toggle(chosen.has(s.number), (on) => {
         if (on) chosen.add(s.number);
         else chosen.delete(s.number);
         paint();
       }, s.name);
-      sw.disabled = taken;
-      return h('div', { class: `setting season-pick${taken ? ' taken' : ''}` }, h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, s.name), detail ? h('div', { class: 'setting-desc' }, detail) : null), h('div', { class: 'setting-control' }, sw));
+      return h('div', { class: 'setting season-pick' }, text, h('div', { class: 'setting-control' }, sw));
     });
     const body = h('div', { class: 'season-chooser' }, h('p', { class: 'season-chooser-sub' }, title), h('div', { class: 'settings-group' }, rows), h('p', { class: 'group-foot' }, t(editing ? 'seerr.season.editNote' : 'seerr.season.note')));
     modal = openModal({

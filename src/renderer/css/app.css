@@ -1295,12 +1295,11 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
 .info-group dl { display: grid; gap: 10px; }
 .info-group dt { color: var(--muted); font-size: 13px; }
 .info-group dd { margin: 1px 0 0; font-weight: 600; overflow-wrap: anywhere; white-space: pre-line; } /* Tonspuren: je Spur eine Zeile */
-/* Staffelauswahl (views/season-chooser.js): die Schalter der Einstellungen; vergebene Staffeln stehen da, sind aber gesperrt */
+/* Staffelauswahl (views/season-chooser.js): die Schalter der Einstellungen; vergebene Staffeln sind eine Angabe mit ihrem Stand als Tag (Apple 117.2),
+   bis 1.2.71 ein eingeschalteter, gesperrter Schalter mit blasser Beschriftung */
 .season-chooser { display: flex; flex-direction: column; gap: 10px; }
 .season-chooser-sub { color: var(--muted); }
 .season-chooser .settings-group { max-height: min(52vh, 460px); overflow-y: auto; }
-.season-pick.taken .setting-label { color: var(--muted); }
-.season-pick .switch:disabled { opacity: 0.45; cursor: default; }
 /* Anfrage aendern (request-editor.js): Beschriftung links, Auswahl rechts wie in den Einstellungen; lange Namen kuerzen sich im Knopf */
 .request-editor .setting { flex-wrap: nowrap; }
 .request-editor .setting-text { flex: 1 1 0; min-width: 0; }

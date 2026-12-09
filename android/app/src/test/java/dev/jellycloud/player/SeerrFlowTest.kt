@@ -1,8 +1,14 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +25,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -120,6 +127,19 @@ class SeerrFlowTest {
         shot("seerr-titel")
         screen.onNode(hasText("Weitere Staffeln anfragen") and hasClickAction()).performClick()
         waitText("Staffeln anfragen")
+        // Staffel 1 ist schon da (Apple 117.2): eine Angabe mit Folgen und Stand, kein angehaktes, gesperrtes Kaestchen wie bis 1.2.71; waehlbar
+        // sind nur "Alle offenen Staffeln", 2 und 3
+        val taken = screen.onAllNodes(hasTestTag("takenSeason")).fetchSemanticsNodes()
+        assertEquals(1, taken.size)
+        screen.onNode(hasTestTag("takenSeason") and hasText("Staffel 1") and hasText("8 Folgen") and hasContentDescription("Verfügbar")).assertExists()
+        assertTrue("kein Kaestchen, nichts zu tippen", taken[0].config.getOrNull(SemanticsProperties.ToggleableState) == null &&
+            taken[0].config.getOrNull(SemanticsActions.OnClick) == null)
+        val boxes = screen.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).fetchSemanticsNodes()
+            .map { it.config.getOrNull(SemanticsProperties.Text).orEmpty().firstOrNull()?.text }
+        assertEquals(listOf("Alle offenen Staffeln", "Staffel 2", "Staffel 3"), boxes)
+        screen.mainClock.advanceTimeBy(800)
+        screen.waitForIdle()
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/staffelwahl.png")
         screen.onAllNodes(hasText("Staffeln anfragen", substring = true) and hasClickAction()).fetchSemanticsNodes().let { assert(it.isNotEmpty()) }
         screen.onNode(hasText("Staffeln anfragen", substring = true) and hasText("2", substring = true) and hasClickAction()).performClick()
         screen.waitUntil(20_000) { model().seerr.requestsTick.value > 0 }

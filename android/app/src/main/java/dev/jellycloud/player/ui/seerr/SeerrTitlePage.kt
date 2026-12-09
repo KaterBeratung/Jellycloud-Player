@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -475,7 +477,7 @@ fun SeerrCastRow(cast: List<PersonRules.CastEntry>, onOpen: (PersonRules.CastEnt
     }
 }
 
-/** Staffelwahl einer Anfrage (season-chooser): offene Staffeln waehlbar, "Alle" oben; da oder angefragt mit Stand, nicht waehlbar. */
+/** Staffelwahl einer Anfrage (season-chooser): offene Staffeln waehlbar, "Alle" oben; da oder angefragt als Angabe mit Stand (`TakenSeasonRow`). */
 @Composable
 fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (List<Int>) -> Unit) {
     val theme = LocalTheme.current
@@ -483,26 +485,51 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
     var chosen by remember { mutableStateOf(open.toSet()) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.request_seasons_title), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
-        val colors = CheckboxDefaults.colors(checkedColor = theme.accent, checkmarkColor = theme.accentFg, uncheckedColor = theme.muted)
+        // Haken in der Schrift auf dem Akzent (`ink`, wie das Haekchen der Karten); bis 1.2.71 `accentFg` (Akzent als Schrift auf dem Grund): beim
+        // silbernen Standardakzent ein weisser Haken auf weissem Kaestchen, gewaehlte Staffeln sahen aus wie leere weisse Flaechen
+        val colors = CheckboxDefaults.colors(checkedColor = theme.accent, checkmarkColor = theme.ink, uncheckedColor = theme.muted)
         Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { chosen = if (chosen.size == open.size) emptySet() else open.toSet() },
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(chosen.size == open.size && open.isNotEmpty(), null, colors = colors)
             Text(stringResource(R.string.all_open_seasons), style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, modifier = Modifier.padding(start = 8.dp))
         }
         seasons.forEach { s ->
-            val selectable = s.number in open
-            Row(Modifier.fillMaxWidth().clickable(enabled = selectable, role = Role.Checkbox) { chosen = if (s.number in chosen) chosen - s.number else chosen + s.number },
+            val name = s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }
+            if (s.number !in open) return@forEach TakenSeasonRow(s, name)
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { chosen = if (s.number in chosen) chosen - s.number else chosen + s.number },
                 verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(s.number in chosen || !selectable, null, enabled = selectable, colors = colors)
+                Checkbox(s.number in chosen, null, colors = colors)
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text(s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }, style = JcType.body, color = if (selectable) theme.text else theme.muted)
+                    Text(name, style = JcType.body, color = theme.text)
                     if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
                 }
-                if (!selectable) MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.DARK) }
             }
         }
         Spacer(Modifier.height(8.dp))
         PrimaryButton(pluralStringResource(R.plurals.request_seasons, chosen.size, chosen.size), { onRequest(chosen.sorted()) }, enabled = chosen.isNotEmpty())
         dev.jellycloud.player.design.TextButton(stringResource(R.string.cancel), onCancel, Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+/** Platz des Kaestchens vor einer Staffel (Material 3: 20 dp Kaestchen und 2 dp Rand ohne eigene Tippflaeche); haelt die Namen in einer Flucht. */
+private val CHECKBOX_SLOT = 24.dp
+
+/**
+ * Eine Staffel, die schon vorhanden oder angefragt ist (Apple 117.2, `takenRow`): eine Angabe, nichts zu waehlen. Bis 1.2.71 stand dort ein angehaktes,
+ * gesperrtes Kaestchen, das aussah, als wuerde die Staffel mit angefragt. Name und Folgen in der Flucht der waehlbaren Staffeln, rechts ihr Stand als Tag
+ * wie in der Staffelliste der Seite; auf dem Fernseher Name und Stand als Wert (Apple TV `SettingsInfoRow`). TalkBack liest die Zeile als eine Angabe.
+ */
+@Composable
+private fun TakenSeasonRow(s: SeerrSeason, name: String) {
+    val theme = LocalTheme.current
+    val tv = LocalLayout.current.isTV
+    Row(Modifier.fillMaxWidth().testTag("takenSeason").semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.width(CHECKBOX_SLOT))
+        Column(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp)) {
+            Text(name, style = JcType.body, color = theme.text)
+            if (s.episodes > 0 && !tv) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
+        }
+        if (tv) SeerrState.titleState(s.status)?.let { Text(it.label, style = JcType.body, color = theme.muted) }
+        else MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.DARK) }
     }
 }
