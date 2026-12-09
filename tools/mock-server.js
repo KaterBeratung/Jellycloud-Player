@@ -586,7 +586,7 @@ const SEERR = {
   old: !!process.env.MOCK_SEERR_OLD, // aelteres Seerr: /discover/trending uebergeht mediaType und timeWindow und liefert gemischt
   identity: null, // Jellyfin-Kennung, die /auth/me nennt (POST /__debug/identity?jellyfin=...); null: die des Testbenutzers
   media: new Map(), // gestellter Stand eines Titels ("movie:<tmdb>" -> Stand), geht allem vor (POST /__debug/media?tmdb=&status=&type=)
-  named: new Map(), // gestellter Name und Jahr eines Titels der Anfragen ("movie:<tmdb>" -> { title, year }; POST /__debug/media?...&title=&year=)
+  named: new Map(), // gestellter Name, Jahr und Plakat eines Titels der Anfragen ("movie:<tmdb>" -> { title, year, posterPath }; POST /__debug/media?...&title=&year=&poster=)
   requestDelay: 0, // ms, Antwortzeit der Liste der Anfragen (POST /__debug/delay?requests=<s>|hold)
   quota: { movie: { limit: 0, days: 7, used: 0 }, tv: { limit: 0, days: 7, used: 0 } }, // Kontingent (limit 0 = unbegrenzt), GET /user/<id>/quota
   counters: { apiRequests: 0, listRequests: 0, tmdbRequests: 0, sessionRequests: 0, logouts: 0, trendRequests: 0 },
@@ -870,8 +870,9 @@ function seerrDebug(p, q) {
     const key = `${q.get('type') === 'tv' ? 'tv' : 'movie'}:${int('tmdb')}`;
     if (int('status') != null) SEERR.media.set(key, int('status'));
     else SEERR.media.delete(key);
-    // Name und Jahr eines Titels der Anfragen (90001 und folgende) bei Seerr, etwa wie ein Titel der Mediathek ohne TMDB-Nummer (gruendliche Suche beim Oeffnen)
-    if (q.get('title')) SEERR.named.set(key, { title: q.get('title').slice(0, 200), year: int('year') });
+    // Name und Jahr eines Titels der Anfragen (90001 und folgende) bei Seerr, etwa wie ein Titel der Mediathek ohne TMDB-Nummer (gruendliche Suche beim Oeffnen);
+    // poster: sein Plakat bei TMDB (Pfad wie /abcdefgh.jpg; Mitteilungen des Systems mit Plakat, tools/shots/system-notify.js)
+    if (q.get('title') || q.get('poster')) SEERR.named.set(key, { title: q.get('title')?.slice(0, 200) ?? null, year: int('year'), posterPath: q.get('poster')?.slice(0, 80) ?? null });
     return [200, { media: Object.fromEntries(SEERR.media) }];
   }
   return null;
@@ -1010,7 +1011,7 @@ async function handleSeerr(req, res, p, q, method) {
   if (dm && method === 'GET') {
     // Titel der Anfragen, die /__debug/requests anlegt (TMDB 90001 und folgende): ein erfundener Eintrag mit Namen und Jahr
     const named = SEERR.named.get(`${dm[1]}:${dm[2]}`);
-    const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: named?.title ?? `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: `${named?.year ?? 2025}-05-01`, overview: 'Ein Titel aus den gestellten Anfragen.', ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
+    const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: named?.title ?? `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: `${named?.year ?? 2025}-05-01`, overview: 'Ein Titel aus den gestellten Anfragen.', ...(named?.posterPath ? { posterPath: named.posterPath } : {}), ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
     const entry = SEERR.catalog.find((r) => r.mediaType === dm[1] && String(r.id) === dm[2]) ?? SEERR.trending.find((r) => r.mediaType === dm[1] && String(r.id) === dm[2]) ?? made;
     if (!entry) return json(404, { message: 'Not found' });
     if (entry.id === 9999) return json(500, { message: 'Mock: Details nicht verfuegbar' });

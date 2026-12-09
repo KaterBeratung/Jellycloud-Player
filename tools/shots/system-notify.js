@@ -33,6 +33,21 @@ module.exports = async (ctx) => {
     return n;
   };
   const idOf = (n) => [...ctx.notifier.shown.entries()].find(([, v]) => v === n)?.[0] ?? null;
+  // Plakat (seit 1.2.82, Apple 117.7): statt TMDB eine Attrappe, die sich jede Frage merkt; "/langsam..." kommt nie (dann ohne Bild nach posterWait)
+  const posters = [];
+  ctx.notifier.posterWait = 400;
+  ctx.notifier.loadPoster = (t) => {
+    posters.push(t.posterPath);
+    return /^\/langsam/.test(t.posterPath) ? new Promise(() => {}) : Promise.resolve({ plakat: t.posterPath });
+  };
+  const waitMade = async (count, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (made.length >= count) return true;
+      await ctx.wait(30);
+    }
+    return false;
+  };
 
   const PORT = 8984;
   const BASE = `http://127.0.0.1:${PORT}`;
@@ -68,6 +83,8 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.setSettings({ trailer: { autoplay: false, home: false } })`);
   SEERR.permissions = 32;
   await debug('requests?count=5&open=5&by=1'); // fuenf eigene wartende Anfragen (TMDB 90001 bis 90005)
+  await debug('media?tmdb=90002&poster=/plakat90002.jpg'); // mit Plakat bei TMDB; 90003 eins, das nicht kommt
+  await debug('media?tmdb=90003&poster=/langsam90003.jpg');
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`!!document.querySelector('.topbar')`, 9000);
   await ctx.wait(1500);
@@ -100,6 +117,7 @@ module.exports = async (ctx) => {
   const m1 = made[0];
   check('Neu und eingeschaltet: genau eine Mitteilung von Windows', made.length === 1 && !!m1?.shown, `Mitteilungen ${made.length}`);
   check('...mit dem Wortlaut der App (Ueberschrift als Titel, Text als Inhalt)', m1?.options.title === 'Dein angefragter Film ist jetzt verfügbar' && m1?.options.body === '„Anfrage 90002“ wurde deiner Mediathek hinzugefügt und kann jetzt abgespielt werden.', JSON.stringify(m1?.options));
+  check('...und dem Plakat des Titels als Bild (Apple 117.7)', posters.includes('/plakat90002.jpg') && m1?.options.icon?.plakat === '/plakat90002.jpg', JSON.stringify({ posters, icon: m1?.options.icon }));
   const id1 = idOf(m1);
   check('...Kennung aus dem Kennwert des Profils und der Kennung des Eintrags, ohne Adresse', /^[0-9a-f]{12}\.seerr-2-available$/.test(id1 ?? '') && !JSON.stringify([...ctx.notifier.shown.keys()]).includes('127.0.0.1'), id1);
   await sync();
@@ -120,7 +138,7 @@ module.exports = async (ctx) => {
   const activeProfile = () => ctx.run(`window.jc.getState().then((s) => s.activeServerId)`);
   const hashBefore = await ctx.run('location.hash');
   const profileBefore = await activeProfile();
-  ctx.notifier.show([{ id: 'abcdef123456.seerr-3-approved', title: 'Anfrage genehmigt', body: '„Anfrage 90003“ wurde genehmigt und wird jetzt beschafft.', target: { id: 'seerr-3-approved', mediaType: 'movie', tmdbId: 90003, title: 'Anfrage 90003', profile: 'abcdef123456', state: 'approved' } }]);
+  await ctx.notifier.show([{ id: 'abcdef123456.seerr-3-approved', title: 'Anfrage genehmigt', body: '„Anfrage 90003“ wurde genehmigt und wird jetzt beschafft.', target: { id: 'seerr-3-approved', mediaType: 'movie', tmdbId: 90003, title: 'Anfrage 90003', profile: 'abcdef123456', state: 'approved' } }]);
   made.at(-1).tap();
   await ctx.wait(1200);
   check('Mitteilung eines anderen Profils: nichts oeffnet sich, das Profil bleibt', (await ctx.run('location.hash')) === hashBefore && !!profileBefore && (await activeProfile()) === profileBefore && (await item('seerr-3-approved')) === null, await ctx.run('location.hash'));
@@ -128,9 +146,13 @@ module.exports = async (ctx) => {
 
   // Offene Quick-Connect-Maske: sie schliesst sich, sonst laege der Titel unsichtbar darunter
   await debug('request?id=3&status=5');
+  const t3 = Date.now();
   await sync();
+  await waitMade(3);
+  const late = Date.now() - t3;
   const m2 = made.at(-1);
   check('Die naechste Aenderung kommt als eigene Mitteilung', made.length === 3 && /seerr-3-available$/.test(idOf(m2) ?? ''), idOf(m2));
+  check('...ihr Plakat kommt nicht: nach posterWait ohne Bild', posters.includes('/langsam90003.jpg') && !m2?.options.icon && late >= 350, `${late} ms`);
   await ctx.run(`document.querySelector('.toolpill .who').click()`);
   await waitFor(`!!document.querySelector('.menu.open')`, 2000);
   await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => /Quick Connect/.test(b.textContent))?.click()`);
@@ -210,6 +232,20 @@ module.exports = async (ctx) => {
   const mainToggle = `[...document.querySelectorAll('.settings-panel .setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Mitteilungen').querySelector('.setting-control button, .setting-control input, .setting-control [role=switch]')`;
   await ctx.run(`${mainToggle}.click()`);
   check('Mitteilungen aus: kein Schalter fuer die Mitteilungen des Systems', await waitFor(`!(${systemToggle})`, 3000), JSON.stringify(await labels()));
+
+  // ---------- Bild links in der Mitteilung mit dem echten nativeImage von Electron (die Unit-Tests haben nur einen Ersatz) ----------
+  const { nativeImage } = require('electron');
+  const { posterIcon, ICON_SIDE } = require('../../src/main/system-notify');
+  const px = Buffer.alloc(200 * 300 * 4);
+  for (let i = 0; i < 200 * 300; i++) px.set([200, 40, 20, 255], i * 4); // BGRA: blau-lastig, deckend
+  const icon = posterIcon(nativeImage.createFromBitmap(px, { width: 200, height: 300 }).toPNG(), nativeImage);
+  const bmp = icon?.toBitmap();
+  const pixel = (x, y) => [...bmp.subarray((y * ICON_SIDE + x) * 4, (y * ICON_SIDE + x) * 4 + 4)];
+  check(
+    'Echtes nativeImage: Quadrat 96 x 96, Plakat mittig und deckend, Rand links und rechts durchsichtig',
+    !!icon && icon.getSize().width === ICON_SIDE && icon.getSize().height === ICON_SIDE && pixel(48, 48)[3] === 255 && Math.abs(pixel(48, 48)[0] - 200) <= 2 && pixel(4, 48)[3] === 0 && pixel(91, 48)[3] === 0,
+    JSON.stringify({ size: icon?.getSize(), mitte: bmp && pixel(48, 48), links: bmp && pixel(4, 48) })
+  );
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

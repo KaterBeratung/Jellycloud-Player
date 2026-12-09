@@ -18,7 +18,7 @@ const { trimLogo } = require('./alpha-bounds');
 const { createNowPlayingArt } = require('./now-playing-art');
 const { DiscordPresence, createPosterResolver } = require('./discord-presence');
 const { pipePath: discordPipePath } = require('./discord-ipc');
-const { SystemNotifier } = require('./system-notify');
+const { SystemNotifier, posterIcon } = require('./system-notify');
 const { RemoteChannel } = require('./remote-channel');
 const { attachPowerLifecycle } = require('./power');
 const { createLifecycle } = require('../shared/lifecycle');
@@ -112,6 +112,12 @@ const notifier = new SystemNotifier({
     if (!t) return;
     pendingOpen = t;
     if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('notify:open');
+  },
+  // Plakat des Titels von TMDB (ohne Zugangsdaten) ueber den Bildspeicher, in der Groesse der Liste unter Mitteilungen (dort meist schon geladen)
+  loadPoster: async (target) => {
+    const url = tmdbImageUrl('w185', String(target.posterPath).replace(/^\//, ''));
+    const r = url ? await cachedImage(url, true) : null;
+    return r?.buf ? posterIcon(r.buf, nativeImage) : null;
   }
 });
 
@@ -717,7 +723,10 @@ async function startUp() {
         backend,
         updater,
         presence,
-        /** Mitteilungen des Systems: die Szenarien setzen create (und isSupported) auf eine Attrappe und fangen so jede Mitteilung ab (tools/shots/system-notify.js) */
+        /**
+         * Mitteilungen des Systems: die Szenarien setzen create (und isSupported) auf eine Attrappe und fangen so jede Mitteilung ab, loadPoster und posterWait
+         * fuer das Plakat (tools/shots/system-notify.js)
+         */
         notifier,
         /** Steuerkanal waehrend der Wiedergabe (tools/shots/handoff.js) */
         channel,
