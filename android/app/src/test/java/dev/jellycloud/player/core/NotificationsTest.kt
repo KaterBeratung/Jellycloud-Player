@@ -829,4 +829,120 @@ class NotificationsTest {
         assertEquals(SeerrState.Media.AVAILABLE, Notifications.knownTitle(systemNote()).status)
         assertEquals("The Silent Tide", Notifications.knownTitle(systemNote()).title)
     }
+
+    // ---------- Hinweis "Neu verfügbar" (Apple 116.11, Build116Tests.availableAnnouncementTitles / availableHintShows; test/notifications.test.js) ----------
+
+    private fun arrival(id: String, kind: Kind, tmdb: Int, read: Boolean = false, tv: Boolean = false, title: String = "Titel $tmdb") =
+        Notifications.AppNotification(id, kind, then, read, if (tv) "tv" else "movie", tmdb, title, null, emptyList(), null)
+
+    @Test fun neuVerfuegbarTitel() {
+        assertTrue(Notifications.announcesArrival(Kind.AVAILABLE) && Notifications.announcesArrival(Kind.PARTIALLY_AVAILABLE))
+        for (k in listOf(Kind.APPROVED, Kind.DECLINED, Kind.FAILED, Kind.NEW_REQUEST)) assertFalse(k.key, Notifications.announcesArrival(k))
+        val items = listOf(
+            arrival("seerr-5-available", Kind.AVAILABLE, 55, tv = true, title = "Code of the Wild"),
+            arrival("seerr-4-available", Kind.AVAILABLE, 44, read = true),
+            arrival("seerr-3-approved", Kind.APPROVED, 33),
+            arrival("seerr-5-partiallyAvailable", Kind.PARTIALLY_AVAILABLE, 55, tv = true, title = "Code of the Wild"),
+            arrival("seerr-2-available", Kind.AVAILABLE, 22),
+            arrival("seerr-1-available", Kind.AVAILABLE, 11),
+        )
+        val pending = listOf("seerr-5-available", "seerr-4-available", "seerr-3-approved", "seerr-5-partiallyAvailable", "seerr-2-available")
+        val titles = Notifications.arrivals(pending, items)
+        assertEquals("gelesen, andere Art, nicht ausstehend und derselbe Titel fallen weg", listOf("seerr-5-available", "seerr-2-available"), titles.map { it.id })
+        assertEquals("erledigt ist der Titel mit allen seinen Eintraegen", setOf("seerr-5-available", "seerr-5-partiallyAvailable"),
+            Notifications.arrivalIds(titles[0], items))
+        assertEquals(listOf("a", "b"), Notifications.pendingArrivals(listOf("a"), listOf(arrival("b", Kind.AVAILABLE, 1), arrival("c", Kind.APPROVED, 2), arrival("a", Kind.AVAILABLE, 3))))
+        assertEquals(5, Notifications.ARRIVALS_SHOWN)
+    }
+
+    @Test fun neuVerfuegbarImAbgleich() = runTest {
+        val s = Setup()
+        for (id in 1..4) s.seerr.set(id, 1, 2)
+        s.sync(force = true)
+        fun arrived() = s.center.state.value.arrived.map { it.id }.sorted()
+        assertEquals(emptyList<String>(), arrived())
+        s.seerr.set(1, 5, 5)
+        s.seerr.set(2, 5, 5)
+        s.seerr.set(3, 3, 2) // abgelehnt: kein Hinweis
+        s.sync(force = true)
+        assertEquals(listOf("seerr-1-available", "seerr-2-available"), arrived())
+        assertEquals("die Oberflaeche bekommt ihn mit jeder Aenderung", arrived(), s.changes.last().arrived.map { it.id }.sorted())
+        s.center.arrivedHandled("seerr-2-available")
+        assertEquals("nur dieser Titel", listOf("seerr-1-available"), arrived())
+        assertFalse("der Eintrag bleibt ungelesen", s.center.state.value.items.first { it.id == "seerr-2-available" }.read)
+        s.sync(force = true)
+        assertEquals("ein weiterer Abgleich bringt den erledigten nicht zurueck", listOf("seerr-1-available"), arrived())
+        s.center.markRead("seerr-1-available")
+        assertEquals("gelesen: kein Hinweis mehr", emptyList<String>(), arrived())
+        s.center.markRead("seerr-1-available", false)
+        assertEquals("wieder ungelesen holt ihn nicht zurueck", emptyList<String>(), arrived())
+        s.seerr.set(4, 5, 5)
+        s.sync(force = true)
+        assertEquals(listOf("seerr-4-available"), arrived())
+        s.center.remove("seerr-4-available")
+        assertEquals("entfernt: kein Hinweis mehr", emptyList<String>(), arrived())
+        s.seerr.set(5, 1, 2)
+        s.seerr.set(6, 1, 2)
+        s.sync(force = true)
+        s.seerr.set(5, 5, 5)
+        s.seerr.set(6, 5, 5)
+        s.sync(force = true)
+        assertEquals(2, arrived().size)
+        s.center.arrivedHandled()
+        assertEquals("ohne Kennung: alle (Stapel geschlossen, \"Alle schließen\")", emptyList<String>(), arrived())
+        assertEquals("die Eintraege bleiben ungelesen (1, 2, die Ablehnung 3, 5 und 6)", 5, s.center.state.value.unread)
+    }
+
+    @Test fun neuVerfuegbarAusProfilwechselNeustart() = runTest {
+        val s = Setup()
+        s.seerr.set(1, 1, 2)
+        s.sync(force = true)
+        s.seerr.set(1, 5, 5)
+        s.sync(force = true)
+        assertEquals(1, s.center.state.value.arrived.size)
+        s.center.setPreferences(s.center.preferences.copy(enabled = false))
+        assertTrue("aus: kein Hinweis", s.center.state.value.arrived.isEmpty())
+        s.center.setPreferences(s.center.preferences.copy(enabled = true))
+        assertEquals("wieder an: der ausstehende steht wieder da (wie Apple: nur verborgen)", 1, s.center.state.value.arrived.size)
+        s.center.activate("server|ben", "https://melden.seerr.test")
+        assertTrue("anderes Profil: nichts vom vorigen", s.center.state.value.arrived.isEmpty())
+        s.center.activate("server|anna", "https://melden.seerr.test")
+        assertTrue("zurueck: der Hinweis gehoerte dem Augenblick", s.center.state.value.arrived.isEmpty())
+        assertEquals("der Eintrag ist noch da", 1, s.center.state.value.unread)
+        // Neustart der App: derselbe Bestand, aber nichts steht mehr aus
+        val again = NotificationCenter(s.io)
+        again.activate("server|anna", "https://melden.seerr.test")
+        assertEquals(1, again.state.value.unread)
+        assertTrue(again.state.value.arrived.isEmpty())
+        s.center.forget("server|anna", "https://melden.seerr.test")
+        assertTrue(s.center.state.value.arrived.isEmpty())
+    }
+
+    @Test fun hinweisStapelLage() {
+        // Zugeklappt: oberste Karte oben, die Kanten je 8 tiefer (Unterkanten), kleiner von unten; die Knoepfe hinter der obersten
+        val closed = HintStack.layout(listOf(72f, 72f, 90f, 72f, 72f), 48f, 0f)
+        assertEquals(listOf(0f, 8f, -2f, 16f, 16f), closed.cards.map { it.y })
+        assertEquals(listOf(1f, 0.94f, 0.88f, 0.88f, 0.88f), closed.cards.map { Math.round(it.scale * 100) / 100f })
+        assertEquals("so hoch wie die oberste und zwei Kanten", 72f + 16f, closed.height)
+        assertEquals(24f, closed.buttonY)
+        // Aufgeklappt: untereinander mit 8, darunter die Knoepfe
+        val open = HintStack.layout(listOf(72f, 72f, 90f, 72f, 72f), 48f, 1f)
+        assertEquals(listOf(0f, 80f, 160f, 258f, 338f), open.cards.map { it.y })
+        assertTrue(open.cards.all { it.scale == 1f })
+        assertEquals(418f, open.buttonY)
+        assertEquals(418f + 48f, open.height)
+        // Dazwischen stufenlos (eine Bewegung, umkehrbar)
+        val half = HintStack.layout(listOf(72f, 72f), 48f, 0.5f)
+        assertEquals(44f, half.cards[1].y)
+        assertEquals(0.97f, half.cards[1].scale, 1e-4f)
+        // Ein Titel: keine Knoepfe, keine Kanten
+        val one = HintStack.layout(listOf(70f), null, 0f)
+        assertEquals(70f, one.height)
+        assertTrue(HintStack.layout(emptyList(), null, 1f).cards.isEmpty())
+        // Zugeschnitten: von einer Kante nur der Streifen unter der Karte davor, aufgeklappt nichts
+        assertEquals(0f, HintStack.clipTop(0, 72f, 0f))
+        assertEquals(72f - 8f / 0.94f, HintStack.clipTop(1, 72f, 0f), 1e-3f)
+        assertEquals(72f - 8f / 0.88f, HintStack.clipTop(2, 72f, 0f), 1e-3f)
+        assertEquals(0f, HintStack.clipTop(1, 72f, 1f))
+    }
 }

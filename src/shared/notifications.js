@@ -421,6 +421,44 @@
     };
   }
 
+  // ---------- Hinweis "Neu verfügbar" (Apple 116.11, AvailableAnnouncement) ----------
+  // Angefragte Titel, die ein Abgleich eben als verfuegbar erkannt hat, als Karte bzw. Stapel unter der Kopfzeile der Startseite. Was aussteht, haelt nur der
+  // Speicher: nach einem Neustart der App kommt der Hinweis nicht wieder (die Eintraege bleiben unter Mitteilungen).
+
+  /** So viele Karten zeigt der aufgeklappte Stapel hoechstens; die uebrigen stehen unter Mitteilungen. */
+  const ARRIVALS_SHOWN = 5;
+
+  /** Welche Arten der Hinweis meldet: der Titel ist da, oder erste Folgen sind da. */
+  const announcesArrival = (kind) => kind === 'available' || kind === 'partiallyAvailable';
+
+  /** Die Kennungen, fuer die der Hinweis nach einem Abgleich aussteht: bisher ausstehende und die eben neu eingetragenen dieser Arten. */
+  function pendingArrivals(current, added) {
+    const ids = Array.isArray(current) ? [...current] : [];
+    for (const n of Array.isArray(added) ? added : []) if (n && announcesArrival(n.kind) && !ids.includes(n.id)) ids.push(n.id);
+    return ids;
+  }
+
+  /**
+   * Die Titel des Hinweises: ausstehend, ungelesen und von einer dieser Arten, je Titel einer (sprechen zwei Eintraege von ihm, zaehlt der neueste), in der
+   * Reihenfolge der Liste (neueste zuerst). items: die Mitteilungen des Profils.
+   */
+  function arrivals(pending, items) {
+    const wanted = new Set(Array.isArray(pending) ? pending : []);
+    const seen = new Set();
+    const out = [];
+    for (const n of Array.isArray(items) ? items : []) {
+      if (!wanted.has(n.id) || n.read || !announcesArrival(n.kind)) continue;
+      const k = `${n.mediaType}-${n.tmdbId}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ id: n.id, kind: n.kind, mediaType: n.mediaType, tmdbId: n.tmdbId, title: n.title, posterPath: n.posterPath || null });
+    }
+    return out;
+  }
+
+  /** Die Kennungen, die mit einem Titel erledigt sind (Karte angetippt oder geschlossen): alle Eintraege zu diesem Titel. */
+  const arrivalIds = (title, items) => new Set((Array.isArray(items) ? items : []).filter((n) => n.mediaType === title.mediaType && n.tmdbId === title.tmdbId).map((n) => n.id));
+
   /** Ablage im Speicher (Tests, Fassungen ohne eigene Ablage): dieselbe Schnittstelle wie die Datei- bzw. Schluessel-Ablage der Huelle. */
   function memoryIo() {
     const files = new Map();
@@ -463,6 +501,7 @@
     let lastRun = 0; // Beginn des letzten Abgleichs (fuer den Mindestabstand); nur im Speicher
     let quiet = new Set();
     const titles = new Map(); // "movie:603" -> { title, posterPath }: je Titel nur einmal geholt
+    let arrived = []; // Kennungen, fuer die der Hinweis "Neu verfügbar" aussteht (nur im Speicher, gehoert dem aktiven Profil und Seerr)
 
     const prefixOf = (profile) => `${hash(String(profile))}-`;
     const nameOf = (profile, seerr) => `${prefixOf(profile)}${hash(String(seerr))}`;
@@ -513,9 +552,10 @@
 
     /**
      * Stand fuer die Oberflaeche: active (Seerr eingerichtet), available (ein Profil ist aktiv: es gibt die Uebersicht, mit Neuerungen auch ohne Seerr),
-     * enabled (Mitteilungen zu Seerr an), unread (fuer "Alle gelesen"), notice (Punkt und Profilmenue) und announce (Kennungen fuer die Kapsel "Neu: …").
-     * Ausgeschaltet (der Schalter gilt mit Seerr): auch fuer Neuerungen kein Punkt und keine Kapsel; die Eintraege bleiben. profile: wem der Stand gehoert
-     * (die Oberflaeche zeigt die Kapsel erst, wenn sie fuer dieses Profil aufgebaut ist; ein Wechsel meldet sich, bevor sie neu steht).
+     * enabled (Mitteilungen zu Seerr an), unread (fuer "Alle gelesen"), notice (Punkt und Profilmenue), announce (Kennungen fuer die Kapsel "Neu: …") und
+     * arrived (die Titel des Hinweises "Neu verfügbar", neueste zuerst). Ausgeschaltet (der Schalter gilt mit Seerr): auch fuer Neuerungen kein Punkt, keine
+     * Kapsel und kein Hinweis; die Eintraege bleiben. profile: wem der Stand gehoert (die Oberflaeche zeigt die Kapsel erst, wenn sie fuer dieses Profil
+     * aufgebaut ist; ein Wechsel meldet sich, bevor sie neu steht).
      */
     function summary() {
       const newsUnread = newsNotes().filter((x) => !x.read).length;
@@ -527,10 +567,18 @@
         enabled: store ? store.preferences.enabled : false,
         unread: (store ? store.unread : 0) + newsUnread,
         notice: (store ? store.notice : 0) + (silenced ? 0 : newsUnread),
-        announce: silenced ? [] : AppNews.pendingAnnouncement(news, newsCatalog)
+        announce: silenced ? [] : AppNews.pendingAnnouncement(news, newsCatalog),
+        arrived: silenced || !store ? [] : arrivals(arrived, store.items)
       };
     }
-    const publish = () => safe(() => onChange(summary()));
+    const publish = () => {
+      // Gelesene und entfernte Eintraege brauchen keinen Hinweis mehr (auch nicht, wenn sie wieder ungelesen werden)
+      if (arrived.length) {
+        const open = new Set(store ? store.items.filter((x) => !x.read).map((x) => x.id) : []);
+        arrived = arrived.filter((id) => open.has(id));
+      }
+      safe(() => onChange(summary()));
+    };
     const copy = (x) => ({ ...x, seasons: [...x.seasons] });
     /** Mitteilungen des Systems zu diesen Eintraegen zuruecknehmen (auch wenn keine gezeigt wurde: das System kennt sie dann nicht, nichts geschieht). */
     const withdraw = (ids) => {
@@ -561,6 +609,7 @@
       if (name !== (key ? key.name : null)) {
         reset();
         titles.clear();
+        arrived = []; // der Hinweis "Neu verfügbar" gehoert dem vorigen Profil bzw. Seerr
         key = name ? { profile, seerr: String(next.seerr), name } : null;
         store = key ? openStore(profile, safe(() => io.read(key.name), null)) : null;
         changed = true;
@@ -599,6 +648,7 @@
       let changed = false;
       if (key && key.profile === String(profile) && (!only || key.name === only)) {
         reset();
+        arrived = [];
         store = only ? openStore(key.profile, null) : createStore(null);
         changed = true;
       }
@@ -679,6 +729,7 @@
       if (!failed.length) store.lastSync = started - CLOCK_MARGIN_MS;
       for (const id of silent) quiet.delete(id);
       const fresh = store.add(found.filter((n) => allows(store.preferences, n.kind)));
+      arrived = pendingArrivals(arrived, fresh); // Hinweis "Neu verfügbar" (Apple 116.11), unabhaengig von den Mitteilungen des Systems
       persist();
       publish();
       // An das System nur, was eben neu eingetragen wurde, und nur, wenn der Nutzer es fuer dieses Profil will (die Einstellung, wie sie jetzt ist)
@@ -746,6 +797,21 @@
       /** Die Kapsel "Neu: …" ist erschienen: fuer diese Lieferung kommt sie nicht wieder (auch nicht nach einem Neustart). */
       newsAnnounced() {
         if (news && news.announced()) newsChanged();
+      },
+      /**
+       * Der Hinweis "Neu verfügbar" ist angetippt oder geschlossen: ohne id fuer alle seine Titel (Stapel geschlossen, "Alle schließen"), mit der Kennung
+       * eines Eintrags nur fuer dessen Titel (eine Karte des aufgeklappten Stapels). Er kommt fuer sie nicht wieder; die Eintraege bleiben, wie sie sind.
+       */
+      arrivedHandled(id = null) {
+        if (!arrived.length) return;
+        if (id === null || id === undefined) arrived = [];
+        else {
+          const title = store ? store.items.find((x) => x.id === String(id)) : null;
+          const done = title ? arrivalIds(title, store.items) : new Set([String(id)]);
+          if (!arrived.some((x) => done.has(x))) return;
+          arrived = arrived.filter((x) => !done.has(x));
+        }
+        publish();
       },
       /** Das aktive Profil (fuer die Mitteilungen des Systems: gehoert eine angetippte dazu?), sonst null. */
       get profile() {
@@ -835,6 +901,11 @@
     allows,
     createStore,
     memoryIo,
-    createCenter
+    createCenter,
+    ARRIVALS_SHOWN,
+    announcesArrival,
+    pendingArrivals,
+    arrivals,
+    arrivalIds
   };
 });

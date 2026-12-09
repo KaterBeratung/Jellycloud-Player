@@ -272,6 +272,8 @@ fun HomePage() {
                 if (layout.isTV) Spacer(Modifier.height(dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top))
                 else PageHeader(stringResource(R.string.tab_home), trailing = { HomeHeaderTrailing() })
             },
+            // "Neu verfügbar" (Apple 116.11) haengt unter der Kopfzeile, ueber dem Inhalt; der Fernseher zeigt ihn nicht
+            hint = { if (!layout.isTV) AvailableHint(Modifier.padding(horizontal = layout.pad)) },
         )
         HandoffCapsule { handoffShown = it }
     }
@@ -281,12 +283,16 @@ fun HomePage() {
  * Kopfzeile ueber dem Inhalt der Startseite, in jedem Zustand an derselben Stelle im Aufbau: kommt der Inhalt, waehrend ein Finger auf dem Profil liegt,
  * bleibt es derselbe Knopf, und das Loslassen oeffnet das Menue (bis 1.2.53 baute die Seite die Kopfzeile beim Wechsel vom Laden zum Inhalt an anderer
  * Stelle neu auf, und der Tipp ging verloren). `overlap`: der Inhalt beginnt oben und laeuft unter der Kopfzeile durch (Reihen), sonst steht er
- * darunter (Laden, Fehler, leere Seite). `veil` liegt zwischen beiden und ist so hoch wie die Kopfzeile und [BAR_FADE].
+ * darunter (Laden, Fehler, leere Seite). `veil` liegt zwischen beiden und ist so hoch wie die Kopfzeile und [BAR_FADE]. `hint` haengt [HINT_GAP] unter
+ * der Kopfzeile ueber allem (Apple: 10 pt unter der Zeile mit Titel und Profil, deren unterer Rand hier 6 dp ist) und veraendert weder die Kopfzeile
+ * noch, wo der Inhalt beginnt.
  */
 @Composable
-private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @Composable () -> Unit, header: @Composable () -> Unit) {
+private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @Composable () -> Unit, header: @Composable () -> Unit,
+                        hint: @Composable () -> Unit = {}) {
     val fade = with(LocalDensity.current) { BAR_FADE.roundToPx() }
-    androidx.compose.ui.layout.Layout(listOf(body, veil, header), Modifier.fillMaxSize()) { (bodies, veils, headers), constraints ->
+    val gap = with(LocalDensity.current) { HINT_GAP.roundToPx() }
+    androidx.compose.ui.layout.Layout(listOf(body, veil, header, hint), Modifier.fillMaxSize()) { (bodies, veils, headers, hints), constraints ->
         val free = constraints.copy(minWidth = constraints.maxWidth, minHeight = 0)
         val heads = headers.map { it.measure(free) }
         val top = heads.maxOfOrNull { it.height } ?: 0
@@ -295,13 +301,18 @@ private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @C
         val shown = bodies.map { it.measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, bodyHeight)) }
         val veilHeight = (top + fade).coerceAtMost(constraints.maxHeight)
         val veiled = veils.map { it.measure(androidx.compose.ui.unit.Constraints.fixed(constraints.maxWidth, veilHeight)) }
+        val hinted = hints.map { it.measure(constraints.copy(minWidth = constraints.maxWidth, minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity)) }
         layout(constraints.maxWidth, constraints.maxHeight) {
             shown.forEach { it.place(0, bodyTop) }
             veiled.forEach { it.place(0, 0) }
             heads.forEach { it.place(0, 0) }
+            hinted.forEach { it.place(0, top + gap) }
         }
     }
 }
+
+/** Abstand des Hinweises "Neu verfügbar" unter der Kopfzeile der Startseite (mit ihrem unteren Rand von 6 dp: 10 dp wie Apple). */
+private val HINT_GAP = 4.dp
 
 /** Wie weit die Flaeche hinter der Kopfzeile der Startseite unter ihr auslaeuft. */
 private val BAR_FADE = 16.dp

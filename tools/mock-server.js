@@ -144,6 +144,8 @@ function serveVideo(req, res) {
 // downHosts: ausgefallene Adressen (Host-Kopf "Name:Port", POST /__debug/down); mockSockets: offene Verbindungen, damit ein Ausfall auch sie trennt
 const downHosts = new Set();
 const mockSockets = new Set();
+// providerBackup: urspruengliche ProviderIds der Titel, denen POST /__debug/provider eine TMDB-Nummer gegeben hat; jeder Reset stellt sie wieder her
+const providerBackup = new Map();
 const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [] };
 
 /** Tor fuer "festhalten, bis der Test freigibt" (delay=hold): wait() wartet, solange es zu ist, hoechstens 120 s. */
@@ -1291,6 +1293,7 @@ function remoteSessions() {
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
+ *   POST /__debug/provider?title=<Name>&tmdb=<n>  TMDB-Nummer eines Films oder einer Serie der Mediathek (jeder Reset: wie vorher)
  *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
@@ -1323,6 +1326,8 @@ function debugControl(p, q) {
     state.log.length = 0;
     state.expired = false;
     downHosts.clear();
+    for (const [id, ids] of providerBackup) if (items.has(id)) items.get(id).ProviderIds = ids;
+    providerBackup.clear();
     Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
     if (q.get('all')) {
       state.played = new Set(INITIAL.played);
@@ -1337,6 +1342,15 @@ function debugControl(p, q) {
     }
     if (q.get('seerr')) resetSeerr();
     return [200, { ok: true }];
+  }
+  // TMDB-Nummer eines Films oder einer Serie der Mediathek (nach Namen), etwa damit ein Titel der Anfragen (90001 und folgende) in der Mediathek liegt
+  // (Hinweis "Neu verfügbar" mit Logo und Poster, Android-Test AvailableHintTest); fuer Tests in einem eigenen Prozess. Jeder Reset nimmt es zurueck
+  if (p === '/__debug/provider') {
+    const it = [...items.values()].find((i) => (i.Type === 'Movie' || i.Type === 'Series') && i.Name === q.get('title'));
+    if (!it || !/^\d+$/.test(q.get('tmdb') ?? '')) return [400, { message: 'title (Film oder Serie der Mediathek) und tmdb angeben' }];
+    if (!providerBackup.has(it.Id)) providerBackup.set(it.Id, it.ProviderIds);
+    it.ProviderIds = { ...(it.ProviderIds ?? {}), Tmdb: q.get('tmdb') };
+    return [200, { id: it.Id, providerIds: it.ProviderIds }];
   }
   if (p === '/__debug/thumbs') {
     setThumbs(!['0', '', 'off'].includes(q.get('on') ?? '1'));

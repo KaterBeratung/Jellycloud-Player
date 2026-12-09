@@ -1069,6 +1069,11 @@
         notices.newsAnnounced();
         return noticesState();
       },
+      /** Der Hinweis "Neu verfügbar" (Apple 116.11) ist erledigt: ohne id fuer alle seine Titel, sonst fuer den Titel dieses Eintrags; bis zum Neustart. */
+      notificationsArrivedHandled(id = null) {
+        notices.arrivedHandled(typeof id === 'string' && id ? id : null);
+        return noticesState();
+      },
       /** Einstellungen der Mitteilungen (an/aus, je Art); nur bekannte Felder mit dem richtigen Typ. */
       notificationPrefs(p) {
         const next = {};

@@ -313,6 +313,7 @@
     notificationRemove: (id) => call(() => backend.notificationRemove(String(id ?? '').slice(0, 120))),
     notificationsRemoveAll: () => call(() => backend.notificationsRemoveAll()),
     notificationsNewsAnnounced: () => call(() => backend.notificationsNewsAnnounced()),
+    notificationsArrivedHandled: (id) => call(() => backend.notificationsArrivedHandled(typeof id === 'string' ? id : null)),
     notificationPrefs: (p) => call(() => backend.notificationPrefs(p && typeof p === 'object' ? p : {})),
     onNotifications: subscribe(listeners.notices),
     notificationSystemStatus: () => call(async () => (sysNotify ? sysNotify.status() : NO_SYSTEM)),

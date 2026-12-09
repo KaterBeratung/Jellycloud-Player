@@ -384,6 +384,15 @@
     <string name="news_capsule">New: %1$s</string>
     <string name="news_capsule_more">New: %1$s · +%2$d</string>
     <string name="news_capsule_hint">Open Notifications</string>
+    <string name="avail_title">Now Available</string>
+    <string name="avail_movie">Movie · now available</string>
+    <string name="avail_series">Series · now available</string>
+    <string name="avail_more">%1$s · +%2$d</string>
+    <string name="avail_close">Dismiss Notice</string>
+    <string name="avail_close_all">Close All</string>
+    <string name="avail_less">Show Less</string>
+    <string name="avail_shows_all">Shows all new titles</string>
+    <string name="avail_opens">Opens the title</string>
     <string name="notif_scope_note">Applies to this profile on this Seerr server; if you disconnect Seerr, the notifications and these settings go with it. Open the overview from the profile icon.</string>
     <string name="notif_system">System notifications</string>
     <string name="notif_system_detail">Also on the lock screen and in the notification shade</string>

@@ -260,6 +260,37 @@ object Notifications {
 
     fun knownTitle(t: Target): SeerrResult = SeerrResult(t.mediaType, t.tmdbId, t.title, null, "", t.posterPath, SeerrState.placeholderMediaStatus(t.state))
 
+    // ---------- Hinweis "Neu verfügbar" (Apple 116.11, AvailableAnnouncement; Windows: notifications.js) ----------
+    // Angefragte Titel, die ein Abgleich eben als verfuegbar erkannt hat, als Karte bzw. Stapel unter der Kopfzeile der Startseite. Was aussteht, haelt nur
+    // der Speicher: nach einem Neustart der App kommt der Hinweis nicht wieder (die Eintraege bleiben unter Mitteilungen).
+
+    /** So viele Karten zeigt der aufgeklappte Stapel hoechstens; die uebrigen stehen unter Mitteilungen. */
+    const val ARRIVALS_SHOWN = 5
+
+    /** Welche Arten der Hinweis meldet: der Titel ist da, oder erste Folgen sind da. */
+    fun announcesArrival(kind: Kind): Boolean = kind == Kind.AVAILABLE || kind == Kind.PARTIALLY_AVAILABLE
+
+    /** Die Kennungen, fuer die der Hinweis nach einem Abgleich aussteht: bisher ausstehende und die eben neu eingetragenen dieser Arten. */
+    fun pendingArrivals(current: List<String>, added: List<AppNotification>): List<String> {
+        val ids = current.toMutableList()
+        for (n in added) if (announcesArrival(n.kind) && n.id !in ids) ids += n.id
+        return ids
+    }
+
+    /**
+     * Die Titel des Hinweises: ausstehend, ungelesen und von einer dieser Arten, je Titel einer (sprechen zwei Eintraege von ihm, zaehlt der neueste), in
+     * der Reihenfolge der Liste (neueste zuerst). items: die Mitteilungen des Profils.
+     */
+    fun arrivals(pending: List<String>, items: List<AppNotification>): List<AppNotification> {
+        val wanted = pending.toHashSet()
+        val seen = HashSet<String>()
+        return items.filter { n -> n.id in wanted && !n.read && announcesArrival(n.kind) && seen.add("${n.mediaType}-${n.tmdbId}") }
+    }
+
+    /** Die Kennungen, die mit einem Titel erledigt sind (Karte angetippt oder geschlossen): alle Eintraege zu diesem Titel. */
+    fun arrivalIds(title: AppNotification, items: List<AppNotification>): Set<String> =
+        items.filter { it.mediaType == title.mediaType && it.tmdbId == title.tmdbId }.mapTo(HashSet()) { it.id }
+
     /** "jetzt", "vor 3 Minuten", "gestern", "5. November 2026" (wie die Uebersicht der Windows-App, Deutsch wie die Oberflaeche). */
     fun relativeTime(date: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
         val sec = Math.round((date - now) / 1000.0)

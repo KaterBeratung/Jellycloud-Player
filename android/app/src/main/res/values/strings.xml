@@ -390,6 +390,15 @@
     <string name="news_capsule">Neu: %1$s</string>
     <string name="news_capsule_more">Neu: %1$s · +%2$d</string>
     <string name="news_capsule_hint">Mitteilungen öffnen</string>
+    <string name="avail_title">Neu verfügbar</string>
+    <string name="avail_movie">Film · neu verfügbar</string>
+    <string name="avail_series">Serie · neu verfügbar</string>
+    <string name="avail_more">%1$s · +%2$d</string>
+    <string name="avail_close">Hinweis schließen</string>
+    <string name="avail_close_all">Alle schließen</string>
+    <string name="avail_less">Weniger anzeigen</string>
+    <string name="avail_shows_all">Zeigt alle neuen Titel</string>
+    <string name="avail_opens">Öffnet den Titel</string>
     <string name="notif_scope_note">Gilt für dieses Profil an diesem Seerr-Server; trennst du Seerr, gehen die Mitteilungen und diese Einstellungen mit. Die Übersicht öffnest du über das Profilsymbol.</string>
     <string name="notif_system">Mitteilungen des Systems</string>
     <string name="notif_system_detail">Auch auf dem Sperrbildschirm und in der Mitteilungsleiste</string>

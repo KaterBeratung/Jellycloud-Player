@@ -1624,10 +1624,12 @@ a.notice-card { color: inherit; text-decoration: none; }
 .np-empty { margin: 8px 0; color: var(--muted); text-align: center; }
 .handoff.in { opacity: 1; transform: translate(-50%, 0) scale(1); }
 /* Hinweis "Seerr verbinden" (seerr-tip.js, wie der Hinweis des Systems der Apple-App): Glaskarte unter der Kopfleiste, rechts unter dem Profil */
-.seerr-tip { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(360px, calc(100% - 2 * var(--pad))); display: flex; align-items: flex-start; gap: 12px; padding: 14px 12px 14px 14px; border-radius: 22px; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), 0 18px 40px -16px rgb(0 0 0 / 0.75); color: var(--text); animation: tip-in var(--t-med) var(--ease) both; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
+.seerr-tip { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(360px, calc(100% - 2 * var(--pad))); display: flex; align-items: flex-start; gap: 12px; padding: 14px 12px 14px 14px; animation: tip-in var(--t-med) var(--ease) both; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
+/* Das Glas der Hinweise unter der Kopfleiste, eine Flaeche fuer "Seerr verbinden" und "Neu verfügbar" (Apple HeaderHintCard) */
+.seerr-tip, .avail-card { border-radius: 22px; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), 0 18px 40px -16px rgb(0 0 0 / 0.75); color: var(--text); }
 .seerr-tip.out { opacity: 0; transform: translateY(-6px) scale(0.97); }
 @keyframes tip-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
-.seerr-tip-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+.seerr-tip-icon, .avail-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
 .seerr-tip-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .seerr-tip-text strong { font-size: 15px; font-weight: 650; line-height: 1.3; }
 .seerr-tip-text span { font-size: 13.5px; line-height: 1.4; color: var(--muted); }
@@ -1636,6 +1638,36 @@ a.notice-card { color: inherit; text-decoration: none; }
 .seerr-tip-close:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 :root[data-anim='reduced'] .seerr-tip { animation-name: fade-in; }
 :root[data-anim='reduced'] .seerr-tip.out { transform: none; }
+/* Hinweis "Neu verfügbar" (available-hint.js, Apple 116.11): an der Stelle von "Seerr verbinden", etwas breiter fuer das Logo. Die Karten liegen uebereinander
+   (Lage und Massstab setzt das Skript: zugeklappt ein Stapel, aufgeklappt untereinander) und fahren mit derselben Kurve an ihren Platz, jederzeit umkehrbar */
+.avail-hint { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(420px, calc(100% - 2 * var(--pad))); pointer-events: none; transition: height calc(450ms * var(--dur)) var(--ease); }
+.avail-hint[hidden], .avail-buttons[hidden] { display: none; }
+.avail-hint.in { animation: tip-in var(--t-med) var(--ease) both; }
+.avail-card { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; pointer-events: auto; transform-origin: 50% 100%; transition: transform calc(450ms * var(--dur)) var(--ease), clip-path calc(450ms * var(--dur)) var(--ease), opacity var(--t-med) var(--ease); }
+.avail-card > * { transition: opacity var(--t-med) var(--ease); }
+.avail-card.edge > * { opacity: 0; } /* Kante unter dem Stapel: nur das Glas */
+.avail-card.fresh { opacity: 0; transition: none; }
+.avail-card.gone { opacity: 0 !important; }
+.avail-open { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 14px 8px 14px 14px; border: 0; border-radius: 22px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: var(--press-tr); }
+.avail-open:active { scale: 0.98; opacity: var(--press-opacity); transition-duration: var(--t-press-in); }
+.avail-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.avail-text strong { font-size: 15px; font-weight: 650; line-height: 1.3; }
+.avail-text span { font-size: 13.5px; line-height: 1.4; color: var(--muted); }
+.avail-art { flex: none; display: flex; align-items: center; }
+.avail-art img { display: block; }
+.avail-art[data-kind='logo'] { height: 40px; }
+.avail-art[data-kind='logo'] img { width: auto; height: auto; max-width: 120px; max-height: 40px; object-fit: contain; }
+.avail-art[data-kind='thumb'] img { width: 78px; height: 44px; object-fit: cover; border-radius: 8px; }
+.avail-art[data-kind='poster'] img { width: 30px; height: 44px; object-fit: cover; border-radius: 6px; }
+:root[data-compact='on'] .avail-art[data-kind='logo'] img { max-width: 84px; max-height: 36px; }
+/* Das X als runder Knopf rechts, mittig zur Karte: eine ruhige Flaeche, kein Glas auf dem Glas */
+.avail-close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: 12px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
+.avail-close:hover { background: color-mix(in srgb, var(--text) 22%, transparent); }
+.avail-close:active { scale: 0.9; transition-duration: var(--t-press-in); }
+.avail-buttons { position: absolute; top: 0; left: 50%; z-index: 0; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: transform calc(450ms * var(--dur)) var(--ease), opacity var(--t-med) var(--ease); }
+.avail-hint.open .avail-buttons { opacity: 1; pointer-events: auto; }
+.avail-hint.snap, .avail-hint.snap * { transition: none !important; }
+:root[data-anim='reduced'] .avail-hint.in { animation-name: fade-in; }
 .handoff[hidden] { display: none; }
 :root[data-anim='reduced'] .handoff { transform: translate(-50%, 0); } /* Bewegung reduzieren: nur einblenden */
 .handoff-btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px 8px 8px; border: 0; border-radius: inherit; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }

@@ -11,12 +11,18 @@ const Notifications = window.JCNotifications;
 
 /**
  * Stand fuer die Oberflaeche: profile (wem er gehoert), active (Seerr eingerichtet), available (ein Profil ist aktiv: Uebersicht mit den Neuerungen der App, auch ohne Seerr),
- * enabled (Mitteilungen zu Seerr an), unread, notice (Zahl fuer Punkt und Menue, Neuerungen eingeschlossen; aus: 0) und announce (Kennungen der Neuerungen,
- * fuer die die Kapsel "Neu: …" aussteht; notice-capsule.js).
+ * enabled (Mitteilungen zu Seerr an), unread, notice (Zahl fuer Punkt und Menue, Neuerungen eingeschlossen; aus: 0), announce (Kennungen der Neuerungen,
+ * fuer die die Kapsel "Neu: …" aussteht; notice-capsule.js) und arrived (Titel des Hinweises "Neu verfügbar", neueste zuerst; available-hint.js).
  */
-export const notices = { profile: null, active: false, available: false, enabled: false, unread: 0, notice: 0, announce: [] };
+export const notices = { profile: null, active: false, available: false, enabled: false, unread: 0, notice: 0, announce: [], arrived: [] };
 
-const same = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]) : a === b);
+const same = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => (x && typeof x === 'object' ? JSON.stringify(x) === JSON.stringify(b[i]) : x === b[i])) : a === b);
+
+/** Ein Titel des Hinweises "Neu verfügbar", wie ihn die Rueckseite nennt; null, wenn etwas nicht passt. */
+function arrival(x) {
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string' || (x.mediaType !== 'movie' && x.mediaType !== 'tv') || !Number.isInteger(x.tmdbId)) return null;
+  return { id: x.id, kind: x.kind === 'partiallyAvailable' ? 'partiallyAvailable' : 'available', mediaType: x.mediaType, tmdbId: x.tmdbId, title: typeof x.title === 'string' ? x.title : '', posterPath: typeof x.posterPath === 'string' ? x.posterPath : null };
+}
 
 function take(s) {
   if (!s || typeof s !== 'object') return;
@@ -27,7 +33,8 @@ function take(s) {
     enabled: !!s.enabled,
     unread: Number(s.unread) || 0,
     notice: Number(s.notice) || 0,
-    announce: Array.isArray(s.announce) ? s.announce.filter((x) => typeof x === 'string') : []
+    announce: Array.isArray(s.announce) ? s.announce.filter((x) => typeof x === 'string') : [],
+    arrived: Array.isArray(s.arrived) ? s.arrived.map(arrival).filter(Boolean) : []
   };
   if (Object.keys(next).every((k) => same(next[k], notices[k]))) return;
   Object.assign(notices, next);
@@ -116,6 +123,15 @@ export function syncNotices({ force = false } = {}) {
 
 /** Nach einer Aenderung in der Oberflaeche (gelesen, entfernt, Einstellung): den Stand uebernehmen, den die Rueckseite zurueckgibt. */
 export const applyNotices = (s) => (take(s), s);
+
+/** Der Hinweis "Neu verfügbar" ist erledigt (available-hint.js): ohne id fuer alle seine Titel, sonst fuer den Titel dieses Eintrags. */
+export function arrivedHandled(id = null) {
+  if (!window.jc.notificationsArrivedHandled) return Promise.resolve(null);
+  return window.jc.notificationsArrivedHandled(typeof id === 'string' ? id : null).then(
+    (s) => (take(s), s),
+    () => null
+  );
+}
 
 /** Die Kapsel "Neu: …" ist erschienen (notice-capsule.js): fuer diese Lieferung kommt sie nicht wieder, auch nicht nach einem Neustart. */
 export function newsAnnounced() {

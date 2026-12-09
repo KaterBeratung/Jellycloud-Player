@@ -828,3 +828,92 @@ test('Der Stand der Nachricht reist mit: die Seite beginnt nicht mit „anfragen
   assert.equal(N.knownTitle(systemNote()).status, SeerrState.SEERR_MEDIA.AVAILABLE);
   assert.equal(N.knownTitle(systemNote()).title, 'The Silent Tide');
 });
+
+// ---------- Hinweis "Neu verfügbar" (Apple 116.11, Build116Tests.availableAnnouncementTitles / availableHintShows) ----------
+
+const arrival = (id, kind, tmdbId, { read = false, mediaType = 'movie', title = `Titel ${tmdbId}` } = {}) => ({ id, kind, tmdbId, mediaType, title, read, posterPath: null });
+
+test('Neu verfügbar: nur „verfügbar“ und „erste Folgen verfügbar“, ungelesen und ausstehend, je Titel einer, neueste zuerst', () => {
+  assert.equal(N.announcesArrival('available'), true);
+  assert.equal(N.announcesArrival('partiallyAvailable'), true);
+  for (const k of ['approved', 'declined', 'failed', 'newRequest']) assert.equal(N.announcesArrival(k), false, k);
+  const items = [
+    arrival('seerr-5-available', 'available', 55, { mediaType: 'tv', title: 'Code of the Wild' }),
+    arrival('seerr-4-available', 'available', 44, { read: true }),
+    arrival('seerr-3-approved', 'approved', 33),
+    arrival('seerr-5-partiallyAvailable', 'partiallyAvailable', 55, { mediaType: 'tv', title: 'Code of the Wild' }),
+    arrival('seerr-2-available', 'available', 22),
+    arrival('seerr-1-available', 'available', 11)
+  ];
+  const pending = ['seerr-5-available', 'seerr-4-available', 'seerr-3-approved', 'seerr-5-partiallyAvailable', 'seerr-2-available'];
+  const titles = N.arrivals(pending, items);
+  assert.deepEqual(titles.map((x) => x.id), ['seerr-5-available', 'seerr-2-available'], 'gelesen, andere Art, nicht ausstehend und derselbe Titel fallen weg');
+  assert.deepEqual(Object.keys(titles[0]).sort(), ['id', 'kind', 'mediaType', 'posterPath', 'title', 'tmdbId']);
+  assert.deepEqual([...N.arrivalIds(titles[0], items)].sort(), ['seerr-5-available', 'seerr-5-partiallyAvailable'], 'erledigt ist der Titel mit allen seinen Eintraegen');
+  assert.deepEqual(N.pendingArrivals(['a'], [arrival('b', 'available', 1), arrival('c', 'approved', 2), arrival('a', 'available', 3)]), ['a', 'b']);
+  assert.equal(N.ARRIVALS_SHOWN, 5);
+});
+
+test('Neu verfügbar im Abgleich: erscheint mit dem Eintrag; ein Titel oder alle erledigt; gelesen oder entfernt fällt er weg und kommt nicht wieder', async () => {
+  const { center, seerr, changes } = setup();
+  for (const id of [1, 2, 3, 4]) seerr.set(id, 1, 2);
+  await center.sync({ seerr, user, force: true });
+  assert.deepEqual(center.summary().arrived, []);
+  seerr.set(1, 5, 5);
+  seerr.set(2, 5, 5);
+  seerr.set(3, 3, 2); // abgelehnt: kein Hinweis
+  await center.sync({ seerr, user, force: true });
+  const ids2 = () => center.summary().arrived.map((x) => x.id).sort();
+  assert.deepEqual(ids2(), ['seerr-1-available', 'seerr-2-available']);
+  assert.deepEqual(changes.at(-1).arrived.map((x) => x.id).sort(), ids2(), 'die Oberflaeche bekommt ihn mit jeder Aenderung');
+  assert.equal(center.list().arrived.length, 2, 'auch in der Liste');
+  center.arrivedHandled('seerr-2-available');
+  assert.deepEqual(ids2(), ['seerr-1-available'], 'nur dieser Titel');
+  assert.equal(center.list().items.find((x) => x.id === 'seerr-2-available').read, false, 'der Eintrag bleibt ungelesen');
+  await center.sync({ seerr, user, force: true });
+  assert.deepEqual(ids2(), ['seerr-1-available'], 'ein weiterer Abgleich bringt den erledigten nicht zurueck');
+  center.markRead('seerr-1-available');
+  assert.deepEqual(ids2(), [], 'gelesen: kein Hinweis mehr');
+  center.markRead('seerr-1-available', false);
+  assert.deepEqual(ids2(), [], 'wieder ungelesen holt ihn nicht zurueck');
+  seerr.set(4, 5, 5);
+  await center.sync({ seerr, user, force: true });
+  assert.deepEqual(ids2(), ['seerr-4-available']);
+  center.remove('seerr-4-available');
+  assert.deepEqual(ids2(), [], 'entfernt: kein Hinweis mehr');
+  seerr.set(5, 1, 2);
+  seerr.set(6, 1, 2);
+  await center.sync({ seerr, user, force: true });
+  seerr.set(5, 5, 5);
+  seerr.set(6, 5, 5);
+  await center.sync({ seerr, user, force: true });
+  assert.equal(center.summary().arrived.length, 2);
+  center.arrivedHandled();
+  assert.deepEqual(ids2(), [], 'ohne Kennung: alle (Stapel geschlossen, "Alle schließen")');
+  assert.equal(center.summary().unread, 5, 'die Eintraege bleiben ungelesen (1, 2, die Ablehnung 3, 5 und 6)');
+});
+
+test('Neu verfügbar: ausgeschaltete Mitteilungen zeigen ihn nicht; Profilwechsel und Neustart beginnen ohne', async () => {
+  const { center, seerr, io } = setup();
+  seerr.set(1, 1, 2);
+  await center.sync({ seerr, user, force: true });
+  seerr.set(1, 5, 5);
+  await center.sync({ seerr, user, force: true });
+  assert.equal(center.summary().arrived.length, 1);
+  center.setPreferences({ enabled: false });
+  assert.deepEqual(center.summary().arrived, [], 'aus: kein Hinweis');
+  center.setPreferences({ enabled: true });
+  assert.equal(center.summary().arrived.length, 1, 'wieder an: der ausstehende steht wieder da (wie Apple: nur verborgen)');
+  center.activate({ profile: 'server|ben', seerr: 'https://melden.seerr.test' });
+  assert.deepEqual(center.summary().arrived, [], 'anderes Profil: nichts vom vorigen');
+  center.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+  assert.deepEqual(center.summary().arrived, [], 'zurueck: der Hinweis gehoerte dem Augenblick, er kommt nicht wieder');
+  assert.equal(center.summary().unread, 1, 'der Eintrag ist noch da');
+  // Neustart der App: derselbe Bestand, aber nichts steht mehr aus
+  const again = N.createCenter({ io, hash });
+  again.activate({ profile: 'server|anna', seerr: 'https://melden.seerr.test' });
+  assert.equal(again.summary().unread, 1);
+  assert.deepEqual(again.summary().arrived, []);
+  center.forget('server|anna', 'https://melden.seerr.test');
+  assert.deepEqual(center.summary().arrived, []);
+});

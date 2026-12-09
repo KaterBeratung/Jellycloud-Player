@@ -126,12 +126,14 @@ class NotificationCenter(
     /**
      * Stand fuer die Oberflaeche: active (Seerr eingerichtet), items (die Mitteilungen zu Seerr), unread (beide Arten, fuer "Alle gelesen"), notice (Zahl
      * fuer Punkt und Profilmenue; aus: 0), Einstellungen; profile (wem der Stand gehoert), available (ein Profil ist aktiv: es gibt die Uebersicht, mit
-     * Neuerungen auch ohne Seerr), entries (beide Arten gemischt, neueste zuerst), announce (Kennungen der Neuerungen, fuer die die Kapsel "Neu: …" aussteht).
+     * Neuerungen auch ohne Seerr), entries (beide Arten gemischt, neueste zuerst), announce (Kennungen der Neuerungen, fuer die die Kapsel "Neu: …" aussteht),
+     * arrived (die Titel des Hinweises "Neu verfügbar", neueste zuerst; aus: keine).
      */
     data class State(
         val active: Boolean = false, val items: List<AppNotification> = emptyList(), val unread: Int = 0, val notice: Int = 0,
         val preferences: Preferences = Preferences(), val offered: Boolean = false,
         val profile: String? = null, val available: Boolean = false, val entries: List<Entry> = emptyList(), val announce: List<String> = emptyList(),
+        val arrived: List<AppNotification> = emptyList(),
     )
 
     private data class Key(val profile: String, val seerr: String, val name: String)
@@ -149,6 +151,8 @@ class NotificationCenter(
     private var quiet = HashSet<Int>()
     /** "movie:603" -> Titel: je Titel nur einmal geholt. */
     private val titles = HashMap<String, SeerrResult>()
+    /** Kennungen, fuer die der Hinweis "Neu verfügbar" aussteht (nur im Speicher, gehoert dem aktiven Profil und Seerr; Apple `availablePending`). */
+    private var arrived: List<String> = emptyList()
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -208,6 +212,11 @@ class NotificationCenter(
         val notes = newsNotes()
         val newsUnread = notes.count { !it.read }
         val silenced = s != null && !s.preferences.enabled
+        // Gelesene und entfernte Eintraege brauchen keinen Hinweis mehr (auch nicht, wenn sie wieder ungelesen werden)
+        if (arrived.isNotEmpty()) {
+            val open = s?.items.orEmpty().filter { !it.read }.mapTo(HashSet()) { it.id }
+            arrived = arrived.filter { it in open }
+        }
         // Neueste zuerst; bei gleicher Zeit Neuerungen vor Mitteilungen, jede Art in ihrer Reihenfolge (sortiert stabil)
         val entries = (notes.map { Entry.News(it) } + s?.items.orEmpty().map { Entry.Seerr(it) }).sortedByDescending { it.date }
         val next = State(
@@ -215,6 +224,7 @@ class NotificationCenter(
             notice = (s?.notice ?: 0) + (if (silenced) 0 else newsUnread), preferences = s?.preferences ?: Preferences(), offered = s?.offered ?: false,
             profile = newsProfile, available = news != null, entries = entries,
             announce = if (silenced) emptyList() else AppNews.pendingAnnouncement(news, newsCatalog),
+            arrived = if (silenced || s == null) emptyList() else Notifications.arrivals(arrived, s.items),
         )
         _state.value = next
         runCatching { onChange(next) }
@@ -257,6 +267,7 @@ class NotificationCenter(
         if (name != key?.name) {
             reset()
             titles.clear()
+            arrived = emptyList() // der Hinweis "Neu verfügbar" gehoert dem vorigen Profil bzw. Seerr
             key = name?.let { Key(p!!, seerr!!, it) }
             store = key?.let { k -> openStore(k.profile, runCatching { io.read(k.name) }.getOrNull()) }
             changed = true
@@ -301,6 +312,7 @@ class NotificationCenter(
         val k = key
         if (k != null && k.profile == profile && (only == null || k.name == only)) {
             reset()
+            arrived = emptyList()
             store = if (only != null) openStore(k.profile, null) else Store()
             changed = true
         }
@@ -404,6 +416,7 @@ class NotificationCenter(
         if (failed.isEmpty()) s.lastSync = started - Notifications.CLOCK_MARGIN_MS
         quiet.removeAll(silent)
         val fresh = s.add(found.filter { Notifications.allows(s.preferences, it.kind) })
+        arrived = Notifications.pendingArrivals(arrived, fresh) // Hinweis "Neu verfügbar" (Apple 116.11), unabhaengig von den Mitteilungen des Systems
         changed()
         // An das System nur, was eben neu eingetragen wurde, und nur, wenn der Nutzer es fuer dieses Profil will (die Einstellung, wie sie jetzt ist)
         if (fresh.isNotEmpty() && s.preferences.enabled && s.preferences.system) key?.let { k -> runCatching { onDeliver(fresh, k.profile) } }
@@ -474,6 +487,23 @@ class NotificationCenter(
     /** Die Kapsel "Neu: …" ist erschienen: fuer diese Lieferung kommt sie nicht wieder (auch nicht nach einem Neustart). */
     fun newsAnnounced() {
         if (news?.announced() == true) newsChanged()
+    }
+
+    /**
+     * Der Hinweis "Neu verfügbar" ist erledigt (Apple `availableHandled`): ohne Kennung ganz (X der Karte bzw. des Stapels, "Alle schließen"), mit der
+     * Kennung eines Eintrags nur fuer dessen Titel (eine Karte des aufgeklappten Stapels). Er kommt fuer sie nicht wieder; die Eintraege bleiben, wie sie sind.
+     */
+    fun arrivedHandled(id: String? = null) {
+        if (arrived.isEmpty()) return
+        if (id == null) arrived = emptyList()
+        else {
+            val s = store
+            val title = s?.items?.firstOrNull { it.id == id }
+            val done = if (title != null) Notifications.arrivalIds(title, s.items) else setOf(id)
+            if (arrived.none { it in done }) return
+            arrived = arrived.filter { it !in done }
+        }
+        publish()
     }
 }
 

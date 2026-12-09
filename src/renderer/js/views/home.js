@@ -12,6 +12,7 @@ import { requestCard } from './request-card.js';
 import { topTenRow } from './top-ten.js';
 import { SEERR_HOME_ROWS, seerrRowSlot, fillSeerrRow } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
+import { availableHint } from './available-hint.js';
 import { seerrState } from '../connection.js';
 import { handoffOffer } from '../handoff.js';
 
@@ -386,9 +387,12 @@ export function homeView() {
   const heroHost = h('div', { class: 'hero-host' });
   const rows = h('div', { class: 'rows' });
   el.append(heroHost, rows);
-  // Hinweis "Seerr verbinden" (Apple-App Build 94): je Profil einmal, nur ohne Seerr (seerr-tip.js)
+  // Hinweis "Seerr verbinden" (Apple-App Build 94): je Profil einmal, nur ohne Seerr (seerr-tip.js); an derselben Stelle mit Seerr "Neu verfügbar" (Apple
+  // 116.11, available-hint.js), sie stehen nie zugleich
   const tip = seerrConnectTip();
   if (tip) el.append(tip);
+  const arrivals = availableHint();
+  el.append(arrivals.el);
   const heroOn = HomeRows.homeConfig(state.settings.home).hero; // ohne Banner gibt es auch keinen Platzhalter dafuer
   /** Platzhalter, bis die Startseite steht (beim ersten Aufbau und nach "Erneut versuchen") */
   const placeholders = () => {
@@ -692,6 +696,7 @@ export function homeView() {
       destroyed = true;
       hero?.destroy();
       handoff.destroy();
+      arrivals.destroy();
     }
   };
 }
