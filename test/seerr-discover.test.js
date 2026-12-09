@@ -28,7 +28,29 @@ test('Entdecken: nur die Art der Liste, ohne gesperrte, jeder Titel einmal; Genr
   assert.deepEqual(u.titles.map((x) => [x.id, x.mediaType]), [[9, 'tv']]);
   assert.equal(u.hasMore, false, 'letzte Seite');
   assert.equal(log[1].query.genre, undefined, 'die kommenden kennen bei Seerr kein Genre');
-  await assert.rejects(() => c.discover('/discover/trending'), /Unbekannte Liste/, 'nur die vier Listen');
+  await assert.rejects(() => c.discover('/discover/trending'), /Unbekannte Liste/, 'die Trendliste nur mit der Art');
+  await assert.rejects(() => c.discover('/discover/person'), /Unbekannte Liste/, 'nur die bekannten Listen');
+});
+
+test('Entdecken "Im Trend" (Apple 116.13): mediaType geht an Seerr, kein Genre; aus der gemischten Liste (aelteres Seerr) nur die Art, ohne Personen und Gesperrte', async () => {
+  const { c, log } = client({
+    'GET /discover/trending': () => [200, { page: 1, totalPages: 2, results: [
+      { id: 5, name: 'Serie', mediaType: 'tv' },
+      { id: 6, title: 'Film', mediaType: 'movie' },
+      { id: 7, name: 'Person', mediaType: 'person' },
+      { id: 8, title: 'Ohne Art' },
+      { id: 9, title: 'Gesperrt', mediaType: 'movie', mediaInfo: { status: 6 } },
+      { id: 6, title: 'Film', mediaType: 'movie' }
+    ] }]
+  });
+  const m = await c.discover('/discover/trending', { page: 1, genre: 28, mediaType: 'movie' });
+  assert.deepEqual(m.titles.map((x) => x.id), [6], 'nur Filme, jeder einmal; ohne Angabe der Art zaehlt ein Eintrag nicht');
+  assert.equal(m.hasMore, true);
+  assert.deepEqual(log[0].query, { page: '1', mediaType: 'movie', language: 'de' }, 'kein Genre bei der Trendliste');
+  const s = await c.discover('/discover/trending', { page: 1, mediaType: 'tv' });
+  assert.deepEqual(s.titles.map((x) => [x.id, x.mediaType]), [[5, 'tv']]);
+  assert.equal(log[1].query.mediaType, 'tv');
+  await assert.rejects(() => c.discover('/discover/trending', { mediaType: 'person' }), /Unbekannte Liste/);
 });
 
 test('Genres: ohne Nummer oder Namen fallen sie weg, nach Namen geordnet', async () => {

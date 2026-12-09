@@ -170,6 +170,21 @@
     <string name="library_no_match">Für diese Auswahl gibt es keine Titel.</string>
     <string name="library_empty">In dieser Bibliothek sind keine Titel.</string>
 
+    <!-- ui/library/DiscoverPage.kt -->
+    <string name="discover">Entdecken</string>
+    <string name="discover_options">Liste und Filter</string>
+    <string name="discover_popular">Beliebt</string>
+    <string name="discover_trending">Im Trend</string>
+    <string name="discover_upcoming">Demnächst</string>
+    <string name="discover_only_missing">Nur Fehlende</string>
+    <string name="discover_no_seerr_note">Verbinde Seerr, um neue Filme und Serien zu entdecken und anzufragen.</string>
+    <string name="discover_sign_in_again">Erneut anmelden</string>
+    <string name="discover_all_there">Alles schon da</string>
+    <string name="discover_all_there_note">Alle Titel dieser Liste sind in deiner Mediathek.</string>
+    <string name="discover_empty">Keine Titel</string>
+    <string name="discover_empty_note">Seerr kennt in dieser Auswahl keine Titel.</string>
+    <string name="discover_genres_failed">Genres nicht verfügbar</string>
+
     <!-- ui/search/SearchPage.kt -->
     <string name="search_hint">Filme, Serien, Folgen</string>
     <string name="search_clear">Suchtext löschen</string>

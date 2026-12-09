@@ -953,19 +953,23 @@ class SeerrClient {
 
   /**
    * Eine Seite einer Entdecken-Liste (GET /discover/movies, /discover/tv, /discover/movies/upcoming, /discover/tv/upcoming; genre nur bei den
-   * beliebten): nur die Art der Liste, ohne gesperrte, jeder Titel einmal. hasMore: Seerr hat weitere Seiten.
+   * beliebten; /discover/trending mit mediaType, "Im Trend" unter Filme und Serien, Apple 116.13): nur die Art der Liste, ohne gesperrte, jeder Titel
+   * einmal. Die Trendliste mischt Filme, Serien und Personen; aktuelles Seerr liefert mit mediaType nur die Art, aelteres uebergeht es (darum hier
+   * gesiebt). hasMore: Seerr hat weitere Seiten.
    */
-  async discover(path, { page = 1, genre = null } = {}) {
+  async discover(path, { page = 1, genre = null, mediaType: wanted = null } = {}) {
     const kinds = { '/discover/movies': 'movie', '/discover/tv': 'tv', '/discover/movies/upcoming': 'movie', '/discover/tv/upcoming': 'tv' };
-    const mediaType = kinds[path];
+    const trending = path === '/discover/trending';
+    const mediaType = trending ? (wanted === 'movie' || wanted === 'tv' ? wanted : null) : kinds[path];
     if (!mediaType) throw new SeerrError('Unbekannte Liste');
     const p = Math.max(1, Math.min(500, Math.trunc(Number(page)) || 1));
-    const g = Number.isInteger(+genre) && +genre > 0 && !path.endsWith('/upcoming') ? Number(genre) : null;
-    const r = await this.request('GET', path, { query: { page: p, ...(g ? { genre: g } : {}) } });
+    const g = Number.isInteger(+genre) && +genre > 0 && !trending && !path.endsWith('/upcoming') ? Number(genre) : null;
+    const r = await this.request('GET', path, { query: { page: p, ...(g ? { genre: g } : {}), ...(trending ? { mediaType } : {}) } });
     const seen = new Set();
     const titles = [];
     for (const raw of Array.isArray(r?.results) ? r.results : []) {
-      const n = normalizeResult({ ...raw, mediaType: raw?.mediaType ?? mediaType });
+      // In der gemischten Trendliste zaehlt nur, was Seerr selbst als Film bzw. Serie nennt
+      const n = normalizeResult({ ...raw, mediaType: raw?.mediaType ?? (trending ? null : mediaType) });
       if (!n || n.mediaType !== mediaType || SeerrState.isBlocklisted(n.status) || seen.has(n.id)) continue;
       seen.add(n.id);
       titles.push(n);

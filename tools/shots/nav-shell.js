@@ -84,7 +84,7 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.library .lib-switch-btn').click()`);
   await waitFor(`!!document.querySelector('.menu.open')`, 2000);
   const libMenu = await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].map((b) => (b.classList.contains('selected') ? '*' : '') + b.textContent.trim())`);
-  check('Die Wahl zeigt alle Film-Bibliotheken, Kollektionen zuletzt, die gewaehlte mit Haken', JSON.stringify(libMenu) === JSON.stringify([`*${MOVIES_VIEW.Name}`, 'Kurzfilme', 'Kollektionen']), JSON.stringify(libMenu));
+  check('Die Wahl zeigt alle Film-Bibliotheken, Kollektionen zuletzt, die gewaehlte mit Haken, dahinter "Entdecken" (Apple 116.13)', JSON.stringify(libMenu) === JSON.stringify([`*${MOVIES_VIEW.Name}`, 'Kurzfilme', 'Kollektionen', 'Entdecken']), JSON.stringify(libMenu));
   await ctx.capture(path.join(out, 'NAV-02-bibliothekswahl.png'));
   await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('Kurzfilme')).click()`);
   const shorts = await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === 4 && [...document.querySelectorAll('.library .grid .card')].every((c) => /Kurzfilm/.test(c.textContent))`, 6000);
@@ -109,7 +109,7 @@ module.exports = async (ctx) => {
   // ---------- Serien ----------
   await go('#/shows', `document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
   const shows = await ctx.run(`(() => ({ title: document.querySelector('.library .lib-title h1')?.textContent, sw: !!document.querySelector('.library .lib-switch-btn'), glow: document.querySelector('#glow')?.dataset.scope, on: document.querySelector('.navpill .nav-link.on')?.textContent }))()`);
-  check('Reiter Serien: Titel "Serien", eine Bibliothek ohne Wahl, Glow Serien, Serien gewaehlt', shows.title === 'Serien' && !shows.sw && shows.glow === 'series' && shows.on === 'Serien', JSON.stringify(shows));
+  check('Reiter Serien: Titel "Serien", eine Bibliothek, die Wahl trotzdem da (fuer "Entdecken", Apple 116.13), Glow Serien, Serien gewaehlt', shows.title === 'Serien' && shows.sw && shows.glow === 'series' && shows.on === 'Serien', JSON.stringify(shows));
   // Klick auf den gewaehlten Reiter: an den Anfang der Seite
   await ctx.run(`document.querySelector('#view').scrollTo({ top: 600 })`);
   await ctx.wait(300);

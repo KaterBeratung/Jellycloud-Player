@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 // Lade-, Leer- und Fehlerzustand einer Seite (Vorlage: PageStatus.swift der Apple-App): ein Baustein fuer alle Seiten. Als ganze Seite steht
@@ -104,7 +105,13 @@ private fun Notice(icon: ImageVector, title: String, message: String) {
     }
 }
 
-/** "Erneut versuchen": ein zweites Tippen waehrend des Ladens bleibt ohne Wirkung. */
+/**
+ * "Erneut versuchen": ein zweites Tippen waehrend des Ladens bleibt ohne Wirkung. Die Arbeit gehoert nicht zum Knopf: beginnt sie, nimmt die Seite
+ * meist sofort den Fehler zurueck und zeigt "Wird geladen", Hinweis und Knopf verschwinden. Bis 1.2.83 lief sie im Bereich des Knopfs und brach
+ * damit gleich wieder ab: die Seite blieb beim Laden stehen (gefunden an "Entdecken", R9; ebenso jede Seite, die den Fehler mit dem Laden
+ * zuruecknimmt). Darum ohne Bindung an ihn (`NonCancellable` trennt sie von seinem Bereich); sie endet mit ihrer Anfrage und schreibt nur in die
+ * Stores der Seite.
+ */
 @Composable
 private fun RetryButton(retry: suspend () -> Unit) {
     var retrying by remember { mutableStateOf(false) }
@@ -112,7 +119,7 @@ private fun RetryButton(retry: suspend () -> Unit) {
     SecondaryButton(stringResource(R.string.try_again), onClick = {
         if (!retrying) {
             retrying = true
-            scope.launch { try { retry() } finally { retrying = false } }
+            scope.launch(NonCancellable) { try { retry() } finally { retrying = false } }
         }
     }, busy = retrying)
 }

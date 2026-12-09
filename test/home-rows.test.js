@@ -138,3 +138,22 @@ test('Der alte Schalter "Filme im Trend" (aus) wird zu "ausgeblendet": beim Gera
   assert.deepEqual(t.homeRows('p2'), { order: [], hidden: ['trending'] });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('"Entdecken" unter Filme und Serien (Apple 116.13): drei Listen, Pfade bei Seerr, Genre nur bei "Beliebt"', () => {
+  assert.deepEqual(HR.BROWSE_LISTS, ['popular', 'trending', 'upcoming']);
+  assert.equal(HR.browsePath('popular', true), '/discover/movies');
+  assert.equal(HR.browsePath('popular', false), '/discover/tv');
+  assert.equal(HR.browsePath('trending', true), '/discover/trending');
+  assert.equal(HR.browsePath('trending', false), '/discover/trending', 'die Art waehlt mediaType');
+  assert.equal(HR.browsePath('upcoming', true), '/discover/movies/upcoming');
+  assert.equal(HR.browsePath('upcoming', false), '/discover/tv/upcoming');
+  assert.equal(HR.browsePath('unbekannt', true), '/discover/movies', 'Unbekanntes: die beliebten');
+  assert.deepEqual(HR.BROWSE_LISTS.filter(HR.browseHasGenres), ['popular']);
+});
+
+test('"Nur Fehlende": blendet nur ganz Vorhandenes aus (Stand 5); teilweise Vorhandenes, Angefragtes und Unbekanntes bleiben', () => {
+  const titles = [{ id: 1, status: 0 }, { id: 2, status: 2 }, { id: 3, status: 3 }, { id: 4, status: 4 }, { id: 5, status: 5 }, { id: 6 }];
+  assert.deepEqual(HR.browseVisible(titles, true).map((x) => x.id), [1, 2, 3, 4, 6]);
+  assert.equal(HR.browseVisible(titles, false), titles, 'aus: dieselbe Liste');
+  assert.deepEqual(HR.browseVisible([], true), []);
+});

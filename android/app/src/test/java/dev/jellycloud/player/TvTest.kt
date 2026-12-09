@@ -843,6 +843,62 @@ class TvTest {
         assertTrue("Kein Menue", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
     }
 
+    /**
+     * "Entdecken" auf dem Fernseher (Apple 116.13, Plan-Apple-B118 R9): in der Kopfzeile von Filme "Bibliothek wechseln" (auch mit nur einer
+     * Bibliothek), darin unter den Bibliotheken "Entdecken". Nach dem Wechsel steht der Knopf in der neuen Kopfzeile und hat wieder den Fokus (sonst
+     * ginge er mit der alten verloren); nach unten in die Karten. Zurueck zur Bibliothek ebenso. Bild tv-entdecken.
+     */
+    @Test fun entdeckenAufDemFernseher() {
+        debug("/__debug/reset?seerr=1")
+        signIn()
+        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        settle(800)
+        if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+            settle(800)
+        }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        key(Key.DirectionRight)
+        settle(500)
+        waitText(" Titel")
+        settle(800)
+        val switcher = "Bibliothek wechseln"
+        key(Key.DirectionDown)
+        repeat(3) { if (!focusedLabel().contains(switcher)) key(Key.DirectionLeft) }
+        assertTrue("Fokus auf dem Umschalter: '${focusedLabel()}'", focusedLabel().contains(switcher) && focusIn("tvPageHeader"))
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+        repeat(4) { if (!panelFocus().contains("Entdecken")) dialogKey(Key.DirectionDown, "tvMenu") }
+        assertTrue("Fokus auf Entdecken: '${panelFocus()}'", panelFocus().contains("Entdecken"))
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(800)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty() }
+        val header = hasAnyAncestor(hasTestTag("tvPageHeader"))
+        waitPumped { screen.onAllNodes(hasTestTag("discoverGrid")).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        assertTrue("Titel Entdecken", screen.onAllNodes(hasText("Entdecken") and header).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Liste neben dem Titel", screen.onAllNodes(hasText("Beliebt") and header).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("Fokus wieder auf dem Umschalter: '${focusedLabel()}'", focusedLabel().contains(switcher) && focusIn("tvPageHeader"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-entdecken.png")
+        key(Key.DirectionDown)
+        assertTrue("Fokus im Raster: '${focusedLabel()}'", focusIn("discoverGrid"))
+
+        // Wieder hinauf und ueber den Umschalter zurueck zur Bibliothek
+        repeat(4) { if (!focusIn("tvPageHeader")) key(Key.DirectionUp) }
+        repeat(3) { if (!focusedLabel().contains(switcher)) key(Key.DirectionLeft) }
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+        repeat(4) { if (!panelFocus().contains("Filme")) dialogKey(Key.DirectionUp, "tvMenu") }
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(800)
+        waitText(" Titel")
+        settle(600)
+        assertTrue("Fokus wieder auf dem Umschalter: '${focusedLabel()}'", focusedLabel().contains(switcher) && focusIn("tvPageHeader"))
+    }
+
     private val http = OkHttpClient()
     private fun debug(path: String) =
         http.newCall(Request.Builder().url("${mock.trimEnd('/')}$path").post("".toRequestBody()).build()).execute().use { it.body?.string().orEmpty() }

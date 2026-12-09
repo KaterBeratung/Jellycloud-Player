@@ -832,6 +832,12 @@ function seerrDebug(p, q) {
     SEERR.mode = want === 'down' ? 'down' : 'ok';
     return [200, { mode: SEERR.mode }];
   }
+  // Entdecken: weitere Titel je Liste (extra=n, "Entdeckt 1…n"), Fehler 500 (error=1); antwortet mit den bisherigen Abfragen (path, page, genre)
+  if (p === '/__debug/discover') {
+    if (q.has('extra')) SEERR.discoverExtra = int('extra') ?? 0;
+    if (q.has('error')) SEERR.discoverError = q.get('error') === '1';
+    return [200, { extra: SEERR.discoverExtra, error: SEERR.discoverError, log: SEERR.discoverLog ?? [] }];
+  }
   if (p === '/__debug/qc') {
     SEERR.qc = ['ok', 'unsupported', 'denied', 'foreign'].includes(q.get('set')) ? q.get('set') : 'ok';
     return [200, { qc: SEERR.qc, initiates: SEERR.counters.qcInitiates ?? 0 }];

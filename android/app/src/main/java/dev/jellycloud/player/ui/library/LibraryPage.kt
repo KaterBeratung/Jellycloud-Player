@@ -46,7 +46,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +97,8 @@ import kotlinx.coroutines.launch
 
 // Reiter "Filme" und "Serien" und eine Bibliothek, die von der Startseite aus geoeffnet wird (Vorlage: LibraryTab, LibraryGridView der Apple-App):
 // Raster, das seitenweise nachlaedt, Kopfzeile mit Zahl der Titel, Bibliothek wechseln, Sortierung, Filter, Genre und Buchstabe "A–Z" (Apple Build
-// 115.3), "Filter und Sortierung merken" je Profil und Bibliothek (115.4), Ziehen zum Aktualisieren.
+// 115.3), "Filter und Sortierung merken" je Profil und Bibliothek (115.4), Ziehen zum Aktualisieren. In "Bibliothek wechseln" steht unter den
+// Bibliotheken "Entdecken" (Apple 116.13, `DiscoverPage`).
 
 /** Erste Seite des Reiters Filme oder Serien: die Bibliotheken des Servers dieser Art, wechselbar. */
 @Composable
@@ -114,11 +118,32 @@ fun LibraryTabPage(tab: MainTab) {
     LaunchedEffect(c) { if (views.value == null) load() }
     val own = Libraries.own(views.value, if (tab == MainTab.SHOWS) Libraries.Tab.SHOWS else Libraries.Tab.MOVIES)
     val library = Libraries.pick(own, selected.value)
+    // "Entdecken" an Stelle der Bibliothek (Apple 116.13): nicht gemerkt, der Reiter oeffnet nach dem Start mit der Bibliothek
+    val discovering = retained("discovering") { mutableStateOf(false) }
+    // Fernseher: der Fokus lag auf "Bibliothek wechseln"; nach dem Wechsel steht der Knopf in der neuen Kopfzeile und bekommt ihn wieder
+    val switchFocus = remember { FocusRequester() }
+    var refocus by remember { mutableStateOf(false) }
+    val tv = LocalLayout.current.isTV
+    val switcher: @Composable () -> Unit = {
+        LibrarySwitcher(own, library?.id, discovering.value, Modifier.focusRequester(switchFocus), onLibrary = { id ->
+            refocus = tv && discovering.value
+            selected.value = id
+            discovering.value = false
+        }, onDiscover = {
+            refocus = tv && !discovering.value
+            discovering.value = true
+        })
+        if (refocus) LaunchedEffect(discovering.value) {
+            refocus = false
+            runCatching { switchFocus.requestFocus() }
+        }
+    }
     when {
+        library != null && discovering.value -> DiscoverPage(movies = tab != MainTab.SHOWS, switcher)
         library != null -> {
             val collections = library.collectionType == "boxsets"
             LibraryGrid(library.id, if (collections) stringResource(R.string.collections) else title, if (collections) "boxsets" else (library.collectionType ?: "movies"),
-                pushed = false, libraries = own, onSelect = { selected.value = it })
+                pushed = false, switcher = switcher)
         }
         else -> Column(Modifier.fillMaxSize()) {
             LibraryHeader(title, null, pushed = false, if (LocalLayout.current.isTV) Modifier.tvPageTop() else Modifier, tools = null)
@@ -147,8 +172,7 @@ private fun LibraryGrid(
     title: String,
     kind: String,
     pushed: Boolean,
-    libraries: List<BaseItem> = emptyList(),
-    onSelect: (String) -> Unit = {},
+    switcher: (@Composable () -> Unit)? = null,
 ) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
@@ -224,11 +248,7 @@ private fun LibraryGrid(
     val swapping = store.swapping
     val subtitle = if (store.hasLoaded) Libraries.countLabel(store.total) else null
     val tools: @Composable () -> Unit = {
-        if (libraries.size > 1) MenuButton(JcIcons.Layers, stringResource(R.string.library_switch)) { close ->
-            libraries.forEach { lib ->
-                MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library), lib.id == libraryId) { close(); onSelect(lib.id) }
-            }
-        }
+        switcher?.invoke()
         // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
         val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
         MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
@@ -310,11 +330,27 @@ private fun LibraryGrid(
 }
 
 /**
+ * "Bibliothek wechseln" auf den Reitern Filme und Serien (Apple 116.13, `switcherMenu`): die Bibliotheken dieser Art (Kollektionen eingeschlossen) mit
+ * Haken, darunter "Entdecken" (Seerr). Immer da, auch mit nur einer Bibliothek (bis 1.2.83 erst ab zwei). In Entdecken zeigt der Knopf dessen Symbol.
+ */
+@Composable
+internal fun LibrarySwitcher(own: List<BaseItem>, current: String?, discovering: Boolean, modifier: Modifier, onLibrary: (String) -> Unit, onDiscover: () -> Unit) {
+    MenuButton(if (discovering) JcIcons.Sparkle else JcIcons.Layers, stringResource(R.string.library_switch), modifier) { close ->
+        own.forEach { lib ->
+            MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library),
+                !discovering && lib.id == current) { close(); onLibrary(lib.id) }
+        }
+        AppMenuDivider()
+        AppMenuItem(stringResource(R.string.discover), { close(); onDiscover() }, icon = JcIcons.Sparkle, checked = discovering)
+    }
+}
+
+/**
  * Kopfzeile einer Mediathek: Titel mit Zahl der Titel, Werkzeuge, Profil (bzw. Zurueck auf einer geoeffneten Bibliothek). Fernseher: wie Apple TV
  * (`TvPageHeader`, seit 1.2.78; vorher Titel und Zahl klein untereinander), die Werkzeuge in einer Glasleiste, das Profil steht in der Leiste oben.
  */
 @Composable
-private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, modifier: Modifier = Modifier, tools: (@Composable () -> Unit)?) {
+internal fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, modifier: Modifier = Modifier, tools: (@Composable () -> Unit)?) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     val nav = LocalNavigator.current
@@ -332,7 +368,10 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, mod
         Column(Modifier.weight(1f)) {
             Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() })
-            if (subtitle != null) Text(subtitle, style = JcType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.muted)
+            // Die Zeile darunter steht immer, leer bis die Zahl kommt (bzw. in Entdecken ohne Seerr): sonst saesse der Titel bis dahin tiefer und
+            // spraenge beim Laden und beim Wechsel zwischen Bibliothek und Entdecken
+            Text(subtitle.orEmpty(), style = JcType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.muted, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = if (subtitle == null) Modifier.clearAndSetSemantics { } else Modifier)
         }
         tools?.invoke()
         if (!pushed) ProfileButton()
@@ -391,19 +430,19 @@ private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?)
 }
 
 /**
- * Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter). `active`: eine Auswahl weicht vom Standard ab. `onClose`: das Menue ist zu, ob mit einer
- * Wahl, Zurueck oder einem Tipp daneben.
+ * Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter; "Liste und Filter" in Entdecken). `active`: eine Auswahl weicht vom Standard ab. `onClose`:
+ * das Menue ist zu, ob mit einer Wahl, Zurueck oder einem Tipp daneben.
  */
 @Composable
-private fun MenuButton(icon: ImageVector, label: String, active: Boolean = false, onOpen: () -> Unit = {}, onClose: () -> Unit = {},
-    items: @Composable (close: () -> Unit) -> Unit) {
+internal fun MenuButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true,
+    onOpen: () -> Unit = {}, onClose: () -> Unit = {}, items: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val close = { if (open) { open = false; onClose() } }
     Box {
-        PlainIconButton(icon, label, { onOpen(); open = true }, selected = active)
+        PlainIconButton(icon, label, { onOpen(); open = true }, modifier, enabled = enabled, selected = active)
         dev.jellycloud.player.design.AppMenu(open, close, title = label) { items(close) }
     }
 }
 
 @Composable
-private fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = AppMenuItem(title, onClick, checked = checked)
+internal fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = AppMenuItem(title, onClick, checked = checked)

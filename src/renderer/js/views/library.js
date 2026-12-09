@@ -6,8 +6,10 @@ import { card, openMenu, pageScroller, pageStatus, resultSwap, riseGate, segment
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
+import { discoverView } from './discover.js';
 
 const PAGE = 60;
+const DISCOVER = 'discover'; // Eintrag "Entdecken" in der Wahl der Bibliothek (Kennungen von Bibliotheken sind 32 Hex-Zeichen)
 const LF = window.JCLibraryFilter; // Buchstabenfilter, Auswahl und ihr Gedaechtnis (src/shared/library-filter.js)
 
 const SORTS = [
@@ -51,8 +53,9 @@ function listQuery(id, base, prefs) {
 /**
  * Raster einer Bibliothek mit Filtern, Genre, Buchstabe und Sortierung; laedt seitenweise nach.
  * - Als Reiter (tab "movies" oder "shows", wie LibraryTab der Apple-App): alle Bibliotheken dieser Art, Wahl der Bibliothek neben dem Titel
- *   (nur bei mehr als einer; Kollektionen unter Filme), Titel "Filme" bzw. "Serien" (bei Kollektionen "Kollektionen"). Die Kopfzeile steht ab
- *   dem ersten Bild; die Wahl wird je Reiter gemerkt. Ambient Glow: Filme (auch Kollektionen) bzw. Serien.
+ *   (Kollektionen unter Filme, dahinter "Entdecken" mit den Listen von Seerr, Apple 116.13), Titel "Filme" bzw. "Serien" (bei Kollektionen
+ *   "Kollektionen"). Die Kopfzeile steht ab dem ersten Bild; die Wahl der Bibliothek wird je Reiter gemerkt, "Entdecken" nicht. Ambient Glow: Filme
+ *   (auch Kollektionen und "Entdecken") bzw. Serien.
  * - Von der Startseite geoeffnet (id, "Neu in ..."): genau diese Bibliothek mit ihrem Namen; Ambient Glow der Mediatheken.
  */
 export function libraryView({ id: openedId = null, tab = null } = {}) {
@@ -63,7 +66,12 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   const controls = h('div', { class: 'lib-controls' });
   const grid = h('div', { class: 'grid chunked' });
   const sentinel = h('div', { class: 'sentinel' });
-  el.append(h('header', { class: 'lib-head' }, h('div', { class: 'lib-title' }, titleEl, switchHost, countEl), controls), grid, sentinel);
+  const head = h('header', { class: 'lib-head' }, h('div', { class: 'lib-title' }, titleEl, switchHost, countEl), controls);
+  el.append(head, grid, sentinel);
+  // Was zur Bibliothek gehoert; waehrend "Entdecken" ausgeblendet
+  const libParts = [head, grid, sentinel];
+  // "Entdecken" im Reiter (discover.js), solange gewaehlt
+  let discover = null;
 
   let id = openedId;
   let prefs = { ...LF.DEFAULTS };
@@ -418,29 +426,68 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     loadMore(true);
   }
 
-  /** Wahl der Bibliothek im Reiter (nur bei mehr als einer): ein Knopf neben dem Titel mit dem Namen der gewaehlten, das Menue mit Haken. */
-  function buildSwitcher(own, current) {
+  /**
+   * Wahl im Reiter: ein Knopf neben dem Titel mit dem Namen der gewaehlten Bibliothek, das Menue mit Haken. Seit Apple 116.13 immer da, auch bei einer
+   * einzigen Bibliothek: hinter den Bibliotheken (und "Kollektionen") steht nach einer Trennlinie "Entdecken", die Listen von Seerr (discover.js). In
+   * "Entdecken" steht der Knopf in dessen Kopfzeile und zeigt nur sein Symbol (der Titel nennt es schon).
+   */
+  function buildSwitcher(own, current, discovering = false) {
     switchHost.replaceChildren();
-    if (own.length < 2) return;
     const name = (v) => (v.CollectionType === 'boxsets' ? t('lib.collections') : v.Name || t('lib.library'));
-    const b = h('button', { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-label': t('lib.switch'), title: t('lib.switch') }, icon('layers', 16), h('span', null, name(current)), icon('chevron-down', 14));
+    const b = discovering
+      ? h('button', { class: 'btn glass sm lib-switch-btn only-icon', type: 'button', 'aria-label': t('lib.switch'), title: t('lib.switch'), 'aria-haspopup': 'menu' }, icon('sparkle', 16), icon('chevron-down', 14))
+      : h('button', { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-label': t('lib.switch'), title: t('lib.switch'), 'aria-haspopup': 'menu' }, icon('layers', 16), h('span', null, name(current)), icon('chevron-down', 14));
     b.addEventListener('click', () =>
       openMenu(
         b,
-        own.map((v) => ({ id: v.Id, label: name(v), selected: v.Id === id })),
+        [
+          ...own.map((v) => ({ id: v.Id, label: name(v), selected: !discover && v.Id === id })),
+          { separator: true },
+          { id: DISCOVER, icon: 'sparkle', label: t('discover.title'), selected: !!discover }
+        ],
         {
           onPick: (e) => {
-            if (e.id === id) return;
+            if (e.id === DISCOVER) return discover ? undefined : enterDiscover(own);
             const lib = own.find((v) => v.Id === e.id);
-            if (!lib) return;
+            if (!lib || (e.id === id && !discover)) return;
             store.set(`tab:${tab}`, lib.Id);
-            buildSwitcher(own, lib);
-            show(lib);
+            leaveDiscover(own, lib);
           }
         }
       )
     );
-    switchHost.append(b);
+    if (!discovering) switchHost.append(b);
+    return b;
+  }
+
+  /**
+   * "Entdecken" (Apple 116.13): an Stelle der Bibliothek die Listen von Seerr fuer Filme bzw. Serien. Nicht gemerkt: der Reiter oeffnet immer mit der
+   * Bibliothek. Die Bibliothek bleibt dahinter, wie sie war (ausgeblendet, laedt nicht nach): zurueck zu ihr steht sie gleich wieder da.
+   */
+  function enterDiscover(own) {
+    for (const part of libParts) part.hidden = true;
+    observer?.disconnect();
+    discover = discoverView({ type: tab === 'shows' ? 'tv' : 'movie', embedded: { switcher: buildSwitcher(own, null, true) } });
+    el.append(discover.el);
+    pageScroller()?.scrollTo?.({ top: 0 });
+  }
+
+  function leaveDiscover(own, lib) {
+    const wasDiscovering = !!discover;
+    if (discover) {
+      discover.destroy();
+      discover.el.remove();
+      discover = null;
+      for (const part of libParts) part.hidden = false;
+      pageScroller()?.scrollTo?.({ top: 0 });
+    }
+    buildSwitcher(own, lib);
+    // Dieselbe Bibliothek wie vor "Entdecken": sie steht noch da; nur der Beobachter am Ende der Liste meldet sich wieder
+    if (wasDiscovering && lib.Id === id && parent) {
+      if (observer && start < total && !loadError) observer.observe(sentinel);
+      return;
+    }
+    show(lib);
   }
 
   /** Reiter: die Bibliotheken der Art aus der Liste, die die App kennt (beim Start geholt); fehlt sie, wird sie einmal geholt. */
@@ -491,12 +538,13 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     el,
     /** Die offenen Seiten laden still nach (actions.js contentChanged): das Raster an seinem Platz. */
     refreshContent() {
-      refreshQuietly();
+      if (!discover) refreshQuietly();
     },
     destroy() {
       destroyed = true;
       observer?.disconnect();
       rise.close();
+      discover?.destroy();
     }
   };
 }

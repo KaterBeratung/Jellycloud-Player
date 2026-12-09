@@ -997,7 +997,7 @@
       /** Titel, Jahr, Bild und Stand eines Titels fuer ein Plakat der Anfragen. */
       seerrMedia: (req) => seerrRead((s) => s.media(req?.mediaType, Number(req?.tmdbId))),
       /** Eine Seite einer Entdecken-Liste (Reihen der Startseite und Seite "Beliebte Filme/Serien"); row: Kennung aus HomeRows.DISCOVER. */
-      seerrDiscover: ({ path, page = 1, genre = null } = {}) => seerrRead((s) => s.discover(String(path ?? ''), { page, genre })),
+      seerrDiscover: ({ path, page = 1, genre = null, mediaType = null } = {}) => seerrRead((s) => s.discover(String(path ?? ''), { page, genre, mediaType })),
       seerrGenres: (mediaType) => seerrRead((s) => s.genres(mediaType)),
       /** Merkliste: die juengsten gemerkten Titel; merken bzw. entfernen (Seite eines Seerr-Titels). */
       seerrWatchlist: () => seerrRead((s) => s.watchlist()),

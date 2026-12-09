@@ -118,4 +118,26 @@ class SeerrClientTest {
         assertEquals(listOf(1399, 2001), f.series.map { it.id })
         assertEquals(listOf(PersonRules.Role(key = "director"), PersonRules.Role(key = "writer")), f.crew.first().roles)
     }
+
+    /** "Entdecken" unter Filme und Serien (Apple 116.13): Listen mit Genre, "Im Trend" je Art, Genres; ohne Gesperrte, ohne andere Art. */
+    @Test fun entdeckenListenUndGenres() = runBlocking {
+        val c = signedIn()
+        val (popular, more) = c.discover("/discover/movies")
+        assertTrue(popular.isNotEmpty() && popular.all { it.isMovie } && popular.none { it.status == SeerrState.Media.BLOCKLISTED })
+        assertTrue(popular.any { it.id == 4242 && it.status == SeerrState.Media.AVAILABLE })
+        assertEquals(false, more)
+        // Genre 28 (Action): im Testserver die geraden Nummern
+        val (action, _) = c.discover("/discover/movies", genre = 28)
+        assertTrue("$action", action.isNotEmpty() && action.all { it.id % 2 == 0 })
+        // Die kommenden kennen kein Genre: dasselbe Ergebnis mit und ohne
+        assertEquals(c.discover("/discover/movies/upcoming").first.map { it.id }, c.discover("/discover/movies/upcoming", genre = 28).first.map { it.id })
+        val (trendMovies, _) = c.discover("/discover/trending", mediaType = "movie")
+        assertTrue("$trendMovies", trendMovies.any { it.title == "Top Film 1" } && trendMovies.all { it.isMovie } && trendMovies.none { it.id == 7004 })
+        val (trendShows, _) = c.discover("/discover/trending", mediaType = "tv")
+        assertTrue("$trendShows", trendShows.isNotEmpty() && trendShows.all { it.mediaType == "tv" })
+        val noKind = runCatching { c.discover("/discover/trending") }.exceptionOrNull()
+        assertTrue("$noKind", noKind is SeerrError)
+        assertEquals(listOf(SeerrGenre(28, "Action"), SeerrGenre(18, "Drama")), c.genres("movie"))
+        assertTrue(runCatching { c.genres("person") }.exceptionOrNull() is SeerrError)
+    }
 }

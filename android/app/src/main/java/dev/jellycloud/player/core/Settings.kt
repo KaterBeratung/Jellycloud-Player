@@ -62,6 +62,8 @@ data class AppPrefs(
     val libraryFiltersByProfile: Map<String, LibraryFilterMemory> = emptyMap(),
     /** Top 10: Zeitraum (day | week | month | all). */
     val rankingWindow: String = "week",
+    /** "Entdecken" unter Filme und Serien: "Nur Fehlende" (Apple 116.13, `discoverHidesAvailable`; gilt fuer das Geraet). */
+    val discoverOnlyMissing: Boolean = false,
     // Darstellung. Standard seit 1.2.45 AMOLED wie die Apple-App (Build 112); ein bisher gespeichertes Design bleibt (read, write)
     val theme: String = DEFAULT_THEME,
     val accentHex: String = Accent.DEFAULT_HEX,

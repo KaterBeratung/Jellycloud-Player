@@ -164,6 +164,21 @@
     <string name="library_no_match">There are no titles for this selection.</string>
     <string name="library_empty">There are no titles in this library.</string>
 
+    <!-- ui/library/DiscoverPage.kt -->
+    <string name="discover">Discover</string>
+    <string name="discover_options">List and filters</string>
+    <string name="discover_popular">Popular</string>
+    <string name="discover_trending">Trending</string>
+    <string name="discover_upcoming">Upcoming</string>
+    <string name="discover_only_missing">Only missing</string>
+    <string name="discover_no_seerr_note">Connect Seerr to discover and request new movies and shows.</string>
+    <string name="discover_sign_in_again">Sign in again</string>
+    <string name="discover_all_there">All here already</string>
+    <string name="discover_all_there_note">Every title in this list is already in your library.</string>
+    <string name="discover_empty">No titles</string>
+    <string name="discover_empty_note">Seerr knows no titles for this selection.</string>
+    <string name="discover_genres_failed">Genres unavailable</string>
+
     <!-- ui/search/SearchPage.kt -->
     <string name="search_hint">Movies, TV shows, episodes</string>
     <string name="search_clear">Clear search</string>

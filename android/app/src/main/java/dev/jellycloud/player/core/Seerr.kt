@@ -586,17 +586,42 @@ class SeerrClient(baseUrl: String, val cookie: String?, private val language: ()
         return out.take(limit)
     }
 
-    /** Eine Seite einer Entdecken-Liste (beliebt, demnaechst): nur die Art der Liste, ohne gesperrte, jeder Titel einmal. */
-    suspend fun discover(path: String, page: Int = 1): Pair<List<SeerrResult>, Boolean> {
-        val mediaType = mapOf("/discover/movies" to "movie", "/discover/tv" to "tv", "/discover/movies/upcoming" to "movie", "/discover/tv/upcoming" to "tv")[path]
-            ?: throw SeerrError(t("Unbekannte Liste", "Unknown list"))
+    /**
+     * Eine Seite einer Entdecken-Liste (beliebt, demnaechst; `genre` nur bei den beliebten; "/discover/trending" mit `mediaType`, "Im Trend" unter Filme
+     * und Serien, Apple 116.13): nur die Art der Liste, ohne gesperrte, jeder Titel einmal. Die Trendliste mischt Filme, Serien und Personen; aktuelles
+     * Seerr liefert mit mediaType nur die Art, aelteres uebergeht es (darum hier gesiebt; was Seerr dort nicht selbst als Film oder Serie nennt, zaehlt
+     * nicht). Das Paar: Titel und ob Seerr weitere Seiten hat.
+     */
+    suspend fun discover(path: String, page: Int = 1, genre: Int? = null, mediaType: String? = null): Pair<List<SeerrResult>, Boolean> {
+        val trending = path == "/discover/trending"
+        val kind = if (trending) mediaType?.takeIf { it == "movie" || it == "tv" }
+            else mapOf("/discover/movies" to "movie", "/discover/tv" to "tv", "/discover/movies/upcoming" to "movie", "/discover/tv/upcoming" to "tv")[path]
+        kind ?: throw SeerrError(t("Unbekannte Liste", "Unknown list"))
         val p = page.coerceIn(1, 500)
-        val r = obj("GET", path, mapOf("page" to p))
+        val g = genre?.takeIf { it > 0 && !trending && !path.endsWith("/upcoming") }
+        val query = buildMap<String, Any?> {
+            put("page", p)
+            if (g != null) put("genre", g)
+            if (trending) put("mediaType", kind)
+        }
+        val r = obj("GET", path, query)
         val seen = mutableSetOf<Int>()
-        val titles = r?.arr("results").orEmpty().mapNotNull { parseResult(it, mediaType) }
-            .filter { it.mediaType == mediaType && !SeerrState.isBlocklisted(it.status) && seen.add(it.id) }
+        val titles = r?.arr("results").orEmpty().mapNotNull { parseResult(it, if (trending) null else kind) }
+            .filter { it.mediaType == kind && !SeerrState.isBlocklisted(it.status) && seen.add(it.id) }
         val total = r?.int("totalPages")
         return titles to (if (total != null) p < total else titles.isNotEmpty())
+    }
+
+    /** Genres einer Art (GET /genres/movie, /genres/tv): Eintraege ohne Nummer oder Namen fallen weg, nach Namen geordnet. */
+    suspend fun genres(mediaType: String): List<SeerrGenre> {
+        if (mediaType != "movie" && mediaType != "tv") throw SeerrError(t("Unbekannter Medientyp", "Unknown media type"))
+        val all = request("GET", "/genres/$mediaType") as? JsonArray ?: return emptyList()
+        return all.mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val id = o.int("id")?.takeIf { it > 0 } ?: return@mapNotNull null
+            val name = o.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            SeerrGenre(id, name)
+        }.distinctBy { it.id }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
     /** Eine Seite der Trends einer Art und eines Zeitraums (Top 10), roh. */

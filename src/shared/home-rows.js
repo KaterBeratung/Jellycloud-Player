@@ -134,5 +134,28 @@
     return out;
   }
 
-  return { LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_ROWS, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow };
+  // ---------- "Entdecken" unter Filme und Serien (Apple 116.13, SeerrBrowseList/SeerrBrowsePage in SeerrDiscover.swift) ----------
+
+  /** Die Listen von "Entdecken": was bei Seerr beliebt ist, im Trend liegt oder demnaechst erscheint. */
+  const BROWSE_LISTS = ['popular', 'trending', 'upcoming'];
+
+  /** Pfad der Liste bei Seerr; die Trendliste mischt Filme und Serien (die Art waehlt `mediaType`, Seerr.discover siebt zusaetzlich selbst). */
+  function browsePath(list, movies) {
+    if (list === 'trending') return '/discover/trending';
+    if (list === 'upcoming') return movies ? '/discover/movies/upcoming' : '/discover/tv/upcoming';
+    return movies ? '/discover/movies' : '/discover/tv';
+  }
+
+  /** Nur die beliebten Titel lassen sich bei Seerr auf ein Genre beschraenken. */
+  const browseHasGenres = (list) => list === 'popular';
+
+  /**
+   * Was "Entdecken" zeigt: mit "Nur Fehlende" ohne die Titel, die ganz in der Mediathek sind (Stand 5 bei Seerr). Teilweise vorhandene Serien bleiben,
+   * ihnen fehlen Staffeln, die sich anfragen lassen.
+   */
+  function browseVisible(titles, onlyMissing) {
+    return onlyMissing ? titles.filter((x) => x?.status !== 5) : titles;
+  }
+
+  return { LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_ROWS, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
 });
