@@ -140,13 +140,17 @@ private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
 /** Hoehe der Knoepfe auf dem Fernseher (Google TV: 40, Kapsel); nie ueber die ganze Breite. */
 private val TvButtonHeight = 40.dp
 
-/** Fernseher: Knopf einer Auswahl (Fassung, Ton, Untertitel) mit Beschriftung und Wert in einer Zeile; oeffnet die Tafel am rechten Rand. */
+/**
+ * Fernseher: Knopf einer Auswahl (Fassung, Ton, Untertitel, Staffel) mit Beschriftung und Wert in einer Zeile; oeffnet die Tafel am rechten Rand.
+ * Ohne Beschriftung (`label` leer) mit `icon` davor: die Staffelwahl neben "Folgen" (Apple TV `selectorMenu`, compact).
+ */
 @Composable
-fun TvChoiceButton(label: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun TvChoiceButton(label: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     val theme = LocalTheme.current
     TvSurface(onClick, modifier.heightIn(min = TvButtonHeight).widthIn(max = 320.dp), true, CircleShape, TvFocus.BUTTON, TvFill, theme.text) { ink ->
-        Row(Modifier.padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, style = MaterialTheme.typography.titleSmall, color = ink.copy(alpha = 0.7f), maxLines = 1)
+        Row(Modifier.padding(start = if (icon != null) 16.dp else 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (icon != null) Icon(icon, null, tint = ink.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+            if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.titleSmall, color = ink.copy(alpha = 0.7f), maxLines = 1)
             Text(value, style = MaterialTheme.typography.titleSmall, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(JcIcons.ChevronDown, null, tint = ink, modifier = Modifier.size(18.dp))
         }

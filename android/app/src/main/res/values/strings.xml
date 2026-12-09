@@ -148,6 +148,9 @@
     <string name="report_problem">Problem melden</string>
     <string name="less">Weniger</string>
     <string name="open_episode">Folge öffnen</string>
+    <string name="episodes_heading">Folgen</string>
+    <string name="play_title">%1$s abspielen</string>
+    <string name="episode_info">Infos zu %1$s</string>
     <string name="cast">Besetzung</string>
     <string name="information">Informationen</string>
     <string name="open_in_browser">Im Browser öffnen</string>

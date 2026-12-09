@@ -68,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -92,8 +93,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
@@ -141,6 +144,7 @@ import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.TabChips
 import dev.jellycloud.player.design.TagSize
 import dev.jellycloud.player.design.TonalIconButton
+import dev.jellycloud.player.design.TvGlassPanel
 import dev.jellycloud.player.design.TvHeaderScroll
 import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardChrome
@@ -181,6 +185,7 @@ fun DetailPage(page: Page.Detail) {
     val context = LocalContext.current
     val toggle = rememberToggle(store)
     val arrival = remember { EpisodeArrival() }
+    val retryFocus = remember { EpisodeRetryFocus() }
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
     // Nach einer Wiedergabe (vom Server bestaetigt) still nachlesen: Stelle, Gesehen, naechste Folge
     LaunchedEffect(c, refresh, ended) {
@@ -222,7 +227,7 @@ fun DetailPage(page: Page.Detail) {
                 // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie Apple TV (`TvHeaderScroll`)
                 TvHeaderScroll(list) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    // Fernseher: Handlung im Bildkopf, darunter die Spuren als Knoepfe, die Folgen als Karten nebeneinander
+                    // Fernseher: Handlung im Bildkopf, darunter die Spuren als Knoepfe, die Folgen als Liste
                     item("top") {
                         if (layout.isTV) TvDetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle, Modifier.fillParentMaxHeight())
                         else DetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle)
@@ -235,19 +240,35 @@ fun DetailPage(page: Page.Detail) {
                             Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier.padding(start = layout.pad, end = layout.pad, top = 16.dp, bottom = 8.dp))
                         }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
+                            val pick: (String) -> Unit = { id -> scope.launch { guarded { store.selectSeason(c, id) } } }
                             item("seasons") {
-                                TabChips(store.seasons.map { it.id to (it.name ?: stringResource(R.string.season_n, (it.indexNumber ?: "").toString())) }, store.selectedSeason,
-                                    { id -> scope.launch { guarded { store.selectSeason(c, id) } } },
+                                // Fernseher (Apple TV, Plan-Apple-B118 TV2c): "Folgen" mit der Staffelwahl als Feld daneben, darunter die Folgen als Liste
+                                if (layout.isTV) TvEpisodesHeader(store, pick, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 3.dp))
+                                else TabChips(store.seasons.map { it.id to seasonName(it) }, store.selectedSeason, pick,
                                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), PaddingValues(horizontal = layout.pad))
                             }
                             // Eine andere Staffel (Apple 115.5): die gezeigten Folgen blenden aus und nehmen nichts mehr an, oben dreht ein Kreisel; die
                             // Hoehe bleibt, die Seite rollt nicht. Die neuen treten gemeinsam auf (Fernseher: gestaffelt)
                             val shownFor = store.episodesFor
                             val swapping = store.seasonSwapping
-                            val retry: suspend () -> Unit = { guarded { store.loadEpisodes(c) } }
+                            val retry: suspend () -> Unit = {
+                                val focused = retryFocus.noteFocused
+                                guarded {
+                                    if (store.loadEpisodes(c) && focused && store.episodesError == null && store.episodes.isNotEmpty()) retryFocus.pending = true
+                                }
+                            }
                             when {
-                                layout.isTV -> item("episodes") { TvEpisodeRow(store, arrival, retry) }
-                                store.episodes.isEmpty() -> item("episodes-note") { EpisodesNote(store, swapping, retry, Modifier.padding(horizontal = layout.pad)) }
+                                store.episodes.isEmpty() -> item("episodes-note") {
+                                    EpisodesNote(store, swapping, retry, Modifier.padding(horizontal = layout.pad)
+                                        .then(if (layout.isTV) Modifier.padding(vertical = 8.dp).onFocusChanged { retryFocus.noteFocused = it.hasFocus } else Modifier))
+                                }
+                                layout.isTV -> itemsIndexed(store.episodes, key = { _, e -> "ep-$shownFor-${e.id}" }) { i, e ->
+                                    Box {
+                                        TvEpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 10.dp).resultSwap(swapping)
+                                            .appearRise(i, stepMs = 70, enabled = arrival.rises(shownFor, e.id)), retryFocus.takeIf { i == 0 })
+                                        if (i == 0) SeasonSwapSpinner(swapping)
+                                    }
+                                }
                                 else -> itemsIndexed(store.episodes, key = { _, e -> "ep-$shownFor-${e.id}" }) { i, e ->
                                     Box {
                                         EpisodeRow(e, Modifier.padding(horizontal = layout.pad, vertical = 6.dp).resultSwap(swapping)
@@ -1043,6 +1064,7 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
 @Composable
 internal fun Information(groups: List<DetailFacts.Group>, links: List<ExternalLinks.Link>, modifier: Modifier) {
     val theme = LocalTheme.current
+    if (LocalLayout.current.isTV) return TvInformation(groups, modifier)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.information), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
         Column(Modifier.fillMaxWidth().contentCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1061,6 +1083,41 @@ internal fun Information(groups: List<DetailFacts.Group>, links: List<ExternalLi
         }
     }
 }
+
+/**
+ * Fernseher (Apple TV `InformationBlock`, Plan-Apple-B118 TV2c): die Gruppen als gleich breite Spalten nebeneinander in einem Glasfeld, das den Fokus
+ * annimmt; so erreicht ihn die Fernbedienung, und die Seite rollt bis ans Ende (vorher stand der Block unter allem, was den Fokus annimmt, und war
+ * nicht zu erreichen). Ueberschrift der Gruppe in Grossbuchstaben, darunter je Zeile Bezeichnung und Wert untereinander; keine Links (kein Browser).
+ */
+@Composable
+private fun TvInformation(groups: List<DetailFacts.Group>, modifier: Modifier) {
+    val theme = LocalTheme.current
+    if (groups.isEmpty()) return
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.information), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+        TvGlassPanel(Modifier.fillMaxWidth().testTag("tvInformation")) {
+            // Innen 14 x 12, zwischen den Spalten 35 (Apple 28 x 24,5 und 70 Punkte)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(35.dp)) {
+                groups.forEach { g ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text(g.title.uppercase(), style = InfoHeading, color = theme.muted, modifier = Modifier.semantics { heading() })
+                        g.rows.forEach { r ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(r.label, style = InfoLabel, color = theme.muted)
+                                Text(r.value, style = InfoValue, color = theme.text)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Schrift im Block "Informationen" auf dem Fernseher (Apple TV 20, 21 und 24,5 Punkte). */
+private val InfoHeading = TextStyle(fontSize = JcType.tvPoints(20f), fontWeight = FontWeight.SemiBold, letterSpacing = 0.03.em)
+private val InfoLabel = TextStyle(fontSize = JcType.tvPoints(21f))
+private val InfoValue = TextStyle(fontSize = JcType.tvPoints(24.5f))
 
 /** Die Links als grosse Tags in den Farben der Seiten (Apple `ExternalLinkRow`); Tippen oeffnet die Seite im Browser. */
 @OptIn(ExperimentalLayoutApi::class)

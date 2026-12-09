@@ -142,6 +142,9 @@
     <string name="report_problem">Report a problem</string>
     <string name="less">Less</string>
     <string name="open_episode">Open episode</string>
+    <string name="episodes_heading">Episodes</string>
+    <string name="play_title">Play %1$s</string>
+    <string name="episode_info">About %1$s</string>
     <string name="cast">Cast</string>
     <string name="information">Information</string>
     <string name="open_in_browser">Open in browser</string>

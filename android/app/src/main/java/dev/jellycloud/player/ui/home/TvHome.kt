@@ -230,12 +230,10 @@ internal fun TvHome(store: HomeStore) {
                     store.rows.forEachIndexed { i, row ->
                         key(row.id) {
                             // Die Reihe mit dem Fokus behaelt beim Neuladen ihre Karten (`HomeStore.revised`), der Fokus bleibt auf seiner Karte.
-                            // "Nach oben" aus der ersten Reihe in den Bildkopf (Apple: die Leiste nimmt den Fokus dann nicht an, sie laege naeher)
-                            HomeRowView(row, Modifier
-                                .onFocusChanged { if (it.hasFocus) { store.focusedRow = row.id; if (hasHero) state.inRows = true } }
-                                .then(if (i == 0 && hasHero) Modifier.onPreviewKeyEvent { e ->
-                                    e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && focus.enter(slide)
-                                } else Modifier))
+                            // "Nach oben" aus der ersten Reihe in den Bildkopf (Apple: die Leiste nimmt den Fokus dann nicht an, sie laege naeher); hat
+                            // sie eine Kapsel als Titel, erst von ihr aus
+                            HomeRowView(row, Modifier.onFocusChanged { if (it.hasFocus) { store.focusedRow = row.id; if (hasHero) state.inRows = true } },
+                                onUpOut = if (i == 0 && hasHero) { { focus.enter(slide) } } else null)
                         }
                     }
                 }

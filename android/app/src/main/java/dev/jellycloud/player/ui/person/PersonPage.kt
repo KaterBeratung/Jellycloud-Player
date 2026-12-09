@@ -3,6 +3,8 @@ package dev.jellycloud.player.ui.person
 import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,8 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +59,10 @@ import dev.jellycloud.player.design.ImageBackButton
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.Motion
+import dev.jellycloud.player.design.TvGlassPanel
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
@@ -209,7 +216,8 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
             }
             item("header") { Header(name, store, photoWidth, Modifier.appearRise(0)) }
             store.profile?.biography?.takeIf { it.isNotEmpty() }?.let { bio ->
-                item("bio") {
+                if (layout.isTV) item("bio") { TvBiography(bio, Modifier.appearRise(1).padding(start = layout.pad, end = layout.pad, top = 26.dp)) }
+                else item("bio") {
                     Column(Modifier.appearRise(1).padding(start = layout.pad, end = layout.pad, top = 30.dp).widthIn(max = if (layout.isTablet) layout.readable else androidx.compose.ui.unit.Dp.Infinity),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.biography), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
@@ -271,6 +279,32 @@ private fun Header(name: String, store: PersonStore, photoWidth: androidx.compos
                 Text(badge, style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
                     modifier = Modifier.padding(top = 4.dp).background(theme.text.copy(alpha = 0.1f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp))
             }
+        }
+    }
+}
+
+/**
+ * Fernseher (Apple TV `biography`, Plan-Apple-B118 TV2c): Ueberschrift und Biografie in einem Glasfeld ueber die ganze Breite, das den Fokus annimmt
+ * (als Erstes auf der Seite, Apple `defaultFocus(.bio)`); vier Zeilen, Auswaehlen klappt sie auf und zu, darunter "Mehr" bzw. "Weniger". Passt sie
+ * ganz hinein, steht kein "Mehr" da und Auswaehlen tut nichts. Vorher war der Text auf dem Fernseher nicht aufzuklappen (kein Fokus).
+ */
+@Composable
+private fun TvBiography(bio: String, modifier: Modifier) {
+    val theme = LocalTheme.current
+    val reduced = LocalMotionReduced.current
+    var open by remember(bio) { mutableStateOf(false) }
+    var long by remember(bio) { mutableStateOf(false) }
+    val toggles = long || open
+    TvGlassPanel(modifier.fillMaxWidth().testTag("tvBiography"), radius = 18.dp, onClick = { if (toggles) open = !open },
+        onClickLabel = if (toggles) stringResource(if (open) R.string.less else R.string.more) else null) {
+        // Innen 14, Abstand 5 (Apple 28 und 10 Punkte); Text 78 % mit etwas Zeilenabstand (Apple callout, lineSpacing 5,25)
+        Column(Modifier.fillMaxWidth().padding(14.dp).animateContentSize(if (reduced) snap() else Motion.move()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(stringResource(R.string.biography), style = TextStyle(fontSize = JcType.tvPoints(30f), fontWeight = FontWeight.Bold), color = theme.text,
+                modifier = Modifier.semantics { heading() })
+            Text(bio, style = JcType.callout.copy(lineHeight = 24.sp), color = theme.text.copy(alpha = 0.78f), maxLines = if (open) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open) long = it.hasVisualOverflow })
+            if (toggles) Text(stringResource(if (open) R.string.less else R.string.more), style = TextStyle(fontSize = JcType.tvPoints(24f), fontWeight = FontWeight.SemiBold),
+                color = theme.accentFg)
         }
     }
 }

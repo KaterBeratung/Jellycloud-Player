@@ -60,6 +60,11 @@ import androidx.compose.runtime.derivedStateOf
 import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.GlowVeil
 import dev.jellycloud.player.design.Motion
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -103,6 +108,8 @@ import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
+import dev.jellycloud.player.design.TvRowTitleButton
+import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainTab
@@ -300,11 +307,13 @@ private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @C
 private val BAR_FADE = 16.dp
 
 /**
- * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher: der Titel ist nur Ueberschrift (die
- * Bibliotheken sind Reiter der Leiste), die Reihe rollt nur so weit, dass die Karte mit dem Fokus den Seitenrand frei laesst.
+ * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher: fuehrt der Titel zur Bibliothek ("Neu in
+ * …"), ist er eine Kapsel, die den Fokus annimmt (Apple TV `RowTitleButtonStyle`, Plan-Apple-B118 TV2c; bis 1.2.76 nur Ueberschrift); die Reihe rollt
+ * nur so weit, dass die Karte mit dem Fokus den Seitenrand frei laesst. `onUpOut`: "nach oben" aus der Reihe (erste Reihe: in den Bildkopf); mit der
+ * Kapsel erst von ihr aus, von den Karten geht es auf sie.
  */
 @Composable
-internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
+internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, onUpOut: (() -> Boolean)? = null) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
     val model = LocalAppModel.current
@@ -315,10 +324,15 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
     val tv = layout.isTV
     // Fernseher: verschwindet die Karte mit dem Fokus (Menue der Karte, neu geladene Reihe), bekommt ihn die an ihrem Platz (Apple 115.6)
     val cards = if (tv) retained("cards-" + row.id) { CardFocusList() } else null
-    Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp).testTag("homeRow-" + row.id), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val library = row.libraryId?.let { id -> Page.Library(id, row.libraryName ?: row.title, row.libraryKind.orEmpty()) }
+    val capsule = tv && library != null
+    val upOut = onUpOut?.let { out -> Modifier.onPreviewKeyEvent { e -> e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && out() } } ?: Modifier
+    Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp).testTag("homeRow-" + row.id).then(if (capsule) Modifier else upOut),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.padding(horizontal = layout.pad), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            RowTitle(row.title, showsChevron = row.libraryId != null && !tv,
-                onClick = row.libraryId?.takeIf { !tv }?.let { id -> { nav.push(Page.Library(id, row.libraryName ?: row.title, row.libraryKind.orEmpty())) } })
+            // Die Seite merkt sich die Kapsel wie eine Karte: zurueck aus der Bibliothek liegt der Fokus wieder auf ihr
+            if (capsule && library != null) TvRowTitleButton(row.title, { nav.push(library) }, upOut.focusMemorySlot("rowTitle-" + row.id))
+            else RowTitle(row.title, showsChevron = library != null, onClick = library?.let { { nav.push(it) } })
             row.caption?.let { Text(it, style = JcType.caption.copy(fontWeight = FontWeight.Medium), color = LocalTheme.current.muted, maxLines = 1) }
         }
         val state = retained("row-" + row.id) { androidx.compose.foundation.lazy.LazyListState() }

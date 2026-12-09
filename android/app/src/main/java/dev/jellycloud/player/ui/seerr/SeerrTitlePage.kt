@@ -107,6 +107,7 @@ import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.TagSize
 import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.TvHeaderBackdrop
+import dev.jellycloud.player.design.TvGlassPanel
 import dev.jellycloud.player.design.TvHeaderScroll
 import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.focusMemorySlot
@@ -540,10 +541,8 @@ private fun Overview(d: SeerrDetails) {
 private fun Seasons(seasons: List<SeerrSeason>) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
-    // Fernseher: in der Spalte des Textes darueber, sonst stuende der Zustand einer Staffel weit rechts, getrennt von ihrem Namen
-    // Erst begrenzen, dann fuellen: fillMaxWidth davor setzte die volle Breite als Mindestmass, und die Grenze wirkte nicht
-    Column(Modifier.padding(horizontal = layout.pad, vertical = 12.dp).widthIn(max = if (layout.isTV) layout.readable else Dp.Infinity).fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (layout.isTV) return TvSeasons(seasons)
+    Column(Modifier.padding(horizontal = layout.pad, vertical = 12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         RowTitle(stringResource(R.string.seasons))
         seasons.forEach { s ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -553,6 +552,50 @@ private fun Seasons(seasons: List<SeerrSeason>) {
                 }
                 MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.PAGE) }
             }
+        }
+    }
+}
+
+/**
+ * Fernseher (Apple TV `tvSeasons`, Plan-Apple-B118 TV2c): die Staffeln als Raster aus Glasfeldern, drei nebeneinander, gleich breit; je Feld Name,
+ * Folgen und Jahr, rechts der Stand. Die Felder nehmen den Fokus an (nur zum Lesen): bis 1.2.76 eine Liste ohne Fokus, "nach unten" sprang darueber,
+ * und was unter dem Bildkopf stand, war nicht zu erreichen. Kein faules Raster: "nach unten" findet jedes Feld.
+ */
+@Composable
+private fun TvSeasons(seasons: List<SeerrSeason>) {
+    val layout = LocalLayout.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RowTitle(stringResource(R.string.seasons))
+        // 12 zwischen den Feldern (Apple 24 Punkte); leere Plaetze der letzten Zeile halten die Spalten gleich breit
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            seasons.chunked(TV_SEASON_COLUMNS).forEach { line ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    line.forEach { s -> TvSeasonField(s, Modifier.weight(1f)) }
+                    repeat(TV_SEASON_COLUMNS - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+private const val TV_SEASON_COLUMNS = 3
+
+/** Ein Feld im Raster der Staffeln: Name (halbfett) und "N Folgen · Jahr" untereinander, rechts der Stand als Tag (Apple `seasonField`). */
+@Composable
+private fun TvSeasonField(s: SeerrSeason, modifier: Modifier) {
+    val theme = LocalTheme.current
+    val name = s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }
+    val episodes = if (s.episodes > 0) pluralStringResource(R.plurals.episodes, s.episodes, s.episodes) else null
+    val detail = listOfNotNull(episodes, s.airDate?.take(4)?.takeIf { it.length == 4 }).joinToString(" · ")
+    TvGlassPanel(modifier.testTag("tvSeason")) {
+        // Innen 11 x 8 (Apple 22 x 16 Punkte); die zweite Zeile steht auch leer da, alle Felder sind gleich hoch
+        Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, style = JcType.callout.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = JcType.footnote, color = theme.text.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.PAGE) }
         }
     }
 }

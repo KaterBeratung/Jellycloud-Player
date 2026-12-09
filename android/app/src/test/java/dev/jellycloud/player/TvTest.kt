@@ -132,8 +132,9 @@ class TvTest {
      * Details, "Naechster Titel"; die erste Reihe schaut unten hervor. Nach unten aus der Leiste auf "Abspielen", nach rechts bis "Naechster Titel"
      * (weiter nach rechts bleibt er dort), der schaltet die Folie weiter. Nach unten in die Reihen: die Seite rollt hinauf, die Reihen beginnen am
      * Fokusrand (90 von 540 dp). Nach oben aus der ersten Reihe und Zurueck aus den Reihen in den Bildkopf, Zurueck aus ihm in die Leiste. Details
-     * oeffnet die Detailseite, Zurueck kehrt auf Details zurueck. Danach die Detailseite einer Serie: Abspielen mit dem Fokus, Staffeln als Reiter,
-     * Folgen als Querformat-Karten. Bilder tv-start-bildkopf*, tv-start-reihe*, tv-serie*.
+     * oeffnet die Detailseite, Zurueck kehrt auf Details zurueck. Danach die Detailseite einer Serie (TV2c): Abspielen mit dem Fokus, darunter
+     * "Folgen" mit der Staffelwahl als Feld und die Folgen als Liste, je Folge Bild (spielt) und Text (oeffnet die Folge); zurueck von der Folge liegt
+     * der Fokus wieder auf ihrem Text. Bilder tv-start-bildkopf*, tv-start-reihe*, tv-serie*.
      */
     @Test fun startseiteUndSerie() {
         signIn()
@@ -228,11 +229,61 @@ class TvTest {
             .onFailure { throw AssertionError("Fokus auf der Serie: '${focusedLabel()}'", it) }
         settle(1500)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-serie.png")
-        // Nach unten: Staffeln, dann die Folgen
+        // Nach unten: die Staffelwahl neben "Folgen" (bei mehreren Staffeln), dann das Bild der ersten Folge
         key(Key.DirectionDown)
+        settle(600)
+        val below = focusedLabel()
+        assertTrue("Unter dem Bildkopf die Staffelwahl oder die erste Folge: '$below'", below.startsWith("Staffel") || below.contains("abspielen"))
+        if (below.startsWith("Staffel")) {
+            waitText("Folgen")
+            key(Key.DirectionDown)
+            settle(600)
+        }
+        val thumb = focusedLabel()
+        assertTrue("Fokus auf dem Bild der ersten Folge: '$thumb'", thumb.contains("abspielen"))
+        // Nach rechts auf ihren Text, nach unten auf den der naechsten Folge
+        key(Key.DirectionRight)
+        val info = focusedLabel()
+        assertTrue("Text der Folge neben dem Bild: '$info'", info.isNotEmpty() && !info.contains("abspielen"))
         key(Key.DirectionDown)
-        settle(900)
+        settle(700)
+        val second = focusedLabel()
+        assertTrue("Text der naechsten Folge: '$second' nach '$info'", second.isNotEmpty() && second != info && !second.contains("abspielen"))
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-serie-folgen.png")
+        // Auswaehlen oeffnet die Folge; zurueck liegt der Fokus wieder auf ihrem Text
+        key(Key.DirectionCenter)
+        runCatching { screen.waitUntil(20_000) { focusIn("tvDetailHead") } }.onFailure { throw AssertionError("Seite der Folge: '${focusedLabel()}'", it) }
+        settle(900)
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        runCatching { screen.waitUntil(5_000) { focusedLabel() == second } }.onFailure { throw AssertionError("Zurueck auf den Text der Folge: '${focusedLabel()}'", it) }
+    }
+
+    /**
+     * Plan-Apple-B118 TV2c: der Titel einer Reihe "Neu in …" ist eine Kapsel, die den Fokus annimmt (mit ihm weiss). Von den Karten nach oben auf sie,
+     * nach unten wieder in die Karten; Auswaehlen oeffnet die Bibliothek, Zurueck kehrt auf die Kapsel zurueck. Bild tv-reihentitel.
+     */
+    @Test fun reihentitelAlsKapsel() {
+        signIn()
+        key(Key.DirectionDown)
+        val path = mutableListOf(focusedLabel())
+        repeat(8) { if (!focusedLabel().startsWith("Neu in")) { key(Key.DirectionDown); settle(400); path += focusedLabel() } }
+        val title = focusedLabel()
+        assertTrue("Fokus auf dem Titel einer Reihe 'Neu in': $path", title.startsWith("Neu in") && !focusInHero())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-reihentitel.png")
+        key(Key.DirectionDown)
+        settle(400)
+        assertTrue("In den Karten der Reihe: '${focusedLabel()}'", focusedLabel().isNotEmpty() && !focusedLabel().startsWith("Neu in"))
+        key(Key.DirectionUp)
+        settle(400)
+        assertEquals("Nach oben wieder auf den Titel", title, focusedLabel())
+        key(Key.DirectionCenter)
+        waitText(" Titel")
+        settle(1000)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-reihentitel-bibliothek.png")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        runCatching { screen.waitUntil(5_000) { focusedLabel() == title } }.onFailure { throw AssertionError("Zurueck auf den Titel: '${focusedLabel()}'", it) }
     }
 
     /**
@@ -320,6 +371,15 @@ class TvTest {
         settle(700)
         assertTrue("Nach oben zurueck auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen"))
         assertTrue("Seite wieder oben: ${bounds(head)} / $height", abs(bounds(head).top) <= d && abs(bounds(head).bottom - height) <= 2 * d)
+        // TV2c: "Informationen" am Ende als Glasfeld mit dem Fokus, die Seite rollt bis zu ihm; die Gruppen in Spalten nebeneinander
+        val info = isFocused() and hasTestTag("tvInformation")
+        repeat(12) { if (screen.onAllNodes(info).fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown) }
+        settle(700)
+        assertTrue("Fokus auf Informationen: '${focusedLabel()}'", screen.onAllNodes(info).fetchSemanticsNodes().isNotEmpty())
+        val panel = screen.onNode(info).fetchSemanticsNode().boundsInRoot
+        assertTrue("Informationen ganz zu sehen: $panel / $height", panel.top >= 0f && panel.bottom <= height)
+        assertTrue("Gruppen als Spalten: '${focusedLabel()}'", focusedLabel().contains("ALLGEMEIN") && focusedLabel().contains("DATEI"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-informationen.png")
     }
 
     /** Plan 8 T2: aus der Besetzung eines Films mit der Fernbedienung zur Seite der Person; der Fokus geht in die neue Seite. Bild tv-person. */
@@ -347,8 +407,15 @@ class TvTest {
         waitText("Geboren am 7. April 1980")
         waitText("in deiner Bibliothek")
         settle(1000)
-        assertTrue("Fokus in der Seite der Person: '${focusedLabel()}'", focusedLabel().isNotEmpty())
+        // TV2c (Apple `defaultFocus(.bio)`): die Biografie als Glasfeld nimmt als Erstes den Fokus; kurz, also ohne "Mehr"
+        runCatching { screen.waitUntil(5_000) { screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { throw AssertionError("Fokus auf der Biografie: '${focusedLabel()}'", it) }
+        assertTrue("Biografie mit Ueberschrift, ohne Mehr: '${focusedLabel()}'",
+            focusedLabel().contains("Biografie") && focusedLabel().contains("Testperson") && !focusedLabel().contains("Mehr"))
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-person.png")
+        // Nach unten in die Titel der Person
+        key(Key.DirectionDown)
+        assertTrue("Nach unten aus der Biografie: '${focusedLabel()}'", screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isEmpty())
     }
 
     /**
@@ -389,6 +456,17 @@ class TvTest {
         assertEquals("Am Anfang bleibt der Fokus", "Zurück", focusedLabel())
         key(Key.DirectionRight)
         assertTrue("Wieder auf der Anfrage: '${focusedLabel()}'", focusedLabel().contains("Weitere Staffeln anfragen"))
+        // TV2c: die Staffeln als Raster aus Glasfeldern, die den Fokus annehmen ("nach unten" sprang bis 1.2.76 darueber); nach oben zurueck in den Kopf
+        val season = isFocused() and hasTestTag("tvSeason")
+        repeat(4) { if (screen.onAllNodes(season).fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown) }
+        settle(700)
+        assertTrue("Fokus auf einer Staffel: '${focusedLabel()}'", screen.onAllNodes(season).fetchSemanticsNodes().isNotEmpty() && focusedLabel().contains("Staffel"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-seerr-staffeln.png")
+        key(Key.DirectionUp)
+        settle(700)
+        assertTrue("Nach oben zurueck in den Kopf: '${focusedLabel()}'", focusIn("tvSeerrHead"))
+        screen.onNode(hasText("Weitere Staffeln anfragen") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(400)
         // Staffelwahl (Apple TV 117.2): die vorhandene Staffel 1 ist eine Angabe mit dem Stand als Wert, kein angehaktes, gesperrtes Kaestchen
         key(Key.DirectionCenter)
         waitText("Alle offenen Staffeln")

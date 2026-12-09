@@ -351,7 +351,10 @@ class TvFocusTest {
         assertTrue("der Fokus ist gewandert: $seen", seen.distinct().size > 1)
     }
 
-    /** Apple 115.8: kamen die Folgen nicht, geht "hoch" von "Erneut versuchen" auf die gewaehlte Staffel (nicht auf die Knoepfe oben). */
+    /**
+     * Apple 115.8: kamen die Folgen nicht, geht "hoch" von "Erneut versuchen" auf die Staffelwahl neben "Folgen" (nicht auf die Knoepfe oben), runter
+     * wieder zum Knopf. Kommen die Folgen nach "Erneut versuchen", hat die erste den Fokus, er geht nicht mit dem Knopf verloren (TV2c).
+     */
     @Test fun hochVonErneutVersuchen() {
         signIn()
         key(Key.DirectionRight)
@@ -372,12 +375,11 @@ class TvFocusTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-erneut.png")
         key(Key.DirectionUp)
         waitFocus("hoch von Erneut versuchen") { it.startsWith("Staffel 1") }
-        // Auch nachdem der Fokus auf einer anderen Staffel war (ohne sie zu waehlen): hoch fuehrt auf die gewaehlte, runter wieder zum Knopf
-        key(Key.DirectionRight)
-        waitFocus("Staffel 2") { it.startsWith("Staffel 2") }
         key(Key.DirectionDown)
         waitFocus("runter zu Erneut versuchen") { it.contains("Erneut versuchen") }
-        key(Key.DirectionUp)
-        waitFocus("wieder hoch") { it.startsWith("Staffel 1") }
+        // Der Fehler kam einmal (count=1): jetzt kommen die Folgen, die erste nimmt den Fokus
+        key(Key.DirectionCenter)
+        waitFocus("erste Folge nach Erneut versuchen") { it.contains("abspielen") }
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-erneut-folgen.png")
     }
 }

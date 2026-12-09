@@ -1,45 +1,40 @@
 package dev.jellycloud.player.ui.detail
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -59,7 +54,10 @@ import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.MediaSource
 import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.Person
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.CardImage
+import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
@@ -69,17 +67,18 @@ import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.ProgressBar
+import dev.jellycloud.player.design.TvChoiceButton
 import dev.jellycloud.player.design.TvHeaderBackdrop
 import dev.jellycloud.player.design.TvRatingBadge
-import dev.jellycloud.player.design.TvRowScroll
-import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardClick
 import dev.jellycloud.player.design.cardPress
-import dev.jellycloud.player.design.resultSwap
+import dev.jellycloud.player.design.tvPlatter
+import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.Page
 
 // Detailseite auf dem Fernseher (Apple TV `DetailView`, Plan-Apple-B118 TV2b): das Bild fuellt den ersten Bildschirm, unten links Titel, Angaben,
-// Handlung und Knoepfe, unten rechts die Hauptrollen; darunter Spuren, Staffeln, Folgen als Querformat-Karten, Besetzung, Aehnliche, Informationen.
-// Bis 1.2.75 (Plan 8 T2, Vorbild Google TV) stand das Bild oben rechts und der Kopf war so hoch wie sein Inhalt.
+// Handlung und Knoepfe, unten rechts die Hauptrollen; darunter Spuren, "Folgen" mit der Staffelwahl und die Folgen als Liste (TV2c), Besetzung,
+// Aehnliche, Informationen als Glasfeld. Bis 1.2.75 (Plan 8 T2, Vorbild Google TV) stand das Bild oben rechts und der Kopf war so hoch wie sein Inhalt.
 
 /**
  * Bildkopf (Apple TV `DetailBackdrop` und `tvTopBlock`): das Bild ueber den ganzen ersten Bildschirm (`modifier` gibt die Hoehe, `TvHeaderBackdrop`); unten
@@ -209,21 +208,15 @@ internal fun TvStarring(names: List<String>, modifier: Modifier = Modifier) {
 internal fun TvExpandableText(
     text: String, style: TextStyle = JcType.body, color: Color = LocalTheme.current.text, lines: Int = 3, below: FocusRequester? = null,
 ) {
-    val theme = LocalTheme.current
     val reduced = LocalMotionReduced.current
     var expanded by remember(text) { mutableStateOf(false) }
     var long by remember(text) { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) 1.015f else 1f, Motion.focus(), label = "platterScale")
-    val platter by animateColorAsState(theme.text.copy(alpha = if (focused) 0.16f else 0f), Motion.focus(), label = "platter")
     Text(
         text, style = style, color = color, maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
         onTextLayout = { if (!expanded) long = it.hasVisualOverflow },
         modifier = Modifier.outset(PLATTER_X, PLATTER_Y)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(12.dp))
-            .background(platter)
+            .tvPlatter(interaction, 12.dp)
             .focusProperties { if (below != null) down = below }
             .clickable(interaction, null, enabled = long || expanded, role = Role.Button,
                 onClickLabel = stringResource(if (expanded) R.string.less else R.string.more)) { expanded = !expanded }
@@ -245,47 +238,97 @@ private fun Modifier.outset(x: Dp, y: Dp): Modifier = layout { measurable, const
 }
 
 /**
- * Folgen einer Staffel als Querformat-Karten nebeneinander; Auswaehlen spielt die Folge, langes Druecken oeffnet ihr Menue. Eine andere Staffel
- * (Apple 115.5): die Reihe blendet aus und nimmt keinen Fokus mehr an, bis die neue da ist; deren Karten treten gestaffelt auf, die Reihe beginnt vorn.
+ * Ueber den Folgen (Apple TV `seasonSection`, Plan-Apple-B118 TV2c): "Folgen", rechts daneben die Staffelwahl als Feld mit dem Namen der gewaehlten;
+ * Auswaehlen oeffnet die Staffeln mit einem Haken an der gewaehlten. Mit nur einer Staffel steht die Ueberschrift allein. Eine Fokusgruppe (Apple
+ * `focusSection`): von unten, auch von "Erneut versuchen" (Apple 115.8), kommt der Fokus auf das Feld. Bis 1.2.76 die Staffeln als Reiter.
  */
 @Composable
-internal fun TvEpisodeRow(store: DetailStore, arrival: EpisodeArrival, retry: suspend () -> Unit) {
-    val layout = LocalLayout.current
-    val shownFor = store.episodesFor
-    val swapping = store.seasonSwapping
-    if (store.episodes.isEmpty()) return EpisodesNote(store, swapping, retry, Modifier.padding(horizontal = layout.pad, vertical = 8.dp))
-    Box(Modifier.fillMaxWidth()) {
-        key(shownFor) {
-            TvRowScroll {
-                LazyRow(Modifier.padding(vertical = 8.dp).resultSwap(swapping), contentPadding = PaddingValues(horizontal = layout.pad),
-                    horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-                    itemsIndexed(store.episodes, key = { _, e -> "ep-" + e.id }) { i, e ->
-                        WithItemActions(e) { long -> EpisodeCard(e, long, Modifier.appearRise(i, enabled = arrival.rises(shownFor, e.id))) }
-                    }
+internal fun TvEpisodesHeader(store: DetailStore, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    val seasons = store.seasons
+    var open by remember { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth().focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.episodes_heading), style = JcType.rowTitle, color = theme.text, maxLines = 1,
+            modifier = Modifier.weight(1f).semantics { heading() })
+        if (seasons.size > 1) {
+            val selected = seasons.firstOrNull { it.id == store.selectedSeason } ?: seasons.first()
+            Box {
+                TvChoiceButton("", seasonName(selected), { open = true }, icon = JcIcons.Layers)
+                AppMenu(open, { open = false }, title = stringResource(R.string.seasons)) {
+                    seasons.forEach { s -> AppMenuItem(seasonName(s), { open = false; onPick(s.id) }, checked = s.id == selected.id) }
                 }
             }
         }
-        SeasonSwapSpinner(swapping)
     }
 }
 
+/** Name einer Staffel; ohne Namen "Staffel N". */
 @Composable
-private fun EpisodeCard(e: BaseItem, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun seasonName(season: BaseItem): String = season.name ?: stringResource(R.string.season_n, (season.indexNumber ?: "").toString())
+
+/** Standbild einer Folge in der Liste (Apple TV 286 x 160,6 Punkte). */
+private val THUMB_WIDTH = 143.dp
+private val THUMB_HEIGHT = 80.dp
+
+/**
+ * Kamen die Folgen nach "Erneut versuchen" und hatte der Knopf den Fokus, bekommt ihn die erste Folge (Apple 115.8, `episodesRetryFocused`); sonst
+ * ginge er mit dem Knopf verloren. `noteFocused`: der Hinweis mit dem Knopf hat den Fokus; `pending`: die erste Folge soll ihn nehmen.
+ */
+internal class EpisodeRetryFocus {
+    val first = FocusRequester()
+    var noteFocused = false
+    var pending by mutableStateOf(false)
+}
+
+/**
+ * Eine Folge in der Liste unter "Folgen" (Apple TV `EpisodeRow`): links das Standbild (Auswaehlen spielt sie; Fortschritt, gesehen), rechts Titel,
+ * Laufzeit und zwei Zeilen Handlung mit einem Pfeil (Auswaehlen oeffnet ihre Seite). Zwei Ziele fuer den Fokus nebeneinander: das Bild waechst wie
+ * eine Karte, der Text bekommt den hellen Platz; langes Druecken oeffnet bei beiden das Menue der Folge. `retryFocus` nur an der ersten Folge.
+ */
+@Composable
+internal fun TvEpisodeRow(e: BaseItem, modifier: Modifier = Modifier, retryFocus: EpisodeRetryFocus? = null) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
     val play = LocalPlayItem.current
-    val width = LocalLayout.current.landscapeWidth
-    val image = remember(e.id, e.imageTags, artwork) { artwork?.thumb(e, 640) }
-    val interaction = remember { MutableInteractionSource() }
-    val title = listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" ")
-    Column(modifier.width(width).cardClick(interaction, title.ifEmpty { e.id }, { play(PlayRequest(e)) }, onLongClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CardImage(image, width, width * 9f / 16f, e.name, Modifier.cardPress(interaction)) {
-            val p = e.userData?.playedPercentage
-            if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
-            Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(e) }
+    val nav = LocalNavigator.current
+    val image = remember(e.id, e.imageTags, artwork) { artwork?.thumb(e, 400) }
+    val thumb = remember { MutableInteractionSource() }
+    val info = remember { MutableInteractionSource() }
+    val title = listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" ").ifEmpty { e.id }
+    val playLabel = stringResource(R.string.play_title, title)
+    if (retryFocus != null) LaunchedEffect(retryFocus.pending) {
+        if (!retryFocus.pending) return@LaunchedEffect
+        retryFocus.pending = false
+        withFrameNanos { }
+        runCatching { retryFocus.first.requestFocus() }
+    }
+    WithItemActions(e) { onLong ->
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(17.dp), verticalAlignment = Alignment.Top) {
+            Box(Modifier.then(if (retryFocus != null) Modifier.focusRequester(retryFocus.first) else Modifier)
+                .cardClick(thumb, playLabel, { play(PlayRequest(e)) }, onLong).semantics { contentDescription = playLabel }) {
+                CardImage(image, THUMB_WIDTH, THUMB_HEIGHT, e.name, Modifier.cardPress(thumb)) {
+                    Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(26.dp))
+                    val p = e.userData?.playedPercentage
+                    if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp))
+                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
+                }
+            }
+            // Oben ausgerichtet im Platz so hoch wie das Bild (Apple `frame(minHeight: thumbHeight, alignment: .top)`)
+            Box(
+                Modifier.weight(1f).heightIn(min = THUMB_HEIGHT)
+                    .cardClick(info, stringResource(R.string.episode_info, title), { nav.push(Page.Detail(e.id, e.name)) }, onLong)
+                    .tvPlatter(info, 16.dp)
+                    .padding(horizontal = 11.dp, vertical = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Format.runtime(e.runtimeSeconds)?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 1) }
+                        e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    }
+                    Icon(JcIcons.ChevronRight, null, tint = theme.muted, modifier = Modifier.size(14.dp))
+                }
+            }
         }
-        Text(title, style = JcType.cardTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Format.runtime(e.runtimeSeconds)?.let { Text(it, style = JcType.cardDetail, color = theme.muted, maxLines = 1) }
-        e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
 }
