@@ -60,11 +60,14 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TextButton
-import dev.jellycloud.player.design.TvFocus
 import dev.jellycloud.player.design.TvInk
-import dev.jellycloud.player.design.TvPanel
-import dev.jellycloud.player.design.TvPanelItem
 import dev.jellycloud.player.design.pressFeedback
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.SubpageHeader
@@ -73,15 +76,30 @@ import dev.jellycloud.player.ui.shell.SubpageHeader
 // Abschnittstitel in der Akzentschrift, Zeilen mit Welle beim Tippen; eine Auswahl oeffnet einen Dialog mit Optionsfeldern. Eine Zeile, die gerade
 // nichts bewirkt, bleibt sichtbar, ist ausgeschaltet, und der Hinweis darunter sagt warum (Audit der Einstellungen, K1).
 
-/** Eine Unterseite der Einstellungen: Kopf mit Zurueck, darunter die Abschnitte in lesbarer Breite. */
+/**
+ * Eine Unterseite der Einstellungen: Kopf mit Zurueck, darunter die Abschnitte in lesbarer Breite. Fernseher: wie die Einstellungen von tvOS
+ * (`TvSettingsScaffold`), links `aside` (die Rubrik der Seite), auf der ersten Seite (`root`) das der Zeile mit dem Fokus.
+ */
 @Composable
-fun SettingsScaffold(title: String, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsScaffold(
+    title: String,
+    aside: SettingsAside? = null,
+    root: Boolean = false,
+    /** Bloecke kommen und gehen (Seerr: Felder nach dem Verbinden): die Seite gleitet in die neue Hoehe. */
+    animateSize: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
+    if (layout.isTV) {
+        TvSettingsScaffold(title, aside, root, content)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(title, { nav.pop() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
-            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally)
+                .then(if (animateSize) Modifier.animateContentSize() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content()
                 BottomBarSpace()
             }
@@ -93,10 +111,29 @@ fun SettingsScaffold(title: String, content: @Composable ColumnScope.() -> Unit)
 @Composable
 fun SectionTitle(text: String) = FieldLabel(text, Modifier.padding(top = 16.dp))
 
-/** Hinweis unter einem Abschnitt. */
+/**
+ * Hinweis unter einem Abschnitt, der nicht zu dessen Zeilen gehoert (etwa unter Feldern und Knoepfen). Zu Zeilen gehoert er in `SettingsGroup(note)`:
+ * auf dem Fernseher steht er dann links, solange eine von ihnen den Fokus hat.
+ */
 @Composable
 fun SectionNote(text: String) {
-    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, color = LocalTheme.current.muted, modifier = Modifier.padding(horizontal = 16.dp))
+    if (text.isBlank()) return
+    val tv = LocalLayout.current.isTV
+    Text(text, style = if (tv) TvRowDetail else MaterialTheme.typography.bodyMedium, color = LocalTheme.current.muted,
+        modifier = Modifier.padding(horizontal = if (tv) 15.dp else 16.dp))
+}
+
+/**
+ * Flaeche eines eigenen Blocks in einer Gruppe (Akzentfarben, Regler, Reihen der Startseite): auf dem Fernseher dieselbe durchscheinende Flaeche wie
+ * eine Zeile (Apple `GlassRowBackground`), und hat etwas darin den Fokus, steht der Hinweis der Gruppe links; sonst nichts (die Gruppe traegt die
+ * Flaeche).
+ */
+@Composable
+internal fun Modifier.settingsBlock(): Modifier {
+    if (!LocalLayout.current.isTV) return this
+    val page = LocalTvAside.current
+    val note = LocalSectionNote.current
+    return onFocusChanged { if (it.hasFocus) page?.report(null, note) }.background(TvRowSurface, TvRowShape)
 }
 
 /**
@@ -115,25 +152,67 @@ internal fun Modifier.rowClick(enabled: Boolean = true, role: Role = Role.Button
 internal val LocalRowInk = compositionLocalOf<Color?> { null }
 
 /**
- * Grundform einer Zeile: 16 seitlich, mindestens 56 hoch (zweizeilig 72 wie die Listen von Android). Fernseher: hat die Zeile (ihr Knopf in
- * `modifier`) den Fokus, wird sie weiss mit dunkler Schrift und leicht groesser (Google TV).
+ * Grundform einer Zeile: 16 seitlich, mindestens 56 hoch (zweizeilig 72 wie die Listen von Android). Fernseher (Apple `TVSettingsRowStyle`): eine
+ * durchscheinende, gerundete Flaeche; hat die Zeile (ihr Knopf in `modifier`) den Fokus, wird sie weiss mit dunkler Schrift, leicht groesser und
+ * hebt sich mit Schatten. Mit dem Fokus meldet sie, was links stehen soll: `aside` (erste Seite) bzw. `explanation`, sonst den Hinweis ihres
+ * Abschnitts. `info`: eine reine Angabe; auf dem Fernseher nimmt sie trotzdem den Fokus (Apple `SettingsInfoRow`), sonst kaeme die Fernbedienung
+ * nicht zu ihr und die Seite rollte nicht.
  */
 @Composable
-internal fun SettingsLine(modifier: Modifier = Modifier, twoLine: Boolean = false, content: @Composable RowScope.() -> Unit) {
+internal fun SettingsLine(
+    modifier: Modifier = Modifier,
+    twoLine: Boolean = false,
+    aside: SettingsAside? = null,
+    explanation: String? = null,
+    info: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
     val tv = LocalLayout.current.isTV
+    if (!tv) {
+        Row(
+            modifier.fillMaxWidth().heightIn(min = if (twoLine) 72.dp else 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) { CompositionLocalProvider(LocalRowInk provides null) { content() } }
+        return
+    }
+    val page = LocalTvAside.current
+    val note = LocalSectionNote.current
     var focused by remember { mutableStateOf(false) }
-    val lit = tv && focused
-    val scale by animateFloatAsState(if (lit) TvFocus.ROW else 1f, Motion.focus(), label = "rowScale")
-    val fill by animateColorAsState(if (lit) Color.White else Color.Transparent, Motion.focus(), label = "rowFill")
+    val scale by animateFloatAsState(if (focused) TvSettingsRowScale else 1f, Motion.focus(), label = "rowScale")
+    val fill by animateColorAsState(if (focused) Color.White else TvRowSurface, Motion.focus(), label = "rowFill")
+    val lift by animateDpAsState(if (focused) 8.dp else 0.dp, Motion.focus(), label = "rowLift")
     Row(
-        (if (tv) Modifier.onFocusChanged { focused = it.hasFocus }.graphicsLayer { scaleX = scale; scaleY = scale }.clip(TvRowShape).background(fill)
-        else Modifier)
-            .then(modifier).fillMaxWidth().heightIn(min = if (twoLine) 72.dp else 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) { CompositionLocalProvider(LocalRowInk provides if (lit) TvInk else null) { content() } }
+        Modifier.onFocusChanged {
+            focused = it.hasFocus
+            if (it.hasFocus) page?.report(aside, explanation ?: note)
+        }
+            .graphicsLayer { scaleX = scale; scaleY = scale; shadowElevation = lift.toPx(); shape = TvRowShape; clip = true }
+            .background(fill)
+            .then(modifier)
+            .then(if (info) Modifier.semantics(mergeDescendants = true) { }.focusable() else Modifier)
+            .fillMaxWidth().heightIn(min = 34.dp).padding(horizontal = 15.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) { CompositionLocalProvider(LocalRowInk provides if (focused) TvInk else null) { content() } }
 }
 
-private val TvRowShape = RoundedCornerShape(12.dp)
+/** Zeile auf dem Fernseher: Rundung 16 (Apple 32 pt), Flaeche 12,5 % Weiss, mit dem Fokus 1,02 groesser. */
+private val TvRowShape = RoundedCornerShape(16.dp)
+private val TvRowSurface = Color.White.copy(alpha = 0.125f)
+private const val TvSettingsRowScale = 1.02f
+
+/**
+ * Beschriftung einer Zeile, die auf eine weitere Seite fuehrt, auf dem Fernseher (Apple `SettingsLinkLabel`): Titel, rechts der Stand gedaempft und
+ * der Pfeil. `strong`: Rubrik der ersten Seite (halbfett).
+ */
+@Composable
+internal fun RowScope.TvLinkLabel(title: String, value: String?, strong: Boolean = false) {
+    val theme = LocalTheme.current
+    val ink = LocalRowInk.current
+    Text(title, style = if (strong) TvRowTitleStrong else TvRowTitle, color = ink ?: theme.text, modifier = Modifier.weight(1f))
+    value?.let { Text(it, style = TvRowDetail, color = ink?.copy(alpha = 0.7f) ?: theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 180.dp)) }
+    TvChevron(ink ?: theme.text)
+}
 
 /**
  * Titel und Kurzbeschreibung einer Zeile in den Rollen der Listen von Android. `summaryMiddle`: die Kurzbeschreibung nennt eine Adresse und steht auf
@@ -143,10 +222,17 @@ private val TvRowShape = RoundedCornerShape(12.dp)
 internal fun RowText(title: String, summary: String?, modifier: Modifier = Modifier, titleColor: Color? = null, emphasis: Boolean = false, summaryMiddle: Boolean = false) {
     val theme = LocalTheme.current
     val ink = LocalRowInk.current
+    val tv = LocalLayout.current.isTV
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = if (emphasis) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge, color = ink ?: titleColor ?: theme.text)
+        val titleStyle = when {
+            tv -> if (emphasis) TvRowTitleStrong else TvRowTitle
+            emphasis -> MaterialTheme.typography.titleMedium
+            else -> MaterialTheme.typography.bodyLarge
+        }
+        // `titleColor` (Abmelden in Rot) gilt auch auf der hellen Flaeche des Fokus; der Aufrufer waehlt dafuer den dunkleren Ton
+        Text(title, style = titleStyle, color = titleColor ?: ink ?: theme.text)
         if (!summary.isNullOrEmpty()) {
-            val style = MaterialTheme.typography.bodyMedium
+            val style = if (tv) TvRowDetail else MaterialTheme.typography.bodyMedium
             val color = ink?.copy(alpha = 0.7f) ?: theme.muted
             if (summaryMiddle) Text(summary, style = style, color = color, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             else Text(summary, style = style, color = color)
@@ -164,13 +250,21 @@ fun SettingsIcon(icon: ImageVector, tint: Color) {
     }
 }
 
-/** Rubrik der ersten Seite: farbiges Symbol, Titel mit Kurzbeschreibung, rechts der Wert; oeffnet ihre Seite. */
+/**
+ * Rubrik der ersten Seite: farbiges Symbol, Titel mit Kurzbeschreibung, rechts der Wert; oeffnet ihre Seite. Fernseher (Apple TV): Titel, Wert und
+ * Pfeil; Symbol und Kurzbeschreibung stehen gross links, solange die Zeile den Fokus hat.
+ */
 @Composable
-fun CategoryRow(title: String, detail: String, icon: ImageVector, tint: Color, value: String? = null, onClick: () -> Unit) {
+fun CategoryRow(title: String, category: SettingsCategory, value: String? = null, onClick: () -> Unit) {
     val theme = LocalTheme.current
     val large = largeText()
+    val detail = category.detail?.let { stringResource(it) }.orEmpty()
+    if (LocalLayout.current.isTV) {
+        SettingsLine(Modifier.rowClick(onClick = onClick), aside = category.aside()) { TvLinkLabel(title, value, strong = true) }
+        return
+    }
     SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) {
-        SettingsIcon(icon, tint)
+        SettingsIcon(category.icon, category.tint)
         // Grosse Schrift: der Wert steht unter der Beschreibung, sonst bliebe dem Titel zu wenig Breite (er braeche mitten im Wort)
         RowText(title, if (large && value != null) "$detail\n$value" else detail, Modifier.weight(1f), emphasis = true)
         // Der Wert bricht nie ab ("Nicht verbunden"), die Kurzbeschreibung gibt nach
@@ -190,10 +284,14 @@ internal fun largeText(): Boolean = androidx.compose.ui.platform.LocalDensity.cu
 fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second.orEmpty()
+    val tv = LocalLayout.current.isTV
     SettingsLine(
         Modifier.alpha(if (enabled) 1f else 0.38f).rowClick(enabled, label = stringResource(R.string.choose_x, title)) { open = true },
         twoLine = true,
-    ) { RowText(title, current, Modifier.weight(1f)) }
+    ) {
+        // Fernseher: Titel, rechts der Wert und der Pfeil zur Seite der Auswahl
+        if (tv) TvLinkLabel(title, current) else RowText(title, current, Modifier.weight(1f))
+    }
     if (open) ChoiceDialog(title, options, selected, onDismiss = { open = false }) { key ->
         open = false
         if (key != selected) onPick(key)
@@ -201,15 +299,13 @@ fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, on
 }
 
 /**
- * Dialog mit Optionsfeldern (eine Wahl schliesst ihn), wie die Auswahllisten in den Einstellungen von Android. Fernseher: die Tafel am rechten Rand,
- * der Fokus liegt auf der gewaehlten Zeile.
+ * Dialog mit Optionsfeldern (eine Wahl schliesst ihn), wie die Auswahllisten in den Einstellungen von Android. Fernseher: eine eigene Seite
+ * (`TvChoicePage`, Apple TV `ChoiceList`), der Fokus liegt auf der gewaehlten Zeile.
  */
 @Composable
 fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T, onDismiss: () -> Unit, onPick: (T) -> Unit) {
     if (LocalLayout.current.isTV) {
-        TvPanel(title, onDismiss) {
-            options.forEach { (key, label) -> TvPanelItem(label, { onPick(key) }, checked = key == selected, role = Role.RadioButton) }
-        }
+        TvChoicePage(title, options, selected, onDismiss, onPick)
         return
     }
     AlertDialog(
@@ -235,29 +331,49 @@ fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, selected: T,
     )
 }
 
-/** Schalter mit Titel und auf Wunsch Kurzbeschreibung. Die ganze Zeile schaltet (Beruehrflaeche, Fokus, ein Element fuer TalkBack). */
+/**
+ * Schalter mit Titel und auf Wunsch Kurzbeschreibung. Die ganze Zeile schaltet (Beruehrflaeche, Fokus, ein Element fuer TalkBack). Fernseher in einer
+ * Rubrik (Apple `SettingsToggle`): die Kurzbeschreibung steht links unter dem Symbol, solange die Zeile den Fokus hat; TalkBack liest sie nach dem
+ * Titel.
+ */
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null, enabled: Boolean = true) {
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val tv = LocalLayout.current.isTV
+    val aside = tv && LocalTvAside.current != null && detail != null
     SettingsLine(
         Modifier.alpha(if (enabled) 1f else 0.38f)
             .then(if (tv) Modifier else Modifier.pressFeedback(interaction, scale = 1f, fade = false, focusShape = RectangleShape))
             .toggleable(checked, interaction, if (tv) null else ripple(), enabled = enabled, role = Role.Switch) {
                 haptic.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                 onChange(it)
-            },
-        twoLine = detail != null,
+            }
+            .then(if (aside) Modifier.semantics { contentDescription = "$title. $detail" } else Modifier),
+        twoLine = detail != null && !aside,
+        explanation = if (aside) detail else null,
     ) {
-        RowText(title, detail, Modifier.weight(1f))
+        RowText(title, if (aside) null else detail, Modifier.weight(1f))
         JcSwitch(checked, null, enabled = enabled)
     }
 }
 
-/** Reine Angabe: Titel, darunter der Wert (wie "Info zum Telefon" von Android). */
+/**
+ * Reine Angabe: Titel, darunter der Wert (wie "Info zum Telefon" von Android). Fernseher (Apple `SettingsInfoRow`): der Wert gedaempft rechts neben
+ * dem Titel, hoechstens zwei Zeilen; die Zeile nimmt den Fokus.
+ */
 @Composable
 fun InfoRow(title: String, value: String, middle: Boolean = false) {
+    if (LocalLayout.current.isTV) {
+        SettingsLine(info = true) {
+            val theme = LocalTheme.current
+            val ink = LocalRowInk.current
+            Text(title, style = TvRowTitle, color = ink ?: theme.text)
+            Text(value, style = TvRowDetail, color = ink?.copy(alpha = 0.7f) ?: theme.muted, textAlign = TextAlign.End,
+                maxLines = if (middle) 1 else 2, overflow = if (middle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        return
+    }
     SettingsLine(twoLine = true) { RowText(title, value, Modifier.weight(1f), summaryMiddle = middle) }
 }
 

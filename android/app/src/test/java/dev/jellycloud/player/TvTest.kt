@@ -94,18 +94,21 @@ class TvTest {
         screen.onRoot().performKeyInput { pressKey(k) }
         settle(300)
     }
-    /** Taste in der offenen Dialogkarte (eigenes Fenster: `onRoot` faende zwei Wurzeln). */
-    private fun dialogKey(k: Key) {
-        screen.onNode(hasTestTag("tvDialog")).performKeyInput { pressKey(k) }
+    /** Taste in der offenen Dialogkarte bzw. Seite der Auswahl ("tvChoice"; eigenes Fenster: `onRoot` faende zwei Wurzeln). */
+    private fun dialogKey(k: Key, window: String = "tvDialog") {
+        screen.onNode(hasTestTag(window)).performKeyInput { pressKey(k) }
         settle(300)
     }
     private fun focusedLabel(): String = label(screen.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull())
     /**
-     * Fokus in einem Menue (Glaskarte am Knopf, "tvMenu"), einer Dialogkarte ("tvDialog") oder der Tafel der Einstellungen ("tvPanel"); alle sind ein
-     * eigenes Fenster: auch die Seite darunter hat ihren Fokus behalten.
+     * Fokus in einem Menue (Glaskarte am Knopf, "tvMenu"), einer Dialogkarte ("tvDialog") oder der Seite einer Auswahl in den Einstellungen
+     * ("tvChoice"); alle sind ein eigenes Fenster: auch die Seite darunter hat ihren Fokus behalten.
      */
     private fun panelFocus(): String = label(screen.onAllNodes(isFocused() and
-        hasAnyAncestor(hasTestTag("tvMenu") or hasTestTag("tvDialog") or hasTestTag("tvPanel"))).fetchSemanticsNodes().firstOrNull())
+        hasAnyAncestor(hasTestTag("tvMenu") or hasTestTag("tvDialog") or hasTestTag("tvChoice"))).fetchSemanticsNodes().firstOrNull())
+    /** Was links neben den Zeilen der Einstellungen steht (Symbol und Erklaerung, "tvAside"). */
+    private fun asideText(): String = screen.onAllNodes(hasAnyAncestor(hasTestTag("tvAside")), useUnmergedTree = true).fetchSemanticsNodes()
+        .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { t -> t.text } }.joinToString(" ")
     private fun label(n: androidx.compose.ui.semantics.SemanticsNode?): String {
         if (n == null) return ""
         val c = n.config
@@ -649,8 +652,10 @@ class TvTest {
 
     /**
      * Profil als Glaskarte unter dem Knopf wie bei Apple TV (`TVProfileCover`, seit 1.2.78; Plan 8 T1 bis 1.2.77: Tafel am rechten Rand), Fokus auf
-     * dem aktiven Profil; Einstellungen als Liste ohne Leiste oben, eine Auswahl als Tafel mit dem Fokus auf dem gewaehlten Wert (bis TV3c). Bildaufnahmen
-     * tv-profil-karte, tv-einstellungen, tv-auswahl-tafel.
+     * dem aktiven Profil. Einstellungen zweispaltig wie tvOS (seit 1.2.80, TV3c): ohne Leiste oben, links Symbol und Erklaerung der Zeile mit dem
+     * Fokus, auf einer Unterseite der Hinweis ihres Abschnitts; eine Auswahl ist eine eigene Seite (bis 1.2.79 eine Tafel am rechten Rand) mit dem
+     * Fokus auf dem gewaehlten Wert, die Wahl schliesst sie und der Fokus steht wieder auf der Zeile. Bildaufnahmen tv-profil-karte,
+     * tv-einstellungen, tv-einstellungen-player, tv-auswahl-seite.
      */
     @Test fun tafelUndEinstellungen() {
         signIn()
@@ -677,20 +682,47 @@ class TvTest {
         waitText("Erscheinungsbild")
         assertTrue("Karte geschlossen", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
         assertTrue("Leiste auf den Einstellungen verborgen", concealed())
-        // Der Fokus liegt in der Seite; eine Zeile tiefer ist die erste Rubrik hell hinterlegt
+        // Der Fokus liegt in der Seite (zuerst auf dem Konto: links Server und Adresse); eine Zeile tiefer ist die erste Rubrik hell hinterlegt,
+        // links ihr Symbol mit der Kurzbeschreibung
         screen.waitUntil(5_000) { focusedLabel().isNotEmpty() }
+        if (focusedLabel().contains("demo")) screen.waitUntil(5_000) { asideText().contains(" · ") }
         key(Key.DirectionDown)
+        assertTrue("Fokus auf der ersten Rubrik: ${focusedLabel()}", focusedLabel().contains("Player"))
+        screen.waitUntil(5_000) { asideText().contains("Bild, Ton, Sprache und Untertitel") }
+        // Die Zeilen stehen rechts, das Symbol links
+        val row = screen.onNode(hasText("Player") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val aside = screen.onNode(hasTestTag("tvAside")).fetchSemanticsNode().boundsInRoot
+        assertTrue("Zeilen rechts ($row), Symbol links ($aside)", row.left > width / 2 && aside.right <= row.left)
+        settle(400)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-einstellungen.png")
 
-        // Auswahl aus festen Werten: Tafel statt Dialog, Fokus auf dem gewaehlten Wert
-        screen.onNode(hasText("Player") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        // Unterseite: links die Rubrik, als Erklaerung der Hinweis des Abschnitts der Zeile mit dem Fokus
+        key(Key.DirectionCenter)
         settle(800)
         waitText("Untertitelstil")
-        screen.onNode(hasText("Untertitelstil") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitUntil(5_000) { focusedLabel().contains("Standardbild") }
+        screen.waitUntil(5_000) { asideText().contains("Einpassen zeigt das ganze Bild") }
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-einstellungen-player.png")
+
+        // Auswahl aus festen Werten: eine eigene Seite, Fokus auf dem gewaehlten Wert
+        screen.onNode(hasText("Untertitelstil") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(400)
+        key(Key.DirectionCenter)
         settle(800)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvChoice")).fetchSemanticsNodes().isNotEmpty() }
         screen.waitUntil(5_000) { panelFocus().contains("Mit Kontur") }
-        captureScreenRoboImage("build/outputs/roborazzi/tv-auswahl-tafel.png")
+        assertTrue("Titel der Auswahl", screen.onAllNodes(hasText("Untertitelstil") and hasAnyAncestor(hasTestTag("tvChoice"))).fetchSemanticsNodes().isNotEmpty())
+        // Erst nach dem Einblenden (Seite 250 ms, Fokus 150 ms) aufnehmen: sonst ist die Zeile mit dem Fokus noch grau statt weiss
+        settle(500)
+        captureScreenRoboImage("build/outputs/roborazzi/tv-auswahl-seite.png")
+        // Die Wahl gilt und schliesst die Seite; der Fokus steht wieder auf der Zeile, die jetzt den neuen Wert zeigt
+        dialogKey(Key.DirectionDown, "tvChoice")
+        assertTrue("Fokus auf dem zweiten Wert: ${panelFocus()}", panelFocus().contains("Mit Hintergrund"))
+        dialogKey(Key.DirectionCenter, "tvChoice")
+        settle(800)
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvChoice")).fetchSemanticsNodes().isEmpty() }
+        assertTrue("Wert gespeichert", model().prefs.value.subtitleBackground)
+        screen.waitUntil(5_000) { focusedLabel().contains("Untertitelstil") && focusedLabel().contains("Mit Hintergrund") }
     }
 
     /**

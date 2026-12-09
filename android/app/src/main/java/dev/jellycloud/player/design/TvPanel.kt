@@ -2,10 +2,8 @@ package dev.jellycloud.player.design
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -91,11 +88,9 @@ import kotlin.math.roundToInt
 
 // Menues auf dem Fernseher (Plan-Apple-B118 TV3): eine Glaskarte am Knopf wie die Profilkarte und die Menues von Apple TV (`TVProfileCover`), die
 // Seite dahinter abgedunkelt (`TvMenuCard`; bis 1.2.77 die Tafel am rechten Rand wie Google TV, Plan 8 T1). Dialoge als Glaskarte in der Mitte
-// (`TvDialogCard`, seit 1.2.79). Die Tafel (`TvPanel`) bleibt fuer die Auswahl in den Einstellungen, bis sie eine eigene Seite wird (TV3c). Alle sind
-// ein eigenes Fenster ueber der Seite: der Fokus bleibt darin und liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten); Zurueck schliesst.
-
-/** Breite der Tafel: etwa ein Drittel des Bildes (960 dp breit). */
-private val PanelWidth = 340.dp
+// (`TvDialogCard`, seit 1.2.79). Die Auswahl in den Einstellungen ist seit 1.2.80 eine eigene Seite (`TvChoicePage`), die Tafel gibt es nicht mehr.
+// Beide sind ein eigenes Fenster ueber der Seite: der Fokus bleibt darin und liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten); Zurueck
+// schliesst.
 
 /** Die Glaskarte (Apple TV: 660 pt breit, Ecken 44 pt, Rand 18 pt; 22 pt unter dem Knopf, 18 pt ueber seine Kante, 60 pt vom Bildrand). */
 private val MenuWidth = 330.dp
@@ -350,41 +345,8 @@ fun TvPanelInfo(text: String, value: String?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Die Tafel am rechten Rand mit `title` oben; `content` sind Zeilen (`TvPanelItem`). Fuer die Auswahl in den Einstellungen. */
-@Composable
-fun TvPanel(title: String?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val theme = LocalTheme.current
-        val focus = remember { PanelFocus() }
-        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-        var focusInside by remember { mutableStateOf(false) }
-        TakesFocus(focus) { focusInside }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-            AnimatedVisibility(shown, enter = slideInHorizontally(tween(220, easing = Motion.Ease)) { it / 4 } + fadeIn(tween(180))) {
-                Column(
-                    Modifier.fillMaxHeight().width(PanelWidth).testTag("tvPanel")
-                        .onFocusChanged { focusInside = it.hasFocus }
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .verticalScroll(rememberScrollState())
-                        // Oben und unten der Sicherheitsrand des Bildes (Overscan)
-                        .padding(horizontal = 20.dp, vertical = 27.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (title != null) {
-                        Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text, maxLines = 2,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).semantics { heading() })
-                    }
-                    CompositionLocalProvider(LocalPanelFocus provides focus) {
-                        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
- * Zeile eines Menues (Karte oder Tafel): Symbol im Kreis (oder `leading`, etwa ein Profilbild), Titel, auf Wunsch eine Angabe darunter, Haken bei der
+ * Zeile eines Menues oder einer Dialogkarte: Symbol im Kreis (oder `leading`, etwa ein Profilbild), Titel, auf Wunsch eine Angabe darunter, Haken bei der
  * gewaehlten (sie ist leicht hinterlegt, wie das aktive Profil bei Apple TV). Mit dem Fokus weiss mit dunkler Schrift und Schatten, leicht vergroessert.
  * `role` RadioButton: Auswahl aus festen Werten (fuer TalkBack "ausgewaehlt").
  */

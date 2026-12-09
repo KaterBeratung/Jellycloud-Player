@@ -32,11 +32,13 @@ import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.ui.settings.RowDivider
-import dev.jellycloud.player.ui.settings.SectionNote
 import dev.jellycloud.player.ui.settings.SectionTitle
+import dev.jellycloud.player.ui.settings.SettingsCategory
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsScaffold
 import dev.jellycloud.player.ui.settings.ToggleRow
+import dev.jellycloud.player.ui.settings.aside
+import dev.jellycloud.player.ui.settings.settingsBlock
 import kotlinx.coroutines.launch
 
 /**
@@ -70,13 +72,13 @@ fun HomeRowsEditor() {
     val all = HomeRows.arrangeAll(present, setup.order)
     fun save(next: HomeRowSetup) = scope.launch { model.settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile + (profile to next)) } }
 
-    SettingsScaffold(stringResource(R.string.home_page)) {
+    SettingsScaffold(stringResource(R.string.home_page), SettingsCategory.HOME.aside()) {
         SectionTitle("Banner")
         SettingsGroup {
             ToggleRow(stringResource(R.string.home_show_banner), prefs.homeHero, { on -> scope.launch { model.settings.update { it.copy(homeHero = on) } } })
             if (prefs.homeHero) {
                 RowDivider()
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().settingsBlock().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.home_banner_slides), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                     Segmented(listOf(3 to "3", 6 to "6", 10 to "10"), listOf(3, 6, 10).minBy { kotlin.math.abs(it - prefs.heroSlides) },
                         { n -> scope.launch { model.settings.update { it.copy(heroSlides = HomeRows.clampSlides(n)) } } })
@@ -84,11 +86,11 @@ fun HomeRowsEditor() {
             }
         }
         SectionTitle(stringResource(R.string.home_rows))
-        SettingsGroup {
+        SettingsGroup(stringResource(R.string.home_rows_note)) {
             all.forEachIndexed { i, id ->
                 if (i > 0) RowDivider()
                 val visible = id !in setup.hidden
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().settingsBlock().heightIn(min = 56.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     PlainIconButton(JcIcons.ChevronUp, stringResource(R.string.row_move_up, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, -1))) }, enabled = i > 0)
                     PlainIconButton(JcIcons.ChevronDown, stringResource(R.string.row_move_down, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, 1))) }, enabled = i < all.lastIndex)
                     Text(names[id] ?: id, style = MaterialTheme.typography.bodyLarge, color = if (visible) theme.text else theme.faint, maxLines = 1,
@@ -98,12 +100,11 @@ fun HomeRowsEditor() {
                 }
             }
         }
-        SectionNote(stringResource(R.string.home_rows_note))
         SecondaryButton(stringResource(R.string.restore_default), { save(HomeRowSetup()) }, fullWidth = true, enabled = setup != HomeRowSetup())
         // Top 10 (Apple TopTenSettings): Zeitraum der Rangfolge, was die Reihen gerade zeigen, woher sie stammen
         SectionTitle("Top 10")
-        SettingsGroup {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsGroup(dev.jellycloud.player.core.Rankings.footer(connected, null)) {
+            Column(Modifier.fillMaxWidth().settingsBlock().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.time_period), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                 Segmented(dev.jellycloud.player.core.Rankings.windows(null).map { it to dev.jellycloud.player.core.Rankings.windowTitle(it) },
                     dev.jellycloud.player.core.Rankings.normWindow(prefs.rankingWindow),
@@ -111,6 +112,5 @@ fun HomeRowsEditor() {
                 Text(dev.jellycloud.player.core.Rankings.currentLine(connected, null, false, null), style = MaterialTheme.typography.bodyMedium, color = theme.muted)
             }
         }
-        SectionNote(dev.jellycloud.player.core.Rankings.footer(connected, null))
     }
 }

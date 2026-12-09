@@ -429,6 +429,7 @@
     <string name="seerr_connect_quick">Ohne Passwort verbinden</string>
     <string name="seerr_connect_password">Mit Passwort verbinden</string>
     <string name="seerr_profile_note">Gilt nur für dieses Profil. Ohne Passwort geht es über eine https-Adresse oder im Heimnetz, mit dem Konto dieses Profils. Gespeichert wird nur die Sitzung, nie das Passwort.</string>
+    <string name="seerr_profile_only">Gilt nur für dieses Profil.</string>
     <string name="seerr_disconnect_q">Seerr trennen?</string>
     <string name="seerr_disconnect_text">Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. Die bisherigen Mitteilungen gehen mit.</string>
     <string name="signed_in_as">Angemeldet als %1$s</string>

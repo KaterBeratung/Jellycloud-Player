@@ -48,11 +48,13 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.ui.settings.RowDivider
+import dev.jellycloud.player.ui.settings.SectionTitle
+import dev.jellycloud.player.ui.settings.SettingsCategory
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsRow
-import dev.jellycloud.player.ui.shell.BottomBarSpace
+import dev.jellycloud.player.ui.settings.SettingsScaffold
+import dev.jellycloud.player.ui.settings.aside
 import dev.jellycloud.player.ui.shell.LocalNavigator
-import dev.jellycloud.player.ui.shell.SubpageHeader
 
 // Einstellungen der Mitteilungen, je Profil und Seerr-Server (Vorlage: NotificationSettingsSection und SystemNotificationRows der Apple-App): an oder
 // aus (aus: kein Abgleich, kein Punkt; die Liste bleibt), Mitteilungen des Systems, die Arten einzeln; "Neue Anfragen" nur fuer Konten, die alle
@@ -96,8 +98,6 @@ private fun rememberSystemPermission(model: AppModel): SystemPermission {
 fun NotificationSettingsPage() {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
-    val theme = LocalTheme.current
-    val layout = LocalLayout.current
     val context = LocalContext.current
     val state by model.notifications.state.collectAsState()
     val user by model.seerr.user.collectAsState()
@@ -108,71 +108,59 @@ fun NotificationSettingsPage() {
     fun toggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
         dev.jellycloud.player.ui.settings.ToggleRow(title, checked, onChange, detail = detail)
 
-    @Composable
-    fun note(text: String) = dev.jellycloud.player.ui.settings.SectionNote(text)
-
-    Column(Modifier.fillMaxSize()) {
-        SubpageHeader(stringResource(R.string.notifications), { nav.pop() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
-            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (!state.active) {
-                    // Ohne Seerr gibt es die Neuerungen der App (Apple 115.10); Mitteilungen zu Anfragen kommen mit Seerr dazu
-                    SettingsGroup {
-                        SettingsRow(stringResource(R.string.seerr_connect), icon = JcIcons.Tray) {
-                            nav.push(dev.jellycloud.player.ui.shell.Page.SeerrSettings)
-                        }
-                    }
-                    note(stringResource(R.string.notif_need_seerr))
-                    BottomBarSpace()
-                    return@Column
+    // Seite der Einstellungen wie jede andere (bis 1.2.79 ein eigener Aufbau mit 10 statt 8 Abstand); auf dem Fernseher zweispaltig wie tvOS
+    SettingsScaffold(stringResource(R.string.notifications), SettingsCategory.NOTIFICATIONS.aside()) {
+        if (!state.active) {
+            // Ohne Seerr gibt es die Neuerungen der App (Apple 115.10); Mitteilungen zu Anfragen kommen mit Seerr dazu
+            SettingsGroup(stringResource(R.string.notif_need_seerr)) {
+                SettingsRow(stringResource(R.string.seerr_connect), icon = JcIcons.Tray) {
+                    nav.push(dev.jellycloud.player.ui.shell.Page.SeerrSettings)
                 }
-                SettingsGroup {
-                    toggle(stringResource(R.string.notifications), stringResource(R.string.notif_enabled_detail), prefs.enabled) { on ->
-                        model.notifications.setPreferences(prefs.copy(enabled = on))
-                    }
+            }
+            return@SettingsScaffold
+        }
+        // Was "Aus" bedeutet und wofuer die Einstellung gilt ("Trennen" nimmt Mitteilungen und Einstellungen mit)
+        SettingsGroup((if (prefs.enabled) "" else stringResource(R.string.notif_off_note) + " ") + stringResource(R.string.notif_scope_note)) {
+            toggle(stringResource(R.string.notifications), stringResource(R.string.notif_enabled_detail), prefs.enabled) { on ->
+                model.notifications.setPreferences(prefs.copy(enabled = on))
+            }
+        }
+
+        if (prefs.enabled) {
+            // Der Schalter ist der Wunsch fuer dieses Profil, die Erlaubnis gilt fuer das Geraet: "Ein" nur, wenn beides stimmt. Nimmt der Nutzer
+            // der App die Erlaubnis, bleibt der Wunsch gemerkt; gibt er sie wieder, kommen die Mitteilungen ohne weiteren Schritt zurueck
+            val denied = permission.state == Permission.DENIED
+            SectionTitle(stringResource(R.string.notif_system))
+            SettingsGroup((if (denied) stringResource(R.string.notif_denied_note) + " " else "") + stringResource(R.string.notif_system_note)) {
+                toggle(stringResource(R.string.notif_system), stringResource(R.string.notif_system_detail),
+                    prefs.system && permission.state == Permission.GRANTED) { on ->
+                    if (on != prefs.system) model.notifications.setPreferences(prefs.copy(system = on))
+                    if (on) permission.ask {}
                 }
-                // Was "Aus" bedeutet und wofuer die Einstellung gilt ("Trennen" nimmt Mitteilungen und Einstellungen mit)
-                note((if (prefs.enabled) "" else stringResource(R.string.notif_off_note) + " ") + stringResource(R.string.notif_scope_note))
-
-                if (prefs.enabled) {
-                    // Der Schalter ist der Wunsch fuer dieses Profil, die Erlaubnis gilt fuer das Geraet: "Ein" nur, wenn beides stimmt. Nimmt der Nutzer
-                    // der App die Erlaubnis, bleibt der Wunsch gemerkt; gibt er sie wieder, kommen die Mitteilungen ohne weiteren Schritt zurueck
-                    val denied = permission.state == Permission.DENIED
-                    dev.jellycloud.player.ui.settings.SectionTitle(stringResource(R.string.notif_system))
-                    SettingsGroup {
-                        toggle(stringResource(R.string.notif_system), stringResource(R.string.notif_system_detail),
-                            prefs.system && permission.state == Permission.GRANTED) { on ->
-                            if (on != prefs.system) model.notifications.setPreferences(prefs.copy(system = on))
-                            if (on) permission.ask {}
-                        }
-                        if (denied) {
-                            RowDivider()
-                            SettingsRow(stringResource(R.string.open_system_settings), icon = JcIcons.External) {
-                                runCatching { context.startActivity(model.systemNotifications.settingsIntent()) }
-                            }
-                        }
-                    }
-                    note((if (denied) stringResource(R.string.notif_denied_note) + " " else "") + stringResource(R.string.notif_system_note))
-
-                    dev.jellycloud.player.ui.settings.SectionTitle(stringResource(R.string.notif_when))
-                    SettingsGroup {
-                        toggle(stringResource(R.string.notif_available), stringResource(R.string.notif_available_detail), Kind.AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.AVAILABLE, it) }
-                        RowDivider()
-                        toggle(stringResource(R.string.notif_partial), null, Kind.PARTIALLY_AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.PARTIALLY_AVAILABLE, it) }
-                        RowDivider()
-                        toggle(stringResource(R.string.notif_approved), null, Kind.APPROVED in prefs.kinds) { model.notifications.setKind(Kind.APPROVED, it) }
-                        RowDivider()
-                        toggle(stringResource(R.string.notif_declined), null, Kind.DECLINED in prefs.kinds) { model.notifications.setKind(Kind.DECLINED, it) }
-                        RowDivider()
-                        toggle(stringResource(R.string.notif_failed), null, Kind.FAILED in prefs.kinds) { model.notifications.setKind(Kind.FAILED, it) }
-                        // Nur fuer Konten, die bei Seerr alle Anfragen sehen: sonst gibt es diese Nachricht nicht
-                        if (SeerrState.canViewAllRequests(user?.permissions)) {
-                            RowDivider()
-                            toggle(stringResource(R.string.notif_new_requests), stringResource(R.string.notif_new_requests_detail), Kind.NEW_REQUEST in prefs.kinds) { model.notifications.setKind(Kind.NEW_REQUEST, it) }
-                        }
+                if (denied) {
+                    RowDivider()
+                    SettingsRow(stringResource(R.string.open_system_settings), icon = JcIcons.External) {
+                        runCatching { context.startActivity(model.systemNotifications.settingsIntent()) }
                     }
                 }
-                BottomBarSpace()
+            }
+
+            SectionTitle(stringResource(R.string.notif_when))
+            SettingsGroup {
+                toggle(stringResource(R.string.notif_available), stringResource(R.string.notif_available_detail), Kind.AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.AVAILABLE, it) }
+                RowDivider()
+                toggle(stringResource(R.string.notif_partial), null, Kind.PARTIALLY_AVAILABLE in prefs.kinds) { model.notifications.setKind(Kind.PARTIALLY_AVAILABLE, it) }
+                RowDivider()
+                toggle(stringResource(R.string.notif_approved), null, Kind.APPROVED in prefs.kinds) { model.notifications.setKind(Kind.APPROVED, it) }
+                RowDivider()
+                toggle(stringResource(R.string.notif_declined), null, Kind.DECLINED in prefs.kinds) { model.notifications.setKind(Kind.DECLINED, it) }
+                RowDivider()
+                toggle(stringResource(R.string.notif_failed), null, Kind.FAILED in prefs.kinds) { model.notifications.setKind(Kind.FAILED, it) }
+                // Nur fuer Konten, die bei Seerr alle Anfragen sehen: sonst gibt es diese Nachricht nicht
+                if (SeerrState.canViewAllRequests(user?.permissions)) {
+                    RowDivider()
+                    toggle(stringResource(R.string.notif_new_requests), stringResource(R.string.notif_new_requests_detail), Kind.NEW_REQUEST in prefs.kinds) { model.notifications.setKind(Kind.NEW_REQUEST, it) }
+                }
             }
         }
     }

@@ -61,9 +61,12 @@ import dev.jellycloud.player.ui.settings.RowDivider
 import dev.jellycloud.player.ui.settings.RowText
 import dev.jellycloud.player.ui.settings.SectionNote
 import dev.jellycloud.player.ui.settings.SectionTitle
+import dev.jellycloud.player.ui.settings.SettingsCategory
 import dev.jellycloud.player.ui.settings.SettingsGroup
 import dev.jellycloud.player.ui.settings.SettingsLine
 import dev.jellycloud.player.ui.settings.SettingsRow
+import dev.jellycloud.player.ui.settings.SettingsScaffold
+import dev.jellycloud.player.ui.settings.aside
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.SubpageHeader
@@ -78,8 +81,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun SeerrSettingsPage() {
     val model = LocalAppModel.current
-    val nav = LocalNavigator.current
-    val layout = LocalLayout.current
     val account by model.account.collectAsState()
     val connection by model.seerr.connection.collectAsState()
     val user by model.seerr.user.collectAsState()
@@ -193,66 +194,61 @@ fun SeerrSettingsPage() {
             busy = busy == "password")
     }
 
-    Column(Modifier.fillMaxSize()) {
-        SubpageHeader("Seerr", { nav.pop() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
-            // Abstand der Bloecke wie in jeder Seite der Einstellungen (SettingsScaffold)
-            Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally).animateContentSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (saved != null) {
-                    val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
-                    // Aufgeraeumt wie die Apple-App (SeerrSection): oben der Stand mit "Erneut prüfen", darunter die Verbindung, die zweite Adresse,
-                    // ganz unten "Trennen" fuer sich
-                    SettingsGroup {
-                        StatusRow(connection, user?.displayName)
-                        if (!expired) {
-                            RowDivider()
-                            SettingsRow(stringResource(R.string.qc_check_again), icon = JcIcons.Refresh, onClick = if (connection.status == SeerrHub.Status.CHECKING) null else ({
-                                scope.launch { model.seerr.check() }
-                            }))
-                        }
-                    }
-                    SectionTitle(stringResource(R.string.connection))
-                    SettingsGroup {
-                        SettingsRow(stringResource(R.string.internal_address), subtitle = saved.url, icon = JcIcons.Server, onClick = null)
-                        // Mit zweiter Adresse: die gerade benutzte
-                        val used = seerrClient?.baseUrl
-                        if (saved.alternateUrl != null && used != null) {
-                            RowDivider()
-                            SettingsRow(stringResource(R.string.connected_via), subtitle = used, icon = JcIcons.Server, subtitleMiddle = true, onClick = null)
-                        }
-                        RowDivider()
-                        SettingsRow(stringResource(R.string.sign_in_section), subtitle = stringResource(R.string.jellyfin_account_named, saved.userName), icon = JcIcons.User, onClick = null)
-                    }
-                    if (!expired) {
-                        SectionTitle(stringResource(R.string.second_address))
-                        alternateField { if (altChanged && !altBusy) scope.launch { applyAlternate(alt) } }
-                        altError?.let { ErrorText(it) }
-                        if (altChanged || altBusy) PrimaryButton(stringResource(R.string.save), { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
-                        SectionNote(stringResource(R.string.seerr_alternate_note))
-                    } else {
-                        SectionTitle(stringResource(R.string.sign_in_expired))
-                        quickRows(saved.url, stringResource(R.string.seerr_sign_in_quick))
-                        SectionTitle(stringResource(R.string.seerr_or_password))
-                        passwordRows(saved.url, stringResource(R.string.seerr_sign_in_password))
-                    }
-                    // Eigener Abschnitt ohne Titel (wie in der Apple-App): im Abstand eines Abschnitts, nicht dicht am Hinweis darueber
-                    Spacer(Modifier.height(8.dp))
-                    SettingsGroup {
-                        SettingsRow(stringResource(R.string.disconnect), icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
-                    }
-                } else {
-                    SectionTitle(stringResource(R.string.seerr_server))
-                    CapsuleField(url, { url = it }, stringResource(R.string.seerr_url_example), label = stringResource(R.string.internal_address),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
-                    alternateField { }
-                    quickRows(url, stringResource(R.string.seerr_connect_quick))
-                    SectionTitle(stringResource(R.string.seerr_or_password))
-                    passwordRows(url, stringResource(R.string.seerr_connect_password))
+    // Seite der Einstellungen wie jede andere (SettingsScaffold, Abstand der Bloecke 8); auf dem Fernseher zweispaltig wie tvOS
+    SettingsScaffold("Seerr", SettingsCategory.SEERR.aside(), animateSize = true) {
+        if (saved != null) {
+            val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
+            // Aufgeraeumt wie die Apple-App (SeerrSection): oben der Stand mit "Erneut prüfen", darunter die Verbindung, die zweite Adresse,
+            // ganz unten "Trennen" fuer sich
+            SettingsGroup {
+                StatusRow(connection, user?.displayName)
+                if (!expired) {
+                    RowDivider()
+                    SettingsRow(stringResource(R.string.qc_check_again), icon = JcIcons.Refresh, onClick = if (connection.status == SeerrHub.Status.CHECKING) null else ({
+                        scope.launch { model.seerr.check() }
+                    }))
                 }
-                SectionNote(stringResource(R.string.seerr_profile_note))
-                BottomBarSpace()
             }
+            SectionTitle(stringResource(R.string.connection))
+            // Wie die Apple-App (SeerrSection): verbunden der kurze Hinweis bei der Verbindung, bei abgelaufener Anmeldung der lange unter der Anmeldung
+            SettingsGroup(if (expired) null else stringResource(R.string.seerr_profile_only)) {
+                SettingsRow(stringResource(R.string.internal_address), subtitle = saved.url, icon = JcIcons.Server, onClick = null)
+                // Mit zweiter Adresse: die gerade benutzte
+                val used = seerrClient?.baseUrl
+                if (saved.alternateUrl != null && used != null) {
+                    RowDivider()
+                    SettingsRow(stringResource(R.string.connected_via), subtitle = used, icon = JcIcons.Server, subtitleMiddle = true, onClick = null)
+                }
+                RowDivider()
+                SettingsRow(stringResource(R.string.sign_in_section), subtitle = stringResource(R.string.jellyfin_account_named, saved.userName), icon = JcIcons.User, onClick = null)
+            }
+            if (!expired) {
+                SectionTitle(stringResource(R.string.second_address))
+                alternateField { if (altChanged && !altBusy) scope.launch { applyAlternate(alt) } }
+                altError?.let { ErrorText(it) }
+                if (altChanged || altBusy) PrimaryButton(stringResource(R.string.save), { scope.launch { applyAlternate(alt) } }, enabled = !altBusy, busy = altBusy)
+                SectionNote(stringResource(R.string.seerr_alternate_note))
+            } else {
+                SectionTitle(stringResource(R.string.sign_in_expired))
+                quickRows(saved.url, stringResource(R.string.seerr_sign_in_quick))
+                SectionTitle(stringResource(R.string.seerr_or_password))
+                passwordRows(saved.url, stringResource(R.string.seerr_sign_in_password))
+                SectionNote(stringResource(R.string.seerr_profile_note))
+            }
+            // Eigener Abschnitt ohne Titel (wie in der Apple-App): im Abstand eines Abschnitts, nicht dicht am Hinweis darueber
+            Spacer(Modifier.height(8.dp))
+            SettingsGroup {
+                SettingsRow(stringResource(R.string.disconnect), icon = JcIcons.Logout, danger = true) { confirmDisconnect = true }
+            }
+        } else {
+            SectionTitle(stringResource(R.string.seerr_server))
+            CapsuleField(url, { url = it }, stringResource(R.string.seerr_url_example), label = stringResource(R.string.internal_address),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+            alternateField { }
+            quickRows(url, stringResource(R.string.seerr_connect_quick))
+            SectionTitle(stringResource(R.string.seerr_or_password))
+            passwordRows(url, stringResource(R.string.seerr_connect_password))
+            SectionNote(stringResource(R.string.seerr_profile_note))
         }
     }
 
@@ -277,7 +273,7 @@ private fun StatusRow(c: SeerrHub.Connection, userName: String?) {
         SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.seerr_session_invalid) to stringResource(R.string.seerr_session_invalid_hint)
     }
     // Wie jede Zeile mit Symbol: das Zeichen in der Spalte von 40 dp, Titel und Hinweis buendig daneben (nicht der Hinweis unter dem Symbol)
-    SettingsLine(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, twoLine = hint != null) {
+    SettingsLine(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, twoLine = hint != null, info = true) {
         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             when (c.status) {
                 SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> CircularProgressIndicator(Modifier.size(22.dp), color = theme.muted, strokeWidth = 2.dp)

@@ -44,6 +44,7 @@ import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcSlider
 import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.rgbColor
@@ -67,8 +68,8 @@ fun GlowControls(target: Glow.Scope?) {
     // Der Regler zeigt waehrend des Ziehens seinen Wert; gespeichert wird beim Loslassen (kein Schreiben je Bild)
     var dragging by remember(target) { mutableFloatStateOf(-1f) }
     val shown = if (dragging >= 0f) dragging.toInt() else fields.intensity
-    SettingsGroup {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+    SettingsGroup(if (fields.gradient) stringResource(R.string.glow_gradient_note) else stringResource(R.string.glow_single_note)) {
+        Column(Modifier.fillMaxWidth().settingsBlock().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.intensity), style = MaterialTheme.typography.bodyLarge, color = theme.text, modifier = Modifier.weight(1f))
                 Text(if (shown == 0) stringResource(R.string.off) else stringResource(R.string.percent, shown), style = MaterialTheme.typography.bodyMedium, color = theme.muted)
@@ -80,11 +81,11 @@ fun GlowControls(target: Glow.Scope?) {
             }, label = stringResource(R.string.intensity), valueText = if (shown == 0) stringResource(R.string.off) else stringResource(R.string.percent_spoken, shown))
         }
         PlainDivider()
-        Box(Modifier.padding(16.dp)) {
+        Box(Modifier.fillMaxWidth().settingsBlock().padding(16.dp)) {
             Segmented(listOf(true to stringResource(R.string.glow_gradient), false to stringResource(R.string.glow_single)), fields.gradient, { on -> model.saveGlow { Glow.setGradient(it, target, on) } })
         }
         PlainDivider()
-        FlowRow(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth().settingsBlock().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (fields.gradient) {
                 val chosen = Glow.presetGradient(prefs, target)?.id
                 Glow.GRADIENTS.forEach { p ->
@@ -112,8 +113,6 @@ fun GlowControls(target: Glow.Scope?) {
             OwnColorRow(stringResource(R.string.glow_own_color), own ?: Glow.COLORS[fields.color], chosen = own != null) { hex -> model.saveGlow { Glow.setCustomHex(it, target, hex) } }
         }
     }
-    SectionNote(if (fields.gradient) stringResource(R.string.glow_gradient_note)
-        else stringResource(R.string.glow_single_note))
 }
 
 private fun hexRgb(hex: String?): Int? = Glow.normHex(hex).takeIf { it.isNotEmpty() }?.drop(1)?.toInt(16)
@@ -130,7 +129,7 @@ private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: 
             .semantics(mergeDescendants = true) { stateDescription = state },
     ) {
         val ink = LocalRowInk.current
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = ink ?: theme.text, modifier = Modifier.weight(1f))
+        Text(title, style = if (LocalLayout.current.isTV) TvRowTitle else MaterialTheme.typography.bodyLarge, color = ink ?: theme.text, modifier = Modifier.weight(1f))
         Box(Modifier.size(32.dp).background(rgbColor(current), CircleShape)
             .then(if (chosen) Modifier.border(2.dp, ink ?: theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
     }
@@ -226,7 +225,7 @@ fun GlowSection() {
     SectionTitle("Ambient Glow")
     GlowControls(null)
     SectionTitle(stringResource(R.string.glow_areas))
-    SettingsGroup {
+    SettingsGroup(stringResource(R.string.glow_areas_note)) {
         Glow.Scope.entries.forEachIndexed { i, scope ->
             if (i > 0) PlainDivider()
             val own = Glow.area(prefs, scope).own
@@ -235,7 +234,6 @@ fun GlowSection() {
             }
         }
     }
-    SectionNote(stringResource(R.string.glow_areas_note))
     if (!Glow.isStandard(prefs)) {
         SettingsGroup {
             SettingsRow(stringResource(R.string.glow_reset), icon = JcIcons.Refresh, onClick = { model.saveGlow { Glow.reset(it) } })
@@ -243,10 +241,13 @@ fun GlowSection() {
     }
 }
 
-/** Eine Zeile mit Wert darunter, die eine Seite oeffnet. */
+/** Eine Zeile mit Wert darunter, die eine Seite oeffnet (Fernseher: der Wert rechts mit dem Pfeil). */
 @Composable
 private fun InfoRowButton(title: String, value: String, onClick: () -> Unit) {
-    SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) { RowText(title, value, Modifier.weight(1f)) }
+    val tv = LocalLayout.current.isTV
+    SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) {
+        if (tv) TvLinkLabel(title, value) else RowText(title, value, Modifier.weight(1f))
+    }
 }
 
 /** Seite eines Bereichs: eigene Einstellung an oder aus, dann dieselben Regler wie allgemein. */
@@ -256,12 +257,11 @@ fun GlowAreaPage(page: Page.SettingsGlowArea) {
     val prefs by model.prefs.collectAsState()
     val scope = Glow.Scope.of(page.scope) ?: return
     val own = Glow.area(prefs, scope).own
-    SettingsScaffold(scope.title) {
-        SettingsGroup {
+    SettingsScaffold(scope.title, SettingsCategory.APPEARANCE.aside()) {
+        SettingsGroup(scope.detail) {
             ToggleRow(stringResource(R.string.glow_own_setting), own, { on -> model.saveGlow { Glow.setAreaOwn(it, scope, on) } },
                 detail = if (own) stringResource(R.string.glow_own_detail) else stringResource(R.string.glow_follows))
         }
-        SectionNote(scope.detail)
         if (own) GlowControls(scope)
     }
 }

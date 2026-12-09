@@ -423,6 +423,7 @@
     <string name="seerr_connect_quick">Connect without a password</string>
     <string name="seerr_connect_password">Connect with a password</string>
     <string name="seerr_profile_note">Applies only to this profile. Without a password, it works over an https address or on your home network, using this profile’s account. Only the session is saved, never the password.</string>
+    <string name="seerr_profile_only">Applies only to this profile.</string>
     <string name="seerr_disconnect_q">Disconnect Seerr?</string>
     <string name="seerr_disconnect_text">Requests, notifications, trending movies, and Top 10 will no longer be available for this profile until you connect Seerr again. Existing notifications are removed too.</string>
     <string name="signed_in_as">Signed in as %1$s</string>
