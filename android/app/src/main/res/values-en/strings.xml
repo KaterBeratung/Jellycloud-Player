@@ -464,6 +464,10 @@
     <string name="to_settings">Go to Settings</string>
     <string name="requests_mine">Mine</string>
     <string name="requests_all">All</string>
+    <string name="requests_scope_mine">My requests</string>
+    <string name="requests_scope_all">All requests</string>
+    <string name="requests_view">View</string>
+    <string name="requests_show">Show</string>
     <string name="requests_none_open">No open requests</string>
     <string name="requests_none_done">No completed requests</string>
     <string name="requests_open_note">What you request appears here until it’s available.</string>

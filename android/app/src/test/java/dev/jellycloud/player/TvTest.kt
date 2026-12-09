@@ -20,6 +20,7 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -94,9 +95,12 @@ class TvTest {
         settle(300)
     }
     private fun focusedLabel(): String = label(screen.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull())
-    /** Fokus in der Tafel (eigenes Fenster: auch die Seite darunter hat ihren Fokus behalten). */
+    /**
+     * Fokus in einem Menue (Glaskarte am Knopf, "tvMenu") oder der Tafel der Einstellungen ("tvPanel"); beide sind ein eigenes Fenster: auch die Seite
+     * darunter hat ihren Fokus behalten.
+     */
     private fun panelFocus(): String =
-        label(screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvPanel"))).fetchSemanticsNodes().firstOrNull())
+        label(screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvMenu") or hasTestTag("tvPanel"))).fetchSemanticsNodes().firstOrNull())
     private fun label(n: androidx.compose.ui.semantics.SemanticsNode?): String {
         if (n == null) return ""
         val c = n.config
@@ -547,23 +551,34 @@ class TvTest {
     }
 
     /**
-     * Plan 8 T1: Profil als Tafel am rechten Rand (Fokus auf dem aktiven Profil), Einstellungen als Liste ohne Leiste oben, eine Auswahl als Tafel mit
-     * dem Fokus auf dem gewaehlten Wert. Bildaufnahmen tv-profil-tafel, tv-einstellungen, tv-auswahl-tafel.
+     * Profil als Glaskarte unter dem Knopf wie bei Apple TV (`TVProfileCover`, seit 1.2.78; Plan 8 T1 bis 1.2.77: Tafel am rechten Rand), Fokus auf
+     * dem aktiven Profil; Einstellungen als Liste ohne Leiste oben, eine Auswahl als Tafel mit dem Fokus auf dem gewaehlten Wert (bis TV3c). Bildaufnahmen
+     * tv-profil-karte, tv-einstellungen, tv-auswahl-tafel.
      */
     @Test fun tafelUndEinstellungen() {
         signIn()
         // Wie auf einem Fernseher: ohne Beruehrmodus (Robolectric beginnt jedes neue Fenster sonst darin, Android TV nie)
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-        screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        val profile = hasContentDescription("Profil", substring = true) and hasClickAction()
+        val button = screen.onNode(profile).fetchSemanticsNode().boundsInRoot
+        val width = screen.onRoot().fetchSemanticsNode().size.width.toFloat()
+        screen.onNode(profile).performSemanticsAction(SemanticsActions.OnClick)
         settle(800)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isNotEmpty() }
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isNotEmpty() }
         screen.waitUntil(5_000) { panelFocus().contains("demo") }
-        captureScreenRoboImage("build/outputs/roborazzi/tv-profil-tafel.png")
+        settle(600)
+        // Die Karte steht 11 dp unter dem Knopf, rechts 9 dp ueber seine Kante hinaus (Apple 22 und 18 pt), nie naeher als 30 dp am Bildrand
+        val card = screen.onNode(hasTestTag("tvMenu")).fetchSemanticsNode().boundsInRoot
+        with(screen.density) {
+            assertEquals("Karte unter dem Profil", button.bottom + 11.dp.toPx(), card.top, 3f)
+            assertEquals("rechte Kante am Profil", minOf(button.right + 9.dp.toPx(), width - 30.dp.toPx()), card.right, 3f)
+        }
+        captureScreenRoboImage("build/outputs/roborazzi/tv-profil-karte.png")
 
         screen.onNode(hasText("Einstellungen") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
         settle(800)
         waitText("Erscheinungsbild")
-        assertTrue("Tafel geschlossen", screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Karte geschlossen", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
         assertTrue("Leiste auf den Einstellungen verborgen", concealed())
         // Der Fokus liegt in der Seite; eine Zeile tiefer ist die erste Rubrik hell hinterlegt
         screen.waitUntil(5_000) { focusedLabel().isNotEmpty() }
@@ -582,9 +597,9 @@ class TvTest {
     }
 
     /**
-     * Buchstabenfilter auf dem Fernseher (Plan-Apple-B115 N1): das Menue "Filter" ist eine Tafel; nach "A–Z" wechseln die Zeilen, der Fokus geht auf die
-     * gewaehlte ("Alle"), nicht verloren. Ein Buchstabe filtert und schliesst die Tafel; die Frage "Filter und Sortierung merken?" kommt auf dem Fernseher
-     * nie (dort nur der Schalter, wie auf dem Mac). Bildaufnahme tv-mediathek-az.png.
+     * Buchstabenfilter auf dem Fernseher (Plan-Apple-B115 N1): das Menue "Filter" ist eine Glaskarte am Knopf (bis 1.2.77 eine Tafel); nach "A–Z"
+     * wechseln die Zeilen, der Fokus geht auf die gewaehlte ("Alle"), nicht verloren. Ein Buchstabe filtert und schliesst die Karte; die Frage "Filter
+     * und Sortierung merken?" kommt auf dem Fernseher nie (dort nur der Schalter, wie auf dem Mac). Bildaufnahme tv-mediathek-az.png.
      */
     @Test fun buchstabenInDerTafel() {
         signIn()
@@ -597,7 +612,7 @@ class TvTest {
         key(Key.DirectionRight)
         settle(500)
         waitText(" Titel")
-        val inPanel = hasAnyAncestor(hasTestTag("tvPanel"))
+        val inPanel = hasAnyAncestor(hasTestTag("tvMenu"))
         screen.onNode(hasContentDescription("Filter") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
         settle(800)
         screen.waitUntil(10_000) { screen.onAllNodes(hasText("A–Z") and inPanel).fetchSemanticsNodes().isNotEmpty() }
@@ -609,17 +624,17 @@ class TvTest {
             .onFailure { throw AssertionError("Fokus nach dem Wechsel ins Untermenue: '${panelFocus()}'", it) }
         captureScreenRoboImage("build/outputs/roborazzi/tv-mediathek-az.png")
         // Mit der Fernbedienung eine Zeile tiefer auf den ersten Buchstaben und auswaehlen
-        screen.onNode(hasTestTag("tvPanel")).performKeyInput { pressKey(Key.DirectionDown) }
+        screen.onNode(hasTestTag("tvMenu")).performKeyInput { pressKey(Key.DirectionDown) }
         settle(300)
         assertEquals("Fokus auf dem ersten Buchstaben", letter, panelFocus())
-        screen.onNode(hasTestTag("tvPanel")).performKeyInput { pressKey(Key.DirectionCenter) }
+        screen.onNode(hasTestTag("tvMenu")).performKeyInput { pressKey(Key.DirectionCenter) }
         settle(800)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty() }
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty() }
         waitText(dev.jellycloud.player.core.Libraries.countLabel(catalog.ids(letter).size))
         settle(600)
         assertTrue("Keine Frage auf dem Fernseher", screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty())
         assertEquals(null, model().libraryFilters.question.value)
-        // "Filter zurücksetzen" (Apple 116.1): auf dem Fernseher keine Kapsel, der Eintrag bleibt in der Tafel und nimmt den Buchstaben zurueck
+        // "Filter zurücksetzen" (Apple 116.1): auf dem Fernseher keine Kapsel, der Eintrag bleibt im Menue und nimmt den Buchstaben zurueck
         assertTrue("Keine Kapsel auf dem Fernseher", screen.onAllNodes(hasTestTag("filterResetCapsule")).fetchSemanticsNodes().isEmpty())
         assertEquals(null, model().libraryFilters.resetOffer.value)
         screen.onNode(hasContentDescription("Filter") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
@@ -628,6 +643,75 @@ class TvTest {
         screen.onNode(hasText("Filter zurücksetzen") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
         settle(800)
         waitText(dev.jellycloud.player.core.Libraries.countLabel(catalog.count))
+    }
+
+    /**
+     * Kopfzeile der Hauptseiten wie Apple TV (`TVPageHeader`, Plan-Apple-B118 TV3, 1.2.78): unter Filme der Titel gross, daneben auf seiner Grundlinie
+     * die Zahl der Titel, rechts die runden Knoepfe in einer Glasleiste. "Nach unten" aus der Leiste fuehrt zu den Knoepfen, weiter in das Raster; die
+     * Kopfzeile rollt mit dem Raster und steht wieder an ihrem Platz, wenn der Fokus aus der ersten Reihe zu ihr hinauf geht; von dort in die Leiste.
+     * Unter Anfragen schalten die Knoepfe Ansicht und Anzeige mit Auswaehlen um, die Wahl steht neben dem Titel. Bilder tv-filme-kopf,
+     * tv-filme-kopf-gerollt, tv-anfragen-kopf.
+     */
+    @Test fun kopfzeilenWieAppleTv() {
+        debug("/__debug/reset?seerr=1")
+        signIn()
+        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        settle(800)
+        if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+            settle(800)
+        }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        key(Key.DirectionRight)
+        settle(500)
+        waitText(" Titel")
+        settle(800)
+        val header = hasAnyAncestor(hasTestTag("tvPageHeader"))
+        val title = screen.onNode(hasText("Filme") and header).fetchSemanticsNode().boundsInRoot
+        val count = screen.onNode(hasText(" Titel", substring = true) and header).fetchSemanticsNode().boundsInRoot
+        val filter = screen.onNode(hasContentDescription("Filter") and hasClickAction() and header).fetchSemanticsNode().boundsInRoot
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        assertTrue("Zahl rechts neben dem Titel: $title / $count", count.left > title.right)
+        assertTrue("Zahl unten buendig mit dem Titel (Grundlinie): $title / $count", abs(count.bottom - title.bottom) <= 6 * density())
+        assertTrue("Titel deutlich groesser als die Zahl: $title / $count", title.height >= 1.5f * count.height)
+        assertTrue("Knoepfe rechts: $filter", filter.right > width * 0.85f)
+        assertTrue("Knoepfe auf der Hoehe des Titels: $filter / $title", abs(filter.center.y - title.center.y) <= 8 * density())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-filme-kopf.png")
+
+        // Aus der Leiste nach unten: zuerst die Knoepfe der Kopfzeile, dann das Raster
+        key(Key.DirectionDown)
+        assertTrue("Fokus in der Kopfzeile: '${focusedLabel()}'", focusIn("tvPageHeader"))
+        key(Key.DirectionDown)
+        assertTrue("Fokus im Raster: '${focusedLabel()}'", !focusIn("tvPageHeader") && !focusInBar() && focusIn("libraryGrid"))
+        // Weiter nach unten: die Kopfzeile rollt mit dem Raster nach oben
+        val headerTop = bounds("tvPageHeader").top
+        repeat(3) { key(Key.DirectionDown) }
+        settle(800)
+        assertTrue("Kopfzeile mitgerollt: ${bounds("tvPageHeader").top} / $headerTop", bounds("tvPageHeader").top < headerTop - 20 * density())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-filme-kopf-gerollt.png")
+        // Wieder hinauf bis in die Kopfzeile: sie steht wieder an ihrem Platz; von dort in die Leiste
+        repeat(6) { if (!focusIn("tvPageHeader")) key(Key.DirectionUp) }
+        settle(800)
+        assertTrue("Fokus wieder in der Kopfzeile: '${focusedLabel()}'", focusIn("tvPageHeader"))
+        assertEquals("Kopfzeile an ihrem Platz", headerTop, bounds("tvPageHeader").top, 2 * density())
+        key(Key.DirectionUp)
+        assertTrue("Fokus in der Leiste: '${focusedLabel()}'", focusInBar())
+
+        // Anfragen: Ansicht und Anzeige neben dem Titel, die Knoepfe schalten um (ohne Menue)
+        repeat(2) { key(Key.DirectionRight) }
+        assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
+        settle(600)
+        waitText("Meine Anfragen · Offen")
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-anfragen-kopf.png")
+        assertTrue("Keine Segmentleisten auf dem Fernseher", screen.onAllNodes(hasText("Abgeschlossen") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        screen.onNode(hasContentDescription("Anzeige") and hasClickAction() and header).performSemanticsAction(SemanticsActions.OnClick)
+        waitText("Meine Anfragen · Abgeschlossen")
+        if (screen.onAllNodes(hasContentDescription("Ansicht") and hasClickAction() and header).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasContentDescription("Ansicht") and hasClickAction() and header).performSemanticsAction(SemanticsActions.OnClick)
+            waitText("Alle Anfragen · Abgeschlossen")
+        }
+        assertTrue("Kein Menue", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
     }
 
     private val http = OkHttpClient()
@@ -773,8 +857,8 @@ class TvTest {
     }
 
     /**
-     * Mehrere Geraete: "Hier fortsetzen" nennt das erste "und 1 weitere", ohne Pause/Abspielen (unklar, welches gemeint waere); ein Druck fragt in der
-     * Tafel, von welchem Geraet. Bild tv-fortsetzen-auswahl.
+     * Mehrere Geraete: "Hier fortsetzen" nennt das erste "und 1 weitere", ohne Pause/Abspielen (unklar, welches gemeint waere); ein Druck fragt in einer
+     * Glaskarte unter dem Knopf (links buendig, er steht links), von welchem Geraet. Bild tv-fortsetzen-auswahl.
      */
     @Test fun hierFortsetzenMehrereGeraete() {
         debug("/__debug/reset")
@@ -787,21 +871,29 @@ class TvTest {
             waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
             settle(900)
             assertTrue("kein Pause/Abspielen bei mehreren", screen.onAllNodes(hasContentDescription("pausieren", substring = true)).fetchSemanticsNodes().isEmpty())
+            // Lage des Knopfs ohne Fokus (mit ihm ist er vergroessert; die Karte richtet sich nach seinem Platz)
+            val button = screen.onNode(offer).fetchSemanticsNode().boundsInRoot
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
             key(Key.DirectionLeft)
             assertTrue("Fokus auf Hier fortsetzen: '${focusedLabel()}'", focusedLabel().startsWith("Auf diesem Gerät fortsetzen"))
             key(Key.DirectionCenter)
             settle(800)
-            screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isNotEmpty() }
+            screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isNotEmpty() }
             waitText("Von welchem Gerät fortsetzen?")
-            assertTrue(screen.onAllNodes(hasText("Wohnzimmer Apple TV") and hasAnyAncestor(hasTestTag("tvPanel"))).fetchSemanticsNodes().isNotEmpty())
-            assertTrue(screen.onAllNodes(hasText("Arbeitszimmer Mac") and hasAnyAncestor(hasTestTag("tvPanel"))).fetchSemanticsNodes().isNotEmpty())
+            assertTrue(screen.onAllNodes(hasText("Wohnzimmer Apple TV") and hasAnyAncestor(hasTestTag("tvMenu"))).fetchSemanticsNodes().isNotEmpty())
+            assertTrue(screen.onAllNodes(hasText("Arbeitszimmer Mac") and hasAnyAncestor(hasTestTag("tvMenu"))).fetchSemanticsNodes().isNotEmpty())
             screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+            settle(600)
+            val card = screen.onNode(hasTestTag("tvMenu")).fetchSemanticsNode().boundsInRoot
+            with(screen.density) {
+                assertEquals("Karte unter dem Knopf", button.bottom + 11.dp.toPx(), card.top, 3f)
+                assertEquals("linke Kante am Knopf", maxOf(button.left - 9.dp.toPx(), 30.dp.toPx()), card.left, 3f)
+            }
             captureScreenRoboImage("build/outputs/roborazzi/tv-fortsetzen-auswahl.png")
-            // Zurueck schliesst die Tafel, ohne etwas zu uebernehmen
+            // Zurueck schliesst die Karte, ohne etwas zu uebernehmen
             androidx.test.espresso.Espresso.pressBack()
             settle(600)
-            assertTrue("Tafel zu", screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty())
+            assertTrue("Karte zu", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
             assertTrue("nichts angehalten", !log().contains("\"RemoteStop\""))
         } finally {
             debug("/__debug/session?clear=1")

@@ -141,7 +141,7 @@ private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
 private val TvButtonHeight = 40.dp
 
 /**
- * Fernseher: Knopf einer Auswahl (Fassung, Ton, Untertitel, Staffel) mit Beschriftung und Wert in einer Zeile; oeffnet die Tafel am rechten Rand.
+ * Fernseher: Knopf einer Auswahl (Fassung, Ton, Untertitel, Staffel) mit Beschriftung und Wert in einer Zeile; oeffnet die Glaskarte am Knopf.
  * Ohne Beschriftung (`label` leer) mit `icon` davor: die Staffelwahl neben "Folgen" (Apple TV `selectorMenu`, compact).
  */
 @Composable

@@ -107,7 +107,7 @@ class TvFocusTest {
         settle(1200)
     }
 
-    private val inPanel = hasAnyAncestor(hasTestTag("tvPanel"))
+    private val inPanel = hasAnyAncestor(hasTestTag("tvMenu"))
     private fun inRow(id: String) = hasAnyAncestor(hasTestTag("homeRow-$id")) and hasClickAction()
     private fun card(row: String, title: String): SemanticsMatcher = inRow(row) and hasText(title, substring = true)
     private fun cards(row: String) = screen.onAllNodes(inRow(row)).fetchSemanticsNodes()
@@ -121,13 +121,13 @@ class TvFocusTest {
         throw AssertionError("Reihe $row nicht erreicht, Fokus auf '${focusedLabel()}'")
     }
 
-    /** Waehlt im Menue der Karte mit dem Fokus (langes Druecken) die Zeile `action`; die Tafel geht zu. */
+    /** Waehlt im Menue der Karte mit dem Fokus (langes Druecken) die Zeile `action`; die Glaskarte des Menues geht zu. */
     private fun cardMenu(card: SemanticsMatcher, action: String) {
         screen.onNode(card).performSemanticsAction(SemanticsActions.OnLongClick)
         screen.waitUntil(10_000) { screen.onAllNodes(hasText(action) and inPanel).fetchSemanticsNodes().isNotEmpty() }
         settle(400)
         screen.onNode(hasText(action) and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty() }
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty() }
     }
 
     /** Apple 115.6: eine Karte verlaesst ihre Reihe per Menue (Favorit entfernen): der Fokus geht auf die nachgerueckte, bei der letzten auf die davor. */
@@ -198,7 +198,10 @@ class TvFocusTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-rueckkehr.png")
     }
 
-    /** Apple 115.7: nach einem anderen Filter (Tafel) liegt der Fokus wieder auf dem Knopf "Filter", nicht auf einer Karte des neuen Ergebnisses. */
+    /**
+     * Apple 115.7: nach einem anderen Filter (Glaskarte am Knopf) liegt der Fokus wieder auf dem Knopf "Filter", nicht auf einer Karte des neuen
+     * Ergebnisses. Seit 1.2.78 steht die Karte unter dem Knopf an seiner rechten Kante (Apple TV), und der Knopf liegt in der Kopfzeile ueber dem Raster.
+     */
     @Test fun filterKnopfBehaeltDenFokus() {
         signIn()
         key(Key.DirectionRight)
@@ -211,7 +214,7 @@ class TvFocusTest {
         screen.waitUntil(10_000) { screen.onAllNodes(hasText("Ungesehen") and inPanel).fetchSemanticsNodes().isNotEmpty() }
         settle(400)
         screen.onNode(hasText("Ungesehen") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvPanel")).fetchSemanticsNodes().isEmpty() }
+        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty() }
         settle(1500)
         waitFocus("nach dem Filter") { it.startsWith("Filter") }
         // Nach unten: in das neue Raster

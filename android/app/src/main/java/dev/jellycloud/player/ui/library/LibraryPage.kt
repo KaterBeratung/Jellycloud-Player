@@ -51,8 +51,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.design.TvHeaderButtons
+import dev.jellycloud.player.design.TvPageHeader
+import dev.jellycloud.player.design.TvPageHeaderGap
+import dev.jellycloud.player.ui.shell.TvGridPage
+import dev.jellycloud.player.ui.shell.tvPageTop
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Libraries
@@ -113,7 +119,7 @@ fun LibraryTabPage(tab: MainTab) {
                 pushed = false, libraries = own, onSelect = { selected.value = it })
         }
         else -> Column(Modifier.fillMaxSize()) {
-            LibraryHeader(title, null, pushed = false) {}
+            LibraryHeader(title, null, pushed = false, if (LocalLayout.current.isTV) Modifier.tvPageTop() else Modifier, tools = null)
             PageStatus(
                 when {
                     failed.value != null -> PageState.Failed(title, failed.value.orEmpty()) { load() }
@@ -214,43 +220,49 @@ private fun LibraryGrid(
         lastShown[0] = store.shownQuery
     }
     val swapping = store.swapping
-    Column(Modifier.fillMaxSize()) {
-        LibraryHeader(title, if (store.hasLoaded) Libraries.countLabel(store.total) else null, pushed) {
-            if (libraries.size > 1) MenuButton(JcIcons.Layers, stringResource(R.string.library_switch)) { close ->
-                libraries.forEach { lib ->
-                    MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library), lib.id == libraryId) { close(); onSelect(lib.id) }
-                }
-            }
-            // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
-            val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
-            MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
-                Libraries.SORTS.forEach { s ->
-                    MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key) {
-                        close()
-                        val desc = if (store.query.sortBy == s.key) !store.query.descending else s.descending
-                        store.change(store.query.copy(sortBy = s.key, descending = desc))
-                    }
-                }
-            }
-            var sub by remember { mutableStateOf<FilterSub?>(null) }
-            MenuButton(JcIcons.Settings, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
-                sub = null
-                scope.launch { store.loadGenres(c) }
-                scope.launch { guarded { store.loadLetters(c) } }
-            }, onClose = asked) { close ->
-                FilterMenu(store, sub, { sub = it }, close)
+    val subtitle = if (store.hasLoaded) Libraries.countLabel(store.total) else null
+    val tools: @Composable () -> Unit = {
+        if (libraries.size > 1) MenuButton(JcIcons.Layers, stringResource(R.string.library_switch)) { close ->
+            libraries.forEach { lib ->
+                MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library), lib.id == libraryId) { close(); onSelect(lib.id) }
             }
         }
-        val insets = LocalChromeInsets.current
-        Box(Modifier.weight(1f)) {
+        // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
+        val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
+        MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
+            Libraries.SORTS.forEach { s ->
+                MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key) {
+                    close()
+                    val desc = if (store.query.sortBy == s.key) !store.query.descending else s.descending
+                    store.change(store.query.copy(sortBy = s.key, descending = desc))
+                }
+            }
+        }
+        var sub by remember { mutableStateOf<FilterSub?>(null) }
+        MenuButton(JcIcons.Settings, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
+            sub = null
+            scope.launch { store.loadGenres(c) }
+            scope.launch { guarded { store.loadLetters(c) } }
+        }, onClose = asked) { close ->
+            FilterMenu(store, sub, { sub = it }, close)
+        }
+    }
+    val insets = LocalChromeInsets.current
+    // Eine andere Abfrage ist gescheitert: der Grund fuer die ganze Seite (das alte Ergebnis bleibt ausgeblendet), wie ohne Ergebnis
+    val failed = store.error != null && (store.items.isEmpty() || swapping)
+    val waiting = !store.hasLoaded || (store.items.isEmpty() && swapping)
+    // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
+    val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
+        val status = Modifier.padding(top = top)
+        Box(modifier) {
             when {
-                // Eine andere Abfrage ist gescheitert: der Grund fuer die ganze Seite (das alte Ergebnis bleibt ausgeblendet), wie ohne Ergebnis
-                store.error != null && (store.items.isEmpty() || swapping) -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } })
-                !store.hasLoaded || (store.items.isEmpty() && swapping) -> PageStatus(PageState.Loading)
+                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } }, status)
+                waiting -> PageStatus(PageState.Loading, status)
                 store.items.isEmpty() -> PageStatus(
                     if (LibraryFilter.isFiltering(store.query))
                         PageState.Empty(stringResource(R.string.nothing_found), JcIcons.Search, stringResource(R.string.library_no_match))
                     else PageState.Empty(title, if (kind == "tvshows") JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_empty)),
+                    status,
                 )
                 else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; model.refreshAll() }) {
                     // Ein anderes Ergebnis ist ein neuer Inhalt: alle Karten treten gemeinsam auf, keine bleibt stehen (Apple 115.5, `resultSwap`)
@@ -259,7 +271,7 @@ private fun LibraryGrid(
                             GridCells.Fixed(cells.columns), state = grid,
                             modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
                             // Gefiltert steht "Filter zurücksetzen" ueber der Reiterleiste: die letzte Zeile endet darueber (Apple 116.1)
-                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp,
+                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp,
                                 bottom = insets.bottom + 16.dp + if (filtering && !layout.isTV) FILTER_RESET_RESERVED else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
@@ -279,33 +291,46 @@ private fun LibraryGrid(
                     // Bis das andere Ergebnis da ist: der Ladehinweis der Seite an Stelle des ausgeblendeten Rasters; er blendet ein und aus wie das Raster
                     androidx.compose.animation.AnimatedVisibility(swapping, Modifier.fillMaxSize(),
                         enter = androidx.compose.animation.fadeIn(Motion.fade()), exit = androidx.compose.animation.fadeOut(Motion.fade())) {
-                        PageStatus(PageState.Loading, Modifier.fillMaxSize())
+                        PageStatus(PageState.Loading, Modifier.fillMaxSize().then(status))
                     }
                 }
             }
         }
     }
+    if (layout.isTV) TvGridPage(grid, cards, scrolls = !failed && !waiting && store.items.isNotEmpty(), header = { m -> LibraryHeader(title, subtitle, pushed, m, tools) }) { top ->
+        body(Modifier.fillMaxSize(), top)
+    } else Column(Modifier.fillMaxSize()) {
+        LibraryHeader(title, subtitle, pushed, tools = tools)
+        body(Modifier.weight(1f), 0.dp)
+    }
 }
 
-/** Kopfzeile einer Mediathek: Titel mit Zahl der Titel, Werkzeuge, Profil (bzw. Zurueck auf einer geoeffneten Bibliothek). */
+/**
+ * Kopfzeile einer Mediathek: Titel mit Zahl der Titel, Werkzeuge, Profil (bzw. Zurueck auf einer geoeffneten Bibliothek). Fernseher: wie Apple TV
+ * (`TvPageHeader`, seit 1.2.78; vorher Titel und Zahl klein untereinander), die Werkzeuge in einer Glasleiste, das Profil steht in der Leiste oben.
+ */
 @Composable
-private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, tools: @Composable () -> Unit) {
+private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, modifier: Modifier = Modifier, tools: (@Composable () -> Unit)?) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     val nav = LocalNavigator.current
+    // Fernseher: den Abstand zur Leiste bringt `modifier` mit (`TvGridPage`, sonst `tvPageTop`)
+    if (layout.isTV) {
+        TvPageHeader(title, subtitle, modifier) { if (tools != null) TvHeaderButtons { tools() } }
+        return
+    }
     Row(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-            .padding(start = if (pushed && !layout.isTV) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
+            .padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (pushed && !layout.isTV) BackArrowButton({ nav.pop() })
+        if (pushed) BackArrowButton({ nav.pop() })
         Column(Modifier.weight(1f)) {
-            // Fernseher: der Reiter steht schon in der Leiste oben, ein grosser Titel wiederholte ihn nur
-            Text(title, style = if (pushed || layout.isTV) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() })
             if (subtitle != null) Text(subtitle, style = JcType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.muted)
         }
-        tools()
+        tools?.invoke()
         if (!pushed) ProfileButton()
     }
 }

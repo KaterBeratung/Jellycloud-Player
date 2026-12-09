@@ -34,7 +34,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ColumnScope
+import dev.jellycloud.player.design.TvHeaderButtons
+import dev.jellycloud.player.design.TvPageHeader
+import dev.jellycloud.player.design.TvPageHeaderGap
+import dev.jellycloud.player.ui.shell.TvGridPage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
@@ -233,54 +241,58 @@ fun RequestsPage() {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        PageHeader(stringResource(R.string.tab_requests), trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)) {
-                    PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), { nav.push(Page.SeerrIssues) })
-                }
-                ProfileButton()
-            }
-        })
+    val tv = layout.isTV
+    val issues = connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)
+    val both = SeerrState.canViewAllRequests(perms)
+    val ready = model.account.value?.seerr != null && connection.status != SeerrHub.Status.UNAUTHORIZED &&
+        connection.status != SeerrHub.Status.UNREACHABLE && user != null
+    val shown = store.shown()
+    val failed = store.error != null && store.requests.isEmpty()
+    val nothing = shown.isEmpty() && !store.paging.hasMore
+    // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
+    val content: @Composable ColumnScope.(Dp) -> Unit = { top ->
+        val status = Modifier.weight(1f).padding(top = top)
         when {
             model.account.value?.seerr == null -> PageStatus(PageState.Action(stringResource(R.string.seerr_not_connected), JcIcons.Tray,
-                stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+                stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
             connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
-                stringResource(R.string.seerr_expired_note), stringResource(R.string.to_settings)) { nav.push(Page.SeerrSettings) }, Modifier.weight(1f))
+                stringResource(R.string.seerr_expired_note), stringResource(R.string.to_settings)) { nav.push(Page.SeerrSettings) }, status)
             connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed(stringResource(R.string.seerr_unreachable), connection.message.orEmpty()) {
                 model.seerr.check()
-            }, Modifier.weight(1f))
-            user == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
+            }, status)
+            user == null -> PageStatus(PageState.Loading, status)
             else -> {
-                // Auf dem Handy untereinander (nebeneinander wuerde "Abgeschlossen" abgeschnitten), auf breiten Bildschirmen nebeneinander
-                val both = SeerrState.canViewAllRequests(perms)
-                val filterControl = @Composable { m: Modifier -> Segmented(SeerrRequests.Filter.entries.map { it to it.title }, store.filter, { store.filter = it }, m) }
-                val scopeControl = @Composable { m: Modifier -> Segmented(listOf(false to stringResource(R.string.requests_mine), true to stringResource(R.string.requests_all)), store.all, { store.all = it }, m) }
-                if (both && layout.width >= 600.dp) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        filterControl(Modifier.weight(1f)); scopeControl(Modifier.weight(1f))
+                // Fernseher: Ansicht und Anzeige als Knoepfe in der Kopfzeile (`RequestsTvHeader`). Auf dem Handy untereinander (nebeneinander wuerde
+                // "Abgeschlossen" abgeschnitten), auf breiten Bildschirmen nebeneinander
+                if (!tv) {
+                    val filterControl = @Composable { m: Modifier -> Segmented(SeerrRequests.Filter.entries.map { it to it.title }, store.filter, { store.filter = it }, m) }
+                    val scopeControl = @Composable { m: Modifier -> Segmented(listOf(false to stringResource(R.string.requests_mine), true to stringResource(R.string.requests_all)), store.all, { store.all = it }, m) }
+                    if (both && layout.width >= 600.dp) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            filterControl(Modifier.weight(1f)); scopeControl(Modifier.weight(1f))
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            filterControl(Modifier.fillMaxWidth())
+                            if (both) scopeControl(Modifier.fillMaxWidth())
+                        }
                     }
-                } else {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        filterControl(Modifier.fillMaxWidth())
-                        if (both) scopeControl(Modifier.fillMaxWidth())
-                    }
+                    actionError?.let { Text(it, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad)) }
                 }
-                actionError?.let { Text(it, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad)) }
-                val shown = store.shown()
                 val insets = LocalChromeInsets.current
                 val cells = layout.grid()
+                val inner = Modifier.padding(top = top)
                 Box(Modifier.weight(1f)) {
                     when {
-                        !store.hasLoaded -> PageStatus(PageState.Loading)
-                        store.error != null && store.requests.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model) })
-                        shown.isEmpty() && !store.paging.hasMore -> PageStatus(PageState.Empty(
+                        !store.hasLoaded -> PageStatus(PageState.Loading, inner)
+                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model) }, inner)
+                        nothing -> PageStatus(PageState.Empty(
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
-                            if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)))
+                            if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)), inner)
                         else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
                             LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid,
                                 modifier = Modifier.fillMaxSize().cardFocusList(cards, shown.map { it.id }),
-                                contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
+                                contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (tv) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 itemsIndexed(shown, key = { _, r -> r.id }) { i, r ->
                                     val m = store.media["${r.mediaType}-${r.tmdbId}"]
@@ -318,6 +330,18 @@ fun RequestsPage() {
             }
         }
     }
+    if (tv) TvGridPage(grid, cards, scrolls = ready && store.hasLoaded && !failed && !nothing, header = { m ->
+        RequestsTvHeader(m, ready, both, issues, store, actionError) { nav.push(Page.SeerrIssues) }
+    }) { top -> Column(Modifier.fillMaxSize()) { content(top) } }
+    else Column(Modifier.fillMaxSize()) {
+        PageHeader(stringResource(R.string.tab_requests), trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (issues) PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), { nav.push(Page.SeerrIssues) })
+                ProfileButton()
+            }
+        })
+        content(0.dp)
+    }
 
     confirm?.let { (r, a) ->
         val title = store.media["${r.mediaType}-${r.tmdbId}"]?.title ?: stringResource(R.string.this_request)
@@ -333,5 +357,39 @@ fun RequestsPage() {
             confirmButton = { TextButton(a.title, { confirm = null; scope.launch { perform(r, a) } }, color = if (a.destructive) JcTheme.Danger else null) },
             dismissButton = { TextButton(stringResource(R.string.cancel), { confirm = null }) },
         )
+    }
+}
+
+/**
+ * Fernseher: Kopfzeile wie unter Filme und Serien (Apple TV `RequestsView.tvHeader`, Plan-Apple-B118 TV3; bis 1.2.77 zwei Segmentleisten unter dem
+ * Titel): "Anfragen", daneben die gewaehlte Ansicht und Anzeige ("Meine Anfragen · Offen"). Runde Knoepfe in der Glasleiste: Ansicht (nur wer alle
+ * sehen darf), Anzeige (gefuellt bei "Abgeschlossen") und gemeldete Probleme. Ansicht und Anzeige schalten mit Auswaehlen um, ohne Menue. Darunter
+ * der Grund, wenn eine Aktion an einer Anfrage scheiterte. `ready`: Seerr verbunden und der Benutzer bekannt (vorher gibt es nichts zu waehlen).
+ */
+@Composable
+private fun RequestsTvHeader(
+    modifier: Modifier, ready: Boolean, both: Boolean, issues: Boolean, store: RequestsStore, error: String?, onIssues: () -> Unit,
+) {
+    val layout = LocalLayout.current
+    val scopeTitle = stringResource(if (store.all) R.string.requests_scope_all else R.string.requests_scope_mine)
+    val filterTitle = store.filter.title
+    val closed = store.filter == SeerrRequests.Filter.CLOSED
+    // Den Abstand zur Leiste bringt `modifier` mit (`TvGridPage`)
+    Column(modifier) {
+        TvPageHeader(stringResource(R.string.tab_requests), if (ready) "$scopeTitle · $filterTitle" else null) {
+            if (ready || issues) TvHeaderButtons {
+                if (ready && both) {
+                    PlainIconButton(if (store.all) JcIcons.Users else JcIcons.PersonCircle, stringResource(R.string.requests_view), { store.all = !store.all },
+                        Modifier.semantics { stateDescription = scopeTitle })
+                }
+                if (ready) {
+                    PlainIconButton(JcIcons.FilterCircle, stringResource(R.string.requests_show),
+                        { store.filter = if (closed) SeerrRequests.Filter.OPEN else SeerrRequests.Filter.CLOSED },
+                        Modifier.semantics { stateDescription = filterTitle }, selected = closed)
+                }
+                if (issues) PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), onIssues)
+            }
+        }
+        if (error != null) Text(error, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad))
     }
 }

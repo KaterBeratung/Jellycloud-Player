@@ -549,31 +549,40 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
             Modifier.testTag("tvHandoffOffer").onFocusChanged { focusInside = it.hasFocus },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvSurface(
-                { if (active) { if (remote) actions.takeOver(first) else choosing = true } },
-                focusable.heightIn(min = 40.dp).semantics {
-                    contentDescription = spoken
-                    if (taking) stateDescription = takingOver
-                },
-                enabled = true, shape = CircleShape, focusScale = TvFocus.BUTTON, container = TvFill, content = theme.text,
-            ) { ink ->
-                // Waechst und schrumpft mit dem Text ("· pausiert"), weich: die Reiter rechts daneben gleiten mit, statt zu springen
-                Row(Modifier.clearAndSetSemantics { }.then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move()))
-                    .padding(start = 14.dp, end = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // Waehrend der Uebernahme der Kreisel an der Stelle des Geraetesymbols: der Knopf behaelt seine Breite
-                    Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                        if (taking) CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)
-                        else Icon(kindIcon(Handoff.deviceKind(first)), null, tint = ink, modifier = Modifier.size(20.dp))
+            Box {
+                TvSurface(
+                    { if (active) { if (remote) actions.takeOver(first) else choosing = true } },
+                    focusable.heightIn(min = 40.dp).semantics {
+                        contentDescription = spoken
+                        if (taking) stateDescription = takingOver
+                    },
+                    enabled = true, shape = CircleShape, focusScale = TvFocus.BUTTON, container = TvFill, content = theme.text,
+                ) { ink ->
+                    // Waechst und schrumpft mit dem Text ("· pausiert"), weich: die Reiter rechts daneben gleiten mit, statt zu springen
+                    Row(Modifier.clearAndSetSemantics { }.then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move()))
+                        .padding(start = 14.dp, end = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Waehrend der Uebernahme der Kreisel an der Stelle des Geraetesymbols: der Knopf behaelt seine Breite
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                            if (taking) CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)
+                            else Icon(kindIcon(Handoff.deviceKind(first)), null, tint = ink, modifier = Modifier.size(20.dp))
+                        }
+                        // So breit wie der Text, hoechstens 220 dp (mit dem Knopf fuer Pause/Abspielen daneben 180 dp: "Hier fortsetzen · pausiert"
+                        // passt ganz); laengere Titel kuerzen sich
+                        Column(Modifier.widthIn(max = if (remote) 180.dp else 220.dp)) {
+                            Text(stringResource(if (paused) R.string.resume_here_paused else R.string.resume_here),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(if (more > 0) stringResource(R.string.title_and_more, title, more) else title, style = MaterialTheme.typography.labelSmall,
+                                color = ink.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    // So breit wie der Text, hoechstens 220 dp (mit dem Knopf fuer Pause/Abspielen daneben 180 dp: "Hier fortsetzen · pausiert"
-                    // passt ganz); laengere Titel kuerzen sich
-                    Column(Modifier.widthIn(max = if (remote) 180.dp else 220.dp)) {
-                        Text(stringResource(if (paused) R.string.resume_here_paused else R.string.resume_here),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(if (more > 0) stringResource(R.string.title_and_more, title, more) else title, style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.7f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Mehrere Geraete: welches gemeint ist, in der Glaskarte unter dem Knopf (Apple TV: Rueckfrage des Systems)
+                AppMenu(choosing, { choosing = false }, title = stringResource(R.string.resume_from_which)) {
+                    offers.forEach { s ->
+                        AppMenuItem(s.deviceName ?: stringResource(R.string.other_device_short), { choosing = false; actions.takeOver(s) }, kindIcon(Handoff.deviceKind(s)),
+                            detail = Handoff.titleLine(s))
                     }
                 }
             }
@@ -587,14 +596,6 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
                     Icon(if (paused) JcIcons.Play else JcIcons.Pause, null, tint = ink, modifier = Modifier.size(20.dp).alpha(if (busy) 0.5f else 1f))
                 }
             }
-        }
-    }
-
-    // Mehrere Geraete: welches gemeint ist, in der Tafel am rechten Rand (Apple TV: Rueckfrage des Systems)
-    AppMenu(choosing, { choosing = false }, title = stringResource(R.string.resume_from_which)) {
-        offers.forEach { s ->
-            AppMenuItem(s.deviceName ?: stringResource(R.string.other_device_short), { choosing = false; actions.takeOver(s) }, kindIcon(Handoff.deviceKind(s)),
-                detail = Handoff.titleLine(s))
         }
     }
     HandoffFailure(actions)

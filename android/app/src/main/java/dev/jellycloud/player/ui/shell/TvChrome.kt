@@ -10,10 +10,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
@@ -26,8 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -46,6 +54,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -54,8 +64,13 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.Backdrop
+import dev.jellycloud.player.design.CardFocusList
+import dev.jellycloud.player.design.TvPageHeaderHeight
+import dev.jellycloud.player.design.TvPageHeaderTop
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
@@ -66,6 +81,7 @@ import dev.jellycloud.player.design.TvFocus
 import dev.jellycloud.player.design.TvInk
 import dev.jellycloud.player.design.floatingGlass
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Obere Leiste auf dem Fernseher wie Apple TV (`TVTopBar`, Apple Build 118; Wunsch des Nutzers vom 8.12.2026: „ist die leiste beim tv so wie bei
 // apple also so schwebend“ – „Ja, wie Apple TV“): eine schwebende Glaskapsel in der Mitte mit den Reitern in der Reihenfolge der Hauptnavigation
@@ -161,6 +177,46 @@ fun TvTopOnBar(list: LazyListState) = TvTopOnBar { animate -> if (animate) list.
 
 @Composable
 fun TvTopOnBar(grid: LazyGridState) = TvTopOnBar { animate -> if (animate) grid.animateScrollToItem(0) else grid.scrollToItem(0) }
+
+/**
+ * Fernseher: Hauptseite mit Raster und Kopfzeile (`TvPageHeader`; Filme, Serien, Anfragen). Die Kopfzeile rollt mit dem Raster wie bei Apple TV
+ * (Wunsch des Nutzers vom 22.11.2026: "dass sich die kopfzeile mitbewegt mit der seite") und laeuft dann unter das Glas der Leiste. Sie liegt ueber
+ * dem Raster statt in ihm: ein Raster, das fuer ein anderes Ergebnis neu entsteht (Mediathek), naehme ihre Knoepfe samt Fokus mit. `scrolls` false
+ * (Laden, Hinweis statt Raster): sie steht fest. Bekommt sie den Fokus ("nach oben" aus der ersten Reihe), rollt das Raster an seinen Anfang.
+ * `header` bekommt den Modifier fuer ihre aeussere Flaeche (samt Abstand zur Leiste, `tvPageTop`), `content` den Platz, den sie oben braucht: so tief beginnt das Raster
+ * (plus `TvPageHeaderGap`) bzw. steht ein Hinweis. Bis sie gemessen ist, gilt ihre Hoehe bei normaler Schriftgroesse.
+ * "Nach unten" aus der Kopfzeile fuehrt in das Raster auf die gemerkte Karte (`cards`, sonst die erste): das Raster reicht hinter der Kopfzeile bis
+ * unter die Leiste, fuer die Suche der Fernbedienung laege es darum nicht unter ihren Knoepfen (sie blieb dort stehen oder nahm irgendeine Karte).
+ */
+@Composable
+fun TvGridPage(
+    grid: LazyGridState, cards: CardFocusList?, scrolls: Boolean, header: @Composable (Modifier) -> Unit, content: @Composable (top: Dp) -> Unit,
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val reduced = LocalMotionReduced.current
+    val estimate = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + LocalChromeInsets.current.top + TvPageHeaderTop + TvPageHeaderHeight
+    var height by remember { mutableIntStateOf(-1) }
+    Box(Modifier.fillMaxSize()) {
+        content(if (height < 0) estimate else with(density) { height.toDp() })
+        header(Modifier
+            .onSizeChanged { height = it.height }
+            .offset {
+                val h = height.coerceAtLeast(0)
+                IntOffset(0, if (!scrolls) 0 else -(if (grid.firstVisibleItemIndex == 0) minOf(grid.firstVisibleItemScrollOffset, h) else h))
+            }
+            // Der Abstand zur Leiste liegt ausserhalb der Fokusgruppe: sonst begaenne sie am oberen Bildrand, und "nach unten" aus der Leiste
+            // faende sie nicht (die Suche nimmt nur, was ganz unterhalb des Reiters beginnt)
+            .tvPageTop()
+            .onFocusChanged { if (it.hasFocus) scope.launch { if (reduced) grid.scrollToItem(0) else grid.animateScrollToItem(0) } }
+            .onPreviewKeyEvent { e -> scrolls && e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && cards?.enter() == true }
+            .focusGroup())
+    }
+}
+
+/** Abstand einer Kopfzeile (`TvPageHeader`) oben auf einer Hauptseite: unter der Leiste. */
+@Composable
+fun Modifier.tvPageTop(): Modifier = windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
 
 /**
  * `bar`: Fokus der Leiste (`TvBarFocus`). `page`: die oberste Seite (`StackHost`). `backdrop`: die Seiten darunter, ab Android 12 weichgezeichnet im

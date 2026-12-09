@@ -861,7 +861,7 @@ internal fun Selectors(item: BaseItem, sources: List<MediaSource>, source: Media
     }
 }
 
-/** Ein Knopf der Spurwahl auf dem Fernseher: Beschriftung und Wert in einer Zeile; oeffnet die Tafel am rechten Rand mit Haken an der aktuellen Wahl. */
+/** Ein Knopf der Spurwahl auf dem Fernseher: Beschriftung und Wert in einer Zeile; oeffnet die Glaskarte am Knopf mit Haken an der aktuellen Wahl. */
 @Composable
 private fun Choice(label: String, value: String, options: List<Pair<String, String>>, selected: String?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }

@@ -331,7 +331,7 @@ fun ProfileButton(inTopBar: Boolean = false) {
             Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
                 .background(JcTheme.Badge, CircleShape))
         }
-        // Handy: Menue am Profilbild; Fernseher: Tafel am rechten Rand. Hoechstens 360 dp breit: eine lange Adresse kuerzt dann in der Mitte
+        // Handy: Menue am Profilbild; Fernseher: Glaskarte darunter. Hoechstens 360 dp breit: eine lange Adresse kuerzt dann in der Mitte
         val client by model.client.collectAsState()
         AppMenu(open, { open = false }, title = stringResource(R.string.profile), modifier = Modifier.widthIn(min = 260.dp, max = 360.dp)) {
             saved.forEach { a ->

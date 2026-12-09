@@ -2,13 +2,27 @@ package dev.jellycloud.player.design
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -20,8 +34,56 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-// Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`) und der grosse Bildkopf der Detailseiten wie Apple TV
-// (seit 1.2.76; die Startseite hat ihren eigenen, `TvHome`).
+// Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`), der grosse Bildkopf der Detailseiten wie Apple TV
+// (seit 1.2.76; die Startseite hat ihren eigenen, `TvHome`) und die Kopfzeile der Hauptseiten (seit 1.2.78, `TvPageHeader`).
+
+/** Hoehe der Kopfzeile einer Hauptseite (Apple TV `TVPageHeader.rowHeight`: runder Knopf von 80,5 pt mit dem Rand der Glasleiste, je 10 pt). */
+val TvPageHeaderHeight = 50.dp
+
+/** Abstand der Kopfzeile vom oberen Rand ihres Platzes (Apple 6 pt). */
+val TvPageHeaderTop = 3.dp
+
+/** Abstand vom unteren Rand der Kopfzeile bis zum Inhalt darunter (Apple `contentGap`, 32 pt). */
+val TvPageHeaderGap = 16.dp
+
+private val PageTitle = TextStyle(fontSize = JcType.tvPoints(46f), fontWeight = FontWeight.Bold)
+private val PageSubtitle = TextStyle(fontSize = JcType.tvPoints(26f), fontWeight = FontWeight.SemiBold)
+
+/**
+ * Kopfzeile einer Hauptseite auf dem Fernseher (Filme, Serien, Anfragen; Apple TV `TVPageHeader`, Plan-Apple-B118 TV3; bis 1.2.77 Titel und Zahl
+ * klein untereinander, Knoepfe einzeln): Ueberschrift gross und fett links, daneben auf ihrer Grundlinie eine Angabe (Zahl der Titel, gewaehlte
+ * Ansicht), rechts `trailing` (die runden Knoepfe in einer Glasleiste, `TvHeaderButtons`). Immer so hoch wie die Glasleiste, mit und ohne Knoepfe:
+ * die Ueberschrift steht beim Laden schon an ihrer Stelle. Ueber die volle Breite eine Fokusgruppe: "nach oben" fuehrt von jeder Karte darunter zuerst
+ * zu den Knoepfen (sie stehen ganz rechts), erst von dort in die Leiste.
+ */
+@Composable
+fun TvPageHeader(title: String, subtitle: String?, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    val theme = LocalTheme.current
+    Row(
+        modifier.fillMaxWidth().focusGroup().testTag("tvPageHeader")
+            .padding(horizontal = LocalLayout.current.pad).padding(top = TvPageHeaderTop).heightIn(min = TvPageHeaderHeight),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Text(title, style = PageTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alignByBaseline().weight(1f, fill = false).semantics { heading() })
+            if (subtitle != null) Text(subtitle, style = PageSubtitle, color = theme.muted, maxLines = 1, modifier = Modifier.alignByBaseline())
+        }
+        trailing()
+    }
+}
+
+/**
+ * Runde Knoepfe der Kopfzeile in einer gemeinsamen Glasleiste (Apple TV `TVHeaderButtons`, dunkel getoent); die Knoepfe selbst sind kein Glas (kein
+ * Glas auf Glas), mit dem Fokus weiss. Der Rand laesst dem vergroesserten Fokus Platz.
+ */
+@Composable
+fun TvHeaderButtons(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.glass(CircleShape, shade = Color.Black.copy(alpha = 0.25f)).padding(horizontal = 7.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = content,
+    )
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 object TvScroll {
