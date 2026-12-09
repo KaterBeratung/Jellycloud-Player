@@ -90,7 +90,7 @@ module.exports = async (ctx) => {
 
   // Die Reihen aus Build 94 der Apple-App (Meine Anfragen, Merkliste, Entdecken; seerr-home-rows.js) sind hier ausgeblendet: dieses Szenario prueft allein
   // "Filme im Trend" (ganz unten unter den uebrigen Reihen, drei Abfragen an Seerr)
-  await ctx.run(`window.jc.setSettings({ home: { hidden: ['myRequests', 'seerrWatchlist', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries'] } }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.run(`window.jc.setSettings({ home: { hidden: ['myRequests', 'seerrWatchlist', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries'] } }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`!!document.querySelector('.topbar')`, 8000);
   await ctx.wait(1200);
 

@@ -55,7 +55,7 @@ class RankingsTest {
 
     @Test fun reihenDerStartseite() {
         assertEquals(listOf("continue", "nextUp", "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:lib", "favorites", "trending",
-            "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.defaultOrder(listOf("lib")))
+            "seerrDiscover", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.defaultOrder(listOf("lib")))
     }
 
     private fun page(json: String, kind: Rankings.Kind, p: Int = 1) = Rankings.parsePage(JellyJson.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject, kind, p)

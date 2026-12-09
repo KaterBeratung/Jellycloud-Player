@@ -31,7 +31,14 @@ object HomeRows {
         "seerrUpcomingMovies" to Discover("/discover/movies/upcoming", "movie", false, "Demnächst im Kino", "Upcoming movies"),
         "seerrUpcomingSeries" to Discover("/discover/tv/upcoming", "tv", false, "Demnächst als Serie", "Upcoming TV shows"),
     )
-    val DISCOVER_ROWS = DISCOVER.keys.toList()
+    /**
+     * "Entdecken" (Apple 116.14, `SeerrDiscoverRow.mixed`): beliebte Filme und Serien im Wechsel (`interleaved`), aus denselben beiden Listen wie
+     * "Beliebte Filme" und "Beliebte Serien", also ohne eigene Abfrage; in der Standardreihenfolge vor ihnen.
+     */
+    const val DISCOVER_MIXED = "seerrDiscover"
+    /** So viele Titel zeigt eine Entdecken-Reihe hoechstens (die erste Seite von Seerr hat 20). */
+    const val DISCOVER_LIMIT = 20
+    val DISCOVER_ROWS = listOf(DISCOVER_MIXED) + DISCOVER.keys
     val STATIC_ROWS = listOf(CONTINUE, NEXT_UP, MY_REQUESTS, WATCHLIST, TOP_MOVIES, TOP_SERIES, FAVORITES, TRENDING) + DISCOVER_ROWS
     val TOP_ROWS = listOf(CONTINUE, NEXT_UP)
     val SEERR_ROWS = listOf(TRENDING, MY_REQUESTS, WATCHLIST) + RANKING_ROWS + DISCOVER_ROWS
@@ -55,8 +62,19 @@ object HomeRows {
             MY_REQUESTS -> t("Meine Anfragen", "My requests")
             TOP_MOVIES -> t("Top 10 Filme", "Top 10 movies")
             TOP_SERIES -> t("Top 10 Serien", "Top 10 TV shows")
+            DISCOVER_MIXED -> t("Entdecken", "Discover")
             else -> DISCOVER[id]?.title ?: if (id.startsWith("latest:")) newIn(libraryName, lang) else id
         }
+    }
+
+    /** Filme und Serien im Wechsel, beginnend mit einem Film; ist eine Liste zu Ende, folgt der Rest der anderen; hoechstens `limit`. */
+    fun <T> interleaved(movies: List<T>, series: List<T>, limit: Int = DISCOVER_LIMIT): List<T> {
+        val out = ArrayList<T>(movies.size + series.size)
+        for (i in 0 until maxOf(movies.size, series.size)) {
+            if (i < movies.size) out += movies[i]
+            if (i < series.size) out += series[i]
+        }
+        return out.take(limit.coerceAtLeast(0))
     }
 
     fun clampSlides(v: Number?): Int {

@@ -1,5 +1,6 @@
 // Neue Seerr-Reihen der Startseite (Apple-App Build 94/95), mit dem Mock-Server auf eigenem Port:
-//  - "Meine Anfragen" (mit Stand als Tag), "Merkliste", "Beliebte Filme/Serien", "Demnächst: Filme/Serien" in der Standardreihenfolge der Apple-App
+//  - "Meine Anfragen" (mit Stand als Tag), "Merkliste", "Entdecken", "Beliebte Filme/Serien", "Demnächst: Filme/Serien" in der Standardreihenfolge der Apple-App
+//  - "Entdecken" (116.14): beliebte Filme und Serien im Wechsel, ohne eigene Abfrage, auch wenn deren Reihen ausgeblendet sind
 //  - eine ausgeblendete Reihe fragt Seerr nicht ab; ohne Seerr keine dieser Reihen
 //  - Titel "Beliebte Filme" -> ganze Liste mit Genre-Wahl (Genre schraenkt ein, Nachladen beim Scrollen)
 //  - Seite eines Seerr-Titels, Menue "…": "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Eintrag; "Zum Film" bei vorhandenen Titeln
@@ -47,7 +48,8 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.setSettings({ trailer: { autoplay: false, home: false } })`);
   await relogin();
 
-  const ROWS = ['Meine Anfragen', 'Merkliste', 'Beliebte Filme', 'Beliebte Serien', 'Demnächst: Filme', 'Demnächst: Serien'];
+  const ROWS = ['Meine Anfragen', 'Merkliste', 'Entdecken', 'Beliebte Filme', 'Beliebte Serien', 'Demnächst: Filme', 'Demnächst: Serien'];
+  const rowCards = (name) => ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('.row-head h2')?.textContent === ${JSON.stringify(name)}); return s ? [...s.querySelectorAll('.card .l1')].map((c) => c.textContent) : null; })()`);
   const titles = () => ctx.run(`[...document.querySelectorAll('.rows > section.row')].map((s) => s.querySelector('.row-head h2')?.textContent)`);
   await waitFor(`${JSON.stringify(ROWS)}.every((n) => [...document.querySelectorAll('.rows .row-head h2')].some((h) => h.textContent === n))`, 12000);
   const shown = await titles();
@@ -59,7 +61,15 @@ module.exports = async (ctx) => {
   const watch = await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return [...s.querySelectorAll('.card .l1')].map((c) => c.textContent); })()`);
   check('Merkliste: der gemerkte Titel', JSON.stringify(watch) === JSON.stringify(['Mock Thrones']), JSON.stringify(watch));
   const links = await ctx.run(`[...document.querySelectorAll('.rows .row-head a.row-title')].map((a) => [a.querySelector('h2').textContent, a.getAttribute('href')])`);
-  check('Titel von "Beliebte Filme/Serien" fuehren zur ganzen Liste, die kommenden nicht', links.some(([n, href]) => n === 'Beliebte Filme' && href === '#/discover/movie') && links.some(([n, href]) => n === 'Beliebte Serien' && href === '#/discover/tv') && !links.some(([n]) => /^Demnächst/.test(n)), JSON.stringify(links));
+  check('Titel von "Beliebte Filme/Serien" fuehren zur ganzen Liste, die kommenden und "Entdecken" nicht', links.some(([n, href]) => n === 'Beliebte Filme' && href === '#/discover/movie') && links.some(([n, href]) => n === 'Beliebte Serien' && href === '#/discover/tv') && !links.some(([n]) => /^Demnächst/.test(n) || n === 'Entdecken'), JSON.stringify(links));
+  check('"Entdecken" steht hinter "Filme im Trend" und direkt vor "Beliebte Filme"', at('Entdecken') >= 0 && at('Entdecken') === at('Beliebte Filme') - 1, JSON.stringify(shown));
+  const [mixed, popM, popS] = [await rowCards('Entdecken'), await rowCards('Beliebte Filme'), await rowCards('Beliebte Serien')];
+  const woven = [];
+  for (let i = 0; i < Math.max(popM.length, popS.length); i++) {
+    if (i < popM.length) woven.push(popM[i]);
+    if (i < popS.length) woven.push(popS[i]);
+  }
+  check('"Entdecken": beliebte Filme und Serien im Wechsel, beginnend mit einem Film, hoechstens 20', mixed.length > 2 && mixed.length <= 20 && JSON.stringify(mixed) === JSON.stringify(woven.slice(0, 20)) && popS.includes(mixed[1]), JSON.stringify({ mixed, popM: popM.slice(0, 3), popS: popS.slice(0, 3) }));
   await ctx.capture(path.join(out, 'SH-home.png'));
   await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Meine Anfragen'); s.scrollIntoView({ block: 'center' }); })()`);
   await ctx.wait(600);
@@ -74,7 +84,23 @@ module.exports = async (ctx) => {
   await ctx.wait(800);
   const asked = SEERR.discoverLog.map((d) => d.path);
   check('Ausgeblendete Reihe fragt Seerr nicht ab', !asked.includes('/discover/tv/upcoming') && asked.includes('/discover/movies'), JSON.stringify(asked));
+  check('"Entdecken" teilt die Listen mit "Beliebte Filme/Serien": je eine Abfrage', asked.filter((p) => p === '/discover/movies').length === 1 && asked.filter((p) => p === '/discover/tv').length === 1, JSON.stringify(asked));
+
+  // ---------- "Entdecken" ohne die Reihen der beliebten ----------
+  await ctx.run(`window.jc.setSettings({ home: { hidden: ['seerrPopularMovies', 'seerrPopularSeries'] } })`);
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await relogin();
+  await waitFor(`[...document.querySelectorAll('.rows .row-head h2')].some((h) => h.textContent === 'Entdecken')`, 10000);
+  await ctx.wait(800);
+  const alone = await rowCards('Entdecken');
+  const left = await titles();
+  check('Beliebte ausgeblendet: "Entdecken" bleibt mit Filmen und Serien', !left.includes('Beliebte Filme') && !left.includes('Beliebte Serien') && alone?.length > 2 && alone[0] === mixed[0] && alone[1] === mixed[1], JSON.stringify({ left, alone }));
+  await ctx.run(`[...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('.row-head h2')?.textContent === 'Entdecken')?.scrollIntoView({ block: 'center' })`);
+  await ctx.wait(700);
+  await ctx.capture(path.join(out, 'SH-entdecken.png'));
   await ctx.run(`window.jc.setSettings({ home: { hidden: [] } })`);
+  await relogin();
+  await waitFor(`!!document.querySelector('.rows a.row-title[href="#/discover/movie"]')`, 10000);
 
   // ---------- Ganze Liste mit Genre ----------
   SEERR.discoverExtra = 45; // genug fuer mehrere Seiten

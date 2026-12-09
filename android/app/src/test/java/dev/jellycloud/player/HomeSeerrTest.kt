@@ -2,8 +2,11 @@ package dev.jellycloud.player
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +20,7 @@ import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -110,5 +114,41 @@ class HomeSeerrTest {
         screen.waitForIdle()
         screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0].performScrollToNode(hasText("Filme im Trend"))
         waitText("Filme im Trend")
+    }
+
+    /** Titel der Karten einer Reihe der Startseite, von links (nur die gebauten; Karten sind hoeher als breit, der Reihentitel nicht). */
+    private fun rowTitles(row: String): List<String> =
+        screen.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("homeRow-$row"))).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.height > it.boundsInRoot.width }.sortedBy { it.boundsInRoot.left }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
+
+    /** "Entdecken" (Apple 116.14): beliebte Filme und Serien im Wechsel, beginnend mit einem Film, aus denselben Listen wie deren Reihen. */
+    @Test fun entdeckenGemischt() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitText("Weiterschauen")
+        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        waitText("Top 10 Filme")
+        val list = screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0]
+        fun show(row: String): List<String> {
+            list.performScrollToNode(hasTestTag("homeRow-$row"))
+            screen.mainClock.advanceTimeBy(800)
+            screen.waitForIdle()
+            return rowTitles(row)
+        }
+        val movies = show("seerrPopularMovies")
+        val series = show("seerrPopularSeries")
+        val mixed = show("seerrDiscover")
+        assertTrue("Filme $movies, Serien $series, gemischt $mixed", movies.size >= 2 && series.isNotEmpty() && mixed.size >= 3)
+        assertEquals(listOf(movies[0], series[0], movies[1]), mixed.take(3))
+        waitText("Entdecken")
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-entdecken.png")
+        // Keine eigene Abfrage: je Laden so oft "/discover/movies" wie die kommenden Filme (die gemischte Reihe liest die beliebten mit)
+        val log = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/discover").post("".toRequestBody()).build()).execute().use { it.body?.string().orEmpty() }
+        val popular = Regex("\"path\":\"/discover/movies\",\"page\":1").findAll(log).count()
+        val upcoming = Regex("\"path\":\"/discover/movies/upcoming\",\"page\":1").findAll(log).count()
+        assertTrue(log, popular >= 1 && popular == upcoming)
     }
 }

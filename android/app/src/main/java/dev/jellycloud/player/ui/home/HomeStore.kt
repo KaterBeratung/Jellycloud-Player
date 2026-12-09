@@ -204,7 +204,7 @@ class HomeStore {
         try {
             coroutineScope {
                 val trending = async { quiet { seerr.trending(20) } }
-                val discover = HomeRows.DISCOVER.map { (id, d) -> id to async { quiet { seerr.discover(d.path).first.take(20) } } }
+                val discover = HomeRows.DISCOVER.map { (id, d) -> id to async { quiet { seerr.discover(d.path).first.take(HomeRows.DISCOVER_LIMIT) } } }
                 val requests = async {
                     if (userId == null) null else quiet {
                         val page = seerr.requestPage(userId, 0, HomeRows.MY_REQUESTS_LIMIT)
@@ -226,6 +226,10 @@ class HomeStore {
                 seerrRows = buildMap {
                     trending.await()?.let { put(HomeRows.TRENDING, it.filter { r -> r.isMovie }) }
                     discover.forEach { (id, d) -> d.await()?.let { put(id, it) } }
+                    // "Entdecken" aus denselben beiden Listen (Apple 116.14); fehlt eine, steht die Reihe mit der anderen, fehlen beide, gibt es keine
+                    val movies = get("seerrPopularMovies")
+                    val series = get("seerrPopularSeries")
+                    if (movies != null || series != null) put(HomeRows.DISCOVER_MIXED, HomeRows.interleaved(movies.orEmpty(), series.orEmpty()))
                 }
                 requests.await()?.let { myRequests = it }
                 ranking = top.await() ?: ranking

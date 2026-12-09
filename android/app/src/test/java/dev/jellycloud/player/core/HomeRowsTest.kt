@@ -18,21 +18,40 @@ class HomeRowsTest {
 
     @Test fun standardreihenfolge() {
         assertEquals(listOf("continue", "nextUp", "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:a", "latest:b", "favorites", "trending",
-            "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.defaultOrder(listOf("a", "b")))
+            "seerrDiscover", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.defaultOrder(listOf("a", "b")))
         assertEquals(HomeRows.defaultOrder(emptyList()), HomeRows.defaultOrder(null))
         assertEquals(listOf("continue", "nextUp"), HomeRows.TOP_ROWS)
-        assertEquals(listOf("myRequests", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries", "seerrWatchlist", "top10Movies",
-            "top10Series", "trending"), HomeRows.SEERR_ROWS.sorted())
-        assertEquals(14, HomeRows.defaultOrder(listOf("a", "b")).toSet().size)
+        assertEquals(listOf("myRequests", "seerrDiscover", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries", "seerrWatchlist",
+            "top10Movies", "top10Series", "trending"), HomeRows.SEERR_ROWS.sorted())
+        assertEquals(15, HomeRows.defaultOrder(listOf("a", "b")).toSet().size)
+    }
+
+    /** "Entdecken" (Apple 116.14, `SeerrDiscoverRow.interleaved`): Filme und Serien im Wechsel, beginnend mit einem Film, hoechstens 20. */
+    @Test fun entdeckenGemischt() {
+        val m = { n: Int -> (1..n).map { "m$it" } }
+        val s = { n: Int -> (1..n).map { "s$it" } }
+        assertEquals(listOf("m1", "s1", "m2", "s2", "m3", "s3"), HomeRows.interleaved(m(3), s(3)))
+        assertEquals(listOf("m1", "s1", "s2", "s3"), HomeRows.interleaved(m(1), s(3)))
+        assertEquals(listOf("m1", "m2", "m3"), HomeRows.interleaved(m(3), emptyList()))
+        assertEquals(emptyList<String>(), HomeRows.interleaved(emptyList<String>(), emptyList()))
+        val full = HomeRows.interleaved(m(20), s(20))
+        assertEquals(20, full.size)
+        assertEquals(listOf("m10", "s10"), full.takeLast(2))
+        assertEquals("Entdecken", HomeRows.title(HomeRows.DISCOVER_MIXED, lang = "de"))
+        assertEquals("Discover", HomeRows.title(HomeRows.DISCOVER_MIXED, lang = "en"))
+        // Wer seine Reihen schon geordnet hat, findet die neue Reihe hinter "Filme im Trend", nicht am Ende
+        val arranged = HomeRows.arrangeAll(HomeRows.defaultOrder(listOf("a")), listOf("trending", "seerrPopularMovies", "continue", "nextUp", "favorites", "latest:a"))
+        assertEquals(arranged.toString(), "seerrDiscover", arranged[arranged.indexOf("trending") + 1])
     }
 
     @Test fun ordnen() {
         val present = HomeRows.defaultOrder(listOf("a", "b"))
         assertEquals(present, HomeRows.arrangeRows(present, emptyList(), emptyList()))
-        assertEquals(listOf("favorites", "trending", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries", "continue", "nextUp",
-            "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:a", "latest:b"), HomeRows.arrangeRows(present, listOf("favorites", "continue"), emptyList()))
-        assertEquals(listOf("nextUp", "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:a", "latest:b", "favorites", "seerrPopularMovies",
-            "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.arrangeRows(present, emptyList(), listOf("continue", "trending")))
+        assertEquals(listOf("favorites", "trending", "seerrDiscover", "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries",
+            "continue", "nextUp", "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:a", "latest:b"),
+            HomeRows.arrangeRows(present, listOf("favorites", "continue"), emptyList()))
+        assertEquals(listOf("nextUp", "myRequests", "seerrWatchlist", "top10Movies", "top10Series", "latest:a", "latest:b", "favorites", "seerrDiscover",
+            "seerrPopularMovies", "seerrPopularSeries", "seerrUpcomingMovies", "seerrUpcomingSeries"), HomeRows.arrangeRows(present, emptyList(), listOf("continue", "trending")))
         assertEquals(emptyList<String>(), HomeRows.arrangeRows(emptyList(), listOf("continue"), emptyList()))
         assertEquals(1, HomeRows.arrangeRows(present, listOf("continue", "continue"), emptyList()).count { it == "continue" })
         assertEquals(0, HomeRows.arrangeRows(present, emptyList(), present).size)

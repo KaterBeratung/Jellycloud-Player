@@ -37,14 +37,33 @@
   /** Merkliste von Seerr (Build 94): die juengsten gemerkten Titel, hoechstens WATCHLIST_LIMIT. */
   const WATCHLIST = 'seerrWatchlist';
   const WATCHLIST_LIMIT = 20;
-  /** Entdecken bei Seerr (Build 94): beliebte und kommende Filme und Serien, in der Standardreihenfolge ganz unten. */
+  /** Entdecken bei Seerr (Build 94): beliebte und kommende Filme und Serien, in der Standardreihenfolge ganz unten (Pfad der Liste bei Seerr). */
   const DISCOVER = {
     seerrPopularMovies: { path: '/discover/movies', mediaType: 'movie', browse: true },
     seerrPopularSeries: { path: '/discover/tv', mediaType: 'tv', browse: true },
     seerrUpcomingMovies: { path: '/discover/movies/upcoming', mediaType: 'movie', browse: false },
     seerrUpcomingSeries: { path: '/discover/tv/upcoming', mediaType: 'tv', browse: false }
   };
-  const DISCOVER_ROWS = Object.keys(DISCOVER);
+  /**
+   * "Entdecken" (Apple 116.14, `SeerrDiscoverRow.mixed`): beliebte Filme und Serien im Wechsel (`interleave`), aus denselben beiden Listen wie die Reihen
+   * "Beliebte Filme" und "Beliebte Serien", also ohne eigene Abfrage; in der Standardreihenfolge vor ihnen. Hat keine ganze Liste (keinen Link im Titel).
+   */
+  const DISCOVER_MIXED = 'seerrDiscover';
+  /** So viele Titel zeigt eine Entdecken-Reihe hoechstens (die erste Seite von Seerr hat 20). */
+  const DISCOVER_LIMIT = 20;
+  const DISCOVER_ROWS = [DISCOVER_MIXED, ...Object.keys(DISCOVER)];
+
+  /** Filme und Serien im Wechsel, beginnend mit einem Film; ist eine Liste zu Ende, folgt der Rest der anderen; hoechstens `limit`. */
+  function interleave(movies, series, limit = DISCOVER_LIMIT) {
+    const a = Array.isArray(movies) ? movies : [];
+    const b = Array.isArray(series) ? series : [];
+    const out = [];
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if (i < a.length) out.push(a[i]);
+      if (i < b.length) out.push(b[i]);
+    }
+    return out.slice(0, Math.max(0, limit));
+  }
   const STATIC_ROWS = ['continue', 'nextUp', MY_REQUESTS, WATCHLIST, TOP_MOVIES, TOP_SERIES, 'favorites', 'trending', ...DISCOVER_ROWS];
   /** Stehen in der Standardreihenfolge ganz oben: wer etwas angefangen hat, will zuerst dort weitermachen, und die naechste Folge gehoert direkt darunter. */
   const TOP_ROWS = ['continue', 'nextUp'];
@@ -157,5 +176,5 @@
     return onlyMissing ? titles.filter((x) => x?.status !== 5) : titles;
   }
 
-  return { LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_ROWS, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
+  return { LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_MIXED, DISCOVER_LIMIT, DISCOVER_ROWS, interleave, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
 });

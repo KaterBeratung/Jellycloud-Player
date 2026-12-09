@@ -1,6 +1,6 @@
 // Reihen der Startseite aus Seerr (wie die Apple-App, Build 94): "Meine Anfragen" (die juengsten eigenen Anfragen mit ihrem Stand als Tag),
-// "Merkliste" (die juengsten gemerkten Titel) und "Entdecken" (beliebte und kommende Filme und Serien; der Titel der beliebten fuehrt zur ganzen
-// Liste mit Genre-Wahl, seerr-browse.js). Alle nur mit verbundenem Seerr und nur mit Titeln: bei einem Ausfall, einer abgelaufenen Anmeldung oder
+// "Merkliste" (die juengsten gemerkten Titel) und "Entdecken" (beliebte Filme und Serien gemischt, seit 1.2.85; dazu beliebte und kommende Filme und
+// Serien je fuer sich; der Titel der beliebten fuehrt zur ganzen Liste mit Genre-Wahl, discover.js). Alle nur mit verbundenem Seerr und nur mit Titeln: bei einem Ausfall, einer abgelaufenen Anmeldung oder
 // einer leeren Liste gibt es keine Reihe (wie "Filme im Trend"). Die Startseite wartet nicht darauf.
 import { h } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
@@ -66,16 +66,30 @@ function requestPoster({ req, media }, index) {
   return el;
 }
 
+/** Erste Seite einer Entdecken-Liste (HomeRows.DISCOVER). */
+const loadDiscover = (id) => window.jc.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, HomeRows.DISCOVER_LIMIT));
+
+/**
+ * "Entdecken" (Apple 116.14): beliebte Filme und Serien im Wechsel, aus denselben gemerkten Listen wie ihre Reihen (stehen die auch da, fragt die Seite
+ * Seerr je Liste nur einmal). Fehlt eine Liste, steht die Reihe mit der anderen; fehlen beide, gibt es keine Reihe.
+ */
+async function loadMixed() {
+  const [movies, series] = await Promise.allSettled(['seerrPopularMovies', 'seerrPopularSeries'].map((id) => remembered(id, () => loadDiscover(id))));
+  if (movies.status === 'rejected' && series.status === 'rejected') throw movies.reason;
+  return HomeRows.interleave(movies.value ?? [], series.value ?? []);
+}
+
 /** Titel und Laden je Reihe. */
 const ROWS = {
   [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, render: requestPoster, href: () => '#/requests' },
   [HomeRows.WATCHLIST]: { title: () => t('home.seerrWatchlist'), load: () => window.jc.seerrWatchlist(), render: (r, i) => requestCard(r, i) },
+  [HomeRows.DISCOVER_MIXED]: { title: () => t('home.seerrDiscover'), load: loadMixed, render: (r, i) => requestCard(r, i) },
   ...Object.fromEntries(
-    HomeRows.DISCOVER_ROWS.map((id) => [
+    Object.keys(HomeRows.DISCOVER).map((id) => [
       id,
       {
         title: () => t(`home.${id}`),
-        load: () => window.jc.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, 20)),
+        load: () => loadDiscover(id),
         render: (r, i) => requestCard(r, i),
         href: HomeRows.DISCOVER[id].browse ? () => `#/discover/${HomeRows.DISCOVER[id].mediaType}` : null
       }

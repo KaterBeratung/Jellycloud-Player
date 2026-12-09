@@ -58,7 +58,7 @@ module.exports = async (ctx) => {
   const base = await rowTitles();
   console.log('INFO Reihen im Standard:', JSON.stringify(base));
   // Seit 1.2.25 (Apple-App Build 94): unter "Filme im Trend" folgen die vier Entdecken-Reihen
-  check('Standard: mehrere Reihen, "Filme im Trend" vor den Entdecken-Reihen, "Demnächst: Serien" zuletzt', base.length >= 4 && base.indexOf('Filme im Trend') === base.indexOf('Beliebte Filme') - 1 && base[base.length - 1] === 'Demnächst: Serien', base.join(' | '));
+  check('Standard: mehrere Reihen, "Filme im Trend" vor den Entdecken-Reihen ("Entdecken", dann "Beliebte Filme"), "Demnächst: Serien" zuletzt', base.length >= 4 && base.indexOf('Filme im Trend') === base.indexOf('Entdecken') - 1 && base.indexOf('Entdecken') === base.indexOf('Beliebte Filme') - 1 && base[base.length - 1] === 'Demnächst: Serien', base.join(' | '));
   const slidesDefault = await ctx.run(`document.querySelectorAll('.hero-slide').length`);
   check('Standard: bis zu 6 Folien', slidesDefault >= 3 && slidesDefault <= 6, String(slidesDefault));
   check('Standard: die Einstellungen haben die Standardwerte der Startseite', JSON.stringify(cfgHome()) === JSON.stringify({ hero: true, heroSlides: 6, rankingWindow: 'week', order: [], hidden: [] }), JSON.stringify(cfgHome()));

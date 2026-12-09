@@ -35,24 +35,43 @@ test('homeConfig: Grenzen, Typen, doppelte und fremde Eintraege werden bereinigt
 });
 
 test('defaultOrder wie in der Apple-App (Build 94): Weiterschauen und Als Naechstes ganz oben, dann Meine Anfragen und Merkliste, dann die Top 10, dann Neu in ... je Bibliothek, Favoriten, Filme im Trend, Entdecken', () => {
-  assert.deepEqual(HR.defaultOrder(['a', 'b']), ['continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b', 'favorites', 'trending', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
-  assert.deepEqual(HR.defaultOrder([]), ['continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'favorites', 'trending', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
+  assert.deepEqual(HR.defaultOrder(['a', 'b']), ['continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b', 'favorites', 'trending', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
+  assert.deepEqual(HR.defaultOrder([]), ['continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'favorites', 'trending', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
   assert.deepEqual(HR.defaultOrder(undefined), HR.defaultOrder([]));
   assert.deepEqual(HR.TOP_ROWS, ['continue', 'nextUp'], 'die naechste Folge gehoert direkt unter Weiterschauen');
   assert.deepEqual(HR.RANKING_ROWS, ['top10Movies', 'top10Series']);
-  assert.deepEqual([...HR.SEERR_ROWS].sort(), ['myRequests', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries', 'seerrWatchlist', 'top10Movies', 'top10Series', 'trending'], 'nur diese gibt es allein mit Seerr');
-  assert.equal(new Set(HR.defaultOrder(['a', 'b'])).size, 14, 'keine Reihe doppelt');
+  assert.deepEqual([...HR.SEERR_ROWS].sort(), ['myRequests', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries', 'seerrWatchlist', 'top10Movies', 'top10Series', 'trending'], 'nur diese gibt es allein mit Seerr');
+  assert.equal(new Set(HR.defaultOrder(['a', 'b'])).size, 15, 'keine Reihe doppelt');
 });
 
 test('arrangeRows: eigene Reihenfolge zuerst; eine Reihe, die darin fehlt, steht hinter ihrem Vorgaenger der Standardfolge; Ausgeblendetes fehlt', () => {
   const present = HR.defaultOrder(['a', 'b']);
   assert.deepEqual(HR.arrangeRows(present, [], []), present, 'ohne Wuensche bleibt es die Standardreihenfolge');
   // Favoriten nach oben geschoben: alles andere bleibt in seiner Folge, hinter dem jeweiligen Vorgaenger
-  assert.deepEqual(HR.arrangeRows(present, ['favorites', 'continue'], []), ['favorites', 'trending', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries', 'continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b']);
-  assert.deepEqual(HR.arrangeRows(present, [], ['continue', 'trending']), ['nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b', 'favorites', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
+  assert.deepEqual(HR.arrangeRows(present, ['favorites', 'continue'], []), ['favorites', 'trending', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries', 'continue', 'nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b']);
+  assert.deepEqual(HR.arrangeRows(present, [], ['continue', 'trending']), ['nextUp', 'myRequests', 'seerrWatchlist', 'top10Movies', 'top10Series', 'latest:a', 'latest:b', 'favorites', 'seerrDiscover', 'seerrPopularMovies', 'seerrPopularSeries', 'seerrUpcomingMovies', 'seerrUpcomingSeries']);
   assert.deepEqual(HR.arrangeRows([], ['continue'], []), [], 'nichts vorhanden');
   assert.deepEqual(HR.arrangeRows(present, ['continue', 'continue'], []).filter((x) => x === 'continue').length, 1, 'doppelte Eintraege erzeugen keine doppelte Reihe');
   assert.equal(HR.arrangeRows(present, [], present).length, 0, 'alles ausgeblendet');
+});
+
+test('"Entdecken" (Apple 116.14): Filme und Serien im Wechsel, beginnend mit einem Film, Rest der laengeren Liste dahinter, hoechstens 20', () => {
+  const m = (n) => Array.from({ length: n }, (_, i) => `m${i + 1}`);
+  const s = (n) => Array.from({ length: n }, (_, i) => `s${i + 1}`);
+  assert.deepEqual(HR.interleave(m(3), s(3)), ['m1', 's1', 'm2', 's2', 'm3', 's3']);
+  assert.deepEqual(HR.interleave(m(1), s(3)), ['m1', 's1', 's2', 's3'], 'Filme zu Ende: der Rest der Serien');
+  assert.deepEqual(HR.interleave(m(3), []), ['m1', 'm2', 'm3'], 'keine Serien: nur Filme');
+  assert.deepEqual(HR.interleave(null, undefined), [], 'fehlende Listen schaden nicht');
+  const full = HR.interleave(m(20), s(20));
+  assert.equal(full.length, 20, 'hoechstens 20');
+  assert.deepEqual(full.slice(-2), ['m10', 's10'], 'je zehn');
+  assert.equal(HR.DISCOVER_MIXED, 'seerrDiscover');
+  assert.ok(!('seerrDiscover' in HR.DISCOVER), 'keine eigene Liste bei Seerr');
+  // Wer seine Reihen schon geordnet hat, findet die neue Reihe hinter "Filme im Trend", nicht am Ende
+  const present = HR.defaultOrder(['a']);
+  const saved = ['trending', 'seerrPopularMovies', 'continue', 'nextUp', 'favorites', 'latest:a'];
+  const arranged = HR.arrangeAll(present, saved);
+  assert.equal(arranged[arranged.indexOf('trending') + 1], 'seerrDiscover', JSON.stringify(arranged));
 });
 
 test('Eine neue Reihe (neue Bibliothek) steht hinter der Reihe, hinter der sie in der Standardfolge stuende, nicht am Ende (N7)', () => {
