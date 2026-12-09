@@ -105,6 +105,9 @@
     <string name="resume_here">Resume here</string>
     <string name="resume_here_paused">Resume here · paused</string>
     <string name="playing_on_devices">Playing on %1$d devices</string>
+    <string name="session_open_series">Open series</string>
+    <string name="session_open_title">Open title</string>
+    <string name="title_open_failed">The title can’t be opened right now.</string>
     <string name="paused_on">Paused on %1$s</string>
     <string name="playing_on">Playing on %1$s</string>
     <string name="taking_over">Taking over</string>

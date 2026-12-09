@@ -1,9 +1,9 @@
 import { h, icon, $ } from './dom.js';
 import { t } from './i18n.js';
 import { state } from './state.js';
-import { openModal } from './ui.js';
+import { openModal, toast } from './ui.js';
 import { playItem } from './actions.js';
-import { landscapeOf } from './api.js';
+import { api, imgUrl, itemHref, landscapeOf } from './api.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
 
 /**
@@ -11,8 +11,8 @@ import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './se
  * 18 in Notizen/wiedergabe-uebernahme-architektur.md). Laeuft auf einem anderen Geraet desselben Kontos gerade ein Film oder eine Folge, erscheint unten eine
  * Kapsel.
  * - Zu: Symbol des Geraets, "Laeuft auf <Geraet>" bzw. "Pausiert auf <Geraet>" (mehrere: "Laeuft auf <n> Geraeten"), darunter der Titel, rechts ein Pfeil.
- * - Ein Druck laesst dieselbe Glasflaeche nach oben zur Steuerkarte wachsen: je Geraet (hoechstens drei) kleines Bild, Titel, Folge, Geraet, Stelle mit Zeit,
- *   ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und
+ * - Ein Druck laesst dieselbe Glasflaeche nach oben zur Steuerkarte wachsen: je Geraet (hoechstens drei) kleines Bild, Titel, Folge, Geraet (Bild und Angaben
+ *   sind ein Knopf zum Film bzw. zur Serie, Apple 116.3), Stelle mit Zeit, ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und
  *   zeigt den Kreisel in der Kapsel). Zu mit dem Pfeil, einem Klick daneben (die Flaeche gibt es nur, solange sie offen ist) oder Escape. Die Karte waechst
  *   aus der Kapsel nach oben, ohne Sprung (der Rahmen bleibt unten verankert).
  * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Startseite Platz.
@@ -37,10 +37,14 @@ export function positionOf(s, paused, now = Date.now()) {
   return { text: run > 0 ? `${Handoff.clock(pos)} / ${Handoff.clock(run)}` : Handoff.clock(pos), share: run > 0 ? Math.min(1, pos / run) : 0 };
 }
 
-/** Kleines 16:9-Bild eines laufenden Eintrags (bei Folgen das Standbild); ohne Bild ein ruhiges Feld mit dem Symbol. */
+/**
+ * Kleines 16:9-Bild eines laufenden Eintrags: die Miniaturansicht (Thumb) des Films, bei Folgen die der Serie (Apple 116.4); ohne sie wie bis 1.2.70 (bei
+ * Folgen das Standbild, sonst Hintergrund); ganz ohne Bild ein ruhiges Feld mit dem Symbol.
+ */
 export function streamThumb(s, cls) {
   const art = s.nowPlaying?.art;
-  const img = art?.Id ? landscapeOf(art, 240) : null;
+  const thumb = Handoff.titleThumb(art);
+  const img = thumb ? { url: imgUrl(thumb.itemId, 'Thumb', { w: 240, tag: thumb.tag }) } : art?.Id ? landscapeOf(art, 240) : null;
   const box = h('span', { class: cls, 'aria-hidden': 'true' });
   if (img) {
     const el = h('img', { src: img.url, alt: '', decoding: 'async', loading: 'lazy', draggable: 'false' });
@@ -48,6 +52,50 @@ export function streamThumb(s, cls) {
     box.append(el);
   } else box.append(icon('film', 20));
   return box;
+}
+
+let opening = 0;
+
+/**
+ * Bild und Titel eines Eintrags als ein Knopf (Apple 116.3, `SessionTitleButton`): ein Klick oeffnet den Film bzw. die Serie (`openSessionTitle`); Pause,
+ * "Hier fortsetzen" und Zuklappen bleiben eigene Knoepfe daneben. `before`: wird vor dem Oeffnen gerufen (Blatt schliessen, Karte zuklappen).
+ */
+export function sessionTitleButton(getSession, before, ...children) {
+  const btn = h('button', { type: 'button', class: 'session-open' }, ...children);
+  btn.addEventListener('click', () => {
+    const s = getSession();
+    before?.();
+    openSessionTitle(s);
+  });
+  return btn;
+}
+
+/** Was der Knopf ansagt: "Oeffnet die Serie" bzw. "Oeffnet den Titel" (Bildschirmleser, Apple: accessibilityHint). */
+export function sessionTitleHint(btn, s) {
+  btn.setAttribute('aria-description', t(s?.nowPlaying?.type === 'Episode' && s.nowPlaying.art?.SeriesId ? 'np.opensSeries' : 'np.opensTitle'));
+}
+
+/**
+ * Oeffnet die Seite des Films bzw. der Serie eines laufenden Eintrags (Apple `AppModel.openTitle`): die Sitzung nennt den Titel nur in Kurzform, darum fragt
+ * die App den Server; einen Titel, den das Konto nicht sehen darf (fremder Stream fuer einen Administrator), oeffnet sie nicht und sagt das. Ein Oeffnen zur
+ * Zeit; wer bis zur Antwort anderswo ist oder hier etwas abspielt, bleibt, wo er ist.
+ */
+export async function openSessionTitle(s) {
+  const id = Handoff.titleId(s);
+  if (!id || playing()) return;
+  const mine = ++opening;
+  const from = location.hash;
+  const profile = state.activeServerId;
+  const stale = () => mine !== opening || location.hash !== from || state.activeServerId !== profile || playing();
+  let item;
+  try {
+    item = await api.getItem(id);
+  } catch (e) {
+    if (stale()) return;
+    if (e?.status === 401) return void document.dispatchEvent(new CustomEvent('session-expired'));
+    return void toast(t('np.openFailed'));
+  }
+  if (!stale() && item?.Id) location.hash = itemHref(item);
 }
 
 /** Die Anzeige fuer eine Startseite (homeView): activate/deactivate mit der Seite, destroy beim Abbau. page: das Element der Seite (Platz am Ende). */
@@ -99,13 +147,24 @@ export function handoffOffer(page) {
       const fill = h('span', { class: 'handoff-bar-fill' });
       const time = h('span', { class: 'handoff-row-time' });
       const thumb = h('span', { class: 'handoff-thumb-slot' });
+      // Bild und Angaben oeffnen den Film bzw. die Serie (Apple 116.3); die Karte klappt dabei zu, der Fokus geht an die Kapsel
+      const open = sessionTitleButton(
+        () => r.s,
+        () => {
+          setOpen(false);
+          bar.focus();
+        },
+        thumb,
+        h('span', { class: 'handoff-row-text' }, title, episode, device)
+      );
       const elRow = h(
         'div',
         { class: 'handoff-row' },
-        h('div', { class: 'handoff-row-main' }, thumb, h('div', { class: 'handoff-row-text' }, title, episode, device, h('div', { class: 'handoff-row-pos' }, h('span', { class: 'handoff-bar' }, fill), time)), toggle),
+        h('div', { class: 'handoff-row-main' }, open, toggle),
+        h('div', { class: 'handoff-row-pos' }, h('span', { class: 'handoff-bar' }, fill), time),
         here
       );
-      r = { el: elRow, toggle, here, title, episode, device, fill, time, thumb, s, art: '' };
+      r = { el: elRow, open, toggle, here, title, episode, device, fill, time, thumb, s, art: '' };
       rows.set(s.id, r);
     }
     r.s = s;
@@ -116,6 +175,7 @@ export function handoffOffer(page) {
     r.episode.title = episode ?? '';
     r.episode.hidden = !episode;
     r.device.replaceChildren(icon(KIND_ICON[Handoff.deviceKind(s)] ?? 'tv', 13), h('span', null, s.deviceName || t('handoff.unnamed')));
+    sessionTitleHint(r.open, s);
     const artKey = s.nowPlaying?.id ?? '';
     if (r.art !== artKey) {
       r.art = artKey;

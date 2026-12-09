@@ -891,7 +891,10 @@ html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein 
 .menu-item .lbl { font-weight: 600; }
 .menu-item .sub { color: var(--muted); font-size: 12px; }
 .menu-item.selected .lbl { color: var(--accent-fg, var(--accent)); }
-#toasts { position: fixed; z-index: 300; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+#toasts { position: fixed; z-index: 300; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; transition: bottom var(--t-med) var(--ease); }
+/* Solange unten die Kapsel "Auf diesem Gerät fortsetzen" steht (handoff.js setzt data-handoff), stehen Hinweise ueber ihr statt darauf (bis 1.2.70 verdeckte
+   ein Hinweis die Kapsel); 76 px wie der Platz, den die Startseite fuer sie freihaelt */
+html[data-handoff] #toasts { bottom: calc(28px + 76px); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: min(560px, 90vw); padding: 12px 18px; border-radius: 16px; background: color-mix(in srgb, var(--surface2) 94%, transparent); border: 1px solid var(--line2); backdrop-filter: blur(24px); box-shadow: 0 24px 60px -16px rgb(0 0 0 / 0.7); font-weight: 600; opacity: 0; transform: translateY(18px) scale(0.96); transition: opacity var(--t-med), transform var(--t-med) var(--ease); }
 .toast.in { opacity: 1; transform: none; }
 .toast.error { border-color: rgb(255 77 109 / 0.5); }
@@ -1585,7 +1588,14 @@ a.notice-card { color: inherit; text-decoration: none; }
 .handoff-row-device { display: flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 1.3; color: var(--muted); min-width: 0; }
 .handoff-row-device span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .handoff-row-device svg { flex: none; }
-.handoff-row-pos, .np-pos { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.handoff-row-pos, .np-pos { display: flex; align-items: center; gap: 8px; }
+/* Bild und Angaben eines Eintrags als ein Knopf (Apple 116.3, seit 1.2.71): oeffnet den Film bzw. die Serie. Die Flaeche reicht 4 px ueber den Inhalt hinaus
+   (beim Zeigen leicht hinterlegt), ohne ihn zu verschieben; gedrueckt gibt er nach wie eine Karte (0,98). Stelle und Zeit stehen darunter ueber die ganze
+   Breite, ausserhalb des Knopfs (sie aendern sich jede Sekunde) */
+.session-open { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; margin: -4px; padding: 4px; border: 0; border-radius: 14px; background: transparent; text-align: left; transition: background var(--t-fast), var(--press-tr); }
+.session-open:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.session-open:active { scale: 0.98; transition-duration: var(--t-press-in); }
+.session-open:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .handoff-bar { flex: 1 1 auto; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--text) 18%, transparent); }
 .handoff-bar-fill { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--text); transform-origin: 0 50%; transform: scaleX(0); transition: transform 1s linear; }
 .handoff-row-time, .np-time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
@@ -1605,7 +1615,8 @@ a.notice-card { color: inherit; text-decoration: none; }
 /* "Laeuft gerade" (now-playing.js): Blatt mit einer Zeile je Stream */
 .np-list { display: flex; flex-direction: column; gap: 8px; }
 .np-list[hidden] { display: none; }
-.np-row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 16px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.np-row { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: 16px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.np-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .np-paused { flex: none; font-size: 12px; font-weight: 600; color: var(--text); }
 .np-empty { margin: 8px 0; color: var(--muted); text-align: center; }
 .handoff.in { opacity: 1; transform: translate(-50%, 0) scale(1); }
@@ -1684,6 +1695,7 @@ html[data-compact='on'] .tabbar-item.on .ico svg { filter: drop-shadow(0 0 8px r
 html[data-compact='on'] .page { padding-bottom: calc(28px + var(--tabbar-h)); }
 html[data-compact='on'] .page-status:not(.inline) { bottom: var(--tabbar-h); } /* Mitte des Inhaltsbereichs: ueber der Tab-Leiste */
 html[data-compact='on'] #toasts { bottom: calc(var(--tabbar-h) + 12px); }
+html[data-compact='on'][data-handoff] #toasts { bottom: calc(var(--tabbar-h) + 12px + 76px); }
 /* Auf diesem Geraet fortsetzen: ueber der Reiterleiste, so breit wie sie (abzueglich des Seitenrands) */
 html[data-compact='on'] .handoff, html[data-compact='on'] .notice-cap { bottom: calc(var(--tabbar-h) + 10px); width: calc(100% - 2 * var(--pad)); }
 html[data-compact='on'] .page.has-handoff { padding-bottom: calc(28px + var(--tabbar-h) + 76px); }

@@ -1226,12 +1226,34 @@ async function handleSeerr(req, res, p, q, method) {
 const INITIAL = { played: new Set(state.played), fav: new Set(state.fav), progress: new Map(state.progress) };
 // Stelle einer gestellten Sitzung: laeuft ab "since" weiter, pausiert steht sie (Fernbedienung, Build 98)
 const remoteTicks = (r) => Math.round((r.at + (r.paused ? 0 : (Date.now() - r.since) / 1000)) * TICKS);
-const NOW_PLAYING_FIELDS = ['Id', 'Name', 'Type', 'SeriesName', 'SeriesId', 'IndexNumber', 'ParentIndexNumber', 'RunTimeTicks', 'ImageTags', 'BackdropImageTags', 'ParentBackdropItemId', 'ParentBackdropImageTags', 'ParentThumbItemId', 'ParentThumbImageTag', 'SeriesPrimaryImageTag'];
+const NOW_PLAYING_FIELDS = ['Id', 'Name', 'Type', 'SeriesName', 'SeriesId', 'IndexNumber', 'ParentIndexNumber', 'RunTimeTicks', 'ImageTags', 'BackdropImageTags', 'ParentBackdropItemId', 'ParentBackdropImageTags', 'ParentThumbItemId', 'ParentThumbImageTag', 'SeriesPrimaryImageTag', 'SeriesThumbImageTag'];
+
+/**
+ * Miniaturbilder ("Thumb") wie bei einem gepflegten Jellyfin (Apple 116.4): Filme und Serien bekommen ImageTags.Thumb, Folgen tragen das ihrer Serie
+ * (ParentThumbItemId/ParentThumbImageTag, SeriesThumbImageTag). Aus = wie bisher ohne (POST /__debug/thumbs?on=1|0, reset?all=1 nimmt sie weg).
+ */
+function setThumbs(on) {
+  for (const it of items.values()) {
+    if (it.Type === 'Movie' || it.Type === 'Series') {
+      if (on) it.ImageTags.Thumb = `th${it.Id.slice(0, 6)}`;
+      else delete it.ImageTags.Thumb;
+    }
+  }
+  for (const it of items.values()) {
+    if (it.Type !== 'Episode') continue;
+    const tag = on ? items.get(it.SeriesId)?.ImageTags.Thumb : undefined;
+    if (tag) Object.assign(it, { ParentThumbItemId: it.SeriesId, ParentThumbImageTag: tag, SeriesThumbImageTag: tag });
+    else for (const k of ['ParentThumbItemId', 'ParentThumbImageTag', 'SeriesThumbImageTag']) delete it[k];
+  }
+  state.thumbs = !!on;
+}
 /** Gestellte Sitzungen anderer Geraete in der Form von GET /Sessions. */
 function remoteSessions() {
   return state.remote.map((r) => {
     const it = items.get(r.item) ?? {};
     const playing = Object.fromEntries(NOW_PLAYING_FIELDS.filter((k) => k in it).map((k) => [k, it[k]]));
+    // Ein Titel, den das Konto nicht sehen darf (fremder Stream aus einer gesperrten Bibliothek): Kennungen, die der Server dem Konto nicht nennt
+    if (r.hidden) for (const k of ['Id', 'SeriesId']) if (playing[k]) playing[k] = `ffff${playing[k].slice(4)}`;
     return {
       Id: r.id,
       UserId: r.user,
@@ -1261,14 +1283,17 @@ function remoteSessions() {
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
  *   POST /__debug/expire                      Sitzung abgelaufen (401) bis zur naechsten Anmeldung
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
- *   POST /__debug/session?device=&item=&at=<s>&user=other&control=0&idle=<s>&client=   bzw. ?clear=1
+ *   POST /__debug/session?device=&item=|title=|series=&at=<s>&user=other&control=0&idle=<s>&client=&hidden=1   bzw. ?clear=1 (title: Film mit dem Namen,
+ *                                             series: deren Folge S1E1; hidden: Titel, den das Konto nicht sehen darf)
+ *   POST /__debug/thumbs?on=1|0               Miniaturbilder (Thumb) an Filmen und Serien, Folgen mit dem der Serie (reset?all=1: aus)
+ *   POST /__debug/movies?count=<n>            n weitere Filme "Testfilm …" (0 nimmt sie weg, auch reset?all=1)
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
  *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
- *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv]
+ *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv][&title=&year=]
  */
 function debugControl(p, q) {
   const seerr = seerrDebug(p, q);
@@ -1307,9 +1332,14 @@ function debugControl(p, q) {
       state.remote.length = 0;
       setPngLogo(false);
       setExtraMovies(0);
+      if (state.thumbs) setThumbs(false);
     }
     if (q.get('seerr')) resetSeerr();
     return [200, { ok: true }];
+  }
+  if (p === '/__debug/thumbs') {
+    setThumbs(!['0', '', 'off'].includes(q.get('on') ?? '1'));
+    return [200, { thumbs: state.thumbs }];
   }
   if (p === '/__debug/movies') {
     const n = Math.max(0, Math.min(5000, Number(q.get('count')) || 0));
@@ -1404,9 +1434,12 @@ function debugControl(p, q) {
       state.remote.length = 0;
       return [200, { ok: true, sessions: 0 }];
     }
-    const item = q.get('item') || [...items.values()].find((i) => i.Type === 'Movie')?.Id;
+    // title: ein Film mit diesem Namen; series: Folge 1 der ersten Staffel dieser Serie (fuer Tests, die die Kennungen nicht kennen)
+    const byName = q.get('title') && [...items.values()].find((i) => i.Type === 'Movie' && i.Name === q.get('title'))?.Id;
+    const bySeries = q.get('series') && [...items.values()].find((i) => i.Type === 'Episode' && i.SeriesName === q.get('series') && i.ParentIndexNumber === 1 && i.IndexNumber === 1)?.Id;
+    const item = q.get('item') || byName || bySeries || [...items.values()].find((i) => i.Type === 'Movie')?.Id;
     if (!items.has(item)) return [400, { error: 'item: Id eines Eintrags' }];
-    state.remote.push({ id: `remote${state.remote.length + 1}`, device: q.get('device') || 'Wohnzimmer Apple TV', item, at: Number(q.get('at')) || 600, since: Date.now(), user: q.get('user') === 'other' ? 'someone-else' : USER.Id, control: q.get('control') !== '0', idle: Number(q.get('idle')) || 0, client: q.get('client') || 'Jellycloud', paused: q.get('paused') === '1' });
+    state.remote.push({ id: `remote${state.remote.length + 1}`, device: q.get('device') || 'Wohnzimmer Apple TV', item, at: Number(q.get('at')) || 600, since: Date.now(), user: q.get('user') === 'other' ? 'someone-else' : USER.Id, control: q.get('control') !== '0', idle: Number(q.get('idle')) || 0, client: q.get('client') || 'Jellycloud', paused: q.get('paused') === '1', hidden: q.get('hidden') === '1' });
     return [200, { ok: true, sessions: state.remote.length, item }];
   }
   return [404, { error: `Mock: ${p} ist keine Steuerung` }];

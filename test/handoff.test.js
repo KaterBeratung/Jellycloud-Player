@@ -416,3 +416,27 @@ test('Bildfelder des laufenden Eintrags: nur Kennungen und Bildkennungen, Laenge
   assert.equal(s.nowPlaying.art.Id, 'e1');
   assert.equal(s.nowPlaying.art.Overview, undefined);
 });
+
+// ---------- Apple 116.3 und 116.4: Klick oeffnet Film bzw. Serie, Bild ist die Miniaturansicht des Titels ----------
+
+const playingItem = (it) => H.normalizeSession({ Id: 'x', NowPlayingItem: { Id: 'e1', ...it } });
+
+// Gegenprobe: titleId gibt immer nowPlaying.id zurueck -> die erste Erwartung scheitert
+test('Ein Klick fuehrt bei Folgen zur Serie, sonst zum Titel selbst (Apple Build116Tests.sessionOpensSeriesForEpisodes)', () => {
+  assert.equal(H.titleId(playingItem({ Type: 'Episode', SeriesId: 's1' })), 's1');
+  assert.equal(H.titleId(playingItem({ Type: 'Episode' })), 'e1', 'Folge ohne Serie: die Folge selbst');
+  assert.equal(H.titleId(playingItem({ Type: 'Movie', SeriesId: 's1' })), 'e1');
+  assert.equal(H.titleId(H.normalizeSession({ Id: 'y' })), null, 'ohne Wiedergabe nichts');
+});
+
+// Gegenprobe: bei Folgen ImageTags.Thumb der Folge zuerst nehmen -> die erste Erwartung scheitert
+test('Das Bild ist die Miniaturansicht des Films, bei Folgen die der Serie; ohne sie keine (Apple Build116Tests.thumbOfTheTitle)', () => {
+  const thumb = (it) => H.titleThumb(playingItem(it).nowPlaying.art);
+  assert.deepEqual(thumb({ Type: 'Episode', SeriesId: 's1', ImageTags: { Primary: 'p', Thumb: 'folge' }, ParentThumbItemId: 's1', ParentThumbImageTag: 'serie' }), { itemId: 's1', tag: 'serie' });
+  assert.deepEqual(thumb({ Type: 'Episode', SeriesId: 's2', SeriesThumbImageTag: 't2' }), { itemId: 's2', tag: 't2' }, 'ueber die Serie');
+  assert.equal(thumb({ Type: 'Episode', SeriesId: 's3', ImageTags: { Thumb: 'folge' } }), null, 'nie das Bild der Folge');
+  assert.deepEqual(thumb({ Type: 'Movie', ImageTags: { Primary: 'p', Thumb: 'film' } }), { itemId: 'e1', tag: 'film' });
+  assert.deepEqual(thumb({ Type: 'Movie', ParentThumbItemId: 'm0', ParentThumbImageTag: 'eltern' }), { itemId: 'm0', tag: 'eltern' });
+  assert.equal(thumb({ Type: 'Movie', ImageTags: { Primary: 'p' } }), null);
+  assert.equal(H.titleThumb(null), null);
+});

@@ -299,4 +299,44 @@ class HandoffTest {
         assertEquals("e1", art.id)
         assertNull("kein Text ausser Kennungen", art.overview)
     }
+
+    // ---------- Bild und Titel oeffnen den Titel (Apple 116.3/116.4) ----------
+
+    private fun playing(item: String) = Handoff.normalizeSession(JellyJson.parseToJsonElement("""{"Id":"s","NowPlayingItem":$item}"""))!!
+
+    /** Apple `sessionOpensSeriesForEpisodes`: eine Folge oeffnet ihre Serie, ein Film sich selbst; ohne Serie die Folge. */
+    @Test fun sitzungOeffnetSerieBeiFolgen() {
+        assertEquals("ser1", Handoff.titleId(playing("""{"Id":"ep1","Type":"Episode","SeriesId":"ser1"}""")))
+        assertEquals("mov1", Handoff.titleId(playing("""{"Id":"mov1","Type":"Movie","SeriesId":"ser1"}""")))
+        // Gegenprobe: eine Folge ohne Serie (Einzelaufnahme) oeffnet sich selbst; ohne laufenden Eintrag nichts
+        assertEquals("ep2", Handoff.titleId(playing("""{"Id":"ep2","Type":"Episode"}""")))
+        assertNull(Handoff.titleId(Handoff.normalizeSession(JellyJson.parseToJsonElement("""{"Id":"s"}"""))))
+        assertNull(Handoff.titleId(null))
+    }
+
+    /** Apple `thumbOfTheTitle`: Film = eigene Miniaturansicht, Folge = die der Serie (nie das Standbild der Folge); ohne: null (dann das bisherige Bild). */
+    @Test fun miniaturansichtDesTitels() {
+        val movie = playing("""{"Id":"mov1","Type":"Movie","ImageTags":{"Primary":"p1","Thumb":"t1"}}""").nowPlaying!!.art
+        assertEquals(Handoff.ImageRef("mov1", "t1"), Handoff.titleThumb(movie))
+        val episode = playing("""{"Id":"ep1","Type":"Episode","SeriesId":"ser1","ParentThumbItemId":"ser1","ParentThumbImageTag":"pt","SeriesThumbImageTag":"st",
+            "ImageTags":{"Primary":"p1","Thumb":"eigen"}}""").nowPlaying!!.art
+        assertEquals(Handoff.ImageRef("ser1", "pt"), Handoff.titleThumb(episode))
+        // Ohne ParentThumb: die Miniaturansicht der Serie ueber SeriesId und SeriesThumbImageTag
+        val seriesOnly = playing("""{"Id":"ep1","Type":"Episode","SeriesId":"ser1","SeriesThumbImageTag":"st","ImageTags":{"Thumb":"eigen"}}""").nowPlaying!!.art
+        assertEquals(Handoff.ImageRef("ser1", "st"), Handoff.titleThumb(seriesOnly))
+        // Gegenprobe: eine Folge mit eigenem Thumb, aber ohne den der Serie, bekommt keine Miniaturansicht (bleibt beim Standbild)
+        assertNull(Handoff.titleThumb(playing("""{"Id":"ep1","Type":"Episode","SeriesId":"ser1","ImageTags":{"Thumb":"eigen"}}""").nowPlaying!!.art))
+        // Film ohne eigenes, mit dem der Sammlung (ParentThumb): das
+        assertEquals(Handoff.ImageRef("box1", "bt"), Handoff.titleThumb(playing("""{"Id":"mov2","Type":"Movie","ParentThumbItemId":"box1","ParentThumbImageTag":"bt"}""").nowPlaying!!.art))
+        assertNull(Handoff.titleThumb(playing("""{"Id":"mov3","Type":"Movie","ImageTags":{"Primary":"p"}}""").nowPlaying!!.art))
+        assertNull(Handoff.titleThumb(null))
+
+        // Die Adresse: Thumb der Serie; ohne Miniaturansicht wie bis 1.2.70 das Standbild der Folge bzw. der Hintergrund des Films
+        val artwork = Artwork("http://jf.test")
+        assertTrue(artwork.titleThumb(episode!!)!!.url.startsWith("http://jf.test/Items/ser1/Images/Thumb?"))
+        val plainEpisode = playing("""{"Id":"ep9","Type":"Episode","SeriesId":"ser1","ImageTags":{"Primary":"p9"}}""").nowPlaying!!.art!!
+        assertTrue(artwork.titleThumb(plainEpisode)!!.url.startsWith("http://jf.test/Items/ep9/Images/Primary?"))
+        val plainMovie = playing("""{"Id":"mov4","Type":"Movie","BackdropImageTags":["b4"]}""").nowPlaying!!.art!!
+        assertTrue(artwork.titleThumb(plainMovie)!!.url.startsWith("http://jf.test/Items/mov4/Images/Backdrop?"))
+    }
 }

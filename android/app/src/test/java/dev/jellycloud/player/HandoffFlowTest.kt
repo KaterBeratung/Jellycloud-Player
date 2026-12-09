@@ -1,8 +1,11 @@
 package dev.jellycloud.player
 
 import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -136,6 +139,69 @@ class HandoffFlowTest {
         waitFor { !PlaybackHost.isActive }
         player.pause().stop().destroy()
     }
+
+    /**
+     * Bild und Titel oeffnen den Titel (Plan-Apple-B118 R2, Apple 116.3): im Blatt "Läuft gerade" ist je Stream Bild mit Angaben ein Knopf (Pause und
+     * Stelle stehen ausserhalb), eine Folge oeffnet ihre Serie und das Blatt geht zu; in der aufgeklappten Karte oeffnet der Film seine Seite und die Karte
+     * klappt zu. Einen Titel, den das Konto nicht sehen darf, oeffnet die App nicht: ein Hinweis, die Startseite bleibt. (Die Bildadressen prueft
+     * HandoffTest; Coil liest die SVG-Bilder des Testservers nicht.)
+     */
+    @Test fun bildUndTitelOeffnenDenTitel() {
+        debug("/__debug/thumbs?on=1")
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&title=Neon%20Harbor")
+        debug("/__debug/session?device=iPad&series=Starfall%20Station&client=Jellycloud%20iPadOS&idle=3")
+
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitFor { hasDescription("Läuft gerade, 2 Streams") }
+
+        // Blatt: zwei Knoepfe mit Bild und Angaben; jeder nennt, was er oeffnet; Pause liegt nicht darin
+        screen.onNode(hasContentDescription("Läuft gerade, 2 Streams") and hasClickAction()).performClick()
+        waitFor { has("Jellycloud iPadOS · iPad") }
+        val titles = screen.onAllNodes(hasTestTag("sessionTitle")).fetchSemanticsNodes()
+        assertEquals(2, titles.size)
+        assertEquals(setOf("Titel öffnen", "Serie öffnen"), titles.map { it.config[SemanticsActions.OnClick].label }.toSet())
+        assertTrue("Pause steht neben dem Knopf, nicht darin",
+            screen.onAllNodes(hasContentDescription("pausieren", substring = true) and hasAnyAncestor(hasTestTag("sessionTitle"))).fetchSemanticsNodes().isEmpty())
+        assertTrue("Pause gibt es", hasDescription("Auf „Wohnzimmer Apple TV“ pausieren"))
+        shot("sitzung-titel-blatt")
+
+        // Die Folge oeffnet ihre Serie, das Blatt geht zu
+        screen.onNode(hasTestTag("sessionTitle") and hasText("Starfall Station", substring = true)).performClick()
+        waitFor { !has("Jellycloud iPadOS · iPad") }
+        waitFor { detailShown() && has("Staffel 1") }
+        shot("sitzung-titel-serie")
+        androidx.test.espresso.Espresso.pressBack()
+        waitFor { !detailShown() }
+
+        // Karte: der Film oeffnet seine Seite, die Karte klappt zu
+        screen.onNode(hasContentDescription("Läuft auf 2 Geräten", substring = true) and hasClickAction()).performClick()
+        waitFor { has("Hier fortsetzen") }
+        assertEquals(2, screen.onAllNodes(hasTestTag("sessionTitle")).fetchSemanticsNodes().size)
+        assertTrue("Hier fortsetzen steht neben dem Knopf, nicht darin",
+            screen.onAllNodes(hasText("Hier fortsetzen") and hasAnyAncestor(hasTestTag("sessionTitle"))).fetchSemanticsNodes().isEmpty())
+        shot("sitzung-titel-karte")
+        screen.onNode(hasTestTag("sessionTitle") and hasText("Neon Harbor", substring = true)).performClick()
+        waitFor { !has("Hier fortsetzen") }
+        waitFor { detailShown() && !has("Staffel 1") }
+        androidx.test.espresso.Espresso.pressBack()
+        waitFor { !detailShown() }
+
+        // Ein Titel, den das Konto nicht sehen darf: Hinweis, die Startseite bleibt
+        debug("/__debug/session?clear=1")
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&title=Neon%20Harbor&hidden=1")
+        waitFor { hasDescription("Läuft gerade, 1 Stream") }
+        screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
+        waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
+        screen.onNode(hasTestTag("sessionTitle")).performClick()
+        waitFor { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Der Titel lässt sich gerade nicht öffnen." }
+        waitFor { !has("Jellycloud · Wohnzimmer Apple TV") }
+        assertTrue("die Startseite bleibt", !detailShown())
+    }
+
+    /** Eine Detailseite ist vorn: nur sie hat die Kapsel "Gesehen" ("Informationen" liegt bei Serien unter dem sichtbaren Teil). */
+    private fun detailShown() = hasDescription("Als gesehen markieren") || hasDescription("Als ungesehen markieren")
 
     @After fun aufraeumen() {
         if (mock.isEmpty()) return

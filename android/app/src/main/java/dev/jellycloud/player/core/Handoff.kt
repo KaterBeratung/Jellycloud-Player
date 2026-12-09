@@ -56,7 +56,7 @@ object Handoff {
 
     private val ID = Regex("^[0-9a-zA-Z-]{1,64}$")
     private val TAG_KEY = Regex("^[A-Za-z]{1,20}$")
-    private val ART_FIELDS = listOf("ParentBackdropItemId", "ParentThumbItemId", "ParentThumbImageTag", "SeriesId", "SeriesPrimaryImageTag")
+    private val ART_FIELDS = listOf("ParentBackdropItemId", "ParentThumbItemId", "ParentThumbImageTag", "SeriesId", "SeriesPrimaryImageTag", "SeriesThumbImageTag")
 
     private fun JsonObject.str(k: String, max: Int = 200): String? = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }?.take(max)
     private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it == Math.floor(it) && !it.isInfinite() }?.toInt()
@@ -287,6 +287,31 @@ object Handoff {
         val it = s?.nowPlaying ?: return "" to null
         if (it.type != "Episode" || it.seriesName == null) return it.name.orEmpty() to null
         return it.seriesName to listOf(episodeNumbers(it), it.name.orEmpty()).filter { p -> p.isNotEmpty() }.joinToString(" · ").ifEmpty { null }
+    }
+
+    /**
+     * Wohin ein Tipp auf Bild und Titel eines Eintrags von "Läuft gerade" und "Auf diesem Gerät fortsetzen" fuehrt (Apple 116.3, `SessionTitle`): bei einer
+     * Folge die Seite der Serie, sonst die des Titels selbst; null ohne laufenden Eintrag.
+     */
+    fun titleId(s: Session?): String? {
+        val it = s?.nowPlaying ?: return null
+        val series = it.art?.seriesId
+        return if (it.type == "Episode" && !series.isNullOrEmpty()) series else it.id
+    }
+
+    /** Ein Bild an einem Eintrag: Kennung und Bild-Tag. */
+    data class ImageRef(val itemId: String, val tag: String)
+
+    /**
+     * Das Miniaturbild ("Thumb", Querformat) des Titels fuer "Läuft gerade" und "Auf diesem Gerät fortsetzen" (Apple 116.4, `TitleThumb`): beim Film sein
+     * eigenes, bei einer Folge das der Serie, nie das Standbild der Folge. null: der Titel hat keines (dann das bisherige Bild, `Artwork.thumb`).
+     */
+    fun titleThumb(art: BaseItem?): ImageRef? {
+        if (art == null) return null
+        val parent = if (art.parentThumbItemId != null && art.parentThumbImageTag != null) ImageRef(art.parentThumbItemId, art.parentThumbImageTag) else null
+        if (art.isEpisode) return parent ?: if (art.seriesId != null && art.seriesThumbImageTag != null) ImageRef(art.seriesId, art.seriesThumbImageTag) else null
+        art.imageTags?.thumb?.let { return ImageRef(art.id, it) }
+        return parent
     }
 
     /** "Harbor Lights · S1 · E2" oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */

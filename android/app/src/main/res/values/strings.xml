@@ -111,6 +111,9 @@
     <string name="resume_here">Hier fortsetzen</string>
     <string name="resume_here_paused">Hier fortsetzen · pausiert</string>
     <string name="playing_on_devices">Läuft auf %1$d Geräten</string>
+    <string name="session_open_series">Serie öffnen</string>
+    <string name="session_open_title">Titel öffnen</string>
+    <string name="title_open_failed">Der Titel lässt sich gerade nicht öffnen.</string>
     <string name="paused_on">Pausiert auf %1$s</string>
     <string name="playing_on">Läuft auf %1$s</string>
     <string name="taking_over">Wird übernommen</string>

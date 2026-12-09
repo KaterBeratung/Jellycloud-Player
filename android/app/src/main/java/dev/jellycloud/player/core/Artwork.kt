@@ -42,6 +42,13 @@ class Artwork(private val baseUrl: String) {
         return poster(item, maxWidth)
     }
 
+    /**
+     * Bild fuer "Läuft gerade" und "Auf diesem Gerät fortsetzen" (Apple 116.4, `titleThumbURL`): die Miniaturansicht des Films, bei Folgen die der Serie
+     * (`Handoff.titleThumb`); ohne sie wie bis 1.2.70 (`thumb`: bei Folgen das Standbild, sonst Hintergrund).
+     */
+    fun titleThumb(item: BaseItem, maxWidth: Int = 320): Image? =
+        Handoff.titleThumb(item)?.let { ref -> url(ref.itemId, "Thumb", ref.tag, maxWidth)?.let { Image(it, null) } } ?: thumb(item, maxWidth)
+
     fun backdrop(item: BaseItem, maxWidth: Int = 1280): Image? {
         item.backdropImageTags?.firstOrNull()?.let { tag -> return url(item.id, "Backdrop", tag, maxWidth)?.let { Image(it, item.blurHash("Backdrop", tag)) } }
         val parent = item.parentBackdropItemId

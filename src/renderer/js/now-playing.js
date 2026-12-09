@@ -2,16 +2,17 @@ import { h, icon } from './dom.js';
 import { t } from './i18n.js';
 import { openModal } from './ui.js';
 import { feed, subscribe, controllable, pausedOf, isSending, togglePause } from './sessions-feed.js';
-import { positionOf, streamThumb } from './handoff.js';
+import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from './handoff.js';
 
 /**
  * "Laeuft gerade" (Build 98 der Apple-App, Regeln 19 bis 21): wer gerade was schaut.
  * - Knopf in der Kapsel oben rechts, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und die Startseite
  *   vorne ist (nur dann wird abgefragt, handoff.js). Ohne Zahl und ohne Punkt (Entscheidung des Nutzers bei der Apple-App); die Zahl nennt die
  *   Bezeichnung fuer Bildschirmleser ("Laeuft gerade, 2 Streams"). Nicht auf dem Fernseher (wie Apple TV).
- * - Ein Klick oeffnet ein Blatt: je Stream kleines Bild (bei Folgen das Standbild), "Name · Programm · Geraet", Titel, Folge, "Pausiert", Balken mit
- *   "14:51 / 23:42" (laufende Streams zaehlen jede Sekunde weiter, hoechstens 12 s ueber die gemeldete Stelle). Einem Administrator nennt der Server alle
- *   Konten, sonst nur die eigenen. Pause/Abspielen nur bei eigenen Streams, die sich steuern lassen; fremde nur ansehen. Leer: "Gerade laeuft nichts".
+ * - Ein Klick oeffnet ein Blatt: je Stream kleines Bild (Miniaturansicht des Titels, Apple 116.4), "Name · Programm · Geraet", Titel, Folge, darunter
+ *   "Pausiert", Balken mit "14:51 / 23:42" (laufende Streams zaehlen jede Sekunde weiter, hoechstens 12 s ueber die gemeldete Stelle). Bild und Angaben
+ *   oeffnen den Film bzw. die Serie und schliessen das Blatt (Apple 116.3). Einem Administrator nennt der Server alle Konten, sonst nur die eigenen.
+ *   Pause/Abspielen nur bei eigenen Streams, die sich steuern lassen; fremde nur ansehen. Leer: "Gerade laeuft nichts".
  */
 const Handoff = window.JCHandoff;
 const isTv = () => document.documentElement.dataset.form === 'tv';
@@ -65,14 +66,14 @@ export function openNowPlaying() {
       const time = h('span', { class: 'np-time' });
       const toggle = h('button', { type: 'button', class: 'handoff-toggle np-toggle', hidden: true });
       toggle.addEventListener('click', () => togglePause(r.s));
+      const open = sessionTitleButton(() => r.s, () => dialog.close(), thumb, h('span', { class: 'np-text' }, meta, title, episode));
       const el = h(
         'div',
         { class: 'np-row', role: 'listitem' },
-        thumb,
-        h('div', { class: 'np-text' }, meta, title, episode, h('div', { class: 'np-pos' }, state, h('span', { class: 'handoff-bar' }, fill), time)),
-        toggle
+        h('div', { class: 'np-main' }, open, toggle),
+        h('div', { class: 'np-pos' }, state, h('span', { class: 'handoff-bar' }, fill), time)
       );
-      r = { el, thumb, meta, title, episode, state, fill, time, toggle, s, art: '' };
+      r = { el, open, thumb, meta, title, episode, state, fill, time, toggle, s, art: '' };
       rows.set(s.id, r);
     }
     r.s = s;
@@ -87,6 +88,7 @@ export function openNowPlaying() {
     r.episode.textContent = lines.episode ?? '';
     r.episode.title = lines.episode ?? '';
     r.episode.hidden = !lines.episode;
+    sessionTitleHint(r.open, s);
     const mine = controllable(s);
     r.toggle.hidden = !mine;
     if (mine) {

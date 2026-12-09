@@ -79,6 +79,8 @@ data class BaseItem(
     @SerialName("ParentLogoImageTag") val parentLogoImageTag: String? = null,
     @SerialName("ParentThumbItemId") val parentThumbItemId: String? = null,
     @SerialName("ParentThumbImageTag") val parentThumbImageTag: String? = null,
+    /** Miniaturbild der Serie an einer Folge ("Läuft gerade", Apple 116.4). */
+    @SerialName("SeriesThumbImageTag") val seriesThumbImageTag: String? = null,
     @SerialName("ImageBlurHashes") val imageBlurHashes: Map<String, Map<String, String>>? = null,
     @SerialName("PrimaryImageAspectRatio") val primaryImageAspectRatio: Double? = null,
     @SerialName("UserData") val userData: UserData? = null,

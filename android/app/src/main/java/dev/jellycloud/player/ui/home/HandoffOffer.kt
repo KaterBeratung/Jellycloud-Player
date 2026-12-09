@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +65,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
@@ -105,11 +107,16 @@ import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.TAB_BAR_MAX_WIDTH
 import dev.jellycloud.player.ui.shell.LocalEntry
+import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.Navigator
+import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.HeaderCircle
 import dev.jellycloud.player.ui.shell.HeaderCircleButton
 import dev.jellycloud.player.ui.shell.ProfileButton
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -117,7 +124,8 @@ import kotlinx.coroutines.launch
 // handoff.js und now-playing.js der Windows-App, Regeln 13 bis 21). Laeuft auf einem anderen Geraet desselben Kontos ein Film oder eine Folge, steht
 // unten eine Glaskapsel, so breit wie die Reiterleiste und buendig ueber ihr: Geraet, "Läuft auf …"/"Pausiert auf …", Titel. Ein Druck laesst sie zur
 // Steuerkarte wachsen: je Geraet (hoechstens drei) Bild, Titel, Folge, Geraet, Stelle; Pause/Abspielen steuert das andere Geraet, "Hier fortsetzen"
-// holt die Wiedergabe hierher. Ein Bedienelement ueber dem Inhalt: es schiebt nichts, solange es zu sehen ist bekommt das Ende der Seite Platz.
+// holt die Wiedergabe hierher. Bild und Angaben sind in Karte und Blatt ein Knopf zum Film bzw. zur Serie (Apple 116.3), das Bild ist die
+// Miniaturansicht des Titels (Apple 116.4). Ein Bedienelement ueber dem Inhalt: es schiebt nichts, solange es zu sehen ist bekommt das Ende der Seite Platz.
 // "Laeuft gerade": Knopf links neben dem Profil, nur solange etwas laeuft; ein Blatt mit allen Streams (einem Administrator nennt der Server alle Konten).
 // Fernseher: "Hier fortsetzen" und Pause/Abspielen links an der oberen Leiste (`TvHandoffOffer`, Apple TV), auf der ersten Seite jedes Reiters.
 
@@ -199,14 +207,74 @@ private fun rememberTicker(active: Boolean): Long {
     return now
 }
 
-/** Kleines 16:9-Bild eines laufenden Eintrags (bei Folgen das Standbild); ohne Bild ein ruhiges Feld mit dem Symbol. */
+/**
+ * Kleines 16:9-Bild eines laufenden Eintrags: die Miniaturansicht des Films, bei Folgen die der Serie (Apple 116.4, `Artwork.titleThumb`); ohne sie wie
+ * bis 1.2.70 (bei Folgen das Standbild); ganz ohne Bild ein ruhiges Feld mit dem Titel.
+ */
 @Composable
 private fun StreamThumb(s: Handoff.Session, width: androidx.compose.ui.unit.Dp) {
     val artwork = LocalArtwork.current
     val art = s.nowPlaying?.art
-    val url = remember(art) { art?.let { a -> artwork?.thumb(a, 320)?.url } }
+    val url = remember(art, artwork) { art?.let { a -> artwork?.titleThumb(a, 320)?.url } }
     Box(Modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
         RemoteImage(url, Modifier.fillMaxSize(), placeholderTitle = Handoff.itemLines(s).first)
+    }
+}
+
+/**
+ * Bild und Angaben eines Eintrags als ein Knopf (Apple 116.3, `SessionTitleButton`): ein Tipp oeffnet den Film bzw. die Serie; Pause, "Hier fortsetzen"
+ * und Zuklappen bleiben eigene Knoepfe daneben, Stelle und Zeit stehen darunter. Gedrueckt gibt er nach wie eine Karte (0,98); TalkBack nennt, was er
+ * oeffnet.
+ */
+@Composable
+private fun SessionTitleButton(s: Handoff.Session, onOpen: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val series = s.nowPlaying?.type == "Episode" && !s.nowPlaying.art?.seriesId.isNullOrEmpty()
+    val label = stringResource(if (series) R.string.session_open_series else R.string.session_open_title)
+    Row(
+        modifier.testTag("sessionTitle").pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(12.dp))
+            .clickable(interaction, null, role = Role.Button, onClickLabel = label, onClick = onOpen),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, content = content,
+    )
+}
+
+/**
+ * Oeffnet die Seite des Films bzw. der Serie eines laufenden Eintrags (Apple `AppModel.openTitle`): die Sitzung nennt den Titel nur in Kurzform, darum
+ * fragt die App den Server; einen Titel, den das Konto nicht sehen darf (fremder Stream fuer einen Administrator), oeffnet sie nicht und sagt das. Ein
+ * Oeffnen zur Zeit; wer bis zur Antwort anderswo ist, ein anderes Profil hat oder hier etwas abspielt, bleibt, wo er ist.
+ */
+private class SessionTitleOpening(private val scope: CoroutineScope) {
+    private var job: Job? = null
+
+    fun open(s: Handoff.Session, model: AppModel, nav: Navigator, failed: () -> Unit) {
+        val id = Handoff.titleId(s) ?: return
+        val client = model.client.value ?: return
+        if (PlaybackHost.isActive) return
+        job?.cancel()
+        val tab = nav.tab
+        val depth = nav.stack().size
+        val stale = { nav.tab != tab || nav.stack().size != depth || model.client.value !== client || PlaybackHost.isActive }
+        job = scope.launch {
+            val item = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (stale()) return@launch
+                if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client) else failed()
+                return@launch
+            }
+            if (!stale()) nav.push(Page.Detail(item.id, item.cardTitle))
+        }
+    }
+}
+
+/** Oeffnen ueber die Seite (`LocalEntry`): es ueberdauert das Schliessen des Blatts bzw. das Zuklappen der Karte. */
+@Composable
+private fun rememberSessionTitleOpener(): (Handoff.Session) -> Unit {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
+    val opening = remember(scope) { SessionTitleOpening(scope) }
+    return remember(opening, model, nav, context) {
+        { s -> opening.open(s, model, nav) { Toast.makeText(context, context.getString(R.string.title_open_failed), Toast.LENGTH_LONG).show() } }
     }
 }
 
@@ -322,6 +390,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     // Die Uebernahme lebt so lange wie die Startseite im Stapel (sie gilt weiter, wenn eine Unterseite darueber kommt)
     val actions = rememberHandoffActions(LocalEntry.current?.scope ?: rememberCoroutineScope())
+    val openTitle = rememberSessionTitleOpener()
     LaunchedEffect(visible) { onVisible(visible); if (!visible) open = false }
     // Fuer die Kapsel "Verbunden über …" (AddressNoticeCapsule): auch wenn die Startseite geht, steht diese Kapsel nicht mehr
     LaunchedEffect(visible) { model.handoff.capsuleShown.value = visible }
@@ -370,13 +439,16 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                StreamThumb(s, 96.dp)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Icon(kindIcon(Handoff.deviceKind(s)), null, tint = theme.muted, modifier = Modifier.size(13.dp))
-                                        Text(s.deviceName ?: stringResource(R.string.other_device), style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // Bild und Angaben oeffnen den Film bzw. die Serie (Apple 116.3); die Karte klappt dabei zu
+                                SessionTitleButton(s, { open = false; openTitle(s) }, Modifier.weight(1f)) {
+                                    StreamThumb(s, 96.dp)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(kindIcon(Handoff.deviceKind(s)), null, tint = theme.muted, modifier = Modifier.size(13.dp))
+                                            Text(s.deviceName ?: stringResource(R.string.other_device), style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                                 RemoteToggle(model, s, paused, s.id in sending, !taking, actions::remoteFailed)
@@ -539,7 +611,12 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
     model.handoff.expected.collectAsState().value
     var failure by remember { mutableStateOf<String?>(null) }
     val now = rememberTicker(true)
-    ModalBottomSheet(onDismissRequest = onClose) {
+    val openTitle = rememberSessionTitleOpener()
+    // Ein Tipp auf einen Titel laesst das Blatt nach unten gleiten (wie Wischen), danach ist es zu; die Seite oeffnet sich unabhaengig davon
+    val sheetState = rememberModalBottomSheetState()
+    val sheetScope = rememberCoroutineScope()
+    val dismiss = { sheetScope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) onClose() } }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.now_playing), style = JcType.title2, color = theme.text)
             if (feed.streams.isEmpty()) Text(stringResource(R.string.nothing_playing), style = JcType.body, color = theme.muted)
@@ -547,17 +624,21 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
                 val mine = model.handoff.controllable(s)
                 val paused = if (mine) model.handoff.pausedOf(s, now) else s.isPaused
                 val (title, episode) = Handoff.itemLines(s)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StreamThumb(s, 112.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(listOfNotNull(s.userName, s.client, s.deviceName).joinToString(" · "), style = JcType.caption, color = theme.muted, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        Spacer(Modifier.height(2.dp))
-                        PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Bild und Angaben oeffnen den Film bzw. die Serie und schliessen das Blatt (Apple 116.3); Stelle und Zeit darunter
+                        SessionTitleButton(s, { openTitle(s); dismiss() }, Modifier.weight(1f)) {
+                            StreamThumb(s, 112.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(listOfNotNull(s.userName, s.client, s.deviceName).joinToString(" · "), style = JcType.caption, color = theme.muted, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                        if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = notAccepted(device) }
                     }
-                    if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = notAccepted(device) }
+                    PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
                 }
             }
         }

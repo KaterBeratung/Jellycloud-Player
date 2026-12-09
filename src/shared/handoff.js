@@ -27,7 +27,7 @@
   /** Laufende Streams zaehlen in der Anzeige hoechstens so weit ueber die gemeldete Stelle hinaus (Regel 21). */
   const DRIFT_MAX_MS = 12000;
   /** Bildfelder eines Eintrags fuer das kleine Bild (Jellyfin-Namen, wie api.js landscapeOf sie liest). */
-  const ART_FIELDS = ['Type', 'ImageTags', 'BackdropImageTags', 'ParentBackdropItemId', 'ParentBackdropImageTags', 'ParentThumbItemId', 'ParentThumbImageTag', 'SeriesId', 'SeriesPrimaryImageTag'];
+  const ART_FIELDS = ['Type', 'ImageTags', 'BackdropImageTags', 'ParentBackdropItemId', 'ParentBackdropImageTags', 'ParentThumbItemId', 'ParentThumbImageTag', 'SeriesId', 'SeriesPrimaryImageTag', 'SeriesThumbImageTag'];
 
   /** Nur Kennungen und Bildkennungen (kurze Texte) aus den Bildfeldern; alles andere faellt weg. */
   function artOf(it) {
@@ -285,6 +285,29 @@
 
   // ---------- Anzeige ----------
 
+  /**
+   * Wohin ein Klick auf Bild und Titel eines Eintrags von "Laeuft gerade" und "Auf diesem Geraet fortsetzen" fuehrt (Apple 116.3, `SessionTitle`): bei einer
+   * Folge die Seite der Serie, sonst die des Titels selbst; null ohne laufenden Eintrag.
+   */
+  function titleId(s) {
+    const it = s && s.nowPlaying;
+    if (!it || !it.id) return null;
+    const series = it.art && it.art.SeriesId;
+    return it.type === 'Episode' && series ? series : it.id;
+  }
+
+  /**
+   * Das Miniaturbild ("Thumb", Querformat) des Titels fuer "Laeuft gerade" und "Auf diesem Geraet fortsetzen" (Apple 116.4, `TitleThumb`): beim Film sein
+   * eigenes, bei einer Folge das der Serie, nie das Standbild der Folge. null: der Titel hat keines (dann das bisherige Bild). art: Bildfelder (artOf).
+   */
+  function titleThumb(art) {
+    if (!art) return null;
+    const parent = art.ParentThumbItemId && art.ParentThumbImageTag ? { itemId: art.ParentThumbItemId, tag: art.ParentThumbImageTag } : null;
+    if (art.Type === 'Episode') return parent || (art.SeriesId && art.SeriesThumbImageTag ? { itemId: art.SeriesId, tag: art.SeriesThumbImageTag } : null);
+    if (art.Id && art.ImageTags && art.ImageTags.Thumb) return { itemId: art.Id, tag: art.ImageTags.Thumb };
+    return parent;
+  }
+
   /** "Harbor Lights · S1 · E2" oder der Filmtitel; ohne Wiedergabe der Name des Geraets. */
   function titleLine(s) {
     const it = s && s.nowPlaying;
@@ -337,6 +360,8 @@
     takeoverStep,
     takeOver,
     titleLine,
+    titleId,
+    titleThumb,
     deviceKind
   };
 });
