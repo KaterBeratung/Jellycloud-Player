@@ -89,6 +89,27 @@ fun Modifier.cardFocusList(list: CardFocusList?, ids: List<Any>): Modifier = if 
         .focusGroup()
 }
 
+/**
+ * Fernseher: ein Knopf ausserhalb der Karten, den sich die Seite merkt wie eine Karte (`FocusMemory`; Knoepfe im Bildkopf der Startseite): kehrt man
+ * auf die Seite zurueck, liegt der Fokus wieder auf ihm (Apple: das System merkt sich den Fokus jeder Seite), nicht auf der Karte, die ihn davor hatte.
+ * `key` ist auf der Seite eindeutig und keinem Titel einer Karte gleich.
+ */
+fun Modifier.focusMemorySlot(key: String): Modifier = composed {
+    val memory = LocalFocusMemory.current ?: return@composed Modifier
+    val requester = remember { FocusRequester() }
+    DisposableEffect(memory, key) {
+        memory.requesters[key] = requester
+        onDispose { if (memory.requesters[key] === requester) memory.requesters.remove(key) }
+    }
+    Modifier.focusRequester(requester).onFocusChanged {
+        if (it.isFocused) {
+            memory.focused = key
+            memory.wantsPrimary = false
+            if (memory.list?.hasFocus != true) memory.list = null
+        }
+    }
+}
+
 /** Eine Karte der Liste (`key` wie in `ids`, `index` ihr Platz): meldet ihren Fokus der Liste und der Seite und nimmt ihn auf Bitte der Liste. */
 fun Modifier.cardFocusSlot(list: CardFocusList?, key: Any, index: Int): Modifier = if (list == null) this else composed {
     val requester = remember { FocusRequester() }

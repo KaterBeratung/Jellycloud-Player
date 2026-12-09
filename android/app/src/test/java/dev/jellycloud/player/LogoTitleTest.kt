@@ -130,12 +130,15 @@ class LogoTitleTest {
         }
     }
 
-    /** Fernseher: der Kopfbereich der Startseite zeigt beim Start die erste Folie des Banners ("Aurora Protocol"); vorher stand dort eine Luecke. */
+    /**
+     * Fernseher: der Bildkopf der Startseite zeigt beim Start die erste Folie ("Aurora Protocol"), ohne Logo mit ihrem Namen; bis 1.2.74 der
+     * Kopfbereich, in dem anfangs eine Luecke stand.
+     */
     @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
     fun fernseherKopfbereichMitNamen() {
         signIn()
         waitText("Neu in")
-        screen.waitUntil(20_000) { exists(titleText and hasAnyAncestor(hasTestTag("tvSpotlight"))) }
+        screen.waitUntil(20_000) { exists(titleText and hasAnyAncestor(hasTestTag("tvHero"))) }
         screen.waitForIdle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start-name.png")
     }

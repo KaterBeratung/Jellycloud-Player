@@ -68,6 +68,7 @@
     <string name="home_empty">Nothing here yet</string>
     <string name="home_empty_message">As soon as there’s something in your library, it appears here.</string>
     <string name="details">Details</string>
+    <string name="next_title">Next title</string>
     <string name="resume">Resume</string>
     <string name="play">Play</string>
     <string name="favorite_remove">Remove from favorites</string>

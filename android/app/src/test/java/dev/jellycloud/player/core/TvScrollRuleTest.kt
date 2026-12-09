@@ -35,4 +35,24 @@ class TvScrollRuleTest {
     @Test fun randHoechstensDieHaelfte() {
         assertEquals(0f, TvScrollRule.distance(0f, 10f, 10f, 100f), 0.01f)
     }
+
+    /**
+     * Startseite mit Bildkopf (Plan-Apple-B118 TV2, Apple `HomeView+TV`): Bildkopf 1080 - 196 hoch, die Reihen stehen mit dem Fokus 180 unter dem oberen
+     * Rand. Im Bildkopf an den Anfang, in die Reihen mindestens bis dorthin, in ihnen wie jede Seite.
+     */
+    @Test fun startseiteMitBildkopf() {
+        val hero = page - 196f
+        val inset = 180f
+        fun home(offset: Float, size: Float, scroll: Float) = TvScrollRule.home(offset, size, page, scroll, hero, inset)
+        assertEquals("Knopf im Bildkopf, Seite am Anfang", 0f, home(700f, 80f, 0f), 0.01f)
+        assertEquals("aus den Reihen zurueck in den Bildkopf: ganz an den Anfang", -2000f, home(700f - 2000f, 80f, 2000f), 0.01f)
+        // Erste Reihe: Karte 60 unter ihrem Anfang. Das Sechstel allein rollte nur 344 weit, die Reihen stuenden dann tiefer als am Fokusrand
+        assertEquals("in die Reihen: der Anfang der Reihen 180 unter dem Rand", hero - inset, home(hero + 60f, 300f, 0f), 0.01f)
+        val anchor = hero - inset
+        assertEquals("naechste Reihe: wie jede Seite", 40f, home(hero + 400f + 60f - anchor, 300f, anchor), 0.01f)
+        assertEquals("zurueck in die erste Reihe: steht schon", 0f, home(hero + 60f - (anchor + 40f), 300f, anchor + 40f), 0.01f)
+        assertEquals("weiter unten zurueck: wie jede Seite", -236f, home(hero + 60f - 1000f, 300f, 1000f), 0.01f)
+        assertEquals("halb hinaufgerollt: weiter bis zum Anfang der Reihen", anchor - 300f, home(hero + 60f - 300f, 300f, 300f), 0.01f)
+        assertEquals("ohne Bildkopf wie jede Seite", TvScrollRule.distance(600f, 400f, page, edge), TvScrollRule.home(600f, 400f, page, 0f, 0f, inset), 0.01f)
+    }
 }

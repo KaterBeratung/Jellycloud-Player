@@ -74,6 +74,7 @@
     <string name="home_empty">Noch nichts da</string>
     <string name="home_empty_message">Sobald es in deiner Mediathek etwas gibt, erscheint es hier.</string>
     <string name="details">Details</string>
+    <string name="next_title">Nächster Titel</string>
     <string name="resume">Fortsetzen</string>
     <string name="play">Abspielen</string>
     <string name="favorite_remove">Favorit entfernen</string>

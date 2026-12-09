@@ -282,6 +282,8 @@ class TvFocusTest {
      */
     @Test fun reihenMerkenSichDieKarte() {
         signIn()
+        // Aus der Leiste in den Bildkopf (seit 1.2.75), von dort in die erste Reihe
+        key(Key.DirectionDown)
         key(Key.DirectionDown)
         settle(600)
         val first = focusedRow()

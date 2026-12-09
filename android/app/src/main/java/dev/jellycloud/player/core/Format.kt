@@ -15,14 +15,18 @@ object Format {
         val left: String,
         /** Folge einer Serie: `%1$s` "S1 E3", `%2$s` die Stelle. */
         val playEpisode: String, val resumeEpisode: String,
+        /** Ohne Stelle (Bildkopf des Fernsehers): "Fortsetzen", "S1 E3 Fortsetzen". */
+        val resume: String, val resumeEpisodeShort: String,
     )
 
     private val DE = Words("Std.", "Min.", "Staffel", "Staffeln", "Staffel", "Staffeln",
         mapOf("Movie" to "Film", "Series" to "Serie", "Episode" to "Folge", "Season" to "Staffel", "BoxSet" to "Kollektion"),
-        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s", "%1\$s Abspielen", "%1\$s Fortsetzen ab %2\$s")
+        "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s", "%1\$s Abspielen", "%1\$s Fortsetzen ab %2\$s",
+        "Fortsetzen", "%1\$s Fortsetzen")
     private val EN = Words("h", "min", "Season", "Seasons", "season", "seasons",
         mapOf("Movie" to "Movie", "Series" to "TV show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
-        "Play", "Resume from", "Play: ", "Resume: ", "%s left", "Play %1\$s", "Resume %1\$s from %2\$s")
+        "Play", "Resume from", "Play: ", "Resume: ", "%s left", "Play %1\$s", "Resume %1\$s from %2\$s",
+        "Resume", "Resume %1\$s")
 
     private fun words(lang: String?) = if (UiLanguage.english(lang)) EN else DE
 
@@ -97,6 +101,19 @@ object Format {
         // Ein ganzer Satz je Fall (Apple Build 104.1): "S1 E1 Abspielen" heisst "Play S1 E1", nicht "S1 E1 Play"
         val episode = "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1}"
         return if (resume != null) w.resumeEpisode.format(episode, clock(resume)) else w.playEpisode.format(episode)
+    }
+
+    /**
+     * "Abspielen" im Bildkopf der Startseite auf dem Fernseher (Apple `TVHomeHero.playTitle`): "Fortsetzen", wenn an der Stelle weitergespielt wird,
+     * sonst "Abspielen", ohne die Stelle. Bei einer Serie mit der Folge, die startet (`seriesTarget`, "S1 E2 Fortsetzen"); ist sie noch nicht bekannt,
+     * "Abspielen".
+     */
+    fun heroPlayLabel(item: BaseItem, seriesTarget: BaseItem?, lang: String? = null): String {
+        val w = words(lang)
+        if (!item.isSeries) return if (item.resumeSeconds != null) w.resume else w.play
+        val target = seriesTarget ?: return w.play
+        val episode = "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1}"
+        return if (target.resumeSeconds != null) w.resumeEpisodeShort.format(episode) else w.playEpisode.format(episode)
     }
 
     /**

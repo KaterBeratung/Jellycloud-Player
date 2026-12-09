@@ -10,18 +10,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -31,10 +27,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
 import dev.jellycloud.player.core.Artwork
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 // Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`) und das Bild oben rechts, das nach links und unten
-// in die Seite auslaeuft (noch aus Plan 8 T2; der grosse Bildkopf wie Apple TV folgt mit TV2).
+// in die Seite auslaeuft (noch aus Plan 8 T2 fuer Detailseiten; die Startseite hat seit 1.2.75 den grossen Bildkopf wie Apple TV, `TvHome`).
 
 @OptIn(ExperimentalFoundationApi::class)
 object TvScroll {
@@ -49,11 +44,6 @@ object TvScroll {
      * 30 %, den Android auf Fernsehern sonst fuer jede Liste nimmt.
      */
     val Page: BringIntoViewSpec = edge { it / 6f }
-
-    /** Startseite (bis TV2): scrollt nicht selbst zum Fokus, die Reihe mit dem Fokus rueckt ganz nach oben (`snapRow`). */
-    val Manual: BringIntoViewSpec = object : BringIntoViewSpec {
-        override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
-    }
 }
 
 /**
@@ -68,15 +58,6 @@ fun TvRowScroll(content: @Composable () -> Unit) {
     val margin = with(LocalDensity.current) { layout.pad.toPx() }
     val spec = remember(margin) { TvScroll.edge { margin } }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
-}
-
-/** Bekommt etwas in Eintrag `index` von `list` den Fokus, rueckt der Eintrag an den oberen Rand der Liste (mit `TvScroll.Manual`; Startseite bis TV2). */
-fun Modifier.snapRow(list: LazyListState, index: Int): Modifier = composed {
-    val scope = rememberCoroutineScope()
-    val reduced = LocalMotionReduced.current
-    onFocusChanged {
-        if (it.hasFocus) scope.launch { if (reduced) list.scrollToItem(index) else list.animateScrollToItem(index) }
-    }
 }
 
 /**

@@ -83,6 +83,12 @@ class TvTest {
         screen.mainClock.advanceTimeBy(ms)
         screen.waitForIdle()
     }
+    /** Laesst die Uhr der Oberflaeche `ms` weiterlaufen, ohne so lange zu warten (Wartezeiten in Effekten), dazu die Uebergaenge. */
+    private fun idle(ms: Long) {
+        screen.mainClock.advanceTimeBy(ms)
+        screen.waitForIdle()
+        settle(700)
+    }
     private fun key(k: Key) {
         screen.onRoot().performKeyInput { pressKey(k) }
         settle(300)
@@ -102,37 +108,109 @@ class TvTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        // Startseite steht: der Kopfbereich zeigt die erste Folie des Banners ("Neu in ...")
+        // Startseite steht: der Bildkopf zeigt die erste Folie ("Neu in ...")
         waitText("Neu in")
         settle(1200)
     }
-    private fun spotlight(): String = screen.onAllNodes(hasTestTag("tvSpotlight"), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let { node ->
-        screen.onAllNodes(hasAnyAncestor(hasTestTag("tvSpotlight")) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+    /** Die Texte im Bildkopf der Startseite (Titel, Angaben, Beschreibung, Reihe), mit " | " verbunden. */
+    private fun hero(): String =
+        screen.onAllNodes(hasAnyAncestor(hasTestTag("tvHero")) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { t -> t.text } }.joinToString(" | ")
-    }.orEmpty()
+    private fun focusInHero(): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvHero"))).fetchSemanticsNodes().isNotEmpty()
+    private fun heroBounds() = screen.onNode(hasTestTag("tvHero")).fetchSemanticsNode().boundsInRoot
+    /** Obere Kante der ersten Reihe der Startseite (sichtbar; ganz verdeckte Reihen haben keine Groesse). */
+    private fun firstRowTop(): Float = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("Reihe") {
+        it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("homeRow-")
+    }).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.height > 0f }.minOf { it.top }
 
     /**
-     * Plan 8 T2, Startseite: Kopfbereich zum Titel mit dem Fokus (ohne Fokus in den Reihen die Folie des Banners), die Reihe mit dem Fokus rueckt
-     * nach oben. Detailseite einer Serie: Abspielen mit dem Fokus, Staffeln als Reiter, Folgen als Querformat-Karten. Bilder tv-start-reihe*, tv-serie*.
+     * Plan-Apple-B118 TV2, Startseite wie Apple TV: das Bild fuellt den Bildschirm, unten links Titel, Angaben und die Knoepfe Abspielen, Gesehen,
+     * Details, "Naechster Titel"; die erste Reihe schaut unten hervor. Nach unten aus der Leiste auf "Abspielen", nach rechts bis "Naechster Titel"
+     * (weiter nach rechts bleibt er dort), der schaltet die Folie weiter. Nach unten in die Reihen: die Seite rollt hinauf, die Reihen beginnen am
+     * Fokusrand (90 von 540 dp). Nach oben aus der ersten Reihe und Zurueck aus den Reihen in den Bildkopf, Zurueck aus ihm in die Leiste. Details
+     * oeffnet die Detailseite, Zurueck kehrt auf Details zurueck. Danach die Detailseite einer Serie: Abspielen mit dem Fokus, Staffeln als Reiter,
+     * Folgen als Querformat-Karten. Bilder tv-start-bildkopf*, tv-start-reihe*, tv-serie*.
      */
     @Test fun startseiteUndSerie() {
         signIn()
-        val idle = spotlight()
-        assertTrue("Kopfbereich zeigt das Banner: '$idle'", idle.contains("Neu in"))
+        val d = density()
+        val height = screen.onRoot().fetchSemanticsNode().boundsInRoot.height
+        val idle = hero()
+        assertTrue("Bildkopf zeigt die Folie: '$idle'", idle.contains("Neu in"))
+        val top = heroBounds()
+        assertTrue("Bildkopf vom oberen Rand bis 98 dp ueber dem unteren: $top / $height", abs(top.top) <= d && abs(top.bottom - (height - 98 * d)) <= 2 * d)
+        // Die Reihe beginnt 12 dp unter ihrem Platz (Abstand ueber der Ueberschrift)
+        assertTrue("Erste Reihe schaut unten hervor: ${firstRowTop()} / $height", abs(firstRowTop() - (top.bottom + 12 * d)) <= 2 * d)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start-bildkopf.png")
+        // Mit dem Fokus in der Leiste blaettert der Bildkopf nach 8 s von selbst weiter
+        idle(9_000)
+        assertTrue("Von selbst weitergeblaettert: '${hero()}' nach '$idle'", hero().let { it.contains("Neu in") && it != idle })
+
+        // Aus der Leiste nach unten: auf "Abspielen" (bzw. "Fortsetzen"), den weissen Hauptknopf
+        key(Key.DirectionDown)
+        assertTrue("Fokus auf Abspielen im Bildkopf: '${focusedLabel()}'",
+            focusInHero() && focusedLabel().let { it.contains("bspielen") || it.contains("ortsetzen") })
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start-bildkopf-fokus.png")
+        // Nach rechts durch die Knoepfe; am letzten bleibt der Fokus (er springt nicht schraeg in die Reihe)
+        key(Key.DirectionRight)
+        assertTrue("Gesehen: '${focusedLabel()}'", focusedLabel().contains("gesehen markieren"))
+        key(Key.DirectionRight)
+        assertEquals("Details", focusedLabel())
+        key(Key.DirectionRight)
+        assertEquals("Nächster Titel", focusedLabel())
+        key(Key.DirectionRight)
+        assertEquals("Am Ende bleibt der Fokus", "Nächster Titel", focusedLabel())
+        // Mit dem Fokus im Bildkopf blaettert er nicht von selbst weiter: nur der Knopf wechselt den Titel
+        val before = hero()
+        idle(9_000)
+        assertEquals("Kein Weiterblaettern mit dem Fokus im Bildkopf", before, hero())
+        key(Key.DirectionCenter)
+        settle(900)
+        val next = hero()
+        assertTrue("Naechster Titel: '$next' nach '$before'", next.isNotEmpty() && next != before && focusedLabel() == "Nächster Titel")
+
+        // Details oeffnet die Detailseite des gezeigten Titels; Zurueck: wieder auf Details
+        key(Key.DirectionLeft)
+        assertEquals("Details", focusedLabel())
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(20_000) { !focusInHero() && focusedLabel().isNotEmpty() }
+        settle(800)
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        assertEquals("Zurueck von der Detailseite auf Details", "Details", focusedLabel())
+        assertEquals("Derselbe Titel im Bildkopf", next, hero())
+
+        // Nach unten in die erste Reihe: die Seite rollt hinauf, die Reihen beginnen am Fokusrand; der Bildkopf ist ausgeblendet
         key(Key.DirectionDown)
         settle(700)
         val card = focusedLabel()
-        assertTrue("Fokus in der ersten Reihe: '$card'", card.isNotEmpty() && !card.startsWith("Start"))
-        val first = spotlight()
-        assertTrue("Kopfbereich zeigt den Titel mit dem Fokus: '$first'", first.isNotEmpty() && first != idle)
+        assertTrue("Fokus in der ersten Reihe: '$card'", card.isNotEmpty() && !focusInHero())
+        assertTrue("Reihen am Fokusrand: ${firstRowTop() / d} dp", abs(firstRowTop() - (90 + 12) * d) <= 4 * d)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start-reihe.png")
         key(Key.DirectionDown)
         settle(900)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-start-reihe2.png")
-
-        // Zur Serie: nach oben in die Leiste, Reiter "Serien", in das Raster, Auswaehlen
-        repeat(3) { key(Key.DirectionUp) }
+        // Zwei Reihen hinauf: aus der ersten nach oben in den Bildkopf (nicht in die Leiste, die naeher laege), die Seite steht wieder oben
+        key(Key.DirectionUp)
+        key(Key.DirectionUp)
+        settle(700)
+        assertTrue("Nach oben aus der ersten Reihe in den Bildkopf: '${focusedLabel()}'", focusInHero() && !focusInBar())
+        assertTrue("Bildkopf wieder oben: ${heroBounds()}", abs(heroBounds().top) <= d)
+        // Zurueck aus einer tiefen Reihe: in den Bildkopf; Zurueck aus ihm: in die Leiste
+        key(Key.DirectionDown)
+        key(Key.DirectionDown)
+        settle(700)
+        assertTrue("In der zweiten Reihe: '${focusedLabel()}'", !focusInHero() && !focusInBar())
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        assertTrue("Zurueck in den Bildkopf: '${focusedLabel()}'", focusInHero())
+        assertTrue("Bildkopf wieder oben: ${heroBounds()}", abs(heroBounds().top) <= d)
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(600)
         screen.waitUntil(5_000) { focusedLabel().startsWith("Start") }
+
+        // Zur Serie: Reiter "Serien", in das Raster, Auswaehlen
         key(Key.DirectionRight)
         key(Key.DirectionRight)
         assertTrue("Fokus auf Serien: '${focusedLabel()}'", focusedLabel().startsWith("Serien"))

@@ -213,8 +213,8 @@ fun HomePage() {
     // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
     Box(Modifier.fillMaxSize()) {
-        // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage. Der Fernseher hat kein Banner (sein
-        // Kopfbereich zeigt das Bild oben rechts): dort reichen beide Scheine so weit wie auf jeder Seite
+        // Ambient Glow: oben hinter dem Banner (zeigt sich ohne Banner), unten nur bis unter das Banner in Ruhelage. Fernseher: beide Scheine so weit wie
+        // auf jeder Seite; das Bild des Bildkopfs deckt sie bis auf seinen unteren Rand und weicht ihnen, sobald der Fokus in den Reihen ist (`TvHome`)
         dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = if (layout.isTV) null else
             dev.jellycloud.player.core.Glow.homeReach(screenHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null,
                 dev.jellycloud.player.design.glowReachLimit()).dp)
@@ -231,8 +231,8 @@ fun HomePage() {
                         else PageState.Empty(stringResource(R.string.home_empty), JcIcons.Film, stringResource(R.string.home_empty_message)),
                         Modifier.fillMaxSize(),
                     )
-                    // Fernseher: Kopfbereich zum Titel mit dem Fokus statt des Banners, Reihen darunter (kein Ziehen zum Aktualisieren)
-                    layout.isTV -> TvHome(store, list)
+                    // Fernseher: Bildkopf ueber den ganzen Bildschirm wie Apple TV, Reihen darunter (kein Ziehen zum Aktualisieren)
+                    layout.isTV -> TvHome(store)
                     else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
                         LazyColumn(Modifier.fillMaxSize(), state = list) {
                             item("hero") {
@@ -300,23 +300,19 @@ private fun HeaderAbove(overlap: Boolean, body: @Composable () -> Unit, veil: @C
 private val BAR_FADE = 16.dp
 
 /**
- * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher (`spotlight`): der Titel ist nur
- * Ueberschrift (die Bibliotheken sind Reiter der Leiste), die Karte mit dem Fokus steht auf 30 % der Breite und zeigt sich im Kopfbereich.
+ * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher: der Titel ist nur Ueberschrift (die
+ * Bibliotheken sind Reiter der Leiste), die Reihe rollt nur so weit, dass die Karte mit dem Fokus den Seitenrand frei laesst.
  */
 @Composable
-internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spotlight: SpotlightState? = null) {
+internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
     val model = LocalAppModel.current
-    val artwork = LocalArtwork.current
     val prefs by model.prefs.collectAsState()
     val scope = rememberCoroutineScope()
     val opening = remember { dev.jellycloud.player.ui.seerr.SeerrOpening(scope) }
     val open = { item: BaseItem -> nav.push(Page.Detail(item.id, item.cardTitle)) }
-    val tv = spotlight != null
-    // Kopfbereich der Startseite auf dem Fernseher: ohne Namen der Reihe, die steht mit ihrem Titel direkt darunter
-    fun spot(make: () -> Spotlight): Modifier =
-        if (spotlight == null) Modifier else Modifier.onFocusChanged { if (it.hasFocus) spotlight.focused = make() }
+    val tv = layout.isTV
     // Fernseher: verschwindet die Karte mit dem Fokus (Menue der Karte, neu geladene Reihe), bekommt ihn die an ihrem Platz (Apple 115.6)
     val cards = if (tv) retained("cards-" + row.id) { CardFocusList() } else null
     Column(modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 18.dp).testTag("homeRow-" + row.id), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -345,14 +341,14 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalAlignment = Alignment.Top) {
                 when (row.style) {
                     HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> "$c|${it.key}" }) { i, r ->
-                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).cardFocusSlot(cards, r.key, i).then(spot { Spotlight.of(r, null) })) {
+                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).cardFocusSlot(cards, r.key, i)) {
                             opening.open(r, model, nav)
                         }
                     }
                     HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> "$c|${it.first.id}" }) { i, (req, media) ->
                         val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
                         PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image,
-                            Modifier.appearRise(i).cardFocusSlot(cards, req.id, i).then(if (media != null) spot { Spotlight.of(media, null) } else Modifier),
+                            Modifier.appearRise(i).cardFocusSlot(cards, req.id, i),
                             tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
                             onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
                     }
@@ -365,14 +361,14 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, spot
                             // (Apple: "das Plakat der Karte davor, die ueber ihm liegt"), nicht darauf
                             Box(Modifier.zIndex(-i.toFloat())) {
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).cardFocusSlot(cards, item.id, i).then(spot { Spotlight.of(item, null, artwork) }),
+                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).cardFocusSlot(cards, item.id, i),
                                         onLongClick = long) { open(item) }
                                 }
                             }
                         }
                     }
                     else -> itemsIndexed(row.items, key = { _, it -> "$c|${it.id}" }) { i, item ->
-                        val m = Modifier.appearRise(i).cardFocusSlot(cards, item.id, i).then(spot { Spotlight.of(item, null, artwork) })
+                        val m = Modifier.appearRise(i).cardFocusSlot(cards, item.id, i)
                         when (row.style) {
                             HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
                             else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }

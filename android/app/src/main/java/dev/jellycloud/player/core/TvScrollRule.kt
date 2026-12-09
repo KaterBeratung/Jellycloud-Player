@@ -26,4 +26,17 @@ object TvScrollRule {
             else -> 0f
         }
     }
+
+    /**
+     * Startseite mit Bildkopf (Apple TV `HomeView+TV`, Plan-Apple-B118 TV2): liegt das Element im Bildkopf (`hero` hoch, oben auf der Seite), rollt die
+     * Seite an ihren Anfang; liegt es in den Reihen, wie `distance` mit einem Sechstel der Hoehe, aber mindestens so weit, dass der Anfang der Reihen
+     * `inset` unter dem oberen Rand steht (Apple: 180 von 1080 Punkten, der Fokusrand des Systems; daran sind sich Seite und Fokus einig, nach oben
+     * fuehrt das Sechstel nie ueber diesen Anfang hinaus). `scroll`: wie weit die Seite gerade gerollt ist. Ohne Bildkopf (`hero` 0) wie jede Seite.
+     */
+    fun home(offset: Float, size: Float, container: Float, scroll: Float, hero: Float, inset: Float): Float {
+        val rule = distance(offset, size, container, container / 6f)
+        if (hero <= 0f) return rule
+        if (offset + scroll < hero) return -scroll
+        return maxOf(rule, hero - inset - scroll)
+    }
 }

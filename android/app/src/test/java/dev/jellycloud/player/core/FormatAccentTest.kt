@@ -90,6 +90,23 @@ class FormatAccentTest {
         assertEquals("Play", Format.playLabel(null, movie, "en"))
     }
 
+    /** Bildkopf der Startseite auf dem Fernseher (Apple `TVHomeHero.playTitle`, Plan-Apple-B118 TV2): ohne die Stelle, bei Serien mit der Folge. */
+    @Test fun abspielenImBildkopf() {
+        fun at(sec: Long) = UserData(playbackPositionTicks = sec * 10_000_000)
+        val movie = BaseItem(id = "m", type = "Movie", name = "Film")
+        val series = BaseItem(id = "s", type = "Series", name = "Serie")
+        val ep = BaseItem(id = "e", type = "Episode", name = "Folge", parentIndexNumber = 2, indexNumber = 5)
+        assertEquals("Abspielen", Format.heroPlayLabel(movie, null))
+        assertEquals("Fortsetzen", Format.heroPlayLabel(movie.copy(userData = at(760)), null))
+        assertEquals("Fortsetzen", Format.heroPlayLabel(ep.copy(userData = at(60)), null))
+        assertEquals("Folge der Serie noch unbekannt", "Abspielen", Format.heroPlayLabel(series, null))
+        assertEquals("S2 E5 Abspielen", Format.heroPlayLabel(series, ep))
+        assertEquals("S2 E5 Fortsetzen", Format.heroPlayLabel(series, ep.copy(userData = at(760))))
+        assertEquals("Resume", Format.heroPlayLabel(movie.copy(userData = at(760)), null, "en"))
+        assertEquals("Resume S2 E5", Format.heroPlayLabel(series, ep.copy(userData = at(760)), "en"))
+        assertEquals("Play S2 E5", Format.heroPlayLabel(series, ep, "en"))
+    }
+
     @Test fun artEinesEintrags() {
         assertEquals(listOf("Film", "Serie", "Folge", "Staffel", "Kollektion", "Film"),
             listOf("Movie", "Series", "Episode", "Season", "BoxSet", "Video").map { Format.kindName(it) })

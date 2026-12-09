@@ -60,7 +60,7 @@ fun PrimaryButton(
     icon: ImageVector? = null,
 ) {
     if (LocalLayout.current.isTV) {
-        TvButton(text, icon, onClick, modifier.primaryFocus(enabled && !busy), enabled && !busy, busy, danger = false)
+        TvButton(text, icon, onClick, modifier.primaryFocus(enabled && !busy), enabled && !busy, busy, danger = false, primary = true)
         return
     }
     val interaction = remember { MutableInteractionSource() }
@@ -153,15 +153,22 @@ fun TvChoiceButton(label: String, value: String, onClick: () -> Unit, modifier: 
     }
 }
 
-/** Knopf auf dem Fernseher: Kapsel mit 10 % Weiss, mit dem Fokus weiss; `danger` in Rot (mit dem Fokus rot gefuellt). */
+/**
+ * Knopf auf dem Fernseher: Kapsel mit 10 % Weiss, mit dem Fokus weiss; `danger` in Rot (mit dem Fokus rot gefuellt). `primary`: der Hauptknopf ist
+ * immer weiss mit dunkler Schrift wie "Abspielen" der TV-App von Apple (Apple TV `PrimaryButtonStyle`, Plan-Apple-B118 TV2); den Fokus zeigt er durch
+ * Groesse und Schatten (`PrimaryLift`: 1,08).
+ */
 @Composable
-private fun TvButton(text: String, icon: ImageVector?, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, busy: Boolean, danger: Boolean) {
+private fun TvButton(
+    text: String, icon: ImageVector?, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, busy: Boolean, danger: Boolean, primary: Boolean = false,
+) {
     val theme = LocalTheme.current
     val scheme = MaterialTheme.colorScheme
     TvSurface(
-        onClick, modifier.heightIn(min = TvButtonHeight), enabled, CircleShape, TvFocus.BUTTON,
-        container = TvFill, content = if (danger) scheme.error else theme.text,
+        onClick, modifier.heightIn(min = TvButtonHeight), enabled, CircleShape, if (primary) TvFocus.PRIMARY else TvFocus.BUTTON,
+        container = when { primary -> Color.White; else -> TvFill }, content = when { primary -> TvInk; danger -> scheme.error; else -> theme.text },
         focusContainer = if (danger) scheme.error else Color.White, focusContent = if (danger) scheme.onError else TvInk,
+        lift = primary,
     ) { ink ->
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp)

@@ -67,8 +67,8 @@ class GlowEdgeTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        // Startseite geladen: das Banner steht (seit 1.2.46 ohne "Neu in ..."), auf dem Fernseher der Kopfbereich
-        screen.waitUntil(20_000) { screen.onAllNodes(hasTestTag("heroSlide") or hasTestTag("tvSpotlight")).fetchSemanticsNodes().isNotEmpty() }
+        // Startseite geladen: das Banner steht (seit 1.2.46 ohne "Neu in ..."), auf dem Fernseher der Bildkopf
+        screen.waitUntil(20_000) { screen.onAllNodes(hasTestTag("heroSlide") or hasTestTag("tvHero")).fetchSemanticsNodes().isNotEmpty() }
         settle(1200)
     }
 
@@ -113,11 +113,23 @@ class GlowEdgeTest {
         assertTrue("Schein in der obersten Zeile ohne Banner ($top)", top > 60)
     }
 
-    /** Fernseher: Startseite (keine Flaeche unter der Leiste, unten so weit wie oben), dann Filme (Flaeche mit dem Schein der Seite). */
+    /**
+     * Fernseher: Startseite (keine Flaeche unter der Leiste, unten so weit wie oben), dann Filme (Flaeche mit dem Schein der Seite). Seit 1.2.75 deckt
+     * das Bild des Bildkopfs den Schein bis auf seinen unteren Rand (dort laeuft es aus); mit dem Fokus in den Reihen weicht es ihm.
+     */
     @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
     fun fernseherVonGanzObenUndUnten() {
         signIn()
+        val hero = shot("glow-tv-bildkopf")
+        // Aus der Leiste in den Bildkopf, von dort in die Reihen
+        repeat(2) {
+            screen.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            settle(600)
+        }
+        settle()
         val home = shot("glow-tv-start")
+        val heroLow = hero.lit(4, hero.height - 3, page = home)
+        assertTrue("Bildkopf: Schein am unteren Rand, unter dem auslaufenden Bild ($heroLow)", heroLow > 30)
         val dp = home.width / 960f
         val homeTop = home.lit(home.width / 2, 2)
         assertTrue("Startseite: Schein in der obersten Zeile ($homeTop)", homeTop > 60)
@@ -125,6 +137,11 @@ class GlowEdgeTest {
         val homeLow = home.lit(4, home.height - (120 * dp).toInt())
         assertTrue("Startseite: Schein von unten reicht hoch genug ($homeLow)", homeLow > 15)
 
+        // Zurueck in die Leiste (aus der ersten Reihe in den Bildkopf, aus ihm in die Leiste), dann der Reiter Filme
+        repeat(2) {
+            screen.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+            settle(600)
+        }
         screen.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
         settle(600)
         waitText(" Titel")

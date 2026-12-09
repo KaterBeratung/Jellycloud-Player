@@ -1,6 +1,7 @@
 package dev.jellycloud.player.design
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 
 // Bedienelemente auf dem Fernseher (Plan 8 T1, Vorbild Google TV und Swiftly Player): ohne Fokus eine zurueckhaltende Flaeche (10 % Weiss), mit dem
 // Fokus weiss mit dunkler Schrift und leicht vergroessert; kein Rand, keine Welle (bedient wird mit der Fernbedienung, nie durch Beruehren).
@@ -33,6 +35,8 @@ val TvFill = Color.White.copy(alpha = 0.1f)
 /** Vergroesserung mit dem Fokus: Knoepfe, runde Symbolknoepfe, Listenzeilen; beim Druecken etwas kleiner. */
 object TvFocus {
     const val BUTTON = 1.06f
+    /** Hauptknopf (immer weiss): zeigt den Fokus nur durch Groesse und Schatten, deutlicher (Apple TV `PrimaryLift`). */
+    const val PRIMARY = 1.08f
     const val ICON = 1.1f
     const val ROW = 1.03f
     const val PRESS = 0.97f
@@ -40,7 +44,8 @@ object TvFocus {
 
 /**
  * Knopfflaeche auf dem Fernseher. `container`/`content`: Flaeche und Schrift ohne Fokus; mit dem Fokus `focusContainer`/`focusContent`. Gesperrt
- * nimmt der Knopf keinen Fokus an und ist blass. `body` bekommt die Schriftfarbe (auch als `LocalContentColor`).
+ * nimmt der Knopf keinen Fokus an und ist blass. `lift`: ein Schatten darunter, mit dem Fokus tiefer (Hauptknopf, der sich nicht umfaerbt). `body`
+ * bekommt die Schriftfarbe (auch als `LocalContentColor`).
  */
 @Composable
 internal fun TvSurface(
@@ -54,6 +59,7 @@ internal fun TvSurface(
     focusContainer: Color = Color.White,
     focusContent: Color = TvInk,
     role: Role = Role.Button,
+    lift: Boolean = false,
     body: @Composable (ink: Color) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -62,9 +68,19 @@ internal fun TvSurface(
     val scale by animateFloatAsState(if (pressed) TvFocus.PRESS else if (focused) focusScale else 1f, Motion.focus(), label = "tvScale")
     val fill by animateColorAsState(if (focused) focusContainer else container, Motion.focus(), label = "tvFill")
     val ink by animateColorAsState(if (focused) focusContent else content, Motion.focus(), label = "tvInk")
+    // Apple TV: ohne Fokus ein leichter Schatten (8 pt), mit dem Fokus ein tiefer (24 pt)
+    val elevation by animateDpAsState(if (!lift) 0.dp else if (focused) 12.dp else 3.dp, Motion.focus(), label = "tvLift")
     Box(
         modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.38f }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (enabled) 1f else 0.38f
+                if (lift) {
+                    shadowElevation = elevation.toPx()
+                    this.shape = shape
+                }
+            }
             .clip(shape)
             .background(fill)
             .clickable(interaction, indication = null, enabled = enabled, role = role, onClick = onClick),
