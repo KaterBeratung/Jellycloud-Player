@@ -500,6 +500,8 @@
     </plurals>
     <string name="request_seasons_title">Staffeln anfragen</string>
     <string name="all_open_seasons">Alle offenen Staffeln</string>
+    <string name="request_confirm">Anfragen</string>
+    <string name="request_seasons_note">Schon vorhandene oder angefragte Staffeln werden nicht noch einmal angefragt.</string>
     <plurals name="request_seasons">
         <item quantity="one">%1$d Staffel anfragen</item>
         <item quantity="other">%1$d Staffeln anfragen</item>

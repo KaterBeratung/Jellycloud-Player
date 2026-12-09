@@ -494,6 +494,8 @@
     </plurals>
     <string name="request_seasons_title">Request seasons</string>
     <string name="all_open_seasons">All open seasons</string>
+    <string name="request_confirm">Request</string>
+    <string name="request_seasons_note">Seasons that are already available or requested won’t be requested again.</string>
     <plurals name="request_seasons">
         <item quantity="one">Request %1$d season</item>
         <item quantity="other">Request %1$d seasons</item>

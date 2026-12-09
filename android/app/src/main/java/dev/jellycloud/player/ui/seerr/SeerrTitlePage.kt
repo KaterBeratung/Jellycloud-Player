@@ -55,9 +55,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import dev.jellycloud.player.design.TvDialogCard
+import dev.jellycloud.player.design.TvDialogNote
+import dev.jellycloud.player.design.TvDialogRows
+import dev.jellycloud.player.design.TvPanelInfo
+import dev.jellycloud.player.design.TvPanelItem
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -331,11 +338,17 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
     if (choosing && d != null) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet({ choosing = false }, sheetState = sheet) {
-            SeasonChooser(d.seasonList, onCancel = { choosing = false }) { chosen ->
-                choosing = false
-                scope.launch { store.request(model, chosen) }
+        val request = { chosen: List<Int> ->
+            choosing = false
+            scope.launch { store.request(model, chosen) }
+            Unit
+        }
+        // Fernseher: Dialogkarte in der Mitte (Apple TV `TVDialogCard`, seit 1.2.79), sonst das Blatt von unten
+        if (layout.isTV) TvSeasonChooser(d.title, d.seasonList, onCancel = { choosing = false }, onRequest = request)
+        else {
+            val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet({ choosing = false }, sheetState = sheet) {
+                SeasonChooser(d.seasonList, onCancel = { choosing = false }, onRequest = request)
             }
         }
     }
@@ -655,25 +668,54 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
     }
 }
 
+/**
+ * Fernseher: Staffelwahl als Dialogkarte in der Mitte (Apple TV `SeasonChooser` in `TVDialogCard`; bis 1.2.78 das Blatt des Handys von unten).
+ * Unter der Ueberschrift die Serie; offene Staffeln als Zeilen mit Haken (alle vorausgewaehlt, der Fokus beginnt auf der ersten, ein zweiter schneller
+ * Druck fragt so nicht gleich alles an), vorhandene oder angefragte als Angabe mit ihrem Stand (Apple 117.2); viele rollen in der Karte. Ohne Auswahl
+ * bleibt "Anfragen" bedienbar ohne Wirkung: gesperrt verloere er den Fokus.
+ */
+@Composable
+private fun TvSeasonChooser(title: String, seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (List<Int>) -> Unit) {
+    val theme = LocalTheme.current
+    val open = SeerrRequests.openSeasons(seasons).map { it.number }
+    var chosen by remember { mutableStateOf(open.toSet()) }
+    val none = chosen.isEmpty()
+    TvDialogCard(stringResource(R.string.request_seasons_title), title, onCancel, actions = {
+        PrimaryButton(stringResource(R.string.request_confirm), { if (!none) onRequest(chosen.sorted()) },
+            Modifier.weight(1f).graphicsLayer { alpha = if (none) 0.5f else 1f }.semantics { if (none) disabled() })
+        SecondaryButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), fullWidth = true)
+    }) {
+        TvDialogRows {
+            seasons.forEach { s ->
+                val name = s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }
+                if (s.number in open) {
+                    TvPanelItem(name, { chosen = if (s.number in chosen) chosen - s.number else chosen + s.number },
+                        detail = if (s.episodes > 0) pluralStringResource(R.plurals.episodes, s.episodes, s.episodes) else null,
+                        checked = s.number in chosen, role = Role.Checkbox)
+                } else TvPanelInfo(name, SeerrState.titleState(s.status)?.label, Modifier.testTag("takenSeason"))
+            }
+        }
+        Text(stringResource(R.string.request_seasons_note), style = TvDialogNote, color = theme.muted)
+    }
+}
+
 /** Platz des Kaestchens vor einer Staffel (Material 3: 20 dp Kaestchen und 2 dp Rand ohne eigene Tippflaeche); haelt die Namen in einer Flucht. */
 private val CHECKBOX_SLOT = 24.dp
 
 /**
  * Eine Staffel, die schon vorhanden oder angefragt ist (Apple 117.2, `takenRow`): eine Angabe, nichts zu waehlen. Bis 1.2.71 stand dort ein angehaktes,
  * gesperrtes Kaestchen, das aussah, als wuerde die Staffel mit angefragt. Name und Folgen in der Flucht der waehlbaren Staffeln, rechts ihr Stand als Tag
- * wie in der Staffelliste der Seite; auf dem Fernseher Name und Stand als Wert (Apple TV `SettingsInfoRow`). TalkBack liest die Zeile als eine Angabe.
+ * wie in der Staffelliste der Seite (Fernseher: `TvSeasonChooser`). TalkBack liest die Zeile als eine Angabe.
  */
 @Composable
 private fun TakenSeasonRow(s: SeerrSeason, name: String) {
     val theme = LocalTheme.current
-    val tv = LocalLayout.current.isTV
     Row(Modifier.fillMaxWidth().testTag("takenSeason").semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(CHECKBOX_SLOT))
         Column(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp)) {
             Text(name, style = JcType.body, color = theme.text)
-            if (s.episodes > 0 && !tv) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
+            if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
         }
-        if (tv) SeerrState.titleState(s.status)?.let { Text(it.label, style = JcType.body, color = theme.muted) }
-        else MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.DARK) }
+        MediaTags.seerrAvailability(s.status)?.let { MediaTagRow(listOf(it), surface = TagSurface.DARK) }
     }
 }

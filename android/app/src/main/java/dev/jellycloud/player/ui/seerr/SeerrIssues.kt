@@ -20,6 +20,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -61,6 +65,10 @@ import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.contentCard
 import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.design.TvDialogCard
+import dev.jellycloud.player.design.TvDialogNote
+import dev.jellycloud.player.design.TvDialogRows
+import dev.jellycloud.player.design.TvPanelItem
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -230,49 +238,104 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
  */
 @Composable
 fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
-    val model = LocalAppModel.current
     val theme = LocalTheme.current
-    val scope = rememberCoroutineScope()
     var type by remember { mutableStateOf(1) }
     var comment by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // Fuer die Coroutine unten vorab geholt
+    val report = rememberIssueReport(item, onDone)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp).widthIn(max = 640.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.report_problem), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
+        Text(issueSubject(item), style = JcType.subheadline, color = theme.muted)
+        Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
+        CapsuleField(comment, { comment = it }, stringResource(R.string.issue_comment_hint), singleLine = false)
+        report.error?.let { ErrorText(it) }
+        Spacer(Modifier.height(4.dp))
+        PrimaryButton(stringResource(R.string.issue_report), { report.send(type, comment) }, enabled = !report.busy, busy = report.busy)
+        TextButton(stringResource(R.string.cancel), { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+/** Arten auf dem Fernseher (Apple TV `tvKinds`): ohne "Sonstiges", das ohne Kommentar nichts aussagt. */
+private val TV_ISSUE_KINDS = listOf(1, 2, 3)
+
+/**
+ * "Problem melden" auf dem Fernseher (Apple TV `ReportIssueSheet.tvBody`): Dialogkarte in der Mitte statt Blatt von unten. Video, Ton oder Untertitel
+ * als Zeilen mit Haken an der gewaehlten; nach der Wahl geht der Fokus gleich auf "Melden". Kein Kommentarfeld (Tippen mit der Fernbedienung). Waehrend
+ * des Sendens bleibt "Melden" bedienbar (ein zweiter Druck geht verloren, `PrimaryButton`): ein gesperrter Knopf verloere den Fokus.
+ */
+@Composable
+fun TvReportIssue(item: BaseItem, onDone: (String?) -> Unit) {
+    var type by remember { mutableStateOf(1) }
+    val report = rememberIssueReport(item, onDone)
+    val send = remember { FocusRequester() }
+    val kinds = SeerrClient.issueTypes()
+    TvDialogCard(stringResource(R.string.report_problem), issueSubject(item), { onDone(null) }, actions = {
+        PrimaryButton(stringResource(R.string.issue_report), { report.send(type, "") }, Modifier.weight(1f).focusRequester(send), busy = report.busy)
+        SecondaryButton(stringResource(R.string.cancel), { onDone(null) }, Modifier.weight(1f), fullWidth = true)
+    }) {
+        TvDialogRows {
+            TV_ISSUE_KINDS.forEach { kind ->
+                TvPanelItem(kinds[kind].orEmpty(), {
+                    type = kind
+                    runCatching { send.requestFocus() }
+                }, checked = type == kind, role = Role.RadioButton)
+            }
+        }
+        report.error?.let { Text(it, style = TvDialogNote, color = JcTheme.Danger) }
+    }
+}
+
+/** Worum es geht: der Titel, bei Folgen Serie mit Staffel und Folge. */
+@Composable
+private fun issueSubject(item: BaseItem): String = listOfNotNull(if (item.isEpisode) item.seriesName else item.name,
+    if (item.isEpisode) stringResource(R.string.season_episode, item.parentIndexNumber ?: 0, item.indexNumber ?: 0) else null).joinToString(" · ")
+
+/** Senden einer Meldung, gemeinsam fuer Blatt und Dialogkarte: `busy` waehrenddessen, `error` beim Scheitern; ein zweites `send` waehrend `busy` geht verloren. */
+@Stable
+private class IssueReport(val send: (type: Int, comment: String) -> Unit) {
+    var busy by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
+/**
+ * Seerr will seine eigene Nummer des Titels (`reportIssue` sucht sie ueber die TMDB-Nummer); bei Folgen gilt die der Serie, dazu Staffel und Folge.
+ * Ohne Kommentar ein Ersatztext. Gelungen: `onDone` mit der Meldung fuer den Hinweis.
+ */
+@Composable
+private fun rememberIssueReport(item: BaseItem, onDone: (String?) -> Unit): IssueReport {
+    val model = LocalAppModel.current
+    val scope = rememberCoroutineScope()
+    val done by rememberUpdatedState(onDone)
+    // Fuer die Coroutine vorab geholt
     val noTmdb = stringResource(R.string.issue_no_tmdb)
     val fallbackComment = stringResource(R.string.issue_fallback_comment)
     val reported = stringResource(R.string.issue_reported)
     val reportFailed = stringResource(R.string.issue_report_failed)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp).widthIn(max = 640.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.report_problem), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
-        Text(listOfNotNull(if (item.isEpisode) item.seriesName else item.name,
-            if (item.isEpisode) stringResource(R.string.season_episode, item.parentIndexNumber ?: 0, item.indexNumber ?: 0) else null).joinToString(" · "),
-            style = JcType.subheadline, color = theme.muted)
-        Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
-        CapsuleField(comment, { comment = it }, stringResource(R.string.issue_comment_hint), singleLine = false)
-        error?.let { ErrorText(it) }
-        Spacer(Modifier.height(4.dp))
-        PrimaryButton(stringResource(R.string.issue_report), {
-            val seerr = model.seerr.client.value ?: return@PrimaryButton
-            val client = model.client.value ?: return@PrimaryButton
-            busy = true; error = null
-            scope.launch {
-                try {
-                    val (mediaType, tmdb) = if (item.isEpisode || item.isSeries) {
-                        val series = if (item.isSeries) item else item.seriesId?.let { client.getItem(it) }
-                        "tv" to series?.tmdbId?.toIntOrNull()
-                    } else "movie" to item.tmdbId?.toIntOrNull()
-                    if (tmdb == null) throw SeerrError(noTmdb)
-                    seerr.reportIssue(mediaType, tmdb, type, comment, fallbackComment, if (item.isEpisode) item.parentIndexNumber ?: 0 else 0,
-                        if (item.isEpisode) item.indexNumber ?: 0 else 0)
-                    model.seerr.requested()
-                    onDone(reported)
-                } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    if (e is SeerrError && e.status == 401) model.seerr.sessionExpired()
-                    error = e.message ?: reportFailed
-                } finally { busy = false }
+    return remember(item.id) {
+        lateinit var report: IssueReport
+        report = IssueReport { type, comment ->
+            val seerr = model.seerr.client.value
+            val client = model.client.value
+            if (seerr != null && client != null && !report.busy) {
+                report.busy = true; report.error = null
+                scope.launch {
+                    try {
+                        val (mediaType, tmdb) = if (item.isEpisode || item.isSeries) {
+                            val series = if (item.isSeries) item else item.seriesId?.let { client.getItem(it) }
+                            "tv" to series?.tmdbId?.toIntOrNull()
+                        } else "movie" to item.tmdbId?.toIntOrNull()
+                        if (tmdb == null) throw SeerrError(noTmdb)
+                        seerr.reportIssue(mediaType, tmdb, type, comment, fallbackComment, if (item.isEpisode) item.parentIndexNumber ?: 0 else 0,
+                            if (item.isEpisode) item.indexNumber ?: 0 else 0)
+                        model.seerr.requested()
+                        done(reported)
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        if (e is SeerrError && e.status == 401) model.seerr.sessionExpired()
+                        report.error = e.message ?: reportFailed
+                    } finally { report.busy = false }
+                }
             }
-        }, enabled = !busy, busy = busy)
-        TextButton(stringResource(R.string.cancel), { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
+        }
+        report
     }
 }

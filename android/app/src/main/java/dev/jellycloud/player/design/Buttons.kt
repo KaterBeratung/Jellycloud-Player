@@ -60,7 +60,9 @@ fun PrimaryButton(
     icon: ImageVector? = null,
 ) {
     if (LocalLayout.current.isTV) {
-        TvButton(text, icon, onClick, modifier.primaryFocus(enabled && !busy), enabled && !busy, busy, danger = false, primary = true)
+        // Waehrend `busy` bleibt der Knopf bedienbar, ein Druck geht verloren (seit 1.2.79): gesperrt verloere er den Fokus, und der naechste Druck
+        // der Fernbedienung fiele ins Leere (Apple TV, "Problem melden")
+        TvButton(text, icon, { if (!busy) onClick() }, modifier.primaryFocus(enabled && !busy), enabled, busy, danger = false, primary = true)
         return
     }
     val interaction = remember { MutableInteractionSource() }
@@ -119,7 +121,8 @@ fun SecondaryButton(
     icon: ImageVector? = null,
 ) {
     if (LocalLayout.current.isTV) {
-        TvButton(text, icon, onClick, modifier, enabled && !busy, busy, danger)
+        // Waehrend `busy` bedienbar ohne Wirkung, wie der Hauptknopf (der Fokus bleibt)
+        TvButton(text, icon, { if (!busy) onClick() }, modifier, enabled, busy, danger)
         return
     }
     val scheme = MaterialTheme.colorScheme

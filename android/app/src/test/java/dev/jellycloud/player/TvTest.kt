@@ -94,13 +94,18 @@ class TvTest {
         screen.onRoot().performKeyInput { pressKey(k) }
         settle(300)
     }
+    /** Taste in der offenen Dialogkarte (eigenes Fenster: `onRoot` faende zwei Wurzeln). */
+    private fun dialogKey(k: Key) {
+        screen.onNode(hasTestTag("tvDialog")).performKeyInput { pressKey(k) }
+        settle(300)
+    }
     private fun focusedLabel(): String = label(screen.onAllNodes(isFocused()).fetchSemanticsNodes().firstOrNull())
     /**
-     * Fokus in einem Menue (Glaskarte am Knopf, "tvMenu") oder der Tafel der Einstellungen ("tvPanel"); beide sind ein eigenes Fenster: auch die Seite
-     * darunter hat ihren Fokus behalten.
+     * Fokus in einem Menue (Glaskarte am Knopf, "tvMenu"), einer Dialogkarte ("tvDialog") oder der Tafel der Einstellungen ("tvPanel"); alle sind ein
+     * eigenes Fenster: auch die Seite darunter hat ihren Fokus behalten.
      */
-    private fun panelFocus(): String =
-        label(screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvMenu") or hasTestTag("tvPanel"))).fetchSemanticsNodes().firstOrNull())
+    private fun panelFocus(): String = label(screen.onAllNodes(isFocused() and
+        hasAnyAncestor(hasTestTag("tvMenu") or hasTestTag("tvDialog") or hasTestTag("tvPanel"))).fetchSemanticsNodes().firstOrNull())
     private fun label(n: androidx.compose.ui.semantics.SemanticsNode?): String {
         if (n == null) return ""
         val c = n.config
@@ -471,12 +476,104 @@ class TvTest {
         assertTrue("Nach oben zurueck in den Kopf: '${focusedLabel()}'", focusIn("tvSeerrHead"))
         screen.onNode(hasText("Weitere Staffeln anfragen") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
         settle(400)
-        // Staffelwahl (Apple TV 117.2): die vorhandene Staffel 1 ist eine Angabe mit dem Stand als Wert, kein angehaktes, gesperrtes Kaestchen
+        // TV3b: Staffelwahl als Dialogkarte in der Mitte (Apple TV `TVDialogCard`), die Serie darunter; die vorhandene Staffel 1 ist eine Angabe mit dem
+        // Stand als Wert (117.2), die offenen 2 und 3 sind vorausgewaehlt, der Fokus beginnt auf der ersten
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        // Wie am Fernseher ohne Beruehrung (Robolectric beginnt im Beruehrungsmodus; das Fenster der Karte nimmt sonst keinen Fokus)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         key(Key.DirectionCenter)
-        waitText("Alle offenen Staffeln")
+        screen.waitUntil(10_000) { screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isNotEmpty() }
+        settle(900)
+        val dialog = bounds("tvDialog")
+        assertTrue("Karte mittig: $dialog / $width x $height",
+            abs(dialog.center.x - width / 2) <= 2 * density() && abs(dialog.center.y - height / 2) <= 2 * density())
+        assertTrue("Ueberschrift und Serie: '${texts("tvDialog")}'", texts("tvDialog").let { it.contains("Staffeln anfragen") && it.contains("Wintersignale") })
         screen.onNode(hasTestTag("takenSeason") and hasText("Staffel 1") and hasText("Verfügbar")).assertExists()
-        settle(800)
+        fun toggles() = screen.onAllNodes(hasAnyAncestor(hasTestTag("tvDialog")) and
+            androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState)).fetchSemanticsNodes()
+            .associate { label(it).split(" ").take(2).joinToString(" ") to it.config[SemanticsProperties.ToggleableState] }
+        val on = androidx.compose.ui.state.ToggleableState.On
+        val off = androidx.compose.ui.state.ToggleableState.Off
+        assertEquals("Offene Staffeln, beide gewaehlt", mapOf("Staffel 2" to on, "Staffel 3" to on), toggles())
+        runCatching { screen.waitUntil(5_000) { panelFocus().isNotEmpty() } }
+        assertTrue("Fokus auf der ersten offenen Staffel: '${panelFocus()}'", panelFocus().startsWith("Staffel 2"))
         captureScreenRoboImage("build/outputs/roborazzi/tv-staffelwahl.png")
+        // Abwaehlen; ohne Auswahl bleibt "Anfragen" ohne Wirkung und behaelt den Fokus
+        dialogKey(Key.DirectionCenter)
+        dialogKey(Key.DirectionDown)
+        assertTrue("Weiter auf Staffel 3: '${panelFocus()}'", panelFocus().startsWith("Staffel 3"))
+        dialogKey(Key.DirectionCenter)
+        assertEquals("Beide abgewaehlt", mapOf("Staffel 2" to off, "Staffel 3" to off), toggles())
+        screen.onNode(hasText("Anfragen") and hasClickAction() and hasAnyAncestor(hasTestTag("tvDialog"))).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(300)
+        dialogKey(Key.DirectionCenter)
+        settle(600)
+        assertTrue("Ohne Auswahl bleibt die Karte offen", screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isNotEmpty())
+        assertEquals("Fokus bleibt auf Anfragen", "Anfragen", panelFocus())
+        // Zurueck schliesst sie; der Fokus steht wieder auf dem Knopf der Seite
+        androidx.test.espresso.Espresso.pressBack()
+        settle(800)
+        assertTrue("Karte zu", screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isEmpty())
+        assertTrue("Wieder auf der Anfrage: '${focusedLabel()}'", focusedLabel().contains("Weitere Staffeln anfragen"))
+    }
+
+    /**
+     * "Problem melden" auf dem Fernseher (Plan-Apple-B118 TV3b, Apple TV `ReportIssueSheet.tvBody`): Dialogkarte in der Mitte mit Titel, darunter
+     * Video, Ton und Untertitel (ohne "Sonstiges"), der Fokus auf der gewaehlten Art; nach der Wahl auf "Melden", Melden schickt die Meldung mit der
+     * gewaehlten Art an Seerr und schliesst die Karte. Bild tv-problem-melden.
+     */
+    @Test fun problemMeldenAlsDialogkarte() {
+        OkHttpClient().newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/reset?seerr=1").post("".toRequestBody()).build()).execute().close()
+        // Recht "Probleme melden" dazu
+        OkHttpClient().newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/permissions?set=${1072 + 4194304}").post("".toRequestBody()).build()).execute().close()
+        signIn()
+        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().seerr.user.value != null }
+        settle(800)
+        if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+            settle(800)
+        }
+        // Paper Moons (TMDB 4242, bei Seerr bekannt) ueber die Suche
+        repeat(4) { key(Key.DirectionRight) }
+        assertTrue("Fokus auf Suche: '${focusedLabel()}'", focusedLabel().startsWith("Suche"))
+        settle(600)
+        screen.onNode(hasSetTextAction()).performTextInput("Paper Moons")
+        val movie = hasText("Paper Moons") and hasClickAction() and !hasSetTextAction()
+        screen.waitUntil(20_000) { screen.onAllNodes(movie).fetchSemanticsNodes().isNotEmpty() }
+        screen.onAllNodes(movie)[0].performClick()
+        runCatching { screen.waitUntil(20_000) { focusIn("tvDetailHead") } }
+            .onFailure { throw AssertionError("Fokus auf der Detailseite: '${focusedLabel()}'", it) }
+        settle(1200)
+        repeat(6) { if (!focusedLabel().contains("Problem melden")) key(Key.DirectionRight) }
+        assertTrue("Fokus auf Problem melden: '${focusedLabel()}'", focusedLabel().contains("Problem melden"))
+        val root = screen.onRoot().fetchSemanticsNode().boundsInRoot
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        key(Key.DirectionCenter)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isNotEmpty() }
+        settle(900)
+        val card = bounds("tvDialog")
+        assertTrue("Karte mittig: $card / $root", abs(card.center.x - root.center.x) <= 2 * density() && abs(card.center.y - root.center.y) <= 2 * density())
+        val text = texts("tvDialog")
+        assertTrue("Titel, Film und Arten: '$text'", listOf("Problem melden", "Paper Moons", "Video", "Ton", "Untertitel", "Melden", "Abbrechen").all { text.contains(it) })
+        assertTrue("Ohne Sonstiges und ohne Kommentarfeld", !text.contains("Sonstiges") &&
+            screen.onAllNodes(hasSetTextAction() and hasAnyAncestor(hasTestTag("tvDialog"))).fetchSemanticsNodes().isEmpty())
+        runCatching { screen.waitUntil(5_000) { panelFocus().isNotEmpty() } }
+        assertEquals("Fokus auf der gewaehlten Art", "Video", panelFocus())
+        captureScreenRoboImage("build/outputs/roborazzi/tv-problem-melden.png")
+        // Ton waehlen: der Fokus geht gleich auf "Melden"
+        dialogKey(Key.DirectionDown)
+        assertEquals("Ton", panelFocus())
+        dialogKey(Key.DirectionCenter)
+        settle(500)
+        assertEquals("Nach der Wahl auf Melden", "Melden", panelFocus())
+        assertTrue("Ton gewaehlt", screen.onNode(hasText("Ton") and hasAnyAncestor(hasTestTag("tvDialog"))).fetchSemanticsNode().config[SemanticsProperties.Selected])
+        dialogKey(Key.DirectionCenter)
+        screen.waitUntil(15_000) { screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isEmpty() }
+        settle(800)
+        val (issues, _) = runBlocking { model().seerr.client.value!!.issues(open = true) }
+        assertTrue("Meldung mit der Art Ton: $issues", issues.any { it.tmdbId == 4242 && it.type == 2 })
+        assertTrue("Fokus wieder auf Problem melden: '${focusedLabel()}'", focusedLabel().contains("Problem melden"))
     }
 
     /**

@@ -824,12 +824,18 @@ internal fun hasTvPlay(shown: BaseItem): Boolean = shown.isMovie || shown.isEpis
 @Composable
 private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
     val context = LocalContext.current
+    val done = { message: String? ->
+        onClose()
+        if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+    // Fernseher: Dialogkarte in der Mitte (Apple TV `TVDialogCard`, seit 1.2.79), sonst das Blatt von unten
+    if (LocalLayout.current.isTV) {
+        dev.jellycloud.player.ui.seerr.TvReportIssue(item, done)
+        return
+    }
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet) {
-        dev.jellycloud.player.ui.seerr.ReportIssueSheet(item) { message ->
-            onClose()
-            if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
+        dev.jellycloud.player.ui.seerr.ReportIssueSheet(item, done)
     }
 }
 

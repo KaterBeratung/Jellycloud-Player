@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -74,6 +77,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -86,9 +90,9 @@ import dev.jellycloud.player.core.TvMenuRule
 import kotlin.math.roundToInt
 
 // Menues auf dem Fernseher (Plan-Apple-B118 TV3): eine Glaskarte am Knopf wie die Profilkarte und die Menues von Apple TV (`TVProfileCover`), die
-// Seite dahinter abgedunkelt (`TvMenuCard`; bis 1.2.77 die Tafel am rechten Rand wie Google TV, Plan 8 T1). Die Tafel (`TvPanel`) bleibt fuer die
-// Auswahl in den Einstellungen, bis sie eine eigene Seite wird (TV3c). Beide sind ein eigenes Fenster ueber der Seite: der Fokus bleibt darin und
-// liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten); Zurueck schliesst.
+// Seite dahinter abgedunkelt (`TvMenuCard`; bis 1.2.77 die Tafel am rechten Rand wie Google TV, Plan 8 T1). Dialoge als Glaskarte in der Mitte
+// (`TvDialogCard`, seit 1.2.79). Die Tafel (`TvPanel`) bleibt fuer die Auswahl in den Einstellungen, bis sie eine eigene Seite wird (TV3c). Alle sind
+// ein eigenes Fenster ueber der Seite: der Fokus bleibt darin und liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten); Zurueck schliesst.
 
 /** Breite der Tafel: etwa ein Drittel des Bildes (960 dp breit). */
 private val PanelWidth = 340.dp
@@ -183,28 +187,17 @@ private fun TakesFocus(focus: PanelFocus, focusInside: () -> Boolean) {
  */
 @Composable
 internal fun TvMenuCard(title: String?, anchor: TvMenuRule.Bounds?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // Das Fenster dunkelt nicht selbst ab (sofort und ohne Uebergang), das tut die Karte weich
-        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0f) }
+    TvDimmedWindow(onDismiss) { backdrop ->
         val theme = LocalTheme.current
         val reduced = LocalMotionReduced.current
         val focus = remember { PanelFocus() }
         var focusInside by remember { mutableStateOf(false) }
         TakesFocus(focus) { focusInside }
         val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-        val dim = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { dim.animateTo(0.4f, Motion.move()) }
         // Lage dieses Fensters auf dem Bildschirm (Vollbild: der Ursprung); der Knopf ist in Bildschirmkoordinaten gemessen
         var origin by remember { mutableStateOf(Offset.Zero) }
         val local = anchor?.let { TvMenuRule.Bounds(it.left - origin.x, it.top - origin.y, it.right - origin.x, it.bottom - origin.y) }
-        val dismiss by rememberUpdatedState(onDismiss)
-        BoxWithConstraints(
-            Modifier.fillMaxSize().onPlaced { origin = it.localToScreen(Offset.Zero) }
-                // Die Seite dahinter dunkelt weich ab (Apple 40 % Schwarz); Tippen daneben schliesst (Beruehrung, Maus)
-                .drawBehind { drawRect(Color.Black.copy(alpha = dim.value)) }
-                .pointerInput(Unit) { detectTapGestures { dismiss() } },
-        ) {
+        BoxWithConstraints(backdrop.onPlaced { origin = it.localToScreen(Offset.Zero) }) {
             val screenW = constraints.maxWidth.toFloat()
             val screenH = constraints.maxHeight.toFloat()
             // Die Karte waechst aus der Ecke am Knopf: rechts oder links, oben (unter dem Knopf) oder unten (darueber)
@@ -218,7 +211,7 @@ internal fun TvMenuCard(title: String?, anchor: TvMenuRule.Bounds?, onDismiss: (
                                 // Tippen auf die Karte selbst (neben den Zeilen) schliesst sie nicht
                                 .pointerInput(Unit) { detectTapGestures { } }
                                 .onFocusChanged { focusInside = it.hasFocus }
-                                .floatingGlass(MenuShape)
+                                .cardGlass(MenuShape)
                                 .clip(MenuShape)
                                 .verticalScroll(rememberScrollState())
                                 .padding(MenuInset),
@@ -247,6 +240,113 @@ internal fun TvMenuCard(title: String?, anchor: TvMenuRule.Bounds?, onDismiss: (
                 }
             }
         }
+    }
+}
+
+/**
+ * Eigenes Fenster ueber der Seite (Menuekarte, Dialogkarte): die Seite dahinter dunkelt sich weich ab (Apple 40 % Schwarz; das Fenster selbst dunkelt
+ * nicht ab, das ginge sofort und ohne Uebergang), Tippen daneben schliesst (Beruehrung, Maus), Zurueck ebenso. `content` bekommt den Modifier fuer
+ * die Flaeche ueber den ganzen Bildschirm. Das Fokusgedaechtnis der Seite gilt darin nicht: ein Hauptknopf im Fenster ist nicht der der Seite.
+ */
+@Composable
+private fun TvDimmedWindow(onDismiss: () -> Unit, content: @Composable (backdrop: Modifier) -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        val dim = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { dim.animateTo(0.4f, Motion.move()) }
+        val dismiss by rememberUpdatedState(onDismiss)
+        CompositionLocalProvider(LocalFocusMemory provides null) {
+            content(Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black.copy(alpha = dim.value)) }
+                .pointerInput(Unit) { detectTapGestures { dismiss() } })
+        }
+    }
+}
+
+/**
+ * Glas der Menue- und Dialogkarte: dichter als das schwebende Glas (wie die Hinweiskapsel), damit Text der Seite nicht durch die Karte scheint (bis
+ * 1.2.78 schwach lesbar). Apple TV legt solche Karten auf den weichgezeichneten Grund des Systems; Android zeichnet dahinter nicht weich.
+ */
+private fun Modifier.cardGlass(shape: Shape): Modifier = background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape)
+
+/** Dialogkarte (Apple TV `TVDialogCard`: 720 pt breit, Rand 54 × 50 pt, Abstand 30 pt, Ueberschrift 38 pt fett, Angabe 25 pt, Knoepfe 28 pt auseinander). */
+private val DialogWidth = 360.dp
+private val DialogShape = RoundedCornerShape(28.dp)
+private val DialogTitle = TextStyle(fontSize = JcType.tvPoints(38f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+private val DialogSubtitle = TextStyle(fontSize = JcType.tvPoints(25f), textAlign = TextAlign.Center)
+
+/** Hinweis oder Fehler in einer Dialogkarte (Apple 24 pt, mittig). */
+val TvDialogNote = TextStyle(fontSize = JcType.tvPoints(24f), textAlign = TextAlign.Center)
+
+/**
+ * Dialog auf dem Fernseher (Apple TV `TVDialogCard`; "Problem melden", "Staffeln anfragen"; bis 1.2.78 ein Blatt von unten wie auf dem Handy): eine
+ * Glaskarte in der Mitte, die Seite dahinter abgedunkelt. Oben mittig `title` und `subtitle` (worum es geht), darunter `content` (Zeilen in
+ * `TvDialogRows`, Hinweise mit `TvDialogNote`), unten `actions` nebeneinander und gleich breit (`Modifier.weight(1f)`, die Hauptaktion links). Der Fokus
+ * liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten) und bleibt in der Karte; Zurueck oder Tippen daneben ruft `onDismiss`.
+ */
+@Composable
+fun TvDialogCard(
+    title: String,
+    subtitle: String?,
+    onDismiss: () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    TvDimmedWindow(onDismiss) { backdrop ->
+        val theme = LocalTheme.current
+        val reduced = LocalMotionReduced.current
+        val focus = remember { PanelFocus() }
+        var focusInside by remember { mutableStateOf(false) }
+        TakesFocus(focus) { focusInside }
+        val shown = remember { MutableTransitionState(false).apply { targetState = true } }
+        Box(backdrop, contentAlignment = Alignment.Center) {
+            AnimatedVisibility(shown, enter = if (reduced) fadeIn(Motion.fade()) else fadeIn(Motion.move()) + scaleIn(Motion.move(), 0.92f)) {
+                Column(
+                    Modifier.width(DialogWidth).testTag("tvDialog")
+                        // Tippen auf die Karte selbst schliesst sie nicht
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .onFocusChanged { focusInside = it.hasFocus }
+                        .cardGlass(DialogShape)
+                        .padding(horizontal = 27.dp, vertical = 25.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(15.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = DialogTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+                        if (subtitle != null) Text(subtitle, style = DialogSubtitle, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    CompositionLocalProvider(LocalPanelFocus provides focus) { content() }
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically, content = actions)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Zeilen einer Dialogkarte (`TvPanelItem`, `TvPanelInfo`; Apple 14 pt Abstand). Viele rollen in einem festen Bereich (Apple 460 pt), statt ueber den
+ * Bildschirm zu reichen; der Rand oben und unten laesst der Zeile mit dem Fokus (groesser, mit Schatten) Platz.
+ */
+@Composable
+fun TvDialogRows(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 230.dp).selectableGroup().verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
+}
+
+/**
+ * Zeile ohne Aktion in einer Karte (Apple TV `SettingsInfoRow`): Name gedaempft, rechts ihr Wert; nimmt keinen Fokus an. TalkBack liest sie als eine
+ * Angabe. Etwa eine Staffel, die schon da oder angefragt ist.
+ */
+@Composable
+fun TvPanelInfo(text: String, value: String?, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 40.dp).semantics(mergeDescendants = true) {}.padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(text, style = RowText, color = theme.text.copy(alpha = 0.6f), modifier = Modifier.weight(1f))
+        if (value != null) Text(value, style = RowDetail, color = theme.muted)
     }
 }
 
@@ -325,8 +425,12 @@ internal fun TvPanelItem(
         danger -> error
         else -> theme.text
     }
-    val action = if (role == Role.RadioButton) Modifier.selectable(checked, interaction, null, enabled, role, onClick)
-    else Modifier.clickable(interaction, null, enabled = enabled, role = role, onClick = onClick)
+    // Auswahl aus festen Werten (RadioButton) bzw. Ein/Aus einer von mehreren (Checkbox): TalkBack sagt "ausgewaehlt" bzw. "angekreuzt"
+    val action = when (role) {
+        Role.RadioButton -> Modifier.selectable(checked, interaction, null, enabled, role, onClick)
+        Role.Checkbox -> Modifier.toggleable(checked, interaction, null, enabled, role) { onClick() }
+        else -> Modifier.clickable(interaction, null, enabled = enabled, role = role, onClick = onClick)
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp)
             .then(if (panel != null && panel.owner === token) Modifier.focusRequester(panel.requester) else Modifier)
