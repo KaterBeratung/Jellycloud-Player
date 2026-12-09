@@ -130,9 +130,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
                 // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
-                // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen
+                // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen; "Filter zurücksetzen"
+                // (116.1; der Fernseher behaelt den Eintrag im Menue) wartet hinter allen
                 val bottomNotice = remember { BottomNotice() }
                 FilterQuestionCapsule(waiting = bottomNotice.busy)
+                FilterResetCapsule(waiting = bottomNotice.busy)
                 AddressNoticeCapsule(bottomNotice)
                 NewsNoticeCapsule(bottomNotice)
             }

@@ -52,6 +52,8 @@ class LibraryTest {
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private fun waitText(text: String, ms: Long = 20_000) =
         screen.waitUntil(ms) { screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun shown(tag: String) = screen.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+    private fun shownDescription(text: String) = screen.onAllNodes(hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun rasterUndMenues() {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
@@ -107,16 +109,37 @@ class LibraryTest {
         Thread.sleep(600)
         screen.waitForIdle()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-az-frage.png")
+        // "Filter zurücksetzen" (Apple 116.1) wartet hinter der Frage: nie zwei Kapseln zugleich
+        assertTrue("Zuruecksetzen wartet hinter der Frage", !shown("filterResetCapsule"))
         screen.onNode(hasContentDescription("Merken")).performClick()
         screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).selection(movies.id)?.letter == letter }
         assertEquals(true, model().prefs.value.libraryFilters(profile).remember)
-        screen.waitUntil(5_000) { screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty() }
-        // Zuruecksetzen: der Buchstabe geht, die Grundeinstellung ist kein eigener Eintrag mehr
+        screen.waitUntil(5_000) { !shown("filterQuestion") }
+        // Danach steht "Filter zurücksetzen" in der Kapsel ueber der Reiterleiste
+        screen.waitUntil(5_000) { shown("filterResetCapsule") }
+        Thread.sleep(600)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-filter-zuruecksetzen.png")
+        // Im Menue "Filter" steht es auf dem Handy nicht mehr (der Fernseher behaelt es); "Alle" ist schon gewaehlt und schliesst das Menue nur
         screen.onNode(hasContentDescription("Filter")).performClick()
-        waitText("Filter zurücksetzen")
-        screen.onNode(hasText("Filter zurücksetzen")).performClick()
+        screen.waitUntil(5_000) { screen.onAllNodes(hasText("A–Z") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("kein Eintrag im Menue", screen.onAllNodes(hasText("Filter zurücksetzen") and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isEmpty())
+        screen.onNode(hasText("Alle") and hasAnyAncestor(isPopup())).performClick()
+        screen.waitUntil(5_000) { screen.onAllNodes(isPopup()).fetchSemanticsNodes().isEmpty() }
+        // Eine Seite darueber nimmt die Kapsel mit, zurueck steht sie wieder da
+        screen.onAllNodes(hasAnyAncestor(hasTestTag("libraryGrid")) and hasClickAction())[0].performClick()
+        screen.waitUntil(10_000) { shownDescription("Als gesehen markieren") || shownDescription("Als ungesehen markieren") }
+        screen.waitUntil(5_000) { !shown("filterResetCapsule") }
+        assertEquals(null, model().libraryFilters.resetOffer.value)
+        screen.activity.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        screen.waitUntil(5_000) { shown("filterResetCapsule") }
+        // Ein Tipp: der Buchstabe geht (alle Titel), die Kapsel auch, die Grundeinstellung ist kein eigener Eintrag mehr
+        screen.onNode(hasTestTag("filterResetCapsule")).performClick()
         screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).selection(movies.id) == null }
-        assertTrue("keine zweite Frage nach der Antwort", screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty())
+        waitText(Libraries.countLabel(catalog.count))
+        screen.waitUntil(5_000) { !shown("filterResetCapsule") }
+        assertEquals(null, model().libraryFilters.resetOffer.value)
+        assertTrue("keine zweite Frage nach der Antwort", !shown("filterQuestion"))
         // Der Schalter unter Einstellungen › Mediatheken zeigt dieselbe Antwort
         screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
         waitText("Einstellungen")

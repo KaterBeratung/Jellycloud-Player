@@ -72,7 +72,9 @@ import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.ui.shell.FILTER_RESET_RESERVED
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Page
@@ -176,6 +178,18 @@ private fun LibraryGrid(
     LaunchedEffect(store.query, remembering) { if (remembering) model.libraryFilters.remember(libraryId, store.query) }
     // Unbeantwortet geht die Frage mit der Seite (anderer Reiter, Seite darueber, andere Bibliothek, anderes Profil) und kommt spaeter wieder
     DisposableEffect(libraryId) { onDispose { model.libraryFilters.drop(libraryId) } }
+    // "Filter zurücksetzen" in der Kapsel ueber der Reiterleiste (Apple 116.1; Handy und Tablet), solange diese Seite vorn steht und gefiltert ist: nicht
+    // unter einer Seite darueber, auch nicht als Vorschau der Zurueck-Geste oder waehrend eine Seite aufgeht
+    val entry = LocalEntry.current
+    val filtering = LibraryFilter.isFiltering(store.query)
+    val offersReset = filtering && !layout.isTV && entry != null && nav.top.key == entry.key
+    LaunchedEffect(libraryId, offersReset) { model.libraryFilters.offerReset(libraryId, offersReset) }
+    val resetRequest by model.libraryFilters.resetRequest.collectAsState()
+    LaunchedEffect(resetRequest) {
+        if (resetRequest != libraryId) return@LaunchedEffect
+        model.libraryFilters.resetHandled(libraryId)
+        store.change(LibraryFilter.clearing(store.query))
+    }
     // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist)
     val ended by model.playbackEndedTick.collectAsState()
     LaunchedEffect(c, ended) {
@@ -244,7 +258,9 @@ private fun LibraryGrid(
                         LazyVerticalGrid(
                             GridCells.Fixed(cells.columns), state = grid,
                             modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
-                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
+                            // Gefiltert steht "Filter zurücksetzen" ueber der Reiterleiste: die letzte Zeile endet darueber (Apple 116.1)
+                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp,
+                                bottom = insets.bottom + 16.dp + if (filtering && !layout.isTV) FILTER_RESET_RESERVED else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
@@ -298,8 +314,9 @@ private fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, too
 private enum class FilterSub { GENRE, LETTERS }
 
 /**
- * Menue "Filter": Ansicht (Alle, Ungesehen, Gesehen, Favoriten), darunter "Genre" und "A–Z" als Untermenue mit der aktuellen Wahl, "Filter zurücksetzen",
- * sobald etwas gefiltert ist (die Sortierung bleibt). Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur solche mit Titeln
+ * Menue "Filter": Ansicht (Alle, Ungesehen, Gesehen, Favoriten), darunter "Genre" und "A–Z" als Untermenue mit der aktuellen Wahl; auf dem Fernseher
+ * "Filter zurücksetzen", sobald etwas gefiltert ist (die Sortierung bleibt; Handy und Tablet haben dafuer seit Apple 116.1 die Kapsel ueber der
+ * Reiterleiste, `FilterResetCapsule`; bis 1.2.72 stand es auf allen Geraeten hier). Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur solche mit Titeln
  * (passend zu den uebrigen Filtern); das Untermenue steht von Anfang an da und zeigt bis dahin "Wird geladen …". Ein gewaehlter Buchstabe bleibt darin,
  * auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue.
  */
@@ -316,7 +333,7 @@ private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?)
             if (genres || hasLetters) AppMenuDivider()
             if (genres) AppMenuItem(stringResource(R.string.genre), { onSub(FilterSub.GENRE) }, detail = q.genre ?: stringResource(R.string.all_genres), next = true)
             if (hasLetters) AppMenuItem(stringResource(R.string.letters), { onSub(FilterSub.LETTERS) }, detail = q.letter ?: allLetters, next = true)
-            if (LibraryFilter.isFiltering(q)) {
+            if (LibraryFilter.isFiltering(q) && LocalLayout.current.isTV) {
                 AppMenuDivider()
                 AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) })
             }

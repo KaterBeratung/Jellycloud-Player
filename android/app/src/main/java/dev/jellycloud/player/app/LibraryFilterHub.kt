@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
  * oeffnet, das Merken jeder Aenderung und die Frage "Filter und Sortierung merken?" in der Kapsel ueber der Reiterleiste (Handy und Tablet, einmal je
  * Profil). Gespeichert in den Einstellungen je Profil (`AppPrefs.libraryFiltersByProfile`); Abmelden und Entfernen eines Profils behalten Antwort und
  * Auswahl (wie die Reihen der Startseite), eine neue Serveradresse nimmt sie mit (`AppModel.changeServerAddress`).
+ * Seit Apple Build 116 (116.1) auch "Filter zurücksetzen" in derselben Kapsel, solange die vorn stehende Mediathek gefiltert ist (`resetOffer`).
  */
 class LibraryFilterHub(private val settings: SettingsStore, private val scope: CoroutineScope, private val profile: () -> String?) {
     /** Die offene Frage: zu welchem Profil und welcher Bibliothek (sie geht, sobald deren Seite nicht mehr zu sehen ist). */
@@ -22,6 +23,17 @@ class LibraryFilterHub(private val settings: SettingsStore, private val scope: C
 
     private val _question = MutableStateFlow<Question?>(null)
     val question: StateFlow<Question?> = _question.asStateFlow()
+
+    /**
+     * Die vorn stehende, gefilterte Mediathek (Kennung): dann steht "Filter zurücksetzen" in der Kapsel ueber der Reiterleiste (Apple Build 116.1,
+     * `AppModel.filterReset`; Handy und Tablet, der Fernseher behaelt den Eintrag im Menue).
+     */
+    private val _resetOffer = MutableStateFlow<String?>(null)
+    val resetOffer: StateFlow<String?> = _resetOffer.asStateFlow()
+
+    /** Ein Tipp auf die Kapsel: die Seite dieser Bibliothek setzt ihre Filter zurueck (`resetHandled`; die Sortierung bleibt). */
+    private val _resetRequest = MutableStateFlow<String?>(null)
+    val resetRequest: StateFlow<String?> = _resetRequest.asStateFlow()
 
     private fun memory(): LibraryFilterMemory = settings.prefs.value.libraryFilters(profile())
 
@@ -45,9 +57,30 @@ class LibraryFilterHub(private val settings: SettingsStore, private val scope: C
         if (LibraryFilter.asks(memory().remember, tv)) _question.value = Question(p, libraryId)
     }
 
-    /** Die Seite der Bibliothek ist nicht mehr zu sehen (anderer Reiter, Seite darueber, andere Bibliothek, anderes Profil): unbeantwortet kommt die Frage spaeter wieder. */
+    /**
+     * Die Seite der Bibliothek ist nicht mehr zu sehen (anderer Reiter, Seite darueber, andere Bibliothek, anderes Profil): unbeantwortet kommt die Frage
+     * spaeter wieder; "Filter zurücksetzen" geht mit ihr.
+     */
     fun drop(libraryId: String) {
         if (_question.value?.libraryId == libraryId) _question.value = null
+        if (_resetOffer.value == libraryId) _resetOffer.value = null
+        if (_resetRequest.value == libraryId) _resetRequest.value = null
+    }
+
+    /** Die Seite einer Mediathek meldet, ob sie vorn steht und gefiltert ist (`active`): dann bietet die Kapsel das Zuruecksetzen an. */
+    fun offerReset(libraryId: String, active: Boolean) {
+        if (active) _resetOffer.value = libraryId
+        else if (_resetOffer.value == libraryId) _resetOffer.value = null
+    }
+
+    /** Tipp auf "Filter zurücksetzen": die angebotene Bibliothek setzt zurueck. */
+    fun requestReset() {
+        _resetOffer.value?.let { _resetRequest.value = it }
+    }
+
+    /** Die Seite hat zurueckgesetzt. */
+    fun resetHandled(libraryId: String) {
+        if (_resetRequest.value == libraryId) _resetRequest.value = null
     }
 
     /**

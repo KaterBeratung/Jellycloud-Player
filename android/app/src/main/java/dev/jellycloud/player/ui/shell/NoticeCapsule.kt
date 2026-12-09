@@ -63,9 +63,10 @@ import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.pressFeedback
 
 // Kapseln ueber der Reiterleiste (Vorlage: NoticeCapsule.swift der Apple-App), Handy und Tablet: die Frage "Filter und Sortierung merken?" (Apple Build
-// 115.4), der Hinweis "Verbunden über …" (115.9) und "Neu: …" (115.10). In Form, Hoehe und Breite wie "Auf diesem Gerät fortsetzen" (`HandoffCapsule`),
-// buendig mit der Reiterleiste und 8 dp darueber; ein Bedienelement ueber dem Inhalt, es schiebt nichts. Nie zwei Kapseln zugleich (Apple BottomCapsule):
-// "Auf diesem Gerät fortsetzen" steht nur auf der Startseite, die Frage nur auf einer Mediathek; ein Hinweis steht vor der Frage, sie wartet hinter ihm.
+// 115.4), der Hinweis "Verbunden über …" (115.9), "Neu: …" (115.10) und "Filter zurücksetzen" (116.1). In Form, Hoehe und Breite wie "Auf diesem Gerät
+// fortsetzen" (`HandoffCapsule`), buendig mit der Reiterleiste und 8 dp darueber; ein Bedienelement ueber dem Inhalt, es schiebt nichts. Nie zwei Kapseln
+// zugleich (Apple BottomCapsule): "Auf diesem Gerät fortsetzen" steht nur auf der Startseite, Frage und Zuruecksetzen nur auf einer Mediathek; ein Hinweis
+// steht vor der Frage, die Frage vor dem Zuruecksetzen.
 
 /** "Neu: …" fuer diese Neuerungen eines Profils (Kennungen in ihrer Rangfolge); `seq` zaehlt jede gezeigte Kapsel. */
 data class NewsNotice(val seq: Long, val profile: String, val ids: List<String>)
@@ -120,6 +121,36 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
             CapsuleButton(JcIcons.Close, stringResource(R.string.remember_filters_no)) { model.libraryFilters.answer(false) }
             CapsuleButton(JcIcons.Check, stringResource(R.string.remember_filters_yes)) { model.libraryFilters.answer(true) }
         }
+    }
+}
+
+/**
+ * Platz, den "Filter zurücksetzen" ueber der Reiterleiste braucht (Apple `FilterResetCapsule.reserved`): Hoehe der Kapsel (56 dp) und ihr Abstand zur
+ * Leiste (8 dp). Um so viel endet das Raster einer gefilterten Mediathek frueher, damit die Kapsel die letzte Zeile nicht verdeckt.
+ */
+val FILTER_RESET_RESERVED = 64.dp
+
+/**
+ * "Filter zurücksetzen" (Apple Build 116.1, FilterResetRow; Wunsch des Nutzers an die Apple-App: es soll "in der kapsel über der navigationsbar
+ * stehen", solange gefiltert ist; der Eintrag im Menue entfaellt auf Handy und Tablet): steht, solange die vorn stehende Mediathek gefiltert ist
+ * (`LibraryFilterHub.resetOffer`). Links das Symbol des Menues "Filter" im Kreis, rechts ein X; ein Tippen nimmt Ansicht, Genre und Buchstabe zurueck,
+ * die Sortierung bleibt. Andere Kapseln gehen vor (Apple `BottomCapsule.resolve`): ein Hinweis (`waiting`), die Frage "Filter und Sortierung merken?",
+ * "Auf diesem Gerät fortsetzen" und der Player; danach steht sie wieder da. Sie wird nicht vorgelesen, wenn sie erscheint (sie ist kein Hinweis).
+ */
+@Composable
+fun BoxScope.FilterResetCapsule(waiting: Boolean = false) {
+    val model = LocalAppModel.current
+    val offer by model.libraryFilters.resetOffer.collectAsState()
+    val question by model.libraryFilters.question.collectAsState()
+    val account by model.account.collectAsState()
+    val handoff by model.handoff.capsuleShown.collectAsState()
+    val playing by PlaybackHost.open.collectAsState()
+    val asking = question != null && question?.profile == account?.id
+    val visible = offer != null && !waiting && !asking && !handoff && !playing
+    NoticeFrame(visible) {
+        val label = stringResource(R.string.reset_filters)
+        NoticeRow(JcIcons.Settings, label, label, stringResource(R.string.reset_filters_hint), enabled = visible, tag = "filterResetCapsule",
+            announce = false, trailing = JcIcons.Close) { model.libraryFilters.requestReset() }
     }
 }
 
@@ -247,11 +278,15 @@ private fun BoxScope.NoticeFrame(visible: Boolean, content: @Composable () -> Un
 }
 
 /**
- * Ein Hinweis als Kapsel: links das Symbol im Kreis, daneben `label` (im Bild) bzw. `spoken` (vorgelesen, sobald er erscheint). Ein Tippen (`clickLabel`)
- * fuehrt `onClick` aus; ein ausblendender Hinweis (`enabled` falsch) nimmt keines mehr an.
+ * Ein Hinweis als Kapsel: links das Symbol im Kreis, daneben `label` (im Bild) bzw. `spoken` (vorgelesen, sobald er erscheint; ohne `announce` nur beim
+ * Erreichen), rechts auf Wunsch ein kleines Zeichen (`trailing`, nur im Bild). Ein Tippen (`clickLabel`) fuehrt `onClick` aus; ein ausblendender Hinweis
+ * (`enabled` falsch) nimmt keines mehr an.
  */
 @Composable
-private fun NoticeRow(icon: ImageVector, label: String, spoken: String, clickLabel: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+private fun NoticeRow(
+    icon: ImageVector, label: String, spoken: String, clickLabel: String, enabled: Boolean, tag: String,
+    announce: Boolean = true, trailing: ImageVector? = null, onClick: () -> Unit,
+) {
     val theme = LocalTheme.current
     val insets = LocalChromeInsets.current
     val shape = RoundedCornerShape(28.dp)
@@ -263,8 +298,9 @@ private fun NoticeRow(icon: ImageVector, label: String, spoken: String, clickLab
             .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)
             .pressFeedback(interaction, 0.98f, focusShape = shape)
             .clickable(interaction, null, enabled = enabled, role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
-            .semantics { contentDescription = spoken; liveRegion = LiveRegionMode.Polite }
-            .heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+            .semantics { contentDescription = spoken; if (announce) liveRegion = LiveRegionMode.Polite }
+            // Mit Zeichen rechts innen wie Apple 20 dp bis zum Rand (wie der Text links vom Kreis absteht)
+            .heightIn(min = 56.dp).padding(start = 8.dp, end = if (trailing != null) 20.dp else 16.dp, top = 8.dp, bottom = 8.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -273,6 +309,7 @@ private fun NoticeRow(icon: ImageVector, label: String, spoken: String, clickLab
         }
         Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
             modifier = Modifier.weight(1f).clearAndSetSemantics { })
+        if (trailing != null) Icon(trailing, null, tint = theme.text.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
     }
 }
 

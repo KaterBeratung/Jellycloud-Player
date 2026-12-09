@@ -358,6 +358,15 @@ class TvTest {
         settle(600)
         assertTrue("Keine Frage auf dem Fernseher", screen.onAllNodes(hasTestTag("filterQuestion")).fetchSemanticsNodes().isEmpty())
         assertEquals(null, model().libraryFilters.question.value)
+        // "Filter zurücksetzen" (Apple 116.1): auf dem Fernseher keine Kapsel, der Eintrag bleibt in der Tafel und nimmt den Buchstaben zurueck
+        assertTrue("Keine Kapsel auf dem Fernseher", screen.onAllNodes(hasTestTag("filterResetCapsule")).fetchSemanticsNodes().isEmpty())
+        assertEquals(null, model().libraryFilters.resetOffer.value)
+        screen.onNode(hasContentDescription("Filter") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText("Filter zurücksetzen") and inPanel).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(hasText("Filter zurücksetzen") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        waitText(dev.jellycloud.player.core.Libraries.countLabel(catalog.count))
     }
 
     private val http = OkHttpClient()

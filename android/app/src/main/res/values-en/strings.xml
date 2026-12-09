@@ -500,6 +500,7 @@
     <string name="letters_loading">Loading …</string>
     <string name="letters_failed">Letters unavailable</string>
     <string name="reset_filters">Reset filters</string>
+    <string name="reset_filters_hint">Show all items, keep the sorting</string>
     <string name="libraries">Libraries</string>
     <string name="settings_libraries_detail">Filters and sorting</string>
     <string name="remember_filters">Remember filters and sorting</string>

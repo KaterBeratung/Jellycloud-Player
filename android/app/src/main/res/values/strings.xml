@@ -506,6 +506,7 @@
     <string name="letters_loading">Wird geladen …</string>
     <string name="letters_failed">Buchstaben nicht verfügbar</string>
     <string name="reset_filters">Filter zurücksetzen</string>
+    <string name="reset_filters_hint">Alle Einträge zeigen, die Sortierung bleibt</string>
     <string name="libraries">Mediatheken</string>
     <string name="settings_libraries_detail">Filter und Sortierung</string>
     <string name="remember_filters">Filter und Sortierung merken</string>
