@@ -3,6 +3,7 @@ package dev.jellycloud.player.ui.connect
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +35,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.core.JellyfinClient
@@ -67,7 +73,9 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
     }
     val view by authorizer.view.collectAsState()
     var focused by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue()) }
     val input = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(authorizer) { authorizer.prepare() }
     DisposableEffect(authorizer) { onDispose { authorizer.close() } }
     LaunchedEffect(view.phase) { if (view.phase == QuickConnect.Phase.READY) runCatching { input.requestFocus() } }
@@ -99,18 +107,27 @@ fun QuickConnectAuthorizeScreen(client: JellyfinClient, onClose: () -> Unit, mod
                 val invalid = QuickConnect.concernsCode(view.error)
                 // Das Eingabefeld ist das Element fuer Tastatur und TalkBack; die Kacheln sind nur sein Bild
                 val codeLabel = stringResource(R.string.qc_other_code)
-                Box(contentAlignment = Alignment.Center) {
+                val ready = view.phase == QuickConnect.Phase.READY
+                Box(Modifier.testTag("quickConnectDigits"), contentAlignment = Alignment.Center) {
                     QuickConnectDigits(view.code, entry = true, focused = focused, invalid = invalid)
                     BasicTextField(
-                        value = view.code,
-                        onValueChange = authorizer::enter,
-                        enabled = view.phase == QuickConnect.Phase.READY,
+                        // Die Einfuegemarke steht immer am Ende (der Text ist unsichtbar, eine Stelle darin gibt es fuer den Nutzer nicht; Apple Review
+                        // Build 93); eine Zusammensetzung der Tastatur bleibt, solange der Text derselbe ist
+                        value = (field.takeIf { it.text == view.code } ?: TextFieldValue(view.code)).copy(selection = TextRange(view.code.length)),
+                        onValueChange = { field = it; authorizer.enter(it.text) },
+                        enabled = ready,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { scope.launch { authorizer.submit() } }),
                         modifier = Modifier.matchParentSizeCompat().alpha(0.01f).focusRequester(input).onFocusChanged { focused = it.isFocused }
                             .semantics { contentDescription = codeLabel },
                     )
+                    // Tipp auf die Kacheln (Apple 116.2): das Feld bekommt den Fokus und die Tastatur kommt wieder, auch wenn das Feld den Fokus noch
+                    // hat und nur die Tastatur geschlossen wurde (Zurueck, Geste). Das Feld selbst nimmt keine Tipps an: es setzte die Einfuegemarke
+                    // irgendwo in den unsichtbaren Text, die naechste Ziffer landete mitten im Code. TalkBack erreicht das Feld wie bisher.
+                    Box(Modifier.matchParentSizeCompat().pointerInput(ready, keyboard) {
+                        if (ready) detectTapGestures { runCatching { input.requestFocus() }; keyboard?.show() }
+                    })
                 }
                 view.error?.let {
                     Text(it.message, style = JcType.footnote, color = JcTheme.Danger, textAlign = TextAlign.Center,
