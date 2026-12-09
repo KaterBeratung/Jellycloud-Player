@@ -12,7 +12,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,6 +100,7 @@ import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.TonalIconButton
+import dev.jellycloud.player.design.TvRatingBadge
 import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
@@ -291,7 +290,7 @@ private fun HeroText(slide: HomeStore.Slide) {
             val ink = Color.White.copy(alpha = 0.9f)
             Text(kindLine(item), style = text.copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false))
-            ratingBadge(item)?.let { RatingBadge(it, ink) }
+            ratingBadge(item)?.let { TvRatingBadge(it, ink) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (item.isEpisode) Text(Format.episodeLabel(item), style = text.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.92f),
@@ -302,13 +301,6 @@ private fun HeroText(slide: HomeStore.Slide) {
             Text(slide.label, style = text.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 1)
         }
     }
-}
-
-/** Altersfreigabe als umrandete Marke (Apple TV `TVRatingBadge`) in der Farbe der Angaben daneben. */
-@Composable
-private fun RatingBadge(text: String, ink: Color) {
-    Text(text, style = TextStyle(fontSize = JcType.tvPoints(19f), fontWeight = FontWeight.Bold), color = ink, maxLines = 1,
-        modifier = Modifier.border(1.dp, ink, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
 }
 
 /**

@@ -4,12 +4,16 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 // Bedienelemente auf dem Fernseher (Plan 8 T1, Vorbild Google TV und Swiftly Player): ohne Fokus eine zurueckhaltende Flaeche (10 % Weiss), mit dem
@@ -86,4 +92,11 @@ internal fun TvSurface(
             .clickable(interaction, indication = null, enabled = enabled, role = role, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { CompositionLocalProvider(LocalContentColor provides ink) { body(ink) } }
+}
+
+/** Altersfreigabe als umrandete Marke hinter den Angaben (Apple TV `TVRatingBadge`), in der Farbe der Zeile, in der sie steht. */
+@Composable
+fun TvRatingBadge(text: String, ink: Color) {
+    Text(text, style = TextStyle(fontSize = JcType.tvPoints(19f), fontWeight = FontWeight.Bold), color = ink, maxLines = 1, softWrap = false,
+        modifier = Modifier.border(1.dp, ink, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
 }

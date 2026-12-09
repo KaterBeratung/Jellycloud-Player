@@ -17,16 +17,18 @@ object Format {
         val playEpisode: String, val resumeEpisode: String,
         /** Ohne Stelle (Bildkopf des Fernsehers): "Fortsetzen", "S1 E3 Fortsetzen". */
         val resume: String, val resumeEpisodeShort: String,
+        /** Aufzaehlung: das Wort vor dem letzten Namen und ob davor ein Komma steht ("A, B und C", "A, B, and C"). */
+        val and: String, val serialComma: Boolean,
     )
 
     private val DE = Words("Std.", "Min.", "Staffel", "Staffeln", "Staffel", "Staffeln",
         mapOf("Movie" to "Film", "Series" to "Serie", "Episode" to "Folge", "Season" to "Staffel", "BoxSet" to "Kollektion"),
         "Abspielen", "Fortsetzen ab", "Abspielen: ", "Fortsetzen: ", "noch %s", "%1\$s Abspielen", "%1\$s Fortsetzen ab %2\$s",
-        "Fortsetzen", "%1\$s Fortsetzen")
+        "Fortsetzen", "%1\$s Fortsetzen", "und", false)
     private val EN = Words("h", "min", "Season", "Seasons", "season", "seasons",
         mapOf("Movie" to "Movie", "Series" to "TV show", "Episode" to "Episode", "Season" to "Season", "BoxSet" to "Collection"),
         "Play", "Resume from", "Play: ", "Resume: ", "%s left", "Play %1\$s", "Resume %1\$s from %2\$s",
-        "Resume", "Resume %1\$s")
+        "Resume", "Resume %1\$s", "and", true)
 
     private fun words(lang: String?) = if (UiLanguage.english(lang)) EN else DE
 
@@ -89,6 +91,21 @@ object Format {
     fun episodeLabel(item: BaseItem?): String = listOf(episodeNumbers(item), item?.name.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
 
     fun kindName(type: String?, lang: String? = null): String = words(lang).kinds.let { it[type] ?: it.getValue("Movie") }
+
+    /** Art und bis zu drei Genres (Bildkopf einer Detailseite auf dem Fernseher, Apple TV `tvTail`): "Film · Action · Drama · Krimi". */
+    fun kindAndGenres(type: String?, genres: List<String>?, lang: String? = null): String =
+        (listOf(kindName(type, lang)) + genres.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.take(3)).joinToString(" · ")
+
+    /** Namen als Aufzaehlung in der Sprache der Oberflaeche (Apple `formatted(.list(type: .and))`): "A", "A und B", "A, B und C". */
+    fun andList(names: List<String>, lang: String? = null): String {
+        val w = words(lang)
+        return when (names.size) {
+            0 -> ""
+            1 -> names[0]
+            2 -> "${names[0]} ${w.and} ${names[1]}"
+            else -> names.dropLast(1).joinToString(", ") + (if (w.serialComma) ", " else " ") + "${w.and} ${names.last()}"
+        }
+    }
 
     /** Beschriftung von "Abspielen": `target` startet, `shown` ist die Seite des Knopfs. */
     fun playLabel(target: BaseItem?, shown: BaseItem?, lang: String? = null): String {

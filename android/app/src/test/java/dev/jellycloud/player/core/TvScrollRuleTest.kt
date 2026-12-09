@@ -55,4 +55,18 @@ class TvScrollRuleTest {
         assertEquals("halb hinaufgerollt: weiter bis zum Anfang der Reihen", anchor - 300f, home(hero + 60f - 300f, 300f, 300f), 0.01f)
         assertEquals("ohne Bildkopf wie jede Seite", TvScrollRule.distance(600f, 400f, page, edge), TvScrollRule.home(600f, 400f, page, 0f, 0f, inset), 0.01f)
     }
+
+    /**
+     * Detailseite mit Bildkopf (Plan-Apple-B118 TV2b, Apple `DetailView`, `HeaderStaysPut`): der Bildkopf ist so hoch wie die Seite (1080). Darin steht
+     * die Seite am Anfang, auch zurueck aus den Abschnitten darunter; darunter wie jede Seite.
+     */
+    @Test fun detailseiteMitBildkopf() {
+        fun detail(offset: Float, size: Float, scroll: Float?) = TvScrollRule.detail(offset, size, page, scroll)
+        assertEquals("Knoepfe unten im Bildkopf: die Seite bleibt stehen (das Sechstel wollte 66 rollen)", 0f, detail(900f, 66f, 0f), 0.01f)
+        assertEquals("zurueck aus den Abschnitten auf Abspielen: ganz an den Anfang", -500f, detail(900f - 500f, 66f, 500f), 0.01f)
+        assertEquals("Logo der Serie oben im Bildkopf", -300f, detail(200f - 300f, 110f, 300f), 0.01f)
+        assertEquals("in die Spuren gleich unter dem Bild: das Fehlende bis zum Sechstel", 284f, detail(page + 24f, 80f, 0f), 0.01f)
+        assertEquals("weiter unten wie jede Seite", 100f, detail(600f, 400f, 1000f), 0.01f)
+        assertEquals("Bildkopf ganz hinausgerollt: wie jede Seite", TvScrollRule.distance(600f, 400f, page, edge), detail(600f, 400f, null), 0.01f)
+    }
 }

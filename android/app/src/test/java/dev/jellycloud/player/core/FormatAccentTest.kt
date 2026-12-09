@@ -113,6 +113,23 @@ class FormatAccentTest {
         assertEquals("TV show", Format.kindName("Series", "en"))
     }
 
+    /** Bildkopf einer Detailseite auf dem Fernseher (Apple TV `tvTail`, Plan-Apple-B118 TV2b): Art und hoechstens drei Genres, leere entfallen. */
+    @Test fun artUndGenres() {
+        assertEquals("Film · Action · Drama · Krimi", Format.kindAndGenres("Movie", listOf("Action", " ", "Drama", "Krimi", "Thriller")))
+        assertEquals("Serie", Format.kindAndGenres("Series", null))
+        assertEquals("TV show · Comedy", Format.kindAndGenres("Series", listOf(" Comedy "), "en"))
+    }
+
+    /** "In den Hauptrollen A, B und C" (Apple `formatted(.list(type: .and))`): englisch mit Komma vor "and". */
+    @Test fun aufzaehlung() {
+        assertEquals("", Format.andList(emptyList()))
+        assertEquals("Anna", Format.andList(listOf("Anna")))
+        assertEquals("Anna und Ben", Format.andList(listOf("Anna", "Ben")))
+        assertEquals("Anna, Ben und Cem", Format.andList(listOf("Anna", "Ben", "Cem")))
+        assertEquals("Anna and Ben", Format.andList(listOf("Anna", "Ben"), "en"))
+        assertEquals("Anna, Ben, and Cem", Format.andList(listOf("Anna", "Ben", "Cem"), "en"))
+    }
+
     // ---------- Akzentfarbe (test/accent.test.js) ----------
 
     private val dark = 0x08080a

@@ -39,4 +39,16 @@ object TvScrollRule {
         if (offset + scroll < hero) return -scroll
         return maxOf(rule, hero - inset - scroll)
     }
+
+    /**
+     * Detailseite und Seite eines Seerr-Titels mit Bildkopf (Apple TV `DetailView`, `HeaderStaysPut`, Plan-Apple-B118 TV2b): der Bildkopf ist so hoch
+     * wie die Seite. Liegt das Element darin, rollt sie an ihren Anfang, auch zurueck auf "Abspielen" aus den Abschnitten darunter (Apple: sonst stuende
+     * das Bild halb verdeckt; die Knoepfe unten im Bild wollten sonst ein Stueck rollen, Apple faengt das mit einer Schwelle von 200 Punkten ab). Sonst
+     * wie `distance` mit einem Sechstel der Hoehe. `scroll`: wie weit die Seite gerollt ist; null, wenn der Bildkopf ganz hinausgerollt ist (dann wie
+     * jede Seite).
+     */
+    fun detail(offset: Float, size: Float, container: Float, scroll: Float?): Float {
+        if (scroll != null && offset + scroll < container) return -scroll
+        return distance(offset, size, container, container / 6f)
+    }
 }

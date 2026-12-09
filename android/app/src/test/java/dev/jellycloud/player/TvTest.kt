@@ -113,11 +113,15 @@ class TvTest {
         settle(1200)
     }
     /** Die Texte im Bildkopf der Startseite (Titel, Angaben, Beschreibung, Reihe), mit " | " verbunden. */
-    private fun hero(): String =
-        screen.onAllNodes(hasAnyAncestor(hasTestTag("tvHero")) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+    private fun hero(): String = texts("tvHero")
+    /** Die Texte unter dem Knoten `tag`, mit " | " verbunden. */
+    private fun texts(tag: String): String =
+        screen.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { t -> t.text } }.joinToString(" | ")
-    private fun focusInHero(): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvHero"))).fetchSemanticsNodes().isNotEmpty()
-    private fun heroBounds() = screen.onNode(hasTestTag("tvHero")).fetchSemanticsNode().boundsInRoot
+    private fun focusIn(tag: String): Boolean = screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag(tag))).fetchSemanticsNodes().isNotEmpty()
+    private fun bounds(tag: String) = screen.onNode(hasTestTag(tag)).fetchSemanticsNode().boundsInRoot
+    private fun focusInHero(): Boolean = focusIn("tvHero")
+    private fun heroBounds() = bounds("tvHero")
     /** Obere Kante der ersten Reihe der Startseite (sichtbar; ganz verdeckte Reihen haben keine Groesse). */
     private fun firstRowTop(): Float = screen.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("Reihe") {
         it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("homeRow-")
@@ -231,6 +235,93 @@ class TvTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-serie-folgen.png")
     }
 
+    /**
+     * Plan-Apple-B118 TV2b, Detailseite wie Apple TV: das Bild fuellt den Bildschirm, unten links Titel, Art und Genres mit der Freigabe als Marke,
+     * Slogan und Handlung, darunter die Knoepfe (Abspielen weiss mit dem Fokus, daneben runde Knoepfe, kein "Mehr"); unten rechts die Hauptrollen.
+     * Nach rechts durch die Knoepfe, am letzten bleibt der Fokus. Nach oben auf die Handlung (laenger als drei Zeilen), Auswaehlen klappt sie auf. Nach
+     * unten zu den Spuren: die Seite rollt; nach oben zurueck auf Abspielen, die Seite steht wieder oben. Zuerst eine Folge aus "Weiterschauen": ueber
+     * ihrem Namen die Serie als Weg zu ihr. Bilder tv-folge-bildkopf, tv-detail-bildkopf, tv-detail-handlung, tv-detail-spuren.
+     */
+    @Test fun detailseiteAlsBildkopf() {
+        signIn()
+        val d = density()
+        val height = screen.onRoot().fetchSemanticsNode().boundsInRoot.height
+        val head = "tvDetailHead"
+        // Folge: Starfall Station S1 E4 (angefangen) in "Weiterschauen"
+        val episode = hasAnyAncestor(hasTestTag("homeRow-continue")) and hasClickAction() and
+            androidx.compose.ui.test.SemanticsMatcher("Starfall-Folge") { label(it).contains("Starfall") || label(it).contains("The Return") }
+        key(Key.DirectionDown)
+        key(Key.DirectionDown)
+        repeat(3) { if (screen.onAllNodes(episode).fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown) }
+        screen.onNode(episode).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(400)
+        key(Key.DirectionCenter)
+        runCatching { screen.waitUntil(20_000) { focusIn(head) && focusedLabel().contains("ortsetzen") } }
+            .onFailure { throw AssertionError("Fokus auf Fortsetzen der Folge: '${focusedLabel()}'", it) }
+        settle(1200)
+        assertTrue("Name der Folge im Bildkopf: '${texts(head)}'", texts(head).contains("Episode 4: The Return"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-folge-bildkopf.png")
+        // Nach oben ueber die Handlung zur Serie
+        repeat(2) { if (!focusedLabel().contains("Starfall Station")) key(Key.DirectionUp) }
+        assertTrue("Nach oben auf die Serie: '${focusedLabel()}'", focusIn(head) && focusedLabel().contains("Starfall Station"))
+
+        // Film: zurueck bis in die Leiste (aus der Folge in die Reihe, in den Bildkopf, in die Leiste), Reiter "Filme", Brightwater
+        repeat(4) {
+            if (!focusedLabel().startsWith("Start")) {
+                screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+                settle(900)
+            }
+        }
+        screen.waitUntil(5_000) { focusedLabel().startsWith("Start") }
+        key(Key.DirectionRight)
+        waitText(" Titel")
+        screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
+        screen.waitUntil(20_000) { focusedLabel().contains("Abspielen") }
+        settle(1200)
+        val top = bounds(head)
+        assertTrue("Bildkopf fuellt den Bildschirm: $top / $height", abs(top.top) <= d && abs(top.bottom - height) <= 2 * d)
+        assertTrue("Fokus auf Abspielen im Bildkopf", focusIn(head))
+        val text = texts(head)
+        assertTrue("Art und Genres: '$text'", text.contains("Film · Documentary"))
+        assertTrue("Freigabe als Marke: '$text'", text.split(" | ").any { it in listOf("PG-13", "R", "FSK 12", "FSK 16") })
+        assertTrue("Slogan: '$text'", text.contains("Some stories never end. Brightwater."))
+        assertTrue("Hauptrollen: '$text'", text.contains("In den Hauptrollen Mara Ellison, Jonas Whitfield und Priya Nandakumar"))
+        assertTrue("Kein Menue Mehr", screen.onAllNodes(hasContentDescription("Mehr") and hasAnyAncestor(hasTestTag(head))).fetchSemanticsNodes().isEmpty())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-bildkopf.png")
+        // Nach rechts durch die Knoepfe; am letzten bleibt der Fokus (er springt nicht schraeg in die Abschnitte darunter)
+        val path = mutableListOf(focusedLabel())
+        repeat(6) { key(Key.DirectionRight); path += focusedLabel() }
+        assertTrue("Favorit und Gesehen als Knoepfe: $path", path.any { it.contains("Zu Favoriten") } && path.any { it.contains("Als gesehen markieren") })
+        assertTrue("Am Ende bleibt der Fokus im Bildkopf: $path", focusIn(head) && path.last() == path[path.size - 2])
+        repeat(6) { key(Key.DirectionLeft) }
+        assertTrue("Nach links bis Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen"))
+        // Nach oben: die Handlung (laenger als drei Zeilen) nimmt den Fokus, Auswaehlen klappt sie auf, noch einmal zu
+        key(Key.DirectionUp)
+        assertTrue("Nach oben auf die Handlung: '${focusedLabel()}'", focusIn(head) && focusedLabel().startsWith("A tense"))
+        val closed = screen.onNode(isFocused()).fetchSemanticsNode().boundsInRoot
+        key(Key.DirectionCenter)
+        settle(900)
+        val open = screen.onNode(isFocused()).fetchSemanticsNode().boundsInRoot
+        assertTrue("Aufgeklappt, nach oben gewachsen: $closed -> $open", open.height > closed.height + 10 * d && abs(open.bottom - closed.bottom) <= 2 * d)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-handlung.png")
+        key(Key.DirectionCenter)
+        settle(900)
+        key(Key.DirectionDown)
+        assertTrue("Wieder auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen"))
+        // Nach unten zu den Spuren: die Seite rollt hinauf; nach oben zurueck auf Abspielen (nicht auf den Knopf darueber), die Seite steht oben
+        key(Key.DirectionDown)
+        settle(700)
+        assertTrue("Nach unten aus dem Bildkopf: '${focusedLabel()}'", !focusIn(head) && focusedLabel().isNotEmpty())
+        // Die Grenzen eines halb hinausgerollten Knotens sind auf den sichtbaren Teil beschnitten: oben bleibt 0, unten ruecken sie hinauf
+        assertTrue("Die Seite rollt: ${bounds(head)}", bounds(head).bottom < height - 50 * d)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-spuren.png")
+        key(Key.DirectionRight)
+        key(Key.DirectionUp)
+        settle(700)
+        assertTrue("Nach oben zurueck auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen"))
+        assertTrue("Seite wieder oben: ${bounds(head)} / $height", abs(bounds(head).top) <= d && abs(bounds(head).bottom - height) <= 2 * d)
+    }
+
     /** Plan 8 T2: aus der Besetzung eines Films mit der Fernbedienung zur Seite der Person; der Fokus geht in die neue Seite. Bild tv-person. */
     @Test fun personAusDerBesetzung() {
         signIn()
@@ -261,8 +352,8 @@ class TvTest {
     }
 
     /**
-     * Plan 8 T2: Seite eines Seerr-Titels auf dem Fernseher (Bild oben rechts, Text links); der Fokus liegt auf dem Hauptknopf, sobald die Seite
-     * geladen ist. Bild tv-seerr-titel.
+     * Seite eines Seerr-Titels auf dem Fernseher wie die Detailseite (Plan-Apple-B118 TV2b): das Bild fuellt den Bildschirm, unten links "Zurueck" vor
+     * dem Hauptknopf; der Fokus liegt auf dem Hauptknopf, sobald die Seite geladen ist, nach links auf "Zurueck" und nicht weiter. Bild tv-seerr-titel.
      */
     @Test fun seerrTitel() {
         OkHttpClient().newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/reset?seerr=1").post("".toRequestBody()).build()).execute().close()
@@ -287,7 +378,17 @@ class TvTest {
         runCatching { screen.waitUntil(10_000) { focusedLabel().contains("Weitere Staffeln anfragen") } }
             .onFailure { throw AssertionError("Fokus auf dem Seerr-Titel: '${focusedLabel()}'", it) }
         settle(800)
+        val height = screen.onRoot().fetchSemanticsNode().boundsInRoot.height
+        val top = bounds("tvSeerrHead")
+        assertTrue("Bildkopf fuellt den Bildschirm: $top / $height", abs(top.top) <= density() && abs(top.bottom - height) <= 2 * density())
+        assertTrue("Art und Genres im Bildkopf: '${texts("tvSeerrHead")}'", texts("tvSeerrHead").contains("Serie · "))
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-seerr-titel.png")
+        key(Key.DirectionLeft)
+        assertEquals("Zurück", focusedLabel())
+        key(Key.DirectionLeft)
+        assertEquals("Am Anfang bleibt der Fokus", "Zurück", focusedLabel())
+        key(Key.DirectionRight)
+        assertTrue("Wieder auf der Anfrage: '${focusedLabel()}'", focusedLabel().contains("Weitere Staffeln anfragen"))
         // Staffelwahl (Apple TV 117.2): die vorhandene Staffel 1 ist eine Angabe mit dem Stand als Wert, kein angehaktes, gesperrtes Kaestchen
         key(Key.DirectionCenter)
         waitText("Alle offenen Staffeln")
@@ -343,17 +444,21 @@ class TvTest {
         assertTrue("Leiste auf der Detailseite verborgen", concealed())
         assertTrue("Kein Zurueck-Knopf auf dem Fernseher", screen.onAllNodes(hasContentDescription("Zurück")).fetchSemanticsNodes().isEmpty())
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail.png")
-        // Nach oben: der Fokus geht in die verborgene Leiste, auf den gewaehlten Reiter (kein Wechsel), und sie erscheint
+        // Nach oben: ueber die Handlung (seit 1.2.76 im Bildkopf, laenger als drei Zeilen: sie nimmt den Fokus) in die verborgene Leiste, auf den
+        // gewaehlten Reiter (kein Wechsel), und sie erscheint
+        key(Key.DirectionUp)
+        val above = focusedLabel()
         key(Key.DirectionUp)
         settle(400)
-        assertTrue("Nach oben auf den gewaehlten Reiter: '${focusedLabel()}'", focusedLabel().startsWith("Filme"))
+        assertTrue("Nach oben auf den gewaehlten Reiter: '${focusedLabel()}' (davor '$above')", focusedLabel().startsWith("Filme"))
         assertTrue("Leiste erscheint mit dem Fokus", !concealed())
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-leiste.png")
         // Nach unten: zurueck in die Seite, dorthin, wo der Fokus war (die Seite reicht unter die Leiste; die Suche der Fernbedienung allein faende
         // darunter nichts), die Leiste ist wieder verborgen
         key(Key.DirectionDown)
         settle(400)
-        assertTrue("Fokus wieder auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen") && !focusInBar())
+        assertEquals("Fokus wieder auf der Handlung", above, focusedLabel())
+        assertTrue("Nicht in der Leiste", !focusInBar())
         assertTrue("Leiste wieder verborgen", concealed())
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         settle(800)

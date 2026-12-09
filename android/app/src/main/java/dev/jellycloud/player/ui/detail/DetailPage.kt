@@ -65,6 +65,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -138,6 +141,7 @@ import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.TabChips
 import dev.jellycloud.player.design.TagSize
 import dev.jellycloud.player.design.TonalIconButton
+import dev.jellycloud.player.design.TvHeaderScroll
 import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardChrome
 import dev.jellycloud.player.design.cardPress
@@ -215,15 +219,21 @@ fun DetailPage(page: Page.Detail) {
                     if (outlookKey.isEmpty()) return@LaunchedEffect
                     store.loadOutlook(model, context, PlaybackPlanner.Request(shown.id, source?.id, audioIndex, subtitleIndex, resume = false))
                 }
+                // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie Apple TV (`TvHeaderScroll`)
+                TvHeaderScroll(list) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    // Fernseher: Spuren und Handlung stehen im Kopf, die Folgen als Karten nebeneinander
+                    // Fernseher: Handlung im Bildkopf, darunter die Spuren als Knoepfe, die Folgen als Karten nebeneinander
                     item("top") {
-                        if (layout.isTV) TvDetailTop(shown, store, sources, source, audio, audioIndex, subtitleIndex, toggle)
+                        if (layout.isTV) TvDetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle, Modifier.fillParentMaxHeight())
                         else DetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle)
                     }
                     if (store.detailsReady) {
                         // 18 unter den Knoepfen wie bei Apple (`DetailView`, VStack spacing 18)
                         if (!layout.isTV) item("overview") { Overview(shown, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 10.dp)) }
+                        // Fernseher: Teil, Fassung, Ton und Untertitel unter dem Bild (Apple TV `selectors`)
+                        if (layout.isTV && playable && source != null) item("selectors") {
+                            Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier.padding(start = layout.pad, end = layout.pad, top = 16.dp, bottom = 8.dp))
+                        }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
                             item("seasons") {
                                 TabChips(store.seasons.map { it.id to (it.name ?: stringResource(R.string.season_n, (it.indexNumber ?: "").toString())) }, store.selectedSeason,
@@ -264,6 +274,7 @@ fun DetailPage(page: Page.Detail) {
                         }
                     }
                     item("end") { BottomBarSpace() }
+                }
                 }
                 // "…" oben rechts, gegenueber dem Zurueck-Knopf und im selben Abstand zum Rand (Apple Build 112); auf dem Fernseher Knoepfe im Kopf
                 if (!layout.isTV) DetailMoreButton(shown, store, sources, source, audioIndex, subtitleIndex, toggle,
@@ -367,21 +378,29 @@ private fun DetailTop(
 internal fun backdropSource(shown: BaseItem, store: DetailStore): BaseItem =
     if (shown.isCollection && shown.backdropImageTags.isNullOrEmpty()) store.collection.firstOrNull { !it.backdropImageTags.isNullOrEmpty() } ?: shown else shown
 
-/** Folge: das Logo der Serie (ohne Logo ihr Name) ueber dem Titel der Folge, als Weg zur Serie (Apple `seriesLink`). */
+/**
+ * Folge: das Logo der Serie (ohne Logo ihr Name) ueber dem Titel der Folge, als Weg zur Serie (Apple `seriesLink`; Fernseher 220 x 55, Apple 440 x 110
+ * Punkte, erreichbar mit "nach oben" von den Knoepfen).
+ */
 @Composable
-private fun SeriesLogoLink(shown: BaseItem, logoUrl: String?, alignment: Alignment) {
+internal fun SeriesLogoLink(shown: BaseItem, logoUrl: String?, alignment: Alignment, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
-    val tablet = LocalLayout.current.isTablet
+    val layout = LocalLayout.current
+    val (width, height) = when {
+        layout.isTV -> 220.dp to 55.dp
+        layout.isTablet -> 380.dp to 110.dp
+        else -> 270.dp to 80.dp
+    }
     val open = rememberSeriesOpener(shown)
     val name = shown.seriesName.orEmpty()
     val spoken = stringResource(R.string.go_to_named_show, name)
     val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier.pressFeedback(interaction, 0.96f, fade = false, focusShape = RoundedCornerShape(12.dp))
+        modifier.pressFeedback(interaction, 0.96f, fade = false, focusShape = RoundedCornerShape(12.dp))
             .clickable(interaction, null, role = Role.Button, onClick = open)
             .clearAndSetSemantics { contentDescription = spoken; role = Role.Button },
     ) {
-        LogoTitle(logoUrl, name, width = if (tablet) 380.dp else 270.dp, height = if (tablet) 110.dp else 80.dp, alignment = alignment) {
+        LogoTitle(logoUrl, name, width = width, height = height, alignment = alignment) {
             Text(name, style = JcType.headline, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -405,20 +424,24 @@ private fun rememberSeriesOpener(shown: BaseItem): () -> Unit {
 
 /**
  * Die Teile der Angabenzeile (Apple `metaLine`): bei Folgen "S1 · E3", Jahr, Freigabe, Laufzeit (bei einem Film aus mehreren Dateien die aller Teile,
- * `runtime`), Staffeln bzw. Titel einer Kollektion, Bewertung.
+ * `runtime`), Staffeln bzw. Titel einer Kollektion, Bewertung. Ohne `officialRating` (Fernseher): die Freigabe steht dort als Marke (`TvRatingBadge`).
  */
-private fun metaParts(item: BaseItem, collectionCount: Int? = null, runtime: Double? = null): List<String> = buildList {
+private fun metaParts(item: BaseItem, collectionCount: Int? = null, runtime: Double? = null, officialRating: Boolean = true): List<String> = buildList {
     if (item.isEpisode) Format.episodeNumbers(item).takeIf { it.isNotEmpty() }?.let { add(it) }
     item.productionYear?.let { add(it.toString()) }
-    item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
+    if (officialRating) item.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
     Format.runtime(runtime ?: item.runtimeSeconds)?.let { add(it) }
     if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
     if (item.isCollection) (collectionCount ?: item.childCount)?.takeIf { it > 0 }?.let { add(Libraries.countLabel(it)) }
     item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
 }
 
-/** Angabenzeile auf dem Fernseher (ohne Genres; die stehen dort nicht im Kopf). */
-internal fun metaLine(item: BaseItem, runtime: Double? = null): String = metaParts(item, runtime = runtime).joinToString(" · ")
+/**
+ * Angabenzeile auf dem Fernseher (Apple TV `tvTail`): Jahr, Laufzeit, Staffeln bzw. Titel, Bewertung; Art und Genres stehen in der Zeile darueber, die
+ * Freigabe als Marke daneben.
+ */
+internal fun tvMetaLine(item: BaseItem, collectionCount: Int? = null, runtime: Double? = null): String =
+    metaParts(item, collectionCount, runtime, officialRating = false).joinToString(" · ")
 
 /**
  * Angabenzeile im Kopf (Apple `HeadMetaLine` und `metaBlock`, 112.34): vorn bis zu zwei Genres (Tablet drei), dann Jahr, Freigabe, Laufzeit, Bewertung.
@@ -528,14 +551,6 @@ private fun playRequest(shown: BaseItem, t: BaseItem, store: DetailStore, audioI
     val own = t.id == shown.id
     return PlayRequest(t, store.sourceId.takeIf { own }, audioIndex.takeIf { own }, subtitleIndex.takeIf { own }, fromStart = fromStart,
         partsOf = shown.id.takeIf { store.parts != null })
-}
-
-/** Fernseher: Abspielen bzw. Fortsetzen als Hauptknopf mit Beschriftung. */
-@Composable
-internal fun PlayButton(shown: BaseItem, target: BaseItem?, store: DetailStore, audioIndex: Int?, subtitleIndex: Int) {
-    val play = LocalPlayItem.current
-    PrimaryButton(Format.playLabel(target, shown), { target?.let { play(playRequest(shown, it, store, audioIndex, subtitleIndex)) } },
-        enabled = target != null, icon = JcIcons.Play)
 }
 
 /**
@@ -719,38 +734,70 @@ private fun DetailMoreButton(
     if (reporting) ReportSheet(shown) { reporting = false }
 }
 
-/** Fernseher: Gesehen, Favorit, Trailer, Problem melden (Seerr), Mehr neben "Abspielen" (jede Aktion ein eigener Knopf, Apple TV `actions`). */
+/** Ein runder Knopf neben "Abspielen" auf dem Fernseher. */
+private class TvAction(val icon: androidx.compose.ui.graphics.vector.ImageVector, val label: String, val onClick: () -> Unit)
+
+/**
+ * Fernseher (Apple TV `actions`, Plan-Apple-B118 TV2b): "Abspielen" bzw. "Fortsetzen ab …" immer weiss, daneben runde Knoepfe fuer Von vorn (mit einer
+ * Stelle zum Fortsetzen), Trailer, Favorit, Gesehen und Problem melden (Seerr); jede Aktion ein eigener Knopf, kein Menue "Mehr" (bis 1.2.75: Gesehen,
+ * Favorit, Trailer, Melden und "Mehr" mit denselben Aktionen und "Zur Serie", die jetzt das Logo der Serie ist). Den Stand zeigt das Symbol (gefuellt:
+ * Favorit, gesehen) wie bei Apple, nicht eine Akzentflaeche. Nach links aus dem ersten und nach rechts aus dem letzten Knopf geht der Fokus nicht
+ * weiter (er sprang sonst schraeg in die Abschnitte darunter). `play` bekommt den Fokus, wer von oben oder unten in den Bildkopf kommt (ohne
+ * "Abspielen" der erste Knopf).
+ */
 @Composable
-internal fun ActionButtons(shown: BaseItem, onToggle: (DetailStore.Toggle) -> Unit) {
+internal fun TvActions(
+    shown: BaseItem, target: BaseItem?, store: DetailStore, audioIndex: Int?, subtitleIndex: Int, onToggle: (DetailStore.Toggle) -> Unit, play: FocusRequester,
+) {
     val model = LocalAppModel.current
-    val played = shown.userData?.played == true
-    val favorite = shown.userData?.isFavorite == true
-    TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.Check, if (played) stringResource(R.string.mark_unwatched) else stringResource(R.string.mark_watched),
-        { onToggle(DetailStore.Toggle.PLAYED) }, selected = played)
-    TonalIconButton(if (favorite) JcIcons.HeartFill else JcIcons.Heart, if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add),
-        { onToggle(DetailStore.Toggle.FAVORITE) }, selected = favorite)
-    val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
-    if (trailer != null) {
-        val context = LocalContext.current
-        TonalIconButton(JcIcons.PlayRect, "Trailer", {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer"))) }
-        })
-    }
-    // Problem melden (Seerr): nur verbunden und mit dem Recht dazu
+    val playItem = LocalPlayItem.current
+    val context = LocalContext.current
     val seerrConnection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
     var reporting by remember { mutableStateOf(false) }
-    if (seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
-        dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)) {
-        TonalIconButton(JcIcons.Warning, stringResource(R.string.report_problem), { reporting = true })
+    val playable = shown.isMovie || shown.isEpisode
+    val canRestart = playable && (shown.resumeSeconds != null || (store.parts?.resumeIndex ?: 0) > 0)
+    val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
+    val played = shown.userData?.played == true
+    val favorite = shown.userData?.isFavorite == true
+    val canReport = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
+        dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
+    val actions = buildList {
+        if (canRestart) add(TvAction(JcIcons.Refresh, stringResource(R.string.start_over)) {
+            playItem(playRequest(shown, shown, store, audioIndex, subtitleIndex, fromStart = true))
+        })
+        // YouTube: in der YouTube-App oder im Browser des Geraets (YouTube verweigert eingebettete Videos in WebViews)
+        if (trailer != null) add(TvAction(JcIcons.PlayRect, "Trailer") {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$trailer"))) }
+        })
+        add(TvAction(if (favorite) JcIcons.HeartFill else JcIcons.Heart,
+            stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add)) { onToggle(DetailStore.Toggle.FAVORITE) })
+        add(TvAction(if (played) JcIcons.CheckCircleFill else JcIcons.CheckCircle,
+            stringResource(if (played) R.string.mark_unwatched else R.string.mark_watched)) { onToggle(DetailStore.Toggle.PLAYED) })
+        if (canReport) add(TvAction(JcIcons.Warning, stringResource(R.string.report_problem)) { reporting = true })
     }
-    var more by remember { mutableStateOf(false) }
-    Box {
-        TonalIconButton(JcIcons.More, stringResource(R.string.more), { more = true })
-        ItemActionsMenu(shown, more) { more = false }
+    val hasPlay = hasTvPlay(shown)
+    val playEnabled = hasPlay && target != null
+    // Abstand 19 (Apple 38 pt): Platz fuer das Anheben mit dem Fokus, nichts beruehrt sich. Ohne "Abspielen" fuehrt `play` auf den ersten Knopf. Kein
+    // Fokusgedaechtnis an den runden Knoepfen: keiner fuehrt auf eine andere Seite, und es naehme "Abspielen" den Fokus, der beim Laden zuerst auf
+    // ihnen liegt (`FocusMemory.wantsPrimary`)
+    Row(horizontalArrangement = Arrangement.spacedBy(19.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (hasPlay) {
+            PrimaryButton(Format.playLabel(target, shown), { target?.let { playItem(playRequest(shown, it, store, audioIndex, subtitleIndex)) } },
+                Modifier.focusRequester(play).focusProperties { left = FocusRequester.Cancel }, fullWidth = false, enabled = playEnabled, icon = JcIcons.Play)
+        }
+        actions.forEachIndexed { i, a ->
+            TonalIconButton(a.icon, a.label, a.onClick, Modifier.then(if (i == 0 && !hasPlay) Modifier.focusRequester(play) else Modifier).focusProperties {
+                if (i == 0 && !playEnabled) left = FocusRequester.Cancel
+                if (i == actions.lastIndex) right = FocusRequester.Cancel
+            })
+        }
     }
     if (reporting) ReportSheet(shown) { reporting = false }
 }
+
+/** Fernseher: hat die Seite "Abspielen" (Film, Folge, Serie, Kollektion)? */
+internal fun hasTvPlay(shown: BaseItem): Boolean = shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable

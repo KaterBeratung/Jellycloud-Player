@@ -1,35 +1,27 @@
 package dev.jellycloud.player.design
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
-import dev.jellycloud.player.core.Artwork
-import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.dp
 
-// Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`) und das Bild oben rechts, das nach links und unten
-// in die Seite auslaeuft (noch aus Plan 8 T2 fuer Detailseiten; die Startseite hat seit 1.2.75 den grossen Bildkopf wie Apple TV, `TvHome`).
+// Seiten auf dem Fernseher: Scrollen zum Fokus wie tvOS (Plan-Apple-B118 TV1 c, `TvScrollRule`) und der grosse Bildkopf der Detailseiten wie Apple TV
+// (seit 1.2.76; die Startseite hat ihren eigenen, `TvHome`).
 
 @OptIn(ExperimentalFoundationApi::class)
 object TvScroll {
@@ -61,33 +53,40 @@ fun TvRowScroll(content: @Composable () -> Unit) {
 }
 
 /**
- * Bild oben rechts: `widthFraction` der Breite im Format 16:9, nach links und unten durchsichtig auslaufend (darunter bleibt der Hintergrund der
- * Seite mit dem Ambient Glow sichtbar, ohne Kante). Wechselt weich, und erst wenn der Fokus kurz ruht (schnelles Durchlaufen laedt nicht jedes Bild).
+ * Seite mit Bildkopf auf dem Fernseher (Detailseite, Seite eines Seerr-Titels; Apple TV `DetailView`): ihr erster Eintrag ist der Bildkopf, so hoch wie
+ * die Liste. Rollen zum Fokus nach `TvScrollRule.detail`: im Bildkopf steht die Seite am Anfang, darunter wie jede Seite. Auf Handy und Tablet
+ * unveraendert.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TvBackdrop(image: Artwork.Image?, modifier: Modifier = Modifier, widthFraction: Float = 0.7f) {
-    var settled by remember { mutableStateOf(image) }
-    LaunchedEffect(image?.url) {
-        if (settled?.url != image?.url && settled != null) delay(SETTLE_MS)
-        settled = image
-    }
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val width = maxWidth * widthFraction
-        // Immer 16:9, auch wenn der Bereich niedriger ist (Kopf einer Detailseite): dann laeuft das Bild unter den folgenden Inhalt aus
-        Crossfade(settled, Modifier.align(Alignment.TopEnd).wrapContentSize(Alignment.TopEnd, unbounded = true).size(width, width * 9f / 16f).fadeOut(),
-            animationSpec = Motion.crossfade(), label = "tvBackdrop") { shown ->
-            if (shown != null) RemoteImage(shown.url, Modifier.fillMaxSize(), blurHash = shown.blurHash, bare = true)
-            else Box(Modifier.fillMaxSize())
+fun TvHeaderScroll(list: LazyListState, content: @Composable () -> Unit) {
+    if (!LocalLayout.current.isTV) return content()
+    val spec = remember(list) {
+        object : BringIntoViewSpec {
+            // Wie weit die Seite gerollt ist, weiss die Liste nur genau, solange ihr erster Eintrag (der Bildkopf) noch zu sehen ist
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+                dev.jellycloud.player.core.TvScrollRule.detail(offset, size, containerSize,
+                    list.firstVisibleItemScrollOffset.toFloat().takeIf { list.firstVisibleItemIndex == 0 })
         }
     }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 
-/** Wie lange der Fokus auf einem Titel ruhen muss, bis sein Bild geladen wird. */
-private const val SETTLE_MS = 250L
-
-/** Laeuft nach links (die Haelfte) und unten (das untere Drittel) durchsichtig aus. */
-private fun Modifier.fadeOut(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-    drawContent()
-    drawRect(Brush.horizontalGradient(0f to Color.Transparent, 0.5f to Color.Black), blendMode = BlendMode.DstIn)
-    drawRect(Brush.verticalGradient(0.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+/**
+ * Bildkopf einer Seite auf dem Fernseher (Apple TV `DetailBackdrop`): das Bild ueber die ganze Flaeche, von links abgedunkelt (dort stehen Titel und
+ * Knoepfe, rechts bleibt es frei) und unten in die Farbe der Seite auslaufend (210 dp, Apple 420 pt). Bis 1.2.75 stand auf Detailseiten ein Bild oben
+ * rechts, das nach links und unten durchsichtig auslief (Plan 8 T2).
+ */
+@Composable
+fun TvHeaderBackdrop(url: String?, blurHash: String?, modifier: Modifier = Modifier) {
+    val bg = LocalTheme.current.bg
+    Box(modifier.fillMaxSize().clipToBounds()) {
+        RemoteImage(url, Modifier.fillMaxSize(), blurHash = blurHash, bare = true)
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to bg.copy(alpha = 0.78f), 0.31f to bg.copy(alpha = 0.25f), 0.62f to Color.Transparent)))
+        Box(Modifier.fillMaxWidth().height(HEADER_FADE).align(Alignment.BottomCenter)
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.62f to bg.copy(alpha = 0.7f), 1f to bg)))
+    }
 }
+
+/** Hoehe des Verlaufs unten im Bildkopf (Apple `DetailMetrics.headerFade` auf Apple TV: 420 pt). */
+private val HEADER_FADE = 210.dp

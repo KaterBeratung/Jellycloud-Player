@@ -1,99 +1,247 @@
 package dev.jellycloud.player.ui.detail
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
+import dev.jellycloud.player.R
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.MediaSource
 import dev.jellycloud.player.core.MediaStream
+import dev.jellycloud.player.core.Person
 import dev.jellycloud.player.design.CardImage
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
+import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.LogoTitle
+import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.ProgressBar
-import dev.jellycloud.player.design.TvBackdrop
+import dev.jellycloud.player.design.TvHeaderBackdrop
+import dev.jellycloud.player.design.TvRatingBadge
 import dev.jellycloud.player.design.TvRowScroll
 import dev.jellycloud.player.design.appearRise
 import dev.jellycloud.player.design.cardClick
 import dev.jellycloud.player.design.cardPress
 import dev.jellycloud.player.design.resultSwap
 
-// Detailseite auf dem Fernseher (Plan 8 T2, Vorbild Google TV und Swiftly Player): Bild oben rechts, das nach links und unten auslaeuft; links Titel
-// (Logo), Angaben, Tags, drei Zeilen Handlung, eine Reihe Knoepfe (Abspielen, Gesehen, Favorit, ..., Mehr) und die Spuren als Knoepfe (Tafel). Der
-// erste Bildschirm zeigt alles, was man zum Abspielen braucht; darunter Staffeln, Folgen als Querformat-Karten, Besetzung, Aehnliche, Informationen.
+// Detailseite auf dem Fernseher (Apple TV `DetailView`, Plan-Apple-B118 TV2b): das Bild fuellt den ersten Bildschirm, unten links Titel, Angaben,
+// Handlung und Knoepfe, unten rechts die Hauptrollen; darunter Spuren, Staffeln, Folgen als Querformat-Karten, Besetzung, Aehnliche, Informationen.
+// Bis 1.2.75 (Plan 8 T2, Vorbild Google TV) stand das Bild oben rechts und der Kopf war so hoch wie sein Inhalt.
 
+/**
+ * Bildkopf (Apple TV `DetailBackdrop` und `tvTopBlock`): das Bild ueber den ganzen ersten Bildschirm (`modifier` gibt die Hoehe, `TvHeaderBackdrop`); unten
+ * links eine Spalte mit Logo bzw. Titel (bei einer Folge darueber das Logo der Serie als Weg zu ihr), Art und Genres mit der Freigabe als Marke, Slogan
+ * und Handlung, Jahr und Laufzeit mit den Tags der Datei, darunter die Knoepfe; unten rechts die ersten Hauptrollen. Unten ausgerichtet: ein hoher Titel
+ * oder die aufgeklappte Handlung wachsen nach oben ins Bild, die Knoepfe bleiben stehen. Eine Fokusgruppe ueber die ganze Breite: wer von oben oder unten
+ * hineinkommt, landet auf "Abspielen" (Apple `focusSection`, `defaultFocus(.play)`; vorher fing ihn der Knopf, der zufaellig ueber der Spur stand).
+ */
 @Composable
 internal fun TvDetailTop(
-    shown: BaseItem, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
-    onToggle: (DetailStore.Toggle) -> Unit,
+    shown: BaseItem, store: DetailStore, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
+    onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier,
 ) {
-    val theme = LocalTheme.current
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
     val backdropItem = backdropSource(shown, store)
-    val backdrop = remember(backdropItem.id) { artwork?.backdrop(backdropItem, 1280) }
-    val logo = remember(shown.id) { if (shown.isEpisode) null else artwork?.logo(shown, 700) }
+    val backdrop = remember(backdropItem.id) { artwork?.backdrop(backdropItem, 1920) }
+    // Bei einer Folge das Logo ihrer Serie (`Artwork.logo` nimmt das des Eintrags, der es traegt)
+    val logo = remember(shown.id) { artwork?.logo(shown, 700) }
     val target = rememberPlayTarget(shown, store)
-    // So hoch wie sein Inhalt (das Bild bestimmt die Hoehe nicht): darunter schauen Staffeln und Folgen (bzw. Besetzung) schon auf dem ersten
-    // Bildschirm hervor
-    Box(Modifier.fillMaxWidth()) {
-        TvBackdrop(backdrop, Modifier.matchParentSize())
-        Column(
-            Modifier.padding(start = layout.pad, end = layout.pad, top = 112.dp, bottom = 16.dp).widthIn(max = 560.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    val play = remember { FocusRequester() }
+    Box(modifier.fillMaxWidth().testTag("tvDetailHead")) {
+        TvHeaderBackdrop(backdrop?.url, backdrop?.blurHash, Modifier.matchParentSize())
+        // Unten 37 (Apple 64 pt ueber dem sicheren Bereich des Fernsehers und 10 pt unter der Reihe)
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = layout.pad, end = layout.pad, bottom = 37.dp)
+                .focusProperties {
+                    onEnter = {
+                        if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) runCatching { play.requestFocus() }
+                    }
+                }
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(30.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            if (shown.isEpisode) {
-                Text(shown.seriesName.orEmpty(), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.muted, maxLines = 1)
-                Text(shown.name.orEmpty(), style = JcType.title, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() })
-            } else {
-                LogoTitle(logo?.url, shown.name.orEmpty(), width = 280.dp, height = 72.dp) {
-                    Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.semantics { heading() })
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                // Von der Handlung nach unten auf "Abspielen", nicht auf den runden Knopf, der zufaellig unter ihrer Mitte steht (ein Umschalter);
+                // solange "Abspielen" nicht waehlbar ist, wie sonst
+                TvTitleBlock(shown, store, source, audio, logo?.url, play.takeIf { !hasTvPlay(shown) || target != null })
+                TvActions(shown, target, store, audioIndex, subtitleIndex, onToggle, play)
+            }
+            TvStarring(starringNames(shown.people))
+        }
+    }
+}
+
+/**
+ * Titel und Angaben im Bildkopf (Apple TV `titleBlock` und `tvTail`): Logo (300 x 75, Apple 600 x 150 Punkte) bzw. Titel, bei einer Folge ihr Name unter
+ * dem Logo der Serie; Art und bis zu drei Genres mit der Freigabe als Marke; Slogan und Handlung (430 breit, Apple 860); Jahr, Laufzeit und Bewertung mit
+ * den Tags der Datei.
+ */
+@Composable
+private fun TvTitleBlock(shown: BaseItem, store: DetailStore, source: MediaSource?, audio: MediaStream?, logoUrl: String?, below: FocusRequester?) {
+    val theme = LocalTheme.current
+    val name = shown.name.orEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (shown.isEpisode) {
+            if (shown.seriesId != null) SeriesLogoLink(shown, logoUrl, Alignment.BottomStart)
+            else shown.seriesName?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.headline, color = theme.muted, maxLines = 1) }
+            Text(name, style = JcType.title, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = OVERVIEW_WIDTH).semantics { heading() })
+        } else {
+            LogoTitle(logoUrl, name, width = 300.dp, height = 75.dp, alignment = Alignment.BottomStart) {
+                Text(name, style = JcType.largeTitle, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = OVERVIEW_WIDTH).semantics { heading() })
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                val ink = theme.text.copy(alpha = 0.9f)
+                Text(Format.kindAndGenres(shown.type, shown.genres), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = ink,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                shown.officialRating?.takeIf { it.isNotBlank() }?.let { TvRatingBadge(it, ink) }
+            }
+            val tagline = shown.taglines?.firstOrNull()?.takeIf { it.isNotBlank() }
+            val overview = shown.overview?.takeIf { it.isNotBlank() }
+            if (tagline != null || overview != null) {
+                Column(Modifier.widthIn(max = OVERVIEW_WIDTH), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    tagline?.let { Text(it, style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text) }
+                    overview?.let { TvExpandableText(it, below = below) }
                 }
             }
-            val meta = metaLine(shown, store.parts?.totalSeconds)
-            if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted)
-            DetailTags(shown, store, source, audio)
-            shown.overview?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = JcType.body, color = theme.text.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection) PlayButton(shown, target, store, audioIndex, subtitleIndex)
-                ActionButtons(shown, onToggle)
-            }
-            if (store.detailsReady && (shown.isMovie || shown.isEpisode) && source != null) {
-                Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier)
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                val meta = tvMetaLine(shown, if (store.detailsReady && shown.isCollection) store.collection.size else null, store.parts?.totalSeconds)
+                if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted, maxLines = 1)
+                DetailTags(shown, store, source, audio)
             }
         }
     }
+}
+
+/** Breite der Handlung im Bildkopf (Apple TV 860 Punkte). */
+private val OVERVIEW_WIDTH = 430.dp
+
+/** Die ersten drei Darsteller (Apple TV `tvStarring`); die ganze Besetzung steht weiter unten auf der Seite. */
+internal fun starringNames(people: List<Person>?): List<String> =
+    people.orEmpty().filter { it.type == "Actor" }.mapNotNull { p -> p.name?.trim()?.takeIf { it.isNotEmpty() } }.take(3)
+
+/**
+ * Unten rechts im Bildkopf (Apple TV `tvStarring`): "In den Hauptrollen A, B und C", der Anfang gedaempft, die Namen halbfett; hoechstens drei Zeilen,
+ * 220 breit (Apple 440 Punkte). Gemeinsam fuer die Detailseite und die Seite eines Seerr-Titels.
+ */
+@Composable
+internal fun TvStarring(names: List<String>, modifier: Modifier = Modifier) {
+    if (names.isEmpty()) return
+    val theme = LocalTheme.current
+    val lead = stringResource(R.string.starring)
+    val list = Format.andList(names)
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = theme.muted)) { append(lead) }
+            append(" ")
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(list) }
+        },
+        style = JcType.subheadline, color = theme.text, maxLines = 3, overflow = TextOverflow.Ellipsis,
+        modifier = modifier.widthIn(max = 220.dp).padding(bottom = 6.dp),
+    )
+}
+
+/**
+ * Handlung im Bildkopf (Apple TV `ExpandableText`): hoechstens `lines` Zeilen. Ist sie laenger, ist der Text selbst das Bedienelement wie die
+ * Beschreibungen des Systems: mit dem Fokus ein heller Platz dahinter (Schriftfarbe, 16 %), leicht angehoben; Auswaehlen klappt auf und zu. Der Platz
+ * ragt ueber den Text hinaus, der Text bleibt buendig mit seiner Spalte. Passt sie ganz hinein, nimmt sie keinen Fokus an. `below`: dorthin geht der
+ * Fokus nach unten (der Hauptknopf; sonst entschiede die Lage, und unter der Mitte der breiten Handlung steht irgendein Knopf).
+ */
+@Composable
+internal fun TvExpandableText(
+    text: String, style: TextStyle = JcType.body, color: Color = LocalTheme.current.text, lines: Int = 3, below: FocusRequester? = null,
+) {
+    val theme = LocalTheme.current
+    val reduced = LocalMotionReduced.current
+    var expanded by remember(text) { mutableStateOf(false) }
+    var long by remember(text) { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.015f else 1f, Motion.focus(), label = "platterScale")
+    val platter by animateColorAsState(theme.text.copy(alpha = if (focused) 0.16f else 0f), Motion.focus(), label = "platter")
+    Text(
+        text, style = style, color = color, maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) long = it.hasVisualOverflow },
+        modifier = Modifier.outset(PLATTER_X, PLATTER_Y)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(platter)
+            .focusProperties { if (below != null) down = below }
+            .clickable(interaction, null, enabled = long || expanded, role = Role.Button,
+                onClickLabel = stringResource(if (expanded) R.string.less else R.string.more)) { expanded = !expanded }
+            .padding(horizontal = PLATTER_X, vertical = PLATTER_Y)
+            .animateContentSize(if (reduced) snap() else Motion.move()),
+    )
+}
+
+/** So weit ragt der helle Platz des Fokus ueber den Text hinaus (Apple 18 x 10 Punkte). */
+private val PLATTER_X = 9.dp
+private val PLATTER_Y = 5.dp
+
+/** Belegt in der Spalte `x`/`y` weniger als gezeichnet: der Inhalt ragt um so viel nach allen Seiten hinaus (negativer Rand). */
+private fun Modifier.outset(x: Dp, y: Dp): Modifier = layout { measurable, constraints ->
+    val dx = x.roundToPx()
+    val dy = y.roundToPx()
+    val placeable = measurable.measure(constraints.offset(2 * dx, 2 * dy))
+    layout((placeable.width - 2 * dx).coerceAtLeast(0), (placeable.height - 2 * dy).coerceAtLeast(0)) { placeable.place(-dx, -dy) }
 }
 
 /**

@@ -360,7 +360,12 @@ class TvFocusTest {
         screen.waitUntil(20_000) { screen.onAllNodes(hasText("The Winter Archive") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         debug("fault?episodes=500&count=1")
         screen.onNode(hasText("The Winter Archive") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        screen.waitUntil(20_000) { screen.onAllNodes(hasText("Erneut versuchen") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        // Die Folgen stehen unter dem Bildkopf, der den ersten Bildschirm fuellt (seit 1.2.76): mit der Fernbedienung hinunter
+        screen.waitUntil(20_000) { screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("tvDetailHead"))).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        val retry = hasText("Erneut versuchen") and hasClickAction()
+        repeat(3) { if (screen.onAllNodes(retry).fetchSemanticsNodes().isEmpty()) key(Key.DirectionDown) }
+        screen.waitUntil(20_000) { screen.onAllNodes(retry).fetchSemanticsNodes().isNotEmpty() }
         settle(800)
         screen.onNode(hasText("Erneut versuchen") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
         waitFocus("Erneut versuchen") { it.contains("Erneut versuchen") }
