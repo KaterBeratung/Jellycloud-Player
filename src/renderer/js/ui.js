@@ -60,12 +60,26 @@ export function initialsOf(name) {
 
 // ---------- Karten ----------
 
-function progressOf(item) {
-  const u = item.UserData;
-  if (!u) return 0;
-  if (u.PlayedPercentage > 0 && u.PlayedPercentage < 100) return u.PlayedPercentage;
-  if (u.PlaybackPositionTicks > 0 && item.RunTimeTicks) return Math.min(99, (u.PlaybackPositionTicks / item.RunTimeTicks) * 100);
-  return 0;
+const Corner = window.JCCardCorner; // Ecke der Karte und Fortschritt (src/shared/card-corner.js)
+
+/** "45 Prozent gesehen": was die Bedienungshilfen an Ring und Balken nennen (Apple CardCorner.progressText). */
+export const progressText = (percent) => t('card.watchedPercent', { n: Corner.spokenPercent(percent) });
+
+/**
+ * Was oben rechts auf dem Bild einer Karte steht (Corner.of, Apple 119.22): gesehen der Haken, bei Serien, Staffeln und Sammlungen die Zahl der
+ * ungesehenen, auf Plakaten und in den Top 10 (ring) ein angefangener Titel als Ring, sonst nichts. Der Ring wie CardRing der Apple-App: deckende
+ * dunkle Scheibe, Spur Weiss 35 %, Bogen Weiss ab oben im Uhrzeigersinn mit runden Enden, Linie 2,5 von 24, 4 von 24 eingerueckt; einmal gezeichnet,
+ * ohne Bewegung. Sein Text gehoert zur Beschriftung der Karte.
+ */
+export function cardCorner(item, { ring = false } = {}) {
+  const c = Corner.of(item, ring);
+  if (c.kind === 'played') return h('span', { class: 'corner played' }, icon('check', 14));
+  if (c.kind === 'unplayed') return h('span', { class: 'corner count' }, String(c.count));
+  if (c.kind !== 'progress') return null;
+  const el = h('span', { class: 'corner ring', role: 'img', 'aria-label': progressText(c.percent) });
+  const arc = c.percent.toFixed(2);
+  el.innerHTML = `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="6.75"/><circle class="arc" cx="12" cy="12" r="6.75" pathLength="100" stroke-dasharray="${arc} 100" transform="rotate(-90 12 12)"/></svg>`;
+  return el;
 }
 
 /** "S1 · E3" einer Folge (src/shared/format.js), sonst leer. */
@@ -112,7 +126,8 @@ const cardOptions = new WeakMap(); // Karte -> ihre Optionen, um sie mit dem fri
 
 /**
  * Poster- oder Landscape-Karte.
- * Tags (4K, HDR, Premium-Ton, HD) stehen unten links auf dem Poster, hoechstens zwei; es gibt keinen Schalter dafuer (wie in der Apple-App).
+ * Auf dem Poster steht unten links die Aufloesung als Tag (4K oder HD, Apple 119.22); es gibt keinen Schalter dafuer (wie in der Apple-App). Oben rechts
+ * die Ecke (cardCorner): auf dem Poster mit dem Ring eines angefangenen Titels, auf der Landscape-Karte statt dessen der Balken am unteren Rand.
  * Rechtsklick, langes Druecken und die Menue-Taste oeffnen das Kontextmenue des Eintrags (actions.js attachItemMenu, wie ItemActions der Apple-App).
  * @param {{variant?:'poster'|'landscape', index?:number, onPlay?:(item:any)=>void}} opts
  */
@@ -128,16 +143,17 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
   thumb.append(image);
 
   const u = item.UserData ?? {};
-  if (u.Played && item.Type !== 'Series') thumb.append(h('span', { class: 'corner played' }, icon('check', 14)));
-  else if (u.UnplayedItemCount > 0 && ['Series', 'Season', 'BoxSet'].includes(item.Type)) thumb.append(h('span', { class: 'corner count' }, String(u.UnplayedItemCount)));
+  const corner = cardCorner(item, { ring: !landscape });
+  if (corner) thumb.append(corner);
 
   if (!landscape) {
     const tags = cardTags(item, { max: 2 });
     if (tags) thumb.append(tags);
   }
-  const p = progressOf(item);
-  if (p > 0) {
-    const bar = h('div', { class: 'progress' }, h('i'));
+  // Den Balken hat nur die breite Karte; ein Plakat zeigt den Fortschritt als Ring in der Ecke (Apple 119.22)
+  const p = landscape ? Corner.startedPercent(item) : null;
+  if (p !== null) {
+    const bar = h('div', { class: 'progress', role: 'img', 'aria-label': progressText(p) }, h('i'));
     bar.firstChild.style.width = `${p}%`;
     thumb.append(bar);
   }

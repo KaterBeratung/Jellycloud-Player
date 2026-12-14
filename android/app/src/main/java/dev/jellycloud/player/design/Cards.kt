@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.tween
 import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.CardCorner
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.MediaTag
 import dev.jellycloud.player.core.MediaTags
@@ -88,7 +89,8 @@ fun CardImage(image: Artwork.Image?, width: Dp, height: Dp, title: String?, modi
 }
 
 /**
- * Hochformat-Plakat: Bild mit Verlauf, Tags unten links, Stand oben rechts (gesehen, ungesehene Folgen), darunter Titel und eine Angabe.
+ * Hochformat-Plakat: Bild mit Verlauf, Tags unten links (die Aufloesung), Stand oben rechts (gesehen, ungesehene Folgen, angefangen als Ring),
+ * darunter Titel und eine Angabe.
  * Die eine Umsetzung fuer jedes Plakat; Titel der Mediathek nehmen `PosterCard(item)`, Seerr und Anfragen geben Inhalt und Tags selbst.
  */
 @Composable
@@ -133,7 +135,7 @@ fun PosterCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalL
         subtitle = if (item.isEpisode) Format.episodeLabel(item) else item.productionYear?.toString(),
         image = image, modifier = modifier, width = width, tags = remember(item.id, item.face) { MediaTags.cardTags(item) },
         placeholderTitle = if (item.isEpisode) item.seriesName else item.name,
-        mark = { PlayedMark(item) }, onLongClick = onLongClick, onClick = onClick,
+        mark = { PlayedMark(item, ring = true) }, onLongClick = onLongClick, onClick = onClick,
     )
 }
 
@@ -145,9 +147,10 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
     val interaction = remember { MutableInteractionSource() }
     Column(modifier.width(width).cardClick(interaction, item.cardTitle, onClick, onLongClick), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardImage(image, width, width * 9f / 16f, if (item.isEpisode) item.seriesName else item.name, Modifier.cardPress(interaction)) {
-            val percent = item.userData?.playedPercentage
-            if (percent != null && percent > 0 && percent < 100) {
-                ProgressBar((percent / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
+            CardCorner.startedPercent(item)?.let { percent ->
+                // Der Balken nennt den Fortschritt mit demselben Text wie der Ring der Plakate (Apple 119.22)
+                val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(percent))
+                ProgressBar((percent / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp).semantics { contentDescription = spoken })
             }
             MediaTagRow(remember(item.id, item.face) { MediaTags.cardTags(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
@@ -215,29 +218,57 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-/** Stand oben rechts auf der Karte: Haken in der Akzentfarbe, wenn gesehen; bei Serien, Staffeln, Sammlungen die Zahl der ungesehenen. */
+/**
+ * Stand oben rechts auf der Karte (`CardCorner`): Haken in der Akzentfarbe, wenn gesehen; bei Serien, Staffeln, Sammlungen die Zahl der ungesehenen;
+ * ring: die Stelle hat keinen Balken (Plakat, Top 10), ein angefangener Titel zeigt hier seinen Fortschritt als Ring (Apple 119.22).
+ */
 @Composable
-fun PlayedMark(item: BaseItem) {
+fun PlayedMark(item: BaseItem, ring: Boolean = false) {
     val theme = LocalTheme.current
-    val played = item.userData?.played == true
-    val unplayed = item.userData?.unplayedItemCount ?: 0
-    val watched = stringResource(R.string.watched)
-    CappedFontScale {
-        if (played) {
+    when (val corner = CardCorner.of(item, ring)) {
+        CardCorner.Played -> {
+            val watched = stringResource(R.string.watched)
             Box(
                 Modifier.size(24.dp).shadow(4.dp, CircleShape).background(theme.accent, CircleShape).semantics { contentDescription = watched },
                 contentAlignment = Alignment.Center,
             ) { Icon(JcIcons.Check, null, tint = theme.ink, modifier = Modifier.size(14.dp)) }
-        } else if (item.groupsChildren && unplayed > 0) {
-            val spoken = stringResource(R.string.unwatched_n, unplayed)
+        }
+        is CardCorner.Unplayed -> CappedFontScale {
+            val spoken = stringResource(R.string.unwatched_n, corner.count)
             Box(
                 Modifier.defaultMinSize(24.dp, 24.dp).shadow(4.dp, CircleShape).background(theme.accent, RoundedCornerShape(50))
                     .padding(horizontal = 7.dp).semantics { contentDescription = spoken },
                 contentAlignment = Alignment.Center,
-            ) { Text("$unplayed", style = JcType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = theme.ink) }
+            ) { Text("${corner.count}", style = JcType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = theme.ink) }
         }
+        is CardCorner.Progress -> {
+            val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(corner.percent))
+            CardRing((corner.percent / 100).toFloat(), Modifier.semantics { contentDescription = spoken })
+        }
+        CardCorner.Empty -> Unit
     }
 }
+
+/**
+ * Ring auf dem Bild einer Karte in der Groesse des Hakens (Apple `CardRing`): deckende dunkle Scheibe, Spur Weiss 35 %, Bogen Weiss ab oben im
+ * Uhrzeigersinn mit runden Enden, Linie 2,5 von 24, 4 von 24 eingerueckt; Schatten wie der Haken. Einmal gezeichnet, ohne Bewegung.
+ */
+@Composable
+private fun CardRing(fraction: Float, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(24.dp).shadow(4.dp, CircleShape).background(RingFill, CircleShape)) {
+        val line = size.minDimension * 2.5f / 24f
+        val inset = size.minDimension * 4f / 24f + line / 2f
+        val arcSize = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset)
+        val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+        drawArc(RingTrack, 0f, 360f, useCenter = false, topLeft = topLeft, size = arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(line))
+        drawArc(Color.White, -90f, 360f * fraction.coerceIn(0f, 1f), useCenter = false, topLeft = topLeft, size = arcSize,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(line, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    }
+}
+
+/** Deckendes Dunkel der Scheibe (wie die Flaeche einer Marke, nicht durchscheinend) und Spur des Rings. */
+private val RingFill = Color(0xff1a1a1a)
+private val RingTrack = Color.White.copy(alpha = 0.35f)
 
 /** Reihentitel: 20 fett, enger Zeichenabstand; mit Pfeil, wenn er zur ganzen Bibliothek fuehrt. Fuer TalkBack eine Ueberschrift. */
 @Composable

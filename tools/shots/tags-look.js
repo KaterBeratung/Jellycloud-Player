@@ -1,5 +1,5 @@
 // Tags wie in der Apple-App (JC_DEV=1, JC_FAKE_MPV=1): Karten, Banner und Detailseite in allen Designs. Geprueft: Reihenfolge und Hoechstzahl
-// je Stelle, feste Farben (4K immer Gold, auch bei anderer Akzentfarbe), Aufbau (Flaeche, Kontur, Schrift, Schein als fertiges Bild ohne
+// je Stelle (Karten seit Apple 119.22 nur die Aufloesung), feste Farben (4K immer Gold, auch bei anderer Akzentfarbe), Aufbau (Flaeche, Kontur, Schrift, Schein als fertiges Bild ohne
 // Weichzeichner), Masse (klein 17 px, normal 22 px), Lesbarkeit der Schrift, nichts abgeschnitten, Zeile der Detailseite einzeilig.
 // Aufnahmen: SHOT_DIR/TG-*.png.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/tags-look.js
@@ -53,11 +53,11 @@ module.exports = async (ctx) => {
   // ---------- Karten ----------
   const cards = await ctx.run(READ('.rows .card .tags'));
   const all = cards.flatMap((c) => c.tags);
-  check('Karten: Tags vorhanden, hoechstens zwei je Karte', cards.length > 0 && cards.every((c) => c.tags.length >= 1 && c.tags.length <= 2), `${cards.length} Reihen von Tags`);
+  check('Karten: je Karte genau ein Tag', cards.length > 0 && cards.every((c) => c.tags.length === 1), `${cards.length} Reihen von Tags`);
   check('Karten: kleine Groesse (17 px hoch)', all.every((t) => Math.abs(t.h - 17) < 0.6), [...new Set(all.map((t) => t.h))].join(', '));
   const uhd = all.find((t) => t.kind === 'uhd');
-  check('Karten: 4K zuerst, in Gold mit fester Schrift (#fff0a3)', !!uhd && cards.filter((c) => c.tags.some((t) => t.kind === 'uhd')).every((c) => c.tags[0].kind === 'uhd') && uhd.color === 'rgb(255, 240, 163)', JSON.stringify(uhd));
-  check('Karten: Kurzformen ("Atmos" statt "Dolby Atmos")', !all.some((t) => t.text === 'Dolby Atmos') && (all.some((t) => t.text === 'Atmos') || !all.some((t) => t.kind === 'atmos')));
+  check('Karten: 4K in Gold mit fester Schrift (#fff0a3)', !!uhd && uhd.color === 'rgb(255, 240, 163)', JSON.stringify(uhd));
+  check('Karten: nur die Aufloesung, 4K oder HD (Apple 119.22; kein HDR-, Ton- oder Wiedergabe-Tag)', all.every((t) => (t.kind === 'uhd' && t.text === '4K') || (t.text === 'HD' && !t.hl)), [...new Set(all.map((t) => t.text))].join(','));
   check('Karten: HD-Filme bekommen "HD" (neutral)', all.some((t) => t.text === 'HD' && !t.hl));
   check('Aufbau: hervorgehobene Tags mit Flaeche aus Verlaeufen, Schein als Bild (border-image), nie Weichzeichner', all.filter((t) => t.hl).every((t) => /gradient/.test(t.bg) && /^url\("data:image\/png/.test(t.glow) && t.blur === 'none' && t.filter === 'none'), JSON.stringify(all.find((t) => t.hl)));
   check('Neutrale Tags ohne Schein und ohne Weichzeichner', all.filter((t) => !t.hl).every((t) => t.glow === 'none' || t.glow === '') && all.every((t) => t.blur === 'none'));

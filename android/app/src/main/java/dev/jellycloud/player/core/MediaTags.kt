@@ -220,12 +220,14 @@ object MediaTags {
     /** Link-Tag zu einer Seite (`ExternalLinks`): site "imdb" | "tmdb", Beschriftung wie dort ("IMDb", "TMDB"). */
     fun link(site: String, label: String): MediaTag = tag(if (site == "imdb") MediaTag.Kind.IMDB_LINK else MediaTag.Kind.TMDB_LINK, label)
 
-    /** Kurzfassung fuer Karten, Banner und Reihen: 4K, HDR-Format, Premium-Ton, danach "HD". */
+    /**
+     * Tags auf Karten und Top 10: nur die Aufloesung, "4K" (Premium, Gold) oder "HD" (1080p); 1440p, 720p und SD nichts, kein HDR-, Ton- oder
+     * Wiedergabe-Tag (Apple 119.22, `MediaTags.card`). Bis 1.2.89: 4K, HDR-Format, Premium-Ton, danach "HD". Detailseite und Player bleiben, wie sie sind.
+     */
     fun card(streams: List<MediaStream>?): List<MediaTag> {
-        if (streams.isNullOrEmpty()) return emptyList()
-        val src = MediaSource(mediaStreams = streams)
-        val hd = technical(src).take(1).filter { it.text == "HD" }
-        return premium(src) + hd
+        val video = streams?.firstOrNull { it.isVideo } ?: return emptyList()
+        val res = resolution(video.width, video.height) ?: return emptyList()
+        return if (res.highlighted || res.text == "HD") listOf(res) else emptyList()
     }
 
     /** Die Datenstroeme eines Eintrags fuer seine Karte (erste MediaSource oder MediaStreams des Eintrags). */

@@ -138,16 +138,19 @@ class MediaTagsTest {
         }
     }
 
+    /** Karten (Apple 119.22, MediaTagTests.cardTags): nur die Aufloesung, 4K oder HD; die Detailseite bleibt, wie sie ist. */
     @Test fun karten() {
         val uhd = listOf(v(range = "HDR", rangeType = "DOVIWithHDR10"), a("truehd", 8, spatial = "DolbyAtmos"))
-        assertEquals(listOf("4K", "Dolby Vision", "Dolby Atmos"), texts(MediaTags.card(uhd)))
-        assertEquals(listOf("4K", "Dolby Vision", "Atmos"), MediaTags.card(uhd).map { it.short })
-        assertEquals(listOf("Dolby TrueHD", "HD"), texts(MediaTags.card(listOf(v(1920, 1080, "h264"), a("truehd", 6)))))
-        assertEquals(listOf("TrueHD", "HD"), MediaTags.card(listOf(v(1920, 1080, "h264"), a("truehd", 6))).map { it.short })
+        assertEquals(listOf("4K"), texts(MediaTags.card(uhd)))
+        assertEquals(MediaTag.Kind.UHD, MediaTags.card(uhd).single().kind)
+        assertEquals(listOf("HD"), texts(MediaTags.card(listOf(v(1920, 1080, "h264"), a("truehd", 6)))))
         assertEquals(listOf("HD"), texts(MediaTags.card(listOf(v(1920, 1080, "h264"), a("aac", 2)))))
         assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(v(1280, 720, "h264"), a("aac", 2))))
+        assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(v(2560, 1440, "hevc"), a("aac", 2))))
+        assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(a("truehd", 8, spatial = "DolbyAtmos"))))
         assertEquals(emptyList<MediaTag>(), MediaTags.card(null))
         assertEquals(emptyList<MediaTag>(), MediaTags.card(emptyList()))
+        assertEquals(listOf("4K", "Dolby Vision", "Dolby Atmos"), texts(MediaTags.source(src(*uhd.toTypedArray()))).take(3))
         val alac = MediaTags.premiumAudio(a("alac", 2))!!
         assertEquals(MediaTag.Kind.FLAC to "ALAC", alac.kind to alac.text)
     }

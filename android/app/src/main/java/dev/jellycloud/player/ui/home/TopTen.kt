@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.jellycloud.player.core.Accent
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.CardCorner
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.design.CardImage
@@ -82,7 +83,9 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
     val posterH = m.posterH.dp
     val overlap = m.overlap.dp
     val detail = Rankings.detailLine(item)
-    val label = stringResource(R.string.top10_rank_a11y, rank, item.name.orEmpty()) + (if (detail.isNotEmpty()) ", $detail" else "")
+    // Der Fortschritt eines angefangenen Films (Ring in der Ecke, Apple 119.22) steht am Ende der Beschriftung
+    val progress = (CardCorner.of(item, ring = true) as? CardCorner.Progress)?.let { stringResource(R.string.watched_percent, CardCorner.spokenPercent(it.percent)) }
+    val label = stringResource(R.string.top10_rank_a11y, rank, item.name.orEmpty()) + (if (detail.isNotEmpty()) ", $detail" else "") + (progress?.let { ", $it" } ?: "")
     Column(modifier.width(m.cardWidth(rank).dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Ziffer und Plakat uebereinander (Apple: ZStack): das Plakat beginnt `overlap` vor dem Ende des Ziffernfelds und hat seine volle Breite. Bis 1.2.57
         // standen beide in einer Zeile und das Plakat war um `overlap` nach links verschoben: die Zeile liess ihm nur die Breite ohne `overlap`, es wurde
@@ -100,7 +103,7 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
                 CardImage(image, posterW, posterH, item.name, Modifier.cardPress(interaction)
                     .shadow(9.dp, RoundedCornerShape(LocalCardRadius.current), clip = false, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))) {
                     MediaTagRow(MediaTags.cardTags(item), Modifier.align(Alignment.BottomStart).padding(6.dp), limit = 2, short = true)
-                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
+                    Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item, ring = true) }
                 }
             }
         }

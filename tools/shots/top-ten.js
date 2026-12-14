@@ -5,7 +5,7 @@
 //    Bereichs, ohne Glow farblos; Platzhalter nur beim ersten Laden; Zeitraum in den Einstellungen mit "Aktuell"
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/top-ten.js
 const path = require('node:path');
-const { server, state, SEERR } = require('../mock-server');
+const { server, state, SEERR, items } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -22,6 +22,9 @@ module.exports = async (ctx) => {
   });
   const PORT = 8987;
   const BASE = `http://127.0.0.1:${PORT}`;
+  // Ein angefangener Film unter den Top 10: sein Plakat zeigt den Ring (Apple 119.22)
+  const meridian = [...items.values()].find((i) => i.Type === 'Movie' && i.Name === 'Iron Meridian');
+  state.progress.set(meridian.Id, Math.floor(meridian.RunTimeTicks * 0.6));
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(PORT, '127.0.0.1', resolve);
@@ -105,6 +108,10 @@ module.exports = async (ctx) => {
   check('Beim ersten Laden Platzhalter an den Plaetzen der Top 10', placeholders);
   check('Top 10 Filme: nur Titel der Mediathek, in der Reihenfolge der Trends dieser Woche', JSON.stringify(movies) === JSON.stringify(['Echoes of Tomorrow', 'Iron Meridian', 'Midnight Cartographers', 'Solar Winds', 'Velocity', 'Hollow Crown', 'Paper Moons']), JSON.stringify(movies));
   check('Top 10 Serien: weniger als zehn, wenn es nicht mehr gibt (keine Ersatzinhalte)', JSON.stringify(series) === JSON.stringify(['Starfall Station', 'Harbor Lights']), JSON.stringify(series));
+  const corners = await ctx.run(`(() => Object.fromEntries([...document.querySelectorAll('.home .top10-row .t10-card:not(.ph)')].map((c) => [c.querySelector('.meta .l1').textContent, { corner: c.querySelector('.corner')?.className ?? '', text: c.querySelector('.corner.count')?.textContent ?? '', label: c.getAttribute('aria-label') }])))()`);
+  const iron = corners['Iron Meridian'];
+  check('Top 10: angefangener Film mit Ring, der Fortschritt am Ende der Beschriftung; andere Filme ohne Ecke', iron?.corner === 'corner ring' && iron.label.endsWith(`, ${Math.max(1, Math.floor((state.progress.get(meridian.Id) / meridian.RunTimeTicks) * 100))} Prozent gesehen`) && corners['Velocity']?.corner === '', JSON.stringify({ iron, velocity: corners['Velocity'] }));
+  check('Top 10: Serie mit ungesehenen Folgen zeigt ihre Zahl, nie einen Ring (wie Apple; bis 1.2.89 ohne Zeichen)', corners['Starfall Station']?.corner === 'corner count' && Number(corners['Starfall Station'].text) > 0 && !/Prozent/.test(corners['Starfall Station'].label), JSON.stringify(corners['Starfall Station']));
   const titles1 = await rowTitles();
   check('Reihenfolge wie die Apple-App: Top 10 nach "Als Naechstes", vor den Neuzugaengen; "Filme im Trend" vor den Entdecken-Reihen (seit 1.2.25; "Entdecken" seit 1.2.85) ganz unten', titles1.indexOf('Top 10 Filme') === titles1.indexOf('Als Nächstes') + 1 && titles1.indexOf('Top 10 Serien') === titles1.indexOf('Top 10 Filme') + 1 && titles1.indexOf('Filme im Trend') === titles1.indexOf('Entdecken') - 1 && titles1.indexOf('Entdecken') === titles1.indexOf('Beliebte Filme') - 1 && titles1.at(-1) === 'Demnächst: Serien', JSON.stringify(titles1));
   check('Unter dem Titel: Zeitraum, Mediathek, Quelle', (await ctx.run(`document.querySelector('.home .top10-row[data-kind=movies] .row-head .sub').textContent`)) === 'Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr');

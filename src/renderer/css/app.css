@@ -382,8 +382,14 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .corner { position: absolute; top: 8px; right: 8px; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 12px; display: grid; place-items: center; font: 800 12px var(--font); z-index: 2; box-shadow: 0 4px 12px rgb(0 0 0 / 0.4); }
 .corner.played { background: var(--accent); color: var(--accent-ink); width: 24px; padding: 0; }
 .corner.count { background: var(--accent); color: var(--accent-ink); }
-/* Fortschrittsbalken liegt buendig am unteren Rand; die Tags sitzen darueber und werden nie verdeckt. */
-.card .tags { position: absolute; left: 8px; right: 8px; bottom: 13px; z-index: 2; } /* unten links, hoechstens zwei; Rand mindestens so gross wie der Schein */
+/* Fortschritt auf Plakaten und in den Top 10 (Apple 119.22, CardRing): an der Stelle des Hakens, deckende dunkle Scheibe, Spur Weiss 35 %, Bogen Weiss;
+   Schatten wie der Haken, ohne dessen Glas (die Regel .corner weiter unten gilt fuer Haken und Zahl) */
+.corner.ring { width: 24px; padding: 0; background: #1a1a1a; border: 0; box-shadow: 0 4px 12px rgb(0 0 0 / 0.4); }
+.corner.ring svg { display: block; fill: none; stroke-width: 2.5; }
+.corner.ring .track { stroke: rgb(255 255 255 / 0.35); }
+.corner.ring .arc { stroke: #fff; stroke-linecap: round; }
+/* Die Tags stehen unten links (hoechstens zwei, Rand mindestens so gross wie der Schein); den Balken am unteren Rand hat nur die breite Karte, die keine Tags zeigt */
+.card .tags { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2; }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgb(255 255 255 / 0.3); overflow: hidden; z-index: 3; }
 .progress i { display: block; height: 100%; background: var(--accent); }
 .card .meta { padding: 11px 3px 0; }

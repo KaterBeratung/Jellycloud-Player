@@ -265,12 +265,14 @@
     return premium(src, o.audio).concat(p ? [p] : [], technical(src, o.audio, o.lang));
   }
 
-  /** Kurzfassung fuer Karten, Banner und Reihen: 4K, HDR-Format, Premium-Tonformat, danach "HD". Die Stelle zeigt davon so viele, wie sie Platz hat. */
+  /**
+   * Tags auf Karten und Top 10: nur die Aufloesung, "4K" (Premium, Gold) oder "HD" (1080p); 1440p, 720p und SD nichts, kein HDR-, Ton- oder
+   * Wiedergabe-Tag (Apple 119.22, MediaTags.card). Bis 1.2.89: 4K, HDR-Format, Premium-Ton, danach "HD". Detailseite und Player bleiben, wie sie sind.
+   */
   function card(streams) {
-    if (!streams || !streams.length) return [];
-    var src = { MediaStreams: streams };
-    var hd = technical(src).slice(0, 1).filter(function (t) { return t.text === 'HD'; });
-    return premium(src).concat(hd);
+    var video = (streams || []).filter(function (s) { return s && s.Type === 'Video'; })[0];
+    var res = video ? resolution(video.Width, video.Height) : null;
+    return res && (res.highlighted || res.text === 'HD') ? [res] : [];
   }
 
   // ---------- Player: was gerade laeuft (Plan P22, Y10; MediaTags.player und Delivery der Apple-App) ----------

@@ -529,6 +529,7 @@
 
     <!-- design/Cards.kt -->
     <string name="unwatched_n">%1$d unwatched</string>
+    <string name="watched_percent">%1$d percent watched</string>
 
     <!-- Letter filter and remembered filters (Apple build 115, 115.3 and 115.4) -->
     <string name="genre">Genre</string>
