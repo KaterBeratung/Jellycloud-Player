@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.pluralStringResource
@@ -198,7 +199,7 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
             throw e
         } catch (e: SeerrError) {
             if (e.status == 401) model.seerr.sessionExpired()
-            if (details == null) error = e.message
+            if (details == null) error = ConnectionTrouble.pageError(e, "Seerr-Titel")
         }
     }
 
@@ -302,7 +303,7 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         when {
             d == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.title ?: stringResource(R.string.title), store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.title ?: stringResource(R.string.title), store.error.orEmpty()) { store.load(model); store.error }, Modifier.weight(1f))
             }
             d == null || offer == null -> PageStatus(PageState.Loading)
             // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie auf der Detailseite (`TvHeaderScroll`)

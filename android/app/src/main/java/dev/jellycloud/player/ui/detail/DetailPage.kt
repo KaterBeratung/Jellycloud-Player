@@ -106,6 +106,7 @@ import dev.jellycloud.player.core.DetailFacts
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.Libraries
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.MediaSource
@@ -155,9 +156,11 @@ import dev.jellycloud.player.design.resultSwap
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrRow
 import dev.jellycloud.player.ui.shell.BottomBarSpace
+import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 // Detailseite eines Films, einer Serie, einer Folge oder Kollektion (Vorlage: DetailView*.swift, DetailBackdrop, EpisodeRow, PlayAction der Apple-App,
@@ -203,7 +206,7 @@ fun DetailPage(page: Page.Detail) {
         when {
             shown == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.name ?: stringResource(R.string.title), store.error.orEmpty()) { guarded { store.load(c) } }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.name ?: stringResource(R.string.title), store.error.orEmpty()) { guarded { store.load(c) }; store.error }, Modifier.weight(1f))
             }
             shown == null -> PageStatus(PageState.Loading)
             else -> {
@@ -251,11 +254,12 @@ fun DetailPage(page: Page.Detail) {
                             // Hoehe bleibt, die Seite rollt nicht. Die neuen treten gemeinsam auf (Fernseher: gestaffelt)
                             val shownFor = store.episodesFor
                             val swapping = store.seasonSwapping
-                            val retry: suspend () -> Unit = {
+                            val retry: suspend () -> String? = {
                                 val focused = retryFocus.noteFocused
                                 guarded {
                                     if (store.loadEpisodes(c) && focused && store.episodesError == null && store.episodes.isNotEmpty()) retryFocus.pending = true
                                 }
+                                store.episodesError
                             }
                             when {
                                 store.episodes.isEmpty() -> item("episodes-note") {
@@ -308,24 +312,26 @@ fun DetailPage(page: Page.Detail) {
 
 /**
  * Gesehen bzw. Favorit des Titels der Seite umschalten (`DetailStore.toggle`): der neue Stand steht sofort da; nimmt der Server ihn nicht an, steht
- * der alte wieder da und ein Hinweis sagt es (Apple: Hinweis bei gescheitertem Speichern, Build 112). Danach zeigen alle Seiten den neuen Stand.
+ * der alte wieder da und ein Hinweis sagt es, mit kurzem Grund (Apple `noteNotDone`, Build 112, 121.5). Danach zeigen alle Seiten den neuen Stand.
  */
 @Composable
 internal fun rememberToggle(store: DetailStore): (DetailStore.Toggle) -> Unit {
     val model = LocalAppModel.current
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
+    // Im Bereich der Seite (`LocalEntry`, wie "Titel öffnen"): der setzt sicher auf dem Hauptfaden fort, den der Hinweis (Toast) braucht; der Bereich
+    // der Oberflaeche tut das nicht ueberall (in den Compose-Tests auf dem Faden der Antwort)
+    val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
     return remember(store, model, scope) {
         { which ->
             model.client.value?.let { c ->
                 scope.launch {
-                    val saved = try { store.toggle(c, which) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c); null }
-                    when (saved) {
-                        true -> model.itemStateChanged(store.id)
-                        false -> Toast.makeText(context, context.getString(if (which == DetailStore.Toggle.PLAYED) R.string.watched_not_saved
-                            else R.string.favorite_not_saved), Toast.LENGTH_LONG).show()
-                        null -> Unit
+                    val saved = try { store.toggle(c, which) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(c)
+                        else Toast.makeText(context, ConnectionTrouble.notDone(context.getString(if (which == DetailStore.Toggle.PLAYED) R.string.watched_not_saved
+                            else R.string.favorite_not_saved), e), Toast.LENGTH_LONG).show()
+                        false
                     }
+                    if (saved) model.itemStateChanged(store.id)
                 }
             }
         }
@@ -970,7 +976,7 @@ internal fun BoxScope.SeasonSwapSpinner(visible: Boolean) {
  * faelschlich "keine Folgen" da); hat die Staffel keine, ein Satz. Blendet beim Wechsel der Staffel aus wie die Folgen.
  */
 @Composable
-internal fun EpisodesNote(store: DetailStore, swapping: Boolean, retry: suspend () -> Unit, modifier: Modifier) {
+internal fun EpisodesNote(store: DetailStore, swapping: Boolean, retry: suspend () -> String?, modifier: Modifier) {
     val theme = LocalTheme.current
     Box(modifier.fillMaxWidth()) {
         val note = Modifier.resultSwap(swapping)

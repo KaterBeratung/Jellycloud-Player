@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
@@ -100,7 +101,7 @@ class IssuesStore {
             for (i in issues) if ("${i.mediaType}-${i.tmdbId}" !in titles) runCatching { seerr.media(i.mediaType, i.tmdbId) }.getOrNull()?.let { titles[it.key] = it }
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
             if (e.status == 401) model.seerr.sessionExpired()
-            error = e.message
+            error = ConnectionTrouble.pageError(e, "Gemeldete Probleme")
         } finally { loaded = true }
     }
 }
@@ -122,7 +123,7 @@ fun SeerrIssuesPage() {
         Segmented(listOf(true to stringResource(R.string.issue_open), false to stringResource(R.string.issue_resolved)), store.open, { store.open = it }, Modifier.padding(horizontal = layout.pad, vertical = 6.dp).fillMaxWidth())
         when {
             !store.loaded -> PageStatus(PageState.Loading, Modifier.weight(1f))
-            store.error != null && store.issues.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.issues_title), store.error.orEmpty()) { store.load(model) }, Modifier.weight(1f))
+            store.error != null && store.issues.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.issues_title), store.error.orEmpty()) { store.load(model); store.error }, Modifier.weight(1f))
             store.issues.isEmpty() -> PageStatus(PageState.Empty(if (store.open) stringResource(R.string.issues_none_open) else stringResource(R.string.issues_none_resolved), JcIcons.CheckCircle,
                 stringResource(R.string.issues_empty_note)), Modifier.weight(1f))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
@@ -170,7 +171,7 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
             issue = seerr.issue(page.id)
             issue?.let { i -> title = runCatching { seerr.media(i.mediaType, i.tmdbId)?.title }.getOrNull() }
             error = null
-        } catch (e: CancellationException) { throw e } catch (e: SeerrError) { error = e.message }
+        } catch (e: CancellationException) { throw e } catch (e: SeerrError) { if (issue == null) error = ConnectionTrouble.pageError(e, "Meldung") }
     }
     LaunchedEffect(page.id) { load() }
     fun act(work: suspend (SeerrClient) -> Unit) {
@@ -188,7 +189,7 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(title ?: stringResource(R.string.issue), { nav.pop() })
         when {
-            i == null && error != null -> PageStatus(PageState.Failed(stringResource(R.string.issue), error.orEmpty()) { load() }, Modifier.weight(1f))
+            i == null && error != null -> PageStatus(PageState.Failed(stringResource(R.string.issue), error.orEmpty()) { load(); error }, Modifier.weight(1f))
             i == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

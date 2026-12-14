@@ -59,7 +59,7 @@ object QuickConnect {
         if (status == 0) {
             return when (e?.code) {
                 JellyfinError.Code.TIMEOUT -> Reason(Kind.TIMED_OUT)
-                JellyfinError.Code.OFFLINE -> Reason(Kind.UNREACHABLE)
+                JellyfinError.Code.OFFLINE, JellyfinError.Code.NOT_JELLYFIN -> Reason(Kind.UNREACHABLE)
                 null -> Reason(Kind.FAILED, text = error?.message.orEmpty())
             }
         }
@@ -69,7 +69,7 @@ object QuickConnect {
             status == 404 -> Reason(Kind.UNKNOWN_CODE)
             status == 403 -> Reason(Kind.FORBIDDEN)
             status == 500 -> Reason(Kind.REJECTED, status)
-            status in 502..504 -> Reason(Kind.UNREACHABLE)
+            ConnectionTrouble.isGatewayStatus(status) -> Reason(Kind.UNREACHABLE)
             else -> Reason(Kind.FAILED, status)
         }
     }

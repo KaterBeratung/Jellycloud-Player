@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import android.content.Context
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlaybackHost
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.JellyfinClient
@@ -128,7 +129,7 @@ class DetailStore(val id: String) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            error = e.message
+            error = ConnectionTrouble.pageError(e, "Detailseite")
         } finally {
             detailsReady = true
         }
@@ -159,7 +160,7 @@ class DetailStore(val id: String) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            failure = e.message ?: dev.jellycloud.player.core.UiLanguage.text("Fehler", "Error")
+            failure = ConnectionTrouble.pageError(e, "Staffel")
             emptyList()
         }
         // Nur die Antwort zur gewaehlten Staffel zaehlt: wer rasch wechselt, bekam sonst die Folgen der Staffel, deren Antwort zuletzt kam
@@ -213,11 +214,11 @@ class DetailStore(val id: String) {
     /**
      * Gesehen bzw. Favorit des Titels der Seite (Apple `togglePlayed`, `toggleFavorite`): der neue Stand steht sofort da (die Kapsel faehrt aus, das
      * Herz im Menue fuellt sich), dann geht er an den Server. Nimmt der Server ihn nicht an, steht der alte wieder da. Ein zweiter Tipp waehrend der
-     * Antwort zaehlt nicht. Ergebnis: true gespeichert, false gescheitert (die Seite sagt es), null nicht ausgefuehrt. Wirft nur bei 401.
+     * Antwort zaehlt nicht. Ergebnis: true gespeichert, false nicht ausgefuehrt; scheitert es, wirft es den Fehler (die Seite sagt es).
      */
-    suspend fun toggle(client: JellyfinClient, which: Toggle): Boolean? {
-        val before = item ?: return null
-        if (!toggling.add(which)) return null
+    suspend fun toggle(client: JellyfinClient, which: Toggle): Boolean {
+        val before = item ?: return false
+        if (!toggling.add(which)) return false
         val on = when (which) { Toggle.PLAYED -> before.userData?.played == true; Toggle.FAVORITE -> before.userData?.isFavorite == true }
         fun with(cur: BaseItem, value: Boolean): BaseItem {
             val data = cur.userData ?: dev.jellycloud.player.core.UserData()
@@ -238,8 +239,7 @@ class DetailStore(val id: String) {
             throw e
         } catch (e: Exception) {
             item?.let { cur -> item = if (which == Toggle.PLAYED && !on) cur.withUserData(before.userData) else with(cur, on) }
-            if (e is JellyfinError && e.isUnauthorized) throw e
-            return false
+            throw e
         } finally {
             toggling.remove(which)
         }

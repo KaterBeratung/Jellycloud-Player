@@ -6,6 +6,7 @@ import { fmtDuration, ticksToSec } from './utils.js';
 import { markSharedElement } from './router.js';
 import { cardTags, linkTag } from './tags.js';
 import { attachItemMenu } from './actions.js';
+import { lookOf, notDone, retryNotice } from './trouble.js';
 
 
 // ---------- Bilder mit Blurhash-Platzhalter ----------
@@ -314,26 +315,58 @@ export function skeletonRow(variant = 'poster', n = 9) {
  *   selbst (showPageStatus) oder in einen Behaelter ohne eigene Lage (position: static, etwa das Raster der Mediathek). `inline`: im Inhalt, der Knopf in der Folge.
  * - `more`: weitere, leisere Wege unter dem Knopf (etwa "Anderes Profil waehlen" beim Start ohne Verbindung).
  */
+/** Zaehler der Fehlerhinweise: ein "Erneut versuchen" erkennt so den Hinweis, den sein Versuch neu gesetzt hat (`retryFailure`). */
+let failedSeq = 0;
+
+/**
+ * Der Grund, wenn ein "Erneut versuchen" scheiterte, sonst null. `retry` darf ihn selbst sagen (Text: gescheitert, null: geklappt); sonst gilt: steht nach
+ * dem Versuch in derselben Ansicht ein neuer Fehlerhinweis, sein Satz; steht der alte noch da (nichts geschah), dessen Satz.
+ */
+function retryFailure(result, status, scope, before) {
+  if (typeof result === 'string') return result;
+  if (result === null) return null;
+  const fresh = [...scope.querySelectorAll('.page-status[data-kind="failed"]')].find((s) => Number(s.dataset.seq) > before);
+  if (fresh) return fresh.dataset.message ?? '';
+  return status.isConnected ? (status.dataset.message ?? '') : null;
+}
+
+/**
+ * Lade-, Leer- und Fehlerzustand (PageStatus der Apple-App). Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): die Seite gibt den Satz aus
+ * `pageError` (trouble.js) als text, Titel und Symbol folgen aus ihm. Scheitert "Erneut versuchen", sagt ein Hinweis kurz, warum sich nichts aendert
+ * (ohne Verbindung scheitert der Versuch in Millisekunden, sichtbar geschaehe sonst nichts); wechselt man waehrenddessen die Seite, nicht mehr.
+ */
 export function pageStatus({ kind = 'empty', symbol, title, text = '', retry = null, action = null, inline = false, more = [] } = {}) {
-  const mark = kind === 'loading' ? h('span', { class: 'spinner lg', 'aria-hidden': 'true' }) : icon(symbol ?? (kind === 'failed' ? 'warning' : 'info'), 40);
-  const notice = h('div', { class: 'ps-notice' }, mark, h('h3', null, title ?? t('error.loadFailed')), text ? h('p', null, text) : null);
+  const look = kind === 'failed' ? lookOf(text) : null;
+  const mark = kind === 'loading' ? h('span', { class: 'spinner lg', 'aria-hidden': 'true' }) : icon(look?.symbol ?? symbol ?? (kind === 'failed' ? 'warning' : 'info'), 40);
+  const notice = h('div', { class: 'ps-notice' }, mark, h('h3', null, look?.title ?? title ?? t('error.loadFailed')), text ? h('p', null, text) : null);
+  const status = h('div', { class: `page-status${inline ? ' inline' : ''}`, 'data-kind': kind, role: kind === 'failed' ? 'alert' : 'status' }, notice);
+  if (kind === 'failed') Object.assign(status.dataset, { seq: String(++failedSeq), message: text }, look ? { trouble: look.situation } : {});
   let button = null;
   if (kind === 'failed' && retry) {
     button = h('button', { class: 'btn glass', type: 'button' }, t('action.retry'));
     button.addEventListener('click', async () => {
       if (button.disabled) return;
       button.disabled = true;
+      const scope = status.closest('#view > *') ?? document;
+      const before = failedSeq;
+      let result;
       try {
-        await retry();
+        result = await retry();
+      } catch {
+        result = undefined; // der Versuch warf: wie ohne Antwort (der Hinweis steht noch da bzw. ein neuer)
       } finally {
         button.disabled = false;
       }
+      const failure = retryFailure(result, status, scope, before);
+      if (failure == null || (scope !== document && !scope.isConnected)) return;
+      const n = retryNotice(failure);
+      toast(n.text, { type: 'error', symbol: n.symbol });
     });
   } else if (kind === 'action' && action) {
     button = action.href ? h('a', { class: 'btn primary', href: action.href }, action.label) : h('button', { class: 'btn primary', type: 'button', onclick: action.run }, action.label);
   }
   if (button || more.length) notice.append(h('div', { class: 'ps-action' }, button, ...more));
-  return h('div', { class: `page-status${inline ? ' inline' : ''}`, 'data-kind': kind, role: kind === 'failed' ? 'alert' : 'status' }, notice);
+  return status;
 }
 
 /** Setzt den Hinweis fuer die ganze Seite (pageStatus) direkt in die Seite oder nimmt ihn mit null weg; je Seite hoechstens einer. */
@@ -717,13 +750,15 @@ function measureTail(el, tail, tries = 0) {
 
 // ---------- Toasts ----------
 
-export function toast(message, { type = 'info', action = null, duration = 4200 } = {}) {
+export function toast(message, { type = 'info', action = null, duration = 4200, symbol = null } = {}) {
   let host = $('#toasts');
   if (!host) {
     host = h('div', { id: 'toasts', 'aria-live': 'polite' });
     document.body.append(host);
   }
-  const el = h('div', { class: `toast ${type}` }, h('span', { class: 'msg' }, message));
+  const mark = symbol ? icon(symbol, 20, 'toast-symbol') : null;
+  mark?.setAttribute('aria-hidden', 'true');
+  const el = h('div', { class: `toast ${type}` }, mark, h('span', { class: 'msg' }, message));
   if (action) {
     el.append(
       h(
@@ -756,6 +791,16 @@ export function toast(message, { type = 'info', action = null, duration = 4200 }
   requestAnimationFrame(() => el.classList.add('in'));
   setTimeout(dismiss, duration);
   return dismiss;
+}
+
+/**
+ * Eine Aktion erreichte den Server nicht (Apple `noteNotDone`): `what` sagt, was nicht geschah, der Hinweis kurz den Grund (trouble.js `notDone`). Eine
+ * abgelaufene Anmeldung fuehrt zur Anmeldung wie ueberall (app.js `session-expired`).
+ */
+export function toastNotDone(what, e) {
+  if (e?.status === 401) return void document.dispatchEvent(new CustomEvent('session-expired'));
+  const n = notDone(what, e);
+  toast(n.text, { type: 'error', symbol: n.symbol });
 }
 
 // ---------- Dialoge ----------

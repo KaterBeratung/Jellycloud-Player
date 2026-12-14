@@ -29,7 +29,16 @@ import kotlin.math.roundToInt
 // Sitzung, nie das Passwort. Die Sitzung geht nur an den Seerr-Server (keine Weiterleitungen, kein Cookie-Speicher). Alles, was Seerr liefert,
 // bekommt einen festen Typ und eine Obergrenze; Unbekanntes faellt weg.
 
-class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message)
+/** `code`: "OFFLINE" (keine Antwort, Netz) oder "TIMEOUT" (Frist), wenn Seerr gar nicht erreicht wurde; "QC_…" fuer Quick Connect. */
+class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
+    /** Seerr wurde nicht erreicht: kein Netz, verweigert, Frist oder ein Zwischenrechner ohne Seerr dahinter (Apple 121.5, `SeerrError.network`). */
+    val isNetworkProblem: Boolean get() = code == OFFLINE || code == TIMEOUT || ConnectionTrouble.isGatewayStatus(status)
+
+    companion object {
+        const val OFFLINE = "OFFLINE"
+        const val TIMEOUT = "TIMEOUT"
+    }
+}
 
 /**
  * Die Seerr-Sitzung eines Profils: Adresse, Sitzung (leer nach einer verworfenen), mit welchem Konto angemeldet, dazu die zweite (externe) Adresse
@@ -148,11 +157,11 @@ class SeerrClient(baseUrl: String, val cookie: String?, private val language: ()
             try {
                 c.execute()
             } catch (e: SocketTimeoutException) {
-                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"))
+                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"), code = SeerrError.TIMEOUT)
             } catch (e: java.io.InterruptedIOException) {
-                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"))
+                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"), code = SeerrError.TIMEOUT)
             } catch (e: java.io.IOException) {
-                throw SeerrError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}")
+                throw SeerrError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = SeerrError.OFFLINE)
             }
         }
 
@@ -173,7 +182,8 @@ class SeerrClient(baseUrl: String, val cookie: String?, private val language: ()
                     last = e
                 }
             }
-            throw SeerrError(t("Seerr nicht erreichbar", "Seerr can’t be reached") + (last?.message?.let { ": $it" } ?: ""))
+            throw SeerrError(t("Seerr nicht erreichbar", "Seerr can’t be reached") + (last?.message?.let { ": $it" } ?: ""),
+                code = if ((last as? SeerrError)?.isNetworkProblem == true) SeerrError.OFFLINE else "")
         }
 
         /** Der Wert des Session-Cookies connect.sid aus der Antwort. */

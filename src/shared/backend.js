@@ -5,9 +5,9 @@
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCBackend). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports)
-    module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'), require('./server-addresses'), require('./app-news'));
-  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate, root.JCServerAddresses, root.JCAppNews);
-})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate, Addresses, AppNews) {
+    module.exports = factory(require('./jellyfin'), require('./seerr'), require('./quick-connect'), require('./rankings'), require('./notifications'), require('./seerr-state'), require('./handoff'), require('./bitrate'), require('./server-addresses'), require('./app-news'), require('./connection-trouble'));
+  else root.JCBackend = factory(root.JCJellyfin, root.JCSeerr, root.JCQuickConnect, root.JCRankings, root.JCNotifications, root.JCSeerrState, root.JCHandoff, root.JCBitrate, root.JCServerAddresses, root.JCAppNews, root.JCConnectionTrouble);
+})(typeof self !== 'undefined' ? self : this, function (Jelly, Seerr, QuickConnect, Rankings, Notifications, SeerrState, Handoff, Bitrate, Addresses, AppNews, Trouble) {
   'use strict';
 
   const { JellyfinClient, JellyfinError, probeServer, CALLABLE_METHODS } = Jelly;
@@ -38,11 +38,14 @@
     }
   }
 
-  /** Stand eines Dienstes nach der Pruefung: connected, unauthorized (Anmeldung abgelehnt), unreachable (keine Antwort, kein Netz, Frist, Proxy 502-504), failed. */
+  /**
+   * Stand eines Dienstes nach der Pruefung: connected, unauthorized (Anmeldung abgelehnt), unreachable (keine Antwort, kein Netz, Frist, ein Zwischenrechner
+   * ohne Server dahinter: 502 bis 504 und 520 bis 530, Apple 121.1), failed.
+   */
   function serviceState(e) {
     const status = Number(e?.status) || 0;
     if (status === 401 || status === 403) return { state: 'unauthorized' };
-    if (!status || (status >= 502 && status <= 504)) return { state: 'unreachable', detail: String(e?.message ?? '') };
+    if (!status || Trouble.isGatewayStatus(status)) return { state: 'unreachable', detail: String(e?.message ?? '') };
     return { state: 'failed', detail: String(e?.message ?? '') };
   }
 
@@ -563,6 +566,8 @@
     async function checkJellyfin(c, ms = checkTimeoutMs) {
       try {
         const me = await withDeadline(ms, (signal) => c.request('GET', '/Users/Me', { signal, timeout: checkTimeoutMs }));
+        // Ohne Kennung antwortet nicht Jellyfin, sondern etwas davor (die Anmeldeseite eines WLANs, Apple 121.1): nicht erreichbar
+        if (!me?.Id) return { state: 'unreachable', detail: 'Antwort ohne Kennung (Anmeldeseite des Netzes?)' };
         return { state: 'connected', isAdmin: !!me?.Policy?.IsAdministrator };
       } catch (e) {
         return serviceState(e);

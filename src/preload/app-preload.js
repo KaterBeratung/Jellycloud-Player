@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('jc', {
   // Live-Aktualisierung (Apple 116.12): die Verbindung zum Server offen halten, solange die Hauptansicht zu sehen ist; seine Meldungen kommen als
   // { change: 'library'|'userData', added } (src/renderer/js/live-updates.js)
   liveFollow: (on) => call('live:follow', on === true),
+  noteConnection: (line) => call('conn:note', String(line ?? '')).catch(() => {}),
   onServerChange: (cb) => {
     const h = (_e, c) => cb(c);
     ipcRenderer.on('live:change', h);

@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.library
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -199,7 +200,7 @@ class DiscoverStore(private val movies: Boolean) {
 
     private fun failed(e: Exception, expired: () -> Unit) {
         if (e is SeerrError && e.status == 401) expired()
-        error = e.message ?: e.javaClass.simpleName
+        error = ConnectionTrouble.pageError(e, "Entdecken")
     }
 }
 
@@ -298,10 +299,14 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
                     stringResource(R.string.discover_no_seerr_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
                 hidden && connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
                     stringResource(R.string.seerr_expired_note), stringResource(R.string.discover_sign_in_again)) { nav.push(Page.SeerrSettings) }, status)
-                hidden && connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed(stringResource(R.string.seerr_unreachable),
-                    connection.message.orEmpty()) { model.seerr.check() }, status)
+                hidden && connection.status == SeerrHub.Status.UNREACHABLE -> {
+                    // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
+                    val trouble = remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
+                    PageStatus(PageState.Failed(trouble.title, trouble.message) { model.seerr.check(); model.seerr.retryFailure }, status)
+                }
                 failed -> PageStatus(PageState.Failed(stringResource(R.string.discover), store.error.orEmpty()) {
                     seerr?.let { store.retry(it, expired) }
+                    store.error
                 }, status)
                 waiting -> PageStatus(PageState.Loading, status)
                 visible.isEmpty() -> PageStatus(

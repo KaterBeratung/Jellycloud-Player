@@ -1,7 +1,7 @@
 import { h, icon, $ } from './dom.js';
 import { t } from './i18n.js';
 import { state } from './state.js';
-import { openModal, toast } from './ui.js';
+import { openModal, toastNotDone } from './ui.js';
 import { playItem } from './actions.js';
 import { api, imgUrl, itemHref, landscapeOf } from './api.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
@@ -92,8 +92,7 @@ export async function openSessionTitle(s) {
     item = await api.getItem(id);
   } catch (e) {
     if (stale()) return;
-    if (e?.status === 401) return void document.dispatchEvent(new CustomEvent('session-expired'));
-    return void toast(t('np.openFailed'));
+    return void toastNotDone(t('np.openFailed'), e); // abgelaufen: zur Anmeldung, sonst mit kurzem Grund (Apple `noteNotDone`)
   }
   if (!stale() && item?.Id) location.hash = itemHref(item);
 }

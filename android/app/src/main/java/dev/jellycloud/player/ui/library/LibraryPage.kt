@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.library
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
@@ -112,7 +113,7 @@ fun LibraryTabPage(tab: MainTab) {
     val selected = retained("selected") { mutableStateOf<String?>(null) }
     suspend fun load() {
         try { views.value = c.getViews(); failed.value = null } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.sessionExpired(c) else failed.value = e.message
+            if (e.isUnauthorized) model.sessionExpired(c) else failed.value = ConnectionTrouble.pageError(e, title)
         }
     }
     LaunchedEffect(c) { if (views.value == null) load() }
@@ -149,7 +150,7 @@ fun LibraryTabPage(tab: MainTab) {
             LibraryHeader(title, null, pushed = false, if (LocalLayout.current.isTV) Modifier.tvPageTop() else Modifier, tools = null)
             PageStatus(
                 when {
-                    failed.value != null -> PageState.Failed(title, failed.value.orEmpty()) { load() }
+                    failed.value != null -> PageState.Failed(title, failed.value.orEmpty()) { load(); failed.value }
                     views.value != null -> PageState.Empty(title, if (tab == MainTab.SHOWS) JcIcons.Tv else JcIcons.Film, stringResource(R.string.library_none_of_kind))
                     else -> PageState.Loading
                 },
@@ -278,7 +279,7 @@ private fun LibraryGrid(
         val status = Modifier.padding(top = top)
         Box(modifier) {
             when {
-                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) } }, status)
+                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) }; store.error }, status)
                 waiting -> PageStatus(PageState.Loading, status)
                 store.items.isEmpty() -> PageStatus(
                     if (LibraryFilter.isFiltering(store.query))

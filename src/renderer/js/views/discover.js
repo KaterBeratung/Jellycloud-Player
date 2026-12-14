@@ -11,6 +11,7 @@ import { runSeerrCheck, seerrState } from '../connection.js';
 import { openMenu, pageScroller, pageStatus, resultSwap, riseGate } from '../ui.js';
 import { store } from '../utils.js';
 import { requestCard } from './request-card.js';
+import { pageError } from '../trouble.js';
 
 const HomeRows = window.JCHomeRows;
 const ONLY_MISSING = 'discover:onlyMissing';
@@ -157,11 +158,11 @@ export function discoverView({ type, embedded = null }) {
         if (gen !== generation || destroyed) return;
       }
       if (page === 0) {
-        loadError = pageStatus({ kind: 'failed', text: e.message, retry: () => loadMore(true) });
+        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Entdecken'), retry: () => loadMore(true) });
         swap.settle();
         grid.append(loadError);
       } else {
-        loadError = pageStatus({ kind: 'failed', text: e.message, inline: true, retry: () => {
+        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Entdecken'), inline: true, retry: () => {
           loadError?.remove();
           loadError = null;
           return loadMore();

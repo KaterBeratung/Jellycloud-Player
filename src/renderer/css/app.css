@@ -905,6 +905,8 @@ html[data-handoff] #toasts { bottom: calc(28px + 76px); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: min(560px, 90vw); padding: 12px 18px; border-radius: 16px; background: color-mix(in srgb, var(--surface2) 94%, transparent); border: 1px solid var(--line2); backdrop-filter: blur(24px); box-shadow: 0 24px 60px -16px rgb(0 0 0 / 0.7); font-weight: 600; opacity: 0; transform: translateY(18px) scale(0.96); transition: opacity var(--t-med), transform var(--t-med) var(--ease); }
 .toast.in { opacity: 1; transform: none; }
 .toast.error { border-color: rgb(255 77 109 / 0.5); }
+/* Symbol eines Hinweises im Kreis (wie die Kapsel der Apple-App, AppNotice): "Server antwortet nicht", "Der Favorit wurde nicht gespeichert …" */
+.toast-symbol { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-left: -6px; margin-right: -4px; border-radius: 50%; background: color-mix(in srgb, currentColor 12%, transparent); }
 .toast-action { border: 0; background: none; color: var(--accent-fg, var(--accent)); font-weight: 800; cursor: pointer; padding: 4px 6px; transition: var(--press-tr); }
 .is-starting, .is-starting * { cursor: progress !important; }
 html.playing *, html.playing *::before, html.playing *::after { animation-play-state: paused !important; }

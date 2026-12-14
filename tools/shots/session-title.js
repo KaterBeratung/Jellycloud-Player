@@ -4,7 +4,8 @@
 //    öffnet ("Öffnet die Serie" bzw. "Öffnet den Titel"); ein Klick schließt das Blatt und öffnet bei einer Folge die Serie, sonst den Film
 //  - aufgeklappte Karte "Auf diesem Gerät fortsetzen": ebenso, die Karte klappt zu; "Hier fortsetzen" und Pause bleiben eigene Knöpfe
 //  - Bild: Thumb des Films, bei Folgen der Serie (nie das Standbild der Folge); ohne Thumb wie bis 1.2.70 (Folge: Standbild, Film: Hintergrund)
-//  - Titel, den das Konto nicht sehen darf: Hinweis "Der Titel lässt sich gerade nicht öffnen.", die Seite bleibt
+//  - Titel, den das Konto nicht sehen darf: Hinweis "Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden." (was nicht geschah und kurz
+//    der Grund, Apple `noteNotDone`, 121.5), die Seite bleibt
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/session-title.js
 const path = require('node:path');
 const { server, items } = require('../mock-server');
@@ -133,7 +134,7 @@ module.exports = async (ctx) => {
   await waitFor(`document.querySelectorAll('.mdl .np-row').length === 1`, 5000);
   const before = await ctx.run('location.hash');
   await ctx.run(`document.querySelector('.np-row .session-open').click()`);
-  const toastShown = await waitFor(`[...document.querySelectorAll('#toasts *')].some((e) => e.textContent === 'Der Titel lässt sich gerade nicht öffnen.')`, 5000);
+  const toastShown = await waitFor(`[...document.querySelectorAll('#toasts *')].some((e) => e.textContent === 'Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden.')`, 5000);
   await ctx.wait(300);
   check('Titel nicht sichtbar: Hinweis, die Seite bleibt', toastShown && (await ctx.run('location.hash')) === before, await ctx.run('location.hash'));
   await ctx.wait(400); // der Hinweis ist eingeblendet

@@ -195,7 +195,8 @@ class HandoffFlowTest {
         screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
         waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
         screen.onNode(hasTestTag("sessionTitle")).performClick()
-        waitFor { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Der Titel lässt sich gerade nicht öffnen." }
+        // Was nicht geschah, dahinter kurz der Grund (Apple `noteNotDone`, 121.5): der Server kennt den Titel fuer dieses Konto nicht
+        waitFor { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden." }
         waitFor { !has("Jellycloud · Wohnzimmer Apple TV") }
         assertTrue("die Startseite bleibt", !detailShown())
     }

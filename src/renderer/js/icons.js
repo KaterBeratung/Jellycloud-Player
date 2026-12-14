@@ -71,6 +71,8 @@ const paths = {
   'fullscreen-exit': `<path ${S} d="M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20"/>`,
   info: `<g ${S}><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2M12 7.8h.01"/></g>`,
   // Warnschild (Dreieck mit Ausrufezeichen): "Problem melden"
+  'wifi-off': `<g ${S}><path d="M2.8 9.2a13.5 13.5 0 0 1 18.4 0M5.8 12.4a9 9 0 0 1 12.4 0M8.9 15.6a4.5 4.5 0 0 1 6.2 0M12 19h.01"/><path d="M4 3.5l16 17"/></g>`,
+  'cloud-off': `<g ${S}><path d="M7.2 18.5h10.3a4 4 0 0 0 .7-7.94A6.1 6.1 0 0 0 6.6 9.3a4.6 4.6 0 0 0 .6 9.2z"/><path d="M4 3.5l16 17"/></g>`,
   warning: `<g ${S}><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9.5v4M12 17.2h.01"/></g>`,
   'skip-next': `<g><path ${F} d="M5.5 5.2v13.6a.9.9 0 0 0 1.4.75l9.6-6.8a.9.9 0 0 0 0-1.5L6.9 4.45a.9.9 0 0 0-1.4.75z"/><path ${S} d="M19 5v14"/></g>`,
   back10: `<g ${S}><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4h4"/></g><text x="12" y="15.2" font-size="6.8" font-weight="700" text-anchor="middle" ${F} font-family="Segoe UI,sans-serif">10</text>`,

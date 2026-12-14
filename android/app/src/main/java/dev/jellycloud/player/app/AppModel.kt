@@ -13,6 +13,7 @@ import dev.jellycloud.player.core.AuthResult
 import dev.jellycloud.player.core.BandwidthMeter
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ConnectionLog
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.HomeNetwork
 import dev.jellycloud.player.core.PlaybackLog
 import java.io.File
@@ -212,8 +213,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     /**
      * "Weiterschauen" am App-Symbol: holt den Titel mit seinem aktuellen Stand beim Server (die gemerkte Stelle kann sich auf einem anderen Geraet
-     * geaendert haben); null, wenn es nichts abzuspielen gibt. Lehnt der Server die Anmeldung ab, gilt die Sitzung als abgelaufen (wie ueberall); ist er
-     * nicht erreichbar, sagt es ein Hinweis.
+     * geaendert haben); null, wenn es nichts abzuspielen gibt. Lehnt der Server die Anmeldung ab, gilt die Sitzung als abgelaufen (wie ueberall); sonst
+     * sagt ein Hinweis, dass es nicht ging, und kurz den Grund (`ConnectionTrouble.notDone`).
      */
     suspend fun quickResumeItem(itemId: String): BaseItem? {
         val c = _client.value ?: return null
@@ -223,7 +224,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             throw e
         } catch (e: Exception) {
             if (e is JellyfinError && e.isUnauthorized) sessionExpired(c)
-            else Toast.makeText(getApplication(), getApplication<Application>().getString(R.string.quick_resume_unreachable), Toast.LENGTH_LONG).show()
+            else Toast.makeText(getApplication(), ConnectionTrouble.notDone(getApplication<Application>().getString(R.string.quick_resume_failed), e),
+                Toast.LENGTH_LONG).show()
             null
         }
     }
@@ -238,6 +240,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val serverAdmin: StateFlow<Boolean> = _serverAdmin.asStateFlow()
 
     init {
+        // Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): ohne Netz laut System "Keine Verbindung", sonst "Server antwortet nicht"; der
+        // Grund ins Verbindungsprotokoll. Das Netz wird erst beim Fehler gefragt (kein eigener Zuhoerer)
+        ConnectionTrouble.environment = ConnectionTrouble.Environment(networkMissing = { homeNetwork.signature() == "none" }, note = connectionLog::note)
         viewModelScope.launch { restore() }
         // Protokolle jenseits der Aufbewahrungsfrist; die Frist aus dem Speicher, nicht der Standard vor dem Laden (der koennte zu frueh loeschen)
         viewModelScope.launch(Dispatchers.IO) {

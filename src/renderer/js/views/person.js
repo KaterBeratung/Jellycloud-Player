@@ -7,6 +7,7 @@ import { playItem } from '../actions.js';
 import { runSeerrCheck, seerrState } from '../connection.js';
 import { requestCard, setCardStatus } from './request-card.js';
 import { roleText, takeKnownPerson } from './cast-row.js';
+import { pageError } from '../trouble.js';
 
 const Person = window.JCPerson; // Lebensdaten, Reihen, Abgleich (src/shared/person.js)
 
@@ -187,7 +188,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     const person = p?.error ? null : p;
     if (person) profile = Person.fillGaps(Person.fromLibrary(person, libraryImage(person)), profile);
     items = Array.isArray(list) ? list : items;
-    loadError = person || Array.isArray(list) ? null : p.error?.message || t('error.loadFailed');
+    loadError = person || Array.isArray(list) ? null : p.error ? pageError(p.error, 'Person') : t('error.loadFailed');
     loaded = true;
     paint();
     if (!person) return;
@@ -235,7 +236,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     if (!sp?.error) profile = Person.fromSeerr(sp, tmdb('w500', sp.profilePath));
     if (credits) filmography = credits;
     // Bei einem kurzen Netzfehler bleibt stehen, was schon da ist
-    loadError = sp?.error && !profile ? (sp.error.code === 'SEERR_AUTH' ? t('seerr.authExpired') : sp.error.status === 404 ? t('person.notFound') : sp.error.message) : null;
+    loadError = sp?.error && !profile ? (sp.error.code === 'SEERR_AUTH' ? t('seerr.authExpired') : sp.error.status === 404 ? t('person.notFound') : pageError(sp.error, 'Person')) : null;
     if (sp?.error?.code === 'SEERR_AUTH') runSeerrCheck();
     loaded = true;
     paint();

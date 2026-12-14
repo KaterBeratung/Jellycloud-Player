@@ -198,6 +198,7 @@ function sendFault(how, req, res) {
   if (how === 'drop') return req.socket.destroy();
   if (how === 'invalid') return send(res, 200, '{"Items": [', 'application/json');
   if (how === 'empty') return send(res, 200, '', 'application/json');
+  if (how === 'html') return send(res, 200, '<!doctype html><title>WLAN-Anmeldung</title><p>Bitte anmelden</p>', 'text/html'); // Anmeldeseite eines Netzes (Apple 121.1)
   if (how === 'none') return send(res, 200, { Items: [], TotalRecordCount: 0, StartIndex: 0 }); // gueltige, leere Liste (Staffel ohne Folgen)
   return send(res, Number(how), { Message: `Mock: gestellter Fehler ${how}` });
 }
@@ -1305,8 +1306,9 @@ function remoteSessions() {
  *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
  *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
  *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0)
- *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
- *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen)
+ *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|html|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
+ *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen; html: eine Webseite statt JSON, die Anmeldeseite eines Netzes);
+ *        ebenso played= und favorites= (Gesehen, Favorit setzen)
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
  *   POST /__debug/expire                      Sitzung abgelaufen (401) bis zur naechsten Anmeldung
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
@@ -1432,12 +1434,12 @@ function debugControl(p, q) {
       return [200, { ok: true, faults: {} }];
     }
     const count = /^\d+$/.test(q.get('count') ?? '') ? Number(q.get('count')) : null;
-    for (const kind of ['lists', 'images', 'episodes']) {
+    for (const kind of ['lists', 'images', 'episodes', 'played', 'favorites']) {
       const how = q.get(kind);
       if (how == null) continue;
       if (how === 'off' || count === 0) delete state.faults[kind];
-      else if (['invalid', 'empty', 'none', 'drop'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
-      else return [400, { error: 'lists/images/episodes: <HTTP-Status 400-599>, invalid, empty, none, drop oder off' }];
+      else if (['invalid', 'empty', 'none', 'drop', 'html'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
+      else return [400, { error: 'lists/images/episodes/played/favorites: <HTTP-Status 400-599>, invalid, empty, none, drop, html oder off' }];
     }
     return [200, { ok: true, faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])) }];
   }

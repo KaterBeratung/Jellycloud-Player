@@ -12,6 +12,7 @@ import { findInLibrary, takeKnownTitle } from '../seerr-open.js';
 import { requestCard } from './request-card.js';
 import { chooseSeasons } from './season-chooser.js';
 import { castRow } from './cast-row.js';
+import { pageError } from '../trouble.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests; // was sich noch anfragen laesst, Kontingent (src/shared/seerr-requests.js)
@@ -484,7 +485,7 @@ export function seerrTitleView({ type, id }) {
     if (!details) {
       if (!known) {
         body.replaceChildren();
-        showPageStatus(el, pageStatus({ kind: 'failed', text: detailsError?.message ?? '', retry: () => (showPageStatus(el, null), load()) }));
+        showPageStatus(el, pageStatus({ kind: 'failed', text: detailsError ? pageError(detailsError, 'Seerr-Titel') : '', retry: () => (showPageStatus(el, null), load()) }));
         if (detailsError?.code === 'SEERR_AUTH') runSeerrCheck();
         return;
       }

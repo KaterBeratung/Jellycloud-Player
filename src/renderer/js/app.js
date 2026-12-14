@@ -5,6 +5,7 @@ import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, start, refresh, navigate, invalidate } from './router.js';
 import { toast, closeMenu, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
+import { connectionMessage } from './trouble.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
 import { requestsView } from './views/requests.js';
 import { syncAmbient } from './ambient.js';
@@ -418,15 +419,15 @@ function showStartFailure(e) {
   shellCleanup?.();
   shellCleanup = null;
   const srv = activeServer();
-  const offline = !e.status || (e.status >= 502 && e.status <= 504);
+  // Ohne Verbindung derselbe Satz wie auf allen Seiten (Apple 121.5; Titel und Symbol setzt pageStatus); ein Fehler ohne Status ist einer der Verbindung
+  const offline = !e.status || window.JCConnectionTrouble.isGatewayStatus(e.status);
   const other = h('button', { class: 'link-btn', type: 'button', onclick: () => showLogin({ cancellable: true }) }, t('start.otherProfile'));
   const el = h('div', { class: 'page start-status', 'data-glow': 'signIn' });
   el.append(
     pageStatus({
       kind: 'failed',
-      symbol: offline ? 'server' : 'warning',
-      title: offline ? t('start.unreachableTitle') : t('start.failedTitle'),
-      text: offline ? t('start.unreachableText', { server: srv?.name || srv?.url || '' }) : e.message,
+      title: t('start.failedTitle'),
+      text: offline ? connectionMessage(`${srv?.name || srv?.url || ''}: ${e.message ?? ''}`, 'Start') : e.message,
       retry: () => boot(),
       more: [other]
     })

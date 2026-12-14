@@ -64,6 +64,10 @@ test('Die Antworten von Jellyfin werden zu den passenden Meldungen', () => {
   assert.deepEqual(kind(timeout()), { kind: 'timedOut' });
   // ein Proxy vor dem Server (502 bis 504) ist kein Fehler des Codes; andere Antworten werden nicht als "Code ungueltig" ausgegeben
   assert.deepEqual(kind(http(503)), { kind: 'unreachable' });
+  // ebenso Cloudflare ohne Server dahinter (520 bis 530) und die Anmeldeseite eines WLANs statt des Servers (Apple 121.1)
+  assert.deepEqual(kind(http(522)), { kind: 'unreachable' });
+  assert.deepEqual(kind({ status: 0, code: 'NOT_JELLYFIN', message: 'Statt des Servers antwortet eine Webseite' }), { kind: 'unreachable' });
+  assert.deepEqual(kind(http(531)), { kind: 'failed', status: 531 });
   assert.ok(!QC.concernsCode(kind(http(400))));
   assert.ok(!QC.concernsCode(kind(http(403))));
   // Meldungen zum Code markieren das Feld; die anderen nicht

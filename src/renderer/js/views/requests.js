@@ -9,6 +9,7 @@ import { seerrState, runSeerrCheck } from '../connection.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { chooseSeasons } from './season-chooser.js';
 import { editRequestTarget } from './request-editor.js';
+import { connectionMessage, pageError } from '../trouble.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests; // Blaettern, Aktionen, Angabe unter dem Plakat (src/shared/seerr-requests.js)
@@ -416,7 +417,7 @@ export function requestsView() {
     }
     if (listError && !paging.requests.length) {
       grid.replaceChildren();
-      showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: listError.message, retry: () => load() }));
+      showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(listError, 'Anfragen'), retry: () => load() }));
       return;
     }
     if (listError) {
@@ -426,7 +427,7 @@ export function requestsView() {
     if (!list.length) {
       grid.replaceChildren();
       if (paging.hasMore && moreError) {
-        showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: moreError.message, retry: () => ((moreError = null), fillScreen()) }));
+        showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(moreError, 'Anfragen'), retry: () => ((moreError = null), fillScreen()) }));
       } else if (paging.hasMore) {
         // Unter den geladenen ist keine fuer diese Anzeige, bei Seerr liegen aber aeltere: "keine Anfragen" waere ungeprueft, es laedt weiter
         showPageStatus(el, null);
@@ -460,21 +461,27 @@ export function requestsView() {
         rise.open(els);
       } else settleCards(els);
     }
-    if (moreError) grid.append(pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: moreError.message, inline: true, retry: () => ((moreError = null), loadMore()) }));
+    if (moreError) grid.append(pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(moreError, 'Anfragen'), inline: true, retry: () => ((moreError = null), loadMore()) }));
     rearm();
   }
 
-  const retry = () => runSeerrCheck();
+  /** Der Satz, solange Seerr nicht antwortet (Grund ins Protokoll). */
+  const seerrTrouble = () => connectionMessage(state.connection?.seerr?.detail ?? '', 'Anfragen');
+  /** Erneut pruefen; gibt zurueck, was die Seite danach zeigt (pageStatus, Apple `seerrRetryFailure`): ihren Satz, solange Seerr nicht antwortet. */
+  const retry = async () => {
+    const s = await runSeerrCheck();
+    return s?.state === 'unreachable' || s?.state === 'failed' ? seerrTrouble() : null;
+  };
   function statusFor(s) {
     switch (s) {
       case 'none':
         return pageStatus({ kind: 'action', symbol: 'tray', title: t('req.noSeerrTitle'), text: t('req.noSeerrText'), action: { label: t('req.connect'), href: '#/settings/seerr' } });
       case 'unreachable':
-        return pageStatus({ kind: 'failed', symbol: 'warning', title: t('req.unreachableTitle'), text: t('req.unreachableText'), retry });
+      case 'failed':
+        // Seerr antwortet nicht oder die Pruefung scheiterte: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2 vom 8.12.2026)
+        return pageStatus({ kind: 'failed', text: seerrTrouble(), retry });
       case 'unauthorized':
         return pageStatus({ kind: 'action', symbol: 'key-off', title: t('req.expiredTitle'), text: t('req.expiredText'), action: { label: t('req.signInAgain'), href: '#/settings/seerr' } });
-      case 'failed':
-        return pageStatus({ kind: 'failed', title: t('req.failedTitle'), text: t('req.failedText'), retry });
       default:
         return pageStatus({ kind: 'loading', title: t('req.checking') });
     }

@@ -27,7 +27,7 @@
     <string name="tab_requests">Requests</string>
     <!-- Shortcuts on the app icon (Apple build 115.1); "Search" and "Requests" are named like their tabs -->
     <string name="shortcut_resume">Continue watching</string>
-    <string name="quick_resume_unreachable">“Continue watching” isn’t possible right now. The server can’t be reached.</string>
+    <string name="quick_resume_failed">“Continue watching” isn’t possible right now.</string>
     <string name="tab_search">Search</string>
 
     <!-- ui/shell/Chrome.kt -->
@@ -74,7 +74,7 @@
     <string name="play">Play</string>
     <string name="favorite_remove">Remove from favorites</string>
     <string name="favorite_add">Add to favorites</string>
-    <string name="favorite_not_saved">The favorite wasn’t saved. The server can’t be reached.</string>
+    <string name="favorite_not_saved">The favorite wasn’t saved.</string>
 
     <!-- ui/home/HomeRowsEditor.kt -->
     <string name="home_page">Home</string>
@@ -119,7 +119,7 @@
     <string name="control_failed">Can’t control playback</string>
 
     <!-- ui/detail/DetailPage.kt -->
-    <string name="watched_not_saved">“Watched” wasn’t saved. The server can’t be reached.</string>
+    <string name="watched_not_saved">“Watched” wasn’t saved.</string>
     <string name="go_to_named_show">Go to %1$s</string>
     <string name="mark_watched">Mark as watched</string>
     <string name="mark_unwatched">Mark as unwatched</string>

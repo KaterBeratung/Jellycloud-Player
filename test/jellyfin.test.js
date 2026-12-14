@@ -223,3 +223,14 @@ test('Abmelden: ein nicht erreichbarer Server haelt das Abmelden nur kurz auf (e
   assert.equal(aborted, true, 'die Anfrage wurde wegen der Zeitgrenze abgebrochen');
   assert.ok(Date.now() - t0 < 2000);
 });
+// Apple 121.1: statt der Schnittstelle antwortet eine Webseite (Anmeldeseite eines WLANs). Das ist fehlende Verbindung, keine leere Antwort: eine
+// Aenderung gilt nicht still als gelungen. Gegenprobe: die Pruefung auf text/html in request streichen: request gibt null zurueck, die Erwartung scheitert.
+test('Anmeldeseite eines Netzes statt des Servers: Code NOT_JELLYFIN, zaehlt als fehlende Verbindung', async () => {
+  const Trouble = require('../src/shared/connection-trouble');
+  const page = async () => new Response('<html><body>Bitte anmelden</body></html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  const c = new JellyfinClient({ baseUrl: 'http://hotel.test', token: 't', userId: 'u', deviceId: 'd', fetch: page });
+  await assert.rejects(
+    () => c.request('POST', '/Users/u/FavoriteItems/abc'),
+    (e) => e instanceof JellyfinError && e.code === 'NOT_JELLYFIN' && Trouble.isConnectionError(e)
+  );
+});

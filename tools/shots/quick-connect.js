@@ -2,7 +2,7 @@
 //  - Anmeldung wie die Apple-App: Marke, Kapselfelder, "Anmelden" erst mit Adresse und Benutzer, Fehler markieren das Feld; Quick Connect in der Karte mit Ziffernkacheln
 //  - Einstellungen > Konto: Server, Benutzer, Adresse, Verbindung; Profile mit Bearbeiten (Name, Adresse desselben Servers, ein fremder Server wird abgelehnt), Entfernen mit Rueckfrage
 //  - Maske Quick Connect: ueber der ganzen App (darunter verdeckt und gesperrt), als wer und wo, falscher Code, Erfolg, schon bestaetigt, ausgeschaltet; der Code steht nirgends
-//  - Start ohne Server: "Server nicht erreichbar" mit "Erneut versuchen" statt der Anmeldung, nichts geloescht; Rueckkehr in die App prueft die Verbindung
+//  - Start ohne Server: "Über den Wolken ist gerade niemand" (Apple 121.5) mit "Erneut versuchen" statt der Anmeldung, nichts geloescht; Rueckkehr in die App prueft die Verbindung
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/quick-connect.js
 const path = require('node:path');
 const fs = require('node:fs');
@@ -266,7 +266,7 @@ module.exports = async (ctx) => {
   check('Server weg, Rueckkehr: "Verbindung" zeigt "Nicht erreichbar", die App bleibt angemeldet', await waitFor(`[...document.querySelectorAll('.settings-panel .info-row')].some((r) => /Nicht erreichbar/.test(r.textContent)) && !document.querySelector('.login')`, 8000));
   // Neustart der Oberflaeche ohne Server (wie ein Start der App)
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
-  check('Start ohne Server: "Server nicht erreichbar" mit "Erneut versuchen", nicht die Anmeldung', await waitFor(`/Server nicht erreichbar/.test(document.querySelector('.start-status')?.textContent ?? '') && !document.querySelector('.login')`, 10000));
+  check('Start ohne Server: "Über den Wolken ist gerade niemand" mit "Erneut versuchen", nicht die Anmeldung', await waitFor(`/Über den Wolken ist gerade niemand/.test(document.querySelector('.start-status')?.textContent ?? '') && !document.querySelector('.login')`, 10000));
   const offline = await ctx.run(`(() => { const st = document.querySelector('.start-status .page-status'); const n = st.querySelector('.ps-notice').getBoundingClientRect(); return { btn: st.querySelector('.ps-action .btn')?.textContent, other: st.querySelector('.ps-action .link-btn')?.textContent, cy: (n.top + n.bottom) / 2, h: innerHeight, glow: document.querySelector('#glow')?.dataset.scope }; })()`);
   check('...mittig im Fenster, mit dem Weg zu einem anderen Profil; Anmeldung und Profil bleiben gespeichert', offline.btn === 'Erneut versuchen' && /Anderes Profil/.test(offline.other) && Math.abs(offline.cy - offline.h / 2) <= 3 && ctx.config.data.servers.length === 1 && !!ctx.config.getServer().token, JSON.stringify(offline));
   await ctx.wait(700); // die Seite blendet ein: danach aufnehmen

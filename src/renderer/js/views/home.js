@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
 import { state, updateSettings, SUPPORTED_COLLECTIONS } from '../state.js';
-import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toast } from '../ui.js';
+import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toastNotDone } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
 import { playItem, playSeries, itemStateChanged } from '../actions.js';
 import { isTv } from '../tv.js';
@@ -15,6 +15,7 @@ import { seerrConnectTip } from './seerr-tip.js';
 import { availableHint } from './available-hint.js';
 import { seerrState } from '../connection.js';
 import { handoffOffer } from '../handoff.js';
+import { pageError } from '../trouble.js';
 
 const Media = window.JCMedia;
 const Format = window.JCFormat; // Schreibweisen der Angabenzeilen (src/shared/format.js)
@@ -123,9 +124,9 @@ function heroFavorite(item) {
       await api.setFavorite(item.Id, next);
       item.UserData = { ...(item.UserData ?? {}), IsFavorite: next };
       itemStateChanged(item.Id);
-    } catch {
+    } catch (e) {
       paint(!next);
-      toast(t('toast.favNotSaved'), { type: 'error' });
+      toastNotDone(t('toast.favNotSaved'), e);
     } finally {
       saving = false;
     }
@@ -685,7 +686,7 @@ export function homeView() {
       heroHost.replaceChildren();
       rows.replaceChildren();
       el.classList.add('no-hero');
-      showPageStatus(el, pageStatus({ kind: 'failed', text: e.message, retry: () => {
+      showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: () => {
         showPageStatus(el, null);
         placeholders();
         return start();

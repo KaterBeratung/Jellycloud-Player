@@ -9,6 +9,7 @@ import { navigate } from '../router.js';
 import { seerrState } from '../connection.js';
 import { requestCard, setCardStatus } from './request-card.js';
 import { isTv } from '../tv.js';
+import { pageError } from '../trouble.js';
 
 const Search = window.JCSearchStatus; // Hinweis ohne Treffer, Abgleich mit Seerr (src/shared/search-status.js)
 
@@ -218,7 +219,7 @@ export function searchView({ query }) {
     } catch (e) {
       if (my !== gen || destroyed) return;
       items = [];
-      error = e.message;
+      error = pageError(e, 'Suche');
     }
     libraryPending = false;
     paint(); // die Treffer der Mediathek sofort, Seerr folgt darunter

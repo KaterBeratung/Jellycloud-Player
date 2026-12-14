@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.UiLanguage
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -144,17 +145,17 @@ class HomeStore {
             )
             for (lib in libs) jobs += HomeRows.latest(lib.id) to { client.getLatest(lib.id) }
             val results = mutableMapOf<String, List<BaseItem>>()
-            val failures = mutableListOf<String>()
+            val failures = mutableListOf<Exception>()
             val failed = HashSet<String>()
             var anySucceeded = false
             coroutineScope {
                 jobs.map { (id, work) ->
                     async {
-                        try { Triple(id, work(), null as String?) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
+                        try { Triple(id, work(), null as Exception?) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
                             if (e.isUnauthorized) throw e
-                            Triple(id, emptyList(), e.message)
+                            Triple(id, emptyList(), e)
                         } catch (e: Exception) {
-                            Triple(id, emptyList(), e.message ?: UiLanguage.text("Fehler", "Error"))
+                            Triple(id, emptyList(), e)
                         }
                     }
                 }.awaitAll().forEach { (id, items, error) ->
@@ -164,7 +165,8 @@ class HomeStore {
             }
             val resumeRows = HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed
             if (resumeRows) onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
-            if (!anySucceeded && failures.isNotEmpty()) loadError = failures.first()
+            // Keine Reihe kam an: der Grund der ersten (fehlt die Verbindung, der gemeinsame Satz, Apple 121.5)
+            if (!anySucceeded && failures.isNotEmpty()) loadError = ConnectionTrouble.pageError(failures.first(), "Start")
             loaded = Loaded(libs, results, !anySucceeded && failures.isNotEmpty(), resumeRows)
             owner = r.profile
             arrange(r.prefs, r.profile)
@@ -173,7 +175,7 @@ class HomeStore {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            loadError = e.message
+            loadError = ConnectionTrouble.pageError(e, "Start")
         }
     }
 

@@ -392,6 +392,8 @@ function registerIpc() {
       return liveWanted;
     })
   );
+  // Fehlt die Verbindung, schreibt die Oberflaeche den Grund ins Verbindungsprotokoll (renderer/js/trouble.js, Apple 121.5); eine Zeile, gekuerzt
+  ipcMain.handle('conn:note', wrap((line) => connectionLog?.note(String(line ?? '').replace(/\s+/g, ' ').slice(0, 500))));
   ipcMain.handle('server:probe', wrap((url) => backend.probeServer(url)));
   ipcMain.handle('auth:login', wrap((p) => backend.login(p)));
   ipcMain.handle('auth:qc-start', wrap((url) => backend.quickConnectStart(url)));

@@ -48,10 +48,11 @@ import kotlin.coroutines.resumeWithException
 
 /** `cause`: der Fehler des Netzes dahinter (fuer den Grund in der Adresspruefung, `JellyfinClient.probeReason`). */
 class JellyfinError(message: String, val status: Int = 0, val body: String? = null, val code: Code? = null, cause: Throwable? = null) : IOException(message, cause) {
-    enum class Code { OFFLINE, TIMEOUT }
+    /** OFFLINE: kein Netz oder verweigert; TIMEOUT: Frist; NOT_JELLYFIN: statt des Servers antwortet eine Webseite (Anmeldeseite eines Netzes, Apple 121.1). */
+    enum class Code { OFFLINE, TIMEOUT, NOT_JELLYFIN }
 
     val isUnauthorized: Boolean get() = status == 401
-    /** Der Server wurde gar nicht erreicht (kein Netz, verweigert, Frist). */
+    /** Der Server wurde gar nicht erreicht (kein Netz, verweigert, Frist, eine Anmeldeseite des Netzes statt seiner). */
     val isNetworkProblem: Boolean get() = code != null
 }
 
@@ -128,6 +129,11 @@ class JellyfinClient(
             }
             if (r.code == 204) return@use null
             val type = r.header("Content-Type").orEmpty()
+            // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple
+            // 121.1, `ConnectionCheck.NotJellyfin`). Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten "nicht lesbar", Aenderungen galten still als gelungen
+            if (type.contains("text/html", ignoreCase = true)) {
+                throw JellyfinError(t("Statt des Servers antwortet eine Webseite", "A web page answered instead of the server"), code = JellyfinError.Code.NOT_JELLYFIN)
+            }
             if (!type.contains("json")) return@use null
             withContext(Dispatchers.IO) { r.body?.string() }
         }

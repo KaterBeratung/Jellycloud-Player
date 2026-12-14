@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.search
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
@@ -142,7 +143,7 @@ class SearchStore {
                     results = client.search(term, 60)
                 } catch (e: JellyfinError) {
                     if (e.isUnauthorized) throw e
-                    error = e.message
+                    error = ConnectionTrouble.pageError(e, "Suche")
                     results = emptyList()
                 }
                 resultsTerm = term
@@ -298,6 +299,7 @@ fun SearchPage() {
                     SearchStatus.Status.Loading -> PageStatus(PageState.Loading)
                     is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message) {
                         try { store.search(c, "${c.userId}|${store.term}|$ended", quiet = false) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+                        store.error
                     })
                     is SearchStatus.Status.NoResults -> PageStatus(PageState.NoResults(s.term))
                 }

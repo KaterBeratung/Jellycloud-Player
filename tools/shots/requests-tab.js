@@ -190,8 +190,9 @@ module.exports = async (ctx) => {
   // ---------- Fehler beim Laden ----------
   SEERR.mode = 'down';
   await go('#/home');
-  await go('#/requests', `/nicht erreichbar/.test(document.querySelector('.requests .page-status h3')?.textContent ?? '')`);
-  check('Seerr aus: der Reiter zeigt "Seerr ist nicht erreichbar" mit "Erneut versuchen"', (await status()) === 'Seerr ist nicht erreichbar' && (await ctx.run(`document.querySelector('.requests .ps-action .btn')?.textContent === 'Erneut versuchen'`)), await status());
+  await go('#/requests', `/Über den Wolken/.test(document.querySelector('.requests .page-status h3')?.textContent ?? '')`);
+  // Derselbe Satz wie ueberall ohne Verbindung (Apple 121.5)
+  check('Seerr aus: der Reiter zeigt "Über den Wolken ist gerade niemand" mit "Erneut versuchen"', (await status()) === 'Über den Wolken ist gerade niemand' && (await ctx.run(`document.querySelector('.requests .ps-action .btn')?.textContent === 'Erneut versuchen'`)), await status());
   SEERR.mode = 'ok';
   await ctx.run(`document.querySelector('.requests .ps-action .btn').click()`);
   check('...nach "Erneut versuchen" wieder die Anfragen', await waitFor(`document.querySelectorAll('.requests .rq-item').length > 0`, 8000));

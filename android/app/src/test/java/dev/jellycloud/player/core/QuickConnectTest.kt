@@ -53,6 +53,10 @@ class QuickConnectTest {
         assertEquals(QuickConnect.Kind.UNREACHABLE, kind(offline()).kind)
         assertEquals(QuickConnect.Kind.TIMED_OUT, kind(timeout()).kind)
         assertEquals(QuickConnect.Kind.UNREACHABLE, kind(http(503)).kind)
+        // Apple 121.1: Zwischenrechner ohne Server dahinter (Cloudflare 520 bis 530) und eine Anmeldeseite des Netzes
+        assertEquals(QuickConnect.Kind.UNREACHABLE, kind(http(522)).kind)
+        assertEquals(QuickConnect.Kind.UNREACHABLE, kind(JellyfinError("Webseite", code = JellyfinError.Code.NOT_JELLYFIN)).kind)
+        assertEquals(QuickConnect.Reason(QuickConnect.Kind.FAILED, 531), kind(http(531)))
         assertFalse(QuickConnect.concernsCode(kind(http(400))))
         assertFalse(QuickConnect.concernsCode(kind(http(403))))
         for (k in listOf(QuickConnect.Kind.UNKNOWN_CODE, QuickConnect.Kind.ALREADY_AUTHORIZED, QuickConnect.Kind.REJECTED)) assertTrue(QuickConnect.concernsCode(QuickConnect.Reason(k)))

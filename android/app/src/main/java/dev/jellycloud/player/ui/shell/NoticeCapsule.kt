@@ -51,6 +51,8 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalStartAnimation
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.AppNews
+import dev.jellycloud.player.core.ConnectionTrouble
+import dev.jellycloud.player.design.icon
 import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.ui.notifications.newsLook
 import kotlinx.coroutines.delay
@@ -71,17 +73,32 @@ import dev.jellycloud.player.design.pressFeedback
 /** "Neu: …" fuer diese Neuerungen eines Profils (Kennungen in ihrer Rangfolge); `seq` zaehlt jede gezeigte Kapsel. */
 data class NewsNotice(val seq: Long, val profile: String, val ids: List<String>)
 
+/** Rueckmeldung eines vergeblichen "Erneut versuchen" (Apple 121.5): kurzer Grund und Lage (null: ein anderer Fehler, Warnzeichen). */
+data class RetryNotice(val seq: Long, val notice: ConnectionTrouble.Notice)
+
 /**
- * Der Hinweis, der gerade ueber der Reiterleiste steht (Apple `AppModel.notice`): "Verbunden über …" oder "Neu: …", nie beide; gehalten von
- * `MainShell`, damit die Frage und ein anderer Hinweis hinter ihm warten.
+ * Der Hinweis, der gerade ueber der Reiterleiste steht (Apple `AppModel.notice`): "Verbunden über …", "Neu: …" oder der Grund eines vergeblichen
+ * "Erneut versuchen", nie zwei; gehalten von `MainShell`, damit die Frage und ein anderer Hinweis hinter ihm warten.
  */
 @Stable
 class BottomNotice {
     var shown by mutableStateOf<AppModel.AddressNotice?>(null)
     var news by mutableStateOf<NewsNotice?>(null)
+    var retry by mutableStateOf<RetryNotice?>(null)
     internal var newsSeq = 0L
+    private var retrySeq = 0L
     /** Ein Hinweis steht (die Frage und ein weiterer Hinweis warten). */
-    val busy: Boolean get() = shown != null || news != null
+    val busy: Boolean get() = shown != null || news != null || retry != null
+
+    /**
+     * Ein Versuch scheiterte: sein Grund steht sofort da und nimmt den Platz eines anderen Hinweises (wie Apple: ein Platz fuer Hinweise). Die Rueckmeldung
+     * gilt einem Tipp des Nutzers; ohne sie saehe ein Versuch, der in Millisekunden scheitert, aus wie keiner.
+     */
+    fun showRetry(notice: ConnectionTrouble.Notice) {
+        shown = null
+        news = null
+        retry = RetryNotice(++retrySeq, notice)
+    }
 }
 
 /**
@@ -262,6 +279,28 @@ fun BoxScope.NewsNoticeCapsule(state: BottomNotice) {
             state.news = null
             if (nav.top.page != Page.Notifications) nav.push(Page.Notifications)
         }
+    }
+}
+
+/**
+ * "Server antwortet nicht", "Keine Verbindung" oder ein anderer kurzer Grund nach einem vergeblichen "Erneut versuchen" (Apple 121.5, `retryFailed`):
+ * vier Sekunden oder bis zu einem Tipp; der Player nimmt sie weg. Nur Handy und Tablet (der Fernseher zeigt den Grund unter dem Knopf, 121.7).
+ */
+@Composable
+fun BoxScope.RetryNoticeCapsule(state: BottomNotice) {
+    val playing by PlaybackHost.open.collectAsState()
+    LaunchedEffect(playing) { if (playing) state.retry = null }
+    LaunchedEffect(state.retry?.seq) {
+        if (state.retry == null) return@LaunchedEffect
+        delay(ADDRESS_NOTICE_MS)
+        state.retry = null
+    }
+    var last by remember { mutableStateOf<RetryNotice?>(null) }
+    state.retry?.let { last = it }
+    NoticeFrame(state.retry != null) {
+        val n = last ?: return@NoticeFrame
+        NoticeRow(n.notice.trouble?.icon ?: JcIcons.Warning, n.notice.text, n.notice.text, stringResource(R.string.notice_dismiss),
+            enabled = state.retry != null, tag = "retryNotice") { state.retry = null }
     }
 }
 

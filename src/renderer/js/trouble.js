@@ -1,0 +1,62 @@
+// Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5, `AppModel.pageError`; Regeln: src/shared/connection-trouble.js). Die Seiten geben den Satz
+// aus `pageError` an pageStatus (ui.js), der Titel und Symbol danach setzt; der technische Grund steht im Verbindungsprotokoll (src/main/connection-log.js).
+// Windows zeigt wie der Mac immer "keine Antwort": ob das Netz fehlt, meldet das Fenster nicht verlaesslich (navigator.onLine sagt nur, ob ein Adapter
+// verbunden ist).
+import { t } from './i18n.js';
+
+const Trouble = window.JCConnectionTrouble;
+const SITUATION = 'noAnswer';
+/** Zuletzt geschriebene Zeilen: dieselbe hoechstens einmal je Minute (sonst eine Zeile je Seite und je Versuch ohne Server). */
+const noted = new Map();
+const NOTE_GAP_MS = 60_000;
+
+function note(line) {
+  const now = Date.now();
+  const last = noted.get(line);
+  if (last !== undefined && now - last < NOTE_GAP_MS) return;
+  noted.set(line, now);
+  if (noted.size > 64) for (const [k, at] of noted) if (now - at >= NOTE_GAP_MS) noted.delete(k);
+  window.jc?.noteConnection?.(line);
+}
+
+/** Der Satz, den eine Seite zu einem Fehler zeigt: fehlt die Verbindung, der gemeinsame (Grund ins Protokoll), sonst die Meldung des Fehlers. */
+export function pageError(e, page) {
+  const detail = String(e?.message ?? e ?? '').trim();
+  if (!Trouble.isConnectionError(e)) return detail || t('trouble.unexpected');
+  return connectionMessage(detail, page);
+}
+
+/** Wie pageError fuer einen schon erkannten Ausfall (Seerr nicht erreichbar, die Startseite ohne eine einzige Reihe). */
+export function connectionMessage(detail, page) {
+  note(`Keine Verbindung (keine Antwort): ${page}: ${String(detail ?? '').replace(/\s+/g, ' ')}`);
+  return t(Trouble.LOOK[SITUATION].text);
+}
+
+/** Titel und Symbol des Hinweises fuer die Lage ohne Verbindung (fuer Seerr nicht erreichbar, ohne Fehler dahinter). */
+export const troubleLook = () => ({ title: t(Trouble.LOOK[SITUATION].title), text: t(Trouble.LOOK[SITUATION].text), symbol: Trouble.LOOK[SITUATION].symbol });
+
+/** Titel und Symbol zu einem Satz, den eine Seite zeigt; null fuer jeden anderen Text. */
+export function lookOf(message) {
+  const k = Trouble.fromMessage(message, t);
+  return k ? { title: t(Trouble.LOOK[k].title), symbol: Trouble.LOOK[k].symbol, situation: k } : null;
+}
+
+/**
+ * Eine Aktion erreichte den Server nicht (Favorit, Gesehen, Titel oeffnen; Apple `noteNotDone`, 121.5 W6): `what` sagt, was nicht geschah („Der Favorit
+ * wurde nicht gespeichert.“), dahinter kurz der Grund: fehlt die Verbindung, die Lage, sonst die eigene Meldung des Fehlers (erster Satz, sonst
+ * „Unerwarteter Fehler“). Der volle Grund steht im Protokoll, wenn der kurze ihn nicht schon sagt. Liefert { text, symbol } (ui.js `toastNotDone`).
+ */
+export function notDone(what, e) {
+  const connection = !e || Trouble.isConnectionError(e);
+  const detail = String(e?.message ?? '').trim();
+  const reason = connection ? t(Trouble.LOOK[SITUATION].notice) : (Trouble.brief(detail) ?? t('trouble.unexpected'));
+  if (detail && detail !== reason) note(`${what} ${detail.replace(/\s+/g, ' ')}`);
+  return { text: `${what} ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`, symbol: connection ? Trouble.LOOK[SITUATION].symbol : 'warning' };
+}
+
+/** Kurz und sachlich nach einem vergeblichen "Erneut versuchen" ({ text, symbol }); wurde gekuerzt, steht der volle Text im Protokoll. */
+export function retryNotice(message) {
+  const n = Trouble.retryNotice(message, t);
+  if (n.shortened || n.text === t('trouble.unexpected')) note(`Erneut versuchen gescheitert: ${String(message ?? '').replace(/\s+/g, ' ')}`);
+  return { text: n.text, symbol: n.symbol };
+}

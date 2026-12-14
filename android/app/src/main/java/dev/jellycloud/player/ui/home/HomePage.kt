@@ -86,6 +86,7 @@ import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.design.LogoTitle
@@ -231,7 +232,7 @@ fun HomePage() {
                 when {
                     !store.hasLoaded && store.loadError == null -> PageStatus(PageState.Loading, Modifier.fillMaxSize())
                     store.loadError != null && store.isEmptyPage ->
-                        PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload() }, Modifier.fillMaxSize())
+                        PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload(); store.loadError }, Modifier.fillMaxSize())
                     store.isEmptyPage -> PageStatus(
                         if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Home, stringResource(R.string.home_all_hidden_message),
                             stringResource(R.string.home_customize)) { nav.push(Page.HomeRowsEditor) }
@@ -530,9 +531,11 @@ private fun HeroFavoriteButton(item: BaseItem) {
                     model.itemStateChanged(item.id)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     favorite = !next
-                    android.widget.Toast.makeText(context, context.getString(R.string.favorite_not_saved), android.widget.Toast.LENGTH_SHORT).show()
+                    if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(c)
+                    else android.widget.Toast.makeText(context, ConnectionTrouble.notDone(context.getString(R.string.favorite_not_saved), e),
+                        android.widget.Toast.LENGTH_LONG).show()
                 } finally {
                     saving = false
                 }

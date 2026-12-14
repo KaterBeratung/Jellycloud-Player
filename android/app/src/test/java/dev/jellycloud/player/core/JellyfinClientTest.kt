@@ -98,6 +98,24 @@ class JellyfinClientTest {
         assertEquals(1, web.requestCount)
     }
 
+    /**
+     * Anmeldeseite eines WLANs (Apple 121.1): statt der Schnittstelle antwortet eine Webseite. Das ist keine Antwort des Servers, sondern fehlende
+     * Verbindung; eine Aenderung gilt nicht still als gelungen. Gegenprobe: die Pruefung auf "text/html" in `request` streichen: `json` gibt null
+     * zurueck, die Erwartung scheitert.
+     */
+    @Test fun anmeldeseiteDesNetzes() = runBlocking {
+        web.enqueue(MockResponse().setHeader("Content-Type", "text/html; charset=utf-8").setBody("<html><body>Bitte anmelden</body></html>"))
+        web.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html></html>"))
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef", deviceId = "d")
+        val e = runCatching { c.json("POST", "/Users/0123456789abcdef/FavoriteItems/abc") }.exceptionOrNull() as JellyfinError
+        assertEquals(JellyfinError.Code.NOT_JELLYFIN, e.code)
+        assertTrue(e.isNetworkProblem)
+        assertTrue(ConnectionTrouble.isConnectionError(e))
+        val me = runCatching { c.getMe() }.exceptionOrNull() as JellyfinError
+        assertEquals(JellyfinError.Code.NOT_JELLYFIN, me.code)
+    }
+
     @Test fun rueckfallAufAeltereEndpunkte() = runBlocking {
         web.enqueue(MockResponse().setResponseCode(404))
         web.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Items":[{"Id":"abcdef0123456789","Name":"Filme","CollectionType":"movies"}]}"""))

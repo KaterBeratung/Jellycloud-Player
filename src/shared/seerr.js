@@ -637,7 +637,10 @@ class SeerrClient {
     try {
       res = await fetchWithTimeout(this.fetch, `${this.baseUrl}/api/v1${path}${q}`, init, timeout);
     } catch (e) {
-      throw new SeerrError(e?.name === 'AbortError' ? 'Zeitueberschreitung bei der Anfrage an Seerr' : `Netzwerkfehler: ${e?.message ?? e}`);
+      // Seerr gar nicht erreicht: mit Code, damit die Seiten den gemeinsamen Satz zeigen (Apple 121.5, connection-trouble.js)
+      throw new SeerrError(e?.name === 'AbortError' ? 'Zeitueberschreitung bei der Anfrage an Seerr' : `Netzwerkfehler: ${e?.message ?? e}`, {
+        code: e?.name === 'AbortError' ? 'TIMEOUT' : 'OFFLINE'
+      });
     }
     if (!res.ok) {
       let text = '';

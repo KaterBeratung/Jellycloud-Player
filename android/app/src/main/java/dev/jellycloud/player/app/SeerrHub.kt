@@ -1,5 +1,6 @@
 package dev.jellycloud.player.app
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.AccountStore
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.SeerrAccount
@@ -41,6 +42,12 @@ class SeerrHub(
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
     data class Connection(val status: Status, val message: String? = null)
+
+    /**
+     * Nach "Erneut versuchen" auf einer Seite ohne Seerr (`check`): der Satz der Seite, solange Seerr nicht erreichbar ist, sonst null (Apple
+     * `seerrRetryFailure`, 121.5). Laeuft noch eine neuere Pruefung, hat der Versuch kein eigenes Ergebnis.
+     */
+    val retryFailure: String? get() = if (_connection.value.status == Status.UNREACHABLE) ConnectionTrouble.current.message else null
 
     private val _client = MutableStateFlow<SeerrClient?>(null)
     val client: StateFlow<SeerrClient?> = _client.asStateFlow()
@@ -131,6 +138,8 @@ class SeerrHub(
         }
         if (mine != epoch) return
         _connection.value = result
+        // Nicht erreichbar: die Seiten zeigen den gemeinsamen Satz (Apple 121.5), der Grund steht im Protokoll
+        if (result.status == Status.UNREACHABLE) ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Seerr: ${result.message.orEmpty()}")
         if (result.status == Status.CONNECTED) {
             onConfirmed()
             refreshPending()

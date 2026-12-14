@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.person
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
@@ -127,7 +128,7 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
         if (seerr == null) { error = UiLanguage.text("Seerr ist nicht verbunden.", "Seerr isn’t connected."); loaded = true; return }
         coroutineScope {
             val credits = async { runCatching { seerr.filmography(tmdb) }.getOrNull() }
-            val person = try { seerr.person(tmdb) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message; null }
+            val person = try { seerr.person(tmdb) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = ConnectionTrouble.pageError(e, "Person"); null }
             if (person != null) { profile = seerrProfile(person); error = null }
             credits.await()?.let { filmography = it }
             loaded = true
@@ -167,7 +168,7 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
 
     private suspend fun <T> safe(work: suspend () -> T): T? = try { work() } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
         if (e.isUnauthorized) throw e
-        error = e.message
+        error = ConnectionTrouble.pageError(e, "Person")
         null
     }
 }
@@ -227,7 +228,10 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
             }
             when {
                 store.error != null && rows.isEmpty() && store.profile == null -> item("error") {
-                    PageStatus(PageState.Failed(stringResource(R.string.person_failed), store.error.orEmpty()) { guarded { store.load(c, (photoWidth.value * 3).toInt()) } },
+                    PageStatus(PageState.Failed(stringResource(R.string.person_failed), store.error.orEmpty()) {
+                        guarded { store.load(c, (photoWidth.value * 3).toInt(), model.seerr.client.value) }
+                        store.error
+                    },
                         Modifier.fillMaxWidth().height(320.dp))
                 }
                 store.loaded && rows.isEmpty() -> item("empty") {

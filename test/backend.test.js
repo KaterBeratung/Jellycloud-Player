@@ -20,7 +20,7 @@ function memoryConfig(initial = null) {
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) }, json: async () => body, text: async () => JSON.stringify(body) });
 
 /** Kleiner Jellyfin-Ersatz hinter fetch; `log` hat alle Aufrufe. */
-function fakeFetch({ qc = true, endpoint = { IsLocal: false, IsInNetwork: false } } = {}) {
+function fakeFetch({ qc = true, endpoint = { IsLocal: false, IsInNetwork: false }, me = null } = {}) {
   const log = [];
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
@@ -36,7 +36,7 @@ function fakeFetch({ qc = true, endpoint = { IsLocal: false, IsInNetwork: false 
     if (u.pathname === '/Users/AuthenticateWithQuickConnect') return json(200, { AccessToken: 'tok-qc', User: { Id: 'u2', Name: 'Handy' }, ServerId: 'srv' });
     if (u.pathname === '/System/Endpoint') return json(200, endpoint);
     if (u.pathname === '/Sessions/Capabilities/Full' || u.pathname === '/Sessions/Logout') return json(204, null);
-    if (u.pathname === '/Users/Me') return json(200, { Id: 'u1', Policy: { IsAdministrator: false } });
+    if (u.pathname === '/Users/Me') return me?.() ?? json(200, { Id: 'u1', Policy: { IsAdministrator: false } });
     if (u.pathname === '/System/Configuration') return json(200, {});
     return json(404, {});
   };
@@ -339,4 +339,22 @@ test('ConfigCore: defekte Konfiguration wird gesichert statt stumm ueberschriebe
   assert.equal(bom.config.deviceId, 'abc');
   assert.equal(bom.config.settings.player.skipIntro, 'auto', 'eigene Werte bleiben');
   assert.equal(bom.config.settings.player.skipDelay, 5, 'fehlende Schluessel kommen aus den Standardwerten');
+});
+
+test('Verbindungspruefung (Apple 121.1): Cloudflare ohne Server und die Anmeldeseite eines Netzes heissen "nicht erreichbar", 500 "gescheitert"', async () => {
+  let answer = null;
+  const html = { ok: true, status: 200, headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : null) }, json: async () => { throw new Error('kein JSON'); }, text: async () => '<html>WLAN</html>' };
+  const { backend } = make({ me: () => answer });
+  await backend.login({ url: 'http://jf.test:8096', username: 'anna', password: 'geheim' });
+  const state = async (a) => {
+    answer = a;
+    return (await backend.checkConnection({ seerr: false })).jellyfin.state;
+  };
+  assert.equal(await state(null), 'connected');
+  assert.equal(await state(json(522, {})), 'unreachable');
+  assert.equal(await state(json(503, {})), 'unreachable');
+  assert.equal(await state(html), 'unreachable', 'eine Webseite statt des Servers');
+  assert.equal(await state(json(200, { Name: 'Portal' })), 'unreachable', 'eine Antwort ohne Kennung');
+  assert.equal(await state(json(500, {})), 'failed');
+  assert.equal(await state(json(401, {})), 'unauthorized');
 });

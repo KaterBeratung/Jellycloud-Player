@@ -6,9 +6,9 @@
    Der Code wird nirgends gespeichert oder protokolliert: er lebt nur im Zustand der offenen Maske und in der einen Anfrage.
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCQuickConnect). */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.JCQuickConnect = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./connection-trouble'));
+  else root.JCQuickConnect = factory(root.JCConnectionTrouble);
+})(typeof self !== 'undefined' ? self : this, function (Trouble) {
   'use strict';
 
   const LENGTH = 6;
@@ -46,7 +46,8 @@
     const hint = error?.code === HINT.already || error?.code === HINT.disabled ? error.code : hintOf(error);
     if (!status) {
       if (error?.code === 'TIMEOUT') return { kind: 'timedOut' };
-      if (error?.code === 'OFFLINE') return { kind: 'unreachable' };
+      // ohne Netz, und statt des Servers antwortet eine Webseite (die Anmeldeseite eines WLANs, Apple 121.1)
+      if (error?.code === 'OFFLINE' || error?.code === 'NOT_JELLYFIN') return { kind: 'unreachable' };
       return { kind: 'failed', text: String(error?.message ?? '') };
     }
     if (hint === HINT.already) return { kind: 'alreadyAuthorized' };
@@ -55,8 +56,8 @@
     if (status === 403) return { kind: 'forbidden' };
     // die einzige Ausnahme auf diesem Weg ohne eigenen Status ist "schon bestaetigt"; ohne den Text bleibt es eine Vermutung
     if (status === 500) return { kind: 'rejected', status };
-    // ein Proxy vor dem Server oder der Server startet neu: nicht der Code ist das Problem
-    if (status >= 502 && status <= 504) return { kind: 'unreachable' };
+    // ein Proxy vor dem Server (auch Cloudflare 520 bis 530) oder der Server startet neu: nicht der Code ist das Problem
+    if (Trouble.isGatewayStatus(status)) return { kind: 'unreachable' };
     return { kind: 'failed', status };
   }
 

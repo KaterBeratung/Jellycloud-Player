@@ -40,6 +40,17 @@ import dev.jellycloud.player.core.QuickActions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.jellycloud.player.design.LocalGlowCanvas
+import dev.jellycloud.player.design.LocalRetryCapsule
+import dev.jellycloud.player.design.LocalRetryFeedback
+import dev.jellycloud.player.design.LocalRetryStillThere
+import dev.jellycloud.player.design.RetryFeedback
+import dev.jellycloud.player.design.RetryPlace
+import dev.jellycloud.player.core.ConnectionTrouble
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
@@ -64,6 +75,9 @@ private val NavigatorSaver = Saver<Navigator, String>(
         runCatching { JellyJson.decodeFromString(SavedNav.serializer(), text) }.getOrNull()?.let { Navigator(it.stacks, it.tab) } ?: Navigator()
     },
 )
+
+/** Richtungstasten der Fernbedienung (und der Tastatur). */
+private val DIRECTION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 
 /**
  * `page` zeichnet eine Seite. Beim Wechsel des Profils beginnen alle Stapel neu (eine Seite des alten Profils gehoert nicht zum neuen).
@@ -106,10 +120,28 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         if (pendingNote == null || account == null) return@LaunchedEffect
         model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
     }
+    // Rueckmeldung eines vergeblichen "Erneut versuchen" (Apple 121.5/121.7): Handy und Tablet in der Kapsel ueber der Reiterleiste, der Fernseher in
+    // einer Zeile unter dem Knopf (ein Platz fuer die ganze Hauptansicht; eine Richtungstaste heisst, der Nutzer fuehrt den Fokus selbst)
+    val bottomNotice = remember { BottomNotice() }
+    val retryLine = remember(epoch) { if (tv) RetryFeedback() else null }
+    // Gemerkt: die drei gehen in statische Werte der Komposition, ein neuer Wert baute alles darunter neu auf
+    val retryCapsule: ((String) -> Unit)? = remember(bottomNotice, tv) {
+        if (tv) null else { failure: String ->
+            ConnectionTrouble.logRetryFailure(failure)
+            bottomNotice.showRetry(ConnectionTrouble.retryNotice(failure))
+        }
+    }
+    val stillThere: (RetryPlace) -> Boolean = remember(nav) { { place -> place.page == null || nav.top.key == place.page } }
     QuickActionIntake(nav)
-    CompositionLocalProvider(LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null) {
+    CompositionLocalProvider(
+        LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null,
+        LocalRetryFeedback provides retryLine, LocalRetryCapsule provides retryCapsule, LocalRetryStillThere provides stillThere,
+    ) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
-        BoxWithConstraints(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
+        BoxWithConstraints(Modifier.fillMaxSize().then(if (retryLine != null) Modifier.onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyDown && e.key in DIRECTION_KEYS) retryLine.userMoved()
+            false
+        } else Modifier)) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 StackHost(nav, pageFocus) { entry -> page(entry) }
@@ -132,11 +164,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
                 // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen; "Filter zurücksetzen"
                 // (116.1; der Fernseher behaelt den Eintrag im Menue) wartet hinter allen
-                val bottomNotice = remember { BottomNotice() }
                 FilterQuestionCapsule(waiting = bottomNotice.busy)
                 FilterResetCapsule(waiting = bottomNotice.busy)
                 AddressNoticeCapsule(bottomNotice)
                 NewsNoticeCapsule(bottomNotice)
+                RetryNoticeCapsule(bottomNotice)
             }
         } }
     }

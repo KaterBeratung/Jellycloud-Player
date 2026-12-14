@@ -7,6 +7,7 @@ import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
 import { discoverView } from './discover.js';
+import { pageError } from '../trouble.js';
 
 const PAGE = 60;
 const DISCOVER = 'discover'; // Eintrag "Entdecken" in der Wahl der Bibliothek (Kennungen von Bibliotheken sind 32 Hex-Zeichen)
@@ -187,12 +188,12 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       if (gen !== generation || destroyed) return;
       if (first) {
         // Nichts geladen: der Fehler fuer die ganze Seite
-        loadError = pageStatus({ kind: 'failed', text: e.message, retry: () => loadMore(true) });
+        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: () => loadMore(true) });
         swap.settle();
         grid.append(loadError);
       } else {
         // Weiterblaettern gescheitert: was schon da ist, bleibt; der Fehler steht am Ende der Liste (wie in der Apple-App)
-        loadError = pageStatus({ kind: 'failed', text: e.message, inline: true, retry: () => {
+        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), inline: true, retry: () => {
           loadError?.remove();
           loadError = null;
           return loadMore();
@@ -501,7 +502,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         state.views = views;
       } catch (e) {
         if (destroyed) return;
-        grid.replaceChildren(pageStatus({ kind: 'failed', text: e.message, retry: initTab }));
+        grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initTab }));
         if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
         return;
       }
@@ -524,7 +525,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       lib = await api.getItem(openedId);
     } catch (e) {
       if (destroyed) return;
-      grid.replaceChildren(pageStatus({ kind: 'failed', text: e.message, retry: initOpened }));
+      grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initOpened }));
       if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
       return;
     }

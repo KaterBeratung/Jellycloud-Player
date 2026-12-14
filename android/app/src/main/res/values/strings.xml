@@ -33,7 +33,7 @@
     <string name="tab_requests">Anfragen</string>
     <!-- Kurzbefehle am App-Symbol (Apple Build 115.1); "Suche" und "Anfragen" heissen wie ihre Reiter -->
     <string name="shortcut_resume">Weiterschauen</string>
-    <string name="quick_resume_unreachable">„Weiterschauen“ ist gerade nicht möglich. Der Server ist nicht erreichbar.</string>
+    <string name="quick_resume_failed">„Weiterschauen“ ist gerade nicht möglich.</string>
     <string name="tab_search">Suche</string>
 
     <!-- ui/shell/Chrome.kt -->
@@ -80,7 +80,7 @@
     <string name="play">Abspielen</string>
     <string name="favorite_remove">Favorit entfernen</string>
     <string name="favorite_add">Zu Favoriten</string>
-    <string name="favorite_not_saved">Der Favorit wurde nicht gespeichert. Der Server ist nicht erreichbar.</string>
+    <string name="favorite_not_saved">Der Favorit wurde nicht gespeichert.</string>
 
     <!-- ui/home/HomeRowsEditor.kt -->
     <string name="home_page">Startseite</string>
@@ -125,7 +125,7 @@
     <string name="control_failed">Steuerung nicht möglich</string>
 
     <!-- ui/detail/DetailPage.kt -->
-    <string name="watched_not_saved">„Gesehen“ wurde nicht gespeichert. Der Server ist nicht erreichbar.</string>
+    <string name="watched_not_saved">„Gesehen“ wurde nicht gespeichert.</string>
     <string name="go_to_named_show">Zur Serie %1$s</string>
     <string name="mark_watched">Als gesehen markieren</string>
     <string name="mark_unwatched">Als ungesehen markieren</string>

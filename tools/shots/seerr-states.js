@@ -89,9 +89,9 @@ module.exports = async (ctx) => {
 
   // ---------- Seerr nicht erreichbar ----------
   SEERR.mode = 'down';
-  await go('#/requests', `document.querySelector('.requests .page-status h3')?.textContent === 'Seerr ist nicht erreichbar'`);
+  await go('#/requests', `document.querySelector('.requests .page-status h3')?.textContent === 'Über den Wolken ist gerade niemand'`);
   rq = await reqStatus();
-  check('Seerr aus: Anfragen zeigt "Seerr ist nicht erreichbar" mit "Erneut versuchen"', rq.kind === 'failed' && rq.title === 'Seerr ist nicht erreichbar' && rq.btn === 'Erneut versuchen', JSON.stringify(rq));
+  check('Seerr aus: Anfragen zeigt "Über den Wolken ist gerade niemand" (Apple 121.5) mit "Erneut versuchen"', rq.kind === 'failed' && rq.title === 'Über den Wolken ist gerade niemand' && rq.btn === 'Erneut versuchen', JSON.stringify(rq));
   await ctx.capture(path.join(out, 'SS-02-nicht-erreichbar.png'));
   check('...die Einrichtung bleibt (Adresse und Sitzung gespeichert)', ctx.config.getSeerr()?.secret === SEERR.sid);
   await toHome();
@@ -102,7 +102,7 @@ module.exports = async (ctx) => {
   await clickText('.settings-panel .link-row', 'Erneut prüfen');
   check('Seerr wieder da, "Erneut pruefen": verbunden', await waitFor(`document.querySelector('.settings-panel .status-row')?.dataset.state === 'connected'`, 6000));
   SEERR.mode = 'down';
-  await go('#/requests', `document.querySelector('.requests .page-status h3')?.textContent === 'Seerr ist nicht erreichbar'`);
+  await go('#/requests', `document.querySelector('.requests .page-status h3')?.textContent === 'Über den Wolken ist gerade niemand'`);
   SEERR.mode = 'ok';
   await clickText('.requests .ps-action .btn', 'Erneut versuchen');
   check('Anfragen: "Erneut versuchen" nach der Rueckkehr von Seerr zeigt wieder den verbundenen Stand', await waitFor(`document.querySelector('.requests .page-status h3')?.textContent === 'Keine offenen Anfragen'`, 6000), JSON.stringify(await reqStatus()));

@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.library
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,7 +130,7 @@ class LibraryStore(initial: Libraries.Query) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            if (mine == generation) error = e.message
+            if (mine == generation) error = ConnectionTrouble.pageError(e, "Mediathek")
         } finally {
             if (mine == generation) isLoading = false
         }
@@ -159,7 +160,7 @@ class LibraryStore(initial: Libraries.Query) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            if (mine == generation) error = e.message
+            if (mine == generation) error = ConnectionTrouble.pageError(e, "Mediathek")
         } finally {
             if (mine == generation) isLoading = false
         }

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.ImageTags
 import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.MediaTag
@@ -152,7 +153,7 @@ private fun Catalog() {
         ThumbCard(folge, onClick = {})
         RowTitle("Zustände")
         Box(Modifier.fillMaxWidth().contentCard()) {
-            PageStatus(PageState.Failed("Keine Verbindung", "Der Server antwortet nicht. Prüfe die Adresse und dein Netzwerk.") {}, inline = true)
+            PageStatus(PageState.Failed(ConnectionTrouble.NO_ANSWER.title, ConnectionTrouble.NO_ANSWER.message) { null }, inline = true)
         }
         Box(Modifier.fillMaxWidth().contentCard()) {
             PageStatus(PageState.Empty("Noch nichts hier", JcIcons.Film, "Sobald du etwas schaust, erscheint es hier."), inline = true)

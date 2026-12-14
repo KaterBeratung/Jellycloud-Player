@@ -85,6 +85,7 @@ import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.Handoff
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.design.AppMenu
 import dev.jellycloud.player.design.AppMenuItem
@@ -240,13 +241,14 @@ private fun SessionTitleButton(s: Handoff.Session, onOpen: () -> Unit, modifier:
 
 /**
  * Oeffnet die Seite des Films bzw. der Serie eines laufenden Eintrags (Apple `AppModel.openTitle`): die Sitzung nennt den Titel nur in Kurzform, darum
- * fragt die App den Server; einen Titel, den das Konto nicht sehen darf (fremder Stream fuer einen Administrator), oeffnet sie nicht und sagt das. Ein
+ * fragt die App den Server; einen Titel, den das Konto nicht sehen darf (fremder Stream fuer einen Administrator), oeffnet sie nicht und sagt das, mit
+ * kurzem Grund (`ConnectionTrouble.notDone`). Ein
  * Oeffnen zur Zeit; wer bis zur Antwort anderswo ist, ein anderes Profil hat oder hier etwas abspielt, bleibt, wo er ist.
  */
 private class SessionTitleOpening(private val scope: CoroutineScope) {
     private var job: Job? = null
 
-    fun open(s: Handoff.Session, model: AppModel, nav: Navigator, failed: () -> Unit) {
+    fun open(s: Handoff.Session, model: AppModel, nav: Navigator, failed: (Exception) -> Unit) {
         val id = Handoff.titleId(s) ?: return
         val client = model.client.value ?: return
         if (PlaybackHost.isActive) return
@@ -257,7 +259,7 @@ private class SessionTitleOpening(private val scope: CoroutineScope) {
         job = scope.launch {
             val item = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (stale()) return@launch
-                if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client) else failed()
+                if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client) else failed(e)
                 return@launch
             }
             if (!stale()) nav.push(Page.Detail(item.id, item.cardTitle))
@@ -274,7 +276,7 @@ private fun rememberSessionTitleOpener(): (Handoff.Session) -> Unit {
     val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
     val opening = remember(scope) { SessionTitleOpening(scope) }
     return remember(opening, model, nav, context) {
-        { s -> opening.open(s, model, nav) { Toast.makeText(context, context.getString(R.string.title_open_failed), Toast.LENGTH_LONG).show() } }
+        { s -> opening.open(s, model, nav) { e -> Toast.makeText(context, ConnectionTrouble.notDone(context.getString(R.string.title_open_failed), e), Toast.LENGTH_LONG).show() } }
     }
 }
 

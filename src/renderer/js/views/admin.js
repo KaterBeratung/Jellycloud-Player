@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { state, activeServer } from '../state.js';
 import { toast, confirmDialog, openModal, openMenu, pageStatus } from '../ui.js';
 import { ticksToSec } from '../utils.js';
+import { pageError } from '../trouble.js';
 
 /**
  * Verwaltung fuer Jellyfin-Administratoren: Server (Info, Bibliotheken durchsuchen, Neustart, Herunterfahren), Aufgaben, Aktivitaet (Sitzungen und Protokoll), Benutzer.
@@ -60,7 +61,7 @@ export function adminView({ section = 'server' }) {
   const failure = (e, retry) =>
     e?.status === 403
       ? pageStatus({ symbol: 'shield', title: t('admin.only'), text: t('admin.onlyText'), inline: true })
-      : pageStatus({ kind: 'failed', text: e?.message ?? '', retry, inline: true });
+      : pageStatus({ kind: 'failed', text: pageError(e, 'Verwaltung'), retry, inline: true });
   const guard = async (what, fn) => {
     try {
       return await fn();

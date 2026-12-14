@@ -2,7 +2,7 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
 import { state, updateSettings } from '../state.js';
-import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, closeMenu } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, toastNotDone, closeMenu } from '../ui.js';
 import { mediaTagRow } from '../tags.js';
 import { richText, looksLikeHtml } from '../rich-text.js';
 import { setAmbient } from '../ambient.js';
@@ -13,6 +13,7 @@ import { createTrailer } from '../trailer.js';
 import { seerrState } from '../connection.js';
 import { editMetadata, identifyItem, deleteItem as deleteItemAdmin } from './admin-item.js';
 import { canReportIssue, openIssueDialog } from './issue-dialog.js';
+import { pageError } from '../trouble.js';
 import { castRow } from './cast-row.js';
 import { requestCard } from './request-card.js';
 
@@ -131,7 +132,7 @@ export function detailView({ id, query }) {
   /** Titel nicht geladen: der Fehler fuer die ganze Seite; "Erneut versuchen" zeigt wieder den Platzhalter und laedt neu. */
   const failed = (e) => {
     body.replaceChildren();
-    showPageStatus(el, pageStatus({ kind: 'failed', text: e.message, retry: () => {
+    showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Detailseite'), retry: () => {
       showPageStatus(el, null);
       body.replaceChildren(loadingPlaceholder());
       return load();
@@ -363,10 +364,10 @@ export function detailView({ id, query }) {
       try {
         await api.setPlayed(item.Id, next);
         if (!destroyed) itemStateChanged(item.Id);
-      } catch {
+      } catch (e) {
         item.UserData = before;
         if (!destroyed) repaintState();
-        toast(t('toast.playedNotSaved'), { type: 'error' });
+        toastNotDone(t('toast.playedNotSaved'), e);
       } finally {
         saving.played = false;
       }
@@ -381,9 +382,9 @@ export function detailView({ id, query }) {
         await api.setFavorite(item.Id, next);
         toast(next ? t('toast.favAdded') : t('toast.favRemoved')); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
         if (!destroyed) itemStateChanged(item.Id);
-      } catch {
+      } catch (e) {
         item.UserData = { ...item.UserData, IsFavorite: before.IsFavorite };
-        toast(t('toast.favNotSaved'), { type: 'error' });
+        toastNotDone(t('toast.favNotSaved'), e);
       } finally {
         saving.favorite = false;
       }
@@ -702,7 +703,7 @@ export function detailView({ id, query }) {
         shown = [];
         shownFor = sid;
         failed = true;
-        list.replaceChildren(pageStatus({ kind: 'failed', title: t('detail.episodesFailed'), text: error.message, inline: true, retry: () => showSeason(sid, { retry: true }) }));
+        list.replaceChildren(pageStatus({ kind: 'failed', title: t('detail.episodesFailed'), text: pageError(error, 'Staffel'), inline: true, retry: () => showSeason(sid, { retry: true }) }));
         return;
       }
       const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.ep')?.dataset.id : null;

@@ -352,3 +352,19 @@ test('Problem melden: ohne Recht (403) sagt es das Konto-Problem, nicht "Konting
   SEERR.expired = true;
   await assert.rejects(() => c.reportIssue({ mediaType: 'movie', tmdbId: 4242, issueType: 1, message: 'x' }), (e) => e.status === 401);
 });
+
+// Apple 121.5: Seerr gar nicht erreicht (Netz, Frist) traegt einen Code, damit die Seiten den gemeinsamen Satz zeigen (connection-trouble.js).
+// Gegenprobe: den Code in SeerrClient.request weglassen: beide Erwartungen scheitern.
+test('Seerr ohne Antwort: Code OFFLINE bzw. TIMEOUT, zaehlt als fehlende Verbindung', async () => {
+  const Trouble = require('../src/shared/connection-trouble');
+  const down = async () => { throw new TypeError('net::ERR_CONNECTION_REFUSED'); };
+  await assert.rejects(() => new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: down }).search('x'),
+    (e) => e instanceof SeerrError && e.code === 'OFFLINE' && Trouble.isConnectionError(e));
+  const slow = (_url, init) => new Promise((_r, reject) => init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('abgebrochen'), { name: 'AbortError' }))));
+  await assert.rejects(() => new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: slow }).request('GET', '/status', { timeout: 30 }),
+    (e) => e.code === 'TIMEOUT' && Trouble.isConnectionError(e));
+  // Eine Antwort von Seerr (auch 500) ist keine fehlende Verbindung, ein Zwischenrechner ohne Seerr dahinter schon
+  const answer = (status) => async () => new Response('{}', { status, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(() => new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: answer(500) }).search('x'), (e) => !Trouble.isConnectionError(e));
+  await assert.rejects(() => new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: answer(522) }).search('x'), (e) => Trouble.isConnectionError(e));
+});

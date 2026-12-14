@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.seerr
 
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
@@ -135,7 +136,7 @@ class RequestsStore {
             throw e
         } catch (e: SeerrError) {
             if (e.status == 401) model.seerr.sessionExpired()
-            if (mine == generation) { error = e.message; hasLoaded = true }
+            if (mine == generation) { error = ConnectionTrouble.pageError(e, "Anfragen"); hasLoaded = true }
         } finally {
             if (mine == generation) loading = false
         }
@@ -156,7 +157,7 @@ class RequestsStore {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (mine == generation) error = e.message
+            if (mine == generation) error = ConnectionTrouble.pageError(e, "Anfragen")
         } finally {
             if (mine == generation) loading = false
         }
@@ -258,9 +259,11 @@ fun RequestsPage() {
                 stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
             connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
                 stringResource(R.string.seerr_expired_note), stringResource(R.string.to_settings)) { nav.push(Page.SeerrSettings) }, status)
-            connection.status == SeerrHub.Status.UNREACHABLE -> PageStatus(PageState.Failed(stringResource(R.string.seerr_unreachable), connection.message.orEmpty()) {
-                model.seerr.check()
-            }, status)
+            connection.status == SeerrHub.Status.UNREACHABLE -> {
+                // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
+                val trouble = remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
+                PageStatus(PageState.Failed(trouble.title, trouble.message) { model.seerr.check(); model.seerr.retryFailure }, status)
+            }
             user == null -> PageStatus(PageState.Loading, status)
             else -> {
                 // Fernseher: Ansicht und Anzeige als Knoepfe in der Kopfzeile (`RequestsTvHeader`). Auf dem Handy untereinander (nebeneinander wuerde
@@ -286,7 +289,7 @@ fun RequestsPage() {
                 Box(Modifier.weight(1f)) {
                     when {
                         !store.hasLoaded -> PageStatus(PageState.Loading, inner)
-                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model) }, inner)
+                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model); store.error }, inner)
                         nothing -> PageStatus(PageState.Empty(
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)), inner)

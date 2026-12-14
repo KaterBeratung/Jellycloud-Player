@@ -12,6 +12,7 @@ import { mediaTag } from '../tags.js';
 import { navigate } from '../router.js';
 import { seerrState, runSeerrCheck } from '../connection.js';
 import { openSeerrTitle } from '../seerr-open.js';
+import { pageError } from '../trouble.js';
 
 const R = window.JCSeerrRequests;
 const Issues = R.issues;
@@ -97,7 +98,7 @@ export function issuesView() {
     } catch (e) {
       if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
       list.replaceChildren();
-      showPageStatus(el, pageStatus({ kind: 'failed', text: e.message, retry: load }));
+      showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Gemeldete Probleme'), retry: load }));
     }
   }
   seg.append(segmented([{ value: 'open', label: t('issues.open') }, { value: 'resolved', label: t('issues.resolved') }], 'open', (v) => {
@@ -162,7 +163,7 @@ export function issueView({ id }) {
       paint();
     } catch (e) {
       if (destroyed || e.code === 'SEERR_STALE') return;
-      showPageStatus(el, pageStatus({ kind: 'failed', text: e.code === 'SEERR_GONE' || e.status === 404 ? t('issues.gone') : e.message, retry: load }));
+      showPageStatus(el, pageStatus({ kind: 'failed', text: e.code === 'SEERR_GONE' || e.status === 404 ? t('issues.gone') : pageError(e, 'Meldung'), retry: load }));
     }
   }
 

@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { toast, openMenu, refreshCards } from './ui.js';
+import { toast, toastNotDone, openMenu, refreshCards } from './ui.js';
 import { api } from './api.js';
 import { navigate, liveViews } from './router.js';
 import { isTv } from './tv.js';
@@ -40,7 +40,7 @@ export async function toggleWatched(item) {
     toast(next ? t('toast.markedWatched') : t('toast.markedUnwatched'));
     return true;
   } catch (e) {
-    toast(e.message, { type: 'error' });
+    toastNotDone(t('toast.playedNotSaved'), e);
     return false;
   }
 }
@@ -54,7 +54,7 @@ export async function toggleFavorite(item) {
     toast(next ? t('toast.favAdded') : t('toast.favRemoved'));
     return true;
   } catch (e) {
-    toast(e.message, { type: 'error' });
+    toastNotDone(t('toast.favNotSaved'), e);
     return false;
   }
 }

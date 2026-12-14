@@ -282,6 +282,9 @@ class JellyfinClient {
     }
     if (res.status === 204) return null;
     const type = res.headers.get('content-type') || '';
+    // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple 121.1).
+    // Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten nichts, Aenderungen galten still als gelungen
+    if (/text\/html/i.test(type)) throw new JellyfinError('Statt des Servers antwortet eine Webseite', { code: 'NOT_JELLYFIN' });
     if (!type.includes('json')) return null;
     return res.json();
   }
