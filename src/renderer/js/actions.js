@@ -59,22 +59,17 @@ export async function toggleFavorite(item) {
   }
 }
 
-/**
- * Was "Abspielen" einer Serie startet: die naechste Folge, sonst die erste Folge der ersten richtigen Staffel, nicht der Extras (SeasonChoice.seriesTarget,
- * wie JellyfinClient.playTarget der Apple-App). { episode, resume }: resume, ob an der gemerkten Stelle begonnen wird.
- */
-export const resolveSeriesTarget = (seriesId) => SeasonChoice.seriesTarget(api, seriesId);
-
 let seriesSeq = 0;
 /**
- * Serie abspielen (Karten, Banner, Kontextmenue). Die Folge steht erst nach einer Antwort des Servers fest: sie startet nur, wenn der Nutzer inzwischen
- * nichts anderes getan hat (dieselbe Seite, kein neuerer Start; wie DeferredAction der Apple-App).
+ * Serie abspielen (Karten, Banner, Kontextmenue): die naechste Folge, sonst die erste Folge der ersten richtigen Staffel, nicht der Extras
+ * (SeasonChoice.seriesTarget, wie JellyfinClient.playTarget der Apple-App). Die Folge steht erst nach einer Antwort des Servers fest: sie startet nur,
+ * wenn der Nutzer inzwischen nichts anderes getan hat (dieselbe Seite, kein neuerer Start; wie DeferredAction der Apple-App).
  */
 export async function playSeries(item) {
   if (item.Type !== 'Series') return playItem({ itemId: item.Id, resume: true });
   const mine = ++seriesSeq;
   const where = location.hash;
-  const { episode, resume } = await resolveSeriesTarget(item.Id);
+  const { episode, resume } = await SeasonChoice.seriesTarget(api, item.Id);
   if (mine !== seriesSeq || location.hash !== where) return false;
   if (!episode) {
     toast(t('toast.noEpisodes'), { type: 'error' });

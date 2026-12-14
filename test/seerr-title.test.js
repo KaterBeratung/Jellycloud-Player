@@ -203,6 +203,31 @@ test('Anfragen nur mit Recht, nie bei gesperrten Titeln; Serien solange eine Sta
   assert.ok(!ok({ mediaType: 'tv', status: 2, seasonList: [] }));
 });
 
+// Apple SeerrMissingSeasonsTests (121.6): eine Regel fuer Knopf und Menue, der Knopf nur neben "Zur Serie", die Reihe wartet nur, wenn ein zweiter Knopf kommen kann
+test('Weitere Staffeln (Apple 121.6): nur zu einem Titel der Mediathek, als Knopf nur bei einer Serie mit geladenen Staffeln', () => {
+  assert.ok(Requests.offersMore({ inLibrary: true, canRequestMore: true }));
+  assert.ok(!Requests.offersMore({ inLibrary: false, canRequestMore: true }), 'nicht in der Mediathek: die Anfrage ist selbst der Hauptknopf');
+  assert.ok(!Requests.offersMore({ inLibrary: true, canRequestMore: false }));
+  const beside = (o) => Requests.offersBesideLibrary({ isSeries: true, inLibrary: true, seasonsLoaded: true, canRequestMore: true, ...o });
+  assert.ok(beside({}));
+  assert.ok(!beside({ isSeries: false }), 'Film: kein zweiter Knopf');
+  assert.ok(!beside({ seasonsLoaded: false }), 'Staffeln laden noch');
+  assert.ok(!beside({ inLibrary: false }));
+  assert.ok(!beside({ canRequestMore: false }), 'alles da oder angefragt');
+});
+
+test('Die Knopfreihe wartet auf die Staffeln nur, wenn neben "Zur Serie" ein zweiter Knopf in Frage kommt, hoechstens 1 s', () => {
+  const holds = (o) => Requests.holdsRowForSeasons({ isSeries: true, partlyAvailable: true, seerrConfirmed: true, mayRequest: true, seasonsChecked: false, waitOver: false, ...o });
+  assert.ok(holds({}));
+  assert.ok(!holds({ seasonsChecked: true }), 'Seerr hat geantwortet');
+  assert.ok(!holds({ waitOver: true }), 'Obergrenze um: "Zur Serie" steht allein');
+  assert.ok(!holds({ isSeries: false }), 'Film');
+  assert.ok(!holds({ partlyAvailable: false }), 'ganz vorhanden');
+  assert.ok(!holds({ seerrConfirmed: false }), 'Seerr nicht eingerichtet, nicht erreichbar oder Benutzer nicht bestaetigt');
+  assert.ok(!holds({ mayRequest: false }), 'kein Recht');
+  assert.equal(Requests.SEASONS_WAIT_MS, 1000);
+});
+
 test('Kontingent lesen: Grenze, frei, Tage, gesperrt; erschoepft heisst gesperrt oder nichts mehr frei', () => {
   const q = normalizeQuota({ movie: { limit: 2, remaining: 0, days: 7, restricted: true }, tv: { limit: 0, days: 7, restricted: false } });
   assert.deepEqual(q, { movie: { limit: 2, remaining: 0, days: 7, restricted: true }, tv: { limit: null, remaining: null, days: 7, restricted: false } });

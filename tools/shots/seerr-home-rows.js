@@ -3,7 +3,7 @@
 //  - "Entdecken" (116.14): beliebte Filme und Serien im Wechsel, ohne eigene Abfrage, auch wenn deren Reihen ausgeblendet sind
 //  - eine ausgeblendete Reihe fragt Seerr nicht ab; ohne Seerr keine dieser Reihen
 //  - Titel "Beliebte Filme" -> ganze Liste mit Genre-Wahl (Genre schraenkt ein, Nachladen beim Scrollen)
-//  - Seite eines Seerr-Titels, Menue "…": "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Eintrag; "Zum Film" bei vorhandenen Titeln
+//  - Seite eines Seerr-Titels, Menue "…": "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Eintrag; "Zum Film" als Hauptknopf bei vorhandenen Titeln
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-home-rows.js
 const path = require('node:path');
 const { server, SEERR } = require('../mock-server');
@@ -174,12 +174,13 @@ module.exports = async (ctx) => {
   check('Aeltere Seerr-Fassung (kein Feld): kein "Merken"/"Gemerkt" im Menue', !m1.includes('Merken') && !m1.includes('Gemerkt'), JSON.stringify(m1));
   SEERR.noWatchlistField = false;
 
-  // ---------- Titel in der Mediathek: "Zum Film" im Menue "…" ----------
+  // ---------- Titel in der Mediathek: "Zum Film" als Hauptknopf (Apple 121.6; bis 1.2.87 im Menue "…") ----------
   const has4242 = await openSeerr('#/seerr/movie/4242');
   const m2 = has4242 ? await moreLabels() : [];
-  check('Vorhandener Titel: im Menue "…" steht "Zum Film"', m2.includes('Zum Film'), JSON.stringify(m2));
-  if (m2.includes('Zum Film')) {
-    await pickMore('Zum Film');
+  const main2 = await ctx.run(`document.querySelector('.seerr-page [data-action="library"]')?.textContent.trim() ?? ''`);
+  check('Vorhandener Titel: Hauptknopf "Zum Film", nicht noch einmal im Menue "…"', main2 === 'Zum Film' && !m2.includes('Zum Film'), JSON.stringify({ main2, m2 }));
+  if (main2) {
+    await ctx.run(`document.querySelector('.seerr-page [data-action="library"]').click()`);
     check('"Zum Film" oeffnet die Detailseite der Mediathek', await waitFor(`/^#\\/item\\//.test(location.hash) && !!document.querySelector('.detail-title')`, 8000));
   }
 

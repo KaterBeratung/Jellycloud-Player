@@ -2,10 +2,9 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state, updateSettings } from '../state.js';
 import { mapImage, itemHref } from '../api.js';
-import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, closeMenu, paintPlayButton, pageStatus, showPageStatus, row, toast } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, closeMenu, pageStatus, showPageStatus, row, toast } from '../ui.js';
 import { seerrTitleTag } from '../tags.js';
 import { invalidate } from '../router.js';
-import { playItem, resolveSeriesTarget } from '../actions.js';
 import { createTrailer } from '../trailer.js';
 import { seerrState, runSeerrCheck } from '../connection.js';
 import { findInLibrary, takeKnownTitle } from '../seerr-open.js';
@@ -33,9 +32,12 @@ const LOGO_WAIT_MS = 1500; // so lange bleibt der Platz des Titels leer, bis fes
 
 /**
  * Seite eines Seerr-Titels (wie SeerrDetailSheet der Apple-App ab Build 112): aufgebaut wie die Detailseite der Mediathek. Mittig im Bild Logo (aus der
- * Mediathek, sonst der Titel), Angabenzeile mit den Genres vorn, Stand als Tag und EIN Hauptknopf: "Abspielen", wenn der Titel in der Mediathek liegt (bei
- * Serien die naechste Folge), sonst die Anfrage. Alles Weitere im Menue "…": Zum Film bzw. Zur Serie, Weitere Staffeln anfragen, Merken, Trailer
- * (Wunsch des Nutzers vom 3.12.2026). Darunter Slogan und Handlung, Staffeln, Besetzung, Filmreihe, Empfohlen, Aehnliche Titel, Informationen mit Links.
+ * Mediathek, sonst der Titel), Angabenzeile mit den Genres vorn, Stand als Tag und der Hauptknopf: liegt der Titel in der Mediathek, "Zur Serie" bzw.
+ * "Zum Film" (Apple 121.6; abgespielt wird auf der Detailseite, bis 1.2.87 stand hier "Abspielen"), bei einer Serie mit offenen Staffeln daneben "Weitere
+ * Staffeln"; sonst die Anfrage. Alles Weitere im Menue "…": Weitere Staffeln anfragen, Merken, Trailer (Wunsch des Nutzers vom 3.12.2026). Darunter
+ * Slogan und Handlung, Staffeln, Besetzung, Filmreihe, Empfohlen, Aehnliche Titel, Informationen mit Links.
+ * - Die Knopfreihe steht einmal richtig da: solange der Titel in der Mediathek gesucht wird oder die Reihe auf die Staffeln wartet (hoechstens 1 s,
+ *   Requests.holdsRowForSeasons), haelt eine unsichtbare Reihe derselben Form ihren Platz. Was nur von Jellyfin abhaengt, wartet sonst nie auf Seerr.
  * - Den Titel in der Mediathek findet die Seite zuerst ueber die TMDB-Nummer, nennt Seerr ihn vorhanden und fand das nichts, ueber die Kennung von Seerr,
  *   TVDB, IMDb, zuletzt Name und Jahr (library-match.js, Apple-App 109.4). Jede Antwort wird am Eintrag nachgeprueft.
  * - Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da, erschoepft ist der Knopf gesperrt.
@@ -57,7 +59,12 @@ export function seerrTitleView({ type, id }) {
   let status = Number(known?.status) || 0;
   let quota = null;
   let libraryItem = null;
-  let playTarget = null; // { episode, resume } bzw. der Film
+  // Stand der Suche in der Mediathek und der Antwort von Seerr (Platzhalter der Knopfreihe, Apple `libraryPending`, `awaitsSeasons`)
+  let quickChecked = false; // der schnelle Weg (TMDB-Nummer) ist gegangen
+  let detailsChecked = false; // Seerr hat geantwortet oder ist gescheitert
+  let thoroughChecked = false; // die uebrigen Wege sind gegangen oder entfallen
+  let seasonsWaitOver = false; // die Obergrenze des Wartens auf die Staffeln ist um
+  let rowShown = false; // die echte Knopfreihe stand einmal da: ein sichtbares "Zur Serie" verschwindet nie wieder
   let busy = false;
   let error = '';
   let destroyed = false;
@@ -82,8 +89,18 @@ export function seerrTitleView({ type, id }) {
   const quotaOfKind = () => (movie ? quota?.movie : quota?.tv) ?? null;
   const quotaGone = () => Requests.quotaExhausted(quotaOfKind());
   const seasonsPending = () => !movie && !details;
-  const playable = () => SeerrState.isPresent(status) && !!playTarget;
   const inLibrary = () => !!libraryItem && SeerrState.isPresent(status);
+  /** Ein vorhandener Titel wird in der Mediathek noch gesucht: der schnelle Weg, dann (mit den Angaben von Seerr) die uebrigen. */
+  const libraryPending = () => !libraryItem && SeerrState.isPresent(status) && (!quickChecked || !detailsChecked || (!!details && !thoroughChecked));
+  /** Die Reihe wartet noch auf die Staffeln von Seerr, damit "Zur Serie" und "Weitere Staffeln" zusammen erscheinen. */
+  const awaitsSeasons = () =>
+    !rowShown &&
+    Requests.holdsRowForSeasons({ isSeries: !movie, partlyAvailable: status === SeerrState.SEERR_MEDIA.PARTIALLY_AVAILABLE, seerrConfirmed: !!user(), mayRequest: SeerrState.canRequest(perms(), false), seasonsChecked: detailsChecked, waitOver: seasonsWaitOver });
+  /** Der Platzhalter haelt die Hoehe der Knopfreihe. */
+  const rowPending = () => libraryPending() || (inLibrary() && awaitsSeasons());
+  /** Weitere Staffeln anfragen: eine Regel fuer den Knopf neben "Zur Serie" und den Eintrag im Menue. */
+  const offersMoreSeasons = () => Requests.offersMore({ inLibrary: inLibrary(), canRequestMore: canRequestMore() });
+  const moreSeasonsBeside = () => Requests.offersBesideLibrary({ isSeries: !movie, inLibrary: inLibrary(), seasonsLoaded: !seasonsPending(), canRequestMore: canRequestMore() });
   const onWatchlist = () => (user() && typeof details?.onWatchlist === 'boolean' ? details.onWatchlist : null);
   const trailerUrl = () => (details?.trailerKey ? `https://www.youtube.com/watch?v=${encodeURIComponent(details.trailerKey)}` : null);
 
@@ -122,6 +139,11 @@ export function seerrTitleView({ type, id }) {
     paintTitle();
   };
   setTimeout(settleLogo, LOGO_WAIT_MS);
+  // Obergrenze des Wartens der Knopfreihe auf die Staffeln (Requests.SEASONS_WAIT_MS): danach steht "Zur Serie" auch ohne Antwort von Seerr
+  const seasonsWait = setTimeout(() => {
+    seasonsWaitOver = true;
+    if (!destroyed && !rowShown) paintActions();
+  }, Requests.SEASONS_WAIT_MS);
 
   function paintHead() {
     const s = shown();
@@ -177,13 +199,27 @@ export function seerrTitleView({ type, id }) {
     fillHeadMeta(meta, { genres: details?.genres ?? [], bits });
   }
 
-  /** Was "Abspielen" startet: bei einer Serie die naechste Folge, sonst der Film. */
-  const playTargetItem = () => (libraryItem?.Type === 'Series' ? playTarget?.episode ?? null : libraryItem);
-
-  function playButton() {
-    const b = h('button', { class: 'btn glass lg detail-play', type: 'button', 'data-action': 'play', 'data-tv-autofocus': '', onclick: () => playTargetItem() && playItem({ itemId: playTargetItem().Id, resume: true }) });
-    paintPlayButton(b, playTargetItem(), libraryItem);
+  /** "Zur Serie" / "Zum Film": die Detailseite in der Mediathek, gestaltet wie "Abspielen" dort (Apple `libraryButton`, `playActionStyle`). */
+  const libraryLabel = () => t(movie ? 'seerr.page.toMovie' : 'seerr.page.toSeries');
+  function libraryButton() {
+    const b = h('button', { class: 'btn glass lg detail-play seerr-library', type: 'button', 'data-action': 'library', 'data-tv-autofocus': '', title: t('seerr.page.toLibraryHint') }, icon('layers', 20), h('span', null, libraryLabel()));
+    b.addEventListener('click', () => libraryItem && (location.hash = itemHref(libraryItem))); // itemHref bringt das "#" mit
     return b;
+  }
+
+  /** "Weitere Staffeln": dieselbe Staffelauswahl wie der Eintrag im Menue, gesperrt waehrend der Anfrage und bei erschoepftem Kontingent. */
+  function moreSeasonsButton() {
+    const b = h('button', { class: 'btn glass lg seerr-more-seasons', type: 'button', 'data-action': 'more-seasons', title: t('seerr.page.moreSeasonsHint') }, busy ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon('plus', 20), h('span', null, t('seerr.page.moreSeasons')));
+    b.disabled = busy || quotaGone();
+    b.addEventListener('click', () => startRequest());
+    return b;
+  }
+
+  /** Unsichtbare Knopfreihe, die den Platz haelt: dieselben Knoepfe ohne Aktion, fuer niemanden sichtbar oder erreichbar. */
+  function placeholderRow(withMoreSeasons) {
+    const main = h('button', { class: 'btn glass lg detail-play', type: 'button', tabindex: '-1' }, icon('layers', 20), h('span', null, libraryLabel()));
+    const more = withMoreSeasons ? h('button', { class: 'btn glass lg', type: 'button', tabindex: '-1' }, icon('plus', 20), h('span', null, t('seerr.page.moreSeasons'))) : null;
+    return h('div', { class: 'seerr-row-placeholder', 'aria-hidden': 'true', inert: '' }, main, more);
   }
 
   const requestTitle = () => t(`seerr.page.request.${Requests.requestKind({ mediaType, status, seasonList: seasonList() })}`);
@@ -222,8 +258,8 @@ export function seerrTitleView({ type, id }) {
   const moreEntries = () => {
     const sectionsOf = [
       [
-        ...(inLibrary() ? [{ id: 'library', icon: 'layers', label: t(movie ? 'seerr.page.toMovie' : 'seerr.page.toSeries') }] : []),
-        ...(playable() && canRequestMore() ? [{ id: 'request', icon: 'plus', label: requestTitle(), disabled: busy || quotaGone() || seasonsPending() }] : [])
+        // "Zur Serie" / "Zum Film" ist der Hauptknopf (121.6): der Weg steht nicht noch einmal im Menue
+        ...(offersMoreSeasons() ? [{ id: 'request', icon: 'plus', label: requestTitle(), disabled: busy || quotaGone() || seasonsPending() }] : [])
       ],
       [
         ...(onWatchlist() !== null ? [{ id: 'watchlist', icon: onWatchlist() ? 'bookmark-fill' : 'bookmark', label: t(onWatchlist() ? 'seerr.page.watchlisted' : 'seerr.page.watchlist') }] : []),
@@ -239,8 +275,7 @@ export function seerrTitleView({ type, id }) {
       minWidth: 260,
       columns: false,
       onPick: (e) => {
-        if (e.id === 'library' && libraryItem) location.hash = itemHref(libraryItem); // itemHref bringt das "#" mit (navigate setzte ein zweites davor)
-        else if (e.id === 'request') startRequest();
+        if (e.id === 'request') startRequest();
         else if (e.id === 'watchlist') toggleWatchlist();
         else if (e.id === 'trailer') window.jc.openExternal(trailerUrl()).catch((err) => toast(err.message, { type: 'error' }));
       }
@@ -250,10 +285,15 @@ export function seerrTitleView({ type, id }) {
   /** Knoepfe, Stand und Hinweis nach dem tatsaechlichen Stand. */
   function paintActions() {
     const tag = seerrTitleTag(status, { request: details?.latestRequest ?? null, size: 'regular', surface: 'page' });
-    tagHost.replaceChildren(...(tag && !(status === SeerrState.SEERR_MEDIA.AVAILABLE && playable()) ? [h('div', { class: 'tags regular on-page' }, tag)] : []));
+    // Nicht "Verfuegbar" bei einem Titel der Mediathek: dort steht "Zur Serie" / "Zum Film"
+    tagHost.replaceChildren(...(tag && !(status === SeerrState.SEERR_MEDIA.AVAILABLE && inLibrary()) ? [h('div', { class: 'tags regular on-page' }, tag)] : []));
     tagHost.hidden = !tagHost.childElementCount;
     const list = [];
-    if (playable()) list.push(playButton());
+    if (inLibrary() && !awaitsSeasons()) {
+      rowShown = true;
+      list.push(libraryButton());
+      if (moreSeasonsBeside()) list.push(moreSeasonsButton());
+    } else if (rowPending()) list.push(placeholderRow(awaitsSeasons()));
     else if (canRequestMore()) list.push(requestButton());
     if (moreEntries().length) list.push(moreBtn);
     // Seerr eingerichtet, Benutzer aber (noch) nicht bestaetigt: den Stand sagen statt still keine Anfrage anzubieten
@@ -326,6 +366,8 @@ export function seerrTitleView({ type, id }) {
     } catch (e) {
       if (destroyed || e.code === 'SEERR_STALE') return;
       detailsError = e;
+    } finally {
+      detailsChecked = true;
     }
   }
 
@@ -360,12 +402,9 @@ export function seerrTitleView({ type, id }) {
   /** Die Wege des Abgleichs (library-match.js) der Reihe nach; gemeinsam mit dem Oeffnen von Karten und Mitteilungen (seerr-open.js). */
   const tryWays = (steps) => findInLibrary(steps, { movie, tmdbId, stale: () => destroyed });
 
-  /** Den Titel uebernehmen und was "Abspielen" startet (Serie: die naechste Folge). */
-  async function adopt(item) {
-    const target = item.Type === 'Series' ? await resolveSeriesTarget(item.Id).catch(() => null) : { episode: item, resume: true };
-    if (destroyed) return;
+  /** Den Titel der Mediathek uebernehmen: Logo und "Zur Serie" / "Zum Film". */
+  function adopt(item) {
     libraryItem = item;
-    playTarget = item.Type === 'Series' && !target?.episode ? null : target;
     settleLogo();
     paintTitle();
     paintActions();
@@ -374,26 +413,38 @@ export function seerrTitleView({ type, id }) {
   /** Schnell, neben den Einzelheiten von Seerr: die TMDB-Nummer. */
   async function findLibraryItem() {
     const hit = await tryWays(Match.quick({ tmdbId }));
-    if (hit && !libraryItem) await adopt(hit.found);
-    else if (!hit && !SeerrState.isPresent(status) && details) settleLogo(); // nicht vorhanden: es gibt nichts weiter zu suchen
+    if (destroyed) return;
+    quickChecked = true;
+    if (hit && !libraryItem) adopt(hit.found);
+    else {
+      if (!hit && !SeerrState.isPresent(status) && details) settleLogo(); // nicht vorhanden: es gibt nichts weiter zu suchen
+      paintActions();
+    }
   }
 
   /** Die uebrigen Wege (Kennung von Seerr, TVDB, IMDb, Name und Jahr), wenn die TMDB-Nummer nichts fand und Seerr den Titel vorhanden nennt. */
   async function findLibraryItemThoroughly() {
     if (thoroughDone || libraryItem || !details || !SeerrState.isPresent(status)) {
       if (details && !SeerrState.isPresent(status)) settleLogo();
+      if (!thoroughDone && details) {
+        thoroughChecked = true;
+        paintActions();
+      }
       return;
     }
     thoroughDone = true;
     const hit = await tryWays(Match.remaining({ tmdbId, title: details.title, year: details.year }, details.library ?? {}));
-    if (destroyed || libraryItem) return;
+    if (destroyed) return;
+    thoroughChecked = true;
+    if (libraryItem) return paintActions();
     // Fuer die Diagnose in den Entwicklerwerkzeugen (die Apple-App schreibt es ins Adminprotokoll)
     if (hit) {
       console.info(`Seerr: "${details.title}" in der Mediathek gefunden über ${Match.logText(hit.step)}`);
-      await adopt(hit.found);
+      adopt(hit.found);
     } else {
       console.info(`Seerr: "${details.title}" ist bei Seerr vorhanden, in der Mediathek dieses Profils aber nicht zu finden`);
       settleLogo();
+      paintActions();
     }
   }
 
@@ -509,6 +560,7 @@ export function seerrTitleView({ type, id }) {
     el,
     destroy() {
       destroyed = true;
+      clearTimeout(seasonsWait);
       trailerCtl?.destroy();
       trailerCtl = null;
       widthWatch?.disconnect();

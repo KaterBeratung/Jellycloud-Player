@@ -130,6 +130,12 @@ object SeerrRequests {
         return openSeasons(seasonList).isNotEmpty()
     }
 
+    /**
+     * Weitere Staffeln anfragen, als Knopf neben "Zur Serie" und als Eintrag im Menue "…" (Apple `SeerrMissingSeasons.offersMore`, 121.6): nur zu
+     * einem Titel der Mediathek. Liegt er nicht dort, ist die Anfrage selbst der Hauptknopf; sonst stuende dasselbe zweimal da.
+     */
+    fun offersMore(inLibrary: Boolean, canRequestMore: Boolean): Boolean = inLibrary && canRequestMore
+
     /** Beschriftung des Anfrage-Knopfs. */
     fun requestLabel(mediaType: String, status: Int, seasonList: List<SeerrSeason>?): String = when {
         mediaType == "movie" -> UiLanguage.text("Film anfragen", "Request movie")

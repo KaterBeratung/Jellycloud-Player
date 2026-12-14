@@ -609,6 +609,7 @@ const SEERR = {
   media: new Map(), // gestellter Stand eines Titels ("movie:<tmdb>" -> Stand), geht allem vor (POST /__debug/media?tmdb=&status=&type=)
   named: new Map(), // gestellter Name, Jahr und Plakat eines Titels der Anfragen ("movie:<tmdb>" -> { title, year, posterPath }; POST /__debug/media?...&title=&year=&poster=)
   requestDelay: 0, // ms, Antwortzeit der Liste der Anfragen (POST /__debug/delay?requests=<s>|hold)
+  detailsDelay: 0, // ms, Antwortzeit der Angaben eines Titels, GET /movie|tv/<nummer> (POST /__debug/delay?details=<s>; Knopfreihe der Seerr-Seite, Apple 121.6)
   quota: { movie: { limit: 0, days: 7, used: 0 }, tv: { limit: 0, days: 7, used: 0 } }, // Kontingent (limit 0 = unbegrenzt), GET /user/<id>/quota
   counters: { apiRequests: 0, listRequests: 0, tmdbRequests: 0, sessionRequests: 0, logouts: 0, trendRequests: 0 },
   // Probleme melden (POST /issue): Seerr kennt Titel unter einer eigenen Nummer (mediaInfo.id der Detailabfrage); nur diese Titel lassen sich melden (sonst 404 wie bei Seerr).
@@ -632,7 +633,7 @@ const SEERR = {
     { id: 5502, mediaType: 'tv', name: 'Code of the Wild', firstAirDate: '2024-01-01', posterPath: '/codewild0001.jpg' }
   ],
   // Stand je Staffel bei Seerr (mediaInfo.seasons); angefragte Staffeln kommen dazu aus den Anfragen (mediaInfo.requests)
-  seasonStates: new Map([['tv:2001', { 1: 5 }]]),
+  seasonStates: new Map([['tv:2001', { 1: 5 }], ['tv:5502', { 1: 5 }]]),
   // Weitere Titel einer Seite: "<art>:<nummer>:recommendations|similar" -> Titel; Filmreihen; Bewertungen (GET /movie/<nummer>/ratingscombined)
   related: new Map([
     ['movie:603:recommendations', [{ id: 7001, mediaType: 'movie', title: 'Trend Film Eins', releaseDate: '2026-02-01', posterPath: '/trendposter0001.jpg' }, { id: 4242, mediaType: 'movie', title: 'Mock Arrival', releaseDate: '2016-11-10', posterPath: '/mockposter0003.jpg' }, { id: 603, mediaType: 'movie', title: 'Mock Matrix Resurrection' }, { id: 777, mediaType: 'person', name: 'Mock Person' }]],
@@ -679,6 +680,11 @@ const SEERR = {
       credits: { cast: [{ id: 9106, name: 'Mock Darsteller', character: 'Held', profilePath: '/mockprofile101.jpg' }], crew: [] }
     },
     'movie:5151': { overview: 'Wartet schon auf Freigabe.', runtime: 90, genres: [], credits: { cast: [], crew: [] } },
+    // Serie der Mediathek, bei Seerr teilweise verfuegbar: Staffel 1 da, Staffel 2 offen ("Zur Serie" und "Weitere Staffeln", Apple 121.6)
+    'tv:5502': {
+      numberOfSeasons: 2, numberOfEpisodes: 12, genres: [{ id: 3, name: 'Drama' }], credits: { cast: [], crew: [] },
+      seasons: [{ seasonNumber: 1, name: 'Staffel 1', episodeCount: 6, airDate: '2024-01-01' }, { seasonNumber: 2, name: 'Staffel 2', episodeCount: 6, airDate: '2025-01-01' }]
+    },
     'tv:2001': {
       tagline: 'Funkstille im Schnee.', episodeRunTime: [48], voteAverage: 8.0, voteCount: 90, numberOfSeasons: 3, numberOfEpisodes: 24, status: 'Returning Series', originalLanguage: 'de', backdropPath: '/mockbackdrop007.jpg',
       genres: [{ id: 3, name: 'Drama' }], networks: [{ id: 1, name: 'Kanal Eins' }], productionCountries: [{ iso_3166_1: 'DE', name: 'Germany' }],
@@ -820,6 +826,7 @@ const REQUEST_FILTERS = {
 /** Seerr wie beim Start (POST /__debug/reset?seerr=1): Anfragen, Staende, Zaehler, Ausfall, Rechte, Sitzung, Kontingent. */
 function resetSeerr() {
   SEERR.requests.length = 0;
+  SEERR.detailsDelay = 0;
   SEERR.statuses = new Map(SEERR_INITIAL.statuses);
   SEERR.media.clear();
   SEERR.named.clear();
@@ -1036,6 +1043,7 @@ async function handleSeerr(req, res, p, q, method) {
   }
   const dm = /^\/(movie|tv)\/(\d+)$/.exec(sub);
   if (dm && method === 'GET') {
+    if (SEERR.detailsDelay) await sleep(SEERR.detailsDelay);
     // Titel der Anfragen, die /__debug/requests anlegt (TMDB 90001 und folgende): ein erfundener Eintrag mit Namen und Jahr
     const named = SEERR.named.get(`${dm[1]}:${dm[2]}`);
     const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: named?.title ?? `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: `${named?.year ?? 2025}-05-01`, overview: 'Ein Titel aus den gestellten Anfragen.', ...(named?.posterPath ? { posterPath: named.posterPath } : {}), ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
@@ -1302,9 +1310,10 @@ function remoteSessions() {
  * Steuerung der Tests: liefert [Status, Antwort]. Zeiten in Sekunden wie beim Apple-Testserver.
  *   GET  /__debug/state                       Protokoll (letzte 60), Gesehen, Positionen, Stoerungen, Quick Connect, Sitzungen, Seerr-Zaehler
  *   POST /__debug/reset[?all=1][&seerr=1]     Protokoll leeren, Sitzung gueltig, Quick Connect aus; all: Gesehen/Favoriten/Positionen; seerr: Seerr wie beim Start
- *   POST /__debug/delay?lists=<s>|hold&images=<s>&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&episodes=hold|0
+ *   POST /__debug/delay?lists=<s>|hold&images=<s>&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0
  *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
  *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
+ *        details: Angaben eines Seerr-Titels (hoechstens 30 s),
  *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0)
  *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|html|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
  *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen; html: eine Webseite statt JSON, die Anmeldeseite eines Netzes);
@@ -1412,6 +1421,7 @@ function debugControl(p, q) {
         if (q.get('episodes') === 'hold') episodesGate.hold();
         else episodesGate.release();
       }
+      if (q.has('details')) SEERR.detailsDelay = secs(q.get('details'), 30);
       if (q.has('requests')) {
         if (q.get('requests') === 'hold') seerrGate.hold();
         else {
@@ -1420,9 +1430,9 @@ function debugControl(p, q) {
         }
       }
     } catch (e) {
-      return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests: je <Sekunden>, lists und requests auch hold` }];
+      return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests, details: je <Sekunden>, lists und requests auch hold` }];
     }
-    return [200, { ok: true, delays: { ...state.delays }, listsHeld: listGate.held, requests: SEERR.requestDelay, requestsHeld: seerrGate.held }];
+    return [200, { ok: true, delays: { ...state.delays }, listsHeld: listGate.held, requests: SEERR.requestDelay, requestsHeld: seerrGate.held, details: SEERR.detailsDelay }];
   }
   if (p === '/__debug/fault') {
     if (q.get('clear')) {

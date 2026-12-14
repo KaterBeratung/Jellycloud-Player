@@ -289,10 +289,10 @@ module.exports = async (ctx) => {
   check('Top 10: am Plakat das Menue des Titels', !!m6 && m6.labels[0] === 'Abspielen' && m6.labels.includes('Als gesehen markieren') && m6.labels.includes('Zu Favoriten'), JSON.stringify(m6?.labels));
   input({ type: 'keyDown', keyCode: 'Escape' });
   await noMenu();
-  SEERR.statuses.set('tv:1399', 5); // bei Seerr verfuegbar: die Seite bietet "Abspielen" (Starfall Station hat die Nummer 1399)
-  await go('#/seerr/tv/1399', `!!document.querySelector('.seerr-page [data-action="play"]')`);
-  const seerrPlay = await ctx.run(PLAY_NAME('.seerr-page'));
-  check('Seite eines Seerr-Titels aus der Mediathek: "Abspielen" wie auf der Detailseite (Folge davor)', seerrPlay.startsWith('S1 E5 Abspielen'), seerrPlay);
+  SEERR.statuses.set('tv:1399', 5); // bei Seerr verfuegbar (Starfall Station hat die Nummer 1399)
+  await go('#/seerr/tv/1399', `!!document.querySelector('.seerr-page [data-action="library"]')`);
+  const seerrMain = await ctx.run(`({ main: document.querySelector('.seerr-page [data-action="library"]')?.textContent.trim(), play: !!document.querySelector('.seerr-page [data-action="play"]') })`);
+  check('Seite eines Seerr-Titels aus der Mediathek: "Zur Serie" statt "Abspielen" (abgespielt wird auf der Detailseite, Apple 121.6)', seerrMain.main === 'Zur Serie' && !seerrMain.play, JSON.stringify(seerrMain));
   SEERR.statuses.delete('tv:1399');
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));

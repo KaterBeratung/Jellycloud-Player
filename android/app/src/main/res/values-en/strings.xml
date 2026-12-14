@@ -508,6 +508,7 @@
     <string name="request_available_text">“%1$s” will then be available for everyone in Seerr.</string>
 
     <!-- ui/seerr/SeerrTitlePage.kt -->
+    <string name="seerr_more_seasons">More seasons</string>
     <string name="go_to_movie">Go to movie</string>
     <string name="seerr_quota_reached">You’ve reached your request limit.</string>
     <string name="seerr_no_movie_requests">Your Seerr account can’t request movies.</string>

@@ -1,5 +1,5 @@
 /* Gemeinsames Modul: mit welcher Staffel eine Serie beginnt. Die Seite der Serie (welche Staffel sie zuerst zeigt) und "Abspielen" ohne naechste
-   Folge (Karten, Banner, Kontextmenue: actions.js resolveSeriesTarget) fragen dieselbe Regel; vorher sprang die Seite bei einer Staffel ohne Nummer
+   Folge (Karten, Banner, Kontextmenue: actions.js playSeries) fragen dieselbe Regel; vorher sprang die Seite bei einer Staffel ohne Nummer
    auf die Extras, und "Abspielen" uebersprang sie. Laeuft als CommonJS (Tests) und als klassisches Skript (window.JCSeasonChoice).
    Vorlage: Jellycloud/Core/SeasonChoice.swift der Apple-App (Build 92). Staffeln und Folgen in der Form von Jellyfin (IndexNumber, ParentIndexNumber, SeasonId). */
 (function (root, factory) {

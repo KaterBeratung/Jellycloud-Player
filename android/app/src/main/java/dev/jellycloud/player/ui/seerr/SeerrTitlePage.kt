@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -73,8 +75,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
-import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.Format
@@ -83,7 +83,6 @@ import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.LibraryMatch
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.PersonRules
-import dev.jellycloud.player.core.SeasonChoice
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrDetails
 import dev.jellycloud.player.core.SeerrError
@@ -109,6 +108,7 @@ import dev.jellycloud.player.design.MediaTagRow
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PrimaryButton
+import dev.jellycloud.player.design.PrimaryContentButton
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.SecondaryButton
@@ -123,7 +123,6 @@ import dev.jellycloud.player.ui.detail.CastCard
 import dev.jellycloud.player.ui.detail.ExpandableText
 import dev.jellycloud.player.ui.detail.FittedMetaLine
 import dev.jellycloud.player.ui.detail.Information
-import dev.jellycloud.player.ui.detail.PlayContentButton
 import dev.jellycloud.player.ui.detail.TvExpandableText
 import dev.jellycloud.player.ui.detail.TvStarring
 import dev.jellycloud.player.ui.detail.castMetrics
@@ -138,8 +137,10 @@ import kotlinx.coroutines.launch
 
 // Seite eines Seerr-Titels (Vorlage: SeerrDetailSheet.swift der Apple-App ab Build 112, seerr-title.js; auf Android eine Seite im Stapel wie die
 // Detailseite), aufgebaut wie die Detailseite: im Bild das Logo (aus der Mediathek, sonst der Titel), die Angabenzeile mit den Genres vorn, der Stand
-// als Tag und EIN Hauptknopf: "Abspielen", wenn der Titel in der Mediathek liegt (bei Serien die naechste Folge, mit Balken und Restzeit), sonst die
-// Anfrage. Alles Weitere im Menue "…" oben rechts: Zum Film bzw. Zur Serie, Weitere Staffeln anfragen, Trailer. Darunter Slogan und Handlung, Staffeln
+// als Tag und der Hauptknopf: liegt der Titel in der Mediathek, "Zur Serie" bzw. "Zum Film" (Apple 121.6; abgespielt wird auf der Detailseite, bis
+// 1.2.87 stand hier "Abspielen"), bei einer Serie mit offenen Staffeln daneben "Weitere Staffeln"; sonst die Anfrage. Alles Weitere im Menue "…" oben
+// rechts: Weitere Staffeln anfragen, Trailer. Die Seite erscheint mit den Angaben von Seerr und dem Abgleich mit der Mediathek: die Knopfreihe steht
+// gleich vollstaendig da (Apple wartet dafuer hoechstens 1 s, `SeerrMissingSeasons.holdsRowForSeasons`). Darunter Slogan und Handlung, Staffeln
 // mit Stand, Besetzung (fuehrt zur Person), Empfohlen, Aehnliche Titel und Informationen mit den Links zu IMDb und TMDB. Der Fernseher hat den grossen
 // Bildkopf der Detailseite mit allen Knoepfen in einer Reihe (`TvTop`). Nach einer Anfrage liest die Seite ihren Stand neu und sagt es den anderen
 // Seiten (`SeerrHub.requested`).
@@ -152,9 +153,6 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     /** Der Titel in der Mediathek (`LibraryMatch`); null: nicht gefunden. */
     var libraryItem by mutableStateOf<BaseItem?>(null)
         private set
-    /** Was "Abspielen" startet: der Film, bei einer Serie die naechste bzw. angefangene Folge, sonst die erste. */
-    var playTarget by mutableStateOf<BaseItem?>(null)
-        private set
     var quota by mutableStateOf<SeerrQuota?>(null)
         private set
     var recommendations by mutableStateOf(emptyList<SeerrResult>())
@@ -164,7 +162,6 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     var requesting by mutableStateOf(false)
     var requestError by mutableStateOf<String?>(null)
     var loadedKey: String? = null
-    var endedKey: Any? = null
 
     /**
      * Laedt die Angaben und sucht den Titel in der Mediathek (seerr-title.js, Apple 109.4): zuerst ueber die TMDB-Nummer, gleichzeitig mit den
@@ -188,7 +185,7 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
                 if (hit == null && client != null && SeerrState.isPresent(found.status)) {
                     hit = match(model, client, LibraryMatch.remaining(tmdbId, found.title, found.year, found.library), movie)
                 }
-                adopt(client, hit)
+                libraryItem = hit
                 details = found
                 error = null
                 recommendations = rec.await()
@@ -214,28 +211,6 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         }
     }
 
-    private suspend fun adopt(client: JellyfinClient?, item: BaseItem?) {
-        playTarget = when {
-            item == null || client == null -> null
-            item.isSeries -> SeasonChoice.seriesTarget(client, item.id).episode
-            else -> item
-        }
-        libraryItem = item
-    }
-
-    /** Nach einer Wiedergabe: den Titel in der Mediathek neu lesen (Balken und Restzeit im Knopf, bei Serien die naechste Folge). */
-    suspend fun refreshLibrary(model: AppModel) {
-        val client = model.client.value ?: return
-        val item = libraryItem ?: return
-        val fresh = try {
-            client.getItem(item.id)
-        } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.sessionExpired(client)
-            return
-        }
-        adopt(client, fresh)
-    }
-
     /** Stellt die Anfrage; bleibt die Antwort aus, sieht die Seite nach, ob sie doch angekommen ist (erneut gesendet wird nie). */
     suspend fun request(model: AppModel, seasons: List<Int>?) {
         val seerr = model.seerr.client.value ?: return
@@ -259,11 +234,13 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
     }
 }
 
-/** Was die Seite anbietet, nach dem Stand des Titels und den Rechten des Kontos (seerr-title.js `playable`, `canRequestMore`, `inLibrary`). */
+/** Was die Seite anbietet, nach dem Stand des Titels und den Rechten des Kontos (seerr-title.js `inLibrary`, `canRequestMore`, `offersMoreSeasons`). */
 private class Offer(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?) {
-    val playable = SeerrState.isPresent(d.status) && store.playTarget != null
     val inLibrary = SeerrState.isPresent(d.status) && store.libraryItem != null
     val canRequest = SeerrRequests.canRequestMore(d.mediaType, d.status, d.seasonList, permissions)
+    /** Weitere Staffeln anfragen neben "Zur Serie" bzw. im Menue (die Staffeln sind mit der Seite geladen). */
+    val offersMore = SeerrRequests.offersMore(inLibrary, canRequest)
+    val moreBeside = !d.isMovie && offersMore
     val exhausted = SeerrRequests.quotaExhausted(store.quota)
     val requestLabel = SeerrRequests.requestLabel(d.mediaType, d.status, d.seasonList)
     val requestEnabled = !exhausted && !store.requesting
@@ -275,11 +252,9 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
-    val play = LocalPlayItem.current
     val seerrClient by model.seerr.client.collectAsState()
     val user by model.seerr.user.collectAsState()
     val tick by model.seerr.requestsTick.collectAsState()
-    val ended by model.playbackEndedTick.collectAsState()
     val store = retained("seerrTitle") { SeerrTitleStore(page.mediaType, page.tmdbId) }
     val list = retained("seerrTitleList") { LazyListState() }
     val scope = rememberCoroutineScope()
@@ -289,16 +264,10 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         val key = "${seerrClient?.baseUrl}|$tick"
         if (store.loadedKey != key) { store.loadedKey = key; store.load(model) }
     }
-    // Nach einer Wiedergabe von hier aus den Stand des Titels in der Mediathek neu lesen (nicht beim ersten Aufbau)
-    LaunchedEffect(ended) {
-        if (store.endedKey != null && store.endedKey != ended) store.refreshLibrary(model)
-        store.endedKey = ended
-    }
     val d = store.details
     val offer = d?.let { Offer(it, store, user?.permissions) }
     val onRequest: () -> Unit = { if (d != null) { if (d.isMovie) scope.launch { store.request(model, null) } else choosing = true } }
     val onLibrary: () -> Unit = { store.libraryItem?.let { nav.push(Page.Detail(it.id, it.name)) } }
-    val onPlay: () -> Unit = { store.playTarget?.let { play(PlayRequest(it)) } }
     Box(Modifier.fillMaxSize()) {
         when {
             d == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
@@ -309,8 +278,8 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
             // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie auf der Detailseite (`TvHeaderScroll`)
             else -> TvHeaderScroll(list) { LazyColumn(Modifier.fillMaxSize(), state = list) {
                 item("top") {
-                    if (layout.isTV) TvTop(d, store, offer, user?.permissions, onPlay, onRequest, onLibrary, { nav.pop() }, Modifier.fillParentMaxHeight())
-                    else Top(d, store, offer, user?.permissions, onPlay, onRequest)
+                    if (layout.isTV) TvTop(d, store, offer, user?.permissions, onRequest, onLibrary, { nav.pop() }, Modifier.fillParentMaxHeight())
+                    else Top(d, store, offer, user?.permissions, onRequest, onLibrary)
                 }
                 // Fernseher: die Handlung steht im Bildkopf
                 if (!layout.isTV && (d.overview.isNotEmpty() || d.tagline.isNotEmpty())) item("overview") { Overview(d) }
@@ -334,7 +303,7 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
             } }
         }
         // "…" oben rechts, gegenueber dem Zurueck-Knopf (Apple Build 112); auf dem Fernseher stehen die Knoepfe im Kopf
-        if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onLibrary, onRequest,
+        if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onRequest,
             Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp))
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
@@ -357,11 +326,12 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
 
 /**
  * Kopf auf Handy und Tablet (Apple `SeerrDetailSheet`, Build 112): Bild, darin auf dem Handy mittig (Tablet links) Logo bzw. Titel, Angabenzeile, Stand
- * und der Hauptknopf; der Stand "Verfuegbar" entfaellt neben "Abspielen". Der Fernseher hat seinen eigenen Bildkopf (`TvTop`).
+ * und der Hauptknopf; der Stand "Verfuegbar" entfaellt neben "Zur Serie" / "Zum Film". Der Fernseher hat seinen eigenen Bildkopf (`TvTop`).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Top(
-    d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, onPlay: () -> Unit, onRequest: () -> Unit,
+    d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, onRequest: () -> Unit, onLibrary: () -> Unit,
 ) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
@@ -393,7 +363,18 @@ private fun Top(
             FittedMetaLine(d.genres, SeerrFacts.metaParts(d), tablet)
             StateTag(d, offer, Modifier.padding(vertical = 4.dp))
             when {
-                offer.playable -> PlayContentButton(store.playTarget, library, { onPlay() }, Modifier.padding(top = 4.dp))
+                // Apple 121.6: eine Reihe mit 10 Abstand wie "Abspielen" und "Gesehen" auf der Detailseite; passt sie nicht (grosse Schrift), steht
+                // "Weitere Staffeln" darunter, nichts wird gekuerzt. Nach der Anfrage geht er, "Zur Serie" bleibt an seinem Platz.
+                offer.inLibrary -> FlowRow(
+                    Modifier.padding(top = 4.dp).testTag("seerrLibraryRow"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, if (tablet) Alignment.Start else Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LibraryButton(d.isMovie, onLibrary)
+                    if (offer.moreBeside) SecondaryButton(stringResource(R.string.seerr_more_seasons), onRequest, enabled = offer.requestEnabled,
+                        busy = store.requesting, icon = JcIcons.Plus)
+                }
                 offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.padding(top = 4.dp), fullWidth = false, enabled = offer.requestEnabled,
                     busy = store.requesting, icon = JcIcons.Plus)
             }
@@ -402,11 +383,24 @@ private fun Top(
     }
 }
 
-/** Stand bei Seerr als Tag (Apple `stateTag`); nicht "Verfuegbar" neben "Abspielen". */
+/**
+ * "Zur Serie" / "Zum Film" (Apple `libraryButton`, 121.6): der Hauptknopf eines Titels der Mediathek, gestaltet wie "Abspielen" auf der Detailseite;
+ * oeffnet dort seine Detailseite, abgespielt wird dort.
+ */
+@Composable
+private fun LibraryButton(isMovie: Boolean, onLibrary: () -> Unit) {
+    val label = stringResource(if (isMovie) R.string.go_to_movie else R.string.go_to_show)
+    PrimaryContentButton(onLibrary, label, Modifier.testTag("seerrLibrary"), minWidth = if (LocalLayout.current.isTablet) 170.dp else 130.dp) {
+        Icon(JcIcons.Layers, null, Modifier.size(20.dp))
+        Text(label, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Stand bei Seerr als Tag (Apple `stateTag`); nicht "Verfuegbar" bei einem Titel der Mediathek, dort steht "Zur Serie" / "Zum Film". */
 @Composable
 private fun StateTag(d: SeerrDetails, offer: Offer, modifier: Modifier = Modifier) {
     val tag = MediaTags.seerrAvailability(d.status, d.latestRequest)
-    if (tag != null && !(d.status == SeerrState.Media.AVAILABLE && offer.playable)) {
+    if (tag != null && !(d.status == SeerrState.Media.AVAILABLE && offer.inLibrary)) {
         MediaTagRow(listOf(tag), size = TagSize.REGULAR, surface = TagSurface.PAGE, modifier = modifier)
     }
 }
@@ -416,7 +410,7 @@ private fun StateTag(d: SeerrDetails, offer: Offer, modifier: Modifier = Modifie
 private fun RequestNotes(d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, textAlign: TextAlign) {
     val theme = LocalTheme.current
     if (offer.canRequest && offer.exhausted) Text(stringResource(R.string.seerr_quota_reached), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
-    if (!offer.canRequest && !offer.playable && !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status)) {
+    if (!offer.canRequest && !offer.inLibrary && !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status)) {
         Text(stringResource(if (d.isMovie) R.string.seerr_no_movie_requests else R.string.seerr_no_show_requests), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
     }
     store.requestError?.let { ErrorText(it) }
@@ -430,15 +424,16 @@ private fun openTrailer(context: android.content.Context, key: String) {
 /**
  * Bildkopf auf dem Fernseher (Apple TV `SeerrDetailSheet.tvBody` und `tvTopBlock`, Plan-Apple-B118 TV2b), aufgebaut wie die Detailseite der Mediathek: das
  * Bild fuellt den ersten Bildschirm (`TvHeaderBackdrop`); unten links Logo bzw. Titel, Art und Genres, die Handlung (vier Zeilen, eine laengere klappt
- * auf), Angaben mit dem Stand, darunter die Knoepfe: "Zurueck" vorn (Apple, Wunsch des Nutzers in Build 89), der Hauptknopf (Abspielen weiss, sonst die
- * Anfrage), daneben weitere Staffeln anfragen, "Zum Film" bzw. "Zur Serie" als Kapseln und der Trailer; reicht die Breite nicht, eine zweite Reihe.
+ * auf), Angaben mit dem Stand, darunter die Knoepfe: "Zurueck" vorn (Apple, Wunsch des Nutzers in Build 89), der Hauptknopf ("Zur Serie" bzw. "Zum
+ * Film" weiss, Apple 121.6: abgespielt wird auf der Detailseite; sonst die Anfrage), daneben "Weitere Staffeln anfragen" und der Trailer; reicht die
+ * Breite nicht, eine zweite Reihe.
  * Unten rechts die Hauptrollen. Wer von oben oder unten hineinkommt, landet auf dem Hauptknopf. Bis 1.2.75 stand das Bild oben rechts und die weiteren
  * Aktionen waren runde Symbole (Plan 8 T2).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvTop(
-    d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, onPlay: () -> Unit, onRequest: () -> Unit, onLibrary: () -> Unit,
+    d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, onRequest: () -> Unit, onLibrary: () -> Unit,
     onBack: () -> Unit, modifier: Modifier,
 ) {
     val theme = LocalTheme.current
@@ -475,7 +470,7 @@ private fun TvTop(
                         // Von der Handlung nach unten auf den Hauptknopf (solange er waehlbar ist)
                         if (d.overview.isNotEmpty()) Box(Modifier.widthIn(max = 430.dp)) {
                             TvExpandableText(d.overview, JcType.callout, theme.text.copy(alpha = 0.88f), lines = 4,
-                                below = main.takeIf { offer.playable || !offer.canRequest || (offer.requestEnabled && !store.requesting) })
+                                below = main.takeIf { offer.inLibrary || !offer.canRequest || (offer.requestEnabled && !store.requesting) })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                             SeerrFacts.metaParts(d).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
@@ -488,28 +483,26 @@ private fun TvTop(
                 // Abstand 19 (Apple 38 pt): Platz fuer das Anheben mit dem Fokus. Nach links aus "Zurueck" und nach rechts aus dem letzten Knopf geht der
                 // Fokus nicht weiter (er sprang sonst schraeg in die Abschnitte darunter)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(19.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val more = offer.playable && offer.canRequest
-                    val last = when { trailer != null -> 4; offer.inLibrary -> 3; more -> 2; offer.playable || offer.canRequest -> 1; else -> 0 }
+                    val last = when { trailer != null -> 3; offer.offersMore -> 2; offer.inLibrary || offer.canRequest -> 1; else -> 0 }
                     fun Modifier.edge(at: Int) = focusProperties {
                         if (at == 0) left = FocusRequester.Cancel
                         if (at == last) right = FocusRequester.Cancel
                     }
                     // Ohne Hauptknopf fuehrt `main` auf "Zurueck"
-                    val hasMain = offer.playable || offer.canRequest
+                    val hasMain = offer.inLibrary || offer.canRequest
                     SecondaryButton(stringResource(R.string.back), onBack, Modifier.then(if (hasMain) Modifier else Modifier.focusRequester(main)).edge(0),
                         icon = JcIcons.ChevronLeft)
                     when {
-                        offer.playable -> PrimaryButton(Format.playLabel(store.playTarget, library), onPlay, Modifier.focusRequester(main).edge(1), fullWidth = false,
-                            icon = JcIcons.Play)
+                        // Genau ein Hauptknopf (Apple `mainButtons`): "Zur Serie" / "Zum Film" mit dem Startfokus; zurueck aus der Mediathek liegt der
+                        // Fokus wieder auf ihm (`focusMemorySlot`; die anderen Knoepfe fuehren auf keine andere Seite)
+                        offer.inLibrary -> PrimaryButton(stringResource(if (d.isMovie) R.string.go_to_movie else R.string.go_to_show), onLibrary,
+                            Modifier.focusRequester(main).focusMemorySlot("seerr-library").edge(1), fullWidth = false, icon = JcIcons.Layers)
                         offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.focusRequester(main).edge(1), fullWidth = false,
                             enabled = offer.requestEnabled, busy = store.requesting, icon = JcIcons.Plus)
                     }
-                    if (more) SecondaryButton(offer.requestLabel, onRequest, Modifier.edge(2), enabled = offer.requestEnabled, busy = store.requesting,
+                    if (offer.offersMore) SecondaryButton(offer.requestLabel, onRequest, Modifier.edge(2), enabled = offer.requestEnabled, busy = store.requesting,
                         icon = JcIcons.Plus)
-                    // Zurueck aus der Mediathek: der Fokus wieder auf diesem Knopf (`focusMemorySlot`; die anderen fuehren auf keine andere Seite)
-                    if (offer.inLibrary) SecondaryButton(stringResource(if (d.isMovie) R.string.go_to_movie else R.string.go_to_show), onLibrary,
-                        Modifier.focusMemorySlot("seerr-library").edge(3), icon = JcIcons.Layers)
-                    if (trailer != null) TonalIconButton(JcIcons.PlayRect, "Trailer", { openTrailer(context, trailer) }, Modifier.edge(4))
+                    if (trailer != null) TonalIconButton(JcIcons.PlayRect, "Trailer", { openTrailer(context, trailer) }, Modifier.edge(3))
                 }
                 RequestNotes(d, store, offer, permissions, TextAlign.Start)
             }
@@ -518,21 +511,23 @@ private fun TvTop(
     }
 }
 
-/** "…" (Apple `SeerrDetailSheet.moreActions`): oben, was zum Titel in der Mediathek gehoert, darunter der Trailer; ohne Eintrag kein Knopf. */
+/**
+ * "…" (Apple `SeerrDetailSheet.moreActions`): oben weitere Staffeln anfragen, darunter der Trailer; ohne Eintrag kein Knopf. "Zur Serie" / "Zum Film" ist
+ * der Hauptknopf (121.6) und steht nicht noch einmal hier.
+ */
 @Composable
-private fun MoreButton(d: SeerrDetails, offer: Offer, onLibrary: () -> Unit, onRequest: () -> Unit, modifier: Modifier) {
+private fun MoreButton(d: SeerrDetails, offer: Offer, onRequest: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val trailer = d.trailerKey
-    val requestEntry = offer.playable && offer.canRequest
-    if (!offer.inLibrary && !requestEntry && trailer == null) return
+    val requestEntry = offer.offersMore
+    if (!requestEntry && trailer == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         TonalIconButton(JcIcons.More, stringResource(R.string.more), { open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
         AppMenu(open, { open = false }, title = d.title) {
-            if (offer.inLibrary) AppMenuItem(if (d.isMovie) stringResource(R.string.go_to_movie) else stringResource(R.string.go_to_show), { open = false; onLibrary() }, JcIcons.Layers)
             if (requestEntry) AppMenuItem(offer.requestLabel, { open = false; onRequest() }, JcIcons.Plus, enabled = offer.requestEnabled)
             if (trailer != null) {
-                if (offer.inLibrary || requestEntry) AppMenuDivider()
+                if (requestEntry) AppMenuDivider()
                 AppMenuItem("Trailer", { open = false; openTrailer(context, trailer) }, JcIcons.PlayRect)
             }
         }

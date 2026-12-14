@@ -186,6 +186,33 @@
     return partial ? 'more' : 'series';
   }
 
+  // ---------- Weitere Staffeln neben „Zur Serie“ (SeerrMissingSeasons der Apple-App, 121.6) ----------
+
+  /**
+   * So lange wartet die Knopfreihe einer Seerr-Seite hoechstens auf die Staffeln von Seerr. Das ist der Ladezustand der Seite (die Reihe haelt unsichtbar
+   * ihren Platz), keine Wartezeit vor einer Aktion: kurz genug, dass ein haengendes Seerr „Zur Serie“ (nur Jellyfin) nicht spuerbar aufhaelt.
+   */
+  const SEASONS_WAIT_MS = 1000;
+
+  /**
+   * Weitere Staffeln anfragen, als Knopf neben „Zur Serie“ und als Eintrag im Menue „…“ (eine Regel fuer beide): nur zu einem Titel der Mediathek. Liegt er
+   * nicht dort, ist die Anfrage selbst der Hauptknopf; sonst stuende dasselbe zweimal da.
+   */
+  const offersMore = ({ inLibrary, canRequestMore: can }) => !!inLibrary && !!can;
+
+  /** Der Knopf „Weitere Staffeln“ neben „Zur Serie“: eine Serie, deren Staffeln geladen sind, und `offersMore`. */
+  const offersBesideLibrary = ({ isSeries, inLibrary, seasonsLoaded, canRequestMore: can }) => !!isSeries && !!seasonsLoaded && offersMore({ inLibrary, canRequestMore: can });
+
+  /**
+   * Wartet die Knopfreihe noch auf die Staffeln? Nur wenn neben „Zur Serie“ ueberhaupt ein zweiter Knopf in Frage kommt: eine Serie, bei Seerr teilweise
+   * vorhanden, Seerr verbunden mit bestaetigtem Benutzer und dem Recht, Serien anzufragen. Dann erscheint die Reihe zusammen mit der Antwort, hoechstens
+   * bis `waitOver` (SEASONS_WAIT_MS); sonst stuende „Zur Serie“ zuerst allein da und ruckte zur Seite, sobald der zweite Knopf kommt. Film, ganz
+   * vorhanden, kein Recht, Seerr nicht eingerichtet oder nicht erreichbar: es wartet nichts.
+   */
+  function holdsRowForSeasons({ isSeries, partlyAvailable, seerrConfirmed, mayRequest, seasonsChecked, waitOver }) {
+    return !!isSeries && !!partlyAvailable && !!seerrConfirmed && !!mayRequest && !seasonsChecked && !waitOver;
+  }
+
   /** Kontingent der Art erschoepft (Seerr meldet restricted, oder nichts mehr frei)? Ohne Angabe nie. */
   const quotaExhausted = (q) => !!q && (q.restricted === true || (q.remaining !== null && q.remaining !== undefined && q.remaining <= 0));
 
@@ -235,5 +262,5 @@
     }
   };
 
-  return { issues, PAGE_SIZE, FILL, DESTRUCTIVE, CONFIRMED, createPaging, matches, actionsFor, detailLine, detailLines, seasonEditSelectable, seasonEditCanSave, editBody, canChangeRequester, serversFor, openSeasons, canRequestMore, requestKind, quotaExhausted, arrived };
+  return { issues, PAGE_SIZE, FILL, DESTRUCTIVE, CONFIRMED, createPaging, matches, actionsFor, detailLine, detailLines, seasonEditSelectable, seasonEditCanSave, editBody, canChangeRequester, serversFor, openSeasons, canRequestMore, requestKind, SEASONS_WAIT_MS, offersMore, offersBesideLibrary, holdsRowForSeasons, quotaExhausted, arrived };
 });

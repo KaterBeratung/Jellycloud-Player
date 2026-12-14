@@ -592,9 +592,9 @@ private fun PlayAction(shown: BaseItem, target: BaseItem?, store: DetailStore, a
     PlayContentButton(target, shown, { play(playRequest(shown, it, store, audioIndex, subtitleIndex)) }, modifier)
 }
 
-/** Der Knopf selbst, gemeinsam fuer die Detailseite und die Seite eines Seerr-Titels (dort spielt er den Titel in der Mediathek). */
+/** Der Knopf selbst (bis 1.2.87 auch auf der Seite eines Seerr-Titels; dort steht seit Apple 121.6 "Zur Serie" / "Zum Film"). */
 @Composable
-internal fun PlayContentButton(target: BaseItem?, shown: BaseItem?, onPlay: (BaseItem) -> Unit, modifier: Modifier = Modifier) {
+private fun PlayContentButton(target: BaseItem?, shown: BaseItem?, onPlay: (BaseItem) -> Unit, modifier: Modifier = Modifier) {
     val content = remember(target, shown) { Format.playContent(target, shown) }
     val label = Format.playLabel(target, shown)
     PrimaryContentButton(

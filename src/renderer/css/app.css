@@ -1268,6 +1268,9 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .seerr-page .detail-actions[hidden], .seerr-page .detail-tags[hidden], .seerr-page-note[hidden] { display: none; }
 .seerr-page-note { max-width: 62ch; margin-top: 2px; font-size: 13.5px; color: var(--muted); }
 .seerr-page-check { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13.5px; }
+/* Platzhalter der Knopfreihe (seerr-title.js placeholderRow): haelt Breite und Hoehe von "Zur Serie" (und "Weitere Staffeln"), solange die Mediathek
+   sucht oder die Reihe auf die Staffeln wartet; nicht zu sehen und nicht erreichbar (inert) */
+.seerr-row-placeholder { display: contents; visibility: hidden; }
 .seerr-sections { position: relative; }
 .seerr-seasons { padding: 6px var(--pad) 18px; max-width: calc(640px + var(--pad) * 2); }
 .seerr-seasons h2, .info-block h2 { font: 700 22px var(--font-display); letter-spacing: -0.02em; margin-bottom: 12px; }

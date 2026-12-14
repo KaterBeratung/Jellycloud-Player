@@ -3,6 +3,8 @@
 //    als Angabe ohne Schalter mit Stand-Tag, Apple 117.2; offene vorausgewaehlt), Anfrage nur der gewaehlten Staffel, danach als angefragt markiert; ein zweiter Klick waehrend der Anfrage zaehlt nicht
 //  - Kontingent: vorher als Hinweis, erschoepft ist der Knopf gesperrt; ohne Recht keine Anfrage, sondern der Grund
 //  - weitere Titel: eine Karte oeffnet die Seite des anderen Titels, ein Titel der Mediathek (ueber die TMDB-Nummer) die Detailseite dort
+//  - Titel der Mediathek (Apple 121.6): "Zur Serie" / "Zum Film" als Hauptknopf, daneben "Weitere Staffeln" (erscheinen zusammen, hoechstens 1 s auf Seerr
+//    gewartet), nach der Anfrage geht "Weitere Staffeln"
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-title.js
 const path = require('node:path');
 const { server, state, SEERR, items } = require('../mock-server');
@@ -161,18 +163,88 @@ module.exports = async (ctx) => {
   check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
   await ctx.capture(path.join(out, 'ST-05-kopf-neu.png'));
 
-  SEERR.statuses.set('tv:1399', 5); // bei Seerr verfuegbar und in der Mediathek (Starfall Station hat die Nummer 1399)
-  await openPage('tv', 1399);
-  await waitFor(`!!document.querySelector('.seerr-page .detail-actions [data-action="play"]')`, 6000);
-  const lib = await ctx.run(`(() => { const b = document.querySelector('.seerr-page [data-action="play"]'); return { name: b?.getAttribute('aria-label') ?? b?.textContent.trim(), ep: b?.querySelector('.play-ep')?.textContent ?? '', request: !!document.querySelector('.seerr-page .seerr-request') }; })()`);
-  check('Titel aus der Mediathek: "Abspielen" als Hauptknopf (mit Folge), kein Anfrage-Knopf', /^S\d+ E\d+ /.test(lib.name ?? '') && /^S\d+ E\d+$/.test(lib.ep) && !lib.request, JSON.stringify(lib));
-  const m1399 = await moreLabels();
-  check('"…" bei einem Titel der Mediathek: vorn "Zur Serie"', m1399[0] === 'Zur Serie', JSON.stringify(m1399));
-  await ctx.capture(path.join(out, 'ST-06-kopf-mediathek.png'));
+  // ---------- Titel der Mediathek (Apple 121.6): Hauptknopf "Zur Serie" / "Zum Film", daneben "Weitere Staffeln"; kein "Abspielen" mehr hier ----------
   const starfall = [...items.values()].find((i) => i.Type === 'Series' && i.Name === 'Starfall Station');
-  await pickMore('Zur Serie');
+  const rowNow = `[...(document.querySelector('.seerr-page .detail-actions')?.children ?? [])].filter((e) => !e.hidden && (e.offsetWidth || e.classList.contains('seerr-row-placeholder'))).map((e) => e.classList.contains('seerr-row-placeholder') ? 'placeholder' : e.dataset.action ?? (e.classList.contains('seerr-request') ? 'request' : e.className))`;
+  // Jede Aenderung der Knopfreihe mit ihrer Zeit seit dem Oeffnen (MutationObserver: auch, was nur einen Augenblick dastand)
+  const watchRow = () => ctx.run(`(() => { window.__rowLog?.stop(); const log = []; const t0 = performance.now(); const note = () => { const r = ${rowNow}.join(','); if (log.at(-1)?.r !== r) log.push({ r, t: Math.round(performance.now() - t0) }); }; const mo = new MutationObserver(note); mo.observe(document.body, { childList: true, subtree: true }); window.__rowLog = { log, stop: () => mo.disconnect() }; })()`);
+  const rowLog = () => ctx.run(`window.__rowLog.log`);
+  // Wie aus der Liste der Anfragen, deren Stand noch nicht nachgesehen war (requests.js): die Seite von "Mock Thrones" (Starfall Station in der Mediathek,
+  // TMDB 1399) geht gleich mit dem auf, was die Karte wusste; Karten vorhandener Titel oeffnen sonst direkt die Detailseite der Mediathek (seerr-open.js)
+  const openThrones = async () => {
+    await go('#/home', `!!document.querySelector('.home')`);
+    await watchRow();
+    await ctx.run(`import('./js/seerr-open.js').then((m) => m.openSeerrTitle({ mediaType: 'tv', tmdbId: 1399, known: { id: 1399, mediaType: 'tv', title: 'Mock Thrones', status: 4, posterPath: '/mockposter0002.jpg' }, checkLibrary: false }))`);
+    await waitFor(`location.hash === '#/seerr/tv/1399'`, 4000);
+  };
+  const thronesDetails = SEERR.details['tv:1399'];
+  const withSeasons = { ...thronesDetails, seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 6, airDate: `${2010 + n}-04-01` })) };
+
+  SEERR.statuses.set('tv:1399', 5); // bei Seerr ganz verfuegbar: nur "Zur Serie"
+  await openPage('tv', 1399);
+  await waitFor(`${rowNow}.includes('library')`, 6000);
+  const lib = await ctx.run(`(() => { const b = document.querySelector('.seerr-page [data-action="library"]'); return { text: b?.textContent.trim(), row: ${rowNow}, play: !!document.querySelector('.seerr-page [data-action="play"]'), tags: [...document.querySelectorAll('.seerr-page .detail-tags .tag')].map((t) => t.textContent), glass: b?.classList.contains('detail-play') }; })()`);
+  check('Ganz verfuegbare Serie der Mediathek: Hauptknopf "Zur Serie" (Glas wie "Abspielen"), kein "Abspielen", kein Tag "Verfügbar", kein "Weitere Staffeln"', lib.text === 'Zur Serie' && lib.glass && !lib.play && !lib.tags.includes('Verfügbar') && JSON.stringify(lib.row) === JSON.stringify(['library', 'more']), JSON.stringify(lib));
+  const m1399 = await moreLabels();
+  check('"…" bei einem Titel der Mediathek: kein "Zur Serie" mehr (steht als Knopf da)', !m1399.includes('Zur Serie'), JSON.stringify(m1399));
+  await ctx.capture(path.join(out, 'ST-06-kopf-mediathek.png'));
+
+  // Teilweise verfuegbar, Staffeln 2 und 3 offen; Seerr antwortet nach 0,4 s: die Reihe erscheint zusammen, "Zur Serie" steht nie allein da
+  SEERR.statuses.set('tv:1399', 4);
+  SEERR.details['tv:1399'] = withSeasons;
+  SEERR.seasonStates.set('tv:1399', { 1: 5 });
+  SEERR.detailsDelay = 400;
+  await openThrones();
+  await waitFor(`${rowNow}.includes('more-seasons')`, 6000);
+  await ctx.wait(300);
+  const log1 = await rowLog();
+  const alone1 = log1.filter((x) => x.r.split(',').includes('library') && !x.r.split(',').includes('more-seasons'));
+  const first1 = log1.find((x) => x.r.includes('library'));
+  check('Seerr antwortet in 0,4 s: "Zur Serie" und "Weitere Staffeln" erscheinen zusammen, bis dahin haelt der Platzhalter die Reihe', alone1.length === 0 && log1.some((x) => x.r.startsWith('placeholder')) && first1?.r.startsWith('library,more-seasons'), JSON.stringify(log1));
+  const two = await ctx.run(`(() => { const [a, b] = ['library', 'more-seasons'].map((k) => document.querySelector('.seerr-page [data-action="' + k + '"]').getBoundingClientRect()); const m = document.querySelector('.seerr-page [data-action="more-seasons"]'); return { sameRow: Math.abs(a.top - b.top) < 1 && Math.abs(a.height - b.height) < 1, order: a.right <= b.left, text: m.textContent.trim(), hint: m.title, plus: !!m.querySelector('svg') }; })()`);
+  check('...nebeneinander in einer Reihe, gleich hoch, "Zur Serie" vorn; "Weitere Staffeln" mit Plus und Hinweis', two.sameRow && two.order && two.text === 'Weitere Staffeln' && two.plus && two.hint === 'Öffnet die Auswahl der Staffeln.', JSON.stringify(two));
+  const tagPartial = await page('.detail-tags .tag');
+  check('...der Stand "Teilweise verfügbar" bleibt als Tag', tagPartial === 'Teilweise verfügbar', tagPartial);
+  const mPartial = await moreLabels();
+  check('"…": "Weitere Staffeln anfragen" bleibt im Menue, kein "Zur Serie"', mPartial.includes('Weitere Staffeln anfragen') && !mPartial.includes('Zur Serie'), JSON.stringify(mPartial));
+  await ctx.capture(path.join(out, 'ST-07-zur-serie-weitere-staffeln.png'));
+
+  // Seerr antwortet erst nach 2,5 s: nach hoechstens 1 s steht "Zur Serie" allein (nur Jellyfin), "Weitere Staffeln" kommt mit der Antwort dazu
+  SEERR.detailsDelay = 2500;
+  await openThrones();
+  await waitFor(`${rowNow}.includes('more-seasons')`, 8000);
+  await ctx.wait(200);
+  const log2 = await rowLog();
+  const alone2 = log2.find((x) => x.r.split(',').includes('library') && !x.r.split(',').includes('more-seasons'));
+  const both2 = log2.find((x) => x.r.split(',').includes('more-seasons'));
+  check('Seerr antwortet erst nach 2,5 s: nach etwa 1 s "Zur Serie" allein, "Weitere Staffeln" kommt mit der Antwort dazu', !!alone2 && alone2.t >= 850 && alone2.t < 2000 && !!both2 && both2.t >= 2300, JSON.stringify(log2));
+  SEERR.detailsDelay = 0;
+  await ctx.run(`window.__rowLog?.stop()`);
+
+  // "Weitere Staffeln": dieselbe Staffelauswahl; nach der Anfrage beider offenen Staffeln geht der Knopf, "Zur Serie" bleibt
+  await ctx.run(`document.querySelector('.seerr-page [data-action="more-seasons"]').click()`);
+  check('"Weitere Staffeln" oeffnet die Staffelauswahl', await waitFor(`/Staffeln anfragen/.test(document.querySelector('.mdl .mdl-title')?.textContent ?? '')`, 3000));
+  state.log.length = 0;
+  await ctx.run(`[...document.querySelectorAll('.mdl .mdl-actions .btn')].find((b) => b.textContent === 'Anfragen').click()`);
+  const gone = await waitFor(`!document.querySelector('.seerr-page [data-action="more-seasons"]') && !!document.querySelector('.seerr-page [data-action="library"]') && !document.querySelector('.mdl')`, 6000);
+  check('Nach der Anfrage (Staffel 2 und 3) geht "Weitere Staffeln", "Zur Serie" bleibt', gone && JSON.stringify(bodies()) === JSON.stringify([{ mediaType: 'tv', mediaId: 1399, is4k: false, seasons: [2, 3] }]), JSON.stringify({ row: await ctx.run(rowNow), bodies: bodies() }));
+  SEERR.requests.length = 0;
+
+  // "Zur Serie" oeffnet die Detailseite der Serie in der Mediathek
+  await ctx.run(`document.querySelector('.seerr-page [data-action="library"]').click()`);
   check('"Zur Serie" oeffnet die Detailseite der Mediathek', await waitFor(`location.hash === '#/item/${starfall.Id}'`, 5000), await ctx.run('location.hash'));
+  await ctx.run(`window.__rowLog?.stop()`);
   SEERR.statuses.delete('tv:1399');
+  SEERR.details['tv:1399'] = thronesDetails;
+  SEERR.seasonStates.delete('tv:1399');
+
+  // Film der Mediathek: "Zum Film"
+  await openPage('movie', 4242);
+  await waitFor(`${rowNow}.includes('library')`, 6000);
+  const film = await ctx.run(`(() => ({ text: document.querySelector('.seerr-page [data-action="library"]')?.textContent.trim(), row: ${rowNow}, tags: [...document.querySelectorAll('.seerr-page .detail-tags .tag')].map((t) => t.textContent) }))()`);
+  check('Film der Mediathek: Hauptknopf "Zum Film", ohne Tag "Verfügbar"', film.text === 'Zum Film' && film.row[0] === 'library' && !film.row.includes('more-seasons') && !film.tags.includes('Verfügbar'), JSON.stringify(film));
+  await ctx.run(`document.querySelector('.seerr-page [data-action="library"]').click()`);
+  check('"Zum Film" oeffnet die Detailseite der Mediathek', await waitFor(`/^#\\/item\\//.test(location.hash) && !!document.querySelector('.detail')`, 5000), await ctx.run('location.hash'));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));
