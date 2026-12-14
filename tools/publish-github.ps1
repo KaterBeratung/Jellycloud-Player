@@ -79,8 +79,20 @@ Write-Output "Release:   $tag  ($([math]::Round($size / 1MB, 1)) MB Installer + 
 Write-Output "Notizen:   $($notes -replace "`r?`n", ' / ')"
 if ($DryRun) { Write-Output 'Probelauf: nichts wurde hochgeladen.'; exit 0 }
 
+# Feste Android-Kopie (Jellycloud-Android.apk, von tools\publish-android.ps1) aus dem bisher neuesten Release mitnehmen: sonst zeigte der Link
+# .../releases/latest/download/Jellycloud-Android.apk (Kurzlink jellycloud.de/android) ins Leere, bis die naechste Android-Version erscheint.
+$apkName = 'Jellycloud-Android.apk'
+$carryDir = Join-Path $env:TEMP "jc-carry-$version"
+Remove-Item -LiteralPath $carryDir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $carryDir | Out-Null
+Invoke-Gh release download --repo $Repo --pattern $apkName --dir $carryDir | Out-Null
+$carried = Join-Path $carryDir $apkName
+$assets = @($installer, $stable, $manifestFile)
+if ($ghCode -eq 0 -and (Test-Path -LiteralPath $carried)) { $assets += $carried; Write-Output "Android:   $apkName aus dem bisher neuesten Release uebernommen ($((Get-Item -LiteralPath $carried).Length) Byte)." }
+else { Write-Output "Android:   WARNUNG, $apkName fehlt im bisher neuesten Release: der feste Android-Link geht erst wieder nach tools\publish-android.ps1 -Publish." }
+
 Copy-Item -LiteralPath $installer -Destination $stable -Force
-try { Invoke-Gh release create $tag $installer $stable $manifestFile --repo $Repo --title "Jellycloud Player $version" --notes-file $notesFile --draft | ForEach-Object { Write-Output $_ } } finally { Remove-Item -LiteralPath $stable -Force -ErrorAction SilentlyContinue }
+try { Invoke-Gh release create $tag @assets --repo $Repo --title "Jellycloud Player $version" --notes-file $notesFile --draft | ForEach-Object { Write-Output $_ } } finally { Remove-Item -LiteralPath $stable -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $carryDir -Recurse -Force -ErrorAction SilentlyContinue }
 if ($ghCode -ne 0) { Write-Error 'Anlegen des Entwurfs fehlgeschlagen.'; exit 1 }
 Invoke-Gh release edit $tag --repo $Repo --draft=false --latest | ForEach-Object { Write-Output $_ }
 if ($ghCode -ne 0) { Write-Error 'Veroeffentlichen fehlgeschlagen (der Entwurf liegt noch im Repo).'; exit 1 }

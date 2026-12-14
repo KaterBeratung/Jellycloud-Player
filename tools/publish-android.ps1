@@ -88,4 +88,20 @@ $base = "https://github.com/$Repo/releases/download/$tag"
 $remote = (& curl.exe -sL "$base/android-latest.json") | Out-String | ConvertFrom-Json
 Write-Output "Gegenprobe: android-latest.json meldet Version $($remote.version), Groesse $($remote.size) (erwartet $size)."
 if ($remote.version -ne $version -or $remote.size -ne $size -or $remote.sha512 -ne $sha) { Write-Error 'Gegenprobe fehlgeschlagen.'; exit 1 }
+# Kopie mit FESTEM Namen ins neueste Release (das der Windows-App, "latest"): nur so gibt es einen Download-Link, der immer die neueste
+# Android-Version liefert (https://github.com/<Repo>/releases/latest/download/Jellycloud-Android.apk; Kurzlink jellycloud.de/android).
+# Die Android-App selbst nutzt weiter die Vorabversion android-v<Version> (android-latest.json). tools\publish-github.ps1 nimmt die Kopie
+# in das naechste Windows-Release mit.
+$stableName = 'Jellycloud-Android.apk'
+$stable = Join-Path $env:TEMP $stableName
+$latestTag = [string](Invoke-Gh release view --repo $Repo --json tagName --jq '.tagName' | Select-Object -First 1)
+if ($ghCode -ne 0 -or -not $latestTag) { Write-Error "Das neueste Release in $Repo laesst sich nicht bestimmen: $stableName nicht aktualisiert."; exit 1 }
+Copy-Item -LiteralPath $apk -Destination $stable -Force
+try { Invoke-Gh release upload $latestTag $stable --repo $Repo --clobber | ForEach-Object { Write-Output $_ } } finally { Remove-Item -LiteralPath $stable -Force -ErrorAction SilentlyContinue }
+if ($ghCode -ne 0) { Write-Error "Hochladen von $stableName nach $latestTag fehlgeschlagen."; exit 1 }
+$stableUrl = "https://github.com/$Repo/releases/latest/download/$stableName"
+$headers = & curl.exe -sIL $stableUrl
+$len = ($headers | Select-String -Pattern '^content-length:\s*(\d+)' | ForEach-Object { [int64]$_.Matches[0].Groups[1].Value } | Select-Object -Last 1)
+Write-Output "Gegenprobe: $stableUrl liefert $len Byte (erwartet $size), liegt in $latestTag."
+if ($len -ne $size) { Write-Error 'Gegenprobe des festen Links fehlgeschlagen.'; exit 1 }
 Write-Output "Fertig: https://github.com/$Repo/releases/tag/$tag"
