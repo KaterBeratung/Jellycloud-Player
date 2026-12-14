@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
 import { state, updateSettings, SUPPORTED_COLLECTIONS } from '../state.js';
-import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, titleOf, toast } from '../ui.js';
+import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toast } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
 import { playItem, playSeries, itemStateChanged } from '../actions.js';
 import { isTv } from '../tv.js';
@@ -145,11 +145,43 @@ function heroFavorite(item) {
  * Angaben lassen den Klick durch, die Knoepfe nehmen ihren eigenen. "Neu in ...", Beschreibung und Tags stehen nicht mehr darin (Build 112), sie stehen
  * auf der Seite des Titels. Fernseher (Fernbedienung, kein Zeiger): wie bisher mit "Neu in ...", Beschreibung und dem Knopf "Details".
  */
+/** Bild einer Folie: das Hintergrundbild, ohne eines das Querformat. */
+const heroImage = (item) => backdropOf(item, 1920) ?? landscapeOf(item, 1280);
+
+/** Logo einer Folie, ohne Logo (oder wenn es nicht laedt) der Titel. */
+function heroHead(item) {
+  const logo = logoOf(item, 640);
+  if (!logo) return h('h1', { class: 'hero-title' }, titleOf(item));
+  const l = h('img', { class: 'hero-logo', alt: titleOf(item), decoding: 'async', src: logo.url });
+  l.addEventListener('error', () => {
+    l.replaceWith(h('h1', { class: 'hero-title' }, titleOf(item)));
+  });
+  return l;
+}
+
+const heroMeta = (item) => metaLine(item).map((b) => (typeof b === 'string' ? h('span', null, b) : b));
+
+/**
+ * Der Server zeigt den Titel einer Folie anders (Apple 118.1: getauschtes Bild oder Logo, neuer Name, andere Angaben): die Folie zeigt den neuen Stand an
+ * ihrem Platz, Trailer und Knoepfe bleiben. Ein neues Bild blendet ueber dem alten ein (swapImage).
+ */
+function repaintHeroFace(slide, item) {
+  const bd = heroImage(item);
+  slide._hash = bd?.hash ?? null;
+  // Nur das juengste Bild zaehlt: ein noch ausblendendes aelteres bleibt liegen, bis es geht
+  const old = [...slide.querySelectorAll(':scope > .hero-bg')].at(-1);
+  const next = lazyImage(bd, { cls: 'hero-bg', eager: true });
+  if (old) swapImage(old, next);
+  else slide.prepend(next);
+  slide.querySelector('.hero-link')?.setAttribute('aria-label', `${t('action.details')}: ${titleOf(item)}`);
+  slide.querySelector('.hero-content > :is(.hero-logo, .hero-title)')?.replaceWith(heroHead(item));
+  slide.querySelector('.hero-meta')?.replaceChildren(...heroMeta(item));
+}
+
 function heroSlide(entry, first, targets) {
   const { item, kind } = entry;
   const tv = isTv();
-  const bd = backdropOf(item, 1920) ?? landscapeOf(item, 1280);
-  const logo = logoOf(item, 640);
+  const bd = heroImage(item);
   const playText = h('span', null, playLabel(item, targets));
 
   const slide = h('article', { class: 'hero-slide' });
@@ -161,16 +193,8 @@ function heroSlide(entry, first, targets) {
 
   const content = h('div', { class: 'hero-content' });
   if (tv) content.append(h('span', { class: 'hero-label' }, kind === 'series' ? t('home.newSeries') : t('home.newMovies')));
-  if (logo) {
-    const l = h('img', { class: 'hero-logo', alt: titleOf(item), decoding: 'async', src: logo.url });
-    l.addEventListener('error', () => {
-      l.replaceWith(h('h1', { class: 'hero-title' }, titleOf(item)));
-    });
-    content.append(l);
-  } else {
-    content.append(h('h1', { class: 'hero-title' }, titleOf(item)));
-  }
-  content.append(h('div', { class: 'hero-meta' }, metaLine(item).map((b) => (typeof b === 'string' ? h('span', null, b) : b))));
+  content.append(heroHead(item));
+  content.append(h('div', { class: 'hero-meta' }, heroMeta(item)));
   if (tv && item.Overview) content.append(h('p', { class: 'hero-overview' }, item.Overview));
   const actions = h('div', { class: 'hero-actions' });
   if (['Movie', 'Episode', 'Series', 'Video'].includes(item.Type)) {
@@ -346,8 +370,9 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
   return {
     el,
     /**
-     * Neuer Stand der Eintraege (Neu laden nach einer Aenderung): nur die Beschriftung von Abspielen/Fortsetzen (mit den Folgen der Serien aus den neuen
-     * Reihen) und das Herz; das Banner selbst bleibt (Folie, Trailer).
+     * Neuer Stand der Eintraege (Neu laden nach einer Aenderung, Live-Aktualisierung): die Beschriftung von Abspielen/Fortsetzen (mit den Folgen der Serien
+     * aus den neuen Reihen), das Herz und, wenn der Server ihn anders zeigt, Bild, Logo, Titel und Angaben (Apple 118.1; bis 1.2.85 nur der Spielstand).
+     * Das Banner selbst bleibt (Folien, Trailer).
      */
     refresh(byId, nextTargets) {
       if (nextTargets) {
@@ -356,7 +381,14 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
       }
       entries.forEach((e, i) => {
         const fresh = byId.get(e.item.Id);
-        if (fresh) e.item.UserData = fresh.UserData;
+        if (fresh) {
+          const changed = Media.faceKey(fresh) !== Media.faceKey(e.item);
+          Object.assign(e.item, fresh); // dieselbe Instanz: Knoepfe und Herz der Folie lesen sie
+          if (changed) {
+            repaintHeroFace(slides[i], e.item);
+            if (i === index) onActive?.(slides[i]._hash); // der Hintergrundton der Seite folgt dem neuen Bild der gezeigten Folie
+          }
+        }
         const text = playLabel(e.item, targets);
         if (slides[i]._playText.textContent !== text) slides[i]._playText.textContent = text;
         slides[i]._fav?.sync();

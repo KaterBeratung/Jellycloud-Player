@@ -135,6 +135,26 @@ data class BaseItem(
         return (tag?.let { map[it] }) ?: map.values.firstOrNull()
     }
 
+    /**
+     * Was Karten, Banner und Koepfe von einem Eintrag zeigen und was der Server aendern kann, ohne dass Id oder Nutzerstand sich aendern (Apple 118.1,
+     * `BaseItem.Face`). Die Bild-Tags stehen in den Adressen der Bilder: ein neues Tag ist ein neues Bild. Schluessel fuer `remember` an Karten und Banner
+     * (bis 1.2.85 hingen Bild und Tags einer Karte nur an der Id bzw. am Primaerbild, ein getauschtes Plakat blieb nach dem Nachladen stehen). Neue
+     * Felder, die eine Karte zeigt, gehoeren hinein.
+     */
+    data class Face(
+        val name: String?, val productionYear: Int?, val officialRating: String?, val communityRating: Double?, val runTimeTicks: Long?,
+        val indexNumber: Int?, val parentIndexNumber: Int?, val seriesName: String?, val childCount: Int?, val imageTags: ImageTags?,
+        val backdropImageTags: List<String>?, val seriesPrimaryImageTag: String?, val parentBackdropImageTags: List<String>?,
+        val parentLogoImageTag: String?, val parentThumbImageTag: String?, val seriesThumbImageTag: String?,
+        /** Tags der Karten (Aufloesung, HDR, Ton) kommen aus den Medien */
+        val mediaSources: List<MediaSource>?, val mediaStreams: List<MediaStream>?,
+    )
+
+    val face: Face
+        get() = Face(name, productionYear, officialRating, communityRating, runTimeTicks, indexNumber, parentIndexNumber, seriesName, childCount, imageTags,
+            backdropImageTags, seriesPrimaryImageTag, parentBackdropImageTags, parentLogoImageTag, parentThumbImageTag, seriesThumbImageTag,
+            mediaSources, mediaStreams)
+
     /** Derselbe Eintrag mit neuem Nutzerstand (nach dem Player, nach "Gesehen", "Favorit"), ohne neue Anfrage. */
     fun withUserData(data: UserData?): BaseItem = copy(userData = data)
 

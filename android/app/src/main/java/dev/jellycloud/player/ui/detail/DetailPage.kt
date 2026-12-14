@@ -357,9 +357,10 @@ private fun DetailTop(
     val alignment = if (tablet) Alignment.CenterStart else Alignment.Center
     val textAlign = if (tablet) TextAlign.Start else TextAlign.Center
     val backdropItem = backdropSource(shown, store)
-    val backdrop = remember(backdropItem.id) { artwork?.backdrop(backdropItem, 1280) }
+    // Folgen dem, was der Server zeigt (Apple 118.1): ein getauschtes Bild oder Logo erscheint nach dem stillen Nachladen an seinem Platz
+    val backdrop = remember(backdropItem.id, backdropItem.face) { artwork?.backdrop(backdropItem, 1280) }
     // Bei einer Folge das Logo ihrer Serie (`Artwork.logo` nimmt das des Eintrags, der es traegt)
-    val logo = remember(shown.id) { artwork?.logo(shown, 700) }
+    val logo = remember(shown.id, shown.face) { artwork?.logo(shown, 700) }
     val target = rememberPlayTarget(shown, store)
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(height)) {
@@ -912,7 +913,7 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
     val artwork = LocalArtwork.current
     val play = LocalPlayItem.current
     val nav = LocalNavigator.current
-    val thumb = remember(e.id) { artwork?.thumb(e, 480) }
+    val thumb = remember(e.id, e.face) { artwork?.thumb(e, 480) }
     val interaction = remember { MutableInteractionSource() }
     WithItemActions(e) { onLong ->
         Row(modifier.fillMaxWidth().contentCard(22.dp).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

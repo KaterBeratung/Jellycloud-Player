@@ -449,8 +449,9 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
     val play = LocalPlayItem.current
     val reduced = LocalMotionReduced.current
     val item = slide.item
-    val backdrop = remember(item.id) { artwork?.backdrop(item, 1280) }
-    val logo = remember(item.id) { artwork?.logo(item, 700) }
+    // Bild und Logo folgen dem, was der Server zeigt (Apple 118.1: getauscht, erscheint nach dem Nachladen); der Zoom bleibt beim Titel und laeuft weiter
+    val backdrop = remember(item.id, item.face) { artwork?.backdrop(item, 1280) }
+    val logo = remember(item.id, item.face) { artwork?.logo(item, 700) }
     val zoom = remember(item.id) { Animatable(if (reduced) 1f else ZOOM) }
     LaunchedEffect(isCurrent) {
         if (reduced) return@LaunchedEffect

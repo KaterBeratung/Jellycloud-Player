@@ -88,8 +88,10 @@
    * @param {() => boolean} [deps.isPlaying] laeuft gerade eine Wiedergabe? Dann wechselt keine Adresse (der Stream haengt an der, mit der er begann)
    * @param {(line: string) => void} [deps.log] Verbindungsprotokoll (Apple 115.9, Windows: src/main/connection-log.js): jeder Versuch der Adresspruefung mit
    *   Grund und jeder Wechsel zwischen den beiden Adressen eines Profils, nie Zugangsdaten; ohne: nichts
+   * @param {(client: object|null) => void} [deps.onClient] nach jedem Wechsel der Verbindung (Anmeldung, anderes Profil, andere Adresse, Abmeldung): die
+   *   Live-Aktualisierung (Windows: src/main/main.js) verbindet sich neu
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {} }) {
     /** Eine Zeile ins Verbindungsprotokoll; ein Fehler dort aendert an der Verbindung nichts. */
     const note = (line) => {
       try {
@@ -102,6 +104,16 @@
     const traced = (url) => Jelly.tracedUrl(url);
     /** @type {InstanceType<typeof JellyfinClient>|null} */
     let client = null;
+    /** Die Verbindung des aktiven Profils wechselt; onClient erfaehrt es (ein Fehler dort aendert an der Verbindung nichts). */
+    const useClient = (c) => {
+      if (client === c) return;
+      client = c;
+      try {
+        onClient(c);
+      } catch {
+        /* Beiwerk */
+      }
+    };
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
     let seerr = null;
     let seerrAccount = null; // eingerichtetes Seerr des aktiven Profils { url, userName, jellyfinUserId } (auch ohne Sitzung), sonst null
@@ -487,7 +499,7 @@
     function activateServer(id) {
       const server = config.getServer(id);
       // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete (die Pruefung danach wechselt, wenn noetig)
-      client = server?.token ? newClient({ baseUrl: startUrl(server), token: server.token, userId: server.userId }) : null;
+      useClient(server?.token ? newClient({ baseUrl: startUrl(server), token: server.token, userId: server.userId }) : null);
       resetLimits();
       if (client) refreshLimits().catch(() => {});
       buildSeerr(); // jedes Profil hat sein eigenes Seerr
@@ -517,7 +529,7 @@
         throw Object.assign(new JellyfinError(`Höchstens ${config.maxProfiles} Profile`), { code: 'PROFILE_LIMIT' });
       }
       config.saveServer({ url: probed.url, name: probed.name, serverId: auth.serverId || probed.id || '', userId: auth.userId, userName: auth.userName, token: auth.token });
-      client = c;
+      useClient(c);
       buildSeerr();
       client.postCapabilities();
       resetLimits();
@@ -536,7 +548,7 @@
       await Promise.all([client?.logout(), z ? seerrLogout(z.url, z.secret) : null]);
       if (id) notices.forget(id); // abgemeldet: die Mitteilungen des Profils gehen mit
       if (id) config.removeServer(id);
-      client = null;
+      useClient(null);
       check = null;
       resetLimits();
       if (config.data.activeServerId) activateServer(config.data.activeServerId);
@@ -591,7 +603,7 @@
       }
       if (!me || !sameUser(me.Id, current.userId)) return null;
       if (client !== c || config.data.activeServerId !== id || playing()) return null;
-      client = trial;
+      useClient(trial);
       config.setLastAddress(id, other);
       note(`Jellyfin: Adresse gewechselt auf ${traced(other)} (${failed ? 'die bisherige antwortet nicht' : 'Adresse des Profils wieder erreichbar'})`);
       // Heimnetz und Grenze haengen an der Adresse: neu bestimmen
@@ -706,7 +718,7 @@
         if (!input) {
           config.setAlternate(id, { alternateUrl: '' });
           if (config.data.activeServerId === id && client && !Addresses.same(client.baseUrl, server.url)) {
-            client = newClient({ baseUrl: server.url, token: server.token, userId: server.userId });
+            useClient(newClient({ baseUrl: server.url, token: server.token, userId: server.userId }));
             check = null;
             resetLimits();
             refreshLimits().catch(() => {});

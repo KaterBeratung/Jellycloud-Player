@@ -2,6 +2,8 @@
    (`/socket?deviceId=...`, das Token nur im Kopf Authorization) und meldet Steuerung an (SupportsMediaControl); nur dann fuehrt der Server die Sitzung als
    steuerbar, und ein anderes Geraet desselben Kontos kann sie anhalten und hier weiterspielen. Angenommen werden nur Stop, Pause, Unpause und PlayPause.
    Vorlage: Playback/RemoteControlChannel.swift und HandoffRulesTests der Apple-App, Notizen/wiedergabe-uebernahme-architektur.md (Regeln 1 bis 6).
+   Dieselbe Verbindung ein zweites Mal ohne Steuerung (Apple 116.12, Live-Aktualisierung): sie meldet Aenderungen der Mediathek und des Spielstands
+   (LibraryChanged, UserDataChanged; wann daraufhin nachgeladen wird: src/shared/live-refresh.js).
    Die Verbindung selbst haelt die Huelle (Windows: src/main/remote-channel.js; Android: RemoteChannel.java). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -33,7 +35,11 @@
     return `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}${path}/socket?deviceId=${encodeURIComponent(String(deviceId || ''))}`;
   }
 
-  /** Liest eine Nachricht des Servers: { type: 'command', command } | { type: 'keepAlive', seconds } | { type: 'other' }; Unlesbares ist "other". */
+  /**
+   * Liest eine Nachricht des Servers: { type: 'command', command } | { type: 'keepAlive', seconds } | { type: 'change', change: 'library', added } |
+   * { type: 'change', change: 'userData' } | { type: 'other' }; Unlesbares ist "other". Jellyfin nennt bei LibraryChanged, was dazukam, wegfiel und sich
+   * aenderte; Meldungen ohne Eintraege (nur Ordner) gibt es auch, sie aendern nichts.
+   */
   function parse(textValue) {
     let o;
     try {
@@ -47,6 +53,13 @@
       return COMMANDS.includes(c) ? { type: 'command', command: c } : { type: 'other' };
     }
     if (o.MessageType === 'ForceKeepAlive') return { type: 'keepAlive', seconds: Math.max(MIN_KEEPALIVE_S, Number.isFinite(o.Data) ? o.Data : 60) };
+    if (o.MessageType === 'LibraryChanged') {
+      const d = o.Data && typeof o.Data === 'object' ? o.Data : {};
+      const count = (k) => (Array.isArray(d[k]) ? d[k].length : 0);
+      const added = count('ItemsAdded');
+      return added + count('ItemsRemoved') + count('ItemsUpdated') > 0 ? { type: 'change', change: 'library', added: added > 0 } : { type: 'other' };
+    }
+    if (o.MessageType === 'UserDataChanged') return { type: 'change', change: 'userData' };
     return { type: 'other' };
   }
 

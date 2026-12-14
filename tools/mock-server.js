@@ -146,7 +146,9 @@ const downHosts = new Set();
 const mockSockets = new Set();
 // providerBackup: urspruengliche ProviderIds der Titel, denen POST /__debug/provider eine TMDB-Nummer gegeben hat; jeder Reset stellt sie wieder her
 const providerBackup = new Map();
-const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [] };
+// imageRev: Stand der Bilder (POST /__debug/images, Apple 118.1); 0 = wie gebaut, sonst hat jedes Bild ein neues Tag und andere Farben
+// resumeReads: Abfragen von "Weiterschauen" seit dem Start (die Startseite liest es bei jedem Laden; Szenario live-refresh)
+const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0 };
 
 /** Tor fuer "festhalten, bis der Test freigibt" (delay=hold): wait() wartet, solange es zu ist, hoechstens 120 s. */
 function makeGate() {
@@ -467,7 +469,7 @@ function setPngLogo(on) {
 }
 
 function imageSvg(item, type) {
-  const h = hue(item.SeriesName ?? item.Name);
+  const h = (hue(item.SeriesName ?? item.Name) + state.imageRev * 137) % 360; // getauschte Bilder (/__debug/images) sehen anders aus
   const h2 = (h + 50) % 360;
   const title = item.Type === 'Episode' ? item.Name : item.Name;
   const dims = { Primary: item.Type === 'Episode' ? [640, 360] : [400, 600], Backdrop: [1920, 1080], Thumb: [640, 360], Logo: [600, 200] }[type] ?? [400, 600];
@@ -489,8 +491,24 @@ function imageSvg(item, type) {
 }
 
 // ---------- HTTP ----------
+const TAG_FIELDS = new Set(['PrimaryImageTag', 'SeriesPrimaryImageTag', 'ParentLogoImageTag', 'ParentThumbImageTag', 'SeriesThumbImageTag']);
+const TAG_LISTS = new Set(['BackdropImageTags', 'ParentBackdropImageTags']);
+/**
+ * Getauschte Bilder (POST /__debug/images, wie der Apple-Testserver fuer 118.1): mit einem Stand der Bilder traegt jedes Bild-Tag in jeder Antwort einen
+ * Zusatz, wie bei Jellyfin nach einem neuen Plakat, Logo oder Hintergrund. Die Adresse eines Bildes enthaelt sein Tag: ein neues Tag ist ein neues Bild.
+ */
+function withImageRev(key, value) {
+  if (!state.imageRev || value == null) return value;
+  const bump = (tag) => (typeof tag === 'string' && tag ? `${tag}r${state.imageRev}` : tag);
+  const plain = typeof value === 'object' && !Array.isArray(value);
+  if (key === 'ImageTags' && plain) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, bump(v)]));
+  if (key === 'ImageBlurHashes' && plain) return Object.fromEntries(Object.entries(value).map(([k, m]) => [k, Object.fromEntries(Object.entries(m ?? {}).map(([t, x]) => [bump(t), x]))]));
+  if (TAG_LISTS.has(key) && Array.isArray(value)) return value.map(bump);
+  if (TAG_FIELDS.has(key)) return bump(value);
+  return value;
+}
 function send(res, status, body, type = 'application/json') {
-  const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body, withImageRev);
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
   res.end(data);
 }
@@ -1297,6 +1315,8 @@ function remoteSessions() {
  *   POST /__debug/thumbs?on=1|0               Miniaturbilder (Thumb) an Filmen und Serien, Folgen mit dem der Serie (reset?all=1: aus)
  *   POST /__debug/movies?count=<n>            n weitere Filme "Testfilm …" (0 nimmt sie weg, auch reset?all=1)
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
+ *   POST /__debug/push?type=library|updated|empty|userdata   Meldung an die offenen Verbindungen wie Jellyfin (Live-Aktualisierung, Apple 116.12)
+ *   POST /__debug/images?rev=<n>              alle Bilder getauscht (neue Tags, andere Farben) mit Meldung ItemsUpdated; 0 (und jeder Reset) stellt zurueck
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
  *   POST /__debug/provider?title=<Name>&tmdb=<n>  TMDB-Nummer eines Films oder einer Serie der Mediathek (jeder Reset: wie vorher)
@@ -1325,12 +1345,18 @@ function debugControl(p, q) {
       delays: { ...state.delays },
       listsHeld: listGate.held,
       sessions: remoteSessions(),
+      // Live-Aktualisierung (R11): offene Verbindungen je Geraet, ob eine davon Steuerung angemeldet hat, wie oft die Startseite geladen hat
+      sockets: [...sockets].map((e) => e.deviceId),
+      mediaControl: !!state.capabilities?.SupportsMediaControl,
+      resumeReads: state.resumeReads,
+      imageRev: state.imageRev,
       seerr: { mode: SEERR.mode, permissions: seerrPermissions(), requestsHeld: seerrGate.held, requests: SEERR.requests.filter((r) => !r.deleted).map(seerrRequestDto), issues: SEERR.issues, ...SEERR.counters }
     }];
   }
   if (p === '/__debug/reset') {
     state.log.length = 0;
     state.expired = false;
+    state.imageRev = 0;
     downHosts.clear();
     for (const [id, ids] of providerBackup) if (items.has(id)) items.get(id).ProviderIds = ids;
     providerBackup.clear();
@@ -1424,6 +1450,17 @@ function debugControl(p, q) {
     return [200, { ok: true, hold: state.qc.hold, gone: state.qc.gone, disabled: state.qc.disabled, authorized: state.qc.authorized }];
   }
   if (p === '/__debug/socket') return socketControl(q);
+  // Live-Aktualisierung (Apple 116.12): eine Meldung wie Jellyfin an alle offenen Verbindungen (/socket); die Antwort nennt, an wie viele
+  if (p === '/__debug/push') {
+    const type = q.get('type') ?? 'library';
+    if (!PUSH_TYPES.includes(type)) return [400, { error: `type: ${PUSH_TYPES.join(', ')}` }];
+    return [200, { ok: true, sent: wsPush(type) }];
+  }
+  // Getauschte Bilder (Apple 118.1): jedes Bild bekommt ein neues Tag und andere Farben, dazu die Meldung wie Jellyfin (ItemsUpdated); rev=0 stellt zurueck
+  if (p === '/__debug/images') {
+    state.imageRev = Math.max(0, Math.floor(Number(q.get('rev')) || 0));
+    return [200, { ok: true, imageRev: state.imageRev, sent: wsPush('updated') }];
+  }
   // Verwaltungsrechte des Testbenutzers an oder aus (wie setAdmin der JS-Tests; fuer Tests in einem eigenen Prozess)
   if (p === '/__debug/logo') {
     setPngLogo(q.get('png') === '1');
@@ -1471,7 +1508,13 @@ function debugControl(p, q) {
 // Verbinden, Lebenszeichen des Clients werden gezaehlt. Befehle an die eigene Sitzung der App (POST /Sessions/self<n>/Playing/<Befehl>) kommen als
 // Playstate-Nachricht an; ihre Sitzung ist steuerbar, solange der Kanal offen ist und sie Steuerung gemeldet hat. Test-Steuerung: /__debug/socket.
 const sockets = new Set(); // { id, socket, deviceId, device, client, keepAlives }
-let socketSeq = 0;
+// Wie Jellyfin: die Sitzung gehoert zum Geraet, nicht zur Verbindung. Ihre Kennung bleibt, auch wenn eine Verbindung schliesst und eine andere desselben
+// Geraets offen bleibt (sonst ginge ein Befehl an die Sitzung ins Leere, sobald die Verbindung zu ist, deren Kennung die Liste nannte).
+const selfIds = new Map(); // deviceId -> Kennung der Sitzung
+const selfIdOf = (deviceId) => {
+  if (!selfIds.has(deviceId)) selfIds.set(deviceId, `self${selfIds.size + 1}`);
+  return selfIds.get(deviceId);
+};
 Object.assign(state, { socketKeepAlive: 60, socketRefuse: false, capabilities: null, selfPlay: null });
 
 function wsFrame(text, opcode = 1) {
@@ -1484,11 +1527,18 @@ function wsSend(entry, text) {
   if (!entry.socket.destroyed) entry.socket.write(wsFrame(text));
 }
 
-/** Die eigene Sitzung der App, solange ihr Steuerkanal offen ist (wie Jellyfin: steuerbar nur mit Kanal und gemeldeter Steuerung). */
-function selfSessions() {
-  return [...sockets].map((e) => {
+/**
+ * Die eigene Sitzung der App, solange eine Verbindung offen ist (wie Jellyfin: steuerbar nur mit Kanal und gemeldeter Steuerung). Eine Sitzung je Geraet,
+ * auch mit zwei Verbindungen (Steuerkanal des Players und Live-Aktualisierung, Apple 116.12). controllable: nur, wenn sie steuerbar ist (so fragt
+ * "Auf diesem Geraet fortsetzen" mit ControllableByUserId).
+ */
+function selfSessions({ controllable = false } = {}) {
+  const control = !!state.capabilities?.SupportsMediaControl;
+  if (controllable && !control) return [];
+  const byDevice = new Map();
+  for (const e of sockets) if (!byDevice.has(e.deviceId)) byDevice.set(e.deviceId, e);
+  return [...byDevice.values()].map((e) => {
     const it = state.selfPlay ? items.get(state.selfPlay.itemId) : null;
-    const control = !!state.capabilities?.SupportsMediaControl;
     return {
       Id: e.id,
       UserId: USER.Id,
@@ -1515,7 +1565,7 @@ function onUpgrade(req, socket) {
   }
   const accept = crypto.createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-  const entry = { id: `self${++socketSeq}`, socket, deviceId: url.searchParams.get('deviceId') ?? '', device: /Device="([^"]*)"/.exec(auth)?.[1] ?? '', client: /Client="([^"]*)"/.exec(auth)?.[1] ?? '', keepAlives: 0 };
+  const entry = { id: selfIdOf(url.searchParams.get('deviceId') ?? ''), socket, deviceId: url.searchParams.get('deviceId') ?? '', device: /Device="([^"]*)"/.exec(auth)?.[1] ?? '', client: /Client="([^"]*)"/.exec(auth)?.[1] ?? '', keepAlives: 0 };
   sockets.add(entry);
   wsSend(entry, JSON.stringify({ MessageType: 'ForceKeepAlive', Data: state.socketKeepAlive }));
   const gone = () => {
@@ -1568,6 +1618,23 @@ function onUpgrade(req, socket) {
   });
   socket.on('close', gone);
   socket.on('error', gone);
+}
+
+const PUSH_TYPES = ['library', 'updated', 'empty', 'userdata'];
+/**
+ * Meldung an alle offenen Verbindungen wie Jellyfin (Apple Tools/mock_server.py ws_push): library (etwas kam dazu), updated (etwas aenderte sich),
+ * empty (Meldung ohne Eintraege), userdata (Spielstand). Zurueck: an wie viele Verbindungen.
+ */
+function wsPush(kind) {
+  const anyMovie = [...items.values()].find((i) => i.Type === 'Movie')?.Id ?? '';
+  const msg =
+    kind === 'userdata'
+      ? { MessageType: 'UserDataChanged', Data: { UserId: USER.Id, UserDataList: [{ ItemId: anyMovie, Played: true }] } }
+      : { MessageType: 'LibraryChanged', Data: { ItemsAdded: kind === 'library' ? [anyMovie] : [], ItemsRemoved: [], ItemsUpdated: kind === 'updated' ? [anyMovie] : [], FoldersAddedTo: [], FoldersRemovedFrom: [], CollectionFolders: [], IsEmpty: kind === 'empty' } };
+  const open = [...sockets].filter((e) => !e.socket.destroyed);
+  for (const e of open) wsSend(e, JSON.stringify(msg));
+  state.log.push({ at: 'socket:push', kind, sent: open.length });
+  return open.length;
 }
 
 /** Test-Steuerung des Kanals: ?send=<Text> (an alle), ?command=<Befehl> (Playstate an alle), ?keepalive=<s>, ?drop=1 (hart trennen), ?refuse=1|0. */
@@ -1690,14 +1757,16 @@ const server = http.createServer(async (req, res) => {
   // Sitzung der App (solange ihr Steuerkanal offen ist) und, fuer einen Administrator, alle Sitzungen der Verwaltung (auch fremde Konten).
   if (p === '/Sessions' && method === 'GET' && q.has('ControllableByUserId')) {
     state.log.push({ at: 'GET /Sessions', controllable: q.get('ControllableByUserId'), active: q.get('ActiveWithinSeconds') });
-    return send(res, 200, [...remoteSessions(), ...selfSessions(), ...(state.admin ? (state.adminData ??= freshAdminData()).sessions : [])]);
+    return send(res, 200, [...remoteSessions(), ...selfSessions({ controllable: true }), ...(state.admin ? (state.adminData ??= freshAdminData()).sessions : [])]);
   }
-  // Befehl an die eigene Sitzung der App: kommt ueber ihren Steuerkanal als Playstate-Nachricht an (wie Jellyfin)
+  // Befehl an die eigene Sitzung der App: kommt ueber ihre Verbindungen als Playstate-Nachricht an (wie Jellyfin an alle Verbindungen des Geraets; nur der
+  // Steuerkanal des Players fuehrt ihn aus)
   if ((m = /^\/Sessions\/(self\d+)\/Playing\/(Stop|Pause|Unpause|PlayPause|Seek)$/.exec(p)) && method === 'POST') {
     const entry = [...sockets].find((s) => s.id === m[1]);
     state.log.push({ at: 'SelfCommand', SessionId: m[1], Command: m[2], delivered: !!entry });
     if (!entry) return send(res, 404, { Message: 'Session not found' });
-    wsSend(entry, JSON.stringify({ MessageId: crypto.randomUUID().replace(/-/g, ''), Data: { Command: m[2], ControllingUserId: USER.Id }, MessageType: 'Playstate' }));
+    const text = JSON.stringify({ MessageId: crypto.randomUUID().replace(/-/g, ''), Data: { Command: m[2], ControllingUserId: USER.Id }, MessageType: 'Playstate' });
+    for (const s of sockets) if (s.deviceId === entry.deviceId) wsSend(s, text);
     return send(res, 204, '');
   }
   // Ohne Verwaltungsrechte nur die gestellten Sitzungen, mit Verwaltung wie bisher die Sitzungsliste der Verwaltung; der Stopp merkt sich die Stelle am
@@ -1763,7 +1832,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (await listPrelude(req, res)) return;
     if (state.delays.items) await new Promise((r) => setTimeout(r, state.delays.items));
-    const body = JSON.stringify(listItems(q));
+    const body = JSON.stringify(listItems(q), withImageRev);
     state.bytes.items += Buffer.byteLength(body);
     return send(res, 200, body);
   }
@@ -1785,6 +1854,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, list.map((i) => limitImages(decorate(i), q)));
   }
   if (p === '/UserItems/Resume' || /\/Items\/Resume$/.test(p)) {
+    state.resumeReads++; // jedes Laden der Startseite liest "Weiterschauen" (Live-Aktualisierung: wie oft nachgeladen wurde)
     if (await listPrelude(req, res)) return;
     const list = [...state.progress.entries()].filter(([id, v]) => v > 0 && !state.played.has(id)).map(([id]) => items.get(id)).filter(Boolean);
     return send(res, 200, { Items: list.map((i) => limitImages(decorate(i), q)), TotalRecordCount: list.length });

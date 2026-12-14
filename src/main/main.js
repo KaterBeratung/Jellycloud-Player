@@ -102,6 +102,22 @@ let pendingOpen = null;
 const channel = new RemoteChannel();
 channel.on('command', (command) => player?.remote(command));
 
+/**
+ * Live-Aktualisierung (Apple 116.12): dieselbe Verbindung ohne Steuerung, offen, solange die Hauptansicht zu sehen ist (die Oberflaeche meldet es ueber
+ * live:follow); bei jedem Wechsel der Verbindung (anderes Profil, andere Adresse, Abmeldung: backend onClient) neu. Meldungen des Servers gehen an die
+ * Oberflaeche, die entscheidet, wann sie nachlaedt (src/shared/live-refresh.js).
+ */
+const live = new RemoteChannel({ mediaControl: false });
+let liveWanted = false;
+live.on('change', (c) => {
+  if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('live:change', c);
+});
+function syncLive() {
+  const client = liveWanted ? backend?.client : null;
+  if (client) live.open(client);
+  else live.close();
+}
+
 const notifier = new SystemNotifier({
   create: (options) => new Notification(options),
   isSupported: () => Notification.isSupported(),
@@ -350,6 +366,8 @@ function createMainWindow() {
   }
   mainWin.on('closed', () => {
     mainWin = null;
+    liveWanted = false;
+    syncLive();
   });
 }
 
@@ -366,6 +384,14 @@ function showMain() {
 function registerIpc() {
   // Anmeldung, Jellyfin, Seerr und Einstellungen: alles steckt in src/shared/backend.js (dasselbe Modul benutzt die Web-/Handy-Fassung)
   ipcMain.handle('state:get', wrap(() => backend.publicState()));
+  ipcMain.handle(
+    'live:follow',
+    wrap((on) => {
+      liveWanted = on === true;
+      syncLive();
+      return liveWanted;
+    })
+  );
   ipcMain.handle('server:probe', wrap((url) => backend.probeServer(url)));
   ipcMain.handle('auth:login', wrap((p) => backend.login(p)));
   ipcMain.handle('auth:qc-start', wrap((url) => backend.quickConnectStart(url)));
@@ -600,7 +626,9 @@ async function startUp() {
     // Heimnetz-Pruefung: DNS des Rechners. Ein Name, der im Heimnetz auf eine private Adresse zeigt (".int", Split-DNS), gilt wie eine private Adresse
     resolveHost: (host) => dns.lookup(host, { all: true }).then((list) => list.map((a) => a.address)),
     // Zweite Adresse: waehrend einer Wiedergabe wechselt die Verbindung nicht (der Stream haengt an der Adresse, mit der er begann)
-    isPlaying: () => !!player?.active
+    isPlaying: () => !!player?.active,
+    // Live-Aktualisierung: neue Verbindung (Profil, Adresse, Abmeldung), neu verbinden
+    onClient: () => syncLive()
   });
   backend.buildSeerr();
   watchNetwork();

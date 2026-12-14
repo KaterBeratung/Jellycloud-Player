@@ -95,9 +95,10 @@ internal fun TvDetailTop(
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
     val backdropItem = backdropSource(shown, store)
-    val backdrop = remember(backdropItem.id) { artwork?.backdrop(backdropItem, 1920) }
+    // Folgen dem, was der Server zeigt (Apple 118.1, wie auf Handy und Tablet)
+    val backdrop = remember(backdropItem.id, backdropItem.face) { artwork?.backdrop(backdropItem, 1920) }
     // Bei einer Folge das Logo ihrer Serie (`Artwork.logo` nimmt das des Eintrags, der es traegt)
-    val logo = remember(shown.id) { artwork?.logo(shown, 700) }
+    val logo = remember(shown.id, shown.face) { artwork?.logo(shown, 700) }
     val target = rememberPlayTarget(shown, store)
     val play = remember { FocusRequester() }
     Box(modifier.fillMaxWidth().testTag("tvDetailHead")) {
@@ -291,7 +292,7 @@ internal fun TvEpisodeRow(e: BaseItem, modifier: Modifier = Modifier, retryFocus
     val artwork = LocalArtwork.current
     val play = LocalPlayItem.current
     val nav = LocalNavigator.current
-    val image = remember(e.id, e.imageTags, artwork) { artwork?.thumb(e, 400) }
+    val image = remember(e.id, e.face, artwork) { artwork?.thumb(e, 400) }
     val thumb = remember { MutableInteractionSource() }
     val info = remember { MutableInteractionSource() }
     val title = listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" ").ifEmpty { e.id }

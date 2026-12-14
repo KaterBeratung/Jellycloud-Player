@@ -273,7 +273,7 @@ private fun Hero(
 private fun HeroText(slide: HomeStore.Slide) {
     val artwork = LocalArtwork.current
     val item = slide.item
-    val logo = remember(item.id) { artwork?.logo(item, 700) }
+    val logo = remember(item.id, item.face) { artwork?.logo(item, 700) }
     val title = if (item.isEpisode) item.seriesName ?: item.name.orEmpty() else item.name.orEmpty()
     val shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), blurRadius = 10f)
     val text = TextStyle(fontSize = JcType.tvPoints(27f), lineHeight = JcType.tvPoints(34f), shadow = shadow)
@@ -427,12 +427,13 @@ private fun HeroBackdrop(slide: HomeStore.Slide?, dimmed: Boolean) {
             .background(theme.bg),
     ) {
         // Das neue Bild blendet ueber dem alten ein, das alte geht erst danach: dazwischen schiene sonst die Seitenfarbe durch
-        AnimatedContent(slide, Modifier.fillMaxSize(), contentKey = { it?.item?.id }, label = "heroImage",
+        // Auch ein getauschtes Bild desselben Titels (Apple 118.1, neues Tag nach dem Nachladen) blendet so ein
+        AnimatedContent(slide, Modifier.fillMaxSize(), contentKey = { s -> s?.item?.let { it.id to it.face } }, label = "heroImage",
             transitionSpec = {
                 (if (reduced) fadeIn(snap()) togetherWith fadeOut(snap()) else fadeIn(tween(550, easing = Motion.Ease)) togetherWith fadeOut(snap(550)))
                     .apply { targetContentZIndex = 1f }
             }) { s ->
-            val image = remember(s?.item?.id) { s?.let { artwork?.backdrop(it.item, 1920) } }
+            val image = remember(s?.item?.id, s?.item?.face) { s?.let { artwork?.backdrop(it.item, 1920) } }
             if (image != null) RemoteImage(image.url, Modifier.fillMaxSize(), blurHash = image.blurHash, bare = true) else Box(Modifier.fillMaxSize())
         }
         val shade = theme.bg

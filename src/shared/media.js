@@ -375,5 +375,17 @@
     fieldTitle: function (t, kind, among, lang) { return [trackName(t, kind, among, lang)].concat(trackDetails(t, lang).slice(0, 1)).join(' · '); }
   };
 
-  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, trackLabel: trackLabel, LANG_ALIASES: LANG_ALIASES };
+  /** Was Karten, Banner und Koepfe von einem Eintrag zeigen und der Server aendern kann, ohne dass Id oder Nutzerstand sich aendern (Apple 118.1, BaseItem.Face). */
+  var FACE_FIELDS = ['Name', 'ProductionYear', 'OfficialRating', 'CommunityRating', 'RunTimeTicks', 'IndexNumber', 'ParentIndexNumber', 'SeriesName', 'ChildCount', 'ImageTags', 'BackdropImageTags', 'SeriesPrimaryImageTag', 'ParentBackdropImageTags', 'ParentLogoImageTag', 'ParentThumbImageTag', 'SeriesThumbImageTag'];
+
+  /**
+   * Schluessel des Gezeigten (Apple 118.1): gleich, solange ein Eintrag gleich aussieht. Die Bild-Tags stehen in den Adressen der Bilder: ein neues Tag ist
+   * ein neues Bild, und wer nur den Spielstand uebernimmt, zeigt nach dem Nachladen weiter das alte. Neue Felder, die eine Karte zeigt, gehoeren hinein.
+   */
+  function faceKey(item) {
+    if (!item) return '';
+    return JSON.stringify(FACE_FIELDS.map(function (k) { return item[k] === undefined ? null : item[k]; }));
+  }
+
+  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, trackLabel: trackLabel, faceKey: faceKey, FACE_FIELDS: FACE_FIELDS, LANG_ALIASES: LANG_ALIASES };
 });

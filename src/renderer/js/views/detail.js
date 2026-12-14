@@ -2,7 +2,7 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
 import { state, updateSettings } from '../state.js';
-import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, toast, closeMenu } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, closeMenu } from '../ui.js';
 import { mediaTagRow } from '../tags.js';
 import { richText, looksLikeHtml } from '../rich-text.js';
 import { setAmbient } from '../ambient.js';
@@ -615,11 +615,29 @@ export function detailView({ id, query }) {
      * Server, dann Gesehen, Tags, Angaben, "Abspielen" und die Folgen der gezeigten Staffel, ohne die Seite neu aufzubauen (der Trailer laeuft weiter).
      * Waehrend eine Aenderung hier noch gespeichert wird, gilt der gezeigte Stand.
      */
+    /**
+     * Der Server zeigt den Titel anders (Apple 118.1: getauschtes Bild oder Logo, neuer Name, andere Angaben): Hintergrund, Logo bzw. Titel und Angabenzeile
+     * an ihrem Platz, das neue Bild blendet ueber dem alten ein (swapImage). Bis 1.2.85 blieb der Kopf beim stillen Nachladen, wie er war.
+     */
+    const repaintFace = (fresh) => {
+      for (const k of Media.FACE_FIELDS) item[k] = fresh[k];
+      const img = backdropOf(item, 1920);
+      const old = [...bd.querySelectorAll(':scope > .detail-bd-img')].at(-1);
+      if (old) swapImage(old, lazyImage(img, { cls: 'detail-bd-img', eager: true }));
+      setAmbient(el, img?.hash ?? posterOf(item, 560)?.hash);
+      info.querySelector(':scope > :is(.detail-logo, .detail-title)')?.replaceWith(isEpisode ? h('h1', { class: 'detail-title episode' }, item.Name) : logoTitle(item));
+      const link = isEpisode ? info.querySelector(':scope > .detail-series-link') : null;
+      const nextLink = link ? seriesLink(item) : null;
+      if (link && nextLink) link.replaceWith(nextLink);
+      paintMeta();
+    };
+
     let stateSeq = 0;
     const refreshState = async () => {
       const mine = ++stateSeq;
       const [fresh, next] = await Promise.all([api.getItem(item.Id).catch(() => null), isSeries ? api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => undefined) : undefined]);
       if (destroyed || mine !== stateSeq) return;
+      if (fresh && Media.faceKey(fresh) !== Media.faceKey(item)) repaintFace(fresh);
       if (fresh && !saving.played && !saving.favorite) item.UserData = fresh.UserData;
       if (isSeries && next !== undefined) nextUp = next;
       if (isSeries && nextUp) target = nextUp;

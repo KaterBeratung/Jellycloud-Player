@@ -1,6 +1,7 @@
 package dev.jellycloud.player.playback;
 
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -25,11 +26,25 @@ import org.json.JSONObject;
  *   - ForceKeepAlive: Lebenszeichen in der halben Frist (mindestens 10 s angenommen). Abbruch: neu nach 5 s, bei wiederholtem Scheitern nach 10, 20, 40, dann
  *     alle 60 s; stand eine Verbindung, beginnt die Folge von vorn.
  *   - Nur Stop, Pause, Unpause, PlayPause gehen an den Player; alles andere und Unlesbares wird uebergangen.
- * Alle Zustaende werden auf dem Hauptfaden geaendert. Inhalte und Zugangsdaten erscheinen nie im Protokoll.
+ * Zustand, Lebenszeichen und neue Versuche laufen auf einem eigenen Faden (`jc-remote-channel`), nicht auf dem Hauptfaden; nur die Meldungen an den
+ * Zuhoerer (onCommand, onChange) kommen auf dem Hauptfaden an. Bis 1.2.85 lief alles auf dem Hauptfaden: das Lebenszeichen alle 30 s und bei fehlendem
+ * Server die Versuche alle 60 s planten sich dort fuer die ganze Sitzung neu (seit der Live-Aktualisierung solange die App zu sehen ist); die
+ * Oberflaechen-Tests wurden damit nie ruhig. Inhalte und Zugangsdaten erscheinen nie im Protokoll.
+ *
+ * Seit 1.2.86 (Apple 116.12) gibt es denselben Baustein ein zweites Mal ohne Steuerung (mediaControl false, AppModel der App): er hoert nur zu, solange
+ * die App zu sehen ist, und meldet Aenderungen der Mediathek und des Spielstands (Listener.onChange, Regeln in core/LiveRefresh.kt). Er meldet dem Server
+ * keine Steuerung an und nimmt sie beim Schliessen auch nicht zurueck: sonst waere die Sitzung ausserhalb des Players steuerbar, oder das Schliessen
+ * naehme dem laufenden Player die Steuerung.
  */
-final class RemoteChannel {
-    interface Listener {
+public final class RemoteChannel {
+    public interface Listener {
         void onCommand(String command);
+
+        /**
+         * Der Server meldet eine Aenderung: library true = die Mediathek (added: es kam etwas dazu), false = Spielstand, Gesehen oder Favorit. Meldungen
+         * ohne Eintraege (nur Ordner) kommen nicht an.
+         */
+        default void onChange(boolean library, boolean added) {}
     }
 
     private static final long[] RETRY_MS = { 5_000L, 10_000L, 20_000L, 40_000L, 60_000L };
@@ -45,9 +60,23 @@ final class RemoteChannel {
     private final String base;
     private final String auth;
     private final String deviceId;
+    private final boolean mediaControl;
     private final Listener listener;
+    /** Meldungen an den Zuhoerer. */
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Zustand und Zeitgeber aller Kanaele: ein Faden fuer alle, er lebt mit dem Prozess. */
+    private final Handler worker = new Handler(WORKER.getLooper());
+    private static final HandlerThread WORKER = startWorker();
 
+    private static HandlerThread startWorker() {
+        HandlerThread t = new HandlerThread("jc-remote-channel");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
+    /** Gewuenscht (zwischen open und close), vom Aufrufer gesetzt; `open` folgt ihm auf dem Faden des Kanals. */
+    private volatile boolean wanted;
     private boolean open;
     private int generation;
     private int failures;
@@ -56,33 +85,57 @@ final class RemoteChannel {
     private Runnable retry;
 
     RemoteChannel(String base, String auth, String deviceId, Listener listener) {
+        this(base, auth, deviceId, true, listener);
+    }
+
+    /** mediaControl: meldet die Sitzung als steuerbar an (der Kanal des Players); false: hoert nur zu (Live-Aktualisierung der App). */
+    public RemoteChannel(String base, String auth, String deviceId, boolean mediaControl, Listener listener) {
         this.base = base == null ? "" : base.replaceAll("/+$", "");
         this.auth = auth == null ? "" : auth;
         this.deviceId = deviceId == null ? "" : deviceId;
+        this.mediaControl = mediaControl;
         this.listener = listener;
     }
 
-    /** Oeffnet den Kanal (Steuerung anmelden, dann verbinden). Ohne Server oder Anmeldung geschieht nichts. */
-    void open() {
-        if (open || !base.matches("(?i)^https?://.+") || !auth.contains("Token=")) return;
+    /** Oeffnet den Kanal (Steuerung anmelden, dann verbinden). Ohne Server oder Anmeldung geschieht nichts. Von jedem Faden. */
+    public void open() {
+        if (wanted || !base.matches("(?i)^https?://.+") || !auth.contains("Token=")) return;
+        wanted = true;
+        worker.post(this::start);
+    }
+
+    /** Schliesst den Kanal und meldet die Steuerung ab (nur der Kanal des Players hatte sie angemeldet). Von jedem Faden. */
+    public void close() {
+        if (!wanted) return;
+        wanted = false;
+        worker.post(this::stop);
+    }
+
+    /** Ist der Kanal gewuenscht (zwischen open und close)? */
+    public boolean isOpen() {
+        return wanted;
+    }
+
+    private void start() {
+        if (open) return;
         open = true;
         final int mine = ++generation;
         failures = 0;
-        postCapabilities(true, () -> main.post(() -> connect(mine)));
+        if (mediaControl) postCapabilities(true, () -> worker.post(() -> connect(mine)));
+        else connect(mine);
     }
 
-    /** Schliesst den Kanal und meldet die Steuerung ab. */
-    void close() {
+    private void stop() {
         if (!open) return;
         open = false;
         generation++;
-        if (retry != null) main.removeCallbacks(retry);
+        if (retry != null) worker.removeCallbacks(retry);
         retry = null;
         stopPulse();
         WebSocket s = socket;
         socket = null;
         if (s != null) s.close(1000, null);
-        postCapabilities(false, null);
+        if (mediaControl) postCapabilities(false, null);
     }
 
     private void connect(int mine) {
@@ -99,14 +152,14 @@ final class RemoteChannel {
         self[0] = HTTP.newWebSocket(request, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket ws, Response response) {
-                main.post(() -> {
+                worker.post(() -> {
                     if (current(mine, ws)) heard[0] = true;
                 });
             }
 
             @Override
             public void onMessage(WebSocket ws, String text) {
-                main.post(() -> {
+                worker.post(() -> {
                     if (!current(mine, ws)) return;
                     heard[0] = true;
                     handle(ws, text);
@@ -120,12 +173,12 @@ final class RemoteChannel {
 
             @Override
             public void onClosed(WebSocket ws, int code, String reason) {
-                main.post(() -> ended(mine, ws, heard[0]));
+                worker.post(() -> ended(mine, ws, heard[0]));
             }
 
             @Override
             public void onFailure(WebSocket ws, Throwable t, Response response) {
-                main.post(() -> ended(mine, ws, heard[0]));
+                worker.post(() -> ended(mine, ws, heard[0]));
             }
         });
         socket = self[0];
@@ -141,10 +194,10 @@ final class RemoteChannel {
         stopPulse();
         failures = connected ? 0 : failures + 1;
         retry = () -> connect(mine);
-        main.postDelayed(retry, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+        worker.postDelayed(retry, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
     }
 
-    /** Eine Nachricht des Servers: Befehle an den Player, Lebenszeichen auf Verlangen, alles andere uebergehen. */
+    /** Eine Nachricht des Servers: Befehle an den Player, Lebenszeichen auf Verlangen, Aenderungen an den Zuhoerer, alles andere uebergehen. */
     private void handle(WebSocket ws, String text) {
         try {
             JSONObject o = new JSONObject(text);
@@ -152,13 +205,33 @@ final class RemoteChannel {
             if ("Playstate".equals(type)) {
                 JSONObject data = o.optJSONObject("Data");
                 String c = data == null ? "" : data.optString("Command", "");
-                if ("Stop".equals(c) || "Pause".equals(c) || "Unpause".equals(c) || "PlayPause".equals(c)) listener.onCommand(c);
+                if ("Stop".equals(c) || "Pause".equals(c) || "Unpause".equals(c) || "PlayPause".equals(c)) deliver(() -> listener.onCommand(c));
             } else if ("ForceKeepAlive".equals(type)) {
                 startPulse(ws, Math.max(10, o.optInt("Data", 60)));
+            } else if ("LibraryChanged".equals(type)) {
+                // Jellyfin nennt, was dazukam, wegfiel und sich aenderte; leere Meldungen (nur Ordner) gibt es auch: sie aendern nichts
+                JSONObject data = o.optJSONObject("Data");
+                int added = count(data, "ItemsAdded");
+                final boolean more = added > 0;
+                if (added + count(data, "ItemsRemoved") + count(data, "ItemsUpdated") > 0) deliver(() -> listener.onChange(true, more));
+            } else if ("UserDataChanged".equals(type)) {
+                deliver(() -> listener.onChange(false, false));
             }
         } catch (Exception ignored) {
             // unlesbar: uebergehen
         }
+    }
+
+    /** An den Zuhoerer auf dem Hauptfaden; nach close nichts mehr (eine Meldung kann zwischen Empfang und Zustellung geschlossen worden sein). */
+    private void deliver(Runnable r) {
+        main.post(() -> {
+            if (wanted) r.run();
+        });
+    }
+
+    private static int count(JSONObject data, String key) {
+        org.json.JSONArray a = data == null ? null : data.optJSONArray(key);
+        return a == null ? 0 : a.length();
     }
 
     /** Lebenszeichen in der halben Frist des Servers, sofort das erste. */
@@ -170,14 +243,14 @@ final class RemoteChannel {
             public void run() {
                 if (socket != ws || !open) return;
                 ws.send("{\"MessageType\":\"KeepAlive\"}");
-                main.postDelayed(this, every);
+                worker.postDelayed(this, every);
             }
         };
         pulse.run();
     }
 
     private void stopPulse() {
-        if (pulse != null) main.removeCallbacks(pulse);
+        if (pulse != null) worker.removeCallbacks(pulse);
         pulse = null;
     }
 

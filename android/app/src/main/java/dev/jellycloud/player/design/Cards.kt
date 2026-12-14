@@ -126,11 +126,12 @@ fun PosterCard(
 @Composable
 fun PosterCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLayout.current.posterWidth, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)?) {
     val artwork = LocalArtwork.current
-    val image = remember(item.id, item.imageTags, artwork) { artwork?.poster(item, maxWidth = 400) }
+    // Bild und Tags folgen dem, was der Server zeigt (BaseItem.face, Apple 118.1): ein getauschtes Plakat erscheint nach dem Nachladen
+    val image = remember(item.id, item.face, artwork) { artwork?.poster(item, maxWidth = 400) }
     PosterCard(
         title = item.cardTitle,
         subtitle = if (item.isEpisode) Format.episodeLabel(item) else item.productionYear?.toString(),
-        image = image, modifier = modifier, width = width, tags = remember(item.id) { MediaTags.cardTags(item) },
+        image = image, modifier = modifier, width = width, tags = remember(item.id, item.face) { MediaTags.cardTags(item) },
         placeholderTitle = if (item.isEpisode) item.seriesName else item.name,
         mark = { PlayedMark(item) }, onLongClick = onLongClick, onClick = onClick,
     )
@@ -140,7 +141,7 @@ fun PosterCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalL
 @Composable
 fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLayout.current.landscapeWidth, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)?) {
     val artwork = LocalArtwork.current
-    val image = remember(item.id, item.imageTags, artwork) { artwork?.thumb(item, maxWidth = 640) }
+    val image = remember(item.id, item.face, artwork) { artwork?.thumb(item, maxWidth = 640) }
     val interaction = remember { MutableInteractionSource() }
     Column(modifier.width(width).cardClick(interaction, item.cardTitle, onClick, onLongClick), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardImage(image, width, width * 9f / 16f, if (item.isEpisode) item.seriesName else item.name, Modifier.cardPress(interaction)) {
@@ -148,7 +149,7 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
             if (percent != null && percent > 0 && percent < 100) {
                 ProgressBar((percent / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
             }
-            MediaTagRow(remember(item.id) { MediaTags.cardTags(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
+            MediaTagRow(remember(item.id, item.face) { MediaTags.cardTags(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
         }
         CardText(item.cardTitle, if (item.isEpisode) Format.episodeLabel(item) else item.productionYear?.toString())

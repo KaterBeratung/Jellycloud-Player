@@ -32,6 +32,7 @@ import { installNotices, notices, readNotices, noticesReady, setSystemOpener } f
 import { nowPlayingButton } from './now-playing.js';
 import { contentChanged, itemStateChanged } from './actions.js';
 import { installPendingBadge } from './pending-requests.js';
+import { followServerChanges } from './live-updates.js';
 import { notificationsView } from './views/notifications.js';
 import { openSeerrTitle } from './seerr-open.js';
 
@@ -300,12 +301,15 @@ function buildShell() {
   document.addEventListener('notices-changed', paintNotice);
   const resizeObserver = new ResizeObserver(() => place(links.find((a) => a.classList.contains('on'))));
   resizeObserver.observe(nav);
+  // Live-Aktualisierung (Apple 116.12, live-updates.js): erst nach dem Abbau des vorigen Rahmens, dessen Ende die Verbindung sonst gleich wieder schloesse
+  const live = followServerChanges({ onAdded: () => pendingBadge.refresh() });
   shellCleanup = () => {
     document.removeEventListener('route', onRoute);
     document.removeEventListener('notices-changed', paintNotice);
     resizeObserver.disconnect();
     nowPlaying.destroy();
     pendingBadge.destroy();
+    live.stop();
   };
 
   paintUpdateDot = () => {

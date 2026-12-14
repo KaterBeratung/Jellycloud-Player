@@ -75,7 +75,7 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
     val m = remember(layout.posterWidth) { Rankings.metrics(layout.posterWidth.value.toInt()) }
-    val image = remember(item.id, item.imageTags, artwork) { artwork?.poster(item, maxWidth = 400) }
+    val image = remember(item.id, item.face, artwork) { artwork?.poster(item, maxWidth = 400) }
     val interaction = remember { MutableInteractionSource() }
     val numeralW = m.numeralWidth(rank).dp
     val posterW = m.posterW.dp

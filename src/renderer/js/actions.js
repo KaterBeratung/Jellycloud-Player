@@ -93,6 +93,7 @@ export async function playSeries(item) {
  * related: Eintraege, deren Stand sich mit geaendert hat (nach einer Folge die Serie: Fortschritt, ungesehene Folgen, "Fortsetzen" ihrer Seite).
  */
 export function itemStateChanged(id, related = []) {
+  reloadedAt = Date.now();
   const others = related.filter((r) => r && r !== id);
   const plain = [];
   for (const view of liveViews()) {
@@ -107,8 +108,13 @@ export function itemStateChanged(id, related = []) {
  * Platz (kein Sprung an den Anfang, keine Platzhalter). Startseite, Detailseite und Mediathek; die uebrigen bleiben, bis man sie wieder oeffnet.
  */
 export function contentChanged() {
+  reloadedAt = Date.now();
   for (const view of liveViews()) if (typeof view.refreshContent === 'function') view.refreshContent();
 }
+
+let reloadedAt = null;
+/** Wann die Seiten zuletzt den Stand des Servers nachgeladen haben (ms; null: noch nie): Mindestabstand der Live-Aktualisierung (live-refresh.js). */
+export const lastContentReload = () => reloadedAt;
 
 // ---------- Kontextmenue einer Karte ----------
 

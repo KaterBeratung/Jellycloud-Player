@@ -18,6 +18,11 @@ import dev.jellycloud.player.core.PlaybackLog
 import java.io.File
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.LiveRefresh
+import dev.jellycloud.player.core.ServerChange
+import dev.jellycloud.player.playback.RemoteChannel
+import android.os.SystemClock
+import kotlinx.coroutines.awaitCancellation
 import dev.jellycloud.player.core.NotificationCenter
 import dev.jellycloud.player.core.NotificationFiles
 import dev.jellycloud.player.core.Notifications
@@ -261,6 +266,13 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
         viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
+        // Live-Aktualisierung (Apple 116.12): solange angemeldet und die App zu sehen ist, eine Verbindung zum Server, die nur zuhoert; bei jedem Wechsel
+        // der Verbindung (anderes Profil, andere Adresse) neu, im Hintergrund und nach der Abmeldung zu
+        viewModelScope.launch {
+            combine(_client, phase, AppVisibility.visible) { c, p, visible -> c?.takeIf { p == Phase.SIGNED_IN && visible && it.token != null } }
+                .distinctUntilChanged { a, b -> a === b }
+                .collectLatest { c -> if (c != null) followServerChanges(c) }
+        }
         // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen); ebenso "Weiterschauen" am App-Symbol
         viewModelScope.launch {
             account.distinctUntilChangedBy { it?.id }.collect {
@@ -347,7 +359,72 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
-    fun refreshAll() { _refresh.value++ }
+    fun refreshAll() {
+        contentReloadedAt = SystemClock.uptimeMillis()
+        _refresh.value++
+    }
+
+    // ---------- Live-Aktualisierung (Apple 116.12) ----------
+
+    /** Wann die Inhalte zuletzt nachgeladen wurden (Uhr der Zeitgeber): Mindestabstand der Live-Aktualisierung (`LiveRefresh`). */
+    private var contentReloadedAt: Long? = null
+    private var liveReload: Job? = null
+    private var liveReloadDue: Long? = null
+    private var liveReloadAdded = false
+    /** Ist ein Nachladen auf eine Meldung des Servers geplant? (fuer Tests) */
+    internal val liveReloadPending: Boolean get() = liveReload?.isActive == true
+    /** Wann das geplante Nachladen faellig ist (Uhr der Zeitgeber; fuer Tests: ob eine Meldung angekommen ist und es vorgezogen hat). */
+    internal val liveReloadDueAt: Long? get() = liveReloadDue
+
+    /**
+     * Haelt die Verbindung ohne Steuerung zum Server offen (`RemoteChannel`, wie der Kanal des Players, aber nur zuhoerend) und laedt die offenen Seiten
+     * nach, wenn er eine Aenderung meldet. Laeuft, bis die Aufgabe endet (Hintergrund, anderes Profil, andere Adresse, Abmeldung); dann schliesst die
+     * Verbindung und ein geplantes Nachladen verfaellt.
+     */
+    private suspend fun followServerChanges(c: JellyfinClient) {
+        val channel = RemoteChannel(c.baseUrl, c.authHeader, c.deviceId, false, object : RemoteChannel.Listener {
+            override fun onCommand(command: String) = Unit
+            override fun onChange(library: Boolean, added: Boolean) = serverChanged(if (library) ServerChange.Library(added) else ServerChange.UserData)
+        })
+        channel.open()
+        try {
+            awaitCancellation()
+        } finally {
+            channel.close()
+            liveReload?.cancel()
+            liveReload = null
+            liveReloadDue = null
+            liveReloadAdded = false
+        }
+    }
+
+    /**
+     * Eine Meldung des Servers (auf dem Hauptfaden): plant ein Nachladen (`LiveRefresh`). Mehrere Meldungen in der Wartezeit ergeben ein Nachladen; eine
+     * Meldung, die frueher nachladen darf als das schon geplante, zieht es vor. Unter dem Player und im Hintergrund nicht: das Schliessen des Players und
+     * die Rueckkehr laden ohnehin neu. Kam etwas dazu, gleichen auch Mitteilungen und wartende Anfragen ab (eine Anfrage kann erfuellt sein).
+     */
+    private fun serverChanged(change: ServerChange) {
+        val now = SystemClock.uptimeMillis()
+        val due = now + LiveRefresh.delayMs(change, contentReloadedAt?.let { now - it })
+        if (change is ServerChange.Library && change.added) liveReloadAdded = true
+        val planned = liveReloadDue
+        if (liveReload?.isActive == true && planned != null && planned <= due) return
+        liveReload?.cancel()
+        liveReloadDue = due
+        liveReload = viewModelScope.launch {
+            delay(due - now)
+            val added = liveReloadAdded
+            liveReload = null
+            liveReloadDue = null
+            liveReloadAdded = false
+            if (phase.value != Phase.SIGNED_IN || !LiveRefresh.reloads(PlaybackHost.isActive, AppVisibility.visible.value)) return@launch
+            refreshAll()
+            if (added) {
+                syncNotifications()
+                seerr.refreshPending()
+            }
+        }
+    }
     fun clearError() { _error.value = null; _loginProblem.value = null }
     fun dismissProfileLimitNotice() { _profileLimitNotice.value = false }
 

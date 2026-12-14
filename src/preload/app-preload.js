@@ -129,6 +129,14 @@ contextBridge.exposeInMainWorld('jc', {
     ipcRenderer.on('player:closed', h);
     return () => ipcRenderer.removeListener('player:closed', h);
   },
+  // Live-Aktualisierung (Apple 116.12): die Verbindung zum Server offen halten, solange die Hauptansicht zu sehen ist; seine Meldungen kommen als
+  // { change: 'library'|'userData', added } (src/renderer/js/live-updates.js)
+  liveFollow: (on) => call('live:follow', on === true),
+  onServerChange: (cb) => {
+    const h = (_e, c) => cb(c);
+    ipcRenderer.on('live:change', h);
+    return () => ipcRenderer.removeListener('live:change', h);
+  },
   // Das Netz des Rechners hat gewechselt (nur mit zweiter Adresse gemeldet): die Oberflaeche prueft die Verbindung
   onNetworkChanged: (cb) => {
     const h = () => cb();

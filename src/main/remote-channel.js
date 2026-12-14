@@ -11,6 +11,11 @@
  *   beginnt die Folge von vorn.
  * - Nur Stop, Pause, Unpause, PlayPause (Ereignis "command"); alles andere und Unlesbares wird uebergangen.
  * Grenzen: kein Proxy des Systems und keine Ausnahme fuer selbst signierte Zertifikate (dann bleibt die Sitzung nicht steuerbar und wird nirgends angeboten).
+ *
+ * Seit 1.2.86 (Apple 116.12) gibt es denselben Baustein ein zweites Mal ohne Steuerung (mediaControl: false): er hoert nur zu, solange das Fenster
+ * zu sehen ist, und meldet Aenderungen der Mediathek und des Spielstands (Ereignis "change", src/shared/live-refresh.js). Er meldet dem Server keine
+ * Steuerung an und nimmt sie beim Schliessen auch nicht zurueck: sonst waere die Sitzung ausserhalb des Players steuerbar, oder das Schliessen naehme
+ * dem laufenden Player die Steuerung.
  */
 const { EventEmitter } = require('node:events');
 const Rules = require('../shared/remote-channel');
@@ -21,9 +26,11 @@ class RemoteChannel extends EventEmitter {
    * @param {(url:string, init:{headers:object}) => WebSocket} [o.connect] neue Verbindung (Standard: der eingebaute WebSocket)
    * @param {(failures:number) => number} [o.retryDelay] Wartezeit vor dem naechsten Versuch in ms (Tests kuerzer)
    * @param {number} [o.keepAliveScale] Faktor auf die Frist der Lebenszeichen (Tests kuerzer)
+   * @param {boolean} [o.mediaControl] meldet die Sitzung als steuerbar an (der Kanal des Players); false: hoert nur zu (Live-Aktualisierung)
    */
-  constructor({ connect = (url, init) => new WebSocket(url, init), retryDelay = Rules.retryDelay, keepAliveScale = 1 } = {}) {
+  constructor({ connect = (url, init) => new WebSocket(url, init), retryDelay = Rules.retryDelay, keepAliveScale = 1, mediaControl = true } = {}) {
     super();
+    this.mediaControl = mediaControl;
     this.connect = connect;
     this.retryDelay = retryDelay;
     this.keepAliveScale = keepAliveScale;
@@ -48,14 +55,14 @@ class RemoteChannel extends EventEmitter {
     const mine = ++this.generation;
     this.client = client;
     this.failures = 0;
-    Promise.resolve(client.postCapabilities({ mediaControl: true }))
+    Promise.resolve(this.mediaControl ? client.postCapabilities({ mediaControl: true }) : null)
       .catch(() => null)
       .then(() => {
         if (mine === this.generation) this._connect(mine);
       });
   }
 
-  /** Schliesst den Kanal und meldet die Steuerung ab. */
+  /** Schliesst den Kanal und meldet die Steuerung ab (nur der Kanal des Players hatte sie angemeldet). */
   close() {
     const client = this.client;
     this.generation++;
@@ -72,7 +79,7 @@ class RemoteChannel extends EventEmitter {
         /* schon zu */
       }
     }
-    if (client) Promise.resolve(client.postCapabilities({ mediaControl: false })).catch(() => null);
+    if (client && this.mediaControl) Promise.resolve(client.postCapabilities({ mediaControl: false })).catch(() => null);
   }
 
   _connect(mine) {
@@ -95,6 +102,7 @@ class RemoteChannel extends EventEmitter {
       const m = Rules.parse(e.data);
       if (m.type === 'keepAlive') this._startPulse(s, m.seconds);
       else if (m.type === 'command') this.emit('command', m.command);
+      else if (m.type === 'change') this.emit('change', { change: m.change, added: !!m.added });
     });
     s.addEventListener('open', () => {
       if (current()) heard = true; // die Verbindung steht (manche Server schicken erst spaeter etwas)

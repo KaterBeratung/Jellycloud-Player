@@ -32,6 +32,22 @@ export function lazyImage(img, { alt = '', cls = '', fit = 'cover', eager = fals
   return box;
 }
 
+/**
+ * Ein getauschtes Bild an seinem Platz (Apple 118.1: der Server hat ein neues Plakat oder Hintergrundbild): `next` (ein lazyImage an derselben Stelle,
+ * absolut wie `old`) blendet ueber dem alten ein, erst dann geht das alte. Ohne Bild oder ohne altes wird nur ersetzt. Der Platzhalter des neuen laege
+ * sonst kurz ueber dem alten Bild (Aufblitzen).
+ */
+export function swapImage(old, next) {
+  const img = next.querySelector('img');
+  if (!old?.isConnected || !img) return old?.replaceWith(next);
+  next.style.backgroundImage = '';
+  next.style.animation = 'none'; // kein Einstieg wie beim ersten Aufbau (Hintergrund der Detailseite: Zoom), nur das Einblenden des Bildes
+  old.after(next);
+  const drop = () => old.remove();
+  img.addEventListener('load', () => setTimeout(drop, 700), { once: true }); // nach dem Einblenden (--t-slow)
+  img.addEventListener('error', drop, { once: true });
+}
+
 /** Bis zu zwei Initialen aus einem Namen ("Antonio González Guerrero" -> "AG"). */
 export function initialsOf(name) {
   const parts = String(name ?? '').trim().split(/\s+/).filter(Boolean);
