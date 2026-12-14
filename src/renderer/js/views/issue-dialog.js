@@ -52,7 +52,8 @@ function describe(item, target) {
 
 /**
  * Fenster "Problem melden": Art des Problems waehlen (Video, Audio, Untertitel, Sonstiges), optional einen Kommentar schreiben, an Seerr senden.
- * Fehler (kein Recht, Titel Seerr unbekannt, Seerr nicht erreichbar) erscheinen im Fenster, es bleibt offen und der Text geht nicht verloren.
+ * Gesendet: das Fenster schliesst, "Gemeldet. Danke!" mit Haken als Hinweis (Apple 119.10). Fehler (kein Recht, Titel Seerr unbekannt, Seerr nicht
+ * erreichbar) stehen oben im Fenster (Apple 119.10), es bleibt offen und der Text geht nicht verloren.
  */
 export async function openIssueDialog(item) {
   let target;
@@ -84,10 +85,10 @@ export async function openIssueDialog(item) {
   const body = h(
     'div',
     { class: 'mdl-form issue-form' },
+    err,
     h('p', { class: 'mdl-hint' }, t('issue.intro')),
     h('div', { class: 'issue-types', role: 'radiogroup', 'aria-label': t('issue.title') }, chips),
-    h('label', { class: 'mdl-field' }, h('span', null, t('issue.comment')), comment),
-    err
+    h('label', { class: 'mdl-field' }, h('span', null, t('issue.comment')), comment)
   );
   const modal = openModal({
     title: `${t('issue.title')}: ${describe(item, target)}`,
@@ -113,7 +114,7 @@ export async function openIssueDialog(item) {
           try {
             await window.jc.seerrIssue({ ...target, issueType: chosen, message: comment.value.trim(), fallbackMessage: t('issue.fallback', { type: typeLabel }) });
             close();
-            toast(t('issue.sent'));
+            toast(t('issue.sent'), { symbol: 'check', type: 'ok' });
           } catch (e) {
             const message = e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : e.message;
             // Hat man das Fenster inzwischen geschlossen, wuerde der Fehler im unsichtbaren Fenster stehen: dann als Hinweis zeigen

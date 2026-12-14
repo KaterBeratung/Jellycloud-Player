@@ -13,14 +13,35 @@ const PAGE = 60;
 const DISCOVER = 'discover'; // Eintrag "Entdecken" in der Wahl der Bibliothek (Kennungen von Bibliotheken sind 32 Hex-Zeichen)
 const LF = window.JCLibraryFilter; // Buchstabenfilter, Auswahl und ihr Gedaechtnis (src/shared/library-filter.js)
 
+/**
+ * Sortierungen mit ihrer Grundrichtung und ihrem Symbol (Apple 121.10, FilterMenuSymbol). Die Stelle in der Liste wird gemerkt: neue nur hinten
+ * anfuegen. fixed: ohne Richtung (Zufall), ein zweites Waehlen aendert nichts.
+ */
 const SORTS = [
-  { id: 'SortName', order: 'Ascending', key: 'sort.name' },
-  { id: 'DateCreated', order: 'Descending', key: 'sort.added' },
-  { id: 'PremiereDate', order: 'Descending', key: 'sort.release' },
-  { id: 'CommunityRating', order: 'Descending', key: 'sort.rating' },
-  { id: 'Runtime', order: 'Ascending', key: 'sort.runtime' },
-  { id: 'Random', order: 'Ascending', key: 'sort.random' }
+  { id: 'SortName', order: 'Ascending', key: 'sort.name', icon: 'textformat' },
+  { id: 'DateCreated', order: 'Descending', key: 'sort.added', icon: 'calendar-plus' },
+  { id: 'PremiereDate', order: 'Descending', key: 'sort.release', icon: 'calendar' },
+  { id: 'CommunityRating', order: 'Descending', key: 'sort.rating', icon: 'star' },
+  { id: 'Runtime', order: 'Ascending', key: 'sort.runtime', icon: 'clock' },
+  { id: 'Random', order: 'Ascending', key: 'sort.random', icon: 'shuffle', fixed: true }
 ];
+
+/** Richtung einer Auswahl: die der Sortierung, umgekehrt, solange "reversed" gilt (zweites Waehlen derselben Sortierung, Apple 121.10). */
+function sortOrder(prefs) {
+  const sort = SORTS[prefs.sort] ?? SORTS[0];
+  if (!prefs.reversed || sort.fixed) return sort.order;
+  return sort.order === 'Ascending' ? 'Descending' : 'Ascending';
+}
+
+/** Name einer Sortierung, die gewaehlte mit ihrer Richtung ("Jahr ↓", wie Apple). */
+function sortLabel(i, prefs) {
+  const sort = SORTS[i];
+  if (i !== prefs.sort || sort.fixed) return t(sort.key);
+  return `${t(sort.key)} ${sortOrder(prefs) === 'Descending' ? '↓' : '↑'}`;
+}
+
+/** Symbol einer Bibliothek nach ihrer Art (Apple FilterMenuSymbol.library). */
+const libraryIcon = (v) => ({ movies: 'film', tvshows: 'tv', boxsets: 'film-stack' })[v.CollectionType] ?? 'folder';
 
 function queryFor(parent) {
   switch (parent.CollectionType) {
@@ -45,7 +66,7 @@ function listQuery(id, base, prefs) {
     parentId: id,
     ...base,
     sortBy: sort.id === 'SortName' ? 'SortName' : `${sort.id},SortName`,
-    sortOrder: sort.order,
+    sortOrder: sortOrder(prefs),
     filters: prefs.filter === 'unwatched' ? 'IsUnplayed' : prefs.filter === 'favorites' ? 'IsFavorite' : undefined,
     genres: prefs.genre || undefined
   };
@@ -278,21 +299,27 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
 
   function buildControls() {
     controls.replaceChildren();
-    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${t(SORTS[prefs.sort].key)}`), icon('chevron-down', 14));
+    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${sortLabel(prefs.sort, prefs)}`), icon('chevron-down', 14));
     sortBtn.addEventListener('click', () =>
       openMenu(
         sortBtn,
-        SORTS.map((s, i) => ({ id: i, label: t(s.key), selected: i === prefs.sort })),
+        SORTS.map((s, i) => ({ id: i, label: sortLabel(i, prefs), icon: s.icon, selected: i === prefs.sort })),
         {
           onPick: (e) => {
-            if (e.id === prefs.sort) return; // dieselbe Wahl: das Raster bleibt, wie es ist
-            prefs.sort = e.id;
+            // Dieselbe Sortierung noch einmal kehrt die Richtung um (Apple 121.10); beim Zufall bleibt das Raster, wie es ist
+            if (e.id === prefs.sort) {
+              if (SORTS[e.id].fixed) return;
+              prefs.reversed = !prefs.reversed;
+            } else {
+              prefs.sort = e.id;
+              prefs.reversed = false;
+            }
             persist();
           }
         }
       )
     );
-    const genreBtn = h('button', { class: 'btn glass sm lib-genre', type: 'button' }, icon('layers', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
+    const genreBtn = h('button', { class: 'btn glass sm lib-genre', type: 'button' }, icon('masks', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
     genreBtn.addEventListener('click', async () => {
       if (!genres) genres = await api.getGenres(id, base.includeItemTypes).catch(() => []);
       openMenu(genreBtn, [{ id: '', label: t('lib.allGenres'), selected: !prefs.genre }, ...genres.map((g) => ({ id: g, label: g, selected: g === prefs.genre }))], {
@@ -428,9 +455,9 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   }
 
   /**
-   * Wahl im Reiter: ein Knopf neben dem Titel mit dem Namen der gewaehlten Bibliothek, das Menue mit Haken. Seit Apple 116.13 immer da, auch bei einer
-   * einzigen Bibliothek: hinter den Bibliotheken (und "Kollektionen") steht nach einer Trennlinie "Entdecken", die Listen von Seerr (discover.js). In
-   * "Entdecken" steht der Knopf in dessen Kopfzeile und zeigt nur sein Symbol (der Titel nennt es schon).
+   * Wahl im Reiter: ein Knopf neben dem Titel mit dem Namen der gewaehlten Bibliothek, das Menue mit Haken und dem Symbol der Art (Apple 121.10).
+   * Seit Apple 116.13 immer da, auch bei einer einzigen Bibliothek: hinter den Bibliotheken (und "Kollektionen") steht nach einer Trennlinie
+   * "Entdecken", die Listen von Seerr (discover.js). In "Entdecken" steht der Knopf in dessen Kopfzeile und zeigt nur sein Symbol (der Titel nennt es schon).
    */
   function buildSwitcher(own, current, discovering = false) {
     switchHost.replaceChildren();
@@ -442,7 +469,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       openMenu(
         b,
         [
-          ...own.map((v) => ({ id: v.Id, label: name(v), selected: !discover && v.Id === id })),
+          ...own.map((v) => ({ id: v.Id, label: name(v), icon: libraryIcon(v), selected: !discover && v.Id === id })),
           { separator: true },
           { id: DISCOVER, icon: 'sparkle', label: t('discover.title'), selected: !!discover }
         ],

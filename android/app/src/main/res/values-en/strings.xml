@@ -72,8 +72,8 @@
     <string name="starring">Starring</string>
     <string name="resume">Resume</string>
     <string name="play">Play</string>
-    <string name="favorite_remove">Remove from favorites</string>
-    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Unfavorite</string>
+    <string name="favorite_add">Favorite</string>
     <string name="favorite_not_saved">The favorite wasn’t saved.</string>
 
     <!-- ui/home/HomeRowsEditor.kt -->
@@ -478,7 +478,7 @@
     <string name="issue_report">Report</string>
     <string name="issue_no_tmdb">The library has no TMDB ID for this title, so Seerr can’t match it.</string>
     <string name="issue_fallback_comment">Reported via Jellycloud</string>
-    <string name="issue_reported">Problem reported.</string>
+    <string name="issue_reported">Reported. Thank you!</string>
     <string name="issue_report_failed">Report failed</string>
 
     <!-- ui/seerr/RequestsPage.kt -->

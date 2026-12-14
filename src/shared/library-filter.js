@@ -2,8 +2,8 @@
    115.4; Plan-Apple-B115 N1). Laeuft als CommonJS (Tests) und als klassisches Skript (window.JCLibraryFilter).
    Vorlage: Jellycloud/Core/LibraryFilter.swift der Apple-App (LibraryFilter, LibraryLetters, LetterCatalog, LibraryFilterMemory).
 
-   Die Auswahl der Windows-App: { sort (Stelle in der Liste der Sortierungen), filter ('all' | 'unwatched' | 'favorites'), genre ('' = alle),
-   letter (null = alle, 'A' bis 'Z' oder '#') }. */
+   Die Auswahl der Windows-App: { sort (Stelle in der Liste der Sortierungen), reversed (Richtung umgekehrt: dieselbe Sortierung noch einmal
+   gewaehlt, Apple 121.10), filter ('all' | 'unwatched' | 'favorites'), genre ('' = alle), letter (null = alle, 'A' bis 'Z' oder '#') }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.JCLibraryFilter = factory();
@@ -14,7 +14,7 @@
   const OTHER = '#';
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   const FILTERS = ['all', 'unwatched', 'favorites'];
-  const DEFAULTS = Object.freeze({ sort: 0, filter: 'all', genre: '', letter: null });
+  const DEFAULTS = Object.freeze({ sort: 0, reversed: false, filter: 'all', genre: '', letter: null });
 
   /**
    * Buchstabe eines Sortiernamens: das erste Zeichen ohne Akzent und Umlautpunkte als Grossbuchstabe A bis Z ("Ä" unter A, "É" unter E, "Ü" unter U,
@@ -58,11 +58,11 @@
   /** Ist etwas gefiltert (Genre, Buchstabe, Ungesehen/Favoriten)? Die Sortierung zaehlt nicht: sie blendet nichts aus. */
   const isFiltering = (f) => !!f && (f.filter !== 'all' || !!f.genre || !!f.letter);
 
-  /** "Filter zurücksetzen": Genre, Buchstabe und Ansicht zurueck auf alle; die Sortierung bleibt. */
-  const clearing = (f) => ({ ...DEFAULTS, sort: f?.sort ?? 0 });
+  /** "Filter zurücksetzen": Genre, Buchstabe und Ansicht zurueck auf alle; die Sortierung bleibt, mit ihrer Richtung. */
+  const clearing = (f) => ({ ...DEFAULTS, sort: f?.sort ?? 0, reversed: !!f?.reversed });
 
-  /** Ist die Auswahl die Grundeinstellung (Name, ungefiltert)? Die wird nicht eigens gemerkt. */
-  const isDefault = (f) => !isFiltering(f) && (f?.sort ?? 0) === 0;
+  /** Ist die Auswahl die Grundeinstellung (Name A–Z, ungefiltert)? Die wird nicht eigens gemerkt. */
+  const isDefault = (f) => !isFiltering(f) && (f?.sort ?? 0) === 0 && !f?.reversed;
 
   /**
    * Tolerant gelesen: jedes Feld einzeln auf seinen Standard, wenn es fehlt oder nicht passt; eine Sortierung, die diese Version nicht (mehr)
@@ -73,6 +73,7 @@
     const sort = Number.isInteger(r.sort) && r.sort >= 0 && r.sort < (sorts ?? Infinity) ? r.sort : 0;
     return {
       sort,
+      reversed: r.reversed === true,
       filter: FILTERS.includes(r.filter) ? r.filter : 'all',
       genre: typeof r.genre === 'string' ? r.genre : '',
       letter: isLetter(r.letter) ? r.letter : null
@@ -82,8 +83,8 @@
   /** Gibt es zum gemerkten Buchstaben keinen Titel mehr (mit den uebrigen Filtern), faellt nur er auf "Alle" zurueck. */
   const keepingLetter = (f, cat) => (f.letter && cat && !cat.ids(f.letter).length ? { ...f, letter: null } : f);
 
-  /** Schluessel einer Abfrage ohne Buchstaben (je Bibliothek, Sortierung, Ansicht, Genre): dazu gehoert ein Katalog. */
-  const catalogKey = (libraryId, f) => JSON.stringify([libraryId, f.sort, f.filter, f.genre || '']);
+  /** Schluessel einer Abfrage ohne Buchstaben (je Bibliothek, Sortierung mit Richtung, Ansicht, Genre): dazu gehoert ein Katalog. */
+  const catalogKey = (libraryId, f) => JSON.stringify([libraryId, f.sort, !!f.reversed, f.filter, f.genre || '']);
 
   /**
    * Gedaechtnis eines Profils: { remember: true | false | null (noch keine Antwort), libraries: { [Bibliothek]: Auswahl } }; tolerant gelesen,

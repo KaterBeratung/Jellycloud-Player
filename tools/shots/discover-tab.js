@@ -62,6 +62,8 @@ module.exports = async (ctx) => {
     return ctx.run(`[...document.querySelectorAll('.menu.open > *')].map((x) => x.classList.contains('menu-sep') ? '|' : x.classList.contains('menu-head') ? '#' + x.textContent.trim() : (x.classList.contains('selected') ? '*' : '') + x.querySelector('.lbl')?.textContent.trim() + (x.querySelector('.sub') ? ' (' + x.querySelector('.sub').textContent + ')' : ''))`);
   };
   const DISC = `document.querySelector('.discover-embedded')`;
+  // Eintraege des offenen Menues: Text, Haken (vorn), Symbol (daneben; Apple 121.10)
+  const SYMS = `[...document.querySelectorAll('.menu.open .menu-item')].map((b) => ({ l: b.querySelector('.lbl').textContent.trim(), check: !!b.querySelector('.check svg'), sym: !!b.querySelector('.sym svg') }))`;
   const head = () => ctx.run(`(() => { const d = ${DISC}; return d ? { title: d.querySelector('h1')?.textContent, choice: d.querySelector('.discover-choice')?.textContent, sw: !!d.querySelector('.lib-switch-btn'), swText: d.querySelector('.lib-switch-btn')?.textContent.trim(), swLabel: d.querySelector('.lib-switch-btn')?.getAttribute('aria-label'), libHidden: document.querySelector('.library > .lib-head').hidden && document.querySelector('.library > .grid').hidden, glow: document.querySelector('#glow')?.dataset.scope } : null; })()`);
   const cards = () => ctx.run(`[...document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)')].map((c) => ({ t: c.querySelector('.l1')?.textContent, tag: c.querySelector('.req-status:not([hidden]) .tag')?.textContent ?? '' }))`);
   const status = () => ctx.run(`(() => { const s = document.querySelector('.discover-embedded .page-status'); return s ? { kind: s.dataset.kind, title: s.querySelector('h3')?.textContent, btn: s.querySelector('.ps-action .btn')?.textContent ?? '', href: s.querySelector('.ps-action .btn')?.getAttribute('href') ?? null } : null; })()`);
@@ -76,6 +78,8 @@ module.exports = async (ctx) => {
   const menu1 = await openSwitch();
   // (mehrere Film-Bibliotheken und Kollektionen davor: nav-shell.js)
   check('Wahl der Bibliothek auch bei einer einzigen: die Bibliothek (gewaehlt), Trennlinie, "Entdecken"', JSON.stringify(menu1) === JSON.stringify(['*Filme', '|', 'Entdecken']), JSON.stringify(menu1));
+  const swSyms = await ctx.run(`({ paired: document.querySelector('.menu.open').classList.contains('paired'), rows: ${SYMS} })`);
+  check('...jeder Eintrag mit Symbol, der Haken vorn an "Filme", sein Symbol bleibt (Apple 121.10)', swSyms.paired && swSyms.rows.every((r) => r.sym) && JSON.stringify(swSyms.rows.map((r) => r.check)) === '[true,false]', JSON.stringify(swSyms));
   await ctx.capture(path.join(out, 'DT-01-wahl.png'));
   await pick('Entdecken');
   await waitFor(`!!document.querySelector('.discover-embedded .page-status h3')`, 4000);
@@ -107,6 +111,8 @@ module.exports = async (ctx) => {
   // ---------- Menue "Liste und Filter" ----------
   const opts = await openOptions();
   check('Menue: Beliebt (gewaehlt), Im Trend, Demnächst | Genre (Alle Genres) | Nur Fehlende', JSON.stringify(opts) === JSON.stringify(['*Beliebt', 'Im Trend', 'Demnächst', '|', 'Genre (Alle Genres)', '|', 'Nur Fehlende']), JSON.stringify(opts));
+  const optSyms = await ctx.run(`(() => { const rows = ${SYMS}; const icon = (l) => [...document.querySelectorAll('.menu.open .menu-item')].find((b) => b.querySelector('.lbl').textContent.trim() === l)?.querySelector('.sym svg')?.innerHTML ?? ''; return { rows, distinct: new Set(['Beliebt', 'Im Trend', 'Demnächst', 'Genre', 'Nur Fehlende'].map(icon)).size }; })()`);
+  check('...jeder Eintrag mit eigenem Symbol, der Haken nur vorn an "Beliebt" (Apple 121.10)', optSyms.rows.every((r) => r.sym) && optSyms.distinct === 5 && JSON.stringify(optSyms.rows.map((r) => r.check)) === '[true,false,false,false,false]', JSON.stringify(optSyms));
   await ctx.capture(path.join(out, 'DT-04-menue.png'));
   await pick('Genre');
   await waitFor(`!!document.querySelector('.menu.open .menu-head')`, 3000);

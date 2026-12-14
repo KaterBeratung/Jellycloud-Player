@@ -15,6 +15,8 @@ import { pageError } from '../trouble.js';
 
 const HomeRows = window.JCHomeRows;
 const ONLY_MISSING = 'discover:onlyMissing';
+/** Symbol je Liste (Apple 121.10, SeerrBrowseList.symbol). */
+const LIST_ICONS = { popular: 'flame', trending: 'trend', upcoming: 'calendar-clock' };
 
 /**
  * @param {{ type: 'movie'|'tv', embedded?: { switcher: HTMLElement } | null }} opts embedded: als "Entdecken" im Reiter, mit dessen Bibliotheksauswahl
@@ -223,7 +225,7 @@ export function discoverView({ type, embedded = null }) {
   function buildControls() {
     describe();
     if (!embedded) {
-      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre' }, icon('layers', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
+      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre' }, icon('masks', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
       btn.addEventListener('click', async () => {
         const all = await ensureGenres();
         if (!destroyed) pickGenre(btn, all);
@@ -238,11 +240,12 @@ export function discoverView({ type, embedded = null }) {
     const open = async () => {
       const all = HomeRows.browseHasGenres(list) ? await ensureGenres() : [];
       if (destroyed || !btn.isConnected) return;
-      const entries = HomeRows.BROWSE_LISTS.map((l) => ({ id: `list:${l}`, label: t(`discover.list.${l}`), selected: l === list }));
+      // Jede Liste mit ihrem Symbol, der Haken vorn an der gewaehlten (Apple 121.10, SeerrBrowseList.symbol)
+      const entries = HomeRows.BROWSE_LISTS.map((l) => ({ id: `list:${l}`, label: t(`discover.list.${l}`), icon: LIST_ICONS[l], selected: l === list }));
       // Das Genre nur bei "Beliebt" und nur, wenn Seerr Genres nennt (wie Apple)
-      if (all.length) entries.push({ separator: true }, { id: 'genre', icon: 'layers', label: t('discover.genre'), sub: genre?.name ?? t('lib.allGenres'), next: true });
+      if (all.length) entries.push({ separator: true }, { id: 'genre', icon: 'masks', label: t('discover.genre'), sub: genre?.name ?? t('lib.allGenres'), next: true });
       // Ein Schalter: ausgeschaltet der leere Kreis, eingeschaltet der Haken (wie die Wahl der Liste darueber)
-      entries.push({ separator: true }, { id: 'missing', label: t('discover.onlyMissing'), selected: onlyMissing });
+      entries.push({ separator: true }, { id: 'missing', label: t('discover.onlyMissing'), icon: 'circle-dashed', selected: onlyMissing });
       openMenu(btn, entries, {
         align: 'right',
         columns: false,

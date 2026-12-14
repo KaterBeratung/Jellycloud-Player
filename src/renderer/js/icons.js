@@ -108,7 +108,20 @@ const paths = {
   stop: `<rect ${F} x="6.5" y="6.5" width="11" height="11" rx="2.2"/>`,
   // Logo: Wolke als Umriss mit Play-Symbol (gleiche Form wie das App-Icon, build/icon.png). Die Farbe kommt aus der Textfarbe (.brand-mark).
   'cloud-logo': `<g transform="translate(0 1.73) scale(0.046875)" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="M126 351H400A64 64 0 0 0 400 223A64 64 0 0 0 312 152A103 103 0 0 0 127 198A77 77 0 0 0 126 351Z" fill="none" stroke-width="34"/><path d="M231 193L231 271L299 232Z" fill="currentColor" stroke-width="18"/></g>`,
-  sparkle:`<path ${F} d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/>`
+  sparkle:`<path ${F} d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/>`,
+  // Menues zum Sortieren und Filtern (Apple 121.10, FilterMenuSymbol): Name, Hinzugefuegt, Datum, Laufzeit, Zufall, Genre, Listen von Entdecken,
+  // "Nur Fehlende", Kollektionen. Dieselben Zeichen in Android (design/Icons.kt).
+  textformat: `<g ${S}><path d="M3 18.5 7.6 6.5l4.6 12M4.8 14.2h5.6M20.4 12.1v6.4"/><circle cx="17.2" cy="15.3" r="3.2"/></g>`,
+  calendar: `<g ${S}><rect x="3.5" y="5" width="17" height="15.5" rx="2.4"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g>`,
+  'calendar-plus': `<g ${S}><rect x="3.5" y="5" width="17" height="15.5" rx="2.4"/><path d="M3.5 10h17M8 3v4M16 3v4M12 12.6v5.2M9.4 15.2h5.2"/></g>`,
+  'calendar-clock': `<g ${S}><path d="M20.5 11V7.4A2.4 2.4 0 0 0 18.1 5H5.9a2.4 2.4 0 0 0-2.4 2.4v10.7a2.4 2.4 0 0 0 2.4 2.4H11M3.5 10h17M8 3v4M16 3v4M17.3 15.3v2.1l1.3 1"/><circle cx="17.3" cy="17.3" r="4.2"/></g>`,
+  clock: `<g ${S}><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g>`,
+  shuffle: `<path ${S} d="M3.5 7h2.8c5 0 6.4 10 11.4 10h2.8M17.7 14.4l2.8 2.6-2.8 2.6M3.5 17h2.8c1.5 0 2.6-.9 3.5-2.2M14.2 9.2c.9-1.3 2-2.2 3.5-2.2h2.8M17.7 4.4 20.5 7l-2.8 2.6"/>`,
+  masks: `<path ${S} d="M3.2 4.8c2.9.9 5.8.9 8.7 0v5.5a4.35 4.35 0 0 1-8.7 0zM5.7 8.3h.8M8.6 8.3h.8M6 11.2c.9.8 2.2.8 3.1 0M13.3 9.6c2.5.8 5 .8 7.5 0v5.2a3.75 3.75 0 0 1-7.5 0zM15.5 12.6h.7M17.9 12.6h.7M15.7 16.4c.8-.6 1.9-.6 2.7 0"/>`,
+  flame: `<path ${S} d="M12 21c-3.8 0-6.5-2.6-6.5-6.2 0-3.6 2.6-5.6 3.7-8.3.9 1.7 1.6 2.8 3 3.7.3-2.6 1.3-4.9 3.2-6.7.5 3.4 3.1 5.6 3.1 10.2 0 4.2-2.6 7.3-6.5 7.3z"/>`,
+  trend: `<path ${S} d="M4 4v16h16M7.5 15.2l3.6-4 3 2.6 5.4-6M15.8 7.6h3.7v3.6"/>`,
+  'circle-dashed': `<path ${S} d="M13.21 3.89A8.2 8.2 0 0 1 16.88 5.41M18.59 7.12A8.2 8.2 0 0 1 20.11 10.79M20.11 13.21A8.2 8.2 0 0 1 18.59 16.88M16.88 18.59A8.2 8.2 0 0 1 13.21 20.11M10.79 20.11A8.2 8.2 0 0 1 7.12 18.59M5.41 16.88A8.2 8.2 0 0 1 3.89 13.21M3.89 10.79A8.2 8.2 0 0 1 5.41 7.12M7.12 5.41A8.2 8.2 0 0 1 10.79 3.89"/>`,
+  'film-stack': `<g ${S}><rect x="3.5" y="7.5" width="13.5" height="13" rx="2.2"/><path d="M7.4 7.5v13M13.1 7.5v13M7 4.5h11a2.5 2.5 0 0 1 2.5 2.5v10"/></g>`
 };
 
 export function iconSvg(name, size = 20) {

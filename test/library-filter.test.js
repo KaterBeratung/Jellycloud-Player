@@ -49,14 +49,30 @@ test('Auswahl: filtert (Genre, Buchstabe, Ansicht), die Sortierung nicht; Zuruec
   assert.equal(LF.isFiltering({ ...LF.DEFAULTS, letter: 'M' }), true);
   assert.equal(LF.isFiltering({ ...LF.DEFAULTS, genre: 'Drama' }), true);
   assert.equal(LF.isFiltering({ ...LF.DEFAULTS, filter: 'favorites' }), true);
-  assert.deepEqual(LF.clearing({ sort: 2, filter: 'unwatched', genre: 'Drama', letter: '#' }), { sort: 2, filter: 'all', genre: '', letter: null });
+  assert.deepEqual(LF.clearing({ sort: 2, filter: 'unwatched', genre: 'Drama', letter: '#' }), { sort: 2, reversed: false, filter: 'all', genre: '', letter: null });
   assert.equal(LF.isDefault({ sort: 0, filter: 'all', genre: '', letter: null }), true);
   assert.equal(LF.isDefault({ sort: 1, filter: 'all', genre: '', letter: null }), false);
 });
 
+test('Richtung (Apple 121.10): umgekehrt filtert nicht, bleibt beim Zuruecksetzen und wird gemerkt; Name Z–A ist nicht die Grundeinstellung', () => {
+  assert.equal(LF.DEFAULTS.reversed, false);
+  assert.equal(LF.isFiltering({ ...LF.DEFAULTS, reversed: true }), false);
+  assert.deepEqual(LF.clearing({ sort: 2, reversed: true, filter: 'favorites', genre: 'Drama', letter: 'A' }), { sort: 2, reversed: true, filter: 'all', genre: '', letter: null });
+  assert.equal(LF.isDefault({ ...LF.DEFAULTS, reversed: true }), false);
+  // Nur ein echtes true gilt; aeltere Eintraege ohne das Feld lesen sich als Grundrichtung
+  assert.equal(LF.read({ sort: 1, reversed: true }, 6).reversed, true);
+  assert.equal(LF.read({ sort: 1, reversed: 'ja' }, 6).reversed, false);
+  assert.equal(LF.read({ sort: 1 }, 6).reversed, false);
+  let m = LF.switched(LF.readMemory(undefined, 6), true);
+  m = LF.memorize(m, 'lib1', { ...LF.DEFAULTS, reversed: true });
+  assert.deepEqual(LF.readMemory(JSON.parse(JSON.stringify(m)), 6).libraries.lib1, { ...LF.DEFAULTS, reversed: true });
+  const f = { sort: 1, filter: 'all', genre: '', letter: null };
+  assert.notEqual(LF.catalogKey('l', f), LF.catalogKey('l', { ...f, reversed: true }));
+});
+
 test('Lesen ist tolerant: jedes Feld einzeln, unbekannte Sortierung faellt auf den Namen, unbekannter Buchstabe auf alle', () => {
   assert.deepEqual(LF.read({ sort: 9, filter: 'nope', genre: 4, letter: 'ä' }, 6), LF.DEFAULTS);
-  assert.deepEqual(LF.read({ sort: 2, filter: 'unwatched', genre: 'Drama', letter: '#' }, 6), { sort: 2, filter: 'unwatched', genre: 'Drama', letter: '#' });
+  assert.deepEqual(LF.read({ sort: 2, filter: 'unwatched', genre: 'Drama', letter: '#' }, 6), { sort: 2, reversed: false, filter: 'unwatched', genre: 'Drama', letter: '#' });
   assert.deepEqual(LF.read(null, 6), LF.DEFAULTS);
   // Ein gemerkter Buchstabe ohne Titel faellt allein zurueck, der Rest bleibt
   const cat = LF.catalog([{ Id: '1', SortName: 'Aurora' }]);
@@ -78,7 +94,7 @@ test('Gedaechtnis je Profil: ohne Antwort nichts gemerkt, an merkt je Bibliothek
   // Gespeichert und wieder gelesen: dieselbe Auswahl
   assert.deepEqual(LF.readMemory(JSON.parse(JSON.stringify(m)), 6), m);
   // Unlesbare Eintraege fallen einzeln
-  assert.deepEqual(LF.readMemory({ remember: true, libraries: { a: { sort: 1 }, b: 'x' } }, 6).libraries, { a: { sort: 1, filter: 'all', genre: '', letter: null } });
+  assert.deepEqual(LF.readMemory({ remember: true, libraries: { a: { sort: 1 }, b: 'x' } }, 6).libraries, { a: { sort: 1, reversed: false, filter: 'all', genre: '', letter: null } });
   // Aus: nichts mehr gemerkt, auch beim Lesen nicht
   m = LF.switched(m, false);
   assert.deepEqual(m, { remember: false, libraries: {} });

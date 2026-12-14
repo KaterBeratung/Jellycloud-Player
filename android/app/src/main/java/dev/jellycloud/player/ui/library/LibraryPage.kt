@@ -253,8 +253,10 @@ private fun LibraryGrid(
         // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
         val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
         MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
+            // Jede Sortierung mit ihrem Symbol, der Haken an der gewaehlten; dieselbe noch einmal kehrt die Richtung um (Apple 121.10)
             Libraries.SORTS.forEach { s ->
-                MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key) {
+                MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key,
+                    FilterMenuSymbol.sort(s.key)) {
                     close()
                     val desc = if (store.query.sortBy == s.key) !store.query.descending else s.descending
                     store.change(store.query.copy(sortBy = s.key, descending = desc))
@@ -332,17 +334,17 @@ private fun LibraryGrid(
 
 /**
  * "Bibliothek wechseln" auf den Reitern Filme und Serien (Apple 116.13, `switcherMenu`): die Bibliotheken dieser Art (Kollektionen eingeschlossen) mit
- * Haken, darunter "Entdecken" (Seerr). Immer da, auch mit nur einer Bibliothek (bis 1.2.83 erst ab zwei). In Entdecken zeigt der Knopf dessen Symbol.
+ * dem Symbol ihrer Art und dem Haken an der gewaehlten (Apple 121.10), darunter "Entdecken" (Seerr). Immer da, auch mit nur einer Bibliothek (bis 1.2.83 erst ab zwei). In Entdecken zeigt der Knopf dessen Symbol.
  */
 @Composable
 internal fun LibrarySwitcher(own: List<BaseItem>, current: String?, discovering: Boolean, modifier: Modifier, onLibrary: (String) -> Unit, onDiscover: () -> Unit) {
     MenuButton(if (discovering) JcIcons.Sparkle else JcIcons.Layers, stringResource(R.string.library_switch), modifier) { close ->
         own.forEach { lib ->
             MenuItem(if (lib.collectionType == "boxsets") stringResource(R.string.collections) else lib.name ?: stringResource(R.string.library),
-                !discovering && lib.id == current) { close(); onLibrary(lib.id) }
+                !discovering && lib.id == current, FilterMenuSymbol.library(lib.collectionType)) { close(); onLibrary(lib.id) }
         }
         AppMenuDivider()
-        AppMenuItem(stringResource(R.string.discover), { close(); onDiscover() }, icon = JcIcons.Sparkle, checked = discovering)
+        AppMenuItem(stringResource(R.string.discover), { close(); onDiscover() }, icon = FilterMenuSymbol.discover, checked = discovering)
     }
 }
 
@@ -396,15 +398,15 @@ private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?)
     val allLetters = stringResource(R.string.letters_all)
     when (sub) {
         null -> {
-            Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f) { close(); store.change(q.copy(filter = f)) } }
+            Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f, FilterMenuSymbol.filter(f)) { close(); store.change(q.copy(filter = f)) } }
             val genres = q.genre != null || !store.genresLoaded || store.genres.isNotEmpty()
             val hasLetters = q.letter != null || letters?.letters?.isEmpty() != true
             if (genres || hasLetters) AppMenuDivider()
-            if (genres) AppMenuItem(stringResource(R.string.genre), { onSub(FilterSub.GENRE) }, detail = q.genre ?: stringResource(R.string.all_genres), next = true)
-            if (hasLetters) AppMenuItem(stringResource(R.string.letters), { onSub(FilterSub.LETTERS) }, detail = q.letter ?: allLetters, next = true)
+            if (genres) AppMenuItem(stringResource(R.string.genre), { onSub(FilterSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre ?: stringResource(R.string.all_genres), next = true)
+            if (hasLetters) AppMenuItem(stringResource(R.string.letters), { onSub(FilterSub.LETTERS) }, FilterMenuSymbol.letter, detail = q.letter ?: allLetters, next = true)
             if (LibraryFilter.isFiltering(q) && LocalLayout.current.isTV) {
                 AppMenuDivider()
-                AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) })
+                AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) }, FilterMenuSymbol.reset)
             }
         }
         FilterSub.GENRE -> {
@@ -445,5 +447,7 @@ internal fun MenuButton(icon: ImageVector, label: String, modifier: Modifier = M
     }
 }
 
+/** Eintrag einer Wahl: der Haken an der gewaehlten; `icon` bleibt auch an ihr stehen (Apple 121.10). */
 @Composable
-internal fun MenuItem(title: String, checked: Boolean, onClick: () -> Unit) = AppMenuItem(title, onClick, checked = checked)
+internal fun MenuItem(title: String, checked: Boolean, icon: ImageVector? = null, onClick: () -> Unit) = AppMenuItem(title, onClick, icon, checked = checked)
+

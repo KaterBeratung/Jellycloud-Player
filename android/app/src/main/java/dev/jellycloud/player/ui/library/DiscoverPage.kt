@@ -362,7 +362,7 @@ private fun sourceLabel(source: SeerrBrowse.Source): String = stringResource(whe
 
 /**
  * Menue "Liste und Filter" (Apple 116.13): die drei Listen, "Genre" als Untermenue mit der aktuellen Wahl (nur bei "Beliebt"; eine andere Liste setzt
- * das Genre zurueck), "Nur Fehlende". Die Genres laden beim Oeffnen; bis dahin zeigt das Untermenue "Wird geladen …".
+ * das Genre zurueck), "Nur Fehlende"; jeder Eintrag mit Symbol (Apple 121.10). Die Genres laden beim Oeffnen; bis dahin zeigt das Untermenue "Wird geladen …".
  */
 @Composable
 private fun DiscoverMenu(store: DiscoverStore, onlyMissing: Boolean, sub: DiscoverSub?, onSub: (DiscoverSub?) -> Unit, close: () -> Unit, toggleMissing: () -> Unit) {
@@ -371,15 +371,15 @@ private fun DiscoverMenu(store: DiscoverStore, onlyMissing: Boolean, sub: Discov
     when (sub) {
         null -> {
             SeerrBrowse.Source.entries.forEach { s ->
-                MenuItem(sourceLabel(s), q.source == s) { close(); store.change(DiscoverStore.Query(s, if (s.hasGenres) q.genre else null)) }
+                MenuItem(sourceLabel(s), q.source == s, FilterMenuSymbol.list(s)) { close(); store.change(DiscoverStore.Query(s, if (s.hasGenres) q.genre else null)) }
             }
             val genres = store.genres
             if (q.source.hasGenres && (q.genre != null || genres == null || genres.isNotEmpty() || store.genresFailed)) {
                 AppMenuDivider()
-                AppMenuItem(stringResource(R.string.genre), { onSub(DiscoverSub.GENRE) }, detail = q.genre?.name ?: all, next = true)
+                AppMenuItem(stringResource(R.string.genre), { onSub(DiscoverSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre?.name ?: all, next = true)
             }
             AppMenuDivider()
-            AppMenuItem(stringResource(R.string.discover_only_missing), { close(); toggleMissing() }, checked = onlyMissing)
+            AppMenuItem(stringResource(R.string.discover_only_missing), { close(); toggleMissing() }, FilterMenuSymbol.missing, checked = onlyMissing)
         }
         DiscoverSub.GENRE -> {
             AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)

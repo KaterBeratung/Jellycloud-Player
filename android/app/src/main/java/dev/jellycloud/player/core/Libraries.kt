@@ -40,8 +40,9 @@ object Libraries {
     data class Sort(val key: String, private val de: String, private val en: String, val descending: Boolean) {
         val name: String get() = UiLanguage.text(de, en)
     }
+    /** "Jahr" statt "Erscheinungsjahr" (Apple 121.10: mit Haken, Symbol und Pfeil einzeilig); der Schluessel bleibt, gemerkte Filter gelten weiter. */
     val SORTS = listOf(Sort("SortName", "Name", "Name", false), Sort("DateCreated", "Hinzugefügt", "Date added", true),
-        Sort("ProductionYear", "Erscheinungsjahr", "Release year", true), Sort("CommunityRating", "Bewertung", "Rating", true))
+        Sort("ProductionYear", "Jahr", "Year", true), Sort("CommunityRating", "Bewertung", "Rating", true))
 
     enum class Filter(private val de: String, private val en: String, val apiFilter: String?) {
         ALL("Alle", "All", null), UNPLAYED("Ungesehen", "Unwatched", "IsUnplayed"), PLAYED("Gesehen", "Watched", "IsPlayed"),

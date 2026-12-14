@@ -163,6 +163,37 @@ object JcIcons {
     val Edit by lazy { icon("edit") { stroke("M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"); stroke("m14 7 3 3") } }
     val Power by lazy { icon("power") { stroke("M12 3v8"); stroke("M6.6 6.6a8 8 0 1 0 10.8 0") } }
     val Sparkle by lazy { icon("sparkle") { fill("M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z") } }
+
+    // Menues zum Sortieren und Filtern (Apple 121.10, `FilterMenuSymbol`): Name, Hinzugefuegt, Jahr, Genre, die Listen von Entdecken, "Nur Fehlende",
+    // Kollektionen; "Alle" der Ansicht (nur Android: Apple hat dort Schalter ohne "Alle", Windows Segmente). Dieselben Zeichen in Windows (icons.js).
+    val TextFormat by lazy { icon("textformat") { stroke("M3 18.5 7.6 6.5l4.6 12M4.8 14.2h5.6M20.4 12.1v6.4"); circle(17.2f, 15.3f, 3.2f) } }
+    val Calendar by lazy { icon("calendar") { rect(3.5f, 5f, 17f, 15.5f, 2.4f); stroke("M3.5 10h17M8 3v4M16 3v4") } }
+    val CalendarPlus by lazy { icon("calendar-plus") { rect(3.5f, 5f, 17f, 15.5f, 2.4f); stroke("M3.5 10h17M8 3v4M16 3v4M12 12.6v5.2M9.4 15.2h5.2") } }
+    val CalendarClock by lazy {
+        icon("calendar-clock") {
+            stroke("M20.5 11V7.4A2.4 2.4 0 0 0 18.1 5H5.9a2.4 2.4 0 0 0-2.4 2.4v10.7a2.4 2.4 0 0 0 2.4 2.4H11M3.5 10h17M8 3v4M16 3v4M17.3 15.3v2.1l1.3 1")
+            circle(17.3f, 17.3f, 4.2f)
+        }
+    }
+    val Masks by lazy {
+        icon("masks") {
+            stroke("M3.2 4.8c2.9.9 5.8.9 8.7 0v5.5a4.35 4.35 0 0 1-8.7 0zM5.7 8.3h.8M8.6 8.3h.8M6 11.2c.9.8 2.2.8 3.1 0")
+            stroke("M13.3 9.6c2.5.8 5 .8 7.5 0v5.2a3.75 3.75 0 0 1-7.5 0zM15.5 12.6h.7M17.9 12.6h.7M15.7 16.4c.8-.6 1.9-.6 2.7 0")
+        }
+    }
+    val Flame by lazy { icon("flame") { stroke("M12 21c-3.8 0-6.5-2.6-6.5-6.2 0-3.6 2.6-5.6 3.7-8.3.9 1.7 1.6 2.8 3 3.7.3-2.6 1.3-4.9 3.2-6.7.5 3.4 3.1 5.6 3.1 10.2 0 4.2-2.6 7.3-6.5 7.3z") } }
+    val Trend by lazy { icon("trend") { stroke("M4 4v16h16M7.5 15.2l3.6-4 3 2.6 5.4-6M15.8 7.6h3.7v3.6") } }
+    /** Gestrichelter Kreis aus acht Boegen (Pfade kennen keine Strichelung). */
+    val CircleDashed by lazy {
+        icon("circle-dashed") {
+            stroke("M13.21 3.89A8.2 8.2 0 0 1 16.88 5.41M18.59 7.12A8.2 8.2 0 0 1 20.11 10.79M20.11 13.21A8.2 8.2 0 0 1 18.59 16.88M16.88 18.59A8.2 8.2 0 0 1 13.21 20.11" +
+                "M10.79 20.11A8.2 8.2 0 0 1 7.12 18.59M5.41 16.88A8.2 8.2 0 0 1 3.89 13.21M3.89 10.79A8.2 8.2 0 0 1 5.41 7.12M7.12 5.41A8.2 8.2 0 0 1 10.79 3.89")
+        }
+    }
+    val FilmStack by lazy { icon("film-stack") { rect(3.5f, 7.5f, 13.5f, 13f, 2.2f); stroke("M7.4 7.5v13M13.1 7.5v13M7 4.5h11a2.5 2.5 0 0 1 2.5 2.5v10") } }
+    val Grid by lazy {
+        icon("grid") { rect(4f, 4f, 6.6f, 6.6f, 1.6f); rect(13.4f, 4f, 6.6f, 6.6f, 1.6f); rect(4f, 13.4f, 6.6f, 6.6f, 1.6f); rect(13.4f, 13.4f, 6.6f, 6.6f, 1.6f) }
+    }
     val Speed by lazy { icon("speed") { stroke("M4.5 17a8 8 0 1 1 15 0"); stroke("m12 16 3.6-5.2") } }
 
     /** Logo: die Wolke mit Play-Symbol (gleiche Form wie das Symbol der Windows-App), im 24er-Raster wie die anderen Symbole. */

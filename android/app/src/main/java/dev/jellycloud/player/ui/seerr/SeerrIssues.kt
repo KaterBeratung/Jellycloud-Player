@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +72,7 @@ import dev.jellycloud.player.design.TvDialogNote
 import dev.jellycloud.player.design.TvDialogRows
 import dev.jellycloud.player.design.TvPanelItem
 import dev.jellycloud.player.ui.shell.BottomBarSpace
+import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.SubpageHeader
@@ -235,7 +237,8 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
 
 /**
  * "Problem melden" fuer einen Titel der Mediathek (Vorlage: Melden auf der Detailseite der Apple-App): Art, bei Serien und Folgen Staffel und Folge,
- * freiwilliger Kommentar. Seerr will seine eigene Nummer des Titels; bei Folgen gilt die TMDB-Nummer der Serie.
+ * freiwilliger Kommentar. Seerr will seine eigene Nummer des Titels; bei Folgen gilt die TMDB-Nummer der Serie. Gesendet schliesst das Blatt, der
+ * Hinweis sagt "Gemeldet. Danke!"; ein Fehler steht oben, unten verdeckte ihn die Tastatur (Apple 119.10).
  */
 @Composable
 fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
@@ -247,9 +250,9 @@ fun ReportIssueSheet(item: BaseItem, onDone: (String?) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.report_problem), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
         Text(issueSubject(item), style = JcType.subheadline, color = theme.muted)
+        report.error?.let { ErrorText(it, Modifier.testTag("reportIssueError")) }
         Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
         CapsuleField(comment, { comment = it }, stringResource(R.string.issue_comment_hint), singleLine = false)
-        report.error?.let { ErrorText(it) }
         Spacer(Modifier.height(4.dp))
         PrimaryButton(stringResource(R.string.issue_report), { report.send(type, comment) }, enabled = !report.busy, busy = report.busy)
         TextButton(stringResource(R.string.cancel), { onDone(null) }, Modifier.align(Alignment.CenterHorizontally))
@@ -305,7 +308,10 @@ private class IssueReport(val send: (type: Int, comment: String) -> Unit) {
 @Composable
 private fun rememberIssueReport(item: BaseItem, onDone: (String?) -> Unit): IssueReport {
     val model = LocalAppModel.current
-    val scope = rememberCoroutineScope()
+    // Im Bereich der Seite (`LocalEntry`, wie "Gesehen" und "Favorit" der Detailseite): der setzt sicher auf dem Hauptfaden fort, den der Hinweis
+    // (Toast) braucht, und eine Meldung laeuft zu Ende, auch wenn das Blatt schon zu ist; der Bereich des Blatts tat das nicht (bis 1.2.88 kam in den
+    // Compose-Tests kein "Gemeldet. Danke!")
+    val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
     val done by rememberUpdatedState(onDone)
     // Fuer die Coroutine vorab geholt
     val noTmdb = stringResource(R.string.issue_no_tmdb)

@@ -581,8 +581,10 @@ export function closeMenu() {
 
 /**
  * Popover-Menue unter einem Anker-Element.
- * Haken und Symbole teilen sich eine Spalte (wie die Menues der Apple-App): ein gewaehlter Eintrag zeigt den Haken, sonst sein Symbol (icon);
- * Eintraege ohne beides bleiben buendig. separator: Trennlinie zwischen Abschnitten; danger: Eintrag in der Farbe der Gefahr (Abmelden).
+ * Haken und Symbole teilen sich eine Spalte: ein gewaehlter Eintrag zeigt den Haken, sonst sein Symbol (icon); Eintraege ohne beides bleiben buendig.
+ * Ein Menue, in dem eine Wahl (selected: true oder false) ein Symbol traegt (Sortieren, Bibliothek, Entdecken), hat zwei Spalten: vorn der Haken,
+ * daneben das Symbol, das auch am gewaehlten stehen bleibt (Apple 121.10; vorher ersetzte der Haken das Symbol).
+ * separator: Trennlinie zwischen Abschnitten; danger: Eintrag in der Farbe der Gefahr (Abmelden).
  * columns: false haelt das Menue in einer Spalte (Profilmenue), sonst verteilen sich lange Listen auf mehrere.
  * next: der Eintrag fuehrt in ein Untermenue (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
@@ -592,7 +594,8 @@ export function closeMenu() {
  */
 export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 200, maxWidth = 0, maxHeight = 360, columns = true, at = null } = {}) {
   closeMenu();
-  const el = h('div', { class: 'menu', role: 'menu' });
+  const paired = entries.some((e) => e.icon && typeof e.selected === 'boolean');
+  const el = h('div', { class: `menu${paired ? ' paired' : ''}`, role: 'menu' });
   let active = -1;
   const buttons = [];
   for (const e of entries) {
@@ -617,7 +620,10 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
           onPick?.(e);
         }
       },
-      h('span', { class: `check${!e.selected && e.icon ? ' sym' : ''}` }, e.selected ? icon('check', 16) : e.icon ? icon(e.icon, 16) : null),
+      ...(paired
+        ? // Der Kreis des Hakens nur an einer Wahl; Eintraege ohne Wahl (Untermenue "Genre") halten seinen Platz frei
+          [h('span', { class: `check${typeof e.selected === 'boolean' ? '' : ' blank'}` }, e.selected ? icon('check', 16) : null), h('span', { class: 'sym' }, e.icon ? icon(e.icon, 16) : null)]
+        : [h('span', { class: `check${!e.selected && e.icon ? ' sym' : ''}` }, e.selected ? icon('check', 16) : e.icon ? icon(e.icon, 16) : null)]),
       h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null),
       e.next ? h('span', { class: 'next', 'aria-hidden': 'true' }, icon('chevron-right', 14)) : null
     );

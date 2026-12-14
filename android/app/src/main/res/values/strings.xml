@@ -484,7 +484,7 @@
     <string name="issue_report">Melden</string>
     <string name="issue_no_tmdb">Zu diesem Titel kennt die Mediathek keine TMDB-Nummer; Seerr kann ihn nicht zuordnen.</string>
     <string name="issue_fallback_comment">Gemeldet über Jellycloud</string>
-    <string name="issue_reported">Problem gemeldet.</string>
+    <string name="issue_reported">Gemeldet. Danke!</string>
     <string name="issue_report_failed">Melden fehlgeschlagen</string>
 
     <!-- ui/seerr/RequestsPage.kt -->

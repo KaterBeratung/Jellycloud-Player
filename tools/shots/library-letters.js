@@ -6,6 +6,8 @@
 //  - Merken je Profil, Standard aus (Einstellungen > Mediatheken); aus: die Bibliothek oeffnet mit der Grundeinstellung; an: mit der letzten Auswahl;
 //    ein gemerkter Buchstabe ohne Titel faellt allein auf "Alle"; Ausschalten verwirft; die Auswahl der Version vor 1.2.60 ("lib:<Bibliothek>") wird
 //    einmal uebernommen (Schalter an)
+//  - Sortieren (Apple 121.10): Symbole, der Haken vorn in eigener Spalte, dieselbe Sortierung noch einmal dreht die Richtung (gemerkt), "Zufall"
+//    hat keine Richtung
 // Eigener Port 8961.
 //   powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-shots.ps1 -Names library-letters
 const path = require('node:path');
@@ -231,6 +233,56 @@ module.exports = async (ctx) => {
   check('Aeltere Auswahl ("lib:<Bibliothek>", Sortierung 2): einmal uebernommen, Schalter an, die Bibliothek oeffnet damit, der alte Eintrag ist weg', migrated && mem4?.remember === true && mem4.libraries?.[MOVIES_VIEW.Id]?.sort === 2 && legacyGone, JSON.stringify({ sort: (await head()).sort, mem4, legacyGone }));
   await setSwitch(true);
   check('...im Schalter: an', (await switchOn()) === true);
+
+  // ---------- Sortieren mit Symbolen und Richtung (Apple 121.10) ----------
+  // Stand: gemerkt, "Erscheinungsdatum" (aus der Uebernahme oben)
+  await openMovies();
+  const lists = () => state.log.filter((l) => l.at === '/Items list' && !(l.fields ?? '').split(',').includes('SortName'));
+  const openSort = async () => {
+    await ctx.run(`document.querySelector('.library .lib-sort').click()`);
+    return waitFor(`!!document.querySelector('.menu:not(.closing) .menu-item')`);
+  };
+  await openSort();
+  const sortMenu = await ctx.run(`(() => { const m = document.querySelector('.menu:not(.closing)'); return { paired: m.classList.contains('paired'), rows: [...m.querySelectorAll('.menu-item')].map((b) => ({ l: b.querySelector('.lbl').textContent, check: !!b.querySelector('.check svg'), sym: !!b.querySelector('.sym svg') })) }; })()`);
+  check(
+    'Sortieren: jede Sortierung mit Symbol, der Haken in eigener Spalte vorn nur an der gewaehlten ("Erscheinungsdatum ↓"), ihr Symbol bleibt',
+    sortMenu.paired && sortMenu.rows.length === 6 && sortMenu.rows.every((r) => r.sym) && JSON.stringify(sortMenu.rows.filter((r) => r.check).map((r) => r.l)) === '["Erscheinungsdatum ↓"]',
+    JSON.stringify(sortMenu)
+  );
+  await ctx.wait(500); // das Menue blendet ein
+  await ctx.capture(path.join(out, 'LL-sortieren-symbole.png'));
+  let n = lists().length;
+  await pick('Erscheinungsdatum ↓');
+  const flipped = await waitFor(`/Erscheinungsdatum ↑/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
+  const asc = await (async () => { const end = Date.now() + 3000; while (Date.now() < end && lists().length === n) await ctx.wait(60); return lists().at(-1); })();
+  const mem5 = await memory();
+  check('Dieselbe Sortierung noch einmal: die Richtung dreht ("Erscheinungsdatum ↑", aufsteigend geladen) und wird gemerkt', flipped && asc?.sortOrder === 'Ascending' && mem5?.libraries?.[MOVIES_VIEW.Id]?.reversed === true, JSON.stringify({ head: await head(), asc, mem5 }));
+  await openSort();
+  await pick('Name');
+  await waitFor(`/Name ↑/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
+  const mem6 = await memory();
+  check('Eine andere Sortierung beginnt in ihrer Grundrichtung ("Name ↑"); Name A–Z ist die Grundeinstellung und wird nicht eigens gemerkt', /Name ↑/.test((await head()).sort ?? '') && !mem6?.libraries?.[MOVIES_VIEW.Id], JSON.stringify({ head: await head(), mem6 }));
+  await ctx.wait(800);
+  const ascNames = await cards();
+  await openSort();
+  await pick('Name ↑');
+  await waitFor(`/Name ↓/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
+  await ctx.wait(800);
+  const descNames = await cards();
+  check('"Name ↓": das Raster steht genau umgekehrt (Z bis A)', ascNames.length > 1 && JSON.stringify(descNames) === JSON.stringify([...ascNames].reverse()), JSON.stringify({ ascNames, descNames }));
+  await openSort();
+  await pick('Zufall');
+  await waitFor(`/Zufall/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
+  await ctx.wait(400);
+  n = lists().length;
+  await openSort();
+  const rnd = await ctx.run(`[...document.querySelectorAll('.menu:not(.closing) .menu-item')].find((b) => b.classList.contains('selected'))?.querySelector('.lbl').textContent`);
+  await pick('Zufall');
+  await ctx.wait(600);
+  check('"Zufall" hat keine Richtung: kein Pfeil, ein zweites Waehlen laedt nichts', rnd === 'Zufall' && lists().length === n && (await head()).sort === 'Sortierung: Zufall', JSON.stringify({ rnd, head: await head() }));
+  await openSort();
+  await pick('Name');
+  await waitFor(`/Name ↑/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
 
   check('Keine Konsolenfehler', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`Ergebnis: ${pass} PASS, ${fail} FAIL`);

@@ -109,7 +109,9 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'SI-ausgefuellt.png'));
   await ctx.run(`${sendBtn()}.click()`);
   check('Senden: Seerr bekommt Art Untertitel (3), den Kommentar und die Seerr-Nummer des Films (42)', await waitFor(`true`) && (await (async () => { const end = Date.now() + 4000; while (Date.now() < end && !SEERR.issues.length) await ctx.wait(80); return SEERR.issues.length === 1 && lastIssue().issueType === 3 && lastIssue().message === 'Untertitel fehlen ab Minute 10' && lastIssue().media.id === 42; })()), JSON.stringify(lastIssue()));
-  check('...das Fenster schliesst sich, eine Bestaetigung erscheint', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000)) && /gemeldet/.test(await toasts()), await toasts());
+  check('...das Fenster schliesst sich, "Gemeldet. Danke!" mit Haken im Kreis erscheint (Apple 119.10)', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000)) && /Gemeldet\. Danke!/.test(await toasts()) && (await ctx.run(`!!document.querySelector('.toast.ok .toast-symbol svg')`)), await toasts());
+  await ctx.wait(400);
+  await ctx.capture(path.join(out, 'SI-gemeldet.png'));
 
   // ---------- Ohne Kommentar ----------
   await openIssue();
@@ -165,6 +167,7 @@ module.exports = async (ctx) => {
   await ctx.run(`(() => { const t = document.querySelector('textarea.issue-comment'); t.value = 'Mein Text darf nicht verloren gehen'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await ctx.run(`${sendBtn()}.click()`);
   check('Kein Recht (403): eine klare Meldung im Fenster, das Fenster bleibt offen, der Text bleibt', (await waitFor(`!!document.querySelector('.mdl-error:not([hidden])')`, 4000)) && (await ctx.run(`/darf keine Probleme melden/.test(document.querySelector('.mdl-error').textContent) && document.querySelector('textarea.issue-comment').value === 'Mein Text darf nicht verloren gehen' && !${sendBtn()}.disabled`)), await ctx.run(`document.querySelector('.mdl-error')?.textContent`));
+  check('...die Meldung steht oben im Fenster, vor der Wahl der Art (Apple 119.10)', await ctx.run(`document.querySelector('.issue-form').firstElementChild === document.querySelector('.mdl-error')`));
   await ctx.capture(path.join(out, 'SI-fehler.png'));
   SEERR.issueForbidden = false;
   await ctx.run(`${sendBtn()}.click()`);
