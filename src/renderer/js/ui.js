@@ -579,20 +579,152 @@ export function row(title, items, { variant = 'poster', href = null, onPlay, sub
 let openMenuState = null;
 document.addEventListener('route', () => closeMenu()); // ein Menue gehoert zu seiner Seite
 
-export function closeMenu() {
-  if (!openMenuState) return;
-  const { el, off, anchor } = openMenuState;
-  openMenuState = null;
-  off();
-  // Wie ein Menue des Systems: lag der Fokus im Menue, geht er an den Knopf zurueck, der es geoeffnet hat (Tastatur, Bildschirmleser; eine danach
-  // geoeffnete Maske kehrt beim Schliessen dorthin zurueck)
-  // Haengt das Menue an einem Teil, der selbst keinen Fokus nimmt (das Plakat einer Karte), bekommt ihn das Element, zu dem er gehoert (die Karte)
+/**
+ * Ein Menue oder Panel geht zu: lag der Fokus darin, geht er an den Knopf zurueck, der es geoeffnet hat (wie ein Menue des Systems; Tastatur, Bildschirmleser;
+ * eine danach geoeffnete Maske kehrt beim Schliessen dorthin zurueck). Haengt es an einem Teil, der selbst keinen Fokus nimmt (das Plakat einer Karte),
+ * bekommt ihn das Element, zu dem er gehoert (die Karte). Dann blendet es aus und geht aus dem Dokument; waehrenddessen nimmt es nichts mehr an (CSS .closing).
+ */
+function retire(el, anchor) {
   if (el.contains(document.activeElement) && anchor?.isConnected) {
     const target = anchor.matches('a[href], button, input, select, textarea, [tabindex]') ? anchor : anchor.closest('a[href], button, [tabindex]');
     (target ?? anchor).focus({ preventScroll: true });
   }
   el.classList.add('closing');
   setTimeout(() => el.remove(), 140);
+}
+
+export function closeMenu() {
+  if (!openMenuState) return;
+  const { el, off, anchor } = openMenuState;
+  openMenuState = null;
+  off();
+  retire(el, anchor);
+}
+
+/**
+ * Lage eines Popovers (Menue, Panel) am Anker: unter ihm, links- oder rechtsbuendig (align), nie aus dem Fenster; passt es unten nicht, darueber. at: { x, y } legt es
+ * wie ein Kontextmenue an den Mauszeiger (rechts unterhalb, sonst links bzw. oberhalb).
+ */
+function placePopover(el, anchor, { align = 'left', at = null } = {}) {
+  const mw = el.offsetWidth;
+  const mh = el.offsetHeight;
+  if (at) {
+    const left = at.x + mw > innerWidth - 10 ? at.x - mw : at.x;
+    const top = at.y + mh > innerHeight - 10 ? at.y - mh : at.y;
+    el.style.left = `${Math.max(10, Math.min(left, innerWidth - mw - 10))}px`;
+    el.style.top = `${Math.max(10, Math.min(top, innerHeight - mh - 10))}px`;
+    return;
+  }
+  const r = anchor.getBoundingClientRect();
+  let left = align === 'right' ? r.right - mw : r.left;
+  left = Math.max(10, Math.min(left, innerWidth - mw - 10));
+  let top = r.bottom + 8;
+  if (top + mh > innerHeight - 10) top = Math.max(10, r.top - mh - 8);
+  top = Math.max(10, Math.min(top, innerHeight - 10 - mh)); // passt es weder unter noch ueber den Anker, ganz an den Rand ruecken (nie unten aus dem Bild)
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+// ---------- Panel (Popover mit eigenem Inhalt) ----------
+
+let openPanelState = null;
+document.addEventListener('route', () => closePanel()); // ein Panel gehoert zu seiner Seite
+
+/** Ist ein Panel offen (und nicht schon am Schliessen)? Mit anchor: eines, das an diesem Knopf haengt. */
+export function isPanelOpen(anchor = null) {
+  return !!openPanelState && (!anchor || openPanelState.anchor === anchor);
+}
+
+/** Schliesst das offene Panel; mit `el` nur, wenn es dieses ist (ein spaeter geoeffnetes bleibt). */
+export function closePanel(el = null) {
+  if (!openPanelState || (el && openPanelState.el !== el)) return;
+  const { el: panel, off, anchor, onClose } = openPanelState;
+  openPanelState = null;
+  off();
+  retire(panel, anchor);
+  onClose?.();
+}
+
+/**
+ * Panel unter einem Knopf (Mitteilungen): dieselbe Glasflaeche, Lage und Animation wie ein Menue (.menu), aber mit eigenem Inhalt, den der Aufrufer in `el` legt.
+ * Es schliesst bei Klick ausserhalb, Escape, Mausrad ausserhalb, Fenstergroesse und Seitenwechsel; der Fokus geht an den Knopf zurueck. Ein Menue, das aus dem
+ * Panel heraus aufgeht (Kontextmenue einer Zeile), laesst es offen und bekommt Escape und Pfeiltasten zuerst. Ein weiteres Panel oder ein Menue am
+ * Fenster schliesst es; ein zweites Oeffnen erzeugt nie ein zweites Panel (der Aufrufer schaltet mit isPanelOpen um).
+ * rows: Selektor der Zeilen, zwischen denen die Pfeiltasten wechseln (mit Umlauf wie im Menue). width: Breite (hoechstens Fensterbreite abzueglich der Raender).
+ * alignTo: Element, an dessen Kante das Panel steht (Standard: der Anker; der Fokus geht immer an den Anker zurueck).
+ * @returns {{ el: HTMLElement, close: () => void }}
+ */
+export function openPanel(anchor, { label = '', align = 'right', alignTo = null, width = 400, maxHeight = 560, rows = '', onClose = null, cls = '' } = {}) {
+  closeMenu();
+  closePanel();
+  const el = h('div', { class: `menu panel${cls ? ` ${cls}` : ''}`, role: 'dialog', 'aria-label': label });
+  el.style.width = `${width}px`;
+  el.style.maxHeight = `${Math.min(maxHeight, Math.round(innerHeight * 0.7))}px`;
+  document.body.append(el);
+  const place = () => placePopover(el, alignTo ?? anchor, { align });
+  // Maus und Tastatur teilen sich eine Hervorhebung wie im Menue: faehrt die Maus auf eine Zeile, wandert der Fokus dorthin (nie zwei Zeilen zugleich hervorgehoben)
+  // Nur eine echte Bewegung zaehlt: der Browser meldet auch bei ruhendem Zeiger eine, wenn sich darunter etwas aendert (Panel blendet ein, Liste malt sich neu),
+  // und die Pfeiltasten verloeren sonst ihre Zeile an die unter dem Zeiger
+  if (rows) {
+    let last = null;
+    el.addEventListener('pointermove', (ev) => {
+      if (last && last.x === ev.clientX && last.y === ev.clientY) return;
+      const first = !last;
+      last = { x: ev.clientX, y: ev.clientY };
+      if (first) return; // die erste Meldung nach dem Oeffnen ist der Stand, keine Bewegung
+      const r = ev.target.closest?.(rows);
+      if (r && el.contains(r) && document.activeElement !== r) r.focus({ preventScroll: true });
+    });
+  }
+  const focusRow = (dir) => {
+    const list = rows ? [...el.querySelectorAll(rows)] : [];
+    if (!list.length) return;
+    const at = list.indexOf(document.activeElement.closest?.(rows) ?? null);
+    list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length].focus();
+  };
+  // Ein Menue aus dem Panel liegt obenauf: Klicks darin gehoeren ihm, und es bekommt Escape und Pfeiltasten zuerst
+  const aboveMenu = (target) => !!target?.closest?.('.menu:not(.panel)');
+  const onDown = (ev) => {
+    if (!el.contains(ev.target) && !anchor.contains(ev.target) && !aboveMenu(ev.target)) closePanel(el);
+  };
+  const onWheel = (ev) => {
+    if (!el.contains(ev.target) && !aboveMenu(ev.target)) closePanel(el);
+  };
+  const onKey = (ev) => {
+    if (openMenuState) return;
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closePanel(el);
+    } else if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && rows && el.contains(document.activeElement)) {
+      ev.preventDefault();
+      focusRow(ev.key === 'ArrowDown' ? 1 : -1);
+    }
+  };
+  const onResize = () => closePanel(el);
+  document.addEventListener('pointerdown', onDown, true);
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('wheel', onWheel, { capture: true, passive: true });
+  window.addEventListener('resize', onResize);
+  openPanelState = {
+    el,
+    anchor,
+    onClose,
+    off: () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('wheel', onWheel, { capture: true });
+      window.removeEventListener('resize', onResize);
+    }
+  };
+  place();
+  requestAnimationFrame(() => {
+    if (openPanelState?.el !== el) return;
+    place(); // nach dem ersten Zeichnen noch einmal: der Inhalt (Zeilen, Hoehe) steht dann
+    el.classList.add('open');
+    (rows ? el.querySelector(rows) : null)?.focus({ preventScroll: true });
+  });
+  return { el, close: () => closePanel(el) };
 }
 
 /**
@@ -610,6 +742,7 @@ export function closeMenu() {
  */
 export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 200, maxWidth = 0, maxHeight = 360, columns = true, at = null } = {}) {
   closeMenu();
+  if (!openPanelState?.el.contains(anchor)) closePanel(); // ein Menue aus einem Panel (Kontextmenue einer Zeile) laesst es offen, jedes andere schliesst es
   const paired = entries.some((e) => e.icon && typeof e.selected === 'boolean');
   const el = h('div', { class: `menu${paired ? ' paired' : ''}`, role: 'menu' });
   let active = -1;
@@ -657,25 +790,7 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   el.style.minWidth = `${Math.max(minWidth, at ? 0 : anchor.getBoundingClientRect().width)}px`;
   if (maxWidth) el.style.maxWidth = `${Math.max(maxWidth, minWidth)}px`;
   el.style.maxHeight = `${Math.min(maxHeight, innerHeight - 40)}px`;
-  const place = () => {
-    const mw = el.offsetWidth;
-    const mh = el.offsetHeight;
-    if (at) {
-      const left = at.x + mw > innerWidth - 10 ? at.x - mw : at.x;
-      const top = at.y + mh > innerHeight - 10 ? at.y - mh : at.y;
-      el.style.left = `${Math.max(10, Math.min(left, innerWidth - mw - 10))}px`;
-      el.style.top = `${Math.max(10, Math.min(top, innerHeight - mh - 10))}px`;
-      return;
-    }
-    const r = anchor.getBoundingClientRect();
-    let left = align === 'right' ? r.right - mw : r.left;
-    left = Math.max(10, Math.min(left, innerWidth - mw - 10));
-    let top = r.bottom + 8;
-    if (top + mh > innerHeight - 10) top = Math.max(10, r.top - mh - 8);
-    top = Math.max(10, Math.min(top, innerHeight - 10 - mh)); // passt es weder unter noch ueber den Anker, ganz an den Rand ruecken (nie unten aus dem Bild)
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
-  };
+  const place = () => placePopover(el, anchor, { align, at });
   place();
   requestAnimationFrame(place); // nach dem ersten Zeichnen noch einmal: Hoehe (umbrechende Eintraege) und Lage des Ankers (einblendende Seite) koennen sich dann geaendert haben
   const selectedIdx = buttons.findIndex((b) => b.classList.contains('selected'));
@@ -931,8 +1046,9 @@ export function button(label, { variant = 'ghost', iconName = null, onclick, cls
   return h('button', { type: 'button', class: `btn ${variant} ${cls}`.trim(), onclick, title }, iconName ? icon(iconName, 18) : null, label ? h('span', null, label) : null);
 }
 
-export function segmented(options, value, onChange) {
-  const wrap = h('div', { class: 'segmented', role: 'radiogroup' });
+/** Segmentleiste; small: kompakte Form fuer Werkzeugleisten neben kleinen Knoepfen (.btn.sm), gleich hoch wie diese (app.css .segmented.sm). */
+export function segmented(options, value, onChange, { small = false } = {}) {
+  const wrap = h('div', { class: `segmented${small ? ' sm' : ''}`, role: 'radiogroup' });
   const thumb = h('span', { class: 'seg-thumb' });
   wrap.append(thumb);
   const btns = options.map((o) => {

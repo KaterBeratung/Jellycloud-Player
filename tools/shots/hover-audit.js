@@ -319,6 +319,11 @@ module.exports = async (ctx) => {
     }
     let bg = pageBg;
     for (const s of stack.reverse()) bg = over(s, bg);
+    // Die gewaehlte Wahl einer Segmentleiste steht auf dem Schieber (.seg-thumb, ein Geschwister in der Akzentfarbe), nicht auf dem Glas der Leiste
+    if (el.matches('.seg.on') && el.parentElement?.querySelector('.seg-thumb')) {
+      const p = document.createElement('div'); p.style.background = 'var(--accent)'; document.body.append(p); const accent = parse(getComputedStyle(p).backgroundColor); p.remove();
+      if (accent) bg = over(accent, bg);
+    }
     const s = getComputedStyle(el); const fg = parse(s.color);
     if (!fg || !(el.textContent || '').trim()) return null;
     const f = over(fg, bg); const L1 = lum(f); const L2 = lum(bg);

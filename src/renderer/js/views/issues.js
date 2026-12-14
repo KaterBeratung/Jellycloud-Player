@@ -104,7 +104,7 @@ export function issuesView() {
   seg.append(segmented([{ value: 'open', label: t('issues.open') }, { value: 'resolved', label: t('issues.resolved') }], 'open', (v) => {
     open = v === 'open';
     load();
-  }));
+  }, { small: true }));
   if (!Issues.shows(perms())) showPageStatus(el, pageStatus({ symbol: 'warning', title: t('issues.title'), text: t('issues.noRight') }));
   else load();
   return { el, destroy: () => (destroyed = true) };

@@ -146,6 +146,9 @@ module.exports = async (ctx) => {
   check('Abgeschlossen: die abgelehnte mit "Abgelehnt"', (await ctx.run(`${cardByTitle('Anfrage 90006')}.querySelector('.req-status .tag').textContent`)) === 'Abgelehnt');
   await pickFilter('Offen');
   await ctx.capture(path.join(out, 'RQ-03-verwalten.png'));
+  // Werkzeugleiste: Ansicht-Auswahl am Titel, Segmentleiste und Knopf "Probleme" gleich hoch (±0,5 px) und auf einer Mittellinie
+  const rqBar = await ctx.run(`[...document.querySelectorAll('.requests .lib-switch-btn, .requests .lib-controls > *')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return { h: +r.height.toFixed(2), mid: +(r.top + r.height / 2).toFixed(2) }; })`);
+  check('Anfragen: Ansicht-Auswahl, Segmentleiste und Knopf gleich hoch und auf einer Mittellinie', rqBar.length >= 2 && rqBar.every((r) => Math.abs(r.h - rqBar[0].h) <= 0.5 && Math.abs(r.mid - rqBar[0].mid) <= 1), JSON.stringify(rqBar));
   // Recht entzogen: "Verwalten" schliesst, die eigenen bleiben
   SEERR.permissions = 32;
   await relogin();

@@ -284,6 +284,22 @@ module.exports = async (ctx) => {
   await pick('Name');
   await waitFor(`/Name ↑/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);
 
+  // Werkzeugleiste: Segmentleiste, Auswahlknoepfe, "Filter zuruecksetzen" und die Bibliotheksauswahl am Titel gleich hoch (±0,5 px) und auf einer Linie
+  const barJs = `(() => { const els = [...document.querySelectorAll('.library .lib-controls > *, .library .lib-switch-btn')].filter((e) => e.offsetParent); return els.map((e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e.querySelector('.seg') ?? e); return { cls: e.matches('.lib-switch-btn') ? 'lib-switch-btn' : e.className.split(' ').slice(0, 2).join('.'), h: +r.height.toFixed(2), mid: +(r.top + r.height / 2).toFixed(2), fs: cs.fontSize, fw: cs.fontWeight }; }); })()`;
+  await ctx.run(`document.querySelector('.library .lib-reset')?.hidden && (document.querySelector('.library .lib-reset').hidden = false)`);
+  const bar = await ctx.run(barJs);
+  const flat = (rows, key) => rows.every((r) => Math.abs(r[key] - rows[0][key]) <= 0.5);
+  const isTitleRow = (r) => /lib-switch-btn/.test(r.cls);
+  const rowsCtl = bar.filter((r) => !isTitleRow(r));
+  check('Filterleiste Filme: Segmentleiste, Genre, A–Z, Sortierung, Zuruecksetzen gleich hoch und auf einer Linie', bar.length >= 5 && flat(rowsCtl, 'h') && flat(rowsCtl, 'mid'), JSON.stringify(bar));
+  check('...Segmentleiste und Knoepfe mit derselben Schrift (Groesse, Gewicht); Bibliotheksauswahl am Titel gleich hoch', new Set(bar.map((r) => `${r.fs}/${r.fw}`)).size <= 2 && Math.abs(bar.find(isTitleRow)?.h - rowsCtl[0].h) <= 0.5, JSON.stringify(bar));
+  check('...und die Bibliotheksauswahl steht auf der Mittellinie der Filterleiste (±1 px)', Math.abs(bar.find(isTitleRow)?.mid - rowsCtl[0].mid) <= 1, JSON.stringify(bar.map((r) => [r.cls, r.mid])));
+  console.log('HOEHEN nachher', JSON.stringify(bar.map((r) => [r.cls, r.h])));
+  await ctx.run(`document.querySelector('.library .segmented')?.classList.remove('sm')`);
+  console.log('HOEHEN vorher (Segmentleiste ohne .sm)', JSON.stringify((await ctx.run(barJs)).map((r) => [r.cls, r.h])));
+  await ctx.run(`document.querySelector('.library .segmented')?.classList.add('sm')`);
+  await shot('L-bar.png');
+
   check('Keine Konsolenfehler', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`Ergebnis: ${pass} PASS, ${fail} FAIL`);
   if (fail) process.exitCode = 1;

@@ -34,6 +34,7 @@
   /* Masse der Bedienelemente (FieldStyles.swift, ButtonStyles.swift): Knoepfe und Felder sind Kapseln, mindestens 48 hoch, 20 seitlich;
      Symbolknopf rund 46; Abstand des Knopfs unter einem Hinweis (pageStatus) 18 */
   --control-h: 48px;
+  --control-h-sm: 34px; /* kleine Bedienelemente in Werkzeugleisten (.btn.sm, .segmented.sm): alle Knoepfe, Auswahlknoepfe und Segmentleisten einer Leiste sind gleich hoch */
   --control-pad: 20px;
   --icon-btn: 46px;
   --status-gap: 18px;
@@ -233,8 +234,8 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .tool.on { color: var(--accent-fg, var(--accent)); background: rgb(var(--accent-rgb) / 0.14); }
 .who { padding: 0; cursor: pointer; font: inherit; }
 .avatar-sm { width: 100%; height: 100%; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; letter-spacing: 0.02em; color: var(--text); }
-/* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts am Profilsymbol, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
-.who { position: relative; }
+.tool[hidden] { display: none; } /* die Glocke ohne Mitteilungen (notices-panel.js): .tool ist ein Grid und liesse das Attribut sonst wirkungslos */
+/* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts an der Glocke, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
 .notice-dot { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--badge); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; }
 .notice-dot[hidden] { display: none; }
 /* Zahl der wartenden Anfragen am Reiter (pending-requests.js, Build 98 der Apple-App): wie das Kennzeichen des Systems, roter Kreis 18 px mit weisser Zahl,
@@ -262,7 +263,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .btn.glass { background: var(--glass2); border-color: var(--line); }
 .btn.danger { background: rgb(255 77 109 / 0.14); color: var(--danger-fg); border-color: rgb(255 77 109 / 0.3); }
 .btn.danger:hover { background: rgb(255 77 109 / 0.24); }
-.btn.sm { height: 34px; padding: 0 12px; font-size: 13px; gap: 6px; }
+.btn.sm { height: var(--control-h-sm); padding: 0 12px; font-size: 13px; gap: 6px; }
 .btn.xl { height: 54px; padding: 0 30px; font-size: 16px; gap: 10px; }
 .btn.icon { width: var(--icon-btn); height: var(--icon-btn); padding: 0; }
 .btn.icon.on, .played-btn.on { color: var(--accent-fg, var(--accent)); border-color: rgb(var(--accent-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.14); }
@@ -306,6 +307,10 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .seg { position: relative; z-index: 1; border: 0; background: none; padding: 6px 15px; border-radius: 999px; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; transition: color var(--t-fast); }
 .seg:hover { color: var(--text); }
 .seg.on { color: var(--accent-ink); }
+/* Kompakte Segmentleiste (segmented(..., { small: true })) fuer Werkzeugleisten neben kleinen Knoepfen (.btn.sm): Aussenhoehe, Kapsel, Schrift und seitliches Innenmass wie
+   diese, der Schieber sitzt 3 px eingerueckt darin; die Glasflaeche teilt sie mit den Knoepfen (siehe "Liquid Glass, Teil 2"). Die grossen Leisten der Einstellungen bleiben, wie sie sind. */
+.segmented.sm { box-sizing: border-box; height: var(--control-h-sm); align-items: stretch; }
+.segmented.sm .seg { display: inline-flex; align-items: center; padding: 0 12px; font: 600 13px var(--font); }
 .switch { width: 46px; height: 28px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface3); padding: 2px; cursor: pointer; flex: none; transition: background var(--t-med) var(--ease), border-color var(--t-med); }
 .switch i { display: block; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); transition: transform var(--t-med) var(--ease); }
 .switch.on { background: var(--switch-on); border-color: transparent; } /* fest gruen, nie die Akzentfarbe (Theme.swift, switchTint) */
@@ -503,7 +508,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 
 /* ---------- Bibliothek ---------- */
 .library, .requests { padding-top: calc(var(--topbar-h) + 6px); }
-.lib-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 0 var(--pad) 22px; }
+.lib-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 0 var(--pad) 22px; }
 .lib-title { display: flex; align-items: baseline; gap: 14px; }
 .lib-title h1 { font: 800 clamp(28px, 3vw, 40px)/1.1 var(--font-display); letter-spacing: -0.025em; }
 .lib-title .count { color: var(--muted); font-weight: 600; }
@@ -969,6 +974,26 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .menu.paired .menu-item.selected .sym { color: var(--lg-text); }
 .menu.paired .menu-item .check.blank { box-shadow: none; }
 .menu-sep { height: 1px; margin: 6px 12px; background: var(--line2); }
+.menu.closing { pointer-events: none; } /* ein schliessendes Menue oder Panel nimmt nichts mehr an (es steht noch 140 ms im Bild) */
+/* Panel (openPanel in ui.js, Mitteilungen an der Glocke): dieselbe Glasflaeche, Rundung, Schatten und Animation wie ein Menue, aber mit eigenem Inhalt; Kopf und Fuss
+   stehen fest, die Liste scrollt innen (ohne sichtbaren Balken). Zeilen ohne Kartenflaeche, Zeigen und Fokus wie bei den Eintraegen eines Menues. */
+.menu.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-width: calc(100vw - 20px); transform-origin: top right; }
+.notice-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 6px 21px; }
+.notice-panel-more { flex: none; }
+.notice-panel-head h2 { font: 650 17px var(--font-display); color: var(--lg-text); }
+.notice-panel-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 9px 9px; }
+.notice-panel .notice-card { gap: 12px; padding: 10px 12px; border-radius: 19px; background: none; box-shadow: none; animation: none; }
+.notice-panel .notice-card:hover, .notice-panel .notice-card:focus-visible { background: var(--lg-hover); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28); }
+.notice-panel .notice-poster { width: 40px; height: 60px; border-radius: 7px; }
+.notice-panel .notice-text { gap: 2px; }
+.notice-panel .notice-title { color: var(--lg-text); }
+.notice-panel .notice-message { color: var(--lg-muted); font-size: 12.5px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.notice-panel .notice-meta { color: var(--lg-muted); padding-top: 1px; }
+.notice-panel .page-status.inline { padding: 36px 28px 44px; }
+.notice-panel .ps-notice { color: var(--lg-muted); }
+.notice-panel .ps-notice h3 { color: var(--lg-text); font-size: 17px; }
+.notice-panel .ps-notice > .ico { color: var(--lg-muted); }
+.notice-panel-foot { flex: none; margin: 0; padding: 10px 22px 14px; border-top: 1px solid var(--line2); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
 .toast { border-radius: 24px; padding: 13px 20px; }
 .toast-action { padding: 6px 12px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.22); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5); }
 .segmented, .nav { background: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.5); }
@@ -988,7 +1013,7 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
   --lg-accent: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #fff), var(--accent));
   --lg-lift: 0 10px 24px -12px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.18);
 }
-.btn:not(.primary):not(.danger), .tool, .tab, .chip-btn {
+.btn:not(.primary):not(.danger), .tool, .tab, .chip-btn, .segmented.sm {
   background: var(--lg-grad), var(--glass2);
   border: 1px solid var(--lg-edge);
   box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
@@ -1551,6 +1576,10 @@ html.splash-calm.splash-reveal #app { animation-name: sp-app-fade; }
 .notice-card:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .notice-poster { position: relative; flex: none; width: 46px; height: 69px; border-radius: 8px; overflow: hidden; background: var(--surface); }
 .notice-poster .fallback-title { font-size: 9px; line-height: 1.2; padding: 4px; }
+/* Mitteilung (notice-row.js): unter dem Plakat liegt das Symbol der Art (Film, Serie); es bleibt sichtbar, wenn es kein Plakat gibt oder es nicht laedt */
+span.notice-poster { display: grid; place-items: center; color: var(--muted); }
+.notice-poster-img { position: absolute; inset: 0; }
+.notice-poster-img.failed { display: none; }
 /* Neuerung der App (N4, Apple PosterInfoRow mit Symbol): das Symbol auf dem Platz des Plakats, frei in Textfarbe, ohne Flaeche */
 .notice-poster.notice-symbol { display: grid; place-items: center; background: none; color: var(--text); }
 .notice-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
@@ -1826,7 +1855,7 @@ html[data-compact='on'] .mdl { padding: 20px 18px 18px; }
 
 /* Touch-Groessen: Knoepfe mindestens 44 px, Reiter 42 px */
 html[data-compact='on'] .btn { min-height: 44px; }
-html[data-compact='on'] .btn.sm { min-height: 38px; }
+html[data-compact='on'] :is(.btn.sm, .segmented.sm) { min-height: 38px; }
 html[data-compact='on'] .tab { height: 42px; }
 
 /* Gefunden mit tools/shots/compact-audit.js (abgeschnittene Stellen bei 360 und 412 px Breite) */

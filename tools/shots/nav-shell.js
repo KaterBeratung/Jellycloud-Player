@@ -66,7 +66,7 @@ module.exports = async (ctx) => {
   await waitFor(`document.querySelectorAll('.navpill .nav-link').length === 5`, 8000);
   const s0 = await ctx.run(SHELL);
   check('Fuenf Reiter in fester Reihenfolge: Start, Filme, Serien, Anfragen, Suche; Start gewaehlt', JSON.stringify(s0.tabs) === JSON.stringify(['Start', 'Filme', 'Serien', 'Anfragen', 'Suche']) && JSON.stringify(s0.hrefs) === JSON.stringify(['#/home', '#/movies', '#/shows', '#/requests', '#/search']) && JSON.stringify(s0.on) === '["Start"]', JSON.stringify(s0));
-  check('Rechts (E9): Neu laden, Einstellungen, Profilsymbol, gleich grosse Scheiben; keine Bibliotheken und keine Lupe mehr', JSON.stringify(s0.tools) === JSON.stringify(['Neu laden', '#/settings', 'Profil']) && new Set(s0.sizes).size === 1, JSON.stringify(s0));
+  check('Rechts (E9): Neu laden, Einstellungen, Glocke, Profilsymbol, gleich grosse Scheiben; keine Bibliotheken und keine Lupe mehr', JSON.stringify(s0.tools) === JSON.stringify(['Neu laden', '#/settings', 'Mitteilungen', 'Profil']) && new Set(s0.sizes).size === 1, JSON.stringify(s0));
   await ctx.capture(path.join(out, 'NAV-01-kopfzeile.png'));
 
   // ---------- Strg+1 bis Strg+5 ----------
@@ -140,8 +140,8 @@ module.exports = async (ctx) => {
   const menu = await ctx.run(`(() => { const m = document.querySelector('.menu'); return { head: m.querySelector('.menu-head')?.textContent, items: [...m.querySelectorAll('.menu-item')].map((b) => ({ t: b.querySelector('.lbl').textContent, sub: b.querySelector('.sub')?.textContent ?? '', sel: b.classList.contains('selected'), danger: b.classList.contains('danger'), ico: !!b.querySelector('.check .ico') })), seps: m.querySelectorAll('.menu-sep').length, right: Math.round(m.getBoundingClientRect().right), whoRight: Math.round(document.querySelector('.toolpill .who').getBoundingClientRect().right), multi: m.classList.contains('multi') }; })()`);
   const labels = menu.items.map((i) => i.t);
   check('Profilmenue: Abschnitt Profile, das aktive mit Haken und "Aktiv · Adresse"', menu.head === 'Profile' && menu.items[0].sel && /^Aktiv · http:\/\/127\.0\.0\.1:8994$/.test(menu.items[0].sub), JSON.stringify(menu.items[0]));
-  // Seerr ist hier verbunden (Abschnitt oben): "Mitteilungen" steht nach den Profilen (Plan P17, wie ProfileButton der Apple-App)
-  check('...dann Mitteilungen (mit Seerr), Quick Connect, Server oder Profil hinzufuegen, Einstellungen, zuletzt Abmelden in Rot; Symbole in der Spalte des Hakens, eine Spalte', JSON.stringify(labels.slice(1)) === JSON.stringify(['Mitteilungen', 'Quick Connect', 'Server oder Profil hinzufügen', 'Einstellungen', 'Abmelden']) && menu.items.slice(1).every((i) => i.ico) && menu.items.at(-1).danger && menu.seps === 2 && !menu.multi, JSON.stringify(menu));
+  // Seerr ist hier verbunden (Abschnitt oben): "Mitteilungen" hat seit der Glocke keinen Eintrag mehr im Profilmenue
+  check('...dann (ohne Eintrag Mitteilungen, die hat die Glocke) Quick Connect, Server oder Profil hinzufuegen, Einstellungen, zuletzt Abmelden in Rot; Symbole in der Spalte des Hakens, eine Spalte', JSON.stringify(labels.slice(1)) === JSON.stringify(['Quick Connect', 'Server oder Profil hinzufügen', 'Einstellungen', 'Abmelden']) && menu.items.slice(1).every((i) => i.ico) && menu.items.at(-1).danger && menu.seps === 2 && !menu.multi, JSON.stringify(menu));
   check('...rechtsbuendig am Profilsymbol', Math.abs(menu.right - menu.whoRight) <= 2, `${menu.right} / ${menu.whoRight}`);
   await ctx.capture(path.join(out, 'NAV-04-profilmenue.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);

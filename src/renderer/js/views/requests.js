@@ -107,7 +107,8 @@ export function requestsView() {
           { value: 'closed', label: t('req.closed') }
         ],
         filter,
-        (v) => setFilter(v)
+        (v) => setFilter(v),
+        { small: true }
       )
     );
     // Gemeldete Probleme (Apple-App Build 94: im Menue der Ansicht; hier ein Knopf neben der Anzeige): nur mit einem der Rechte dafuer

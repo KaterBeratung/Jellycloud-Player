@@ -342,7 +342,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         if (v === prefs.filter) return;
         prefs.filter = v;
         persist(false);
-      }
+      },
+      { small: true }
     );
     // "Filter zurücksetzen" (Apple 115.3): nur, solange etwas gefiltert ist; Genre, Buchstabe und Ansicht zurueck auf alle, die Sortierung bleibt.
     // Vorn in der Zeile: die Knoepfe stehen rechtsbuendig, so rueckt beim Erscheinen und Verschwinden keiner der anderen

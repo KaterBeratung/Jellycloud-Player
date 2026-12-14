@@ -30,7 +30,7 @@ PGS-/ASS-Untertitel.
 - **Verwaltung für Administratoren:** Server (Info, Bibliotheken durchsuchen, Neustart, Herunterfahren), Aufgaben, Aktivität, Benutzer, Metadaten bearbeiten, identifizieren, Einträge löschen (siehe *Verwaltung*).
 - **Lange Untertitel-Listen:** Ab 9 Spuren ordnet die Auswahl auf der Detailseite und das Spur-Panel im Player die Untertitel nach Sprache: gleich zu sehen sind die bevorzugten Sprachen (eingestellte Untertitelsprache, Oberfläche, Tonspur, Englisch) und die gewählte Spur, der Rest steckt hinter *Weitere Sprachen*.
 - **Anfragen:** Titel, die es noch nicht gibt, lassen sich über Seerr anfragen (siehe *Anfragen mit Seerr*). Mit Seerr zeigt die Startseite die Reihen *Top 10 Filme*, *Top 10 Serien* und *Filme im Trend*; ohne Seerr gibt es sie nicht (seit 1.2.14, siehe *Anfragen mit Seerr*).
-- **Mitteilungen:** Mit Seerr meldet die App, wenn sich bei deinen Anfragen etwas tut (genehmigt, abgelehnt, fehlgeschlagen, erste Folgen, verfügbar; als Verwalter auch neue Anfragen anderer): ein roter Punkt am Profilsymbol, im Profilmenü „Mitteilungen“ mit „n neue“; auf Wunsch auch als Benachrichtigung von Windows bzw. Android, solange die App läuft (siehe *Mitteilungen*).
+- **Mitteilungen:** Mit Seerr meldet die App, wenn sich bei deinen Anfragen etwas tut (genehmigt, abgelehnt, fehlgeschlagen, erste Folgen, verfügbar; als Verwalter auch neue Anfragen anderer): ein roter Punkt an der Glocke oben rechts, ein Klick darauf zeigt sie als Dropdown; auf Wunsch auch als Benachrichtigung von Windows bzw. Android, solange die App läuft (siehe *Mitteilungen*).
 - **Auf diesem Gerät fortsetzen:** Läuft auf einem anderen Gerät deines Kontos gerade ein Film oder eine Folge (Jellycloud auf iPhone, Apple TV, Android …), bietet die Startseite eine Kapsel an: ein Klick hält die Wiedergabe dort an und setzt sie hier an derselben Stelle fort. Umgekehrt lässt sich eine Wiedergabe hier von einem anderen Gerät übernehmen (siehe *Auf diesem Gerät fortsetzen*).
 - **Probleme melden:** Auf der Detailseite zeigt ein **Warnschild** in der Knopfleiste (nach Herz und Gesehen, vor „Mehr“) ein Fenster, in dem sich zu Video, Audio, Untertiteln oder Sonstigem ein Problem an Seerr melden lässt, der Kommentar ist freiwillig (siehe *Probleme an Seerr melden*).
 - **Discord Rich Presence:** Zeigt in Discord, was du gerade schaust, mit Poster, Folge und Fortschritt und einem Namen, den du selbst wählst (siehe *Discord Rich Presence*). Aus, bis du es einschaltest; die Discord-Anwendung ist eingebaut, es ist keine Einrichtung nötig.
@@ -83,7 +83,7 @@ Bibliotheken einhalten.
   („Hintergrund passt sich dem Bild an“). Umsetzung: `ambient.js`, `color.js`, CSS-Eigenschaften `--tint`, `--tint-amt`, `--page`.
 - **Kopfzeile:** ganz oben eine schmale Titelzeile (Ziehfläche und Windows-Fensterknöpfe), darunter links die **Marke „Jellycloud“** als eigene Glas-Kapsel (44 px, bei schmalen
   Fenstern nur die Wolke), gestaltet wie das Logo der Startanimation: Wolkenumriss mit Leuchten in der Akzentfarbe und der Schriftzug in Großbuchstaben mit weitem Buchstabenabstand (`.brand-mark`, `.brand-name` in `app.css`), die Navigation als Kapsel **mittig** (wie die Tab-Leiste in Apple TV) und rechts eine Kapsel gleicher Höhe mit Neu laden,
-  Verwaltung (nur Administratoren), Einstellungen und dem Profilsymbol als identische 36-px-Scheiben. Die Ziehfläche sind die Titelzeile und der freie Platz neben den Kapseln: Eine ganze Leiste als Ziehfläche zu markieren
+  Verwaltung (nur Administratoren), Einstellungen, der Glocke der Mitteilungen und dem Profilsymbol als identische 36-px-Scheiben. Die Ziehfläche sind die Titelzeile und der freie Platz neben den Kapseln: Eine ganze Leiste als Ziehfläche zu markieren
   und Knöpfe auszunehmen verschluckt unter Windows die Klicks.
 - **Fünf Reiter wie die Apple-App (seit 1.2.8, Plan P9):** *Start, Filme, Serien, Anfragen, Suche*, immer alle fünf, auch ohne Seerr (die Leiste ändert ihre Breite nicht
   beim Einrichten oder Ausfall von Seerr); am Desktop in der Kapsel, in der kompakten Ansicht unten (ohne Reiter *Einstellungen*). **Strg+1** bis **Strg+5** wählen sie,
@@ -530,11 +530,15 @@ die App erkennt eine Änderung, indem sie die Anfragen liest und mit dem zuletzt
   Minuten; sonst liegen zwischen zwei Abgleichen mindestens zwei Minuten. Nie zwei zugleich; was der Nutzer währenddessen liest, entfernt oder einstellt,
   bleibt. Lässt sich der Titel einer Änderung nicht holen, kommt die Nachricht beim nächsten Abgleich. Die Zeit des Abgleichs hat zwei Minuten Spielraum für
   Uhren, die voneinander abweichen.
-- **Ort:** kein Reiter. Roter Punkt (#FF453A, 9 px mit Rand) oben rechts am Profilsymbol, im Profilmenü der Eintrag *Mitteilungen* mit „n neue“ (nur mit
-  Seerr). Die Übersicht (`#/notifications`, `views/notifications.js`): je Mitteilung eine Karte (Fläche ohne Glas, Entscheidung E11) mit Plakat, Überschrift
-  (ungelesen halbfett mit Punkt), Text, Stand als Tag und Zeit („vor 3 Minuten“); Antippen öffnet den Titel (Mediathek, sonst seine Seite bei Seerr) und
-  merkt ihn als gelesen; Rechtsklick, langes Drücken und die Menü-Taste: *Als gelesen/ungelesen markieren*, *Entfernen* (statt Wischen); *Mehr*: *Alle
-  gelesen*, *Alle entfernen* (ohne Rückfrage, wie die Mitteilungszentrale).
+- **Ort (seit 1.2.91):** kein Reiter. Eine **Glocke** in der rechten Kapsel links neben dem Profilsymbol (nur, wenn das Profil Mitteilungen hat), mit rotem
+  Punkt (#FF453A, 9 px mit Rand) bei Ungelesenem; ihre Bezeichnung nennt „n neue“. Ein Klick öffnet die Mitteilungen als **Dropdown** (`notices-panel.js`,
+  `openPanel` in `ui.js`): dieselbe Glasfläche, Lage und Animation wie das Profilmenü und rechtsbündig mit ihm, Kopf mit *Mehr* (*Alle gelesen*, *Alle
+  entfernen*, ohne Rückfrage wie die Mitteilungszentrale), darunter je Mitteilung eine Zeile (`notice-row.js`) mit Plakat (ohne Plakat das Symbol Film bzw.
+  Serie), Überschrift (ungelesen halbfett mit Punkt), Text (höchstens zwei Zeilen), Stand als Tag und Zeit („vor 3 Minuten“), unten der Satz zum Abgleich.
+  Antippen schließt das Dropdown, öffnet den Titel (Mediathek, sonst seine Seite bei Seerr) und merkt ihn als gelesen; Rechtsklick, langes Drücken und die
+  Menü-Taste: *Als gelesen/ungelesen markieren*, *Entfernen* (statt Wischen). Escape schließt, Pfeiltasten wechseln die Zeile. Die Kapsel „Neu: …“ öffnet
+  ebenfalls das Dropdown. Die Seite `#/notifications` (`views/notifications.js`, dieselben Zeilen) bleibt für die TV-Ansicht. Bis 1.2.90 waren die
+  Mitteilungen eine eigene Seite aus dem Profilmenü und der Punkt saß am Profilsymbol.
 - **Einstellungen › Mitteilungen** (je Profil und Seerr-Server): Hauptschalter (aus: kein Abgleich, kein Punkt, keine Zahl; die Liste bleibt; wieder an:
   der erste Abgleich ist still, nichts aus der ausgeschalteten Zeit kommt nach), darunter *Mitteilungen des Systems* (siehe unten) und die Arten einzeln,
   *Neue Anfragen* nur mit dem Recht, alle zu sehen.

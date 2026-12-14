@@ -4,7 +4,7 @@ import { state, refreshState, activeServer, updateSettings } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, start, refresh, navigate, invalidate } from './router.js';
-import { toast, closeMenu, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
+import { toast, closeMenu, closePanel, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
 import { connectionMessage } from './trouble.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
 import { requestsView } from './views/requests.js';
@@ -29,7 +29,8 @@ document.addEventListener('home-ready', splashReady); // die Startseite steht: d
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
-import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
+import { installNotices, readNotices, noticesReady, setSystemOpener } from './notices.js';
+import { noticeBell } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
 import { contentChanged, itemStateChanged } from './actions.js';
 import { installPendingBadge } from './pending-requests.js';
@@ -49,6 +50,7 @@ setSystemOpener((target) => {
   if (!state.loggedIn || !$('#view')) return;
   closeQuickConnect();
   closeMenu();
+  closePanel();
   dismissModal();
   openSeerrTitle({ mediaType: target.mediaType, tmdbId: target.tmdbId, known: window.JCNotifications.knownTitle(target) });
 });
@@ -74,7 +76,7 @@ route(/^\/issues\/(?<id>\d{1,9})$/, (p) => issueView(p), { nav: 'requests' });
 route(/^\/person\/tmdb\/(?<tmdb>\d{1,9})$/, (p) => personView(p)); // Seite einer Person aus der Besetzung eines Seerr-Titels (Nummer bei TMDB)
 route(/^\/person\/(?<id>[0-9a-fA-F-]{8,40})$/, (p) => personView(p)); // Seite einer Person der Mediathek
 route(/^\/search$/, (p) => searchView(p), { nav: 'search' });
-route(/^\/notifications$/, () => notificationsView()); // Mitteilungen: kein Reiter, aus dem Profilmenue; der gewaehlte Reiter bleibt gewaehlt
+route(/^\/notifications$/, () => notificationsView()); // Mitteilungen als Seite (TV-Ansicht; sonst ist es das Panel an der Glocke): kein Reiter, der gewaehlte Reiter bleibt gewaehlt
 route(/^\/settings(?:\/(?<section>\w+))?$/, (p) => settingsView(p), { nav: 'settings' });
 route(/^\/admin(?:\/(?<section>\w+))?$/, (p) => adminView(p), { nav: 'admin' });
 
@@ -121,8 +123,7 @@ function buildTabbar() {
 /**
  * Profilmenue am Profilsymbol (wie die Apple-App, Notiz design-system "Profilmenue"): Abschnitt Profile (der Haken beim aktiven, darunter
  * "Aktiv · Adresse"; die anderen mit ihrer Adresse), dann Quick Connect, Server oder Profil hinzufuegen, Einstellungen und zuletzt Abmelden.
- * Haken und Symbole stehen in einer Spalte. Mitteilungen (Plan P17) mit "n neue" (aus: ohne Zahl); seit 1.2.63 fuer jedes Profil, auch ohne Seerr: dort
- * stehen die Neuerungen der App (N4, Apple 115.10).
+ * Haken und Symbole stehen in einer Spalte. Die Mitteilungen haben ihre eigene Glocke in der Kapsel (notices-panel.js).
  */
 function openProfileMenu(anchor) {
   const max = state.maxProfiles ?? 4;
@@ -135,7 +136,6 @@ function openProfileMenu(anchor) {
       return { id: 'profile', profile: s.id, label: s.label || s.userName, sub: middleText(on ? `${t('set.active')} · ${address}` : address), selected: on };
     }),
     { separator: true },
-    ...(notices.available ? [{ id: 'notifications', label: t('notify.title'), sub: notices.notice ? t('notify.newCount', { n: notices.notice }) : '', icon: 'bell' }] : []),
     { id: 'qc', label: t('qc.title'), icon: 'qc' },
     { id: 'add', label: t('acct.add'), icon: 'plus' },
     { id: 'settings', label: t('nav.settings'), icon: 'settings' },
@@ -157,8 +157,6 @@ function openProfileMenu(anchor) {
         } catch (err) {
           toast(err.message, { type: 'error' });
         }
-      } else if (e.id === 'notifications') {
-        navigate('/notifications');
       } else if (e.id === 'qc') {
         openQuickConnect({ onSignedOut: () => document.dispatchEvent(new CustomEvent('session-expired')) });
       } else if (e.id === 'add') {
@@ -211,18 +209,11 @@ function buildShell() {
   const srv = activeServer();
   const who = h('button', { class: 'tool who', type: 'button', 'aria-haspopup': 'menu', title: srv ? `${srv.label || srv.userName} @ ${srv.name || srv.url}` : '', 'aria-label': t('nav.profileMenu') }, h('span', { class: 'avatar-sm' }, initialsOf(srv?.label || srv?.userName)));
   who.addEventListener('click', () => openProfileMenu(who));
-  // Ungelesene Mitteilungen: ein kleiner roter Punkt oben rechts am Profilsymbol (wie die Apple-App: keine Zahl im Symbol; aus: kein Punkt)
-  const noticeDot = h('span', { class: 'notice-dot', 'aria-hidden': 'true', hidden: true });
-  who.append(noticeDot);
-  const paintNotice = () => {
-    const n = notices.available ? notices.notice : 0;
-    noticeDot.hidden = n === 0;
-    who.setAttribute('aria-label', n ? `${t('nav.profileMenu')}, ${t('notify.newCount', { n })}` : t('nav.profileMenu'));
-  };
-  paintNotice();
-  // "Laeuft gerade" (Build 98 der Apple-App): links neben dem Profil, nur solange etwas laeuft und die Startseite vorne ist (now-playing.js)
-  tools.append(reload, ...(admin ? [admin] : []), settings, who);
-  const nowPlaying = nowPlayingButton(who);
+  // Mitteilungen: die Glocke links neben dem Profilsymbol, mit dem roten Punkt fuer Ungelesenes (keine Zahl im Symbol; aus: kein Punkt); das Panel gehoert ihr (notices-panel.js)
+  const bell = noticeBell();
+  // "Laeuft gerade" (Build 98 der Apple-App): links neben Glocke und Profil, nur solange etwas laeuft und die Startseite vorne ist (now-playing.js)
+  tools.append(reload, ...(admin ? [admin] : []), settings, bell.el, who);
+  const nowPlaying = nowPlayingButton(bell.el);
   nowPlaying.paint();
   // Versionshinweis in Gruen unter dem Konto (rechtsbuendig unter der Kapsel), solange ein Update gefunden, geladen oder bereit ist
   const updateNote = h('a', { class: 'update-note', href: '#/settings/about', hidden: true });
@@ -299,14 +290,14 @@ function buildShell() {
     syncGlow(view.firstElementChild); // Ambient Glow des Bereichs der jetzt sichtbaren Ansicht (glow.js; Seiten ohne Bereich: keiner)
   };
   document.addEventListener('route', onRoute);
-  document.addEventListener('notices-changed', paintNotice);
   const resizeObserver = new ResizeObserver(() => place(links.find((a) => a.classList.contains('on'))));
   resizeObserver.observe(nav);
   // Live-Aktualisierung (Apple 116.12, live-updates.js): erst nach dem Abbau des vorigen Rahmens, dessen Ende die Verbindung sonst gleich wieder schloesse
   const live = followServerChanges({ onAdded: () => pendingBadge.refresh() });
   shellCleanup = () => {
     document.removeEventListener('route', onRoute);
-    document.removeEventListener('notices-changed', paintNotice);
+    bell.destroy();
+    closePanel(); // das Panel gehoert zur Glocke des alten Rahmens
     resizeObserver.disconnect();
     nowPlaying.destroy();
     pendingBadge.destroy();
@@ -385,7 +376,7 @@ async function boot() {
   state.isAdmin = !!conn.jellyfin.isAdmin;
   shownProfile = state.activeServerId;
   buildShell();
-  // Punkt am Profilsymbol gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
+  // Punkt an der Glocke gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
   // "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
   readNotices().then(() => shellReady(noticeToken));
   if (state.justUpdated && !announcedUpdate) {

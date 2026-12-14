@@ -29,7 +29,8 @@ export function nowPlayingButton(before) {
     const n = feed.streams.length;
     const show = n > 0 && !isTv() && !!before.parentNode;
     if (!show) {
-      if (document.activeElement === btn) before.focus({ preventScroll: true });
+      // `before` kann selbst verborgen sein (die Glocke ohne Mitteilungen): dann geht der Fokus an den naechsten Nachbarn
+      if (document.activeElement === btn) (before.hidden ? before.nextElementSibling : before)?.focus({ preventScroll: true });
       btn.remove();
       return;
     }

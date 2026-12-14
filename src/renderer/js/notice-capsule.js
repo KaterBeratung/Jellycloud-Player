@@ -1,7 +1,7 @@
 import { h, icon } from './dom.js';
 import { t } from './i18n.js';
 import { splashActive, afterSplash } from './splash.js';
-import { navigate } from './router.js';
+import { showNotices } from './notices-panel.js';
 import { state } from './state.js';
 import { notices, newsAnnounced } from './notices.js';
 
@@ -117,7 +117,7 @@ function show({ text, symbol, address, opens = false }) {
   );
   btn.addEventListener('click', () => {
     hide();
-    if (opens) navigate('/notifications');
+    if (opens) showNotices();
   });
   const el = h('div', { class: 'notice-cap' }, btn);
   host.append(el);
