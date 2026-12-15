@@ -251,6 +251,32 @@ module.exports = async (ctx) => {
   );
   await ctx.wait(500); // das Menue blendet ein
   await ctx.capture(path.join(out, 'LL-sortieren-symbole.png'));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await waitFor(`!document.querySelector('.menu:not(.closing)') && document.querySelector('.library .lib-sort').getAttribute('aria-expanded') === 'false'`);
+  // Mit der Maus geoeffnet: der Fokus liegt auf dem Menue, nichts leuchtet; die erste Pfeiltaste geht zum gewaehlten Eintrag
+  await ctx.run(`(() => { const a = document.querySelector('.library .lib-sort'); a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); a.click(); })()`);
+  await waitFor(`!!document.querySelector('.menu.open .menu-item')`);
+  await ctx.wait(300);
+  // Gemeinsame Regeln der Menues: Lage, Mass, Haken nur an der Wahl ohne Ring, Anker zeigt den offenen Zustand
+  const geo = await ctx.run(`(() => {
+    const m = document.querySelector('.menu:not(.closing)'); const a = document.querySelector('.library .lib-sort'); const mr = m.getBoundingClientRect(); const ar = a.getBoundingClientRect();
+    const items = [...m.querySelectorAll('.menu-item')]; const cs = getComputedStyle(m); const ics = items.map((b) => getComputedStyle(b.querySelector('.check')));
+    return { right: Math.round(mr.right * 10) / 10, aRight: Math.round(ar.right * 10) / 10, gap: Math.round((mr.top - ar.bottom) * 10) / 10, radius: cs.borderTopLeftRadius, pad: cs.paddingTop, h: items.map((b) => Math.round(b.getBoundingClientRect().height * 10) / 10), itemRadius: getComputedStyle(items[0]).borderTopLeftRadius,
+      rings: ics.filter((c) => c.boxShadow !== 'none' || c.backgroundColor !== 'rgba(0, 0, 0, 0)').length, lblW: [...new Set(items.map((b) => getComputedStyle(b.querySelector('.lbl')).fontWeight))].join('/'), expanded: a.getAttribute('aria-expanded'), blur: cs.filter };
+  })()`);
+  check(
+    'Sortieren: Menue endet nicht rechts vom Knopf, Abstand zum Knopf 8 px, Radius 20, Innenabstand 6, Eintraege 36 px hoch mit Radius 14, kein Ring, Knopf aria-expanded',
+    geo.right <= geo.aRight + 0.5 && Math.abs(geo.gap - 8) <= 0.5 && geo.radius === '20px' && geo.pad === '6px' && geo.h.every((x) => Math.abs(x - 36) <= 0.5) && geo.itemRadius === '14px' && geo.rings === 0 && geo.expanded === 'true' && geo.blur === 'none',
+    JSON.stringify(geo)
+  );
+  const byMouse = await ctx.run(`(() => { const m = document.querySelector('.menu.open'); return { onMenu: document.activeElement === m, lit: [...m.querySelectorAll('.menu-item')].filter((b) => b.matches(':hover, :focus-visible')).length }; })()`);
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);
+  const afterArrow = await ctx.run(`document.activeElement.classList.contains('selected')`);
+  check('Mit der Maus geoeffnet: Fokus auf dem Menue, kein Eintrag hervorgehoben; erste Pfeiltaste fokussiert den gewaehlten Eintrag', byMouse.onMenu && byMouse.lit === 0 && afterArrow, JSON.stringify({ byMouse, afterArrow }));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await waitFor(`!document.querySelector('.menu:not(.closing)')`);
+  await openSort();
+  await ctx.wait(500);
   let n = lists().length;
   await pick('Erscheinungsdatum ↓');
   const flipped = await waitFor(`/Erscheinungsdatum ↑/.test(document.querySelector('.library .lib-sort')?.textContent ?? '')`);

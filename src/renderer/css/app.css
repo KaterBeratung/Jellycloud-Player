@@ -897,23 +897,12 @@ html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein 
 .start-status { position: absolute; inset: 0; --topbar-h: 0px; }
 .ps-action:has(.link-btn) { flex-direction: column; align-items: center; gap: 10px; }
 
-/* ---------- Menues & Toasts ---------- */
-.menu { position: fixed; z-index: 200; overflow-y: auto; padding: 6px; border-radius: calc(var(--radius) * 1.1); background: color-mix(in srgb, var(--surface2) 92%, transparent); border: 1px solid var(--line2); backdrop-filter: blur(26px) saturate(1.5); box-shadow: 0 30px 70px -20px rgb(0 0 0 / 0.75); opacity: 0; transform: translateY(-6px) scale(0.96); transform-origin: top left; transition: opacity var(--t-fast), transform var(--t-med) var(--ease); }
-.menu.open { opacity: 1; transform: none; }
-.menu.closing { opacity: 0; transform: translateY(-4px) scale(0.97); transition-duration: 120ms; }
-.menu-head { padding: 8px 12px 4px; color: var(--faint); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; }
-.menu-item { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 12px 9px 8px; border: 0; background: none; border-radius: calc(var(--radius) * 0.65); cursor: pointer; text-align: left; transition: background var(--t-fast); }
-.menu-item:hover, .menu-item:focus-visible { background: rgb(var(--accent-rgb) / 0.16); outline: none; }
-.menu-item .check { width: 18px; color: var(--accent-fg, var(--accent)); flex: none; }
-.menu-item .txt { display: flex; flex-direction: column; min-width: 0; }
-.menu-item .lbl { font-weight: 600; }
-.menu-item .sub { color: var(--muted); font-size: 12px; }
-.menu-item.selected .lbl { color: var(--accent-fg, var(--accent)); }
+/* ---------- Toasts (Flaeche und Rand teilen sie mit den Menues, siehe "Liquid Glass") ---------- */
 #toasts { position: fixed; z-index: 300; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; transition: bottom var(--t-med) var(--ease); }
 /* Solange unten die Kapsel "Auf diesem Gerät fortsetzen" steht (handoff.js setzt data-handoff), stehen Hinweise ueber ihr statt darauf (bis 1.2.70 verdeckte
    ein Hinweis die Kapsel); 76 px wie der Platz, den die Startseite fuer sie freihaelt */
 html[data-handoff] #toasts { bottom: calc(28px + 76px); }
-.toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: min(560px, 90vw); padding: 12px 18px; border-radius: 16px; background: color-mix(in srgb, var(--surface2) 94%, transparent); border: 1px solid var(--line2); backdrop-filter: blur(24px); box-shadow: 0 24px 60px -16px rgb(0 0 0 / 0.7); font-weight: 600; opacity: 0; transform: translateY(18px) scale(0.96); transition: opacity var(--t-med), transform var(--t-med) var(--ease); }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: min(560px, 90vw); padding: 12px 18px; border-radius: 16px; font-weight: 600; opacity: 0; transform: translateY(18px) scale(0.96); transition: opacity var(--t-med), transform var(--t-med) var(--ease); }
 .toast.in { opacity: 1; transform: none; }
 .toast.error { border-color: rgb(255 77 109 / 0.5); }
 /* Symbol eines Hinweises im Kreis (wie die Kapsel der Apple-App, AppNotice): "Server antwortet nicht", "Der Favorit wurde nicht gespeichert …" */
@@ -933,12 +922,13 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
    (mehrschichtiges Milchglas, helle Lichtkante oben, starke Unschaerfe + Saettigung)
    ========================================================================== */
 :root { --lg-fill: rgb(26 28 44 / 0.42); --lg-edge: rgb(255 255 255 / 0.2); --lg-edge-top: rgb(255 255 255 / 0.55); --lg-sheen: rgb(255 255 255 / 0.3); --lg-text: #f3f4fa; --lg-muted: rgb(255 255 255 / 0.62); --lg-hover: rgb(255 255 255 / 0.15); }
-:root[data-blur='off'] { --lg-fill: color-mix(in srgb, var(--surface2) 97%, transparent); }
+:root[data-blur='off'] { --lg-fill: color-mix(in srgb, var(--surface2) 97%, transparent); --pop-fill: color-mix(in srgb, var(--surface2) 97%, transparent); }
+/* Menues (openMenu), Panel (openPanel, Mitteilungen) und Hinweise teilen eine Flaeche: dicht aus der Flaeche des Themes (ein buntes Plakat dahinter faerbt sie nicht),
+   ein dezenter Lichtschein oben, Lichtkante und Schatten wie das uebrige Glas */
+:root { --pop-fill: color-mix(in srgb, var(--surface2) 88%, transparent); }
 .menu, .toast {
-  background:
-    linear-gradient(150deg, var(--lg-sheen) 0%, rgb(255 255 255 / 0.08) 30%, rgb(255 255 255 / 0.02) 58%, rgb(255 255 255 / 0.14) 100%),
-    var(--lg-fill);
-  backdrop-filter: blur(38px) saturate(2) brightness(1.1);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.08), transparent 56px), var(--pop-fill);
+  backdrop-filter: blur(40px) saturate(1.2);
   border: 1px solid var(--lg-edge);
   color: var(--lg-text);
   box-shadow:
@@ -949,41 +939,43 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
     0 30px 70px -18px rgb(0 0 0 / 0.6),
     0 4px 14px rgb(0 0 0 / 0.22);
 }
-.menu { padding: 9px; border-radius: 28px; transform: translateY(-10px) scale(0.92); filter: blur(6px); transition: opacity var(--t-fast), transform calc(400ms * var(--dur)) var(--ease), filter var(--t-med) var(--ease); }
-.menu.open { transform: none; filter: none; }
-.menu.closing { filter: blur(4px); }
-.menu.multi { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 10), auto); grid-auto-columns: minmax(210px, 1fr); column-gap: 4px; max-height: none !important; overflow: visible; }
-.menu-head { padding: 8px 14px 6px; color: var(--lg-muted); letter-spacing: 0.1em; }
-.menu-head.note { padding: 4px 14px 2px; font-size: 13px; font-weight: 550; line-height: 1.35; text-transform: none; letter-spacing: 0; max-width: 320px; }
+/* Menue: Radius 20, Innenabstand 6, Eintraege konzentrisch (20 - 6 = 14); oeffnet und schliesst mit Deckkraft und kleiner Bewegung, ohne Weichzeichner-Animation.
+   Der Fokus kann auf dem Menue selbst liegen (Maus geoeffnet: nichts leuchtet, bis die Maus einen Eintrag beruehrt oder eine Pfeiltaste kommt). */
+.menu { position: fixed; z-index: 200; overflow-y: auto; padding: 6px; border-radius: 20px; outline: none; opacity: 0; transform: translateY(-4px) scale(0.98); transform-origin: top left; transition: opacity var(--t-fast), transform var(--t-med) var(--ease); }
+.menu.open { opacity: 1; transform: none; }
+.menu.closing { opacity: 0; transform: translateY(-4px) scale(0.98); transition-duration: 120ms; pointer-events: none; } /* ein schliessendes Menue oder Panel nimmt nichts mehr an (es steht noch 140 ms im Bild) */
+/* Lange Listen (A-Z, Genres): Spalten nach Inhalt, keine feste Mindestbreite */
+.menu.multi { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 10), auto); grid-auto-columns: minmax(max-content, 1fr); column-gap: 2px; max-height: none !important; overflow: visible; }
+.menu-head { padding: 8px 10px 4px; color: var(--lg-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+.menu-head.note { padding: 4px 10px 2px; font-size: 13px; font-weight: 550; line-height: 1.35; text-transform: none; letter-spacing: 0; max-width: 320px; }
 .menu-head.note:first-child { padding-top: 10px; }
-.menu-item { gap: 10px; padding: 10px 16px 10px 10px; border-radius: 19px; color: var(--lg-text); transition: background var(--t-fast), box-shadow var(--t-fast), var(--press-tr); }
-.menu-item:hover, .menu-item:focus-visible { background: var(--lg-hover); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28); }
-.menu-item .check { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.2); color: var(--accent-ink); }
-.menu-item .check:has(.ico) { background: var(--accent); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3); }
-.menu-item .lbl { font-weight: 650; }
-.menu-item .sub { color: var(--lg-muted); }
+.menu-sep { height: 1px; margin: 4px 10px; background: rgb(255 255 255 / 0.1); }
+/* Eintrag: 36 px hoch (hoeher nur mit Untertitel); Hervorhebung genau eine, dezent, nur beim Zeigen und mit Tastaturfokus */
+.menu-item { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 10px; border: 0; background: none; border-radius: 14px; color: var(--lg-text); cursor: pointer; text-align: left; transition: background var(--t-fast), var(--press-tr); }
+.menu-item:hover, .menu-item:focus-visible { background: var(--lg-hover); outline: none; }
+.menu-item .txt { display: flex; flex-direction: column; min-width: 0; }
+.menu-item .lbl { font-weight: 500; line-height: 1.3; }
+.menu-item.selected .lbl { font-weight: 600; }
+.menu-item .sub { color: var(--lg-muted); font-size: 12px; line-height: 1.3; }
+/* Vordere Spalte: nur beim gewaehlten Eintrag der schlichte Haken in der Akzentfarbe, sonst leer (bleibt aber stehen, damit der Text buendig bleibt);
+   ein Symbol (Aktionsmenues: Von vorn, Trailer, Abmelden ...) steht in derselben Spalte, gedaempft */
+.menu-item .check { width: 18px; flex: none; display: grid; place-items: center; color: var(--accent-fg, var(--accent)); }
+.menu-item .check.sym { color: var(--lg-muted); }
+.menu-item.danger .lbl, .menu-item.danger .check.sym { color: var(--danger-fg); }
+/* Zwei Spalten (Apple 121.10: Sortieren, Bibliothek, Entdecken): vorn der Haken, daneben das Symbol, das auch am gewaehlten stehen bleibt (dort in Textfarbe) */
+.menu.paired .menu-item .sym { width: 18px; flex: none; display: grid; place-items: center; color: var(--lg-muted); }
+.menu.paired .menu-item.selected .sym { color: var(--lg-text); }
 /* Pfeil eines Untermenues: immer am rechten Rand, in allen Zeilen auf einer Linie (sonst stand er bei kurzem Text gleich dahinter) */
 .menu-item .next { flex: none; margin-inline-start: auto; display: grid; color: var(--lg-muted); }
-.menu-item.selected { background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.4), rgb(var(--accent-rgb) / 0.2)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5), 0 8px 22px -10px rgb(var(--accent-rgb) / 0.8); }
-.menu-item.selected .lbl { color: var(--lg-text); }
-/* Symbol statt Haken (Profilmenue: Quick Connect, Hinzufuegen, Einstellungen, Abmelden): in derselben Spalte wie der Haken, ohne dessen Kreis */
-.menu-item .check.sym, .menu-item .check.sym:has(.ico) { background: none; box-shadow: none; color: var(--lg-muted); }
-.menu-item.danger .lbl, .menu-item.danger .check.sym { color: var(--danger-fg); }
-/* Zwei Spalten (Apple 121.10: Sortieren, Bibliothek, Entdecken): vorn der Haken, daneben das Symbol, das auch am gewaehlten stehen bleibt */
-.menu.paired .menu-item .sym { width: 20px; flex: none; display: grid; place-items: center; margin-inline-start: -2px; color: var(--lg-muted); }
-.menu.paired .menu-item.selected .sym { color: var(--lg-text); }
-.menu.paired .menu-item .check.blank { box-shadow: none; }
-.menu-sep { height: 1px; margin: 6px 12px; background: var(--line2); }
-.menu.closing { pointer-events: none; } /* ein schliessendes Menue oder Panel nimmt nichts mehr an (es steht noch 140 ms im Bild) */
 /* Panel (openPanel in ui.js, Mitteilungen an der Glocke): dieselbe Glasflaeche, Rundung, Schatten und Animation wie ein Menue, aber mit eigenem Inhalt; Kopf und Fuss
    stehen fest, die Liste scrollt innen (ohne sichtbaren Balken). Zeilen ohne Kartenflaeche, Zeigen und Fokus wie bei den Eintraegen eines Menues. */
 .menu.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-width: calc(100vw - 20px); transform-origin: top right; }
-.notice-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 6px 21px; }
+.notice-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 6px 18px; }
 .notice-panel-more { flex: none; }
 .notice-panel-head h2 { font: 650 17px var(--font-display); color: var(--lg-text); }
-.notice-panel-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 9px 9px; }
-.notice-panel .notice-card { gap: 12px; padding: 10px 12px; border-radius: 19px; background: none; box-shadow: none; animation: none; }
-.notice-panel .notice-card:hover, .notice-panel .notice-card:focus-visible { background: var(--lg-hover); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28); }
+.notice-panel-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 6px; }
+.notice-panel .notice-card { gap: 12px; padding: 10px 12px; border-radius: 14px; background: none; box-shadow: none; animation: none; }
+.notice-panel .notice-card:hover, .notice-panel .notice-card:focus-visible { background: var(--lg-hover); outline: none; box-shadow: none; } /* wie ein Menue-Eintrag: nur die Flaeche, kein Ring der Seite */
 .notice-panel .notice-poster { width: 40px; height: 60px; border-radius: 7px; }
 .notice-panel .notice-text { gap: 2px; }
 .notice-panel .notice-title { color: var(--lg-text); }
@@ -993,7 +985,7 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .notice-panel .ps-notice { color: var(--lg-muted); }
 .notice-panel .ps-notice h3 { color: var(--lg-text); font-size: 17px; }
 .notice-panel .ps-notice > .ico { color: var(--lg-muted); }
-.notice-panel-foot { flex: none; margin: 0; padding: 10px 22px 14px; border-top: 1px solid var(--line2); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
+.notice-panel-foot { flex: none; margin: 0; padding: 10px 18px 14px; border-top: 1px solid rgb(255 255 255 / 0.1); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
 .toast { border-radius: 24px; padding: 13px 20px; }
 .toast-action { padding: 6px 12px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.22); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5); }
 .segmented, .nav { background: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.5); }
@@ -1019,6 +1011,8 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
   box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
 }
 .btn:not(.primary):not(.danger):hover, .tool:hover, .tab:hover, .chip-btn:hover { background: var(--lg-grad), color-mix(in srgb, var(--glass2) 55%, rgb(255 255 255 / 0.2)); }
+/* Solange sein Menue oder Panel offen ist (aria-expanded setzt ui.js), steht der Anker dezent gedrueckt da */
+.btn:not(.primary):not(.danger):not(.on)[aria-expanded='true'], .tool:not(.on)[aria-expanded='true'] { background: var(--lg-grad), color-mix(in srgb, var(--glass2) 70%, rgb(255 255 255 / 0.12)); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 1px 4px rgb(0 0 0 / 0.3); }
 .btn.icon.on, .played-btn.on, .tool.on, .btn.discover-options.on { background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.42), rgb(var(--accent-rgb) / 0.2)); border-color: rgb(var(--accent-rgb) / 0.55); color: var(--text); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 8px 22px -10px rgb(var(--accent-rgb) / 0.8); }
 .btn.primary, .tab.on { background: var(--lg-accent); border: 1px solid rgb(255 255 255 / 0.22); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 -1px 0 rgb(0 0 0 / 0.14), 0 10px 26px -10px rgb(var(--accent-rgb) / 0.85); }
 .btn.primary:hover, .tab.on:hover { background: var(--lg-accent); filter: brightness(1.07); }
@@ -1085,10 +1079,10 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 /* Rechte Kapsel: spiegelt die linke (44 px). Suche, Einstellungen und Konto sind identische 36-px-Scheiben, nur der Inhalt unterscheidet sich. */
 .toolpill { flex: none; }
 .toolpill .tool, .toolpill .who { box-sizing: border-box; flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top); backdrop-filter: none; }
-.toolpill .tool:hover, .toolpill .who:hover { background: color-mix(in srgb, var(--text) 17%, transparent); transform: none; color: var(--text); }
+.toolpill .tool:hover, .toolpill .who:hover, .toolpill .tool[aria-expanded='true'], .toolpill .who[aria-expanded='true'] { background: color-mix(in srgb, var(--text) 17%, transparent); transform: none; color: var(--text); }
 .toolpill .tool.on { background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.55), rgb(var(--accent-rgb) / 0.28)); border-color: rgb(var(--accent-rgb) / 0.6); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 6px 18px -8px rgb(var(--accent-rgb) / 0.85); }
 .toolpill .who { background: linear-gradient(150deg, rgb(255 255 255 / 0.18), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.6), rgb(var(--accent-rgb) / 0.28)); border-color: rgb(var(--accent-rgb) / 0.55); }
-.toolpill .who:hover { background: linear-gradient(150deg, rgb(255 255 255 / 0.26), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.75), rgb(var(--accent-rgb) / 0.4)); }
+.toolpill .who:hover, .toolpill .who[aria-expanded='true'] { background: linear-gradient(150deg, rgb(255 255 255 / 0.26), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.75), rgb(var(--accent-rgb) / 0.4)); }
 .toolpill .who.on { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 6px 18px -8px rgb(var(--accent-rgb) / 0.85); }
 
 /* Icons in Glas-Knoepfen: dezente Tiefe wie bei Apple */
@@ -1862,7 +1856,7 @@ html[data-compact='on'] .tab { height: 42px; }
 /* Menues: eine Spalte, nie breiter und nie hoeher als das Fenster (die Mehrspalten-Liste der Genres lief rechts aus dem Bild, das Menue "Mehr" unten heraus) */
 html[data-compact='on'] .menu { max-width: calc(100vw - 20px); }
 html[data-compact='on'] .menu.multi { display: block; max-height: calc(100vh - 80px) !important; overflow-y: auto; }
-html[data-compact='on'] .menu-item { padding-block: 12px; }
+html[data-compact='on'] .menu-item { min-height: 44px; }
 /* Einstellungen: Zeilen mit Eingabe und Knopf duerfen umbrechen ("Zuruecksetzen" bei der Akzentfarbe, "Abmelden" beim Konto) */
 html[data-compact='on'] .accent-hex,
 html[data-compact='on'] .btn-row { flex-wrap: wrap; }
@@ -1895,7 +1889,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-anim='reduced'] :is(.card, .hero-slide.active .hero-content > *, .detail-info > *, .ep, .person, .rise, .person-head, .person-bio, .notice-card) { animation: none; }
 :root[data-anim='reduced'] :is(.sk, .hero-slide.active .hero-bg img, .connect-col.shake) { animation: none; }
 :root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl) { animation-name: fade-in; }
-:root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing, .toast, .toast.in) { transform: none; filter: none; }
+:root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing, .toast, .toast.in) { transform: none; }
 :root[data-anim='reduced'] :is(.card .thumb, .card:hover .thumb, .card:focus-visible .thumb) { transform: none; }
 /* ==========================================================================
    TV-Ansicht (Android TV, Google TV; tv.js, seit 1.2.28): <html data-form="tv">. Bedient mit der Fernbedienung wie Apple TV: was den Fokus hat, hebt sich
@@ -1950,7 +1944,8 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-form='tv'] :is(.btn, .tool, .chip-btn, .seg, .tab):focus .ico svg { filter: none; }
 :root[data-form='tv'] .btn, :root[data-form='tv'] .tool { transition: transform var(--t-fast) var(--ease), background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast); }
 :root[data-form='tv'] .menu-item:focus { transform: none; border-radius: 12px; }
-:root[data-form='tv'] .menu-item:focus .sub { color: #333; }
+:root[data-form='tv'] .menu-item:focus :is(.sub, .check, .sym, .next) { color: #333; }
+:root[data-form='tv'] .menu:focus { outline: none; }
 
 /* Wie tvOS: ohne Fokus ist jeder Knopf Glas, auch der Hauptknopf (sonst saehe ein weisser Hauptknopf mit der Standardfarbe aus wie einer im Fokus) */
 :root[data-form='tv'] .btn.primary:not(:focus) { background: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.1)); color: #fff; border-color: rgb(255 255 255 / 0.28); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4); }

@@ -580,6 +580,19 @@ let openMenuState = null;
 document.addEventListener('route', () => closeMenu()); // ein Menue gehoert zu seiner Seite
 
 /**
+ * Womit der Nutzer zuletzt bedient hat: Zeiger (Maus, Stift, Finger) oder Tastatur. Ein Menue oder Panel, das ein Zeiger oeffnet, legt den Fokus zunaechst auf sich selbst,
+ * damit nichts leuchtet, bis die Maus einen Eintrag beruehrt oder eine Pfeiltaste kommt; per Tastatur geoeffnet steht der Fokus gleich auf einem Eintrag.
+ */
+let lastInput = 'pointer';
+document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true);
+document.addEventListener('keydown', () => (lastInput = 'key'), true);
+
+/** Der Anker zeigt, dass sein Menue oder Panel offen ist (aria-expanded; CSS zeichnet ihn dann gedrueckt). */
+function markExpanded(anchor, open) {
+  if (anchor?.isConnected && anchor.matches('button, [aria-haspopup]')) anchor.setAttribute('aria-expanded', String(open));
+}
+
+/**
  * Ein Menue oder Panel geht zu: lag der Fokus darin, geht er an den Knopf zurueck, der es geoeffnet hat (wie ein Menue des Systems; Tastatur, Bildschirmleser;
  * eine danach geoeffnete Maske kehrt beim Schliessen dorthin zurueck). Haengt es an einem Teil, der selbst keinen Fokus nimmt (das Plakat einer Karte),
  * bekommt ihn das Element, zu dem er gehoert (die Karte). Dann blendet es aus und geht aus dem Dokument; waehrenddessen nimmt es nichts mehr an (CSS .closing).
@@ -595,14 +608,16 @@ function retire(el, anchor) {
 
 export function closeMenu() {
   if (!openMenuState) return;
-  const { el, off, anchor } = openMenuState;
+  const { el, off, anchor, at } = openMenuState;
   openMenuState = null;
   off();
+  if (!at) markExpanded(anchor, false); // ein Kontextmenue (am Mauszeiger) klappt seinen Anker nicht auf, also auch nicht zu
   retire(el, anchor);
 }
 
 /**
- * Lage eines Popovers (Menue, Panel) am Anker: unter ihm, links- oder rechtsbuendig (align), nie aus dem Fenster; passt es unten nicht, darueber. at: { x, y } legt es
+ * Lage eines Popovers (Menue, Panel) am Anker: unter ihm (8 px Abstand), links- oder rechtsbuendig (align); passt es an dieser Kante nicht ins Fenster (abzueglich des Seitenrandes), steht es an der anderen
+ * (nie ueber den Knopf hinaus), erst dann begrenzt das Fenster; passt es unten nicht, darueber. at: { x, y } legt es
  * wie ein Kontextmenue an den Mauszeiger (rechts unterhalb, sonst links bzw. oberhalb).
  */
 function placePopover(el, anchor, { align = 'left', at = null } = {}) {
@@ -616,7 +631,17 @@ function placePopover(el, anchor, { align = 'left', at = null } = {}) {
     return;
   }
   const r = anchor.getBoundingClientRect();
-  let left = align === 'right' ? r.right - mw : r.left;
+  // Das Popover endet an der Kante seines Knopfes und ragt nie darueber hinaus: passt es dort nicht ins Fenster, steht es an der anderen Kante; erst dann begrenzt das Fenster
+  const probe = h('i'); // der Seitenrand der Seite (--pad, in Pixeln aufgeloest)
+  probe.style.cssText = 'position:fixed;visibility:hidden;width:var(--pad)';
+  document.body.append(probe);
+  const pad = Math.max(10, probe.offsetWidth);
+  probe.remove();
+  const fits = (x) => x >= pad - 1 && x + mw <= innerWidth - pad + 1; // 1 px Toleranz: ein Knopf am Seitenrand endet genau dort
+  const byLeft = r.left;
+  const byRight = r.right - mw;
+  let left = align === 'right' ? byRight : byLeft;
+  if (!fits(left) && fits(align === 'right' ? byLeft : byRight)) left = align === 'right' ? byLeft : byRight;
   left = Math.max(10, Math.min(left, innerWidth - mw - 10));
   let top = r.bottom + 8;
   if (top + mh > innerHeight - 10) top = Math.max(10, r.top - mh - 8);
@@ -641,6 +666,7 @@ export function closePanel(el = null) {
   const { el: panel, off, anchor, onClose } = openPanelState;
   openPanelState = null;
   off();
+  markExpanded(anchor, false);
   retire(panel, anchor);
   onClose?.();
 }
@@ -657,7 +683,8 @@ export function closePanel(el = null) {
 export function openPanel(anchor, { label = '', align = 'right', alignTo = null, width = 400, maxHeight = 560, rows = '', onClose = null, cls = '' } = {}) {
   closeMenu();
   closePanel();
-  const el = h('div', { class: `menu panel${cls ? ` ${cls}` : ''}`, role: 'dialog', 'aria-label': label });
+  const el = h('div', { class: `menu panel${cls ? ` ${cls}` : ''}`, role: 'dialog', 'aria-label': label, tabindex: '-1' });
+  const viaPointer = lastInput === 'pointer';
   el.style.width = `${width}px`;
   el.style.maxHeight = `${Math.min(maxHeight, Math.round(innerHeight * 0.7))}px`;
   document.body.append(el);
@@ -680,7 +707,8 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
     const list = rows ? [...el.querySelectorAll(rows)] : [];
     if (!list.length) return;
     const at = list.indexOf(document.activeElement.closest?.(rows) ?? null);
-    list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length].focus();
+    // Liegt der Fokus auf dem Panel selbst (mit dem Zeiger geoeffnet), beginnt jede Pfeiltaste bei der ersten Zeile
+    list[at < 0 ? (dir > 0 || document.activeElement === el ? 0 : list.length - 1) : (at + dir + list.length) % list.length].focus();
   };
   // Ein Menue aus dem Panel liegt obenauf: Klicks darin gehoeren ihm, und es bekommt Escape und Pfeiltasten zuerst
   const aboveMenu = (target) => !!target?.closest?.('.menu:not(.panel)');
@@ -717,19 +745,21 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
       window.removeEventListener('resize', onResize);
     }
   };
+  markExpanded(anchor, true);
   place();
   requestAnimationFrame(() => {
     if (openPanelState?.el !== el) return;
     place(); // nach dem ersten Zeichnen noch einmal: der Inhalt (Zeilen, Hoehe) steht dann
     el.classList.add('open');
-    (rows ? el.querySelector(rows) : null)?.focus({ preventScroll: true });
+    (viaPointer || !rows ? el : el.querySelector(rows) ?? el).focus({ preventScroll: true });
   });
   return { el, close: () => closePanel(el) };
 }
 
 /**
  * Popover-Menue unter einem Anker-Element.
- * Haken und Symbole teilen sich eine Spalte: ein gewaehlter Eintrag zeigt den Haken, sonst sein Symbol (icon); Eintraege ohne beides bleiben buendig.
+ * Vorn eine schmale Spalte: nur der gewaehlte Eintrag zeigt einen schlichten Haken, sonst steht dort sein Symbol (icon) oder nichts (der Text bleibt buendig).
+ * Mit dem Zeiger geoeffnet liegt der Fokus zunaechst auf dem Menue (nichts leuchtet), per Tastatur gleich auf dem gewaehlten bzw. ersten Eintrag.
  * Ein Menue, in dem eine Wahl (selected: true oder false) ein Symbol traegt (Sortieren, Bibliothek, Entdecken), hat zwei Spalten: vorn der Haken,
  * daneben das Symbol, das auch am gewaehlten stehen bleibt (Apple 121.10; vorher ersetzte der Haken das Symbol).
  * separator: Trennlinie zwischen Abschnitten; danger: Eintrag in der Farbe der Gefahr (Abmelden).
@@ -744,7 +774,10 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   closeMenu();
   if (!openPanelState?.el.contains(anchor)) closePanel(); // ein Menue aus einem Panel (Kontextmenue einer Zeile) laesst es offen, jedes andere schliesst es
   const paired = entries.some((e) => e.icon && typeof e.selected === 'boolean');
-  const el = h('div', { class: `menu${paired ? ' paired' : ''}`, role: 'menu' });
+  // Die vordere Spalte (Haken oder Symbol) gibt es nur, wo ein Eintrag sie braucht (eine Wahl oder ein Symbol); sonst beginnt der Text am Rand
+  const lead = entries.some((e) => e.icon || typeof e.selected === 'boolean');
+  const viaPointer = lastInput === 'pointer';
+  const el = h('div', { class: `menu${paired ? ' paired' : ''}`, role: 'menu', tabindex: '-1' });
   let active = -1;
   const buttons = [];
   for (const e of entries) {
@@ -770,9 +803,11 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
         }
       },
       ...(paired
-        ? // Der Kreis des Hakens nur an einer Wahl; Eintraege ohne Wahl (Untermenue "Genre") halten seinen Platz frei
-          [h('span', { class: `check${typeof e.selected === 'boolean' ? '' : ' blank'}` }, e.selected ? icon('check', 16) : null), h('span', { class: 'sym' }, e.icon ? icon(e.icon, 16) : null)]
-        : [h('span', { class: `check${!e.selected && e.icon ? ' sym' : ''}` }, e.selected ? icon('check', 16) : e.icon ? icon(e.icon, 16) : null)]),
+        ? // Haken nur an der Wahl, daneben das Symbol; Eintraege ohne Wahl (Untermenue "Genre") halten die Spalten frei
+          [h('span', { class: 'check' }, e.selected ? icon('check', 16) : null), h('span', { class: 'sym' }, e.icon ? icon(e.icon, 16) : null)]
+        : lead
+          ? [h('span', { class: `check${!e.selected && e.icon ? ' sym' : ''}` }, e.selected ? icon('check', 16) : e.icon ? icon(e.icon, 16) : null)]
+          : []),
       h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null),
       e.next ? h('span', { class: 'next', 'aria-hidden': 'true' }, icon('chevron-right', 14)) : null
     );
@@ -822,12 +857,10 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
       ev.preventDefault();
       ev.stopPropagation();
       closeMenu();
-    } else if (ev.key === 'ArrowDown') {
+    } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       ev.preventDefault();
-      focusAt(active + 1);
-    } else if (ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      focusAt(active - 1);
+      // Noch kein Eintrag im Fokus (mit dem Zeiger geoeffnet): die erste Pfeiltaste geht zum gewaehlten bzw. ersten Eintrag
+      focusAt(active < 0 ? Math.max(selectedIdx, 0) : active + (ev.key === 'ArrowDown' ? 1 : -1));
     }
   };
   document.addEventListener('pointerdown', onDown, true);
@@ -837,6 +870,7 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   openMenuState = {
     el,
     anchor,
+    at,
     off: () => {
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey, true);
@@ -844,9 +878,11 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
       window.removeEventListener('resize', closeMenu);
     }
   };
+  if (!at) markExpanded(anchor, true);
   requestAnimationFrame(() => {
     el.classList.add('open');
-    focusAt(selectedIdx >= 0 ? selectedIdx : 0);
+    if (viaPointer) el.focus({ preventScroll: true });
+    else focusAt(selectedIdx >= 0 ? selectedIdx : 0);
   });
   return el;
 }

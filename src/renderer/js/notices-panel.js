@@ -59,11 +59,9 @@ function showPanel(bell) {
     onClose: () => {
       closed = true;
       document.removeEventListener('notices-changed', onChange);
-      bell.setAttribute('aria-expanded', 'false');
     }
   });
   panel.el.append(h('div', { class: 'notice-panel-head' }, h('h2', null, t('notify.title')), moreBtn), list, foot);
-  bell.setAttribute('aria-expanded', 'true');
 
   // Auch ein Ergebnis, das nach dem Schliessen eintrifft (Antippen, dann gelesen), geht an den Stand der Oberflaeche (Punkt); nur das Panel malt sich dann nicht mehr
   function take(d) {

@@ -165,6 +165,8 @@ module.exports = async (ctx) => {
   // Escape geht zuerst an das Menue: das Panel bleibt
   input({ type: 'keyDown', keyCode: 'Escape' });
   check('Escape schliesst zuerst das Kontextmenue, das Panel bleibt', (await waitFor(`!document.querySelector('.menu:not(.panel)')`, 1500)) && !!(await ctx.run(`document.querySelector('${PANEL}')`)));
+  // Ein Kontextmenue am Mauszeiger klappt seine Zeile nicht auf: sie bekommt kein aria-expanded (sonst saehe ein Bildschirmleser eine "reduzierte" Zeile)
+  check('Die Zeile traegt nach dem Kontextmenue kein aria-expanded', await ctx.run(`!document.querySelector('${PANEL} .notice-card[data-id="seerr-1-approved"]').hasAttribute('aria-expanded')`));
   input({ type: 'mouseDown', x: box.x, y: box.y, button: 'right', clickCount: 1 });
   input({ type: 'mouseUp', x: box.x, y: box.y, button: 'right', clickCount: 1 });
   await waitFor(`!!document.querySelector('.menu.open:not(.closing):not(.panel)')`, 2000);

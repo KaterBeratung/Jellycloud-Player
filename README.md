@@ -107,6 +107,12 @@ Bibliotheken einhalten.
   Tests: `test/search.test.js` (die sechs Fälle aus `SearchStatusTests`, Abgleichfälle), Szenario `search-page.js` (Port 8988), `web-mode.js` (Reiter auf dem Handy).
   - **Profilmenü** am Profilsymbol: Profile (Haken beim aktiven, darunter „Aktiv · Adresse“; ein Tipp auf ein anderes wechselt), *Quick Connect*,
     *Server oder Profil hinzufügen*, *Einstellungen*, zuletzt *Abmelden* in Rot mit Rückfrage. Haken und Symbole stehen in einer Spalte.
+  - **Menüs (seit 1.2.92, Windows):** alle Menüs (`openMenu`) und das Mitteilungs-Panel (`openPanel`) teilen eine dichte, ruhige Fläche aus der Farbe des
+    Themes (`--pop-fill`; ein buntes Plakat dahinter färbt sie nicht), Radius 20, Einträge 36 px mit Radius 14. Die Wahl trägt nur einen schlichten Haken
+    (kein Kreis, keine Fläche); hervorgehoben ist genau ein Eintrag, beim Zeigen oder mit der Tastatur. Mit der Maus geöffnet liegt der Fokus zuerst auf dem
+    Menü selbst (nichts leuchtet), die erste Pfeiltaste geht zur Wahl. Ein Menü ragt nie über die Kante seines Knopfes hinaus (`placePopover` wechselt am
+    Seitenrand die Kante), A–Z und Genres in Spalten nach Inhalt; der Knopf trägt `aria-expanded` und steht gedrückt da, solange sein Menü offen ist.
+    Szenario `library-letters.js` (Lage, Maße, Öffnen mit der Maus).
   - Szenario `nav-shell.js`; die kompakten Größen 412 × 891, 360 × 740 und 800 × 411 prüft `web-mode.js`.
 - **Apple-TV-Stil:** neutrales Dunkel ohne Blaustich (Apple-Grautöne), großer Hero mit dem Inhalt unten links und Seitenpunkten in einer Glaskapsel
   unten mittig, Reihentitel mit Pfeil (führt zur ganzen Bibliothek), Karten mit größerem Radius, die sich beim Zeigen heben, zur Maus neigen

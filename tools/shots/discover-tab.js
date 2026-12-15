@@ -113,6 +113,7 @@ module.exports = async (ctx) => {
   check('Menue: Beliebt (gewaehlt), Im Trend, Demnächst | Genre (Alle Genres) | Nur Fehlende', JSON.stringify(opts) === JSON.stringify(['*Beliebt', 'Im Trend', 'Demnächst', '|', 'Genre (Alle Genres)', '|', 'Nur Fehlende']), JSON.stringify(opts));
   const optSyms = await ctx.run(`(() => { const rows = ${SYMS}; const icon = (l) => [...document.querySelectorAll('.menu.open .menu-item')].find((b) => b.querySelector('.lbl').textContent.trim() === l)?.querySelector('.sym svg')?.innerHTML ?? ''; return { rows, distinct: new Set(['Beliebt', 'Im Trend', 'Demnächst', 'Genre', 'Nur Fehlende'].map(icon)).size }; })()`);
   check('...jeder Eintrag mit eigenem Symbol, der Haken nur vorn an "Beliebt" (Apple 121.10)', optSyms.rows.every((r) => r.sym) && optSyms.distinct === 5 && JSON.stringify(optSyms.rows.map((r) => r.check)) === '[true,false,false,false,false]', JSON.stringify(optSyms));
+  await waitFor(`getComputedStyle(document.querySelector('.menu.open')).opacity === '1'`, 1500); // das Bild erst, wenn das Menue ganz eingeblendet ist
   await ctx.capture(path.join(out, 'DT-04-menue.png'));
   await pick('Genre');
   await waitFor(`!!document.querySelector('.menu.open .menu-head')`, 3000);
