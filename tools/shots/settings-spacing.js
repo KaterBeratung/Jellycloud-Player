@@ -125,6 +125,18 @@ module.exports = async (ctx) => {
   const seen = {};
   for (const s of SECTIONS) {
     await open(s);
+    if (s === 'about') {
+      const symbols = await ctx.run(`[...document.querySelectorAll('.settings-nav .snav')].map(row => {
+        const svg = row.querySelector('svg');
+        const rect = svg?.getBoundingClientRect();
+        return { path: svg?.querySelector('path')?.getAttribute('d'), width: rect?.width, height: rect?.height };
+      })`);
+      const paths = new Set(Object.entries(require('../../src/renderer/js/phosphor.json'))
+        .filter(([name]) => name.endsWith('-fill')).map(([, d]) => d));
+      check('Alle Rubriken mit eigenem gefuellten Symbol, auch bei aktiver Auswahl',
+        symbols.length === SECTIONS.length && new Set(symbols.map(i => i.path)).size === symbols.length &&
+        symbols.every(i => paths.has(i.path) && i.width === 20 && i.height === 20));
+    }
     const m = await ctx.run(MEASURE);
     seen[s] = m;
     console.log(`\n== ${s}: Tafel oben ${m.panelTop}, erster Block ${m.firstBlockTop}, Hoehe ${m.height}, lose: ${JSON.stringify(m.loose)}`);

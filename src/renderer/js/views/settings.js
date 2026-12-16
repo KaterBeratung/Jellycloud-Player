@@ -16,20 +16,20 @@ import { libraryMemory, setRemembering, moveLibraryMemory } from '../library-mem
 // Apple-App ist hier auf Wiedergabe, Sprache & Untertitel und Netzwerk verteilt; dahinter stehen die Bereiche, die es nur im Desktop-Programm gibt
 // (Bild & HDR, Ton, Discord) und "Allgemein" an der Stelle vor Info.
 const SECTIONS = [
-  ['account', 'user'],
-  ['behavior', 'play-rect'],
-  ['subtitles', 'subtitles'],
-  ['network', 'link'],
-  ['video', 'monitor'],
-  ['audio', 'audio'],
-  ['appearance', 'palette'],
-  ['home', 'home'],
-  ['libraries', 'layers'],
-  ['seerr', 'plus'],
-  ['notifications', 'bell'],
-  ['discord', 'gamepad'],
-  ['general', 'settings'],
-  ['about', 'info']
+  ['account', 'user-fill'],
+  ['behavior', 'play-circle-fill'],
+  ['subtitles', 'subtitles-fill'],
+  ['network', 'globe-fill'],
+  ['video', 'monitor-fill'],
+  ['audio', 'speaker-high-fill'],
+  ['appearance', 'palette-fill'],
+  ['home', 'home-fill'],
+  ['libraries', 'stack-fill'],
+  ['seerr', 'tray-fill'],
+  ['notifications', 'bell-fill'],
+  ['discord', 'discord-logo-fill'],
+  ['general', 'gear-fill'],
+  ['about', 'info-fill']
 ];
 const ALIASES = { playback: 'video' };
 // Bereiche, die nur das Desktop-Programm braucht (mpv-Bild, Audio-Ausgabe des Rechners, Discord); auf dem Handy und im Browser entfallen sie
@@ -1970,7 +1970,7 @@ export function settingsView({ section, query: q }) {
     }
   } else {
     sections.forEach(([id, ic]) => {
-      nav.append(h('a', { class: `snav${id === active ? ' on' : ''}`, href: `#/settings/${id}` }, icon(ic, 18), h('span', null, t(`set.sec.${id}`))));
+      nav.append(h('a', { class: `snav${id === active ? ' on' : ''}`, href: `#/settings/${id}` }, icon(ic, 20), h('span', null, t(`set.sec.${id}`))));
     });
     panel.append(panels[active]());
   }

@@ -139,12 +139,14 @@ object JcIcons {
     }
     val Server by lazy { icon("server") { rect(3f, 4f, 18f, 6.5f, 2.2f); rect(3f, 13.5f, 18f, 6.5f, 2.2f); stroke("M7 7.25h.01M7 16.75h.01") } }
     val User by lazy { icon("user") { circle(12f, 8.5f, 3.8f); stroke("M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4") } }
-    val Palette by lazy {
-        icon("palette") {
-            stroke("M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.5-2-.4-1.2.3-2.2 1.6-2.2H17a3.5 3.5 0 0 0 3.5-3.5C20.5 7 16.8 3.5 12 3.5z")
-            circle(7.8f, 11f, 1f, true); circle(10.5f, 7.6f, 1f, true); circle(15f, 8f, 1f, true)
-        }
-    }
+    val UserFill by lazy { phosphor("user-fill", BuildConfig.ICON_USER_FILL) }
+    val PlayFill by lazy { phosphor("play-circle-fill", BuildConfig.ICON_PLAY_CIRCLE_FILL) }
+    val PaletteFill by lazy { phosphor("palette-fill", BuildConfig.ICON_PALETTE_FILL) }
+    val LayersFill by lazy { phosphor("stack-fill", BuildConfig.ICON_STACK_FILL) }
+    val BellFill by lazy { phosphor("bell-fill", BuildConfig.ICON_BELL_FILL) }
+    val ShieldFill by lazy { phosphor("shield-fill", BuildConfig.ICON_SHIELD_FILL) }
+    val InfoFill by lazy { phosphor("info-fill", BuildConfig.ICON_INFO_FILL) }
+    val SettingsFill by lazy { phosphor("gear-fill", BuildConfig.ICON_GEAR_FILL) }
     val Monitor by lazy { icon("monitor") { rect(3f, 4f, 18f, 12.5f, 2.4f); stroke("M8.5 20.5h7M12 16.5v4") } }
     val Phone by lazy { icon("phone") { rect(6.5f, 2.5f, 11f, 19f, 2.6f); stroke("M10.5 18.5h3") } }
     val Tablet by lazy { icon("tablet") { rect(4f, 2.5f, 16f, 19f, 2.4f); stroke("M10.5 18.5h3") } }

@@ -91,15 +91,15 @@ data class SettingsAside(val icon: ImageVector, val tint: Color, val text: Strin
 
 /** Rubriken der Einstellungen: Symbol und Farbe wie auf der ersten Seite (Apple `categoryRow`), die Kurzbeschreibung als Erklaerung. */
 enum class SettingsCategory(val icon: ImageVector, val tint: Color, @StringRes val detail: Int?) {
-    ACCOUNT(JcIcons.User, Color(0xff8e8e93), null),
-    PLAYER(JcIcons.Play, Color(0xff0a84ff), R.string.settings_player_detail),
-    APPEARANCE(JcIcons.Palette, Color(0xffbf5af2), R.string.settings_appearance_detail),
+    ACCOUNT(JcIcons.UserFill, Color(0xff8e8e93), null),
+    PLAYER(JcIcons.PlayFill, Color(0xff0a84ff), R.string.settings_player_detail),
+    APPEARANCE(JcIcons.PaletteFill, Color(0xffbf5af2), R.string.settings_appearance_detail),
     HOME(JcIcons.Home, Color(0xffff9f0a), R.string.settings_home_detail),
-    LIBRARIES(JcIcons.Layers, Color(0xff30d158), R.string.settings_libraries_detail),
+    LIBRARIES(JcIcons.LayersFill, Color(0xff30d158), R.string.settings_libraries_detail),
     SEERR(JcIcons.Tray, Color(0xff30b0c7), R.string.settings_seerr_detail),
-    NOTIFICATIONS(JcIcons.Bell, Color(0xffff453a), R.string.settings_notifications_detail),
-    ADMIN(JcIcons.Shield, Color(0xff5e5ce6), R.string.settings_admin_detail),
-    INFO(JcIcons.Info, Color(0xff8e8e93), R.string.settings_info_detail),
+    NOTIFICATIONS(JcIcons.BellFill, Color(0xffff453a), R.string.settings_notifications_detail),
+    ADMIN(JcIcons.ShieldFill, Color(0xff5e5ce6), R.string.settings_admin_detail),
+    INFO(JcIcons.InfoFill, Color(0xff8e8e93), R.string.settings_info_detail),
 }
 
 /** Was eine Seite dieser Rubrik links zeigt; `text` statt der Kurzbeschreibung (Konto: Server und Adresse). */
@@ -107,7 +107,7 @@ enum class SettingsCategory(val icon: ImageVector, val tint: Color, @StringRes v
 fun SettingsCategory.aside(text: String? = null): SettingsAside = SettingsAside(icon, tint, text ?: detail?.let { stringResource(it) })
 
 /** Erste Seite, solange keine Zeile den Fokus hat (Apple: Zahnrad, grau, ohne Erklaerung). */
-private val RootAside = SettingsAside(JcIcons.Settings, Color(0xff8e8e93), null)
+private val RootAside = SettingsAside(JcIcons.SettingsFill, Color(0xff8e8e93), null)
 
 /**
  * Was links steht: auf der ersten Seite das der Zeile mit dem Fokus (`focused`), auf den Unterseiten die Rubrik der Seite mit der Erklaerung der
