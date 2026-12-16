@@ -602,6 +602,7 @@ function retire(el, anchor) {
     const target = anchor.matches('a[href], button, input, select, textarea, [tabindex]') ? anchor : anchor.closest('a[href], button, [tabindex]');
     (target ?? anchor).focus({ preventScroll: true });
   }
+  el.inert = true;
   el.classList.add('closing');
   setTimeout(() => el.remove(), 140);
 }
@@ -678,7 +679,7 @@ export function closePanel(el = null) {
  * Fenster schliesst es; ein zweites Oeffnen erzeugt nie ein zweites Panel (der Aufrufer schaltet mit isPanelOpen um).
  * rows: Selektor der Zeilen, zwischen denen die Pfeiltasten wechseln (mit Umlauf wie im Menue). width: Breite (hoechstens Fensterbreite abzueglich der Raender).
  * alignTo: Element, an dessen Kante das Panel steht (Standard: der Anker; der Fokus geht immer an den Anker zurueck).
- * @returns {{ el: HTMLElement, close: () => void }}
+ * @returns {{ el: HTMLElement, viaPointer: boolean, close: () => void }}
  */
 export function openPanel(anchor, { label = '', align = 'right', alignTo = null, width = 400, maxHeight = 560, rows = '', onClose = null, cls = '' } = {}) {
   closeMenu();
@@ -753,7 +754,7 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
     el.classList.add('open');
     (viaPointer || !rows ? el : el.querySelector(rows) ?? el).focus({ preventScroll: true });
   });
-  return { el, close: () => closePanel(el) };
+  return { el, viaPointer, close: () => closePanel(el) };
 }
 
 /**
@@ -764,7 +765,7 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
  * daneben das Symbol, das auch am gewaehlten stehen bleibt (Apple 121.10; vorher ersetzte der Haken das Symbol).
  * separator: Trennlinie zwischen Abschnitten; danger: Eintrag in der Farbe der Gefahr (Abmelden).
  * columns: false haelt das Menue in einer Spalte (Profilmenue), sonst verteilen sich lange Listen auf mehrere.
- * next: der Eintrag fuehrt in ein Untermenue (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
+ * next: true fuer ein Untermenue, "dialog" fuer ein Panel (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
  * schliesst es dann auch auf dem Anker. Ein Seitenwechsel und das Mausrad ausserhalb des Menues schliessen jedes Menue (es bliebe sonst ohne seinen Anker stehen).
  * maxWidth: breiter wird das Menue nicht (Profilmenue: eine lange Adresse kuerzt dann in der Mitte, middleText).
@@ -811,7 +812,7 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
       h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null),
       e.next ? h('span', { class: 'next', 'aria-hidden': 'true' }, icon('chevron-right', 14)) : null
     );
-    if (e.next) b.setAttribute('aria-haspopup', 'menu');
+    if (e.next) b.setAttribute('aria-haspopup', e.next === 'dialog' ? 'dialog' : 'menu');
     buttons.push(b);
     el.append(b);
   }

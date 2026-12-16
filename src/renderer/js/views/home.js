@@ -423,9 +423,8 @@ export function homeView() {
   // Hinweis "Seerr verbinden" (Apple-App Build 94): je Profil einmal, nur ohne Seerr (seerr-tip.js); an derselben Stelle mit Seerr "Neu verfügbar" (Apple
   // 116.11, available-hint.js), sie stehen nie zugleich
   const tip = seerrConnectTip();
-  if (tip) el.append(tip);
   const arrivals = availableHint();
-  el.append(arrivals.el);
+  el.append(h('div', { class: 'home-hints' }, tip, arrivals.el));
   const heroOn = HomeRows.homeConfig(state.settings.home).hero; // ohne Banner gibt es auch keinen Platzhalter dafuer
   /** Platzhalter, bis die Startseite steht (beim ersten Aufbau und nach "Erneut versuchen") */
   const placeholders = () => {

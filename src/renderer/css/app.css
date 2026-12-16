@@ -215,11 +215,9 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Nur der freie Bereich zwischen den Elementen ist Ziehflaeche. Eine ganze Leiste als Ziehflaeche zu markieren und Knoepfe auszunehmen
    verschluckt unter Windows die Klicks (die Flaeche zaehlt als Fensterrahmen), deshalb bleibt die Leiste selbst klickbar. */
 .navrow > .grow { -webkit-app-region: drag; align-self: stretch; }
-.brand { display: flex; align-items: center; gap: 9px; font: 700 15px var(--font-display); letter-spacing: -0.01em; }
 /* Logo-Marke: fester blau-lila Verlauf, unabhaengig von der Akzentfarbe */
 /* Das Logo ist nur die Wolke (Farbe und Schatten setzt der Abschnitt "Logo = nur die Wolke" weiter unten) */
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; }
-.brand-mark.sm { width: 26px; height: 26px; border-radius: 9px; }
 .brand-mark.lg { width: 64px; height: 64px; border-radius: 20px; flex: none; }
 .nav { position: relative; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--glass2); border: 1px solid var(--line); backdrop-filter: blur(18px) saturate(1.4); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
@@ -233,9 +231,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .tool:hover { background: var(--glass2); color: var(--text); }
 .tool.on { color: var(--accent-fg, var(--accent)); background: rgb(var(--accent-rgb) / 0.14); }
 .who { padding: 0; cursor: pointer; font: inherit; }
-.avatar-sm { width: 100%; height: 100%; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; letter-spacing: 0.02em; color: var(--text); }
-.tool[hidden] { display: none; } /* die Glocke ohne Mitteilungen (notices-panel.js): .tool ist ein Grid und liesse das Attribut sonst wirkungslos */
-/* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts an der Glocke, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
+/* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts am Profil, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
 .notice-dot { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--badge); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; }
 .notice-dot[hidden] { display: none; }
 /* Zahl der wartenden Anfragen am Reiter (pending-requests.js, Build 98 der Apple-App): wie das Kennzeichen des Systems, roter Kreis 18 px mit weisser Zahl,
@@ -274,18 +270,18 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Zeigen wie hoverEffect(.highlight) der Apple-App (seit 1.2.33): Bedienelemente werden nur heller, sie bewegen sich nicht. Bis 1.2.32 hoben sich Knoepfe,
    Reiter und Kacheln um 1 bis 2 px und die Seitenleiste der Einstellungen rutschte 2 px zur Seite; das wirkte unruhig und brauchte unsichtbare Streifen gegen
    das Zittern am Rand (am Banner reichten sie nicht). Heben ("lift") gilt nur noch fuer Karten. Die Trefferflaeche (::before) braucht nur noch das Druecken. */
-:where(.tab, .chip-btn, .brand, .issue-type, .theme-tile, .snav, .tool, .menu-item, .toast-action) { position: relative; }
-:is(.btn, .tab, .chip-btn, .brand, .issue-type, .theme-tile)::before { content: ''; position: absolute; inset: 0; }
+:where(.tab, .chip-btn, .issue-type, .theme-tile, .snav, .tool, .menu-item, .toast-action) { position: relative; }
+:is(.btn, .tab, .chip-btn, .issue-type, .theme-tile)::before { content: ''; position: absolute; inset: 0; }
 /* Druecken wie in der Apple-App (PressFeedback): eine Reaktion fuer jeden Knopf, sofort etwas kleiner und blasser, weich zurueck (Uebergang --press-tr am Knopf).
    Eigene Eigenschaft "scale", damit sie sich nicht mit der Hebung beim Zeigen oder dem Einblenden (transform) ins Gehege kommt. Waehrend des Drueckens waechst der
    unsichtbare Streifen auf allen Seiten so weit, wie der Knopf schrumpft: ein Klick ganz am Rand geht nicht verloren (die Maus bleibt ueber dem Knopf, bis sie loslaesst). */
-:is(.btn, .tool, .tab, .chip-btn, .brand, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):not(:disabled):active {
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):not(:disabled):active {
   scale: var(--press-scale); opacity: var(--press-opacity);
   transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out;
 }
 :is(.btn.block, .menu-item):not(:disabled):active { scale: var(--press-scale-wide); } /* breit: derselbe sichtbare Weg wie bei kleinen Knoepfen */
 :is(.tool, .swatch, .arrow, .play-fab, .menu-item, .toast-action)::before { content: ''; position: absolute; inset: 0; }
-:is(.btn, .tool, .tab, .chip-btn, .brand, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
 .link-btn { background: none; border: 0; padding: 4px 0; color: var(--accent-fg, var(--accent)); font-weight: 600; cursor: pointer; }
 .link-btn.center { display: block; margin: 8px auto 0; }
 .link-btn:hover { text-decoration: underline; }
@@ -790,7 +786,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; padding: 18px 22px; margin: 0; }
 .keys dd { margin: 0; color: var(--muted); align-self: center; }
 
-/* Updates: Statuszeile, Fortschrittsbalken, Neuigkeiten und Knoepfe (Einstellungen > Info), Punkt am Zahnrad */
+/* Updates: Statuszeile, Fortschrittsbalken, Neuigkeiten und Knoepfe (Einstellungen > Info), Punkt am Profil */
 .upd { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
 .upd-text { margin: 0; max-width: 62ch; font-size: 14px; color: var(--text); }
 .upd-text.bad { color: var(--danger-fg); font-weight: 600; }
@@ -800,11 +796,10 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .upd-notes-text { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .upd-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .upd-buttons:empty { display: none; }
-/* Update-Hinweise (Punkt am Zahnrad, Versionshinweis unter dem Konto) sind gruen, unabhaengig von der Akzentfarbe */
+/* Update-Hinweise (Punkt am Profil, Versionshinweis unter dem Konto) sind gruen, unabhaengig von der Akzentfarbe */
 :root { --ok: #34d399; --ok-text: #86efbf; }
 .tool.has-update { position: relative; }
 .tool.has-update::after { content: ''; position: absolute; top: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 32%, transparent); pointer-events: none; }
-.navrow-end { position: relative; }
 .update-note { position: absolute; top: calc(100% + 3px); right: 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px 6px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; line-height: 1.2; white-space: nowrap; color: var(--ok-text); background: color-mix(in srgb, var(--ok) 24%, rgb(8 14 12 / 0.66)); border: 1px solid color-mix(in srgb, var(--ok) 62%, transparent); backdrop-filter: blur(20px) saturate(1.5); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.16); transition: background var(--t-fast), transform var(--t-fast) var(--ease); }
 .update-note[hidden] { display: none; }
 .update-note::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 30%, transparent); }
@@ -1056,34 +1051,38 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 
 .btn.xl small { white-space: nowrap; }
 
-/* Marke oben links: Glas-Kapsel wie Navigation und Icon-Knoepfe (gleiche Hoehe wie die Navigation) */
-.brand { height: 44px; padding: 0 18px 0 7px; gap: 10px; border-radius: 999px; background: var(--lg-grad), var(--glass2); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift); color: var(--text); transition: transform var(--t-fast) var(--ease), background var(--t-fast), box-shadow var(--t-med), var(--press-tr); }
-.brand:hover { background: var(--lg-grad), color-mix(in srgb, var(--glass2) 55%, rgb(255 255 255 / 0.2)); }
-.brand .brand-mark.sm { width: 38px; height: 38px; margin-right: -2px; }
 .brand-mark > svg { width: 100%; height: 100%; } /* das Logo fuellt seine Flaeche (wie in der Startanimation gross und mit kraeftigem Umriss) */
-/* Schriftzug wie in der Startanimation (.sp-word): Grossbuchstaben, kraeftig, weit gesperrt, weiss mit leichtem Schein; der Abstand hinter dem letzten Buchstaben wird zurueckgenommen */
-.brand-name { font: 700 13px var(--font-display); letter-spacing: 0.32em; text-transform: uppercase; margin-right: -0.32em; color: #fff; text-shadow: 0 0 12px rgb(var(--accent-rgb) / 0.5); }
 
 /* Logo = nur die Wolke, ohne Kachelhintergrund (wie das App-Icon), mit dem Leuchten der Startanimation: weisser Umriss, helle Kante und ein weicher Schein in der Akzentfarbe (wie .sp-glow) */
-.brand-mark, .brand-mark.sm, .brand-mark.lg { background: none; box-shadow: none; border-radius: 0; color: #fff; filter: drop-shadow(0 0 2px rgb(255 255 255 / 0.8)) drop-shadow(0 0 7px rgb(var(--accent-rgb) / 0.95)) drop-shadow(0 0 16px rgb(var(--accent-rgb) / 0.5)); transition: filter var(--t-med) var(--ease); }
-.brand:hover .brand-mark { filter: drop-shadow(0 0 2.5px rgb(255 255 255 / 0.95)) drop-shadow(0 0 9px rgb(var(--accent-rgb)) ) drop-shadow(0 0 22px rgb(var(--accent-rgb) / 0.65)); }
-.brand-mark.sm { width: 32px; height: 32px; }
+.brand-mark, .brand-mark.lg { background: none; box-shadow: none; border-radius: 0; color: #fff; filter: drop-shadow(0 0 2px rgb(255 255 255 / 0.8)) drop-shadow(0 0 7px rgb(var(--accent-rgb) / 0.95)) drop-shadow(0 0 16px rgb(var(--accent-rgb) / 0.5)); transition: filter var(--t-med) var(--ease); }
 .brand-mark.lg { width: 72px; height: 72px; }
 
-/* Navigation und Werkzeuge als Glas-Kapseln in Logo-Hoehe (44 px); die Marke steht links als eigene Kapsel gleicher Hoehe */
-.navpill, .toolpill { display: flex; align-items: center; gap: 4px; height: 44px; padding: 4px; min-width: 0; border-radius: 999px; background: var(--lg-grad), var(--glass2); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift); }
-.navpill .nav { height: 36px; padding: 0; gap: 2px; border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none; }
-.navpill .nav-link { height: 36px; display: inline-flex; align-items: center; padding: 0 16px; }
+/* Gemeinsame Kapsel fuer Reiter und Profil (TVTopBar). */
+.navpill {
+  --bar-item: 36px;
+  --bar-gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: var(--bar-gap);
+  padding: 4px 6px;
+  min-width: 0;
+  border-radius: 999px;
+  background: var(--lg-grad), var(--lg-fill);
+  backdrop-filter: blur(30px) saturate(1.45);
+  border: 1px solid var(--lg-edge);
+  box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
+}
+.navpill .nav { height: var(--bar-item); padding: 0; gap: var(--bar-gap); border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none; }
+.navpill .nav-link { gap: 6px; height: var(--bar-item); display: inline-flex; align-items: center; padding: 0 15px; }
+.navpill .nav-link:not(.on, :hover, :focus) { color: color-mix(in srgb, var(--text) 80%, transparent); }
+/* Der Scrollbereich der Reiter wuerde einen aussen liegenden Tastaturfokus abschneiden. */
+html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .navpill .nav-indicator { top: 0; bottom: 0; }
 
-/* Rechte Kapsel: spiegelt die linke (44 px). Suche, Einstellungen und Konto sind identische 36-px-Scheiben, nur der Inhalt unterscheidet sich. */
-.toolpill { flex: none; }
-.toolpill .tool, .toolpill .who { box-sizing: border-box; flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top); backdrop-filter: none; }
-.toolpill .tool:hover, .toolpill .who:hover, .toolpill .tool[aria-expanded='true'], .toolpill .who[aria-expanded='true'] { background: color-mix(in srgb, var(--text) 17%, transparent); transform: none; color: var(--text); }
-.toolpill .tool.on { background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.55), rgb(var(--accent-rgb) / 0.28)); border-color: rgb(var(--accent-rgb) / 0.6); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 6px 18px -8px rgb(var(--accent-rgb) / 0.85); }
-.toolpill .who { background: linear-gradient(150deg, rgb(255 255 255 / 0.18), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.6), rgb(var(--accent-rgb) / 0.28)); border-color: rgb(var(--accent-rgb) / 0.55); }
-.toolpill .who:hover, .toolpill .who[aria-expanded='true'] { background: linear-gradient(150deg, rgb(255 255 255 / 0.26), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.75), rgb(var(--accent-rgb) / 0.4)); }
-.toolpill .who.on { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4), 0 6px 18px -8px rgb(var(--accent-rgb) / 0.85); }
+.toolpill { flex: none; gap: var(--bar-gap); position: relative; }
+.toolpill .tool { width: var(--bar-item); height: var(--bar-item); color: var(--text); background: transparent; border: 0; box-shadow: none; }
+.toolpill .tool:hover, .toolpill .who[aria-expanded='true'], .toolpill .who.on { background: color-mix(in srgb, var(--text) 16%, transparent); }
+.toolpill .who.has-update:has(.notice-dot:not([hidden]))::after { top: auto; bottom: 0; }
 
 /* Icons in Glas-Knoepfen: dezente Tiefe wie bei Apple */
 .btn .ico svg, .tool .ico svg, .arrow .ico svg, .menu-item .ico svg, .snav .ico svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.28)); }
@@ -1093,15 +1092,9 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
    Karten mit Neigung, Glanz und Lift. Steht am Ende und ueberschreibt aeltere Regeln gezielt.
    ========================================================================== */
 
-/* Marke (Jellycloud) links, Navigationskapsel mittig; Suche, Einstellungen und Konto rechts. Der freie Platz daneben bleibt Ziehflaeche fuer das Fenster. */
-.navrow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 18px; }
-.navrow-start { display: flex; align-items: center; gap: 18px; min-width: 0; align-self: stretch; }
-.navrow-start > .brand { flex: none; align-self: center; }
-.navrow-start > .grow { flex: 1; align-self: stretch; -webkit-app-region: drag; }
-/* Schmale Fenster: nur die Wolke, damit Marke, Navigation und Werkzeuge nebeneinander passen */
-@media (max-width: 1000px) { .navrow-start .brand-name { display: none; } .navrow-start .brand { padding: 0 7px; } }
-.navrow-end { display: flex; align-items: center; justify-content: flex-end; gap: 18px; min-width: 0; align-self: stretch; }
-.navrow-end > .grow { flex: 1; align-self: stretch; -webkit-app-region: drag; }
+/* Die freien Flaechen beidseits der Leiste bleiben Ziehflaechen. */
+.navrow { justify-content: center; }
+.navrow > .grow { flex: 1 1 0; min-width: 0; }
 
 /* Karten: grosser Radius, neutraler Schatten, beim Zeigen hebt sich die Karte, neigt sich zum Mauszeiger und bekommt einen Glanzpunkt.
    --rx/--ry/--gx/--gy setzt ui.js (attachTilt); ohne Maus oder bei ausgeschalteten Animationen bleibt es bei Lift und Zoom. */
@@ -1120,9 +1113,6 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 /* Abspielknopf auf Karten und Episoden: neutrales Glas wie bei Apple, die Akzentfarbe bleibt Buttons, Fortschritt und Markierungen vorbehalten */
 .play-fab { width: 56px; height: 56px; margin: -28px 0 0 -28px; color: #fff; background: rgb(18 18 22 / 0.4); border: 1px solid rgb(255 255 255 / 0.38); backdrop-filter: blur(24px) saturate(1.2); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 0 14px 32px -10px rgb(0 0 0 / 0.65); }
 .play-fab:hover { background: rgb(18 18 22 / 0.58); }
-
-/* Kapseln der Kopfzeile: dunkleres, neutrales Glas mit weniger Farbaufnahme, damit der Hero-Hintergrund sie nicht einfaerbt */
-.navpill, .toolpill { background: var(--lg-grad), var(--lg-fill); backdrop-filter: blur(30px) saturate(1.45); }
 
 /* Reihen: groessere Titel, Titel mit Pfeil fuehrt zur ganzen Bibliothek, mehr Luft */
 .row { margin-top: 34px; }
@@ -1231,7 +1221,7 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .hero-slide .btn.glass { backdrop-filter: none; }
 /* Dasselbe Streifenbild (harte senkrechte Kante im Knopf beim Darueberfahren, meist in den letzten Bildpunkten am Rand) zeigten die Staffel-Reiter und die uebrigen Knoepfe, Reiter, Auswahlfelder
    und Rundknoepfe: Sie sitzen auf der Seitenflaeche, dort verwischt der Weichzeichner nichts, was man sehen koennte, und ist nur die Quelle des Kachelfehlers. Darum fuer alle aus. Die Kopfleiste
-   (.navpill, .toolpill, .brand, .arrow) behaelt ihn: sie liegt ueber dem Banner, ihre Knoepfe darin sind schon ohne. */
+   (.navpill, .arrow) behaelt ihn: sie liegt ueber dem Banner, ihre Knoepfe darin sind schon ohne. */
 :is(.btn, .tab, .chip-btn, .tool) { backdrop-filter: none !important; }
 /* Steht der Trailer im Bild, werden die Knoepfe mit einer festen, leicht dunklen Glasflaeche getoent (lesbar auch ueber hellen Szenen). "an" (Favorit, Gesehen) behaelt seine Akzentfarbe. */
 .detail:has(.detail-bd.has-trailer) .detail-actions .btn.glass:not(.on),
@@ -1666,9 +1656,10 @@ a.notice-card { color: inherit; text-decoration: none; }
 .np-paused { flex: none; font-size: 12px; font-weight: 600; color: var(--text); }
 .np-empty { margin: 8px 0; color: var(--muted); text-align: center; }
 .handoff.in { opacity: 1; transform: translate(-50%, 0) scale(1); }
-/* Hinweis "Seerr verbinden" (seerr-tip.js, wie der Hinweis des Systems der Apple-App): Glaskarte unter der Kopfleiste, rechts unter dem Profil */
+/* Startseitenhinweise: auf kleinen Touch-Geraeten oben, am Desktop unten rechts. */
+.home-hints { display: contents; }
 .seerr-tip { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(360px, calc(100% - 2 * var(--pad))); display: flex; align-items: flex-start; gap: 12px; padding: 14px 12px 14px 14px; animation: tip-in var(--t-med) var(--ease) both; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
-/* Das Glas der Hinweise unter der Kopfleiste, eine Flaeche fuer "Seerr verbinden" und "Neu verfügbar" (Apple HeaderHintCard) */
+/* Gemeinsames Glas fuer "Seerr verbinden" und "Neu verfügbar" (Apple HeaderHintCard) */
 .seerr-tip, .avail-card { border-radius: 22px; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), 0 18px 40px -16px rgb(0 0 0 / 0.75); color: var(--text); }
 .seerr-tip.out { opacity: 0; transform: translateY(-6px) scale(0.97); }
 @keyframes tip-in { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
@@ -1685,6 +1676,27 @@ a.notice-card { color: inherit; text-decoration: none; }
    (Lage und Massstab setzt das Skript: zugeklappt ein Stapel, aufgeklappt untereinander) und fahren mit derselben Kurve an ihren Platz, jederzeit umkehrbar */
 .avail-hint { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(420px, calc(100% - 2 * var(--pad))); pointer-events: none; transition: height calc(450ms * var(--dur)) var(--ease); }
 .avail-hint[hidden], .avail-buttons[hidden] { display: none; }
+/* Der Stapel waechst nach oben. Ist er hoeher als das Fenster, scrollt er mit der Startseite. */
+html[data-platform='desktop'] .home-hints {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  right: 24px;
+  width: min(420px, 100% - 48px);
+  min-height: 100dvh;
+  padding: calc(var(--topbar-h) + 12px) 0 24px;
+  display: grid;
+  align-content: end;
+  justify-items: end;
+  pointer-events: none;
+}
+html[data-platform='desktop'] .home-hints > * { position: relative; inset: auto; width: 100%; }
+html[data-platform='desktop'] .home-hints .seerr-tip { max-width: 360px; pointer-events: auto; }
+/* Beim Wechsel ins Profil keine angeschnittenen oder weiterhin bedienbaren Karten. */
+.topbar:has(.who[aria-expanded='true']) + #view .home-hints { visibility: hidden; }
+@media (max-width: 1480px) {
+  html[data-platform='desktop']:is([data-handoff], :has(.notice-cap.in, #toasts .toast)) .home-hints { padding-bottom: 104px; }
+}
 .avail-hint.in { animation: tip-in var(--t-med) var(--ease) both; }
 .avail-card { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; pointer-events: auto; transform-origin: 50% 100%; transition: transform calc(450ms * var(--dur)) var(--ease), clip-path calc(450ms * var(--dur)) var(--ease), opacity var(--t-med) var(--ease); }
 .avail-card > * { transition: opacity var(--t-med) var(--ease); }
@@ -1754,12 +1766,10 @@ html[data-compact='on'] {
 }
 /* Scrollbalken: gibt es in der ganzen Oberflaeche nicht mehr (siehe oben bei #view), auch hier nicht */
 
-/* Kopfleiste: Wolke links, Werkzeuge rechts; Navigation, Suche und Einstellungen wandern in die Tab-Leiste */
-html[data-compact='on'] .navrow { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
-html[data-compact='on'] .navpill { display: none; }
-html[data-compact='on'] .navrow-start .brand-name { display: none; }
-html[data-compact='on'] .tools .tool[href='#/settings'] { display: none; } /* kompakt: die Einstellungen liegen im Profilmenue (wie auf dem iPhone) */
-html[data-compact='on'] .tool { width: 42px; height: 42px; }
+/* Kopfleiste: Profil oben rechts, die fuenf Reiter unten in der Tab-Leiste */
+html[data-compact='on'] .navrow { gap: 0; }
+html[data-compact='on'] .navrow > .grow:last-child, html[data-compact='on'] .navpill .nav { display: none; }
+html[data-compact='on'] .navpill { --bar-item: 42px; padding: 3px; }
 html[data-compact='on'] .update-note { display: none; }
 
 /* Tab-Leiste unten (app.js, buildTabbar) */
@@ -1949,11 +1959,9 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 
 /* Wie tvOS: ohne Fokus ist jeder Knopf Glas, auch der Hauptknopf (sonst saehe ein weisser Hauptknopf mit der Standardfarbe aus wie einer im Fokus) */
 :root[data-form='tv'] .btn.primary:not(:focus) { background: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0.1)); color: #fff; border-color: rgb(255 255 255 / 0.28); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4); }
-:root[data-form='tv'] .who:focus .avatar-sm { color: #111; }
 /* Reiterleiste: der Reiter im Fokus hell und groesser, der gewaehlte ohne Fokus bleibt markiert */
 :root[data-form='tv'] .nav-link { transition: color var(--t-fast), background var(--t-fast), transform var(--t-fast) var(--ease); }
 :root[data-form='tv'] .nav-link:focus { outline: none; color: #111; background: #fff; transform: scale(1.08); box-shadow: var(--tv-lift); }
-:root[data-form='tv'] .brand:focus { outline-offset: 4px; border-radius: 12px; }
 /* Liegt der Fokus in der Reiterleiste, tritt die Markierung des gewaehlten Reiters zurueck: hell ist nur, was den Fokus hat */
 :root[data-form='tv'] .nav:focus-within .nav-indicator { background: rgb(255 255 255 / 0.2); box-shadow: none; }
 :root[data-form='tv'] .nav:focus-within .nav-link.on:not(:focus) { color: var(--text); }

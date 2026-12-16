@@ -74,8 +74,8 @@ module.exports = async (ctx) => {
     await ctx.wait(250);
     return items;
   };
-  const bellLabel = () => ctx.run(`document.querySelector('.notices-bell')?.getAttribute('aria-label')`);
-  const dot = () => ctx.run(`(() => { const d = document.querySelector('.toolpill .notices-bell .notice-dot'); return !!d && !d.hidden; })()`);
+  const profileLabel = () => ctx.run(`document.querySelector('.who')?.getAttribute('aria-label')`);
+  const dot = () => ctx.run(`(() => { const d = document.querySelector('.toolpill .who .notice-dot'); return !!d && !d.hidden; })()`);
   const cards = () =>
     ctx.run(`[...document.querySelectorAll('.notices-list .notice-card')].map((c) => {
       const art = c.querySelector('.notice-poster'); const r = art?.getBoundingClientRect(); const svg = art?.querySelector('svg')?.getBoundingClientRect();
@@ -97,8 +97,8 @@ module.exports = async (ctx) => {
   check('Neues Profil: keine Kapsel "Neu: …"', !(await waitFor(CAP, 2000)));
   const fresh = readNews(A);
   check('...sein Speicher nennt nur den Stand der App, keine Eintraege', fresh?.seenThrough === BUILD && fresh.entries.length === 0, JSON.stringify(fresh));
-  check('Glocke: "Mitteilungen" auch ohne Seerr, ohne Zahl; das Profilmenue hat keinen Eintrag dafuer', (await bellLabel()) === 'Mitteilungen' && !(await menuItems()).some((x) => x.lbl === 'Mitteilungen'));
-  check('...und kein Punkt an der Glocke', !(await dot()));
+  check('Profil: "Mitteilungen" auch ohne Seerr, ohne Zahl; im Profilmenue', (await profileLabel()) === 'Profil' && (await menuItems()).some((x) => x.lbl === 'Mitteilungen'));
+  check('...und kein Punkt am Profil', !(await dot()));
   await openList();
   const empty = await ctx.run(`({ text: document.querySelector('.notices-page .page-status')?.textContent ?? '', foot: document.querySelector('.notices-foot')?.hidden })`);
   check('Leere Übersicht ohne Seerr: "Hier stehen Neuerungen der App und, wenn Seerr verbunden ist, …"', empty.text.includes('Hier stehen Neuerungen der App und, wenn Seerr verbunden ist, Änderungen an deinen Anfragen.') && empty.foot === true, JSON.stringify(empty));
@@ -133,7 +133,7 @@ module.exports = async (ctx) => {
   const capInfo = await ctx.run(`(() => { const b = document.querySelector('.notice-cap.in .notice-cap-btn'); const r = document.querySelector('.notice-cap').getBoundingClientRect();
     return { hint: b.getAttribute('aria-description'), svg: !!b.querySelector('.notice-cap-icon svg'), w: Math.round(r.width), bottom: Math.round(innerHeight - r.bottom), status: document.querySelector('.notice-cap-host')?.getAttribute('role') }; })()`);
   check('...Glas-Kapsel wie "Verbunden über …" (460 breit, 24 ueber dem Rand), Symbol, Hinweis "Öffnet die Mitteilungen", role=status', capInfo.hint === 'Öffnet die Mitteilungen' && capInfo.svg && capInfo.w === 460 && capInfo.bottom === 24 && capInfo.status === 'status', JSON.stringify(capInfo));
-  check('...roter Punkt an der Glocke', await dot());
+  check('...roter Punkt am Profil', await dot());
   await ctx.wait(400);
   await ctx.capture(path.join(out, 'NW-02-kapsel.png'));
   const stored = readNews(A);
@@ -141,7 +141,7 @@ module.exports = async (ctx) => {
 
   // ---------- Klick oeffnet die Mitteilungen ----------
   await ctx.run(`document.querySelector('.notice-cap-btn').click()`);
-  check('Klick auf die Kapsel oeffnet das Panel der Glocke mit den Mitteilungen', await waitFor(`document.querySelectorAll('.notice-panel.open .notice-card').length === 3`, 4000), await ctx.run('location.hash'));
+  check('Klick auf die Kapsel oeffnet das Panel des Profils mit den Mitteilungen', await waitFor(`document.querySelectorAll('.notice-panel.open .notice-card').length === 3`, 4000), await ctx.run('location.hash'));
   check('...und blendet sie aus', await capGone());
   const list = await cards();
   check('Liste: die drei Neuerungen in ihrer Rangfolge, ungelesen', list.map((x) => x.id).join() === IDS.join() && list.every((x) => x.unread), JSON.stringify(list.map((x) => x.id)));
@@ -149,7 +149,7 @@ module.exports = async (ctx) => {
   check('...Symbol auf dem Platz des Plakats (46×69, Symbol 24, ohne Flaeche), kein Tag, nur die Zeit', list.every((x) => x.symbol && x.art?.join() === '46,69' && x.svg?.join() === '24,24' && /rgba\(0, 0, 0, 0\)|transparent/.test(x.bg) && !x.tag && x.time), JSON.stringify(list.map((x) => [x.art, x.svg, x.bg, x.tag])));
   check('...Hinweis fuer den Bildschirmleser "Öffnet die Stelle in der App"', list.every((x) => x.hint === 'Öffnet die Stelle in der App'));
   check('...ohne Seerr kein Satz zum Abgleich der Anfragen', await ctx.run(`document.querySelector('.notices-foot').hidden === true`));
-  check('Glocke: "Mitteilungen, 3 neue"', (await bellLabel()) === 'Mitteilungen, 3 neue', await bellLabel());
+  check('Profil: "Mitteilungen, 3 neue"', (await profileLabel()) === 'Profil, Mitteilungen, 3 neue', await profileLabel());
   await openList();
   await ctx.wait(500);
   await ctx.capture(path.join(out, 'NW-03-liste.png'));
@@ -162,25 +162,25 @@ module.exports = async (ctx) => {
   await openList();
   await ctx.run(`document.querySelector('.notice-card[data-id="news-115-buchstaben"]').click()`);
   check('"Nach Buchstaben filtern" fuehrt zu Filme', await waitFor(`location.hash.startsWith('#/movies')`, 4000), await ctx.run('location.hash'));
-  check('...und ist gelesen (Glocke "2 neue")', (await bellLabel()) === 'Mitteilungen, 2 neue', await bellLabel());
+  check('...und ist gelesen (Profil "2 neue")', (await profileLabel()) === 'Profil, Mitteilungen, 2 neue', await profileLabel());
   await openList();
   await ctx.run(`document.querySelector('.notice-card[data-id="news-115-zwei-adressen"]').click()`);
   check('"Zwei Adressen je Profil" oeffnet das Profil zum Bearbeiten', await waitFor(`location.hash === '#/settings/account?profile=' + encodeURIComponent(${JSON.stringify(A)}) && !!document.querySelector('.settings-panel')`, 4000), await ctx.run('location.hash'));
   await openList();
   await ctx.run(`document.querySelector('.notice-card[data-id="news-115-filter-merken"]').click()`);
   check('"Filter und Sortierung merken" oeffnet Einstellungen › Mediatheken', await waitFor(`location.hash === '#/settings/libraries' && !!document.querySelector('.settings-panel')`, 4000), await ctx.run('location.hash'));
-  check('...alle gelesen: kein Punkt mehr', await waitFor(`(() => { const d = document.querySelector('.toolpill .notices-bell .notice-dot'); return !!d && d.hidden; })()`, 3000));
+  check('...alle gelesen: kein Punkt mehr', await waitFor(`(() => { const d = document.querySelector('.toolpill .who .notice-dot'); return !!d && d.hidden; })()`, 3000));
 
   // ---------- Alle ungelesen machen, dann "Alle gelesen" und "Alle entfernen" ----------
   await openList();
   for (const id of IDS) await ctx.run(`window.jc.notificationRead({ id: ${JSON.stringify(id)}, read: false })`);
   await ctx.run(`document.dispatchEvent(new CustomEvent('notices-changed'))`);
-  check('Wieder ungelesen: Punkt da', await waitFor(`(() => { const d = document.querySelector('.toolpill .notices-bell .notice-dot'); return !!d && !d.hidden; })()`, 3000));
+  check('Wieder ungelesen: Punkt da', await waitFor(`(() => { const d = document.querySelector('.toolpill .who .notice-dot'); return !!d && !d.hidden; })()`, 3000));
   check('...ungelesen holt die Kapsel nicht zurueck', !(await waitFor(CAP, 1500)));
   await ctx.run(`document.querySelector('.notices-more').click()`);
   await waitFor(`!!document.querySelector('.menu.open')`, 2000);
   await ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].find((b) => b.textContent.includes('Alle gelesen')).click()`);
-  check('"Alle gelesen": kein Punkt, keine ungelesene Karte', await waitFor(`!document.querySelector('.notices-list .notice-card.unread') && document.querySelector('.toolpill .notices-bell .notice-dot').hidden`, 3000));
+  check('"Alle gelesen": kein Punkt, keine ungelesene Karte', await waitFor(`!document.querySelector('.notices-list .notice-card.unread') && document.querySelector('.toolpill .who .notice-dot').hidden`, 3000));
   await ctx.run(`document.querySelector('.notices-more').click()`);
   await waitFor(`!!document.querySelector('.menu.open')`, 2000);
   await ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].find((b) => b.textContent.includes('Alle entfernen')).click()`);
@@ -216,7 +216,7 @@ module.exports = async (ctx) => {
   check('...und kommt nach dem Schliessen', await waitFor(CAP, 2000, 20));
   await ctx.run(`document.querySelector('.notice-cap-btn')?.click()`);
   await capGone();
-  await ctx.run(`import('./js/ui.js').then((m) => m.closePanel())`); // die Kapsel oeffnet das Panel der Glocke; sein Nachlesen wuerde die nachgestellte Kennungsliste ueberschreiben
+  await ctx.run(`import('./js/ui.js').then((m) => m.closePanel())`); // die Kapsel oeffnet das Panel des Profils; sein Nachlesen wuerde die nachgestellte Kennungsliste ueberschreiben
   await ctx.wait(200);
   await ctx.run(`location.hash = '#/home'`);
   await ctx.wait(400);
@@ -228,7 +228,7 @@ module.exports = async (ctx) => {
   check('...danach "Neu: Nach Buchstaben filtern · +1"', await waitFor(`${CAP} && document.querySelector('.notice-cap-btn').getAttribute('aria-label').startsWith('Neu:')`, 3000, 20) && (await capText()) === 'Neu: Nach Buchstaben filtern · +1', await capText());
   await ctx.run(`document.querySelector('.notice-cap-btn')?.click()`);
   await capGone();
-  await ctx.run(`import('./js/ui.js').then((m) => m.closePanel())`); // die Kapsel oeffnet das Panel der Glocke; sein Nachlesen wuerde die nachgestellte Kennungsliste ueberschreiben
+  await ctx.run(`import('./js/ui.js').then((m) => m.closePanel())`); // die Kapsel oeffnet das Panel des Profils; sein Nachlesen wuerde die nachgestellte Kennungsliste ueberschreiben
   await ctx.wait(200);
   await ctx.run(`location.hash = '#/home'`);
   await ctx.wait(400);

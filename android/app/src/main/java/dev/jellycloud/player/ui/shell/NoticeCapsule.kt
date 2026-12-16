@@ -166,7 +166,7 @@ fun BoxScope.FilterResetCapsule(waiting: Boolean = false) {
     val visible = offer != null && !waiting && !asking && !handoff && !playing
     NoticeFrame(visible) {
         val label = stringResource(R.string.reset_filters)
-        NoticeRow(JcIcons.Settings, label, label, stringResource(R.string.reset_filters_hint), enabled = visible, tag = "filterResetCapsule",
+        NoticeRow(JcIcons.Sliders, label, label, stringResource(R.string.reset_filters_hint), enabled = visible, tag = "filterResetCapsule",
             announce = false, trailing = JcIcons.Close) { model.libraryFilters.requestReset() }
     }
 }

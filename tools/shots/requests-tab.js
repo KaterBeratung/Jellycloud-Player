@@ -173,7 +173,7 @@ module.exports = async (ctx) => {
   await waitFor(`document.querySelectorAll('.requests .rq-item').length === 118`, 6000);
   check('Abgeschlossen: alle 118 da, ohne weitere Abfrage (schon geladen)', (await ctx.run(`document.querySelectorAll('.requests .rq-item').length`)) === 118 && pages().length === 3);
   state.log.length = 0;
-  await ctx.run(`document.querySelector('.toolpill .tool').click()`); // Neu laden
+  await ctx.run(`document.querySelector('.toolpill .who').click(); [...document.querySelectorAll('.menu:not(.closing) .menu-item')].find(b => b.textContent === 'Neu laden').click()`); // Neu laden
   await waitFor(`document.querySelectorAll('.requests .rq-item').length === 118`, 8000);
   await ctx.wait(600);
   check('Neu laden holt in einem Abruf so viel, wie da war (120), und bleibt bei "Abgeschlossen"', pages().length === 1 && (await ctx.run(`document.querySelector('.requests .lib-controls .segmented [aria-checked=true], .requests .lib-controls .segmented .on')?.textContent`)) === 'Abgeschlossen', JSON.stringify(pages().length));

@@ -41,8 +41,9 @@ module.exports = async (ctx) => {
 
   // ---------- Knopf in der Kopfzeile ----------
   movie.Name = `${original} (Knopf)`;
-  const topBtn = `document.querySelector('.toolpill .tool[title*="Neu laden"]')`;
-  check('Neu-laden-Knopf in der Kopfzeile', await ctx.run(`!!${topBtn}`));
+  await ctx.run(`document.querySelector('.toolpill .who').click()`);
+  const topBtn = `[...document.querySelectorAll('.menu:not(.closing) .menu-item')].find(x => x.querySelector('.lbl').textContent === "Neu laden")`;
+  check('Neu laden im Profilmenue', await ctx.run(`!!${topBtn}`));
   await ctx.run(`${topBtn}.click()`);
   check('Knopf laedt neu', await waitFor(`document.querySelector('.detail-title')?.textContent.includes('(Knopf)')`));
   await ctx.wait(400);

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.BuildConfig
 
 // Die Linien-Symbole der Windows-App (src/renderer/js/icons.js, 24er-Raster, Strich 1,8, runde Enden) als Compose-Symbole: dieselben Zeichen
 // auf allen Plattformen ausser Apple (dort SF Symbols). Gefaerbt wird beim Zeichnen (`Icon(..., tint)`).
@@ -38,6 +39,13 @@ object JcIcons {
         return b.build()
     }
 
+    // Phosphor Icons 2.1.1 (MIT), gemeinsame Originalpfade aus phosphor.json.
+    private fun phosphor(name: String, path: String): ImageVector {
+        val b = ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 256f, viewportHeight = 256f)
+        Draw(b).fill(path)
+        return b.build()
+    }
+
     private const val HEART = "M12 20.2s-7.5-4.6-7.5-10.3A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"
     private const val BOOKMARK = "M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z"
 
@@ -50,13 +58,19 @@ object JcIcons {
     val ChevronRight by lazy { icon("chevron-right") { stroke("m9 18 6-6-6-6") } }
     val ChevronDown by lazy { icon("chevron-down") { stroke("m6 9 6 6 6-6") } }
     val ChevronUp by lazy { icon("chevron-up") { stroke("m6 15 6-6 6 6") } }
-    val Search by lazy { icon("search") { circle(11f, 11f, 7f); stroke("m20 20-3.6-3.6") } }
-    val Settings by lazy {
-        icon("settings") { stroke("M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"); circle(15f, 6f, 2f); circle(9f, 12f, 2f); circle(17f, 18f, 2f) }
+    val Search by lazy { phosphor("search", BuildConfig.ICON_SEARCH) }
+    val Sliders by lazy {
+        icon("sliders") {
+            stroke("M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1")
+            circle(15f, 6f, 2f)
+            circle(9f, 12f, 2f)
+            circle(17f, 18f, 2f)
+        }
     }
-    val Home by lazy { icon("home") { stroke("M3.5 11 12 3.8l8.5 7.2"); stroke("M5.5 9.8V20h4.2v-5.6h4.6V20h4.2V9.8") } }
-    val Film by lazy { icon("film") { rect(3.5f, 4f, 17f, 16f, 2.4f); stroke("M8 4v16M16 4v16M3.5 9h4.5M3.5 15h4.5M16 9h4.5M16 15h4.5") } }
-    val Tv by lazy { icon("tv") { rect(3f, 5f, 18f, 12.5f, 2.4f); stroke("M8 21h8M12 17.5V21") } }
+    val Settings by lazy { phosphor("settings", BuildConfig.ICON_SETTINGS) }
+    val Home by lazy { phosphor("home-fill", BuildConfig.ICON_HOME_FILL) }
+    val Film by lazy { phosphor("film-fill", BuildConfig.ICON_FILM_FILL) }
+    val Tv by lazy { phosphor("tv-fill", BuildConfig.ICON_TV_FILL) }
     val Folder by lazy { icon("folder") { stroke("M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z") } }
     val Heart by lazy { icon("heart") { stroke(HEART) } }
     val HeartFill by lazy { icon("heart-fill") { fill(HEART) } }
@@ -70,7 +84,7 @@ object JcIcons {
             fill("M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm4.75 6.6a1 1 0 0 0-1.41-.04l-4.6 4.4-2.06-2.02a1 1 0 1 0-1.4 1.43l2.75 2.7a1 1 0 0 0 1.39.01l5.29-5.07a1 1 0 0 0 .04-1.41z", evenOdd = true)
         }
     }
-    val Bell by lazy { icon("bell") { stroke("M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.7 1.7H4.5z"); stroke("M10 20.4a2.2 2.2 0 0 0 4 0") } }
+    val Bell by lazy { phosphor("bell", BuildConfig.ICON_BELL) }
     val Envelope by lazy { icon("envelope") { rect(3.5f, 5.5f, 17f, 13f, 2.2f); stroke("m4.3 7 7.7 6 7.7-6") } }
     val EnvelopeOpen by lazy {
         icon("envelope-open") { stroke("M3.5 10.2 12 4.3l8.5 5.9v8.1a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z"); stroke("m4.2 10.6 7.8 5.5 7.8-5.5") }
@@ -80,22 +94,18 @@ object JcIcons {
     val PlayCircle by lazy {
         icon("play-circle") { circle(12f, 12f, 9f); fill("M10.2 8.4v7.2a.6.6 0 0 0 .9.52l5.9-3.6a.6.6 0 0 0 0-1.04l-5.9-3.6a.6.6 0 0 0-.9.52z") }
     }
-    val PersonCircle by lazy {
-        icon("person-circle") { circle(12f, 12f, 9f); circle(12f, 10f, 3f); stroke("M6.7 18.2c1.1-2 3-3.1 5.3-3.1s4.2 1.1 5.3 3.1") }
-    }
+    val PersonCircle by lazy { phosphor("person-circle", BuildConfig.ICON_PERSON_CIRCLE) }
     val QuickConnect by lazy {
         icon("qc") { rect(8.5f, 3.5f, 7f, 17f, 1.8f); stroke("M11 17.5h2M5.6 9a5 5 0 0 0 0 6M3.2 6.8a8.4 8.4 0 0 0 0 10.4M18.4 9a5 5 0 0 1 0 6M20.8 6.8a8.4 8.4 0 0 1 0 10.4") }
     }
-    val Tray by lazy {
-        icon("tray") { stroke("M3.5 13.5 6 5.5h12l2.5 8V18a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z"); stroke("M3.5 13.5h4.6l1.2 2.2h5.4l1.2-2.2h4.6M8.5 9h7M9.5 11.5h5") }
-    }
+    val Tray by lazy { phosphor("tray-fill", BuildConfig.ICON_TRAY_FILL) }
     val Users by lazy {
         icon("users") { circle(9f, 8.5f, 3.3f); stroke("M3 19.5c.8-3.2 3.2-4.8 6-4.8s5.2 1.6 6 4.8"); stroke("M15.4 5.5a3.2 3.2 0 0 1 0 6.1M17.6 14.9c1.7.6 2.9 2.1 3.4 4.6") }
     }
     val KeyOff by lazy { icon("key-off") { circle(7f, 12f, 3.4f); stroke("M10.4 12h10.1M17.6 12v3M14.6 12v2.2M3.5 4.5l17 15") } }
     val Swap by lazy { icon("swap") { stroke("M4 8.5h14M14.5 5 18 8.5 14.5 12"); stroke("M20 15.5H6M9.5 12 6 15.5 9.5 19") } }
     val Star by lazy { icon("star") { fill("m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z") } }
-    val Plus by lazy { icon("plus") { stroke("M12 5v14M5 12h14") } }
+    val Plus by lazy { phosphor("plus", BuildConfig.ICON_PLUS) }
     val Close by lazy { icon("x") { stroke("M6 6l12 12M18 6 6 18") } }
     val More by lazy { icon("more") { circle(5.5f, 12f, 1.7f, true); circle(12f, 12f, 1.7f, true); circle(18.5f, 12f, 1.7f, true) } }
     val Volume by lazy { icon("volume") { stroke("M4 9.5v5h3.6L13 19V5L7.6 9.5z"); stroke("M16.2 8.8a4.6 4.6 0 0 1 0 6.4M18.8 6.2a8.2 8.2 0 0 1 0 11.6") } }
@@ -139,9 +149,7 @@ object JcIcons {
     val Phone by lazy { icon("phone") { rect(6.5f, 2.5f, 11f, 19f, 2.6f); stroke("M10.5 18.5h3") } }
     val Tablet by lazy { icon("tablet") { rect(4f, 2.5f, 16f, 19f, 2.4f); stroke("M10.5 18.5h3") } }
     val Laptop by lazy { icon("laptop") { rect(4.5f, 5f, 15f, 10.5f, 1.8f); stroke("M2.5 19h19") } }
-    val Refresh by lazy {
-        icon("refresh") { stroke("M20 11a8 8 0 0 0-14.3-4.6L4 8"); stroke("M4 4v4h4"); stroke("M4 13a8 8 0 0 0 14.3 4.6L20 16"); stroke("M20 20v-4h-4") }
-    }
+    val Refresh by lazy { phosphor("refresh", BuildConfig.ICON_REFRESH) }
     val Download by lazy { icon("download") { stroke("M12 4v11"); stroke("m7.5 11 4.5 4.5 4.5-4.5"); stroke("M5 19.5h14") } }
     val External by lazy {
         icon("external") { stroke("M14 4h6v6"); stroke("m20 4-9 9"); stroke("M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10") }
@@ -150,7 +158,7 @@ object JcIcons {
     /** Teile eines Films (Datei in drei Stuecken, wie "parts" unter Windows). */
     val Parts by lazy { icon("parts") { rect(3f, 6f, 18f, 12f, 2.4f); stroke("M9 6v12M15 6v12") } }
     val Trash by lazy { icon("trash") { stroke("M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5") } }
-    val Logout by lazy { icon("logout") { stroke("M14 4.5h4.5A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5H14"); stroke("M10 8l-4 4 4 4M6 12h10") } }
+    val Logout by lazy { phosphor("logout", BuildConfig.ICON_LOGOUT) }
     // "Verbunden über …" (Apple 115.9: house.fill intern, globe extern), dieselben Pfade wie icons.js der Windows-App
     val HouseFill by lazy {
         icon("house-fill") {
@@ -159,7 +167,7 @@ object JcIcons {
     }
     val Globe by lazy { icon("globe") { circle(12f, 12f, 9f); stroke("M3 12h18M4.6 7.5h14.8M4.6 16.5h14.8"); stroke("M12 3a13.5 13.5 0 0 1 0 18a13.5 13.5 0 0 1 0-18z") } }
     val Link by lazy { icon("link") { stroke("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"); stroke("M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1") } }
-    val Shield by lazy { icon("shield") { stroke("M12 3.2 5 6v5.6c0 4.4 3 8 7 9.4 4-1.4 7-5 7-9.4V6z"); stroke("m9 12 2.2 2.2L15.4 10") } }
+    val Shield by lazy { phosphor("shield", BuildConfig.ICON_SHIELD) }
     val Edit by lazy { icon("edit") { stroke("M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"); stroke("m14 7 3 3") } }
     val Power by lazy { icon("power") { stroke("M12 3v8"); stroke("M6.6 6.6a8 8 0 1 0 10.8 0") } }
     val Sparkle by lazy { icon("sparkle") { fill("M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z") } }

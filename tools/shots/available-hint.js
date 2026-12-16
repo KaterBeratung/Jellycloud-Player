@@ -111,12 +111,19 @@ module.exports = async (ctx) => {
   let g = await geo();
   const c0 = g.cards[0];
   check('...Funkeln, "Neu verfügbar" und der Titel', c0.head === 'Neu verfügbar' && c0.sub === 'Aurora Protocol' && (await ctx.run(`!!document.querySelector('.home .avail-card .avail-icon .ico svg')`)), JSON.stringify([c0.head, c0.sub]));
-  const probe = await ctx.run(`(() => { const p = document.createElement('div'); p.className = 'seerr-tip'; p.style.animation = 'none'; document.querySelector('.home').append(p); const r = p.getBoundingClientRect(); p.remove(); return { top: r.top, right: r.right }; })()`);
-  check('...an der Stelle des Hinweises "Seerr verbinden" (oben, rechtsbuendig unter dem Profil)', near(g.top, probe.top) && near(g.right, probe.right), JSON.stringify({ hint: [g.top, g.right], tip: probe }));
+  const corner = await ctx.run(`(() => { const r = document.querySelector('.avail-hint').getBoundingClientRect(); return { bottom: innerHeight - r.bottom, right: innerWidth - r.right }; })()`);
+  check('...unten rechts mit Abstand zum Fensterrand', near(corner.right, 24) && near(corner.bottom, 24), JSON.stringify(corner));
   check('...rechts das Logo der Mediathek, eingepasst in hoechstens 120 x 40', c0.art === 'logo' && c0.img?.ok && c0.img.w <= 120.5 && c0.img.h <= 40.5 && /\/Logo/.test(c0.img.src), JSON.stringify(c0.img));
   check('...das X als runder Knopf 32 px, mittig zur Karte, "Hinweis schließen"', near(c0.close.w, 32, 0.5) && near(c0.close.h, 32, 0.5) && near(c0.close.cy, c0.cy, 1) && c0.close.label === 'Hinweis schließen', JSON.stringify(c0.close));
   check('...ohne Knopfzeile, ein Klick oeffnet den Titel', !g.buttons.shown && c0.hint === 'Öffnet den Titel');
   await ctx.capture(path.join(out, 'AH-01-ein-titel.png'));
+  await ctx.run(`document.querySelector('.who').click()`);
+  check('Profilmenue verdeckt keine halbe Karte', await waitFor(`!!document.querySelector('.menu.open') && getComputedStyle(document.querySelector('.avail-open')).visibility === 'hidden'`, 2000));
+  await ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].find(b => b.querySelector('.lbl').textContent === 'Mitteilungen').click()`);
+  check('Auch beim Mitteilungspanel bleibt die Karte verborgen', await waitFor(`!!document.querySelector('.notice-panel.open') && getComputedStyle(document.querySelector('.avail-close')).visibility === 'hidden'`, 2000));
+  await ctx.wait(300);
+  input({ type: 'keyDown', keyCode: 'Escape' });
+  check('Nach Escape ist derselbe Hinweis wieder bedienbar', await waitFor(`!document.querySelector('.notice-panel') && document.querySelector('.avail-open').checkVisibility({ visibilityProperty: true })`, 2000));
 
   // Waehrend des Players nicht da, danach wieder
   await ctx.run(`document.documentElement.classList.add('playing')`);
@@ -165,7 +172,8 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.home [data-action="avail-less"]').click()`);
   await ctx.wait(150);
   const mid = await geo();
-  check('Mitten im Zuklappen ist die Lage zwischen beiden Zustaenden (eine Bewegung, kein Tausch)', !mid.open && mid.cards[4].top < g.cards[4].top - 10 && mid.cards[4].top > top.top + 5, JSON.stringify([g.cards[4].top, mid.cards[4].top, top.top]));
+  // Der Stapel ist unten verankert. Beim Schliessen wandert die oberste Karte zurueck nach unten.
+  check('Die oberste Karte bewegt sich beim Zuklappen nach unten', !mid.open && mid.cards[0].top > g.cards[0].top + 10 && mid.cards[0].top < top.top - 5, JSON.stringify([g.cards[0].top, mid.cards[0].top, top.top]));
   await openCard(0);
   await settle();
   g = await geo();

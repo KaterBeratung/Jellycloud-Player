@@ -6,7 +6,7 @@ import { emptyText, entriesOf, noticeRow, openMoreMenu } from '../notice-row.js'
 
 /**
  * Die Mitteilungen des aktiven Profils als Seite (NotificationsView der Apple-App): Neueste zuerst, je Mitteilung eine Karte (Flaeche ohne Glas, Entscheidung E11);
- * die Zeilen selbst stehen in notice-row.js, gemeinsam mit dem Panel an der Glocke. Am Desktop und in der Kompaktansicht oeffnet die Glocke das Panel
+ * die Zeilen selbst stehen in notice-row.js, gemeinsam mit dem Panel am Profil. Am Desktop und in der Kompaktansicht oeffnet das Profilmenue das Panel
  * (notices-panel.js); diese Seite gibt es dort, wo ein Panel nicht passt: in der TV-Ansicht, die ihre Seiten mit der Fernbedienung durchlaeuft (tv.js).
  * "Mehr": Alle gelesen, Alle entfernen. Beim Oeffnen einmal ausdruecklich abgleichen.
  */

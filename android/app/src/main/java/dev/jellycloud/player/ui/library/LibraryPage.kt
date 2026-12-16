@@ -264,7 +264,7 @@ private fun LibraryGrid(
             }
         }
         var sub by remember { mutableStateOf<FilterSub?>(null) }
-        MenuButton(JcIcons.Settings, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
+        MenuButton(JcIcons.Sliders, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
             sub = null
             scope.launch { store.loadGenres(c) }
             scope.launch { guarded { store.loadLetters(c) } }

@@ -14,6 +14,8 @@ test('Immer fuenf Reiter in fester Reihenfolge: Start, Filme, Serien, Anfragen, 
   assert.deepEqual(Nav.TABS.map((x) => x.path), ['/home', '/movies', '/shows', '/requests', '/search']);
   assert.deepEqual(Nav.TABS.map((x) => x.glow), ['home', 'movies', 'series', 'requests', 'search'], 'jeder Reiter mit dem Bereich des Ambient Glow der Apple-App');
   assert.ok(Object.isFrozen(Nav.TABS) && Nav.TABS.every(Object.isFrozen), 'unveraenderlich: eine Seite kann die Leiste nicht verbiegen');
+  const icons = require('../src/renderer/js/phosphor.json');
+  for (const tab of Nav.TABS) assert.ok(icons[tab.icon], `Fehlendes Symbol: ${tab.icon}`);
   // Jede Beschriftung gibt es auf Deutsch und Englisch
   const i18n = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'js', 'i18n.js'), 'utf8');
   for (const tab of Nav.TABS) assert.equal(i18n.split(`'${tab.label}':`).length - 1, 2, `${tab.label} fehlt in einer Sprache`);

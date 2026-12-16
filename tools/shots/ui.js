@@ -74,9 +74,9 @@ module.exports = async (ctx) => {
     for (const b of await ctx.run(audit)) cursorProblems.push(`${hash}: ${b}`);
   }
   console.log('Hand-Cursor bei allem Anklickbaren:', cursorProblems.length ? `\n${[...new Set(cursorProblems)].join('\n')}` : 'ueberall');
-  const reloadCursor = await ctx.run(`getComputedStyle(document.querySelector('.toolpill button[aria-label="Neu laden"], .toolpill button[title^="Neu laden"]')).cursor`);
-  console.log(`${reloadCursor === 'pointer' ? 'PASS' : 'FAIL'}  Neu-laden-Knopf oben rechts zeigt die Hand (${reloadCursor})`);
-  if (cursorProblems.length || reloadCursor !== 'pointer') process.exitCode = 1;
+  const profileCursor = await ctx.run(`getComputedStyle(document.querySelector('.toolpill .who')).cursor`);
+  console.log(`${profileCursor === 'pointer' ? 'PASS' : 'FAIL'}  Profilknopf zeigt die Hand (${profileCursor})`);
+  if (cursorProblems.length || profileCursor !== 'pointer') process.exitCode = 1;
 
   // Nichts darf sich per Drag and Drop aus der Oberflaeche ziehen lassen (Links, Bilder, Karten), nichts darf darauf abgelegt werden
   const dragReport = await ctx.run(`(() => {

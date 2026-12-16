@@ -98,11 +98,12 @@ import kotlinx.coroutines.launch
 
 /** Abstand der Leiste zum oberen Rand (Sicherheitsrand des Fernsehers, Overscan) und Hoehe der Kapsel. */
 const val TV_BAR_TOP = 24
-const val TV_BAR_HEIGHT = 40
-/** Abstand der Auswahl zum Rand der Kapsel, ringsum gleich (die Auswahl ist eine Kapsel in der Kapsel). */
-private const val TV_BAR_INSET = 4
-/** Hoehe eines Reiters und des Profils in der Kapsel. */
-internal const val TV_TAB_HEIGHT = TV_BAR_HEIGHT - 2 * TV_BAR_INSET
+// Jellycloud TVTopBar: 2 Apple-Punkte je dp. Der Fokus vergroessert breite Reiter
+// seitlich staerker als in der Hoehe, daher 12/9 pt Platz um die Auswahl.
+internal const val TV_TAB_HEIGHT = 35
+private const val TV_BAR_SIDE = 6
+private const val TV_BAR_VERTICAL = 4.5f
+const val TV_BAR_HEIGHT = TV_TAB_HEIGHT + 2 * TV_BAR_VERTICAL
 /** Abstand zwischen den Knoepfen der Kapsel (der Knopf mit dem Fokus waechst und stiesse sonst an die Nachbarn). */
 private const val TV_BAR_GAP = 8
 /** Mindestabstand zwischen "Hier fortsetzen" und der Kapsel. */
@@ -266,7 +267,8 @@ fun TvTopBar(
             // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
             (if (visibility > 0f) Modifier.floatingGlass(shape, elevation = 12.dp, fill = barFill(theme, backdrop), backdrop = backdrop) else Modifier)
                 .height(TV_BAR_HEIGHT.dp)
-                .padding(TV_BAR_INSET.dp),
+                .testTag("tvBarCapsule")
+                .padding(horizontal = TV_BAR_SIDE.dp, vertical = TV_BAR_VERTICAL.dp),
             horizontalArrangement = Arrangement.spacedBy(TV_BAR_GAP.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -339,7 +341,7 @@ private fun TvTabItem(
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; focusChange(it.isFocused) } }
             .selectable(current, interaction, indication = null, role = Role.Tab, onClick = onClick)
             .semantics { contentDescription = spoken }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(tab.icon, null, tint = ink, modifier = Modifier.size(18.dp))

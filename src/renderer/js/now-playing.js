@@ -6,7 +6,7 @@ import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from '.
 
 /**
  * "Laeuft gerade" (Build 98 der Apple-App, Regeln 19 bis 21): wer gerade was schaut.
- * - Knopf in der Kapsel oben rechts, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und die Startseite
+ * - Knopf in der Navigationskapsel, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und die Startseite
  *   vorne ist (nur dann wird abgefragt, handoff.js). Ohne Zahl und ohne Punkt (Entscheidung des Nutzers bei der Apple-App); die Zahl nennt die
  *   Bezeichnung fuer Bildschirmleser ("Laeuft gerade, 2 Streams"). Nicht auf dem Fernseher (wie Apple TV).
  * - Ein Klick oeffnet ein Blatt: je Stream kleines Bild (Miniaturansicht des Titels, Apple 116.4), "Name · Programm · Geraet", Titel, Folge, darunter
@@ -29,8 +29,7 @@ export function nowPlayingButton(before) {
     const n = feed.streams.length;
     const show = n > 0 && !isTv() && !!before.parentNode;
     if (!show) {
-      // `before` kann selbst verborgen sein (die Glocke ohne Mitteilungen): dann geht der Fokus an den naechsten Nachbarn
-      if (document.activeElement === btn) (before.hidden ? before.nextElementSibling : before)?.focus({ preventScroll: true });
+      if (document.activeElement === btn) before.focus({ preventScroll: true });
       btn.remove();
       return;
     }

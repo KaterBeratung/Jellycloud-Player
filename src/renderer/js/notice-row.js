@@ -8,7 +8,7 @@ import { navigate } from './router.js';
 import { state } from './state.js';
 
 /**
- * Eine Mitteilung als Zeile (NotificationsView der Apple-App), gemeinsam fuer das Panel an der Glocke (notices-panel.js) und die Seite #/notifications
+ * Eine Mitteilung als Zeile (NotificationsView der Apple-App), gemeinsam fuer das Panel am Profil (notices-panel.js) und die Seite #/notifications
  * (views/notifications.js, nur noch Fernseher): Plakat, Ueberschrift (ungelesen halbfett mit rotem Punkt), Text, Stand als Tag und Zeit in Worten.
  * Klick, Enter und Leertaste oeffnen den Titel (Detailseite der Mediathek, sonst seine Seite bei Seerr; nie eine Wiedergabe) und merken die Mitteilung als gelesen.
  * Rechtsklick, langes Druecken und die Menue-Taste: gelesen/ungelesen, entfernen (statt Wischen, E11). Seit 1.2.63 (Plan-Apple-B115 N4, Apple 115.10) auch die

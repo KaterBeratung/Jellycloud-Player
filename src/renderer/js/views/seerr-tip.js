@@ -1,4 +1,4 @@
-// Hinweis "Seerr verbinden" auf der Startseite (wie SeerrConnectTip der Apple-App, Build 94): eine Glaskarte unter der Kopfleiste, je Profil
+// Hinweis "Seerr verbinden" auf der Startseite (wie SeerrConnectTip der Apple-App, Build 94): eine Glaskarte je Profil
 // einmal und nur, solange fuer das Profil kein Seerr eingerichtet ist. "Verbinden" fuehrt zur Seite Einstellungen > Anfragen (Seerr), wo der Weg
 // ohne Passwort oben steht; das Schliessen merkt sich der Hinweis auf diesem Geraet (je Profil). Nie ueber der Startanimation oder dem Player
 // (die Startseite ist dann nicht vorne).

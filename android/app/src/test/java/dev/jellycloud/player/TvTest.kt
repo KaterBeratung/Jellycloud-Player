@@ -598,6 +598,12 @@ class TvTest {
         val profile = screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("tvTopBar")))
             .fetchSemanticsNode().boundsInRoot
         assertTrue("Profil hinter der Suche: $profile", profile.left >= order.last().right)
+        val capsule = screen.onNode(hasTestTag("tvBarCapsule")).fetchSemanticsNode().boundsInRoot
+        val d = density()
+        val start = order.first()
+        assertTrue("Fokus auf Start hat links Luft: $start / $capsule", start.left - capsule.left >= 3 * d - 1)
+        assertTrue("Rechts bleibt der Profilrand frei", abs(capsule.right - profile.right - 6 * d) <= 1)
+        assertTrue("Reiter und Profil sind vertikal zentriert", (order + profile).all { abs(it.center.y - capsule.center.y) <= 1 })
         val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
         val middle = (order.first().left + profile.right) / 2
         assertTrue("Kapsel mittig: $middle / ${width / 2}", abs(middle - width / 2) <= 8 * density())

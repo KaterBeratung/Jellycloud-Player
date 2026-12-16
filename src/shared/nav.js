@@ -15,10 +15,10 @@
    */
   const TABS = Object.freeze(
     [
-      { key: 'home', path: '/home', label: 'nav.home', icon: 'home', glow: 'home' },
-      { key: 'movies', path: '/movies', label: 'nav.movies', icon: 'film', glow: 'movies' },
-      { key: 'shows', path: '/shows', label: 'nav.shows', icon: 'tv', glow: 'series' },
-      { key: 'requests', path: '/requests', label: 'nav.requests', icon: 'tray', glow: 'requests' },
+      { key: 'home', path: '/home', label: 'nav.home', icon: 'home-fill', glow: 'home' },
+      { key: 'movies', path: '/movies', label: 'nav.movies', icon: 'film-fill', glow: 'movies' },
+      { key: 'shows', path: '/shows', label: 'nav.shows', icon: 'tv-fill', glow: 'series' },
+      { key: 'requests', path: '/requests', label: 'nav.requests', icon: 'tray-fill', glow: 'requests' },
       { key: 'search', path: '/search', label: 'nav.search', icon: 'search', glow: 'search' }
     ].map(Object.freeze)
   );

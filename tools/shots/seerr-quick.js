@@ -42,8 +42,8 @@ module.exports = async (ctx) => {
 
   // ---------- Hinweis auf der Startseite (SeerrConnectTip der Apple-App) ----------
   const tipShown = await waitFor(`!!document.querySelector('.home .seerr-tip')`, 6000);
-  const tip = await ctx.run(`(() => { const t = document.querySelector('.home .seerr-tip'); const r = t?.getBoundingClientRect(); const bar = document.querySelector('.topbar')?.getBoundingClientRect(); return t ? { title: t.querySelector('strong').textContent, btn: t.querySelector('[data-action="seerr-tip-connect"]')?.textContent, below: r.top >= bar.bottom - 1, right: Math.round(innerWidth - r.right) } : null; })()`);
-  check('Startseite ohne Seerr: Hinweis "Seerr verbinden" unter der Kopfleiste mit "Verbinden"', tipShown && tip?.title === 'Seerr verbinden' && tip.btn === 'Verbinden' && tip.below, JSON.stringify(tip));
+  const tip = await ctx.run(`(() => { const t = document.querySelector('.home .seerr-tip'); const r = t?.getBoundingClientRect(); return t ? { title: t.querySelector('strong').textContent, btn: t.querySelector('[data-action="seerr-tip-connect"]')?.textContent, bottom: Math.round(innerHeight - r.bottom), right: Math.round(innerWidth - r.right) } : null; })()`);
+  check('Startseite ohne Seerr: Hinweis "Seerr verbinden" unten rechts mit "Verbinden"', tipShown && tip?.title === 'Seerr verbinden' && tip.btn === 'Verbinden' && Math.abs(tip.bottom - 24) <= 1 && Math.abs(tip.right - 24) <= 1, JSON.stringify(tip));
   await ctx.capture(path.join(out, 'SQ-tip.png'));
   await ctx.run(`document.querySelector('.home .seerr-tip [data-action="seerr-tip-connect"]').click()`);
   check('"Verbinden" fuehrt zu Einstellungen > Anfragen (Seerr)', await waitFor(`location.hash === '#/settings/seerr'`, 4000));

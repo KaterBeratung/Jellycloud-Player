@@ -1,4 +1,4 @@
-// Updater (JC_DEV=1, JC_FAKE_MPV=1): Die Update-Quelle ist fest eingebaut, weder zu sehen noch zu aendern (auch nicht ueber die Schnittstelle). Pruefen, Hinweis (Toast, Punkt am Zahnrad), Herunterladen mit Fortschritt,
+// Updater (JC_DEV=1, JC_FAKE_MPV=1): Die Update-Quelle ist fest eingebaut, weder zu sehen noch zu aendern (auch nicht ueber die Schnittstelle). Pruefen, Hinweis (Toast, Punkt am Profil), Herunterladen mit Fortschritt,
 // Abbrechen, Installieren (Installer und Beenden sind ersetzt), automatische Pruefung. Echter Weg durch Electron: net.fetch gegen einen lokalen Webserver.
 //   Mit zusaetzlichem Startargument --updated prueft es auch den Hinweis "Aktualisiert auf Version ...".
 const path = require('node:path');
@@ -61,8 +61,8 @@ module.exports = async (ctx) => {
     }, 40);
     res.on('close', () => clearInterval(timer));
   });
-  await new Promise((r) => src.listen(8099, '127.0.0.1', r));
-  const SRC = 'http://127.0.0.1:8099/';
+  await new Promise((r) => src.listen(0, '127.0.0.1', r));
+  const SRC = `http://127.0.0.1:${src.address().port}/`;
 
   // Installer und Beenden sind ersetzt: nichts wird wirklich gestartet. "Installiert" wird so, als laefe die gepackte App.
   const launched = [];
@@ -70,11 +70,12 @@ module.exports = async (ctx) => {
   updater.launch = (f, args) => launched.push({ f, args });
   updater.quit = () => quits++;
   updater.packaged = true;
+  updater.current = '0.0.98'; // Ausgangsversion vor dem ersten Test-Update 0.0.99
   updater.sourceChanged();
 
-  await new Promise((r) => server.listen(8097, '127.0.0.1', r));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
   await ctx.wait(500);
-  await ctx.run(`window.jc.login({url:'http://127.0.0.1:8097', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.run(`window.jc.login({url:'http://127.0.0.1:${server.address().port}', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(2500);
 
   const toasts = () => page(`[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent.trim())`);
@@ -115,7 +116,7 @@ module.exports = async (ctx) => {
   await clickBtn('Nach Updates suchen');
   await waitFor(async () => /nicht erreichbar/.test(await upd()), 8000);
   check('Quelle nicht erreichbar: Fehlertext, als Fehler gekennzeichnet, nur der Knopf zum erneuten Suchen (kein "Quelle einstellen")', /nicht erreichbar/.test(await upd()) && (await page(`document.querySelector('.upd-text').classList.contains('bad')`)) && (await btns()).join() === 'Nach Updates suchen', `${await upd()} / ${(await btns()).join()}`);
-  check('Kein Punkt am Zahnrad ohne Update', (await dot()) === '');
+  check('Kein Punkt am Profil ohne Update', (await dot()) === '');
 
   // ---------- Update im Hintergrund gefunden (nicht auf der Info-Seite) ----------
   updater.getSource = () => SRC;
@@ -123,17 +124,17 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await updater.check({ manual: false });
   await ctx.capture(path.join(out, 'U-01-general-source.png'));
-  // ---------- Hinweis: Toast und Punkt am Zahnrad ----------
+  // ---------- Hinweis: Toast und Punkt am Profil ----------
   await waitFor(async () => (await toasts()).some((t) => /Version 0\.0\.99 ist verfügbar/.test(t)), 3000);
   const t1 = await toasts();
   check('Toast "Version 0.0.99 ist verfuegbar" mit Knopf "Anzeigen"', t1.some((t) => /Version 0\.0\.99 ist verfügbar.*Anzeigen/.test(t)), t1.join(' | '));
-  check('Punkt am Zahnrad mit Tooltip "Update 0.0.99 verfuegbar"', /Update 0\.0\.99 verfügbar/.test(await dot()), await dot());
-  // Punkt auf dem Rand des Zahnrad-Knopfs (Mitte des Punkts auf dem Kreis, nicht innen) und gruen; Versionshinweis in Gruen rechtsbuendig unter der Kapsel mit dem Konto
+  check('Punkt am Profil mit Tooltip "Update 0.0.99 verfuegbar"', /Update 0\.0\.99 verfügbar/.test(await dot()), await dot());
+  // Punkt auf dem Rand des Profilknopfs (Mitte des Punkts auf dem Kreis, nicht innen) und gruen; Versionshinweis in Gruen rechtsbuendig unter der Kapsel mit dem Konto
   const dotGeo = await page(`(() => { const b = document.querySelector('.tool.has-update'); const r0 = b.getBoundingClientRect(); const cs = getComputedStyle(b, '::after'); const bw = parseFloat(getComputedStyle(b).borderTopWidth); const w = parseFloat(cs.width);
     const cx = r0.left + r0.width - bw - parseFloat(cs.right) - w / 2, cy = r0.top + bw + parseFloat(cs.top) + w / 2;
     const c = cs.backgroundColor.match(/\\d+/g).map(Number);
     return { dist: Math.hypot(cx - (r0.left + r0.width / 2), cy - (r0.top + r0.height / 2)), radius: r0.width / 2, green: c[1] > c[0] + 60 && c[1] > c[2] }; })()`);
-  check('Punkt sitzt auf dem Rand des Zahnrad-Knopfs (Mitte auf dem Kreis, nicht weiter innen) und ist gruen', Math.abs(dotGeo.dist - dotGeo.radius) <= 1.5 && dotGeo.green, JSON.stringify(dotGeo));
+  check('Punkt sitzt auf dem Rand des Profilknopfs (Mitte auf dem Kreis, nicht weiter innen) und ist gruen', Math.abs(dotGeo.dist - dotGeo.radius) <= 1.5 && dotGeo.green, JSON.stringify(dotGeo));
   const noteInfo = () => page(`(() => { const n = document.querySelector('.update-note'); if (!n || n.hidden) return null; const pill = document.querySelector('.toolpill').getBoundingClientRect(); const r = n.getBoundingClientRect(); const m = getComputedStyle(n).color.match(/\\d+/g).map(Number);
     return { text: n.textContent.trim(), title: n.title, href: n.getAttribute('href'), rightDiff: Math.abs(r.right - pill.right), gap: r.top - pill.bottom, green: m[1] > m[0] + 40 && m[1] > m[2], status: n.dataset.status }; })()`);
   const n1 = await noteInfo();
@@ -199,7 +200,7 @@ module.exports = async (ctx) => {
   await updater.check({ manual: false });
   await waitFor(async () => (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), 3000);
   check('Automatische Pruefung: Toast fuer die neue Version 0.1.00', before === 0 && (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), (await toasts()).join(' | '));
-  check('...Punkt am Zahnrad nennt 0.1.00', /0\.1\.00/.test(await dot()), await dot());
+  check('...Punkt am Profil nennt 0.1.00', /0\.1\.00/.test(await dot()), await dot());
   await updater.check({ manual: false });
   await ctx.wait(500);
   check('...zweite Pruefung zeigt keinen weiteren Toast fuer dieselbe Version', (await toasts()).filter((t) => /0\.1\.00/.test(t)).length === 1, (await toasts()).join(' | '));

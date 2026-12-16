@@ -1,7 +1,7 @@
 import { state } from './state.js';
 
 /**
- * Mitteilungen in der Oberflaeche (Plan P17): die Zahl fuer den roten Punkt an der Glocke (notices-panel.js), und die Anlaesse des Abgleichs,
+ * Mitteilungen in der Oberflaeche (Plan P17): die Zahl fuer den roten Punkt am Profil (app.js), und die Anlaesse des Abgleichs,
  * die nur die Seite kennt: bestaetigte Verbindung zu Seerr (Start, Profilwechsel, Rueckkehr in die App; Ereignis "seerr-confirmed" aus connection.js) und
  * der Takt der offenen App (hoechstens alle 15 min). Weitere Anlaesse liegen in der Rueckseite (Reiter Anfragen, eigene Aktion) und in der Uebersicht
  * (Oeffnen). Erkennung, Ablage und Abstand stehen in src/shared/notifications.js; jede Aenderung meldet das Ereignis "notices-changed".

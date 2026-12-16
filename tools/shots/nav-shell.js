@@ -1,5 +1,5 @@
 // Navigation und Huelle (P9, nach MainTab, LibraryTab und dem Profilmenue der Apple-App), mit dem Mock-Server auf Port 8994:
-//  - immer fuenf Reiter (Start, Filme, Serien, Anfragen, Suche), gleich breit mit und ohne Seerr; rechts Neu laden, Verwaltung, Einstellungen, Profilsymbol
+//  - immer fuenf Reiter (Start, Filme, Serien, Anfragen, Suche), gleich breit mit und ohne Seerr; mit Profilsymbol in einer Kapsel
 //  - Strg+1 bis Strg+5; der gewaehlte Reiter bleibt auf einer Detailseite gewaehlt; ein Klick auf den gewaehlten Reiter fuehrt an den Anfang
 //  - Filme/Serien ueber alle Bibliotheken der Art mit Bibliothekswahl (Kollektionen unter Filme), Ambient Glow je Reiter
 //  - Anfragen ohne Seerr: Hinweis mit "Seerr verbinden"; mit Seerr kein Hinweis zum Verbinden
@@ -58,16 +58,37 @@ module.exports = async (ctx) => {
     const links = [...document.querySelectorAll('.navpill .nav-link')];
     const pill = document.querySelector('.navpill').getBoundingClientRect();
     return { tabs: links.map((a) => a.textContent), hrefs: links.map((a) => a.getAttribute('href')), on: links.filter((a) => a.classList.contains('on')).map((a) => a.textContent),
-      pillW: Math.round(pill.width), tools: [...document.querySelectorAll('.toolpill > *')].map((x) => x.getAttribute('href') || x.getAttribute('aria-label')),
-      sizes: [...document.querySelectorAll('.toolpill > *')].map((x) => Math.round(x.getBoundingClientRect().width)), glow: document.querySelector('#glow')?.dataset.scope, hash: location.hash };
+      pillW: Math.round(pill.width), tools: [...document.querySelectorAll('.navpill .toolpill > .tool')].map((x) => x.getAttribute('href') || x.getAttribute('aria-label')),
+      sizes: [...document.querySelectorAll('.navpill .toolpill > .tool')].map((x) => Math.round(x.getBoundingClientRect().width)), glow: document.querySelector('#glow')?.dataset.scope, hash: location.hash };
   })()`;
 
   // ---------- Kopfzeile ----------
   await waitFor(`document.querySelectorAll('.navpill .nav-link').length === 5`, 8000);
   const s0 = await ctx.run(SHELL);
   check('Fuenf Reiter in fester Reihenfolge: Start, Filme, Serien, Anfragen, Suche; Start gewaehlt', JSON.stringify(s0.tabs) === JSON.stringify(['Start', 'Filme', 'Serien', 'Anfragen', 'Suche']) && JSON.stringify(s0.hrefs) === JSON.stringify(['#/home', '#/movies', '#/shows', '#/requests', '#/search']) && JSON.stringify(s0.on) === '["Start"]', JSON.stringify(s0));
-  check('Rechts (E9): Neu laden, Einstellungen, Glocke, Profilsymbol, gleich grosse Scheiben; keine Bibliotheken und keine Lupe mehr', JSON.stringify(s0.tools) === JSON.stringify(['Neu laden', '#/settings', 'Mitteilungen', 'Profil']) && new Set(s0.sizes).size === 1, JSON.stringify(s0));
+  check('Gemeinsame mittige Leiste mit fuenf Symbolen und Profil ohne Logo', JSON.stringify(s0.tools) === '["Profil"]' && s0.sizes[0] === 36 && await ctx.run(`(() => { const p = document.querySelector('.navpill'); const r = p.getBoundingClientRect(); return !document.querySelector('.topbar .brand') && p.querySelectorAll('.nav-link svg').length === 5 && !!p.querySelector('.who svg') && Math.abs(r.left + r.right - innerWidth) < 2; })()`), JSON.stringify(s0));
+  const spacing = await ctx.run(`(() => {
+    const bar = document.querySelector('.navpill').getBoundingClientRect();
+    const items = [...document.querySelectorAll('.navpill .nav-link, .navpill .tool')].map(b => b.getBoundingClientRect());
+    return [items[0].left - bar.left, bar.right - items.at(-1).right, items[0].top - bar.top, bar.bottom - items[0].bottom,
+      ...items.slice(1).map((b, i) => b.left - items[i].right)];
+  })()`);
+  check('Symmetrischer Glasrand und gleiche Abstaende bis zum Profil', spacing.every((gap, i) => Math.abs(gap - (i < 2 ? 7 : i < 4 ? 5 : 8)) < 1), JSON.stringify(spacing));
   await ctx.capture(path.join(out, 'NAV-01-kopfzeile.png'));
+  ctx.win.setContentSize(920, 640);
+  await waitFor('innerWidth <= 921');
+  await ctx.run(`document.querySelector('.nav-link').focus()`);
+  ctx.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+  ctx.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+  check('Schmales Fenster: Fokus auf Filme bleibt innerhalb des Reiters, keine abgeschnittenen Reiter', await waitFor(`(() => {
+    const nav = document.querySelector('.navpill .nav');
+    const focused = nav.querySelector('[href="#/movies"]:focus-visible');
+    if (!focused || nav.scrollWidth > nav.clientWidth || innerWidth > 921) return false;
+    const style = getComputedStyle(focused);
+    return parseFloat(style.outlineWidth) > 0 && parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) <= 0;
+  })()`, 2000));
+  await ctx.capture(path.join(out, 'NAV-01-fokus.png'));
+  ctx.win.setContentSize(1280, 860);
 
   // ---------- Strg+1 bis Strg+5 ----------
   const keyed = [];
@@ -140,8 +161,7 @@ module.exports = async (ctx) => {
   const menu = await ctx.run(`(() => { const m = document.querySelector('.menu'); return { head: m.querySelector('.menu-head')?.textContent, items: [...m.querySelectorAll('.menu-item')].map((b) => ({ t: b.querySelector('.lbl').textContent, sub: b.querySelector('.sub')?.textContent ?? '', sel: b.classList.contains('selected'), danger: b.classList.contains('danger'), ico: !!b.querySelector('.check .ico') })), seps: m.querySelectorAll('.menu-sep').length, right: Math.round(m.getBoundingClientRect().right), whoRight: Math.round(document.querySelector('.toolpill .who').getBoundingClientRect().right), multi: m.classList.contains('multi') }; })()`);
   const labels = menu.items.map((i) => i.t);
   check('Profilmenue: Abschnitt Profile, das aktive mit Haken und "Aktiv · Adresse"', menu.head === 'Profile' && menu.items[0].sel && /^Aktiv · http:\/\/127\.0\.0\.1:8994$/.test(menu.items[0].sub), JSON.stringify(menu.items[0]));
-  // Seerr ist hier verbunden (Abschnitt oben): "Mitteilungen" hat seit der Glocke keinen Eintrag mehr im Profilmenue
-  check('...dann (ohne Eintrag Mitteilungen, die hat die Glocke) Quick Connect, Server oder Profil hinzufuegen, Einstellungen, zuletzt Abmelden in Rot; Symbole in der Spalte des Hakens, eine Spalte', JSON.stringify(labels.slice(1)) === JSON.stringify(['Quick Connect', 'Server oder Profil hinzufügen', 'Einstellungen', 'Abmelden']) && menu.items.slice(1).every((i) => i.ico) && menu.items.at(-1).danger && menu.seps === 2 && !menu.multi, JSON.stringify(menu));
+  check('Mitteilungen, Quick Connect, Hinzufuegen, Einstellungen, Neu laden und Abmelden; Symbole in der Spalte des Hakens, eine Spalte', JSON.stringify(labels.slice(1)) === JSON.stringify(['Mitteilungen', 'Quick Connect', 'Server oder Profil hinzufügen', 'Einstellungen', 'Neu laden', 'Abmelden']) && menu.items.slice(1).every((i) => i.ico) && menu.items.at(-1).danger && menu.seps === 2 && !menu.multi, JSON.stringify(menu));
   check('...rechtsbuendig am Profilsymbol', Math.abs(menu.right - menu.whoRight) <= 2, `${menu.right} / ${menu.whoRight}`);
   await ctx.capture(path.join(out, 'NAV-04-profilmenue.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);

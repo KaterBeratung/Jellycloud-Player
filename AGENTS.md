@@ -38,6 +38,10 @@ Optimiere Ladezeiten, Speicherverbrauch, CPU-/GPU-Auslastung und Netzwerkzugriff
 
 Alle Komponenten müssen sich harmonisch in die bestehende Jellycloud-Designsprache einfügen und auf jeder Plattform hochwertig wirken. Achte auf einheitliche Abstände, Typografie, Animationen, Rückmeldungen und Bedienelemente.
 
+Auch für Windows und Android gelten Apples Human Interface Guidelines als Gestaltungsgrundlage. Nutze für konkrete Maße und Interaktionen die entsprechende Jellycloud-Ansicht auf Apple-Plattformen als Referenz, für Google TV und Android TV insbesondere die tvOS-App. Unterscheide dabei zwischen Apple-Vorgaben und projektspezifischen Maßen. Passe die Proportionen an Bildschirmdichte, Schriftgröße, Eingabeart und die sicheren Bildschirmbereiche der Zielplattform an.
+
+Prüfe bei Layoutänderungen die sichtbaren Abstände auch mit aktiver Auswahl, Tastatur- oder Fernbedienungsfokus und eingeblendeten Hinweisen. Berücksichtige die Vergrößerung fokussierter Elemente, damit Randabstände erhalten bleiben und keine Bedienelemente abgeschnitten werden oder einander verdecken.
+
 ### 9. Keine Regressionen
 
 Bestehende Funktionen müssen erhalten bleiben. Prüfe bei Änderungen an gemeinsamen Modulen mögliche Auswirkungen auf alle unterstützten Plattformen. Teste relevante Erfolgs-, Fehler-, Lade- und Übergangsszenarien; behaupte keine Tests, die nicht tatsächlich durchgeführt wurden.

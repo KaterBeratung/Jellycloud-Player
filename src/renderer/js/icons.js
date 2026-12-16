@@ -1,3 +1,6 @@
+// Phosphor Icons 2.1.1, MIT (THIRD-PARTY.txt). Originalpfade im 256er-Raster.
+import phosphor from './phosphor.json' with { type: 'json' };
+
 // Linien-Icons im 24x24-Raster (Stil: Feather/Lucide-aehnlich). Alles Konstanten, daher als innerHTML sicher.
 const S = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 const F = 'fill="currentColor" stroke="none"';
@@ -10,8 +13,6 @@ const paths = {
   'chevron-right': `<path ${S} d="m9 18 6-6-6-6"/>`,
   'chevron-down': `<path ${S} d="m6 9 6 6 6-6"/>`,
   'chevron-up': `<path ${S} d="m6 15 6-6 6 6"/>`,
-  search: `<g ${S}><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></g>`,
-  settings: `<g ${S}><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></g>`,
   home: `<g ${S}><path d="M3.5 11 12 3.8l8.5 7.2"/><path d="M5.5 9.8V20h4.2v-5.6h4.6V20h4.2V9.8"/></g>`,
   // Hinweis "Verbunden über … (intern|extern)" (Apple 115.9: house.fill und globe)
   'house-fill': `<path ${F} d="M12 3.2a1 1 0 0 1 .65.24l8.2 7a1 1 0 0 1-1.3 1.52l-.55-.47v8.01a1.5 1.5 0 0 1-1.5 1.5h-3v-5.2a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V21h-3A1.5 1.5 0 0 1 5 19.5v-8.01l-.55.47a1 1 0 1 1-1.3-1.52l8.2-7A1 1 0 0 1 12 3.2z"/>`,
@@ -29,8 +30,6 @@ const paths = {
   'check-circle': `<g ${S}><circle cx="12" cy="12" r="9"/><path d="m8 12.4 2.8 2.8L16.2 9.6"/></g>`,
   // ausgefuellter Kreis mit Haken (aktives Profil, bestaetigtes Geraet)
   'check-circle-fill': `<path ${F} fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm4.75 6.6a1 1 0 0 0-1.41-.04l-4.6 4.4-2.06-2.02a1 1 0 1 0-1.4 1.43l2.75 2.7a1 1 0 0 0 1.39.01l5.29-5.07a1 1 0 0 0 .04-1.41z"/>`,
-  // Glocke (Mitteilungen, wie "bell" der Apple-App)
-  bell: `<g ${S}><path d="M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.7 1.7H4.5z"/><path d="M10 20.4a2.2 2.2 0 0 0 4 0"/></g>`,
   // Briefumschlag geschlossen (als ungelesen markieren) und offen (als gelesen markieren, "Alle gelesen")
   envelope: `<g ${S}><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="m4.3 7 7.7 6 7.7-6"/></g>`,
   'envelope-open': `<g ${S}><path d="M3.5 10.2 12 4.3l8.5 5.9v8.1a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z"/><path d="m4.2 10.6 7.8 5.5 7.8-5.5"/></g>`,
@@ -57,7 +56,6 @@ const paths = {
   // zwei Pfeile gegeneinander (wechseln)
   swap: `<g ${S}><path d="M4 8.5h14M14.5 5 18 8.5 14.5 12"/><path d="M20 15.5H6M9.5 12 6 15.5 9.5 19"/></g>`,
   star: `<path ${F} d="m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/>`,
-  plus: `<path ${S} d="M12 5v14M5 12h14"/>`,
   x: `<path ${S} d="M6 6l12 12M18 6 6 18"/>`,
   'win-min': `<path ${S} d="M6 12h12"/>`,
   'win-max': `<rect ${S} x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,
@@ -93,16 +91,13 @@ const paths = {
   phone: `<g ${S}><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></g>`,
   tablet: `<g ${S}><rect x="4" y="2.5" width="16" height="19" rx="2.4"/><path d="M10.5 18.5h3"/></g>`,
   laptop: `<g ${S}><rect x="4.5" y="5" width="15" height="10.5" rx="1.8"/><path d="M2.5 19h19"/></g>`,
-  refresh: `<g ${S}><path d="M20 11a8 8 0 0 0-14.3-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.6L20 16"/><path d="M20 20v-4h-4"/></g>`,
-  // Von vorn: ein Pfeil gegen den Uhrzeigersinn (arrow.counterclockwise der Apple-App); refresh (zwei Pfeile) bleibt "Neu laden"
+  // Von vorn: ein Pfeil gegen den Uhrzeigersinn (arrow.counterclockwise der Apple-App); refresh (im Uhrzeigersinn) bleibt "Neu laden"
   restart: `<g ${S}><path d="M6.3 17.7A8 8 0 1 0 5.7 6.4L4 8"/><path d="M4 4v4h4"/></g>`,
   download: `<g ${S}><path d="M12 4v11"/><path d="m7.5 11 4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></g>`,
   external: `<g ${S}><path d="M14 4h6v6"/><path d="m20 4-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></g>`,
   layers: `<g ${S}><path d="m12 3.5 8.5 4.5L12 12.5 3.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/></g>`,
   trash: `<g ${S}><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5"/></g>`,
-  logout: `<g ${S}><path d="M14 4.5h4.5A1.5 1.5 0 0 1 20 6v12a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="M10 8l-4 4 4 4M6 12h10"/></g>`,
   link: `<g ${S}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></g>`,
-  shield: `<g ${S}><path d="M12 3.2 5 6v5.6c0 4.4 3 8 7 9.4 4-1.4 7-5 7-9.4V6z"/><path d="m9 12 2.2 2.2L15.4 10"/></g>`,
   edit: `<g ${S}><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14 7 3 3"/></g>`,
   power: `<g ${S}><path d="M12 3v8"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></g>`,
   stop: `<rect ${F} x="6.5" y="6.5" width="11" height="11" rx="2.2"/>`,
@@ -125,8 +120,11 @@ const paths = {
 };
 
 export function iconSvg(name, size = 20) {
+  if (Object.hasOwn(phosphor, name)) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="${size}" height="${size}" fill="currentColor" aria-hidden="true" focusable="false"><path d="${phosphor[name]}"/></svg>`;
+  }
   const body = paths[name] ?? paths.info;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false">${body}</svg>`;
 }
 
-export const ICON_NAMES = Object.keys(paths);
+export const ICON_NAMES = [...Object.keys(paths), ...Object.keys(phosphor)];

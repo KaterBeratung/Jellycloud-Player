@@ -15,44 +15,27 @@ const CHECK = `(() => {
   const tools = document.querySelector('.tools');
   const tb = document.querySelector('.titlebar'); if (tb && Math.round(rect(tb).height) !== 36) issues.push('Titelzeile nicht 36px hoch');
   if (tools && tb && rect(tools).top < rect(tb).bottom - 0.5) issues.push('Icons ragen in die Titelzeile (Fensterknoepfe)');
-  const nav = document.querySelector('.navpill') || document.querySelector('.nav');
+  const nav = document.querySelector('.nav');
   if (nav && tools && overlap(nav, tools)) issues.push('Navigation x Tools');
-  // Navigationskapsel in Logo-Hoehe (44 px); nichts darin darf herausragen
+  // Gleicher Abstand vom ersten und letzten Knopf zum Glasrand.
   const pillEl = document.querySelector('.navpill');
   if (pillEl) {
-    const ph = Math.round(rect(pillEl).height);
-    if (ph !== 44) issues.push('Kapsel nicht in Logo-Hoehe: ' + ph + 'px');
+    const bar = rect(pillEl);
+    const first = rect(pillEl.querySelector('.nav-link'));
+    const last = rect(pillEl.querySelector('.who'));
+    if (Math.abs(first.left - bar.left - (bar.right - last.right)) > 1 || first.left - bar.left < 6) issues.push('Unregelmaessiger Rand der Navigation');
     for (const k of pillEl.querySelectorAll('.nav-link')) {
       const r = rect(k), pr = rect(pillEl);
       if (r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5) issues.push('Element ragt aus der Kapsel: ' + (k.textContent || '').trim());
     }
-    // Die Marke (Jellycloud) steht links neben der Navigation, in gleicher Hoehe, am Seitenrand, und ueberlappt weder sie noch die Fensterknoepfe
-    const brandEl = document.querySelector('.navrow-start .brand');
-    if (!brandEl) issues.push('Marke nicht links in der Kopfzeile');
-    else {
-      const br = rect(brandEl), pr = rect(pillEl);
-      if (Math.round(br.height) !== 44) issues.push('Marke nicht 44px hoch: ' + Math.round(br.height));
-      if (Math.abs((br.top + br.bottom) / 2 - (pr.top + pr.bottom) / 2) > 1) issues.push('Marke nicht auf einer Hoehe mit der Navigation');
-      if (br.right > pr.left - 4) issues.push('Marke x Navigation: ' + Math.round(br.right) + ' > ' + Math.round(pr.left));
-      if (br.left > 60 || br.left < 10) issues.push('Marke nicht am linken Rand: x=' + Math.round(br.left));
-    }
-  }
-  // Rechte Kapsel: gleiche Hoehe wie die linke, vier identische runde Scheiben (Suche, Neu laden, Einstellungen, Konto), nichts ragt heraus
-  const toolPill = document.querySelector('.toolpill');
-  if (toolPill) {
-    const pr = rect(toolPill);
-    if (Math.round(pr.height) !== 44) issues.push('Werkzeug-Kapsel nicht 44px hoch: ' + Math.round(pr.height));
-    const dims = [...toolPill.children].map((c) => Math.round(rect(c).width) + 'x' + Math.round(rect(c).height));
-    if (new Set(dims).size !== 1 || ![4, 5].includes(toolPill.children.length)) issues.push('Kopfzeilen-Icons nicht gleich gross: ' + dims.join(', '));
-    for (const c of toolPill.children) {
-      const r = rect(c);
-      if (Math.abs(r.width - r.height) > 0.5) issues.push('Kopfzeilen-Icon nicht rund: ' + name(c));
-      if (r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5 || r.left < pr.left - 0.5 || r.right > pr.right + 0.5) issues.push('Kopfzeilen-Icon ragt aus der Kapsel: ' + name(c));
+    if (document.querySelector('.topbar .brand') || !pillEl.querySelector('.who')) issues.push('Leiste ohne Marke mit Profil erwartet');
+    for (const c of pillEl.querySelectorAll('.tool')) {
+      const r = rect(c), pr = rect(pillEl);
+      if (r.width !== 36 || r.height !== 36 || r.top < pr.top || r.bottom > pr.bottom || r.right > pr.right) issues.push('Profil oder Wiedergabe ausserhalb der Leiste: ' + name(c));
     }
   }
   // Besetzung: Avatare muessen Kreise bleiben (auch ohne Foto)
   for (const a of document.querySelectorAll('.person .avatar')) { const r = rect(a); if (Math.abs(r.width - r.height) > 0.5 || Math.round(r.width) !== 96) issues.push('Besetzung: Avatar nicht rund/96px (' + Math.round(r.width) + 'x' + Math.round(r.height) + ')'); }
-  const brand = document.querySelector('.brand'), navLinks = document.querySelector('.nav'); if (brand && navLinks && overlap(brand, navLinks)) issues.push('Brand x Navigation');
   const hero = document.querySelector('.hero-slide.active .hero-content');
   if (hero && rect(hero).top < 100) issues.push('Hero-Inhalt unter der Topbar: top=' + Math.round(rect(hero).top));
   if (hero) { const d = document.querySelector('.hero-dots'); if (d && overlap(hero, d)) issues.push('Hero-Inhalt x Punkte'); }

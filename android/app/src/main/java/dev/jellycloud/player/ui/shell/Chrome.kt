@@ -280,14 +280,18 @@ internal fun HeaderCircleButton(label: String, onClick: () -> Unit, size: Dp = 4
 
 /** Ein Profil als Kreis: Bild des Benutzers vom Server, sonst der Anfangsbuchstabe auf einem Verlauf in der Akzentfarbe. */
 @Composable
-fun Avatar(account: StoredAccount?, size: Dp = 38.dp) {
+fun Avatar(account: StoredAccount?, size: Dp = 38.dp, profileIcon: Boolean = false) {
     val artwork = LocalArtwork.current
     HeaderCircle(size) {
-        Text(account?.displayName?.take(1)?.uppercase().orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
-            fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() })
+        if (profileIcon) {
+            Icon(JcIcons.PersonCircle, null, tint = Color.White, modifier = Modifier.size(size))
+        } else {
+            Text(account?.displayName?.take(1)?.uppercase().orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() })
+        }
         if (account != null && artwork != null) {
             val url = remember(account.id) { artwork.userImage(account.userId, null, 160) }
-            // Ohne Bild beim Server bleibt der Buchstabe stehen (der Platzhalter von RemoteImage waere hier ein Film-Symbol)
+            // Ohne Bild beim Server bleibt das Symbol oder der Buchstabe stehen (der Platzhalter von RemoteImage waere hier ein Film-Symbol)
             AvatarImage(url)
         }
     }
@@ -324,7 +328,7 @@ fun ProfileButton(inTopBar: Boolean = false) {
         // Das Profilbild selbst ist der Knopf
         // Fernseher: rund in der Glaskapsel, so hoch wie die Reiter
         HeaderCircleButton(spoken, { open = true }, if (inTopBar) TV_TAB_HEIGHT.dp else 48.dp, onClickLabel = stringResource(R.string.profile), tv = inTopBar) {
-            Avatar(account, if (inTopBar) 24.dp else 38.dp)
+            Avatar(account, if (inTopBar) 24.dp else 38.dp, profileIcon = true)
         }
         if (notices.notice > 0) {
             // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt

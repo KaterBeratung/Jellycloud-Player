@@ -33,7 +33,12 @@ module.exports = async (ctx) => {
   const press = (key) => ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true }))`);
   const text = (sel) => ctx.run(`document.querySelector(${JSON.stringify(sel)})?.innerText ?? ''`);
   const click = (sel) => ctx.run(`document.querySelector(${JSON.stringify(sel)})?.click()`);
-  const clickByText = (sel, re) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => ${re}.test(b.textContent))?.click()`);
+  // HTMLElement.click() alleine setzt im Gegensatz zum Mausklick keinen Fokus.
+  const clickByText = (sel, re) => ctx.run(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => ${re}.test(b.textContent));
+    button?.focus();
+    button?.click();
+  })()`);
   const dialogTitle = () => ctx.run(`document.querySelector('.mdl-scrim:not(.closing) .mdl-title')?.textContent ?? ''`);
   const dialogButtons = () => ctx.run(`[...document.querySelectorAll('.mdl-scrim:not(.closing) .mdl-actions button')].map((b) => b.textContent.trim())`);
   const clickDialog = (re) => ctx.run(`[...document.querySelectorAll('.mdl-scrim:not(.closing) .mdl-actions button')].find((b) => ${re}.test(b.textContent))?.click()`);
@@ -53,7 +58,10 @@ module.exports = async (ctx) => {
   // ---------- 1. Ohne Administratorrechte: es gibt nichts davon ----------
   setAdmin(false);
   await relogin();
-  check('Kein Administrator: kein Verwaltungsknopf in der Kopfzeile', await ctx.run(`!document.querySelector('.tool[href="#/admin"]')`));
+  const management = `[...document.querySelectorAll('.menu:not(.closing) .menu-item')].find(x => x.querySelector('.lbl').textContent === 'Verwaltung')`;
+  await click('.tool.who');
+  check('Kein Administrator: keine Verwaltung im Profil', await ctx.run(`!${management}`));
+  await press('Escape');
   await go('#/admin');
   check('Kein Administrator: die Adresse #/admin zeigt nur den Hinweis "Nur für Administratoren", keine Verwaltung', await waitFor(`/Nur für Administratoren/.test(document.querySelector('.admin')?.innerText ?? '')`, 4000) && (await ctx.run(`!document.querySelector('.admin .btn, .admin-task, .admin-user')`)));
   await go(`#/item/${paper.Id}`);
@@ -68,16 +76,15 @@ module.exports = async (ctx) => {
   setAdmin(true);
   await relogin();
   await go('#/home');
-  // Kopfzeile seit P9 (Entscheidung E9): Neu laden, Verwaltung, Einstellungen, Profilsymbol
-  check('Administrator: Verwaltungsknopf (Schild) in der Kopfzeile, nach Neu laden und vor den Einstellungen', await ctx.run(`(() => { const t = [...document.querySelectorAll('.toolpill .tool')]; const i = t.findIndex((x) => x.getAttribute('href') === '#/admin'); return i === 1 && t[2].getAttribute('href') === '#/settings'; })()`));
-  // Seit 1.2.32 kommt "Laeuft gerade" dazu, solange etwas laeuft (der Testserver nennt einem Administrator den Stream von "lena"): dann fuenf Scheiben
-  check('Die Kopfzeile bleibt in Ordnung: vier gleich grosse runde Scheiben in der Kapsel (mit "Laeuft gerade" fuenf)', await ctx.run(`(() => { const p = document.querySelector('.toolpill'); const d = [...p.children].map((c) => Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height)); return p.children.length === 4 + (p.querySelector('.now-playing') ? 1 : 0) && new Set(d).size === 1 && Math.round(p.getBoundingClientRect().height) === 44; })()`));
-  await click('.tool[href="#/admin"]');
+  await click('.tool.who');
+  check('Verwaltung im Profil mit Symbol', await ctx.run(`!!${management}?.querySelector('svg')`));
+  check('Profil und optionale Wiedergabe in der Navigation', await ctx.run(`[...document.querySelectorAll('.navpill .tool')].every(b => b.matches('.who, .now-playing') && b.offsetWidth === 36)`));
+  await ctx.run(`${management}.click()`);
   check('Klick auf das Schild oeffnet die Verwaltung (Server)', await waitFor(`location.hash === '#/admin' && /Mock Jellyfin/.test(document.querySelector('.admin')?.innerText ?? '')`, 6000));
   const srv = await text('.admin');
   check('Server: Name, Version, Betriebssystem, Adresse stehen da', /Mock Jellyfin/.test(srv) && /Jellyfin Server 10\.10\.3/.test(srv) && /Windows 11/.test(srv) && /127\.0\.0\.1:8097/.test(srv), srv.replace(/\s+/g, ' ').slice(0, 160));
   check('Seitenleiste: Server, Aufgaben, Aktivität, Benutzer; Server ist aktiv', await ctx.run(`[...document.querySelectorAll('.admin .snav')].map((a) => a.textContent.trim() + (a.classList.contains('on') ? '*' : '')).join('|') === 'Server*|Aufgaben|Aktivität|Benutzer'`));
-  check('Das Schild in der Kopfzeile ist als aktiv markiert', await ctx.run(`document.querySelector('.tool[href="#/admin"]').classList.contains('on')`));
+  check('Das Profil in der Kopfzeile ist als aktiv markiert', await ctx.run(`document.querySelector('.tool.who').classList.contains('on')`));
   await ctx.capture(path.join(out, 'A-01-server.png'));
 
   await clickByText('.admin .btn', '/Jetzt durchsuchen/');

@@ -131,7 +131,7 @@ module.exports = async (ctx) => {
   check('Nur http(s)-Links werden geoeffnet', /http/.test(String(ext)), String(ext));
 
   // ---------- Breites Fenster: Desktop-Layout, keine Tab-Leiste ----------
-  const wide = await ev(`(() => ({ compact: document.documentElement.dataset.compact, tabbar: getComputedStyle(document.querySelector('.tabbar')).display, pill: getComputedStyle(document.querySelector('.navpill')).display, sb: getComputedStyle(document.querySelector('#view')).scrollbarWidth }))()`);
+  const wide = await ev(`(() => ({ compact: document.documentElement.dataset.compact, tabbar: getComputedStyle(document.querySelector('.tabbar')).display, pill: getComputedStyle(document.querySelector('.navpill .nav')).display, sb: getComputedStyle(document.querySelector('#view')).scrollbarWidth }))()`);
   check('Breites Fenster (1280): keine kompakte Ansicht, Navigationskapsel statt Tab-Leiste, auch hier kein Scrollbalken', wide.compact === 'off' && wide.tabbar === 'none' && wide.pill !== 'none' && wide.sb === 'none', JSON.stringify(wide));
 
   // ---------- Handy-Format (kompakte Ansicht) ----------
@@ -153,8 +153,8 @@ module.exports = async (ctx) => {
       compact: document.documentElement.dataset.compact, w: innerWidth, h: innerHeight,
       bar: bar ? { bottom: Math.round(bar.bottom), display: getComputedStyle(document.querySelector('.tabbar')).display } : null,
       tabs: items.map((a) => a.textContent.trim()), on: items.filter((a) => a.classList.contains('on')).map((a) => a.textContent.trim()),
-      pill: getComputedStyle(document.querySelector('.navpill')).display,
-      overlap: brand && tools ? brand.right > tools.left : null,
+      pill: getComputedStyle(document.querySelector('.navpill .nav')).display,
+      profile: !brand && !!tools && tools.width > 0,
       gutter: view.offsetWidth - view.clientWidth, sbw: getComputedStyle(view).scrollbarWidth,
       heroRight: hero ? Math.round(hero.right) : null,
       overflow: ${metrics}
@@ -162,7 +162,7 @@ module.exports = async (ctx) => {
   })()`);
   check('Schmales Fenster (390): kompakte Ansicht ist an', mob.compact === 'on' && mob.w <= 400, JSON.stringify({ c: mob.compact, w: mob.w }));
   check('Tab-Leiste sitzt unten mit den fuenf Reitern (Start, Filme, Serien, Anfragen, Suche; keine Einstellungen), "Start" ist markiert', mob.bar?.display === 'flex' && Math.abs(mob.bar.bottom - mob.h) <= 1 && JSON.stringify(mob.tabs) === JSON.stringify(['Start', 'Filme', 'Serien', 'Anfragen', 'Suche']) && mob.on.length === 1 && mob.on[0] === 'Start', JSON.stringify({ bar: mob.bar, tabs: mob.tabs, on: mob.on }));
-  check('Navigationskapsel weg, Marke und Werkzeuge ueberlappen nicht', mob.pill === 'none' && mob.overlap === false, `pill=${mob.pill} overlap=${mob.overlap}`);
+  check('Reiter unten, Profil oben ohne Marke', mob.pill === 'none' && mob.profile, `pill=${mob.pill} profile=${mob.profile}`);
   check('Kein Scrollbalken am Rand (kein reservierter Streifen, scrollbar-width none)', mob.gutter === 0 && mob.sbw === 'none', `gutter=${mob.gutter} sbw=${mob.sbw}`);
   check('Startseite: Banner-Text passt in die Breite, nichts ragt seitlich hinaus', mob.heroRight !== null && mob.heroRight <= mob.w && mob.overflow <= 1, `heroRight=${mob.heroRight} overflow=${mob.overflow}`);
   // Die fuenf Reiter in den Groessen des Plans (P9): ganze Beschriftungen, gleich breite Reiter, Profilsymbol oben; das Profilmenue passt ins Bild
@@ -257,7 +257,7 @@ module.exports = async (ctx) => {
   // Wieder breit: alles wie vorher
   win.setSize(1280, 800);
   await ctx.wait(700);
-  const back = await ev(`(() => ({ compact: document.documentElement.dataset.compact, tabbar: getComputedStyle(document.querySelector('.tabbar')).display, pill: getComputedStyle(document.querySelector('.navpill')).display, sb: getComputedStyle(document.querySelector('#view')).scrollbarWidth }))()`);
+  const back = await ev(`(() => ({ compact: document.documentElement.dataset.compact, tabbar: getComputedStyle(document.querySelector('.tabbar')).display, pill: getComputedStyle(document.querySelector('.navpill .nav')).display, sb: getComputedStyle(document.querySelector('#view')).scrollbarWidth }))()`);
   check('Wieder auf 1280: Desktop-Layout (Kapsel statt Tab-Leiste), weiterhin kein Scrollbalken', back.compact === 'off' && back.tabbar === 'none' && back.pill !== 'none' && back.sb === 'none', JSON.stringify(back));
   win.setSize(390, 844);
   await ctx.wait(600);

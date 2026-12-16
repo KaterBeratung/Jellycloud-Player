@@ -92,12 +92,7 @@ module.exports = async (ctx) => {
   await ctx.wait(900);
   check('Klick auf Navigation "Filme"', (await hash()) === libs[1], await hash());
 
-  // 2) Marke: zurueck zur Startseite
-  await go('#/search');
-  p = await centerOf('.brand');
-  await osClick(p.x, p.y);
-  await ctx.wait(900);
-  check('Klick auf die Marke "Jellycloud" -> Start', (await hash()) === '#/home', await hash());
+  check('Keine separate Marke', !(await centerOf('.brand')));
 
   // 3) Navigation "Start" (erster Eintrag)
   await go(libs[1]);
@@ -113,7 +108,11 @@ module.exports = async (ctx) => {
   await osClick(p.x, p.y);
   await ctx.wait(900);
   check('Klick auf den Reiter Suche', (await hash()).startsWith('#/search'), `${await hash()} - darunter: ${lupeUnder}`);
-  p = await centerOf('.tool[href="#/settings"]');
+  p = await centerOf('.who');
+  await osClick(p.x, p.y);
+  await ctx.wait(400);
+  const index = await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].findIndex(x => x.textContent === 'Einstellungen')`);
+  p = await centerOf(`.menu .menu-item:nth-child(${index + 1} of .menu-item)`);
   await osClick(p.x, p.y);
   await ctx.wait(900);
   check('Klick auf Einstellungen', (await hash()).startsWith('#/settings'), await hash());
@@ -126,7 +125,7 @@ module.exports = async (ctx) => {
   // 5) Der freie Bereich der Leiste bleibt Ziehflaeche: Fenster per Maus verschieben
   await go('#/home');
   const hwnd = ctx.win.getNativeWindowHandle().readBigUInt64LE(0).toString();
-  for (const sel of ['.titlebar', '.navrow-start > .grow', '.navpill', '.nav-link[href="#/search"]']) {
+  for (const sel of ['.titlebar', '.navrow > .grow', '.navpill', '.nav-link[href="#/search"]']) {
     const q = await centerOf(sel);
     console.log('Trefferpruefung', sel, '->', await hitTest(hwnd, q.x, q.y), '(1 = Inhalt, 2 = Ziehflaeche)');
   }

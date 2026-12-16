@@ -31,6 +31,12 @@ android {
         resValue 'string', 'app_name', sideBySide ? 'Jellycloud Next' : 'Jellycloud'
         // Updates in der App aus den Releases auf GitHub (K19); die Fassung fuer Google Play bekommt Updates nur ueber den Play Store
         buildConfigField 'boolean', 'IN_APP_UPDATES', 'true'
+        // Dieselben SVG-Pfade wie am Desktop, ohne Dateizugriff beim Zeichnen.
+        def icons = new groovy.json.JsonSlurper().parse(file('../../src/renderer/js/phosphor.json'))
+        icons.each { key, path ->
+            def field = 'ICON_' + key.replace('-', '_').toUpperCase(Locale.ROOT)
+            buildConfigField 'String', field, groovy.json.JsonOutput.toJson(path)
+        }
     }
     // Signatur wie die Capacitor-App (mobile/android/app/build.gradle): der Debug-Schluessel der Android-Werkzeuge. Derselbe Schluessel ist die
     // Voraussetzung dafuer, dass die native App die alte spaeter als Update abloesen kann (A3).

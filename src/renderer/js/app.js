@@ -4,7 +4,7 @@ import { state, refreshState, activeServer, updateSettings } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, start, refresh, navigate, invalidate } from './router.js';
-import { toast, closeMenu, closePanel, initialsOf, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
+import { toast, closeMenu, closePanel, isPanelOpen, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
 import { connectionMessage } from './trouble.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
 import { requestsView } from './views/requests.js';
@@ -29,8 +29,8 @@ document.addEventListener('home-ready', splashReady); // die Startseite steht: d
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
-import { installNotices, readNotices, noticesReady, setSystemOpener } from './notices.js';
-import { noticeBell } from './notices-panel.js';
+import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
+import { showNotices } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
 import { contentChanged, itemStateChanged } from './actions.js';
 import { installPendingBadge } from './pending-requests.js';
@@ -76,7 +76,7 @@ route(/^\/issues\/(?<id>\d{1,9})$/, (p) => issueView(p), { nav: 'requests' });
 route(/^\/person\/tmdb\/(?<tmdb>\d{1,9})$/, (p) => personView(p)); // Seite einer Person aus der Besetzung eines Seerr-Titels (Nummer bei TMDB)
 route(/^\/person\/(?<id>[0-9a-fA-F-]{8,40})$/, (p) => personView(p)); // Seite einer Person der Mediathek
 route(/^\/search$/, (p) => searchView(p), { nav: 'search' });
-route(/^\/notifications$/, () => notificationsView()); // Mitteilungen als Seite (TV-Ansicht; sonst ist es das Panel an der Glocke): kein Reiter, der gewaehlte Reiter bleibt gewaehlt
+route(/^\/notifications$/, () => notificationsView()); // Mitteilungen als Seite (TV-Ansicht; sonst ist es das Panel am Profil): kein Reiter, der gewaehlte Reiter bleibt gewaehlt
 route(/^\/settings(?:\/(?<section>\w+))?$/, (p) => settingsView(p), { nav: 'settings' });
 route(/^\/admin(?:\/(?<section>\w+))?$/, (p) => adminView(p), { nav: 'admin' });
 
@@ -120,12 +120,10 @@ function buildTabbar() {
   return { el: h('nav', { class: 'tabbar', 'aria-label': t('nav.tabs') }, items), items };
 }
 
-/**
- * Profilmenue am Profilsymbol (wie die Apple-App, Notiz design-system "Profilmenue"): Abschnitt Profile (der Haken beim aktiven, darunter
- * "Aktiv · Adresse"; die anderen mit ihrer Adresse), dann Quick Connect, Server oder Profil hinzufuegen, Einstellungen und zuletzt Abmelden.
- * Haken und Symbole stehen in einer Spalte. Die Mitteilungen haben ihre eigene Glocke in der Kapsel (notices-panel.js).
- */
+// Wie TVTopBar: Profile, Aktionen und separat die Abmeldung.
 function openProfileMenu(anchor) {
+  if (isPanelOpen(anchor)) return closePanel();
+  if (anchor.getAttribute('aria-expanded') === 'true') return closeMenu();
   const max = state.maxProfiles ?? 4;
   const entries = [
     { header: true, label: t('acct.profiles') },
@@ -136,9 +134,12 @@ function openProfileMenu(anchor) {
       return { id: 'profile', profile: s.id, label: s.label || s.userName, sub: middleText(on ? `${t('set.active')} · ${address}` : address), selected: on };
     }),
     { separator: true },
+    ...(notices.available ? [{ id: 'notifications', label: t('notify.title'), sub: notices.notice ? t('notify.newCount', { n: notices.notice }) : '', icon: 'bell', next: document.documentElement.dataset.form !== 'tv' && 'dialog' }] : []),
     { id: 'qc', label: t('qc.title'), icon: 'qc' },
     { id: 'add', label: t('acct.add'), icon: 'plus' },
+    ...(state.isAdmin ? [{ id: 'admin', label: t('nav.admin'), icon: 'shield' }] : []),
     { id: 'settings', label: t('nav.settings'), icon: 'settings' },
+    { id: 'reload', label: t('action.reload'), icon: 'refresh' },
     { separator: true },
     { id: 'signout', label: t('set.signOut'), icon: 'logout', danger: true }
   ];
@@ -163,6 +164,12 @@ function openProfileMenu(anchor) {
         // Voll (vier Profile): der Hinweis gleich hier, statt erst nach der Anmeldung (die der Server dann wieder abmelden muesste)
         if (state.servers.length >= max) toast(t('login.profileLimit', { n: max }), { type: 'error' });
         else document.dispatchEvent(new CustomEvent('add-server'));
+      } else if (e.id === 'notifications') {
+        showNotices();
+      } else if (e.id === 'reload') {
+        reloadData();
+      } else if (e.id === 'admin') {
+        navigate('/admin');
       } else if (e.id === 'settings') {
         navigate('/settings');
       } else if (e.id === 'signout') {
@@ -178,7 +185,7 @@ function openProfileMenu(anchor) {
   });
 }
 
-// Punkt am Zahnrad, solange ein Update gefunden, geladen oder bereit ist (wird von buildShell belegt)
+// Punkt am Profil, solange ein Update gefunden, geladen oder bereit ist (wird von buildShell belegt)
 let paintUpdateDot = () => {};
 let shellCleanup = null; // raeumt die Zuhoerer des zuletzt gebauten Rahmens ab (buildShell)
 
@@ -186,43 +193,40 @@ function buildShell() {
   closeQuickConnect(); // eine offene Maske gehoert zum alten Rahmen
   currentLogin?.destroy?.(); // die Anmeldung (oder der Hinweis "nicht erreichbar") weicht dem Rahmen
   currentLogin = null;
-  const brand = h('a',{ class: 'brand', href: '#/home', 'aria-label': 'Jellycloud Player' }, h('span', { class: 'brand-mark sm' }, icon('cloud-logo', 30)), h('span', { class: 'brand-name' }, 'Jellycloud'));
-  const nav = h('nav', { class: 'nav', 'aria-label': 'Hauptnavigation' });
+  const nav = h('nav', { class: 'nav', 'aria-label': t('nav.tabs') });
   const indicator = h('span', { class: 'nav-indicator hidden' });
   nav.append(indicator);
   // Die fuenf Reiter (Start, Filme, Serien, Anfragen, Suche), immer alle; Strg+1 bis Strg+5 waehlen sie. Ein Klick auf den schon gewaehlten
   // Reiter fuehrt an den Anfang seiner Seite zurueck.
   const links = Nav.TABS.map((tab, i) => {
-    const a = h('a', { class: 'nav-link', href: `#${tab.path}`, title: `${t(tab.label)} (Strg+${i + 1})` }, t(tab.label));
+    const a = h('a', { class: 'nav-link', href: `#${tab.path}`, title: `${t(tab.label)} (Strg+${i + 1})` }, icon(tab.icon, 19), t(tab.label));
     a._tab = tab.key;
     nav.append(a);
     return a;
   });
   nav.addEventListener('click', (e) => sameTabClick(e, e.target.closest('.nav-link')));
 
-  // Rechte Kapsel (Entscheidung E9): Neu laden, Verwaltung (nur Administratoren), Einstellungen (dort haengt der Update-Punkt) und das Profilsymbol
-  // mit dem Profilmenue; gleich grosse runde Scheiben, gleiche Hoehe und Bauart wie die Kapsel der Reiter
-  const tools = h('div', { class: 'tools toolpill' });
-  const reload = h('button', { class: 'tool', type: 'button', title: `${t('action.reload')} (F5)`, 'aria-label': t('action.reload'), onclick: () => reloadData() }, icon('refresh', 20));
-  const settings = h('a', { class: 'tool', href: '#/settings', title: t('nav.settings'), 'aria-label': t('nav.settings') }, icon('settings', 20));
-  const admin = state.isAdmin ? h('a', { class: 'tool', href: '#/admin', title: t('nav.admin'), 'aria-label': t('nav.admin') }, icon('shield', 20)) : null;
   const srv = activeServer();
-  const who = h('button', { class: 'tool who', type: 'button', 'aria-haspopup': 'menu', title: srv ? `${srv.label || srv.userName} @ ${srv.name || srv.url}` : '', 'aria-label': t('nav.profileMenu') }, h('span', { class: 'avatar-sm' }, initialsOf(srv?.label || srv?.userName)));
+  const dot = h('span', { class: 'notice-dot', 'aria-hidden': 'true', hidden: true });
+  const who = h('button', { class: 'tool who', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('person-circle', 26), dot);
   who.addEventListener('click', () => openProfileMenu(who));
-  // Mitteilungen: die Glocke links neben dem Profilsymbol, mit dem roten Punkt fuer Ungelesenes (keine Zahl im Symbol; aus: kein Punkt); das Panel gehoert ihr (notices-panel.js)
-  const bell = noticeBell();
-  // "Laeuft gerade" (Build 98 der Apple-App): links neben Glocke und Profil, nur solange etwas laeuft und die Startseite vorne ist (now-playing.js)
-  tools.append(reload, ...(admin ? [admin] : []), settings, bell.el, who);
-  const nowPlaying = nowPlayingButton(bell.el);
+  const paintNotices = () => {
+    const n = notices.available ? notices.notice : 0;
+    dot.hidden = !n;
+    who.setAttribute('aria-label', n ? [t('nav.profileMenu'), t('notify.title'), t('notify.newCount', { n })].join(', ') : t('nav.profileMenu'));
+  };
+  paintNotices();
+  document.addEventListener('notices-changed', paintNotices);
+  const tools = h('div', { class: 'tools toolpill' }, who);
+  const nowPlaying = nowPlayingButton(who);
   nowPlaying.paint();
   // Versionshinweis in Gruen unter dem Konto (rechtsbuendig unter der Kapsel), solange ein Update gefunden, geladen oder bereit ist
   const updateNote = h('a', { class: 'update-note', href: '#/settings/about', hidden: true });
 
-  // Die Navigation ist eine Glas-Kapsel (Hoehe wie das Logo); die Marke steht als eigene Kapsel links
-  const pill = h('div', { class: 'navpill' }, nav);
-  // Zwei Zeilen: ganz oben die Titelzeile (Ziehflaeche + System-Fensterknoepfe), darunter Marke, Kapsel und Icons
-  // Marke links, Kapsel mittig (wie die Tab-Leiste in Apple TV), Werkzeuge rechts; der freie Platz daneben bleibt Ziehflaeche
-  const topbar = h('header', { class: 'topbar' }, h('div', { class: 'titlebar' }), h('div', { class: 'navrow' }, h('div', { class: 'navrow-start' }, brand, h('span', { class: 'grow' })), pill, h('div', { class: 'navrow-end' }, h('span', { class: 'grow' }), tools, updateNote)));
+  tools.append(updateNote);
+  const pill = h('div', { class: 'navpill' }, nav, tools);
+  const topbar = h('header', { class: 'topbar' }, h('div', { class: 'titlebar' }),
+    h('div', { class: 'navrow' }, h('span', { class: 'grow' }), pill, h('span', { class: 'grow' })));
   const view = h('main', { id: 'view', tabindex: '-1' });
   const tabbar = state.platform !== 'desktop' ? buildTabbar() : null; // im Windows-Programm gibt es sie nicht
   /**
@@ -270,8 +274,7 @@ function buildShell() {
         active = a;
       } else a.removeAttribute('aria-current');
     }
-    settings.classList.toggle('on', path.startsWith('/settings'));
-    admin?.classList.toggle('on', path.startsWith('/admin'));
+    who.classList.toggle('on', /^\/(settings|admin|notifications)(\/|$)/.test(path));
     for (const a of tabbar?.items ?? []) {
       const on = a._tab === currentTab;
       a.classList.toggle('on', on);
@@ -296,8 +299,9 @@ function buildShell() {
   const live = followServerChanges({ onAdded: () => pendingBadge.refresh() });
   shellCleanup = () => {
     document.removeEventListener('route', onRoute);
-    bell.destroy();
-    closePanel(); // das Panel gehoert zur Glocke des alten Rahmens
+    document.removeEventListener('notices-changed', paintNotices);
+    closeMenu();
+    closePanel();
     resizeObserver.disconnect();
     nowPlaying.destroy();
     pendingBadge.destroy();
@@ -307,10 +311,9 @@ function buildShell() {
   paintUpdateDot = () => {
     const u = state.update;
     const pending = ['available', 'downloading', 'ready'].includes(u?.status);
-    settings.classList.toggle('has-update', pending);
-    const title = pending ? `${t('nav.settings')} · ${t('upd.dotTitle', { v: u.version })}` : t('nav.settings');
-    settings.title = title;
-    settings.setAttribute('aria-label', title);
+    who.classList.toggle('has-update', pending);
+    const profile = srv ? (srv.label || srv.userName) + ' @ ' + (srv.name || srv.url) : t('nav.profileMenu');
+    who.title = pending ? profile + ' · ' + t('upd.dotTitle', { v: u.version }) : profile;
     // Der Hinweis unter dem Konto fuehrt zu Einstellungen > Info und ist dort ueberfluessig (dort steht alles ausfuehrlich)
     updateNote.hidden = !pending || location.hash.startsWith('#/settings/about');
     if (pending) {
@@ -376,7 +379,7 @@ async function boot() {
   state.isAdmin = !!conn.jellyfin.isAdmin;
   shownProfile = state.activeServerId;
   buildShell();
-  // Punkt an der Glocke gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
+  // Punkt am Profil gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
   // "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
   readNotices().then(() => shellReady(noticeToken));
   if (state.justUpdated && !announcedUpdate) {
@@ -393,7 +396,7 @@ async function boot() {
   // Startanimation: die Startseite meldet sich selbst, sobald sie steht ('home-ready'); jede andere Seite gilt jetzt als bereit
   if (!/^#\/home/.test(location.hash)) splashReady();
   noticesReady(); // eine Mitteilung des Systems, die die App gestartet hat (oder waehrend des Aufbaus angetippt wurde), oeffnet jetzt ihren Titel
-  // Ein Update, das schon vor der Anmeldung oder dem Aufbau gefunden wurde, meldet sich jetzt (der Punkt am Zahnrad ist ohnehin da)
+  // Ein Update, das schon vor der Anmeldung oder dem Aufbau gefunden wurde, meldet sich jetzt (der Punkt am Profil ist ohnehin da)
   afterSplash(() => setTimeout(announceUpdate, 1500));
 }
 
@@ -497,7 +500,7 @@ let notifiedVersion = null; // fuer diese Version wurde der Hinweis in diesem La
 
 /**
  * Hinweis auf ein gefundenes Update, so dass er nicht nervt: hoechstens EINMAL JE VERSION (gemerkt in den Einstellungen, auch ueber Neustarts), kurz und ohne Zwang;
- * danach bleibt nur der kleine Punkt am Zahnrad. Er erscheint nur, wenn man ihn sieht und nichts stoert: Fenster sichtbar (nicht minimiert), keine Wiedergabe und kein Start der Wiedergabe.
+ * danach bleibt nur der kleine Punkt am Profil. Er erscheint nur, wenn man ihn sieht und nichts stoert: Fenster sichtbar (nicht minimiert), keine Wiedergabe und kein Start der Wiedergabe.
  * Sonst wartet er, bis das Fenster wieder sichtbar ist oder der Film zu Ende. Auf der Info-Seite steht das Ergebnis ohnehin, dort gibt es keinen Hinweis (die Version gilt trotzdem als gesehen).
  */
 function announceUpdate() {

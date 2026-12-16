@@ -273,7 +273,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val tools: @Composable () -> Unit = {
         switcher()
         var sub by remember { mutableStateOf<DiscoverSub?>(null) }
-        MenuButton(JcIcons.Settings, stringResource(R.string.discover_options), active = q.genre != null || onlyMissing, enabled = connected, onOpen = {
+        MenuButton(JcIcons.Sliders, stringResource(R.string.discover_options), active = q.genre != null || onlyMissing, enabled = connected, onOpen = {
             sub = null
             seerr?.let { c -> scope.launch { store.loadGenres(c) } }
         }) { close ->
