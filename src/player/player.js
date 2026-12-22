@@ -1,6 +1,6 @@
 import { h, icon } from '../renderer/js/dom.js';
 import { installNoDrag } from '../renderer/js/no-drag.js';
-import { installMotion } from '../renderer/js/motion.js';
+import { installMotion, reducedMotion } from '../renderer/js/motion.js';
 import { formatSpan, formatClock, endsAt, chapterAt, isGenericChapter } from './pause.js';
 import { mediaTagRow } from '../renderer/js/tags.js';
 
@@ -171,15 +171,27 @@ const mkBtn = (name, label, onclick, extra = '') => h('button', { class: `ibtn $
 const playBtn = mkBtn('pause', tr('pause'), () => send({ type: 'pause' }), 'big');
 // Sprungweiten kommen aus den Einstellungen (Standard 5 s / 10 s)
 const pb = () => ({ seekSmall: 5, seekBig: 10, wheelAction: 'volume', ...(S.ui?.playback ?? {}) });
-const rewBtn = mkBtn('back10', tr('rew'), () => send({ type: 'seek', by: -pb().seekBig }));
-const fwdBtn = mkBtn('fwd10', tr('fwd'), () => send({ type: 'seek', by: pb().seekBig }));
-/** Zeigt die eingestellte Sprungweite in den Icons und Tooltips. */
+const rewBtn = mkBtn('back10', tr('rew'), () => jump(-1), 'jump');
+const fwdBtn = mkBtn('fwd10', tr('fwd'), () => jump(1), 'jump');
+/**
+ * Sprung um die grosse Sprungweite (Knoepfe, J und L). Wie in der Apple-App (Build 146.3) dreht dabei der Pfeilkreis des Knopfes einmal in Pfeilrichtung, die
+ * Zahl bleibt stehen. Gezaehlt wird in ganzen Drehungen am Kreis selbst (svg > g), den Uebergang macht das CSS (.ibtn.jump): ein zweiter Druck waehrend der
+ * Drehung haengt eine weitere an, statt von vorn zu beginnen. "Bewegung reduzieren": keine Drehung, der Kreis blendet nur kurz ab.
+ * @param {-1|1} dir zurueck oder vor
+ */
+function jump(dir) {
+  send({ type: 'seek', by: dir * pb().seekBig });
+  const ring = (dir < 0 ? rewBtn : fwdBtn).querySelector('svg > g');
+  if (reducedMotion()) return void ring.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 220, easing: 'ease-in-out' });
+  const turns = (Number(ring.dataset.turns) || 0) + dir;
+  ring.dataset.turns = turns;
+  ring.style.rotate = `${turns * 360}deg`;
+}
+/** Zeigt die eingestellte Sprungweite in den Icons und Tooltips (nur die Zahl wechselt: der Kreis behaelt seine Drehung). */
 function paintSeekButtons() {
   const n = pb().seekBig;
-  for (const [btn, name, key] of [[rewBtn, 'back10', 'rew'], [fwdBtn, 'fwd10', 'fwd']]) {
-    const ic = icon(name, 24);
-    ic.innerHTML = ic.innerHTML.replace('>10<', `>${n}<`);
-    btn.replaceChildren(ic);
+  for (const [btn, key] of [[rewBtn, 'rew'], [fwdBtn, 'fwd']]) {
+    btn.querySelector('svg text').textContent = String(n);
     btn.title = tr(key).replace('10', String(n));
     btn.setAttribute('aria-label', btn.title);
   }
@@ -1024,9 +1036,15 @@ root.addEventListener(
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
+  const flashSeek = (s) => showFlash(`${s > 0 ? '+' : '−'}${Math.abs(s)} s`);
   const seekBy = (s) => {
     send({ type: 'seek', by: s });
-    showFlash(`${s > 0 ? '+' : '−'}${Math.abs(s)} s`);
+    flashSeek(s);
+  };
+  // J und L sind die Sprungknoepfe auf der Tastatur: derselbe Sprung, der Knopf dreht mit
+  const jumpKey = (dir) => {
+    jump(dir);
+    flashSeek(dir * pb().seekBig);
   };
   const vol = (d) => {
     const v = Math.min(130, Math.max(0, Math.round((S.volume ?? 100) + d)));
@@ -1052,11 +1070,11 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'j':
     case 'J':
-      seekBy(-pb().seekBig);
+      jumpKey(-1);
       break;
     case 'l':
     case 'L':
-      seekBy(pb().seekBig);
+      jumpKey(1);
       break;
     case 'ArrowUp':
       e.preventDefault();

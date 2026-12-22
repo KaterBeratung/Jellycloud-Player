@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -391,21 +392,33 @@ final class PlayerControls extends FrameLayout {
         return b;
     }
 
-    /** -10 s bzw. +10 s: Glaskreis mit Pfeil im Kreis und der Zahl darin (der Pfeil ist fuer vorwaerts gespiegelt, die Zahl nicht). */
+    /**
+     * -10 s bzw. +10 s: Glaskreis mit Pfeil im Kreis und der Zahl darin (der Pfeil ist fuer vorwaerts gespiegelt, die Zahl nicht). Je Sprung dreht der
+     * Pfeil einmal in Pfeilrichtung, die Zahl bleibt stehen (JumpTurn, wie die Apple-App); ohne Animationen des Systems blendet er nur kurz ab.
+     */
     private View stepButton(boolean forward) {
         FrameLayout f = new FrameLayout(getContext());
         f.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), Glass.surface(999 * d, d), null));
         f.setClickable(true);
         f.setFocusable(true);
         f.setContentDescription(forward ? texts.forward : texts.rewind);
-        f.setOnClickListener(v -> {
-            host.onSeekBy(forward ? STEP_MS : -STEP_MS);
-            poke();
-        });
-        pressScale(f);
         ImageView arrow = new ImageView(getContext());
         arrow.setImageResource(R.drawable.jc_ic_replay);
         if (forward) arrow.setScaleX(-1f);
+        JumpTurn turn = new JumpTurn();
+        Runnable undim = () -> arrow.setAlpha(1f);
+        f.setOnClickListener(v -> {
+            host.onSeekBy(forward ? STEP_MS : -STEP_MS);
+            if (animationsOff()) {
+                arrow.removeCallbacks(undim);
+                arrow.setAlpha(JumpTurn.DIM_ALPHA);
+                arrow.postDelayed(undim, JumpTurn.DIM_MS);
+            } else {
+                arrow.animate().rotation(turn.next(forward)).setDuration(JumpTurn.TURN_MS).setInterpolator(new DecelerateInterpolator(2f)).start();
+            }
+            poke();
+        });
+        pressScale(f);
         f.addView(arrow, new LayoutParams(dp(34), dp(34), Gravity.CENTER));
         TextView n = new TextView(getContext());
         n.setText("10");
@@ -441,6 +454,11 @@ final class PlayerControls extends FrameLayout {
             view.animate().scaleX(focused ? 1.14f : 1f).scaleY(focused ? 1.14f : 1f).setDuration(160).start();
             view.setAlpha(1f);
         });
+    }
+
+    /** Hat das System die Animationen abgeschaltet ("Animationen entfernen", Dauer-Skala 0)? Dann springt jede Animation ans Ende. */
+    private boolean animationsOff() {
+        return Settings.Global.getFloat(getContext().getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
     }
 
     /** Druck wie unter Windows (--press-scale): kurz kleiner, beim Loslassen weich zurueck. */

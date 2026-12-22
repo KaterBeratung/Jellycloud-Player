@@ -114,6 +114,9 @@ button { font: inherit; color: inherit; }
 .ibtn.big { width: 52px; height: 52px; background: #fff; color: #111; }
 .ibtn.big:hover { background: #fff; transform: scale(1.07); }
 .ibtn[disabled] { opacity: 0.35; pointer-events: none; }
+/* Sprungknoepfe (Apple-App Build 146.3): je Sprung dreht der Pfeilkreis (svg > g) einmal in Pfeilrichtung um die Mitte des Symbols, die Zahl (text) bleibt
+   stehen. player.js zaehlt die Drehungen in `rotate`; der Uebergang haengt eine weitere an eine laufende an. Bei "Bewegung reduzieren" dreht nichts. */
+.ibtn.jump svg > g { transform-origin: 12px 12px; transition: rotate calc(480ms * var(--dur)) var(--ease); }
 .vol { display: flex; align-items: center; }
 .vol-slider { width: 0; opacity: 0; overflow: hidden; transition: width var(--t-med) var(--ease), opacity var(--t-med); }
 .vol:hover .vol-slider, .vol:focus-within .vol-slider { width: 100px; opacity: 1; margin: 0 8px 0 2px; }
