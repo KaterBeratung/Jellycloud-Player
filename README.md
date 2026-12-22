@@ -898,7 +898,9 @@ Beim Abspielen öffnet sich **kein zusätzliches Fenster**. mpv füllt die Fläc
 durchsichtiges Fenster darüber (keine zweite Taskleisten-Schaltfläche). Weil die Windows-Fensterknöpfe dann unter dem Video liegen,
 bringt die Steuerung eigene Knöpfe mit, das Fenster lässt sich am Titelbereich ziehen, ein Doppelklick maximiert es.
 Technischer Hintergrund: Chromium legt über jedes Electron-Fenster ein Hilfs-Kindfenster; `src/main/zorder.js` hält das mpv-Fenster deshalb
-per Win32 ganz oben, sonst bliebe das Video schwarz. Alternativ gibt es in den Einstellungen den Modus „mpv-Fenster“ (mpvs eigene Oberfläche).
+per Win32 ganz oben, sonst bliebe das Video schwarz. Der kleine PowerShell-Helfer dafür und die Abfrage der Tonausgabe starten seit 1.2.96 in
+einem eigenen Faden (`src/main/powershell.js`): Node erzeugt Prozesse synchron, und der erste Start von `powershell.exe` hielt den Hauptprozess
+0,4 bis 0,7 s auf (1,2 s nach dem App-Start und mitten im Start der ersten Wiedergabe, die dadurch rund 0,3 s später begann). Alternativ gibt es in den Einstellungen den Modus „mpv-Fenster“ (mpvs eigene Oberfläche).
 
 **Dünner Streifen unten im Vollbild** (1.1.2): Das Steuerungs-Fenster ist ein eigenes, durchsichtiges Fenster und meist das Vordergrundfenster. Windows blendet die Taskleiste (auch mit *automatisch ausblenden*) nur ganz aus, wenn das Vordergrundfenster
 den **ganzen Bildschirm** bedeckt; sonst bleibt ein 1 bis 2 Bildpunkte hoher, neutral grauer Streifen (rund RGB 30) am unteren Rand stehen. Im Video fällt er erst auf, wenn die Leiste nach ~3 s ausblendet (ihr dunkler Verlauf deckte ihn vorher zu).
@@ -1018,6 +1020,9 @@ npm run mock             # lokaler Mock-Jellyfin-Server auf http://127.0.0.1:809
 Ohne `node`/`npm` im PATH (Windows-VM) laufen beide über das mitgelieferte Electron: `tools\test-unit.ps1` (alle oder einzelne `test\*.test.js`,
 Zusammenfassung und fehlgeschlagene Fälle) und `tools\test-shots.ps1 -Names a,b` bzw. `-All` (Szenarien nacheinander, je mit eigenem Benutzerordner und Zeitlimit;
 Ergebnis ok, FEHLER oder ZEITLIMIT aus Exit-Code, `FAIL`-Zeilen und „Szenario fehlgeschlagen“). Mit `-Root` prüfen beide einen anderen Stand, etwa eine Kopie.
+Die Szenarien laufen mit verstecktem Fenster (mit `-Visible` sichtbar); `real` und `play-curtain` messen, was auf dem Bildschirm steht, und laufen
+deshalb immer sichtbar und mit dem echten mpv. Was ein Szenario hier nicht messen kann, meldet es als `SKIP` (etwa die Pixelmessungen von `real`
+ohne Zugriff auf den Bildschirm); die Zeile des Szenarios nennt die Zahl („skip 4“), als Fehler zählt es nicht.
 
 ### Testserver (`tools/mock-server.js`)
 
@@ -1118,7 +1123,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `play-handover.js` | Klick auf *Abspielen*, während der Trailer läuft (Detailseite im freien Blick, Banner; fake mpv; braucht Internet): Bild für Bild in der Seite gemessen, dass sich Trailer-Ebene und Klassen erst ändern, wenn der Vorhang zu ist, und dass der Trailer danach aufgeräumt wird |
 | `update.js` | Updater durch die Oberfläche (39 Prüfungen): Quelle weder zu sehen noch zu ändern (auch nicht über die Schnittstelle), Quelle nicht erreichbar, Hinweis (Toast, Punkt am Profil), Laden mit Fortschritt und Abbruch, Installieren (gesperrt während der Wiedergabe, sonst mit `--updated /S --force-run`), automatische Prüfung meldet jede Version nur einmal (auch nach Neustart der Oberfläche), nicht während der Wiedergabe und nicht bei minimiertem Fenster, Quelle entfernen; mit zusätzlichem Startargument `--updated` auch der Hinweis „Aktualisiert auf Version …“ |
 | `perf-library.js` | Kennzahlen für große Bibliotheken (`PERF_N`, `PERF_LABEL`), zum Vergleich vor und nach Änderungen |
-| `real.js` | Ablauf mit dem **echten** mpv (Einbetten, Sichtbarkeit per Pixelmessung, Seek, Vollbild); ohne `JC_FAKE_MPV` starten |
+| `real.js` | Ablauf mit dem **echten** mpv (Einbetten, Sichtbarkeit per Pixelmessung, Seek, Vollbild mit 2 Einheiten Rand); ohne `JC_FAKE_MPV` starten. Die vier Pixelmessungen brauchen Zugriff auf den Bildschirm, sonst `SKIP` |
 
 `test/fake-mpv.js` lässt sich per Umgebung steuern: `FAKE_NO_AO=1` (Tonausgabe nicht zu öffnen), `FAKE_FAIL_DIRECT=1` (Direct Play scheitert), `FAKE_DEVICE_CHANNELS`.
 

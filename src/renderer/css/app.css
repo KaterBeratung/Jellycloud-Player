@@ -1262,7 +1262,7 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
    sie hat genau das Glas des Knopfes (gleiche Fuellung, Kante, Kanten-Licht, Schatten, Unschaerfe), waehrend sie offen ist, ist der Knopf selbst durchsichtig: so gibt es keine Naht und
    keine doppelte Schicht, und der Knopf scheint sich zur Kapsel zu dehnen. trailer.js setzt "open" (offen), "closing" (faehrt gerade wieder ein, der Knopf bleibt noch durchsichtig, bis die Kapsel
    wieder so breit ist wie er) und "flip" (kein Platz rechts: waechst nach links). --tr-bw ist die Breite des Knopfes. Die Kapsel blendet nach kurzer Zeit von selbst wieder ein. */
-.tr-sound { position: relative; display: flex; --tr-bw: 54px; }
+.tr-sound { position: relative; display: flex; --tr-bw: var(--icon-btn); }
 .tr-sound > button { position: relative; z-index: 1; transform: none !important; } /* keine Hebung: die Kapsel dahinter hebt sich nicht mit */
 .tr-sound:is(.open, .closing) > button { background: transparent !important; border-color: transparent !important; box-shadow: none !important; backdrop-filter: none !important; }
 .tr-pop { position: absolute; left: 0; top: 0; bottom: 0; z-index: 0; opacity: 0; pointer-events: none; }

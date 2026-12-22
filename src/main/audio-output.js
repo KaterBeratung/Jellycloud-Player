@@ -1,6 +1,6 @@
 'use strict';
 
-const { execFile } = require('node:child_process');
+const { runPowerShell } = require('./powershell');
 
 /**
  * Erkennung des Windows-Ausgabegeraets (Kanalzahl, Bauart) und daraus abgeleitete Ton-Einstellungen fuer mpv.
@@ -121,21 +121,12 @@ function parseProbeOutput(text) {
 }
 
 /** @returns {Promise<ReturnType<typeof normalizeEndpoint>[]|null>} null, wenn die Abfrage nicht moeglich ist (dann gilt "Auto" wie bisher) */
-function probeAudioEndpoints({ execFileImpl = execFile, timeoutMs = 20000, platform = process.platform } = {}) {
-  return new Promise((resolve) => {
-    if (platform !== 'win32') return resolve(null);
-    const encoded = Buffer.from(SCRIPT, 'utf16le').toString('base64');
-    try {
-      execFileImpl(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-        { windowsHide: true, timeout: timeoutMs, maxBuffer: 1 << 20 },
-        (err, stdout) => resolve(err ? null : parseProbeOutput(stdout))
-      );
-    } catch {
-      resolve(null);
-    }
-  });
+function probeAudioEndpoints({ run = runPowerShell, timeoutMs = 20000, platform = process.platform } = {}) {
+  if (platform !== 'win32') return Promise.resolve(null);
+  // Das Skript startet in einem eigenen Faden (powershell.js): der Start von PowerShell hielt sonst kurz nach dem App-Start den Hauptprozess auf
+  return Promise.resolve()
+    .then(() => run(SCRIPT, { timeoutMs }))
+    .then(parseProbeOutput, () => null);
 }
 
 /** Haelt das letzte Ergebnis vor, damit der Start der Wiedergabe nicht auf PowerShell warten muss. */

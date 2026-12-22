@@ -108,14 +108,16 @@ test('Hilfsskript-Ausgabe wird gelesen; kaputte Ausgabe ergibt null', () => {
 
 test('Geraeteabfrage: nur unter Windows, Fehler/Zeitueberschreitung ergeben null (dann gilt "Auto" wie bisher)', async () => {
   assert.equal(await probeAudioEndpoints({ platform: 'linux' }), null);
-  const failing = (_f, _a, _o, cb) => cb(new Error('boom'));
-  assert.equal(await probeAudioEndpoints({ execFileImpl: failing, platform: 'win32' }), null);
-  const ok = (file, args, _o, cb) => {
-    assert.equal(file, 'powershell.exe');
-    assert.ok(args.includes('-EncodedCommand') && args.includes('-NoProfile'));
-    cb(null, '[{"id":"{a}","name":"X","form":1,"channels":2,"mask":3,"physical":0,"default":true}]');
+  // Der Aufruf selbst (powershell.exe, kodiertes Skript, eigener Faden) steht in powershell.test.js
+  assert.equal(await probeAudioEndpoints({ run: async () => null, platform: 'win32' }), null);
+  assert.equal(await probeAudioEndpoints({ run: () => { throw new Error('boom'); }, platform: 'win32' }), null);
+  assert.equal(await probeAudioEndpoints({ run: async () => { throw new Error('boom'); }, platform: 'win32' }), null);
+  const ok = async (script, opts) => {
+    assert.equal(script, SCRIPT);
+    assert.equal(opts.timeoutMs, 20000);
+    return '[{"id":"{a}","name":"X","form":1,"channels":2,"mask":3,"physical":0,"default":true}]';
   };
-  assert.equal((await probeAudioEndpoints({ execFileImpl: ok, platform: 'win32' }))[0].channels, 2);
+  assert.equal((await probeAudioEndpoints({ run: ok, platform: 'win32' }))[0].channels, 2);
   assert.ok(/IMMDevice|AudProbe/.test(SCRIPT));
 });
 

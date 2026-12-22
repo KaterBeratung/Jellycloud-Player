@@ -69,8 +69,15 @@ module.exports = async (ctx) => {
   check('Nach der Ruhezeit: Ebene und Seitenzustand sind zurueck (Hintergrundbild sichtbar, keine Knoepfe)', !released.on && !released.has);
   await ctx.wait(1500);
   check('Im Hauptprozess ist der YouTube-Rahmen weg', ytFrames() === 0, `${ytFrames()}`);
-  const mbReleased = privateMb();
-  console.log(`INFO Arbeitsspeicher (privat, alle Prozesse): ${mbPlaying} MB mit laufendem Trailer, ${mbReleased} MB nach dem Abbau, ${mbPlaying - mbReleased} MB weniger`);
+  // Chromium beendet den Prozess des Rahmens erst einige Sekunden, nachdem der Rahmen weg ist (gemessen mit Chromium 156: nach 1,5 s 33 MB frei,
+  // nach 5 s 89 MB, nach 10 s 194 MB): bis zu 20 s auf die Freigabe warten statt sofort zu messen
+  const releasedAt = Date.now();
+  let mbReleased = privateMb();
+  while (mbPlaying - mbReleased < 60 && Date.now() - releasedAt < 20000) {
+    await ctx.wait(500);
+    mbReleased = privateMb();
+  }
+  console.log(`INFO Arbeitsspeicher (privat, alle Prozesse): ${mbPlaying} MB mit laufendem Trailer, ${mbReleased} MB nach dem Abbau, ${mbPlaying - mbReleased} MB weniger (${((Date.now() - releasedAt) / 1000).toFixed(1)} s nach dem Abbau)`);
   check('Der Abbau gibt Arbeitsspeicher frei (mindestens 60 MB)', mbPlaying - mbReleased >= 60, `${mbPlaying - mbReleased} MB`);
 
   // 3) Wieder sichtbar: ein neuer Player beginnt und blendet sich ein

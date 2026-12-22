@@ -1,7 +1,7 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
+const { PowerShell } = require('./powershell');
 
 /**
  * Haelt das mpv-Fenster ganz oben in der Z-Reihenfolge der Kindfenster des Host-Fensters.
@@ -9,6 +9,7 @@ const { EventEmitter } = require('node:events');
  * Hintergrund: Chromiums GPU-Prozess haengt an jedes Electron-Fenster ein Kindfenster ("Intermediate D3D Window").
  * Liegt es ueber dem eingebetteten mpv-Fenster, bleibt das Video schwarz. Ohne Native-Modul erledigt das ein kleiner,
  * dauerhaft laufender PowerShell-Helfer, der nur auf Kommandos wartet ("raise <hwnd>") und nichts tut, wenn mpv schon oben liegt.
+ * Er startet ueber powershell.js in einem eigenen Faden: sein Start hielt sonst den Hauptprozess mitten im Start der Wiedergabe auf.
  */
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -45,12 +46,12 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
 `;
 
 class MpvZOrder extends EventEmitter {
-  /** @param {string|number|bigint} hostHwnd HWND des Host-Fensters (dezimal) */
-  constructor(hostHwnd, { spawnImpl = spawn } = {}) {
+  /** @param {string|number|bigint} hostHwnd HWND des Host-Fensters (dezimal); launch erlaubt Tests einen anderen Helfer */
+  constructor(hostHwnd, { launch = (script) => new PowerShell(script) } = {}) {
     super();
     this.hwnd = String(hostHwnd);
-    this.spawnImpl = spawnImpl;
-    this.proc = null;
+    this.launch = launch;
+    this.helper = null;
     this.ready = false;
     this.lastResult = null;
     this.timer = null;
@@ -58,10 +59,8 @@ class MpvZOrder extends EventEmitter {
   }
 
   start() {
-    const encoded = Buffer.from(SCRIPT, 'utf16le').toString('base64');
-    this.proc = this.spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-    this.proc.stdout.setEncoding('utf8');
-    this.proc.stdout.on('data', (d) => {
+    this.helper = this.launch(SCRIPT);
+    this.helper.on('output', (d) => {
       this.buffer += d;
       let i;
       while ((i = this.buffer.indexOf('\n')) >= 0) {
@@ -76,12 +75,10 @@ class MpvZOrder extends EventEmitter {
         }
       }
     });
-    this.proc.on('error', () => {});
-    this.proc.on('exit', () => {
+    this.helper.on('exit', () => {
       this.ready = false;
-      this.proc = null;
+      this.helper = null;
     });
-    this.proc.stdin.on('error', () => {});
     // Anfangs schnell (mpv-Fenster entsteht erst nach dem Start), danach als Waechter im Sekundentakt.
     let fast = 0;
     this.timer = setInterval(() => {
@@ -98,20 +95,15 @@ class MpvZOrder extends EventEmitter {
   }
 
   raise() {
-    if (this.ready && this.proc?.stdin.writable) this.proc.stdin.write(`raise ${this.hwnd}\n`);
+    if (this.ready) this.helper?.write(`raise ${this.hwnd}\n`);
   }
 
   stop() {
     clearInterval(this.timer);
     this.timer = null;
-    try {
-      this.proc?.stdin.write('quit\n');
-      this.proc?.stdin.end();
-    } catch {
-      /* Prozess ist schon weg */
-    }
-    const p = this.proc;
-    setTimeout(() => p?.kill(), 1500).unref?.();
+    // "quit" beendet das Skript; reagiert es nicht, beendet powershell.js den Prozess nach kurzer Frist
+    this.helper?.write('quit\n');
+    this.helper?.end();
   }
 }
 

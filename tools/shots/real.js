@@ -5,11 +5,17 @@ const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { screen } = require('electron');
 const { server, items, state } = require('../mock-server');
+const { coverBounds } = require('../../src/main/fullscreen-bounds');
 
-/** Schneidet den Bereich eines Fensters aus dem Bildschirm aus (inkl. mpv-Kindfenster und Overlay). */
+/**
+ * Schneidet den Bereich eines Fensters aus dem Bildschirm aus (inkl. mpv-Kindfenster und Overlay).
+ * Das geht nur mit Zugriff auf den Bildschirm (angemeldete, nicht gesperrte Sitzung): sonst { ok: false, error } und keine Datei.
+ */
 function grab(file, win) {
+  fs.rmSync(file, { force: true });
   const r = screen.dipToScreenRect(win, win.getBounds());
   const ps = [
+    "$ErrorActionPreference = 'Stop'",
     "Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class D { [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); }'",
     '[D]::SetProcessDPIAware() | Out-Null',
     'Add-Type -AssemblyName System.Drawing',
@@ -19,7 +25,9 @@ function grab(file, win) {
     `$b.Save('${file.replace(/'/g, "''")}')`,
     '$g.Dispose(); $b.Dispose()'
   ].join('; ');
-  return spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8' });
+  const done = spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8' });
+  const ok = done.status === 0 && fs.existsSync(file);
+  return { ok, error: ok ? '' : (done.stderr ?? '').trim().split(/\r?\n/)[0].slice(0, 120) || 'keine Aufnahme' };
 }
 
 /** Anteil heller, farbiger Bildpunkte in der Mitte-links der Aufnahme (Testbild = bunt, schwarzes Fenster = 0). */
@@ -56,6 +64,18 @@ module.exports = async (ctx) => {
     results.push(ok);
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` (${detail})` : ''}`);
   };
+  // Was den Bildschirm ausliest, zaehlt ohne Zugriff darauf nicht (statt faelschlich "schwarz" zu melden)
+  let skipped = 0;
+  const onScreen = (name, shot, test) => {
+    if (shot.ok) return test();
+    skipped++;
+    console.log(`SKIP  ${name} (kein Zugriff auf den Bildschirm: ${shot.error})`);
+  };
+  const videoSeen = (name, shot, file) =>
+    onScreen(name, shot, () => {
+      const share = brightShare(file);
+      check(name, share >= 0.5, `${Math.round(share * 100)} % helle Bildpunkte`);
+    });
   await new Promise((r) => server.listen(8097, '127.0.0.1', r));
   await ctx.wait(500);
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:8097', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
@@ -109,10 +129,9 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   player.overlay.hide(); // freie Sicht aufs Video fuer die Pixelmessung
   await ctx.wait(500);
-  grab(path.join(out, 'R-00-real-video-clean.png'), player.host);
-  const share0 = brightShare(path.join(out, 'R-00-real-video-clean.png'));
+  const shot0 = grab(path.join(out, 'R-00-real-video-clean.png'), player.host);
   player.overlay.showInactive();
-  check('Video ist auf dem Bildschirm sichtbar (Pixelmessung, nicht schwarz)', share0 >= 0.5, `${Math.round(share0 * 100)} % helle Bildpunkte`);
+  videoSeen('Video ist auf dem Bildschirm sichtbar (Pixelmessung, nicht schwarz)', shot0, path.join(out, 'R-00-real-video-clean.png'));
 
   const p1 = player.state.position;
   await ctx.wait(2000);
@@ -140,7 +159,7 @@ module.exports = async (ctx) => {
   await key('s');
   await ctx.wait(900);
   const g1 = grab(path.join(out, 'R-01-real-video-panel.png'), player.host);
-  check('Bildschirmaufnahme (Video + Overlay + Panel)', fs.existsSync(path.join(out, 'R-01-real-video-panel.png')), g1.stderr?.trim()?.slice(0, 120));
+  onScreen('Bildschirmaufnahme (Video + Overlay + Panel)', g1, () => check('Bildschirmaufnahme (Video + Overlay + Panel)', true));
   await key('Escape');
   await key('i');
   await ctx.wait(900);
@@ -180,10 +199,9 @@ module.exports = async (ctx) => {
   check('Nach Groessenaenderung liegt mpv weiter zuoberst', topChildClass(hostHwnd) === 'mpv', topChildClass(hostHwnd));
   player.overlay.hide();
   await ctx.wait(500);
-  grab(path.join(out, 'R-02b-real-resized.png'), player.host);
-  const share1 = brightShare(path.join(out, 'R-02b-real-resized.png'));
+  const shot1 = grab(path.join(out, 'R-02b-real-resized.png'), player.host);
   player.overlay.showInactive();
-  check('Video nach Groessenaenderung sichtbar', share1 >= 0.5, `${Math.round(share1 * 100)} %`);
+  videoSeen('Video nach Groessenaenderung sichtbar', shot1, path.join(out, 'R-02b-real-resized.png'));
 
   // Das Testvideo ist nur 60 s lang: vor den Aufnahmen im Vollbild zurueckspringen, damit es nicht vor dem Schliessen endet
   await ev(`window.player.send({ type: 'seek', to: 12 })`);
@@ -196,16 +214,17 @@ module.exports = async (ctx) => {
   check('Im Vollbild liegt mpv zuoberst', topChildClass(hostHwnd) === 'mpv', topChildClass(hostHwnd));
   const ob = ov().getBounds();
   const hb = player.host.getContentBounds();
-  check('Overlay deckt Vollbild ab', Math.abs(ob.width - hb.width) <= 2 && Math.abs(ob.height - hb.height) <= 2, `${ob.width}x${ob.height} vs ${hb.width}x${hb.height}`);
+  // Seit 1.1.2 ragt das Overlay im Vollbild ringsum 2 Einheiten ueber den Bildschirm (coverBounds, gegen den Streifen der Taskleiste)
+  const cover = coverBounds(hb);
+  check('Overlay deckt Vollbild ab (ringsum 2 Einheiten Rand)', ['x', 'y', 'width', 'height'].every((k) => Math.abs(ob[k] - cover[k]) <= 1), `${JSON.stringify(ob)} gegen ${JSON.stringify(cover)}`);
   const osd = await player.mpv.getProperty('osd-dimensions/w').catch(() => null);
   check('mpv rendert in voller Groesse', osd === null || osd >= hb.width * 0.9, `osd-w=${osd}`);
   grab(path.join(out, 'R-03-real-fullscreen.png'), player.host);
   player.overlay.hide();
   await ctx.wait(500);
-  grab(path.join(out, 'R-03b-real-fullscreen-clean.png'), player.host);
-  const share2 = brightShare(path.join(out, 'R-03b-real-fullscreen-clean.png'));
+  const shot2 = grab(path.join(out, 'R-03b-real-fullscreen-clean.png'), player.host);
   player.overlay.showInactive();
-  check('Video im Vollbild sichtbar', share2 >= 0.5, `${Math.round(share2 * 100)} %`);
+  videoSeen('Video im Vollbild sichtbar', shot2, path.join(out, 'R-03b-real-fullscreen-clean.png'));
   await ev(`window.player.send({ type: 'fullscreen', value: false })`);
   await ctx.wait(1200);
 
@@ -220,7 +239,7 @@ module.exports = async (ctx) => {
   check('Stopped-Position stimmt (12 s + Restlaufzeit der Tests)', stopped?.PositionTicks > 11 * 1e7 && stopped?.PositionTicks < 45 * 1e7, `${(stopped?.PositionTicks / 1e7).toFixed(1)} s`);
 
   const pass = results.filter(Boolean).length;
-  console.log(`\nErgebnis: ${pass}/${results.length} Pruefungen bestanden`);
+  console.log(`\nErgebnis: ${pass}/${results.length} Pruefungen bestanden${skipped ? `, ${skipped} ohne Zugriff auf den Bildschirm nicht messbar` : ''}`);
   server.close();
   if (pass !== results.length) process.exitCode = 1;
 };
