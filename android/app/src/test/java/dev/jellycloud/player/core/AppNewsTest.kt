@@ -1,5 +1,6 @@
 package dev.jellycloud.player.core
 
+import dev.jellycloud.player.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,6 +23,18 @@ class AppNewsTest {
         assertNull(AppNews.versionCode(null))
         assertNull(AppNews.versionCode("1.2"))
         assertEquals(AppNews.FIRST, build)
+    }
+
+    /**
+     * Die Nummer des Pakets (versionCode in android/app/build.gradle) ist dieselbe Zahl: drei Ziffern je Stelle. Mit zwei Ziffern (bis 1.2.99) haette
+     * 1.2.100 die Nummer von 1.3.0 bekommen.
+     */
+    @Test fun paketnummer() {
+        assertEquals(AppNews.versionCode(BuildConfig.VERSION_NAME), BuildConfig.VERSION_CODE.toLong())
+        assertTrue(AppNews.versionCode("1.2.100")!! > AppNews.versionCode("1.2.99")!!)
+        assertTrue(AppNews.versionCode("1.2.100")!! < AppNews.versionCode("1.3.0")!!)
+        // ueber jeder Nummer der alten Zaehlung (1.2.99 = 10299): Android nimmt die App als Update an
+        assertTrue(AppNews.versionCode("1.2.100")!! > 10_299L)
     }
 
     @Test fun katalog() {

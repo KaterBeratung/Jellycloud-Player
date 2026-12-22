@@ -5,12 +5,16 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// Seit der Abloesung (K19) die gemeinsame Version des Projekts (package.json im Hauptordner) wie die Capacitor-App, die diese App ersetzt;
-// versionCode 1.2.38 -> 10238 (hoeher als jede Capacitor-Fassung bis 1.2.37: Android nimmt die App als Update an). Waehrend des Aufbaus zaehlte sie
-// eigen (0.1.0 bis 0.18.0, Plan-Android-Kotlin.md A11).
+// Seit der Abloesung (K19) die gemeinsame Version des Projekts (package.json im Hauptordner) wie die Capacitor-App, die diese App ersetzt.
+// versionCode: drei Ziffern je Stelle (1.2.100 -> 1002100), dieselbe Zahl wie AppNews.versionCode (AppNewsTest prueft das). Bis 1.2.99 waren es zwei
+// (1.2.38 -> 10238, hoeher als jede Capacitor-Fassung bis 1.2.37); damit haette 1.2.100 die Nummer von 1.3.0 bekommen. Jede neue Nummer liegt ueber
+// jeder alten, Android nimmt die App also weiter als Update an. Waehrend des Aufbaus zaehlte sie eigen (0.1.0 bis 0.18.0, Plan-Android-Kotlin.md A11).
 def jcPkg = new groovy.json.JsonSlurper().parse(file('../../package.json'))
 def appVersion = jcPkg.version
 def appParts = appVersion.tokenize('.').collect { it.toInteger() }
+if (appParts.size() != 3 || appParts[1] > 999 || appParts[2] > 999) {
+    throw new GradleException("Version ${appVersion}: erwartet sind drei Stellen, die zweite und dritte hoechstens 999 (sonst waere der versionCode nicht eindeutig)")
+}
 // -PjcNext: zum Ausprobieren neben der installierten App (Kennung .next, Name "Jellycloud Next", keine Uebernahme der alten Daten);
 // sonst dieselbe Kennung wie die Capacitor-App, die sie als Update ersetzt (A3)
 def sideBySide = project.hasProperty('jcNext')
@@ -26,7 +30,7 @@ android {
         applicationId sideBySide ? 'dev.jellycloud.player.next' : 'dev.jellycloud.player'
         minSdk 24
         targetSdk 36
-        versionCode appParts[0] * 10000 + appParts[1] * 100 + appParts[2]
+        versionCode appParts[0] * 1000000 + appParts[1] * 1000 + appParts[2]
         versionName appVersion
         resValue 'string', 'app_name', sideBySide ? 'Jellycloud Next' : 'Jellycloud'
         // Updates in der App aus den Releases auf GitHub (K19); die Fassung fuer Google Play bekommt Updates nur ueber den Play Store
