@@ -57,7 +57,7 @@ import kotlin.math.min
 //   0 bis 1,0 s Umriss | 0,88 s Dreieck, Blitz, Ring | 1,0 bis 1,7 s Schriftzug | 1,95 s Zoom, Oberflaeche blendet ein | 2,7 s fertig
 // Laeuft bei jedem Kaltstart (kein Schalter, Entscheidung E7). "Animationen entfernen" des Systems: 45 % der Zeit, kein Zoom, kein Ring und Streif.
 // Vorlauf (Apple Build 95): das erste Bild steht, bis die Oberflaeche bereit ist (hoechstens 1,5 s), damit die Animation nicht neben Ladearbeit ruckelt.
-// Ein Tippen ueberspringt sie. Fuer die Bedienungshilfen unsichtbar.
+// Ein Tippen ueberspringt sie, solange sie die Oberflaeche verdeckt; ab dem Einblenden gehen Tipps an die Oberflaeche. Fuer die Bedienungshilfen unsichtbar.
 
 private const val TOTAL_MS = 2700f
 private const val REVEAL_MS = 1950f
@@ -133,11 +133,15 @@ fun StartAnimation(ready: Boolean, reduced: Boolean, reveal: (Float) -> Unit, on
 
     // Dunkler Grund, gleich in jedem Design: das Logo wirkt wie ein Vorspann
     val bgAlpha = (1f - part(t, 1980f, 720f, k, EASE_IN)) * fade.value
+    // Ein Tippen ueberspringt nur, solange die Oberflaeche noch verdeckt ist. Sobald sie einblendet (ab REVEAL_MS oder nach dem Ueberspringen), gehoeren
+    // Tipps ihr: die Ebene nimmt dann nichts mehr an (was erscheint, nimmt Eingaben vom ersten Bild an; Apple Build 147, F2). Bis 1.2.99 machte sie
+    // bis zu ihrem Ende aus jedem Tipp nur "Ueberspringen".
+    val covering = !skipping && t < REVEAL_MS * k
     BoxWithConstraints(
         Modifier.fillMaxSize().clearAndSetSemantics { }
             .graphicsLayer { alpha = bgAlpha }
             .background(Brush.radialGradient(0f to Color(0xff11131f), 0.6f to Color(0xff09090e), 1f to Color(0xff050507)))
-            .pointerInput(Unit) { detectTapGestures { skipping = true } },
+            .then(if (covering) Modifier.pointerInput(Unit) { detectTapGestures { skipping = true } } else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         val logoW = (min(maxWidth.value, maxHeight.value) * 0.36f).coerceIn(190f, 400f).dp

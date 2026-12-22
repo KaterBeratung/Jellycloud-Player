@@ -10,6 +10,7 @@ import { reducedMotion } from './motion.js';
  *   0 bis 1,0 s   Umriss zeichnet sich    1,0 s   Dreieck springt auf, Blitz, Ring    1,0 bis 1,7 s   Schriftzug
  *   1,95 s        Zoom durch das Logo; die Oberflaeche blendet dahinter ein, der dunkle Grund verschwindet    2,7 s   fertig
  * Ein Klick oder eine Taste ueberspringt sie. Waehrend sie laeuft, ist die Oberflaeche unsichtbar (Klasse is-splash am Wurzelelement), Hinweise warten (afterSplash).
+ * Sobald die Oberflaeche einblendet (Klasse splash-reveal, auch beim Ueberspringen), nimmt der Vorspann keine Klicks mehr an: sie gehen an die Oberflaeche.
  * Die Zeiten hier muessen zu den Verzoegerungen im CSS passen.
  */
 

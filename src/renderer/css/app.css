@@ -1509,6 +1509,9 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
    ========================================================================== */
 #splash { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; overflow: hidden; color: #fff; cursor: default; user-select: none; background: radial-gradient(ellipse 70% 60% at 50% 46%, #11131f 0%, #09090e 60%, #050507 100%); animation: sp-bg-out calc(720ms * var(--dur)) ease-in calc(1980ms * var(--dur)) forwards; }
 #splash.skip { animation: sp-skip 260ms ease-out forwards !important; }
+/* Sobald die Oberflaeche einblendet (splash-reveal: Zoom durch das Logo, oder Ueberspringen), gehoeren Klicks ihr: was erscheint, nimmt Eingaben vom ersten
+   Bild an (Apple-App Build 147, F2). Bis 1.2.99 lag der Vorspann noch 0,75 s darueber und machte aus jedem Klick nur "Ueberspringen". */
+html.splash-reveal #splash { pointer-events: none; }
 /* Vorlauf (splash.js): das erste Bild steht, bis die Oberflaeche bereit ist (hoechstens 1,5 s) */
 #splash.hold, #splash.hold * { animation-play-state: paused !important; }
 @keyframes sp-bg-in { from { opacity: 0; } }

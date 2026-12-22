@@ -141,6 +141,39 @@ module.exports = async (ctx) => {
   const keyGone = await goneAfter(tKey, 3000);
   check('Eine Taste ueberspringt sie ebenfalls', r3.seen !== null && keyGone !== null && keyGone < 800, String(keyGone));
 
+  // ---------- Eingaben ab dem ersten Bild der Oberflaeche (Apple-App Build 147, F2) ----------
+  // Sobald die Oberflaeche einblendet, gehoeren Klicks ihr: der Vorspann liegt noch 0,75 s darueber, nimmt aber nichts mehr an. Bis 1.2.99 machte er aus
+  // jedem Klick in dieser Zeit nur "Ueberspringen", und der Klick war verloren.
+  await goneAfter(tKey, 3000);
+  await ctx.wait(400);
+  const rest = await ctx.run(`(() => { const r = document.querySelectorAll('.navpill .nav-link')[1].getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+  const r7 = await restart();
+  const revealed = await waitFor(`document.documentElement.classList.contains('splash-reveal')`, 6000, 10);
+  const under = await ctx.run(`(() => {
+    const a = document.querySelectorAll('.navpill .nav-link')[1];
+    const r = a.getBoundingClientRect();
+    const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { splash: !!document.getElementById('splash'), hit: e?.closest('.nav-link') === a, over: !!e?.closest('#splash'), app: +parseFloat(getComputedStyle(document.getElementById('app')).opacity).toFixed(2) };
+  })()`);
+  check('Beim Einblenden liegt der Vorspann noch im Bild, der Zeiger trifft aber schon die Oberflaeche', revealed && under.splash && under.hit && !under.over, JSON.stringify(under));
+  await click(rest.x, rest.y);
+  check('Ein Klick gleich zu Beginn des Einblendens oeffnet den Reiter "Filme" (er geht nicht verloren)', await waitFor(`location.hash.startsWith('#/movies')`, 1500, 20), await ctx.run('location.hash'));
+  const done7 = await goneAfter(r7.at, 5000);
+  check('...und die Animation laeuft dabei normal zu Ende (nicht uebersprungen)', done7 !== null && done7 > 2400 && !/splash/.test(await ctx.run(`document.documentElement.className`)), String(done7));
+  // Auch nach dem Ueberspringen: der Klick, der ueberspringt, bleibt beim Vorspann, der naechste trifft sofort die Oberflaeche
+  await ctx.run(`location.hash = '#/home'`);
+  await waitFor(`location.hash.startsWith('#/home')`, 2000);
+  const r8 = await restart();
+  await ctx.wait(600);
+  await click(640, 360);
+  await ctx.wait(40);
+  await click(rest.x, rest.y);
+  check('Nach dem Ueberspringen trifft schon der naechste Klick die Oberflaeche (waehrend der Vorspann noch ausblendet)', r8.seen !== null && (await waitFor(`location.hash.startsWith('#/movies')`, 1500, 20)), await ctx.run('location.hash'));
+  await goneAfter(Date.now(), 3000);
+  await ctx.run(`location.hash = '#/home'`);
+  await waitFor(`location.hash.startsWith('#/home')`, 2000);
+  await ctx.wait(400);
+
   // ---------- Systemeinstellung "Bewegung reduzieren": ruhige, kuerzere Fassung (keine Stufe "aus") ----------
   await ctx.reducedMotion(true);
   const r5 = await restart();
