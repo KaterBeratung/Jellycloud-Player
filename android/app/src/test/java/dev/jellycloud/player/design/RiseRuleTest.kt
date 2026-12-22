@@ -38,4 +38,25 @@ class RiseRuleTest {
         assertEquals("am Ende gekuerzt", 93..94, RiseRule.preload(90, 3, 95))
         assertTrue("letzte Zeile: nichts mehr", RiseRule.preload(99, 3, 100).isEmpty())
     }
+
+    /** Waagerechte Reihe (Apple 147.1, `RiseRuleTests.smallScreensKeepTheirPace`): 35 ms je Karte, solange hoechstens acht im Bild stehen. */
+    @Test fun reiheSchmalBehaeltIhrTempo() {
+        assertEquals("Handy", 8, RiseRule.rowCards(card = 118f, gap = 12f, pad = 16f, screen = 393f))
+        assertEquals("Fernseher", 8, RiseRule.rowCards(card = 115f, gap = 14f, pad = 48f, screen = 960f))
+        assertEquals("Tablet hochkant", 8, RiseRule.rowCards(card = 150f, gap = 12f, pad = 28f, screen = 800f))
+        assertEquals(35, RiseRule.rowStepMs(8))
+        assertEquals(35, RiseRule.rowStepMs(3))
+        assertEquals("ohne Masse die Vorgabe", 8, RiseRule.rowCards(0f, 0f, 0f, 1000f))
+    }
+
+    /** Eine breite Reihe braucht nicht laenger (`everyCardOfARowRises`): 280 ms geteilt durch die Karten im Bild; jede Karte tritt auf. */
+    @Test fun reiheBreitBrauchtNichtLaenger() {
+        assertEquals("Tablet quer, ab rund 1330 dp mehr als acht", 9, RiseRule.rowCards(card = 150f, gap = 12f, pad = 28f, screen = 1330f))
+        val wide = RiseRule.rowCards(card = 150f, gap = 12f, pad = 28f, screen = 1973f)
+        assertEquals(13, wide)
+        assertEquals(22, RiseRule.rowStepMs(wide))
+        for (cards in 9..24) assertTrue("$cards Karten: hoechstens 0,3 s bis zur letzten", RiseRule.rowStepMs(cards) * (cards - 1) <= 300)
+        assertTrue("ohne Grenze tritt auch die zwanzigste Karte auf", RiseRule.rises(19, Int.MAX_VALUE))
+        assertEquals(19 * 22, RiseRule.delayMs(19, 22, Int.MAX_VALUE))
+    }
 }

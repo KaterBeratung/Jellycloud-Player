@@ -208,6 +208,8 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
 
     val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: pageName.orEmpty()
     val rows = remember(store.items, store.filmography) { PersonRules.rows(store.items, store.filmography) }
+    // Kopf, Biografie und Reihen treten nur auf, bis die Seite rollt (Apple `RiseGate`): zurueckgerollt stehen sie sofort da
+    val gate = dev.jellycloud.player.design.rememberRiseGate(list)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 0.dp)) {
             // Platz fuer den Zurueck-Knopf; auf dem Fernseher (ohne ihn) nur der Sicherheitsrand
@@ -215,11 +217,11 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
                 Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars)
                     .height(if (layout.isTV) dev.jellycloud.player.ui.shell.LocalChromeInsets.current.top + 16.dp else 64.dp))
             }
-            item("header") { Header(name, store, photoWidth, Modifier.appearRise(0)) }
+            item("header") { Header(name, store, photoWidth, Modifier.appearRise(0, enabled = gate.open)) }
             store.profile?.biography?.takeIf { it.isNotEmpty() }?.let { bio ->
-                if (layout.isTV) item("bio") { TvBiography(bio, Modifier.appearRise(1).padding(start = layout.pad, end = layout.pad, top = 26.dp)) }
+                if (layout.isTV) item("bio") { TvBiography(bio, Modifier.appearRise(1, enabled = gate.open).padding(start = layout.pad, end = layout.pad, top = 26.dp)) }
                 else item("bio") {
-                    Column(Modifier.appearRise(1).padding(start = layout.pad, end = layout.pad, top = 30.dp).widthIn(max = if (layout.isTablet) layout.readable else androidx.compose.ui.unit.Dp.Infinity),
+                    Column(Modifier.appearRise(1, enabled = gate.open).padding(start = layout.pad, end = layout.pad, top = 30.dp).widthIn(max = if (layout.isTablet) layout.readable else androidx.compose.ui.unit.Dp.Infinity),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.biography), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
                         ExpandableText(bio)
@@ -241,12 +243,12 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
             }
             itemsIndexed(rows, key = { _, r -> "row-" + r.key }) { index, row ->
                 when (row) {
-                    is PersonRules.Row.Library -> LibraryRow(PersonRules.rowTitle(row.key), row.items, row.thumbs, Modifier.appearRise(index + 2))
+                    is PersonRules.Row.Library -> LibraryRow(PersonRules.rowTitle(row.key), row.items, row.thumbs, Modifier.appearRise(index + 2, enabled = gate.open))
                     is PersonRules.Row.Credits<*> -> {
                         @Suppress("UNCHECKED_CAST")
                         val credits = row.credits as List<SeerrResult>
                         // Titel der Filmografie mit ihrem Stand: in der Mediathek die Detailseite, sonst die Seite bei Seerr
-                        SeerrRow(PersonRules.rowTitle(row.key), credits, Modifier.appearRise(index + 2).padding(top = 12.dp), detail = ::creditDetail) {
+                        SeerrRow(PersonRules.rowTitle(row.key), credits, Modifier.appearRise(index + 2, enabled = gate.open).padding(top = 12.dp), detail = ::creditDetail) {
                             opening.open(it, model, nav)
                         }
                     }

@@ -106,6 +106,7 @@ import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.ThumbCard
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.rowRise
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
@@ -196,6 +197,9 @@ fun HomePage() {
     var handoffShown by remember { androidx.compose.runtime.mutableStateOf(false) }
 
     val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
+    // Reihen treten nur auf, bis die Seite rollt (Apple `RiseGate`): was das Rollen hereinholt, steht mit seinen Karten sofort da. Bis 1.2.97 blendete
+    // jede Reihe, die ins Bild rollte, erst nach 0,18 s ein, und wieder, wenn man zurueckrollte
+    val rowsGate = dev.jellycloud.player.design.rememberRiseGate(list)
     val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val layout = LocalLayout.current
@@ -247,7 +251,9 @@ fun HomePage() {
                                 if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets)
                                 else Spacer(Modifier.height(statusTop + 76.dp))
                             }
-                            itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row -> HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60)) }
+                            itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row ->
+                                HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60, enabled = rowsGate.open), cardsRise = rowsGate.open)
+                            }
                             item("footer") {
                                 BottomBarSpace()
                                 // Solange die Kapsel "Auf diesem Geraet fortsetzen" zu sehen ist, bekommt das Ende der Seite ihren Platz
@@ -322,10 +328,11 @@ private val BAR_FADE = 16.dp
  * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher: fuehrt der Titel zur Bibliothek ("Neu in
  * …"), ist er eine Kapsel, die den Fokus annimmt (Apple TV `RowTitleButtonStyle`, Plan-Apple-B118 TV2c; bis 1.2.76 nur Ueberschrift); die Reihe rollt
  * nur so weit, dass die Karte mit dem Fokus den Seitenrand frei laesst. `onUpOut`: "nach oben" aus der Reihe (erste Reihe: in den Bildkopf); mit der
- * Kapsel erst von ihr aus, von den Karten geht es auf sie.
+ * Kapsel erst von ihr aus, von den Karten geht es auf sie. Die Karten treten nach `RowRise` auf (alle im Bild, von links nach rechts);
+ * `cardsRise = false`: die Reihe kam erst durch das Rollen der Seite ins Bild, ihre Karten stehen sofort da.
  */
 @Composable
-internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, onUpOut: (() -> Boolean)? = null) {
+internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, cardsRise: Boolean = true, onUpOut: (() -> Boolean)? = null) {
     val nav = LocalNavigator.current
     val layout = LocalLayout.current
     val model = LocalAppModel.current
@@ -357,6 +364,7 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, onUp
             lastContent[0] = row.content
         }
         val c = row.content
+        val rise = dev.jellycloud.player.design.rememberRowRise(state, c, if (row.style == HomeStore.Style.THUMB) layout.landscapeWidth else layout.posterWidth, cardsRise)
         val ids: List<Any> = if (cards == null) emptyList() else when (row.style) {
             HomeStore.Style.SEERR -> row.seerr.map { it.key }
             HomeStore.Style.REQUESTS -> row.requests.map { it.first.id }
@@ -367,14 +375,14 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, onUp
                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalAlignment = Alignment.Top) {
                 when (row.style) {
                     HomeStore.Style.SEERR -> itemsIndexed(row.seerr, key = { _, it -> "$c|${it.key}" }) { i, r ->
-                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.appearRise(i).cardFocusSlot(cards, r.key, i)) {
+                        dev.jellycloud.player.ui.seerr.SeerrPosterCard(r, Modifier.rowRise(rise, i).cardFocusSlot(cards, r.key, i)) {
                             opening.open(r, model, nav)
                         }
                     }
                     HomeStore.Style.REQUESTS -> itemsIndexed(row.requests, key = { _, it -> "$c|${it.first.id}" }) { i, (req, media) ->
                         val image = remember(media?.posterPath) { dev.jellycloud.player.core.SeerrClient.imageUrl("w342", media?.posterPath)?.let { dev.jellycloud.player.core.Artwork.Image(it, null) } }
                         PosterCard(media?.title ?: "…", dev.jellycloud.player.core.SeerrRequests.detailLine(req, media?.year, false), image,
-                            Modifier.appearRise(i).cardFocusSlot(cards, req.id, i),
+                            Modifier.rowRise(rise, i).cardFocusSlot(cards, req.id, i),
                             tags = listOf(dev.jellycloud.player.core.MediaTags.seerrRequest(req.facts)), placeholderTitle = media?.title,
                             onClick = { opening.open(media ?: dev.jellycloud.player.core.SeerrResult(req.mediaType, req.tmdbId, "", null, status = req.mediaStatus), model, nav) })
                     }
@@ -387,14 +395,14 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, onUp
                             // (Apple: "das Plakat der Karte davor, die ueber ihm liegt"), nicht darauf
                             Box(Modifier.zIndex(-i.toFloat())) {
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
-                                    TopTenCard(i + 1, item, aura, Modifier.appearRise(i).cardFocusSlot(cards, item.id, i),
+                                    TopTenCard(i + 1, item, aura, Modifier.rowRise(rise, i).cardFocusSlot(cards, item.id, i),
                                         onLongClick = long) { open(item) }
                                 }
                             }
                         }
                     }
                     else -> itemsIndexed(row.items, key = { _, it -> "$c|${it.id}" }) { i, item ->
-                        val m = Modifier.appearRise(i).cardFocusSlot(cards, item.id, i)
+                        val m = Modifier.rowRise(rise, i).cardFocusSlot(cards, item.id, i)
                         when (row.style) {
                             HomeStore.Style.THUMB -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> ThumbCard(item, m, onLongClick = long, onClick = { open(item) }) }
                             else -> dev.jellycloud.player.ui.detail.WithItemActions(item) { long -> PosterCard(item, m, onLongClick = long, onClick = { open(item) }) }

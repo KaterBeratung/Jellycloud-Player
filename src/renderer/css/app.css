@@ -43,6 +43,9 @@
   color-scheme: dark;
   /* Feste Farben (Theme.swift), in allen Designs gleich und unabhaengig von der Akzentfarbe */
   --danger-fg: #ff6b86; /* Fehler und Gefahr: Fehlertexte, "Abmelden", "Ablehnen", Kontur eines Felds mit Fehler */
+  /* Platzhalter in Eingabefeldern (Apple 147.9, FieldStyles.swift): auf jeder Plattform die Farbe von iOS, 30 % der hellen Schrift, deutlich dunkler als
+     Eingegebenes; bei "Kontrast erhöhen" 55 %. Bis 1.2.97 --faint (rund 45 %). Die Suche hat ihre eigene Farbe (Weiss 45 %, .search-input). */
+  --placeholder: color-mix(in srgb, var(--text) 30%, transparent);
   --badge: #ff453a; /* Punkt fuer Ungelesenes (Mitteilungen), nie fuer Schrift */
   --switch-on: #34c759; /* Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden) */
   --warn-fg: #f5c04d;
@@ -118,6 +121,7 @@
   :root[data-theme] {
     --muted: color-mix(in srgb, var(--text) 82%, var(--bg));
     --faint: color-mix(in srgb, var(--text) 64%, var(--bg));
+    --placeholder: color-mix(in srgb, var(--text) 55%, transparent);
     --line: rgba(255, 255, 255, 0.2);
     --line2: rgba(255, 255, 255, 0.32);
   }
@@ -294,7 +298,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 }
 textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .field:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.2); background: var(--surface); outline: none; }
-.field::placeholder { color: var(--faint); }
+.field::placeholder { color: var(--placeholder); }
 .field:disabled { opacity: 0.5; }
 
 .segmented { position: relative; display: inline-flex; padding: 3px; border-radius: 999px; background: var(--glass2); border: 1px solid var(--line); }
@@ -356,7 +360,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .imgbox.failed img { display: none; }
 .fallback-title { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; text-align: center; font: 700 15px var(--font-display); color: var(--muted); }
 
-.card { position: relative; display: block; width: var(--poster-w); flex: none; scroll-snap-align: start; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * 32ms); -webkit-user-drag: none; }
+.card { position: relative; display: block; width: var(--poster-w); flex: none; scroll-snap-align: start; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); -webkit-user-drag: none; }
 .card.landscape { width: calc(var(--poster-w) * 1.95); }
 /* Mit frischem Stand an ihrem Platz neu gebaut (Kontextmenue, actions.js itemStateChanged): nicht noch einmal einsteigen, sonst flackert die Reihe */
 .card.settled, .rows.settled > :not(.revised) .card, .ep.settled { animation: none; }
@@ -628,8 +632,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .ep-title:hover { color: var(--accent-fg, var(--accent)); }
 .ep-rt { margin-left: auto; color: var(--muted); font-weight: 600; flex: none; }
 .ep-ov { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.55; }
-.people { padding-top: 14px; }
-.person { flex: none; width: 112px; text-align: center; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * 32ms); }
+.person { flex: none; width: 112px; text-align: center; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); }
 /* Feste Kreisgroesse: nichts darf sie dehnen (Hoehe und Breite gleich, kein Innenabstand) */
 .avatar { flex: none; width: 96px; height: 96px; padding: 0; margin: 0 auto 10px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line2); transition: transform var(--t-med) var(--ease), box-shadow var(--t-med); }
 /* Nur Personen mit Seite (a.person, views/cast-row.js) heben sich und geben beim Druck nach wie die Karten; ohne Kennung (div) bleiben sie still */
@@ -659,7 +662,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .search-bar { display: flex; align-items: center; gap: 14px; margin: 0 var(--pad) 22px; padding: 0 20px; height: 62px; border-radius: calc(var(--radius) * 1.6); background: var(--glass2); border: 1px solid var(--line2); color: var(--muted); transition: border-color var(--t-fast), box-shadow var(--t-med), background var(--t-fast); }
 .search-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); background: var(--surface); color: var(--accent-fg, var(--accent)); }
 .search-input { flex: 1; height: 100%; border: 0; background: none; outline: none; color: var(--text); font: 600 20px var(--font-display); }
-.search-input::placeholder { color: var(--faint); font-weight: 500; }
+.search-input::placeholder { color: rgb(255 255 255 / 0.45); font-weight: 500; }
 .search-input::-webkit-search-cancel-button { display: none; }
 .search-results { transition: opacity var(--t-med); }
 .search-results.busy { opacity: 0.55; }
@@ -736,7 +739,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .field-row { flex-wrap: nowrap; gap: 24px; cursor: text; transition: background var(--t-fast); }
 .field-row > .setting-label { flex: none; cursor: text; }
 .row-input { flex: 1; min-width: 0; height: 22px; padding: 0; border: 0; background: none; color: var(--text); font: 500 14px var(--font); text-align: right; text-overflow: ellipsis; outline: none; }
-.row-input::placeholder { color: var(--faint); }
+.row-input::placeholder { color: var(--placeholder); }
 .field-row:hover { background: rgb(255 255 255 / 0.03); }
 .field-row:focus-within { background: rgb(var(--accent-rgb) / 0.08); }
 .row-input[aria-invalid='true'] { color: #ff6b86; }
@@ -1126,6 +1129,8 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .arrow:hover { background: var(--lg-grad), color-mix(in srgb, var(--lg-fill) 60%, rgb(255 255 255 / 0.3)); color: var(--text); }
 .arrow.left { left: max(6px, calc(var(--pad) / 2 - 22px)); }
 .arrow.right { right: max(6px, calc(var(--pad) / 2 - 22px)); }
+/* Besetzung: mittig auf dem Foto (96 px hoch unter 24 px Innenabstand), nicht auf Foto und Namen zusammen (Apple 147.2) */
+.cast-row .arrow { top: 50px; }
 
 /* Hero: hoeher, Inhalt unten links, Verlauf von unten statt dunkler Wand von links, Seitenpunkte rechts in der Reihe der Knoepfe in einer Glaskapsel */
 /* ganze 4-px-Schritte: die Unterkante liegt bei 100 bis 200 % Skalierung auf einem Bildpunkt (keine halbe Zeile mit Bildfarben). Hoehe wie am Mac seit Build 112

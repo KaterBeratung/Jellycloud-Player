@@ -14,6 +14,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,10 +46,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // Bewegung der App (Vorlage: Motion.swift der Apple-App, app.css der Windows-App): kritisch gedaempfte Federn ohne Ueberschwingen, Rueckmeldung
 // sofort beim Beruehren. "Animationen entfernen" des Systems (Bedienungshilfen) nimmt Auftritt, Schimmern und Zoom zurueck.
@@ -206,6 +210,50 @@ object RiseRule {
         val first = (index / c + 1) * c
         return first until min(first + GRID_AHEAD * c, count)
     }
+
+    /** Abstand zwischen zwei Karten einer waagerechten Reihe, solange hoechstens acht im Bild stehen (Apple `RiseRule.step`, 0,035 s). */
+    const val ROW_STEP_MS = 35
+    const val ROW_CARDS = 8
+
+    /**
+     * Karten, die beim Erscheinen einer waagerechten Reihe im Bild stehen: aufgerundet, mindestens acht (Apple 147.1, `rowCards`). `card`: Breite einer
+     * Karte, `pad`: Rand vor der ersten, `screen`: Breite des Bildschirms.
+     */
+    fun rowCards(card: Float, gap: Float, pad: Float, screen: Float): Int {
+        val pitch = card + gap
+        return if (pitch <= 0f || screen <= 0f) ROW_CARDS else max(ROW_CARDS, ceil((screen - pad) / pitch).toInt())
+    }
+
+    /**
+     * Abstand zwischen zwei Karten einer Reihe: 35 ms; stehen mehr als acht im Bild, 280 ms geteilt durch ihre Zahl (Apple 147.1, `rowStep`): eine
+     * breite Reihe braucht nicht laenger als eine schmale. Dieselbe Regel wie in der Windows-App (src/shared/card-rows.js).
+     */
+    fun rowStepMs(cards: Int): Int = (ROW_STEP_MS * ROW_CARDS / max(cards, ROW_CARDS).toFloat()).roundToInt()
+}
+
+/**
+ * Schranke des Auftritts (Apple `RiseGate`): offen, bis die Liste zum ersten Mal rollt, danach zu. Was das Rollen ins Bild holt oder neu aufbaut,
+ * steht sofort da. Kein beobachteter Zustand: Karten lesen sie, wenn sie entstehen, und nichts zeichnet ihretwegen neu.
+ */
+class RiseGate(var open: Boolean = true)
+
+/**
+ * Die Schranke einer Liste, einer Reihe oder eines Rasters `state`: sie schliesst, sobald es rollt (Finger, Schwung, Fokus der Fernbedienung). Ein
+ * anderer Bestand (`key`) tritt wieder auf: der Sprung an den Anfang dafuer ist kein Rollen. `open = false`: die Liste kam selbst erst durch Rollen
+ * ins Bild, ihr erster Bestand steht sofort da (ein spaeterer tritt auf).
+ */
+@Composable
+fun rememberRiseGate(state: ScrollableState, key: Any? = null, open: Boolean = true): RiseGate {
+    val firstKey = remember { key }
+    val born = remember { open }
+    val gate = remember(key) { RiseGate(born || key != firstKey) }
+    LaunchedEffect(state, gate) {
+        if (gate.open) {
+            snapshotFlow { state.isScrollInProgress }.first { it }
+            gate.open = false
+        }
+    }
+    return gate
 }
 
 /**

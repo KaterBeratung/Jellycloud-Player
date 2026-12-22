@@ -1,7 +1,7 @@
 import { h } from '../dom.js';
 import { t } from '../i18n.js';
 import { mapImage, personImage } from '../api.js';
-import { lazyImage, initialsOf } from '../ui.js';
+import { lazyImage, initialsOf, rowBody } from '../ui.js';
 
 const Person = window.JCPerson; // Ziele, Rollen und Besetzung (src/shared/person.js)
 
@@ -21,7 +21,8 @@ export function takeKnownPerson(key) {
 
 /**
  * Die Besetzungsreihe einer Detailseite (wie CastRow der Apple-App): eine Reihe fuer Titel der Mediathek und fuer Seerr-Titel. Jede Person mit Kennung ist ein
- * Verweis auf ihre Seite (#/person/...), mit Druck wie die Karten; ohne Kennung wird sie nur angezeigt.
+ * Verweis auf ihre Seite (#/person/...), mit Druck wie die Karten; ohne Kennung wird sie nur angezeigt. Mit der Maus blaettern die Pfeile der Reihe
+ * (rowBody, seit 1.2.98; vorher ging es nur mit Umschalt und Mausrad).
  * @param {{name:string, roles:object[], route:object|null, person?:object, profilePath?:string|null}[]} entries Person.libraryCast bzw. Person.seerrCast
  * @returns {HTMLElement|null} ohne Personen null
  */
@@ -40,5 +41,5 @@ export function castRow(entries) {
     el.style.setProperty('--i', Math.min(i, 14));
     list.append(el);
   });
-  return h('section', { class: 'row cast-row' }, h('div', { class: 'row-head' }, h('h2', null, t('detail.cast'))), list);
+  return h('section', { class: 'row cast-row' }, h('div', { class: 'row-head' }, h('h2', null, t('detail.cast'))), rowBody(list));
 }

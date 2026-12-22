@@ -7,7 +7,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalContext
@@ -16,16 +15,7 @@ import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
-import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
-
-/**
- * Schranke des Auftritts (Apple `RiseGate`): offen, bis das Raster zum ersten Mal rollt, danach zu. Kein beobachteter Zustand: Karten lesen sie, wenn
- * sie entstehen, und nichts zeichnet ihretwegen neu.
- */
-class RiseGate {
-    var open = true
-}
 
 /**
  * Auftritt eines Plakatrasters (Apple 117.4–117.4c, `PosterGrid`): ein Baustein fuer jedes Raster (Mediathek, Suche, Anfragen), kein Raster staffelt
@@ -33,7 +23,7 @@ class RiseGate {
  * beim Rollen hereinkamen, stiegen noch auf, und die oberen Zeilen jedes Mal wieder, wenn man zurueckrollte.
  * - Zeilenweise von oben nach unten: die Karten einer Zeile zusammen, je Zeile 0,05 s spaeter (`RiseRule.gridRow`).
  * - Nur die Zeilen, die auf den Bildschirm passen (`RiseRule.gridRows`); was tiefer liegt, steht beim Hereinrollen sofort da.
- * - Sobald das Raster rollt (Finger, Schwung, Fokus der Fernbedienung), tritt nichts mehr auf (`RiseGate`): das Raster baut Karten, die aus dem Bild
+ * - Sobald das Raster rollt (Finger, Schwung, Fokus der Fernbedienung), tritt nichts mehr auf (`RiseGate`, Motion.kt): das Raster baut Karten, die aus dem Bild
  *   gerollt waren, beim Zurueckrollen neu auf. Ein neuer Bestand (`key`) ist ein neues Raster und tritt wieder auf; der Sprung an den Anfang dafuer ist
  *   kein Rollen.
  * - Kommt eine Zeile ins Bild, laedt es die Plakate der naechsten drei Zeilen vorab (`RiseRule.preload`), in der Groesse der Karte: beim Rollen steht
@@ -51,11 +41,7 @@ fun rememberGridRise(state: LazyGridState, grid: JcLayout.Grid, key: Any?, count
     val layout = LocalLayout.current
     val density = LocalDensity.current
     val context = LocalContext.current
-    val gate = remember(key) { RiseGate() }
-    LaunchedEffect(state, gate) {
-        snapshotFlow { state.isScrollInProgress }.first { it }
-        gate.open = false
-    }
+    val gate = rememberRiseGate(state, key)
     // Eine Zeile: Plakat (2:3), Abstand zum Text, zwei Zeilen Text, Abstand zur naechsten Zeile (mit der Schriftgroesse des Systems)
     val rows = with(density) {
         val text = JcType.cardTitle.lineHeight.toPx() + JcType.cardDetail.lineHeight.toPx() + 2.dp.toPx()
