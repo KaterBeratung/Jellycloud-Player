@@ -290,7 +290,7 @@
     <string name="quality">Qualität</string>
     <string name="bitrate_limit">Bitratengrenze</string>
     <string name="bitrate_at_most">Höchstens %1$d Mbit/s</string>
-    <string name="bitrate_note">Automatisch: im Heimnetz ohne Grenze, unterwegs passt die App die Datenrate an die Verbindung an. Eine Grenze des Servers für Streaming über das Internet hat außerhalb des Heimnetzes immer Vorrang.</string>
+    <string name="bitrate_note">Automatisch: im Heimnetz ohne Grenze, unterwegs bis zur Grenze, die dein Server für Streaming über das Internet vorgibt. Hat er keine, gilt auch unterwegs keine. Eine feste Stufe senkt die Datenrate weiter, über die Grenze des Servers geht sie nie.</string>
     <string name="autoplay_next">Nächste Folge automatisch</string>
     <string name="other_devices">Andere Geräte</string>
     <string name="show_handoff">„Auf diesem Gerät fortsetzen“ anzeigen</string>

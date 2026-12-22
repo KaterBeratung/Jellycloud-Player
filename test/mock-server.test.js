@@ -161,6 +161,21 @@ test('session: gestellte Wiedergabe eines anderen Geraets, Stopp merkt sich die 
   assert.equal((await post('/__debug/session?item=unbekannt', null, {})).status, 400);
 });
 
+test('limits stellt Heimnetz oder Internet und die Grenzen fuer Streaming ueber das Internet; clear nimmt es zurueck', async () => {
+  const read = async () => [
+    (await (await get('/System/Endpoint')).json()).IsInNetwork,
+    (await (await get('/Users/Me')).json()).Policy.RemoteClientBitrateLimit,
+    (await (await get('/System/Configuration')).json()).RemoteClientBitrateLimit
+  ];
+  assert.deepEqual(await read(), [true, 0, 0], 'Ausgangsstand: Heimnetz ohne Grenzen');
+  assert.deepEqual((await debug('limits?local=0&user=11500000&server=20000000')).limits, { local: false, user: 11_500_000, server: 20_000_000 });
+  assert.deepEqual(await read(), [false, 11_500_000, 20_000_000]);
+  await debug('limits?local=0');
+  assert.deepEqual(await read(), [false, 0, 0], 'nicht genannte Grenzen sind keine');
+  await debug('limits?clear=1');
+  assert.deepEqual(await read(), [true, 0, 0]);
+});
+
 test('Playback/BitrateTest liefert genau Size Bytes', async () => {
   const r = await get('/Playback/BitrateTest?Size=12345');
   assert.equal(r.status, 200);

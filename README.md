@@ -227,10 +227,15 @@ Direct Play bleibt der Normalfall. Läuft über den Server ein HLS-Transcode (Bi
 - **Spuren und Untertitel wechseln:** Im Transcode steckt nur die angeforderte Tonspur im Strom. Die Spurliste kommt daher vom Server; ein Wechsel lädt den Eintrag an der
   aktuellen Position neu (neue PlaybackInfo, der alte Transcode wird beendet). Die beim Start gewählte Sprache wird gleich mit angefragt, sodass Anzeige und Ton übereinstimmen.
   Textuntertitel liefert der Server als eigene Datei, Bilduntertitel brennt er ein.
-- **Qualität im Player:** Der Reglerknopf in der rechten Leiste öffnet *Qualität* mit den Stufen der Apple-App: *Automatisch* (über das Internet mit
-  „ca. N Mbit/s“), *4K* 40, *1080p hoch* 20, *1080p* 8, *720p* 4, *480p* 2 Mbit/s. Hat der Server eine Grenze für das Internet, endet die Liste dort
-  (*Grenze des Servers* ist dann die höchste Stufe). Die Wahl lädt an der aktuellen Position neu. Sie gilt bis zum Ende der Wiedergabe (auch für folgende Folgen);
-  die Einstellung *Bitratengrenze* bleibt der Standard für den nächsten Start. Ist *Transcoding erlauben* aus, fehlt der Knopf.
+- **Qualität im Player:** Der Reglerknopf in der rechten Leiste öffnet *Qualität* mit den Stufen der Apple-App: *Automatisch*, *4K* 40, *1080p hoch* 20,
+  *1080p* 8, *720p* 4, *480p* 2 Mbit/s. Hat der Server eine Grenze für das Internet, nennt *Automatisch* sie („bis 11 Mbit/s“, seit 1.2.95 wie Apple
+  Build 122) und darunter stehen nur die Stufen bis zu ihr; einen eigenen Eintrag *Grenze des Servers* gibt es nicht mehr. Die Wahl lädt an der aktuellen
+  Position neu. Sie gilt bis zum Ende der Wiedergabe (auch für folgende Folgen); die Einstellung *Bitratengrenze* bleibt der Standard für den nächsten
+  Start; liegt sie außerhalb der Stufen (10 oder 5 Mbit/s), steht sie als eigene Zeile im Menü und bleibt dort, auch wenn im Player etwas anderes
+  gewählt wird. Ist *Transcoding erlauben* aus, fehlt der Abschnitt. Android hat dasselbe Menü seit 1.2.95 (*Qualität & Bildformat* in der Kapsel des
+  Players, im Querformat mit weichem Rand als Hinweis auf weitere Einträge). Dort bleiben beim Neuladen auch die im Direct Play gewählte Tonspur und
+  der Untertitel erhalten: `FileTracks` ordnet die Spuren der Datei den Stream-Nummern des Servers zu (dieselbe Regel wie `mpvTrackId` unter Windows),
+  und eine Pause bleibt eine Pause.
 - **Automatischer Rückfall:** Scheitert Direct Play beim Öffnen (Format, Server, Netz), fordert der Player einmal einen Transcode an derselben Stelle an
   (nur wenn *Transcoding erlauben* an ist), sonst erscheint die Fehlermeldung.
 - **Schnelle Sprünge** (Pfeiltasten, Sprungknöpfe) werden im Transcode zu einem Sprung zusammengefasst, weil jeder Sprung beim Server eine neue Codierung startet.
@@ -839,13 +844,14 @@ Grenze des Servers immer Vorrang**, gleich was in der App gewählt ist. Die Rege
    ohne sie die des Servers (`/System/Configuration`, nicht für jedes Konto lesbar), wie `MediaInfoHelper.GetMaxBitrate` im Quelltext von Jellyfin (bis 1.2.19 nahm die App
    die kleinere der beiden).
 2. Die Wahl in der App (*Einstellungen > Netzwerk > Bitratengrenze*: *Automatisch*, 40, 20, 10, 5, 2 Mbit/s; ein früher gewählter anderer Wert bleibt wählbar;
-   im Player für die laufende Wiedergabe). *Automatisch* heißt über das Internet 75 % der gemessenen Bandbreite (`GET /Playback/BitrateTest`: erst 1 MB, zwischen 6 und
-   60 Mbit/s danach 3 MB genauer, 30 Minuten gemerkt; beim Start wartet die Planung höchstens 4 s), mindestens 1, höchstens 120 Mbit/s.
+   im Player für die laufende Wiedergabe). *Automatisch* setzt keine eigene Grenze: über das Internet gilt damit genau die Grenze des Servers, ohne sie
+   keine. Seit 1.2.95 (Apple Build 122.1) misst die App die Leitung nicht mehr selbst (bis 1.2.94: 75 % der mit `GET /Playback/BitrateTest` gemessenen
+   Bandbreite); eine Stufe über der Grenze des Servers gilt als *Automatisch* (`effectiveQuality`).
 3. Sonst keine Grenze, als **Zahl**: mindestens 400 Mbit/s, bei schnelleren Dateien das Doppelte ihrer Datenrate, höchstens 1,07 Gbit/s. Ohne Zahl nähme Jellyfin
    die Grenze seines Standardprofils (8 Mbit/s, `DeviceProfile.MaxStreamingBitrate`). Die Zahl steht im Rumpf von `PlaybackInfo` und im Geräteprofil.
 
 Die App hält sich auch dann an die Grenze des Servers, wenn er sie nicht durchsetzt: Hinter einem Reverse Proxy sieht Jellyfin dessen Adresse im eigenen Netz und hält
-jede Verbindung für lokal. Ist *Transcoding erlauben* aus, setzt die App keine eigene Grenze (keine Messung); die des Servers gilt trotzdem.
+jede Verbindung für lokal. Ist *Transcoding erlauben* aus, setzt die App keine eigene Grenze; die des Servers gilt trotzdem.
 
 **Heimnetz oder Internet** (`isHome`, `JellyfinClient.getStreamingLimits`):
 
@@ -1103,7 +1109,8 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `review-fixes.js` | Fehler aus der Durchsicht (14 Prüfungen, Port 8997), jeder nachgestellt und behoben: Bibliothek lädt nach einer kurzen, ganz geladenen Liste (Favoriten) beim Zurückwechseln auf *Alle* weiter, auf einem sehr großen Bildschirm (Zoom 25 %) auch ohne Scrollen, ein Filter während des ersten Ladens gilt, Zurück während eines Seitenübergangs zeigt die passende Seite, der Rahmen der Oberfläche lässt beim Neuaufbau keinen Zuhörer für `route` zurück, die Suche bleibt nach geleertem Feld nicht abgeblendet |
 | `startup-anim.js` | **Startanimation**: Ablauf (Umriss, Dreieck, Schriftzug, Zoom, Oberfläche blendet ein), Zeit rund 2,7 s, Überspringen per Klick und Taste, ruhige Fassung bei *Bewegung reduzieren*, kein Schalter und keine Vorschau in den Einstellungen, kein zweites Mal beim Neuaufbau, Warten bis das Fenster sichtbar ist, Hinweise erst danach, Bildabstände (Mock, Port 8497) |
 | `home-trending.js` | Startseite: Reihe **Filme im Trend** (nur Filme, Reihenfolge, Stände, Anfragen und Details aus der Reihe, Zwischenspeicher), **ohne Seerr weder Reihe noch Hinweis** (seit 1.2.14, E8; im Editor gesperrt), ausgeblendet keine Abfrage, Verbinden/Trennen baut die Startseite neu, Fehler und abgelaufene Anmeldung ohne leere Reihe (Mock-Seerr, eigener Port 8197) |
-| `limits.js` | Bitratensteuerung (Plan P21, 30 Prüfungen): Heimnetz ohne Abfrage der Grenzen und ohne Messung, Anfrage mit „keine Grenze“ als Zahl; über das Internet fragt die App selbst höchstens die Grenze des Servers an (Konto vor Server), Automatisch nach der gemessenen Bandbreite (langsame Leitung 10 Mbit/s), Qualitätsmenü endet an der Grenze, Einstellung über der Grenze gilt als die Grenze, zuletzt bekannte Grenze, Anzeige in den Einstellungen, Technik-Info, keine Einblendung beim Start |
+| `limits.js` | Bitratensteuerung (Plan P21, seit 1.2.95 ohne eigene Messung, 39 Prüfungen): Heimnetz ohne Abfrage der Grenzen, Anfrage mit „keine Grenze“ als Zahl; über das Internet fragt die App selbst höchstens die Grenze des Servers an (Konto vor Server), „Automatisch“ ist dort genau diese Grenze und ohne Grenze unbegrenzt, der Server wird nie nach der Leitung gefragt, Qualitätsmenü mit „Automatisch · bis 8 Mbit/s“ und nur Stufen bis zur Grenze (kein Eintrag „Grenze des Servers“), Einstellung über der Grenze gilt als die Grenze, eine Einstellung außerhalb der Stufen bleibt als eigene Zeile im Menü stehen (auch nach einer anderen Wahl im Player), zuletzt bekannte Grenze, Anzeige in den Einstellungen, Technik-Info, keine Einblendung beim Start |
+| `series-start.js` | „Abspielen“ einer Serie (seit 1.2.95, 14 Prüfungen): die Folge kommt mit ihren Mediendateien in einer Antwort („Als Nächstes“ bzw. erste Folge der ersten Staffel) und wird danach nicht noch einmal einzeln abgefragt; Fortsetzen an der gemerkten Stelle, alles gesehen beginnt von vorn; Neuladen (Qualität), die Vorschau der Wiedergabe und ein direkter Start fragen weiter frisch (die Vorschau verbraucht die bereitgehaltene Folge nicht), die bereitgehaltene Folge gilt nur einmal und nur für sich, ungültige Kennung abgelehnt |
 | `autostart.js` | Minimierter Start mit `--autostart`, Einstellungen in der Entwicklung (Registry bleibt unberührt) |
 | `player-close.js` | Nach dem Schließen des Players (seit 1.2.36): Start- und Serienseite bleiben stehen (dieselbe Ansicht, keine Platzhalter, kein Einblenden, Scrollposition bleibt), auch wenn der Server die Stelle erst nach 4 s bestätigt („closed“ und „reported“); der neue Stand ist trotzdem da (Film in „Weiterschauen“, Fortschritt der Folge) |
 | `play-curtain.js` | Klick auf *Abspielen* mit dem **echten** mpv (ohne `JC_FAKE_MPV`): Die Oberfläche ist in höchstens 250 ms schwarz und vor dem mpv-Fenster, nach dem Schließen wieder sichtbar (kein hängender Vorhang, keine Klicksperre), zweiter Klick ebenso. Misst ohne Bildschirmzugriff (Seitenaufnahme und Fensterliste), läuft also auch ohne angemeldete Sitzung |

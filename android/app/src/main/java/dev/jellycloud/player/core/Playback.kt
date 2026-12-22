@@ -380,6 +380,19 @@ object PlaybackRules {
         }.toString()
     }
 
+    /**
+     * Direct Play: die Nummern der Ton- und der Untertitelspuren in der Datei, je in ihrer Reihenfolge (ohne die Untertitel aus Dateien daneben). Der
+     * Player ordnet damit die Spuren, die Media3 in der Datei findet, denen des Servers zu (FileTracks im Player-Modul; unter Windows mpvTrackId in
+     * src/main/profile.js): fuer die genaue Spur des Plans und fuer eine Wahl in seinem Menue, die ein neuer Plan behalten soll.
+     */
+    fun fileTracksJson(streams: List<MediaStream>): String {
+        fun numbers(kind: (MediaStream) -> Boolean) = JsonArray(streams.filter { kind(it) && it.isExternal != true }.map { it.index }.sorted().map(::JsonPrimitive))
+        return buildJsonObject {
+            put("audio", numbers { it.isAudio })
+            put("subtitles", numbers { it.isSubtitle })
+        }.toString()
+    }
+
     private fun hex(c: Int) = "#%06x".format(c and 0xffffff)
 
     /** Tags neben dem Titel; hervorgehobene mit fertig gerechneten Farben (der Player zeichnet nur). */
@@ -451,6 +464,48 @@ object PlaybackRules {
         }.toString()
     }
 
+    /** "11,5" bzw. "11.5": Datenrate in Mbit/s mit hoechstens einer Nachkommastelle, in der Schreibweise der Sprache. */
+    private fun mbit(n: Double): String {
+        val tenths = Math.round(n * 10)
+        val text = if (tenths % 10 == 0L) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
+        return if (UiLanguage.english()) text else text.replace('.', ',')
+    }
+
+    /**
+     * Abschnitt "Qualitaet" im Menue "Qualitaet & Bildformat" des Players (Apple-App 122.1; unter Windows buildQualityPopup in src/player/player.js):
+     * "Automatisch" (ueber das Internet mit der Grenze des Servers: "bis 11 Mbit/s") und darunter die Stufen bis zu ihr (`Bitrate.qualityChoices`).
+     * `current` ist die geltende Wahl (`qualityMbps`: die im Player, sonst die Einstellung; ueber der Grenze gilt sie als "Automatisch"). Die Zeile
+     * der Einstellung (`settingMbps`) bleibt, auch wenn im Player etwas anderes gewaehlt ist. null, wenn der Server nicht umwandeln darf: dann gibt
+     * es nichts zu waehlen.
+     */
+    fun qualityJson(qualityMbps: Int, settingMbps: Int, serverLimit: Long?, allowTranscode: Boolean): String? {
+        if (!allowTranscode) return null
+        fun rate(n: Double) = "${mbit(n)} Mbit/s"
+        return buildJsonObject {
+            put("current", Bitrate.effectiveQuality(qualityMbps, serverLimit))
+            putJsonArray("choices") {
+                Bitrate.qualityChoices(maxOf(0, settingMbps), serverLimit).forEach { c ->
+                    addJsonObject {
+                        put("mbps", c.mbps)
+                        put("label", when (c.name) {
+                            "auto" -> UiLanguage.text("Automatisch", "Automatic")
+                            "setting" -> rate(c.mbps.toDouble())
+                            "1080high" -> UiLanguage.text("1080p hoch", "1080p high")
+                            "4k" -> "4K"
+                            else -> "${c.name}p"
+                        })
+                        put("detail", when (c.name) {
+                            // eine Grenze unter 50 kbit/s rundet sich auf 0: dann wie unter Windows ohne Angabe
+                            "auto" -> c.detailMbps?.takeIf { it > 0 }?.let { UiLanguage.text("bis ${rate(it)}", "up to ${rate(it)}") }.orEmpty()
+                            "setting" -> UiLanguage.text("Einstellung", "Setting")
+                            else -> rate(c.detailMbps ?: c.mbps.toDouble())
+                        })
+                    }
+                }
+            }
+        }.toString()
+    }
+
     /** Zeile unter dem Titel: bei Folgen "Serie · S1:E2". */
     fun subtitleLine(item: BaseItem): String = if (!item.isEpisode) "" else listOfNotNull(
         item.seriesName?.takeIf { it.isNotEmpty() },
@@ -480,20 +535,26 @@ object PlaybackPlanner {
     data class Plan(
         val item: BaseItem, val resolved: PlaybackRules.Resolved, val outlook: PlaybackRules.Outlook, val audio: MediaStream?, val subtitle: MediaStream?,
         val startMs: Long, val bitrate: Bitrate.Plan, val home: Boolean, val forced: Boolean, val allowTranscode: Boolean, val limits: PlaybackRules.Limits?,
+        /** Die Wahl der Qualitaet, mit der geplant wurde (Mbit/s, 0 = Automatisch): die Einstellung oder die aus dem Menue des Players. */
+        val qualityMbps: Int = 0,
     ) {
         val hls: Boolean get() = resolved.hls
         val method: String get() = outlook.kind.method
     }
 
     /**
-     * Fragt den Server und baut den Plan. Eintrag und Netz (Heimnetz, Grenze des Servers) zugleich; "Automatisch" ueber das Internet misst die
-     * Bandbreite (`measure`, hoechstens kurz). Die Spuren werden schon fuer die Anfrage gewaehlt: beim Umwandeln steckt nur die angefragte im Strom.
+     * Fragt den Server und baut den Plan. Eintrag und Netz (Heimnetz, Grenze des Servers) zugleich; die App misst die Leitung nicht selbst
+     * ("Automatisch" ist ueber das Internet die Grenze des Servers, Apple-App 122.1). `quality`: die Wahl im Menue des Players fuer diese Wiedergabe
+     * (Mbit/s, 0 = Automatisch), null: die Einstellung. `known`: der Eintrag, wenn er schon mit seinen Mediendateien vorliegt (Start einer Serie,
+     * Apple-App 122.2), sonst wird er geholt. Die Spuren werden schon fuer die Anfrage gewaehlt: beim Umwandeln steckt nur die angefragte im Strom.
      */
     suspend fun plan(
         client: JellyfinClient, request: Request, prefs: AppPrefs, device: Device, lang: String,
-        network: suspend () -> Bitrate.Network?, measure: suspend () -> Double?, forceTranscode: Boolean = false, log: (String) -> Unit = {},
+        network: suspend () -> Bitrate.Network?, forceTranscode: Boolean = false, log: (String) -> Unit = {},
+        quality: Int? = null, known: BaseItem? = null,
     ): Plan = coroutineScope {
-        val itemTask = async { client.getItem(request.itemId) }
+        val ready = known?.takeIf { it.id == request.itemId && !it.mediaSources.isNullOrEmpty() }
+        val itemTask = async { ready ?: client.getItem(request.itemId) }
         val netTask = async { try { network() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
         val item = itemTask.await()
         val net = netTask.await()
@@ -504,10 +565,9 @@ object PlaybackPlanner {
         val pre = Media.pickStreams(chosen, prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, device.outputChannels))
         val audioIndex = request.audioIndex ?: pre.audioIndex
         val subtitleIndex = request.subtitleIndex ?: pre.subtitleIndex
-        val quality = maxOf(0, prefs.maxBitrateMbps).toDouble()
+        val wish = maxOf(0, quality ?: prefs.maxBitrateMbps)
         val allow = prefs.allowTranscode
-        val measured = if (Bitrate.needsMeasurement(quality, allow, net)) measure() else null
-        val bitrate = Bitrate.planBitrate(quality, allow, net, measured, chosen.bitrate?.toLong())
+        val bitrate = Bitrate.planBitrate(wish.toDouble(), allow, net, chosen.bitrate?.toLong())
         val channels = Bitrate.outputChannelLimit(device.outputChannels)
         suspend fun ask(limits: PlaybackRules.Limits?) = client.getPlaybackInfo(
             item.id, DeviceProfile.build(bitrate.ceiling, channels, device.caps, Bitrate.UNLIMITED_FLOOR, forceTranscode, limits?.height, limits?.framerate),
@@ -532,13 +592,13 @@ object PlaybackPlanner {
         val startMs = request.startMs ?: if (request.resume) (item.userData?.playbackPositionTicks ?: 0L) / 10_000 else 0L
         val home = net?.home ?: false
         log(
-            "Plan: ${if (net == null) "Netz unbekannt" else if (home) "Heimnetz" else "extern"}, Datei ${(chosen.bitrate ?: 0) / 1000} kbit/s, Wahl ${prefs.maxBitrateMbps} Mbit/s" +
-                (measured?.let { ", gemessen ${"%.1f".format(java.util.Locale.ROOT, it)} Mbit/s" } ?: "") +
+            "Plan: ${if (net == null) "Netz unbekannt" else if (home) "Heimnetz" else "extern"}, Datei ${(chosen.bitrate ?: 0) / 1000} kbit/s, Wahl $wish Mbit/s" +
+                (if (quality != null) " (im Player)" else "") +
                 ", Grenze des Servers ${bitrate.serverLimit?.let { "${it / 1000} kbit/s" } ?: "keine"}, angefragt ${bitrate.ceiling / 1000} kbit/s, $channels Kanäle" +
                 (limits?.let { l -> ", Grenzen ${l.height?.let { "${it}p" } ?: ""}${l.framerate?.let { " ${it} fps" } ?: ""}" } ?: "") +
                 ", ${outlook.label}" + (if (forceTranscode) ", Rückfall" else ""),
         )
-        Plan(item, resolved, outlook, audio, subtitle, maxOf(0L, startMs), bitrate, home, forceTranscode, allow, limits)
+        Plan(item, resolved, outlook, audio, subtitle, maxOf(0L, startMs), bitrate, home, forceTranscode, allow, limits, wish)
     }
 
     /** Abschnitte des Servers (Intro, Abspann, Rueckblick, Vorschau); welche wirken, entscheiden im Player die Einstellungen. */

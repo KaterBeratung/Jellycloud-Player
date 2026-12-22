@@ -32,8 +32,11 @@ object SeasonChoice {
         return Target(list?.firstOrNull(), false)
     }
 
-    suspend fun seriesTarget(client: JellyfinClient, seriesId: String): Target =
-        seriesTarget({ client.getNextUp(1, seriesId) }, { client.getSeasons(seriesId) }, { client.getEpisodes(seriesId, it) })
+    /** `full`: die Folge kommt mit ihren Mediendateien (Apple-App 122.2): "Abspielen" plant damit ohne eine zweite Anfrage nach dem Eintrag. */
+    suspend fun seriesTarget(client: JellyfinClient, seriesId: String, full: Boolean = false): Target = seriesTarget(
+        { client.getNextUp(1, seriesId, full) }, { client.getSeasons(seriesId) },
+        { if (full) client.getEpisodes(seriesId, it, limit = 1, full = true) else client.getEpisodes(seriesId, it) },
+    )
 }
 
 object DetailFacts {

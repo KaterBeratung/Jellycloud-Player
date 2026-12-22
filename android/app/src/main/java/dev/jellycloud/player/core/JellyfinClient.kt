@@ -241,9 +241,10 @@ class JellyfinClient(
         mapOf("userId" to userId, "limit" to "$limit", "mediaTypes" to "Video", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1")),
         ItemsResponse.serializer()).items
 
-    suspend fun getNextUp(limit: Int = 16, seriesId: String? = null): List<BaseItem> = get("/Shows/NextUp", ItemsResponse.serializer(), mapOf(
-        "userId" to userId, "limit" to "$limit", "seriesId" to seriesId, "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1",
-        "disableFirstEpisode" to "false",
+    /** `full`: mit allem, was die Wiedergabe braucht (Mediendateien und Spuren wie `getItem`): die Folge startet ohne zweite Anfrage. */
+    suspend fun getNextUp(limit: Int = 16, seriesId: String? = null, full: Boolean = false): List<BaseItem> = get("/Shows/NextUp", ItemsResponse.serializer(), mapOf(
+        "userId" to userId, "limit" to "$limit", "seriesId" to seriesId, "fields" to if (full) DETAIL_FIELDS else LIST_FIELDS,
+        "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to if (full) "3" else "1", "disableFirstEpisode" to "false",
     )).items
 
     /** Neuzugaenge einer Bibliothek (mit Logo fuer das Banner). /Items/Latest liefert ein nacktes Array, aeltere Server { Items }. */
@@ -262,8 +263,12 @@ class JellyfinClient(
     suspend fun getSeasons(seriesId: String): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Seasons", ItemsResponse.serializer(), mapOf("userId" to userId, "fields" to LIST_FIELDS, "enableUserData" to "true")).items
 
-    suspend fun getEpisodes(seriesId: String, seasonId: String?): List<BaseItem> = get("/Shows/${checkId(seriesId)}/Episodes", ItemsResponse.serializer(),
-        mapOf("userId" to userId, "seasonId" to seasonId, "fields" to LIST_FIELDS, "enableUserData" to "true")).items
+    /** `limit`: nur die ersten Folgen; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage). */
+    suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false): List<BaseItem> =
+        get("/Shows/${checkId(seriesId)}/Episodes", ItemsResponse.serializer(), mapOf(
+            "userId" to userId, "seasonId" to seasonId, "fields" to if (full) DETAIL_FIELDS else LIST_FIELDS, "enableUserData" to "true",
+            "limit" to limit?.toString(),
+        )).items
 
     suspend fun getGenres(parentId: String?, includeItemTypes: String?): List<String> =
         get("/Genres", ItemsResponse.serializer(), mapOf("userId" to userId, "parentId" to parentId, "includeItemTypes" to includeItemTypes, "sortBy" to "SortName"))
@@ -457,22 +462,6 @@ class JellyfinClient(
         return try {
             call.await().use { r -> r.isSuccessful && decode(withContext(Dispatchers.IO) { r.body?.string() }, PublicInfo.serializer()).id == id }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
-    }
-
-    /** Bandbreite zum Server (GET /Playback/BitrateTest): Mbit/s, null ohne brauchbare Antwort. */
-    suspend fun bitrateTest(bytes: Int, timeoutMs: Long = 12_000): Double? {
-        val req = Request.Builder().url(url("/Playback/BitrateTest", mapOf("Size" to "$bytes"))).header("Authorization", authHeader).build()
-        val call = http.newCall(req)
-        call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
-        return try {
-            val start = System.nanoTime()
-            call.await().use { r ->
-                if (!r.isSuccessful) return null
-                val size = withContext(Dispatchers.IO) { r.body?.source()?.readAll(okio.blackholeSink()) ?: 0L }
-                val seconds = (System.nanoTime() - start) / 1e9
-                if (size < bytes / 2 || seconds <= 0.001) null else size * 8 / seconds / 1_000_000
-            }
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     }
 
     /**

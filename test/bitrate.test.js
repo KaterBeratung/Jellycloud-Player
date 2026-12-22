@@ -12,33 +12,29 @@ const { buildDeviceProfile } = require('../src/main/profile');
 
 const MBIT = 1_000_000;
 
-/** Die Obergrenze, wie Player und Detailseite sie bilden: Wahl (bei "Automatisch" aus der Messung), dann die Grenze des Servers. */
-const ceiling = ({ quality, measured = null, serverLimit = null, sourceMbps = 80 }) =>
-  B.bitrateCeiling({ chosenMbps: B.effectiveQuality(quality, measured).mbps, serverLimit, sourceBitrate: sourceMbps == null ? null : sourceMbps * MBIT });
+/** Die Obergrenze, wie Player und Detailseite sie bilden: die Wahl (0 = Automatisch), dann die Grenze des Servers. */
+const ceiling = ({ quality, serverLimit = null, sourceMbps = 80 }) =>
+  B.bitrateCeiling({ chosenMbps: quality, serverLimit, sourceBitrate: sourceMbps == null ? null : sourceMbps * MBIT });
 
 // ---------- Extern: die Grenze des Servers hat Vorrang ----------
 
 test('1 Extern, Grenze des Servers 15 Mbit/s (Tabelle des Nutzers)', () => {
-  for (const [quality, measured, expected] of [
-    [0, 100, 15], // Automatisch, Leitung 100 gemessen (75 abgeleitet)
-    [0, null, 15], // Automatisch ohne Messung, Original 80
-    [40, null, 15],
-    [20, null, 15],
-    [15, null, 15],
-    [8, null, 8],
-    [2, null, 2],
-    [0, 10, 7] // Automatisch, Leitung 10 (75 %: 7): die langsamere Leitung gilt
+  for (const [quality, expected] of [
+    [0, 15], // Automatisch: genau die Grenze (Original 80)
+    [40, 15],
+    [20, 15],
+    [15, 15],
+    [8, 8],
+    [2, 2]
   ]) {
-    assert.equal(ceiling({ quality, measured, serverLimit: 15 * MBIT }), expected * MBIT, `Wahl ${quality}, gemessen ${measured}`);
+    assert.equal(ceiling({ quality, serverLimit: 15 * MBIT }), expected * MBIT, `Wahl ${quality}`);
   }
 });
 
 test('2 Extern: keine Wahl der App fuehrt ueber die Grenze des Servers', () => {
   for (const quality of [0, 1, 2, 4, 5, 8, 10, 20, 40, 120, 400, 2000]) {
     for (const limit of [1_500_000, 11_500_000, 15_000_000, 100_000_000]) {
-      for (const measured of [null, 3, 50, 900]) {
-        for (const sourceMbps of [null, 4, 80, 600]) assert.ok(ceiling({ quality, measured, serverLimit: limit, sourceMbps }) <= limit, `${quality}/${limit}/${measured}/${sourceMbps}`);
-      }
+      for (const sourceMbps of [null, 4, 80, 600]) assert.ok(ceiling({ quality, serverLimit: limit, sourceMbps }) <= limit, `${quality}/${limit}/${sourceMbps}`);
     }
   }
 });
@@ -68,12 +64,16 @@ test('6 Heimnetz: eine von Hand gewaehlte niedrigere Stufe gilt', () => {
   for (const quality of [2, 4, 8, 20, 40]) assert.equal(ceiling({ quality }), quality * MBIT);
 });
 
-test('7 Automatisch ausserhalb: 75 % der gemessenen Bandbreite, mindestens 1, hoechstens 120 Mbit/s', () => {
-  assert.equal(B.effectiveQuality(0, 20).autoMbps, 15);
-  assert.equal(B.effectiveQuality(0, 0.4).autoMbps, 1);
-  assert.equal(B.effectiveQuality(0, null).autoMbps, null);
-  assert.equal(B.effectiveQuality(0, 900).autoMbps, 120);
-  assert.equal(B.effectiveQuality(8, 100).mbps, 8, 'eine feste Stufe bleibt, auch wenn gemessen wurde');
+test('7 Automatisch ausserhalb (Apple-App 122.1): genau die Grenze des Servers, ohne Grenze keine; eine Wahl darueber gilt als Automatisch', () => {
+  assert.equal(B.planBitrate({ quality: 0, network: { home: false, limitBps: 11 * MBIT } }).ceiling, 11 * MBIT);
+  assert.equal(B.planBitrate({ quality: 0, network: { home: false, limitBps: 0 }, sourceBitrate: 80 * MBIT }).ceiling, B.unlimitedBitrate(80 * MBIT), 'ohne Grenze auch unterwegs keine');
+  assert.equal(B.effectiveQuality(40, 15 * MBIT), 0, 'ueber der Grenze: Automatisch');
+  assert.equal(B.effectiveQuality(12, 11_500_000), 0, 'auch knapp darueber');
+  assert.equal(B.effectiveQuality(15, 15 * MBIT), 15, 'genau die Grenze bleibt eine Stufe');
+  assert.equal(B.effectiveQuality(8, 15 * MBIT), 8);
+  assert.equal(B.effectiveQuality(40, null), 40, 'ohne Grenze gilt jede Wahl');
+  assert.equal(B.effectiveQuality('x', 15 * MBIT), 0);
+  assert.deepEqual([B.exceedsLimit(0, 15 * MBIT), B.exceedsLimit(16, 15 * MBIT), B.exceedsLimit(16, 0), B.exceedsLimit(16, null)], [false, true, false, false]);
 });
 
 // ---------- Heimnetz oder extern ----------
@@ -185,30 +185,32 @@ test('DNS: ein Name mit privater Adresse gilt als Heimnetz (".int", Split-DNS); 
   assert.equal(await B.hostResolvesLocal('https://kaputt.int', () => { throw new Error('x'); }), false, 'Fehler beim Aufruf');
 });
 
-test('Planung: Grenze des Servers nur extern; ohne Transcoding keine eigene Grenze; Messung nur bei Automatisch extern', () => {
+test('Planung: Grenze des Servers nur extern; ohne Transcoding keine eigene Grenze; Automatisch extern ist die Grenze', () => {
   const home = { home: true, limitBps: 0 };
   const remote = { home: false, limitBps: 15 * MBIT };
   assert.equal(B.planBitrate({ quality: 0, network: home, sourceBitrate: 80 * MBIT }).ceiling, B.unlimitedBitrate(80 * MBIT));
   assert.equal(B.planBitrate({ quality: 0, network: { home: true, limitBps: 8 * MBIT } }).ceiling, 400 * MBIT, 'im Heimnetz zaehlt keine Grenze, auch wenn eine mitkaeme');
-  assert.deepEqual(B.planBitrate({ quality: 0, network: remote, measured: 100 }), { ceiling: 15 * MBIT, chosenMbps: 75, autoMbps: 15, serverLimit: 15 * MBIT });
-  assert.deepEqual(B.planBitrate({ quality: 0, network: remote }), { ceiling: 15 * MBIT, chosenMbps: 0, autoMbps: 15, serverLimit: 15 * MBIT }, 'ohne Messung: Automatisch ist die Grenze');
-  assert.equal(B.planBitrate({ quality: 0, network: home, measured: 3 }).ceiling, 400 * MBIT, 'eine Messung zaehlt im Heimnetz nicht');
+  assert.deepEqual(B.planBitrate({ quality: 0, network: remote }), { ceiling: 15 * MBIT, chosenMbps: 0, serverLimit: 15 * MBIT }, 'Automatisch ist die Grenze');
+  assert.deepEqual(B.planBitrate({ quality: 8, network: remote }), { ceiling: 8 * MBIT, chosenMbps: 8, serverLimit: 15 * MBIT });
+  assert.equal(B.planBitrate({ quality: 0, network: home }).serverLimit, null, 'im Heimnetz gibt es keine Grenze des Servers');
   assert.equal(B.planBitrate({ quality: 8, allowTranscode: false, network: { home: false, limitBps: 0 } }).ceiling, 400 * MBIT, 'Transcoding aus: die Wahl der App gilt nicht');
   assert.equal(B.planBitrate({ quality: 8, allowTranscode: false, network: remote }).ceiling, 15 * MBIT, '...die Grenze des Servers trotzdem');
   assert.equal(B.planBitrate({ quality: 0, network: null }).ceiling, 400 * MBIT, 'unbekannt: keine eigene Grenze (der Server setzt seine fuer Entfernte selbst durch)');
-  assert.equal(B.needsMeasurement({ quality: 0, network: remote }), true);
-  for (const o of [{ quality: 8, network: remote }, { quality: 0, network: home }, { quality: 0, network: null }, { quality: 0, allowTranscode: false, network: remote }]) assert.equal(B.needsMeasurement(o), false, JSON.stringify(o));
 });
 
-test('Qualitaetsmenue des Players: Automatisch und Stufen; die Grenze des Servers beendet die Liste; eine Einstellung ausserhalb kommt dazu', () => {
+test('Qualitaetsmenue des Players: "Automatisch" nennt die Grenze des Servers, darunter nur Stufen bis zu ihr; eine Einstellung ausserhalb kommt dazu', () => {
   const names = (o) => B.qualityChoices(o).map((c) => `${c.name}:${c.mbps}`);
   assert.deepEqual(names({}), ['auto:0', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);
-  assert.deepEqual(names({ serverLimit: 15 * MBIT }), ['auto:0', 'server:15', '1080:8', '720:4', '480:2']);
-  assert.deepEqual(names({ serverLimit: 20 * MBIT }), ['auto:0', '1080high:20', '1080:8', '720:4', '480:2'], 'die Grenze ist selbst eine Stufe');
-  const frac = B.qualityChoices({ serverLimit: 11_500_000 });
-  assert.deepEqual([frac[1].mbps, frac[1].detailMbps], [12, 11.5], 'aufgerundete Stufe, genaue Angabe');
-  assert.deepEqual(names({ qualityMbps: 10 }), ['auto:0', 'setting:10', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);
-  assert.equal(B.qualityChoices({ autoMbps: 37 })[0].detailMbps, 37);
+  assert.equal(B.qualityChoices({})[0].detailMbps, null, 'ohne Grenze nennt Automatisch nichts');
+  assert.deepEqual(names({ serverLimit: 15 * MBIT }), ['auto:0', '1080:8', '720:4', '480:2'], 'keine eigene Stufe "Grenze des Servers" mehr');
+  assert.equal(B.qualityChoices({ serverLimit: 15 * MBIT })[0].detailMbps, 15, '"Automatisch · bis 15 Mbit/s"');
+  assert.deepEqual(names({ serverLimit: 20 * MBIT }), ['auto:0', '1080high:20', '1080:8', '720:4', '480:2'], 'eine Stufe genau an der Grenze bleibt');
+  assert.equal(B.qualityChoices({ serverLimit: 11_500_000 })[0].detailMbps, 11.5, 'genaue Angabe');
+  assert.deepEqual(names({ serverLimit: 7_500_000 }), ['auto:0', '720:4', '480:2'], '8 Mbit/s laege ueber 7,5');
+  assert.deepEqual(names({ settingMbps: 10 }), ['auto:0', 'setting:10', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);
+  assert.deepEqual(names({ settingMbps: 10, serverLimit: 15 * MBIT }), ['auto:0', 'setting:10', '1080:8', '720:4', '480:2']);
+  assert.deepEqual(names({ settingMbps: 40, serverLimit: 15 * MBIT }), ['auto:0', '1080:8', '720:4', '480:2'], 'eine Einstellung ueber der Grenze gilt als Automatisch');
+  assert.deepEqual(names({ settingMbps: 8 }), names({}), 'eine Einstellung, die eine Stufe ist, bekommt keine eigene Zeile');
 });
 
 test('Einstellung: Automatisch, 40, 20, 10, 5, 2; ein frueher gewaehlter Wert bleibt waehlbar', () => {
@@ -235,38 +237,7 @@ test('Token aus der Adresse: ApiKey und api_key in jeder Schreibweise, an jeder 
   assert.equal(withoutAccessToken(null), null);
 });
 
-// ---------- Messung und Zwischenspeicher ----------
-
-test('Bandbreite: erst 1 MB, zwischen 6 und 60 Mbit/s ein zweiter Test mit 3 MB (1:2), 30 min gemerkt, gleichzeitige Fragen teilen eine Messung', async () => {
-  let t = 0;
-  const calls = [];
-  const meter = B.createBandwidthMeter({ now: () => t, test: async (bytes) => (calls.push(bytes), bytes === 1_000_000 ? 30 : 60) });
-  const [a, b] = await Promise.all([meter.measure(), meter.measure()]);
-  assert.deepEqual([a, b], [30, 30]);
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(calls, [1_000_000, 3_000_000], 'eine Messung, dann die genauere');
-  assert.equal(await meter.measure(), 50, '(30 + 2 * 60) / 3');
-  t += B.BANDWIDTH_TTL_MS + 1;
-  await meter.measure();
-  assert.equal(calls.length, 4, 'nach 30 min neu');
-  const slow = B.createBandwidthMeter({ test: async () => 3 });
-  assert.equal(await slow.measure(), 3);
-  const none = B.createBandwidthMeter({ test: async () => null });
-  assert.equal(await none.measure(), null, 'Server ohne Test');
-});
-
-test('Bandbreite beim Start (quick): hoechstens die kurze Frist warten, die Messung laeuft weiter und fuellt den Speicher', { timeout: 5000 }, async () => {
-  let release;
-  const meter = B.createBandwidthMeter({ quickMs: 40, test: () => new Promise((r) => (release = r)) });
-  const t0 = Date.now();
-  assert.equal(await meter.measure({ quick: true }), null);
-  assert.ok(Date.now() - t0 < 1000);
-  release(4);
-  await new Promise((r) => setTimeout(r, 5));
-  assert.equal(meter.value, 4);
-  meter.reset();
-  assert.equal(meter.value, null, 'neuer Server: nichts Gemerktes');
-});
+// ---------- Zwischenspeicher ----------
 
 test('Merker je Netz: zehn Minuten, gleichzeitige Fragen teilen eine Pruefung, ein anderes Netz fragt neu', async () => {
   let t = 0;

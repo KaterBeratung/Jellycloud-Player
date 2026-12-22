@@ -147,12 +147,12 @@ module.exports = async (ctx) => {
     await ctx.wait(350);
   }
 
-  // Kleinstes Fenster: Kopfzeile mit Marke, Navigation, fuenf Scheiben (Administrator)
+  // Kleinstes Fenster: die gemeinsame Leiste (seit 1.2.93 ohne Marke) mit den fuenf Reitern und dem Profil (Administrator)
   ctx.win.setContentSize(920, 620);
   await ctx.wait(500);
   await ctx.run(`location.hash = '#/home'`);
   await ctx.wait(2500);
-  check('[920x620] Kopfzeile: Marke, Navigation und Werkzeuge ueberlappen nicht und passen nebeneinander', await ctx.run(`(() => { const a = document.querySelector('.navrow-start .brand').getBoundingClientRect(), b = document.querySelector('.navpill').getBoundingClientRect(), c = document.querySelector('.toolpill').getBoundingClientRect(); return a.right + 8 <= b.left && b.right + 8 <= c.left && c.right <= innerWidth - 8; })()`), await ctx.run(`JSON.stringify(['.navrow-start .brand', '.navpill', '.toolpill'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; }))`));
+  check('[920x620] Kopfzeile: Reiter und Profil ueberlappen nicht, die Leiste steht mittig und passt ins Fenster', await ctx.run(`(() => { const a = document.querySelector('.navpill .nav').getBoundingClientRect(), b = document.querySelector('.navpill').getBoundingClientRect(), c = document.querySelector('.navpill .toolpill').getBoundingClientRect(); return document.querySelectorAll('.navpill .nav-link').length === 5 && a.right <= c.left && b.left >= 8 && b.right <= innerWidth - 8 && c.right <= b.right && Math.abs(b.left + b.right - innerWidth) < 2; })()`), await ctx.run(`JSON.stringify(['.navpill .nav', '.navpill', '.navpill .toolpill'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; }))`));
   await ctx.capture(path.join(out, 'D-920x620-home-admin.png'));
 
   check('Keine Konsolenfehler oder -warnungen', errors.length === 0, errors.slice(0, 5).join(' | '));

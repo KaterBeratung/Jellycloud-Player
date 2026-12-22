@@ -16,11 +16,29 @@ import android.widget.TextView;
 import java.util.function.IntConsumer;
 
 /**
- * Auswahl im Player (Tonspur, Untertitel, Bildformat, Tempo) als Glas-Karte wie die Panels unter Windows (src/player/player.css .pop, .opt, .opt.sel):
- * Ueberschrift, Eintraege mit rundem Haken, der gewaehlte in der Akzentfarbe. Sie liegt im Fenster des Players (kein eigenes Fenster: die Systemleisten
- * bleiben weg) oben rechts unter der Kapsel; Tippen daneben oder Zurueck schliesst sie. Schon beim Schliessen nimmt sie nichts mehr an.
+ * Auswahl im Player (Tonspur, Untertitel, Qualitaet und Bildformat, Tempo) als Glas-Karte wie die Panels unter Windows (src/player/player.css .pop,
+ * .opt, .opt.sel): je Abschnitt eine Ueberschrift und Eintraege mit rundem Haken, der gewaehlte in der Akzentfarbe. Sie liegt im Fenster des Players
+ * (kein eigenes Fenster: die Systemleisten bleiben weg) oben rechts unter der Kapsel; Tippen daneben oder Zurueck schliesst sie. Schon beim
+ * Schliessen nimmt sie nichts mehr an.
  */
 final class GlassMenu extends FrameLayout {
+    /** Ein Abschnitt der Karte: Ueberschrift, Eintraege (details: zweite Zeile, null ohne), der gewaehlte (-1: keiner) und was eine Wahl tut. */
+    static final class Section {
+        final String title;
+        final String[] labels;
+        final String[] details;
+        final int checked;
+        final IntConsumer onPick;
+
+        Section(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
+            this.title = title;
+            this.labels = labels;
+            this.details = details;
+            this.checked = checked;
+            this.onPick = onPick;
+        }
+    }
+
     private final float d;
     private final LinearLayout card;
     private final LinearLayout list;
@@ -39,13 +57,17 @@ final class GlassMenu extends FrameLayout {
 
         card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Glass.surface(28 * d, d));
+        card.setBackground(Glass.panel(28 * d, d));
         card.setPadding(dp(8), dp(8), dp(8), dp(8));
         card.setClickable(true); // Tippen auf die Karte schliesst nicht
         card.setFocusable(false);
         ScrollView scroll = new ScrollView(c);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
+        // Eine Liste, die nicht ganz passt (viele Spuren; Qualitaet und Bildformat im Querformat des Handys), laeuft am Rand aus, solange dort noch
+        // etwas folgt: ohne Scrollbalken der einzige Hinweis, wenn der Rand genau zwischen zwei Eintraege faellt
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(32));
         list = new LinearLayout(c);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
@@ -63,27 +85,31 @@ final class GlassMenu extends FrameLayout {
 
     /**
      * Fuellt und zeigt die Karte in parent. top/end: Abstand vom oberen und rechten Rand (unter der Kapsel), maxHeight: Platz bis zum unteren Rand.
-     * onPick bekommt den Index; onClosed laeuft nach jedem Schliessen (auch ohne Wahl).
+     * Die Wahl bekommt der Abschnitt mit dem Index darin; closed laeuft nach jedem Schliessen (auch ohne Wahl).
      */
-    void show(ViewGroup parent, String title, String[] labels, String[] details, int checked, int accent, int top, int end, int maxHeight, IntConsumer onPick, Runnable closed) {
+    void show(ViewGroup parent, Section[] sections, int accent, int top, int end, int maxHeight, Runnable closed) {
         onClosed = closed;
         list.removeAllViews();
-        TextView h = new TextView(getContext());
-        h.setText(title.toUpperCase(java.util.Locale.ROOT));
-        h.setTextColor(0x99FFFFFF);
-        h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        h.setLetterSpacing(0.1f);
-        h.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        h.setPadding(dp(14), dp(8), dp(14), dp(8));
-        list.addView(h);
-        for (int i = 0; i < labels.length; i++) {
-            final int which = i;
-            list.addView(option(labels[i], details == null ? null : details[i], i == checked, accent, v -> {
-                if (closing) return;
-                dismiss();
-                onPick.accept(which);
-            }));
+        // Wohin Fokus und Blick beim Oeffnen gehen: der gewaehlte Eintrag des ersten Abschnitts, ohne einen sein erster
+        View first = null;
+        View chosen = null;
+        for (int s = 0; s < sections.length; s++) {
+            final Section section = sections[s];
+            list.addView(header(section.title, s > 0));
+            for (int i = 0; i < section.labels.length; i++) {
+                final int which = i;
+                View row = option(section.labels[i], section.details == null ? null : section.details[i], i == section.checked, accent, v -> {
+                    if (closing) return;
+                    dismiss();
+                    section.onPick.accept(which);
+                });
+                list.addView(row);
+                if (s == 0 && i == 0) first = row;
+                if (s == 0 && i == section.checked) chosen = row;
+            }
         }
+        final View focusRow = chosen != null ? chosen : first;
+        final View seen = chosen;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) card.getLayoutParams();
         lp.topMargin = top;
         lp.rightMargin = end;
@@ -100,10 +126,8 @@ final class GlassMenu extends FrameLayout {
         returnFocus = had != null && !isInside(had) ? had : returnFocus;
         if (getParent() == null) parent.addView(this, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // Fernbedienung: der Fokus springt in die Karte (auf den gewaehlten Eintrag); im Touch-Modus tut requestFocus nichts
-        final int focusRow = (checked >= 0 ? checked : 0) + 1;
         post(() -> {
-            View v = list.getChildAt(focusRow);
-            if (v != null && !closing) v.requestFocus();
+            if (focusRow != null && !closing) focusRow.requestFocus();
         });
         setAlpha(0f);
         card.setPivotX(lp.width);
@@ -114,13 +138,19 @@ final class GlassMenu extends FrameLayout {
         animate().alpha(1f).setDuration(180).start();
         card.animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
         // Der gewaehlte Eintrag ist zu sehen, auch in einer langen Liste
-        if (checked >= 0) {
-            final int row = checked + 1;
-            scroll.post(() -> {
-                View v = list.getChildAt(row);
-                if (v != null) scroll.scrollTo(0, Math.max(0, v.getTop() - dp(48)));
-            });
-        }
+        if (seen != null) scroll.post(() -> scroll.scrollTo(0, Math.max(0, seen.getTop() - dp(48))));
+    }
+
+    /** Ueberschrift eines Abschnitts; ab dem zweiten mit etwas Luft zum Abschnitt davor. */
+    private TextView header(String title, boolean following) {
+        TextView h = new TextView(getContext());
+        h.setText(title.toUpperCase(java.util.Locale.ROOT));
+        h.setTextColor(0x99FFFFFF);
+        h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        h.setLetterSpacing(0.1f);
+        h.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        h.setPadding(dp(14), dp(following ? 16 : 8), dp(14), dp(8));
+        return h;
     }
 
     /** Schliessen; sofort ohne weitere Eingaben, die Ansicht verschwindet nach dem Ausblenden. */

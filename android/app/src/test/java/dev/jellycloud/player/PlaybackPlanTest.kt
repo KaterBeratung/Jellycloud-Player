@@ -1,6 +1,7 @@
 package dev.jellycloud.player
 
 import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
@@ -53,8 +54,11 @@ class PlaybackPlanTest {
         return (1..n).map { JellyJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject }
     }
 
-    private fun plan(request: PlaybackPlanner.Request, force: Boolean = false, network: Bitrate.Network? = null, prefs: AppPrefs = AppPrefs()) = runBlocking {
-        PlaybackPlanner.plan(client, request, prefs, PlaybackPlanner.Device(), "de", network = { network }, measure = { null }, forceTranscode = force)
+    private fun plan(
+        request: PlaybackPlanner.Request, force: Boolean = false, network: Bitrate.Network? = null, prefs: AppPrefs = AppPrefs(),
+        quality: Int? = null, known: BaseItem? = null,
+    ) = runBlocking {
+        PlaybackPlanner.plan(client, request, prefs, PlaybackPlanner.Device(), "de", network = { network }, forceTranscode = force, quality = quality, known = known)
     }
 
     @Test fun directPlayAnDerGemerktenStelle() {
@@ -102,6 +106,48 @@ class PlaybackPlanTest {
         assertEquals(15_000_000L, p.bitrate.ceiling)
         assertFalse(p.home)
         assertEquals(15_000_000L, playbackInfoBodies(1).single()["MaxStreamingBitrate"]!!.jsonPrimitive.long)
+    }
+
+    /** Apple-App 122.1: die Wahl im Player gilt vor der Einstellung; ueber der Grenze des Servers gilt jede Wahl als "Automatisch" (genau die Grenze). */
+    @Test fun qualitaetAusDemPlayerGiltVorDerEinstellung() {
+        val remote = Bitrate.Network(home = false, limitBps = 15_000_000)
+        fun ask(prefs: AppPrefs = AppPrefs(), quality: Int? = null): PlaybackPlanner.Plan {
+            item("""[{"Id":"source1","Bitrate":52000000,"SupportsDirectPlay":true,"MediaStreams":[]}]""")
+            respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
+            return plan(PlaybackPlanner.Request(id), network = remote, prefs = prefs, quality = quality)
+        }
+        val chosen = ask(quality = 8)
+        assertEquals(8_000_000L to 8, chosen.bitrate.ceiling to chosen.qualityMbps)
+        assertEquals(8_000_000L, playbackInfoBodies(1).single()["MaxStreamingBitrate"]!!.jsonPrimitive.long)
+        // "Automatisch" im Player hebt eine niedrige Einstellung fuer diese Wiedergabe auf
+        val auto = ask(prefs = AppPrefs(maxBitrateMbps = 5), quality = 0)
+        assertEquals(15_000_000L to 0, auto.bitrate.ceiling to auto.qualityMbps)
+        // Ohne Wahl im Player gilt die Einstellung; liegt sie ueber der Grenze, bleibt es bei der Grenze
+        assertEquals(5_000_000L, ask(prefs = AppPrefs(maxBitrateMbps = 5)).bitrate.ceiling)
+        val above = ask(prefs = AppPrefs(maxBitrateMbps = 40))
+        assertEquals(15_000_000L to 40, above.bitrate.ceiling to above.qualityMbps)
+        assertEquals(15_000_000L, above.bitrate.serverLimit)
+    }
+
+    /** Apple-App 122.2: liegt der Eintrag schon mit seinen Mediendateien vor (Start einer Serie), fragt der Plan nicht noch einmal nach ihm. */
+    @Test fun bekannterEintragOhneZweiteAnfrage() {
+        val known = JellyJson.decodeFromString(BaseItem.serializer(),
+            """{"Id":"$id","Name":"Folge","Type":"Episode","UserData":{"PlaybackPositionTicks":90000000},"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}""")
+        val info = """{"PlaySessionId":"p9","MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]}"""
+        respond(info)
+        val p = plan(PlaybackPlanner.Request(id), known = known)
+        assertEquals(1, server.requestCount)
+        assertTrue(server.takeRequest().path.orEmpty().contains("/PlaybackInfo"))
+        assertEquals("p9" to 9_000L, p.resolved.playSessionId to p.startMs)
+        // Ohne Mediendateien oder fuer einen anderen Eintrag wird er wie immer geholt
+        for (other in listOf(known.copy(mediaSources = emptyList()), known.copy(id = "fedcba9876543210fedcba9876543210"))) {
+            val before = server.requestCount
+            item("""[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]""")
+            respond(info)
+            plan(PlaybackPlanner.Request(id), known = other)
+            assertEquals(before + 2, server.requestCount)
+            playbackInfoBodies(1)
+        }
     }
 
     @Test fun neukodierenWegenDerDatenrateFragtPassendeAufloesung() {

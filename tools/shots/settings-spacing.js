@@ -71,7 +71,10 @@ module.exports = async (ctx) => {
       }
       // Zeilen der Gruppe
       if (group) {
-        const gr = group.getBoundingClientRect();
+        // Innenkante der Gruppe: ihr Rand zaehlt nicht zum Zeilenabstand (je nach Skalierung des Bildschirms 1, 0,8 oder 0,67 px breit)
+        const outer = group.getBoundingClientRect();
+        const gcs = getComputedStyle(group);
+        const gr = { left: outer.left + parseFloat(gcs.borderLeftWidth), right: outer.right - parseFloat(gcs.borderRightWidth) };
         const rows = [...group.children].filter(vis);
         for (const row of rows) {
           const cs = getComputedStyle(row);
@@ -87,14 +90,14 @@ module.exports = async (ctx) => {
           const ctl = row.querySelector(':scope > .setting-control');
           if (text && vis(text)) {
             const tl = r2(text.getBoundingClientRect().left - gr.left);
-            if (tl !== 22.5 && tl !== 22) issues.push({ what: 'Text-Kante', name, label, left: tl });
+            if (tl !== 22) issues.push({ what: 'Text-Kante', name, label, left: tl });
           }
           if (ctl && vis(ctl) && ctl.getBoundingClientRect().width > 0 && !row.classList.contains('wide')) {
             const cr = ctl.getBoundingClientRect();
             const right = r2(gr.right - cr.right);
             // Bedienelement nicht umgebrochen: rechts buendig und mittig zur Zeile
             const wrapped = text && cr.top >= text.getBoundingClientRect().bottom - 1;
-            if (!wrapped && right !== 22.5 && right !== 22) issues.push({ what: 'Bedienelement rechts', name, label, right });
+            if (!wrapped && right !== 22) issues.push({ what: 'Bedienelement rechts', name, label, right });
             if (!wrapped && text) {
               const tr = text.getBoundingClientRect();
               const d = r2((cr.top + cr.bottom) / 2 - (tr.top + tr.bottom) / 2);
@@ -108,7 +111,7 @@ module.exports = async (ctx) => {
           }
           if (row.classList.contains('wide') && ctl) {
             const cl = r2(ctl.getBoundingClientRect().left - gr.left);
-            if (cl !== 22 && cl !== 22.5) issues.push({ what: 'Breite Zeile: Inhalt links', name, label, left: cl });
+            if (cl !== 22) issues.push({ what: 'Breite Zeile: Inhalt links', name, label, left: cl });
           }
         }
       }

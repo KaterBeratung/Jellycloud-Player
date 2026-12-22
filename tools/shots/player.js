@@ -57,13 +57,15 @@ module.exports = async (ctx) => {
   // ---------- Film ----------
   // Sprach-Einstellungen: Deutsch bevorzugen, volle deutsche Untertitel. Der Server schlaegt Englisch ohne Untertitel vor.
   ctx.config.updateSettings({ player: { audioLanguage: 'de', subtitleMode: 'always', subtitleLanguage: 'de' } });
+  // tools\test-shots.ps1 startet das Programm mit verstecktem Fenster (-WindowStyle Hidden): geprueft wird, dass die Wiedergabe daran nichts aendert
+  const shown = ctx.win.isVisible();
   await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: true })`);
   check('Wiedergabe gestartet', await waitFor(() => player.state.phase === 'playing'), `phase=${player.state.phase}`);
   check('Sprach-Einstellung: deutsche Tonspur gewaehlt (Server schlaegt Englisch vor)', player.cur?.audioIdx === 2 && player.mpv.prop('aid') === 2, `Index=${player.cur?.audioIdx} aid=${player.mpv.prop('aid')}`);
   check('Sprach-Einstellung: deutscher Untertitel gewaehlt (Modus "Immer")', player.cur?.subIdx === 4 && player.mpv.prop('sid') === 2, `Index=${player.cur?.subIdx} sid=${player.mpv.prop('sid')}`);
   const { BrowserWindow } = require('electron');
   check('Wiedergabe im selben Fenster: Host ist das Hauptfenster, kein zusaetzliches Fenster', player.host === ctx.win && player.ownsHost === false && BrowserWindow.getAllWindows().length === 2, `Fenster=${BrowserWindow.getAllWindows().length}`);
-  check('Hauptfenster bleibt sichtbar', ctx.win.isVisible());
+  check('Hauptfenster bleibt, wie es war (sichtbar bzw. im Testlauf versteckt)', ctx.win.isVisible() === shown, `vorher ${shown}, jetzt ${ctx.win.isVisible()}`);
   check('Methode Direct Play', player.state.method === 'DirectPlay', player.state.method);
   const expectedStart = 0.37 * (movie.RunTimeTicks / 1e7) - 5;
   check('Fortsetzen an gemerkter Position (minus Ruecksprung)', Math.abs(player.state.position - expectedStart) < 8, `${player.state.position?.toFixed(1)} s ~ ${expectedStart.toFixed(1)} s`);
@@ -150,7 +152,7 @@ module.exports = async (ctx) => {
 
   await ev(`window.player.send({ type: 'close' })`);
   check('Schliessen beendet die Wiedergabe', await waitFor(() => !player.mpv && !player.host), '');
-  check('Hauptfenster bleibt bestehen, Overlay ist weg', ctx.win.isVisible() && !ctx.win.isDestroyed() && BrowserWindow.getAllWindows().length === 1, `Fenster=${BrowserWindow.getAllWindows().length}`);
+  check('Hauptfenster bleibt bestehen, Overlay ist weg', !ctx.win.isDestroyed() && ctx.win.isVisible() === shown && BrowserWindow.getAllWindows().length === 1, `Fenster=${BrowserWindow.getAllWindows().length}, sichtbar ${!ctx.win.isDestroyed() && ctx.win.isVisible()} (vorher ${shown})`);
 
   // Die Stopped-Meldung geht im Hintergrund raus (Schliessen wartet nicht auf den Server): kurz auf ihr Eintreffen warten
   await waitFor(() => state.log.some((l) => l.at === '/Sessions/Playing/Stopped' && l.ItemId === movie.Id), 4000);

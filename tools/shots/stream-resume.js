@@ -78,10 +78,10 @@ module.exports = async (ctx) => {
   check('Ende kurz vor Schluss (Abspann): wie bisher das Ende, kein Neuladen', closed && logAt('PlaybackInfo').length === 1 && !!endStop, JSON.stringify({ infos: logAt('PlaybackInfo').length, stop: endStop?.PositionTicks }));
   delete player.fake.env.FAKE_EOF_ONCE_AT;
 
-  // ---------- Einstellungen > Info: Protokoll zeigen ----------
+  // ---------- Einstellungen > Info: Protokolle zeigen (Wiedergabe und Verbindung) ----------
   await ctx.run(`location.hash = '#/settings/about'`);
   await ctx.wait(1200);
-  check('Einstellungen > Info: "Protokoll zeigen"', await ctx.run(`[...document.querySelectorAll('.settings-panel .link-btn')].some((b) => b.textContent === 'Protokoll zeigen')`));
+  check('Einstellungen > Info: "Protokolle zeigen"', await ctx.run(`[...document.querySelectorAll('.settings-panel .link-btn')].some((b) => b.textContent === 'Protokolle zeigen')`));
 
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);
   server.close();

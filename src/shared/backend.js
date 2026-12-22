@@ -130,7 +130,6 @@
     let limitsNet = ''; // Netz, in dem `limits` entstand
     let lastLimit = null; // zuletzt gelesene Grenze des Servers (bit/s, null = keine): gilt weiter, wenn das Lesen scheitert
     const homeProbe = Bitrate.createNetworkMemo(); // antwortet die Heimadresse des Servers? je Netz zehn Minuten
-    const bandwidth = Bitrate.createBandwidthMeter({ test: (bytes, ms) => (client ? client.bitrateTest(bytes, ms) : Promise.resolve(null)) });
     let check = null; // laufende Verbindungspruefung { client, run }: ein zweiter Anlass waehrenddessen bekommt dieselbe (keine Doppelanfragen)
     const callable = new Set(CALLABLE_METHODS);
     const rankings = Rankings.createStore(); // Top 10: Rangfolge je Server, Profil, Seerr und Zeitraum fuer 30 min (src/shared/rankings.js)
@@ -489,13 +488,6 @@
       limitsRun = null;
       lastLimit = null;
       homeProbe.reset();
-      bandwidth.reset();
-    }
-
-    /** Bandbreite zum Server in Mbit/s fuer "Automatisch" ausserhalb des Heimnetzes (30 min gemerkt); quick: hoechstens 4 s warten. null: nicht messbar. */
-    function measureBandwidth({ quick = false } = {}) {
-      if (!client) return Promise.resolve(null);
-      return bandwidth.measure({ quick: !!quick });
     }
 
     // ---------- Server und Konto ----------
@@ -636,7 +628,6 @@
       activateServer,
       refreshLimits,
       resetLimits,
-      measureBandwidth,
       publicState,
 
       probeServer: probe,

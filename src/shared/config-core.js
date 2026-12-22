@@ -108,7 +108,7 @@ const DEFAULT_SETTINGS = {
     // die App waehrend der Wiedergabe trotzdem an (sonst koennte kein anderes Geraet uebernehmen)
     showHandoff: true,
     // Netzwerk
-    // Bitratengrenze (Plan P21, src/shared/bitrate.js): 0 = Automatisch (im Heimnetz ohne Grenze, ueber das Internet nach der gemessenen Bandbreite),
+    // Bitratengrenze (Plan P21, src/shared/bitrate.js): 0 = Automatisch (keine eigene Grenze: im Heimnetz keine, ueber das Internet die des Servers),
     // sonst Mbit/s; ueber das Internet gilt die Grenze des Servers immer zuerst
     maxBitrateMbps: 0,
     allowTranscode: true, // false: nur Direct Play / Direct Stream

@@ -164,11 +164,17 @@ public class PlayerActivity extends AppCompatActivity {
     private SkipRules skip = new SkipRules();
     private JSONObject next;
     private JSONObject tracks;
+    /** Direct Play: die Nummern der Spuren der Datei bei Jellyfin (FileTracks); null bei HLS und in der Capacitor-App. */
+    private FileTracks fileMap;
+    /** Direct Play: die Spuren des Plans sind noch genau zu waehlen, sobald Media3 die Spuren der Datei kennt (selectPlannedTracks). */
+    private boolean plannedPending;
     /** Film aus mehreren Dateien (Apple-App 112.35): alle Teile ({ id, label, detail, current }) und der Teil, der am Ende von selbst folgt; sonst null. */
     private JSONArray parts;
     private String nextPart;
     /** Mehrere Fassungen (Apple-App 112.37): { current, list: [{ id, name, detail }] }; sonst null. */
     private JSONObject versions;
+    /** Qualitaetsstufen dieser Wiedergabe (Apple-App 122.1): { current, choices: [{ mbps, label, detail }] }; null, wenn es nichts zu waehlen gibt. */
+    private JSONObject quality;
     private long lastPos;
     private long lastDur;
     private boolean ended;
@@ -333,10 +339,13 @@ public class PlayerActivity extends AppCompatActivity {
         prefs = SkipRules.Prefs.fromJson(b.getString("skip"));
         next = parseObject(b.getString("next"));
         tracks = parseObject(b.getString("tracks"));
+        fileMap = tracks == null ? FileTracks.fromJson(b.getString("fileTracks")) : null;
+        plannedPending = fileMap != null;
         parts = parseArray(b.getString("parts"));
         String np = b.getString("nextPart");
         nextPart = np == null || np.isEmpty() ? null : np;
         versions = parseObject(b.getString("versions"));
+        quality = parseObject(b.getString("quality"));
         ended = false;
         reportedStart = false;
         errorText = null;
@@ -389,8 +398,9 @@ public class PlayerActivity extends AppCompatActivity {
         hideSkip();
         player.setPlaybackSpeed(speed);
         player.prepare();
-        // Kam der Plan, waehrend der Player im Hintergrund war (Home-Taste beim Laden), bleibt er angehalten wie nach onStop
-        if (leftAt < 0) player.play();
+        // Derselbe Eintrag neu geladen (andere Spur, Qualitaet, Fassung): wer angehalten hatte, bleibt angehalten (wie unter Windows), sonst laeuft es
+        // von selbst weiter. Kam der Plan, waehrend der Player im Hintergrund war (Home-Taste beim Laden), bleibt er angehalten wie nach onStop
+        if (leftAt < 0 && !sameItem) player.play();
         controls.setActive(true);
         controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
         layoutPicture();
@@ -468,7 +478,9 @@ public class PlayerActivity extends AppCompatActivity {
 
         @Override
         public void onTracksChanged(Tracks t) {
-            if (!loading && !finishing) updateTrackButtons();
+            if (loading || finishing) return;
+            selectPlannedTracks();
+            updateTrackButtons();
         }
 
         @Override
@@ -681,6 +693,16 @@ public class PlayerActivity extends AppCompatActivity {
         if (h == null || !h.requestItem(kind, id, lastPos)) close();
     }
 
+    /**
+     * Wie requestPlan, fuer eine andere Qualitaet (Obergrenze in Mbit/s, 0 = Automatisch): dieselbe Stelle und dieselben Spuren (bei Direct Play die
+     * Wahl im Menue, noteStream), das letzte Bild bleibt stehen.
+     */
+    private void requestQuality(int mbps) {
+        if (!endHere("quality")) return;
+        PlayerHost h = host;
+        if (h == null || !h.requestQuality(mbps, lastPos, audioIndex, subtitleIndex)) close();
+    }
+
     /** Beendet diese Wiedergabe fuer einen neuen Plan; false, wenn gerade keiner angenommen wird (laedt schon, schliesst). */
     private boolean endHere(String kind) {
         if (finishing || loading || player == null) return false;
@@ -694,7 +716,7 @@ public class PlayerActivity extends AppCompatActivity {
         hideSkip();
         hideNotice();
         controls.setActive(false);
-        boolean sameItem = "switch".equals(kind) || "transcode".equals(kind) || "version".equals(kind);
+        boolean sameItem = "switch".equals(kind) || "transcode".equals(kind) || "version".equals(kind) || "quality".equals(kind);
         playerView.setKeepContentOnPlayerReset(sameItem);
         player.stop();
         if (!sameItem) player.clearMediaItems();
@@ -753,9 +775,32 @@ public class PlayerActivity extends AppCompatActivity {
         if (countdownOn) upnext.place(mini, UpNextView.miniPicture(w, h, 16f / 9f), w);
     }
 
-    // ---------- Auswahl: Bildformat und Spuren (HLS) ----------
+    // ---------- Auswahl: Qualitaet und Bildformat, Spuren (HLS) ----------
 
-    private void chooseFormat() {
+    /**
+     * Menue "Qualitaet & Bildformat" (Apple-App: PlayerPictureMenu; unter Windows buildQualityPopup in src/player/player.js): oben die Qualitaet, wenn
+     * die Huelle Stufen mitgibt (der Server darf umwandeln), darunter das Bildformat.
+     */
+    private void choosePicture() {
+        List<GlassMenu.Section> sections = new ArrayList<>();
+        JSONArray choices = quality == null ? null : quality.optJSONArray("choices");
+        if (choices != null && choices.length() > 0) {
+            int current = quality.optInt("current", 0);
+            String[] names = new String[choices.length()];
+            String[] details = new String[choices.length()];
+            int[] mbps = new int[choices.length()];
+            int chosen = -1;
+            for (int i = 0; i < choices.length(); i++) {
+                JSONObject c = choices.optJSONObject(i);
+                names[i] = c == null ? "" : c.optString("label", "");
+                details[i] = c == null ? "" : c.optString("detail", "");
+                mbps[i] = c == null ? -1 : c.optInt("mbps", -1);
+                if (mbps[i] == current) chosen = i;
+            }
+            sections.add(section(texts.quality, names, details, chosen, which -> {
+                if (mbps[which] >= 0 && mbps[which] != current) requestQuality(mbps[which]);
+            }));
+        }
         String[] keys = { "auto", "fit", "fill", "stretch" };
         String[] labels = new String[keys.length];
         int checked = 0;
@@ -763,10 +808,11 @@ public class PlayerActivity extends AppCompatActivity {
             labels[i] = i == 0 ? texts.autoShows(shownFormat("auto")) : texts.formatName(keys[i]);
             if (keys[i].equals(format)) checked = i;
         }
-        showChoice(texts.format, labels, null, checked, which -> {
+        sections.add(section(texts.format, labels, null, checked, which -> {
             format = keys[which];
             layoutPicture();
-        });
+        }));
+        showMenu(sections.toArray(new GlassMenu.Section[0]));
     }
 
     private static final float[] SPEEDS = { 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f };
@@ -787,14 +833,16 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    /** Ton- bzw. Untertitelspuren der Datei (Direct Play), wie Media3 sie kennt: Gruppe und Spur darin. */
+    /** Ton- bzw. Untertitelspur der Datei (Direct Play), wie Media3 sie kennt: Gruppe und Spur darin, dazu ihre Nummer bei Jellyfin (FileTracks). */
     private static final class FileTrack {
         final Tracks.Group group;
         final int index;
+        int streamIndex;
 
-        FileTrack(Tracks.Group group, int index) {
+        FileTrack(Tracks.Group group, int index, int streamIndex) {
             this.group = group;
             this.index = index;
+            this.streamIndex = streamIndex;
         }
 
         Format format() {
@@ -806,14 +854,61 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * Die Spuren dieser Art, die das Geraet abspielt, in der Reihenfolge der Datei. Ihre Nummer bei Jellyfin: ein Untertitel aus einer Datei neben dem
+     * Video traegt sie in seiner Kennung, eine Spur der Datei hat sie nach ihrer Stelle (gezaehlt mit denen, die das Geraet nicht abspielt).
+     */
     private List<FileTrack> fileTracks(int type) {
         List<FileTrack> out = new ArrayList<>();
         if (player == null) return out;
+        List<FileTrack> inFile = new ArrayList<>();
         for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
             if (g.getType() != type) continue;
-            for (int i = 0; i < g.length; i++) if (g.isTrackSupported(i)) out.add(new FileTrack(g, i));
+            for (int i = 0; i < g.length; i++) {
+                FileTrack t = new FileTrack(g, i, FileTracks.externalIndex(g.getTrackFormat(i).id));
+                if (t.streamIndex == FileTracks.UNKNOWN) inFile.add(t);
+                if (g.isTrackSupported(i)) out.add(t);
+            }
+        }
+        if (fileMap != null) {
+            for (int n = 0; n < inFile.size(); n++) inFile.get(n).streamIndex = fileMap.streamIndex(type == C.TRACK_TYPE_AUDIO, n, inFile.size());
         }
         return out;
+    }
+
+    /**
+     * Direct Play: die Spuren des Plans genau waehlen, sobald Media3 die Spuren der Datei kennt. Bis dahin (und ohne sichere Zuordnung) gilt die Wahl
+     * nach der Sprache aus load(): sie trifft bei zwei Spuren einer Sprache (Untertitel "erzwungen" und voll, zwei Tonformate) nicht sicher die des
+     * Plans. Nach einem neuen Plan fuer denselben Eintrag (andere Qualitaet) laeuft so genau die Spur weiter, die im Menue gewaehlt war.
+     */
+    private void selectPlannedTracks() {
+        if (!plannedPending || player == null || player.getCurrentTracks().isEmpty()) return;
+        plannedPending = false;
+        FileTrack audio = plannedTrack(C.TRACK_TYPE_AUDIO, audioIndex);
+        FileTrack text = plannedTrack(C.TRACK_TYPE_TEXT, subtitleIndex);
+        if (audio == null && text == null) return;
+        TrackSelectionParameters.Builder p = player.getTrackSelectionParameters().buildUpon();
+        if (audio != null) p.setOverrideForType(new TrackSelectionOverride(audio.group.getMediaTrackGroup(), audio.index));
+        if (text != null) p.setOverrideForType(new TrackSelectionOverride(text.group.getMediaTrackGroup(), text.index));
+        player.setTrackSelectionParameters(p.build());
+    }
+
+    /** Die Spur der Datei mit dieser Nummer bei Jellyfin, wenn sie nicht schon laeuft; sonst null. */
+    private FileTrack plannedTrack(int type, int streamIndex) {
+        if (streamIndex < 0) return null;
+        for (FileTrack t : fileTracks(type)) if (t.streamIndex == streamIndex) return t.selected() ? null : t;
+        return null;
+    }
+
+    /**
+     * Wahl im Menue der Datei (Direct Play): ihre Nummer bei Jellyfin gilt ab jetzt, fuer die Meldungen an den Server und fuer einen neuen Plan
+     * desselben Eintrags (andere Qualitaet, Rueckfall auf Transcode). -1 = Untertitel aus. Ohne sichere Zuordnung bleibt die Spur des Plans stehen.
+     */
+    private void noteStream(int type, int streamIndex) {
+        if (fileMap == null || streamIndex == FileTracks.UNKNOWN) return;
+        if (type == C.TRACK_TYPE_AUDIO) audioIndex = streamIndex;
+        else subtitleIndex = streamIndex;
+        reporter.setStreams(audioIndex, subtitleIndex);
     }
 
     /** Name einer Spur: ihr Titel, sonst die Sprache in der Sprache der App, sonst "Spur n". */
@@ -870,6 +965,7 @@ public class PlayerActivity extends AppCompatActivity {
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setOverrideForType(new TrackSelectionOverride(t.group.getMediaTrackGroup(), t.index))
                 .build());
+            noteStream(C.TRACK_TYPE_AUDIO, t.streamIndex);
         });
     }
 
@@ -889,13 +985,11 @@ public class PlayerActivity extends AppCompatActivity {
         showChoice(texts.subtitles, labels, details, checked, which -> {
             if (player == null) return;
             TrackSelectionParameters.Builder p = player.getTrackSelectionParameters().buildUpon();
-            if (which == 0) {
-                p.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
-            } else {
-                FileTrack t = list.get(which - 1);
-                p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(new TrackSelectionOverride(t.group.getMediaTrackGroup(), t.index));
-            }
+            FileTrack t = which == 0 ? null : list.get(which - 1);
+            if (t == null) p.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+            else p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(new TrackSelectionOverride(t.group.getMediaTrackGroup(), t.index));
             player.setTrackSelectionParameters(p.build());
+            noteStream(C.TRACK_TYPE_TEXT, t == null ? -1 : t.streamIndex);
         });
     }
 
@@ -989,8 +1083,20 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    /** Glas-Menue oben rechts unter der Kapsel; die Steuerung bleibt stehen, solange es offen ist. */
+    /** Glas-Menue mit einem Abschnitt. */
     private void showChoice(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
+        showMenu(section(title, labels, details, checked, onPick));
+    }
+
+    /** Ein Abschnitt des Glas-Menues; eine Wahl zaehlt nur, solange der Player weder schliesst noch laedt. */
+    private GlassMenu.Section section(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
+        return new GlassMenu.Section(title, labels, details, checked, which -> {
+            if (!finishing && !loading) onPick.accept(which);
+        });
+    }
+
+    /** Glas-Menue oben rechts unter der Kapsel; die Steuerung bleibt stehen, solange es offen ist. */
+    private void showMenu(GlassMenu.Section... sections) {
         if (finishing || loading || root.getHeight() <= 0) return;
         menu.dismissNow();
         Insets i = lastInsets;
@@ -998,9 +1104,7 @@ public class PlayerActivity extends AppCompatActivity {
         int end = Math.max(dp(12) + i.right, controls.clusterEndInset());
         int max = root.getHeight() - top - dp(16) - i.bottom;
         controls.hold(true);
-        menu.show(root, title, labels, details, checked, accent, top, end, max, which -> {
-            if (!finishing && !loading) onPick.accept(which);
-        }, () -> controls.hold(false));
+        menu.show(root, sections, accent, top, end, max, () -> controls.hold(false));
     }
 
     private void dismissDialog() {
@@ -1151,8 +1255,8 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onFormat() {
-                chooseFormat();
+            public void onPicture() {
+                choosePicture();
             }
 
             @Override
@@ -1420,6 +1524,7 @@ public class PlayerActivity extends AppCompatActivity {
                 String lang = s.optString("lang", "");
                 out.add(
                     new MediaItem.SubtitleConfiguration.Builder(Uri.parse(u))
+                        .setId(FileTracks.externalId(s.optInt("index", -1)))
                         .setMimeType(s.optString("mime", MimeTypes.APPLICATION_SUBRIP))
                         .setLanguage(lang.isEmpty() ? null : lang)
                         .setLabel(s.optString("title", "Extern"))

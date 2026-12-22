@@ -1,10 +1,8 @@
 package dev.jellycloud.player.core
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,20 +44,20 @@ class BitrateAddressTest {
 
     // ---------- Bitrate ----------
 
-    private fun ceiling(quality: Double, measured: Double? = null, serverLimit: Long? = null, sourceMbps: Long? = 80) =
-        Bitrate.bitrateCeiling(Bitrate.effectiveQuality(quality, measured).mbps, serverLimit, sourceMbps?.let { it * MBIT })
+    /** Die Obergrenze, wie Player und Detailseite sie bilden: die Wahl (0 = Automatisch), dann die Grenze des Servers. */
+    private fun ceiling(quality: Double, serverLimit: Long? = null, sourceMbps: Long? = 80) =
+        Bitrate.bitrateCeiling(quality, serverLimit, sourceMbps?.let { it * MBIT })
 
     @Test fun fall1ExternGrenze15() {
-        for ((q, measured, expected) in listOf(Triple(0.0, 100.0, 15L), Triple(0.0, null, 15L), Triple(40.0, null, 15L), Triple(20.0, null, 15L),
-            Triple(15.0, null, 15L), Triple(8.0, null, 8L), Triple(2.0, null, 2L), Triple(0.0, 10.0, 7L))) {
-            assertEquals("Wahl $q, gemessen $measured", expected * MBIT, ceiling(q, measured, 15 * MBIT))
+        // Automatisch: genau die Grenze (Original 80)
+        for ((q, expected) in listOf(0.0 to 15L, 40.0 to 15L, 20.0 to 15L, 15.0 to 15L, 8.0 to 8L, 2.0 to 2L)) {
+            assertEquals("Wahl $q", expected * MBIT, ceiling(q, 15 * MBIT))
         }
     }
 
     @Test fun fall2NieUeberDerGrenze() {
         for (q in listOf(0, 1, 2, 4, 5, 8, 10, 20, 40, 120, 400, 2000)) for (limit in listOf(1_500_000L, 11_500_000L, 15_000_000L, 100_000_000L))
-            for (m in listOf(null, 3.0, 50.0, 900.0)) for (src in listOf(null, 4L, 80L, 600L))
-                assertTrue(ceiling(q.toDouble(), m, limit, src) <= limit)
+            for (src in listOf(null, 4L, 80L, 600L)) assertTrue("$q/$limit/$src", ceiling(q.toDouble(), limit, src) <= limit)
     }
 
     @Test fun fall3bis4() {
@@ -75,11 +73,20 @@ class BitrateAddressTest {
             assertTrue(v >= (src ?: 0) * MBIT && v >= 400 * MBIT && v <= 2147483647L / 2)
         }
         for (q in listOf(2, 4, 8, 20, 40)) assertEquals(q * MBIT, ceiling(q.toDouble()))
-        assertEquals(15, Bitrate.effectiveQuality(0.0, 20.0).autoMbps)
-        assertEquals(1, Bitrate.effectiveQuality(0.0, 0.4).autoMbps)
-        assertNull(Bitrate.effectiveQuality(0.0, null).autoMbps)
-        assertEquals(120, Bitrate.effectiveQuality(0.0, 900.0).autoMbps)
-        assertEquals(8.0, Bitrate.effectiveQuality(8.0, 100.0).mbps, 0.0)
+    }
+
+    /** Apple-App 122.1: "Automatisch" ist ausserhalb genau die Grenze des Servers, ohne Grenze keine; eine Wahl darueber gilt als Automatisch. */
+    @Test fun fall7AutomatischAusserhalb() {
+        assertEquals(11 * MBIT, Bitrate.planBitrate(0.0, network = Bitrate.Network(home = false, limitBps = 11 * MBIT)).ceiling)
+        assertEquals(Bitrate.unlimitedBitrate(80 * MBIT), Bitrate.planBitrate(0.0, network = Bitrate.Network(home = false), sourceBitrate = 80 * MBIT).ceiling)
+        assertEquals(0, Bitrate.effectiveQuality(40, 15 * MBIT))
+        assertEquals(0, Bitrate.effectiveQuality(12, 11_500_000))
+        assertEquals(15, Bitrate.effectiveQuality(15, 15 * MBIT))
+        assertEquals(8, Bitrate.effectiveQuality(8, 15 * MBIT))
+        assertEquals(40, Bitrate.effectiveQuality(40, null))
+        assertEquals(0, Bitrate.effectiveQuality(-3, 15 * MBIT))
+        assertEquals(listOf(false, true, false, false),
+            listOf(Bitrate.exceedsLimit(0, 15 * MBIT), Bitrate.exceedsLimit(16, 15 * MBIT), Bitrate.exceedsLimit(16, 0), Bitrate.exceedsLimit(16, null)))
     }
 
     @Test fun fall8bis11HeimnetzOderExtern() {
@@ -157,28 +164,27 @@ class BitrateAddressTest {
         val remote = Bitrate.Network(home = false, limitBps = 15 * MBIT)
         assertEquals(Bitrate.unlimitedBitrate(80 * MBIT), Bitrate.planBitrate(0.0, network = home, sourceBitrate = 80 * MBIT).ceiling)
         assertEquals(400 * MBIT, Bitrate.planBitrate(0.0, network = Bitrate.Network(home = true, limitBps = 8 * MBIT)).ceiling)
-        assertEquals(Bitrate.Plan(15 * MBIT, 75.0, 15, 15 * MBIT), Bitrate.planBitrate(0.0, network = remote, measured = 100.0))
-        assertEquals(Bitrate.Plan(15 * MBIT, 0.0, 15, 15 * MBIT), Bitrate.planBitrate(0.0, network = remote))
-        assertEquals(400 * MBIT, Bitrate.planBitrate(0.0, network = home, measured = 3.0).ceiling)
+        assertEquals(Bitrate.Plan(15 * MBIT, 0.0, 15 * MBIT), Bitrate.planBitrate(0.0, network = remote))
+        assertEquals(Bitrate.Plan(8 * MBIT, 8.0, 15 * MBIT), Bitrate.planBitrate(8.0, network = remote))
+        assertNull(Bitrate.planBitrate(0.0, network = home).serverLimit)
         assertEquals(400 * MBIT, Bitrate.planBitrate(8.0, allowTranscode = false, network = Bitrate.Network(home = false)).ceiling)
         assertEquals(15 * MBIT, Bitrate.planBitrate(8.0, allowTranscode = false, network = remote).ceiling)
         assertEquals(400 * MBIT, Bitrate.planBitrate(0.0, network = null).ceiling)
-        assertTrue(Bitrate.needsMeasurement(0.0, network = remote))
-        assertFalse(Bitrate.needsMeasurement(8.0, network = remote))
-        assertFalse(Bitrate.needsMeasurement(0.0, network = home))
-        assertFalse(Bitrate.needsMeasurement(0.0, network = null))
-        assertFalse(Bitrate.needsMeasurement(0.0, allowTranscode = false, network = remote))
     }
 
+    /** "Automatisch" nennt die Grenze des Servers, darunter nur Stufen bis zu ihr; eine Einstellung ausserhalb der Liste kommt dazu. */
     @Test fun qualitaetsmenueUndEinstellung() {
-        fun names(q: Int = 0, auto: Int? = null, limit: Long? = null) = Bitrate.qualityChoices(q, auto, limit).map { "${it.name}:${it.mbps}" }
+        fun names(q: Int = 0, limit: Long? = null) = Bitrate.qualityChoices(q, limit).map { "${it.name}:${it.mbps}" }
         assertEquals(listOf("auto:0", "4k:40", "1080high:20", "1080:8", "720:4", "480:2"), names())
-        assertEquals(listOf("auto:0", "server:15", "1080:8", "720:4", "480:2"), names(limit = 15 * MBIT))
+        assertNull(Bitrate.qualityChoices()[0].detailMbps)
+        assertEquals(listOf("auto:0", "1080:8", "720:4", "480:2"), names(limit = 15 * MBIT))
+        assertEquals(15.0, Bitrate.qualityChoices(serverLimit = 15 * MBIT)[0].detailMbps!!, 0.0)
         assertEquals(listOf("auto:0", "1080high:20", "1080:8", "720:4", "480:2"), names(limit = 20 * MBIT))
-        val frac = Bitrate.qualityChoices(serverLimit = 11_500_000)
-        assertEquals(12 to 11.5, frac[1].mbps to frac[1].detailMbps)
+        assertEquals(11.5, Bitrate.qualityChoices(serverLimit = 11_500_000)[0].detailMbps!!, 0.0)
+        assertEquals(listOf("auto:0", "720:4", "480:2"), names(limit = 7_500_000))
         assertEquals(listOf("auto:0", "setting:10", "4k:40", "1080high:20", "1080:8", "720:4", "480:2"), names(q = 10))
-        assertEquals(37.0, Bitrate.qualityChoices(autoMbps = 37)[0].detailMbps!!, 0.0)
+        assertEquals(listOf("auto:0", "setting:10", "1080:8", "720:4", "480:2"), names(q = 10, limit = 15 * MBIT))
+        assertEquals(listOf("auto:0", "1080:8", "720:4", "480:2"), names(q = 40, limit = 15 * MBIT))
         assertEquals(listOf(0, 40, 20, 10, 5, 2), Bitrate.settingChoices(0))
         assertEquals(listOf(0, 40, 20, 10, 5, 2), Bitrate.settingChoices(20))
         assertEquals(listOf(0, 80, 40, 20, 10, 5, 2), Bitrate.settingChoices(80))
@@ -194,31 +200,6 @@ class BitrateAddressTest {
         assertNull(Bitrate.withoutAccessToken(null))
     }
 
-    @Test fun bandbreite() = runBlocking {
-        var t = 0L
-        val calls = mutableListOf<Int>()
-        // Der zweite, genauere Test braucht etwas laenger: bis dahin gilt der erste Wert
-        val meter = BandwidthMeter({ bytes, _ -> calls += bytes; if (bytes == 1_000_000) 30.0 else { delay(50); 60.0 } }, now = { t })
-        val both = listOf(async { meter.measure() }, async { meter.measure() }).awaitAll()
-        assertEquals(listOf(30.0, 30.0), both)
-        delay(100)
-        assertEquals(listOf(1_000_000, 3_000_000), calls)
-        assertEquals(50.0, meter.measure()!!, 1e-9)
-        t += Bitrate.BANDWIDTH_TTL_MS + 1
-        meter.measure()
-        delay(100)
-        assertEquals(4, calls.size)
-        assertNull(BandwidthMeter({ _, _ -> null }).measure())
-        // quick: hoechstens die kurze Frist warten, die Messung laeuft weiter
-        val release = CompletableDeferred<Double>()
-        val slow = BandwidthMeter({ _, _ -> release.await() }, quickMs = 40)
-        assertNull(slow.measure(quick = true))
-        release.complete(4.0)
-        delay(50)
-        assertEquals(4.0, slow.current!!, 0.0)
-        slow.reset()
-        assertNull(slow.current)
-    }
 
     @Test fun merkerJeNetz() = runBlocking {
         var t = 0L

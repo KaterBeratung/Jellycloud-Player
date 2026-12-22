@@ -418,6 +418,9 @@ function secondPart(parent) {
   return items.get(pid);
 }
 
+/** Nennt die Anfrage die Mediendateien in ihren Feldern (fields=...,MediaSources,...)? Dann kommen die Eintraege vollstaendig wie beim Einzelabruf. */
+const wantsSources = (q) => (q.get('fields') ?? '').split(',').includes('MediaSources');
+
 function decorate(item, { detail = false } = {}) {
   const out = { ...item };
   const played = state.played.has(item.Id);
@@ -1329,6 +1332,8 @@ function remoteSessions() {
  *   POST /__debug/push?type=library|updated|empty|userdata   Meldung an die offenen Verbindungen wie Jellyfin (Live-Aktualisierung, Apple 116.12)
  *   POST /__debug/images?rev=<n>              alle Bilder getauscht (neue Tags, andere Farben) mit Meldung ItemsUpdated; 0 (und jeder Reset) stellt zurueck
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
+ *   POST /__debug/limits?local=1|0&user=<bit/s>&server=<bit/s>   Server stuft die Verbindung als Heimnetz ein oder nicht, Grenze des Kontos und des
+ *                                             Servers fuer Streaming ueber das Internet; ?clear=1: Heimnetz ohne Grenzen (kein Reset nimmt es zurueck)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
  *   POST /__debug/provider?title=<Name>&tmdb=<n>  TMDB-Nummer eines Films oder einer Serie der Mediathek (jeder Reset: wie vorher)
  *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
@@ -1498,6 +1503,14 @@ function debugControl(p, q) {
   if (p === '/__debug/admin') {
     setAdmin(q.get('on') === '1');
     return [200, { admin: state.admin }];
+  }
+  // Heimnetz oder Internet und die Grenzen fuer Streaming ueber das Internet (bit/s), fuer Tests in einem eigenen Prozess (Android:
+  // MoviePartsFlowTest.qualitaetImPlayer); die Szenarien der Windows-App setzen state.limits selbst
+  if (p === '/__debug/limits') {
+    const bps = (k) => Math.max(0, Math.round(Number(q.get(k)) || 0));
+    if (q.get('clear')) Object.assign(state.limits, { local: true, user: 0, server: 0 });
+    else Object.assign(state.limits, { local: !['0', 'off'].includes(q.get('local') ?? '1'), user: bps('user'), server: bps('server') });
+    return [200, { limits: { local: state.limits.local, user: state.limits.user, server: state.limits.server } }];
   }
   if (p === '/__debug/session') {
     if (q.get('clear')) {
@@ -1756,12 +1769,11 @@ const server = http.createServer(async (req, res) => {
     state.qc.authorized = true;
     return send(res, 200, true);
   }
-  // Bandbreitenmessung wie Jellyfin (GET /Playback/BitrateTest?Size=<Bytes>); MOCK_BITRATE_MBPS bremst wie eine langsame Leitung
+  // Bandbreitenmessung wie Jellyfin (GET /Playback/BitrateTest?Size=<Bytes>). Die App misst seit 1.2.95 nicht mehr selbst (Apple-App 122.1); der
+  // Eintrag im Protokoll belegt in den Tests, dass keine Messung mehr ankommt.
   if (p === '/Playback/BitrateTest' && method === 'GET') {
     const size = Math.max(0, Math.min(Number(q.get('Size')) || 0, 100_000_000));
     state.log.push({ at: 'BitrateTest', size });
-    const mbps = Number(process.env.MOCK_BITRATE_MBPS) || 0;
-    if (mbps) await sleep(Math.round((size * 8) / (mbps * 1000)));
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': size, 'cache-control': 'no-store' });
     return res.end(Buffer.alloc(size));
   }
@@ -1841,7 +1853,7 @@ const server = http.createServer(async (req, res) => {
     if (q.get('parentId') || (q.get('ids') ?? '').includes(',')) {
       const pick = ['parentId', 'ids', 'fields', 'sortBy', 'sortOrder', 'filters', 'genres', 'startIndex', 'limit', 'enableImages', 'enableUserData', 'enableTotalRecordCount'];
       state.log.push({ at: '/Items list', ...Object.fromEntries(pick.filter((k) => q.has(k)).map((k) => [k, q.get(k)])), t: Date.now() });
-    }
+    } else if (q.get('ids')) state.log.push({ at: '/Items one', id: q.get('ids') }); // Einzelabruf (getItem): der Serienstart kommt ohne ihn aus
     if (await listPrelude(req, res)) return;
     if (state.delays.items) await new Promise((r) => setTimeout(r, state.delays.items));
     const body = JSON.stringify(listItems(q), withImageRev);
@@ -1878,7 +1890,9 @@ const server = http.createServer(async (req, res) => {
     const bySeries = new Map();
     for (const e of eps) if (!bySeries.has(e.SeriesId)) bySeries.set(e.SeriesId, e);
     const list = [...bySeries.values()].slice(0, Number(q.get('limit') ?? 16));
-    return send(res, 200, { Items: list.map((i) => limitImages(decorate(i), q)), TotalRecordCount: list.length });
+    // Mit den Mediendateien, wenn die Anfrage sie nennt (wie Jellyfin; Serienstart in einer Antwort, Apple-App 122.2)
+    if (sid) state.log.push({ at: 'NextUp series', seriesId: sid, sources: wantsSources(q) });
+    return send(res, 200, { Items: list.map((i) => limitImages(decorate(i, { detail: wantsSources(q) }), q)), TotalRecordCount: list.length });
   }
   if ((m = /^\/Shows\/([0-9a-f]+)\/Seasons$/.exec(p))) return send(res, 200, { Items: (children.get(m[1]) ?? []).map((i) => decorate(items.get(i))), TotalRecordCount: 1 });
   if ((m = /^\/Shows\/([0-9a-f]+)\/Episodes$/.exec(p))) {
@@ -1889,7 +1903,9 @@ const server = http.createServer(async (req, res) => {
     const seasonId = q.get('seasonId');
     let eps = [...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === m[1]);
     if (seasonId) eps = eps.filter((e) => e.SeasonId === seasonId);
-    return send(res, 200, { Items: eps.map((i) => decorate(i)), TotalRecordCount: eps.length });
+    const total = eps.length;
+    if (Number(q.get('limit')) > 0) eps = eps.slice(0, Number(q.get('limit')));
+    return send(res, 200, { Items: eps.map((i) => decorate(i, { detail: wantsSources(q) })), TotalRecordCount: total });
   }
   if ((m = /^\/Items\/([0-9a-f]+)\/Similar$/.exec(p))) {
     const it = items.get(m[1]);

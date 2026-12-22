@@ -331,6 +331,64 @@ class PlaybackRulesTest {
         assertNull("eine Fassung: kein Knopf", PlaybackRules.versionsJson(movie.copy(mediaSources = movie.mediaSources!!.take(1)), "s1"))
     }
 
+    /** Abschnitt "Qualitaet" im Menue des Players (Apple-App 122.1): "Automatisch" nennt die Grenze des Servers, darunter nur Stufen bis zu ihr. */
+    @Test fun qualitaetFuerDenPlayer() {
+        fun rows(json: String?) = JellyJson.parseToJsonElement(json!!).jsonObject["choices"]!!.jsonArray.map { it.jsonObject }
+        fun current(json: String?) = JellyJson.parseToJsonElement(json!!).jsonObject.s("current")
+        try {
+            val open = PlaybackRules.qualityJson(0, 0, null, allowTranscode = true)
+            assertEquals("0", current(open))
+            assertEquals(listOf("Automatisch", "4K", "1080p hoch", "1080p", "720p", "480p"), rows(open).map { it.s("label") })
+            assertEquals(listOf("", "40 Mbit/s", "20 Mbit/s", "8 Mbit/s", "4 Mbit/s", "2 Mbit/s"), rows(open).map { it.s("detail") })
+            assertEquals(listOf("0", "40", "20", "8", "4", "2"), rows(open).map { it.s("mbps") })
+
+            val limited = PlaybackRules.qualityJson(0, 0, 11_500_000, allowTranscode = true)
+            assertEquals(listOf("Automatisch", "1080p", "720p", "480p"), rows(limited).map { it.s("label") })
+            assertEquals("bis 11,5 Mbit/s", rows(limited)[0].s("detail"))
+            assertEquals("bis 15 Mbit/s", rows(PlaybackRules.qualityJson(0, 0, 15_000_000, allowTranscode = true))[0].s("detail"))
+            assertEquals("eine Grenze, die sich auf 0 rundet, wird nicht genannt", "", rows(PlaybackRules.qualityJson(0, 0, 40_000, allowTranscode = true))[0].s("detail"))
+
+            // Eine Einstellung ausserhalb der Stufen steht als eigene Zeile da; ueber der Grenze gilt sie als "Automatisch"
+            val setting = PlaybackRules.qualityJson(10, 10, 15_000_000, allowTranscode = true)
+            assertEquals("10", current(setting))
+            assertEquals("10 Mbit/s" to "Einstellung", rows(setting)[1].let { it.s("label") to it.s("detail") })
+            val above = PlaybackRules.qualityJson(40, 40, 15_000_000, allowTranscode = true)
+            assertEquals("0", current(above))
+            assertEquals(listOf("0", "8", "4", "2"), rows(above).map { it.s("mbps") })
+
+            // Im Player etwas anderes gewaehlt: die Zeile der Einstellung bleibt, der Weg zurueck fuehrt ueber sie
+            val picked = PlaybackRules.qualityJson(4, 10, 15_000_000, allowTranscode = true)
+            assertEquals("4", current(picked))
+            assertEquals(listOf("0", "10", "8", "4", "2"), rows(picked).map { it.s("mbps") })
+            assertEquals("Einstellung", rows(picked)[1].s("detail"))
+            assertEquals("eine negative Einstellung gilt als Automatisch", listOf("0", "8", "4", "2"), rows(PlaybackRules.qualityJson(0, -1, 15_000_000, allowTranscode = true)).map { it.s("mbps") })
+
+            assertNull("der Server darf nicht umwandeln: nichts zu waehlen", PlaybackRules.qualityJson(0, 0, 15_000_000, allowTranscode = false))
+
+            UiLanguage.code = "en"
+            val en = rows(PlaybackRules.qualityJson(10, 10, 11_500_000, allowTranscode = true))
+            assertEquals(listOf("Automatic", "10 Mbit/s", "1080p", "720p", "480p"), en.map { it.s("label") })
+            assertEquals(listOf("up to 11.5 Mbit/s", "Setting", "8 Mbit/s", "4 Mbit/s", "2 Mbit/s"), en.map { it.s("detail") })
+            assertEquals("1080p high", rows(PlaybackRules.qualityJson(0, 0, null, allowTranscode = true))[2].s("label"))
+        } finally {
+            UiLanguage.code = "de"
+        }
+    }
+
+    /** Direct Play: die Nummern der Spuren in der Datei fuer den Player, ohne die Untertitel aus Dateien daneben (FileTracks im Player-Modul). */
+    @Test fun spurenDerDateiFuerDenPlayer() {
+        val streams = listOf(
+            MediaStream(index = 0, type = "Subtitle", isExternal = true),
+            MediaStream(index = 1, type = "Video"),
+            MediaStream(index = 3, type = "Audio"),
+            MediaStream(index = 2, type = "Audio"),
+            MediaStream(index = 4, type = "Subtitle"),
+            MediaStream(index = 5, type = "Subtitle", isExternal = false),
+        )
+        assertEquals("""{"audio":[2,3],"subtitles":[4,5]}""", PlaybackRules.fileTracksJson(streams))
+        assertEquals("""{"audio":[],"subtitles":[]}""", PlaybackRules.fileTracksJson(emptyList()))
+    }
+
     @Test fun protokollOhneAdressenUndZugangsdaten() {
         val text = PlaybackLog.redact("GET https://media.example.org:8920/videos/1/master.m3u8?api_key=abc&x=1 Token=\"geheim\"")
         assertFalse(text, "media.example.org" in text)

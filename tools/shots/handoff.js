@@ -95,6 +95,8 @@ module.exports = async (ctx) => {
   await ctx.wait(1500); // ein Stueck Wiedergabe, damit die Stelle nicht null ist
   const r = await fetch(`${BASE}/Sessions/${self?.Id}/Playing/Stop`, { method: 'POST', headers: { Authorization: auth } });
   const closed = await until(() => !ctx.player.active, 6000);
+  // Die Stopped-Meldung geht im Hintergrund raus (Schliessen wartet nicht auf den Server): kurz auf ihr Eintreffen warten
+  await until(() => logAt('/Sessions/Playing/Stopped').some((l) => l.ItemId === movieA.Id), 4000);
   const stopped = logAt('/Sessions/Playing/Stopped').at(-1);
   check('Stopp von einem anderen Geraet: der Player schliesst wie ueber seinen Knopf und meldet die genaue Stelle', r.status === 204 && closed && stopped?.ItemId === movieA.Id && stopped?.PositionTicks > 0, JSON.stringify(stopped));
   check('...danach Kanal zu und Steuerung abgemeldet', await until(() => logAt('socket:close').length > 0 && logAt('/Sessions/Capabilities/Full').at(-1)?.SupportsMediaControl === false, 5000));

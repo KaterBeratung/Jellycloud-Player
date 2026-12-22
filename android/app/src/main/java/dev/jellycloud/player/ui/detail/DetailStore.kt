@@ -76,15 +76,15 @@ class DetailStore(val id: String) {
         private set
 
     /**
-     * Fragt den Server, ob er direkt liefert oder umsetzt: dieselbe Planung wie beim Abspielen (Grenze des Servers, "Automatisch" nach der
-     * gemessenen Bandbreite), ohne zu spielen. Bis zur Antwort bleibt die vorige Angabe stehen (Wechsel der Tonspur): kein Flackern.
+     * Fragt den Server, ob er direkt liefert oder umsetzt: dieselbe Planung wie beim Abspielen (ueber das Internet die Grenze des Servers), ohne
+     * zu spielen. Bis zur Antwort bleibt die vorige Angabe stehen (Wechsel der Tonspur): kein Flackern.
      */
     suspend fun loadOutlook(model: AppModel, context: Context, request: PlaybackPlanner.Request) {
         val client = model.client.value ?: return
         val result = try {
             val device = PlaybackHost.device(context.applicationContext)
             PlaybackPlanner.plan(client, request, model.prefs.value, device, java.util.Locale.getDefault().language,
-                network = { withTimeoutOrNull(8_000) { model.homeNetwork.limits(client) } }, measure = { model.bandwidth.measure(quick = true) }).outlook
+                network = { withTimeoutOrNull(8_000) { model.homeNetwork.limits(client) } }).outlook
         } catch (e: CancellationException) {
             throw e
         } catch (e: JellyfinError) {

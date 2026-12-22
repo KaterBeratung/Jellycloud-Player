@@ -3,6 +3,8 @@ package dev.jellycloud.player
 import android.content.Intent
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -20,9 +22,11 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.playback.PlayerActivity
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -31,6 +35,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -43,6 +48,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -52,7 +58,8 @@ import org.robolectric.annotation.GraphicsMode
  * Filme aus mehreren Teilen und Fassungen (Plan-Apple-B114 P4; Apple-App 109.7, 112.32, 112.35, 112.37) gegen den Testserver mit /__debug/variants:
  * "Paper Moons" besteht aus zwei Dateien, "Iron Meridian" hat die Fassungen "4K" und "1080p". Detailseite: Laufzeit aller Teile, Menue "Teil";
  * Player: Knopf "Teile", ein gewaehlter Teil beginnt am Anfang, am Ende folgt der naechste ohne Countdown; Knopf "Version" spielt an derselben Stelle
- * in der anderen Fassung weiter. Bildaufnahmen detail-teile*.png.
+ * in der anderen Fassung weiter. Bildaufnahmen detail-teile*.png. Dazu das dritte Menue des Players, das um einen neuen Plan bittet: die Qualitaet
+ * (Plan-Apple-B132 S5) gegen /__debug/limits.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -73,8 +80,10 @@ class MoviePartsFlowTest {
         debug("variants?on=1")
     }
 
-    @After fun variantsOff() {
-        if (mock.isNotEmpty()) debug("variants?on=0")
+    @After fun serverAsBefore() {
+        if (mock.isEmpty()) return
+        debug("variants?on=0")
+        debug("limits?clear=1")
     }
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
@@ -152,11 +161,13 @@ class MoviePartsFlowTest {
         }
     }
 
-    private fun openPlayer(): ActivityController<PlayerActivity> {
+    /** "Abspielen" auf der Detailseite; qualifiers: nur der Player in einer anderen Lage (Querformat), die Seite dahinter bleibt, wie sie ist. */
+    private fun openPlayer(qualifiers: String? = null): ActivityController<PlayerActivity> {
         val play = screen.onAllNodes(hasClickAction() and (hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true)))
         play[0].performClick()
         val intent: Intent = shadowOf(screen.activity).nextStartedActivity
         assertEquals(PlayerActivity::class.java.name, intent.component?.className)
+        qualifiers?.let { RuntimeEnvironment.setQualifiers(it) }
         return Robolectric.buildActivity(PlayerActivity::class.java, intent).setup()
     }
 
@@ -284,5 +295,99 @@ class MoviePartsFlowTest {
         }
         val log = model().playbackLog.file!!.readText()
         assertTrue(log, " bitte version " in log)
+    }
+
+    /**
+     * Menue "Qualitaet & Bildformat" (Plan-Apple-B132 S5, Apple-App 122.1), ueber das Internet mit einer Grenze des Kontos von 24,5 Mbit/s: "Automatisch"
+     * nennt die Grenze und fragt genau sie an, darunter stehen nur die Stufen bis zu ihr. Eine Stufe plant an derselben Stelle neu und gilt bis zum Ende
+     * der Wiedergabe; "Automatisch" ist danach wieder die Grenze. Die Datei (12 Mbit/s) laeuft dabei unveraendert. Bildaufnahme player-qualitaet.png.
+     */
+    @Test fun qualitaetImPlayer() {
+        debug("limits?local=0&user=24500000")
+        signIn()
+        val film = movie("A Quiet Orbit")
+        openDetail("A Quiet Orbit")
+        val player = openPlayer()
+        try {
+            val a = player.get()
+            waitLoaded(a, "A Quiet Orbit") { film.id in it }
+            fun quality() = field(a, "quality") as JSONObject
+            fun rows() = quality().getJSONArray("choices").let { c -> (0 until c.length()).map { c.getJSONObject(it) } }
+            fun asked() = playbackInfos().last()["maxBitrate"]!!.jsonPrimitive.long
+            fun choose(mbps: Int) = PlayerActivity::class.java.getDeclaredMethod("requestQuality", Int::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, mbps)
+            assertEquals(0, quality().getInt("current"))
+            assertEquals(listOf("Automatisch", "1080p hoch", "1080p", "720p", "480p"), rows().map { it.getString("label") })
+            assertEquals(listOf("bis 24,5 Mbit/s", "20 Mbit/s", "8 Mbit/s", "4 Mbit/s", "2 Mbit/s"), rows().map { it.getString("detail") })
+            assertEquals("Automatisch fragt genau die Grenze an", 24_500_000L, asked())
+            invoke(a, "choosePicture")
+            capturePlayer(a, "player-qualitaet")
+            invoke(a, "dismissDialog")
+
+            // "1080p hoch": neu geplant mit 20 Mbit/s, der Player wartet mit dem letzten Bild
+            val count = playbackInfos().size
+            choose(20)
+            assertEquals("wartet auf den Plan", true, field(a, "loading"))
+            waitLoaded(a, "1080p hoch") { quality().getInt("current") == 20 }
+            assertTrue(playbackInfos().size > count)
+            assertEquals(20_000_000L, asked())
+            assertEquals("die Liste bleibt dieselbe", 5, rows().size)
+
+            // Zurueck auf "Automatisch": wieder die Grenze
+            choose(0)
+            waitLoaded(a, "Automatisch") { quality().getInt("current") == 0 }
+            assertEquals(24_500_000L, asked())
+
+            // Direct Play: der Player kennt die Nummern der Spuren der Datei bei Jellyfin. Wer in seinem Menue einen Untertitel waehlt (noteStream; die
+            // Huelle erfaehrt davon nichts), behaelt ihn bei einer anderen Qualitaet, hier mit Umwandlung auf dem Server (8 unter 12 Mbit/s)
+            assertNotNull("Direct Play: die Nummern der Spuren der Datei", field(a, "fileMap"))
+            val audio = field(a, "audioIndex") as Int
+            assertTrue("Untertitel 3 (English) ist nicht schon die Wahl des Plans", field(a, "subtitleIndex") != 3)
+            PlayerActivity::class.java.getDeclaredMethod("noteStream", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(a, 3 /* C.TRACK_TYPE_TEXT */, 3)
+            choose(8)
+            waitLoaded(a, "1080p") { quality().getInt("current") == 8 }
+            assertEquals(8_000_000L, asked())
+            assertEquals("der gewaehlte Untertitel gilt fuer den neuen Plan", 3, playbackInfos().last()["subtitleIndex"]!!.jsonPrimitive.int)
+            assertEquals("die Tonspur bleibt", audio, playbackInfos().last()["audioIndex"]?.jsonPrimitive?.int)
+            assertEquals(3, field(a, "subtitleIndex"))
+            assertNull("HLS: die Liste der Spuren kommt vom Server, keine Zuordnung zur Datei", field(a, "fileMap"))
+            close(player)
+        } catch (e: Throwable) {
+            if (!player.get().isFinishing) player.get().closeFromHost()
+            throw e
+        }
+        val log = model().playbackLog.file!!.readText()
+        assertTrue(log, " bitte quality " in log)
+        assertTrue(log, "Wahl 20 Mbit/s (im Player)" in log)
+    }
+
+    /**
+     * Dasselbe Menue im Querformat eines Handys (360 dp hoch, ohne Grenze des Servers: alle Stufen): die Karte endet ueber dem unteren Rand, die Liste
+     * scrollt und laeuft unten aus, solange dort noch Eintraege folgen (ohne Scrollbalken der einzige Hinweis auf das Bildformat darunter). Bildaufnahme
+     * player-qualitaet-quer.png.
+     */
+    @Test fun qualitaetImQuerformat() {
+        debug("limits?local=0")
+        signIn()
+        val film = movie("A Quiet Orbit")
+        openDetail("A Quiet Orbit")
+        val player = openPlayer("+w800dp-h360dp-land")
+        try {
+            val a = player.get()
+            waitLoaded(a, "A Quiet Orbit") { film.id in it }
+            invoke(a, "choosePicture")
+            capturePlayer(a, "player-qualitaet-quer")
+            fun scrollers(v: View): List<ScrollView> = (if (v is ScrollView) listOf(v) else emptyList()) +
+                ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { scrollers(g.getChildAt(it)) } } ?: emptyList())
+            val list = scrollers(a.window.decorView).single()
+            assertTrue("die Karte endet ueber dem unteren Rand", list.height < a.window.decorView.height)
+            assertTrue("darunter folgt noch etwas: die Liste scrollt", list.canScrollVertically(1))
+            assertTrue("und laeuft am Rand aus", list.isVerticalFadingEdgeEnabled && list.verticalFadingEdgeLength > 0)
+            invoke(a, "dismissDialog")
+            close(player)
+        } catch (e: Throwable) {
+            if (!player.get().isFinishing) player.get().closeFromHost()
+            throw e
+        }
     }
 }

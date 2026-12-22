@@ -10,9 +10,8 @@
      codec {encode,decode} eigene Verschluesselung der Zugangsdaten (Standard: "plain:" mit Base64)
      version, platform     Version der App und "ios" | "android" | "web"
      deviceName            Name des Geraets fuer den Server
-     play(req, ctx)        spielt einen Eintrag mit dem nativen Player ab; ctx = { client, network(), measureBandwidth(o) }: client mit baseUrl, token (Header:
-                           client.authHeader()); network() -> Heimnetz und Grenze des Servers (Plan P21, beim Abspielen neu geprueft), measureBandwidth({ quick })
-                           -> Mbit/s oder null (src/shared/bitrate.js)
+     play(req, ctx)        spielt einen Eintrag mit dem nativen Player ab; ctx = { client, network() }: client mit baseUrl, token (Header:
+                           client.authHeader()); network() -> Heimnetz und Grenze des Servers (Plan P21, beim Abspielen neu geprueft; src/shared/bitrate.js)
      outlook(req, ctx)     wie der Server diesen Eintrag liefern wuerde, ohne abzuspielen: { method: 'DirectPlay' | 'DirectStream' | 'Transcode' }; ctx wie bei play
      openExternal(url)     Link im Systembrowser oeffnen
      notifyStorage         eigene Ablage der Mitteilungen {get,set,remove,keys} (Standard: localStorage)
@@ -172,11 +171,10 @@
     }
   }
   const unsupported = (what) => () => call(async () => Promise.reject(new Error(`${what} gibt es in dieser Fassung nicht`)));
-  /** Was die Huelle zum Planen braucht (Plan P21): Client, Heimnetz und Grenze des Servers (beim Abspielen neu geprueft), Bandbreite. */
+  /** Was die Huelle zum Planen braucht (Plan P21): Client, Heimnetz und Grenze des Servers (beim Abspielen neu geprueft). */
   const playContext = (playing) => ({
     client: backend.client,
-    network: () => backend.refreshLimits(playing),
-    measureBandwidth: (o) => backend.measureBandwidth(o)
+    network: () => backend.refreshLimits(playing)
   });
 
   const listeners = { player: new Set(), closed: new Set(), notices: new Set(), open: new Set(), net: new Set() };
@@ -351,6 +349,14 @@
         if (!backend.client) throw Object.assign(new Error('Nicht angemeldet'), { status: 401 });
         await play(req, playContext(true));
         return true;
+      }),
+    // "Abspielen" einer Serie: welche Folge startet (src/shared/season-choice.js); die Huelle holt den Eintrag beim Planen selbst
+    seriesTarget: (seriesId) =>
+      call(async () => {
+        if (typeof seriesId !== 'string' || !GUID.test(seriesId)) throw new Error('Ungültiger Eintrag');
+        if (!backend.client) throw Object.assign(new Error('Nicht angemeldet'), { status: 401 });
+        const { episode, resume } = await window.JCSeasonChoice.seriesTarget(backend.client, seriesId);
+        return { episode: episode ? { Id: episode.Id } : null, resume };
       }),
     // Wie der Server liefern wuerde (Wiedergabe-Tag der Detailseite): nur mit einer Huelle, die abspielt (Android); im Browser null
     playbackOutlook: (req) =>

@@ -4,8 +4,6 @@ import { api } from './api.js';
 import { navigate, liveViews } from './router.js';
 import { isTv } from './tv.js';
 
-const SeasonChoice = window.JCSeasonChoice; // welche Staffel zuerst (src/shared/season-choice.js)
-
 let starting = false;
 
 /** Startet die Wiedergabe im Hauptprozess (mpv) und zeigt verstaendliche Fehler. */
@@ -62,14 +60,15 @@ export async function toggleFavorite(item) {
 let seriesSeq = 0;
 /**
  * Serie abspielen (Karten, Banner, Kontextmenue): die naechste Folge, sonst die erste Folge der ersten richtigen Staffel, nicht der Extras
- * (SeasonChoice.seriesTarget, wie JellyfinClient.playTarget der Apple-App). Die Folge steht erst nach einer Antwort des Servers fest: sie startet nur,
- * wenn der Nutzer inzwischen nichts anderes getan hat (dieselbe Seite, kein neuerer Start; wie DeferredAction der Apple-App).
+ * (src/shared/season-choice.js seriesTarget, wie JellyfinClient.playTarget der Apple-App; der Hauptprozess holt die Folge gleich mit ihren Mediendateien,
+ * Apple-App 122.2). Die Folge steht erst nach einer Antwort des Servers fest: sie startet nur, wenn der Nutzer inzwischen nichts anderes getan hat
+ * (dieselbe Seite, kein neuerer Start; wie DeferredAction der Apple-App). Ein Fehler zaehlt wie "keine Folgen".
  */
 export async function playSeries(item) {
   if (item.Type !== 'Series') return playItem({ itemId: item.Id, resume: true });
   const mine = ++seriesSeq;
   const where = location.hash;
-  const { episode, resume } = await SeasonChoice.seriesTarget(api, item.Id);
+  const { episode, resume } = await window.jc.seriesTarget(item.Id).catch(() => ({ episode: null, resume: false }));
   if (mine !== seriesSeq || location.hash !== where) return false;
   if (!episode) {
     toast(t('toast.noEpisodes'), { type: 'error' });

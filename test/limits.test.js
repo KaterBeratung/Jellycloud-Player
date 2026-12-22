@@ -114,17 +114,3 @@ test('Rueckseite: Grenze nicht lesbar -> die zuletzt gelesene gilt weiter; gemer
   await backend.logout();
   assert.equal(backend.limits, null);
 });
-
-test('Rueckseite: Bandbreite ueber /Playback/BitrateTest, eine Messung fuer mehrere Fragen, gemerkt', async () => {
-  const backend = createBackend({ config: memoryConfig(), fetch: globalThis.fetch, appVersion: () => '1', locale: () => 'de' });
-  await backend.login({ url: base, username: 'demo', password: 'demo' });
-  state.log.length = 0;
-  const [a, b] = await Promise.all([backend.measureBandwidth({ quick: true }), backend.measureBandwidth()]);
-  assert.ok(a > 0 && a === b, `${a} / ${b}`);
-  const tests = state.log.filter((l) => l.at === 'BitrateTest');
-  assert.equal(tests[0]?.size, 1_000_000, '1 MB zuerst');
-  const n = tests.length;
-  await backend.measureBandwidth();
-  assert.equal(state.log.filter((l) => l.at === 'BitrateTest').length, n, 'gemerkt');
-  await backend.logout();
-});

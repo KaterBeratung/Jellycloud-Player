@@ -31,8 +31,8 @@ import java.util.Locale;
 /**
  * Eigene Steuerung des Players im Stil der Jellycloud-Oberflaeche (wie der Player unter Windows, src/player/player.css "Liquid Glass"), statt der
  * Standardsteuerung von Media3:
- *  - oben: runder Glasknopf Zurueck, Titel, Folge und Tags, rechts eine Glas-Kapsel mit Tonspur, Untertiteln, Bildformat und Tempo (bei mehreren Fassungen
- *    auch Version, bei einem Film aus mehreren Dateien auch Teile);
+ *  - oben: runder Glasknopf Zurueck, Titel, Folge und Tags, rechts eine Glas-Kapsel mit Tonspur, Untertiteln, "Qualitaet & Bildformat" und Tempo (bei
+ *    mehreren Fassungen auch Version, bei einem Film aus mehreren Dateien auch Teile);
  *  - Mitte: grosser weisser Knopf Abspielen/Pause zwischen -10 s und +10 s (Laden: Ring im Knopf);
  *  - unten: "Naechste Folge" und die Zeitleiste (SeekBarView) mit gespielter und verbleibender Zeit.
  * Tippen blendet ein und aus; Doppeltippen links/rechts springt 10 s (weiteres Tippen auf derselben Seite zaehlt weiter). Beim Abspielen blendet die
@@ -47,7 +47,8 @@ final class PlayerControls extends FrameLayout {
 
         void onSubtitles();
 
-        void onFormat();
+        /** Menue "Qualitaet & Bildformat". */
+        void onPicture();
 
         void onSpeed();
 
@@ -198,7 +199,7 @@ final class PlayerControls extends FrameLayout {
         cluster.setPadding(dp(4), dp(4), dp(4), dp(4));
         audioButton = clusterButton(R.drawable.jc_ic_audio, texts.audio, v -> host.onAudio());
         subtitleButton = clusterButton(R.drawable.jc_ic_subtitles, texts.subtitles, v -> host.onSubtitles());
-        // Fassung und Teile nur, wenn es sie gibt (Reihenfolge wie unter Windows: Version gehoert zu Qualitaet & Bildformat, Teile kommen danach)
+        // Fassung und Teile nur, wenn es sie gibt (Reihenfolge wie bei Apple: Version vor "Qualitaet & Bildformat", Teile danach)
         versionButton = clusterButton(R.drawable.jc_ic_version, texts.version, v -> host.onVersion());
         versionButton.setVisibility(GONE);
         partsButton = clusterButton(R.drawable.jc_ic_parts, texts.parts, v -> host.onParts());
@@ -206,7 +207,7 @@ final class PlayerControls extends FrameLayout {
         cluster.addView(audioButton);
         cluster.addView(subtitleButton);
         cluster.addView(versionButton);
-        cluster.addView(clusterButton(R.drawable.jc_ic_aspect, texts.format, v -> host.onFormat()));
+        cluster.addView(clusterButton(R.drawable.jc_ic_picture, texts.picture, v -> host.onPicture()));
         cluster.addView(partsButton);
         cluster.addView(clusterButton(R.drawable.jc_ic_speed, texts.speed, v -> host.onSpeed()));
         top.addView(cluster, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));

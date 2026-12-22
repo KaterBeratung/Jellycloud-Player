@@ -17,11 +17,26 @@ final class Glass {
 
     private Glass() {}
 
+    /**
+     * Grundton einer Karte mit Text (Menue): fast deckend wie --lg-fill unter Windows ohne Unschaerfe (:root[data-blur='off']). Durch die duennere
+     * Flaeche der Knoepfe schienen im Querformat die Knoepfe der Mitte und helle Bilder durch die Eintraege.
+     */
+    static final int PANEL_FILL = 0xF71E202E;
+
     /** Glasflaeche mit Radius (999 = Kapsel bzw. Kreis). */
     static Drawable surface(float radiusPx, float density) {
+        return surface(radiusPx, density, FILL);
+    }
+
+    /** Karte mit Text (Menue): dieselbe Flaeche, fast deckend. */
+    static Drawable panel(float radiusPx, float density) {
+        return surface(radiusPx, density, PANEL_FILL);
+    }
+
+    private static Drawable surface(float radiusPx, float density, int fill) {
         GradientDrawable base = new GradientDrawable();
         base.setCornerRadius(radiusPx);
-        base.setColor(FILL);
+        base.setColor(fill);
         // Glanz von oben links nach unten rechts (linear-gradient(150deg, 0.3, 0.08, 0.02, 0.16))
         GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { 0x4DFFFFFF, 0x14FFFFFF, 0x05FFFFFF, 0x29FFFFFF });
         sheen.setCornerRadius(radiusPx);

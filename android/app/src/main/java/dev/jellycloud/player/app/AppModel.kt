@@ -10,7 +10,6 @@ import dev.jellycloud.player.core.AccountStore
 import dev.jellycloud.player.core.AppNews
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.AuthResult
-import dev.jellycloud.player.core.BandwidthMeter
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ConnectionLog
 import dev.jellycloud.player.core.ConnectionTrouble
@@ -76,8 +75,6 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     val settings = SettingsStore(application, viewModelScope)
     val homeNetwork = HomeNetwork(application)
-    /** Bandbreite zum Server fuer "Automatisch" ueber das Internet (gilt 30 Minuten, je Server neu). */
-    val bandwidth = BandwidthMeter({ bytes, timeout -> _client.value?.bitrateTest(bytes, timeout) })
     /** Wiedergabe-Protokoll (logs/wiedergabe.log im Ordner der App). */
     val playbackLog = PlaybackLog(logDir(application), days = { settings.prefs.value.logRetentionDays })
     /** Verbindungsprotokoll (logs/verbindung.log, Apple 115.9): Versuche der Adresspruefung mit Grund, Wechsel zwischen zwei Adressen. */
@@ -269,8 +266,6 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 _serverAdmin.value = try { c.getMe().policy?.isAdministrator == true } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
             }
         }
-        // Eine Messung gilt nur fuer den Server, zu dem gemessen wurde
-        viewModelScope.launch { _client.map { it?.baseUrl }.distinctUntilChanged().drop(1).collect { bandwidth.reset() } }
         // Live-Aktualisierung (Apple 116.12): solange angemeldet und die App zu sehen ist, eine Verbindung zum Server, die nur zuhoert; bei jedem Wechsel
         // der Verbindung (anderes Profil, andere Adresse) neu, im Hintergrund und nach der Abmeldung zu
         viewModelScope.launch {

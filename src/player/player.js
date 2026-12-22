@@ -22,8 +22,8 @@ const TEXT = {
     channels: 'Kanäle', hwdec: 'Hardware-Dekodierung', renderer: 'Renderer', dropped: 'Verworfene Bilder', bitrate: 'Bitrate', cache: 'Puffer', mpv: 'mpv',
     volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Geschwindigkeit {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend', elapsed: 'Laufzeit',
     device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu',
-    loadingTranscode: 'Transcodierung wird vorbereitet…', quality: 'Qualität', mbit: '{n} Mbit/s', qualityAbout: 'ca. {n} Mbit/s',
-    q1080high: '1080p hoch', qServer: 'Grenze des Servers', qSetting: 'Einstellung',
+    loadingTranscode: 'Transcodierung wird vorbereitet…', quality: 'Qualität', mbit: '{n} Mbit/s', qualityUpTo: 'bis {n} Mbit/s',
+    q1080high: '1080p hoch', qSetting: 'Einstellung',
     serverLimit: 'Server-Limit (Internet)',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
@@ -42,8 +42,8 @@ const TEXT = {
     channels: 'Channels', hwdec: 'Hardware decoding', renderer: 'Renderer', dropped: 'Dropped frames', bitrate: 'Bitrate', cache: 'Buffer', mpv: 'mpv',
     volumeNow: 'Volume {v}%', muted: 'Muted', unmuted: 'Sound on', speedNow: 'Speed {v}×', chapter: 'Chapter {n}', noTracks: 'No tracks', remaining: 'Remaining', elapsed: 'Elapsed',
     device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Cannot play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position',
-    loadingTranscode: 'Preparing transcode…', quality: 'Quality', mbit: '{n} Mbit/s', qualityAbout: 'about {n} Mbit/s',
-    q1080high: '1080p high', qServer: 'Server limit', qSetting: 'Setting',
+    loadingTranscode: 'Preparing transcode…', quality: 'Quality', mbit: '{n} Mbit/s', qualityUpTo: 'up to {n} Mbit/s',
+    q1080high: '1080p high', qSetting: 'Setting',
     serverLimit: 'Server limit (internet)',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
@@ -870,9 +870,9 @@ function buildSpeedPopup() {
 const fmtMbps = (n) => (lang === 'de' ? String(+(+n).toFixed(1)).replace('.', ',') : String(+(+n).toFixed(1)));
 
 /**
- * Qualitaet = Obergrenze der Datenrate (Plan P21, wie das Qualitaetsmenue der Apple-App): "Automatisch" (im Heimnetz ohne Grenze, ueber das Internet nach
- * der gemessenen Bandbreite) und feste Stufen. Die Liste kommt fertig vom Hauptprozess (src/shared/bitrate.js qualityChoices): hat der Server eine
- * Grenze fuer das Internet, endet sie dort, die Grenze selbst ist die hoechste Stufe.
+ * Qualitaet = Obergrenze der Datenrate (Plan P21, wie das Qualitaetsmenue der Apple-App): "Automatisch" (im Heimnetz ohne Grenze, ueber das Internet genau
+ * die Grenze des Servers: "bis 11 Mbit/s", Apple-App 122.1) und feste Stufen. Die Liste kommt fertig vom Hauptprozess (src/shared/bitrate.js
+ * qualityChoices): hat der Server eine Grenze fuer das Internet, stehen unter "Automatisch" nur Stufen bis zu ihr.
  */
 function buildQualityPopup() {
   const q = S.quality ?? { mbps: 0, choices: [] };
@@ -890,9 +890,9 @@ function buildQualityPopup() {
   if (q.allowed !== false && q.choices?.length) {
     el.append(h('h4', null, tr('quality')));
     const label = (c) =>
-      c.name === 'auto' ? tr('auto') : c.name === 'server' ? tr('qServer') : c.name === 'setting' ? tr('mbit', { n: fmtMbps(c.mbps) }) : c.name === '1080high' ? tr('q1080high') : c.name === '4k' ? '4K' : `${c.name}p`;
+      c.name === 'auto' ? tr('auto') : c.name === 'setting' ? tr('mbit', { n: fmtMbps(c.mbps) }) : c.name === '1080high' ? tr('q1080high') : c.name === '4k' ? '4K' : `${c.name}p`;
     const sub = (c) =>
-      c.name === 'auto' ? (c.detailMbps ? tr('qualityAbout', { n: fmtMbps(c.detailMbps) }) : '') : c.name === 'setting' ? tr('qSetting') : tr('mbit', { n: fmtMbps(c.detailMbps) });
+      c.name === 'auto' ? (c.detailMbps ? tr('qualityUpTo', { n: fmtMbps(c.detailMbps) }) : '') : c.name === 'setting' ? tr('qSetting') : tr('mbit', { n: fmtMbps(c.detailMbps) });
     for (const c of q.choices) {
       const name = label(c);
       el.append(optRow({ label: name, sub: sub(c), selected: Math.abs(cur - c.mbps) < 0.01, onclick: () => { send({ type: 'quality', mbps: c.mbps }); closePopup(); showFlash(`${tr('quality')}: ${name}`); } }));

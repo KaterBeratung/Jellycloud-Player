@@ -25,6 +25,17 @@ public interface PlayerHost {
     }
 
     /**
+     * Andere Qualitaet fuer diese Wiedergabe (Menue "Qualitaet & Bildformat", Apple-App 122.1): eine neue Obergrenze der Datenrate in Mbit/s, 0 =
+     * Automatisch. Sie spielt an derselben Stelle und mit den Spuren weiter, die gerade laufen (audioIndex, subtitleIndex wie bei request; -1 = kein
+     * Untertitel), und gilt bis zum Ende der Wiedergabe, auch fuer folgende Folgen. Antwort wie bei request.
+     *
+     * @return false, wenn die Huelle das nicht kann (so die Capacitor-App, sie schickt keine Qualitaetsstufen); der Player schliesst dann.
+     */
+    default boolean requestQuality(int mbps, long positionMs, int audioIndex, int subtitleIndex) {
+        return false;
+    }
+
+    /**
      * Bild fuer „Laeuft gerade“ des Systems zu diesem Eintrag (Apple: NowPlayingArtwork, Build 105): das Logo mittig auf einem schwarzen Quadrat, ohne
      * Logo das Plakat. Die Antwort kommt spaeter auf dem Hauptfaden, mit null, wenn es keins gibt; der Player nimmt sie nur fuer den Eintrag, der dann noch
      * spielt. Ohne diese Methode (Capacitor-App) zeigt das System nur Titel und Stelle.

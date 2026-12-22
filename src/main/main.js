@@ -503,6 +503,11 @@ function registerIpc() {
     await player.play(req);
     return true;
   }));
+  // "Abspielen" einer Serie: welche Folge startet; der Player haelt sie samt Mediendateien fuer den Start bereit (player.seriesTarget)
+  ipcMain.handle('player:series-target', wrap(async (seriesId) => {
+    if (typeof seriesId !== 'string' || !GUID.test(seriesId)) throw new Error('Ungültiger Eintrag');
+    return player.seriesTarget(seriesId);
+  }));
   // Wie der Server einen Eintrag liefern wuerde (Direct Play, Direct Stream, Transcode), ohne abzuspielen: fuer das Wiedergabe-Tag der Detailseite
   ipcMain.handle('player:outlook', wrap(async (req) => {
     if (!req || typeof req.itemId !== 'string' || !GUID.test(req.itemId)) throw new Error('Ungültiger Eintrag');
@@ -673,7 +678,6 @@ async function startUp() {
     getClient: () => backend.client,
     getLimits: () => backend.limits,
     refreshLimits: (force) => backend.refreshLimits(force), // beim Start neu (force): die Verbindung kann sich geaendert haben
-    measureBandwidth: (o) => backend.measureBandwidth(o),
     getSettings: () => config.settings,
     saveSettings: (patch) => config.updateSettings(patch),
     getHostWindow: () => mainWin,
@@ -750,7 +754,7 @@ async function startUp() {
         },
         player,
         config,
-        /** Rueckseite (tools/shots/limits.js: gemerkte Bandbreite und Heimnetz-Pruefung verwerfen) */
+        /** Rueckseite (tools/shots/limits.js: gemerkte Heimnetz-Pruefung verwerfen) */
         backend,
         updater,
         presence,

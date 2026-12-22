@@ -284,7 +284,7 @@
     <string name="quality">Quality</string>
     <string name="bitrate_limit">Bitrate limit</string>
     <string name="bitrate_at_most">Up to %1$d Mbit/s</string>
-    <string name="bitrate_note">Automatic: no limit on your home network; away from home, the app adapts the bitrate to the connection. Outside your home network, a server limit for internet streaming always takes priority.</string>
+    <string name="bitrate_note">Automatic: no limit on the home network; away from home, up to the limit your server sets for streaming over the internet. If it sets none, there’s no limit away from home either. A fixed step lowers the data rate further and never goes above the server’s limit.</string>
     <string name="autoplay_next">Autoplay next episode</string>
     <string name="other_devices">Other devices</string>
     <string name="show_handoff">Show “Continue on this device”</string>

@@ -176,8 +176,14 @@ module.exports = async (ctx) => {
   const login = await ev(`window.jc.login({ url: 'http://127.0.0.1:8097', username: 'demo', password: 'demo' }).then((s) => ({ ok: s.loggedIn, platform: s.platform }), (e) => ({ err: e.message }))`);
   check('Anmeldung gelingt, Zustand meldet Plattform android', login.ok === true && login.platform === 'android', JSON.stringify(login));
   await ctx.wait(200); // Zurueckschreiben laeuft im Hintergrund
-  const saved = await ev(`({ ls: Object.keys(localStorage).filter((k) => k !== '__seeded'), cfg: JSON.parse(window.__secureStore['jellycloud.config'] ?? '{}') })`);
-  check('Nach der Anmeldung: Server und Zugangsdaten nur im nativen Speicher, nichts davon im localStorage, Geraetekennung uebernommen', saved.ls.length === 0 && saved.cfg.servers?.length === 1 && !!saved.cfg.servers[0].token && saved.cfg.deviceId === 'seed-device-0001', JSON.stringify({ ls: saved.ls, servers: saved.cfg.servers?.length, device: saved.cfg.deviceId }));
+  // Im localStorage liegt allein die Ablage der Mitteilungen ("jellycloud.notify.<Pruefsumme>", src/web/jc-web.js): ohne Adresse und ohne Zugangsdaten
+  const saved = await ev(`(() => {
+    const cfg = JSON.parse(window.__secureStore['jellycloud.config'] ?? '{}');
+    const keys = Object.keys(localStorage).filter((k) => k !== '__seeded');
+    const secret = [cfg.servers?.[0]?.token, '127.0.0.1', 'demo'].filter(Boolean);
+    return { ls: keys.filter((k) => !k.startsWith('jellycloud.notify.')), leak: keys.filter((k) => secret.some((s) => (k + (localStorage.getItem(k) ?? '')).includes(s))), cfg };
+  })()`);
+  check('Nach der Anmeldung: Server und Zugangsdaten nur im nativen Speicher, nichts davon im localStorage, Geraetekennung uebernommen', saved.ls.length === 0 && saved.leak.length === 0 && saved.cfg.servers?.length === 1 && !!saved.cfg.servers[0].token && saved.cfg.deviceId === 'seed-device-0001', JSON.stringify({ ls: saved.ls, leak: saved.leak, servers: saved.cfg.servers?.length, device: saved.cfg.deviceId }));
 
   // ---------- Wiedergabe ----------
   const movie = [...items.values()].find((i) => i.Name === 'Aurora Protocol');
@@ -332,8 +338,8 @@ module.exports = async (ctx) => {
   const o6 = (await ev(`window.__calls.play`))[0] ?? {};
   const log6 = state.log.filter((l) => l.at === 'PlaybackInfo');
   check(
-    'Internet mit Grenze des Servers 8 Mbit/s: die App fragt hoechstens 8 an (Automatisch hat gemessen), der Server setzt um (HLS)',
-    log6[0]?.maxBitrate === 8_000_000 && log6[0]?.profileMaxBitrate === 8_000_000 && o6.method === 'Transcode' && o6.hls === true && state.log.some((l) => l.at === 'BitrateTest'),
+    'Internet mit Grenze des Servers 8 Mbit/s: die App fragt genau 8 an (Automatisch ist die Grenze, keine eigene Messung), der Server setzt um (HLS)',
+    log6[0]?.maxBitrate === 8_000_000 && log6[0]?.profileMaxBitrate === 8_000_000 && o6.method === 'Transcode' && o6.hls === true && !state.log.some((l) => l.at === 'BitrateTest'),
     JSON.stringify({ max: log6.map((l) => l.maxBitrate), method: o6.method, tests: state.log.filter((l) => l.at === 'BitrateTest').length })
   );
   check('7.1-Ausgabe (HDMI): beim Umwandeln bis 8 Kanaele', log6[0]?.maxAudioChannels === '8', String(log6[0]?.maxAudioChannels));

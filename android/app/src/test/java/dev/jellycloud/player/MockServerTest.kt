@@ -4,6 +4,7 @@ import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PlaybackPlanner
+import dev.jellycloud.player.core.SeasonChoice
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,7 +54,7 @@ class MockServerTest {
         val client = c0.withSession(auth.accessToken, auth.user.id)
         val movie = client.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.first()
         suspend fun plan(request: PlaybackPlanner.Request, force: Boolean) =
-            PlaybackPlanner.plan(client, request, AppPrefs(), PlaybackPlanner.Device(), "de", network = { null }, measure = { null }, forceTranscode = force)
+            PlaybackPlanner.plan(client, request, AppPrefs(), PlaybackPlanner.Device(), "de", network = { null }, forceTranscode = force)
         val plan = plan(PlaybackPlanner.Request(movie.id), false)
         val url = plan.resolved.url
         assertTrue(url, url.startsWith(base.trimEnd('/') + "/"))
@@ -67,5 +68,21 @@ class MockServerTest {
         assertEquals("Transcode", fallback.method)
         assertEquals(60_000L, fallback.startMs)
         assertFalse(Regex("api_?key", RegexOption.IGNORE_CASE).containsMatchIn(fallback.resolved.url))
+    }
+
+    /** Apple-App 122.2: "Abspielen" einer Serie bekommt die Folge gleich mit ihren Mediendateien und plant damit, ohne sie einzeln zu holen. */
+    @Test fun seriesStartComesWithItsFiles() = runBlocking {
+        val c0 = unsigned()
+        val auth = c0.authenticateByName("demo", "demo")
+        val client = c0.withSession(auth.accessToken, auth.user.id)
+        val series = client.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Series", "limit" to "1")).items.first()
+        val plain = SeasonChoice.seriesTarget(client, series.id).episode!!
+        assertTrue("die Liste nennt keine Mediendateien", plain.mediaSources.isNullOrEmpty())
+        val full = SeasonChoice.seriesTarget(client, series.id, full = true).episode!!
+        assertEquals(plain.id, full.id)
+        assertTrue("mit Mediendateien", !full.mediaSources.isNullOrEmpty())
+        val plan = PlaybackPlanner.plan(client, PlaybackPlanner.Request(full.id), AppPrefs(), PlaybackPlanner.Device(), "de", network = { null }, known = full)
+        assertEquals(full.id, plan.item.id)
+        assertTrue(plan.resolved.url.startsWith(base.trimEnd('/') + "/"))
     }
 }

@@ -1,4 +1,4 @@
-/* Gemeinsames Modul: Bitratensteuerung wie in der Apple-App (Plan P21; dort PlaybackPlanner.bitrateCeiling, HomeNetwork, Bandwidth und
+/* Gemeinsames Modul: Bitratensteuerung wie in der Apple-App (Plan P21; dort PlaybackPlanner.bitrateCeiling, HomeNetwork und
    Notizen/bitratensteuerung.md). Reine Regeln und kleine Zwischenspeicher ohne eigenes Netz: die Anfragen stellt der JellyfinClient
    (src/shared/jellyfin.js), den Zustand haelt die Rueckseite (src/shared/backend.js), angewandt wird es beim Planen der Wiedergabe unter Windows
    (src/main/player.js) und unter Android (mobile/host-capacitor.js).
@@ -19,15 +19,8 @@
   const UNLIMITED_FLOOR = 400 * MBIT;
   /** Hoechstens die Haelfte des groessten 32-Bit-Werts: der Server rechnet mit der Zahl weiter. */
   const SERVER_MAX = Math.floor(2147483647 / 2);
-  /** "Automatisch" ueber das Internet: 75 % der gemessenen Bandbreite (HLS braucht Luft, die Leitung schwankt), mindestens 1, hoechstens 120 Mbit/s. */
-  const AUTO_SHARE = 0.75;
-  const AUTO_MAX_MBPS = 120;
   /** Ergebnis der Heimnetz-Pruefung: zehn Minuten oder bis sich das Netz des Geraets aendert. */
   const HOME_TTL_MS = 10 * 60 * 1000;
-  /** Gemessene Bandbreite: 30 Minuten. */
-  const BANDWIDTH_TTL_MS = 30 * 60 * 1000;
-  /** Beim Start der Wiedergabe wartet die Planung hoechstens so lange auf die Messung (sie laeuft danach weiter). */
-  const QUICK_WAIT_MS = 4000;
 
   /** Stufen der Einstellung "Bitratengrenze" in Mbit/s (wie die Apple-App, Einstellungen > Player > Qualitaet); 0 = Automatisch. */
   const SETTING_STEPS = [0, 40, 20, 10, 5, 2];
@@ -41,7 +34,6 @@
   ];
 
   const positive = (n) => (n !== null && n !== '' && Number.isFinite(+n) && +n > 0 ? +n : 0);
-  const isNumber = (n) => typeof n === 'number' && Number.isFinite(n);
 
   /** "Keine Grenze" als Zahl fuer den Server (bit/s); nie unter der Datenrate der Datei. */
   function unlimitedBitrate(sourceBps) {
@@ -51,27 +43,15 @@
   /**
    * Die Obergrenze, die eine Anfrage nennt (bit/s). Vorrang, von oben nach unten:
    * 1. die Grenze des Servers fuer Wiedergabe ueber das Internet (serverLimit; null im Heimnetz und ohne Grenze): nie mehr;
-   * 2. die Wahl in der App (chosenMbps): eine feste Stufe oder die aus der Messung abgeleitete; darunter gilt sie, wie sie ist;
-   * 3. sonst (0) keine Grenze: unlimitedBitrate.
+   * 2. die Wahl in der App (chosenMbps): eine feste Stufe; darunter gilt sie, wie sie ist;
+   * 3. sonst (0, "Automatisch") keine eigene Grenze: unlimitedBitrate. Ueber das Internet ist "Automatisch" damit genau die Grenze des Servers,
+   *    ohne sie unbegrenzt; die App misst die Leitung nicht mehr selbst (Apple-App 122.1).
    */
   function bitrateCeiling({ chosenMbps = 0, serverLimit = null, sourceBitrate = null } = {}) {
     const chosen = positive(chosenMbps);
     const wanted = chosen > 0 ? Math.round(chosen * MBIT) : unlimitedBitrate(sourceBitrate);
     const limit = Math.round(positive(serverLimit));
     return limit > 0 ? Math.min(wanted, limit) : wanted;
-  }
-
-  /** Aus der gemessenen Bandbreite (Mbit/s) die Stufe fuer "Automatisch". */
-  function autoBitrateMbps(measured) {
-    return Math.max(1, Math.min(AUTO_MAX_MBPS, Math.floor(measured * AUTO_SHARE)));
-  }
-
-  /** Die Wahl, wie sie gilt: eine feste Stufe bleibt; bei "Automatisch" (0) mit einer Messung die daraus abgeleitete. { mbps, autoMbps } */
-  function effectiveQuality(quality, measured) {
-    const q = positive(quality);
-    if (q > 0 || !isNumber(measured) || measured < 0) return { mbps: q, autoMbps: null };
-    const auto = autoBitrateMbps(measured);
-    return { mbps: auto, autoMbps: auto };
   }
 
   /** Hostname einer Adresse, klein, ohne eckige Klammern bei IPv6; '' bei einer ungueltigen Adresse. */
@@ -194,47 +174,49 @@
     };
   }
 
-  /** Die Grenze des Servers als Stufe in ganzen Mbit/s (aufgerundet: angefragt wird trotzdem nie mehr als die Grenze selbst); null ohne Grenze. */
-  function serverLimitMbps(limit) {
-    const l = positive(limit);
-    return l > 0 ? Math.max(1, Math.ceil(l / MBIT)) : null;
-  }
-
-  /** Braucht die Planung eine Messung der Bandbreite? Nur bei "Automatisch" ausserhalb des Heimnetzes und wenn die App selbst begrenzen darf. */
-  function needsMeasurement({ quality = 0, allowTranscode = true, network = null } = {}) {
-    return positive(quality) === 0 && allowTranscode !== false && !!network && network.home === false;
+  /** Liegt eine Wahl (Mbit/s) ueber der Grenze des Servers (bit/s)? Ohne Grenze und bei "Automatisch" (0) nie. */
+  function exceedsLimit(mbps, serverLimit) {
+    const limit = Math.round(positive(serverLimit));
+    return limit > 0 && Math.round(positive(mbps) * MBIT) > limit;
   }
 
   /**
-   * Die Obergrenze einer Anfrage aus Wahl, Netz und Messung: { ceiling, chosenMbps, autoMbps, serverLimit }.
+   * Die Wahl, wie sie fuer eine Wiedergabe gilt (Mbit/s, 0 = Automatisch): eine Stufe ueber der Grenze des Servers gilt als "Automatisch", das dort
+   * genau diese Grenze ist (das Qualitaetsmenue bietet nichts darueber an).
+   */
+  function effectiveQuality(quality, serverLimit) {
+    const q = positive(quality);
+    return exceedsLimit(q, serverLimit) ? 0 : q;
+  }
+
+  /**
+   * Die Obergrenze einer Anfrage aus Wahl und Netz: { ceiling, chosenMbps, serverLimit }.
    * - quality: Wahl in Mbit/s, 0 = Automatisch; allowTranscode false: die App setzt keine eigene Grenze (sie verbietet ja das Umsetzen), die des
    *   Servers gilt trotzdem.
    * - network: Ergebnis der Pruefung (summarizeLimits, von der Rueckseite um die zuletzt bekannte Grenze ergaenzt); null: unbekannt, keine eigene Grenze.
-   * - autoMbps: was "Automatisch" gerade bedeutet (fuer das Menue), nie ueber der Grenze des Servers; null im Heimnetz und ohne Messung.
+   * - serverLimit: die Grenze des Servers (bit/s), nur ueber das Internet; sie ist zugleich, was "Automatisch" dort bedeutet. null im Heimnetz und ohne Grenze.
    */
-  function planBitrate({ quality = 0, allowTranscode = true, network = null, measured = null, sourceBitrate = null } = {}) {
+  function planBitrate({ quality = 0, allowTranscode = true, network = null, sourceBitrate = null } = {}) {
     const remote = !!network && network.home === false;
     const serverLimit = remote && positive(network.limitBps) > 0 ? Math.round(network.limitBps) : null;
-    const own = allowTranscode === false ? 0 : positive(quality);
-    const chosen = effectiveQuality(own, needsMeasurement({ quality: own, allowTranscode, network }) ? measured : null);
-    const ceiling = bitrateCeiling({ chosenMbps: chosen.mbps, serverLimit, sourceBitrate });
-    let autoMbps = chosen.autoMbps;
-    if (own === 0 && serverLimit) autoMbps = Math.min(autoMbps ?? Infinity, Math.max(1, Math.floor(serverLimit / MBIT)));
-    return { ceiling, chosenMbps: chosen.mbps, autoMbps, serverLimit };
+    const chosenMbps = allowTranscode === false ? 0 : positive(quality);
+    return { ceiling: bitrateCeiling({ chosenMbps, serverLimit, sourceBitrate }), chosenMbps, serverLimit };
   }
 
   /**
-   * Auswahl im Qualitaetsmenue des Players: [{ mbps, name, detailMbps }], name 'auto' | '4k' | '1080high' | '1080' | '720' | '480' | 'server' | 'setting'.
-   * Hat der Server eine Grenze, endet die Liste dort, die Grenze selbst ist die hoechste Stufe; eine Einstellung ausserhalb der Liste kommt dazu.
+   * Auswahl im Qualitaetsmenue des Players: [{ mbps, name, detailMbps }], name 'auto' | '4k' | '1080high' | '1080' | '720' | '480' | 'setting'.
+   * "Automatisch" nennt die Grenze des Servers (detailMbps, auf eine Nachkommastelle; null ohne Grenze: "Automatisch · bis 11 Mbit/s"), darunter
+   * stehen nur Stufen bis zu dieser Grenze. Die Einstellung (Einstellungen > Netzwerk, settingMbps) kommt dazu, wenn sie keine dieser Stufen ist
+   * und nicht ueber der Grenze liegt (dann gilt "Automatisch", effectiveQuality). Sie bleibt stehen, auch wenn im Player gerade etwas anderes
+   * gewaehlt ist: so fuehrt der Weg zurueck zu ihr.
    */
-  function qualityChoices({ qualityMbps = 0, autoMbps = null, serverLimit = null } = {}) {
-    const out = [{ mbps: 0, name: 'auto', detailMbps: autoMbps ?? null }, ...PLAYER_STEPS.map((s) => ({ mbps: s.mbps, name: s.name, detailMbps: s.mbps }))];
-    const cap = serverLimitMbps(serverLimit);
-    if (cap) {
-      for (let i = out.length - 1; i >= 0; i--) if (out[i].mbps > cap) out.splice(i, 1);
-      if (!out.some((c) => c.mbps === cap)) out.splice(1, 0, { mbps: cap, name: 'server', detailMbps: Math.round(positive(serverLimit) / (MBIT / 10)) / 10 });
-    }
-    const q = positive(qualityMbps);
+  function qualityChoices({ settingMbps = 0, serverLimit = null } = {}) {
+    const limit = Math.round(positive(serverLimit));
+    const out = [
+      { mbps: 0, name: 'auto', detailMbps: limit > 0 ? Math.round(limit / (MBIT / 10)) / 10 : null },
+      ...PLAYER_STEPS.filter((s) => !exceedsLimit(s.mbps, limit)).map((s) => ({ mbps: s.mbps, name: s.name, detailMbps: s.mbps }))
+    ];
+    const q = effectiveQuality(settingMbps, limit);
     if (!out.some((c) => c.mbps === q)) out.splice(1, 0, { mbps: q, name: 'setting', detailMbps: q });
     return out;
   }
@@ -266,73 +248,6 @@
   function trackChannels({ keepSurround = false, outputChannels = 2 } = {}) {
     const out = positive(outputChannels);
     return keepSurround === true || out >= 6 ? Math.max(6, out) : 2;
-  }
-
-  /** Wartet hoechstens ms auf promise (dann null); die Arbeit selbst laeuft weiter. */
-  function within(promise, ms) {
-    let timer = null;
-    return Promise.race([promise, new Promise((resolve) => (timer = setTimeout(() => resolve(null), ms)))]).finally(() => clearTimeout(timer));
-  }
-
-  /**
-   * Misst die Bandbreite zum Server wie die Apple-App: erst 1 MB; liegt das Ergebnis zwischen 6 und 60 Mbit/s, misst danach ein zweiter Test mit 3 MB
-   * genauer (im Hintergrund, gewichtet 1:2). Das Ergebnis gilt 30 Minuten; fragen mehrere Stellen zugleich, teilen sie eine Messung.
-   * test(bytes, timeoutMs) -> Promise<Mbit/s | null>. measure({ quick }): quick (Start der Wiedergabe) wartet hoechstens 4 s.
-   */
-  function createBandwidthMeter({ test, now = () => Date.now(), quickMs = QUICK_WAIT_MS } = {}) {
-    let value = null;
-    let at = 0;
-    let running = null;
-    let epoch = 0;
-    const fresh = () => (value !== null && now() - at < BANDWIDTH_TTL_MS ? value : null);
-    const store = (mine, v) => {
-      if (mine !== epoch || !isNumber(v)) return;
-      value = v;
-      at = now();
-    };
-    function start(quick) {
-      const mine = epoch;
-      const run = Promise.resolve()
-        .then(() => test(1_000_000, quick ? quickMs : 12000))
-        .then((first) => {
-          if (!isNumber(first) || first <= 0) return null;
-          store(mine, first);
-          if (first >= 6 && first < 60) {
-            Promise.resolve()
-              .then(() => test(3_000_000, 12000))
-              .then((second) => isNumber(second) && second > 0 && store(mine, (first + second * 2) / 3))
-              .catch(() => {});
-          }
-          return first;
-        })
-        .catch(() => null);
-      running = run;
-      run.then(() => {
-        if (running === run) running = null;
-      });
-      return run;
-    }
-    async function measure({ quick = false } = {}) {
-      const hit = fresh();
-      if (hit !== null) return hit;
-      const run = running ?? start(quick);
-      const first = quick ? await within(run, quickMs) : await run;
-      if (first === null) return null;
-      return fresh() ?? first;
-    }
-    return {
-      measure,
-      /** Neuer Server oder neues Konto: nichts Gemerktes und keine laufende Messung zaehlt mehr. */
-      reset() {
-        epoch++;
-        value = null;
-        at = 0;
-        running = null;
-      },
-      get value() {
-        return fresh();
-      }
-    };
   }
 
   /**
@@ -376,15 +291,11 @@
     MBIT,
     UNLIMITED_FLOOR,
     SERVER_MAX,
-    AUTO_MAX_MBPS,
     HOME_TTL_MS,
-    BANDWIDTH_TTL_MS,
-    QUICK_WAIT_MS,
     SETTING_STEPS,
     PLAYER_STEPS,
     unlimitedBitrate,
     bitrateCeiling,
-    autoBitrateMbps,
     effectiveQuality,
     ipIsPrivate,
     addressLooksLocal,
@@ -393,14 +304,12 @@
     readServerLimit,
     resolveLimit,
     summarizeLimits,
-    serverLimitMbps,
-    needsMeasurement,
+    exceedsLimit,
     planBitrate,
     qualityChoices,
     settingChoices,
     outputChannelLimit,
     trackChannels,
-    createBandwidthMeter,
     createNetworkMemo
   };
 });

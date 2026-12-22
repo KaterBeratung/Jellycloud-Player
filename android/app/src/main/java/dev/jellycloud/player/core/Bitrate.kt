@@ -5,17 +5,15 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToLong
 
-// Bitratensteuerung und Heimnetz-Regel. Port von src/shared/bitrate.js (Vorlage: PlaybackPlanner.bitrateCeiling, HomeNetwork, Bandwidth der
-// Apple-App). Grundsatz: im Heimnetz keine eigene Grenze der App; ueber das Internet hat die Grenze des Servers immer Vorrang.
+// Bitratensteuerung und Heimnetz-Regel. Port von src/shared/bitrate.js (Vorlage: PlaybackPlanner.bitrateCeiling, HomeNetwork der Apple-App).
+// Grundsatz: im Heimnetz keine eigene Grenze der App; ueber das Internet hat die Grenze des Servers immer Vorrang. "Automatisch" ist dort genau
+// diese Grenze, ohne sie unbegrenzt: die App misst die Leitung nicht mehr selbst (Apple-App 122.1).
 
 object Bitrate {
     const val MBIT = 1_000_000L
@@ -23,11 +21,7 @@ object Bitrate {
     const val UNLIMITED_FLOOR = 400 * MBIT
     /** Hoechstens die Haelfte des groessten 32-Bit-Werts: der Server rechnet mit der Zahl weiter. */
     const val SERVER_MAX = 2147483647L / 2
-    const val AUTO_SHARE = 0.75
-    const val AUTO_MAX_MBPS = 120
     const val HOME_TTL_MS = 10 * 60 * 1000L
-    const val BANDWIDTH_TTL_MS = 30 * 60 * 1000L
-    const val QUICK_WAIT_MS = 4000L
 
     /** Stufen der Einstellung "Bitratengrenze" in Mbit/s; 0 = Automatisch. */
     val SETTING_STEPS = listOf(0, 40, 20, 10, 5, 2)
@@ -42,23 +36,12 @@ object Bitrate {
     fun unlimitedBitrate(sourceBps: Long?): Long =
         maxOf(UNLIMITED_FLOOR, minOf(positive(sourceBps).roundToLong() * 2, SERVER_MAX))
 
-    /** Obergrenze einer Anfrage (bit/s): Grenze des Servers (nie mehr), sonst die Wahl der App, sonst keine Grenze. */
+    /** Obergrenze einer Anfrage (bit/s): Grenze des Servers (nie mehr), sonst die Wahl der App, sonst ("Automatisch") keine eigene Grenze. */
     fun bitrateCeiling(chosenMbps: Double = 0.0, serverLimit: Long? = null, sourceBitrate: Long? = null): Long {
         val chosen = positive(chosenMbps)
         val wanted = if (chosen > 0) (chosen * MBIT).roundToLong() else unlimitedBitrate(sourceBitrate)
         val limit = positive(serverLimit).roundToLong()
         return if (limit > 0) minOf(wanted, limit) else wanted
-    }
-
-    fun autoBitrateMbps(measured: Double): Int = maxOf(1, minOf(AUTO_MAX_MBPS, floor(measured * AUTO_SHARE).toInt()))
-
-    data class Quality(val mbps: Double, val autoMbps: Int?)
-
-    fun effectiveQuality(quality: Double, measured: Double?): Quality {
-        val q = positive(quality)
-        if (q > 0 || measured == null || !measured.isFinite() || measured < 0) return Quality(q, null)
-        val auto = autoBitrateMbps(measured)
-        return Quality(auto.toDouble(), auto)
     }
 
     fun hostOf(baseUrl: String?): String = baseUrl?.toHttpUrlOrNull()?.host?.lowercase()?.removePrefix("[")?.removeSuffix("]") ?: ""
@@ -154,39 +137,42 @@ object Bitrate {
         )
     }
 
-    /** Grenze des Servers als Stufe in ganzen Mbit/s (aufgerundet); null ohne Grenze. */
-    fun serverLimitMbps(limit: Long?): Int? {
-        val l = positive(limit)
-        return if (l > 0) maxOf(1, ceil(l / MBIT).toInt()) else null
+    /** Liegt eine Wahl (Mbit/s) ueber der Grenze des Servers (bit/s)? Ohne Grenze und bei "Automatisch" (0) nie. */
+    fun exceedsLimit(mbps: Int, serverLimit: Long?): Boolean {
+        val limit = positive(serverLimit).roundToLong()
+        return limit > 0 && maxOf(0, mbps) * MBIT > limit
     }
 
-    fun needsMeasurement(quality: Double = 0.0, allowTranscode: Boolean = true, network: Network? = null): Boolean =
-        positive(quality) == 0.0 && allowTranscode && network != null && !network.home
+    /**
+     * Die Wahl, wie sie fuer eine Wiedergabe gilt (Mbit/s, 0 = Automatisch): eine Stufe ueber der Grenze des Servers gilt als "Automatisch", das dort
+     * genau diese Grenze ist (das Qualitaetsmenue bietet nichts darueber an).
+     */
+    fun effectiveQuality(quality: Int, serverLimit: Long?): Int = if (exceedsLimit(quality, serverLimit)) 0 else maxOf(0, quality)
 
-    data class Plan(val ceiling: Long, val chosenMbps: Double, val autoMbps: Int?, val serverLimit: Long?)
+    /** `serverLimit`: die Grenze des Servers (bit/s), nur ueber das Internet; sie ist zugleich, was "Automatisch" dort bedeutet. */
+    data class Plan(val ceiling: Long, val chosenMbps: Double, val serverLimit: Long?)
 
-    fun planBitrate(quality: Double = 0.0, allowTranscode: Boolean = true, network: Network? = null, measured: Double? = null, sourceBitrate: Long? = null): Plan {
+    /** Obergrenze einer Anfrage aus Wahl und Netz. `allowTranscode` false: keine eigene Grenze der App, die des Servers gilt trotzdem. */
+    fun planBitrate(quality: Double = 0.0, allowTranscode: Boolean = true, network: Network? = null, sourceBitrate: Long? = null): Plan {
         val remote = network != null && !network.home
         val serverLimit = if (remote && network!!.limitBps > 0) network.limitBps else null
-        val own = if (!allowTranscode) 0.0 else positive(quality)
-        val chosen = effectiveQuality(own, if (needsMeasurement(own, allowTranscode, network)) measured else null)
-        val ceiling = bitrateCeiling(chosen.mbps, serverLimit, sourceBitrate)
-        var autoMbps = chosen.autoMbps
-        if (own == 0.0 && serverLimit != null) autoMbps = minOf(autoMbps ?: Int.MAX_VALUE, maxOf(1, (serverLimit / MBIT).toInt()))
-        return Plan(ceiling, chosen.mbps, autoMbps, serverLimit)
+        val chosen = if (!allowTranscode) 0.0 else positive(quality)
+        return Plan(bitrateCeiling(chosen, serverLimit, sourceBitrate), chosen, serverLimit)
     }
 
     data class Choice(val mbps: Int, val name: String, val detailMbps: Double?)
 
-    fun qualityChoices(qualityMbps: Int = 0, autoMbps: Int? = null, serverLimit: Long? = null): List<Choice> {
-        val out = mutableListOf(Choice(0, "auto", autoMbps?.toDouble()))
-        PLAYER_STEPS.forEach { out += Choice(it.mbps, it.name, it.mbps.toDouble()) }
-        val cap = serverLimitMbps(serverLimit)
-        if (cap != null) {
-            out.removeAll { it.mbps > cap }
-            if (out.none { it.mbps == cap }) out.add(1, Choice(cap, "server", Math.round(positive(serverLimit) / (MBIT / 10)) / 10.0))
-        }
-        val q = maxOf(0, qualityMbps)
+    /**
+     * Auswahl im Qualitaetsmenue des Players (name "auto" | "4k" | "1080high" | "1080" | "720" | "480" | "setting"): "Automatisch" nennt die Grenze
+     * des Servers (`detailMbps` auf eine Nachkommastelle, null ohne Grenze: "Automatisch · bis 11 Mbit/s"), darunter nur Stufen bis zu ihr. Die
+     * Einstellung (`settingMbps`) kommt dazu, wenn sie keine dieser Stufen ist und nicht ueber der Grenze liegt (dann gilt "Automatisch",
+     * `effectiveQuality`). Sie bleibt stehen, auch wenn im Player gerade etwas anderes gewaehlt ist: so fuehrt der Weg zurueck zu ihr.
+     */
+    fun qualityChoices(settingMbps: Int = 0, serverLimit: Long? = null): List<Choice> {
+        val limit = positive(serverLimit).roundToLong()
+        val out = mutableListOf(Choice(0, "auto", if (limit > 0) Math.round(limit / (MBIT / 10.0)) / 10.0 else null))
+        PLAYER_STEPS.filter { !exceedsLimit(it.mbps, limit) }.forEach { out += Choice(it.mbps, it.name, it.mbps.toDouble()) }
+        val q = effectiveQuality(settingMbps, limit)
         if (out.none { it.mbps == q }) out.add(1, Choice(q, "setting", q.toDouble()))
         return out
     }
@@ -218,61 +204,6 @@ object Bitrate {
         val query = url.substring(q + 1, if (hash < 0) url.length else hash)
         val kept = query.split('&').filter { it.isNotEmpty() && !Regex("^api_?key(=|$)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
         return url.substring(0, q) + (if (kept.isNotEmpty()) "?" + kept.joinToString("&") else "") + (if (hash < 0) "" else url.substring(hash))
-    }
-}
-
-/**
- * Misst die Bandbreite zum Server wie die Apple-App: erst 1 MB; zwischen 6 und 60 Mbit/s danach 3 MB genauer (im Hintergrund, 1:2). Das
- * Ergebnis gilt 30 Minuten; gleichzeitige Fragen teilen eine Messung. `quick` (Start der Wiedergabe) wartet hoechstens 4 s.
- */
-class BandwidthMeter(
-    private val test: suspend (bytes: Int, timeoutMs: Long) -> Double?,
-    private val now: () -> Long = System::currentTimeMillis,
-    private val quickMs: Long = Bitrate.QUICK_WAIT_MS,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-) {
-    private val lock = Mutex()
-    private var value: Double? = null
-    private var at = 0L
-    private var running: Deferred<Double?>? = null
-    private var epoch = 0
-
-    val current: Double? get() = value?.takeIf { now() - at < Bitrate.BANDWIDTH_TTL_MS }
-
-    private fun store(mine: Int, v: Double?) {
-        if (mine != epoch || v == null || !v.isFinite()) return
-        value = v
-        at = now()
-    }
-
-    suspend fun measure(quick: Boolean = false): Double? {
-        current?.let { return it }
-        val run = lock.withLock {
-            // Eine Messung kann eben fertig geworden sein: ihr Wert steht dann schon fest
-            current?.let { return it }
-            running?.takeIf { it.isActive } ?: run {
-                val mine = epoch
-                scope.async {
-                    val first = runCatching { test(1_000_000, if (quick) quickMs else 12_000) }.getOrNull()
-                    if (first == null || first <= 0) return@async null
-                    lock.withLock { store(mine, first) }
-                    if (first >= 6 && first < 60) scope.launch {
-                        val second = runCatching { test(3_000_000, 12_000) }.getOrNull()
-                        if (second != null && second > 0) lock.withLock { store(mine, (first + second * 2) / 3) }
-                    }
-                    first
-                }.also { running = it }
-            }
-        }
-        val first = if (quick) withTimeoutOrNull(quickMs) { run.await() } else run.await()
-        return if (first == null) null else current ?: first
-    }
-
-    suspend fun reset() = lock.withLock {
-        epoch++
-        value = null
-        at = 0
-        running = null
     }
 }
 

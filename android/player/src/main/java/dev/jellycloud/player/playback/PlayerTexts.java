@@ -11,6 +11,9 @@ final class PlayerTexts {
     final String upnextPlay;
     final String upnextHide;
     final String close;
+    /** Knopf und Menue "Qualitaet & Bildformat" (Apple-App: PlayerPictureMenu) mit seinen Abschnitten "Qualitaet" und "Bildformat". */
+    final String picture;
+    final String quality;
     final String format;
     final String auto;
     final String fit;
@@ -52,6 +55,8 @@ final class PlayerTexts {
         upnextPlay = de ? "Abspielen" : "Play";
         upnextHide = de ? "Ausblenden" : "Hide";
         close = de ? "Schließen" : "Close";
+        picture = de ? "Qualität & Bildformat" : "Quality & Aspect";
+        quality = de ? "Qualität" : "Quality";
         format = de ? "Bildformat" : "Aspect";
         auto = de ? "Automatisch" : "Automatic";
         fit = de ? "Einpassen" : "Fit";

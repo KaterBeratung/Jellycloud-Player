@@ -8,7 +8,6 @@
 
   const os = nodeRequire ? nodeRequire('node:os') : null;
 const TICKS_PER_SECOND = 10_000_000;
-const nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
 /**
  * Jellyfin haengt das Token als ApiKey (aeltere Fassungen: api_key) an die Adresse des Stroms und der Untertitel (StreamInfo.ToUrl, nachgelesen im
@@ -439,9 +438,10 @@ class JellyfinClient {
     return r.Items ?? [];
   }
 
-  async getNextUp(limit = 16, seriesId) {
+  /** full: die Folgen mit allem, was die Wiedergabe braucht (Mediendateien, Kapitel ... wie getItem): der Start einer Serie spart so eine Anfrage. */
+  async getNextUp(limit = 16, seriesId, { full = false } = {}) {
     const r = await this.request('GET', '/Shows/NextUp', {
-      query: { userId: this.userId, limit, seriesId, fields: LIST_FIELDS, enableImageTypes: 'Primary,Backdrop,Thumb,Logo', imageTypeLimit: 1, disableFirstEpisode: false }
+      query: { userId: this.userId, limit, seriesId, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableImageTypes: 'Primary,Backdrop,Thumb,Logo', imageTypeLimit: full ? 3 : 1, disableFirstEpisode: false }
     });
     return r.Items ?? [];
   }
@@ -458,8 +458,10 @@ class JellyfinClient {
     return r.Items ?? [];
   }
 
-  async getEpisodes(seriesId, seasonId) {
-    const r = await this.request('GET', `/Shows/${seriesId}/Episodes`, { query: { userId: this.userId, seasonId, fields: LIST_FIELDS, enableUserData: true } });
+  /** limit: nur die ersten Folgen; full wie bei getNextUp (die erste Folge fuer den Start einer Serie ohne naechste Folge). */
+  async getEpisodes(seriesId, seasonId, { limit, full = false } = {}) {
+    const images = full ? { enableImageTypes: 'Primary,Backdrop,Thumb,Logo', imageTypeLimit: 3 } : {};
+    const r = await this.request('GET', `/Shows/${seriesId}/Episodes`, { query: { userId: this.userId, seasonId, limit, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableUserData: true, ...images } });
     return r.Items ?? [];
   }
 
@@ -769,36 +771,6 @@ class JellyfinClient {
       return answer?.Id === id;
     } catch {
       return false;
-    }
-  }
-
-  /**
-   * Eine Messung der Bandbreite zum Server (GET /Playback/BitrateTest?Size=<Bytes>, wie die offiziellen Apps): so viele Bytes laden und durch die Zeit
-   * teilen. Mbit/s, null ohne brauchbare Antwort (Server kennt den Test nicht, Frist abgelaufen, weniger als die Haelfte angekommen).
-   */
-  async bitrateTest(bytes, timeoutMs = 12000) {
-    const ctrl = new AbortController();
-    let timer = null;
-    const deadline = new Promise((resolve) => {
-      timer = setTimeout(() => {
-        ctrl.abort();
-        resolve(null);
-      }, timeoutMs);
-    });
-    const run = (async () => {
-      const start = nowMs();
-      const res = await this.request('GET', '/Playback/BitrateTest', { query: { Size: bytes }, raw: true, signal: ctrl.signal });
-      if (!res.ok) return null;
-      // Desktop: Bytes zaehlen; die native Anfrage der Android-Huelle liefert Text, dort zaehlt die Laenge laut Kopf
-      const size = typeof res.arrayBuffer === 'function' ? (await res.arrayBuffer()).byteLength : Number(res.headers.get('content-length')) || (await res.text()).length;
-      const seconds = (nowMs() - start) / 1000;
-      if (size < bytes / 2 || seconds <= 0.001) return null;
-      return (size * 8) / seconds / 1_000_000;
-    })().catch(() => null);
-    try {
-      return await Promise.race([run, deadline]);
-    } finally {
-      clearTimeout(timer);
     }
   }
 

@@ -12,6 +12,7 @@ import dev.jellycloud.player.R
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.DeviceProfile
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
@@ -46,8 +47,8 @@ import java.util.function.Consumer
 /**
  * Wiedergabe ueber den gemeinsamen Player (android/player; Vorlage: play() in mobile/host-capacitor.js, PlayerModel der Apple-App). Der Player
  * oeffnet sofort mit dem Ladekreis und bittet um den ersten Plan ("start"); diese Huelle plant beim Server (`PlaybackPlanner`), holt daneben naechste
- * Folge und Abschnitte und gibt ihm alles mit `load`. Naechste Folge, andere Spur (HLS) und Rueckfall auf Transcode erbittet der Player ebenso, er
- * bleibt dabei offen. Meldungen an den Server, Steuerkanal und Lebenszyklus (Ende nach 20 s im Hintergrund) erledigt der Player selbst.
+ * Folge und Abschnitte und gibt ihm alles mit `load`. Naechste Folge, andere Spur (HLS), andere Qualitaet und Rueckfall auf Transcode erbittet der
+ * Player ebenso, er bleibt dabei offen. Meldungen an den Server, Steuerkanal und Lebenszyklus (Ende nach 20 s im Hintergrund) erledigt der Player selbst.
  * Nach dem Schliessen: sofort die neue Stelle auf den Karten (`AppModel.playbackStopped`), nach den Meldungen ein stilles Nachlesen
  * (`playbackConfirmed`). Zustand nur auf dem Hauptfaden; eine Antwort zaehlt nur fuer die juengste Bitte.
  */
@@ -59,6 +60,8 @@ object PlaybackHost : PlayerHost {
         val partsOf: String?,
     ) {
         var forced = false
+        /** Qualitaet aus dem Menue des Players (Mbit/s, 0 = Automatisch): gilt bis zum Ende dieser Wiedergabe, auch fuer folgende Folgen; null: die Einstellung. */
+        var quality: Int? = null
         var plan: PlaybackPlanner.Plan? = null
         var next: BaseItem? = null
         /** Alle Teile dieser Wiedergabe (Liste "Teile", der naechste am Ende); null bei einem gewoehnlichen Titel. */
@@ -140,7 +143,8 @@ object PlaybackHost : PlayerHost {
             "transcode" -> {
                 if (run.forced) return false
                 run.forced = true
-                if (positionMs > 0) run.request = run.request.copy(startMs = positionMs)
+                // Ein Fehler vor dem ersten Bild meldet die Stelle 0: dann gilt weiter die des Plans
+                run.request = run.request.keeping(audioIndex, subtitleIndex, if (positionMs > 0) positionMs else run.request.startMs)
             }
             else -> return false
         }
@@ -184,6 +188,32 @@ object PlaybackHost : PlayerHost {
         plan(run, full)
         return true
     }
+
+    /**
+     * Qualitaet waehrend der Wiedergabe (Menue "Qualitaet & Bildformat", Apple-App 122.1; unter Windows der Befehl "quality" in src/main/player.js): eine
+     * neue Obergrenze an derselben Stelle und mit denselben Spuren, der Server liefert die Datei oder wandelt um. "Automatisch" (0) ist im Heimnetz
+     * ohne Grenze, ueber das Internet die Grenze des Servers; ueber ihr laesst sich nichts waehlen. Die Einstellung bleibt unveraendert.
+     */
+    override fun requestQuality(mbps: Int, positionMs: Long, audioIndex: Int, subtitleIndex: Int): Boolean {
+        val run = active ?: return false
+        val current = run.plan ?: return false
+        val limit = current.bitrate.serverLimit
+        if (mbps !in 0..500 || !current.allowTranscode || Bitrate.exceedsLimit(mbps, limit)) return false
+        if (mbps == Bitrate.effectiveQuality(current.qualityMbps, limit)) return false
+        run.quality = mbps
+        run.request = run.request.keeping(audioIndex, subtitleIndex, maxOf(0L, positionMs))
+        run.model.playbackLog.note("bitte", "quality bei ${positionMs / 1000} s, ${if (mbps > 0) "$mbps Mbit/s" else "Automatisch"}")
+        plan(run, full = false)
+        return true
+    }
+
+    /**
+     * Derselbe Eintrag an dieser Stelle mit den Spuren, die im Player gerade laufen: bei Direct Play waehlt man sie in seinem Menue, ohne dass die
+     * Huelle davon erfaehrt (FileTracks im Player-Modul), ein neuer Plan (andere Qualitaet, Rueckfall auf Transcode) muss sie behalten. -1 heisst beim
+     * Untertitel "aus", beim Ton "unbekannt" (es bleibt der bisherige).
+     */
+    private fun PlaybackPlanner.Request.keeping(audioIndex: Int, subtitleIndex: Int, startMs: Long?) =
+        copy(audioIndex = audioIndex.takeIf { it >= 0 } ?: this.audioIndex, subtitleIndex = subtitleIndex, startMs = startMs)
 
     /** Plant beim Server (eine neue Bitte bricht die laufende ab) und gibt dem Player den Plan; scheitert es, schliesst er mit der Meldung. */
     private fun plan(run: Run, full: Boolean) {
@@ -245,12 +275,15 @@ object PlaybackHost : PlayerHost {
 
     /** Plan, und beim ersten Plan eines Eintrags daneben naechste Folge, Abschnitte und Teile (ohne sie spielt der Player trotzdem). */
     private suspend fun prepare(run: Run, full: Boolean): PlaybackPlanner.Plan = coroutineScope {
-        // "Abspielen" einer Serie: die naechste Folge an ihrer Stelle, sonst die erste der ersten richtigen Staffel
+        // "Abspielen" einer Serie: die naechste Folge an ihrer Stelle, sonst die erste der ersten richtigen Staffel. Sie kommt gleich mit ihren
+        // Mediendateien (Apple-App 122.2): der Plan fragt nicht noch einmal nach dem Eintrag
+        var fresh: BaseItem? = null
         if (run.known.isSeries) {
-            val target = SeasonChoice.seriesTarget(run.client, run.known.id)
+            val target = SeasonChoice.seriesTarget(run.client, run.known.id, full = true)
             val episode = target.episode ?: throw PlaybackProblem(UiLanguage.text("Diese Serie hat noch keine Folgen.", "This TV show doesn’t have any episodes yet."))
             run.known = episode
             run.request = run.request.copy(itemId = episode.id, mediaSourceId = null, audioIndex = null, subtitleIndex = null, resume = target.resume)
+            fresh = episode
         }
         val known = run.known
         val extras = if (full) async {
@@ -264,9 +297,9 @@ object PlaybackHost : PlayerHost {
         val plan = PlaybackPlanner.plan(
             run.client, run.request, run.prefs, device, run.lang,
             network = { withTimeoutOrNull(8_000) { run.model.homeNetwork.limits(run.client) } },
-            measure = { run.model.bandwidth.measure(quick = true) },
             forceTranscode = run.forced,
             log = { run.model.playbackLog.note("plan", it) },
+            quality = run.quality, known = fresh,
         )
         extras?.await()?.let { (segments, next, parts) ->
             run.segments = segments
@@ -309,11 +342,15 @@ object PlaybackHost : PlayerHost {
         val delivery = MediaTags.delivery(plan.method, r.url, if (run.outputChannels > 2) 8 else 2)
         putString("tags", PlaybackRules.tagsJson(MediaTags.player(r.source, plan.audio, delivery, run.hdr, null)))
         putString("subtitleStyle", PlaybackRules.subtitleStyleJson(run.prefs))
+        // Spuren: bei HLS die Liste des Servers (Wechsel = neuer Plan), sonst die Nummern der Spuren der Datei (der Player waehlt und merkt sie selbst)
         if (r.hls) putString("tracks", PlaybackRules.tracksJson(r.source.streams, plan.audio?.index ?: -1, plan.subtitle?.index ?: -1))
+        else if (r.direct) putString("fileTracks", PlaybackRules.fileTracksJson(r.source.streams))
         // Film aus mehreren Teilen und Fassungen (Apple-App 112.35/112.37): Liste "Teile", der Teil fuer das Ende und die Fassungen
         putString("parts", PlaybackRules.partsJson(run.parts, item.id))
         putString("nextPart", PlaybackRules.nextPartId(run.parts, item.id))
         putString("versions", PlaybackRules.versionsJson(item, r.mediaSourceId))
+        // Abschnitt "Qualitaet" im Menue "Qualitaet & Bildformat": "Automatisch" und die Stufen bis zur Grenze des Servers (Apple-App 122.1)
+        putString("quality", PlaybackRules.qualityJson(plan.qualityMbps, run.prefs.maxBitrateMbps, plan.bitrate.serverLimit, plan.allowTranscode))
         // Scheitert der Decoder, darf der Player einmal um Transcode bitten (bleibt dabei offen)
         putBoolean("canTranscode", !plan.forced && plan.allowTranscode)
     }

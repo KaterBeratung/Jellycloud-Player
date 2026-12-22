@@ -70,11 +70,39 @@ test('"Abspielen" einer Serie: die naechste Folge an ihrer Stelle; Fehler zaehle
     getEpisodes: async (...a) => (calls.push(['episodes', ...a]), o.episodes())
   });
   assert.deepEqual(await SC.seriesTarget(client({ next: () => [next], seasons: () => [], episodes: () => [] }), 's'), { episode: next, resume: true });
-  assert.deepEqual(calls[0], ['next', 1, 's'], 'eine Folge genuegt');
+  assert.deepEqual(calls[0], ['next', 1, 's', { full: false }], 'eine Folge genuegt');
   const fail = () => {
     throw new Error('kein Netz');
   };
   assert.deepEqual(await SC.seriesTarget(client({ next: fail, seasons: () => [season(1, 'one')], episodes: () => [{ Id: 'x' }] }), 's'), { episode: { Id: 'x' }, resume: false }, 'ohne Antwort zur naechsten Folge: die erste Folge');
   assert.deepEqual(await SC.seriesTarget(client({ next: () => [], seasons: fail, episodes: () => [{ Id: 'x' }] }), 's'), { episode: null, resume: false }, 'ohne Staffeln nichts');
   assert.deepEqual(await SC.seriesTarget(client({ next: () => [], seasons: () => [season(1, 'one')], episodes: fail }), 's'), { episode: null, resume: false });
+});
+
+test('"Abspielen" einer Serie holt die Folge gleich mit ihren Mediendateien (full, Apple-App 122.2): eine Folge, MediaSources in den Feldern', async () => {
+  const seen = [];
+  let nextUp = [{ Id: 'weiter', Type: 'Episode', MediaSources: [{ Id: 'weiter' }] }];
+  const fetch = async (url) => {
+    const u = new URL(url);
+    seen.push({ at: u.pathname.split('/').pop(), sources: (u.searchParams.get('fields') ?? '').split(',').includes('MediaSources'), limit: u.searchParams.get('limit') });
+    const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (u.pathname.endsWith('/Shows/NextUp')) return json({ Items: nextUp });
+    if (u.pathname.endsWith('/Seasons')) return json({ Items: [{ Id: 'one', Type: 'Season', IndexNumber: 1 }] });
+    if (u.pathname.endsWith('/Episodes')) return json({ Items: [{ Id: 'erste', Type: 'Episode', MediaSources: [{ Id: 'erste' }] }] });
+    return new Response('', { status: 404 });
+  };
+  const c = new JellyfinClient({ baseUrl: 'http://staffeln.jellyfin.test', deviceId: 'hier', fetch });
+  c.token = 't';
+  c.userId = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const a = await SC.seriesTarget(c, 'serie', { full: true });
+  assert.deepEqual([a.episode.Id, a.resume, a.episode.MediaSources.length], ['weiter', true, 1]);
+  assert.deepEqual(seen, [{ at: 'NextUp', sources: true, limit: '1' }], 'eine Anfrage, mit Mediendateien');
+  seen.length = 0;
+  nextUp = [];
+  const b = await SC.seriesTarget(c, 'serie', { full: true });
+  assert.deepEqual([b.episode.Id, b.resume], ['erste', false]);
+  assert.deepEqual(seen.at(-1), { at: 'Episodes', sources: true, limit: '1' }, 'ohne naechste Folge: nur die erste Folge, mit Mediendateien');
+  seen.length = 0;
+  await SC.seriesTarget(c, 'serie');
+  assert.deepEqual(seen.map((s) => [s.sources, s.limit]), [[false, '1'], [false, null], [false, null]], 'ohne full wie bisher: Listenfelder, alle Folgen der Staffel');
 });
