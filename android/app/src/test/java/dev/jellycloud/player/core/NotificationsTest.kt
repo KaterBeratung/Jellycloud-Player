@@ -428,16 +428,41 @@ class NotificationsTest {
         assertTrue(s.io.names().none { it.endsWith("-prefs") })
     }
 
-    /** Apple 116.10 (`Build116Tests.openAppRefresh`): alle fuenf Minuten, die Inhalte jede Viertelstunde, nie unter dem Player, nie im Hintergrund. */
+    /** Apple 116.10 und 119.9: jede Minute, die Inhalte jede Viertelstunde, nie unter dem Player, nie im Hintergrund. */
     @Test fun abgleichBeiOffenerApp() {
-        assertEquals(5 * 60 * 1000L, Notifications.INTERVAL_MS)
+        assertEquals(60 * 1000L, Notifications.INTERVAL_MS)
         assertEquals(15 * 60 * 1000L, Notifications.INTERVAL_MS * Notifications.CONTENT_EVERY)
         assertFalse(Notifications.reloadsContent(1, playerOpen = false, active = true))
-        assertTrue(Notifications.reloadsContent(3, playerOpen = false, active = true))
-        assertTrue(Notifications.reloadsContent(6, playerOpen = false, active = true))
-        assertFalse(Notifications.reloadsContent(3, playerOpen = true, active = true))
-        assertFalse(Notifications.reloadsContent(6, playerOpen = false, active = false))
+        assertFalse("bis 1.2.96 lud der dritte Takt nach", Notifications.reloadsContent(3, playerOpen = false, active = true))
+        assertFalse(Notifications.reloadsContent(14, playerOpen = false, active = true))
+        assertTrue(Notifications.reloadsContent(15, playerOpen = false, active = true))
+        assertTrue(Notifications.reloadsContent(30, playerOpen = false, active = true))
+        assertFalse(Notifications.reloadsContent(15, playerOpen = true, active = true))
+        assertFalse(Notifications.reloadsContent(30, playerOpen = false, active = false))
         assertFalse(Notifications.reloadsContent(0, playerOpen = false, active = true))
+    }
+
+    /** Apple 119.9: ohne ausdruecklichen Wunsch fruehestens 30 s nach dem letzten Abgleich; der Takt der offenen App (jede Minute) kommt durch. */
+    @Test fun mindestabstandDreissigSekunden() = runTest {
+        assertEquals(30 * 1000L, Notifications.MIN_GAP_MS)
+        assertTrue(Notifications.MIN_GAP_MS < Notifications.INTERVAL_MS)
+        var time = 1_800_000_000_000L
+        val s = Setup(clock = { time })
+        s.seerr.set(1, 1, 2)
+        s.sync()
+        val first = s.seerr.calls.size
+        s.sync()
+        time += 29_999
+        s.sync()
+        assertEquals("vor Ablauf der 30 s", first, s.seerr.calls.size)
+        time += 1
+        s.sync()
+        val second = s.seerr.calls.size
+        assertTrue("nach 30 s wieder", second > first)
+        s.sync()
+        assertEquals("der Abstand zaehlt ab dem letzten Abgleich", second, s.seerr.calls.size)
+        s.sync(force = true)
+        assertTrue("ausdruecklich gewuenscht: sofort", s.seerr.calls.size > second)
     }
 
     @Test fun alleEntfernen() = runTest {

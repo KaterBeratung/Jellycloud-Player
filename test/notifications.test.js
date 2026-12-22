@@ -278,19 +278,29 @@ test('Erster Abgleich still; danach ergibt eine Änderung genau einen Eintrag, e
   assert.equal(center.list().items.length, 1);
 });
 
-test('Ohne ausdrücklichen Wunsch liegen zwischen zwei Abgleichen mindestens zwei Minuten (kein dauerndes Abfragen)', async () => {
-  const { center, seerr } = setup();
+test('Ohne ausdrücklichen Wunsch liegen zwischen zwei Abgleichen mindestens 30 Sekunden (Apple 119.9; kein dauerndes Abfragen)', async () => {
+  assert.equal(N.MIN_GAP_MS, 30 * 1000);
+  assert.ok(N.MIN_GAP_MS < N.INTERVAL_MS, 'der Takt der offenen App (jede Minute) kommt durch');
+  let time = Date.parse('2026-11-19T12:00:00Z');
+  const { center, seerr } = setup({ clock: () => time });
   seerr.set(1, 1, 2);
   await center.sync({ seerr, user });
   const first = seerr.calls.length;
   await center.sync({ seerr, user });
+  time += 29_999;
   await center.sync({ seerr, user });
-  assert.equal(seerr.calls.length, first);
+  assert.equal(seerr.calls.length, first, 'vor Ablauf der 30 s');
+  time += 1;
+  await center.sync({ seerr, user });
+  const second = seerr.calls.length;
+  assert.ok(second > first, 'nach 30 s wieder');
+  await center.sync({ seerr, user });
+  assert.equal(seerr.calls.length, second, 'der Abstand zählt ab dem letzten Abgleich');
   await center.sync({ seerr, user, force: true });
-  assert.ok(seerr.calls.length > first);
+  assert.ok(seerr.calls.length > second, 'ausdrücklich gewünscht: sofort');
 });
 
-test('Lädt der Reiter Anfragen seine Liste neu, gleicht er damit nur nach zwei Minuten ab; nach einer eigenen Aktion sofort, die eigene Liste wird mitverwendet', async () => {
+test('Lädt der Reiter Anfragen seine Liste neu, gleicht er damit nur nach dem Mindestabstand ab; nach einer eigenen Aktion sofort, die eigene Liste wird mitverwendet', async () => {
   const { center, seerr } = setup();
   seerr.set(1, 1, 2);
   await center.sync({ seerr, user: manager });
@@ -437,15 +447,16 @@ test('Windows: die Einstellungen je Profil liegen als "<Profil>-prefs" im Dateno
   }
 });
 
-test('Abgleich bei offener App (Apple 116.10): alle fünf Minuten, die Inhalte jede Viertelstunde, nie unter dem Player und nie im Hintergrund', () => {
-  assert.equal(N.INTERVAL_MS, 5 * 60 * 1000);
+test('Abgleich bei offener App (Apple 116.10, 119.9): jede Minute, die Inhalte jede Viertelstunde, nie unter dem Player und nie im Hintergrund', () => {
+  assert.equal(N.INTERVAL_MS, 60 * 1000);
   assert.equal(N.INTERVAL_MS * N.CONTENT_EVERY, 15 * 60 * 1000);
   assert.equal(N.reloadsContent(1), false);
-  assert.equal(N.reloadsContent(2), false);
-  assert.equal(N.reloadsContent(3), true);
-  assert.equal(N.reloadsContent(6), true);
-  assert.equal(N.reloadsContent(3, { playerOpen: true }), false);
-  assert.equal(N.reloadsContent(6, { active: false }), false);
+  assert.equal(N.reloadsContent(3), false, 'bis 1.2.96 lud der dritte Takt nach');
+  assert.equal(N.reloadsContent(14), false);
+  assert.equal(N.reloadsContent(15), true);
+  assert.equal(N.reloadsContent(30), true);
+  assert.equal(N.reloadsContent(15, { playerOpen: true }), false);
+  assert.equal(N.reloadsContent(30, { active: false }), false);
   assert.equal(N.reloadsContent(0), false);
 });
 

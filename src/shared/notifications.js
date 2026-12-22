@@ -17,17 +17,17 @@
   /** So viele Eintraege bleiben (die neuesten), so viele entfernte Kennungen werden gemerkt. */
   const LIMIT = 100;
   const REMOVED_LIMIT = 300;
-  /** Ohne ausdruecklichen Wunsch liegen zwischen zwei Abgleichen mindestens zwei Minuten (kein dauerndes Abfragen). */
-  const MIN_GAP_MS = 2 * 60 * 1000;
+  /** Ohne ausdruecklichen Wunsch liegen zwischen zwei Abgleichen mindestens 30 Sekunden (kein dauerndes Abfragen; Apple 119.9, bis 1.2.96 zwei Minuten). */
+  const MIN_GAP_MS = 30 * 1000;
   /** Spielraum fuer Uhren, die voneinander abweichen: die Zeit des Abgleichs wird so viel frueher gemerkt. */
   const CLOCK_MARGIN_MS = 2 * 60 * 1000;
   /**
-   * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen alle fuenf Minuten (die Oberflaeche stellt den
-   * Takt; bis 1.2.69 alle 15), die Inhalte der offenen Seiten jeden dritten Takt (jede Viertelstunde), nie unter einem laufenden Player und nie im
-   * Hintergrund. Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart.
+   * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen jede Minute (Apple 119.9; die Oberflaeche
+   * stellt den Takt; bis 1.2.96 alle fuenf Minuten, bis 1.2.69 alle 15), die Inhalte der offenen Seiten weiter jede Viertelstunde (jeden 15. Takt), nie
+   * unter einem laufenden Player und nie im Hintergrund. Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart.
    */
-  const INTERVAL_MS = 5 * 60 * 1000;
-  const CONTENT_EVERY = 3;
+  const INTERVAL_MS = 60 * 1000;
+  const CONTENT_EVERY = 15;
   /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
   const reloadsContent = (pass, { playerOpen = false, active = true } = {}) => Number.isInteger(pass) && pass > 0 && pass % CONTENT_EVERY === 0 && !playerOpen && !!active;
   /** Der Abgleich liest die neuesten Anfragen jeder Liste. */

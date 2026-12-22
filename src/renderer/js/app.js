@@ -525,9 +525,9 @@ document.addEventListener('visibilitychange', announceUpdate);
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
 
-// Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen gleichen alle fuenf Minuten ab (notices.js,
-// pending-requests.js), die offenen Seiten laden jeden dritten Takt still nach, nie unter dem Player und nie mit verdecktem Fenster. Bis 1.2.69 kam Neues
-// der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
+// Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen gleichen jede Minute ab (Apple 119.9; notices.js,
+// pending-requests.js), die offenen Seiten laden jede Viertelstunde still nach (jeden 15. Takt), nie unter dem Player und nie mit verdecktem Fenster.
+// Bis 1.2.69 kam Neues der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
 let openPass = 0;
 setInterval(() => {
   if (!state.loggedIn || !$('#view')) return;

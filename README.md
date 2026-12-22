@@ -516,7 +516,7 @@ mitschickt (sonst würde eine falsche Anmeldung durch ein altes Cookie akzeptier
 - **Zahl wartender Anfragen am Reiter** (seit 1.2.32, Build 98 der Apple-App, `pending-requests.js`): wer bei Seerr Anfragen verwalten darf, sieht am
   Reiter „Anfragen“ ein rotes Kennzeichen wie das des Systems (Desktop hinter dem Namen, Handy am Symbol; nicht auf dem Fernseher). Quelle
   `GET /request/count` (`pending`, alle wartenden); neu gelesen bei bestätigter Verbindung, nach jeder Änderung an Anfragen, beim Öffnen des Reiters
-  und alle 15 Minuten. Szenario `requests-manage.js`.
+  und bei sichtbarem Fenster jede Minute (seit 1.2.97, Apple 119.9; verdeckt nicht). Szenario `requests-manage.js`.
 - **Gemeldete Probleme** (`#/issues`, `issues.js`, Knopf im Reiter Anfragen mit einem der Rechte): Liste Offen/Gelöst wie die Mitteilungen, die Meldung als
   Gespräch mit Antwortfeld, „Als gelöst markieren“/„Wieder öffnen“, löschen mit Rückfrage; Rechte wie Seerr.
 - **Personen:** fehlt die Biografie in der Sprache der App, kommt die englische.
@@ -535,8 +535,9 @@ die App erkennt eine Änderung, indem sie die Anfragen liest und mit dem zuletzt
   der App an einer Anfrage ändert, ebenso. Konten, die alle Anfragen sehen, bekommen „Neue Anfrage“ für wartende Anfragen anderer.
 - **Kennung** je Anfrage und Art: dieselbe Änderung ergibt nie zwei Einträge, auch nicht nach einem Neustart; entfernte bleiben entfernt. Höchstens 100.
 - **Anlässe statt Dauerabfrage:** bestätigte Verbindung zu Seerr (Start, Profilwechsel, Rückkehr in die App), Laden der eigenen Anfragen im Reiter
-  *Anfragen* (deren Liste wird mitverwendet), Öffnen der Übersicht (ausdrücklich), eine eigene Aktion an einer Anfrage, bei offener App höchstens alle 15
-  Minuten; sonst liegen zwischen zwei Abgleichen mindestens zwei Minuten. Nie zwei zugleich; was der Nutzer währenddessen liest, entfernt oder einstellt,
+  *Anfragen* (deren Liste wird mitverwendet), Öffnen der Übersicht (ausdrücklich), eine eigene Aktion an einer Anfrage, bei offener, sichtbarer App jede
+  Minute (seit 1.2.97, Apple 119.9; die offenen Seiten laden weiter jede Viertelstunde still nach); sonst liegen zwischen zwei Abgleichen mindestens
+  30 Sekunden. Nie zwei zugleich; was der Nutzer währenddessen liest, entfernt oder einstellt,
   bleibt. Lässt sich der Titel einer Änderung nicht holen, kommt die Nachricht beim nächsten Abgleich. Die Zeit des Abgleichs hat zwei Minuten Spielraum für
   Uhren, die voneinander abweichen.
 - **Ort:** Bei ungelesenen Mitteilungen erscheint ein roter Punkt am Profil. *Profil › Mitteilungen* öffnet die Liste als **Dropdown** (`notices-panel.js`,
@@ -1116,6 +1117,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `home-trending.js` | Startseite: Reihe **Filme im Trend** (nur Filme, Reihenfolge, Stände, Anfragen und Details aus der Reihe, Zwischenspeicher), **ohne Seerr weder Reihe noch Hinweis** (seit 1.2.14, E8; im Editor gesperrt), ausgeblendet keine Abfrage, Verbinden/Trennen baut die Startseite neu, Fehler und abgelaufene Anmeldung ohne leere Reihe (Mock-Seerr, eigener Port 8197) |
 | `limits.js` | Bitratensteuerung (Plan P21, seit 1.2.95 ohne eigene Messung, 39 Prüfungen): Heimnetz ohne Abfrage der Grenzen, Anfrage mit „keine Grenze“ als Zahl; über das Internet fragt die App selbst höchstens die Grenze des Servers an (Konto vor Server), „Automatisch“ ist dort genau diese Grenze und ohne Grenze unbegrenzt, der Server wird nie nach der Leitung gefragt, Qualitätsmenü mit „Automatisch · bis 8 Mbit/s“ und nur Stufen bis zur Grenze (kein Eintrag „Grenze des Servers“), Einstellung über der Grenze gilt als die Grenze, eine Einstellung außerhalb der Stufen bleibt als eigene Zeile im Menü stehen (auch nach einer anderen Wahl im Player), zuletzt bekannte Grenze, Anzeige in den Einstellungen, Technik-Info, keine Einblendung beim Start |
 | `series-start.js` | „Abspielen“ einer Serie (seit 1.2.95, 14 Prüfungen): die Folge kommt mit ihren Mediendateien in einer Antwort („Als Nächstes“ bzw. erste Folge der ersten Staffel) und wird danach nicht noch einmal einzeln abgefragt; Fortsetzen an der gemerkten Stelle, alles gesehen beginnt von vorn; Neuladen (Qualität), die Vorschau der Wiedergabe und ein direkter Start fragen weiter frisch (die Vorschau verbraucht die bereitgehaltene Folge nicht), die bereitgehaltene Folge gilt nur einmal und nur für sich, ungültige Kennung abgelehnt |
+| `open-app-tick.js` | Abgleich bei offener App (seit 1.2.97, Apple 119.9, 10 Prüfungen, wartet echte Takte ab und läuft rund 2 min): sichtbar gleichen die Mitteilungen innerhalb von 60 s von selbst ab und die Zahl am Reiter *Anfragen* folgt, die Seiten laden dabei nicht nach (das bleibt bei der Viertelstunde); verdeckt geht über einen ganzen Takt keine Abfrage an Seerr; bei der Rückkehr sind Zahl und Mitteilungen gleich wieder aktuell |
 | `autostart.js` | Minimierter Start mit `--autostart`, Einstellungen in der Entwicklung (Registry bleibt unberührt) |
 | `player-close.js` | Nach dem Schließen des Players (seit 1.2.36): Start- und Serienseite bleiben stehen (dieselbe Ansicht, keine Platzhalter, kein Einblenden, Scrollposition bleibt), auch wenn der Server die Stelle erst nach 4 s bestätigt („closed“ und „reported“); der neue Stand ist trotzdem da (Film in „Weiterschauen“, Fortschritt der Folge) |
 | `play-curtain.js` | Klick auf *Abspielen* mit dem **echten** mpv (ohne `JC_FAKE_MPV`): Die Oberfläche ist in höchstens 250 ms schwarz und vor dem mpv-Fenster, nach dem Schließen wieder sichtbar (kein hängender Vorhang, keine Klicksperre), zweiter Klick ebenso. Misst ohne Bildschirmzugriff (Seitenaufnahme und Fensterliste), läuft also auch ohne angemeldete Sitzung |

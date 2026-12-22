@@ -5,7 +5,7 @@
    - Nie dauernd: zwischen zwei Nachladen liegt ein Mindestabstand. Spielt ein anderes Geraet, meldet Jellyfin den Spielstand alle paar Sekunden; die
      Seiten laden dann hoechstens einmal je USER_DATA_GAP_MS nach.
    - Nie unter dem Player und nie im Hintergrund: nach dem Schliessen des Players und bei der Rueckkehr laedt die App ohnehin neu.
-   Der Takt alle fuenf Minuten (notifications.js reloadsContent) bleibt als Rueckfall: fuer Server, deren Proxy keine WebSockets durchreicht, und fuer
+   Der Takt jede Viertelstunde (notifications.js reloadsContent) bleibt als Rueckfall: fuer Server, deren Proxy keine WebSockets durchreicht, und fuer
    Seerr, das keine solche Verbindung hat. Android: core/LiveRefresh.kt. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();

@@ -34,17 +34,17 @@ object Notifications {
     /** So viele Eintraege bleiben (die neuesten), so viele entfernte Kennungen werden gemerkt. */
     const val LIMIT = 100
     const val REMOVED_LIMIT = 300
-    /** Ohne ausdruecklichen Wunsch liegen zwischen zwei Abgleichen mindestens zwei Minuten (kein dauerndes Abfragen). */
-    const val MIN_GAP_MS = 2 * 60 * 1000L
+    /** Ohne ausdruecklichen Wunsch liegen zwischen zwei Abgleichen mindestens 30 Sekunden (kein dauerndes Abfragen; Apple 119.9, bis 1.2.96 zwei Minuten). */
+    const val MIN_GAP_MS = 30 * 1000L
     /** Spielraum fuer Uhren, die voneinander abweichen: die Zeit des Abgleichs wird so viel frueher gemerkt. */
     const val CLOCK_MARGIN_MS = 2 * 60 * 1000L
     /**
-     * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen alle fuenf Minuten (bis 1.2.69 alle 15), die
-     * Inhalte der offenen Seiten jeden dritten Takt (jede Viertelstunde), nie unter einem laufenden Player und nie im Hintergrund. Bis 1.2.69 kam Neues der
-     * Mediathek bei offener App erst nach einem Neustart oder "Ziehen zum Aktualisieren".
+     * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen jede Minute (Apple 119.9; bis 1.2.96 alle
+     * fuenf Minuten, bis 1.2.69 alle 15), die Inhalte der offenen Seiten weiter jede Viertelstunde (jeden 15. Takt), nie unter einem laufenden Player und
+     * nie im Hintergrund. Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart oder "Ziehen zum Aktualisieren".
      */
-    const val INTERVAL_MS = 5 * 60 * 1000L
-    const val CONTENT_EVERY = 3
+    const val INTERVAL_MS = 60 * 1000L
+    const val CONTENT_EVERY = 15
     /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
     fun reloadsContent(pass: Int, playerOpen: Boolean, active: Boolean): Boolean = pass > 0 && pass % CONTENT_EVERY == 0 && !playerOpen && active
     /** Der Abgleich liest die neuesten Anfragen jeder Liste. */
