@@ -10,7 +10,7 @@
 
   /** Gruende, die gegen das Bild selbst sprechen (VideoCodecNotSupported, RefFramesNotSupported ...): dann kodiert der Server es neu. */
   const AGAINST_VIDEO = ['Video', 'RefFrames', 'Anamorphic', 'Interlaced'];
-  /** Der Ton wird in Stufen von 64 kbit/s begrenzt. Unter diesen Werten klaenge er hoerbar schlechter: dann lieber ein kleineres Bild. */
+  /** Der Ton wird in Stufen von 64 kbit/s begrenzt. Unter diesen Werten klaenge er hoerbar schlechter: dann lieber Stereo, zuletzt ein kleineres Bild. */
   const AUDIO_STEP = 64_000;
   const LEAST_AUDIO = { surround: 384_000, stereo: 192_000 };
   const videoOf = (source) => (source?.MediaStreams ?? []).find((s) => s.Type === 'Video') ?? null;
@@ -47,8 +47,9 @@
   /**
    * Sprengt nur der Ton die Grenze? Jellyfin teilt sie auf: zuerst der Ton (Mehrkanal nach AAC 640 kbit/s), das Bild bekommt den Rest. Liegt die Bildspur nur
    * wenig ueber diesem Rest, kodiert der Server sie neu, und 4K und HDR gehen fuer ein paar hundert kbit/s Ton verloren. Reicht der Platz neben der
-   * unveraenderten Bildspur fuer guten Ton: { audioBitrate } in bit/s, sonst null. Beide Ziele zusammen sind die Grenze, die der Server angewandt hat; sie wird
-   * nie ueberschritten, und der Ton liegt immer unter dem, was der Server selbst gewaehlt hat (sonst haette das Bild gepasst).
+   * unveraenderten Bildspur fuer guten Ton: { audioBitrate } in bit/s, bei zu wenig Platz fuer Mehrkanal mit audioChannels: 2 (Stereo, seit 1.2.117), sonst
+   * null. Beide Ziele zusammen sind die Grenze, die der Server angewandt hat; sie wird nie ueberschritten, und der Ton liegt immer unter dem, was der Server
+   * selbst gewaehlt hat (sonst haette das Bild gepasst).
    */
   function fittingAudio(source) {
     const t = targets(source);
@@ -57,7 +58,8 @@
     const audioBitrate = Math.floor((t.video + t.audio - rate) / AUDIO_STEP) * AUDIO_STEP;
     const track = source.MediaStreams.find((s) => s.Type === 'Audio' && s.Index === t.audioIndex) ?? MediaTags.defaultAudio(source);
     const channels = Math.min(Number(track?.Channels) || Infinity, t.channels);
-    return audioBitrate >= (channels <= 2 ? LEAST_AUDIO.stereo : LEAST_AUDIO.surround) ? { audioBitrate } : null;
+    if (audioBitrate < LEAST_AUDIO.stereo) return null;
+    return channels > 2 && audioBitrate < LEAST_AUDIO.surround ? { audioBitrate, audioChannels: 2 } : { audioBitrate };
   }
 
   /**
@@ -77,8 +79,9 @@
   }
 
   /**
-   * Was die App nach der ersten Antwort noch anfragt, der Reihe nach: { audioBitrate } (nur der Ton sprengt die Grenze), sonst { height, framerate } (das Bild
-   * selbst ist zu gross). Leer: die erste Antwort gilt. Es zaehlt die erste Anfrage, deren Antwort bringt, was sie soll (delivers); keine: die erste Antwort.
+   * Was die App nach der ersten Antwort noch anfragt, der Reihe nach: { audioBitrate, audioChannels } (nur der Ton sprengt die Grenze; audioChannels nur, wenn
+   * er dafuer Stereo werden muss), sonst { height, framerate } (das Bild selbst ist zu gross). Leer: die erste Antwort gilt. Es zaehlt die erste Anfrage, deren
+   * Antwort bringt, was sie soll (delivers); keine: die erste Antwort.
    * keepPicture = false: Rueckfall nach einem Fehler, dann wird nichts dafuer getan, dass gerade das Bild bleibt, das sich nicht abspielen liess.
    */
   const alternatives = (source, { keepPicture = true } = {}) => [keepPicture && fittingAudio(source), fittingLimits(source)].filter(Boolean);

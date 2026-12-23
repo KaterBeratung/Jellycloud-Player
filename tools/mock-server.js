@@ -160,9 +160,9 @@ const audioCap = (total) => AUDIO_CAPS.find(([upTo]) => total <= upTo)?.[1] ?? 7
 
 /**
  * Adresse des Umwandlers wie bei Jellyfin 12.4 (StreamBuilder.cs BuildStreamVideoItem, GetAudioBitrate; StreamInfo.cs ToUrl): Die Obergrenze wird aufgeteilt,
- * zuerst der Ton (kann die Spur bleiben, ihre eigene Datenrate, sonst die Vorgabe des Zielcodecs; hoechstens die Stufe der Gesamtrate und eine Bedingung
- * "VideoAudio" des Geraeteprofils), das Bild bekommt den Rest. Dazu die Grenzen fuer das Bild, ein Untertitel, der ins Bild kommt, und die Gruende in der
- * Reihenfolge des Servers. over: die Datei liegt ueber der Obergrenze.
+ * zuerst der Ton (ist ihr Codec erlaubt, die eigene Datenrate der Spur, auch wenn sie heruntergemischt wird; sonst die Vorgabe des Zielcodecs; hoechstens die
+ * Stufe der Gesamtrate und eine Bedingung "VideoAudio" des Geraeteprofils), das Bild bekommt den Rest. Dazu die Grenzen fuer das Bild, ein Untertitel, der
+ * ins Bild kommt, und die Gruende in der Reihenfolge des Servers. over: die Datei liegt ueber der Obergrenze.
  */
 function transcodingUrl(item, src, b, ceiling, over) {
   const profile = (b.DeviceProfile?.TranscodingProfiles ?? []).find((t) => t.Type === 'Video') ?? {};
@@ -176,7 +176,7 @@ function transcodingUrl(item, src, b, ceiling, over) {
   const maxChannels = Number(profile.MaxAudioChannels) || Infinity;
   const allowed = audioCodecs.includes(audio?.Codec);
   const mixedDown = audio?.Channels > maxChannels;
-  const wanted = allowed && !mixedDown && audio.BitRate ? audio.BitRate : defaultAudioBitrate(audioCodecs[0], Math.min(audio?.Channels ?? 0, maxChannels));
+  const wanted = allowed && audio.BitRate ? audio.BitRate : defaultAudioBitrate(audioCodecs[0], Math.min(audio?.Channels ?? 0, maxChannels));
   const audioLimits = state.ignoresAudioLimit ? [] : limitsOf('VideoAudio', 'AudioBitrate');
   const audioBitrate = Math.min(wanted, audioCap(ceiling), ...audioLimits);
   const burnedIn = src.MediaStreams.find((s) => s.Type === 'Subtitle' && s.Index === b.SubtitleStreamIndex && /pgs/i.test(s.Codec));

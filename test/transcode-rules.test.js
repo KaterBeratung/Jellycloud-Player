@@ -112,7 +112,7 @@ function film({ video, codec = 'truehd', channels = 8, audio = 4_500_000, total 
   return async (limits) =>
     (
       await c.getPlaybackInfo(FILM.Id, {
-        deviceProfile: buildDeviceProfile({ maxBitrate: limit, maxAudioChannels: out, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
+        deviceProfile: buildDeviceProfile({ maxBitrate: limit, maxAudioChannels: limits?.audioChannels ?? out, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
         startTicks: 0,
         maxBitrate: limit
       })
@@ -147,6 +147,7 @@ test('Ton, den der Server uebernehmen koennte (E-AC3 768, AC3 640), und Ausgabe 
     // [Bild und Ton, erste Antwort, Grenze fuer den Ton, zweite Antwort]
     [{ video: 10_500_000, codec: 'eac3', channels: 6, audio: 768_000 }, [10_232, 768], 448_000, [10_552, 448]],
     [{ video: 10_500_000, codec: 'ac3', channels: 6, audio: 640_000 }, [10_360, 640], 448_000, [10_552, 448]],
+    [{ video: 10_500_000, codec: 'eac3', channels: 6, audio: 768_000, out: 2 }, [10_232, 768], 448_000, [10_552, 448]], // auch heruntergemischt mit ihrer eigenen Datenrate
     [{ video: 10_700_000, out: 2 }, [10_616, 384], 256_000, [10_744, 256]],
     [{ video: 10_808_000, out: 2 }, [10_616, 384], 192_000, [10_808, 192]]
   ];
@@ -161,19 +162,33 @@ test('Ton, den der Server uebernehmen koennte (E-AC3 768, AC3 640), und Ausgabe 
   assert.deepEqual(T.alternatives(await film({ video: 10_500_000, out: 2 })(null)), []);
 });
 
-test('Reicht der Platz nicht fuer guten Ton, wie bisher ein kleineres Bild: genau 384 kbit/s reichen, ein Bit weniger nicht (Stereo 192)', async () => {
+test('Mehrkanal ab 384 kbit/s, darunter Stereo ab 192 (seit 1.2.117), sonst ein kleineres Bild: die Grenzen aufs Bit', async () => {
   const first = async (what) => T.alternatives(await film(what)(null));
   const picture = { height: 1440, framerate: null };
   assert.deepEqual(await first({ video: 10_616_000 }), [{ audioBitrate: 384_000 }, picture]);
-  assert.deepEqual(await first({ video: 10_616_001 }), [picture]);
+  assert.deepEqual(await first({ video: 10_616_001 }), [{ audioBitrate: 320_000, audioChannels: 2 }, picture]);
+  assert.deepEqual(await first({ video: 10_808_000 }), [{ audioBitrate: 192_000, audioChannels: 2 }, picture]);
+  assert.deepEqual(await first({ video: 10_808_001 }), [picture]);
   assert.deepEqual(await first({ video: 10_808_001, out: 2 }), [picture]);
   assert.deepEqual(await first({ video: 10_616_001, codec: 'dts', channels: 2 }), [{ audioBitrate: 320_000 }, picture], 'eine Stereo-Spur braucht auch an acht Kanaelen keine 384');
   assert.deepEqual(await first({ video: 10_990_000 }), [picture]);
   assert.deepEqual(await first({ video: 16_000_000 }), [picture], 'die Bildspur allein liegt ueber der Grenze');
 });
 
+test('Passt das Bild nur mit Stereo: der Server mischt herunter und kopiert das Bild, auch bei einer Tonspur, die er uebernehmen koennte', async () => {
+  for (const [codec, channels, audio, before] of [['truehd', 8, 4_500_000, [10_360, 640]], ['eac3', 6, 768_000, [10_232, 768]]]) {
+    const ask = film({ video: 10_700_000, codec, channels, audio });
+    const first = await ask(null);
+    const [stereo] = T.alternatives(first);
+    assert.deepEqual([split(first), T.targets(first).channels, stereo], [before, 8, { audioBitrate: 256_000, audioChannels: 2 }], codec);
+    const second = await ask(stereo);
+    assert.deepEqual([split(second), T.targets(second).channels, T.copiesVideo(second), T.delivers(stereo, second)], [[10_744, 256], 2, true, true], codec);
+  }
+});
+
 test('Quer durch Grenzen und Dateien: weniger Ton nur, wo das Bild danach kopiert wird; Bild und Ton zusammen nie ueber der Grenze', async () => {
   let offered = 0;
+  let downmixed = 0;
   for (const limit of [3_000_000, 5_000_000, 8_000_000, 11_000_000, 20_000_000]) {
     for (const over of [-900_000, -600_000, -400_000, -200_000, 100_000]) {
       for (const [codec, channels, audio] of [['truehd', 8, 4_500_000], ['eac3', 6, 1_024_000], ['dts', 2, 1_536_000]]) {
@@ -189,10 +204,14 @@ test('Quer durch Grenzen und Dateien: weniger Ton nur, wo das Bild danach kopier
           const note = JSON.stringify({ ...what, limits });
           assert.ok(T.copiesVideo(second), note);
           assert.ok(t.video + t.audio <= limit && what.video + t.audio <= limit, note);
-          assert.ok(t.audio < T.targets(first).audio && t.audio >= (out === 2 || channels === 2 ? 192_000 : 384_000), note);
+          const stereo = out === 2 || channels === 2;
+          assert.ok(t.audio < T.targets(first).audio && t.audio >= (stereo || limits.audioChannels ? 192_000 : 384_000), note);
+          // Heruntergemischt wird nur Mehrkanal, der sonst zu wenig Platz haette
+          assert.equal(limits.audioChannels, !stereo && t.audio < 384_000 ? 2 : undefined, note);
+          if (limits.audioChannels) downmixed++;
         }
       }
     }
   }
-  assert.ok(offered >= 20, `${offered} Faelle mit weniger Ton`);
+  assert.ok(offered >= 20 && downmixed >= 5, `${offered} Faelle mit weniger Ton, davon ${downmixed} auf Stereo`);
 });

@@ -323,9 +323,10 @@ class PlayerController extends EventEmitter {
     // "Automatisch" ist ueber das Internet genau die Grenze des Servers, ohne sie unbegrenzt (Apple-App 122.1: keine eigene Messung mehr)
     const allowTranscode = ps.allowTranscode !== false;
     const bitrate = Bitrate.planBitrate({ quality: this._qualityMbps(), allowTranscode, network, sourceBitrate: src0?.Bitrate });
+    const outChannels = this.audio?.outChannels === 2 ? 2 : 8;
     const ask = (limits) =>
       client.getPlaybackInfo(item.Id, {
-        deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: this.audio?.outChannels === 2 ? 2 : 8, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
+        deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: limits?.audioChannels ?? outChannels, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
         startTicks,
         maxBitrate: bitrate.ceiling,
         mediaSourceId: req.mediaSourceId,
@@ -337,9 +338,9 @@ class PlayerController extends EventEmitter {
     const answer = (from) => from?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? from?.MediaSources?.[0];
     let info = await ask(null);
     let limits = null;
-    // Kodiert der Server das Bild wegen der Datenrate neu, fragt die App noch einmal (Regeln in transcode-rules.js alternatives): mit weniger Ton, wenn das Bild
-    // dann bleibt, sonst mit einer Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in Echtzeit). Kopiert er das
-    // Bild von sich aus, bleibt es bei der ersten Antwort: 4K und HDR kommen an
+    // Kodiert der Server das Bild wegen der Datenrate neu, fragt die App noch einmal (Regeln in transcode-rules.js alternatives): mit weniger Ton, notfalls in
+    // Stereo, wenn das Bild dann bleibt, sonst mit einer Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in
+    // Echtzeit). Kopiert er das Bild von sich aus, bleibt es bei der ersten Antwort: 4K und HDR kommen an
     const first = answer(info);
     for (const next of first?.SupportsDirectPlay && !forceTranscode ? [] : TranscodeRules.alternatives(first, { keepPicture: !forceTranscode })) {
       const again = await ask(next);
@@ -351,7 +352,7 @@ class PlayerController extends EventEmitter {
     mark('antwort');
     const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
     if (res.isHls) res.url = TranscodeRules.avoidingTinyLastSegment(res.url, ticksToSeconds(item.RunTimeTicks));
-    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate, limits, since, times };
+    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate, limits, audioChannels: limits?.audioChannels ?? outChannels, since, times };
   }
 
   async _openMpv(sid) {
@@ -635,6 +636,7 @@ class PlayerController extends EventEmitter {
       retried: !!prepared.forced,
       audioIdx,
       subIdx,
+      audioChannels: prepared.audioChannels, // Kanalgrenze der Anfrage (fuer die Tags, wenn der Server selbst keine nennt)
       bitrate: plan // Obergrenze dieser Wiedergabe (planBitrate): das Qualitaetsmenue bietet nichts ueber der Grenze des Servers an
     };
     this.state.position = startSec;
@@ -1123,7 +1125,7 @@ class PlayerController extends EventEmitter {
     const tags = MediaTags.player({
       source: c.res.source,
       audio,
-      delivery: MediaTags.delivery(c.res.shownMethod, c.res.url, this.audio?.outChannels === 2 ? 2 : 8),
+      delivery: MediaTags.delivery(c.res.shownMethod, c.res.url, c.audioChannels),
       hdrOutput: this.getSettings().player.hdr !== 'tonemap',
       toneMapsLocally: true, // mpv rechnet HDR selbst auf SDR um, der Server liefert auch dann das Bild der Datei
       presented: v?.w > 0 && v?.h > 0 ? { width: v.w, height: v.h } : null,

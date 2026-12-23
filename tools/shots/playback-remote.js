@@ -1,7 +1,8 @@
 // Wiedergabe unterwegs (1.2.111): Datei knapp unter der Grenze des Servers -> genau die Grenze angefragt, Direct Play, keine Umwandlung; Datei darueber ->
 // Umwandlung mit einer Aufloesung, die zur Datenrate passt, und dem Grund im Wiedergabe-Protokoll (logs\wiedergabe.log); passt das Bild unter das Ziel,
 // wird nichts Kleineres angefragt; ein zweiter Start fragt Heimnetz und Grenze nicht noch einmal ab; die Zeitmarken stehen im Protokoll. Sprengt nur der
-// Ton die Grenze (1.2.116), fragt die App mit weniger Ton, und das Bild kommt unveraendert: Adresse fuer mpv, Protokoll, Tags, Detailseite. Port 9311.
+// Ton die Grenze (1.2.116), fragt die App mit weniger Ton, notfalls in Stereo (1.2.117), und das Bild kommt unveraendert: Adresse fuer mpv, Protokoll,
+// Tags, Detailseite. Port 9311.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/playback-remote.js
 const fs = require('node:fs');
 const os = require('node:os');
@@ -142,9 +143,18 @@ module.exports = async (ctx) => {
   await ctx.wait(700);
   await ctx.capture(path.join(out, 'PR-02-detail-bild-kopiert.png'));
 
-  // Zu wenig Platz fuer guten Ton (Bild 10,7 von 11): wie bisher ein kleineres Bild
+  // ---------- Das Bild passt nur mit Stereo (1.2.117): fuer Mehrkanal blieben 300 kbit/s ----------
   filmVideo.BitRate = 10_700_000;
-  check('Bild 10,7 Mbit/s: fuer den Ton blieben 300 kbit/s, darum wie bisher eine kleinere Aufloesung', (await play(film)) && JSON.stringify(asked()) === '["","Video Height<=1440"]' && opened().MaxHeight === '1440' && line('titel')?.bildKopiert === false, `${JSON.stringify(asked())}, Bild ${opened().VideoBitrate}, Ton ${opened().AudioBitrate}`);
+  const channels = () => infos().map((l) => l.maxAudioChannels).join(',');
+  check('Bild 10,7 Mbit/s: die App fragt mit Stereo, der Server kopiert das Bild', (await play(film)) && JSON.stringify(asked()) === '["","VideoAudio AudioBitrate<=256000"]' && channels() === '8,2', `${JSON.stringify(asked())}, Kanaele ${channels()}`);
+  const mixed = opened();
+  check('...mpv oeffnet genau diesen Strom: 10744 fuer das Bild, 256 fuer den Ton in zwei Kanaelen, keine kleinere Aufloesung', mixed.VideoBitrate === '10744000' && mixed.AudioBitrate === '256000' && mixed.TranscodingMaxAudioChannels === '2' && !mixed.MaxHeight, `Bild ${mixed.VideoBitrate}, Ton ${mixed.AudioBitrate}, Kanaele ${mixed.TranscodingMaxAudioChannels}`);
+  check('...Protokoll und Player nennen es: Bild kopiert, Stereo', line('titel')?.bildKopiert === true && line('titel').kleiner?.audioChannels === 2 && JSON.stringify(tagTexts()) === JSON.stringify(['Direct Stream', '4K', 'Dolby Vision', 'AAC', 'Stereo', 'HEVC']), `${JSON.stringify(line('titel')?.kleiner)} ${JSON.stringify(tagTexts())}`);
+  await stop();
+
+  // Auch fuer Stereo zu wenig Platz (Bild 10,9 von 11): wie bisher ein kleineres Bild, der Ton behaelt seine Kanaele
+  filmVideo.BitRate = 10_900_000;
+  check('Bild 10,9 Mbit/s: fuer den Ton blieben 100 kbit/s, darum eine kleinere Aufloesung mit Mehrkanalton', (await play(film)) && JSON.stringify(asked()) === '["","Video Height<=1440"]' && channels() === '8,8' && opened().MaxHeight === '1440' && line('titel')?.bildKopiert === false, `${JSON.stringify(asked())}, Kanaele ${channels()}, Bild ${opened().VideoBitrate}, Ton ${opened().AudioBitrate}`);
   await stop();
 
   // Beachtet der Server die Grenze fuer den Ton nicht, bliebe es beim Neukodieren in 4K: dann die passende Aufloesung
