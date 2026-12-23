@@ -62,10 +62,12 @@ class MockServerTest {
         assertFalse(url, Regex("api_?key|access_token", RegexOption.IGNORE_CASE).containsMatchIn(url))
         assertEquals("DirectPlay", plan.method)
         assertTrue(plan.resolved.mediaSourceId.orEmpty().isNotEmpty())
-        // Mit Transcode-Rueckfall: ein HLS-Strom des Servers, ebenfalls ohne Token in der Adresse
+        // Mit Transcode-Rueckfall: ein HLS-Strom des Servers, ebenfalls ohne Token in der Adresse. Nichts spricht gegen die Datei (H.264 und AAC stehen im
+        // Profil), der Server nennt keinen Grund und kopiert das Bild: so heisst es auch in der App (PlaybackRules.outlook)
         val fallback = plan(PlaybackPlanner.Request(movie.id, plan.resolved.mediaSourceId, startMs = 60_000L), true)
         assertTrue(fallback.hls)
-        assertEquals("Transcode", fallback.method)
+        assertTrue(fallback.resolved.url, "VideoCodec=h264" in fallback.resolved.url && "TranscodeReasons" !in fallback.resolved.url)
+        assertEquals("DirectStream", fallback.method)
         assertEquals(60_000L, fallback.startMs)
         assertFalse(Regex("api_?key", RegexOption.IGNORE_CASE).containsMatchIn(fallback.resolved.url))
     }
