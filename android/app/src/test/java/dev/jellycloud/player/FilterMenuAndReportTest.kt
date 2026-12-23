@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
@@ -173,7 +174,8 @@ class FilterMenuAndReportTest {
         // Wieder erreichbar: gesendet schliesst das Blatt, der Hinweis dankt
         debug("/__debug/mode?set=ok")
         screen.onNode(send).performClick()
-        until("Blatt zu") { screen.onAllNodes(send).fetchSemanticsNodes().isEmpty() }
+        // Zu ist das Blatt erst ohne seine Ueberschrift: der Knopf "Melden" verliert seine Schrift schon waehrend des Sendens (Ladekreis)
+        until("Blatt zu") { screen.onAllNodes(hasText("Problem melden") and isHeading()).fetchSemanticsNodes().isEmpty() }
         val issues = org.json.JSONObject(state()).getJSONObject("seerr").getJSONArray("issues")
         assertEquals("eine Meldung bei Seerr: $issues", 1, issues.length())
         until("Hinweis") { ShadowToast.getTextOfLatestToast() == "Gemeldet. Danke!" }
