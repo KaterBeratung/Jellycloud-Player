@@ -154,18 +154,15 @@ class PlaybackPlanTest {
     @Test fun neukodierenWegenDerDatenrateFragtPassendeAufloesung() {
         val video = """{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":2160,"RealFrameRate":60,"BitRate":62960000}"""
         item("""[{"Id":"source1","Bitrate":63000000,"SupportsDirectPlay":true,"MediaStreams":[$video]}]""")
-        respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":[$video],
-            "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&VideoBitrate=7360000&TranscodeReasons=ContainerBitrateExceedsLimit"}]}""")
         respond("""{"PlaySessionId":"p3","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":[$video],
-            "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&VideoBitrate=7360000&MaxHeight=1080&TranscodeReasons=ContainerBitrateExceedsLimit"}]}""")
+            "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&VideoBitrate=7360000&MaxHeight=1080&MaxFramerate=30&TranscodeReasons=ContainerBitrateExceedsLimit"}]}""")
         val p = plan(PlaybackPlanner.Request(id), network = Bitrate.Network(home = false, limitBps = 8_000_000))
         assertEquals(1080, p.limits?.height)
         assertEquals(30, p.limits?.framerate)
         assertEquals("p3", p.resolved.playSessionId)
-        val (firstAsk, secondAsk) = playbackInfoBodies(2)
+        val ask = playbackInfoBodies(1).single() // eine Anfrage reicht: das Bild allein liegt ueber der Grenze
         fun general(b: JsonObject) = b["DeviceProfile"]!!.jsonObject["CodecProfiles"]!!.jsonArray.map { it.jsonObject }.lastOrNull { it["Codec"] == null }
-        assertNull(general(firstAsk))
-        val conds = general(secondAsk)!!["Conditions"]!!.jsonArray.map { it.jsonObject }
+        val conds = general(ask)!!["Conditions"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("Height" to "1080", "VideoFramerate" to "30"), conds.map { it["Property"]!!.jsonPrimitive.content to it["Value"]!!.jsonPrimitive.content })
         assertEquals("Transcoding · Datenrate auf 7 Mbit/s", p.outlook.label)
     }
@@ -195,24 +192,24 @@ class PlaybackPlanTest {
     }
 
     @Test fun wenigerTonHaeltDasBild() {
-        val (p, asked) = heavySound("VideoBitrate=10360000&AudioBitrate=640000", "VideoBitrate=10552000&AudioBitrate=448000")
-        assertEquals(listOf("8 Kanäle", "AudioBitrate<=448000, 8 Kanäle"), asked)
-        assertEquals(PlaybackRules.Limits(audioBitrate = 448_000), p.limits)
-        assertEquals("p2", p.resolved.playSessionId)
+        val (p, asked) = heavySound("VideoBitrate=10552000&AudioBitrate=448000")
+        assertEquals(listOf("AudioBitrate<=448000, 6 Kanäle"), asked)
+        assertEquals(PlaybackRules.Limits(audioBitrate = 448_000, audioChannels = 6), p.limits)
+        assertEquals("p1", p.resolved.playSessionId)
         assertTrue(p.resolved.url, p.resolved.url.contains("VideoBitrate=10552000&AudioBitrate=448000"))
         assertEquals("Direct Stream · Tonformat", p.outlook.label)
         // Zu wenig Platz fuer Mehrkanal: Stereo
-        val (narrow, stereo) = heavySound("VideoBitrate=10360000&AudioBitrate=640000", "VideoBitrate=10744000&AudioBitrate=256000", video = 10_700_000)
-        assertEquals(listOf("8 Kanäle", "AudioBitrate<=256000, 2 Kanäle"), stereo)
+        val (narrow, stereo) = heavySound("VideoBitrate=10744000&AudioBitrate=256000", video = 10_700_000)
+        assertEquals(listOf("AudioBitrate<=256000, 2 Kanäle"), stereo)
         assertEquals("Direct Stream · Tonformat", narrow.outlook.label)
     }
 
     @Test fun ohneWirkungDiePassendeAufloesung() {
         val same = "VideoBitrate=10360000&AudioBitrate=640000"
-        val (p, asked) = heavySound(same, same, "$same&MaxHeight=1440")
-        assertEquals(listOf("8 Kanäle", "AudioBitrate<=448000, 8 Kanäle", "Height<=1440, 8 Kanäle"), asked)
+        val (p, asked) = heavySound(same, "$same&MaxHeight=1440")
+        assertEquals(listOf("AudioBitrate<=448000, 6 Kanäle", "Height<=1440, 8 Kanäle"), asked)
         assertEquals(PlaybackRules.Limits(height = 1440), p.limits)
-        assertEquals("p3", p.resolved.playSessionId)
+        assertEquals("p2", p.resolved.playSessionId)
         assertEquals("Transcoding · Datenrate auf 11 Mbit/s", p.outlook.label)
         // Rueckfall nach einem Fehler: gleich die passende Aufloesung
         assertEquals(listOf("8 Kanäle", "Height<=1440, 8 Kanäle"), heavySound(same, "$same&MaxHeight=1440", force = true).second)

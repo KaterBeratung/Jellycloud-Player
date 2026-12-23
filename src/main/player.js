@@ -336,13 +336,15 @@ class PlayerController extends EventEmitter {
         forceTranscode
       });
     const answer = (from) => from?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? from?.MediaSources?.[0];
-    let info = await ask(null);
-    let limits = null;
-    // Kodiert der Server das Bild wegen der Datenrate neu, fragt die App noch einmal (Regeln in transcode-rules.js alternatives): mit weniger Ton, notfalls in
-    // Stereo, wenn das Bild dann bleibt, sonst mit einer Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in
-    // Echtzeit). Kopiert er das Bild von sich aus, bleibt es bei der ersten Antwort: 4K und HDR kommen an
+    // Kodierte der Server das Bild wegen der Datenrate neu, fragt die App nach weniger Ton, notfalls in Stereo, wenn das Bild dann bleibt, sonst nach einer
+    // Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in Echtzeit): meist gleich mit der ersten Anfrage, sonst nach
+    // ihrer Antwort (Regeln in transcode-rules.js). Kopiert er das Bild von sich aus, ist nichts zu begrenzen: 4K und HDR kommen an
+    const asked = forceTranscode ? null : TranscodeRules.foreseen(src0, { ceiling: bitrate.ceiling, channels: outChannels, audioIndex });
+    let info = await ask(asked);
     const first = answer(info);
-    for (const next of first?.SupportsDirectPlay && !forceTranscode ? [] : TranscodeRules.alternatives(first, { keepPicture: !forceTranscode })) {
+    const settled = !first || (first.SupportsDirectPlay && !forceTranscode);
+    let limits = settled ? null : asked;
+    for (const next of settled ? [] : TranscodeRules.followUps(asked, first, { keepPicture: !forceTranscode })) {
       const again = await ask(next);
       if (!TranscodeRules.delivers(next, answer(again))) continue;
       info = again;

@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 
 // Wiedergabe ohne Android. DeviceProfile: Port von src/shared/android-profile.js (mit dessen Testfaellen). PlaybackRules: Adresse und Untertitel aus
 // PlaybackInfo (resolvePlayback in mobile/host-capacitor.js, Token nie in der Adresse), wie der Server liefert und warum (PlaybackPlan.outlook der
-// Apple-App), was die App nach der ersten Antwort noch anfragt (alternatives, wie src/shared/transcode-rules.js: weniger Ton, wenn das Bild dafuer
+// Apple-App), was die App beim Umwandeln kleiner anfragt (foreseen, followUps, wie src/shared/transcode-rules.js: weniger Ton, wenn das Bild dafuer
 // unveraendert kommt, sonst eine kleinere Aufloesung) und Stueckelaenge ohne winzigen Rest (avoidingTinyLastSegment), Regeln fuer Ueberspringen aus
 // src/shared/player-rules.js. PlaybackPlanner: der Plan fuer den Player wie plan() in mobile/host-capacitor.js, mit der Obergrenze aus
 // `Bitrate.planBitrate`.
@@ -75,6 +75,9 @@ object DeviceProfile {
         return BASE_AUDIO + OPTIONAL_AUDIO.filter { it in c.audio || it in c.passthrough }
     }
 
+    /** Tonformate, die der Server in den Strom des Umwandlers (TS) uebernehmen darf; alles andere wird dort AAC. */
+    fun streamedAudio(caps: Caps?): List<String> = listOf("aac", "mp3") + listOf("ac3", "eac3").filter { it in audioCodecs(caps) }
+
     private fun codecProfiles(c: Caps, codecs: List<String>): List<JsonObject> = codecs.mapNotNull { codec ->
         val v = c.video[if (codec == "mpeg2video") "mpeg2" else codec] ?: return@mapNotNull null
         val conditions = buildJsonArray {
@@ -94,7 +97,7 @@ object DeviceProfile {
     /**
      * Das Geraeteprofil. maxBitrate: Obergrenze der Anfrage (`Bitrate.planBitrate`, immer eine Zahl); staticFloor: so hoch mindestens fuer
      * unveraenderte Dateien; audioChannels: Kanaele beim Umwandeln des Tons; fallback: Rueckfall nach einem Fehler des Decoders (nur H.264 und AAC);
-     * limits: was der Server wegen der Datenrate kleiner liefern soll (`PlaybackRules.alternatives`, Pflicht fuer ihn).
+     * limits: was der Server wegen der Datenrate kleiner liefern soll (`PlaybackRules.foreseen`, `followUps`, Pflicht fuer ihn).
      */
     fun build(
         maxBitrate: Long, audioChannels: Int = 6, caps: Caps? = null, staticFloor: Long = 0, fallback: Boolean = false,
@@ -104,7 +107,7 @@ object DeviceProfile {
         val video = videoCodecs(c)
         val audio = audioCodecs(c)
         val hlsVideo = if (c.video["hevc"] != null && !fallback) "hevc,h264" else "h264"
-        val hlsAudio = if (fallback) "aac" else (listOf("aac", "mp3") + listOf("ac3", "eac3").filter { it in audio }).joinToString(",")
+        val hlsAudio = if (fallback) "aac" else streamedAudio(c).joinToString(",")
         return buildJsonObject {
             put("Name", "Jellycloud Player (Android, Media3)")
             put("MaxStreamingBitrate", maxBitrate)
@@ -273,6 +276,7 @@ object PlaybackRules {
         val audio = number("audiobitrate") ?: 0.0
         val pictureRate = picture?.bitRate ?: 0
         val height = minOf(picture?.height ?: 0, number("maxheight")?.toInt() ?: Int.MAX_VALUE)
+        val framerate = minOf(picture.fps, number("maxframerate") ?: Double.MAX_VALUE)
         /** Kanaele, die beim Umwandeln des Tons hoechstens ankommen; Int.MAX_VALUE, wenn weder die Spur noch der Server sie nennt. */
         val channels = minOf(
             (source.streams.firstOrNull { it.isAudio && it.index == q["audiostreamindex"]?.toIntOrNull() } ?: source.defaultAudio)?.channels?.takeIf { it > 0 } ?: Int.MAX_VALUE,
@@ -307,58 +311,93 @@ object PlaybackRules {
     fun copiesVideo(source: MediaSource): Boolean = Conversion(source, source.transcodingUrl).let { it.fitsVideo && !it.burnsIn }
 
     /**
-     * Was die App nach der ersten Antwort kleiner anfragt: das Bild (height, framerate) oder den Ton (audioBitrate in bit/s; audioChannels nur, wenn er dafuer
-     * Stereo werden muss).
+     * Was die App beim Umwandeln kleiner anfragt: das Bild (height, framerate) oder den Ton (audioBitrate in bit/s; audioChannels nur, wenn er dafuer Kanaele
+     * verliert).
      */
     data class Limits(val height: Int? = null, val framerate: Int? = null, val audioBitrate: Int? = null, val audioChannels: Int? = null) {
         /** Fuers Protokoll: "Ton bis 320 kbit/s in Stereo", "Bild bis 1080p 30 fps". */
-        val label: String get() = if (audioBitrate != null) "Ton bis ${audioBitrate / 1000} kbit/s" + (if (audioChannels == 2) " in Stereo" else "")
+        val label: String get() = if (audioBitrate != null) "Ton bis ${audioBitrate / 1000} kbit/s" + when (audioChannels) { null -> ""; 2 -> " in Stereo"; else -> " in 5.1" }
             else "Bild bis" + (height?.let { " ${it}p" } ?: "") + (framerate?.let { " $it fps" } ?: "")
     }
 
-    /** Der Ton wird in Stufen von 64 kbit/s begrenzt. Unter diesen Werten klaenge er hoerbar schlechter: dann lieber Stereo, zuletzt ein kleineres Bild. */
+    /** Der Ton wird in Stufen von 64 kbit/s begrenzt. Unter diesen Werten klaenge er hoerbar schlechter: dann lieber weniger Kanaele, zuletzt ein kleineres Bild. */
     private const val AUDIO_STEP = 64_000
-    private const val LEAST_SURROUND = 384_000
-    private const val LEAST_STEREO = 192_000
+    private fun leastAudio(channels: Int) = when { channels > 6 -> 512_000; channels > 2 -> 384_000; else -> 192_000 }
+    private val MediaStream?.fps: Double get() = this?.let { it.realFrameRate ?: it.averageFrameRate } ?: 0.0
+
+    /** So viel Ton passt in room (bit/s), wenn noetig mit weniger Kanaelen (7.1 -> 5.1 -> Stereo); sonst null. */
+    private fun soundFor(room: Double, channels: Int): Limits? {
+        val audio = floor(room / AUDIO_STEP).toInt() * AUDIO_STEP
+        val kept = listOf(channels, 6, 2).firstOrNull { it <= channels && audio >= leastAudio(it) } ?: return null
+        return Limits(audioBitrate = audio, audioChannels = kept.takeIf { it < channels })
+    }
+
+    /** Was zur Datenrate des Bildes passt: bis 4,5 Mbit/s 720p, bis 10 Mbit/s 1080p und hoechstens 30 Bilder je Sekunde, bis 20 Mbit/s 1440p; null: klein genug. */
+    private fun sizeFor(videoBitrate: Double, height: Int, fps: Double): Limits? {
+        val mbps = videoBitrate / 1_000_000
+        val fits = when { mbps < 4.5 -> 720; mbps < 10 -> 1080; mbps < 20 -> 1440; else -> Int.MAX_VALUE }
+        return Limits(fits.takeIf { height > it }, 30.takeIf { mbps < 10 && fps > 31 }).takeIf { it.height != null || it.framerate != null }
+    }
 
     /**
      * Sprengt nur der Ton die Grenze? Jellyfin teilt sie auf: zuerst der Ton (Mehrkanal nach AAC 640 kbit/s), das Bild bekommt den Rest. Liegt die Bildspur nur
      * wenig ueber diesem Rest, kodiert der Server sie neu, und 4K und HDR gehen fuer ein paar hundert kbit/s Ton verloren. Reicht der Platz neben der
-     * unveraenderten Bildspur fuer guten Ton, eine Grenze fuer ihn, bei zu wenig Platz fuer Mehrkanal in Stereo, sonst null. Beide Ziele zusammen sind die
-     * Grenze, die der Server angewandt hat; sie wird nie ueberschritten.
+     * unveraenderten Bildspur fuer guten Ton, eine Grenze fuer ihn, bei zu wenig Platz fuer alle Kanaele mit weniger (soundFor), sonst null. Beide Ziele
+     * zusammen sind die Grenze, die der Server angewandt hat; sie wird nie ueberschritten.
      */
     fun fittingAudio(source: MediaSource): Limits? {
         val c = Conversion(source, source.transcodingUrl)
         if (!c.overBitrate || c.againstVideo || c.burnsIn || c.video <= 0 || c.pictureRate <= c.video) return null
-        val audio = floor((c.video + c.audio - c.pictureRate) / AUDIO_STEP).toInt() * AUDIO_STEP
-        return if (audio < LEAST_STEREO) null else Limits(audioBitrate = audio, audioChannels = 2.takeIf { c.channels > 2 && audio < LEAST_SURROUND })
+        return soundFor(c.video + c.audio - c.pictureRate, c.channels)
     }
 
-    /**
-     * Muss der Server das Bild wegen der Datenrate neu kodieren: bis 4,5 Mbit/s 720p, bis 10 Mbit/s 1080p (und hoechstens 30 Bilder je Sekunde), bis
-     * 20 Mbit/s 1440p. Sonst, und wenn er das Bild kopiert, null.
-     */
+    /** Muss der Server das Bild wegen der Datenrate neu kodieren: was dazu passt (sizeFor). Sonst, und wenn er das Bild kopiert, null. */
     fun fittingLimits(source: MediaSource): Limits? {
         val c = Conversion(source, source.transcodingUrl)
-        if (!c.overBitrate || c.video <= 0 || copiesVideo(source)) return null
-        val mbps = c.video / 1_000_000
-        val target = when { mbps < 4.5 -> 720; mbps < 10 -> 1080; mbps < 20 -> 1440; else -> null }
-        val height = target?.takeIf { c.height > it }
-        val fps = source.video?.let { it.realFrameRate ?: it.averageFrameRate } ?: 0.0
-        val framerate = if (mbps < 10 && fps > 31) 30 else null
-        return if (height == null && framerate == null) null else Limits(height, framerate)
+        return if (!c.overBitrate || c.video <= 0 || copiesVideo(source)) null else sizeFor(c.video, c.height, c.framerate)
     }
 
     /**
-     * Was die App nach der ersten Antwort noch anfragt, der Reihe nach: weniger Ton (nur er sprengt die Grenze), sonst ein kleineres Bild. Leer: die erste
-     * Antwort gilt. Es zaehlt die erste Anfrage, deren Antwort bringt, was sie soll (`delivers`); keine: die erste Antwort. keepPicture = false: Rueckfall nach
-     * einem Fehler, dann wird nichts dafuer getan, dass gerade das Bild bleibt, das sich nicht abspielen liess.
+     * Was diese Antwort noch offen laesst, der Reihe nach: weniger Ton (nur er sprengt die Grenze), sonst ein kleineres Bild. Leer: die Antwort gilt.
+     * keepPicture = false: Rueckfall nach einem Fehler, dann wird nichts dafuer getan, dass gerade das Bild bleibt, das sich nicht abspielen liess.
      */
     fun alternatives(source: MediaSource, keepPicture: Boolean = true): List<Limits> =
         listOfNotNull(if (keepPicture) fittingAudio(source) else null, fittingLimits(source))
 
     /** Bringt die Antwort, was mit diesen Grenzen angefragt war? Weniger Ton nur, wenn das Bild dafuer wirklich unveraendert kommt. */
-    fun delivers(limits: Limits, source: MediaSource?): Boolean = limits.audioBitrate == null || (source != null && copiesVideo(source))
+    fun delivers(limits: Limits?, source: MediaSource?): Boolean = limits?.audioBitrate == null || (source != null && copiesVideo(source))
+
+    /**
+     * Was davon schon vor der ersten Anfrage feststeht, aus den Angaben der Datei: dann reicht eine (seit 1.2.120; Apple 147.31). ceiling: Obergrenze der Anfrage in
+     * bit/s, channels: Kanaele der Ausgabe, copied: Tonformate, die der Server uebernimmt. null: die Datei liegt nicht ueber der Grenze, das Bild passt neben den
+     * Ton, den der Server von sich aus waehlt (eine Spur, die er uebernimmt, mit ihrer eigenen Datenrate, sonst AAC mit 640 bzw. 384 kbit/s), oder eine Angabe
+     * fehlt. Kleiner wird das Bild hier nur angefragt, wenn es allein schon ueber der Grenze liegt: sonst erzwaenge die Anfrage womoeglich erst das Neukodieren.
+     * Kommt es anders (Untertitel im Bild, Decoder, niedrigere Grenze am Server), sagt es die Antwort: `followUps`.
+     */
+    fun foreseen(source: MediaSource, ceiling: Long, channels: Int, copied: List<String>, audioIndex: Int?): Limits? {
+        val video = source.video ?: return null
+        val rate = video.bitRate?.takeIf { it > 0 } ?: return null
+        if ((source.bitrate ?: 0) <= ceiling) return null
+        val track = source.streams.firstOrNull { it.isAudio && it.index == audioIndex } ?: source.defaultAudio
+        val heard = minOf(track?.channels?.takeIf { it > 0 } ?: Int.MAX_VALUE, channels)
+        val served = track?.bitRate?.takeIf { it > 0 && track.codec?.lowercase() in copied } ?: if (heard > 2) 640_000 else 384_000
+        val room = (ceiling - rate).toDouble()
+        return when {
+            room < 0 -> sizeFor((ceiling - served).toDouble(), video.height ?: 0, video.fps)
+            served > room -> soundFor(room, heard)
+            else -> null
+        }
+    }
+
+    /**
+     * Was nach der Antwort auf die Anfrage mit asked (`foreseen`; null: ohne Grenzen) noch anzufragen ist, der Reihe nach. Es zaehlt die erste, deren Antwort
+     * bringt, was sie soll (`delivers`); keine: die Antwort, die schon da ist. Noch weniger Ton bekommt hoechstens die Kanaele aus asked; dieselbe Grenze noch
+     * einmal hilft nicht. War der Ton umsonst begrenzt, steht am Ende null: noch einmal ohne Grenzen.
+     */
+    fun followUps(asked: Limits?, source: MediaSource, keepPicture: Boolean = true): List<Limits?> {
+        val list = alternatives(source, keepPicture).map { if (it.audioBitrate != null) it.copy(audioChannels = it.audioChannels ?: asked?.audioChannels) else it }.filter { it != asked }
+        return if (delivers(asked, source)) list else list + null
+    }
 
     /**
      * Jellyfin teilt die Laufzeit in Stuecke von 3 s (Neukodieren) bzw. 6 s (Umverpacken); ist der Rest kuerzer als ein Bild, erzeugt ffmpeg das
@@ -648,12 +687,13 @@ object PlaybackPlanner {
             enableTranscoding = allow, forceTranscode = forceTranscode,
         )
         fun answer(from: PlaybackInfoResponse) = from.mediaSources.firstOrNull { it.id == chosen.id } ?: from.mediaSources.firstOrNull()
-        var info = ask(null)
-        var limits: PlaybackRules.Limits? = null
-        // Neukodieren wegen der Datenrate: mit weniger Ton anfragen, notfalls in Stereo, wenn das Bild dafuer bleibt, sonst mit einer Aufloesung, die dazu
-        // passt (4K60 bei 8 Mbit/s schafft kaum ein Server in Echtzeit)
+        // Kodierte der Server das Bild wegen der Datenrate neu: nach weniger Ton fragen, notfalls in Stereo, wenn das Bild dafuer bleibt, sonst nach einer
+        // Aufloesung, die dazu passt (4K60 bei 8 Mbit/s schafft kaum ein Server in Echtzeit): meist gleich mit der ersten Anfrage, sonst nach ihrer Antwort
+        val asked = if (forceTranscode) null else PlaybackRules.foreseen(chosen, bitrate.ceiling, channels, DeviceProfile.streamedAudio(device.caps), audioIndex)
+        var info = ask(asked)
         val first = answer(info)?.takeIf { it.supportsDirectPlay != true || forceTranscode }
-        for (next in first?.let { PlaybackRules.alternatives(it, keepPicture = !forceTranscode) }.orEmpty()) {
+        var limits = asked.takeIf { first != null }
+        for (next in first?.let { PlaybackRules.followUps(asked, it, keepPicture = !forceTranscode) }.orEmpty()) {
             val again = ask(next)
             if (!PlaybackRules.delivers(next, answer(again))) continue
             info = again

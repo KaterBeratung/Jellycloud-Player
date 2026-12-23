@@ -2,7 +2,7 @@
 // Umwandlung mit einer Aufloesung, die zur Datenrate passt, und dem Grund im Wiedergabe-Protokoll (logs\wiedergabe.log); passt das Bild unter das Ziel,
 // wird nichts Kleineres angefragt; ein zweiter Start fragt Heimnetz und Grenze nicht noch einmal ab; die Zeitmarken stehen im Protokoll. Sprengt nur der
 // Ton die Grenze (1.2.116), fragt die App mit weniger Ton, notfalls in Stereo (1.2.117), und das Bild kommt unveraendert: Adresse fuer mpv, Protokoll,
-// Tags, Detailseite. Fortsetzen (1.2.119): im Strom des Umwandlers am Stueckanfang, bei Direct Play und beim Neuladen genau. Port 9311.
+// Tags, Detailseite. Was sie begrenzt, steht schon in der ersten Anfrage (1.2.120). Fortsetzen (1.2.119): im Strom des Umwandlers am Stueckanfang, bei Direct Play und beim Neuladen genau. Port 9311.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/playback-remote.js
 const fs = require('node:fs');
 const os = require('node:os');
@@ -81,7 +81,7 @@ module.exports = async (ctx) => {
   await ctx.backend.refreshLimits(true);
   check('Wiedergabe startet (Datei 52, Grenze 8 Mbit/s)', await play());
   const heights = infos().map((l) => l.codecProfiles?.[0]?.Conditions?.map((c) => `${c.Property}<=${c.Value}`).join(',') ?? '');
-  check('Datei ueber der Grenze: der Server kodiert das Bild neu, darum eine Aufloesung, die zu 8 Mbit/s passt (1080p)', infos().length === 2 && infos().every((l) => l.maxBitrate === 8_000_000) && heights[0] === '' && heights[1] === 'Height<=1080', JSON.stringify(heights));
+  check('Datei ueber der Grenze: der Server kodiert das Bild neu, darum gleich eine Aufloesung, die zu 8 Mbit/s passt (1080p), in einer Anfrage', JSON.stringify(heights) === '["Height<=1080"]' && infos()[0].maxBitrate === 8_000_000, JSON.stringify(heights));
   const converted = line('titel');
   check('Protokoll: Umwandlung mit dem Grund des Servers und der Aufloesung', converted?.methode === 'Transcode' && converted.hls === true && JSON.stringify(converted.gruende) === '["AudioCodecNotSupported","ContainerBitrateExceedsLimit"]' && converted.kleiner?.height === 1080, JSON.stringify(converted));
   check('Protokoll: Ziele fuer Bild und Ton (zusammen die Grenze), das Bild wird nicht kopiert; angezeigt wird Transcoding', converted?.zielBild === 7_360_000 && converted.zielTon === 640_000 && converted.bildKopiert === false && player.state.method === 'Transcode' && player.state.tags?.[0]?.text === 'Transcoding', `${converted?.zielBild} + ${converted?.zielTon}, ${JSON.stringify(player.state.tags?.map((t) => t.text))}`);
@@ -104,7 +104,7 @@ module.exports = async (ctx) => {
   await ctx.backend.refreshLimits(true);
   state.log.length = 0;
   await player.outlook({ itemId: movie.Id });
-  check('Vorschau der Detailseite plant genauso (zweite Anfrage mit 1080p)', infos().length === 2 && infos()[1].codecProfiles?.[0]?.Conditions?.[0]?.Value === '1080', JSON.stringify(infos().map((l) => l.codecProfiles)));
+  check('Vorschau der Detailseite plant genauso (eine Anfrage mit 1080p)', infos().length === 1 && infos()[0].codecProfiles?.[0]?.Conditions?.[0]?.Value === '1080', JSON.stringify(infos().map((l) => l.codecProfiles)));
 
   // ---------- Nur der Ton sprengt die Grenze (1.2.116): die Datei des Nutzers, 18,5 Mbit/s, Bild 10,5 Mbit/s (4K, Dolby Vision), TrueHD 7.1, Grenze 11 ----------
   const film = [...items.values()].find((i) => i.Name === 'Echoes of Tomorrow');
@@ -126,12 +126,12 @@ module.exports = async (ctx) => {
   const asked = () => infos().map((l) => (l.codecProfiles ?? []).map((p) => `${p.Type} ${p.Conditions.map((c) => `${c.Property}<=${c.Value}`).join(',')}`).join('; '));
 
   check('Wiedergabe startet (Datei 18,5, Bild 10,5, Grenze 11 Mbit/s)', await play(film));
-  check('Nur der Ton sprengt die Grenze: die App fragt noch einmal, mit weniger Ton und derselben Obergrenze', JSON.stringify(asked()) === '["","VideoAudio AudioBitrate<=448000"]' && infos().every((l) => l.maxBitrate === 11_000_000 && l.profileMaxBitrate === 11_000_000), JSON.stringify(asked()));
+  check('Nur der Ton sprengt die Grenze: die App fragt gleich mit weniger Ton und derselben Obergrenze, einmal', JSON.stringify(asked()) === '["VideoAudio AudioBitrate<=448000"]' && infos().every((l) => l.maxBitrate === 11_000_000 && l.profileMaxBitrate === 11_000_000), JSON.stringify(asked()));
   const url = opened();
   check('mpv oeffnet den Strom mit kopiertem Bild (10552 fuer das Bild, 448 fuer den Ton, zusammen genau die Grenze, keine kleinere Aufloesung)', url.VideoBitrate === '10552000' && url.AudioBitrate === '448000' && !url.MaxHeight, `Bild ${url.VideoBitrate}, Ton ${url.AudioBitrate}, MaxHeight ${url.MaxHeight ?? '-'}`);
   const kept = line('titel');
   check('Protokoll belegt es: Bild 10500 unter seinem Ziel 10552, Ton 448, Bild kopiert', kept?.bild === 10_500_000 && kept.zielBild === 10_552_000 && kept.zielTon === 448_000 && kept.bildKopiert === true && kept.kleiner?.audioBitrate === 448_000 && kept.methode === 'Transcode', JSON.stringify(kept));
-  check('Player zeigt, was ankommt: Direct Stream, 4K, Dolby Vision, gewandelter Ton', JSON.stringify(tagTexts()) === JSON.stringify(['Direct Stream', '4K', 'Dolby Vision', 'AAC', '7.1', 'HEVC']), JSON.stringify(tagTexts()));
+  check('Player zeigt, was ankommt: Direct Stream, 4K, Dolby Vision, gewandelter Ton', JSON.stringify(tagTexts()) === JSON.stringify(['Direct Stream', '4K', 'Dolby Vision', 'AAC', '5.1', 'HEVC']), JSON.stringify(tagTexts()));
   await player.overlay.webContents.executeJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))");
   await ctx.wait(300);
   await ctx.capture(path.join(out, 'PR-01-player-bild-kopiert.png'), player.overlay);
@@ -170,20 +170,21 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   await ctx.run(`location.hash = '#/item/${film.Id}'`);
   const pageTags = () => ctx.run(`[...document.querySelectorAll('.detail-info > .detail-tags .tag')].map((t) => t.textContent.trim())`);
-  check('Detailseite: Direct Stream neben 4K und Dolby Vision, dieselben zwei Anfragen', (await until(async () => (await pageTags()).includes('Direct Stream') && infos().length === 2, 8000)) && (await pageTags()).includes('4K') && (await pageTags()).includes('Dolby Vision'), `${JSON.stringify(await pageTags())} ${JSON.stringify(asked())}`);
+  check('Detailseite: Direct Stream neben 4K und Dolby Vision, dieselbe eine Anfrage', (await until(async () => (await pageTags()).includes('Direct Stream') && infos().length === 1, 8000)) && (await pageTags()).includes('4K') && (await pageTags()).includes('Dolby Vision'), `${JSON.stringify(await pageTags())} ${JSON.stringify(asked())}`);
   await ctx.wait(700);
   await ctx.capture(path.join(out, 'PR-02-detail-bild-kopiert.png'));
 
   // ---------- Das Bild passt nur mit Stereo (1.2.117): fuer Mehrkanal blieben 300 kbit/s ----------
   filmVideo.BitRate = 10_700_000;
   const channels = () => infos().map((l) => l.maxAudioChannels).join(',');
-  check('Bild 10,7 Mbit/s: die App fragt mit Stereo, der Server kopiert das Bild', (await play(film)) && JSON.stringify(asked()) === '["","VideoAudio AudioBitrate<=256000"]' && channels() === '8,2', `${JSON.stringify(asked())}, Kanaele ${channels()}`);
+  check('Bild 10,7 Mbit/s: die App fragt mit Stereo, der Server kopiert das Bild', (await play(film)) && JSON.stringify(asked()) === '["VideoAudio AudioBitrate<=256000"]' && channels() === '2', `${JSON.stringify(asked())}, Kanaele ${channels()}`);
   const mixed = opened();
   check('...mpv oeffnet genau diesen Strom: 10744 fuer das Bild, 256 fuer den Ton in zwei Kanaelen, keine kleinere Aufloesung', mixed.VideoBitrate === '10744000' && mixed.AudioBitrate === '256000' && mixed.TranscodingMaxAudioChannels === '2' && !mixed.MaxHeight, `Bild ${mixed.VideoBitrate}, Ton ${mixed.AudioBitrate}, Kanaele ${mixed.TranscodingMaxAudioChannels}`);
   check('...Protokoll und Player nennen es: Bild kopiert, Stereo', line('titel')?.bildKopiert === true && line('titel').kleiner?.audioChannels === 2 && JSON.stringify(tagTexts()) === JSON.stringify(['Direct Stream', '4K', 'Dolby Vision', 'AAC', 'Stereo', 'HEVC']), `${JSON.stringify(line('titel')?.kleiner)} ${JSON.stringify(tagTexts())}`);
   await stop();
 
-  // Auch fuer Stereo zu wenig Platz (Bild 10,9 von 11): wie bisher ein kleineres Bild, der Ton behaelt seine Kanaele
+  // Auch fuer Stereo zu wenig Platz (Bild 10,9 von 11): ein kleineres Bild, der Ton behaelt seine Kanaele. So knapp zeigt erst die Antwort, ob der Server das
+  // Bild kopiert: hier bleiben es zwei Anfragen
   filmVideo.BitRate = 10_900_000;
   check('Bild 10,9 Mbit/s: fuer den Ton blieben 100 kbit/s, darum eine kleinere Aufloesung mit Mehrkanalton', (await play(film)) && JSON.stringify(asked()) === '["","Video Height<=1440"]' && channels() === '8,8' && opened().MaxHeight === '1440' && line('titel')?.bildKopiert === false, `${JSON.stringify(asked())}, Kanaele ${channels()}, Bild ${opened().VideoBitrate}, Ton ${opened().AudioBitrate}`);
   await stop();
@@ -191,7 +192,7 @@ module.exports = async (ctx) => {
   // Beachtet der Server die Grenze fuer den Ton nicht, bliebe es beim Neukodieren in 4K: dann die passende Aufloesung
   filmVideo.BitRate = 10_500_000;
   state.ignoresAudioLimit = true;
-  check('Kommt das Bild trotz weniger Ton nicht als Kopie: zurueck auf die passende Aufloesung', (await play(film)) && JSON.stringify(asked()) === '["","VideoAudio AudioBitrate<=448000","Video Height<=1440"]' && opened().MaxHeight === '1440' && line('titel')?.kleiner?.height === 1440 && tagTexts()[0] === 'Transcoding', `${JSON.stringify(asked())} ${JSON.stringify(tagTexts())}`);
+  check('Kommt das Bild trotz weniger Ton nicht als Kopie: zurueck auf die passende Aufloesung', (await play(film)) && JSON.stringify(asked()) === '["VideoAudio AudioBitrate<=448000","Video Height<=1440"]' && opened().MaxHeight === '1440' && line('titel')?.kleiner?.height === 1440 && tagTexts()[0] === 'Transcoding', `${JSON.stringify(asked())} ${JSON.stringify(tagTexts())}`);
   await stop();
   fs.rmSync(mpvLog, { force: true });
 

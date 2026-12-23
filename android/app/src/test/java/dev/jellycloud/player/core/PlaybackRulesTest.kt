@@ -233,10 +233,13 @@ class PlaybackRulesTest {
     /** Dieselben Faelle wie test/transcode-rules.test.js: Datei 18,5 Mbit/s, Grenze 11; die Grenzen aufs Bit. */
     @Test fun nurDerTonSprengtDieGrenze() {
         fun asked(source: MediaSource) = PlaybackRules.alternatives(source).firstOrNull { it.audioBitrate != null }?.let { it.audioBitrate!! / 1000 to it.audioChannels }
-        assertEquals(448 to null, asked(split(10_500_000))) // der Fall des Nutzers: Ziel des Bildes 10360
+        assertEquals(448 to 6, asked(split(10_500_000))) // der Fall des Nutzers: Ziel des Bildes 10360
+        assertEquals(448 to null, asked(split(10_500_000, channels = 6)))
         assertEquals(448 to null, asked(split(10_500_000, audio = 768_000, channels = 6))) // E-AC3 5.1, das der Server uebernaehme
-        // Mehrkanal ab 384 kbit/s, darunter Stereo ab 192, sonst ein kleineres Bild
-        assertEquals(384 to null, asked(split(10_616_000)))
+        // 7.1 ab 512 kbit/s, 5.1 ab 384, darunter Stereo ab 192, sonst ein kleineres Bild
+        assertEquals(512 to null, asked(split(10_488_000)))
+        assertEquals(448 to 6, asked(split(10_488_001)))
+        assertEquals(384 to 6, asked(split(10_616_000)))
         assertEquals(320 to 2, asked(split(10_616_001)))
         assertEquals(192 to 2, asked(split(10_808_000)))
         assertNull(asked(split(10_808_001)))
@@ -268,8 +271,62 @@ class PlaybackRulesTest {
         assertFalse(PlaybackRules.delivers(audio, heavy))
         assertFalse(PlaybackRules.delivers(audio, null))
         assertTrue(PlaybackRules.delivers(picture, heavy))
-        assertEquals(listOf("Ton bis 448 kbit/s", "Ton bis 320 kbit/s in Stereo", "Bild bis 1080p 30 fps"),
-            listOf(audio, PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2), PlaybackRules.Limits(1080, 30)).map { it.label })
+        assertEquals(listOf("Ton bis 448 kbit/s", "Ton bis 448 kbit/s in 5.1", "Ton bis 320 kbit/s in Stereo", "Bild bis 1080p 30 fps"),
+            listOf(audio, audio.copy(audioChannels = 6), PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2), PlaybackRules.Limits(1080, 30)).map { it.label })
+    }
+
+    // ---------- Eine Anfrage statt zwei (1.2.120), dieselben Faelle wie test/transcode-rules.test.js ----------
+
+    private fun foreseen(video: Int? = 10_500_000, codec: String = "truehd", channels: Int = 8, audio: Int = 4_500_000, total: Int? = 18_512_000, height: Int = 1608,
+        fps: Int = 24, ceiling: Long = 11_000_000, out: Int = 8, copied: List<String> = listOf("aac", "mp3", "ac3", "eac3")): PlaybackRules.Limits? {
+        val source = JellyJson.decodeFromString(MediaSource.serializer(), """{"Id":"s","Bitrate":$total,"MediaStreams":[
+            {"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":$height,"RealFrameRate":$fps,"BitRate":$video},
+            {"Index":1,"Type":"Audio","Codec":"$codec","Channels":$channels,"BitRate":$audio}]}""")
+        return PlaybackRules.foreseen(source, ceiling, out, copied, 1)
+    }
+
+    @Test fun vorDerErstenAnfrageWasFeststeht() {
+        fun sound(kbps: Int, channels: Int? = null) = PlaybackRules.Limits(audioBitrate = kbps * 1000, audioChannels = channels)
+        assertEquals(sound(448, 6), foreseen())
+        assertEquals(sound(448), foreseen(channels = 6))
+        assertEquals(sound(256, 2), foreseen(10_700_000))
+        assertEquals(sound(448), foreseen(codec = "eac3", channels = 6, audio = 768_000)) // die Spur passt nicht: kleiner als AAC
+        assertEquals(PlaybackRules.Limits(height = 1440), foreseen(11_000_001, height = 2160))
+        assertEquals(PlaybackRules.Limits(1080, 30), foreseen(50_000_000, height = 2160, fps = 60, ceiling = 8_000_000))
+        assertNull(foreseen(12_000_000, height = 1080, ceiling = 8_000_000)) // schon klein genug
+    }
+
+    @Test fun vorDerErstenAnfrageNichtsAufVerdacht() {
+        assertNull(foreseen(total = 11_000_000)) // die Datei liegt nicht ueber der Grenze
+        assertNull(foreseen(10_360_000)) // passt neben 640 kbit/s Ton
+        assertNull(foreseen(out = 2)) // passt neben 384 kbit/s in Stereo
+        // AC-3 mit 320 kbit/s passt, wie es ist; wandelt der Server es um (kein Decoder dafuer), braucht es Stereo
+        assertNull(foreseen(10_650_000, "ac3", 6, 320_000))
+        assertEquals(PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2), foreseen(10_650_000, "ac3", 6, 320_000, copied = listOf("aac", "mp3")))
+        assertNull(foreseen(10_860_000, "dts", 1)) // zu wenig fuer guten Ton, aber das Bild kopierte der Server womoeglich trotzdem
+        assertNull(foreseen(null))
+        assertNull(foreseen(total = null))
+    }
+
+    @Test fun nachDerAntwortNurWasNochFehlt() {
+        val picture = PlaybackRules.Limits(height = 1440)
+        val less = PlaybackRules.Limits(audioBitrate = 448_000, audioChannels = 6)
+        val copied = answered(10_500, targetKbps = 10_552, reasons = HEAVY_SOUND)
+        assertEquals(emptyList<PlaybackRules.Limits?>(), PlaybackRules.followUps(less, copied))
+        // Umsonst weniger Ton (Untertitel im Bild): die passende Aufloesung, zuletzt ohne Grenzen
+        val burned = "&SubtitleStreamIndex=5&SubtitleMethod=Encode"
+        assertEquals(listOf(picture, null), PlaybackRules.followUps(less, answered(10_500, targetKbps = 10_552, reasons = HEAVY_SOUND, more = burned)))
+        assertEquals(listOf(null), PlaybackRules.followUps(less, answered(10_500, height = 1080, targetKbps = 10_552, reasons = HEAVY_SOUND, more = burned)))
+        // Der Server laesst weniger zu, als die App weiss: noch weniger Ton, nie wieder mehr Kanaele
+        fun strict(limit: Int, audio: Int, out: Int) = split(10_500_000, audio, out = out).let { it.copy(transcodingUrl = it.transcodingUrl!!.replace("VideoBitrate=${11_000_000 - audio}", "VideoBitrate=${limit - audio}")) }
+        assertEquals(PlaybackRules.Limits(audioBitrate = 384_000, audioChannels = 6), PlaybackRules.followUps(less, strict(10_900_000, 448_000, 6)).first())
+        val stereo = PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2)
+        assertEquals(PlaybackRules.Limits(audioBitrate = 256_000, audioChannels = 2), PlaybackRules.followUps(stereo, strict(10_760_000, 320_000, 2)).first())
+        // Dieselbe Grenze noch einmal hilft nicht (der Server beachtet sie nicht); eine Aufloesung, die er schon einhaelt, auch nicht
+        assertTrue(PlaybackRules.followUps(less, split(10_500_000)).none { it == less })
+        assertEquals(emptyList<PlaybackRules.Limits?>(), PlaybackRules.followUps(picture, answered(16_000, targetKbps = 10_360, reasons = HEAVY_SOUND, more = "&MaxHeight=1440")))
+        val slow = PlaybackRules.Limits(1080, 30)
+        assertEquals(emptyList<PlaybackRules.Limits?>(), PlaybackRules.followUps(slow, answered(50_000, fps = 60.0, targetKbps = 7_360, reasons = HEAVY_SOUND, more = "&MaxHeight=1080&MaxFramerate=30")))
     }
 
     /**
