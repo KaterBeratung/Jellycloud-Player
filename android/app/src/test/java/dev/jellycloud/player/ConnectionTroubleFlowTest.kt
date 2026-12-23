@@ -85,6 +85,17 @@ class ConnectionTroubleFlowTest {
             .takeLast(8)
         throw AssertionError("Hinweis: ${ShadowToast.getTextOfLatestToast()}; Testserver zuletzt: $last", e)
     }
+    /** Wartet auf die Zeile unter dem Knopf (Fernseher); kommt sie nicht, nennt der Fehler, was die Seite zeigt, und die letzten Anfragen. */
+    private fun waitForLine(cond: () -> Boolean) = try { waitFor(cond = cond) } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        val log = org.json.JSONObject(state()).optJSONArray("log")
+        val last = (0 until (log?.length() ?: 0)).map { log!!.getJSONObject(it).optString("at") }.takeLast(10)
+        fun said(n: androidx.compose.ui.semantics.SemanticsNode) = (n.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } +
+            n.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }).joinToString(" ")
+        val page = screen.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes().map(::said).take(30)
+        val focus = screen.onAllNodes(isFocused()).fetchSemanticsNodes().map(::said)
+        throw AssertionError("Zeile unter dem Knopf fehlt; Hinweis ${shown("pageStatus")}, ohne Server ${shown("serverNoAnswer")}, Fokus $focus, Seite $page, " +
+            "Testserver zuletzt $last", e)
+    }
     private fun state(): String =
         http.newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/state").build()).execute().use { it.body?.string().orEmpty() }
 
@@ -237,7 +248,7 @@ class ConnectionTroubleFlowTest {
         val middle = retryButton().fetchSemanticsNode().boundsInRoot.center.y
 
         retryButton().performClick()
-        waitFor { line()?.config?.contains(SemanticsProperties.HideFromAccessibility) == false }
+        waitForLine { line()?.config?.contains(SemanticsProperties.HideFromAccessibility) == false }
         assertEquals("Server antwortet nicht", texts("retryFeedback"))
         waitFor { screen.onAllNodes(isFocused() and hasText("Erneut versuchen")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("der Knopf rueckt nicht", middle, retryButton().fetchSemanticsNode().boundsInRoot.center.y, 0.5f)
