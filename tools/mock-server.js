@@ -1585,6 +1585,9 @@ function onUpgrade(req, socket) {
   const auth = req.headers.authorization ?? '';
   state.log.push({ at: 'socket:upgrade', path: url.pathname, deviceId: url.searchParams.get('deviceId'), tokenInUrl: /api_key|token/i.test(url.search), authHeader: /Token="/.test(auth) });
   if (url.pathname !== '/socket' || !authed(req) || state.socketRefuse || !req.headers['sec-websocket-key']) {
+    // Die App bricht einen abgelehnten Aufbau oft selbst ab (ECONNRESET): ohne Zuhoerer beendete das den Testserver, im Szenario mit ihm den
+    // Hauptprozess der App (Fehlerfenster von Electron, der Lauf blieb stehen: quick-connect, abgelaufene Anmeldung bei der Rueckkehr)
+    socket.on('error', () => {});
     socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
     return;
   }
