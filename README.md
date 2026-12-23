@@ -176,6 +176,11 @@ Bibliotheken einhalten.
     ohne das Recht, alle Anfragen zu sehen.
   - Tests: `TvTest` (`mehrMenueMitUntermenues`, `mitteilungenAufDemFernseher`, `kopfleisteMitEinemKnopf`, `buchstabenInDerTafel`), `MenuFocusTest`; nachgebildet in Robolectric, **nicht** auf einem Fernseher
     geprüft. Eigene Auslegung, wo Apples Quelltext nicht lesbar war: „…“ trägt nur die Spurwahl, und die Schriftgrößen der Mitteilungszeile folgen den Zeilen der Einstellungen.
+- **Android TV: der Fokus wartet auf eine Seite, die lange lädt (seit 1.2.106):** öffnet man eine Seite, deren Inhalt erst vom Server kommt (Person, Seerr-Titel), geht der Fokus in sie, sobald sie etwas zum
+  Wählen hat, auch wenn das lange dauert. Bis 1.2.105 fragte die App nur 300 Bilder lang (rund 5 s bei 60 Hz); danach blieb der Fokus auf dem Reiter der oberen Leiste, und die Leiste stand über der Seite.
+  Nach den ersten 300 Bildern schaut die App nur noch, wenn sich an der Oberfläche etwas ändert (`afterEachChange` in `StackHost`); eine Seite ohne Wählbares kostet nichts. Führt der Nutzer den Fokus in
+  der Leiste inzwischen selbst (links, rechts, Auswählen: `TvBarFocus.led`), bleibt er dort, und „nach unten“ führt in die Seite. Tests `TvTest` (`fokusWartetAufEineLangsameSeite`,
+  `gefuehrterFokusBleibtInDerLeiste`) und `TvBarRuleTest`; **nicht** auf einem Fernseher geprüft.
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`

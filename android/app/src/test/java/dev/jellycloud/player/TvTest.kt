@@ -399,6 +399,85 @@ class TvTest {
     /** Plan 8 T2: aus der Besetzung eines Films mit der Fernbedienung zur Seite der Person; der Fokus geht in die neue Seite. Bild tv-person. */
     @Test fun personAusDerBesetzung() {
         signIn()
+        zurErstenPersonDerBesetzung()
+        key(Key.DirectionCenter)
+        waitText("Geboren am 7. April 1980")
+        waitText("in deiner Bibliothek")
+        settle(1000)
+        // TV2c (Apple `defaultFocus(.bio)`): die Biografie als Glasfeld nimmt als Erstes den Fokus; kurz, also ohne "Mehr"
+        runCatching { screen.waitUntil(5_000) { screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { throw AssertionError("Fokus auf der Biografie: '${focusedLabel()}'", it) }
+        assertTrue("Biografie mit Ueberschrift, ohne Mehr: '${focusedLabel()}'",
+            focusedLabel().contains("Biografie") && focusedLabel().contains("Testperson") && !focusedLabel().contains("Mehr"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-person.png")
+        // Nach unten in die Titel der Person
+        key(Key.DirectionDown)
+        assertTrue("Nach unten aus der Biografie: '${focusedLabel()}'", screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isEmpty())
+    }
+
+    /**
+     * Die Seite einer Person laedt lange (der Testserver haelt die Antwort fest): der Fokus wartet auf dem gewaehlten Reiter, wohin er mit der alten
+     * Seite gefallen ist, und geht in die Seite, sobald sie etwas zum Waehlen hat; die Leiste ist danach wieder verborgen. Bis 1.2.105 gab die Uebergabe
+     * nach 300 Bildern auf (am Geraet rund 5 s; in einem Test, der die Uhr vorspult, nach Bruchteilen einer Sekunde) und der Fokus blieb in der Leiste.
+     * So fiel `personAusDerBesetzung` unter Last einmal aus.
+     */
+    @Test fun fokusWartetAufEineLangsameSeite() {
+        signIn()
+        zurErstenPersonDerBesetzung()
+        try {
+            oeffnePersonDieNochLaedt()
+            debug("/__debug/delay?lists=0")
+            waitText("Geboren am 7. April 1980")
+            runCatching { screen.waitUntil(5_000) { screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isNotEmpty() } }
+                .onFailure { throw AssertionError("Fokus auf der Biografie, sobald die Seite da ist: '${focusedLabel()}'", it) }
+            settle(600)
+            assertTrue("Die Leiste ist wieder verborgen", concealed())
+        } finally {
+            debug("/__debug/delay?lists=0")
+        }
+    }
+
+    /**
+     * Fuehrt der Nutzer den Fokus in der Leiste selbst, waehrend die Seite laedt (nach rechts und gleich zurueck, ehe der Reiter wechselt), bleibt er
+     * dort, auch wenn die Seite danach kommt; "nach unten" fuehrt dann in sie.
+     */
+    @Test fun gefuehrterFokusBleibtInDerLeiste() {
+        signIn()
+        zurErstenPersonDerBesetzung()
+        try {
+            oeffnePersonDieNochLaedt()
+            // Zwei Tasten in 100 ms: der Reiter wechselt erst nach 220 ms Ruhe
+            screen.mainClock.autoAdvance = false
+            screen.onRoot().performKeyInput { pressKey(Key.DirectionRight); pressKey(Key.DirectionLeft) }
+            screen.mainClock.autoAdvance = true
+            settle(600)
+            assertTrue("Wieder auf dem Reiter der Seite: '${focusedLabel()}'", selected("Filme") && focusedLabel().startsWith("Filme"))
+            debug("/__debug/delay?lists=0")
+            waitText("Geboren am 7. April 1980")
+            settle(1000)
+            assertTrue("Der Fokus bleibt, wo der Nutzer ihn hingefuehrt hat: '${focusedLabel()}'", focusInBar() && focusedLabel().startsWith("Filme"))
+            assertTrue("Die Leiste bleibt zu sehen", !concealed())
+            key(Key.DirectionDown)
+            assertTrue("Nach unten in die Seite: '${focusedLabel()}'", screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isNotEmpty())
+        } finally {
+            debug("/__debug/delay?lists=0")
+        }
+    }
+
+    /**
+     * Oeffnet die Person mit dem Fokus, waehrend der Testserver ihre Angaben festhaelt, und laesst die Uhr 6 s laufen: die ersten 300 Bilder, in denen
+     * die Seite je Bild nach dem Fokus fragt, sind sicher vorbei. Der Fokus steht auf dem gewaehlten Reiter. Freigeben: `/__debug/delay?lists=0`.
+     */
+    private fun oeffnePersonDieNochLaedt() {
+        debug("/__debug/delay?lists=hold")
+        key(Key.DirectionCenter)
+        idle(6_000)
+        assertTrue("Die Seite laedt noch", screen.onAllNodesWithText("Geboren am 7. April 1980", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue("Solange sie laedt, steht der Fokus auf dem gewaehlten Reiter: '${focusedLabel()}'", focusInBar() && focusedLabel().startsWith("Filme"))
+    }
+
+    /** Vom Reiter "Filme" ueber die Detailseite von "Brightwater" mit der Fernbedienung in die Besetzung; der Fokus steht auf der ersten Person. */
+    private fun zurErstenPersonDerBesetzung() {
         key(Key.DirectionRight)
         waitText(" Titel")
         screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
@@ -416,19 +495,6 @@ class TvTest {
         assertTrue("Wieder in der Besetzung: ${focusedLabel()}", inCast())
         repeat(5) { if (!focusedLabel().contains("Mara Ellison")) key(Key.DirectionLeft) }
         assertTrue("Fokus auf Mara Ellison: ${focusedLabel()}", focusedLabel().contains("Mara Ellison"))
-        key(Key.DirectionCenter)
-        waitText("Geboren am 7. April 1980")
-        waitText("in deiner Bibliothek")
-        settle(1000)
-        // TV2c (Apple `defaultFocus(.bio)`): die Biografie als Glasfeld nimmt als Erstes den Fokus; kurz, also ohne "Mehr"
-        runCatching { screen.waitUntil(5_000) { screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isNotEmpty() } }
-            .onFailure { throw AssertionError("Fokus auf der Biografie: '${focusedLabel()}'", it) }
-        assertTrue("Biografie mit Ueberschrift, ohne Mehr: '${focusedLabel()}'",
-            focusedLabel().contains("Biografie") && focusedLabel().contains("Testperson") && !focusedLabel().contains("Mehr"))
-        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-person.png")
-        // Nach unten in die Titel der Person
-        key(Key.DirectionDown)
-        assertTrue("Nach unten aus der Biografie: '${focusedLabel()}'", screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isEmpty())
     }
 
     /**

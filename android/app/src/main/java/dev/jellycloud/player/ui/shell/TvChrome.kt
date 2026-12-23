@@ -126,6 +126,12 @@ internal object TvBarRule {
     fun concealed(atRoot: Boolean, barHasFocus: Boolean): Boolean = !atRoot && !barHasFocus
 
     /**
+     * Eine Taste in der Leiste, mit der der Nutzer den Fokus selbst fuehrt: zur Seite oder Auswaehlen. "Nach unten" will in die Seite, "nach oben"
+     * fuehrt nirgends hin: beides laesst eine Seite, die noch laedt, weiter auf den Fokus warten.
+     */
+    fun leads(key: Key): Boolean = key == Key.DirectionLeft || key == Key.DirectionRight || key == Key.DirectionCenter || key == Key.Enter
+
+    /**
      * Linke Kante der Kapsel in einer Reihe der Breite `width`: mittig; braucht, was links neben ihr steht (`reserved`, samt Abstand), mehr Platz,
      * so weit nach rechts wie noetig, hoechstens bis an den rechten Rand (Apple `TVTopBar.barShift`).
      */
@@ -149,6 +155,12 @@ class TvBarFocus {
     /** Haengt am gewaehlten Reiter. */
     val first = FocusRequester()
     var focused by mutableStateOf(false)
+        internal set
+    /**
+     * Zaehlt die Tasten, mit denen der Nutzer den Fokus in der Leiste selbst fuehrt (`TvBarRule.leads`). Eine Seite, die noch laedt, holt sich den Fokus
+     * danach nicht mehr von selbst (`StackHost`).
+     */
+    var led by mutableIntStateOf(0)
         internal set
 
     fun focus(): Boolean = runCatching { first.requestFocus() }.getOrDefault(false)
@@ -252,6 +264,7 @@ fun TvTopBar(
             // Fernbedienung nichts darunter: sie nimmt nur, was ganz unterhalb des Reiters beginnt, und die Seite beginnt ueber ihm. Dann dorthin, wo
             // der Fokus in der Seite war (Apple: der Inhalt ist ein eigener Fokusbereich unter der Leiste, `focusSection`)
             .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown && TvBarRule.leads(e.key)) bar.led++
                 if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionDown) return@onPreviewKeyEvent false
                 if (!focusManager.moveFocus(FocusDirection.Down)) runCatching { page.requestFocus() }
                 true

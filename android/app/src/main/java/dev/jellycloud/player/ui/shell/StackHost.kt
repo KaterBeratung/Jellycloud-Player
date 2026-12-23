@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -39,6 +40,7 @@ import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 // Zeigt den Stapel des gewaehlten Reiters: die oberste Seite, beim Oeffnen und Schliessen dazu die darunter. Oeffnen: die neue Seite gleitet von
@@ -100,20 +102,28 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
     // Fokusgruppe direkt in der Seite und ersetzten deren eigene (aeussere Regeln gewinnen), etwa die Sperre eines ausgeblendeten Rasters
     // (`resultSwap`) und das Gedaechtnis der Reihen (`cardFocusList`).
     val tv = dev.jellycloud.player.design.LocalLayout.current.isTV
+    val bar = LocalTvBar.current
     var topHasFocus by remember(top.key) { mutableStateOf(false) }
     var handledMoves by remember { mutableIntStateOf(nav.moves) }
     if (tv) LaunchedEffect(top.key, nav.moves) {
         if (nav.moves == handledMoves) return@LaunchedEffect
         handledMoves = nav.moves
+        val led = bar?.led
         withFrameNanos { }
         // Zurueck auf einer Seite: die Karte, die zuletzt den Fokus hatte; sonst das Erste der Seite
         if (top.focus.restore()) return@LaunchedEffect
-        // Viele Seiten laden ihren Inhalt erst (Person, Seerr-Titel): bis etwas darin den Fokus nehmen kann, je Bild noch einmal (hoechstens etwa
-        // 5 s); sonst stuende die Seite ohne Fokus da. Hat die Seite ihn inzwischen (eigene Anfrage oder eine Taste), bleibt es dabei
+        // Hat die Seite den Fokus inzwischen (eigene Anfrage oder eine Taste), bleibt es dabei
+        val taken = { topHasFocus || runCatching { pageFocus.requestFocus() }.getOrDefault(false) }
+        // Viele Seiten laden ihren Inhalt erst (Person, Seerr-Titel): bis etwas darin den Fokus nehmen kann, je Bild noch einmal (etwa 5 s)
         repeat(300) {
-            if (topHasFocus || runCatching { pageFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            if (taken()) return@LaunchedEffect
             withFrameNanos { }
         }
+        // Laedt sie laenger (langsame Verbindung), wartet der Fokus dort, wohin er mit der alten Seite gefallen ist (meist der gewaehlte Reiter der
+        // Leiste). Von da an nur noch nach einer Aenderung der Oberflaeche, ohne selbst Bilder anzufordern (eine Seite ohne Waehlbares kostet so
+        // nichts). Hat der Nutzer den Fokus seit dem Oeffnen in der Leiste selbst gefuehrt (`TvBarFocus.led`), bleibt er dort. Bis 1.2.105 war nach
+        // den 300 Bildern Schluss, der Fokus blieb in der Leiste und die Leiste ueber der Seite stehen
+        afterEachChange { bar?.led != led || taken() }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -145,6 +155,23 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
                 } else translationX = exit.value * width
             }
         }
+    }
+}
+
+/**
+ * Ruft `done` nach jeder Aenderung eines Zustands der Oberflaeche, im Bild danach, bis es wahr meldet (neuer Inhalt einer Seite ist immer eine solche
+ * Aenderung). Ruht, solange sich nichts aendert.
+ */
+private suspend fun afterEachChange(done: () -> Boolean) {
+    val changes = Channel<Unit>(Channel.CONFLATED)
+    val observer = Snapshot.registerApplyObserver { _, _ -> changes.trySend(Unit) }
+    try {
+        do {
+            changes.receive()
+            withFrameNanos { }
+        } while (!done())
+    } finally {
+        observer.dispose()
     }
 }
 

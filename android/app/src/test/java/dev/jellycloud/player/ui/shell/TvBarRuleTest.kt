@@ -1,5 +1,6 @@
 package dev.jellycloud.player.ui.shell
 
+import androidx.compose.ui.input.key.Key
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,6 +29,13 @@ class TvBarRuleTest {
         assertEquals(400, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 500))
         // Breiter als die Reihe: am linken Rand
         assertEquals(0, TvBarRule.capsuleX(width = 500, capsule = 600, reserved = 0))
+    }
+
+    /** Seit 1.2.106: mit welchen Tasten der Nutzer den Fokus in der Leiste selbst fuehrt (eine Seite, die noch laedt, holt ihn dann nicht mehr). */
+    @Test fun tastenDieDenFokusFuehren() {
+        listOf(Key.DirectionLeft, Key.DirectionRight, Key.DirectionCenter, Key.Enter).forEachIndexed { i, k -> assertTrue("fuehrt $i", TvBarRule.leads(k)) }
+        // "Nach unten" will in die Seite, "nach oben" fuehrt nirgends hin, Zurueck schliesst die Seite
+        listOf(Key.DirectionDown, Key.DirectionUp, Key.Back).forEachIndexed { i, k -> assertFalse("fuehrt nicht $i", TvBarRule.leads(k)) }
     }
 
     @Test fun gewaehltErscheintDerReiterMitDemFokus() {
