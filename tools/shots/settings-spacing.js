@@ -53,6 +53,15 @@ module.exports = async (ctx) => {
         if (gap !== 28) issues.push({ what: 'Abstand Block', gap, before: kids[i - 1].className, after: kids[i].className, text: (kids[i].querySelector('.group-title')?.textContent || kids[i].textContent).trim().slice(0, 40) });
       }
     }
+    // Bloecke, die ausserhalb eines Stapels aufeinander folgen (eigener Behaelter eines Abschnitts): derselbe Abstand
+    for (const b of blocks) {
+      if (b.parentElement.classList.contains('settings-stack')) continue;
+      let prev = b.previousElementSibling;
+      while (prev && !vis(prev)) prev = prev.previousElementSibling;
+      if (!prev?.classList.contains('settings-block')) continue;
+      const gap = r2(b.getBoundingClientRect().top - prev.getBoundingClientRect().bottom);
+      if (gap !== 28) issues.push({ what: 'Abstand Block ausserhalb eines Stapels', gap, parent: b.parentElement.className, text: (b.querySelector('.group-title')?.textContent || b.textContent).trim().slice(0, 40) });
+    }
     for (const b of blocks) {
       const title = b.querySelector(':scope > .group-title');
       const group = b.querySelector(':scope > .settings-group');

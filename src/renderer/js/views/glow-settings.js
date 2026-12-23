@@ -16,7 +16,8 @@ const css = (rgb) => `rgb(${rgb.join(' ')})`;
  * sich nach jeder Aenderung selbst neu, ausser waehrend ein Regler gezogen wird (dann folgen nur Vorschau und Ebene).
  */
 export function glowSection({ save, setting, group }) {
-  const host = h('div', { class: 'glow-settings' });
+  // Die Gruppen des Abschnitts stehen wie alle Bloecke der Einstellungen 28 px auseinander (settings-stack)
+  const host = h('div', { class: 'glow-settings settings-stack' });
   const now = () => Glow.normalize(state.settings.glow);
   const apply = (next, { rebuild = true } = {}) => {
     state.settings.glow = next;
