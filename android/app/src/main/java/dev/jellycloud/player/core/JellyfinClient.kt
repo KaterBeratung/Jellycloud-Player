@@ -86,11 +86,17 @@ class JellyfinClient(
     deviceName: String = "Android",
     val clientName: String = "Jellycloud",
     private val http: OkHttpClient = Http.shared,
+    origin: String? = null,
 ) {
     val baseUrl: String = baseUrl.trimEnd('/')
+    /**
+     * Die Adresse, unter der der Server gefuehrt wird (seine erste, `StoredAccount.url`); `baseUrl` ist die, ueber die gerade gesprochen wird (mit
+     * zweiter Adresse auch die andere). Was dem Server gilt und einen Adresswechsel ueberdauern soll, haengt an ihr (`Rankings.keyFor`).
+     */
+    val origin: String = (origin ?: baseUrl).trimEnd('/')
     val deviceName: String = asciiOnly(deviceName)
 
-    fun withSession(token: String?, userId: String?) = JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http)
+    fun withSession(token: String?, userId: String?) = JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http, origin)
 
     val artwork: Artwork by lazy { Artwork(this.baseUrl) }
 

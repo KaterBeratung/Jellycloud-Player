@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('jc', {
   seerrImdb: (tmdbId) => call('seerr:imdb', tmdbId),
   seerrPerson: (id) => call('seerr:person', id),
   topTen: (o) => call('top10:get', o),
+  topTenRemembered: (o) => call('top10:remembered', o),
   topTenStatus: (o) => call('top10:status', o),
   seerrFilmography: (id) => call('seerr:filmography', id),
   seerrQuota: () => call('seerr:quota'),

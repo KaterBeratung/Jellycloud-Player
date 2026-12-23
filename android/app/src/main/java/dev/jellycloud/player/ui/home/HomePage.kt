@@ -141,7 +141,7 @@ fun HomePage() {
     val refresh by model.refresh.collectAsState()
     val ended by model.playbackEndedTick.collectAsState()
     val stopped by model.playbackStoppedTick.collectAsState()
-    val store = retained("home") { HomeStore().also { it.seenStop = model.playbackStoppedTick.value } }
+    val store = retained("home") { HomeStore(model.rankings).also { it.seenStop = model.playbackStoppedTick.value } }
     // Was geladen wurde, nennt der Kurzbefehl "Weiterschauen" am App-Symbol
     store.onResume = model::rememberResume
     val scope = rememberCoroutineScope()
@@ -149,7 +149,7 @@ fun HomePage() {
     val c = client ?: return
 
     suspend fun reload() {
-        try { store.load(c, prefs, profile) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+        try { store.load(c, prefs, profile, model.seerr.rememberedAddress) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
     // Geladen wird beim ersten Erscheinen, bei einem anderen Profil, beim Aktualisieren und wenn der Server das Ende einer Wiedergabe bestaetigt
     // hat (still: die Reihen bleiben stehen, bis die neuen da sind), nicht bei jeder Rueckkehr von einer Unterseite
@@ -179,14 +179,16 @@ fun HomePage() {
     val seerrUser by model.seerr.user.collectAsState()
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
-    LaunchedEffect(c, seerr, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow, store.hasLoaded) {
+    // Seerr prueft noch (Start der App) oder antwortet gerade nicht: die Top 10 von vorhin bleiben stehen, die uebrigen Seerr-Reihen fallen weg
+    val seerrWaits = seerrConnection.keepsRemembered
+    LaunchedEffect(c, seerr, seerrWaits, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow, store.hasLoaded) {
         if (!store.hasLoaded) return@LaunchedEffect
-        val key = listOf(c.baseUrl, c.userId, seerr?.baseUrl, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow).joinToString("|")
+        val key = listOf(c.baseUrl, c.userId, seerr?.baseUrl, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow, seerrWaits).joinToString("|")
         if (store.seerrKey == key) return@LaunchedEffect
         // Aktualisieren (Ziehen) laedt auch die Rangfolge neu; sonst gilt sie 30 Minuten
         val force = store.seerrKey != null && store.seerrKey!!.split("|").getOrNull(5) != refresh.toString()
         store.seerrKey = key
-        try { store.loadSeerr(seerr, c, seerrUser?.id, prefs, profile, force) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+        try { store.loadSeerr(seerr, c, seerrUser?.id, prefs, profile, force, keepRanking = seerrWaits) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
 
     // Steht die Startseite (oder ist sie gescheitert), darf die Startanimation loslaufen

@@ -81,6 +81,8 @@
    * @param {number} [deps.checkTimeoutMs] Frist der Verbindungspruefung je Dienst (nur in Tests kuerzer)
    * @param {{read(name:string):string|null, write(name:string, text:string):void, remove(name:string):void, names():string[]}} [deps.notifyIo] Ablage der
    *   Mitteilungen je Profil und Seerr-Server (Windows: Dateien im Datenordner; Web und Handy: Schluessel im Speicher); ohne: nur im Speicher
+   * @param {{read():string|null, write(text:string):void, remove():void}} [deps.rankingsIo] Ablage der zuletzt geladenen Top 10 (ein Platz, src/shared/
+   *   rankings.js createStore): nach dem Start stehen die Reihen damit sofort da; ohne: nur im Speicher
    * @param {(summary: {active:boolean, enabled:boolean, unread:number, notice:number}) => void} [deps.onNotifications] nach jeder Aenderung der Mitteilungen
    * @param {{show(list:object[]):void, withdraw(ids:string[]):void, withdrawProfile(key:string):void}} [deps.systemNotify] Mitteilungen des Systems (Plan P18):
    *   zeigt fertige Mitteilungen (src/shared/notifications.js systemNotificationOf) und nimmt sie zurueck; ohne: keine
@@ -94,7 +96,7 @@
    * @param {(client: object|null) => void} [deps.onClient] nach jedem Wechsel der Verbindung (Anmeldung, anderes Profil, andere Adresse, Abmeldung): die
    *   Live-Aktualisierung (Windows: src/main/main.js) verbindet sich neu
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {} }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, rankingsIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {} }) {
     /** Eine Zeile ins Verbindungsprotokoll; ein Fehler dort aendert an der Verbindung nichts. */
     const note = (line) => {
       try {
@@ -132,9 +134,10 @@
     const homeProbe = Bitrate.createNetworkMemo(); // antwortet die Heimadresse des Servers? je Netz zehn Minuten
     let check = null; // laufende Verbindungspruefung { client, run }: ein zweiter Anlass waehrenddessen bekommt dieselbe (keine Doppelanfragen)
     const callable = new Set(CALLABLE_METHODS);
-    const rankings = Rankings.createStore(); // Top 10: Rangfolge je Server, Profil, Seerr und Zeitraum fuer 30 min (src/shared/rankings.js)
     // Mitteilungen je Profil und Seerr-Server (src/shared/notifications.js); die Namen der Ablage sind Pruefsummen, keine Adressen
     const hash = (t) => config.env.hashId(t);
+    // Top 10: Rangfolge je Server, Profil, Seerr und Zeitraum fuer 30 min (src/shared/rankings.js); die zuletzt geladene liegt auch in der Ablage
+    const rankings = Rankings.createStore({ io: rankingsIo, hash });
     /** Ein Aufruf an die Mitteilungen des Systems der Huelle: ein Fehler dort aendert an den Mitteilungen der App nichts. */
     const toSystem = (fn) => {
       if (!systemNotify) return;
@@ -542,6 +545,7 @@
       const z = id ? config.getSeerr(id) : null;
       await Promise.all([client?.logout(), z ? seerrLogout(z.url, z.secret) : null]);
       if (id) notices.forget(id); // abgemeldet: die Mitteilungen des Profils gehen mit
+      rankings.forget(); // ebenso die gemerkten Top 10
       if (id) config.removeServer(id);
       useClient(null);
       check = null;
@@ -760,6 +764,8 @@
         const z = config.getSeerr(id);
         await Promise.all([server.token ? newClient({ baseUrl: server.url, token: server.token, userId: server.userId }).logout() : null, z ? seerrLogout(z.url, z.secret) : null]);
         notices.forget(id);
+        // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
+        rankings.keepOnly(Rankings.windows().map(rankingKey));
         config.removeServer(id);
         return publicState();
       },
@@ -894,6 +900,7 @@
           const z = config.getSeerr();
           // Mitteilungen und ihre Einstellungen gelten fuer dieses Seerr: sie gehen mit (wie die Apple-App, forgetSeerrSession)
           if (z && config.data.activeServerId) notices.forget(config.data.activeServerId, z.url);
+          rankings.forget(); // ohne Seerr keine Top 10, auch keine gemerkten
           config.clearSeerr();
           foreignDropped.delete(config.data.activeServerId);
           buildSeerr();
@@ -957,6 +964,11 @@
           items: (ids) => c.itemsInOrder(ids)
         });
       },
+      /**
+       * Die gemerkten Top 10 des aktiven Profils, ohne zu laden (wie topTen, aber ohne `failure`); null: keine. Nach dem Start der App kommen sie aus der
+       * Ablage: die Startseite baut die Reihen damit sofort auf und holt den frischen Stand mit topTen nach (Apple 145.22).
+       */
+      topTenRemembered: (o) => rankings.remembered(rankingKey(Rankings.normWindow(o?.window))),
       /** Stand der Top 10 fuer die Einstellungen (ohne zu laden): Quelle da, befolgt Seerr den Zeitraum, laedt, Fehler, Zahl der Titel. */
       topTenStatus: (o) => rankings.status(rankingKey(Rankings.normWindow(o?.window))),
       seerrDetails: (req) => seerrRead((s) => s.details(req?.mediaType, req?.mediaId)),

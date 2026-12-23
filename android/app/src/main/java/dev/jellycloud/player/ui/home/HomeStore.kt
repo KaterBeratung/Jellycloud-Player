@@ -25,7 +25,8 @@ import kotlinx.coroutines.coroutineScope
 // (`HomeRows`), Banner mit Neuem aus der Mediathek. Ein Laden waehrend eines Ladens wird gemerkt und laeuft gleich danach (der juengste Wunsch
 // zaehlt). Einzelne gescheiterte Reihen bleiben aus; kommt keine einzige, ist das ein Fehler der Seite. Nur 401 wirft (Sitzung abgelaufen).
 
-class HomeStore {
+/** rankings: Zwischenspeicher der Top 10, in der App der eine des Modells (`AppModel.rankings`, mit Ablage). */
+class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     enum class Style { POSTER, THUMB, SEERR, TOP_TEN, REQUESTS }
 
     data class Row(
@@ -68,7 +69,8 @@ class HomeStore {
         val resumeRowsLoaded: Boolean = false,
     )
 
-    private data class Request(val client: JellyfinClient, val prefs: AppPrefs, val profile: String?)
+    /** seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird, solange es verbunden ist, noch prueft oder gerade nicht antwortet (sonst null). */
+    private data class Request(val client: JellyfinClient, val prefs: AppPrefs, val profile: String?, val seerr: String?)
 
     var rows by mutableStateOf(emptyList<Row>())
         private set
@@ -114,12 +116,17 @@ class HomeStore {
 
     val isEmptyPage: Boolean get() = rows.isEmpty() && slides.isEmpty()
 
-    suspend fun load(client: JellyfinClient, prefs: AppPrefs, profile: String?) {
-        if (isLoading) { pending = Request(client, prefs, profile); return }
+    /**
+     * seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird (`SeerrHub.rememberedAddress`: auch waehrend es noch prueft oder gerade nicht
+     * antwortet; null ohne Seerr oder ohne gueltige Sitzung). Mit ihr stehen die zuletzt geladenen Top 10 schon beim ersten Aufbau da (aus der Ablage,
+     * ohne Anfrage; Apple 145.22). Bis 1.2.100 fehlten die Reihen nach jedem Start, bis Seerr geantwortet hatte, und schoben sich dann vor "Neu in …".
+     */
+    suspend fun load(client: JellyfinClient, prefs: AppPrefs, profile: String?, seerr: String? = null) {
+        if (isLoading) { pending = Request(client, prefs, profile, seerr); return }
         isLoading = true
         loadError = null
         try {
-            var request = Request(client, prefs, profile)
+            var request = Request(client, prefs, profile, seerr)
             while (true) {
                 performLoad(request)
                 request = pending ?: break
@@ -149,6 +156,8 @@ class HomeStore {
             val failed = HashSet<String>()
             var anySucceeded = false
             coroutineScope {
+                // Die gemerkten Top 10 neben den Reihen des Servers her (eine Datei, keine Anfrage): nur, solange die Seite noch keine Rangfolge kennt
+                val kept = async { if (ranking == null && r.seerr != null) quiet { rankings.remembered(Rankings.keyFor(client, r.seerr, r.prefs.rankingWindow)) } else null }
                 jobs.map { (id, work) ->
                     async {
                         try { Triple(id, work(), null as Exception?) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
@@ -162,6 +171,7 @@ class HomeStore {
                     results[id] = items
                     if (error != null) { failures += error; failed += id } else anySucceeded = true
                 }
+                kept.await()?.let { if (ranking == null) ranking = it }
             }
             val resumeRows = HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed
             if (resumeRows) onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
@@ -185,20 +195,22 @@ class HomeStore {
     private var seerrRows: Map<String, List<SeerrResult>> = emptyMap()
     private var myRequests: List<Pair<SeerrRequest, SeerrResult?>> = emptyList()
     private var ranking: Rankings.Result? = null
-    /** Zwischenspeicher der Rangfolge (30 min je Server, Profil, Seerr und Zeitraum). */
-    val rankings = Rankings.Store()
     var rankingLoading by mutableStateOf(false)
         private set
     var seerrKey: String? = null
 
     /**
      * Laedt die Seerr-Reihen; ohne Seerr fallen sie weg (kein Hinweis, keine Ersatzinhalte). Jede Reihe fuer sich: scheitert eine, bleiben die anderen.
-     * Danach ordnen sich nur die Reihen neu (keine Anfrage an den Server fuer die uebrigen).
+     * Danach ordnen sich nur die Reihen neu (keine Anfrage an den Server fuer die uebrigen). keepRanking (nur ohne `seerr`): Seerr prueft noch oder
+     * antwortet gerade nicht; die Top 10 von vorhin bleiben dann stehen (wie unter Windows), statt nach dem Start gleich wieder zu verschwinden.
      */
-    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, userId: Int?, prefs: AppPrefs, profile: String?, force: Boolean = false) {
+    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, userId: Int?, prefs: AppPrefs, profile: String?, force: Boolean = false, keepRanking: Boolean = false) {
         if (seerr == null) {
-            seerrRows = emptyMap(); myRequests = emptyList(); ranking = null
-            runCatching { rankings.get(null, full = { error("") }, items = { emptyList() }) }
+            seerrRows = emptyMap(); myRequests = emptyList()
+            if (!keepRanking) {
+                ranking = null
+                runCatching { rankings.get(null, full = { error("") }, items = { emptyList() }) }
+            }
             arrange(prefs, profile)
             return
         }
@@ -214,9 +226,8 @@ class HomeStore {
                     }
                 }
                 val top = async {
-                    val key = Rankings.cacheKey(client.baseUrl, client.userId.orEmpty(), seerr.baseUrl, prefs.rankingWindow)
                     try {
-                        rankings.get(key, force, full = {
+                        rankings.get(Rankings.keyFor(client, seerr.origin, prefs.rankingWindow), force, full = {
                             Rankings.load(
                                 index = { kind -> client.tmdbIndex(kind.itemType) },
                                 rankingPage = { kind, w, page -> Rankings.parsePage(seerr.trendingPage(kind.mediaType, w, page), kind, page) },

@@ -10,24 +10,45 @@ const { ConfigCore, DEFAULT_SETTINGS, DEFAULT_UPDATE_SOURCE, THEMES, MAX_PROFILE
  * hier kommen nur die Datei (config.json in userData) und die Verschluesselung der Zugangsdaten mit Windows-DPAPI (Electron safeStorage) dazu.
  */
 
-/** config.json lesen/schreiben: erst in eine .tmp-Datei und dann umbenennen, damit ein Absturz nie eine halbe Datei hinterlaesst. */
+/** Eine Datei des Datenordners schreiben: erst in eine .tmp-Datei und dann umbenennen, damit ein Absturz nie eine halbe Datei hinterlaesst. */
+function writeWhole(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, file);
+  } catch {
+    // Unter Windows halten Virenscanner oder der Suchindex eine Datei kurz offen: das Umbenennen scheitert dann (EPERM, EBUSY). Lieber direkt schreiben, als die Einstellung zu verlieren.
+    fs.writeFileSync(file, text, 'utf8');
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** config.json lesen/schreiben. */
 function fileIo(dir) {
   const file = path.join(dir, 'config.json');
   return {
     read: () => fs.readFileSync(file, 'utf8'),
-    write(text) {
-      fs.mkdirSync(dir, { recursive: true });
-      const tmp = `${file}.tmp`;
+    write: (text) => writeWhole(file, text),
+    backupCorrupt: () => fs.copyFileSync(file, `${file}.corrupt`)
+  };
+}
+
+/**
+ * Ein Platz in einer Datei des Datenordners: lesen (null, wenn es sie nicht gibt), ersetzen, entfernen. Fuer die zuletzt geladenen Top 10 (top10.json,
+ * src/shared/rankings.js createStore): Eintraege der Mediathek, keine Zugangsdaten, keine Adresse.
+ */
+function slotIo(file) {
+  return {
+    read() {
       try {
-        fs.writeFileSync(tmp, text, 'utf8');
-        fs.renameSync(tmp, file);
+        return fs.readFileSync(file, 'utf8');
       } catch {
-        // Unter Windows halten Virenscanner oder der Suchindex eine Datei kurz offen: das Umbenennen scheitert dann (EPERM, EBUSY). Lieber direkt schreiben, als die Einstellung zu verlieren.
-        fs.writeFileSync(file, text, 'utf8');
-        fs.rmSync(tmp, { force: true });
+        return null;
       }
     },
-    backupCorrupt: () => fs.copyFileSync(file, `${file}.corrupt`)
+    write: (text) => writeWhole(file, text),
+    remove: () => fs.rmSync(file, { force: true })
   };
 }
 
@@ -49,17 +70,7 @@ function notifyIo(dir) {
       }
     },
     write(name, text) {
-      if (!ok(name)) return;
-      fs.mkdirSync(dir, { recursive: true });
-      const file = fileOf(name);
-      const tmp = `${file}.tmp`;
-      try {
-        fs.writeFileSync(tmp, text, 'utf8');
-        fs.renameSync(tmp, file);
-      } catch {
-        fs.writeFileSync(file, text, 'utf8'); // wie config.json: Virenscanner halten die Datei manchmal kurz offen
-        fs.rmSync(tmp, { force: true });
-      }
+      if (ok(name)) writeWhole(fileOf(name), text);
     },
     remove(name) {
       if (ok(name)) fs.rmSync(fileOf(name), { force: true });
@@ -105,4 +116,4 @@ class ConfigStore extends ConfigCore {
   }
 }
 
-module.exports = { ConfigStore, notifyIo, DEFAULT_SETTINGS, DEFAULT_UPDATE_SOURCE, THEMES, MAX_PROFILES, deepMerge };
+module.exports = { ConfigStore, notifyIo, slotIo, DEFAULT_SETTINGS, DEFAULT_UPDATE_SOURCE, THEMES, MAX_PROFILES, deepMerge };

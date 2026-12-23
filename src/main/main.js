@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const dns = require('node:dns').promises;
-const { ConfigStore, notifyIo, DEFAULT_UPDATE_SOURCE } = require('./config');
+const { ConfigStore, notifyIo, slotIo, DEFAULT_UPDATE_SOURCE } = require('./config');
 const { PlayerController } = require('./player');
 const { ConnectionLog } = require('./connection-log');
 const { AudioOutputProbe } = require('./audio-output');
@@ -437,6 +437,7 @@ function registerIpc() {
   ipcMain.handle('seerr:collection', wrap((id) => backend.seerrCollection(Number(id))));
   ipcMain.handle('seerr:imdb', wrap((tmdbId) => backend.seerrImdb(Number(tmdbId))));
   ipcMain.handle('top10:get', wrap((o) => backend.topTen({ window: o?.window === 'day' ? 'day' : 'week', force: o?.force === true })));
+  ipcMain.handle('top10:remembered', wrap((o) => backend.topTenRemembered({ window: o?.window === 'day' ? 'day' : 'week' })));
   ipcMain.handle('top10:status', wrap((o) => backend.topTenStatus({ window: o?.window === 'day' ? 'day' : 'week' })));
   ipcMain.handle('seerr:person', wrap((id) => backend.seerrPerson(Number(id))));
   ipcMain.handle('seerr:filmography', wrap((id) => backend.seerrFilmography(Number(id))));
@@ -623,6 +624,8 @@ async function startUp() {
     log: (line) => connectionLog.note(line),
     // Mitteilungen je Profil und Seerr-Server: Dateien unter userData\notifications; jede Aenderung geht als Zahl an die Oberflaeche (roter Punkt)
     notifyIo: notifyIo(path.join(app.getPath('userData'), 'notifications')),
+    // Die zuletzt geladenen Top 10 ueberdauern das Beenden: nach dem Start stehen die Reihen sofort da (userData\top10.json)
+    rankingsIo: slotIo(path.join(app.getPath('userData'), 'top10.json')),
     onNotifications: (summary) => {
       if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('notify:changed', summary);
     },

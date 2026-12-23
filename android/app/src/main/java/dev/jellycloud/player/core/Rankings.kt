@@ -2,16 +2,20 @@ package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import java.io.File
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -103,12 +107,97 @@ object Rankings {
         Result(if (honors) w else "day", movies, series, honors)
     }
 
+    // ---------- Die zuletzt geladene Rangfolge in der Ablage (Apple 145.22; wie createStore mit `io` unter Windows) ----------
+
+    /**
+     * Schluessel der Top 10 dieser Verbindung. Server und Seerr heissen darin nach ihrer ersten Adresse (`origin`, wie unter Windows): ein Wechsel auf die
+     * zweite Adresse, derselbe Dienst, behaelt die Rangfolge, auch die in der Ablage.
+     */
+    fun keyFor(client: JellyfinClient, seerrOrigin: String, window: String) = cacheKey(client.origin, client.userId.orEmpty(), seerrOrigin, window)
+
+    /** Ablage der zuletzt geladenen Rangfolge: ein Platz (Datei im Ordner der App; Tests im Speicher). `Store` benutzt sie nie auf dem Hauptthread. */
+    interface Slot {
+        fun read(): String?
+        fun write(text: String)
+        fun remove()
+    }
+
+    class MemorySlot(var text: String? = null) : Slot {
+        var writes = 0
+            private set
+        override fun read() = text
+        override fun write(text: String) { this.text = text; writes++ }
+        override fun remove() { text = null }
+    }
+
+    /**
+     * Die Datei der Rangfolge (top10.json im Ordner der App: Eintraege der Mediathek, keine Adresse, keine Zugangsdaten). Geschrieben wird ganz oder
+     * gar nicht (erst daneben, dann umbenannt), derselbe Text nicht noch einmal; gelesen wird die Datei nur einmal.
+     */
+    class FileSlot(private val file: File) : Slot {
+        private var loaded = false
+        private var known: String? = null
+        private val draft get() = File(file.path + ".tmp")
+
+        @Synchronized override fun read(): String? {
+            if (!loaded) { known = runCatching { file.readText() }.getOrNull(); loaded = true }
+            return known
+        }
+
+        @Synchronized override fun write(text: String) {
+            if (loaded && text == known) return
+            file.parentFile?.mkdirs()
+            draft.writeText(text)
+            // Ueber eine vorhandene Datei benennt nicht jedes Dateisystem um
+            if (!draft.renameTo(file)) { file.delete(); check(draft.renameTo(file)) { "top10.json laesst sich nicht schreiben" } }
+            known = text
+            loaded = true
+        }
+
+        @Synchronized override fun remove() {
+            file.delete()
+            draft.delete()
+            known = null
+            loaded = true
+        }
+    }
+
+    private const val SAVED_VERSION = 1
+    private val ITEM_ID = Regex("^[0-9a-fA-F-]{8,40}$")
+
+    @Serializable
+    private data class Saved(
+        val v: Int = 0, val key: String = "", val window: String = "week", val honors: Boolean = true, val loadedAt: Long = 0,
+        val movies: List<BaseItem> = emptyList(), val series: List<BaseItem> = emptyList(),
+    )
+
+    /** In der Ablage steht statt des Schluessels seine Kurzkennung: keine Adresse, keine Kennung des Kontos. */
+    private fun savedId(key: String) = Notifications.shortHash(key)
+
+    private fun savedText(key: String, e: Result) =
+        JellyJson.encodeToString(Saved.serializer(), Saved(SAVED_VERSION, savedId(key), e.window, e.honors, e.loadedAt, e.movies, e.series))
+
+    /**
+     * Die gemerkte Rangfolge aus dem Text der Ablage: nur, wenn sie zu diesem Schluessel gehoert und lesbar ist; je Reihe hoechstens LIMIT Eintraege mit
+     * gueltiger Kennung. Sonst null.
+     */
+    fun parseSaved(text: String, key: String): Result? {
+        val s = runCatching { JellyJson.decodeFromString(Saved.serializer(), text) }.getOrNull() ?: return null
+        if (s.v != SAVED_VERSION || s.key != savedId(key) || s.loadedAt <= 0) return null
+        fun list(l: List<BaseItem>) = l.filter { ITEM_ID.matches(it.id) }.take(LIMIT)
+        return Result(normWindow(s.window), list(s.movies), list(s.series), s.honors, s.loadedAt)
+    }
+
     /**
      * Zwischenspeicher der Rangfolge: je Server, Profil, Seerr und Zeitraum (`cacheKey`). Ein anderer Schluessel verwirft das Vorige sofort, eine spaeter
      * eintreffende Antwort fuer den alten zaehlt nicht. Innerhalb von LIFETIME_MS kommt die Rangfolge aus dem Speicher, die Eintraege selbst werden frisch
      * geholt; scheitert ein Laden, bleibt eine schon geladene Liste stehen. Gleichzeitige Wuensche teilen sich ein Laden.
+     *
+     * Mit `io` ueberdauert die zuletzt geladene Rangfolge das Ende der App (ein Platz): nach dem Start steht sie sofort da (`remembered`) und gilt wie jede
+     * gemerkte. Einer fuer die ganze App (`AppModel.rankings`, wie im Backend der Windows-App): so leert Abmelden Speicher und Ablage zugleich, und eine
+     * Antwort, die danach noch eintrifft, wird nicht mehr gemerkt.
      */
-    class Store(private val now: () -> Long = System::currentTimeMillis) {
+    class Store(private val io: Slot? = null, private val now: () -> Long = System::currentTimeMillis) {
         private val lock = Mutex()
         private var key: String? = null
         private var epoch = 0
@@ -122,14 +211,39 @@ object Rankings {
 
         class Stale : Exception("Die Rangliste gehoert zu einem vorigen Profil")
 
-        /** null-Schluessel: keine Quelle (ohne Seerr), alles vergessen; Ergebnis null. */
+        /** Unter `lock`: ein anderer Schluessel verwirft das Vorige; fuer den neuen gilt, was die Ablage von ihm weiss. */
+        private suspend fun switchTo(k: String?) {
+            if (k == key) return
+            key = k; epoch++; failure = null; running = null
+            entry = if (k == null || io == null) null else withContext(Dispatchers.IO) { runCatching { io.read() }.getOrNull()?.let { parseSaved(it, k) } }
+            entry?.let { honorsSeen = it.honors }
+        }
+
+        /** Unter `lock`. Scheitert das Schreiben, bleibt die Rangfolge im Speicher gueltig; das naechste Laden schreibt wieder. */
+        private suspend fun save(k: String, e: Result) {
+            val slot = io ?: return
+            withContext(Dispatchers.IO) { runCatching { slot.write(savedText(k, e)) } }
+        }
+
+        /**
+         * Die gemerkte Rangfolge dieses Schluessels, ohne zu laden: nach dem Start der App die aus der Ablage. Die Startseite baut die Reihen damit sofort
+         * auf und holt den frischen Stand mit `get` nach.
+         */
+        suspend fun remembered(k: String?): Result? = lock.withLock {
+            if (k == null) return@withLock null
+            switchTo(k)
+            entry
+        }
+
+        /** null-Schluessel: keine Quelle (ohne Seerr), der Stand im Speicher ist vergessen; Ergebnis null. */
         // supervisorScope: ein gescheitertes Laden bricht nicht durch, die schon geladene Liste bleibt stehen
         suspend fun get(k: String?, force: Boolean = false, full: suspend () -> Result, items: suspend (List<String>) -> List<BaseItem>): Result? = supervisorScope {
             val (run, mine) = lock.withLock {
-                if (k != key) { key = k; epoch++; entry = null; failure = null; running = null }
+                switchTo(k)
                 if (k == null) return@supervisorScope null
                 running?.takeIf { it.isActive }?.let { return@withLock it to epoch }
-                val cached = entry?.takeIf { !force && now() - it.loadedAt < LIFETIME_MS }
+                // Eine Rangfolge aus der Zukunft (Uhr verstellt) gilt nicht als frisch
+                val cached = entry?.takeIf { !force && now() - it.loadedAt in 0 until LIFETIME_MS }
                 val mine = epoch
                 async {
                     if (cached != null) cached.copy(movies = items(cached.movies.map { it.id }), series = items(cached.series.map { it.id }))
@@ -151,14 +265,41 @@ object Rankings {
                 if (mine != epoch) throw Stale()
                 entry = result
                 failure = null
-                result?.let { honorsSeen = it.honors }
+                result?.let { honorsSeen = it.honors; save(k!!, it) }
                 result
             }
         }
 
         val current: Result? get() = entry
 
-        suspend fun reset() = lock.withLock { key = null; epoch++; entry = null; failure = null; running = null; honorsSeen = null }
+        /** Vergisst den Stand im Speicher; die Ablage bleibt. */
+        suspend fun reset() = lock.withLock { drop() }
+
+        /** Vergisst auch die Ablage (abgemeldet, Seerr getrennt): eine Antwort, die danach noch eintrifft, zaehlt nicht und wird nicht gemerkt. */
+        suspend fun forget() {
+            lock.withLock {
+                drop()
+                if (io != null) withContext(Dispatchers.IO) { runCatching { io.remove() } }
+            }
+        }
+
+        /**
+         * Die Ablage bleibt nur, wenn sie zu einem dieser Schluessel gehoert (ein Profil wurde entfernt: von ihm bleibt nichts liegen). Der Stand im
+         * Speicher gehoert dem aktiven Profil und bleibt.
+         */
+        suspend fun keepOnly(keys: List<String>) {
+            val slot = io ?: return
+            lock.withLock {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = slot.read()
+                        if (text != null && keys.none { parseSaved(text, it) != null }) slot.remove()
+                    }
+                }
+            }
+        }
+
+        private fun drop() { key = null; epoch++; entry = null; failure = null; running = null; honorsSeen = null }
     }
 
     // ---------- Masse der Karten (Apple: TopTenMetrics) ----------

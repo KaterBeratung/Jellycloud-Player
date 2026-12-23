@@ -51,6 +51,7 @@ fun useTestAccounts(dir: File) {
     AppModel.POLL_MS = 200
     AppModel.storeFactory = { AccountStore(File(dir, "accounts.bin"), TestSealer()) }
     AppModel.notificationDir = { File(dir, "notifications") }
+    AppModel.rankingFile = { File(dir, "top10.json") }
     AppModel.logDir = { File(dir, "logs") }
     AppModel.showStartAnimation = false
     // Keine Konfiguration einer alten App (Robolectric hat keinen Keystore; LegacyImportTest gibt eigene)

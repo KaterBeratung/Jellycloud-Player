@@ -246,6 +246,148 @@ test('Zwei gleichzeitige Wuensche fuer dieselbe Anfrage teilen sich ein Laden', 
   assert.equal(loads, 1);
 });
 
+// ---------- Die zuletzt geladene Rangfolge in der Ablage (Apple 145.22) ----------
+
+/** Eine Ablage mit einem Platz, wie die Datei top10.json im Datenordner. */
+function memorySlot() {
+  const s = { text: null, writes: 0 };
+  s.io = { read: () => s.text, write: (t) => ((s.text = t), s.writes++), remove: () => (s.text = null) };
+  return s;
+}
+const M1 = 'aaaaaa01';
+const M2 = 'aaaaaa02';
+const S7 = 'bbbbbb07';
+const idsOf = (r) => [r.movies.map((i) => i.Id), r.series.map((i) => i.Id)];
+
+test('Die zuletzt geladene Rangfolge ueberdauert das Beenden: nach dem Start steht sie sofort da, ohne Anfrage; danach gilt sie wie jede gemerkte', async () => {
+  let clock = 1000;
+  const slot = memorySlot();
+  const jf = fakeJellyfin({ movies: { 1: M1, 2: M2 }, series: { 7: S7 } });
+  let loads = 0;
+  const opts = { full: async () => (loads++, R.load({ jellyfin: jf, seerr: fakeSeerr({ movies: [2, 1], series: [7] }), window: 'week' })), items: (ids) => jf.itemsInOrder(ids) };
+  const first = R.createStore({ now: () => clock, io: slot.io });
+  assert.equal(first.remembered('k'), null, 'noch nichts gemerkt');
+  await first.get('k', opts);
+  assert.equal(slot.writes, 1);
+
+  // Neustart kurz danach: ein neuer Speicher mit derselben Ablage
+  clock += 60_000;
+  const second = R.createStore({ now: () => clock, io: slot.io });
+  const before = { ...jf.calls };
+  const kept = second.remembered('k');
+  assert.deepEqual([kept.available, kept.window, kept.honors, kept.loadedAt, ...idsOf(kept)], [true, 'week', true, 1000, [M2, M1], [S7]]);
+  assert.deepEqual(jf.calls, before, 'ohne Anfrage');
+  assert.deepEqual(second.status('k').result, { window: 'week', movies: 2, series: 1 }, 'auch die Einstellungen kennen sie');
+  assert.equal(second.status('k').honors, true);
+  await second.get('k', opts);
+  assert.equal(loads, 1, 'juenger als eine halbe Stunde: die Rangfolge gilt weiter');
+  assert.equal(jf.calls.items, before.items + 2, 'nur die Eintraege beider Reihen kommen frisch');
+
+  // Start am naechsten Tag: die gemerkte steht sofort da; die Rangfolge wird neu geholt, und scheitert das, bleibt die gemerkte stehen
+  clock += 24 * 3600 * 1000;
+  const third = R.createStore({ now: () => clock, io: slot.io });
+  assert.deepEqual(idsOf(third.remembered('k')), [[M2, M1], [S7]]);
+  const failed = await third.get('k', { ...opts, full: async () => { throw new Error('Seerr nicht erreichbar'); } });
+  assert.deepEqual(idsOf(failed), [[M2, M1], [S7]]);
+  assert.match(failed.failure, /nicht erreichbar/);
+  const fresh = await third.get('k', opts);
+  assert.equal(loads, 2, 'aelter als eine halbe Stunde: neu geladen');
+  assert.equal(fresh.loadedAt, clock);
+  assert.equal(JSON.parse(slot.text).loadedAt, clock, 'und neu gemerkt');
+});
+
+test('Die Ablage gilt nur fuer ihren Schluessel und nennt ihn nicht; Fremdes, Unlesbares und eine Rangfolge aus der Zukunft zaehlen nicht', async () => {
+  let clock = 5000;
+  const slot = memorySlot();
+  const hash = (k) => `h${k.length}`;
+  const jf = fakeJellyfin({ movies: { 1: M1 } });
+  let loads = 0;
+  const opts = { full: async () => (loads++, R.load({ jellyfin: jf, seerr: fakeSeerr({ movies: [1] }), window: 'day' })), items: (ids) => jf.itemsInOrder(ids) };
+  const make = () => R.createStore({ now: () => clock, io: slot.io, hash });
+  const profile = R.cacheKey({ server: 'http://jf.test', user: 'nutzer', seerrAddress: 'http://seerr.test', window: 'day' });
+  await make().get(profile, opts);
+  assert.equal(JSON.parse(slot.text).key, hash(profile), 'die Pruefsumme des Schluessels');
+  assert.ok(!slot.text.includes('jf.test') && !slot.text.includes('nutzer'), 'keine Adresse, keine Kennung des Kontos');
+  assert.equal(make().remembered(profile).movies[0].Id, M1);
+  assert.equal(make().remembered('anderes-profil'), null, 'ein anderer Schluessel bekommt nichts');
+  assert.equal(make().remembered(null), null);
+
+  const key = 'k';
+  const put = (o) => (slot.text = typeof o === 'string' ? o : JSON.stringify({ v: 1, key: hash(key), window: 'week', honors: true, loadedAt: clock, movies: [], series: [], ...o }));
+  put('{ kaputt');
+  assert.equal(make().remembered(key), null);
+  put({ v: 2 });
+  assert.equal(make().remembered(key), null, 'eine andere Fassung des Aufbaus');
+  put({ loadedAt: 'gestern' });
+  assert.equal(make().remembered(key), null);
+  // Nur Eintraege mit gueltiger Kennung, hoechstens zehn je Reihe; ein unbekannter Zeitraum gilt als "diese Woche"
+  put({ window: 'jahr', movies: [{ Id: M1 }, { Id: '../x' }, null, { Name: 'ohne Kennung' }, ...Array.from({ length: 12 }, (_, i) => ({ Id: `cccccc${10 + i}` }))], series: 'nichts' });
+  const cleaned = make().remembered(key);
+  assert.deepEqual([cleaned.window, cleaned.movies.length, cleaned.movies[0].Id, cleaned.movies[1].Id, cleaned.series], ['week', 10, M1, 'cccccc10', []]);
+  // Die Uhr wurde zurueckgestellt: die Rangfolge steht da, gilt aber nicht als frisch
+  put({ loadedAt: clock + 3600 * 1000, movies: [{ Id: M1 }] });
+  const store = make();
+  assert.equal(store.remembered(key).movies.length, 1);
+  loads = 0;
+  await store.get(key, opts);
+  assert.equal(loads, 1, 'neu geladen');
+});
+
+test('Derselbe Stand wird nicht noch einmal geschrieben; Abmelden leert die Ablage, ein Neuaufbau des Profils nicht; ein entferntes anderes Profil laesst nichts liegen', async () => {
+  const slot = memorySlot();
+  const jf = fakeJellyfin({ movies: { 1: M1 } });
+  const opts = { full: () => R.load({ jellyfin: jf, seerr: fakeSeerr({ movies: [1] }), window: 'week' }), items: (ids) => jf.itemsInOrder(ids) };
+  const store = R.createStore({ now: () => 1, io: slot.io });
+  await store.get('a', opts);
+  await store.get('a', opts);
+  assert.equal(slot.writes, 1, 'unveraendert: kein zweites Schreiben');
+  store.reset();
+  assert.ok(slot.text, 'reset vergisst nur den Stand im Speicher');
+  assert.equal(store.remembered('a').movies.length, 1, 'danach kommt er aus der Ablage zurueck');
+  store.keepOnly(['a', null]);
+  assert.ok(slot.text, 'die Ablage gehoert dem aktiven Profil: sie bleibt');
+  store.keepOnly(['b', null]);
+  assert.equal(slot.text, null, 'sie gehoert einem anderen: sie geht');
+  assert.equal(store.status('a').result.movies, 1, 'der Stand im Speicher bleibt dabei');
+  await store.get('a', { ...opts, force: true });
+  assert.ok(slot.text, 'das naechste Laden merkt wieder');
+  store.forget();
+  assert.equal(slot.text, null);
+  assert.equal(store.status('a').result, null);
+  assert.equal(store.remembered('a'), null);
+
+  // Eine Ablage, die nicht schreiben oder lesen kann, stoert das Laden nicht
+  const broken = R.createStore({ io: { read: () => { throw new Error('gesperrt'); }, write: () => { throw new Error('voll'); }, remove: () => { throw new Error('gesperrt'); } } });
+  assert.equal(broken.remembered('a'), null);
+  assert.equal((await broken.get('a', opts)).movies.length, 1);
+  broken.forget();
+  broken.keepOnly(['a']);
+});
+
+test('Windows: die Rangfolge liegt als top10.json im Datenordner und gilt nach einem Neustart; fehlt die Datei, ist nichts gemerkt', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { slotIo } = require('../src/main/config');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-top10-'));
+  try {
+    const file = path.join(dir, 'unterordner', 'top10.json');
+    const io = slotIo(file);
+    assert.equal(io.read(), null);
+    io.remove(); // ohne Datei kein Fehler
+    const jf = fakeJellyfin({ movies: { 1: M1 }, series: { 7: S7 } });
+    const opts = { full: () => R.load({ jellyfin: jf, seerr: fakeSeerr({ movies: [1], series: [7] }), window: 'week' }), items: (ids) => jf.itemsInOrder(ids) };
+    await R.createStore({ io }).get('k', opts);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['top10.json'], 'keine .tmp-Datei bleibt liegen');
+    const restarted = R.createStore({ io: slotIo(file) });
+    assert.deepEqual(idsOf(restarted.remembered('k')), [[M1], [S7]]);
+    restarted.forget();
+    assert.equal(fs.existsSync(file), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---------- Apple: NumeralAuraTests ----------
 
 const auraOf = (color = 'purple', intensity = 100) => Glow.numeralAura({ enabled: true, rgb: Glow.COLORS[color], rgb2: null, intensity });
@@ -428,6 +570,40 @@ test('Test-Server: ohne Seerr keine Anfrage; mit Seerr Filme und Serien der Medi
   await b.topTen({ window: 'week', force: true });
   assert.ok(trendCalls() > calls, 'Neu laden fragt Seerr wieder');
   assert.ok(day.movies.every((i) => i.Id === byName(i.Name)));
+});
+
+test('Test-Server: nach einem Neustart stehen die Top 10 aus der Ablage da, ohne Anfrage; Seerr trennen und Abmelden leeren sie', async () => {
+  const slot = memorySlot();
+  const config = memoryConfig();
+  const start = () => createBackend({ config, fetch: globalThis.fetch, appVersion: () => '1.2.101', locale: () => 'de-DE', rankingsIo: slot.io });
+  const b = start();
+  await b.login({ url: base, username: 'demo', password: 'demo' });
+  assert.equal(b.topTenRemembered({ window: 'week' }), null, 'ohne Seerr nichts');
+  await b.seerrConnect({ url: base, username: 'demo', password: 'demo' });
+  assert.equal(b.topTenRemembered({ window: 'week' }), null, 'noch nichts geladen');
+  const week = await b.topTen({ window: 'week' });
+  assert.ok(slot.text && !slot.text.includes(base), 'gemerkt, ohne die Adresse des Servers');
+
+  // Neustart: dieselbe Konfiguration und Ablage, eine neue Rueckseite (das aktive Profil stellt die Huelle beim Start her, wie src/main/main.js)
+  const again = start();
+  again.activateServer(config.data.activeServerId);
+  state.log.length = 0;
+  const kept = again.topTenRemembered({ window: 'week' });
+  assert.deepEqual(idsOf(kept), idsOf(week));
+  assert.equal(kept.movies[0].Name, 'Echoes of Tomorrow');
+  assert.equal(state.log.length, 0, 'kein Aufruf an Jellyfin oder Seerr');
+  assert.equal(again.topTenRemembered({ window: 'day' }), null, 'der andere Zeitraum hat einen eigenen Schluessel');
+  const fresh = await again.topTen({ window: 'week' });
+  assert.deepEqual(idsOf(fresh), idsOf(week));
+  assert.equal(trendCalls(), 0, 'juenger als eine halbe Stunde: Seerr wird nicht gefragt');
+
+  await again.seerrDisconnect();
+  assert.equal(slot.text, null, 'Seerr getrennt: nichts bleibt liegen');
+  await again.seerrConnect({ url: base, username: 'demo', password: 'demo' });
+  await again.topTen({ window: 'week' });
+  assert.ok(slot.text);
+  await again.logout();
+  assert.equal(slot.text, null, 'abgemeldet: nichts bleibt liegen');
 });
 
 test('Test-Server: ein aelteres Seerr liefert nur heute; Seerr nicht erreichbar: Fehler ohne Ersatz', async () => {

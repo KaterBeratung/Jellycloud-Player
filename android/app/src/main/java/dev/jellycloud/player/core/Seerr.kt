@@ -111,8 +111,12 @@ data class SeerrIssue(
 
 data class SeerrQuota(val limit: Int?, val remaining: Int?, val days: Int?, val restricted: Boolean)
 
-class SeerrClient(baseUrl: String, val cookie: String?, private val language: () -> String = { UiLanguage.code }, private val http: OkHttpClient = SHARED) {
+class SeerrClient(
+    baseUrl: String, val cookie: String?, private val language: () -> String = { UiLanguage.code }, private val http: OkHttpClient = SHARED, origin: String? = null,
+) {
     val baseUrl: String = baseUrl.trimEnd('/')
+    /** Die Adresse, unter der dieses Seerr gefuehrt wird (seine erste, `SeerrAccount.url`); `baseUrl` ist die gerade benutzte (wie `JellyfinClient.origin`). */
+    val origin: String = (origin ?: baseUrl).trimEnd('/')
 
     companion object {
         private val SHARED: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)

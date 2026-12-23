@@ -189,6 +189,177 @@ class RankingsTest {
         assertEquals(1, loads)
     }
 
+    // ---------- Die zuletzt geladene Rangfolge in der Ablage (Apple 145.22; wie test/rankings.test.js) ----------
+
+    private val KEY = Rankings.cacheKey("https://jelly.example", "user-1", "https://seerr.example", "week")
+    private val OTHER = Rankings.cacheKey("https://jelly.example", "user-2", "https://seerr.example", "week")
+    private val M1 = "aaaaaa01"
+    private val M2 = "aaaaaa02"
+    private val S7 = "bbbbbb07"
+
+    @Test fun ablageUeberdauertDenNeustart() = runBlocking {
+        var clock = 1_000_000L
+        val slot = Rankings.MemorySlot()
+        val f = Fake(movies = mapOf(1 to M1, 2 to M2), series = mapOf(7 to S7), trendMovies = listOf(2, 1), trendSeries = listOf(7))
+        Rankings.Store(slot) { clock }.get(KEY, full = { f.load() }, items = { f.items(it) })
+        assertEquals(1, slot.writes)
+
+        // Neustart der App: ein neuer Speicher ueber derselben Ablage kennt die Rangfolge, ohne zu laden
+        val again = Rankings.Store(slot) { clock }
+        val pages = f.pages.size
+        val itemCalls = f.itemCalls
+        val kept = again.remembered(KEY)!!
+        assertEquals(listOf(M2, M1), kept.movies.map { it.id })
+        assertEquals(listOf(S7), kept.series.map { it.id })
+        assertEquals("Titel $M2", kept.movies.first().name)
+        assertEquals("week", kept.window)
+        assertEquals(1_000_000L, kept.loadedAt)
+        assertEquals(true, again.honorsSeen)
+        assertEquals("keine Anfrage", pages to itemCalls, f.pages.size to f.itemCalls)
+        assertNull("ohne Schluessel (kein Seerr) nichts", again.remembered(null))
+        assertNull("ohne Ablage nichts", Rankings.Store().remembered(KEY))
+
+        // Innerhalb der halben Stunde gilt die Rangfolge der Ablage wie jede gemerkte: nur die Eintraege kommen frisch
+        clock += 60_000
+        var loads = 0
+        val fresh = again.get(KEY, full = { loads++; f.load() }, items = { f.items(it) })!!
+        assertEquals(0, loads)
+        assertEquals(itemCalls + 2, f.itemCalls)
+        assertEquals(listOf(M2, M1), fresh.movies.map { it.id })
+
+        // Danach wird neu geladen; scheitert das, bleibt die gemerkte stehen
+        val late = Rankings.Store(slot) { clock + Rankings.LIFETIME_MS }
+        val held = late.get(KEY, full = { loads++; throw SeerrError("Seerr nicht erreichbar") }, items = { f.items(it) })!!
+        assertEquals(1, loads)
+        assertEquals(listOf(M2, M1), held.movies.map { it.id })
+        assertEquals("Seerr nicht erreichbar", late.failure)
+
+        // Eine Rangfolge aus der Zukunft (Uhr zurueckgestellt) steht da, gilt aber nicht als frisch
+        val early = Rankings.Store(slot) { 500_000L }
+        assertEquals(listOf(M2, M1), early.remembered(KEY)!!.movies.map { it.id })
+        early.get(KEY, full = { loads++; f.load() }, items = { f.items(it) })
+        assertEquals(2, loads)
+    }
+
+    @Test fun ablageNurFuerIhrenSchluesselUndNurLesbares() = runBlocking {
+        val slot = Rankings.MemorySlot()
+        val f = Fake(movies = mapOf(1 to M1), trendMovies = listOf(1))
+        Rankings.Store(slot) { 5_000L }.get(KEY, full = { f.load() }, items = { f.items(it) })
+        val text = slot.text!!
+        // Weder die Adressen noch die Kennung des Kontos stehen in der Ablage
+        assertFalse(text, listOf("jelly.example", "seerr.example", "user-1").any { it in text })
+        assertEquals(listOf(M1), Rankings.parseSaved(text, KEY)!!.movies.map { it.id })
+        // Ein anderes Profil (oder ein anderer Zeitraum) bekommt nichts davon
+        assertNull(Rankings.parseSaved(text, OTHER))
+        assertNull(Rankings.Store(slot).remembered(OTHER))
+        assertNull(Rankings.Store(slot).remembered(Rankings.cacheKey("https://jelly.example", "user-1", "https://seerr.example", "day")))
+        // Unlesbares, eine andere Fassung, kein Zeitpunkt
+        assertNull(Rankings.parseSaved("kaputt", KEY))
+        assertNull(Rankings.parseSaved("[]", KEY))
+        assertTrue(text, "\"v\":1" in text && "\"loadedAt\":5000" in text)
+        assertNull(Rankings.parseSaved(text.replace("\"v\":1", "\"v\":2"), KEY))
+        assertNull(Rankings.parseSaved(text.replace("\"loadedAt\":5000", "\"loadedAt\":0"), KEY))
+        // Eintraege ohne gueltige Kennung fallen heraus, mehr als zehn werden gekappt
+        val many = (1..14).joinToString(",") { """{"Id":"cccccc${"%02d".format(it)}","Name":"T$it"}""" }
+        val crowded = Rankings.parseSaved(text.replace(Regex(""""movies":\[.*?]"""), """"movies":[{"Id":"../x","Name":"A"},{"Id":"kurz","Name":"B"},$many]"""), KEY)!!
+        assertEquals((1..10).map { "cccccc${"%02d".format(it)}" }, crowded.movies.map { it.id })
+        // Eine kaputte Ablage stoert das Laden nicht
+        val broken = object : Rankings.Slot {
+            override fun read(): String? { throw java.io.IOException("lesen") }
+            override fun write(text: String) { throw java.io.IOException("schreiben") }
+            override fun remove() { throw java.io.IOException("loeschen") }
+        }
+        val store = Rankings.Store(broken)
+        assertNull(store.remembered(KEY))
+        assertEquals(listOf(M1), store.get(KEY, full = { f.load() }, items = { f.items(it) })!!.movies.map { it.id })
+        store.keepOnly(listOf(OTHER))
+        store.forget()
+        assertNull(store.current)
+    }
+
+    @Test fun abmeldenLeertSpeicherUndAblage() = runBlocking {
+        val slot = Rankings.MemorySlot()
+        val store = Rankings.Store(slot)
+        val f = Fake(movies = mapOf(1 to M1), trendMovies = listOf(1))
+        suspend fun load() = store.get(KEY, full = { f.load() }, items = { f.items(it) })
+        load()
+        // Ohne Seerr (kein Schluessel) ist nur der Speicher vergessen: die Ablage bleibt fuer den naechsten Start
+        assertNull(store.get(null, full = { error("") }, items = { emptyList() }))
+        assertNull(store.current)
+        assertTrue(slot.text != null)
+        load()
+        store.reset()
+        assertNull(store.current)
+        assertTrue(slot.text != null)
+        // Ein Profil wurde entfernt: die Ablage bleibt nur, wenn sie einem der genannten Schluessel gehoert
+        store.keepOnly(listOf(OTHER, KEY))
+        assertTrue(slot.text != null)
+        store.keepOnly(listOf(OTHER))
+        assertNull(slot.text)
+        // Abgemeldet (oder Seerr getrennt): Speicher und Ablage sind leer
+        load()
+        assertTrue(slot.text != null)
+        store.forget()
+        assertNull(slot.text)
+        assertNull(store.current)
+        assertNull(Rankings.Store(slot).remembered(KEY))
+        // Waehrend eines Ladens abgemeldet: die spaete Antwort zaehlt nicht und wird nicht mehr gemerkt
+        val slow = Fake(movies = mapOf(1 to M1), trendMovies = listOf(1), delayMs = 200)
+        val running = async { runCatching { store.get(KEY, full = { slow.load() }, items = { slow.items(it) }) } }
+        delay(20)
+        store.forget()
+        assertTrue(running.await().exceptionOrNull() is Rankings.Store.Stale)
+        assertNull(slot.text)
+        assertNull(store.current)
+    }
+
+    @Test fun dateiDerAblage() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("jc-top10").toFile()
+        try {
+            val file = java.io.File(dir, "ablage/top10.json")
+            val slot = Rankings.FileSlot(file)
+            assertNull(slot.read())
+            val f = Fake(movies = mapOf(1 to M1, 2 to M2), trendMovies = listOf(1, 2))
+            val store = Rankings.Store(slot) { 9_000L }
+            store.get(KEY, full = { f.load() }, items = { f.items(it) })
+            assertTrue(file.isFile)
+            assertFalse("kein Rest vom Schreiben", java.io.File(file.path + ".tmp").exists())
+            // Neustart: eine neue Ablage ueber derselben Datei
+            assertEquals(listOf(M1, M2), Rankings.Store(Rankings.FileSlot(file)).remembered(KEY)!!.movies.map { it.id })
+            // Derselbe Stand wird nicht noch einmal geschrieben (die fehlende Datei entstuende sonst neu)
+            file.delete()
+            store.get(KEY, full = { f.load() }, items = { f.items(it) })
+            assertFalse(file.exists())
+            // Ein neuer Stand ersetzt die Datei, auch ueber eine vorhandene hinweg
+            slot.write("eins")
+            slot.write("zwei")
+            assertEquals("zwei", file.readText())
+            assertEquals("zwei", Rankings.FileSlot(file).read())
+            // Geleert: Datei fort, danach wird auch derselbe Text wieder geschrieben
+            slot.remove()
+            assertFalse(file.exists())
+            assertNull(slot.read())
+            assertNull(Rankings.FileSlot(file).read())
+            slot.write("zwei")
+            assertEquals("zwei", file.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Server und Seerr heissen im Schluessel nach ihrer ersten Adresse: ein Wechsel auf die zweite (derselbe Dienst) behaelt die Rangfolge. */
+    @Test fun schluesselUeberdauertDenAdresswechsel() {
+        val home = JellyfinClient("http://jelly.int:8096/", userId = "user-1", deviceId = "d", origin = "https://jelly.example/")
+        val away = JellyfinClient("https://jelly.example", userId = "user-1", deviceId = "d")
+        assertEquals("https://jelly.example", home.origin)
+        assertEquals("http://jelly.int:8096", home.baseUrl)
+        assertEquals(Rankings.keyFor(away, "https://seerr.example", "week"), Rankings.keyFor(home, "https://seerr.example", "week"))
+        assertEquals("die Anmeldung behaelt sie", "https://jelly.example", home.withSession("t", "user-1").origin)
+        assertEquals(KEY, Rankings.keyFor(home, SeerrClient("http://seerr.int:5055", null, origin = "https://seerr.example/").origin, "week"))
+        assertEquals("http://seerr.int:5055", SeerrClient("http://seerr.int:5055/", null).origin)
+        assertNotEquals(KEY, Rankings.keyFor(home.withSession("t", "user-2"), "https://seerr.example", "week"))
+    }
+
     // ---------- Farbe der Ziffern (NumeralAuraTests) ----------
 
     private val COLORS = mapOf("purple" to 0x5e3abe, "blue" to 0x264ebe, "violet" to 0x943ec8, "teal" to 0x148c8e, "red" to 0xb02838, "neutral" to 0x848a9c)

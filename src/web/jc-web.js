@@ -90,6 +90,9 @@
     remove: (name) => notifyStorage.remove(NOTIFY + name),
     names: () => notifyStorage.keys().filter((k) => k.startsWith(NOTIFY)).map((k) => k.slice(NOTIFY.length))
   };
+  /** Die zuletzt geladenen Top 10 (src/shared/rankings.js createStore): ein eigener Schluessel in derselben Ablage, damit die Reihen nach dem Start sofort stehen. */
+  const TOP10 = 'jellycloud.top10';
+  const rankingsIo = { read: () => notifyStorage.get(TOP10), write: (text) => notifyStorage.set(TOP10, text), remove: () => notifyStorage.remove(TOP10) };
 
   const utf8ToB64 = (s) => btoa(unescape(encodeURIComponent(s)));
   const b64ToUtf8 = (s) => decodeURIComponent(escape(atob(s)));
@@ -143,6 +146,7 @@
         clientName: platform === 'android' ? 'Jellycloud Android' : 'Jellycloud Web',
         extraState: () => ({ platform, mpv: null, autostartSupported: false, update: null, discordBuiltIn: false, justUpdated: false }),
         notifyIo,
+        rankingsIo,
         onNotifications: (summary) => listeners.notices.forEach((cb) => cb(summary)),
         systemNotify: sysNotify ? { show: (list) => sysNotify.show(list), withdraw: (ids) => sysNotify.withdraw(ids), withdrawProfile: (key) => sysNotify.withdrawProfile(key) } : null,
         // Heimnetz-Pruefung (Plan P21): Art der Verbindung laut Browser (Android-WebView: wifi, ethernet, cellular). Ueber Mobilfunk ist das Geraet nie zu
@@ -297,6 +301,7 @@
     seerrImdb: (tmdbId) => call(() => backend.seerrImdb(Number(tmdbId))),
     seerrPerson: (id) => call(() => backend.seerrPerson(Number(id))),
     topTen: (o) => call(() => backend.topTen({ window: o?.window === 'day' ? 'day' : 'week', force: o?.force === true })),
+    topTenRemembered: (o) => call(() => backend.topTenRemembered({ window: o?.window === 'day' ? 'day' : 'week' })),
     topTenStatus: (o) => call(() => backend.topTenStatus({ window: o?.window === 'day' ? 'day' : 'week' })),
     seerrFilmography: (id) => call(() => backend.seerrFilmography(Number(id))),
     seerrQuota: () => call(() => backend.seerrQuota()),

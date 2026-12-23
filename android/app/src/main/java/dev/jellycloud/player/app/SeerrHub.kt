@@ -41,7 +41,10 @@ class SeerrHub(
     private val log: (String) -> Unit = {},
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
-    data class Connection(val status: Status, val message: String? = null)
+    data class Connection(val status: Status, val message: String? = null) {
+        /** Seerr prueft noch oder antwortet gerade nicht: was von ihm gemerkt ist (Top 10 der Startseite), bleibt stehen. */
+        val keepsRemembered: Boolean get() = status == Status.CHECKING || status == Status.UNREACHABLE
+    }
 
     /**
      * Nach "Erneut versuchen" auf einer Seite ohne Seerr (`check`): der Satz der Seite, solange Seerr nicht erreichbar ist, sonst null (Apple
@@ -66,10 +69,16 @@ class SeerrHub(
     private var profile: StoredAccount? = null
 
     val isConnected: Boolean get() = _connection.value.status == Status.CONNECTED && _client.value != null
+    /**
+     * Die Adresse, unter der das Seerr gefuehrt wird (`SeerrClient.origin`), solange es verbunden ist, noch prueft oder gerade nicht antwortet; null ohne
+     * Seerr oder ohne gueltige Sitzung. Fuer das, was von ihm gemerkt ist und beim Start schon stehen soll (Top 10 der Startseite,
+     * `Connection.keepsRemembered`).
+     */
+    val rememberedAddress: String? get() = _client.value?.origin?.takeIf { isConnected || _connection.value.keepsRemembered }
     /** Das Profil, dem Sitzung und Benutzer gerade gehoeren. */
     val profileId: String? get() = profile?.id
 
-    private fun clientFor(a: SeerrAccount, base: String = a.url) = SeerrClient(base, a.cookie)
+    private fun clientFor(a: SeerrAccount, base: String = a.url) = SeerrClient(base, a.cookie, origin = a.url)
 
     /** Mit zweiter Adresse: die Verbindung beginnt unter der Adresse, die zuletzt antwortete (wie bei Jellyfin, `ServerAddresses.start`). */
     private fun startClient(p: StoredAccount, a: SeerrAccount) = clientFor(a, ServerAddresses.start(a.url, a.alternateUrl, lastAddress(p.id)))

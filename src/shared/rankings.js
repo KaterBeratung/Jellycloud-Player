@@ -129,27 +129,95 @@
     return { window: honors ? w : 'day', movies: m.items, series: s.items, honors };
   }
 
+  /** Aufbau der gemerkten Rangfolge in der Ablage; eine andere Fassung wird nicht gelesen. */
+  const SAVED_VERSION = 1;
+  /** Kennung eines Eintrags der Mediathek, wie Jellyfin sie vergibt (wie itemsInOrder in src/shared/jellyfin.js). */
+  const ITEM_ID = /^[0-9a-fA-F-]{8,40}$/;
+
+  /**
+   * Die gemerkte Rangfolge aus dem Text der Ablage: nur, wenn sie zu dieser Kennung gehoert und lesbar ist; je Reihe hoechstens LIMIT Eintraege mit
+   * gueltiger Kennung. Sonst null (die Ablage ist eine Datei des Nutzers: nichts daraus gilt ungeprueft).
+   */
+  function parseSaved(text, id) {
+    let o = null;
+    try {
+      o = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (!o || o.v !== SAVED_VERSION || o.key !== id || !Number.isFinite(o.loadedAt)) return null;
+    const list = (v) => (Array.isArray(v) ? v.filter((i) => i && typeof i.Id === 'string' && ITEM_ID.test(i.Id)).slice(0, LIMIT) : []);
+    return { window: normWindow(o.window), honors: o.honors !== false, loadedAt: o.loadedAt, movies: list(o.movies), series: list(o.series) };
+  }
+
   /**
    * Der Zwischenspeicher der Rangfolge (im Hauptprozess, je laufender App): get(key, ...) laedt, wenn noetig. Ein anderer Schluessel (Server, Profil, Seerr,
    * Zeitraum) verwirft das Vorige sofort; eine Antwort, die danach noch eintrifft, wird verworfen (Code RANKINGS_STALE). Innerhalb von LIFETIME_MS kommt die
    * Rangfolge aus dem Speicher, die Eintraege selbst (Gesehen, gemerkte Stelle, geloescht) werden aber frisch geholt; force laedt alles neu. Scheitert ein
    * Laden, bleibt eine schon geladene Liste stehen (mit failure). Zwei gleichzeitige Wuensche fuer denselben Schluessel teilen sich ein Laden.
+   *
+   * Mit `io` ueberdauert die zuletzt geladene Rangfolge das Ende der App (ein Platz, wie im Speicher): nach dem Start steht sie sofort da (remembered) und
+   * wird wie jede gemerkte behandelt (juenger als LIFETIME_MS: nur die Eintraege frisch, sonst alles neu; scheitert das, bleibt sie stehen). Vorlage:
+   * Apple-App Build 145 (145.22). In der Ablage steht statt des Schluessels seine Pruefsumme (`hash`): keine Adresse, keine Kennung des Kontos.
+   * @param {{now?:() => number, io?:{read():string|null, write(text:string):void, remove():void}|null, hash?:(key:string) => string}} [o]
    */
-  function createStore({ now = () => Date.now() } = {}) {
+  function createStore({ now = () => Date.now(), io = null, hash = (k) => k } = {}) {
     let key = null;
     let epoch = 0;
     let entry = null; // { window, honors, loadedAt, movies, series }
     let failure = null;
     let running = null;
     let honorsSeen = null; // befolgt das Seerr Art und Zeitraum? (letzte Antwort, fuer die Einstellungen)
+    let savedText = null; // was in der Ablage steht (gelesen oder geschrieben): derselbe Text wird nicht noch einmal geschrieben
     const stale = () => Object.assign(new Error('Die Rangliste gehoert zu einem vorigen Profil'), { code: 'RANKINGS_STALE' });
     const publicOf = (e, extra = {}) => ({ available: true, window: e.window, honors: e.honors, loadedAt: e.loadedAt, movies: e.movies, series: e.series, ...extra });
+    /** Gilt die Rangfolge noch? Eine aus der Zukunft (Uhr verstellt) gilt nicht. */
+    const current = (e) => {
+      const age = now() - e.loadedAt;
+      return age >= 0 && age < LIFETIME_MS;
+    };
+
+    /** Die gemerkte Rangfolge dieses Schluessels aus der Ablage; null: keine, die eines anderen Schluessels oder nicht lesbar. */
+    function restore(k) {
+      if (!io) return null;
+      let text = null;
+      try {
+        text = io.read();
+      } catch {
+        /* nicht lesbar: wie leer */
+      }
+      const saved = typeof text === 'string' ? parseSaved(text, hash(k)) : null;
+      if (saved) {
+        savedText = text;
+        honorsSeen = saved.honors;
+      }
+      return saved;
+    }
+    function save(k, e) {
+      if (!io) return;
+      const text = JSON.stringify({ v: SAVED_VERSION, key: hash(k), window: e.window, honors: e.honors, loadedAt: e.loadedAt, movies: e.movies, series: e.series });
+      if (text === savedText) return;
+      try {
+        io.write(text);
+        savedText = text;
+      } catch {
+        /* Ablage voll oder gesperrt: die Rangfolge gilt weiter im Speicher */
+      }
+    }
+    function dropSaved() {
+      savedText = null;
+      try {
+        io?.remove();
+      } catch {
+        /* schon weg oder gesperrt */
+      }
+    }
 
     function switchTo(k) {
       if (k === key) return;
       key = k;
       epoch++;
-      entry = null;
+      entry = k == null ? null : restore(k);
       failure = null;
       running = null;
     }
@@ -167,7 +235,7 @@
         switchTo(k);
         if (running) return running; // laeuft schon ein Laden fuer dieselbe Anfrage, geschieht nichts (auch erzwungen nicht: zwei Laeufe ueberholten sich sonst)
         const mine = epoch;
-        const cached = !force && entry && now() - entry.loadedAt < LIFETIME_MS ? entry : null;
+        const cached = !force && entry && current(entry) ? entry : null;
         const run = (async () => {
           try {
             let next;
@@ -182,6 +250,7 @@
             entry = next;
             failure = null;
             if (typeof next.honors === 'boolean') honorsSeen = next.honors;
+            save(k, next);
             return publicOf(next);
           } catch (e) {
             if (mine !== epoch || e?.code === 'RANKINGS_STALE') throw stale();
@@ -195,6 +264,15 @@
         running = run;
         return run;
       },
+      /**
+       * Die gemerkte Rangfolge dieses Schluessels, ohne zu laden (wie get, nur ohne Anfrage): nach dem Start der App die aus der Ablage. null: keine.
+       * Die Startseite baut damit die Reihen sofort auf und fragt danach mit get nach dem frischen Stand.
+       */
+      remembered(k) {
+        if (k == null) return null;
+        switchTo(k);
+        return entry ? publicOf(entry) : null;
+      },
       /** Was gerade gilt (Einstellungen > Startseite > Top 10), ohne zu laden. */
       status(k) {
         const same = k != null && k === key;
@@ -206,10 +284,31 @@
           result: same && entry ? { window: entry.window, movies: entry.movies.length, series: entry.series.length } : null
         };
       },
-      /** Alles vergessen (Abmelden, Seerr getrennt). */
+      /** Den Stand im Speicher vergessen (Profil oder Seerr wird neu aufgebaut); die Ablage bleibt, sie gilt nur fuer ihren Schluessel. */
       reset() {
         switchTo(null);
         honorsSeen = null;
+      },
+      /** Alles vergessen, auch die Ablage (abgemeldet, Seerr getrennt): von dem Konto bleibt nichts liegen. */
+      forget() {
+        switchTo(null);
+        honorsSeen = null;
+        dropSaved();
+      },
+      /**
+       * Die Ablage leeren, wenn sie zu keinem dieser Schluessel gehoert (ein anderes Profil wurde entfernt; die Ablage nennt nur eine Pruefsumme, also
+       * zaehlt, ob sie dem aktiven Profil gehoert). Der Stand im Speicher bleibt.
+       */
+      keepOnly(keys) {
+        if (!io) return;
+        let text = null;
+        try {
+          text = io.read();
+        } catch {
+          /* nicht lesbar: wie leer */
+        }
+        if (typeof text !== 'string' || keys.some((k) => k != null && parseSaved(text, hash(k)))) return;
+        dropSaved();
       }
     };
   }

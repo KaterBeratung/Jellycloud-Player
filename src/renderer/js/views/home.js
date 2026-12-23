@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
 import { state, updateSettings, SUPPORTED_COLLECTIONS } from '../state.js';
-import { lazyImage, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toastNotDone } from '../ui.js';
+import { lazyImage, pageScroller, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toastNotDone } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
 import { playItem, playSeries, itemStateChanged } from '../actions.js';
 import { isTv } from '../tv.js';
@@ -467,18 +467,29 @@ export function homeView() {
       });
   }
 
+  /** Eine Top-10-Reihe aus einem Ergebnis. Sie merkt sich, was sie zeigt: fillTopTen laesst eine Reihe stehen, an der sich nichts geaendert hat. */
+  function topRow(kind, result) {
+    const sec = topTenRow(kind, { items: result[kind], caption: Rankings.caption(result.window, getLocale()), onPlay });
+    sec._shown = { window: result.window, items: result[kind] };
+    return sec;
+  }
+
   /**
-   * Platz einer Top-10-Reihe (rankings.js, wie RankingStore der Apple-App): die Reihe von vorhin, beim ersten Laden Platzhalter, sonst nichts Sichtbares. Die
-   * Startseite wartet nie auf die Rangliste.
+   * Platz einer Top-10-Reihe (rankings.js, wie RankingStore der Apple-App): die Reihe von vorhin (nach dem Start der App die gemerkte aus der Ablage der
+   * Rueckseite), beim ersten Laden ohne Gemerktes Platzhalter, sonst nichts Sichtbares. Die Startseite wartet nie auf die Rangliste.
    */
   function topSlot(kind, memo, first) {
-    const items = memo?.result?.[kind] ?? [];
-    if (items.length) return topTenRow(kind, { items, caption: Rankings.caption(memo.result.window, getLocale()), onPlay });
+    if (memo?.result?.[kind]?.length) return topRow(kind, memo.result);
     if (first) return topTenRow(kind, { loading: true, caption: Rankings.caption(topWindow(), getLocale()) });
     return h('div', { class: 'top10-slot', hidden: true });
   }
 
-  /** Fuellt die Plaetze der Top 10, sobald die Rueckseite antwortet. Ohne Quelle oder ohne passende Titel fehlt die Reihe; scheitert es, bleibt, was dastand. */
+  /**
+   * Fuellt die Plaetze der Top 10, sobald die Rueckseite antwortet. Ohne Quelle oder ohne passende Titel fehlt die Reihe; scheitert es, bleibt, was dastand.
+   * Steht schon eine Reihe da (von vorhin, aus der Ablage): zeigt sie genau den frischen Stand, bleibt sie unberuehrt; hat sich nur der Stand der Titel
+   * geaendert (gesehen, gemerkte Stelle), wechselt sie an ihrer Stelle, ohne dass die Karten neu einsteigen; mit anderen Titeln beginnt sie vorn und ihre
+   * Karten steigen ein (wie die Reihen der Mediathek, Apple 115.5).
+   */
   function fillTopTen(slots) {
     const key = topKey();
     const force = forceTopTen;
@@ -487,6 +498,7 @@ export function homeView() {
       takePlace(slots[kind], next);
       slots[kind] = next;
     };
+    const titles = (list) => list.map((i) => i.Id).join(',');
     window.jc
       .topTen({ window: topWindow(), force })
       .then((r) => {
@@ -495,7 +507,22 @@ export function homeView() {
         if (destroyed) return;
         for (const kind of Object.keys(slots)) {
           const items = result?.[kind] ?? [];
-          put(kind, items.length ? topTenRow(kind, { items, caption: Rankings.caption(result.window, getLocale()), onPlay }) : h('div', { class: 'top10-slot', hidden: true }));
+          const old = slots[kind];
+          const shown = old._shown;
+          if (!items.length) {
+            put(kind, h('div', { class: 'top10-slot', hidden: true }));
+            continue;
+          }
+          if (shown && shown.window === result.window && JSON.stringify(shown.items) === JSON.stringify(items)) continue;
+          const next = topRow(kind, result);
+          if (shown && titles(shown.items) === titles(items)) {
+            for (const c of next.querySelectorAll('.card')) c.classList.add('settled');
+            keptScroll.set(old.dataset.row, old.querySelector(':scope > .row-body > .scroller')?.scrollLeft ?? 0);
+          } else if (shown) {
+            next.classList.add('revised');
+            keptScroll.delete(old.dataset.row);
+          }
+          put(kind, next);
         }
         syncEmpty();
       })
@@ -518,11 +545,36 @@ export function homeView() {
     const scroller = node.querySelector?.(':scope > .row-body > .scroller');
     if (left && scroller) scroller.scrollTo({ left, behavior: 'instant' });
   };
-  /** Ein Platz (Seerr-Reihe) wird zur Reihe oder verschwindet: die Reihe uebernimmt seine Kennung und ihre alte Stelle. */
+  /**
+   * Die oberste Reihe, die unter der Kopfleiste zu sehen ist, bleibt stehen, wenn sich darueber etwas aendert (eine Reihe kommt, geht oder wird hoeher;
+   * Apple 140.8): misst vor der Aenderung an `changing` und liefert das Nachfuehren fuer danach. Sichtbar ist eine Reihe mit ihren Karten, nicht mit ihrem
+   * leeren unteren Rand und nicht hinter der Kopfleiste. Chromium haelt den Inhalt selbst nur fest, wenn sein eigener Anker unter der Aenderung liegt, und
+   * nimmt als Anker auch einen solchen Rest: dann bliebe die Reihe darueber stehen, und alles Sichtbare rutschte weg.
+   */
+  function holdTopRow(changing) {
+    const scroller = pageScroller();
+    if (!scroller?.scrollTop || !rows.isConnected) return () => {};
+    const line = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? scroller.getBoundingClientRect().top;
+    const cardsBottom = (r) => (r.querySelector(':scope > .row-body > .scroller > *') ?? r).getBoundingClientRect().bottom;
+    const top = [...rows.children].find((r) => r !== changing && !r.hidden && cardsBottom(r) > line);
+    if (!top || !(changing.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING)) return () => {};
+    const before = top.getBoundingClientRect().top;
+    return () => {
+      const shift = top.getBoundingClientRect().top - before;
+      if (Math.abs(shift) >= 1) scroller.scrollBy({ top: shift, behavior: 'instant' });
+    };
+  }
+
+  /**
+   * Ein Platz (Seerr-Reihe) wird zur Reihe oder verschwindet: die Reihe uebernimmt seine Kennung und ihre alte Stelle. Liegt der Platz ueber der obersten
+   * sichtbaren Reihe, bleibt diese stehen (holdTopRow).
+   */
   function takePlace(slot, next) {
     if (slot.dataset.row) next.dataset.row = slot.dataset.row;
+    const settle = holdTopRow(slot);
     slot.replaceWith(next);
     restoreScroll(next);
+    settle();
   }
 
   /** "Noch nichts da" gilt nur, solange weder Banner noch eine Reihe dasteht: kommt eine Reihe von Seerr dazu, geht der Hinweis (wie die Apple-App). */
@@ -545,13 +597,21 @@ export function homeView() {
     const libs = state.views.filter((v) => SUPPORTED_COLLECTIONS.has(v.CollectionType));
     // Die Neuzugaenge je Bibliothek laufen gleichzeitig mit den anderen Abfragen (frueher erst danach: eine Wartezeit mehr bis zur fertigen Startseite)
     const latestAll = Promise.all(libs.filter((v) => ['movies', 'tvshows'].includes(v.CollectionType)).map(async (v) => ({ view: v, items: await api.getLatest(v.Id, LATEST_PER_ROW).catch(() => []) })));
-    const [resume, nextUp, favorites] = await Promise.all([
+    // Top 10 von vorhin: kennt die Oberflaeche keine (Start der App), fragt sie die Rueckseite nach den gemerkten aus ihrer Ablage, ohne Anfrage an einen
+    // Server. Die Reihen stehen damit beim ersten Aufbau sofort da statt als Platzhalter (Apple 145.22); fillTopTen gleicht sie danach still ab
+    const topAsked = topKey();
+    const topRemembered = state.seerr && topMemory?.key !== topAsked ? window.jc.topTenRemembered({ window: topWindow() }).catch(() => null) : null;
+    const [resume, nextUp, favorites, remembered] = await Promise.all([
       api.getResume(16).catch(() => []),
       api.getNextUp(16).catch(() => []),
-      api.getItems({ filters: 'IsFavorite', recursive: true, includeItemTypes: 'Movie,Series', limit: 20, sortBy: 'DateCreated', sortOrder: 'Descending' }).then((r) => r.Items ?? []).catch(() => [])
+      api.getItems({ filters: 'IsFavorite', recursive: true, includeItemTypes: 'Movie,Series', limit: 20, sortBy: 'DateCreated', sortOrder: 'Descending' }).then((r) => r.Items ?? []).catch(() => []),
+      topRemembered
     ]);
     const latestPerLib = await latestAll;
     if (destroyed || mine !== loadSeq) return;
+    if (remembered?.available && topAsked === topKey() && topMemory?.key !== topAsked) {
+      topMemory = { key: topAsked, result: { window: remembered.window, movies: remembered.movies ?? [], series: remembered.series ?? [] } };
+    }
 
     keptScroll = soft ? new Map([...rows.querySelectorAll(':scope > [data-row]')].map((r) => [r.dataset.row, r.querySelector(':scope > .row-body > .scroller')?.scrollLeft ?? 0])) : new Map();
     rows.replaceChildren();

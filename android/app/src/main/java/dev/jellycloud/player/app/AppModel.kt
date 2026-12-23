@@ -35,6 +35,7 @@ import dev.jellycloud.player.core.UiLanguage
 import android.widget.Toast
 import dev.jellycloud.player.R
 import dev.jellycloud.player.core.QuickActions
+import dev.jellycloud.player.core.Rankings
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
@@ -156,6 +157,12 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         // Kurzbefehle am App-Symbol gibt es erst ab Android 7.1: davor kein Eintrag dazu
         newsCatalog = if (AppShortcuts.supported) AppNews.catalog else AppNews.catalog.filter { it.id != AppNews.SHORTCUTS },
     )
+    /**
+     * Die Top 10 der Startseite: die Rangfolge im Speicher (30 Minuten) und die zuletzt geladene in der Ablage (top10.json: Eintraege der Mediathek,
+     * keine Adresse, keine Zugangsdaten). Nach dem Start stehen die Reihen damit sofort da (`HomeStore.load`, Apple 145.22). Abmelden und das Trennen
+     * von Seerr leeren beides; von einem entfernten Profil bleibt nichts liegen.
+     */
+    val rankings = Rankings.Store(Rankings.FileSlot(rankingFile(application)))
 
     /**
      * Unter welcher seiner Adressen ein Profil (bzw. sein Seerr) zuletzt erreichbar war, nur die Adresse: damit beginnt die naechste Verbindung
@@ -172,7 +179,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
-    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url) },
+    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url); viewModelScope.launch { rankings.forget() } },
         lastAddress = { lastAddress("lastSeerrAddress.$it") }, rememberAddress = { id, url -> rememberAddress("lastSeerrAddress.$id", url) },
         log = connectionLog::note)
 
@@ -431,11 +438,11 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Name der App mit Plattform wie die Apple-App seit Build 110: andere Geraete erkennen daran die Art des Geraets (Handoff.deviceKind). */
     private val clientName = if (dev.jellycloud.player.design.isTelevision(application)) "Jellycloud Android TV" else "Jellycloud Android"
 
-    private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String) =
-        JellyfinClient(baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName)
+    private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String, origin: String? = null) = JellyfinClient(
+        baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName, origin = origin)
 
     /** Verbindung eines Profils; ohne Angabe unter der Adresse, die zuletzt antwortete (mit zweiter Adresse, `ServerAddresses.start`). */
-    private fun makeClient(a: StoredAccount, baseUrl: String = startUrl(a)) = makeClient(baseUrl, a.token, a.userId, a.deviceId)
+    private fun makeClient(a: StoredAccount, baseUrl: String = startUrl(a)) = makeClient(baseUrl, a.token, a.userId, a.deviceId, origin = a.url)
 
     private fun startUrl(a: StoredAccount) = ServerAddresses.start(a.url, a.alternateUrl, lastAddress(lastAddressKey(a.id)))
 
@@ -834,7 +841,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         if (accounts.active?.id == target.id) { signOut(); return }
         target.seerr?.let(seerr::forget)
         notifications.forget(target.id)
+        // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
+        val mine = _client.value?.let { c -> seerr.rememberedAddress?.let { s -> Rankings.windows(null).map { Rankings.keyFor(c, s, it) } } }.orEmpty()
         viewModelScope.launch {
+            rankings.keepOnly(mine)
             accounts.remove(target.id)
             makeClient(target).logout()
         }
@@ -859,7 +869,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     private suspend fun dropCurrentAccount() {
-        // Die Seerr-Sitzung und die Mitteilungen gehoeren zum Profil und gehen mit ihm
+        // Die Seerr-Sitzung, die Mitteilungen und die gemerkten Top 10 gehoeren zum Profil und gehen mit ihm. Die Top 10 zuerst: was die Startseite
+        // des alten Profils noch laedt, wird danach nicht mehr gemerkt, und das naechste Profil faengt mit seinem eigenen Schluessel an
+        rankings.forget()
         accounts.active?.seerr?.let(seerr::forget)
         accounts.active?.let { notifications.forget(it.id); accounts.remove(it.id) }
         val next = withTimeoutOrNull(2_000) { accounts.accounts.value.accounts.firstOrNull() }
@@ -903,6 +915,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var storeFactory: (Application) -> AccountStore = { AccountStore(it) }
         /** Ordner der Mitteilungen; Tests geben jedem Lauf einen eigenen (Robolectric teilt den Ordner der App zwischen Tests). */
         var notificationDir: (Application) -> File = { File(it.filesDir, "notifications") }
+        /** Datei der zuletzt geladenen Top 10; Tests geben jedem Lauf eine eigene. */
+        var rankingFile: (Application) -> File = { File(it.filesDir, "top10.json") }
         /** Startanimation beim Kaltstart; Oberflaechentests schalten sie aus (SplashTest prueft sie eigens). */
         var showStartAnimation = true
         /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */

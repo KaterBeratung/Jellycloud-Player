@@ -1,5 +1,6 @@
 package dev.jellycloud.player
 
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasAnyAncestor
@@ -17,10 +18,21 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.HomeRows
+import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.Rankings
+import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.ui.home.HomeStore
 import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,6 +46,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -114,6 +127,151 @@ class HomeSeerrTest {
         screen.waitForIdle()
         screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0].performScrollToNode(hasText("Filme im Trend"))
         waitText("Filme im Trend")
+    }
+
+    /**
+     * Top 10 aus der Ablage (U4, Apple 145.22): nach einem Neustart stehen die zuletzt geladenen Reihen schon beim ersten Aufbau der Startseite da,
+     * an ihrem Platz und ohne Anfrage an Seerr; sie bleiben, solange Seerr noch prueft oder gerade nicht antwortet, und gelten 30 Minuten wie jede
+     * gemerkte Rangfolge. Bis 1.2.100 kamen sie nach jedem Start erst mit der Antwort von Seerr und schoben sich dann vor "Neu in …".
+     */
+    @Test fun topZehnAusDerAblage() = runBlocking {
+        val c0 = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "top10-test")
+        val auth = c0.authenticateByName("demo", "demo")
+        val c = c0.withSession(auth.accessToken, auth.user.id)
+        // Zaehlt die Abfragen der Rangfolge (Trends je Art und Zeitraum; "Filme im Trend" fragt ohne Art)
+        val trendPages = AtomicInteger()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url
+            if (url.encodedPath.endsWith("/discover/trending") && url.queryParameter("mediaType") != null) trendPages.incrementAndGet()
+            chain.proceed(chain.request())
+        }.build()
+        val seerr = SeerrClient(mock, SeerrClient.loginWithJellyfin(mock, "demo", "demo"), http = http)
+        val file = File(temp.root, "ablage/top10.json")
+        val prefs = AppPrefs()
+        fun start() = HomeStore(Rankings.Store(Rankings.FileSlot(file)))
+        fun ranked(s: HomeStore) = s.rows.filter { it.id in HomeRows.RANKING_ROWS }
+
+        val first = start()
+        first.load(c, prefs, "p", seerr.origin)
+        assertTrue("noch nichts gemerkt", ranked(first).isEmpty())
+        first.loadSeerr(seerr, c, null, prefs, "p")
+        val shown = ranked(first)
+        assertEquals(listOf(HomeRows.TOP_MOVIES, HomeRows.TOP_SERIES), shown.map { it.id })
+        assertTrue(trendPages.get() >= 2)
+        val saved = file.readText()
+        assertTrue("weder Adresse noch Konto in der Ablage", mock.substringAfter("://") !in saved && auth.user.id !in saved)
+
+        // Neustart der App: neue Startseite, neuer Speicher, dieselbe Datei
+        val asked = trendPages.get()
+        val again = start()
+        again.load(c, prefs, "p", seerr.origin)
+        assertEquals("dieselben Eintraege, vollstaendig", shown.map { it.items }, ranked(again).map { it.items })
+        assertEquals("mit Quelle und Zeitraum", shown.map { it.caption }, ranked(again).map { it.caption })
+        val ids = again.rows.map { it.id }
+        assertEquals("an ihrem Platz", first.rows.map { it.id }.filter { it in ids }, ids)
+        assertTrue("vor \"Neu in …\"", ids.indexOf(HomeRows.TOP_SERIES) < ids.indexOfFirst { it.startsWith("latest:") })
+        assertEquals("ohne Anfrage an Seerr", asked, trendPages.get())
+        val content = ranked(again).map { it.content }
+
+        // Seerr prueft noch oder antwortet gerade nicht: die Reihen von vorhin bleiben, andere Seerr-Reihen gibt es noch nicht
+        again.loadSeerr(null, c, null, prefs, "p", keepRanking = true)
+        assertEquals(shown.map { it.entryIds }, ranked(again).map { it.entryIds })
+        assertTrue(again.rows.none { it.style == HomeStore.Style.SEERR })
+
+        // Seerr antwortet: die Rangfolge der Ablage gilt noch (30 Minuten), nur die Eintraege kommen frisch; dieselben Titel behalten ihren Stand
+        // (die Karten bleiben stehen, Apple 115.5)
+        again.loadSeerr(seerr, c, null, prefs, "p")
+        assertEquals(shown.map { it.entryIds }, ranked(again).map { it.entryIds })
+        assertEquals(asked, trendPages.get())
+        assertEquals(content, ranked(again).map { it.content })
+        assertTrue(again.rows.any { it.style == HomeStore.Style.SEERR })
+
+        // Ohne Seerr oder ohne gueltige Sitzung kommt nichts aus der Ablage; ein anderer Zeitraum hat seinen eigenen Schluessel
+        val without = start()
+        without.load(c, prefs, "p", null)
+        assertTrue(ranked(without).isEmpty())
+        val day = start()
+        day.load(c, prefs.copy(rankingWindow = "day"), "p", seerr.origin)
+        assertTrue(ranked(day).isEmpty())
+        // Seerr getrennt oder Sitzung abgelaufen: die Reihen gehen
+        again.loadSeerr(null, c, null, prefs, "p")
+        assertTrue(ranked(again).isEmpty())
+    }
+
+    /**
+     * Die gemerkten Top 10 in der App (U4): antwortet Seerr gerade nicht, bleiben die Reihen stehen (bis 1.2.100 fielen sie weg); die Datei nennt
+     * weder Adresse noch Konto; Seerr trennen und Abmelden leeren sie. Bildaufnahme start-top10-ausfall.png.
+     */
+    @Test fun topZehnBleibenBeiAusfallUndGehenMitDemAbmelden() {
+        val file = File(temp.root, "top10.json")
+        fun seerrMode(set: String) = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/mode?set=$set").post("".toRequestBody()).build()).execute().close()
+        fun list() = screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0]
+        fun reachable(row: String) = runCatching { list().performScrollToNode(hasTestTag("homeRow-$row")) }.isSuccess
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitText("Weiterschauen")
+        assertFalse(file.exists())
+        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        waitText("Top 10 Filme")
+        screen.waitUntil(10_000) { file.isFile }
+        val saved = file.readText()
+        assertTrue(saved.take(300), "\"Id\"" in saved && mock.substringAfter("://") !in saved && model().account.value!!.userId !in saved)
+        screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
+
+        // Neustart der App, waehrend Seerr nicht antwortet: ein neues Modell liest Profile und Ablage. Schon in dem Augenblick, in dem die Verbindung
+        // des Profils steht, kennt es das Seerr des Profils (sonst kaeme die Startseite zu frueh), und der erste Aufbau der Startseite hat die Top 10
+        seerrMode("down")
+        val owner = androidx.lifecycle.ViewModelStore()
+        val again = androidx.lifecycle.ViewModelProvider(owner, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(screen.activity.application))[AppModel::class.java]
+        try {
+            var atClient: String? = null
+            val seen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                again.client.first { it != null }
+                atClient = again.seerr.rememberedAddress
+            }
+            // Die Bedingung fragt weder Fenster noch Bildschirm: die Hauptschleife laeuft hier nur, wenn sie eigens angestossen wird
+            screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); seen.isCompleted }
+            assertTrue("Seerr des Profils bekannt, sobald die Verbindung steht", atClient != null)
+            val home = HomeStore(again.rankings)
+            runBlocking { home.load(again.client.value!!, again.prefs.value, again.account.value!!.id, atClient) }
+            assertEquals(HomeRows.RANKING_ROWS, home.rows.filter { it.id in HomeRows.RANKING_ROWS }.map { it.id })
+            assertTrue(home.rows.first { it.id == HomeRows.TOP_MOVIES }.items.isNotEmpty())
+        } finally {
+            owner.clear()
+        }
+
+        // Seerr antwortet nicht mehr: "Filme im Trend" faellt weg, die Top 10 bleiben stehen
+        runBlocking { model().seerr.check() }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.UNREACHABLE }
+        screen.waitUntil(20_000) { !reachable(HomeRows.TRENDING) }
+        assertTrue("Top 10 Filme und Serien bleiben", reachable(HomeRows.TOP_SERIES) && reachable(HomeRows.TOP_MOVIES))
+        assertTrue(file.isFile)
+        screen.mainClock.advanceTimeBy(800)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-top10-ausfall.png")
+
+        // Seerr ist wieder da: alle Reihen
+        seerrMode("ok")
+        runBlocking { model().seerr.check() }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
+        assertTrue(reachable(HomeRows.TOP_MOVIES))
+
+        // Seerr getrennt: Reihen und Datei gehen
+        screen.runOnUiThread { model().seerr.disconnect() }
+        screen.waitUntil(20_000) { !file.exists() && !reachable(HomeRows.TOP_MOVIES) }
+
+        // Wieder verbunden wird wieder gemerkt; Abmelden leert die Ablage, und nichts kommt nach
+        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { file.isFile }
+        screen.runOnUiThread { model().signOut() }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
+        screen.waitUntil(10_000) { !file.exists() }
+        Thread.sleep(1500)
+        screen.waitForIdle()
+        assertFalse("nach dem Abmelden bleibt nichts liegen", file.exists())
     }
 
     /** Titel der Karten einer Reihe der Startseite, von links (nur die gebauten; Karten sind hoeher als breit, der Reihentitel nicht). */
