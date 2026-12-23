@@ -62,7 +62,7 @@ const source = (over = {}) => ({
 
 test('Direct Play: URL ohne Token, mit static=true', () => {
   const r = resolvePlayback({ info: { MediaSources: [source()], PlaySessionId: 'ps1' }, base: BASE, itemId: 'item1', deviceId: 'dev1' });
-  assert.equal(r.method, 'DirectPlay');
+  assert.deepEqual([r.method, r.shownMethod], ['DirectPlay', 'DirectPlay']);
   const u = new URL(r.url);
   assert.equal(u.origin + u.pathname, `${BASE}/Videos/item1/stream`);
   assert.equal(u.searchParams.get('static'), 'true');
@@ -77,6 +77,12 @@ test('Transcode-Fallback nutzt die TranscodingUrl des Servers', () => {
   assert.equal(r.method, 'Transcode');
   assert.equal(r.url, `${BASE}/videos/item1/master.m3u8?x=1`);
   assert.equal(r.isTranscode, true);
+  assert.equal(r.shownMethod, 'Transcode');
+  // Kopiert der Server das Bild und wandelt nur den Ton, steht "Direct Stream" da; Spuren und Meldungen an den Server bleiben die eines Umwandlers
+  const streams = [{ Index: 0, Type: 'Video', Codec: 'hevc', BitRate: 10_500_000 }, { Index: 1, Type: 'Audio', Codec: 'truehd', Channels: 8 }];
+  const url = '/videos/item1/master.m3u8?VideoBitrate=10552000&AudioBitrate=448000&TranscodeReasons=AudioCodecNotSupported,ContainerBitrateExceedsLimit';
+  const kept = resolvePlayback({ info: { MediaSources: [{ ...src, MediaStreams: streams, TranscodingUrl: url }], PlaySessionId: 'p' }, base: BASE, itemId: 'item1', deviceId: 'd' });
+  assert.deepEqual([kept.method, kept.shownMethod, kept.isTranscode], ['Transcode', 'DirectStream', true]);
 });
 
 test('Externe Untertitel werden mit absoluter URL geliefert', () => {

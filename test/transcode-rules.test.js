@@ -1,6 +1,6 @@
 'use strict';
 // Was die App anfragt, wenn der Server umwandeln muss (src/shared/transcode-rules.js): dieselben Faelle wie PlaybackRulesTest.kt der Android-App
-// (Apple: BitrateRulesTests) und die Wirkung im Geraeteprofil gegen den Testserver.
+// (Apple: BitrateRulesTests) und die Wirkung im Geraeteprofil gegen den Testserver, der eine Grenze aufteilt wie Jellyfin 12.4 (zuerst der Ton).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const T = require('../src/shared/transcode-rules');
@@ -8,17 +8,18 @@ const { JellyfinClient } = require('../src/main/jellyfin');
 const { buildDeviceProfile } = require('../src/main/profile');
 const { server, state, items } = require('../tools/mock-server');
 
-/** Antwort des Servers fuer eine 4K-Datei: Datenrate des Bildes, Ziel des Umwandlers (VideoBitrate) und seine Gruende. */
-const answered = (videoKbps, { targetKbps, reasons, fps = 23.976 }) => ({
+/** Antwort des Servers fuer eine 4K-Datei: Datenrate des Bildes, Ziel des Umwandlers (VideoBitrate) und seine Gruende; der Ton bekommt 640 kbit/s. */
+const answered = (videoKbps, { targetKbps, reasons, fps = 23.976, more = '' }) => ({
   Id: 's',
   MediaStreams: [{ Index: 0, Type: 'Video', Codec: 'hevc', Width: 3840, Height: 2160, RealFrameRate: fps, ...(videoKbps ? { BitRate: videoKbps * 1000 } : {}) }, { Index: 1, Type: 'Audio', Codec: 'truehd', Channels: 8 }],
-  TranscodingUrl: `/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&VideoBitrate=${targetKbps * 1000}&AudioBitrate=640000&TranscodeReasons=${reasons}`
+  TranscodingUrl: `/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&VideoBitrate=${targetKbps * 1000}&AudioBitrate=640000&TranscodeReasons=${reasons}${more}`
 });
 
 test('Schwerer Ton erzwingt kein Neukodieren: das Bild passt unter das Ziel, der Server kopiert es, nichts Kleineres anfragen', () => {
   const source = answered(10_930, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported,ContainerBitrateExceedsLimit' });
-  assert.equal(T.fittingLimits(source), null);
-  assert.equal(T.copiesVideo(source, ['AudioCodecNotSupported', 'ContainerBitrateExceedsLimit'], 14_360_000), true);
+  assert.equal(T.copiesVideo(source), true);
+  assert.deepEqual(T.alternatives(source), []);
+  assert.equal(T.shownMethod('Transcode', source), 'DirectStream', 'angezeigt wird, dass das Bild bleibt');
 });
 
 test('Bild ueber dem Ziel: eine Aufloesung, die zur Datenrate passt; ohne bekannte Datenrate im Zweifel auch', () => {
@@ -35,8 +36,33 @@ test('Keine Grenzen: anderer Grund, genug Datenrate fuer 4K, Quelle schon klein 
   const hd = answered(12_000, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' });
   Object.assign(hd.MediaStreams[0], { Width: 1920, Height: 1080 });
   assert.equal(T.fittingLimits(hd), null, '1080p mit 24 Bildern bei 7 Mbit/s bleibt, wie es ist');
-  assert.equal(T.fittingLimits({ Id: 's', MediaStreams: [] }), null);
-  assert.equal(T.fittingLimits(null), null);
+  for (const none of [{ Id: 's', MediaStreams: [] }, null, undefined]) {
+    assert.deepEqual(T.alternatives(none), []);
+    assert.equal(T.copiesVideo(none), false);
+  }
+});
+
+test('Weniger Ton hilft nur, wenn der Server das Bild sonst kopierte: nicht bei unbekannter Datenrate, einem Grund gegen das Bild, einem Untertitel im Bild', () => {
+  const reasons = 'AudioCodecNotSupported,ContainerBitrateExceedsLimit';
+  const only = (source) => T.alternatives(source).map((l) => Object.keys(l).filter((k) => l[k]).join(','));
+  assert.deepEqual(T.alternatives(answered(10_500, { targetKbps: 10_360, reasons })), [{ audioBitrate: 448_000 }, { height: 1440, framerate: null }]);
+  assert.deepEqual(T.alternatives(answered(10_500, { targetKbps: 10_360, reasons }), { keepPicture: false }), [{ height: 1440, framerate: null }], 'Rueckfall nach einem Fehler');
+  assert.deepEqual(only(answered(null, { targetKbps: 10_360, reasons })), ['height'], 'Datenrate des Bildes unbekannt');
+  const nothing = answered(10_500, { targetKbps: 10_360, reasons });
+  nothing.MediaStreams[0].BitRate = null;
+  assert.deepEqual(only(nothing), ['height'], 'der Server nennt sie leer');
+  assert.deepEqual(only(answered(10_500, { targetKbps: 10_360, reasons: `VideoRangeTypeNotSupported,${reasons}` })), ['height']);
+  // Bildtitel (PGS) kommen im Strom des Servers ins Bild: er kodiert es neu, nennt das aber nicht als Grund
+  const burned = (rate) => answered(rate, { targetKbps: 10_360, reasons, more: '&SubtitleStreamIndex=5&SubtitleMethod=Encode' });
+  assert.deepEqual(only(burned(10_500)), ['height']);
+  assert.deepEqual([T.copiesVideo(burned(9_000)), only(burned(9_000))], [false, ['height']], 'auch wenn die Datenrate passte');
+  assert.equal(T.shownMethod('Transcode', burned(9_000)), 'Transcode');
+  // Ohne den Grund "Datenrate" bleibt es bei der ersten Antwort
+  assert.deepEqual(only(answered(10_500, { targetKbps: 10_360, reasons: 'AudioCodecNotSupported' })), []);
+  // Weniger Ton zaehlt nur, wenn das Bild danach wirklich kopiert wird
+  assert.equal(T.delivers({ audioBitrate: 448_000 }, answered(10_500, { targetKbps: 10_552, reasons })), true);
+  assert.equal(T.delivers({ audioBitrate: 448_000 }, answered(10_500, { targetKbps: 10_360, reasons })), false);
+  assert.equal(T.delivers({ height: 1440, framerate: null }, answered(10_500, { targetKbps: 10_360, reasons })), true);
 });
 
 test('Kein winziger Rest am Ende: eine andere Stuecklaenge, nur wo noetig', () => {
@@ -50,20 +76,123 @@ test('Kein winziger Rest am Ende: eine andere Stuecklaenge, nur wo noetig', () =
   assert.equal(T.avoidingTinyLastSegment('https://s/videos/1/master.m3u8', 30.016), 'https://s/videos/1/master.m3u8?SegmentLength=4');
 });
 
-test('Gegen den Testserver: die Grenzen stehen als Pflicht im Geraeteprofil, und seine Antwort haelt sie ein', async (t) => {
+let c;
+test.before(async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  t.after(() => server.close());
-  const c = new JellyfinClient({ baseUrl: `http://127.0.0.1:${server.address().port}`, deviceId: 'dev-rules' });
+  c = new JellyfinClient({ baseUrl: `http://127.0.0.1:${server.address().port}`, deviceId: 'dev-rules' });
   await c.authenticateByName('demo', 'demo');
+});
+test.after(() => server.close());
+
+test('Gegen den Testserver: die Grenzen stehen als Pflicht im Geraeteprofil, und seine Antwort haelt sie ein', async () => {
   const movie = [...items.values()].find((i) => i.Name === 'Aurora Protocol'); // 4K, 52 Mbit/s
   const ask = async (limits) =>
     (await c.getPlaybackInfo(movie.Id, { deviceProfile: buildDeviceProfile({ maxBitrate: 8_000_000, maxHeight: limits?.height, maxFramerate: limits?.framerate }), startTicks: 0, maxBitrate: 8_000_000 })).MediaSources[0];
   const first = await ask(null);
   assert.deepEqual(state.log.at(-1).codecProfiles, [], 'ohne Grenzen keine Bedingungen');
-  assert.match(first.TranscodingUrl, /TranscodeReasons=ContainerBitrateExceedsLimit/);
-  const limits = T.fittingLimits(first);
-  assert.deepEqual(limits, { height: 1080, framerate: null });
+  assert.match(first.TranscodingUrl, /TranscodeReasons=AudioCodecNotSupported,ContainerBitrateExceedsLimit/);
+  assert.match(first.TranscodingUrl, /[?&]VideoBitrate=7360000&AudioBitrate=640000(&|$)/, 'zuerst der Ton, das Bild bekommt den Rest');
+  const [limits, ...more] = T.alternatives(first);
+  assert.deepEqual([limits, more], [{ height: 1080, framerate: null }, []], 'die Bildspur allein liegt ueber der Grenze: weniger Ton hilft nicht');
   assert.match((await ask(limits)).TranscodingUrl, /[?&]MaxHeight=1080(&|$)/);
   assert.deepEqual(state.log.at(-1).codecProfiles, [{ Type: 'Video', Conditions: [{ Condition: 'LessThanEqual', Property: 'Height', Value: '1080', IsRequired: true }] }]);
   assert.deepEqual(buildDeviceProfile({ maxHeight: 1080, maxFramerate: 30 }).CodecProfiles[0].Conditions.map((x) => [x.Property, x.Value]), [['Height', '1080'], ['VideoFramerate', '30']]);
+  assert.deepEqual(buildDeviceProfile({ maxAudioBitrate: 448_000 }).CodecProfiles, [{ Type: 'VideoAudio', Conditions: [{ Condition: 'LessThanEqual', Property: 'AudioBitrate', Value: '448000', IsRequired: true }] }]);
+});
+
+// ---------- Nur der Ton sprengt die Grenze (1.2.116) ----------
+
+/** Eine 4K-Datei mit diesem Bild und Ton am Testserver; ask(limits) stellt die Anfrage der App mit der Grenze des Servers. */
+const FILM = [...items.values()].find((i) => i.Name === 'Echoes of Tomorrow');
+function film({ video, codec = 'truehd', channels = 8, audio = 4_500_000, total = 18_512_000, out = 8, limit = 11_000_000 }) {
+  const src = FILM.MediaSources[0];
+  src.Bitrate = total;
+  Object.assign(src.MediaStreams.find((s) => s.Type === 'Video'), { BitRate: video, Height: 1608 });
+  Object.assign(src.MediaStreams.find((s) => s.Type === 'Audio' && s.Index === 1), { Codec: codec, Channels: channels, BitRate: audio });
+  return async (limits) =>
+    (
+      await c.getPlaybackInfo(FILM.Id, {
+        deviceProfile: buildDeviceProfile({ maxBitrate: limit, maxAudioChannels: out, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
+        startTicks: 0,
+        maxBitrate: limit
+      })
+    ).MediaSources[0];
+}
+const split = (source) => {
+  const { video, audio } = T.targets(source);
+  return [video / 1000, audio / 1000];
+};
+
+test('Fall des Nutzers (18,5 Mbit/s, Bild 10,5, Grenze 11): weniger Ton, und der Server kopiert das Bild; vorher kodierte er es neu', async () => {
+  const ask = film({ video: 10_500_000 });
+  const first = await ask(null);
+  assert.deepEqual([split(first), T.copiesVideo(first), T.targets(first).reasons], [[10_360, 640], false, ['AudioCodecNotSupported', 'ContainerBitrateExceedsLimit']], 'wie im Protokoll vom echten Server');
+  const [audio, picture] = T.alternatives(first);
+  assert.deepEqual([audio, picture], [{ audioBitrate: 448_000 }, { height: 1440, framerate: null }]);
+  const second = await ask(audio);
+  assert.deepEqual([split(second), T.copiesVideo(second), T.delivers(audio, second)], [[10_552, 448], true, true]);
+  assert.equal(T.shownMethod('Transcode', second), 'DirectStream');
+  assert.equal(state.log.at(-1).maxBitrate, 11_000_000, 'die Obergrenze der Anfrage bleibt');
+  // Ein Server, der die Grenze fuer den Ton nicht beachtet: sie zaehlt nicht
+  state.ignoresAudioLimit = true;
+  try {
+    assert.equal(T.delivers(audio, await ask(audio)), false);
+  } finally {
+    state.ignoresAudioLimit = false;
+  }
+});
+
+test('Ton, den der Server uebernehmen koennte (E-AC3 768, AC3 640), und Ausgabe in Stereo', async () => {
+  const cases = [
+    // [Bild und Ton, erste Antwort, Grenze fuer den Ton, zweite Antwort]
+    [{ video: 10_500_000, codec: 'eac3', channels: 6, audio: 768_000 }, [10_232, 768], 448_000, [10_552, 448]],
+    [{ video: 10_500_000, codec: 'ac3', channels: 6, audio: 640_000 }, [10_360, 640], 448_000, [10_552, 448]],
+    [{ video: 10_700_000, out: 2 }, [10_616, 384], 256_000, [10_744, 256]],
+    [{ video: 10_808_000, out: 2 }, [10_616, 384], 192_000, [10_808, 192]]
+  ];
+  for (const [what, before, audioBitrate, after] of cases) {
+    const ask = film(what);
+    const first = await ask(null);
+    const limits = T.alternatives(first)[0];
+    const second = await ask(limits);
+    assert.deepEqual([split(first), T.copiesVideo(first), limits, split(second), T.copiesVideo(second)], [before, false, { audioBitrate }, after, true], JSON.stringify(what));
+  }
+  // Stereo an Kopfhoerern: 384 kbit/s, das Bild passt von sich aus
+  assert.deepEqual(T.alternatives(await film({ video: 10_500_000, out: 2 })(null)), []);
+});
+
+test('Reicht der Platz nicht fuer guten Ton, wie bisher ein kleineres Bild: genau 384 kbit/s reichen, ein Bit weniger nicht (Stereo 192)', async () => {
+  const first = async (what) => T.alternatives(await film(what)(null));
+  const picture = { height: 1440, framerate: null };
+  assert.deepEqual(await first({ video: 10_616_000 }), [{ audioBitrate: 384_000 }, picture]);
+  assert.deepEqual(await first({ video: 10_616_001 }), [picture]);
+  assert.deepEqual(await first({ video: 10_808_001, out: 2 }), [picture]);
+  assert.deepEqual(await first({ video: 10_616_001, codec: 'dts', channels: 2 }), [{ audioBitrate: 320_000 }, picture], 'eine Stereo-Spur braucht auch an acht Kanaelen keine 384');
+  assert.deepEqual(await first({ video: 10_990_000 }), [picture]);
+  assert.deepEqual(await first({ video: 16_000_000 }), [picture], 'die Bildspur allein liegt ueber der Grenze');
+});
+
+test('Quer durch Grenzen und Dateien: weniger Ton nur, wo das Bild danach kopiert wird; Bild und Ton zusammen nie ueber der Grenze', async () => {
+  let offered = 0;
+  for (const limit of [3_000_000, 5_000_000, 8_000_000, 11_000_000, 20_000_000]) {
+    for (const over of [-900_000, -600_000, -400_000, -200_000, 100_000]) {
+      for (const [codec, channels, audio] of [['truehd', 8, 4_500_000], ['eac3', 6, 1_024_000], ['dts', 2, 1_536_000]]) {
+        for (const out of [2, 8]) {
+          const what = { video: limit + over, codec, channels, audio, total: limit + 7_000_000, out, limit };
+          const ask = film(what);
+          const first = await ask(null);
+          const limits = T.alternatives(first).find((l) => l.audioBitrate);
+          if (!limits) continue;
+          offered++;
+          const second = await ask(limits);
+          const t = T.targets(second);
+          const note = JSON.stringify({ ...what, limits });
+          assert.ok(T.copiesVideo(second), note);
+          assert.ok(t.video + t.audio <= limit && what.video + t.audio <= limit, note);
+          assert.ok(t.audio < T.targets(first).audio && t.audio >= (out === 2 || channels === 2 ? 192_000 : 384_000), note);
+        }
+      }
+    }
+  }
+  assert.ok(offered >= 20, `${offered} Faelle mit weniger Ton`);
 });

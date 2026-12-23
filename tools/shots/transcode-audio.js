@@ -214,7 +214,8 @@ module.exports = async (ctx) => {
   fresh();
   state.log.length = 0;
   await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: false, startTicks: ${600 * 1e7} })`);
-  check('Direct Play scheitert -> Player weicht automatisch auf Transcode aus', await waitFor(() => player.state.phase === 'playing' && player.state.method === 'Transcode', 10000), `phase=${player.state.phase} method=${player.state.method}`);
+  check('Direct Play scheitert -> Player weicht automatisch auf Transcode aus', await waitFor(() => player.state.phase === 'playing' && player.cur?.res.method === 'Transcode', 10000), `phase=${player.state.phase} method=${player.cur?.res.method}`);
+  check('...ohne Grenze kopiert der Server das Bild und wandelt nur den Ton: angezeigt als Direct Stream', player.state.method === 'DirectStream' && player.state.tags?.[0]?.text === 'Direct Stream', `${player.state.method} ${JSON.stringify(player.state.tags?.map((t) => t.text))}`);
   check('Zweite Anfrage schliesst Direct Play aus', infos().length === 2 && infos()[0].enableDirectPlay !== false && infos()[1].enableDirectPlay === false, JSON.stringify(infos().map((l) => l.enableDirectPlay)));
   check('Hinweis fuer den Nutzer', player.state.notice?.kind === 'transcodeFallback');
   check('Der Transcode setzt dort fort, wo Direct Play scheiterte (595 s = 600 s minus Ruecksprung)', Math.abs(infos()[1].startTicks / 1e7 - 595) < 3, `${(infos()[1].startTicks / 1e7).toFixed(1)} s`);

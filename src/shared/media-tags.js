@@ -306,7 +306,7 @@
   /**
    * Was der Server aus Bild und Ton macht, gelesen aus der Adresse des Stroms (TranscodingUrl von Jellyfin): Art der Lieferung, erlaubte Codecs (der erste,
    * den er kann), ob er einen Grund gegen die Tonspur nennt, Grenzen fuer den Ton. outputChannels: die im Geraeteprofil angefragte Kanalgrenze, falls die
-   * Adresse keine nennt. method: PlayMethod (DirectPlay | DirectStream | Transcode).
+   * Adresse keine nennt. method: DirectPlay | DirectStream | Transcode, wie es angezeigt wird (transcode-rules.js shownMethod).
    */
   function delivery(method, url, outputChannels) {
     var kind = PLAYBACK[method] ? method : 'Transcode';
@@ -342,18 +342,19 @@
    * Tags des Players in seiner Reihenfolge (Vorgabe des Nutzers fuer die Apple-App): (1) wie der Server liefert, (2) die Aufloesung, die wirklich ankommt,
    * (3) das HDR-Format, das wirklich ausgegeben wird, (4) das Tonformat, das wirklich ankommt, mit seinen Kanaelen, (5) der Bildcodec. Reicht der Platz
    * nicht, fallen die hinteren weg.
-   * - Eine HDR-Datei, die neu verpackt an eine Ausgabe ohne HDR geht, gilt als Transcoding (der Server rechnet sie dann auf SDR um).
+   * - Eine HDR-Datei, die neu verpackt an eine Ausgabe ohne HDR geht, gilt als Transcoding (der Server rechnet sie dann auf SDR um); nicht, wenn der
+   *   Player selbst umrechnet (toneMapsLocally, mpv unter Windows).
    * - Aufloesung: die gemeldete Groesse des Bildes (presented { width, height }), sonst bei unveraendertem Bild die der Datei; beim Neukodieren keine.
    * - HDR nur bei unveraendertem Bild und HDR-Ausgabe; Ton: Premium-Format nur, wenn die Spur unveraendert ankommt, sonst das Zielformat des Servers
    *   (FLAC hervorgehoben) mit den Kanaelen, die danach bleiben; Bildcodec beim Neukodieren nur, wenn die Adresse genau einen nennt.
-   * o: { source, audio (gewaehlte Spur), delivery, hdrOutput, presented, lang }
+   * o: { source, audio (gewaehlte Spur), delivery, hdrOutput, toneMapsLocally, presented, lang }
    */
   function player(o) {
     var src = o.source;
     var d = o.delivery || delivery('DirectPlay');
     var video = videoOf(src);
     var audio = o.audio || defaultAudio(src);
-    var toneMapped = d.kind === 'DirectStream' && !o.hdrOutput && !!hdr(video);
+    var toneMapped = d.kind === 'DirectStream' && !o.hdrOutput && !o.toneMapsLocally && !!hdr(video);
     var kind = toneMapped ? 'Transcode' : d.kind;
     var videoKept = kind !== 'Transcode';
     var out = [playback(kind)];

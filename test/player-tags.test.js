@@ -1,7 +1,6 @@
 'use strict';
 // Tags des Players (Plan P22, Y10; src/shared/media-tags.js player, delivery, keepsAudio): Faelle aus MediaTagTests der Apple-App (Abschnitt "Player").
-// Nicht uebernommen: die Herleitung von Direct Stream oder Transcoding aus den Gruenden des Servers (PlaybackOutlook); unter Windows und Android nennt
-// das der Server selbst (SupportsDirectStream, resolvePlayback.method).
+// Direct Stream oder Transcoding (PlaybackOutlook) bestimmt unter Windows transcode-rules.js shownMethod, unter Android PlaybackRules.outlook.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const T = require('../src/shared/media-tags');
@@ -100,6 +99,9 @@ test('Eine HDR-Datei, neu verpackt an eine Ausgabe ohne HDR, laeuft als umgerech
   const query = 'VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&TranscodeReasons=ContainerNotSupported';
   assert.deepEqual(texts(tags(film, 'DirectStream', { query, hdr: true })), ['Direct Stream', '4K', 'Dolby Vision', 'EAC3', '5.1', 'HEVC']);
   assert.deepEqual(texts(tags(film, 'DirectStream', { query, hdr: false, presented: { width: 3840, height: 2160 } })), ['Transcoding', '4K', 'EAC3', '5.1']);
+  // mpv (Windows) rechnet HDR selbst um: der Server liefert das Bild der Datei, es bleibt ein Direct Stream
+  const local = T.player({ source: film, audio: film.MediaStreams[1], delivery: T.delivery('DirectStream', hls(query)), hdrOutput: false, toneMapsLocally: true });
+  assert.deepEqual(texts(local), ['Direct Stream', '4K', 'EAC3', '5.1', 'HEVC']);
   const sdr = source([video({ width: 1920, height: 1080 }), audio('eac3', { kbps: 640 })]);
   assert.deepEqual(texts(tags(sdr, 'DirectStream', { query, hdr: false })), ['Direct Stream', 'HD', 'EAC3', '5.1', 'HEVC']);
   assert.deepEqual(texts(tags(film, 'DirectPlay', { hdr: false })), ['Direct Play', '4K', 'EAC3', '5.1', 'HEVC']);

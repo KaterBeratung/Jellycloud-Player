@@ -148,7 +148,52 @@ const mockSockets = new Set();
 const providerBackup = new Map();
 // imageRev: Stand der Bilder (POST /__debug/images, Apple 118.1); 0 = wie gebaut, sonst hat jedes Bild ein neues Tag und andere Farben
 // resumeReads: Abfragen von "Weiterschauen" seit dem Start (die Startseite liest es bei jedem Laden; Szenario live-refresh)
-const state = { played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0 };
+// ignoresAudioLimit: PlaybackInfo beachtet eine Grenze fuer den Ton im Geraeteprofil nicht (fremder oder aelterer Server; Szenario playback-remote)
+const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0 };
+
+/** Toncodecs, die Jellyfin 12.4 in HLS-Stuecken zulaesst (StreamBuilder.cs _supportedHlsAudioCodecsTs, _supportedHlsAudioCodecsMp4). */
+const HLS_AUDIO = { ts: ['aac', 'ac3', 'eac3', 'mp3'], mp4: ['aac', 'ac3', 'eac3', 'mp3', 'alac', 'flac', 'opus', 'dts', 'truehd'] };
+/** Datenrate fuer gewandelten Ton (GetDefaultAudioBitrate; die Zielcodecs der App sind alle verlustbehaftet) und ihre Obergrenze je Gesamtrate, bit/s. */
+const defaultAudioBitrate = (codec, channels) => (!['aac', 'mp3', 'ac3', 'eac3'].includes(codec) ? 192_000 : channels >= 6 ? 640_000 : channels >= 2 ? 384_000 : 128_000);
+const AUDIO_CAPS = [[640_000, 128_000], [2_000_000, 384_000], [3_000_000, 448_000], [4_000_000, 640_000], [5_000_000, 768_000], [10_000_000, 1_536_000], [15_000_000, 2_304_000], [20_000_000, 3_584_000]];
+const audioCap = (total) => AUDIO_CAPS.find(([upTo]) => total <= upTo)?.[1] ?? 7_168_000;
+
+/**
+ * Adresse des Umwandlers wie bei Jellyfin 12.4 (StreamBuilder.cs BuildStreamVideoItem, GetAudioBitrate; StreamInfo.cs ToUrl): Die Obergrenze wird aufgeteilt,
+ * zuerst der Ton (kann die Spur bleiben, ihre eigene Datenrate, sonst die Vorgabe des Zielcodecs; hoechstens die Stufe der Gesamtrate und eine Bedingung
+ * "VideoAudio" des Geraeteprofils), das Bild bekommt den Rest. Dazu die Grenzen fuer das Bild, ein Untertitel, der ins Bild kommt, und die Gruende in der
+ * Reihenfolge des Servers. over: die Datei liegt ueber der Obergrenze.
+ */
+function transcodingUrl(item, src, b, ceiling, over) {
+  const profile = (b.DeviceProfile?.TranscodingProfiles ?? []).find((t) => t.Type === 'Video') ?? {};
+  const list = (v) => String(v ?? '').toLowerCase().split(',').filter(Boolean);
+  const limitsOf = (type, property) => (b.DeviceProfile?.CodecProfiles ?? []).filter((c) => c.Type === type && !c.Codec).flatMap((c) => c.Conditions ?? []).filter((c) => c.Property === property).map((c) => Number(c.Value));
+  const videoCodecs = list(profile.VideoCodec);
+  const audioCodecs = list(profile.AudioCodec).filter((c) => (HLS_AUDIO[profile.Container] ?? HLS_AUDIO.ts).includes(c));
+  const video = src.MediaStreams.find((s) => s.Type === 'Video');
+  const tracks = src.MediaStreams.filter((s) => s.Type === 'Audio');
+  const audio = tracks.find((s) => s.Index === (b.AudioStreamIndex ?? src.DefaultAudioStreamIndex)) ?? tracks[0];
+  const maxChannels = Number(profile.MaxAudioChannels) || Infinity;
+  const allowed = audioCodecs.includes(audio?.Codec);
+  const mixedDown = audio?.Channels > maxChannels;
+  const wanted = allowed && !mixedDown && audio.BitRate ? audio.BitRate : defaultAudioBitrate(audioCodecs[0], Math.min(audio?.Channels ?? 0, maxChannels));
+  const audioLimits = state.ignoresAudioLimit ? [] : limitsOf('VideoAudio', 'AudioBitrate');
+  const audioBitrate = Math.min(wanted, audioCap(ceiling), ...audioLimits);
+  const burnedIn = src.MediaStreams.find((s) => s.Type === 'Subtitle' && s.Index === b.SubtitleStreamIndex && /pgs/i.test(s.Codec));
+  const reasons = [
+    video && videoCodecs.length && !videoCodecs.includes(video.Codec) && 'VideoCodecNotSupported',
+    audio && audioCodecs.length && !allowed && 'AudioCodecNotSupported',
+    allowed && mixedDown && 'AudioChannelsNotSupported',
+    over && 'ContainerBitrateExceedsLimit',
+    allowed && audioLimits.some((l) => audio.BitRate > l) && 'AudioBitrateNotSupported'
+  ].filter(Boolean);
+  const part = (name, value) => (value === undefined || value === null || value === '' ? '' : `&${name}=${value}`);
+  return (
+    `/videos/${item.Id}/master.m3u8?MediaSourceId=${src.Id}${part('VideoCodec', videoCodecs.join(','))}${part('AudioCodec', audioCodecs.join(','))}${part('AudioStreamIndex', audio?.Index)}${part('SubtitleStreamIndex', burnedIn?.Index)}` +
+    `&VideoBitrate=${Math.max(ceiling - audioBitrate, 64_000)}&AudioBitrate=${audioBitrate}${part('MaxFramerate', limitsOf('Video', 'VideoFramerate')[0])}${part('MaxHeight', limitsOf('Video', 'Height')[0])}` +
+    `&PlaySessionId=mock-session&ApiKey=${TOKEN}${part('TranscodingMaxAudioChannels', profile.MaxAudioChannels)}${burnedIn ? '&SubtitleMethod=Encode' : ''}${part('TranscodeReasons', reasons.join(','))}`
+  );
+}
 
 /** Tor fuer "festhalten, bis der Test freigibt" (delay=hold): wait() wartet, solange es zu ist, hoechstens 120 s. */
 function makeGate() {
@@ -1962,10 +2007,7 @@ const server = http.createServer(async (req, res) => {
       src.SupportsDirectPlay = false;
       src.SupportsDirectStream = false;
       // Wie Jellyfin (StreamInfo.ToUrl): das Token steht als ApiKey in der Adresse; die App nimmt es heraus (Kopf statt Adresse, Plan Q5)
-      // Dazu die Grenzen fuer das Bild aus dem Geraeteprofil und der Grund (ein erzwungenes Umwandeln nennt keinen)
-      const conditions = (b.DeviceProfile?.CodecProfiles ?? []).filter((c) => c.Type === 'Video' && !c.Codec).flatMap((c) => c.Conditions ?? []);
-      const cap = (property, name) => conditions.filter((c) => c.Property === property).map((c) => `&${name}=${c.Value}`).join('');
-      src.TranscodingUrl = `/videos/${item.Id}/master.m3u8?MediaSourceId=${src.Id}&PlaySessionId=mock-session&VideoBitrate=${maxBitrate ?? b.MaxStreamingBitrate}${cap('Height', 'MaxHeight')}${cap('VideoFramerate', 'MaxFramerate')}&ApiKey=${TOKEN}${limited ? '&TranscodeReasons=ContainerBitrateExceedsLimit' : ''}`;
+      src.TranscodingUrl = transcodingUrl(item, src, b, maxBitrate ?? b.DeviceProfile?.MaxStreamingBitrate ?? 8_000_000, limited);
       src.TranscodingSubProtocol = 'hls';
       // Wie Jellyfin: gewaehlte Spuren werden zur Vorgabe, ein gewaehlter Textuntertitel kommt als eigene Datei
       if (b.AudioStreamIndex != null) src.DefaultAudioStreamIndex = b.AudioStreamIndex;

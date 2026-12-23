@@ -8,6 +8,7 @@
 
 const { unlimitedBitrate } = require('../shared/bitrate');
 const { withoutAccessToken } = require('../shared/jellyfin');
+const TranscodeRules = require('../shared/transcode-rules');
 
 const TEXT_SUB_FORMATS = ['srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt', 'smi', 'sami', 'ttml', 'sub', 'microdvd'];
 const IMAGE_SUB_FORMATS = ['pgs', 'pgssub', 'dvdsub', 'dvbsub', 'idx'];
@@ -18,12 +19,13 @@ const IMAGE_SUB_FORMATS = ['pgs', 'pgssub', 'dvdsub', 'dvbsub', 'idx'];
  * maxAudioChannels: Kanalzahl, die bei einem Transcode hoechstens geliefert werden soll. Bei Stereo-Ausgabe (2) mischt der
  * Server selbst herunter, statt Surround zu schicken, das am Ende doch nur heruntergemischt wird.
  * maxHeight, maxFramerate: Grenzen beim Neukodieren wegen der Datenrate (src/shared/transcode-rules.js fittingLimits), Pflicht fuer den Server; sonst keine.
+ * maxAudioBitrate: hoechste Datenrate des gewandelten Tons in bit/s (fittingAudio); Jellyfin rechnet sie ab, bevor es dem Bild sein Ziel gibt.
  */
-function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChannels = 8, maxHeight = null, maxFramerate = null } = {}) {
+function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChannels = 8, maxHeight = null, maxFramerate = null, maxAudioBitrate = null } = {}) {
   const maxBps = Number.isFinite(+maxBitrate) && +maxBitrate > 0 ? Math.round(+maxBitrate) : unlimitedBitrate(null);
   const audioChannels = String(Math.min(8, Math.max(2, Math.round(Number(maxAudioChannels)) || 8)));
   const atMost = (Property, value) => (value ? [{ Condition: 'LessThanEqual', Property, Value: String(value), IsRequired: true }] : []);
-  const pictureLimits = [...atMost('Height', maxHeight), ...atMost('VideoFramerate', maxFramerate)];
+  const limits = (Type, Conditions) => (Conditions.length ? [{ Type, Conditions }] : []);
   return {
     Name: 'Jellycloud Player (mpv)',
     MaxStreamingBitrate: maxBps,
@@ -47,7 +49,7 @@ function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChann
       { Type: 'Audio', Container: 'mp3', Protocol: 'http', Context: 'Streaming', AudioCodec: 'mp3', MaxAudioChannels: '2' }
     ],
     ContainerProfiles: [],
-    CodecProfiles: pictureLimits.length ? [{ Type: 'Video', Conditions: pictureLimits }] : [],
+    CodecProfiles: [...limits('Video', [...atMost('Height', maxHeight), ...atMost('VideoFramerate', maxFramerate)]), ...limits('VideoAudio', atMost('AudioBitrate', maxAudioBitrate))],
     ResponseProfiles: [],
     SubtitleProfiles: [
       ...TEXT_SUB_FORMATS.flatMap((Format) => [
@@ -82,6 +84,7 @@ function absolute(base, maybeRelative) {
  * Waehlt aus der PlaybackInfo-Antwort die Quelle und die URL, die mpv oeffnen soll.
  * Das Token steht nie in der URL, mpv bekommt es als Header: auch nicht in der Adresse des Stroms und der Untertitel, an die Jellyfin es als
  * ApiKey haengt (withoutAccessToken, Plan Q5).
+ * method: PlayMethod von Jellyfin (Meldungen an den Server, Spuren); shownMethod: wie geliefert wird, fuer die Anzeige (Direct Stream, wenn das Bild bleibt).
  */
 function resolvePlayback({ info, base, itemId, mediaSourceId, deviceId, forceTranscode = false }) {
   const sources = info?.MediaSources ?? [];
@@ -128,6 +131,7 @@ function resolvePlayback({ info, base, itemId, mediaSourceId, deviceId, forceTra
   return {
     url,
     method,
+    shownMethod: TranscodeRules.shownMethod(method, source),
     source,
     playSessionId: info.PlaySessionId ?? null,
     mediaSourceId: source.Id,

@@ -266,12 +266,13 @@ class PlayerController extends EventEmitter {
 
   /**
    * Wie der Server diesen Eintrag liefern wuerde, ohne abzuspielen (dieselbe Anfrage wie beim Start, _prepare aendert keinen Zustand):
-   * { method: 'DirectPlay' | 'DirectStream' | 'Transcode' } fuer das Wiedergabe-Tag der Detailseite; null ohne Anmeldung.
+   * { method: 'DirectPlay' | 'DirectStream' | 'Transcode' } fuer das Wiedergabe-Tag der Detailseite (DirectStream auch, wenn der Server nur den Ton
+   * wandelt und das Bild kopiert); null ohne Anmeldung.
    */
   async outlook(req) {
     if (!this.getClient()) return null;
     const p = await this._prepare({ ...req, resume: false });
-    return { method: p.res.method };
+    return { method: p.res.shownMethod };
   }
 
   /**
@@ -324,7 +325,7 @@ class PlayerController extends EventEmitter {
     const bitrate = Bitrate.planBitrate({ quality: this._qualityMbps(), allowTranscode, network, sourceBitrate: src0?.Bitrate });
     const ask = (limits) =>
       client.getPlaybackInfo(item.Id, {
-        deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: this.audio?.outChannels === 2 ? 2 : 8, maxHeight: limits?.height, maxFramerate: limits?.framerate }),
+        deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: this.audio?.outChannels === 2 ? 2 : 8, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
         startTicks,
         maxBitrate: bitrate.ceiling,
         mediaSourceId: req.mediaSourceId,
@@ -333,12 +334,20 @@ class PlayerController extends EventEmitter {
         enableTranscoding: allowTranscode,
         forceTranscode
       });
+    const answer = (from) => from?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? from?.MediaSources?.[0];
     let info = await ask(null);
-    // Kodiert der Server das Bild wegen der Datenrate neu, eine Aufloesung anfragen, die dazu passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in
-    // Echtzeit). Kopiert er es (nur der Ton oder die Datei als Ganzes liegt darueber), bleibt es bei der ersten Antwort: 4K und HDR kommen an
-    const first = info?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? info?.MediaSources?.[0];
-    const limits = first && (forceTranscode || !first.SupportsDirectPlay) ? TranscodeRules.fittingLimits(first) : null;
-    if (limits) info = await ask(limits);
+    let limits = null;
+    // Kodiert der Server das Bild wegen der Datenrate neu, fragt die App noch einmal (Regeln in transcode-rules.js alternatives): mit weniger Ton, wenn das Bild
+    // dann bleibt, sonst mit einer Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in Echtzeit). Kopiert er das
+    // Bild von sich aus, bleibt es bei der ersten Antwort: 4K und HDR kommen an
+    const first = answer(info);
+    for (const next of first?.SupportsDirectPlay && !forceTranscode ? [] : TranscodeRules.alternatives(first, { keepPicture: !forceTranscode })) {
+      const again = await ask(next);
+      if (!TranscodeRules.delivers(next, answer(again))) continue;
+      info = again;
+      limits = next;
+      break;
+    }
     mark('antwort');
     const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
     if (res.isHls) res.url = TranscodeRules.avoidingTinyLastSegment(res.url, ticksToSeconds(item.RunTimeTicks));
@@ -631,18 +640,23 @@ class PlayerController extends EventEmitter {
     this.state.position = startSec;
     this._pushedPos = { at: 0, value: startSec };
     if (this._streamRetry.itemId !== item.Id) this._streamRetry = { itemId: item.Id, n: 0, at: 0 };
+    const targets = TranscodeRules.targets(res.isHls ? res.source : null);
     this.log.note('titel', {
       art: item.Type,
       laufzeit: Math.round(ticksToSeconds(item.RunTimeTicks) || 0),
       start: Math.round(startSec),
       methode: res.method,
       hls: !!res.isHls,
-      // Warum so geliefert wird (seit 1.2.111): Datenrate der Datei und des Bildes gegen die Obergrenze, die Gruende des Servers (nie seine Adresse), die
-      // Grenzen fuer das neu kodierte Bild, die gewaehlten Spuren; zeiten in ms seit dem Start (weiter mit "laeuft" und "erstes-bild")
+      // Warum so geliefert wird (seit 1.2.111): Datenrate der Datei und des Bildes gegen die Obergrenze, die Gruende des Servers (nie seine Adresse), was die
+      // App danach kleiner angefragt hat (Bild oder Ton), die Ziele des Servers fuer Bild und Ton und ob er das Bild kopiert (seit 1.2.116), die gewaehlten
+      // Spuren; zeiten in ms seit dem Start (weiter mit "laeuft" und "erstes-bild")
       datei: Number(res.source.Bitrate) || null,
       bild: Number(streams.find((s) => s.Type === 'Video')?.BitRate) || null,
-      gruende: MediaTags.transcodeReasons(res.isHls ? res.url : ''),
+      gruende: targets.reasons,
       kleiner: prepared.limits ?? null,
+      zielBild: targets.video || null,
+      zielTon: targets.audio || null,
+      bildKopiert: res.isHls ? TranscodeRules.copiesVideo(res.source) : null,
       ton: audioIdx ?? null,
       untertitel: subIdx ?? null,
       grenzeAnfrage: plan.ceiling ?? null,
@@ -671,7 +685,7 @@ class PlayerController extends EventEmitter {
       subtitle,
       isEpisode,
       pauseInfo: buildPauseInfo(item, { spoilerProtection: !!this.getSettings().general?.spoilerProtection }), // Pausenbildschirm: Logo, Beschreibung, Folge ...
-      method: res.method,
+      method: res.shownMethod,
       media,
       segments: [],
       ...episodesNow,
@@ -1109,8 +1123,9 @@ class PlayerController extends EventEmitter {
     const tags = MediaTags.player({
       source: c.res.source,
       audio,
-      delivery: MediaTags.delivery(c.res.method, c.res.url, this.audio?.outChannels === 2 ? 2 : 8),
+      delivery: MediaTags.delivery(c.res.shownMethod, c.res.url, this.audio?.outChannels === 2 ? 2 : 8),
       hdrOutput: this.getSettings().player.hdr !== 'tonemap',
+      toneMapsLocally: true, // mpv rechnet HDR selbst auf SDR um, der Server liefert auch dann das Bild der Datei
       presented: v?.w > 0 && v?.h > 0 ? { width: v.w, height: v.h } : null,
       lang: String(this.getUi?.().language ?? 'de').slice(0, 2)
     }).map((t) => ({ kind: t.kind, text: t.text, highlighted: t.highlighted }));
