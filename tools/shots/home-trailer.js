@@ -111,10 +111,10 @@ module.exports = async (ctx) => {
   check('Punkt angeklickt: die gewaehlte Folie ist aktiv, der Trailer der vorigen ist weg', (await activeIndex()) === 2 && (await ctx.run(`document.querySelectorAll('.hero .trailer').length === 0`)));
   check('Folie ohne Trailer: der Zeitbalken laeuft wieder und das Banner wechselt nach etwa 9 s weiter', (await ctx.run(`!!document.querySelector('.hero-dots .dot.run')`)) && (await waitFor(`[...document.querySelectorAll('.hero-slide')].findIndex((s) => s.classList.contains('active')) === 3`, 12000)));
 
-  // ---------- 3. Nichts verschwindet: auch mit "Text ausblenden nach" bleibt im Banner alles stehen (das gilt nur fuer die Detailseite) ----------
+  // ---------- 3. Nichts verschwindet: auch mit "Knoepfe ausblenden nach" bleibt im Banner alles stehen (das gilt nur fuer die Detailseite) ----------
   await configure({ autoplay: true, home: true, muted: true, delaySec: 0, quality: '720', focusSec: 5 });
   await home();
-  check('Trailer im Banner laeuft (Text ausblenden nach 5 s eingestellt)', await waitFor(`!!document.querySelector('.hero-slide.active .trailer.on')`, 40000));
+  check('Trailer im Banner laeuft (Knoepfe ausblenden nach 5 s eingestellt)', await waitFor(`!!document.querySelector('.hero-slide.active .trailer.on')`, 40000));
   await ctx.wait(9500); // laenger als die 5 s: auf der Detailseite waere der Text jetzt weg
   const shown = {};
   for (const [name, sel] of [['Titel/Logo', '.hero-slide.active .hero-title, .hero-slide.active .hero-logo'], ['Angaben', '.hero-slide.active .hero-meta'], ['Abspielen', '.hero-slide.active .hero-play'], ['Herz', '.hero-slide.active .hero-fav'], ['Ton-Knopf', '.hero-slide.active .trailer-ctl button'], ['Punkte', '.hero-dots']]) shown[name] = await eff(sel);

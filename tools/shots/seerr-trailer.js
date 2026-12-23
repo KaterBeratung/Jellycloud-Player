@@ -4,6 +4,7 @@
 //  - Die Reihe zeichnet sich nach jeder Antwort von Seerr neu (Anfrage, Kontingent, Abgleich mit der Mediathek): der Ton-Knopf bleibt dabei derselbe und
 //    blendet nicht neu ein.
 //  - "Trailer ausblenden" steht im Menue "…" (wie auf der Detailseite); beim Verlassen der Seite ist der Trailer weg.
+//  - Freier Blick (seit 1.2.109): nur die Knoepfe samt Ton-Knopf blenden aus, Handlung und alles darunter bleiben stehen; eine Mausbewegung holt sie zurueck.
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-trailer.js
 const path = require('node:path');
 const { server, SEERR } = require('../mock-server');
@@ -132,7 +133,36 @@ module.exports = async (ctx) => {
   check('Danach bietet das Menue kein "Trailer ausblenden" mehr an ("Trailer" bleibt)', after.includes('Trailer') && !after.includes('Trailer ausblenden'), JSON.stringify(after));
   await closeMenu();
 
-  // ---------- 5. Seite verlassen, automatische Wiedergabe aus ----------
+  // ---------- 5. Freier Blick (seit 1.2.109): nur die Knoepfe gehen, samt Ton-Knopf; alles unter dem Kopf bleibt stehen. Einzelheiten der Bewegung: trailer-corner.js ----------
+  await configure({ autoplay: true, muted: true, delaySec: 0, quality: '720', focusSec: 3, focusStyle: 'corner' });
+  await openPage();
+  check('Freier Blick: der Trailer laeuft', await waitFor(`!!document.querySelector('.seerr-page .trailer.on')`, 40000));
+  // opa: wirksame Deckkraft (mal die aller Vorfahren)
+  const view = () => ctx.run(`(() => {
+    const p = document.querySelector('.seerr-page'); const opa = (e) => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return Math.round(o * 100) / 100; };
+    const below = [...p.querySelectorAll('.detail-body > :not(.detail-head)')].filter((e) => e.offsetHeight); const box = (s) => p.querySelector(s)?.getBoundingClientRect(); const logo = box('.detail-info > :is(.detail-title, .detail-logo, .detail-title-slot)'); const ti = p.querySelector('.tr-info'); const i = ti?.getBoundingClientRect(); const text = [...p.querySelectorAll('.detail-overview > :not([hidden])')].find((e) => e.offsetHeight)?.getBoundingClientRect(); const b = box('.trailer-ctl button');
+    return { focus: !!p.querySelector('.detail-bd.tr-focus'), knoepfe: [...p.querySelectorAll('.detail-actions button')].filter((e) => e.offsetWidth && !e.closest('.tr-pop')).map(opa), unten: below.map(opa), tops: below.map((e) => Math.round(e.getBoundingClientRect().top)), angaben: ti ? opa(ti) : 0,
+      logo: Math.round(logo.bottom), ecke: i ? [Math.round(i.left), Math.round(i.top), Math.round(i.bottom)] : null, handlung: text ? [Math.round(text.left), Math.round(text.top)] : null, tonTreffer: !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.trailer-ctl') };
+  })()`);
+  await ctx.wait(1500);
+  const calm = await view();
+  check('Freier Blick: nach 3 s ohne Bedienung beginnt er', !calm.focus && (await waitFor(`!!document.querySelector('.seerr-page .detail-bd.tr-focus')`, 9000)), JSON.stringify(calm));
+  await ctx.wait(4800);
+  const free = await view();
+  check('Freier Blick: "…" und der Ton-Knopf sind ausgeblendet und fangen keine Klicks ab', free.knoepfe.length >= 2 && free.knoepfe.every((o) => o === 0) && calm.tonTreffer && !free.tonTreffer, JSON.stringify({ knoepfe: free.knoepfe, vorher: calm.tonTreffer, jetzt: free.tonTreffer }));
+  check('Freier Blick: Handlung, Besetzung, Informationen und Reihen bleiben voll sichtbar an ihrem Platz', free.unten.length >= 2 && free.unten.every((o) => o === 1) && JSON.stringify(free.tops) === JSON.stringify(calm.tops), JSON.stringify({ unten: free.unten, tops: free.tops }));
+  check('Freier Blick: Logo und darunter die Angaben stehen direkt ueber der Handlung, buendig mit ihr (+-3 px)', free.angaben === 1 && !!free.ecke && !!free.handlung && Math.abs(free.ecke[0] - free.handlung[0]) <= 3 && Math.abs(free.ecke[1] - 12 - free.logo) <= 3 && free.ecke[2] < free.handlung[1], JSON.stringify({ logo: free.logo, ecke: free.ecke, handlung: free.handlung }));
+  await ctx.capture(path.join(out, 'SR-04-freier-blick.png'));
+  ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 300, y: 300 });
+  await ctx.wait(60);
+  ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 380, y: 340 });
+  check('Freier Blick: eine Mausbewegung holt die Knoepfe zurueck', await waitFor(`!document.querySelector('.seerr-page .detail-bd.tr-focus')`, 2000));
+  await ctx.wait(1100);
+  const again = await view();
+  check('...alle wieder voll da und bedienbar, auch der Ton-Knopf; die Angaben in der Ecke sind weg', again.knoepfe.length === calm.knoepfe.length && again.knoepfe.every((o) => o === 1) && again.tonTreffer && again.angaben === 0 && again.logo === calm.logo, JSON.stringify(again));
+
+  // ---------- 6. Seite verlassen, automatische Wiedergabe aus ----------
+  await configure({ focusSec: 0 });
   await openPage();
   check('Neu geoeffnet laeuft der Trailer wieder, mit dem gespeicherten Ton-Stand im Regler', (await waitFor(`!!document.querySelector('.seerr-page .trailer.on')`, 40000)) && (await waitFor(`!document.querySelector('.seerr-page .trailer-ctl')?.hidden`, 2000)));
   await ctx.run(`location.hash = '#/home'`);

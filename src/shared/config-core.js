@@ -124,8 +124,8 @@ const DEFAULT_SETTINGS = {
     delaySec: 0, // Wartezeit nach dem Oeffnen der Seite (0 = sofort)
     quality: '2160', // Hoechststufe: "2160" (bis 4K), "1080" oder "720"
     volume: 10, // Lautstaerke, wenn der Ton an ist (5 bis 100)
-    focusStyle: 'corner', // Absinken im freien Blick: 'corner' (Poster blendet aus, das Logo gleitet in die linke untere Ecke) oder 'poster' (Poster und Titel bleiben zur Haelfte unten stehen)
-    focusSec: 10 // so viele Sekunden nach dem Einblenden (ohne Bedienung) beginnen Poster, Titel und Angaben abzusinken und auszublenden; das dauert rund 4 s, nach rund 14 s ist der Trailer frei (0 = nie)
+    focusStyle: 'corner', // freier Blick: das Logo rueckt mit seinen Angaben an die Stelle der Knoepfe, 'corner' links, 'poster' (Name aus der Zeit mit Poster) in der Mitte
+    focusSec: 10 // so viele Sekunden nach dem Einblenden (ohne Bedienung) blenden die Knoepfe aus, das dauert rund 4 s; alles unter dem Kopf bleibt stehen (0 = nie)
   },
   general: {
     autostart: false, // mit Windows starten (nur installierte App)

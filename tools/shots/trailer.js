@@ -200,8 +200,9 @@ module.exports = async (ctx) => {
   check('Einstellungen > Trailer: Lautstaerke-Regler (5 bis 100 %), zeigt den gespeicherten Wert (hier gesetzt: 100 %)', !!vr && vr.v === 100 && vr.out === '100%', JSON.stringify(vr));
 
   // ---------- 4d. Trailer im Vordergrund (Stil "Logo unten mittig"): Angaben, Tags und Knoepfe im Kopf blenden aus, der Titel bzw. das Logo sinkt kleiner werdend
-  // mittig an den unteren Rand des Bildes. Seit 1.2.47 (Apple Build 112) ohne Poster und ohne gleitenden Block; seit 1.2.57 (Plan-Apple-B115 Q2) stehen Angabenzeile,
-  // Tags und Beschreibung kompakt unter dem Logo (.tr-info), ihre Unterkante bei 90 %. ----------
+  // mittig an die Stelle der Knoepfe. Seit 1.2.47 (Apple Build 112) ohne Poster und ohne gleitenden Block; seit 1.2.57 (Plan-Apple-B115 Q2) stehen Angabenzeile und
+  // Tags unter dem Logo (.tr-info). Seit 1.2.109 (Wunsch des Nutzers) bleibt alles unter dem Kopf stehen (Handlung, Staffeln, Besetzung, Reihen): die Angaben enden an
+  // der Unterkante des Kopfes, direkt ueber der Handlung. ----------
   const T = '.detail-info > :is(.detail-title, .detail-logo, .detail-title-slot)';
   const opac = (sel) => ctx.run(`+getComputedStyle(document.querySelector('${sel}')).opacity`);
   // wirksame Deckkraft: Deckkraft des Elements mal die aller Vorfahren (die Knopfleiste blendet als Ganzes aus)
@@ -218,8 +219,8 @@ module.exports = async (ctx) => {
   check('Ruhe: der Kopf ist bedienbar, der Titel steht unverschoben an seinem Platz', await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents === 'auto' && getComputedStyle(document.querySelector('${T}')).transform === 'none'`));
   check('Fokus: nach 5 s ohne Bedienung setzt die Seite "tr-focus"', await waitFor(`!!document.querySelector('.detail-bd.tr-focus')`, 9000), `${Date.now() - tReveal} ms nach dem Einblenden`);
   const tFocus = Date.now();
-  const dur = await ctx.run(`({ fade: getComputedStyle(document.querySelector('.detail-meta')).transitionDuration, actions: getComputedStyle(document.querySelector('.detail-actions')).transitionDuration, titleDur: getComputedStyle(document.querySelector('${T}')).transitionDuration, titleDelay: getComputedStyle(document.querySelector('${T}')).transitionDelay, below: getComputedStyle(document.querySelector('.detail-body > :not(.detail-head)')).transitionDuration })`);
-  check('Fokus (wie bei Netflix): Angaben und Knoepfe gehen in 1,8 s, der Titel startet nach 1,2 s und gleitet 2,8 s, alles darunter blendet in 1,8 s aus', dur.fade === '1.8s' && dur.actions === '1.8s' && dur.titleDur === '2.8s' && dur.titleDelay === '1.2s' && dur.below === '1.8s', JSON.stringify(dur));
+  const dur = await ctx.run(`({ fade: getComputedStyle(document.querySelector('.detail-meta')).transitionDuration, actions: getComputedStyle(document.querySelector('.detail-actions')).transitionDuration, titleDur: getComputedStyle(document.querySelector('${T}')).transitionDuration, titleDelay: getComputedStyle(document.querySelector('${T}')).transitionDelay })`);
+  check('Fokus (wie bei Netflix): Angaben und Knoepfe gehen in 1,8 s, der Titel startet nach 1,2 s und gleitet 2,8 s', dur.fade === '1.8s' && dur.actions === '1.8s' && dur.titleDur === '2.8s' && dur.titleDelay === '1.2s', JSON.stringify(dur));
   await ctx.wait(Math.max(0, 400 - (Date.now() - tFocus)));
   const early = { title: await eff(T), meta: await eff('.detail-meta'), titleY: (await shift(T)).y };
   check('Fokus: es geht gleich los, aber sanft (nach 0,4 s sind die Angaben schon teilweise weg, der Titel steht noch)', early.meta > 0.2 && early.meta < 0.95 && early.title === 1 && early.titleY === 0, JSON.stringify(early));
@@ -228,23 +229,26 @@ module.exports = async (ctx) => {
   check('Fokus: nach 1 s sind die Angaben fast weg, der Titel wartet noch voll sichtbar an seinem Platz (er faehrt nie durch sichtbaren Text)', half.meta < 0.5 && half.title === 1 && half.titleY === 0, JSON.stringify(half));
   await ctx.capture(path.join(out, 'T-04a-trailer-focus-mitte.png'));
   await ctx.wait(Math.max(0, 2200 - (Date.now() - tFocus)));
-  const gone = { meta: await eff('.detail-meta'), overview: await eff('.detail-overview'), play: await eff('.detail-actions button'), below: await eff('.detail-body > :not(.detail-head)'), titleY: (await shift(T)).y };
-  check('Fokus: nach 2,2 s sind alle Texte, Knoepfe und alles unterhalb weg, waehrend der Titel noch sinkt (Netflix: erst die Texte, dann kommt der Titel zur Ruhe)', gone.meta === 0 && gone.overview === 0 && gone.play === 0 && gone.below === 0 && gone.titleY > 0, JSON.stringify(gone));
+  // Alle Abschnitte unter dem Kopf: wie viele, die kleinste Deckkraft
+  const sections = () => ctx.run(`(() => { const o = [...document.querySelectorAll('.detail-body > :not(.detail-head)')].map((e) => +getComputedStyle(e).opacity); return { n: o.length, min: Math.min(...o) }; })()`);
+  const gone = { meta: await eff('.detail-meta'), play: await eff('.detail-actions button'), titleY: (await shift(T)).y, overview: await eff('.detail-overview'), sections: await sections() };
+  check('Fokus: nach 2,2 s sind Angaben und Knoepfe weg, waehrend der Titel noch sinkt (Netflix: erst die Texte, dann kommt der Titel zur Ruhe)', gone.meta === 0 && gone.play === 0 && gone.titleY > 0, JSON.stringify(gone));
+  check('Fokus: die Handlung und alles darunter (Besetzung, Reihen, Informationen) bleiben dabei voll sichtbar', gone.overview === 1 && gone.sections.n >= 3 && gone.sections.min === 1, JSON.stringify(gone));
   await ctx.capture(path.join(out, 'T-04b-trailer-focus-spaeter.png'));
   await ctx.wait(Math.max(0, 3300 - (Date.now() - tFocus)));
   await ctx.capture(path.join(out, 'T-04c-trailer-focus-fast-am-ziel.png'));
   await ctx.wait(Math.max(0, 4500 - (Date.now() - tFocus)));
   const scale = await ctx.run(`new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${T}')).transform).a`);
   check('Fokus: der Titel/das Logo ist am Ende kleiner geworden (rund 80 %), wie bei Netflix', scale > 0.75 && scale < 0.85, String(Math.round(scale * 100) / 100));
-  const end = { title: await eff(T), meta: await eff('.detail-meta'), overview: await eff('.detail-overview'), play: await eff('.detail-actions button'), more: await eff('.detail [data-action="more"]'), sound: await eff('.trailer-ctl button') };
-  const kept = { title: end.title, info: await eff('.tr-info'), meta: await eff('.tr-info .detail-meta'), overview: await eff('.tr-info .overview') };
-  check('Fokus: am Ende stehen der Titel/das Logo und darunter Angabenzeile und Beschreibung (voll sichtbar)', kept.title === 1 && kept.info === 1 && kept.meta === 1 && kept.overview === 1, JSON.stringify(kept));
-  check('Fokus: im Kopf sind Angaben, Beschreibung und Knoepfe (Abspielen, "…", Ton) ganz weg', end.meta === 0 && end.overview === 0 && end.play === 0 && end.more === 0 && end.sound === 0, JSON.stringify(end));
-  const tpos = await ctx.run(`(() => { const t = document.querySelector('${T}').getBoundingClientRect(); const i = document.querySelector('.tr-info').getBoundingClientRect(); const h = document.querySelector('.detail-head').getBoundingClientRect(); const bd = document.querySelector('.detail-bd').getBoundingClientRect(); const c = (h.left + h.right) / 2; return { dx: Math.round((t.left + t.right) / 2 - c), dxi: Math.round((i.left + i.right) / 2 - c), gap: Math.round(i.top - t.bottom), bottom: Math.round(i.bottom), floor: Math.round(bd.top + Math.min(bd.height, innerHeight) * 0.9) }; })()`);
-  check('Fokus: Titel/Logo und Angaben bleiben mittig (+-3 px), die Angaben mit der Unterkante bei 90 % der sichtbaren Hoehe des Bildes (+-4 px), das Logo 12 px darueber', Math.abs(tpos.dx) <= 3 && Math.abs(tpos.dxi) <= 3 && Math.abs(tpos.bottom - tpos.floor) <= 4 && Math.abs(tpos.gap - 12) <= 3, JSON.stringify(tpos));
+  const end = { title: await eff(T), meta: await eff('.detail-meta'), play: await eff('.detail-actions button'), more: await eff('.detail [data-action="more"]'), sound: await eff('.trailer-ctl button') };
+  const kept = { title: end.title, info: await eff('.tr-info'), meta: await eff('.tr-info .detail-meta'), overview: await eff('.detail-overview'), sections: await sections(), twice: await ctx.run(`!!document.querySelector('.tr-info :is(.overview, .tagline)')`) };
+  check('Fokus: am Ende stehen der Titel/das Logo und darunter die Angabenzeile, die Handlung an ihrem Platz (nur einmal) und alles darunter (voll sichtbar)', kept.title === 1 && kept.info === 1 && kept.meta === 1 && kept.overview === 1 && kept.sections.min === 1 && !kept.twice, JSON.stringify(kept));
+  check('Fokus: im Kopf sind Angaben und Knoepfe (Abspielen, "…", Ton) ganz weg', end.meta === 0 && end.play === 0 && end.more === 0 && end.sound === 0, JSON.stringify(end));
+  const tpos = await ctx.run(`(() => { const t = document.querySelector('${T}').getBoundingClientRect(); const i = document.querySelector('.tr-info').getBoundingClientRect(); const h = document.querySelector('.detail-head').getBoundingClientRect(); const c = (h.left + h.right) / 2; return { dx: Math.round((t.left + t.right) / 2 - c), dxi: Math.round((i.left + i.right) / 2 - c), gap: Math.round(i.top - t.bottom), bottom: Math.round(i.bottom), floor: Math.round(Math.min(document.querySelector('.detail-info').getBoundingClientRect().bottom, innerHeight - 24)), text: Math.round(document.querySelector('.detail-overview > :not([hidden])').getBoundingClientRect().top) }; })()`);
+  check('Fokus: Titel/Logo und Angaben bleiben mittig (+-3 px), die Angaben enden an der Unterkante des Kopfes, wo die Knoepfe standen (+-2 px), ueber der Handlung, das Logo 12 px darueber', Math.abs(tpos.dx) <= 3 && Math.abs(tpos.dxi) <= 3 && Math.abs(tpos.bottom - tpos.floor) <= 2 && tpos.text > tpos.bottom && Math.abs(tpos.gap - 12) <= 3, JSON.stringify(tpos));
   check('Fokus: der ausgeblendete Kopf faengt keine Klicks ab', await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents === 'none'`));
   check('Fokus: die Abdunklung links ist weg (freier Blick auf den Trailer)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '0'`, 3000));
-  check('Fokus: auch die Seitenfarbe links ist weg, nur der Uebergang unten in die Seite bleibt (ab 74 % der Hoehe)', (await fog('--sh-l')) === '0%' && (await fog('--sh-t')) === '0%' && (await fog('--sh-p')) === '74%' && (await fog('--sh-e')) === '100%', `${await fog('--sh-l')} ${await fog('--sh-p')}`);
+  check('Fokus: auch die Seitenfarbe links ist weg, nur der Uebergang unten in die Seite bleibt, wie er ist (ab 64 % der Hoehe: darauf stehen Angaben und Handlung)', (await fog('--sh-l')) === '0%' && (await fog('--sh-t')) === '0%' && (await fog('--sh-p')) === '64%' && (await fog('--sh-e')) === '100%', `${await fog('--sh-l')} ${await fog('--sh-p')}`);
   await ctx.capture(path.join(out, 'T-04-trailer-focus.png'));
   await mouse(300, 300); // erste Position: zaehlt nur als Bezugspunkt
   await mouse(302, 301); // Zittern unter 8 Pixeln: keine Bedienung
@@ -254,7 +258,7 @@ module.exports = async (ctx) => {
   check('Fokus: echte Mausbewegung bringt alles zurueck', await waitFor(`!document.querySelector('.detail-bd.tr-focus')`, 2000));
   await ctx.wait(1100);
   const back = { title: await eff(T), meta: await eff('.detail-meta'), play: await eff('.detail-actions button'), sound: await eff('.trailer-ctl button'), below: await eff('.detail-body > :not(.detail-head)'), titleY: (await shift(T)).y, titleScale: await ctx.run(`new DOMMatrixReadOnly(getComputedStyle(document.querySelector('${T}')).transform).a`), events: await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents`), info: await eff('.tr-info') };
-  check('Fokus: danach ist alles wieder voll da und am Platz, auch alles unterhalb und der Titel in voller Groesse (schneller zurueck als es ging); die Angaben unter dem Logo sind weg', back.title === 1 && back.meta === 1 && back.play === 1 && back.sound === 1 && back.below === 1 && back.titleY === 0 && back.titleScale === 1 && back.events === 'auto' && back.info === 0, JSON.stringify(back));
+  check('Fokus: danach ist alles wieder voll da und am Platz, der Titel in voller Groesse (schneller zurueck als es ging); die Angaben unter dem Logo sind weg', back.title === 1 && back.meta === 1 && back.play === 1 && back.sound === 1 && back.below === 1 && back.titleY === 0 && back.titleScale === 1 && back.events === 'auto' && back.info === 0, JSON.stringify(back));
   check('Fokus: die Knoepfe sind wieder bedienbar', await ctx.run(`(() => { const r = document.querySelector('.trailer-ctl').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.trailer-ctl'); })()`));
   check('Fokus: nach weiteren 5 s ohne Bedienung beginnt es wieder', await waitFor(`!!document.querySelector('.detail-bd.tr-focus')`, 9000));
   await ctx.wait(3000); // mitten im Ausblenden: Bedienung bringt es sofort wieder zurueck, ohne Sprung
@@ -271,7 +275,7 @@ module.exports = async (ctx) => {
   await ctx.wait(7000);
   check('Fokus aus (0): auch nach 7 s bleibt der Text stehen', !(await focused()) && (await opac(T)) === 1 && (await opac('.detail-meta')) === 1);
   await hideViaMenu();
-  const fr = async () => ctx.run(`(() => { const row = [...document.querySelectorAll('.setting')].find((s) => /Text ausblenden/.test(s.textContent) && s.querySelector('input[type=range]')); return row ? { v: +row.querySelector('input').value, out: row.querySelector('output')?.textContent } : null; })()`);
+  const fr = async () => ctx.run(`(() => { const row = [...document.querySelectorAll('.setting')].find((s) => /Knöpfe ausblenden/.test(s.textContent) && s.querySelector('input[type=range]')); return row ? { v: +row.querySelector('input').value, out: row.querySelector('output')?.textContent } : null; })()`);
   ctx.config.updateSettings({ trailer: { focusSec: 10, delaySec: 8 } });
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
   await ctx.wait(2200);
@@ -279,7 +283,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.settings')`, 5000);
   await ctx.wait(500);
   const fv = await fr();
-  check('Einstellungen > Trailer: Regler "Text ausblenden nach" (0 bis 60 s), Standard 10 s', !!fv && fv.v === 10 && fv.out === '10 s', JSON.stringify(fv));
+  check('Einstellungen > Trailer: Regler "Knoepfe ausblenden nach" (0 bis 60 s), Standard 10 s', !!fv && fv.v === 10 && fv.out === '10 s', JSON.stringify(fv));
   const dv = await ctx.run(`(() => { const row = [...document.querySelectorAll('.setting')].find((s) => /Verzögerung/.test(s.textContent) && s.querySelector('input[type=range]')); return row ? { v: +row.querySelector('input').value, out: row.querySelector('output')?.textContent } : null; })()`);
   check('Einstellungen > Trailer: Verzoegerung, zeigt den gespeicherten Wert (hier gesetzt: 8 s)', !!dv && dv.v === 8 && dv.out === '8 s', JSON.stringify(dv));
 
