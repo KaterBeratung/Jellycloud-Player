@@ -516,6 +516,7 @@
 
     <!-- ui/seerr/SeerrTitlePage.kt -->
     <string name="seerr_more_seasons">Weitere Staffeln</string>
+    <string name="seerr_open">In Seerr öffnen</string>
     <string name="go_to_movie">Zum Film</string>
     <string name="seerr_quota_reached">Dein Kontingent für Anfragen ist erreicht.</string>
     <string name="seerr_no_movie_requests">Dein Seerr-Konto darf keine Filme anfragen.</string>

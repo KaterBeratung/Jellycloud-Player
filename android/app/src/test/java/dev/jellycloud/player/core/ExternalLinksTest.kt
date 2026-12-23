@@ -26,6 +26,18 @@ class ExternalLinksTest {
         assertEquals(emptyList<ExternalLinks.Link>(), ExternalLinks.forSeerr("movie", 0))
     }
 
+    @Test fun seiteBeiSeerr() {
+        assertEquals("https://seerr.example.com/movie/278", ExternalLinks.seerrPage("https://seerr.example.com", "movie", 278))
+        assertEquals("Serie: tv, mit Port", "http://192.168.1.10:5055/tv/1399", ExternalLinks.seerrPage("http://192.168.1.10:5055", "tv", 1399))
+        assertEquals("Unterpfad bleibt", "https://example.com/seerr/tv/1399", ExternalLinks.seerrPage("https://example.com/seerr", "tv", 1399))
+        assertEquals("Schraegstrich am Ende", "https://example.com/seerr/movie/278", ExternalLinks.seerrPage(" https://example.com/seerr// ", "movie", 278))
+        assertEquals("https://example.com/movie/278", ExternalLinks.seerrPage("https://example.com/", "movie", 278))
+        assertEquals("nie Zugangsdaten oder Zusaetze", "https://example.com/movie/278", ExternalLinks.seerrPage("https://demo:geheim@example.com/?sid=1#x", "movie", 278))
+        for (id in listOf(null, 0, -5)) assertNull("Nummer $id", ExternalLinks.seerrPage("https://example.com", "movie", id))
+        for (base in listOf(null, "", "seerr.example.com", "ftp://example.com", "file:///c:/x", "javascript:alert(1)")) assertNull("Adresse $base", ExternalLinks.seerrPage(base, "movie", 278))
+        assertNull("nur Filme und Serien", ExternalLinks.seerrPage("https://example.com", "person", 278))
+    }
+
     @Test fun reihenfolgeDerWege() {
         val steps = LibraryMatch.steps(1399, "Game of Thrones", 2011, LibraryMatch.Ids(jellyfinId = "abc", tvdb = 121361, imdb = "tt0944947"))
         assertEquals(listOf(

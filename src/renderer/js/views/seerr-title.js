@@ -34,7 +34,7 @@ const LOGO_WAIT_MS = 1500; // so lange bleibt der Platz des Titels leer, bis fes
  * Seite eines Seerr-Titels (wie SeerrDetailSheet der Apple-App ab Build 112): aufgebaut wie die Detailseite der Mediathek. Mittig im Bild Logo (aus der
  * Mediathek, sonst der Titel), Angabenzeile mit den Genres vorn, Stand als Tag und der Hauptknopf: liegt der Titel in der Mediathek, "Zur Serie" bzw.
  * "Zum Film" (Apple 121.6; abgespielt wird auf der Detailseite, bis 1.2.87 stand hier "Abspielen"), bei einer Serie mit offenen Staffeln daneben "Weitere
- * Staffeln"; sonst die Anfrage. Alles Weitere im Menue "…": Weitere Staffeln anfragen, Merken, Trailer (Wunsch des Nutzers vom 3.12.2026). Darunter
+ * Staffeln"; sonst die Anfrage. Alles Weitere im Menue "…": Weitere Staffeln anfragen, Merken, Trailer, In Seerr oeffnen (seit 1.2.113). Darunter
  * Slogan und Handlung, Staffeln, Besetzung, Filmreihe, Empfohlen, Aehnliche Titel, Informationen mit Links.
  * - Die Knopfreihe steht einmal richtig da: solange der Titel in der Mediathek gesucht wird oder die Reihe auf die Staffeln wartet (hoechstens 1 s,
  *   Requests.holdsRowForSeasons), haelt eine unsichtbare Reihe derselben Form ihren Platz. Was nur von Jellyfin abhaengt, wartet sonst nie auf Seerr.
@@ -103,6 +103,8 @@ export function seerrTitleView({ type, id }) {
   const offersMoreSeasons = () => Requests.offersMore({ inLibrary: inLibrary(), canRequestMore: canRequestMore() });
   const moreSeasonsBeside = () => Requests.offersBesideLibrary({ isSeries: !movie, inLibrary: inLibrary(), seasonsLoaded: !seasonsPending(), canRequestMore: canRequestMore() });
   const onWatchlist = () => (user() && typeof details?.onWatchlist === 'boolean' ? details.onWatchlist : null);
+  /** Die Seite dieses Titels bei Seerr, ueber die Adresse, die gerade antwortet; erst beim Antippen gefragt, sie kann inzwischen gewechselt haben. */
+  const seerrUrl = () => (state.seerr ? Links.seerrPage(state.seerrConnectedUrl || state.seerr.url, { mediaType, tmdbId }) : null);
   const trailerUrl = () => (details?.trailerKey ? `https://www.youtube.com/watch?v=${encodeURIComponent(details.trailerKey)}` : null);
 
   // ---------- Kopf ----------
@@ -255,7 +257,7 @@ export function seerrTitleView({ type, id }) {
     }
   }
 
-  /** Das Menue "…" (SeerrDetailSheet.moreActions): oben was zum Titel in der Mediathek gehoert, darunter Merken und Trailer; ohne Eintrag kein Knopf. */
+  /** Das Menue "…" (SeerrDetailSheet.moreActions): oben was zum Titel in der Mediathek gehoert, darunter Merken, Trailer und die Seite bei Seerr; ohne Eintrag kein Knopf. */
   const moreEntries = () => {
     const sectionsOf = [
       [
@@ -264,13 +266,15 @@ export function seerrTitleView({ type, id }) {
       ],
       [
         ...(onWatchlist() !== null ? [{ id: 'watchlist', icon: onWatchlist() ? 'bookmark-fill' : 'bookmark', label: t(onWatchlist() ? 'seerr.page.watchlisted' : 'seerr.page.watchlist') }] : []),
-        ...(trailerUrl() ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])
+        ...(trailerUrl() ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : []),
+        ...(seerrUrl() ? [{ id: 'seerr', icon: 'external', label: t('seerr.page.open') }] : [])
       ],
       // Wie auf der Detailseite: der laufende Trailer im Hintergrund laesst sich ausblenden
       [...(trailerCtl?.isPlaying() ? [{ id: 'hideTrailer', icon: 'x', label: t('trailer.hide') }] : [])]
     ];
     return sectionsOf.filter((s) => s.length).flatMap((s, i) => (i ? [{ separator: true }, ...s] : s));
   };
+  const openPage = (url) => window.jc.openExternal(url).catch((err) => toast(err.message, { type: 'error' }));
   const moreBtn = h('button', { class: 'btn icon glass lg detail-more', type: 'button', 'data-action': 'more', title: t('action.more'), 'aria-label': t('action.more'), 'aria-haspopup': 'menu' }, icon('more', 22));
   moreBtn.addEventListener('click', () =>
     openMenu(moreBtn, moreEntries(), {
@@ -280,7 +284,8 @@ export function seerrTitleView({ type, id }) {
       onPick: (e) => {
         if (e.id === 'request') startRequest();
         else if (e.id === 'watchlist') toggleWatchlist();
-        else if (e.id === 'trailer') window.jc.openExternal(trailerUrl()).catch((err) => toast(err.message, { type: 'error' }));
+        else if (e.id === 'trailer') openPage(trailerUrl());
+        else if (e.id === 'seerr') openPage(seerrUrl());
         else if (e.id === 'hideTrailer') {
           trailerCtl?.destroy();
           trailerCtl = null;

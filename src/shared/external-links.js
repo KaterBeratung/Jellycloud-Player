@@ -39,5 +39,23 @@
     return make(typeof imdb === 'string' ? imdb.trim() : '', Number.isInteger(n) && n > 0 ? String(n) : '', mediaType === 'tv');
   }
 
-  return { forItem, forSeerr, providerId };
+  /**
+   * Die Seite eines Titels bei Seerr selbst ("In Seerr oeffnen"): `<Adresse>/movie/<TMDB-Nummer>` bzw. `/tv/<...>`. base: die Adresse, ueber die Seerr
+   * gerade antwortet; ein Unterpfad bleibt, ein Schraegstrich am Ende stoert nicht. Nur http und https, nie Zugangsdaten oder Zusaetze der Adresse;
+   * sonst null.
+   */
+  function seerrPage(base, { mediaType, tmdbId } = {}) {
+    const n = Number(tmdbId);
+    if (!Number.isInteger(n) || n <= 0 || (mediaType !== 'movie' && mediaType !== 'tv')) return null;
+    let url;
+    try {
+      url = new URL(String(base ?? '').trim());
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return `${url.origin}${url.pathname.replace(/\/+$/, '')}/${mediaType}/${n}`;
+  }
+
+  return { forItem, forSeerr, seerrPage, providerId };
 });

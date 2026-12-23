@@ -20,6 +20,20 @@ test('Links zu IMDb und TMDB (ExternalLinks der Apple-App): nur aus gueltigen Ke
   assert.deepEqual(Links.forSeerr({ mediaType: 'movie', tmdbId: 0 }), []);
 });
 
+test('Die Seite eines Titels bei Seerr selbst: Film und Serie, Unterpfad, Schraegstrich, nur gueltige Nummern und Adressen', () => {
+  const page = (base, mediaType, tmdbId) => Links.seerrPage(base, { mediaType, tmdbId });
+  assert.equal(page('https://seerr.example.com', 'movie', 278), 'https://seerr.example.com/movie/278');
+  assert.equal(page('http://192.168.1.10:5055', 'tv', 1399), 'http://192.168.1.10:5055/tv/1399', 'Serie: tv, mit Port');
+  assert.equal(page('https://example.com/seerr', 'tv', '1399'), 'https://example.com/seerr/tv/1399', 'Unterpfad bleibt');
+  assert.equal(page(' https://example.com/seerr// ', 'movie', 278), 'https://example.com/seerr/movie/278', 'Schraegstrich am Ende');
+  assert.equal(page('https://example.com/', 'movie', 278), 'https://example.com/movie/278');
+  assert.equal(page('https://demo:geheim@example.com/?sid=1#x', 'movie', 278), 'https://example.com/movie/278', 'nie Zugangsdaten oder Zusaetze');
+  for (const id of [null, undefined, '', 0, -5, 1.5, NaN, 'abc', '278/../x']) assert.equal(page('https://example.com', 'movie', id), null, `Nummer ${id}`);
+  for (const base of [null, undefined, '', 'seerr.example.com', 'ftp://example.com', 'file:///c:/x', 'javascript:alert(1)']) assert.equal(page(base, 'movie', 278), null, `Adresse ${base}`);
+  assert.equal(page('https://example.com', 'person', 278), null, 'nur Filme und Serien');
+  assert.equal(Links.seerrPage('https://example.com'), null);
+});
+
 test('Abgleich Seerr -> Mediathek (SeerrLibraryMatch der Apple-App): Reihenfolge der Wege', () => {
   const title = { tmdbId: 1399, title: 'Game of Thrones', year: 2011 };
   assert.deepEqual(Match.steps(title, { jellyfinId: 'abc', tvdb: 121361, imdb: 'tt0944947' }), [

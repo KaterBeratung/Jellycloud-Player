@@ -5,8 +5,11 @@
 //  - weitere Titel: eine Karte oeffnet die Seite des anderen Titels, ein Titel der Mediathek (ueber die TMDB-Nummer) die Detailseite dort
 //  - Titel der Mediathek (Apple 121.6): "Zur Serie" / "Zum Film" als Hauptknopf, daneben "Weitere Staffeln" (erscheinen zusammen, hoechstens 1 s auf Seerr
 //    gewartet), nach der Anfrage geht "Weitere Staffeln"
+//  - "In Seerr oeffnen" im Menue "…" (seit 1.2.113): die Adresse des Titels bei Seerr geht an den Browser (hier abgefangen, es oeffnet sich keiner), auch
+//    solange Seerr noch nicht geantwortet hat; die Knopfreihe springt nicht. Nach einem Wechsel der Adresse: second-address.js
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-title.js
 const path = require('node:path');
+const { shell } = require('electron');
 const { server, state, SEERR, items } = require('../mock-server');
 
 module.exports = async (ctx) => {
@@ -162,6 +165,87 @@ module.exports = async (ctx) => {
   await pickMore('Gemerkt');
   check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
   await ctx.capture(path.join(out, 'ST-05-kopf-neu.png'));
+
+  // ---------- "In Seerr oeffnen" ----------
+  const opened = [];
+  const realOpen = shell.openExternal;
+  shell.openExternal = async (url) => {
+    opened.push(url);
+  };
+  const entryOf = (label) =>
+    ctx.run(`(() => { const all = [...([...document.querySelectorAll('.menu.open')].at(-1)?.querySelectorAll('.menu-item') ?? [])]; const i = all.findIndex((b) => b.querySelector('.lbl')?.textContent.trim() === ${JSON.stringify(label)}); return { n: all.length, last: i === all.length - 1, svg: !!all[i]?.querySelector('svg'), before: all[i - 1]?.querySelector('.lbl')?.textContent.trim() ?? '' }; })()`);
+  const openMore = async () => {
+    await ctx.run(`document.querySelector('.seerr-page .detail-actions [data-action="more"]').click()`);
+    await waitFor(`!!document.querySelector('.menu.open')`, 2000);
+    await ctx.wait(350);
+  };
+  await openMore();
+  const e603 = await entryOf('In Seerr öffnen');
+  check('Film ohne Trailer: "In Seerr öffnen" steht nach "Merken", mit Symbol', e603.last && e603.svg && e603.before === 'Merken', JSON.stringify(e603));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await ctx.wait(350);
+  await pickMore('In Seerr öffnen');
+  await ctx.wait(300);
+  check('Ein Klick oeffnet die Seite des Films bei Seerr, einmal, und das Menue geht zu', JSON.stringify(opened) === JSON.stringify([`${BASE}/movie/603`]) && (await ctx.run(`!document.querySelector('.menu.open') && !document.querySelector('.toast.error')`)), JSON.stringify(opened));
+  opened.length = 0;
+  await openPage('movie', 7001);
+  await openMore();
+  const e7001 = await entryOf('In Seerr öffnen');
+  check('Film mit Trailer: Merken, Trailer, In Seerr öffnen', e7001.last && e7001.before === 'Trailer', JSON.stringify(e7001));
+  await ctx.capture(path.join(out, 'ST-08-in-seerr-oeffnen.png'));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await ctx.wait(350);
+  await openPage('tv', 2001);
+  await pickMore('In Seerr öffnen');
+  await ctx.wait(300);
+  check('Serie: die Seite unter /tv/', JSON.stringify(opened) === JSON.stringify([`${BASE}/tv/2001`]), JSON.stringify(opened));
+  opened.length = 0;
+  // Der Browser laesst sich nicht oeffnen: ein Hinweis statt stiller Untaetigkeit
+  shell.openExternal = async () => {
+    throw new Error('Kein Browser gefunden');
+  };
+  await pickMore('In Seerr öffnen');
+  check('Laesst sich kein Browser oeffnen, sagt es ein Hinweis', await waitFor(`[...document.querySelectorAll('.toast.error')].some((t) => /Kein Browser gefunden/.test(t.innerText))`, 3000));
+  shell.openExternal = async (url) => {
+    opened.push(url);
+  };
+
+  // Schon waehrend Seerr noch antwortet da: "…" steht vom ersten Bild an in der Reihe, immer mit demselben Abstand zum Knopf davor. Bei gleicher Beschriftung
+  // bleibt es an seiner Stelle (hoechstens 2 px beim Einblenden der Seite); wird aus "Serie anfragen" "Weitere Staffeln anfragen", rueckt die mittige Reihe
+  const watchMore = () =>
+    ctx.run(`(() => { cancelAnimationFrame(window.__moreRaf); const log = []; window.__moreLog = log; const t0 = performance.now(); const tick = () => { const all = [...document.querySelectorAll('.seerr-page .detail-actions button')]; const i = all.findIndex((b) => b.dataset.action === 'more'); const r = all[i]?.getBoundingClientRect(); const x = r?.width ? Math.round(r.left) : null; const gap = x !== null && i > 0 ? Math.round(r.left - all[i - 1].getBoundingClientRect().right) : null; const last = log.at(-1); if (!last || last.x !== x || last.gap !== gap) log.push({ x, gap, t: Math.round(performance.now() - t0) }); window.__moreRaf = requestAnimationFrame(tick); }; tick(); })()`);
+  const openKnown = async (known) => {
+    await go('#/home', `!!document.querySelector('.home')`);
+    await watchMore();
+    await ctx.run(`import('./js/seerr-open.js').then((m) => m.openSeerrTitle({ mediaType: ${JSON.stringify(known.mediaType)}, tmdbId: ${known.id}, known: ${JSON.stringify(known)}, checkLibrary: false }))`);
+    await waitFor(`location.hash === '#/seerr/${known.mediaType}/${known.id}' && !!document.querySelector('.seerr-page')`, 4000);
+  };
+  SEERR.detailsDelay = 1600;
+  await openKnown({ id: 603, mediaType: 'movie', title: 'Mock Matrix Resurrection', status: 1, posterPath: '/mockposter0001.jpg' });
+  await ctx.wait(700);
+  await pickMore('In Seerr öffnen');
+  await ctx.wait(200);
+  check('Seerr hat noch nicht geantwortet: der Eintrag ist schon da und fuehrt richtig', (await ctx.run(`!document.querySelector('.seerr-page .info-block')`)) && JSON.stringify(opened) === JSON.stringify([`${BASE}/movie/603`]), JSON.stringify(opened));
+  await waitFor(loaded, 6000);
+  await ctx.wait(500);
+  const spots = { film: await ctx.run('window.__moreLog') };
+  SEERR.detailsDelay = 700;
+  await openKnown({ id: 2001, mediaType: 'tv', title: 'Wintersignale', status: 4, posterPath: '/mockposter0007.jpg' });
+  await waitFor(loaded, 6000);
+  await ctx.wait(700);
+  spots.serie = await ctx.run('window.__moreLog');
+  await openKnown({ id: 4242, mediaType: 'movie', title: 'Mock Arrival', status: 5, posterPath: '/mockposter0003.jpg' });
+  await waitFor(`!!document.querySelector('.seerr-page [data-action="library"]')`, 6000);
+  await ctx.wait(700);
+  spots.mediathek = await ctx.run('window.__moreLog');
+  await ctx.run('cancelAnimationFrame(window.__moreRaf)');
+  SEERR.detailsDelay = 0;
+  // Auf der Seite davor gibt es "…" nicht (x = null)
+  const shownFrom = (l) => l.slice(l.findIndex((s) => s.x !== null));
+  check('"…" ist vom ersten Bild der Seite an da und verschwindet nicht, immer gleich weit vom Knopf davor (neuer Film, Serie, Titel der Mediathek)', Object.values(spots).every((l) => l.some((s) => s.x !== null) && shownFrom(l).every((s) => s.x !== null && Math.abs(s.gap - shownFrom(l)[0].gap) <= 1)), JSON.stringify(spots));
+  const xs = shownFrom(spots.film).map((s) => s.x);
+  check('...und wandert nicht, wenn die Antwort von Seerr kommt (neuer Film)', Math.max(...xs) - Math.min(...xs) <= 2, JSON.stringify(spots.film));
+  shell.openExternal = realOpen;
 
   // ---------- Titel der Mediathek (Apple 121.6): Hauptknopf "Zur Serie" / "Zum Film", daneben "Weitere Staffeln"; kein "Abspielen" mehr hier ----------
   const starfall = [...items.values()].find((i) => i.Type === 'Series' && i.Name === 'Starfall Station');

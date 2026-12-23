@@ -303,7 +303,8 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
             } }
         }
         // "…" oben rechts, gegenueber dem Zurueck-Knopf (Apple Build 112); auf dem Fernseher stehen die Knoepfe im Kopf
-        if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onRequest,
+        // "In Seerr oeffnen": ueber die Adresse, die gerade antwortet; erst beim Antippen gefragt, sie kann inzwischen gewechselt haben
+        if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onRequest, { ExternalLinks.seerrPage(model.seerr.client.value?.baseUrl, d.mediaType, d.id) },
             Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp))
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
@@ -418,7 +419,12 @@ private fun RequestNotes(d: SeerrDetails, store: SeerrTitleStore, offer: Offer, 
 
 /** Trailer bei YouTube: in der YouTube-App oder im Browser des Geraets (YouTube verweigert eingebettete Videos in WebViews). */
 private fun openTrailer(context: android.content.Context, key: String) {
-    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/watch?v=$key"))) }
+    openLink(context, "https://www.youtube.com/watch?v=$key")
+}
+
+/** Oeffnet eine Seite im Browser des Geraets (bzw. in der App, die fuer sie zustaendig ist); gibt es keinen, geschieht nichts. */
+private fun openLink(context: android.content.Context, url: String) {
+    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
 }
 
 /**
@@ -512,24 +518,24 @@ private fun TvTop(
 }
 
 /**
- * "…" (Apple `SeerrDetailSheet.moreActions`): oben weitere Staffeln anfragen, darunter der Trailer; ohne Eintrag kein Knopf. "Zur Serie" / "Zum Film" ist
- * der Hauptknopf (121.6) und steht nicht noch einmal hier.
+ * "…" (Apple `SeerrDetailSheet.moreActions`): oben weitere Staffeln anfragen, darunter der Trailer und die Seite des Titels bei Seerr selbst (seit
+ * 1.2.113). "Zur Serie" / "Zum Film" ist der Hauptknopf (121.6) und steht nicht noch einmal hier. `seerrPage`: Adresse dieser Seite, null ohne Seerr.
  */
 @Composable
-private fun MoreButton(d: SeerrDetails, offer: Offer, onRequest: () -> Unit, modifier: Modifier) {
+private fun MoreButton(d: SeerrDetails, offer: Offer, onRequest: () -> Unit, seerrPage: () -> String?, modifier: Modifier) {
     val context = LocalContext.current
     val trailer = d.trailerKey
     val requestEntry = offer.offersMore
-    if (!requestEntry && trailer == null) return
+    val seerrEntry = seerrPage() != null
+    if (!requestEntry && trailer == null && !seerrEntry) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         TonalIconButton(JcIcons.More, stringResource(R.string.more), { open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
         AppMenu(open, { open = false }, title = d.title) {
             if (requestEntry) AppMenuItem(offer.requestLabel, { open = false; onRequest() }, JcIcons.Plus, enabled = offer.requestEnabled)
-            if (trailer != null) {
-                if (requestEntry) AppMenuDivider()
-                AppMenuItem("Trailer", { open = false; openTrailer(context, trailer) }, JcIcons.PlayRect)
-            }
+            if (requestEntry && (trailer != null || seerrEntry)) AppMenuDivider()
+            if (trailer != null) AppMenuItem("Trailer", { open = false; openTrailer(context, trailer) }, JcIcons.PlayRect)
+            if (seerrEntry) AppMenuItem(stringResource(R.string.seerr_open), { open = false; seerrPage()?.let { openLink(context, it) } }, JcIcons.External)
         }
     }
 }

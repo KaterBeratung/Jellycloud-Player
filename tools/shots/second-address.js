@@ -5,9 +5,11 @@
 //    am Mock aus, localhost bleibt), die Seiten laden darueber; ist die interne wieder da, geht es still zurueck
 //  - Entfernt, waehrend sie benutzt wird: zurueck auf die interne
 //  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr
+//  - "In Seerr oeffnen" (seit 1.2.113) nimmt die Adresse, die gerade antwortet, auch wenn sie bei offener Seite wechselt (kein echter Browser)
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/second-address.js
 const path = require('node:path');
 const http = require('node:http');
+const { shell } = require('electron');
 const { server } = require('../mock-server');
 
 module.exports = async (ctx) => {
@@ -203,10 +205,33 @@ module.exports = async (ctx) => {
   check('Seerr bleibt verbunden, "Verbunden über" nennt die externe Adresse', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]') && document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`, 8000));
   await ctx.wait(500);
   await ctx.capture(path.join(out, 'SA-08-seerr-ausfall.png'));
+  // "In Seerr oeffnen" auf der Seite eines Titels: ueber die externe Adresse; die Seite bleibt offen, bis die interne wieder da ist
+  const openedPages = [];
+  const realOpen = shell.openExternal;
+  shell.openExternal = async (url) => {
+    openedPages.push(url);
+  };
+  const openInSeerr = async () => {
+    await click('.seerr-page .detail-actions [data-action="more"]');
+    await waitFor(`!!document.querySelector('.menu.open')`, 2000);
+    await ctx.wait(300);
+    await clickText('.menu.open .menu-item', '/In Seerr öffnen/');
+    await ctx.wait(300);
+    return openedPages.splice(0);
+  };
+  await ctx.run(`location.hash = '#/seerr/movie/603'`);
+  await waitFor(`!!document.querySelector('.seerr-page .info-block')`, 8000);
+  await ctx.wait(500);
+  const viaAlt = await openInSeerr();
+  check('"In Seerr öffnen" fuehrt ueber die externe Adresse, solange die interne ausgefallen ist', JSON.stringify(viaAlt) === JSON.stringify([`${ALT}/movie/603`]), JSON.stringify(viaAlt));
   await primaryDown(false);
   await ctx.run('window.__addr.length = 0');
   netChanged();
   check('Interne Adresse wieder da: Seerr geht still zurueck', await waitFor(`window.__addr.some((d) => d.service === 'seerr' && d.kind === 'return')`, 10000) && ctx.config.getSeerr()?.lastUrl === BASE, JSON.stringify(await ctx.run('window.__addr')));
+
+  const viaBase = await openInSeerr();
+  check('...danach auf derselben, noch offenen Seite wieder ueber die interne', (await ctx.run(`location.hash === '#/seerr/movie/603'`)) && JSON.stringify(viaBase) === JSON.stringify([`${BASE}/movie/603`]), JSON.stringify(viaBase));
+  shell.openExternal = realOpen;
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

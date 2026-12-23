@@ -1,12 +1,15 @@
 package dev.jellycloud.player
 
+import android.content.Intent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -14,17 +17,20 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -35,6 +41,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -150,5 +157,85 @@ class SeerrFlowTest {
         waitText("Staffel")
         waitText("Wintersignale")
         shot("anfragen")
+    }
+
+    /**
+     * "In Seerr oeffnen" im Menue "…" der Seite eines Seerr-Titels (seit 1.2.113): oeffnet die Seite des Titels bei Seerr ueber die verbundene Adresse, fuer
+     * eine Serie und einen Film (dort hinter dem Trailer); ohne Browser auf dem Geraet geschieht nichts. Bilder seerr-menue und seerr-menue-tablet.
+     */
+    @Test fun inSeerrOeffnen() = seerrPages("seerr-menue")
+
+    @Test @Config(qualifiers = "de-rDE-w800dp-h1280dp-port-night-xhdpi") fun inSeerrOeffnenAufDemTablet() = seerrPages("seerr-menue-tablet")
+
+    private fun seerrPages(name: String) {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        screen.mainClock.advanceTimeBy(800)
+        screen.waitForIdle()
+        if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+        }
+        val app = shadowOf(screen.activity)
+        while (app.nextStartedActivity != null) Unit
+        val more = hasContentDescription("Mehr") and hasClickAction()
+        val entry = hasText("In Seerr öffnen") and hasClickAction()
+        fun search(query: String, title: String) {
+            // Nach "Zurueck" steht die Suche noch offen; dann heisst auch ihr Feld "Suche"
+            if (screen.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty()) {
+                screen.onNode(hasContentDescription("Suche") and hasClickAction()).performClick()
+            }
+            screen.waitUntil(10_000) { screen.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size == 1 }
+            screen.onNode(hasSetTextAction()).performTextClearance()
+            screen.onNode(hasSetTextAction()).performTextInput(query)
+            val card = hasText(title) and hasClickAction() and !hasSetTextAction()
+            screen.waitUntil(20_000) { screen.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            screen.onAllNodes(card)[0].performClick()
+        }
+        fun openMenu() {
+            screen.waitUntil(20_000) { screen.onAllNodes(more).fetchSemanticsNodes().size == 1 }
+            screen.onNode(more).performClick()
+            screen.waitUntil(10_000) { screen.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
+            screen.mainClock.advanceTimeBy(800)
+            screen.waitForIdle()
+        }
+        fun opened(): Intent? {
+            screen.onNode(entry).performClick()
+            screen.waitForIdle()
+            assertTrue("das Menue ist zu", screen.onAllNodes(entry).fetchSemanticsNodes().isEmpty())
+            return app.nextStartedActivity
+        }
+
+        // Serie ohne Trailer: das Menue gibt es trotzdem
+        search("Wintersignale", "Wintersignale")
+        waitText("Weitere Staffeln anfragen")
+        openMenu()
+        val series = opened()
+        assertEquals(Intent.ACTION_VIEW, series?.action)
+        assertEquals("$mock/tv/2001", series?.dataString)
+        assertNull("genau eine Seite", app.nextStartedActivity)
+
+        // Kein Browser auf dem Geraet: nichts geschieht, die App laeuft weiter
+        shadowOf(screen.activity.application).checkActivities(true)
+        openMenu()
+        assertNull(opened())
+        shadowOf(screen.activity.application).checkActivities(false)
+        waitText("Weitere Staffeln anfragen")
+
+        // Film mit Trailer (ueber die Empfehlungen eines anderen): der Eintrag steht hinter dem Trailer
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        search("Matrix", "Mock Matrix Resurrection")
+        val film = hasText("Trend Film Eins") and hasClickAction()
+        screen.waitUntil(20_000) { screen.onAllNodes(more).fetchSemanticsNodes().size == 1 }
+        screen.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Mock Matrix Resurrection"))).performScrollToNode(film)
+        screen.onNode(film).performClick()
+        screen.waitUntil(20_000) { screen.onAllNodes(hasText("Mock Matrix Resurrection")).fetchSemanticsNodes().isEmpty() }
+        openMenu()
+        val top = { m: SemanticsMatcher -> screen.onNode(m).fetchSemanticsNode().boundsInRoot.top }
+        assertTrue("hinter dem Trailer", top(entry) > top(hasText("Trailer") and hasClickAction()))
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/$name.png")
+        assertEquals("$mock/movie/7001", opened()?.dataString)
     }
 }

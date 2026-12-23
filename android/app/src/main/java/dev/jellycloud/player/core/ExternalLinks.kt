@@ -1,5 +1,6 @@
 package dev.jellycloud.player.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.text.Normalizer
 
 // Die Seite eines Titels bei IMDb und TMDB, aus den Kennungen, die der Server zum Eintrag nennt (ProviderIds), bzw. aus den Nummern eines Titels von
@@ -31,6 +32,18 @@ object ExternalLinks {
     /** Ein Titel von Seerr: die TMDB-Nummer traegt jeder, die IMDb-Kennung nennen erst die Einzelheiten. */
     fun forSeerr(mediaType: String, tmdbId: Int?, imdb: String? = null): List<Link> =
         make(imdb?.trim().orEmpty(), tmdbId?.takeIf { it > 0 }?.toString().orEmpty(), mediaType == "tv")
+
+    /**
+     * Die Seite eines Titels bei Seerr selbst ("In Seerr oeffnen"): `<Adresse>/movie/<TMDB-Nummer>` bzw. `/tv/<...>`. base: die Adresse, ueber die Seerr
+     * gerade antwortet; ein Unterpfad bleibt, ein Schraegstrich am Ende stoert nicht. Nur http und https, nie Zugangsdaten oder Zusaetze der Adresse;
+     * sonst null.
+     */
+    fun seerrPage(base: String?, mediaType: String, tmdbId: Int?): String? {
+        if (tmdbId == null || tmdbId <= 0 || (mediaType != "movie" && mediaType != "tv")) return null
+        val url = base?.trim()?.toHttpUrlOrNull() ?: return null
+        return url.newBuilder().username("").password("").query(null).fragment(null)
+            .encodedPath("${url.encodedPath.trimEnd('/')}/$mediaType/$tmdbId").build().toString()
+    }
 }
 
 // Woran sich ein Titel von Seerr in der Mediathek des Jellyfin-Servers wiederfinden laesst, und in welcher Reihenfolge (vom sichersten Weg zum
