@@ -143,6 +143,7 @@ import dev.jellycloud.player.design.PrimaryContentButton
 import dev.jellycloud.player.design.ProgressBar
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
+import dev.jellycloud.player.design.SubmenuState
 import dev.jellycloud.player.design.TabChips
 import dev.jellycloud.player.design.TagSize
 import dev.jellycloud.player.design.TonalIconButton
@@ -231,18 +232,14 @@ fun DetailPage(page: Page.Detail) {
                 // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie Apple TV (`TvHeaderScroll`)
                 TvHeaderScroll(list) {
                 LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    // Fernseher: Handlung im Bildkopf, darunter die Spuren als Knoepfe, die Folgen als Liste
+                    // Fernseher: Handlung und Knoepfe im Bildkopf (die Spurwahl im Menue "…"), die Folgen als Liste
                     item("top") {
-                        if (layout.isTV) TvDetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle, Modifier.fillParentMaxHeight())
+                        if (layout.isTV) TvDetailTop(shown, store, sources, source, audio, audioIndex, subtitleIndex, toggle, Modifier.fillParentMaxHeight())
                         else DetailTop(shown, store, source, audio, audioIndex, subtitleIndex, toggle)
                     }
                     if (store.detailsReady) {
                         // 18 unter den Knoepfen wie bei Apple (`DetailView`, VStack spacing 18)
                         if (!layout.isTV) item("overview") { Overview(shown, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 10.dp)) }
-                        // Fernseher: Teil, Fassung, Ton und Untertitel unter dem Bild (Apple TV `selectors`)
-                        if (layout.isTV && playable && source != null) item("selectors") {
-                            Selectors(shown, sources, source, audioIndex, subtitleIndex, store, Modifier.padding(start = layout.pad, end = layout.pad, top = 16.dp, bottom = 8.dp))
-                        }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
                             val pick: (String) -> Unit = { id -> scope.launch { guarded { store.selectSeason(c, id) } } }
                             item("seasons") {
@@ -683,26 +680,21 @@ private fun DetailMoreButton(
     val seerrConnection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
     var open by remember { mutableStateOf(false) }
-    var sub by remember { mutableStateOf<MoreSub?>(null) }
+    val sub = remember { SubmenuState<MoreSub>() }
     var reporting by remember { mutableStateOf(false) }
     val playable = shown.isMovie || shown.isEpisode
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
-    val parts = store.parts
     // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
-    val canRestart = playable && (shown.resumeSeconds != null || (parts?.resumeIndex ?: 0) > 0)
+    val canRestart = playable && (shown.resumeSeconds != null || (store.parts?.resumeIndex ?: 0) > 0)
     val selectors = playable && store.detailsReady && source != null
-    // Fassung, Ton und Untertitel gehoeren zum ersten Teil; ist ein spaeterer gewaehlt, waehlt der Player dort nach den Einstellungen
-    val firstPart = store.partIndex == 0
     val canReport = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED && (shown.isMovie || shown.isSeries || shown.isEpisode) &&
         dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
     val favorite = shown.userData?.isFavorite == true
-    val audios = source?.audios.orEmpty()
-    val subs = source?.subtitles.orEmpty()
     fun close() { open = false }
     Box(modifier) {
-        TonalIconButton(JcIcons.More, stringResource(R.string.more), { sub = null; open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
-        AppMenu(open, ::close, title = shown.name, modifier = Modifier.animateContentSize(if (LocalMotionReduced.current) snap() else Motion.move())) {
-            when (sub) {
+        TonalIconButton(JcIcons.More, stringResource(R.string.more), { sub.reset(); open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
+        AppMenu(open, ::close, title = shown.name, modifier = Modifier.animateContentSize(if (LocalMotionReduced.current) snap() else Motion.move()), submenu = sub) {
+            when (val at = sub.sub) {
                 null -> {
                     if (canRestart || trailer != null) {
                         if (canRestart) AppMenuItem(stringResource(R.string.start_over), { close(); play(playRequest(shown, shown, store, audioIndex, subtitleIndex, fromStart = true)) }, JcIcons.Refresh)
@@ -714,15 +706,7 @@ private fun DetailMoreButton(
                         AppMenuDivider()
                     }
                     if (selectors && source != null) {
-                        // Film aus mehreren Dateien: welcher Teil "Abspielen" startet ("1 von 2", Apple-App 109.7)
-                        if (parts != null) AppMenuItem(stringResource(R.string.part), { sub = MoreSub.PART }, JcIcons.Parts, detail = stringResource(R.string.n_of_m, store.partIndex + 1, parts.count), next = true)
-                        if (firstPart) {
-                            if (sources.size > 1) AppMenuItem("Version", { sub = MoreSub.VERSION }, JcIcons.Layers, detail = source.name ?: "Version", next = true)
-                            if (audios.isNotEmpty()) AppMenuItem(stringResource(R.string.audio), { sub = MoreSub.AUDIO }, JcIcons.Audio, next = true,
-                                detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.audio), audios) } ?: stringResource(R.string.automatic))
-                            AppMenuItem(stringResource(R.string.subtitles), { sub = MoreSub.SUBTITLES }, JcIcons.Subtitles, next = true,
-                                detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.subtitles), subs) } ?: stringResource(R.string.off))
-                        }
+                        SelectorEntries(store, sources, source, audioIndex, subtitleIndex, sub)
                         AppMenuDivider()
                     }
                     AppMenuItem(if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), {
@@ -732,35 +716,87 @@ private fun DetailMoreButton(
                     }, if (favorite) JcIcons.HeartFill else JcIcons.Heart)
                     if (canReport) AppMenuItem(stringResource(R.string.report_problem), { close(); reporting = true }, JcIcons.Warning)
                 }
-                MoreSub.PART -> {
-                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading(stringResource(R.string.part))
-                    parts?.parts?.indices?.forEach { i ->
-                        AppMenuItem(stringResource(R.string.part_n, i + 1), { close(); store.partChoice = i }, checked = i == store.partIndex, detail = parts.detail(i))
-                    }
-                }
-                MoreSub.VERSION -> {
-                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading("Version")
-                    sources.forEach { s ->
-                        AppMenuItem(s.name ?: "Version", { close(); store.sourceId = s.id; store.audioIndex = null; store.subtitleIndex = null }, checked = s.id == source?.id)
-                    }
-                }
-                MoreSub.AUDIO -> {
-                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading(stringResource(R.string.audio))
-                    audios.forEach { a -> AppMenuItem(TrackLabel.menuTitle(a, stringResource(R.string.audio), audios), { close(); store.audioIndex = a.index }, checked = a.index == audioIndex) }
-                }
-                MoreSub.SUBTITLES -> {
-                    AppMenuItem(stringResource(R.string.back), { sub = null }, JcIcons.ChevronLeft)
-                    AppMenuHeading(stringResource(R.string.subtitles))
-                    AppMenuItem(stringResource(R.string.off), { close(); store.subtitleIndex = -1 }, checked = subs.none { it.index == subtitleIndex })
-                    subs.forEach { s -> AppMenuItem(TrackLabel.menuTitle(s, stringResource(R.string.subtitles), subs), { close(); store.subtitleIndex = s.index }, checked = s.index == subtitleIndex) }
-                }
+                else -> SelectorSubmenu(at, store, sources, source, audioIndex, subtitleIndex, { sub.back() }, ::close)
             }
         }
     }
     if (reporting) ReportSheet(shown) { reporting = false }
+}
+
+/**
+ * Die Eintraege der Spurwahl im Menue "…": Teil (Film aus mehreren Dateien: welcher "Abspielen" startet, "1 von 2", Apple-App 109.7), Version, Ton und
+ * Untertitel, je mit dem gewaehlten Wert und als Untermenue. Fassung und Spuren gehoeren zum ersten Teil; ist ein spaeterer gewaehlt, waehlt der
+ * Player dort nach den Einstellungen. Zurueck aus einem Untermenue liegt der Fokus des Fernsehers wieder auf seinem Eintrag (`SubmenuState.from`).
+ */
+@Composable
+private fun SelectorEntries(store: DetailStore, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, sub: SubmenuState<MoreSub>) {
+    val parts = store.parts
+    val audios = source.audios
+    val subs = source.subtitles
+    if (parts != null) AppMenuItem(stringResource(R.string.part), { sub.open(MoreSub.PART) }, JcIcons.Parts,
+        detail = stringResource(R.string.n_of_m, store.partIndex + 1, parts.count), next = true, startFocus = sub.from == MoreSub.PART)
+    if (store.partIndex != 0) return
+    if (sources.size > 1) AppMenuItem("Version", { sub.open(MoreSub.VERSION) }, JcIcons.Layers, detail = source.name ?: "Version", next = true,
+        startFocus = sub.from == MoreSub.VERSION)
+    if (audios.isNotEmpty()) AppMenuItem(stringResource(R.string.audio), { sub.open(MoreSub.AUDIO) }, JcIcons.Audio, next = true, startFocus = sub.from == MoreSub.AUDIO,
+        detail = audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.audio), audios) } ?: stringResource(R.string.automatic))
+    AppMenuItem(stringResource(R.string.subtitles), { sub.open(MoreSub.SUBTITLES) }, JcIcons.Subtitles, next = true, startFocus = sub.from == MoreSub.SUBTITLES,
+        detail = subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.subtitles), subs) } ?: stringResource(R.string.off))
+}
+
+/** Ein Untermenue der Spurwahl: oben "Zurueck" ins Hauptmenue, die Ueberschrift, darunter die Werte mit Haken an der Wahl; eine Wahl schliesst das Menue. */
+@Composable
+private fun SelectorSubmenu(
+    which: MoreSub, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audioIndex: Int?, subtitleIndex: Int, back: () -> Unit, close: () -> Unit,
+) {
+    AppMenuItem(stringResource(R.string.back), back, JcIcons.ChevronLeft)
+    when (which) {
+        MoreSub.PART -> {
+            val parts = store.parts
+            AppMenuHeading(stringResource(R.string.part))
+            parts?.parts?.indices?.forEach { i ->
+                AppMenuItem(stringResource(R.string.part_n, i + 1), { close(); store.partChoice = i }, checked = i == store.partIndex, detail = parts.detail(i))
+            }
+        }
+        MoreSub.VERSION -> {
+            AppMenuHeading("Version")
+            sources.forEach { s ->
+                AppMenuItem(s.name ?: "Version", { close(); store.sourceId = s.id; store.audioIndex = null; store.subtitleIndex = null }, checked = s.id == source?.id)
+            }
+        }
+        MoreSub.AUDIO -> {
+            val audios = source?.audios.orEmpty()
+            AppMenuHeading(stringResource(R.string.audio))
+            audios.forEach { a -> AppMenuItem(TrackLabel.menuTitle(a, stringResource(R.string.audio), audios), { close(); store.audioIndex = a.index }, checked = a.index == audioIndex) }
+        }
+        MoreSub.SUBTITLES -> {
+            val subs = source?.subtitles.orEmpty()
+            AppMenuHeading(stringResource(R.string.subtitles))
+            AppMenuItem(stringResource(R.string.off), { close(); store.subtitleIndex = -1 }, checked = subs.none { it.index == subtitleIndex })
+            subs.forEach { s -> AppMenuItem(TrackLabel.menuTitle(s, stringResource(R.string.subtitles), subs), { close(); store.subtitleIndex = s.index }, checked = s.index == subtitleIndex) }
+        }
+    }
+}
+
+/**
+ * Fernseher: "…" als letzter runder Knopf neben "Abspielen" (Apple TV 145.23): Teil, Version, Ton und Untertitel als Untermenues in der Glaskarte am
+ * Knopf, je mit dem gewaehlten Wert (bis 1.2.104 eine Reihe von Feldern unter dem Bild). "Zurueck" der Fernbedienung schliesst im Untermenue nur
+ * dieses; eine Wahl schliesst die Karte, der Fokus steht wieder auf "…".
+ */
+@Composable
+private fun TvMoreButton(shown: BaseItem, store: DetailStore, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val sub = remember { SubmenuState<MoreSub>() }
+    fun close() { open = false }
+    Box {
+        TonalIconButton(JcIcons.More, stringResource(R.string.more), { sub.reset(); open = true }, modifier)
+        AppMenu(open, ::close, title = shown.name, submenu = sub) {
+            when (val at = sub.sub) {
+                null -> SelectorEntries(store, sources, source, audioIndex, subtitleIndex, sub)
+                else -> SelectorSubmenu(at, store, sources, source, audioIndex, subtitleIndex, { sub.back() }, ::close)
+            }
+        }
+    }
 }
 
 /** Ein runder Knopf neben "Abspielen" auf dem Fernseher. */
@@ -768,15 +804,17 @@ private class TvAction(val icon: androidx.compose.ui.graphics.vector.ImageVector
 
 /**
  * Fernseher (Apple TV `actions`, Plan-Apple-B118 TV2b): "Abspielen" bzw. "Fortsetzen ab …" immer weiss, daneben runde Knoepfe fuer Von vorn (mit einer
- * Stelle zum Fortsetzen), Trailer, Favorit, Gesehen und Problem melden (Seerr); jede Aktion ein eigener Knopf, kein Menue "Mehr" (bis 1.2.75: Gesehen,
- * Favorit, Trailer, Melden und "Mehr" mit denselben Aktionen und "Zur Serie", die jetzt das Logo der Serie ist). Den Stand zeigt das Symbol (gefuellt:
- * Favorit, gesehen) wie bei Apple, nicht eine Akzentflaeche. Nach links aus dem ersten und nach rechts aus dem letzten Knopf geht der Fokus nicht
- * weiter (er sprang sonst schraeg in die Abschnitte darunter). `play` bekommt den Fokus, wer von oben oder unten in den Bildkopf kommt (ohne
- * "Abspielen" der erste Knopf).
+ * Stelle zum Fortsetzen), Trailer, Favorit, Gesehen und Problem melden (Seerr); jede Aktion ein eigener Knopf (bis 1.2.75: Gesehen, Favorit, Trailer,
+ * Melden und "Mehr" mit denselben Aktionen und "Zur Serie", die jetzt das Logo der Serie ist). Am Ende "…" mit der Spurwahl als Untermenues
+ * (`TvMoreButton`, Apple TV 145.23), bei Filmen und Folgen, sobald die Dateien bekannt sind. Den Stand zeigt das Symbol (gefuellt: Favorit, gesehen)
+ * wie bei Apple, nicht eine Akzentflaeche. Nach links aus dem ersten und nach rechts aus dem letzten Knopf geht der Fokus nicht weiter (er sprang
+ * sonst schraeg in die Abschnitte darunter). `play` bekommt den Fokus, wer von oben oder unten in den Bildkopf kommt (ohne "Abspielen" der erste
+ * Knopf).
  */
 @Composable
 internal fun TvActions(
-    shown: BaseItem, target: BaseItem?, store: DetailStore, audioIndex: Int?, subtitleIndex: Int, onToggle: (DetailStore.Toggle) -> Unit, play: FocusRequester,
+    shown: BaseItem, target: BaseItem?, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audioIndex: Int?, subtitleIndex: Int,
+    onToggle: (DetailStore.Toggle) -> Unit, play: FocusRequester,
 ) {
     val model = LocalAppModel.current
     val playItem = LocalPlayItem.current
@@ -807,6 +845,7 @@ internal fun TvActions(
     }
     val hasPlay = hasTvPlay(shown)
     val playEnabled = hasPlay && target != null
+    val selectors = source.takeIf { playable && store.detailsReady }
     // Abstand 19 (Apple 38 pt): Platz fuer das Anheben mit dem Fokus, nichts beruehrt sich. Ohne "Abspielen" fuehrt `play` auf den ersten Knopf. Kein
     // Fokusgedaechtnis an den runden Knoepfen: keiner fuehrt auf eine andere Seite, und es naehme "Abspielen" den Fokus, der beim Laden zuerst auf
     // ihnen liegt (`FocusMemory.wantsPrimary`)
@@ -818,9 +857,10 @@ internal fun TvActions(
         actions.forEachIndexed { i, a ->
             TonalIconButton(a.icon, a.label, a.onClick, Modifier.then(if (i == 0 && !hasPlay) Modifier.focusRequester(play) else Modifier).focusProperties {
                 if (i == 0 && !playEnabled) left = FocusRequester.Cancel
-                if (i == actions.lastIndex) right = FocusRequester.Cancel
+                if (i == actions.lastIndex && selectors == null) right = FocusRequester.Cancel
             })
         }
+        if (selectors != null) TvMoreButton(shown, store, sources, selectors, audioIndex, subtitleIndex, Modifier.focusProperties { right = FocusRequester.Cancel })
     }
     if (reporting) ReportSheet(shown) { reporting = false }
 }
@@ -844,46 +884,6 @@ private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet) {
         dev.jellycloud.player.ui.seerr.ReportIssueSheet(item, done)
-    }
-}
-
-/**
- * Fernseher: Teil (Film aus mehreren Dateien), Fassung, Ton und Untertitel als Knoepfe nebeneinander mit der Tafel (auf Handy und Tablet im Menue "…").
- * Fassung und Spuren gehoeren zum ersten Teil; ist ein spaeterer gewaehlt, stehen sie nicht da.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun Selectors(item: BaseItem, sources: List<MediaSource>, source: MediaSource, audioIndex: Int?, subtitleIndex: Int, store: DetailStore, modifier: Modifier) {
-    val audios = source.audios
-    val subs = source.subtitles
-    val parts = store.parts
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (parts != null) Choice(stringResource(R.string.part), stringResource(R.string.n_of_m, store.partIndex + 1, parts.count), parts.parts.indices.map { "$it" to stringResource(R.string.part_n, it + 1) }, "${store.partIndex}") {
-            store.partChoice = it.toIntOrNull()
-        }
-        if (store.partIndex == 0) {
-            if (sources.size > 1) Choice("Version", source.name ?: "Version", sources.map { (it.id ?: "") to (it.name ?: "Version") }, source.id) {
-                store.sourceId = it; store.audioIndex = null; store.subtitleIndex = null
-            }
-            if (audios.isNotEmpty()) Choice(stringResource(R.string.audio), audios.firstOrNull { it.index == audioIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.audio), audios) } ?: stringResource(R.string.automatic),
-                audios.map { "${it.index}" to TrackLabel.menuTitle(it, stringResource(R.string.audio), audios) }, audioIndex?.toString()) { store.audioIndex = it.toIntOrNull() }
-            Choice(stringResource(R.string.subtitles), subs.firstOrNull { it.index == subtitleIndex }?.let { TrackLabel.fieldTitle(it, stringResource(R.string.subtitles), subs) } ?: stringResource(R.string.off),
-                listOf("-1" to stringResource(R.string.off)) + subs.map { "${it.index}" to TrackLabel.menuTitle(it, stringResource(R.string.subtitles), subs) }, subtitleIndex.toString()) {
-                store.subtitleIndex = it.toIntOrNull()
-            }
-        }
-    }
-}
-
-/** Ein Knopf der Spurwahl auf dem Fernseher: Beschriftung und Wert in einer Zeile; oeffnet die Glaskarte am Knopf mit Haken an der aktuellen Wahl. */
-@Composable
-private fun Choice(label: String, value: String, options: List<Pair<String, String>>, selected: String?, onPick: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        dev.jellycloud.player.design.TvChoiceButton(label, value, { open = true })
-        AppMenu(open, { open = false }, title = label) {
-            options.forEach { (key, title) -> AppMenuItem(title, { open = false; onPick(key) }, checked = key == selected) }
-        }
     }
 }
 

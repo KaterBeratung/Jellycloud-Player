@@ -216,6 +216,7 @@
     <string name="notifications_none">Keine Mitteilungen</string>
     <string name="notifications_off_note">Mitteilungen sind ausgeschaltet: die App fragt Seerr nicht nach Änderungen. Einschalten kannst du sie unter Einstellungen › Mitteilungen.</string>
     <string name="mark_all_read">Alle gelesen</string>
+    <string name="mark_all_as_read">Alle als gelesen markieren</string>
     <string name="remove_all">Alle entfernen</string>
     <string name="mark_read">Als gelesen markieren</string>
     <string name="mark_unread">Als ungelesen markieren</string>

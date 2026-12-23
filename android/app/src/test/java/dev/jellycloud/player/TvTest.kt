@@ -300,10 +300,11 @@ class TvTest {
 
     /**
      * Plan-Apple-B118 TV2b, Detailseite wie Apple TV: das Bild fuellt den Bildschirm, unten links Titel, Art und Genres mit der Freigabe als Marke,
-     * Slogan und Handlung, darunter die Knoepfe (Abspielen weiss mit dem Fokus, daneben runde Knoepfe, kein "Mehr"); unten rechts die Hauptrollen.
-     * Nach rechts durch die Knoepfe, am letzten bleibt der Fokus. Nach oben auf die Handlung (laenger als drei Zeilen), Auswaehlen klappt sie auf. Nach
-     * unten zu den Spuren: die Seite rollt; nach oben zurueck auf Abspielen, die Seite steht wieder oben. Zuerst eine Folge aus "Weiterschauen": ueber
-     * ihrem Namen die Serie als Weg zu ihr. Bilder tv-folge-bildkopf, tv-detail-bildkopf, tv-detail-handlung, tv-detail-spuren.
+     * Slogan und Handlung, darunter die Knoepfe (Abspielen weiss mit dem Fokus, daneben runde Knoepfe, am Ende "…" mit der Spurwahl, siehe
+     * `mehrMenueMitUntermenues`); unten rechts die Hauptrollen. Nach rechts durch die Knoepfe, am letzten bleibt der Fokus. Nach oben auf die Handlung
+     * (laenger als drei Zeilen), Auswaehlen klappt sie auf. Nach unten in den ersten Abschnitt unter dem Bild (seit 1.2.105 die Besetzung, vorher die
+     * Felder der Spurwahl): die Seite rollt; nach oben zurueck auf Abspielen, die Seite steht wieder oben. Zuerst eine Folge aus "Weiterschauen":
+     * ueber ihrem Namen die Serie als Weg zu ihr. Bilder tv-folge-bildkopf, tv-detail-bildkopf, tv-detail-handlung, tv-detail-abschnitt.
      */
     @Test fun detailseiteAlsBildkopf() {
         signIn()
@@ -349,7 +350,7 @@ class TvTest {
         assertTrue("Freigabe als Marke: '$text'", text.split(" | ").any { it in listOf("PG-13", "R", "FSK 12", "FSK 16") })
         assertTrue("Slogan: '$text'", text.contains("Some stories never end. Brightwater."))
         assertTrue("Hauptrollen: '$text'", text.contains("In den Hauptrollen Mara Ellison, Jonas Whitfield und Priya Nandakumar"))
-        assertTrue("Kein Menue Mehr", screen.onAllNodes(hasContentDescription("Mehr") and hasAnyAncestor(hasTestTag(head))).fetchSemanticsNodes().isEmpty())
+        assertTrue("Keine Felder der Spurwahl unter dem Bild", screen.onAllNodes(hasText("Untertitel", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty())
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-bildkopf.png")
         // Nach rechts durch die Knoepfe; am letzten bleibt der Fokus (er springt nicht schraeg in die Abschnitte darunter)
         val path = mutableListOf(focusedLabel())
@@ -371,13 +372,14 @@ class TvTest {
         settle(900)
         key(Key.DirectionDown)
         assertTrue("Wieder auf Abspielen: '${focusedLabel()}'", focusedLabel().contains("Abspielen"))
-        // Nach unten zu den Spuren: die Seite rollt hinauf; nach oben zurueck auf Abspielen (nicht auf den Knopf darueber), die Seite steht oben
+        // Nach unten in den Abschnitt unter dem Bild: die Seite rollt hinauf; nach oben zurueck auf Abspielen (nicht auf den Knopf darueber), die
+        // Seite steht oben
         key(Key.DirectionDown)
         settle(700)
         assertTrue("Nach unten aus dem Bildkopf: '${focusedLabel()}'", !focusIn(head) && focusedLabel().isNotEmpty())
         // Die Grenzen eines halb hinausgerollten Knotens sind auf den sichtbaren Teil beschnitten: oben bleibt 0, unten ruecken sie hinauf
         assertTrue("Die Seite rollt: ${bounds(head)}", bounds(head).bottom < height - 50 * d)
-        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-spuren.png")
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-abschnitt.png")
         key(Key.DirectionRight)
         key(Key.DirectionUp)
         settle(700)
@@ -402,8 +404,7 @@ class TvTest {
         screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
         waitText("Mara Ellison")
         screen.waitUntil(20_000) { focusedLabel().contains("Abspielen") }
-        // Nach unten bis in die Besetzung (ueber die Knoepfe der Spuren; dort die naechstgelegene Karte), nach links zur ersten. Nach unten
-        // bleibt der Fokus nicht in der Reihe haengen (Karten gleich hoch)
+        // Nach unten bis in die Besetzung, nach links zur ersten. Nach unten bleibt der Fokus nicht in der Reihe haengen (Karten gleich hoch)
         val path = mutableListOf(focusedLabel())
         val cast = listOf("Mara Ellison", "Jonas Whitfield", "Priya Nandakumar", "Tomas Berg", "Elise Fontaine", "Daniel Okafor")
         val inCast = { focusedLabel().let { l -> cast.any { l.contains(it) } } }
@@ -733,8 +734,9 @@ class TvTest {
 
     /**
      * Buchstabenfilter auf dem Fernseher (Plan-Apple-B115 N1): das Menue "Filter" ist eine Glaskarte am Knopf (bis 1.2.77 eine Tafel); nach "A–Z"
-     * wechseln die Zeilen, der Fokus geht auf die gewaehlte ("Alle"), nicht verloren. Ein Buchstabe filtert und schliesst die Karte; die Frage "Filter
-     * und Sortierung merken?" kommt auf dem Fernseher nie (dort nur der Schalter, wie auf dem Mac). Bildaufnahme tv-mediathek-az.png.
+     * wechseln die Zeilen, der Fokus geht auf die gewaehlte ("Alle"), nicht verloren; "Zurueck" der Fernbedienung fuehrt von dort ins Hauptmenue auf
+     * "A–Z" (Plan-Apple-B147 U7). Ein Buchstabe filtert und schliesst die Karte; die Frage "Filter und Sortierung merken?" kommt auf dem Fernseher nie
+     * (dort nur der Schalter, wie auf dem Mac). Bildaufnahme tv-mediathek-az.png.
      */
     @Test fun buchstabenInDerTafel() {
         signIn()
@@ -758,6 +760,16 @@ class TvTest {
         runCatching { screen.waitUntil(5_000) { panelFocus().startsWith("Alle") } }
             .onFailure { throw AssertionError("Fokus nach dem Wechsel ins Untermenue: '${panelFocus()}'", it) }
         captureScreenRoboImage("build/outputs/roborazzi/tv-mediathek-az.png")
+        // "Zurueck" der Fernbedienung schliesst nur das Untermenue (seit 1.2.105; vorher die ganze Karte): der Fokus steht wieder auf "A–Z", obwohl
+        // im Hauptmenue die Ansicht "Alle" den Haken traegt. Wieder hinein: der Fokus auf der gewaehlten Zeile
+        menuBack()
+        assertTrue("Karte bleibt offen", menuOpen())
+        runCatching { screen.waitUntil(5_000) { panelFocus().startsWith("A–Z") } }
+            .onFailure { throw AssertionError("Zurueck aus dem Untermenue: Fokus '${panelFocus()}' in ${menuRows()}", it) }
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(600)
+        runCatching { screen.waitUntil(5_000) { menuRows().firstOrNull() == "Zurück" && panelFocus().startsWith("Alle") } }
+            .onFailure { throw AssertionError("Wieder im Untermenue: Fokus '${panelFocus()}' in ${menuRows()}", it) }
         // Mit der Fernbedienung eine Zeile tiefer auf den ersten Buchstaben und auswaehlen
         screen.onNode(hasTestTag("tvMenu")).performKeyInput { pressKey(Key.DirectionDown) }
         settle(300)
@@ -903,6 +915,271 @@ class TvTest {
         waitText(" Titel")
         settle(600)
         assertTrue("Fokus wieder auf dem Umschalter: '${focusedLabel()}'", focusedLabel().contains(switcher) && focusIn("tvPageHeader"))
+    }
+
+    /** Seerr verbinden wie ein Nutzer mit dem Testkonto; die Frage nach den Mitteilungen des Systems beantwortet "Nicht jetzt". */
+    private fun connectSeerr() {
+        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
+        settle(800)
+        if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
+            screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick()
+            settle(800)
+        }
+        // Wie auf einem Fernseher: ohne Beruehrmodus (Robolectric beginnt jedes neue Fenster sonst darin, Android TV nie)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
+    private val inMenu = hasAnyAncestor(hasTestTag("tvMenu"))
+    private fun menuOpen(): Boolean = screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isNotEmpty()
+    /**
+     * Die Zeilen der offenen Menuekarte, von oben nach unten (Titel und Angabe einer Zeile mit Leerzeichen verbunden). Nach der Lage, nicht nach den
+     * sichtbaren Grenzen: eine lange Liste rollt in der Karte, und was gerade ausserhalb steht, hat keine sichtbare Flaeche.
+     */
+    private fun menuRows(): List<String> = screen.onAllNodes(hasClickAction() and inMenu).fetchSemanticsNodes().sortedBy { it.positionInRoot.y }.map { label(it) }
+    /** "Zurueck" der Fernbedienung in der offenen Menuekarte (eigenes Fenster mit eigenem Weg fuer Zurueck, nicht der der Aktivitaet). */
+    private fun menuBack() {
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog
+        screen.runOnUiThread { dialog.onBackPressedDispatcher.onBackPressed() }
+        settle(600)
+    }
+
+    /**
+     * Apple 147.26 (Plan-Apple-B147 U7): die Glasleiste der Kopfzeile mit nur einem Knopf ist ein Kreis (seitlich derselbe Rand wie oben und unten),
+     * mit mehreren breiter als hoch. Unter Filme drei Knoepfe; unter Anfragen ohne das Recht, alle zu sehen, nur "Anzeige". Bild
+     * tv-anfragen-kopf-ein-knopf.
+     */
+    @Test fun kopfleisteMitEinemKnopf() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=32") // nur "Anfragen stellen": keine Ansicht "Alle Anfragen", keine gemeldeten Probleme
+        try {
+            signIn()
+            connectSeerr()
+            key(Key.DirectionRight)
+            settle(500)
+            waitText(" Titel")
+            settle(800)
+            val header = hasAnyAncestor(hasTestTag("tvPageHeader"))
+            val many = bounds("tvHeaderButtons")
+            val buttons = screen.onAllNodes(hasClickAction() and header).fetchSemanticsNodes().size
+            assertTrue("Filme: mehrere Knoepfe ($buttons), die Leiste breiter als hoch: $many", buttons >= 2 && many.width > many.height * 1.8f)
+            repeat(2) { key(Key.DirectionRight) }
+            assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
+            settle(600)
+            waitText("Meine Anfragen · Offen")
+            settle(600)
+            val only = screen.onAllNodes(hasClickAction() and header).fetchSemanticsNodes()
+            assertEquals("Anfragen ohne Verwaltungsrecht: nur Anzeige", listOf("Anzeige"), only.map { label(it) })
+            val bar = bounds("tvHeaderButtons")
+            val button = only.single().boundsInRoot
+            assertEquals("Ein Knopf: die Leiste ist ein Kreis ($bar)", bar.height, bar.width, 1f)
+            assertEquals("Rand seitlich wie oben ($bar / $button)", button.top - bar.top, button.left - bar.left, 1f)
+            assertEquals("Rand rechts wie unten ($bar / $button)", bar.bottom - button.bottom, bar.right - button.right, 1f)
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-anfragen-kopf-ein-knopf.png")
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /**
+     * Apple TV 145.23 (Plan-Apple-B147 U7): "…" als letzter runder Knopf der Detailseite oeffnet eine Glaskarte mit "Ton" und "Untertitel" (dazu "Teil"
+     * und "Version", wenn es mehrere gibt) als Untermenues, je mit dem gewaehlten Wert; die Felder unter dem Bild gibt es nicht mehr. Im Untermenue
+     * liegt der Fokus auf der gewaehlten Zeile. "Zurueck" der Fernbedienung schliesst nur das Untermenue, der Fokus steht wieder auf seinem Eintrag;
+     * noch einmal schliesst die Karte. Eine Wahl schliesst die Karte, gilt (Haken beim naechsten Oeffnen) und der Fokus steht wieder auf "…". Bilder
+     * tv-detail-mehr-knopf, tv-detail-mehr, tv-detail-mehr-untertitel.
+     */
+    @Test fun mehrMenueMitUntermenues() {
+        signIn()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val head = "tvDetailHead"
+        key(Key.DirectionRight)
+        waitText(" Titel")
+        screen.onNode(hasText("Brightwater") and hasClickAction()).performClick()
+        screen.waitUntil(20_000) { focusedLabel().contains("Abspielen") }
+        val more = hasContentDescription("Mehr") and hasClickAction() and hasAnyAncestor(hasTestTag(head))
+        runCatching { screen.waitUntil(10_000) { screen.onAllNodes(more).fetchSemanticsNodes().isNotEmpty() } }
+            .onFailure { throw AssertionError("Knopf … im Bildkopf: '${texts(head)}'", it) }
+        settle(1000)
+        assertTrue("Keine Felder der Spurwahl unter dem Bild", screen.onAllNodes(hasText("Untertitel", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        // "…" ist der letzte Knopf; weiter nach rechts bleibt der Fokus dort
+        val path = mutableListOf(focusedLabel())
+        repeat(8) { key(Key.DirectionRight); path += focusedLabel() }
+        assertTrue("… am Ende der Knoepfe: $path", path.last() == "Mehr" && path[path.size - 2] == "Mehr" && focusIn(head))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-detail-mehr-knopf.png")
+
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { menuOpen() && panelFocus().isNotEmpty() }
+        val main = menuRows()
+        assertTrue("Ton und Untertitel als Eintraege mit Wert: $main", main.any { it.startsWith("Ton ") } && main.any { it.startsWith("Untertitel ") })
+        assertTrue("Nur die Spurwahl, die uebrigen Aktionen bleiben Knoepfe: $main", main.none { it.contains("Favorit") || it.contains("Trailer") || it.contains("Von vorn") })
+        assertEquals("Fokus auf dem ersten Eintrag", main.first(), panelFocus())
+        settle(400)
+        captureScreenRoboImage("build/outputs/roborazzi/tv-detail-mehr.png")
+
+        // Untermenue "Untertitel": Zurueck, Ueberschrift, die Werte; der Fokus auf dem gewaehlten
+        repeat(4) { if (!panelFocus().startsWith("Untertitel")) dialogKey(Key.DirectionDown, "tvMenu") }
+        assertTrue("Fokus auf Untertitel: '${panelFocus()}'", panelFocus().startsWith("Untertitel"))
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(600)
+        runCatching { screen.waitUntil(5_000) { menuRows().contains("Aus") && panelFocus().isNotEmpty() && !panelFocus().startsWith("Untertitel") } }
+            .onFailure { throw AssertionError("Untermenue Untertitel: ${menuRows()}, Fokus '${panelFocus()}'", it) }
+        val before = panelFocus()
+        assertEquals("Oben fuehrt Zurueck ins Hauptmenue: ${menuRows()}", "Zurück", menuRows().first())
+        assertTrue("Fokus auf der gewaehlten Zeile, nicht auf Zurueck: '$before'", before != "Zurück")
+        settle(400)
+        captureScreenRoboImage("build/outputs/roborazzi/tv-detail-mehr-untertitel.png")
+
+        // "Zurueck" der Fernbedienung: eine Ebene; die Karte bleibt offen, der Fokus steht wieder auf "Untertitel"
+        menuBack()
+        assertTrue("Karte bleibt offen", menuOpen())
+        runCatching { screen.waitUntil(5_000) { panelFocus().startsWith("Untertitel") } }
+            .onFailure { throw AssertionError("Zurueck aus dem Untermenue: ${menuRows()}, Fokus '${panelFocus()}'", it) }
+        assertEquals("Wieder das Hauptmenue", main, menuRows())
+
+        // Wieder hinein und eine andere Zeile waehlen: die Karte schliesst, der Fokus steht wieder auf "…"
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(600)
+        screen.waitUntil(5_000) { panelFocus() == before }
+        dialogKey(Key.DirectionDown, "tvMenu")
+        if (panelFocus() == before) dialogKey(Key.DirectionUp, "tvMenu")
+        val picked = panelFocus()
+        assertTrue("Eine andere Zeile: '$picked' statt '$before'", picked != before && picked != "Zurück" && picked.isNotEmpty())
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(800)
+        screen.waitUntil(5_000) { !menuOpen() }
+        assertEquals("Fokus wieder auf …", "Mehr", focusedLabel())
+
+        // Die Wahl gilt: im Untermenue traegt sie den Haken, dort beginnt der Fokus. Zurueck zweimal: erst das Untermenue, dann die Karte
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { menuOpen() && panelFocus().isNotEmpty() }
+        repeat(4) { if (!panelFocus().startsWith("Untertitel")) dialogKey(Key.DirectionDown, "tvMenu") }
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(600)
+        runCatching { screen.waitUntil(5_000) { panelFocus() == picked } }
+            .onFailure { throw AssertionError("Die Wahl '$picked' gilt: Fokus '${panelFocus()}' in ${menuRows()}", it) }
+        menuBack()
+        assertTrue("Erst das Untermenue", menuOpen())
+        screen.waitUntil(5_000) { panelFocus().startsWith("Untertitel") }
+        menuBack()
+        screen.waitUntil(5_000) { !menuOpen() }
+        assertEquals("Fokus wieder auf …", "Mehr", focusedLabel())
+    }
+
+    /**
+     * Mitteilungen auf dem Fernseher (Apple TV `NotificationsView.page`, B145-I; Plan-Apple-B147 U7): Seite im Aufbau der Einstellungen ohne Knopf im
+     * Kopf; oben die Zeilen "Alle als gelesen markieren" und "Alle entfernen", darunter je Mitteilung eine Zeile ueber die Breite. Der Fokus beginnt auf
+     * der ersten Mitteilung. Langes Druecken zeigt das Menue an der Zeile; "Entfernen" nimmt sie fort, der Fokus geht auf die nachgerueckte. Auswaehlen
+     * oeffnet den Titel, zurueck liegt der Fokus wieder auf der Mitteilung. Nach "Alle als gelesen markieren" geht die Zeile, der Fokus steht auf "Alle
+     * entfernen"; das leert die Seite, der Fokus steht dann auf dem gewaehlten Reiter der oberen Leiste (beim zweiten Mal geoeffnet aus "Filme": ein
+     * Fokus auf "Start" wechselte den Reiter). Bilder tv-mitteilungen-leer, tv-mitteilungen, tv-mitteilungen-menue.
+     */
+    @Test fun mitteilungenAufDemFernseher() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/requests?count=3&open=3") // drei Filme (TMDB 90001 bis 90003), von demo, warten
+        signIn()
+        connectSeerr()
+        val lists = { Regex("\"listRequests\":(\\d+)").find(log())?.groupValues?.get(1)?.toInt() ?: 0 }
+        val note = hasText("Anfrage genehmigt", substring = true) and hasClickAction()
+        val notes = { screen.onAllNodes(note).fetchSemanticsNodes().sortedBy { it.boundsInRoot.top } }
+        // Ueber die Profilkarte; jedes Oeffnen gleicht ausdruecklich mit Seerr ab
+        val open = {
+            val before = lists()
+            screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+            settle(800)
+            screen.waitUntil(5_000) { menuOpen() }
+            screen.onNode(hasText("Mitteilungen") and hasClickAction() and inMenu).performSemanticsAction(SemanticsActions.OnClick)
+            settle(800)
+            waitPumped { lists() > before }
+            settle(800)
+        }
+        // Erster Abgleich: still, nichts aus der Vergangenheit
+        open()
+        waitText("Keine Mitteilungen")
+        assertTrue("Titel der Seite", screen.onAllNodes(hasText("Mitteilungen")).fetchSemanticsNodes().isNotEmpty())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-mitteilungen-leer.png")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+
+        // Seerr genehmigt die drei Anfragen: drei Mitteilungen, neueste zuerst
+        (1..3).forEach { debug("/__debug/request?id=$it&status=2") }
+        // Diesmal aus einem anderen Reiter als dem ersten: am Ende muss der Fokus auf ihm stehen, nicht auf "Start"
+        // (Zurueck fuehrt aus dem Inhalt in die Leiste, von dort nach rechts)
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        runCatching { screen.waitUntil(5_000) { settle(100); focusedLabel().startsWith("Start") } }
+            .onFailure { throw AssertionError("Zurueck fuehrt in die Leiste: '${focusedLabel()}'", it) }
+        key(Key.DirectionRight)
+        runCatching { screen.waitUntil(5_000) { settle(100); selected("Filme") } }
+            .onFailure { throw AssertionError("Reiter Filme: Fokus '${focusedLabel()}'", it) }
+        settle(800)
+        open()
+        runCatching { waitPumped { notes().size == 3 } }.onFailure { throw AssertionError("Drei Mitteilungen: ${notes().map { label(it) }}", it) }
+        settle(800)
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val first = notes().first()
+        runCatching { screen.waitUntil(5_000) { focusedLabel() == label(first) } }
+            .onFailure { throw AssertionError("Fokus beginnt auf der ersten Mitteilung '${label(first)}': '${focusedLabel()}'", it) }
+        assertTrue("Ungelesen mit Punkt: '${label(first)}'", label(first).startsWith("Ungelesen"))
+        assertTrue("Zeile ueber die Breite: ${first.boundsInRoot} / $width", first.boundsInRoot.width > width * 0.8f)
+        assertTrue("Kein Knopf Mehr im Kopf", screen.onAllNodes(hasContentDescription("Mehr") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        val markAll = hasText("Alle als gelesen markieren") and hasClickAction()
+        val removeAll = hasText("Alle entfernen") and hasClickAction()
+        val bulk = listOf(markAll, removeAll).map { screen.onNode(it).fetchSemanticsNode().boundsInRoot }
+        assertTrue("Die Aktionen stehen als Zeilen ueber den Mitteilungen: $bulk / ${first.boundsInRoot}",
+            bulk[0].bottom <= bulk[1].top && bulk[1].bottom <= first.boundsInRoot.top)
+        settle(400)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-mitteilungen.png")
+
+        // Langes Druecken: Menue an der Zeile; "Entfernen" nimmt die Mitteilung fort, der Fokus geht auf die nachgerueckte
+        val second = label(notes()[1])
+        screen.onNode(isFocused()).performSemanticsAction(SemanticsActions.OnLongClick)
+        settle(800)
+        screen.waitUntil(5_000) { menuOpen() && panelFocus().isNotEmpty() }
+        assertEquals("Aktionen der Mitteilung", listOf("Als gelesen markieren", "Entfernen"), menuRows())
+        settle(400)
+        captureScreenRoboImage("build/outputs/roborazzi/tv-mitteilungen-menue.png")
+        screen.onNode(hasText("Entfernen") and hasClickAction() and inMenu).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        screen.waitUntil(5_000) { !menuOpen() && notes().size == 2 }
+        runCatching { screen.waitUntil(5_000) { settle(100); focusedLabel() == second } }
+            .onFailure { throw AssertionError("Fokus auf der nachgerueckten Mitteilung '$second': '${focusedLabel()}'", it) }
+
+        // Auswaehlen oeffnet den Titel (bei Seerr) und merkt die Mitteilung als gelesen; zurueck liegt der Fokus wieder auf ihr
+        val tmdb = Regex("Anfrage (9000\\d)").find(second)?.groupValues?.get(1).orEmpty()
+        key(Key.DirectionCenter)
+        waitText("Anfrage $tmdb")
+        waitPumped { screen.onAllNodes(note).fetchSemanticsNodes().isEmpty() }
+        settle(1000)
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        runCatching { screen.waitUntil(10_000) { settle(100); focusedLabel().contains("Anfrage $tmdb") && focusedLabel().contains("Anfrage genehmigt") } }
+            .onFailure { throw AssertionError("Zurueck auf der Mitteilung zu $tmdb: '${focusedLabel()}'", it) }
+        assertTrue("Gelesen, ohne Punkt: '${focusedLabel()}'", !focusedLabel().startsWith("Ungelesen"))
+
+        // Nach oben zu den Aktionen. "Alle als gelesen markieren" geht danach, der Fokus steht auf "Alle entfernen"
+        key(Key.DirectionUp)
+        assertEquals("Alle entfernen", focusedLabel())
+        key(Key.DirectionUp)
+        assertEquals("Alle als gelesen markieren", focusedLabel())
+        key(Key.DirectionCenter)
+        screen.waitUntil(5_000) { screen.onAllNodes(markAll).fetchSemanticsNodes().isEmpty() }
+        assertEquals(0, model().notifications.state.value.notice)
+        runCatching { screen.waitUntil(5_000) { settle(100); focusedLabel() == "Alle entfernen" } }
+            .onFailure { throw AssertionError("Fokus auf Alle entfernen: '${focusedLabel()}'", it) }
+        key(Key.DirectionCenter)
+        waitText("Keine Mitteilungen")
+        assertTrue(model().notifications.state.value.items.isEmpty())
+        // Die leere Seite hat nichts, was den Fokus nimmt: er steht in der oberen Leiste (nicht nirgends); Zurueck schliesst die Seite
+        runCatching { screen.waitUntil(5_000) { settle(100); focusInBar() } }
+            .onFailure { throw AssertionError("Fokus in der Leiste, wenn die Seite leer ist: '${focusedLabel()}'", it) }
+        // Auf dem gewaehlten Reiter: laege er auf einem anderen, wechselte die Leiste nach kurzer Ruhe dorthin und die Seite waere fort
+        settle(1200)
+        assertTrue("Fokus auf dem gewaehlten Reiter: '${focusedLabel()}'", focusedLabel().contains("Filme"))
+        assertTrue("Der Reiter bleibt", selected("Filme"))
+        assertTrue("Die leere Seite bleibt stehen", screen.onAllNodes(hasText("Keine Mitteilungen")).fetchSemanticsNodes().isNotEmpty())
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+        assertTrue("Zurueck schliesst die leere Seite", screen.onAllNodes(hasText("Keine Mitteilungen")).fetchSemanticsNodes().isEmpty())
     }
 
     private val http = OkHttpClient()

@@ -110,6 +110,21 @@ fun Modifier.focusMemorySlot(key: String): Modifier = composed {
     }
 }
 
+/**
+ * Fernseher: eine Zeile einer Liste mit Gedaechtnis, die keine Karte ist (Mitteilungen; `key` wie in `ids`, `index` ihr Platz). Wie `cardFocusSlot`,
+ * dazu merkt sich die Seite, dass der Fokus in dieser Liste lag (bei Karten tut das `cardClick`): kehrt man auf die Seite zurueck, liegt er wieder
+ * auf der Zeile bzw. auf der an ihrem Platz (`FocusMemory.restore`).
+ */
+fun Modifier.rowFocusSlot(list: CardFocusList?, key: String, index: Int): Modifier = if (list == null) this else composed {
+    val memory = LocalFocusMemory.current
+    cardFocusSlot(list, key, index).onFocusChanged {
+        if (it.isFocused && memory != null) {
+            memory.focused = key
+            memory.wantsPrimary = false
+        }
+    }
+}
+
 /** Eine Karte der Liste (`key` wie in `ids`, `index` ihr Platz): meldet ihren Fokus der Liste und der Seite und nimmt ihn auf Bitte der Liste. */
 fun Modifier.cardFocusSlot(list: CardFocusList?, key: Any, index: Int): Modifier = if (list == null) this else composed {
     val requester = remember { FocusRequester() }

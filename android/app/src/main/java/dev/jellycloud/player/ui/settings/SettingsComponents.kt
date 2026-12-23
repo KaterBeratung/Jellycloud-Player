@@ -61,6 +61,7 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.design.TvChevron
 import dev.jellycloud.player.design.TvInk
 import dev.jellycloud.player.design.pressFeedback
 import androidx.compose.animation.animateContentSize

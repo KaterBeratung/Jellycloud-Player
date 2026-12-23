@@ -210,6 +210,7 @@
     <string name="notifications_none">No notifications</string>
     <string name="notifications_off_note">Notifications are turned off, so the app doesn’t check Seerr for changes. You can turn them on in Settings › Notifications.</string>
     <string name="mark_all_read">Mark all as read</string>
+    <string name="mark_all_as_read">Mark all as read</string>
     <string name="remove_all">Remove all</string>
     <string name="mark_read">Mark as read</string>
     <string name="mark_unread">Mark as unread</string>

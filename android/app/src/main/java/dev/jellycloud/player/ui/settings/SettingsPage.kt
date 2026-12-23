@@ -120,7 +120,8 @@ fun RowDivider() {
 
 /**
  * Eine Zeile der Einstellungen: Symbol oder Bild vorn, Titel und Untertitel; `danger` (Abmelden) in Rot. `aside`: was auf der ersten Seite des
- * Fernsehers links steht, solange die Zeile den Fokus hat (Konto).
+ * Fernsehers links steht, solange die Zeile den Fokus hat (Konto). `modifier` steht vor dem Knopf der Zeile (ihr Platz im Fokus-Gedaechtnis einer
+ * Liste).
  */
 @Composable
 fun SettingsRow(
@@ -133,12 +134,13 @@ fun SettingsRow(
     /** Die Unterzeile nennt eine Adresse: eine Zeile, zu lang in der Mitte gekuerzt (`RowText`). */
     subtitleMiddle: Boolean = false,
     aside: SettingsAside? = null,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)?,
 ) {
     val theme = LocalTheme.current
     val error = MaterialTheme.colorScheme.error
     // Ohne Aktion eine Angabe: auf dem Fernseher nimmt sie trotzdem den Fokus (Apple `SettingsInfoRow`)
-    SettingsLine(if (onClick != null) Modifier.rowClick(onClick = onClick) else Modifier, twoLine = subtitle != null, aside = aside, info = onClick == null) {
+    SettingsLine(if (onClick != null) modifier.rowClick(onClick = onClick) else modifier, twoLine = subtitle != null, aside = aside, info = onClick == null) {
         val ink = LocalRowInk.current
         // Rot auf der hellen Flaeche des Fokus dunkler (Apple 0xc0172f), sonst zu blass
         val color = if (!danger) null else if (ink != null) TvDangerFocused else error

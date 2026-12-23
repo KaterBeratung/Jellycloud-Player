@@ -14,16 +14,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -161,13 +162,9 @@ private val RowsWidth = 416.dp
  */
 @Composable
 internal fun TvSettingsFrame(title: String, aside: SettingsAside?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val theme = LocalTheme.current
     val layout = LocalLayout.current
     Column(modifier.fillMaxSize().padding(horizontal = layout.pad)) {
-        Text(title, style = TitleStyle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            textAlign = if (aside != null) TextAlign.Center else TextAlign.Start,
-            // Oben Platz fuer die Leiste wie jede Seite (erscheint sie, liegt sie ueber keinem Titel); Abstand zu den Zeilen Apple 45 pt
-            modifier = Modifier.fillMaxWidth().padding(top = LocalChromeInsets.current.top, bottom = 22.dp).semantics { heading() })
+        TvSettingsTitle(title, centered = aside != null)
         if (aside == null) {
             TvRows(Modifier.fillMaxWidth(), content)
             return@Column
@@ -179,23 +176,50 @@ internal fun TvSettingsFrame(title: String, aside: SettingsAside?, modifier: Mod
     }
 }
 
+/** Titel einer Seite im Aufbau der Einstellungen (46 pt fett): mit Symbol links mittig, sonst links. */
+@Composable
+internal fun TvSettingsTitle(title: String, modifier: Modifier = Modifier, centered: Boolean = false) {
+    Text(title, style = TitleStyle, color = LocalTheme.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+        // Oben Platz fuer die Leiste wie jede Seite (erscheint sie, liegt sie ueber keinem Titel); Abstand zu den Zeilen Apple 45 pt
+        modifier = modifier.fillMaxWidth().padding(top = LocalChromeInsets.current.top, bottom = 22.dp).semantics { heading() })
+}
+
+/** Seitlich und oben Platz fuer die Zeile mit dem Fokus (groesser, mit Schatten); unten dazu der Auslauf der Seite. */
+private val RowsInset = 8.dp
+private val RowsTop = 10.dp
+private val RowsEnd = 46.dp
+
+/** Rollende Zeilen enden oben weich (Apple `fadesAtTopEdge`). */
+private fun Modifier.topEdgeFade(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fade = 10.dp.toPx()
+        drawRect(Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black), blendMode = BlendMode.DstIn)
+    }
+
 /** Die Zeilen: rollen, oben weich auslaufend; seitlich und unten Platz fuer die Zeile mit dem Fokus (groesser, mit Schatten). */
 @Composable
 private fun TvRows(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxHeight()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val fade = 10.dp.toPx()
-                drawRect(Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black), blendMode = BlendMode.DstIn)
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+        modifier.fillMaxHeight().topEdgeFade().verticalScroll(rememberScrollState())
+            .padding(start = RowsInset, end = RowsInset, top = RowsTop, bottom = RowsEnd),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        content()
-        Spacer(Modifier.height(24.dp))
+        content = content,
+    )
+}
+
+/**
+ * Seite im Aufbau der Einstellungen ohne Symbol links, deren Zeilen eine lange Liste sind (Mitteilungen, bis zu 100 mit Plakat): gebaut wird nur, was
+ * im Bild steht. Titel, Raender und der weiche obere Rand wie `TvSettingsFrame`; zwischen den Zeilen 8 wie in einem Abschnitt (`RowDivider`).
+ * `modifier` gilt der Liste (ihr Fokus-Gedaechtnis).
+ */
+@Composable
+internal fun TvSettingsList(title: String, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = LocalLayout.current.pad)) {
+        TvSettingsTitle(title)
+        LazyColumn(modifier.fillMaxSize().topEdgeFade(), contentPadding = PaddingValues(start = RowsInset, end = RowsInset, top = RowsTop, bottom = RowsEnd),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -235,12 +259,6 @@ private fun AsideColumn(aside: SettingsAside, compact: Boolean) {
         // Ohne Erklaerung ein Leerzeichen: die Flaeche springt nicht, wenn eine kommt
         Text(aside.text ?: " ", style = if (compact) AsideCompactText else AsideText, color = theme.muted, modifier = Modifier.widthIn(max = 340.dp))
     }
-}
-
-/** Fuehrt auf eine weitere Seite (Rubrik, Auswahl): leicht gedaempfter Pfeil am Ende der Zeile (Apple `chevron.right`, 45 %). */
-@Composable
-internal fun TvChevron(ink: Color) {
-    Icon(JcIcons.ChevronRight, null, tint = ink.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
 }
 
 /**

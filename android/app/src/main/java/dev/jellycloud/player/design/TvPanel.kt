@@ -106,25 +106,34 @@ private val RowText = TextStyle(fontSize = JcType.tvPoints(29f), fontWeight = Fo
 private val RowDetail = TextStyle(fontSize = JcType.tvPoints(22f))
 private val MenuTitle = TextStyle(fontSize = JcType.tvPoints(24f), fontWeight = FontWeight.SemiBold)
 
-/** Welche Zeile der Tafel beim Oeffnen den Fokus bekommt: die erste, eine gewaehlte geht vor. */
+/**
+ * Welche Zeile der Tafel den Fokus bekommt, wenn ihre Zeilen erscheinen: die erste; eine gewaehlte geht vor (`CHECKED`), die, zu der man aus ihrem
+ * Untermenue zurueckkehrt, vor beiden (`RETURN`: im Hauptmenue traegt oft eine andere Zeile den Haken).
+ */
 internal class PanelFocus {
     val requester = FocusRequester()
     var owner by mutableStateOf<Any?>(null)
         private set
-    private var preferred = false
+    private var rank = PLAIN
 
-    fun offer(token: Any, prefer: Boolean) {
-        if (owner == null || (prefer && !preferred)) {
+    fun offer(token: Any, rank: Int) {
+        if (owner == null || rank > this.rank) {
             owner = token
-            preferred = prefer
+            this.rank = rank
         }
     }
 
     fun release(token: Any) {
         if (owner === token) {
             owner = null
-            preferred = false
+            rank = PLAIN
         }
+    }
+
+    companion object {
+        const val PLAIN = 0
+        const val CHECKED = 1
+        const val RETURN = 2
     }
 }
 
@@ -178,11 +187,14 @@ private fun TakesFocus(focus: PanelFocus, focusInside: () -> Boolean) {
 /**
  * Ein Menue auf dem Fernseher: Glaskarte am Knopf (`anchor`, Grenzen auf dem Bildschirm; ohne in der Mitte), `title` klein oben, darunter die Zeilen
  * (`TvPanelItem`, ueber `AppMenuItem`). Die Seite dahinter dunkelt sich ab (Apple 40 % Schwarz), die Karte waechst aus der Ecke am Knopf (bei
- * zurueckgenommener Bewegung blendet sie nur ein). Passt sie nicht ins Bild, rollt sie in sich (`TvMenuRule.room`).
+ * zurueckgenommener Bewegung blendet sie nur ein). Passt sie nicht ins Bild, rollt sie in sich (`TvMenuRule.room`). `onBack`: "Zurueck" der
+ * Fernbedienung in einem Untermenue; wahr, wenn es damit ins Hauptmenue ging (die Karte bleibt offen).
  */
 @Composable
-internal fun TvMenuCard(title: String?, anchor: TvMenuRule.Bounds?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    TvDimmedWindow(onDismiss) { backdrop ->
+internal fun TvMenuCard(
+    title: String?, anchor: TvMenuRule.Bounds?, onDismiss: () -> Unit, onBack: () -> Boolean = { false }, content: @Composable ColumnScope.() -> Unit,
+) {
+    TvDimmedWindow(onDismiss, onBack) { backdrop ->
         val theme = LocalTheme.current
         val reduced = LocalMotionReduced.current
         val focus = remember { PanelFocus() }
@@ -240,17 +252,20 @@ internal fun TvMenuCard(title: String?, anchor: TvMenuRule.Bounds?, onDismiss: (
 
 /**
  * Eigenes Fenster ueber der Seite (Menuekarte, Dialogkarte): die Seite dahinter dunkelt sich weich ab (Apple 40 % Schwarz; das Fenster selbst dunkelt
- * nicht ab, das ginge sofort und ohne Uebergang), Tippen daneben schliesst (Beruehrung, Maus), Zurueck ebenso. `content` bekommt den Modifier fuer
- * die Flaeche ueber den ganzen Bildschirm. Das Fokusgedaechtnis der Seite gilt darin nicht: ein Hauptknopf im Fenster ist nicht der der Seite.
+ * nicht ab, das ginge sofort und ohne Uebergang), Tippen daneben schliesst (Beruehrung, Maus), Zurueck ebenso, ausser `onBack` nimmt es an (eine
+ * Ebene im Fenster zurueck). `content` bekommt den Modifier fuer die Flaeche ueber den ganzen Bildschirm. Das Fokusgedaechtnis der Seite gilt darin
+ * nicht: ein Hauptknopf im Fenster ist nicht der der Seite.
  */
 @Composable
-private fun TvDimmedWindow(onDismiss: () -> Unit, content: @Composable (backdrop: Modifier) -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+private fun TvDimmedWindow(onDismiss: () -> Unit, onBack: () -> Boolean = { false }, content: @Composable (backdrop: Modifier) -> Unit) {
+    val back by rememberUpdatedState(onBack)
+    val dismiss by rememberUpdatedState(onDismiss)
+    // Die Flaeche fuellt das ganze Fenster: `onDismissRequest` kommt nur von "Zurueck", der Tipp daneben von der Flaeche selbst
+    Dialog(onDismissRequest = { if (!back()) dismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
         val dim = remember { Animatable(0f) }
         LaunchedEffect(Unit) { dim.animateTo(0.4f, Motion.move()) }
-        val dismiss by rememberUpdatedState(onDismiss)
         CompositionLocalProvider(LocalFocusMemory provides null) {
             content(Modifier.fillMaxSize()
                 .drawBehind { drawRect(Color.Black.copy(alpha = dim.value)) }
@@ -348,7 +363,8 @@ fun TvPanelInfo(text: String, value: String?, modifier: Modifier = Modifier) {
 /**
  * Zeile eines Menues oder einer Dialogkarte: Symbol im Kreis (oder `leading`, etwa ein Profilbild), Titel, auf Wunsch eine Angabe darunter, Haken bei der
  * gewaehlten (sie ist leicht hinterlegt, wie das aktive Profil bei Apple TV). Mit dem Fokus weiss mit dunkler Schrift und Schatten, leicht vergroessert.
- * `role` RadioButton: Auswahl aus festen Werten (fuer TalkBack "ausgewaehlt").
+ * `role` RadioButton: Auswahl aus festen Werten (fuer TalkBack "ausgewaehlt"). `next`: die Zeile oeffnet ein Untermenue (Pfeil am Ende).
+ * `startFocus`: erscheinen die Zeilen, bekommt diese den Fokus wie sonst die gewaehlte (zurueck aus ihrem Untermenue).
  */
 @Composable
 internal fun TvPanelItem(
@@ -362,13 +378,15 @@ internal fun TvPanelItem(
     leading: (@Composable () -> Unit)? = null,
     role: Role = Role.Button,
     detailMiddle: Boolean = false,
+    next: Boolean = false,
+    startFocus: Boolean = false,
 ) {
     val theme = LocalTheme.current
     val error = MaterialTheme.colorScheme.error
     val panel = LocalPanelFocus.current
     val token = remember { Any() }
     if (panel != null && enabled) {
-        SideEffect { panel.offer(token, checked) }
+        SideEffect { panel.offer(token, if (startFocus) PanelFocus.RETURN else if (checked) PanelFocus.CHECKED else PanelFocus.PLAIN) }
         DisposableEffect(panel) { onDispose { panel.release(token) } }
     }
     val interaction = remember { MutableInteractionSource() }
@@ -426,6 +444,13 @@ internal fun TvPanelItem(
                 }
             }
             if (checked) Icon(JcIcons.Check, null, tint = ink, modifier = Modifier.size(18.dp))
+            else if (next) TvChevron(ink)
         }
     }
+}
+
+/** Fuehrt weiter (Rubrik, Auswahl, Untermenue): leicht gedaempfter Pfeil am Ende der Zeile (Apple `chevron.right`, 45 %). */
+@Composable
+internal fun TvChevron(ink: Color) {
+    Icon(JcIcons.ChevronRight, null, tint = ink.copy(alpha = 0.45f), modifier = Modifier.size(16.dp))
 }

@@ -15,7 +15,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onPlaced
@@ -41,18 +45,52 @@ private val ITEM_SHAPE = RoundedCornerShape(MENU_RADIUS - MENU_INSET)
 private val TEXT_START = MENU_INSET + 12.dp
 
 /**
+ * Untermenues eines Menues ("Genre", "A–Z", Version, Ton ...): die Eintraege wechseln in derselben Karte. `sub`: das offene Untermenue, null im
+ * Hauptmenue. `from`: aus welchem man zuletzt zurueckkam; sein Eintrag bekommt auf dem Fernseher den Fokus (`AppMenuItem(startFocus)`), wie bei den
+ * Menues von tvOS.
+ */
+@Stable
+class SubmenuState<T : Any> {
+    var sub by mutableStateOf<T?>(null)
+        private set
+    var from by mutableStateOf<T?>(null)
+        private set
+
+    fun open(target: T) { sub = target }
+
+    /** Zurueck ins Hauptmenue; false, wenn schon das Hauptmenue offen ist. */
+    fun back(): Boolean {
+        val open = sub ?: return false
+        from = open
+        sub = null
+        return true
+    }
+
+    /** Das Menue geht neu auf: Hauptmenue, der Fokus wie beim ersten Oeffnen. */
+    fun reset() {
+        sub = null
+        from = null
+    }
+}
+
+/**
  * Ein Menue, im selben Behaelter wie sein Knopf (eine Box um beide). `title`: kleine Ueberschrift der Glaskarte auf dem Fernseher (am Knopf auf Handy
- * und Tablet ohne Ueberschrift, wie bei Android).
+ * und Tablet ohne Ueberschrift, wie bei Android). `submenu`: das Menue hat Untermenues; auf dem Fernseher schliesst "Zurueck" der Fernbedienung dann
+ * zuerst das Untermenue und erst danach das Menue (je Druck eine Ebene, Apple B145-J). Auf Handy und Tablet schliessen Zurueck und ein Tipp daneben
+ * das ganze Menue, wie bei Android; ins Hauptmenue fuehrt dort der Eintrag "Zurueck".
  */
 @Composable
-fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun AppMenu(
+    expanded: Boolean, onDismiss: () -> Unit, title: String? = null, modifier: Modifier = Modifier, submenu: SubmenuState<*>? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     if (LocalLayout.current.isTV) {
         // Ohne eigene Groesse: merkt sich nur, wo der Behaelter (der Knopf) steht
         val anchor = remember { TvMenuAnchor() }
         Spacer(Modifier.onPlaced { anchor.coordinates = it })
         if (expanded) {
             val at = remember { anchor.bounds() }
-            TvMenuCard(title, at, onDismiss, content)
+            TvMenuCard(title, at, onDismiss, onBack = { submenu?.back() == true }, content = content)
         }
     } else DropdownMenu(
         expanded, onDismiss, modifier,
@@ -67,7 +105,8 @@ fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, title: String? = null, mod
 /**
  * Eintrag eines Menues: Symbol (oder `leading`, etwa ein Profilbild) vorn, Titel, auf Wunsch eine Angabe darunter; `checked` mit Haken (die aktuelle
  * Wahl), `next` mit Pfeil (der Eintrag zeigt ein Untermenue), `danger` (Entfernen, Abmelden) in Rot. `detailMiddle`: die Angabe ist eine Adresse und
- * kuerzt in der Mitte (Apple 115.9), sonst am Ende.
+ * kuerzt in der Mitte (Apple 115.9), sonst am Ende. `startFocus` (Fernseher): der Eintrag bekommt den Fokus, wenn die Eintraege erscheinen, etwa der
+ * eines Untermenues, aus dem man zurueckkommt; auf Handy und Tablet ohne Wirkung.
  */
 @Composable
 fun AppMenuItem(
@@ -81,9 +120,10 @@ fun AppMenuItem(
     next: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     detailMiddle: Boolean = false,
+    startFocus: Boolean = false,
 ) {
     if (LocalLayout.current.isTV) {
-        TvPanelItem(text, onClick, icon, detail, checked, danger, enabled, leading, detailMiddle = detailMiddle)
+        TvPanelItem(text, onClick, icon, detail, checked, danger, enabled, leading, detailMiddle = detailMiddle, next = next, startFocus = startFocus)
         return
     }
     val theme = LocalTheme.current

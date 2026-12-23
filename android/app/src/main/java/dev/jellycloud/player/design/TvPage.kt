@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
@@ -73,16 +73,36 @@ fun TvPageHeader(title: String, subtitle: String?, modifier: Modifier = Modifier
     }
 }
 
+/** Rand der Glasleiste um ihre Knoepfe (Apple TV `TVBar`: 14 und 10 pt) und Abstand der Knoepfe (22 pt). */
+private val HeaderBarInsetX = 7.dp
+private val HeaderBarInsetY = 5.dp
+private val HeaderBarGap = 11.dp
+
 /**
  * Runde Knoepfe der Kopfzeile in einer gemeinsamen Glasleiste (Apple TV `TVHeaderButtons`, dunkel getoent); die Knoepfe selbst sind kein Glas (kein
- * Glas auf Glas), mit dem Fokus weiss. Der Rand laesst dem vergroesserten Fokus Platz.
+ * Glas auf Glas), mit dem Fokus weiss. Der Rand laesst dem vergroesserten Fokus Platz. Ein einzelner Knopf steht in einem Kreis (Apple 147.26: seitlich
+ * derselbe Rand wie oben und unten; bis 1.2.104 ein Oval, 4 dp breiter als hoch). Wie viele es sind, zaehlt die Leiste selbst: die Seiten zeigen
+ * ihre Knoepfe je nach Recht und Stand (Anfragen ohne Verwaltungsrecht, eine Mediathek aus "Neu in …").
  */
 @Composable
-fun TvHeaderButtons(content: @Composable RowScope.() -> Unit) {
-    Row(
-        Modifier.glass(CircleShape, shade = Color.Black.copy(alpha = 0.25f)).padding(horizontal = 7.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically, content = content,
-    )
+fun TvHeaderButtons(content: @Composable () -> Unit) {
+    Layout(content, Modifier.glass(CircleShape, shade = Color.Black.copy(alpha = 0.25f)).testTag("tvHeaderButtons")) { measurables, constraints ->
+        val buttons = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        // Was keine Breite hat (der Anker eines Menues), ist kein Knopf und bekommt keinen Abstand
+        val count = buttons.count { it.width > 0 }
+        val gap = HeaderBarGap.roundToPx()
+        val insetY = HeaderBarInsetY.roundToPx()
+        val insetX = if (count == 1) insetY else HeaderBarInsetX.roundToPx()
+        val width = buttons.sumOf { it.width } + gap * (count - 1).coerceAtLeast(0) + 2 * insetX
+        val height = (buttons.maxOfOrNull { it.height } ?: 0) + 2 * insetY
+        layout(width, height) {
+            var x = insetX
+            buttons.forEach { b ->
+                b.placeRelative(x, (height - b.height) / 2)
+                if (b.width > 0) x += b.width + gap
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

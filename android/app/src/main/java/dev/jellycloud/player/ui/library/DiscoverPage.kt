@@ -57,6 +57,7 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.SubmenuState
 import dev.jellycloud.player.design.TvPageHeaderGap
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
@@ -272,12 +273,12 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val subtitle = if (connected) listOfNotNull(sourceLabel, q.genre?.name).joinToString(" · ") else null
     val tools: @Composable () -> Unit = {
         switcher()
-        var sub by remember { mutableStateOf<DiscoverSub?>(null) }
-        MenuButton(JcIcons.Sliders, stringResource(R.string.discover_options), active = q.genre != null || onlyMissing, enabled = connected, onOpen = {
-            sub = null
+        val sub = remember { SubmenuState<DiscoverSub>() }
+        MenuButton(JcIcons.Sliders, stringResource(R.string.discover_options), active = q.genre != null || onlyMissing, enabled = connected, submenu = sub, onOpen = {
+            sub.reset()
             seerr?.let { c -> scope.launch { store.loadGenres(c) } }
         }) { close ->
-            DiscoverMenu(store, onlyMissing, sub, { sub = it }, close) {
+            DiscoverMenu(store, onlyMissing, sub, close) {
                 scope.launch { model.settings.update { it.copy(discoverOnlyMissing = !it.discoverOnlyMissing) } }
             }
         }
@@ -365,10 +366,10 @@ private fun sourceLabel(source: SeerrBrowse.Source): String = stringResource(whe
  * das Genre zurueck), "Nur Fehlende"; jeder Eintrag mit Symbol (Apple 121.10). Die Genres laden beim Oeffnen; bis dahin zeigt das Untermenue "Wird geladen …".
  */
 @Composable
-private fun DiscoverMenu(store: DiscoverStore, onlyMissing: Boolean, sub: DiscoverSub?, onSub: (DiscoverSub?) -> Unit, close: () -> Unit, toggleMissing: () -> Unit) {
+private fun DiscoverMenu(store: DiscoverStore, onlyMissing: Boolean, sub: SubmenuState<DiscoverSub>, close: () -> Unit, toggleMissing: () -> Unit) {
     val q = store.query
     val all = stringResource(R.string.all_genres)
-    when (sub) {
+    when (sub.sub) {
         null -> {
             SeerrBrowse.Source.entries.forEach { s ->
                 MenuItem(sourceLabel(s), q.source == s, FilterMenuSymbol.list(s)) { close(); store.change(DiscoverStore.Query(s, if (s.hasGenres) q.genre else null)) }
@@ -376,13 +377,14 @@ private fun DiscoverMenu(store: DiscoverStore, onlyMissing: Boolean, sub: Discov
             val genres = store.genres
             if (q.source.hasGenres && (q.genre != null || genres == null || genres.isNotEmpty() || store.genresFailed)) {
                 AppMenuDivider()
-                AppMenuItem(stringResource(R.string.genre), { onSub(DiscoverSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre?.name ?: all, next = true)
+                AppMenuItem(stringResource(R.string.genre), { sub.open(DiscoverSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre?.name ?: all, next = true,
+                    startFocus = sub.from == DiscoverSub.GENRE)
             }
             AppMenuDivider()
             AppMenuItem(stringResource(R.string.discover_only_missing), { close(); toggleMissing() }, FilterMenuSymbol.missing, checked = onlyMissing)
         }
         DiscoverSub.GENRE -> {
-            AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)
+            AppMenuItem(stringResource(R.string.back), { sub.back() }, JcIcons.ChevronLeft)
             AppMenuHeading(stringResource(R.string.genre))
             MenuItem(all, q.genre == null) { close(); store.change(q.copy(genre = null)) }
             val genres = store.genres

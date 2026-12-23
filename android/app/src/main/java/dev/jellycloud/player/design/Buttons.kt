@@ -217,9 +217,11 @@ private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean, wide:
 /**
  * Der erste Hauptknopf einer Seite bekommt beim Oeffnen den Fokus der Fernbedienung (`FocusMemory.primary`); ging die Seite auf, als es ihn noch
  * nicht gab oder er noch nicht waehlbar war (sie lud, etwa die naechste Folge einer Serie), nimmt er ihn, sobald er erscheint bzw. waehlbar wird.
+ * Auch fuer eine Seite ohne Hauptknopf, auf der der Fokus nicht beim ersten Element beginnen soll (Mitteilungen: die erste Mitteilung, nicht die
+ * Zeilen "Alle ..." darueber).
  */
 @Composable
-private fun Modifier.primaryFocus(enabled: Boolean): Modifier {
+internal fun Modifier.primaryFocus(enabled: Boolean = true): Modifier {
     val memory = LocalFocusMemory.current ?: return this
     val focus = remember { FocusRequester() }
     DisposableEffect(memory) {

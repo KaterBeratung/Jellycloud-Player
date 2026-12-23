@@ -156,10 +156,26 @@ Bibliotheken einhalten.
   - **Windows, Kopfzeile der Einstellungen (147.23):** nachgemessen, nichts zu ändern: gerollt deckt die Kopfzeile über ihre ganze Höhe (Glas mit Weichzeichner), die Liste der Bereiche bleibt darunter stehen.
   - **Android:** „Animationen entfernen“ und der Kontrast des Systems wirken sofort, ohne Neustart der App (`rememberSystemMotionReduced`, `rememberSystemIncreasedContrast`; bis 1.2.102 las die App beide
     einmal). Der Hinweis einer ganzen Seite mit „Erneut versuchen“ (`PageStatus`) bleibt im niedrigen Fenster (Handy quer, geteilter Bildschirm) über Reiterleiste und stehender Kapsel frei: mittig im
-    freien Bereich, sonst nach oben gerückt, und rollbar, wenn er nicht hineinpasst (147.19/147.25, Regel `PageStatusRule.place`). Die flüchtige Kapsel „Erneut versuchen“ kann den Knopf dort für rund vier
-    Sekunden verdecken; ein Tipp nimmt sie fort.
+    freien Bereich, sonst nach oben gerückt, und rollbar, wenn er nicht hineinpasst (147.19/147.25, Regel `PageStatusRule.place`). Die flüchtige Kapsel nach einem vergeblichen Versuch („Server antwortet
+    nicht“) kann den Knopf dort für rund vier Sekunden verdecken; ein Tipp nimmt sie fort.
   - Szenarien `motion-reduced.js`, `player-bar-start.js`, `settings-spacing.js`; Android `SystemAccessibilityTest`, `PageStatusRuleTest`, `ConnectionTroubleFlowTest`. Android **nicht** am Gerät geprüft; der
     Android-Player ist für 145.21 und 147.20 nur gelesen (nur Ansichts-Animatoren, die der Skala des Systems folgen; Ton- und Untertitelknopf hängen bei Direktwiedergabe an der Meldung von Media3).
+- **Android TV: Menü „…“, Mitteilungen, Kopfleiste (seit 1.2.105, Apple Build 145 und 147):**
+  - **Detailseite (145.23):** „…“ ist der letzte runde Knopf neben „Abspielen“ (Filme und Folgen, sobald die Dateien bekannt sind). Seine Glaskarte zeigt „Teil“, „Version“, „Ton“ und „Untertitel“, je mit
+    dem gewählten Wert und einem Pfeil; Auswählen wechselt in derselben Karte ins Untermenü mit Haken an der Wahl. Eine Wahl schließt die Karte, der Fokus steht wieder auf „…“. Bis 1.2.104 standen dafür
+    Felder in einer Reihe unter dem Bild. Die übrigen Aktionen (Von vorn, Trailer, Favorit, Gesehen, Problem melden) bleiben eigene runde Knöpfe.
+  - **„Zurück“ je Ebene (B145-J):** in jedem Menü mit Untermenüs (Filter der Mediathek, „Liste und Filter“ in Entdecken, „…“) schließt „Zurück“ der Fernbedienung zuerst das Untermenü; der Fokus steht dann
+    auf dessen Eintrag (`SubmenuState`, `PanelFocus.RETURN`), auch wenn im Hauptmenü eine andere Zeile den Haken trägt. Erst der nächste Druck schließt die Karte. Handy und Tablet unverändert: Zurück und ein
+    Tipp daneben schließen das Menü, wie bei Android.
+  - **Mitteilungen (B145-I):** eigene Seite im Aufbau der Einstellungen (`TvNotifications`): oben die Zeilen „Alle als gelesen markieren“ (nur mit Ungelesenem) und „Alle entfernen“ (rot), darunter je
+    Mitteilung eine Zeile über die Breite mit Plakat (46 × 69 dp), Überschrift, Text, Stand und Zeit; mit dem Fokus weiß mit dunkler Schrift. Der Fokus beginnt auf der ersten Mitteilung. Auswählen öffnet
+    den Titel, zurück liegt der Fokus wieder auf der Mitteilung; langes Drücken zeigt „Als gelesen/ungelesen markieren“ und „Entfernen“ in der Glaskarte an der Zeile. Verschwindet die Zeile mit dem Fokus,
+    bekommt ihn die an ihrem Platz; ist die Seite danach leer, steht er auf dem gewählten Reiter der oberen Leiste (dorthin fällt er von selbst, der Test hält es fest). Gebaut wird nur, was im Bild steht (bis zu 100 Mitteilungen). Bis 1.2.104 der Aufbau des Handys mit „Mehr“ im Kopf,
+    der Fokus begann dort.
+  - **Kopfleiste mit einem Knopf (147.26):** die Glasleiste der runden Knöpfe zählt ihre Knöpfe selbst; ein einzelner steht in einem Kreis (bis 1.2.104 ein Oval, 4 dp breiter als hoch), etwa unter Anfragen
+    ohne das Recht, alle Anfragen zu sehen.
+  - Tests: `TvTest` (`mehrMenueMitUntermenues`, `mitteilungenAufDemFernseher`, `kopfleisteMitEinemKnopf`, `buchstabenInDerTafel`), `MenuFocusTest`; nachgebildet in Robolectric, **nicht** auf einem Fernseher
+    geprüft. Eigene Auslegung, wo Apples Quelltext nicht lesbar war: „…“ trägt nur die Spurwahl, und die Schriftgrößen der Mitteilungszeile folgen den Zeilen der Einstellungen.
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.design.SubmenuState
 import dev.jellycloud.player.design.TvHeaderButtons
 import dev.jellycloud.player.design.TvPageHeader
 import dev.jellycloud.player.design.TvPageHeaderGap
@@ -263,13 +264,13 @@ private fun LibraryGrid(
                 }
             }
         }
-        var sub by remember { mutableStateOf<FilterSub?>(null) }
-        MenuButton(JcIcons.Sliders, "Filter", active = LibraryFilter.isFiltering(store.query), onOpen = {
-            sub = null
+        val sub = remember { SubmenuState<FilterSub>() }
+        MenuButton(JcIcons.Sliders, "Filter", active = LibraryFilter.isFiltering(store.query), submenu = sub, onOpen = {
+            sub.reset()
             scope.launch { store.loadGenres(c) }
             scope.launch { guarded { store.loadLetters(c) } }
         }, onClose = asked) { close ->
-            FilterMenu(store, sub, { sub = it }, close)
+            FilterMenu(store, sub, close)
         }
     }
     val insets = LocalChromeInsets.current
@@ -390,35 +391,38 @@ private enum class FilterSub { GENRE, LETTERS }
  * "Filter zurücksetzen", sobald etwas gefiltert ist (die Sortierung bleibt; Handy und Tablet haben dafuer seit Apple 116.1 die Kapsel ueber der
  * Reiterleiste, `FilterResetCapsule`; bis 1.2.72 stand es auf allen Geraeten hier). Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur solche mit Titeln
  * (passend zu den uebrigen Filtern); das Untermenue steht von Anfang an da und zeigt bis dahin "Wird geladen …". Ein gewaehlter Buchstabe bleibt darin,
- * auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue.
+ * auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue. Zurueck aus einem
+ * Untermenue steht der Fokus des Fernsehers wieder auf seinem Eintrag (`SubmenuState.from`).
  */
 @Composable
-private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?) -> Unit, close: () -> Unit) {
+private fun FilterMenu(store: LibraryStore, sub: SubmenuState<FilterSub>, close: () -> Unit) {
     val q = store.query
     val letters = store.letterMenu?.takeIf { it.base == q.withoutLetter }
     val allLetters = stringResource(R.string.letters_all)
-    when (sub) {
+    when (sub.sub) {
         null -> {
             Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f, FilterMenuSymbol.filter(f)) { close(); store.change(q.copy(filter = f)) } }
             val genres = q.genre != null || !store.genresLoaded || store.genres.isNotEmpty()
             val hasLetters = q.letter != null || letters?.letters?.isEmpty() != true
             if (genres || hasLetters) AppMenuDivider()
-            if (genres) AppMenuItem(stringResource(R.string.genre), { onSub(FilterSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre ?: stringResource(R.string.all_genres), next = true)
-            if (hasLetters) AppMenuItem(stringResource(R.string.letters), { onSub(FilterSub.LETTERS) }, FilterMenuSymbol.letter, detail = q.letter ?: allLetters, next = true)
+            if (genres) AppMenuItem(stringResource(R.string.genre), { sub.open(FilterSub.GENRE) }, FilterMenuSymbol.genre, detail = q.genre ?: stringResource(R.string.all_genres),
+                next = true, startFocus = sub.from == FilterSub.GENRE)
+            if (hasLetters) AppMenuItem(stringResource(R.string.letters), { sub.open(FilterSub.LETTERS) }, FilterMenuSymbol.letter, detail = q.letter ?: allLetters,
+                next = true, startFocus = sub.from == FilterSub.LETTERS)
             if (LibraryFilter.isFiltering(q) && LocalLayout.current.isTV) {
                 AppMenuDivider()
                 AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) }, FilterMenuSymbol.reset)
             }
         }
         FilterSub.GENRE -> {
-            AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)
+            AppMenuItem(stringResource(R.string.back), { sub.back() }, JcIcons.ChevronLeft)
             AppMenuHeading(stringResource(R.string.genre))
             MenuItem(stringResource(R.string.all_genres), q.genre == null) { close(); store.change(q.copy(genre = null)) }
             if (!store.genresLoaded) AppMenuNote(stringResource(R.string.letters_loading))
             (store.genres + listOfNotNull(q.genre?.takeIf { it !in store.genres })).forEach { g -> MenuItem(g, q.genre == g) { close(); store.change(q.copy(genre = g)) } }
         }
         FilterSub.LETTERS -> {
-            AppMenuItem(stringResource(R.string.back), { onSub(null) }, JcIcons.ChevronLeft)
+            AppMenuItem(stringResource(R.string.back), { sub.back() }, JcIcons.ChevronLeft)
             AppMenuHeading(stringResource(R.string.letters))
             MenuItem(allLetters, q.letter == null) { close(); store.change(q.copy(letter = null)) }
             val shown = letters?.letters
@@ -435,16 +439,16 @@ private fun FilterMenu(store: LibraryStore, sub: FilterSub?, onSub: (FilterSub?)
 
 /**
  * Werkzeugknopf mit Menue (Bibliothek, Sortierung, Filter; "Liste und Filter" in Entdecken). `active`: eine Auswahl weicht vom Standard ab. `onClose`:
- * das Menue ist zu, ob mit einer Wahl, Zurueck oder einem Tipp daneben.
+ * das Menue ist zu, ob mit einer Wahl, Zurueck oder einem Tipp daneben. `submenu`: die Untermenues des Menues (`AppMenu`).
  */
 @Composable
 internal fun MenuButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true,
-    onOpen: () -> Unit = {}, onClose: () -> Unit = {}, items: @Composable (close: () -> Unit) -> Unit) {
+    submenu: SubmenuState<*>? = null, onOpen: () -> Unit = {}, onClose: () -> Unit = {}, items: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val close = { if (open) { open = false; onClose() } }
     Box {
         PlainIconButton(icon, label, { onOpen(); open = true }, modifier, enabled = enabled, selected = active)
-        dev.jellycloud.player.design.AppMenu(open, close, title = label) { items(close) }
+        dev.jellycloud.player.design.AppMenu(open, close, title = label, submenu = submenu) { items(close) }
     }
 }
 

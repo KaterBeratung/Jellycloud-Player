@@ -89,7 +89,7 @@ import dev.jellycloud.player.ui.shell.Page
  */
 @Composable
 internal fun TvDetailTop(
-    shown: BaseItem, store: DetailStore, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
+    shown: BaseItem, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
     onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier,
 ) {
     val layout = LocalLayout.current
@@ -119,7 +119,7 @@ internal fun TvDetailTop(
                 // Von der Handlung nach unten auf "Abspielen", nicht auf den runden Knopf, der zufaellig unter ihrer Mitte steht (ein Umschalter);
                 // solange "Abspielen" nicht waehlbar ist, wie sonst
                 TvTitleBlock(shown, store, source, audio, logo?.url, play.takeIf { !hasTvPlay(shown) || target != null })
-                TvActions(shown, target, store, audioIndex, subtitleIndex, onToggle, play)
+                TvActions(shown, target, store, sources, source, audioIndex, subtitleIndex, onToggle, play)
             }
             TvStarring(starringNames(shown.people))
         }

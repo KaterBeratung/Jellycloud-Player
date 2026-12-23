@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.jellycloud.player.design.AppMenu
@@ -57,6 +59,7 @@ import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Notifications.AppNotification
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.TagSurface
+import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
@@ -68,9 +71,21 @@ import dev.jellycloud.player.design.MediaTagChip
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.RemoteImage
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.contentCard
 import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.design.primaryFocus
+import dev.jellycloud.player.design.rowFocusSlot
 import dev.jellycloud.player.ui.seerr.SeerrOpening
+import dev.jellycloud.player.ui.settings.LocalRowInk
+import dev.jellycloud.player.ui.settings.SectionNote
+import dev.jellycloud.player.ui.settings.SettingsLine
+import dev.jellycloud.player.ui.settings.SettingsRow
+import dev.jellycloud.player.ui.settings.TvRowTitle
+import dev.jellycloud.player.ui.settings.TvRowTitleStrong
+import dev.jellycloud.player.ui.settings.TvSettingsList
+import dev.jellycloud.player.ui.settings.TvSettingsTitle
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Navigator
@@ -147,40 +162,101 @@ fun NotificationsPage() {
 
     // Eine Neuerung, die diese Fassung nicht beschreiben kann, steht nicht da
     val entries = remember(state.entries) { state.entries.filter { it !is NotificationCenter.Entry.News || newsLook(it.id) != null } }
+    // Ohne Seerr, ausgeschaltet oder einfach noch nichts: die leere Seite sagt, was gilt
+    val empty = PageState.Empty(stringResource(R.string.notifications_none), JcIcons.Bell, when {
+        !state.active -> stringResource(R.string.notifications_need_seerr)
+        state.preferences.enabled -> stringResource(R.string.notifications_empty_on)
+        else -> stringResource(R.string.notifications_empty_off)
+    })
+    val now = remember(state.entries) { System.currentTimeMillis() }
+    // Der Satz zum Ausschalten gilt den Anfragen bei Seerr: ohne Seerr steht er nicht da
+    val footer = if (state.active && !state.preferences.enabled) stringResource(R.string.notifications_off_note) else null
+    val entry: @Composable (NotificationCenter.Entry, Modifier) -> Unit = { e, m ->
+        when (e) {
+            is NotificationCenter.Entry.Seerr -> NotificationCard(e.item, now, model, m) { open(e.item) }
+            is NotificationCenter.Entry.News -> NewsCard(e.note, now, model, m) { open(e.note) }
+        }
+    }
+    if (layout.isTV) {
+        TvNotifications(entries, empty, footer, model, entry)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(stringResource(R.string.notifications), { nav.pop() }, trailing = { MoreMenu(model, entries.isNotEmpty(), entries.any { !it.read }) })
         if (entries.isEmpty()) {
-            // Ohne Seerr, ausgeschaltet oder einfach noch nichts: die leere Seite sagt, was gilt
-            val message = when {
-                !state.active -> stringResource(R.string.notifications_need_seerr)
-                state.preferences.enabled -> stringResource(R.string.notifications_empty_on)
-                else -> stringResource(R.string.notifications_empty_off)
-            }
-            PageStatus(PageState.Empty(stringResource(R.string.notifications_none), JcIcons.Bell, message), Modifier.weight(1f))
+            PageStatus(empty, Modifier.weight(1f))
             return@Column
         }
-        val now = remember(state.entries) { System.currentTimeMillis() }
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 6.dp, bottom = pageContentPadding().calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            items(entries, key = { it.id }) { e ->
-                val m = Modifier.widthIn(max = layout.readable).then(if (reduced) Modifier else Modifier.animateItem())
-                when (e) {
-                    is NotificationCenter.Entry.Seerr -> NotificationCard(e.item, now, model, m) { open(e.item) }
-                    is NotificationCenter.Entry.News -> NewsCard(e.note, now, model, m) { open(e.note) }
-                }
-            }
-            // Der Satz zum Ausschalten gilt den Anfragen bei Seerr: ohne Seerr steht er nicht da
-            if (state.active && !state.preferences.enabled) {
+            items(entries, key = { it.id }) { e -> entry(e, Modifier.widthIn(max = layout.readable).then(if (reduced) Modifier else Modifier.animateItem())) }
+            if (footer != null) {
                 item(key = "footer") {
-                    Text(stringResource(R.string.notifications_off_note),
-                        style = JcType.footnote, color = theme.muted, modifier = Modifier.widthIn(max = layout.readable).fillMaxWidth().padding(horizontal = 6.dp))
+                    Text(footer, style = JcType.footnote, color = theme.muted, modifier = Modifier.widthIn(max = layout.readable).fillMaxWidth().padding(horizontal = 6.dp))
                 }
             }
         }
+    }
+}
+
+private const val TV_MARK_ALL = "tv:markAllRead"
+private const val TV_REMOVE_ALL = "tv:removeAll"
+
+/**
+ * Fernseher (Apple TV `NotificationsView.page`): Seite im Aufbau der Einstellungen, die Zeilen ueber die Breite. Die Liste hat keine Leiste: "Alle als
+ * gelesen markieren" (nur mit Ungelesenem) und "Alle entfernen" stehen als erste Zeilen, darunter je Mitteilung eine Zeile (`TvEntryRow`). Der Fokus
+ * beginnt auf der ersten Mitteilung (Apple B145-I), nicht auf den Zeilen darueber. Verschwindet die Zeile mit dem Fokus (entfernt, alles gelesen),
+ * bekommt ihn die an ihrem Platz, und zurueck von einem Titel liegt er wieder auf seiner Mitteilung (`CardFocusList`; bis 1.2.104 der Aufbau des
+ * Handys mit "Mehr" im Kopf, der Fokus begann dort).
+ */
+@Composable
+private fun TvNotifications(
+    entries: List<NotificationCenter.Entry>, empty: PageState.Empty, footer: String?, model: AppModel,
+    entry: @Composable (NotificationCenter.Entry, Modifier) -> Unit,
+) {
+    val title = stringResource(R.string.notifications)
+    if (entries.isEmpty()) {
+        // Nichts hier nimmt den Fokus. War die letzte Zeile eben noch da (entfernt, "Alle entfernen", ein Abgleich), faellt er mit ihr an das Fenster
+        // zurueck und von dort auf den gewaehlten Reiter der oberen Leiste (`focusRestorer` in `TvTopBar`), wo er auch steht, wenn die Seite leer
+        // aufgeht; eigener Code ist dafuer nicht noetig (Probe: `TvTest.mitteilungenAufDemFernseher`)
+        Column(Modifier.fillMaxSize()) {
+            TvSettingsTitle(title, Modifier.padding(horizontal = LocalLayout.current.pad))
+            PageStatus(empty, Modifier.weight(1f))
+        }
+        return
+    }
+    val rows = retained("tvRows") { CardFocusList() }
+    val anyUnread = entries.any { !it.read }
+    val ids = remember(entries, anyUnread) {
+        buildList {
+            if (anyUnread) add(TV_MARK_ALL)
+            add(TV_REMOVE_ALL)
+            entries.forEach { add(it.id) }
+        }
+    }
+    val first = ids.size - entries.size
+    TvSettingsList(title, Modifier.cardFocusList(rows, ids)) {
+        // Die Zeilen "Alle ..." gehoeren zur Liste (verschwindet eine mit dem Fokus, bekommt ihn die an ihrem Platz), aber nicht zum Gedaechtnis der
+        // Seite (`rowFocusSlot`): sie fuehren nirgends hin, und es naehme der ersten Mitteilung den Fokus, der beim Laden zuerst auf ihnen liegt
+        if (anyUnread) item(TV_MARK_ALL) {
+            SettingsRow(stringResource(R.string.mark_all_as_read), modifier = Modifier.cardFocusSlot(rows, TV_MARK_ALL, 0)) { model.notifications.markAllRead() }
+        }
+        item(TV_REMOVE_ALL) {
+            // 12 zum Abschnitt der Mitteilungen wie zwischen den Abschnitten der Einstellungen (die Liste stellt 8)
+            Box(Modifier.padding(bottom = 4.dp)) {
+                SettingsRow(stringResource(R.string.remove_all), danger = true, modifier = Modifier.cardFocusSlot(rows, TV_REMOVE_ALL, first - 1)) {
+                    model.notifications.removeAll()
+                }
+            }
+        }
+        itemsIndexed(entries, key = { _, e -> e.id }) { i, e ->
+            entry(e, Modifier.rowFocusSlot(rows, e.id, first + i).then(if (i == 0) Modifier.primaryFocus() else Modifier))
+        }
+        if (footer != null) item("footer") { SectionNote(footer) }
     }
 }
 
@@ -207,14 +283,17 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
     val headline = remember(n.id, n.kind) { Notifications.headline(n) }
     val message = remember(n.id, n.kind) { Notifications.message(n) }
     EntryCard(n.id, n.read, headline, message, stringResource(R.string.open_title), model, modifier, onOpen,
-        art = {
-            RemoteImage(SeerrClient.imageUrl("w185", n.posterPath), Modifier.size(width = 54.dp, height = 81.dp).clip(RoundedCornerShape(8.dp)),
-                placeholderTitle = n.title)
-        },
+        art = { frame -> RemoteImage(SeerrClient.imageUrl("w185", n.posterPath), frame.clip(RoundedCornerShape(8.dp)), placeholderTitle = n.title) },
         meta = {
             MediaTagChip(MediaTags.seerr(Notifications.stateOf(n)), surface = TagSurface.PAGE)
-            Text(Notifications.relativeTime(n.date, now), style = JcType.caption, color = LocalTheme.current.faint, maxLines = 1)
+            EntryTime(n.date, now)
         })
+}
+
+/** Wann die Mitteilung kam, in Worten; auf der hellen Flaeche des Fokus (Fernseher) dunkel. */
+@Composable
+private fun EntryTime(date: Long, now: Long) {
+    Text(Notifications.relativeTime(date, now), style = JcType.caption, color = LocalRowInk.current?.copy(alpha = 0.6f) ?: LocalTheme.current.faint, maxLines = 1)
 }
 
 /**
@@ -224,35 +303,53 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
 @Composable
 private fun NewsCard(note: AppNews.Entry, now: Long, model: AppModel, modifier: Modifier, onOpen: () -> Unit) {
     val look = newsLook(note.id) ?: return
-    val theme = LocalTheme.current
     val opens = if (AppNews.byId(note.id)?.target != null) stringResource(R.string.news_opens) else null
     EntryCard(note.id, note.read, stringResource(look.title), stringResource(look.text), opens, model, modifier, onOpen,
-        art = {
-            Box(Modifier.size(width = 54.dp, height = 81.dp), contentAlignment = Alignment.Center) {
-                Icon(look.icon, null, tint = theme.text, modifier = Modifier.size(28.dp))
+        art = { frame ->
+            // Das Symbol halb so breit wie der Platz des Plakats (Apple 0,52); auf der hellen Flaeche des Fokus (Fernseher) dunkel
+            Box(frame, contentAlignment = Alignment.Center) {
+                Icon(look.icon, null, tint = LocalRowInk.current ?: LocalTheme.current.text, modifier = Modifier.fillMaxWidth(0.52f).aspectRatio(1f))
             }
         },
-        meta = { Text(Notifications.relativeTime(note.date, now), style = JcType.caption, color = theme.faint, maxLines = 1) })
+        meta = { EntryTime(note.date, now) })
 }
 
 /**
- * Ein Eintrag als Karte: links `art`, daneben Ueberschrift (ungelesen halbfett mit rotem Punkt), Text und `meta`. Wischen nach links entfernt, nach
- * rechts schaltet gelesen/ungelesen um und gleitet zurueck; langes Druecken zeigt dieselben Aktionen.
+ * Ein Eintrag: links `art` (bekommt den Platz des Plakats als Modifier), daneben Ueberschrift (ungelesen halbfett mit rotem Punkt), Text und
+ * `meta`. Handy und Tablet: eine Karte; Wischen nach links entfernt, nach rechts schaltet gelesen/ungelesen um und gleitet zurueck; langes Druecken
+ * zeigt dieselben Aktionen. Fernseher: eine Zeile wie in den Einstellungen (`TvEntryRow`), `modifier` gilt dort ihrem Fokus.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EntryCard(id: String, read: Boolean, headline: String, message: String, openLabel: String?, model: AppModel, modifier: Modifier,
-                      onOpen: () -> Unit, art: @Composable () -> Unit, meta: @Composable () -> Unit) {
+                      onOpen: () -> Unit, art: @Composable (Modifier) -> Unit, meta: @Composable () -> Unit) {
     val theme = LocalTheme.current
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    val swipe = rememberSwipeToDismissBoxState()
-    val shape = RoundedCornerShape(18.dp)
     val toggleLabel = stringResource(if (read) R.string.mark_unread else R.string.mark_read)
     val removeLabel = stringResource(R.string.remove)
     val unreadLabel = stringResource(R.string.unread)
     val toggle = { model.notifications.markRead(id, !read) }
     val remove = { model.notifications.remove(id) }
+    // Fuer TalkBack eine Einheit (Ungelesen, Ueberschrift, Text, Stand, Zeit) mit den Aktionen des Wischens bzw. des Menues
+    val actions = Modifier.semantics {
+        customActions = listOf(
+            CustomAccessibilityAction(toggleLabel) { toggle(); true },
+            CustomAccessibilityAction(removeLabel) { remove(); true },
+        )
+    }
+    val entryMenu: @Composable () -> Unit = {
+        AppMenu(menu, { menu = false }, title = headline) {
+            MenuItem(toggleLabel, if (read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
+            MenuItem(removeLabel, JcIcons.Trash, danger = true) { menu = false; remove() }
+        }
+    }
+    if (LocalLayout.current.isTV) {
+        TvEntryRow(read, headline, message, openLabel, unreadLabel, modifier, actions, onOpen, { menu = true }, art, meta, entryMenu)
+        return
+    }
+    val scope = rememberCoroutineScope()
+    val swipe = rememberSwipeToDismissBoxState()
+    val shape = RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
 
     SwipeToDismissBox(
@@ -282,19 +379,13 @@ private fun EntryCard(id: String, read: Boolean, headline: String, message: Stri
     ) {
         Box {
             Row(
-                // Fuer TalkBack eine Einheit (Ungelesen, Ueberschrift, Text, Stand, Zeit) mit den Aktionen des Wischens
                 Modifier.fillMaxWidth().clip(shape).contentCard().pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(18.dp))
                     .combinedClickable(interaction, null, role = Role.Button, onClickLabel = openLabel, onLongClick = { menu = true }, onClick = onOpen)
-                    .semantics {
-                        customActions = listOf(
-                            CustomAccessibilityAction(toggleLabel) { toggle(); true },
-                            CustomAccessibilityAction(removeLabel) { remove(); true },
-                        )
-                    }
+                    .then(actions)
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                art()
+                art(Modifier.size(width = 54.dp, height = 81.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
@@ -307,10 +398,39 @@ private fun EntryCard(id: String, read: Boolean, headline: String, message: Stri
                     }
                 }
             }
-            AppMenu(menu, { menu = false }, title = headline) {
-                MenuItem(toggleLabel, if (read) JcIcons.Envelope else JcIcons.EnvelopeOpen) { menu = false; toggle() }
-                MenuItem(stringResource(R.string.remove), JcIcons.Trash, danger = true) { menu = false; remove() }
+            entryMenu()
+        }
+    }
+}
+
+/**
+ * Fernseher: eine Mitteilung als Zeile der Einstellungen (Apple `PosterInfoRow` in `tvSettingsRow`: Plakat 46 × 69, Ueberschrift, Text, darunter Stand
+ * und Zeit); mit dem Fokus weiss mit dunkler Schrift. Auswaehlen oeffnet, langes Druecken zeigt das Menue als Glaskarte an der Zeile. `focus`: ihr
+ * Platz im Fokus-Gedaechtnis der Liste.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvEntryRow(
+    read: Boolean, headline: String, message: String, openLabel: String?, unreadLabel: String, focus: Modifier, actions: Modifier,
+    onOpen: () -> Unit, onMenu: () -> Unit, art: @Composable (Modifier) -> Unit, meta: @Composable () -> Unit, menu: @Composable () -> Unit,
+) {
+    val theme = LocalTheme.current
+    Box {
+        SettingsLine(focus.combinedClickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = openLabel,
+            onLongClickLabel = stringResource(R.string.more), onLongClick = onMenu, onClick = onOpen).then(actions)) {
+            val ink = LocalRowInk.current
+            art(Modifier.size(width = 46.dp, height = 69.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
+                    Text(headline, style = if (read) TvRowTitle else TvRowTitleStrong, color = ink ?: theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Text(message, style = JcType.footnote, color = ink?.copy(alpha = 0.7f) ?: theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    meta()
+                }
             }
         }
+        menu()
     }
 }
