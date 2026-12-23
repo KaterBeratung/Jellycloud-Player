@@ -9,8 +9,10 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlaybackHost
@@ -174,6 +176,9 @@ class HandoffFlowTest {
         shot("sitzung-titel-serie")
         androidx.test.espresso.Espresso.pressBack()
         waitFor { !detailShown() }
+        // Zurueck auf der Startseite laeuft die Abfrage wieder; das Blatt bleibt zu (bis 1.2.106 ging es unter Last einmal von selbst wieder auf)
+        waitFor { hasDescription("Läuft gerade, 2 Streams") }
+        assertTrue("Das Blatt bleibt zu", !has("Jellycloud iPadOS · iPad"))
 
         // Karte: der Film oeffnet seine Seite, die Karte klappt zu
         screen.onNode(hasContentDescription("Läuft auf 2 Geräten", substring = true) and hasClickAction()).performClick()
@@ -199,6 +204,39 @@ class HandoffFlowTest {
         waitFor { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden." }
         waitFor { !has("Jellycloud · Wohnzimmer Apple TV") }
         assertTrue("die Startseite bleibt", !detailShown())
+    }
+
+    /**
+     * Ein Tipp auf einen Titel schliesst das Blatt "Läuft gerade", auch wenn seine Bewegung nach unten nicht zu Ende kommt (hier haelt ein Finger sie im
+     * ersten Bild an): bis 1.2.106 blieb es dann gemerkt offen, lag ueber der Seite des Titels und ging bei der Rueckkehr auf die Startseite von selbst
+     * wieder auf.
+     */
+    @Test fun tippAufTitelSchliesstDasBlattEndgueltig() {
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&title=Neon%20Harbor")
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        waitFor { hasDescription("Läuft gerade, 1 Stream") }
+        screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
+        waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
+        screen.mainClock.advanceTimeBy(1000)
+        screen.waitForIdle()
+
+        // Tipp auf den Titel; im ersten Bild der Bewegung liegt ein Finger auf dem Blatt und haelt sie an
+        screen.mainClock.autoAdvance = false
+        screen.onNode(hasTestTag("sessionTitle")).performClick()
+        screen.mainClock.advanceTimeByFrame()
+        screen.onNodeWithText("Läuft gerade").performTouchInput { down(center); up() }
+        screen.mainClock.autoAdvance = true
+
+        // Die Seite des Titels steht (die Startseite ist darunter fort), zurueck laeuft die Abfrage wieder
+        waitFor { detailShown() }
+        screen.mainClock.advanceTimeBy(1000)
+        screen.waitForIdle()
+        androidx.test.espresso.Espresso.pressBack()
+        waitFor { !detailShown() }
+        waitFor { hasDescription("Läuft gerade, 1 Stream") }
+        assertTrue("Das Blatt bleibt zu", !has("Jellycloud · Wohnzimmer Apple TV"))
     }
 
     /** Eine Detailseite ist vorn: nur sie hat die Kapsel "Gesehen" ("Informationen" liegt bei Serien unter dem sichtbaren Teil). */

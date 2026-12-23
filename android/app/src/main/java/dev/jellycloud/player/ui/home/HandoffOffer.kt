@@ -615,15 +615,25 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
     var failure by remember { mutableStateOf<String?>(null) }
     val now = rememberTicker(true)
     val openTitle = rememberSessionTitleOpener()
-    // Ein Tipp auf einen Titel laesst das Blatt nach unten gleiten (wie Wischen), danach ist es zu; die Seite oeffnet sich unabhaengig davon
+    // Ein Tipp auf einen Titel schliesst das Blatt: es gleitet nach unten (wie Wischen), die Seite oeffnet sich unabhaengig davon. Zu ist es mit dem
+    // Tipp, nicht erst am Ende der Bewegung: sie kann vorher enden, weil die Seite des Titels schon steht (die Startseite samt Blatt ist dann fort)
+    // oder ein Finger sie anhaelt. Bis 1.2.106 blieb das Blatt dann gemerkt offen und ging bei der Rueckkehr auf die Startseite von selbst wieder
+    // auf. Solange es gleitet, zeigt es die Streams vom Tipp: mit der neuen Seite ruht die Abfrage, die Liste waere mitten in der Bewegung leer
     val sheetState = rememberModalBottomSheetState()
     val sheetScope = rememberCoroutineScope()
-    val dismiss = { sheetScope.launch { sheetState.hide() }.invokeOnCompletion { if (!sheetState.isVisible) onClose() } }
+    var leaving by remember { mutableStateOf<List<Handoff.Session>?>(null) }
+    val streams = leaving ?: feed.streams
+    val dismiss = {
+        if (leaving == null) {
+            leaving = streams
+            sheetScope.launch { sheetState.hide() }.invokeOnCompletion { onClose() }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.now_playing), style = JcType.title2, color = theme.text)
-            if (feed.streams.isEmpty()) Text(stringResource(R.string.nothing_playing), style = JcType.body, color = theme.muted)
-            feed.streams.forEach { s ->
+            if (streams.isEmpty()) Text(stringResource(R.string.nothing_playing), style = JcType.body, color = theme.muted)
+            streams.forEach { s ->
                 val mine = model.handoff.controllable(s)
                 val paused = if (mine) model.handoff.pausedOf(s, now) else s.isPaused
                 val (title, episode) = Handoff.itemLines(s)

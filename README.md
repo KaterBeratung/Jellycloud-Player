@@ -181,6 +181,10 @@ Bibliotheken einhalten.
   Nach den ersten 300 Bildern schaut die App nur noch, wenn sich an der Oberfläche etwas ändert (`afterEachChange` in `StackHost`); eine Seite ohne Wählbares kostet nichts. Führt der Nutzer den Fokus in
   der Leiste inzwischen selbst (links, rechts, Auswählen: `TvBarFocus.led`), bleibt er dort, und „nach unten“ führt in die Seite. Tests `TvTest` (`fokusWartetAufEineLangsameSeite`,
   `gefuehrterFokusBleibtInDerLeiste`) und `TvBarRuleTest`; **nicht** auf einem Fernseher geprüft.
+- **Android: „Läuft gerade“ ist mit dem Tipp zu (seit 1.2.107):** ein Tipp auf einen Titel im Blatt schließt es verbindlich, das Gleiten nach unten ist nur noch die Bewegung dazu. Bis 1.2.106 galt es erst
+  als zu, wenn die Bewegung zu Ende war. Endete sie vorher (ein Finger hält das Blatt an, oder die Startseite geht, bevor es unten ist), blieb es gemerkt offen und ging bei der Rückkehr auf die Startseite von
+  selbst wieder auf; so einmal in einem Testlauf unter Last gesehen. Solange es gleitet, zeigt es die Streams vom Tipp (vorher leerte sich die Liste mitten in der Bewegung, weil die Abfrage mit der neuen
+  Seite ruht). Test `HandoffFlowTest.tippAufTitelSchliesstDasBlattEndgueltig` (stellt den angehaltenen Fall nach; der Auslöser im Testlauf selbst ließ sich nicht nachstellen).
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`
