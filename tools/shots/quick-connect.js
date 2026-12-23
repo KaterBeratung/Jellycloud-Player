@@ -2,6 +2,8 @@
 //  - Anmeldung wie die Apple-App: Marke, Kapselfelder, "Anmelden" erst mit Adresse und Benutzer, Fehler markieren das Feld; Quick Connect in der Karte mit Ziffernkacheln
 //  - Einstellungen > Konto: Server, Benutzer, Adresse, Verbindung; Profile mit Bearbeiten (Name, Adresse desselben Servers, ein fremder Server wird abgelehnt), Entfernen mit Rueckfrage
 //  - Maske Quick Connect: ueber der ganzen App (darunter verdeckt und gesperrt), als wer und wo, falscher Code, Erfolg, schon bestaetigt, ausgeschaltet; der Code steht nirgends
+//  - Maske ueber der Startseite (seit 1.2.114): von Banner, Reihen und Leiste ist nichts zu sehen, auch bei gerollter Seite; Abbrechen und Escape
+//    fuehren an dieselbe Stelle zurueck, und die Banner-Folien blenden weiter ineinander ueber
 //  - Start ohne Server: "Über den Wolken ist gerade niemand" (Apple 121.5) mit "Erneut versuchen" statt der Anmeldung, nichts geloescht; Rueckkehr in die App prueft die Verbindung
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/quick-connect.js
 const path = require('node:path');
@@ -114,6 +116,42 @@ module.exports = async (ctx) => {
   await clickText('.login-form .btn', '/Quick Connect/');
   check('Bestaetigt das andere Geraet, ist die App angemeldet', await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 12000));
   await ctx.wait(1200);
+
+  // ---------- Maske ueber der Startseite ----------
+  await ctx.run(`window.jc.setSettings({ trailer: { autoplay: false, home: false } })`);
+  await ctx.run(`location.hash = '#/'`);
+  await waitFor(`!!document.querySelector('.hero-slide.active .hero-content') && document.querySelectorAll('#view .row').length > 1`);
+  await ctx.wait(1500); // Banner und Reihen sind eingeblendet
+  const visibleBelow = `[...document.querySelectorAll('#app > :not(.connect-overlay), #app > :not(.connect-overlay) *')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => (typeof e.className === 'string' && e.className) || e.tagName)`;
+  const place = `JSON.stringify({ hash: location.hash, top: document.querySelector('#view').scrollTop, slide: document.querySelector('.hero-slide.active .hero-content')?.innerText.slice(0, 20) })`;
+  for (const [name, top, leave] of [['oben', 0, 'Abbrechen'], ['gerollt', 420, 'Escape']]) {
+    await ctx.run(`document.querySelector('#view').scrollTo({ top: ${top}, behavior: 'instant' })`);
+    await ctx.wait(400);
+    const before = await ctx.run(place);
+    await openQcFromMenu();
+    await waitFor(`!!document.querySelector('.connect-overlay .qc-input')`, 5000);
+    await ctx.wait(700); // die Maske ist eingeblendet
+    const below = await ctx.run(visibleBelow);
+    check(`Startseite ${name}: unter der Maske ist nichts zu sehen, auch nicht das Banner`, below.length === 0, `${below.length} sichtbar: ${below.slice(0, 4).join(', ')}`);
+    await ctx.capture(path.join(out, `QC-10-maske-startseite-${name}.png`));
+    if (leave === 'Escape') await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    else await click('.connect-overlay .connect-cancel');
+    const back = await waitFor(`!document.querySelector('.connect-overlay') && getComputedStyle(document.querySelector('.hero-slide.active')).visibility === 'visible' && getComputedStyle(document.querySelector('.hero-slide.active .hero-content')).visibility === 'visible'`, 3000);
+    const after = await ctx.run(place);
+    // Das Banner darf weitergewechselt haben; Seite und Rollstand sind dieselben
+    const same = (s) => { const { hash, top: y } = JSON.parse(s); return `${hash} ${y}`; };
+    check(`...${leave} fuehrt an dieselbe Stelle zurueck, das Banner ist wieder da`, back && same(after) === same(before), `${same(before)} -> ${same(after)}`);
+  }
+  // Der Folienwechsel des Banners: die alte Folie bleibt sichtbar, bis sie ausgeblendet ist, die neue ist sofort da; danach ist nur eine sichtbar
+  await ctx.run(`document.querySelector('#view').scrollTo({ top: 0, behavior: 'instant' })`);
+  await ctx.wait(300);
+  const slides = `[...document.querySelectorAll('.hero-slide')].map((s) => ({ active: s.classList.contains('active'), v: getComputedStyle(s).visibility, o: Number(getComputedStyle(s).opacity) }))`;
+  const dots = await ctx.run(`(() => { const d = [...document.querySelectorAll('.hero-dots button')]; const i = d.findIndex((b) => !b.classList.contains('on') && b.getAttribute('aria-current') !== 'true' && b.getAttribute('aria-selected') !== 'true'); d[i]?.click(); return { n: d.length, i }; })()`);
+  await ctx.wait(250);
+  const during = await ctx.run(slides);
+  await ctx.wait(1300);
+  const settled = await ctx.run(slides);
+  check('Folienwechsel im Banner: beide Folien blenden ineinander ueber, danach ist nur die neue sichtbar', dots.i >= 0 && during.filter((s) => s.v === 'visible').length === 2 && during.every((s) => s.v === 'hidden' || (s.o > 0 && s.o < 1)) && settled.filter((s) => s.v === 'visible').length === 1 && settled.find((s) => s.v === 'visible').active, JSON.stringify({ dots, during, settled }));
 
   // ---------- Einstellungen > Konto ----------
   await ctx.run(`location.hash = '#/settings/account'`);
