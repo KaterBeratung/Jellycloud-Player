@@ -2,6 +2,7 @@ package dev.jellycloud.player
 
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.ConnectionTrouble
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -49,7 +51,14 @@ import java.time.Duration
 @Config(sdk = [34], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
 class ConnectionTroubleFlowTest {
     private val temp = TemporaryFolder()
-    private val screen = createAndroidComposeRule<MainActivity>()
+
+    /**
+     * Wie in der App laeuft alles, was die Oberflaeche startet, im Hauptfaden. Die Regel von Haus aus arbeitet nach einer Antwort in dem Faden weiter, der
+     * sie bringt (OkHttp): das Ende des Versuchs geriet damit zwischen das neue Bild und das Weggehen des alten Hinweises, der den Satz mitnahm, und die
+     * Zeile unter dem Knopf blieb selten aus.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    private val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
     @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
         override fun before() = useTestAccounts(temp.root)
     }).around(screen)
