@@ -65,6 +65,18 @@ test('Weniger Ton hilft nur, wenn der Server das Bild sonst kopierte: nicht bei 
   assert.equal(T.delivers({ height: 1440, framerate: null }, answered(10_500, { targetKbps: 10_360, reasons })), true);
 });
 
+test('Fortsetzen im Strom des Umwandlers: am Stueckanfang, im Mittel so weit vor der Stelle wie eingestellt, nie danach', () => {
+  const converted = answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' }); // Stuecke von 3 s
+  const copied = answered(10_930, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported,ContainerBitrateExceedsLimit' }); // 6 s
+  assert.deepEqual([0, 1, 2, 5, 30].map((s) => T.resumeBack(s, converted)), [0, 0, 0.5, 3.5, 28.5]);
+  assert.deepEqual([0, 1, 3, 5, 30].map((s) => T.resumeBack(s, copied)), [0, 0, 0, 2, 27]);
+  for (const [source, piece] of [[converted, 3], [copied, 6]]) {
+    const starts = Array.from({ length: 60 }, (_, i) => 600 + i / 10).map((at) => at - Math.floor((at - T.resumeBack(5, source)) / piece) * piece);
+    assert.ok(starts.every((back) => back >= 0 && back <= 5 + piece / 2 + 1e-9), `${Math.min(...starts)} bis ${Math.max(...starts)} s vor der Stelle`);
+    assert.ok(Math.abs(starts.reduce((a, b) => a + b) / starts.length - 5) < 0.1);
+  }
+});
+
 test('Kein winziger Rest am Ende: eine andere Stuecklaenge, nur wo noetig', () => {
   const url = 'https://s/videos/1/master.m3u8?VideoCodec=h264';
   assert.equal(T.avoidingTinyLastSegment(url, 30.016), `${url}&SegmentLength=4`, 'bei 3 s und 6 s bliebe ein Rest von 16 ms');

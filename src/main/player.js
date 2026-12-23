@@ -612,7 +612,10 @@ class PlayerController extends EventEmitter {
     const serverLimit = limitBps > 0 ? { mbps: +(limitBps / 1e6).toFixed(1), exceeded: res.isTranscode && Number(res.source.Bitrate) > limitBps } : null;
 
     const rewind = startTicks > 0 && !prepared.noRewind ? ps.resumeRewindSec ?? 0 : 0;
-    const startSec = Math.max(0, ticksToSeconds(startTicks) - rewind);
+    // Mit Ruecksprung kommt es auf die Sekunde nicht an: im Strom des Umwandlers beginnt der Film am Anfang eines Stuecks, das erste Bild steht unterwegs so
+    // Sekunden frueher. Neuladen (Spur, Qualitaet) und ein Start ohne Ruecksprung bleiben genau
+    const atPiece = !!res.isHls && rewind > 0;
+    const startSec = Math.max(0, ticksToSeconds(startTicks) - (atPiece ? TranscodeRules.resumeBack(rewind, res.source) : rewind));
     const media = describeMedia(res.source);
     const isEpisode = item.Type === 'Episode';
     const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;
@@ -728,6 +731,7 @@ class PlayerController extends EventEmitter {
       url: res.url,
       headers: client.mpvHeaders(),
       start: startSec,
+      atPiece,
       aid,
       sid: sid2,
       externalSubs,

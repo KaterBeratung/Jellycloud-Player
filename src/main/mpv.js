@@ -213,18 +213,23 @@ class MpvPlayer extends EventEmitter {
   /**
    * Laedt eine Datei. Startposition, Header und Spuren werden vorher als Optionen gesetzt,
    * damit sie fuer genau diese Datei gelten (funktioniert ab mpv 0.33).
+   * atPiece: mit dem ersten Bild des HLS-Stuecks beginnen, in dem start liegt. Sonst laedt und dekodiert mpv vom Anfang des Stuecks bis genau zu dieser
+   * Stelle, bevor es etwas zeigt (bis zu 6 s Film: bei 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
+   * wieder genau.
    */
-  async load({ url, headers = [], start = 0, aid = null, sid = null, externalSubs = [], title = '' }) {
+  async load({ url, headers = [], start = 0, atPiece = false, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
     this._pendingExternalSubs = externalSubs;
     await Promise.all([
       this.setProperty('http-header-fields', headers),
       this.setProperty('start', start > 0 ? String(start) : 'none'),
+      this.setProperty('hr-seek', atPiece ? 'no' : 'default'),
       this.setProperty('aid', aid ?? 'auto'),
       this.setProperty('sid', sid ?? 'no'),
       this.setProperty('force-media-title', title || ''),
       this.command('loadfile', url, 'replace')
     ]);
+    if (atPiece) this.once('playback-restart', () => this.setProperty('hr-seek', 'default').catch(() => {}));
   }
 
   /** Nach `file-loaded` aufrufen: haengt externe Untertitel an und waehlt ggf. einen aus. */

@@ -2,7 +2,7 @@
 // Umwandlung mit einer Aufloesung, die zur Datenrate passt, und dem Grund im Wiedergabe-Protokoll (logs\wiedergabe.log); passt das Bild unter das Ziel,
 // wird nichts Kleineres angefragt; ein zweiter Start fragt Heimnetz und Grenze nicht noch einmal ab; die Zeitmarken stehen im Protokoll. Sprengt nur der
 // Ton die Grenze (1.2.116), fragt die App mit weniger Ton, notfalls in Stereo (1.2.117), und das Bild kommt unveraendert: Adresse fuer mpv, Protokoll,
-// Tags, Detailseite. Port 9311.
+// Tags, Detailseite. Fortsetzen (1.2.119): im Strom des Umwandlers am Stueckanfang, bei Direct Play und beim Neuladen genau. Port 9311.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/playback-remote.js
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,9 +41,9 @@ module.exports = async (ctx) => {
   };
   const movie = [...items.values()].find((i) => i.Name === 'Aurora Protocol'); // 4K, 52 Mbit/s
   const setLimit = (bps) => Object.assign(state.limits, { local: false, user: bps, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false });
-  const play = async (item = movie) => {
+  const play = async (item = movie, startSec = 0) => {
     state.log.length = 0;
-    await ctx.run(`window.jc.play({ itemId: '${item.Id}', resume: false })`);
+    await ctx.run(`window.jc.play({ itemId: '${item.Id}', resume: false${startSec ? `, startTicks: ${startSec * 1e7}` : ''} })`);
     return (await until(() => player.state.phase === 'playing')) && until(() => !!line('erstes-bild'), 4000);
   };
   const stop = async () => {
@@ -117,9 +117,10 @@ module.exports = async (ctx) => {
   await ctx.backend.refreshLimits(true);
   const mpvLog = path.join(os.tmpdir(), `jc-fake-remote-${process.pid}.log`);
   player.fake.env.FAKE_LOG = mpvLog;
+  const sent = () => (fs.existsSync(mpvLog) ? fs.readFileSync(mpvLog, 'utf8').trim().split('\n') : []).map((l) => JSON.parse(l));
   /** Was mpv oeffnet: die Angaben der letzten Adresse. */
   const opened = () => {
-    const load = (fs.existsSync(mpvLog) ? fs.readFileSync(mpvLog, 'utf8').trim().split('\n') : []).map((l) => JSON.parse(l)).filter((l) => l.cmd === 'loadfile').at(-1);
+    const load = sent().filter((l) => l.cmd === 'loadfile').at(-1);
     return load ? Object.fromEntries(new URL(load.args[0]).searchParams) : {};
   };
   const asked = () => infos().map((l) => (l.codecProfiles ?? []).map((p) => `${p.Type} ${p.Conditions.map((c) => `${c.Property}<=${c.Value}`).join(',')}`).join('; '));
@@ -135,6 +136,36 @@ module.exports = async (ctx) => {
   await ctx.wait(300);
   await ctx.capture(path.join(out, 'PR-01-player-bild-kopiert.png'), player.overlay);
   await stop();
+
+  // ---------- Fortsetzen (1.2.119): Start am Anfang des Stuecks, statt bis zu 6 s Film zu laden, die niemand sieht ----------
+  /** Startstelle und Genauigkeit beim letzten Laden, dazu die Genauigkeit danach. */
+  const started = () => {
+    const all = sent().filter((l) => l.cmd === 'loadfile' || (l.cmd === 'set_property' && ['start', 'hr-seek'].includes(l.args[0])));
+    const at = all.findLastIndex((l) => l.cmd === 'loadfile');
+    const last = (list, name) => list.findLast((l) => l.args[0] === name)?.args[1];
+    return { start: last(all.slice(0, at), 'start'), seek: last(all.slice(0, at), 'hr-seek'), after: last(all, 'hr-seek') };
+  };
+  const rewind = player.getSettings().player.resumeRewindSec;
+  check('Fortsetzen bei 600 s, kopiertes Bild: am Stueckanfang ab 598 s (Ruecksprung 5 s, im Mittel), danach springt mpv wieder genau', rewind === 5 && (await play(film, 600)) && (await until(() => started().after === 'default', 3000)) && started().start === '598' && started().seek === 'no', JSON.stringify(started()));
+  player.quality = 8;
+  await player._reload();
+  await until(() => player.state.phase === 'playing' && player.state.method === 'Transcode');
+  check('Neuladen mitten im Film (Qualitaet): genau an der Stelle', started().seek === 'default' && Math.abs(Number(started().start) - 598) < 8, JSON.stringify(started()));
+  await stop();
+  player.quality = 8;
+  check('Fortsetzen bei 600 s, neu kodiertes Bild (Stuecke von 3 s): ab 596,5 s', (await play(film, 600)) && started().start === '596.5' && started().seek === 'no', JSON.stringify(started()));
+  await stop();
+  player.quality = undefined;
+  await ctx.run('window.jc.setSettings({ player: { resumeRewindSec: 0 } })');
+  check('Ohne Ruecksprung genau an der Stelle', (await play(film, 600)) && started().start === '600' && started().seek === 'default', JSON.stringify(started()));
+  await stop();
+  await ctx.run('window.jc.setSettings({ player: { resumeRewindSec: 5 } })');
+  setLimit(53_000_000);
+  await ctx.backend.refreshLimits(true);
+  check('Direct Play: unveraendert genau, 5 s davor', (await play(film, 600)) && player.state.method === 'DirectPlay' && started().start === '595' && started().seek === 'default', JSON.stringify(started()));
+  await stop();
+  setLimit(11_000_000);
+  await ctx.backend.refreshLimits(true);
 
   state.log.length = 0;
   await ctx.run(`location.hash = '#/item/${film.Id}'`);

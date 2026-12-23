@@ -172,6 +172,43 @@ test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch
   assert.equal(await Promise.race([shown, wait(4000).then(() => false)]), true, 'erstes Bild nach dem ersten Stueck');
 });
 
+test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, danach springt die Zeitleiste wieder genau', opts, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
+  const made = spawnSync(EXE, ['--no-config', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=18', `--o=${path.join(dir, 'main.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', '--ovcopts=g=144', '--msg-level=all=error'], { encoding: 'utf8', timeout: 20000 });
+  const pieces = fs.readdirSync(dir).filter((f) => f.endsWith('.ts'));
+  assert.equal(pieces.length, 3, `drei Stuecke zu 6 s: ${pieces} ${made.stdout}${made.stderr}`);
+  const server = http.createServer((q, res) => fs.createReadStream(path.join(dir, path.basename(q.url))).on('error', () => res.writeHead(404).end()).pipe(res));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const m = await startReal(t, { hwdec: 'no' });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await m.setProperty('pause', true);
+  const restarted = () => new Promise((ok, no) => {
+    m.once('playback-restart', ok);
+    setTimeout(() => no(new Error('kein Bild')), 5000).unref();
+  });
+  const at = async () => Math.round((await m.getProperty('time-pos')) * 10) / 10;
+  const url = `http://127.0.0.1:${server.address().port}/main.m3u8`;
+  const load = async (o) => {
+    const shown = restarted();
+    await m.load({ url, ...o });
+    await shown;
+    await wait(200);
+    return at();
+  };
+  assert.equal(await load({ start: 10 }), 10, 'sonst genau an der Stelle');
+  assert.equal(await load({ start: 10, atPiece: true }), 6, 'am Anfang des Stuecks, in dem die Stelle liegt');
+  const jumped = restarted();
+  await m.command('seek', 16, 'absolute');
+  await jumped;
+  await wait(200);
+  assert.equal(await at(), 16, 'ein Sprung danach ist genau');
+  assert.equal(await load({ start: 10 }), 10, 'und das naechste Laden auch');
+});
+
 test('echtes mpv: Kanalmodus und Bitstream lassen sich zur Laufzeit umstellen (Rueckfall-Kommandos)', sampleOpts, async (t) => {
   const m = await startReal(t, {});
   const loaded = new Promise((res) => m.once('file-loaded', res));

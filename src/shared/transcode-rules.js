@@ -109,5 +109,12 @@
     return `${head}${head.includes('?') ? '&' : '?'}SegmentLength=${length}${hash < 0 ? '' : url.slice(hash)}`;
   }
 
-  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, shownMethod, avoidingTinyLastSegment };
+  /**
+   * Fortsetzen im Strom des Umwandlers: der Player beginnt am Anfang des Stuecks (3 s, bei kopiertem Bild 6), in dem die Startstelle liegt (mpv.js load,
+   * atPiece). Wie weit diese vor der gemerkten Stelle liegen muss, damit der Film im Mittel so weit davor beginnt, wie der Ruecksprung (rewind, Sekunden)
+   * sagt, und nie dahinter.
+   */
+  const resumeBack = (rewind, source) => Math.max(0, rewind - (copiesVideo(source) ? 6 : 3) / 2);
+
+  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, shownMethod, avoidingTinyLastSegment, resumeBack };
 });
