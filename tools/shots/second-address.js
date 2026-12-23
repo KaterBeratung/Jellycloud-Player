@@ -156,6 +156,26 @@ module.exports = async (ctx) => {
   const form = await ctx.run(`(() => ({ heads: [...document.querySelectorAll('.settings-panel .group-title')].map((h) => h.textContent), labels: [...document.querySelectorAll('.settings-panel .field-row .setting-label')].map((l) => l.textContent) }))()`);
   check('Nicht verbunden: Block "Seerr-Server" mit interner und externer Adresse, darunter die Anmeldung mit Passwort', form.heads[0] === 'Seerr-Server' && JSON.stringify(form.labels.slice(0, 2)) === JSON.stringify(['Interne Adresse', 'Externe Adresse']), JSON.stringify(form));
   await ctx.capture(path.join(out, 'SA-06-seerr-formular.png'));
+  // Beispiel im leeren Feld (seit 1.2.112): eine Domain mit https und eine Adresse im Heimnetz, ganz zu lesen, auch im schmalsten Fenster und auf Englisch
+  const example = () =>
+    ctx.run(`(() => { const i = document.querySelector('.settings-panel input[inputmode=url]:not([data-field])'); const c = document.createElement('canvas').getContext('2d'); const cs = getComputedStyle(i, '::placeholder'); c.font = \`\${cs.fontWeight} \${cs.fontSize} \${cs.fontFamily}\`; return { text: i.placeholder, empty: i.value === '', needs: Math.ceil(c.measureText(i.placeholder).width), room: i.clientWidth, w: innerWidth }; })()`);
+  const examples = [];
+  for (const lang of ['de', 'en']) {
+    await ctx.run(`window.jc.setSettings({ language: '${lang}' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+    await ctx.wait(1500);
+    await waitFor(`!!document.querySelector('.settings-panel input[inputmode=url]:not([data-field])')`, 6000);
+    for (const w of [1280, 920]) {
+      ctx.win.setContentSize(w, 860);
+      await ctx.wait(400);
+      examples.push({ lang, ...(await example()) });
+      if (w === 920) await ctx.capture(path.join(out, `SA-06-seerr-formular-schmal-${lang}.png`));
+    }
+  }
+  check('Beispiel im Feld der internen Adresse: eine Domain mit https und eine Adresse mit Port, ueberall ganz zu lesen', examples.every((e) => e.empty && /https:\/\/seerr\.example\.com .+ 192\.168\.1\.10:5055$/.test(e.text) && e.needs <= e.room), JSON.stringify(examples));
+  await ctx.run(`window.jc.setSettings({ language: 'de' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  ctx.win.setContentSize(1280, 860);
+  await ctx.wait(1500);
+  await waitFor(`!!document.querySelector('.settings-panel input[type=password]')`, 6000);
   await type('.settings-panel input[inputmode=url]:not([data-field])', BASE);
   await type('.settings-panel .row-input[data-field=seerr-alternate]', ALT);
   await type('.settings-panel input[type=password]', 'demo');

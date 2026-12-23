@@ -199,6 +199,8 @@ Bibliotheken einhalten.
   Besetzung und ähnliche Titel bleiben sichtbar und bedienbar, auf der Detailseite wie auf der Seite eines Seerr-Titels. Logo, Angabenzeile und Tags gleiten an die Stelle der Knöpfe, direkt über die Handlung
   (links oder mittig, je nach Stil); die Handlung steht deshalb nicht mehr zusätzlich beim Logo. Der Übergang unten in die Seite bleibt, wie er mit laufendem Trailer ist, damit sie auch über hellen Szenen
   lesbar ist. Bei „Bewegung reduzieren“ gleitet das Logo nicht, es blendet um. Bis 1.2.108 verschwand alles unter dem Kopf. Szenarien `trailer-corner.js`, `trailer.js`, `trailer-series.js`, `seerr-trailer.js`.
+- **Seerr, Beispiel der internen Adresse (seit 1.2.112, Windows):** das leere Feld *Interne Adresse* (Einstellungen > Seerr) nennt als Beispiel auch eine Domain mit https, nicht nur eine Adresse im
+  Heimnetz. Angenommen wurden Domains schon vorher. Szenario `second-address.js` prüft, dass der Text in beiden Sprachen auch im schmalsten Fenster ganz zu lesen ist.
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`
