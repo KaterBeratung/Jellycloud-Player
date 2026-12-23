@@ -4,10 +4,12 @@
 //  - ein Doppelklick geht zwei Schritte (der zweite Klick geht vom Ziel des ersten weiter)
 //  - "Bewegung reduzieren": ohne Gleiten
 //  - Besetzung: dieselben Pfeile, mittig auf dem Foto; passt die Reihe ins Fenster, gibt es keinen
+//  - Staffel-Reiter (seit 1.2.110): dieselben Pfeile, kleiner, ohne Weichzeichner; der gewaehlte Reiter steht immer ganz im Bild (beim Oeffnen einer spaeten
+//    Staffel, nach der Wahl eines angeschnittenen, nach einer neuen Fensterbreite), ohne dass die Seite rollt; keine Pfeile in der Kompakt- und der TV-Form
 //  - Auftritt: 35 ms je Karte, in einem breiten Fenster 280 ms geteilt durch die Karten im Bild
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/row-arrows.js
 const path = require('node:path');
-const { server, items } = require('../mock-server');
+const { server, items, children, add } = require('../mock-server');
 const Rows = require('../../src/shared/card-rows');
 
 module.exports = async (ctx) => {
@@ -34,6 +36,20 @@ module.exports = async (ctx) => {
   const paper = [...items.values()].find((i) => i.Name === 'Paper Moons');
   const few = [...items.values()].find((i) => i.Type === 'Movie' && i.Id !== paper.Id);
   paper.People = [...paper.People, ...Array.from({ length: 18 }, (_, i) => ({ Name: `Nebenrolle ${i + 1}`, Type: 'Actor', Role: `Figur ${i + 1}` }))];
+
+  // Serie mit 24 Staffeln (die Reiterzeile ist gut doppelt so breit wie das Fenster), je zwei Folgen
+  const model = [...items.values()].find((i) => i.Type === 'Series' && i.Name === 'Harbor Lights');
+  const hex = (n) => (0xa110000 + n).toString(16).padStart(32, '0');
+  const longShow = { ...model, Id: hex(0), Name: 'Nordlicht' };
+  add(longShow);
+  const modelSeason = items.get(children.get(model.Id)[0]);
+  const modelEpisodes = children.get(modelSeason.Id).slice(0, 2).map((id) => items.get(id));
+  const seasonIds = Array.from({ length: 24 }, (_, i) => {
+    const season = { ...modelSeason, Id: hex((i + 1) * 16), Name: `Staffel ${i + 1}`, IndexNumber: i + 1, SeriesId: longShow.Id, SeriesName: longShow.Name, ParentId: longShow.Id };
+    add(season, longShow.Id);
+    modelEpisodes.forEach((e, n) => add({ ...e, Id: hex((i + 1) * 16 + n + 1), ParentIndexNumber: i + 1, SeriesId: longShow.Id, SeriesName: longShow.Name, SeasonId: season.Id, SeasonName: season.Name }, season.Id));
+    return season.Id;
+  });
 
   ctx.win.setContentSize(1280, 860);
   await ctx.wait(400);
@@ -67,7 +83,7 @@ module.exports = async (ctx) => {
   // Messung einer Reihe: Versatz, Kanten der Karten (aus dem Layout), Lage und Zustand der Pfeile
   await ctx.run(`window.__rowState = (sel) => {
     const row = document.querySelector(sel);
-    const s = row.querySelector('.scroller');
+    const s = row.querySelector(':is(.scroller, .season-tabs)');
     const kids = [...s.children];
     const base = kids[0].offsetParent === s ? 0 : s.offsetLeft + s.clientLeft;
     const arrow = (side) => {
@@ -76,11 +92,11 @@ module.exports = async (ctx) => {
       const r = a.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
-      return { off: a.classList.contains('off'), opacity: +cs.opacity, events: cs.pointerEvents, x, y, size: r.width, hit: document.elementFromPoint(x, y) === a || a.contains(document.elementFromPoint(x, y)) };
+      return { off: a.classList.contains('off'), opacity: +cs.opacity, events: cs.pointerEvents, shown: cs.display !== 'none', x, y, size: r.width, hit: document.elementFromPoint(x, y) === a || a.contains(document.elementFromPoint(x, y)) };
     };
     const sr = s.getBoundingClientRect();
     return {
-      offset: s.scrollLeft, viewport: s.clientWidth, content: s.scrollWidth, top: sr.top, bottom: sr.bottom,
+      offset: s.scrollLeft, viewport: s.clientWidth, content: s.scrollWidth, cover: parseFloat(getComputedStyle(s).scrollPaddingRight) || 0, top: sr.top, bottom: sr.bottom,
       cards: kids.map((c) => ({ start: c.offsetLeft - base, end: c.offsetLeft - base + c.offsetWidth })),
       left: arrow('left'), right: arrow('right'), step: s.style.getPropertyValue('--rise-step'), delay3: kids[3] ? getComputedStyle(kids[3]).animationDelay : ''
     };
@@ -91,7 +107,7 @@ module.exports = async (ctx) => {
     let last = NaN;
     let same = 0;
     for (let i = 0; i < 90 && same < 4; i++) {
-      const v = await ctx.run(`document.querySelector(${JSON.stringify(sel)} + ' .scroller').scrollLeft`);
+      const v = await ctx.run(`document.querySelector(${JSON.stringify(sel)} + ' :is(.scroller, .season-tabs)').scrollLeft`);
       same = Math.abs(v - last) < 0.01 ? same + 1 : 0;
       last = v;
       await ctx.wait(60);
@@ -229,6 +245,115 @@ module.exports = async (ctx) => {
   await ctx.wait(600);
   s = await hoverRow('[data-t="few"]');
   check('Passt die Reihe ins Fenster, gibt es keinen Pfeil', s.content <= s.viewport + 1 && s.left.off && s.right.off && s.left.opacity === 0 && s.right.opacity === 0, `Inhalt ${s.content}, Fenster ${s.viewport}`);
+
+  // ---------- Staffel-Reiter ----------
+  const T = '.detail .seasons';
+  const LONG = `#/item/${longShow.Id}`;
+  const tabsReady = `document.querySelectorAll('.detail .season-tabs .tab').length === 24 && !!document.querySelector('.detail .ep')`;
+  const chosen = () => ctx.run(`(() => { const s = document.querySelector('.detail .season-tabs'); const b = s.querySelector('.tab.on'); const r = b.getBoundingClientRect(); return { name: b.textContent, left: Math.round(r.left), right: Math.round(r.right), pad: Math.round(parseFloat(getComputedStyle(s).paddingLeft)), w: innerWidth, top: document.querySelector('#view').scrollTop }; })()`);
+  /** Der gewaehlte Reiter steht ganz im Bild, mit Platz fuer den Pfeil. */
+  const inView = (c) => c.left >= c.pad - 1.5 && c.right <= c.w - c.pad + 1.5;
+  const toTabs = async () => {
+    await ctx.run(`document.querySelector('${T}').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await ctx.wait(400);
+  };
+  // Kurz woanders hin: dieselbe Seite mit einer anderen Staffel in der Adresse soll neu entstehen
+  const openShow = async (season) => {
+    await go('#/home', `!!document.querySelector('.home .row')`);
+    await go(season ? `${LONG}?season=${season}` : LONG, tabsReady);
+  };
+  await openShow(null);
+  await toTabs();
+  move(640, 70);
+  await ctx.wait(450);
+  s = await stateOf(T);
+  check('Staffel-Reiter: ohne Zeiger kein Pfeil', s.cards.length === 24 && s.content > s.viewport * 1.5 && s.left.opacity === 0 && s.right.opacity === 0, `${s.cards.length} Reiter, ${s.content} px in ${s.viewport}`);
+  s = await hoverRow(T);
+  const look = await ctx.run(`(() => { const tab = document.querySelector('.detail .season-tabs .tab').getBoundingClientRect(); const a = document.querySelector('.detail .seasons .arrow.right'); const c = getComputedStyle(a); return { mitte: tab.top + tab.height / 2, hoehe: tab.height, blur: c.backdropFilter, tab: a.tabIndex, hidden: a.getAttribute('aria-hidden'), name: a.getAttribute('aria-label'), rand: innerWidth - a.getBoundingClientRect().right }; })()`);
+  check('Staffel-Reiter: mit dem Zeiger nur der Pfeil nach rechts, 30 px, mittig zu den Reitern, ohne Weichzeichner, nicht im Weg der Tastatur', s.right.opacity === 1 && s.left.off && s.left.opacity === 0 && near(s.right.size, 30, 0.6) && near(s.right.y, look.mitte, 1) && look.blur === 'none' && look.tab === -1 && look.hidden === 'true' && look.name === 'Weiter blättern' && look.rand >= 3.5, JSON.stringify(look));
+  await clickArrow(T, 'right', 0);
+  await ctx.capture(path.join(out, 'row-arrows-staffeln.png'));
+  want = Rows.target(true, extent(s), s.cards, s.cover);
+  const tabsSeen = new Set(whole(s));
+  const cutTab = s.cards.findIndex((c) => c.end > s.offset + s.viewport - s.cover + 1);
+  await clickArrow(T, 'right');
+  after = await settled(T);
+  check('Staffel-Reiter: ein Klick blaettert, der angeschnittene Reiter steht danach links am Rand, jetzt gibt es beide Pfeile', s.cover > 30 && near(after.offset, want) && near(after.cards[cutTab].start - after.offset, lead(after)) && after.left.opacity === 1 && after.right.opacity === 1 && (await chosen()).name === 'Staffel 1', `Versatz ${after.offset}, erwartet ${want}`);
+  await ctx.capture(path.join(out, 'row-arrows-staffeln-mitte.png'));
+  whole(after).forEach((i) => tabsSeen.add(i));
+  for (let i = 0; i < 8 && !after.right.off; i++) {
+    await clickArrow(T, 'right');
+    after = await settled(T);
+    whole(after).forEach((n) => tabsSeen.add(n));
+  }
+  check('Staffel-Reiter: bis ans Ende, keiner uebersprungen, dort ist der Pfeil nach rechts fort', after.right.off && after.right.opacity === 0 && !after.right.hit && tabsSeen.size === 24, `${tabsSeen.size} von 24`);
+
+  // Ein angeschnittener Reiter: ein Klick waehlt ihn und holt ihn ganz ins Bild
+  const cutAt = async (index) => {
+    await ctx.run(`(() => { const s = document.querySelector('.detail .season-tabs'); const b = s.children[${index}]; const x = b.getBoundingClientRect().left + s.scrollLeft; s.scrollTo({ left: x - innerWidth + 60, behavior: 'instant' }); })()`);
+    await ctx.wait(300);
+    return ctx.run(`(() => { const r = document.querySelector('.detail .season-tabs').children[${index}].getBoundingClientRect(); return { x: r.left + 8, y: r.top + r.height / 2, over: Math.round(r.right - innerWidth) }; })()`);
+  };
+  let cutPoint = await cutAt(13);
+  move(cutPoint.x, cutPoint.y);
+  await ctx.wait(200);
+  await press(cutPoint.x, cutPoint.y);
+  await ctx.wait(60);
+  const gliding = await ctx.run(`document.querySelector('.detail .season-tabs').scrollLeft`);
+  after = await settled(T);
+  let c = await chosen();
+  check('Staffel-Reiter: ein angeschnittener rueckt beim Waehlen ganz ins Bild, gleitend; der naechste schaut heraus', cutPoint.over > 10 && c.name === 'Staffel 14' && inView(c) && gliding < after.offset - 1 && after.cards[14].start - after.offset < s.viewport, JSON.stringify({ ...c, ueberstand: cutPoint.over, nach60ms: Math.round(gliding), ende: Math.round(after.offset) }));
+  check('...und seine Folgen stehen da', await waitFor(`document.querySelector('.detail .ep')?.dataset.id === '${hex(14 * 16 + 1)}'`, 4000));
+
+  // Schmaleres Fenster: der gewaehlte bleibt im Bild
+  ctx.win.setContentSize(940, 700);
+  await ctx.wait(700);
+  c = await chosen();
+  check('Staffel-Reiter: nach einer neuen Fensterbreite steht der gewaehlte weiter ganz im Bild', c.w < 1000 && inView(c), JSON.stringify(c));
+  await toTabs();
+  s = await hoverRow(T);
+  check('...und die Pfeile liegen im Seitenrand, ohne ihn zu beruehren', s.left.opacity === 1 && s.right.opacity === 1 && s.right.x - s.right.size / 2 >= c.right && s.left.x + s.left.size / 2 <= c.pad && s.left.x - s.left.size / 2 >= 1.5, JSON.stringify({ rechts: s.right.x - s.right.size / 2, reiter: c.right, links: s.left.x + s.left.size / 2, rand: c.pad }));
+  await ctx.capture(path.join(out, 'row-arrows-staffeln-schmal.png'));
+  ctx.win.setContentSize(1280, 860);
+  await ctx.wait(600);
+
+  // Eine spaete Staffel in der Adresse (so oeffnet auch die naechste Folge ihre Staffel): vom ersten Bild an im Bild, die Seite rollt nicht. Gemessen wird
+  // nach jedem Bild (MessageChannel): requestAnimationFrame laeuft vor dem ResizeObserver desselben Bilds, der den Reiter hereinholt; gemalt wird danach
+  await go('#/home', `!!document.querySelector('.home .row')`);
+  await ctx.run(`(() => { window.__tabFrames = []; const t0 = performance.now(); const look = () => { const s = document.querySelector('.detail .season-tabs'); const b = s?.querySelector('.tab.on'); if (b && s.clientWidth) { const r = b.getBoundingClientRect(); const p = parseFloat(getComputedStyle(s).paddingLeft); window.__tabFrames.push(r.left >= p - 2 && r.right <= innerWidth - p + 2); } }; const tick = () => { const c = new MessageChannel(); c.port1.onmessage = look; c.port2.postMessage(0); if (performance.now() - t0 < 4000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
+  await go(`${LONG}?season=${seasonIds[19]}`, tabsReady);
+  c = await chosen();
+  const frames = await ctx.run(`({ n: window.__tabFrames.length, out: window.__tabFrames.filter((x) => !x).length })`);
+  check('Staffel-Reiter: mit einer spaeten Staffel geoeffnet steht ihr Reiter vom ersten Bild an ganz im Bild, die Seite bleibt oben', c.name === 'Staffel 20' && inView(c) && c.top === 0 && frames.n > 5 && frames.out === 0, JSON.stringify({ ...c, ...frames }));
+  await toTabs();
+  await hoverRow(T);
+  await ctx.capture(path.join(out, 'row-arrows-staffeln-spaet.png'));
+
+  // Tastatur: von Reiter zu Reiter, die Pfeile liegen nicht dazwischen
+  const steps = await ctx.run(`(() => { const s = document.querySelector('.detail .seasons'); const list = [...s.querySelectorAll('button, a[href], [tabindex]')].filter((e) => e.tabIndex >= 0); return { first: list.slice(0, 24).every((e) => e.classList.contains('tab')), arrows: list.some((e) => e.classList.contains('arrow')) }; })()`);
+  check('Staffel-Reiter: die Tab-Reihenfolge fuehrt nur durch die Reiter', steps.first && !steps.arrows, JSON.stringify(steps));
+
+  // "Bewegung reduzieren": der gewaehlte steht sofort da
+  await ctx.reducedMotion(true);
+  await ctx.wait(200);
+  cutPoint = await cutAt(15);
+  move(cutPoint.x, cutPoint.y);
+  await ctx.wait(200);
+  await press(cutPoint.x, cutPoint.y);
+  await ctx.wait(90);
+  c = await chosen();
+  check('Staffel-Reiter: "Bewegung reduzieren": nach der Wahl steht der Reiter ohne Gleiten im Bild', cutPoint.over > 10 && c.name === 'Staffel 16' && inView(c), JSON.stringify({ ...c, ueberstand: cutPoint.over }));
+  await ctx.reducedMotion(false);
+
+  // Kompakt- und TV-Form: keine Pfeile (dort wischt man bzw. geht mit der Fernbedienung)
+  const forms = await ctx.run(`(() => { const d = document.documentElement.dataset; const was = { ...d }; const shown = () => [...document.querySelectorAll('.detail .arrow')].filter((a) => getComputedStyle(a).display !== 'none').length; const res = { maus: shown() }; d.compact = 'on'; res.kompakt = shown(); if (was.compact === undefined) delete d.compact; else d.compact = was.compact; d.form = 'tv'; res.tv = shown(); if (was.form === undefined) delete d.form; else d.form = was.form; res.danach = shown(); return res; })()`);
+  check('Keine Pfeile in der Kompakt- und der TV-Form, auch nicht an den Reitern', forms.maus >= 2 && forms.kompakt === 0 && forms.tv === 0 && forms.danach === forms.maus, JSON.stringify(forms));
+
+  // Wenige Staffeln: alles passt, kein Pfeil
+  await go(`#/item/${model.Id}`, `document.querySelectorAll('.detail .season-tabs .tab').length === 4 && !!document.querySelector('.detail .ep')`);
+  await toTabs();
+  s = await hoverRow(T);
+  check('Staffel-Reiter: passen alle ins Fenster, gibt es keinen Pfeil', s.content <= s.viewport + 1 && s.left.off && s.right.off && s.left.opacity === 0 && s.right.opacity === 0, `Inhalt ${s.content}, Fenster ${s.viewport}`);
 
   // ---------- Auftritt in einem breiten Fenster ----------
   ctx.win.setContentSize(1900, 860);

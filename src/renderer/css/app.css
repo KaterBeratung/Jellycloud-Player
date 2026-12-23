@@ -606,7 +606,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .sk-ep { height: 110px; margin: 10px var(--pad); }
 
 .seasons { margin-top: 36px; }
-.season-tabs { display: flex; gap: 8px; padding: 0 var(--pad) 6px; overflow-x: auto; scrollbar-width: none; }
+.season-tabs { display: flex; gap: 8px; padding: 0 var(--pad) 6px; overflow-x: auto; scroll-padding-inline: var(--pad); scrollbar-width: none; }
 .season-tabs::-webkit-scrollbar { display: none; }
 .tab { flex: none; height: 38px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass2); color: var(--muted); font-weight: 650; cursor: pointer; transition: all var(--t-fast) var(--ease), var(--press-tr); }
 .tab:hover { color: var(--text); border-color: var(--line2); }
@@ -1131,6 +1131,12 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .arrow.right { right: max(6px, calc(var(--pad) / 2 - 22px)); }
 /* Besetzung: mittig auf dem Foto (96 px hoch unter 24 px Innenabstand), nicht auf Foto und Namen zusammen (Apple 147.2) */
 .cast-row .arrow { top: 50px; }
+/* Reiterzeile der Staffeln (seit 1.2.110): dieselben Pfeile, kleiner, mittig zu den Reitern (38 px), im Rand der Zeile, wo beim Blaettern keiner steht. Deckend
+   und ohne Weichzeichner: darunter liegt der angeschnittene Reiter, seine Schrift soll nicht durchscheinen (und kein Streifen im Knopf, siehe .tab) */
+.tabs-body .arrow { top: 4px; width: 30px; height: 30px; background: var(--lg-grad), var(--surface2); backdrop-filter: none; }
+.tabs-body .arrow:hover { background: var(--lg-grad), color-mix(in srgb, var(--surface2) 82%, #fff); }
+.tabs-body .arrow.left { left: max(2px, calc((var(--pad) - 30px) / 2)); }
+.tabs-body .arrow.right { right: max(2px, calc((var(--pad) - 30px) / 2)); }
 
 /* Hero: hoeher, Inhalt unten links, Verlauf von unten statt dunkler Wand von links, Seitenpunkte rechts in der Reihe der Knoepfe in einer Glaskapsel */
 /* ganze 4-px-Schritte: die Unterkante liegt bei 100 bis 200 % Skalierung auf einem Bildpunkt (keine halbe Zeile mit Bildfarben). Hoehe wie am Mac seit Build 112
@@ -1227,7 +1233,7 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .hero-slide .btn.glass { backdrop-filter: none; }
 /* Dasselbe Streifenbild (harte senkrechte Kante im Knopf beim Darueberfahren, meist in den letzten Bildpunkten am Rand) zeigten die Staffel-Reiter und die uebrigen Knoepfe, Reiter, Auswahlfelder
    und Rundknoepfe: Sie sitzen auf der Seitenflaeche, dort verwischt der Weichzeichner nichts, was man sehen koennte, und ist nur die Quelle des Kachelfehlers. Darum fuer alle aus. Die Kopfleiste
-   (.navpill, .arrow) behaelt ihn: sie liegt ueber dem Banner, ihre Knoepfe darin sind schon ohne. */
+   (.navpill) und die Pfeile der Kartenreihen (.arrow) behalten ihn; die der Reiterzeile (.tabs-body) nicht: unter ihnen liegen Reiter, keine Bilder. */
 :is(.btn, .tab, .chip-btn, .tool) { backdrop-filter: none !important; }
 /* Steht der Trailer im Bild, werden die Knoepfe mit einer festen, leicht dunklen Glasflaeche getoent (lesbar auch ueber hellen Szenen). "an" (Favorit, Gesehen) behaelt seine Akzentfarbe. */
 .detail:has(.detail-bd.has-trailer) .detail-actions .btn.glass:not(.on),
@@ -1934,7 +1940,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
   --pad: 48px;
   --tv-lift: 0 18px 40px -12px rgb(0 0 0 / 0.85);
 }
-:root[data-form='tv'] .titlebar, :root[data-form='tv'] .drag-strip, :root[data-form='tv'] .tabbar, :root[data-form='tv'] .row .arrow { display: none !important; }
+:root[data-form='tv'] .titlebar, :root[data-form='tv'] .drag-strip, :root[data-form='tv'] .tabbar, :root[data-form='tv'] .row-body .arrow { display: none !important; }
 :root[data-form='tv'] .topbar { transition: transform var(--t-med) var(--ease), opacity var(--t-med) var(--ease); }
 :root[data-form='tv'].tv-bar-hidden .topbar { transform: translateY(calc(-100% - 12px)); opacity: 0; }
 :root[data-form='tv'] .navrow { padding: 0 var(--pad); }

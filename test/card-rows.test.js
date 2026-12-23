@@ -1,5 +1,5 @@
-// Kartenreihen (Apple Build 147): Blaettern mit den Pfeilen an Kartenkanten (147.2, RowPagingTests der Apple-App) und Abstand der Karten beim
-// Auftritt einer Reihe (147.1, RiseRuleTests).
+// Kartenreihen (Apple Build 147): Blaettern mit den Pfeilen an Kartenkanten (147.2, RowPagingTests der Apple-App), der gewaehlte Reiter einer Reiterzeile im Bild
+// (seit 1.2.110) und Abstand der Karten beim Auftritt einer Reihe (147.1, RiseRuleTests).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Rows = require('../src/shared/card-rows');
@@ -117,6 +117,58 @@ test('Ungeordnete und unbrauchbare Karten stoeren nicht', () => {
   const row = rowOf(12);
   const mixed = [...row.cards].reverse().concat([null, { start: 5, end: 5 }, { start: NaN, end: 10 }]);
   assert.equal(Rows.target(true, at(0, 700, row), mixed), 648);
+});
+
+test('Verdecken die Pfeile etwas (Reiter bis an den Rand), zaehlt es als nicht zu sehen und steht nach dem Blaettern frei', () => {
+  const row = rowOf(14, { card: 95, gap: 8, pad: 2 }); // Reiter 2..97, 105..200, ... (Folgenliste im Player: 536 breit, Pfeile verdecken 38)
+  const view = 536;
+  const cover = 38;
+  const end = row.content - view;
+  // vor: Reiter 5 (517..612) ist angeschnitten, Reiter 4 (414..509) liegt unter dem Pfeil: er steht danach links neben dem Pfeil
+  assert.equal(Rows.target(true, at(0, view, row), row.cards, cover), row.cards[4].start - cover);
+  assert.equal(Rows.target(true, at(0, view, row), row.cards), row.cards[5].start - 2); // ohne Angabe wie an den Kartenreihen
+  // von vorn bis ans Ende und zurueck: jeder Reiter stand einmal frei von den Pfeilen
+  for (const forward of [true, false]) {
+    let offset = forward ? 0 : end;
+    const free = new Set();
+    for (let i = 0; i < 10; i++) {
+      const from = offset > 1 ? cover : 0;
+      const to = offset < end - 1 ? cover : 0;
+      row.cards.forEach((c, n) => c.start >= offset + from && c.end <= offset + view - to && free.add(n));
+      const next = Rows.target(forward, at(offset, view, row), row.cards, cover);
+      assert.ok(Math.abs(next - offset) <= view);
+      if (next === offset) break;
+      offset = next;
+    }
+    assert.equal(offset, forward ? end : 0);
+    assert.equal(free.size, 14);
+  }
+});
+
+test('Der gewaehlte Reiter steht ganz im Bild: schon da bleibt die Zeile stehen, sonst rueckt sie nur so weit wie noetig', () => {
+  const row = rowOf(20, { card: 95, gap: 8, pad: 46 }); // Reiter 46..141, 149..244, ...; Inhalt 2144
+  const tab = (i) => row.cards[i];
+  // ganz im Bild (mit dem Rand, in dem der Pfeil liegt): nichts bewegt sich
+  assert.equal(Rows.reveal(at(0, 900, row), tab(0), 46), 0);
+  assert.equal(Rows.reveal(at(300, 900, row), tab(5), 46), 300);
+  // rechts angeschnitten oder weiter rechts: sein Ende steht danach um den Rand vor der rechten Kante, der naechste Reiter schaut heraus
+  const right = Rows.reveal(at(0, 900, row), tab(8), 46);
+  assert.equal(right, tab(8).end + 46 - 900);
+  assert.ok(tab(9).start < right + 900 && tab(9).end > right + 900);
+  // links angeschnitten oder weiter links: er steht danach um den Rand hinter der linken Kante
+  assert.equal(Rows.reveal(at(700, 900, row), tab(6), 46), tab(6).start - 46);
+  assert.equal(Rows.reveal(at(700, 900, row), tab(0), 46), 0);
+  // der letzte: nicht weiter als bis ans Ende
+  assert.equal(Rows.reveal(at(0, 900, row), tab(19), 46), row.content - 900);
+  assert.equal(Rows.reveal(at(0, 900, row), tab(19), 200), row.content - 900);
+});
+
+test('Der gewaehlte Reiter: passt alles ins Fenster, keiner da oder breiter als das Fenster', () => {
+  const few = rowOf(3, { card: 95, gap: 8, pad: 46 });
+  assert.equal(Rows.reveal(at(0, 900, few), few.cards[2], 46), 0);
+  assert.equal(Rows.reveal(at(120, 900, rowOf(20)), null, 28), 120);
+  const wide = { cards: [{ start: 28, end: 1228 }, { start: 1246, end: 2446 }], content: 2474 };
+  assert.equal(Rows.reveal(at(0, 700, wide), wide.cards[1], 28), 1218); // sein Anfang steht am Rand
 });
 
 test('Auftritt: 35 ms je Karte, solange hoechstens acht im Bild stehen', () => {

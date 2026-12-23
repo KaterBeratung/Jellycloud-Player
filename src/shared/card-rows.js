@@ -1,5 +1,5 @@
 /* Gemeinsames Modul: Regeln der waagerechten Kartenreihen (Apple Build 147). Wohin ein Klick auf einen Pfeil der Reihe blaettert (147.2, RowPaging der
-   Apple-App): an Kartenkanten, nie mehr als ein Fenster, keine Karte uebersprungen. Und in welchem Abstand die Karten einer Reihe auftreten (147.1,
+   Apple-App): an Kartenkanten, nie mehr als ein Fenster, keine Karte uebersprungen. Wie weit eine Reiterzeile rueckt, damit der gewaehlte Reiter ganz im Bild steht (reveal). Und in welchem Abstand die Karten einer Reihe auftreten (147.1,
    RiseRule): eine breite Reihe braucht nicht laenger als eine schmale. Nur Zahlen, keine Oberflaeche; laeuft als CommonJS (Tests) und als klassisches
    Skript (window.JCCardRows). Die Android-App rechnet den Auftritt ebenso (design/Motion.kt, RiseRule). */
 (function (root, factory) {
@@ -29,24 +29,25 @@
    * @param {boolean} forward nach rechts
    * @param {{offset:number, viewport:number, content:number}} extent offset: der Versatz, von dem der Klick ausgeht (laeuft eine Bewegung, ihr Ziel)
    * @param {{start:number, end:number}[]} cards linke und rechte Kante jeder Karte im Inhalt; die erste beginnt hinter dem Rand der Reihe
+   * @param {number} [cover] so viel verdecken die Pfeile an beiden Raendern: was darunter liegt, war nicht ganz zu sehen und steht nach dem Blaettern frei
    */
-  function target(forward, extent, cards) {
+  function target(forward, extent, cards, cover = 0) {
     const { offset, viewport } = extent;
     const end = endOf(extent);
     const page = forward ? viewport : -viewport;
     const list = (cards || []).filter(isCard).sort((a, b) => a.start - b.start);
     let goal = offset + page;
     if (list.length) {
-      const lead = list[0].start; // der Rand der Reihe vor der ersten Karte: dort steht nach dem Blaettern eine Kartenkante
+      const lead = Math.max(list[0].start, cover); // der Rand der Reihe vor der ersten Karte: dort steht nach dem Blaettern eine Kartenkante
       const edgeOf = (c) => c.start - lead;
       let edge = null;
       if (forward) {
-        const cut = list.find((c) => c.end > offset + viewport + SLACK);
+        const cut = list.find((c) => c.end > offset + viewport - cover + SLACK);
         if (cut) edge = edgeOf(cut);
       } else {
         const hidden = list.findLast((c) => edgeOf(c) < offset - SLACK);
         if (hidden) {
-          const least = hidden.end - viewport; // weiter zurueck, und sie stuende rechts wieder ueber
+          const least = hidden.end - viewport + cover; // weiter zurueck, und sie stuende rechts wieder ueber
           const snap = list.find((c) => edgeOf(c) >= least - SLACK && edgeOf(c) < offset - SLACK);
           edge = snap ? edgeOf(snap) : least;
         }
@@ -56,6 +57,19 @@
       if (forward && end - goal <= lead) goal = end;
     }
     return Math.min(Math.max(goal, 0), end);
+  }
+
+  /**
+   * Versatz, bei dem eine Karte ganz im Bild steht (der gewaehlte Reiter einer Reiterzeile). Steht sie es schon, bleibt die Reihe, wie sie ist; sonst rueckt sie
+   * nur so weit wie noetig. inset: so viel Platz bleibt zu den Raendern der Reihe (dort liegen die Pfeile, und die naechste Karte schaut heraus). Ist die Karte
+   * breiter als das Fenster, zaehlt ihr Anfang.
+   */
+  function reveal(extent, card, inset = 0) {
+    if (!isCard(card)) return extent.offset;
+    const least = card.end + inset - extent.viewport; // weiter links stuende sie rechts ueber
+    const most = card.start - inset; // weiter rechts stuende sie links ueber
+    const goal = Math.min(Math.max(extent.offset, least), most);
+    return Math.min(Math.max(goal, 0), endOf(extent));
   }
 
   /** Abstand zwischen zwei Karten beim Auftritt einer Reihe, solange hoechstens acht im Bild stehen. */
@@ -74,5 +88,5 @@
     return (RISE_STEP_MS * RISE_CARDS) / Math.max(cards, RISE_CARDS);
   }
 
-  return { SLACK, reach, target, RISE_STEP_MS, RISE_CARDS, rowCards, riseStepMs };
+  return { SLACK, reach, target, reveal, RISE_STEP_MS, RISE_CARDS, rowCards, riseStepMs };
 });

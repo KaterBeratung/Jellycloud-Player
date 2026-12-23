@@ -3,6 +3,7 @@ import { installNoDrag } from '../renderer/js/no-drag.js';
 import { installMotion, reducedMotion } from '../renderer/js/motion.js';
 import { formatSpan, formatClock, endsAt, chapterAt, isGenericChapter } from './pause.js';
 import { mediaTagRow } from '../renderer/js/tags.js';
+import { tabRow } from '../renderer/js/pager.js';
 
 installNoDrag();
 installMotion(); // Bewegung nur nach der Systemeinstellung "Bewegung reduzieren" (motion.js)
@@ -27,7 +28,7 @@ const TEXT = {
     serverLimit: 'Server-Limit (Internet)',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
-    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version'
+    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
   },
   en: {
     minimize: 'Minimize', maximize: 'Maximize', closeWindow: 'Close window',
@@ -47,7 +48,7 @@ const TEXT = {
     serverLimit: 'Server limit (internet)',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
-    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version'
+    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
   }
 };
 let lang = 'de';
@@ -877,12 +878,13 @@ function buildEpisodesPopup() {
     list.replaceChildren(...active.items.map(row));
   };
   if (seasons.length > 1) {
+    const strip = tabRow(tabs, { back: tr('pageBack'), forward: tr('pageForward') }); // mehr Staffeln, als in das Fenster passen: Pfeile, und der gewaehlte Reiter steht immer im Bild
     for (const s of seasons) {
       tabs.append(
-        h('button', { class: 'eps-tab', type: 'button', role: 'tab', 'data-key': String(s.key), onclick: () => ((active = s), (epsSeasonKey = s.key), paint(), epsScrollToCurrent()) }, seasonLabel(s))
+        h('button', { class: 'eps-tab', type: 'button', role: 'tab', 'data-key': String(s.key), onclick: () => ((active = s), (epsSeasonKey = s.key), paint(), strip.reveal(), epsScrollToCurrent()) }, seasonLabel(s))
       );
     }
-    el.append(tabs);
+    el.append(strip.el);
   }
   el.append(list);
   paint();

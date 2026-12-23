@@ -7,9 +7,9 @@ import { markSharedElement } from './router.js';
 import { cardTags, linkTag } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
-import { reducedMotion } from './motion.js';
+import { pager } from './pager.js';
 
-const Rows = window.JCCardRows; // Blaettern und Auftritt der Kartenreihen (src/shared/card-rows.js)
+const Rows = window.JCCardRows; // Auftritt der Kartenreihen (src/shared/card-rows.js; das Blaettern steht in pager.js)
 
 // ---------- Bilder mit Blurhash-Platzhalter ----------
 
@@ -547,53 +547,25 @@ export function resultSwap(host, { placeholder, top = null }) {
   };
 }
 
+/** Beschriftung der Pfeile einer waagerechten Reihe (pager.js). */
+export const pageNames = () => ({ back: t('row.prev'), forward: t('row.next') });
+
 /**
- * Die Flaeche einer waagerechten Reihe mit ihren Pfeilen (Apple 147.2, wie am Mac: Pfeile statt Scrollleiste, an jeder Reihe, die man sonst nur mit einem
- * waagerechten Mausrad bewegen koennte). Die Pfeile stehen links und rechts ueber `scroller`, sichtbar nur beim Zeigen auf die Reihe und nur in die
- * Richtung, in die es weitergeht (CSS .row-body, .arrow.off); am Ende der Reihe ist der Pfeil fort und nimmt keinen Klick an. Ein Klick blaettert an
- * Kartenkanten (Regel in src/shared/card-rows.js); ein zweiter waehrend der Bewegung geht von ihrem Ziel weiter. Bei "Bewegung reduzieren" ohne Gleiten.
- * Hier steht auch, in welchem Abstand die Karten der Reihe auftreten (147.1): eine breite Reihe braucht nicht laenger als eine schmale.
- * Die Pfeile sind eine Hilfe fuer die Maus: mit der Tastatur und dem Bildschirmleser geht man die Karten selbst durch (der Fokus holt jede ins Bild);
- * sonst stuende der Fokus auf einem unsichtbaren Knopf (Plan P23, B3).
+ * Die Flaeche einer Kartenreihe mit ihren Pfeilen (pager.js). Hier steht auch, in welchem Abstand ihre Karten auftreten (Apple 147.1): eine breite Reihe braucht
+ * nicht laenger als eine schmale.
  */
 export function rowBody(scroller) {
-  const arrow = (side, label, glyph) => h('button', { class: `arrow ${side}`, type: 'button', 'aria-label': t(label), tabindex: '-1', 'aria-hidden': 'true' }, icon(glyph, 22));
-  const left = arrow('left', 'row.prev', 'chevron-left');
-  const right = arrow('right', 'row.next', 'chevron-right');
-  const extent = (offset = scroller.scrollLeft) => ({ offset, viewport: scroller.clientWidth, content: scroller.scrollWidth });
-  // Kanten aus dem Layout, nicht aus dem Bild: Neigung, Hebung und Auftritt der Karten verschieben sie nicht
-  const edges = (c, base) => ({ start: c.offsetLeft - base, end: c.offsetLeft - base + c.offsetWidth });
-  const base = () => (scroller.firstElementChild?.offsetParent === scroller ? 0 : scroller.offsetLeft + scroller.clientLeft);
-  const update = () => {
-    const r = Rows.reach(extent());
-    left.classList.toggle('off', !r.back);
-    right.classList.toggle('off', !r.forward);
-  };
-  const pace = () => {
-    const first = scroller.firstElementChild;
-    if (!first || !scroller.clientWidth) return;
-    const card = edges(first, base());
-    const gap = parseFloat(getComputedStyle(scroller).columnGap) || 0;
-    scroller.style.setProperty('--rise-step', `${Rows.riseStepMs(Rows.rowCards(card.end - card.start, gap, card.start, scroller.clientWidth)).toFixed(1)}ms`);
-  };
-  let goal = null; // Ziel einer laufenden Bewegung
-  const page = (forward) => {
-    const b = base();
-    const to = Rows.target(forward, extent(goal ?? scroller.scrollLeft), Array.from(scroller.children, (c) => edges(c, b)));
-    const glide = !reducedMotion() && Math.abs(to - scroller.scrollLeft) >= 1;
-    goal = glide ? to : null;
-    scroller.scrollTo({ left: to, behavior: glide ? 'smooth' : 'instant' });
-  };
-  left.addEventListener('click', () => page(false));
-  right.addEventListener('click', () => page(true));
-  scroller.addEventListener('scroll', update, { passive: true });
-  scroller.addEventListener('scrollend', () => (goal = null));
-  requestAnimationFrame(update);
-  new ResizeObserver(() => {
-    update();
-    pace();
-  }).observe(scroller);
-  return h('div', { class: 'row-body' }, left, scroller, right);
+  const body = pager(scroller, {
+    names: pageNames(),
+    onSize() {
+      const first = scroller.firstElementChild;
+      if (!first || !scroller.clientWidth) return;
+      const card = body.edges(first);
+      const gap = parseFloat(getComputedStyle(scroller).columnGap) || 0;
+      scroller.style.setProperty('--rise-step', `${Rows.riseStepMs(Rows.rowCards(card.end - card.start, gap, card.start, scroller.clientWidth)).toFixed(1)}ms`);
+    }
+  });
+  return body.el;
 }
 
 /** Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek. */

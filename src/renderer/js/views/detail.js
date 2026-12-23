@@ -2,7 +2,8 @@ import { h, icon, $ } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
 import { state, updateSettings } from '../state.js';
-import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, toastNotDone, closeMenu } from '../ui.js';
+import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, pageNames, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, toastNotDone, closeMenu } from '../ui.js';
+import { tabRow } from '../pager.js';
 import { mediaTagRow } from '../tags.js';
 import { richText, looksLikeHtml } from '../rich-text.js';
 import { setAmbient } from '../ambient.js';
@@ -659,6 +660,7 @@ export function detailView({ id, query }) {
   function seasonSection(series, seasons, seasonId, currentId, { singleName = '', preloaded = null, onEpisodes = null } = {}) {
     const sec = h('section', { class: 'seasons' });
     const tabs = h('div', { class: 'season-tabs' });
+    const strip = seasons.length ? tabRow(tabs, pageNames()) : null; // mehr Staffeln als Platz: Pfeile, die gewaehlte steht immer im Bild
     const list = h('div', { class: 'episodes swappable' });
     const swapMark = h('div', { class: 'season-swap', 'aria-hidden': 'true' }, h('span', { class: 'spinner' }));
     let active = seasonId;
@@ -674,8 +676,10 @@ export function detailView({ id, query }) {
     };
 
     async function showSeason(sid, { quiet = false, given = null, retry = false } = {}) {
+      const chosen = sid !== active;
       active = sid;
       tabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.id === sid));
+      if (chosen) strip?.reveal(); // nur nach einer Wahl: stilles Neuladen ruehrt die Zeile nicht an
       const my = ++token;
       // Zurueck zur gezeigten Staffel, waehrend eine andere laedt: ihre Folgen blenden wieder ein und werden still erneuert
       const back = shownFor === sid && !quiet && !given && !retry;
@@ -725,7 +729,7 @@ export function detailView({ id, query }) {
         const b = h('button', { class: 'tab', type: 'button', 'data-id': s.Id, onclick: () => s.Id !== active && showSeason(s.Id) }, s.Name);
         tabs.append(b);
       }
-      sec.append(tabs);
+      sec.append(strip.el);
     } else {
       sec.append(h('div', { class: 'row-head' }, h('h2', null, singleName || t('detail.episodes'))));
     }
