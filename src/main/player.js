@@ -38,6 +38,8 @@ const NETWORK_WAIT_MS = 8000;
 /** So lange gilt die fuer den Start einer Serie geholte Folge (seriesTarget): der Start folgt unmittelbar, danach fragt der Player lieber neu. */
 const PRIMED_MS = 15000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Fuer wen eine Folgenliste geholt wurde: Server und Benutzer (Haken und Fortschritt der Liste sind seine). */
+const episodeOwner = (client) => (client ? `${client.baseUrl}|${client.userId}` : null);
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
 // Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_onEof)
 const STREAM_LOST = 'Die Verbindung zum Server ist abgerissen: der Strom endete vor dem Ende des Titels. Bitte erneut abspielen.';
@@ -626,6 +628,12 @@ class PlayerController extends EventEmitter {
       this._skipItem = item.Id;
     } else this.skip.dropCountdown();
     this._hideCountdown();
+    // Folgen der Serie: die Leiste des Players soll beim Start gleich ihre endgueltige Form haben (Apple 147.20). Kennt der Player die Liste schon
+    // (weitere Folge derselben Serie, Neuladen fuer Spur oder Qualitaet), gilt sie sofort; sonst steht episodes auf null = "wird geladen", die Knoepfe
+    // "Naechste Folge" und "Folgen" stehen dann schon da und werden bedienbar, wenn die Liste kommt. Die frische Liste folgt in beiden Faellen (unten).
+    const ofSeries = isEpisode && !!item.SeriesId;
+    const known = ofSeries ? this._knownEpisodes(item.SeriesId) : null;
+    const episodesNow = known ? this._applyEpisodes(this._episodesOf(known, item)) : { next: null, episodes: ofSeries ? null : [] };
     this._push({
       phase: 'loading',
       itemId: item.Id,
@@ -637,8 +645,7 @@ class PlayerController extends EventEmitter {
       method: res.method,
       media,
       segments: [],
-      next: null,
-      episodes: null, // kommt mit der naechsten Folge (siehe unten); bis dahin zeigt der Player den Knopf "Folgen" nicht
+      ...episodesNow,
       versions: this._versionsState(item, res),
       parts: this._partsState(item), // bekannte Teile gleich (Wechsel zwischen ihnen), sonst kommen sie mit _loadParts
       trickplay: this._trickplayFor(item, res.mediaSourceId),
@@ -664,12 +671,10 @@ class PlayerController extends EventEmitter {
         .filter((s) => s.end > s.start && PlayerRules.SEGMENT_TYPES.includes(s.type));
       this._pushSegments();
     });
-    if (isEpisode && item.SeriesId) {
-      this._loadEpisodes(item).then(({ next, list }) => {
+    if (ofSeries) {
+      this._loadEpisodes(item).then((found) => {
         if (this.cur?.item.Id !== itemId) return;
-        this.cur.next = next;
-        this.cur.episodeIds = new Set(list.map((e) => e.id));
-        this._push({ next: next ? { id: next.Id, title: next.Name, label: Format.episodeNumbers(next) } : null, episodes: list });
+        this._push(this._applyEpisodes(found));
       });
     }
     if (item.Type === 'Movie') this._loadParts(item);
@@ -693,15 +698,33 @@ class PlayerController extends EventEmitter {
    */
   async _loadEpisodes(item) {
     const client = this.getClient();
-    let eps = this.episodeCache.get(item.SeriesId) ?? null;
+    let eps = this._knownEpisodes(item.SeriesId);
     try {
       eps = await client.getEpisodes(item.SeriesId);
-      this.episodeCache.set(item.SeriesId, eps);
+      this.episodeCache.set(item.SeriesId, { owner: episodeOwner(client), eps });
     } catch {
       /* alte Liste (falls vorhanden) behalten */
     }
+    return this._episodesOf(eps, item);
+  }
+
+  /** Zuletzt geholte Folgen einer Serie, sofern sie fuer den angemeldeten Benutzer dieses Servers geholt wurden (Haken und Fortschritt sind seine). */
+  _knownEpisodes(seriesId) {
+    const hit = this.episodeCache.get(seriesId);
+    return hit && hit.owner === episodeOwner(this.getClient()) ? hit.eps : null;
+  }
+
+  /** Naechste Folge und Liste fuer den Player aus den Folgen der Serie; ohne Folgen keins von beidem. */
+  _episodesOf(eps, item) {
     if (!eps) return { next: null, list: [] };
     return { next: nextEpisode(eps, item.Id), list: buildEpisodeList(eps, { spoilerProtection: !!this.getSettings().general?.spoilerProtection }) };
+  }
+
+  /** Merkt, was der Hauptprozess selbst braucht (naechste Folge, Kennungen der Serie), und liefert den Zustand fuer das Steuerungsfenster. */
+  _applyEpisodes({ next, list }) {
+    this.cur.next = next;
+    this.cur.episodeIds = new Set(list.map((e) => e.id));
+    return { next: next ? { id: next.Id, title: next.Name, label: Format.episodeNumbers(next) } : null, episodes: list };
   }
 
   /**

@@ -146,6 +146,52 @@ class ConnectionTroubleFlowTest {
         assertFalse(shown("pageStatus"))
     }
 
+    /**
+     * Niedriges Fenster (Apple 147.19/147.25: "Erneut versuchen" lag im kleinsten Fenster unter der Reiterleiste): der Hinweis steht unter der
+     * Kopfzeile, sein Knopf ueber der Reiterleiste; nach einem vergeblichen Versuch rueckt nichts. `capsuleFree`: das Fenster ist hoch genug, dass
+     * auch die Kapsel den Knopf nicht verdeckt (im ganz niedrigen liegt sie ihre vier Sekunden lang darueber, `PageStatusRule`).
+     */
+    private fun hinweisBleibtFrei(name: String, capsuleFree: Boolean) {
+        signIn()
+        waitFor { has("Start") }
+        debug("fault?lists=503")
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        waitFor { shown("serverNoAnswer") }
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        fun bounds(tag: String) = screen.onNode(hasTestTag(tag)).fetchSemanticsNode().boundsInRoot
+        fun button() = retryButton().fetchSemanticsNode().boundsInRoot
+        val bar = bounds("tabBar")
+        val notice = bounds("serverNoAnswer")
+        val title = screen.onNode(hasText("Filme") and androidx.compose.ui.test.isHeading()).fetchSemanticsNode().boundsInRoot
+        capture("verbindung-$name.png")
+        assertTrue("der Hinweis beginnt unter dem Seitentitel (${notice.top}, Titel bis ${title.bottom})", notice.top >= title.bottom)
+        assertTrue("der Knopf steht ganz im Bild (${button()})", button().height > 0f && button().top >= notice.bottom)
+        assertTrue("der Knopf endet ueber der Reiterleiste (${button().bottom}, Leiste ab ${bar.top})", button().bottom <= bar.top)
+        val before = button()
+
+        retryButton().performClick()
+        waitFor { shown("retryNotice") }
+        screen.mainClock.advanceTimeBy(600)
+        screen.waitForIdle()
+        val capsule = bounds("retryNotice")
+        capture("verbindung-$name-kapsel.png")
+        assertEquals("der Knopf rueckt nicht, wenn die Kapsel kommt", before.top, button().top, 0.5f)
+        if (capsuleFree) assertTrue("der Knopf endet ueber der Kapsel (${button().bottom}, Kapsel ab ${capsule.top})", button().bottom <= capsule.top)
+    }
+
+    /** Handy quer: 393 dp hoch. */
+    @Config(qualifiers = "de-rDE-w851dp-h393dp-land-night-xxhdpi")
+    @Test fun hinweisImQuerformat() = hinweisBleibtFrei("quer", capsuleFree = false)
+
+    /** Geteilter Bildschirm: die halbe Hoehe eines Handys. */
+    @Config(qualifiers = "de-rDE-w393dp-h420dp-port-night-xxhdpi")
+    @Test fun hinweisImGeteiltenBildschirm() = hinweisBleibtFrei("geteilt", capsuleFree = false)
+
+    /** Etwas hoeher (grosser Teil eines geteilten Bildschirms): der Knopf rueckt so weit hoch, dass auch die Kapsel ihn nicht verdeckt. */
+    @Config(qualifiers = "de-rDE-w393dp-h520dp-port-night-xxhdpi")
+    @Test fun hinweisUeberDerKapsel() = hinweisBleibtFrei("mittel", capsuleFree = true)
+
     /** Gesehen und Favorit scheitern: der alte Stand bleibt, der Hinweis sagt, was nicht geschah, und kurz den Grund (Apple `noteNotDone`). */
     @Test fun aktionOhneServerSagtDenGrund() {
         signIn()

@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.core.content.ContextCompat
 import dev.jellycloud.player.core.Accent
 
 // Designs und Akzentfarbe wie in der Windows- und der Apple-App (app.css :root[data-theme=...], Theme.swift). Jellycloud ist ausschliesslich
@@ -113,7 +115,29 @@ val LocalTheme = staticCompositionLocalOf { JcTheme.make(ThemeName.MIDNIGHT, Acc
 fun systemIncreasedContrast(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < 34) return false
     val ui = context.getSystemService(UiModeManager::class.java) ?: return false
-    return ui.contrast >= 0.5f
+    return ui.contrast >= INCREASED_CONTRAST
+}
+
+/** Ab "mittel" (0,5) gilt der Kontrast als erhoeht; "hoch" ist 1. */
+private const val INCREASED_CONTRAST = 0.5f
+
+/**
+ * Dieselbe Einstellung, laufend: das System startet die Aktivitaet beim Umstellen nicht neu, es meldet die neue Stufe nur dem, der zuhoert. Bis
+ * 1.2.102 einmal je Aktivitaet gelesen: wer den Kontrast umstellte und zurueckkam, sah die alten Farben, bis die App neu startete.
+ */
+@Composable
+fun rememberSystemIncreasedContrast(): Boolean {
+    val context = LocalContext.current
+    return produceState(systemIncreasedContrast(context), context) {
+        val ui = if (Build.VERSION.SDK_INT >= 34) context.getSystemService(UiModeManager::class.java) else null
+        if (Build.VERSION.SDK_INT >= 34 && ui != null) {
+            val listener = UiModeManager.ContrastChangeListener { level -> value = level >= INCREASED_CONTRAST }
+            ui.addContrastChangeListener(ContextCompat.getMainExecutor(context), listener)
+            // Zwischen dem ersten Lesen und dem Anmelden kann sie sich geaendert haben
+            value = systemIncreasedContrast(context)
+            awaitDispose { ui.removeContrastChangeListener(listener) }
+        }
+    }.value
 }
 
 /**
@@ -166,9 +190,8 @@ fun JellycloudTheme(
     motionReduced: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val contrast = increasedContrast ?: remember(context) { systemIncreasedContrast(context) }
-    val reduced = motionReduced ?: remember(context) { systemMotionReduced(context) }
+    val contrast = increasedContrast ?: rememberSystemIncreasedContrast()
+    val reduced = motionReduced ?: rememberSystemMotionReduced()
     val colors = remember(theme, accentHex, contrast) { JcTheme.make(theme, accentHex, contrast) }
     val layout = rememberLayout()
     val scheme = remember(colors) { materialColors(colors) }

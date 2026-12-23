@@ -134,7 +134,7 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
         val shape = RoundedCornerShape(28.dp)
         Row(
             Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + CAPSULE_GAP).then(measure)
-                .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth().heightIn(min = 56.dp)
+                .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth().heightIn(min = CAPSULE_HEIGHT)
                 // Ohne Weichzeichner hinter dem Glas: dieselbe dichtere Fuellung wie "Auf diesem Gerät fortsetzen", damit der Text auf jedem Inhalt lesbar bleibt
                 .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)
                 .padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
@@ -152,6 +152,12 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
 
 /** Abstand jeder Kapsel zur Reiterleiste. */
 private val CAPSULE_GAP = 8.dp
+
+/** Hoehe einer einzeiligen Kapsel. */
+private val CAPSULE_HEIGHT = 56.dp
+
+/** Platz, den eine einzeilige Kapsel ueber der Reiterleiste einnimmt: ihre Hoehe und ihr Abstand zur Leiste (Seitenhinweis, `PageStatusRule`). */
+val NOTICE_CAPSULE_ROOM = CAPSULE_HEIGHT + CAPSULE_GAP
 
 /**
  * Die Kapsel, die ueber der Reiterleiste stehen bleibt (Apple 145.19, `BottomCapsule.stands`): die Frage "Filter und Sortierung merken?" und "Filter
@@ -393,7 +399,7 @@ private fun NoticeRow(
             .clickable(interaction, null, enabled = enabled, role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
             .semantics { contentDescription = spoken; if (announce) liveRegion = LiveRegionMode.Polite }
             // Mit Zeichen rechts innen wie Apple 20 dp bis zum Rand (wie der Text links vom Kreis absteht)
-            .heightIn(min = 56.dp).padding(start = 8.dp, end = if (trailing != null) 20.dp else 16.dp, top = 8.dp, bottom = 8.dp)
+            .heightIn(min = CAPSULE_HEIGHT).padding(start = 8.dp, end = if (trailing != null) 20.dp else 16.dp, top = 8.dp, bottom = 8.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

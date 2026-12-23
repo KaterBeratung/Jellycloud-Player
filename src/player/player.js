@@ -221,6 +221,11 @@ const fsBtn = mkBtn('fullscreen', tr('fullscreen'), () => send({ type: 'fullscre
 // Zwei Glas-Kapseln statt loser Knoepfe (wie die Steuerelement-Gruppen in iOS 26)
 const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, fsBtn));
 const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek, tEnd), ctrls);
+// Vor dem ersten Eintrag (Klasse pre): das Fenster steht schon, der Hauptprozess plant noch und hat Titel, Laufzeit und Knoepfe nicht gemeldet. Bis dahin
+// stehen nur der Kopf mit "Zurueck" und der Ladekreis; die Leiste blendet erst ein, wenn sie ihre endgueltige Form hat, und nimmt vorher auch keinen Fokus
+// an (Apple 147.20; bis 1.2.102 stand sie leer da und fuellte sich, die Knoepfe fuer Folgen kamen nach).
+root.classList.add('pre');
+bar.inert = true;
 
 const infoPanel = h('aside', { class: 'info', hidden: true });
 const errCard = h('div', { class: 'errcard', hidden: true });
@@ -468,7 +473,17 @@ function paintSkip() {
   skipBtn.hidden = !(S.skip?.type === 'Intro') || !!S.upnext;
   if (!skipBtn.hidden) skipBtn.querySelector('span:last-child').textContent = tr('skipIntro'); // Sprache steht erst nach dem ersten Zustand fest
   skipBtn.classList.toggle('counting', !skipBtn.hidden && !!S.skip?.timer);
-  nextBtn.hidden = !S.next;
+  nextBtn.hidden = !S.next && !episodesPending();
+  nextBtn.disabled = !S.next;
+}
+
+/**
+ * Die Folgen der Serie werden noch geladen (der Hauptprozess meldet dann episodes: null, ohne Serie oder ohne Liste []). "Naechste Folge" und "Folgen"
+ * stehen in der Zeit schon an ihrem Platz, noch nicht bedienbar: die Leiste hat beim Start gleich ihre endgueltige Form und rueckt nicht mehr, wenn die
+ * Liste kommt (Apple 147.20; bis 1.2.102 kamen beide Knoepfe nach, auch waehrend die Leiste schon zu sehen war).
+ */
+function episodesPending() {
+  return S.episodes === null;
 }
 
 /** Fuellung eines Knopfs (0..1). Bewusst kein CSS-Ablauf: bei reduzierter Bewegung liefe der sonst sofort durch. */
@@ -801,8 +816,10 @@ function epsScrollToCurrent() {
 }
 
 function paintEpisodes() {
-  epsBtn.hidden = (S.episodes?.length ?? 0) < 2;
-  if (epsBtn.hidden && popup?.kind === 'episodes') closePopup();
+  const pending = episodesPending();
+  epsBtn.hidden = !pending && (S.episodes?.length ?? 0) < 2;
+  epsBtn.disabled = pending;
+  if ((epsBtn.hidden || pending) && popup?.kind === 'episodes') closePopup();
 }
 
 /**
@@ -1111,8 +1128,9 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'e':
     case 'E':
-      if (!epsBtn.hidden) togglePopup('episodes', epsBtn);
-      else if (!partsBtn.hidden) togglePopup('parts', partsBtn);
+      if (!epsBtn.hidden) {
+        if (!epsBtn.disabled) togglePopup('episodes', epsBtn);
+      } else if (!partsBtn.hidden) togglePopup('parts', partsBtn);
       break;
     case '[':
     case ']': {
@@ -1182,6 +1200,11 @@ function apply(patch) {
   }
   if (keys.includes('itemId') && pauseShown) hidePause();
   if (keys.includes('itemId')) {
+    if (S.itemId && bar.inert) {
+      // Der erste Eintrag ist gemeldet: die Leiste hat ihre Form und darf einblenden
+      root.classList.remove('pre');
+      bar.inert = false;
+    }
     epsSeasonKey = undefined; // die Folgenliste beginnt wieder bei der Staffel der laufenden Folge
     if (popup?.kind === 'episodes' || popup?.kind === 'parts') closePopup();
   }
@@ -1199,7 +1222,7 @@ function apply(patch) {
   if (keys.includes('quality')) qualityBtn.classList.toggle('lim', (S.quality?.mbps ?? 0) > 0); // Begrenzung aktiv: Symbol in Akzentfarbe
   if (keys.some((k) => ['segments', 'duration', 'chapters', 'jfChapters'].includes(k))) paintSegments();
   if (keys.includes('upnext')) paintUpnext();
-  if (keys.some((k) => ['skip', 'next', 'upnext'].includes(k))) paintSkip();
+  if (keys.some((k) => ['skip', 'next', 'upnext', 'episodes'].includes(k))) paintSkip();
   // "Rueckblick uebersprungen" (automatisch): kurze Meldung wie in der Apple-App
   if (keys.includes('skipNotice') && S.skipNotice?.type) showFlash(tr('skipped', { name: tr(`seg${S.skipNotice.type}`) }), 3000);
   if (keys.some((k) => ['phase', 'error'].includes(k))) paintError();

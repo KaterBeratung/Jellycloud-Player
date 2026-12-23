@@ -145,15 +145,31 @@ module.exports = async (ctx) => {
     console.log(`\n== ${s}: Tafel oben ${m.panelTop}, erster Block ${m.firstBlockTop}, Hoehe ${m.height}, lose: ${JSON.stringify(m.loose)}`);
     for (const i of m.issues) console.log(`   - ${JSON.stringify(i)}`);
     for (const i of m.info) console.log(`   (eigene Zeile) ${JSON.stringify(i)}`);
-    await ctx.run(`document.scrollingElement.scrollTo(0, 0)`);
+    // Gerollt wird die Seite in #view, nicht im Dokument
+    await ctx.run(`document.querySelector('#view').scrollTo(0, 0)`);
     await ctx.wait(250);
     await ctx.capture(path.join(out, `spacing-${s}-1.png`));
     if (m.height > m.vh - 80) {
-      await ctx.run(`document.scrollingElement.scrollTo(0, document.scrollingElement.scrollHeight)`);
+      await ctx.run(`(() => { const v = document.querySelector('#view'); v.scrollTo(0, v.scrollHeight); })()`);
       await ctx.wait(350);
       await ctx.capture(path.join(out, `spacing-${s}-2.png`));
-      await ctx.run(`document.scrollingElement.scrollTo(0, 0)`);
     }
+    if (s === 'appearance') {
+      // Apple 147.23 (dort lief der Inhalt im Blatt der Einstellungen ohne Abdunklung unter dem Titel durch): gerollt deckt die Kopfzeile ganz
+      await ctx.run(`document.querySelector('#view').scrollTo(0, 300)`);
+      await ctx.wait(600);
+      const head = await ctx.run(`(() => {
+        const bar = document.querySelector('.topbar');
+        const veil = getComputedStyle(bar, '::after');
+        const alpha = Number((veil.backgroundColor.match(/[\\d.]+/g) || [])[3] ?? 1);
+        const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top);
+        return { scrolled: bar.classList.contains('scrolled'), opacity: Number(veil.opacity), alpha, blur: /blur/.test(veil.backdropFilter), bar: Math.round(bar.getBoundingClientRect().bottom), nav: top('.settings-nav'), panel: top('.settings-panel') };
+      })()`);
+      check('Gerollt deckt die Kopfzeile ueber ihre ganze Hoehe (Glas mit Weichzeichner); die Liste der Bereiche bleibt darunter stehen, die Tafel laeuft darunter durch',
+        head.scrolled && head.opacity === 1 && head.alpha >= 0.7 && head.blur && head.nav >= head.bar && head.panel < head.bar, JSON.stringify(head));
+      await ctx.capture(path.join(out, 'spacing-appearance-kopf.png'));
+    }
+    await ctx.run(`document.querySelector('#view').scrollTo(0, 0)`);
   }
   const all = Object.entries(seen).flatMap(([s, m]) => m.issues.map((i) => ({ s, ...i })));
   const tops = new Set(Object.values(seen).map((m) => m.firstBlockTop).filter((v) => v !== null));

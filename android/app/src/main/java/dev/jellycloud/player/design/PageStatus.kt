@@ -4,8 +4,17 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
+import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.LocalStandingCapsules
+import dev.jellycloud.player.ui.shell.NOTICE_CAPSULE_ROOM
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,8 +54,9 @@ import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.ui.shell.LocalEntry
 
 // Lade-, Leer- und Fehlerzustand einer Seite (Vorlage: PageStatus.swift der Apple-App): ein Baustein fuer alle Seiten. Als ganze Seite steht
-// der Hinweis in der Mitte des Inhaltsbereichs; der Knopf haengt darunter und zaehlt fuer dessen Lage nicht mit (mit und ohne Knopf, beim
-// Laden und beim Fehler steht die Mitte an derselben Stelle). Im Inhalt einer Seite (`inline`) steht der Knopf in der Folge.
+// der Hinweis in der Mitte des freien Inhaltsbereichs (ueber Reiterleiste, stehender Kapsel und Tastatur); der Knopf haengt darunter und zaehlt
+// fuer dessen Lage nicht mit (mit und ohne Knopf, beim Laden und beim Fehler steht die Mitte an derselben Stelle), solange er Platz hat
+// (`PageStatusRule`). Im Inhalt einer Seite (`inline`) steht der Knopf in der Folge.
 //
 // Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): die Seite gibt den Satz aus `ConnectionTrouble.pageError` weiter, Titel und Symbol folgen
 // aus ihm (`ConnectionTrouble.fromMessage`), sonst gelten Titel der Seite und Warnzeichen.
@@ -87,27 +97,66 @@ fun PageStatus(state: PageState, modifier: Modifier = Modifier, inline: Boolean 
         else -> null
     }
     val base = modifier.testTag("pageStatus")
-    if (inline || button == null) {
+    if (inline) {
         Column(
-            (if (inline) base.fillMaxWidth().padding(vertical = 24.dp) else base.fillMaxSize()).padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(gap, if (inline) Alignment.Top else Alignment.CenterVertically),
+            base.fillMaxWidth().padding(vertical = 24.dp).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(gap, Alignment.Top),
         ) {
             content()
             button?.invoke()
         }
         return
     }
-    // Ganze Seite mit Knopf: der Hinweis in der Mitte, der Knopf darunter ausserhalb seiner Lage
-    Layout(content = { Box(Modifier.padding(horizontal = 24.dp)) { content() }; button() }, modifier = base.fillMaxSize()) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val notice = measurables[0].measure(loose)
-        val action = measurables[1].measure(loose)
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            val top = (constraints.maxHeight - notice.height) / 2
-            notice.place((constraints.maxWidth - notice.width) / 2, top)
-            action.place((constraints.maxWidth - action.width) / 2, top + notice.height + gap.roundToPx())
+    // Ganze Seite: der Bereich reicht bis an den unteren Rand, frei ist er bis zur Reiterleiste samt stehender Kapsel bzw. bis zur Tastatur
+    // (`PageStatusRule`). Der Platz der Kapsel nach einem vergeblichen Versuch zaehlt nur, wo es sie gibt (Handy und Tablet)
+    val density = LocalDensity.current
+    val covered = with(density) {
+        maxOf((LocalChromeInsets.current.bottom + LocalStandingCapsules.current.reserve).roundToPx(), WindowInsets.ime.getBottom(density))
+    }
+    val hint = if (state is PageState.Failed && state.retry != null && LocalRetryCapsule.current != null) NOTICE_CAPSULE_ROOM else 0.dp
+    BoxWithConstraints(base.fillMaxSize()) {
+        val area = constraints.maxHeight
+        Layout(
+            content = { Box(Modifier.padding(horizontal = 24.dp)) { content() }; button?.invoke() },
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        ) { measurables, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val notice = measurables[0].measure(loose)
+            val action = measurables.getOrNull(1)?.measure(loose)
+            val at = PageStatusRule.place(area, covered, notice.height, action?.height ?: 0, gap.roundToPx(), PAGE_STATUS_MARGIN.roundToPx(), hint.roundToPx())
+            layout(constraints.maxWidth, at.height) {
+                notice.place((constraints.maxWidth - notice.width) / 2, at.top)
+                action?.place((constraints.maxWidth - action.width) / 2, at.top + notice.height + gap.roundToPx())
+            }
         }
+    }
+}
+
+/** Abstand des Hinweises bzw. seines Knopfs zu dem, was den Bereich unten verdeckt. */
+private val PAGE_STATUS_MARGIN = 8.dp
+
+/**
+ * Lage des Hinweises einer ganzen Seite (ohne Oberflaeche pruefbar; Apple 147.19/147.25: im kleinsten Fenster lag "Erneut versuchen" unter der
+ * Reiterleiste). Der Hinweis steht in der Mitte dessen, was vom Bereich frei ist; der Knopf haengt darunter und zaehlt fuer die Mitte nicht mit.
+ * Reicht der Knopf damit unter das Verdeckte, rueckt beides nach oben, bis er darueber endet; passt es, bleibt unter ihm der Platz der Kapsel frei,
+ * die nach einem vergeblichen Versuch erscheint. Ist beides zusammen hoeher als das Freie, beginnt der Hinweis oben und die Seite rollt.
+ * Bis 1.2.102 stand der Hinweis in der Mitte des ganzen Bereichs (auch des Teils unter der Reiterleiste), ohne Ruecksicht darauf, wo der Knopf
+ * landete: im Querformat, im geteilten Bildschirm und bei offener Tastatur lagen Knopf oder Hinweis dahinter.
+ */
+object PageStatusRule {
+    /** `top`: Oberkante des Hinweises im Bereich; `height`: Hoehe des Inhalts (mehr als der Bereich: er rollt). */
+    data class Placement(val top: Int, val height: Int)
+
+    /**
+     * `area`: Hoehe des Bereichs; `covered`: was davon unten verdeckt ist; `notice`, `action`: Hoehe von Hinweis und Knopf (0: kein Knopf); `gap`:
+     * Abstand zwischen beiden; `margin`: Abstand zum Verdeckten; `hint`: Platz der Kapsel unter dem Knopf (0: es gibt keine).
+     */
+    fun place(area: Int, covered: Int, notice: Int, action: Int, gap: Int, margin: Int, hint: Int): Placement {
+        val free = (area - covered).coerceAtLeast(0)
+        val group = notice + if (action > 0) gap + action else 0
+        val end = if (action > 0 && hint > 0 && group + hint <= free) free - hint else free - margin
+        val top = minOf((free - notice) / 2, end - group).coerceAtLeast(0)
+        return Placement(top, maxOf(area, top + group + margin + covered))
     }
 }
 

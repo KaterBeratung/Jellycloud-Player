@@ -1,7 +1,12 @@
 package dev.jellycloud.player.design
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
@@ -94,6 +99,27 @@ val LocalMotionReduced = staticCompositionLocalOf { false }
 
 fun systemMotionReduced(context: Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+/**
+ * "Animationen entfernen" des Systems, laufend (Apple 145.21: "Bewegung reduzieren" gilt ueberall, sofort): aendert jemand die Einstellung,
+ * waehrend die App lebt (Schnelleinstellung, geteilter Bildschirm, zurueck aus den Einstellungen), folgt die App ohne Neustart. Compose und die
+ * Animatoren der Ansichten beenden ihre Animationen bei Faktor 0 selbst sofort; hieran haengt, was die App darueber hinaus zuruecknimmt (Auftritt
+ * der Karten, Schimmern, Atmen des Logos, die ruhige Startanimation, das Blaettern des Banners). Bis 1.2.102 einmal je Aktivitaet gelesen: nach
+ * dem Umschalten bewegte sich das alles weiter bzw. blieb stehen, bis die App neu startete.
+ */
+@Composable
+fun rememberSystemMotionReduced(): Boolean {
+    val context = LocalContext.current.applicationContext
+    return produceState(systemMotionReduced(context), context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { value = systemMotionReduced(context) }
+        }
+        context.contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        // Zwischen dem ersten Lesen und dem Anmelden kann sie sich geaendert haben
+        value = systemMotionReduced(context)
+        awaitDispose { context.contentResolver.unregisterContentObserver(observer) }
+    }.value
+}
 
 object Motion {
     /** SwiftUI-Feder (Antwortzeit, Daempfung) als Compose-Feder: Steifigkeit (2π/Antwort)², gleiche Daempfung. */

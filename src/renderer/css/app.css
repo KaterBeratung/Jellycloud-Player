@@ -1909,6 +1909,17 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl) { animation-name: fade-in; }
 :root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing, .toast, .toast.in) { transform: none; }
 :root[data-anim='reduced'] :is(.card .thumb, .card:hover .thumb, .card:focus-visible .thumb) { transform: none; }
+/* Zeigen und Zustand ohne Weg (seit 1.2.103, Durchsicht motion-reduced.js): die Pfeile der Reihen und der Abspielknopf der Karte blenden nur ein, das
+   Farbfeld wird beim Zeigen nicht groesser, "Merken" und "Gesehen" federn nicht; die Marke des Banners und die Kapsel "Gesehen" wechseln ohne
+   Wachsen (die Schrift blendet ein). Der Abspielknopf der Kompaktansicht hat seine eigene feste Groesse. */
+:root[data-anim='reduced'] :is(.arrow, .row-body:hover .arrow:not(.off)) { transform: none; }
+:root[data-anim='reduced']:not([data-compact='on']) .play-fab { transform: none !important; }
+:root[data-anim='reduced'] .swatch { transition: box-shadow var(--t-fast), var(--press-tr); }
+:root[data-anim='reduced'] .swatch:hover:not(.on) { transform: none; }
+:root[data-anim='reduced'] :is(.played-btn.pop svg, .hero-fav.pop svg) { animation: none; }
+:root[data-anim='reduced'] .dot { transition: background var(--t-fast); }
+:root[data-anim='reduced'] .played-btn { transition: background var(--t-fast), box-shadow var(--t-med), border-color var(--t-fast), var(--press-tr); }
+:root[data-anim='reduced'] .played-btn .played-label { transition: opacity calc(200ms * var(--dur)) var(--ease); }
 /* ==========================================================================
    TV-Ansicht (Android TV, Google TV; tv.js, seit 1.2.28): <html data-form="tv">. Bedient mit der Fernbedienung wie Apple TV: was den Fokus hat, hebt sich
    deutlich ab (Karten werden groesser und bekommen einen hellen Rand, Knoepfe werden weiss mit dunkler Schrift); die Kopfleiste gleitet weg, sobald der

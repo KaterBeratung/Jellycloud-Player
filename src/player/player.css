@@ -87,6 +87,8 @@ button { font: inherit; color: inherit; }
 /* ---------- Unten: Leiste ---------- */
 .bar { position: absolute; inset: auto 0 0 0; height: var(--bar-h); padding: 0 28px 16px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / 0.82)); opacity: 0; transform: translateY(12px); transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease); pointer-events: none; }
 .ui-on .bar { opacity: 1; transform: none; pointer-events: auto; }
+/* Vor dem ersten Eintrag (player.js, Klasse pre) steht nur der Kopf: die Leiste blendet erst in ihrer endgueltigen Form ein (Apple 147.20) */
+.pre .bar { opacity: 0; transform: translateY(12px); pointer-events: none; }
 .seekrow { display: flex; align-items: center; gap: 14px; height: 30px; }
 .time { flex: none; min-width: 56px; font: 600 13px var(--font); font-variant-numeric: tabular-nums; color: rgb(255 255 255 / 0.9); }
 .time.right { text-align: right; cursor: pointer; }
@@ -444,4 +446,6 @@ button { font: inherit; color: inherit; }
 @keyframes pulse-fade { 0% { opacity: 0.95; } 100% { opacity: 0; } }
 :root[data-anim='reduced'] :is(.skip, .info, .pause.in .pause-card > *) { animation-name: fade-in; }
 :root[data-anim='reduced'] .pulse.go { animation-name: pulse-fade; }
-:root[data-anim='reduced'] :is(.top, .bar, .pop, .pop.open, .ibtn:hover, .skip:hover, .pause-go:hover) { transform: none; filter: none; }
+:root[data-anim='reduced'] :is(.top, .bar, .pop, .pop.open, .ibtn:hover, .skip:hover, .pause-go:hover, .stepper button:hover) { transform: none; filter: none; }
+/* Hinweise ueber der Leiste (Ueberspringen, Naechste Folge) wechseln ihre Hoehe mit der Bedienung ohne Fahrt (seit 1.2.103) */
+:root[data-anim='reduced'] .floaters { transition: none; }
