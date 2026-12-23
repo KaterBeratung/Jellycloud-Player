@@ -180,6 +180,7 @@ function makeGate() {
 }
 const listGate = makeGate();
 const episodesGate = makeGate(); // nur die Folgen einer Staffel (POST /__debug/delay?episodes=hold|0)
+const imageGate = makeGate(); // alle Bilder (POST /__debug/delay?images=hold|<s>): "laedt noch" haengt dann nicht an der Zeit des Tests
 const sleep = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
 /** Naechster gestellter Fehler dieser Art (lists, images) oder null; zaehlt "count" herunter. */
@@ -1313,8 +1314,9 @@ function remoteSessions() {
  * Steuerung der Tests: liefert [Status, Antwort]. Zeiten in Sekunden wie beim Apple-Testserver.
  *   GET  /__debug/state                       Protokoll (letzte 60), Gesehen, Positionen, Stoerungen, Quick Connect, Sitzungen, Seerr-Zaehler
  *   POST /__debug/reset[?all=1][&seerr=1]     Protokoll leeren, Sitzung gueltig, Quick Connect aus; all: Gesehen/Favoriten/Positionen; seerr: Seerr wie beim Start
- *   POST /__debug/delay?lists=<s>|hold&images=<s>&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0
- *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
+ *   POST /__debug/delay?lists=<s>|hold&images=<s>|hold&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0
+ *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), images: alle Bilder (hold wie bei lists),
+ *        plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
  *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
  *        details: Angaben eines Seerr-Titels (hoechstens 30 s),
  *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0)
@@ -1360,6 +1362,7 @@ function debugControl(p, q) {
       faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])),
       delays: { ...state.delays },
       listsHeld: listGate.held,
+      imagesHeld: imageGate.held,
       sessions: remoteSessions(),
       // Live-Aktualisierung (R11): offene Verbindungen je Geraet, ob eine davon Steuerung angemeldet hat, wie oft die Startseite geladen hat
       sockets: [...sockets].map((e) => e.deviceId),
@@ -1413,7 +1416,13 @@ function debugControl(p, q) {
     try {
       if (q.has('reports')) state.delays.stopped = secs(q.get('reports'));
       if (q.has('plan')) state.delays.playbackInfo = secs(q.get('plan'));
-      if (q.has('images')) state.delays.images = secs(q.get('images'));
+      if (q.has('images')) {
+        if (q.get('images') === 'hold') imageGate.hold();
+        else {
+          state.delays.images = secs(q.get('images'));
+          imageGate.release();
+        }
+      }
       if (q.has('auth')) state.delays.auth = secs(q.get('auth'), 30);
       if (q.has('lists')) {
         if (q.get('lists') === 'hold') listGate.hold();
@@ -1435,9 +1444,9 @@ function debugControl(p, q) {
         }
       }
     } catch (e) {
-      return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests, details: je <Sekunden>, lists und requests auch hold` }];
+      return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests, details: je <Sekunden>, lists, images und requests auch hold` }];
     }
-    return [200, { ok: true, delays: { ...state.delays }, listsHeld: listGate.held, requests: SEERR.requestDelay, requestsHeld: seerrGate.held, details: SEERR.detailsDelay }];
+    return [200, { ok: true, delays: { ...state.delays }, listsHeld: listGate.held, imagesHeld: imageGate.held, requests: SEERR.requestDelay, requestsHeld: seerrGate.held, details: SEERR.detailsDelay }];
   }
   if (p === '/__debug/fault') {
     if (q.get('clear')) {
@@ -1446,6 +1455,7 @@ function debugControl(p, q) {
       Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
       listGate.release();
       episodesGate.release();
+      imageGate.release();
       return [200, { ok: true, faults: {} }];
     }
     const count = /^\d+$/.test(q.get('count') ?? '') ? Number(q.get('count')) : null;
@@ -1742,6 +1752,7 @@ const server = http.createServer(async (req, res) => {
   }
   // Bilder sind bei Jellyfin ohne Anmeldung abrufbar
   if ((m = /^\/Items\/([0-9a-f]+)\/Images\/(\w+)/.exec(p))) {
+    await imageGate.wait(); // festgehalten bis zur Freigabe (POST /__debug/delay?images=<s> oder /__debug/fault?clear=1)
     await sleep(state.delays.images);
     const how = takeFault('images');
     if (how) return sendFault(how, req, res);

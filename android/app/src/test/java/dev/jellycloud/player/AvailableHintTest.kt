@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,6 +67,11 @@ class AvailableHintTest {
         debug("/__debug/media?tmdb=90002&title=Paper%20Moons")
         debug("/__debug/media?tmdb=90003&title=Sternenstaub")
         debug("/__debug/media?tmdb=90004&title=Nachtfalter")
+    }
+
+    /** Was der Test am Testserver gestellt hat, nimmt er wieder mit: das PNG-Logo blieb sonst an, bis irgendein spaeterer Test alles zuruecksetzt. */
+    @After fun aufraeumen() {
+        if (mock.isNotEmpty()) debug("/__debug/reset?seerr=1&all=1")
     }
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]

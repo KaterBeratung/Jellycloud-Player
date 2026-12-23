@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import coil3.SingletonImageLoader
 import dev.jellycloud.player.app.AppModel
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,7 +50,13 @@ class LogoTitleTest {
 
     private val mock = System.getProperty("jc.mock").orEmpty()
 
-    @Before fun needsServer() = assumeTrue("Testserver fehlt", mock.isNotEmpty())
+    @Before fun needsServer() {
+        assumeTrue("Testserver fehlt", mock.isNotEmpty())
+        // Der Bildlader von Coil gehoert dem Prozess: Speicher und Platte ueberdauern die Tests. Zeigte ein Test davor die Startseite mit dem
+        // PNG-Logo (AvailableHintTest), liegt es auf der Platte und kaeme hier, ohne den Server zu fragen, waehrend der Test "laedt noch" prueft
+        // (ganze Suite zu 1.2.107). Diese Klasse beginnt deshalb ohne gemerkte Bilder
+        SingletonImageLoader.get(screen.activity).run { memoryCache?.clear(); diskCache?.clear() }
+    }
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private fun waitText(text: String, ms: Long = 20_000) =
@@ -101,7 +108,9 @@ class LogoTitleTest {
 
     @Test fun logoLaedtUndErsetztDenNamen() {
         debug("logo?png=1")
-        debug("delay?images=6")
+        // Der Testserver haelt alle Bilder fest, bis der Test sie freigibt: "laedt noch" haengt so nicht an der Zeit. Das Banner der Startseite fordert
+        // dasselbe Logo schon bei der Anmeldung an; mit einer festen Verzoegerung laege es nach ihrem Ablauf auf der Platte und kaeme hier sofort
+        debug("delay?images=hold")
         try {
             signIn()
             openAurora()
@@ -110,6 +119,13 @@ class LogoTitleTest {
             screen.waitForIdle()
             assertFalse("Name als Text, waehrend das Logo laedt", exists(titleText))
             assertFalse("Rahmen zeigt schon etwas, waehrend das Logo laedt", logoDrawn("logo-laedt"))
+            // Noch eine Aufnahme nach einer Weile: Coil blendet ein Bild erst ab dem ersten Zeichnen ein (320 ms in echter Zeit). Eines, das nicht
+            // vom Server kommt (von der Platte), war in der ersten Aufnahme deshalb noch unsichtbar und staende erst jetzt da
+            Thread.sleep(600)
+            screen.mainClock.advanceTimeBy(600)
+            screen.waitForIdle()
+            assertTrue("Rahmen des Logos steht, waehrend es laedt", exists(logo))
+            assertFalse("Rahmen zeigt nach einer Weile etwas, waehrend das Logo laedt", logoDrawn("logo-laedt"))
         } finally {
             debug("delay?images=0")
         }

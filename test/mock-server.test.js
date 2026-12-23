@@ -63,6 +63,30 @@ test('delay?lists=hold haelt Listen fest, bis der Test sie freigibt; Gegenprobe 
   assert.equal((await post('/__debug/delay?lists=abc', null, {})).status, 400);
 });
 
+test('delay?images=hold haelt Bilder fest, bis der Test sie freigibt; Listen laufen weiter; fault?clear=1 gibt auch frei', async () => {
+  const img = `/Items/${firstMovie().Id}/Images/Primary`;
+  await debug('delay?images=hold');
+  let done = false;
+  const pending = get(img, {}).then((r) => {
+    done = true;
+    return r;
+  });
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(done, false, 'Bild darf noch nicht antworten');
+  assert.equal((await get('/Items?limit=1')).status, 200, 'Listen haelt das Tor der Bilder nicht fest');
+  assert.equal((await (await get('/__debug/state', {})).json()).imagesHeld, true);
+  await debug('delay?images=0');
+  assert.equal((await pending).status, 200);
+  const t0 = Date.now();
+  assert.equal((await get(img, {})).status, 200);
+  assert.ok(Date.now() - t0 < 1000, 'Gegenprobe: ohne hold sofort');
+  await debug('delay?images=hold');
+  const again = get(img, {});
+  await debug('fault?clear=1');
+  assert.equal((await again).status, 200);
+  assert.equal((await (await get('/__debug/state', {})).json()).imagesHeld, false);
+});
+
 test('delay?lists=<s> bremst alle Listen, fault?clear=1 schaltet es ab', async () => {
   await debug('delay?lists=0.3');
   for (const p of ['/Items?limit=1', '/UserItems/Resume', '/Shows/NextUp']) {
