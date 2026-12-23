@@ -332,6 +332,7 @@ module.exports = async (ctx) => {
 
   // ---------- Bitrate ueber das Internet und Mehrkanal-Ausgabe (Plan P21) ----------
   Object.assign(state.limits, { local: false, user: 0, server: 8_000_000 });
+  await ev(`window.jc.streamingLimits(true)`); // der Start nimmt den gemerkten Stand (seit 1.2.111), also neu pruefen wie "Pruefen" in den Einstellungen
   state.log.length = 0;
   await ev(`window.__calls.play.length = 0; window.__audioChannels = 8`);
   await ev(`window.jc.play({ itemId: '${movie.Id}', resume: false })`);

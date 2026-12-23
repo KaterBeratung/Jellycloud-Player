@@ -203,6 +203,12 @@
     return { ceiling: bitrateCeiling({ chosenMbps, serverLimit, sourceBitrate }), chosenMbps, serverLimit };
   }
 
+  /** Woher die Obergrenze einer Anfrage kommt (planBitrate), fuer das Wiedergabe-Protokoll: 'server' (seine Grenze), 'choice' (die Wahl in der App), 'none' (keine). */
+  function ceilingOrigin({ ceiling = 0, chosenMbps = 0, serverLimit = null } = {}) {
+    if (positive(serverLimit) > 0 && ceiling >= serverLimit) return 'server';
+    return positive(chosenMbps) > 0 ? 'choice' : 'none';
+  }
+
   /**
    * Auswahl im Qualitaetsmenue des Players: [{ mbps, name, detailMbps }], name 'auto' | '4k' | '1080high' | '1080' | '720' | '480' | 'setting'.
    * "Automatisch" nennt die Grenze des Servers (detailMbps, auf eine Nachkommastelle; null ohne Grenze: "Automatisch · bis 11 Mbit/s"), darunter
@@ -306,6 +312,7 @@
     summarizeLimits,
     exceedsLimit,
     planBitrate,
+    ceilingOrigin,
     qualityChoices,
     settingChoices,
     outputChannelLimit,

@@ -8,6 +8,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const http = require('node:http');
 const { spawnSync } = require('node:child_process');
 const { MpvPlayer, OBSERVED, STATS } = require('../src/main/mpv');
 const { buildMpvArgs, probeMpv } = require('../src/main/mpv-args');
@@ -146,6 +148,29 @@ const startReal = async (t, over, extra = []) => {
   return m;
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch wenn der Umwandler am zweiten noch arbeitet', opts, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
+  const segment = path.join(dir, 's0.ts');
+  const made = spawnSync(EXE, ['--no-config', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=3', `--o=${segment}`, '--of=mpegts', '--ovc=mpeg2video', '--msg-level=all=error'], { encoding: 'utf8', timeout: 15000 });
+  assert.ok(fs.existsSync(segment), `Teststueck erzeugt: ${made.stdout}${made.stderr}`);
+  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n${[0, 1, 2].map((i) => `#EXTINF:3.0,\ns${i}.ts\n`).join('')}#EXT-X-ENDLIST\n`;
+  const server = http.createServer((q, res) => {
+    if (q.url === '/main.m3u8') return res.setHeader('content-type', 'application/vnd.apple.mpegurl').end(list);
+    if (q.url === '/s0.ts') return res.setHeader('content-type', 'video/mp2t').end(fs.readFileSync(segment));
+    // s1, s2: noch nicht umgewandelt, der Server laesst die Anfrage warten
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const m = await startReal(t, { hwdec: 'no' });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const shown = new Promise((ok) => m.once('playback-restart', () => ok(true)));
+  await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8` });
+  assert.equal(await Promise.race([shown, wait(4000).then(() => false)]), true, 'erstes Bild nach dem ersten Stueck');
+});
 
 test('echtes mpv: Kanalmodus und Bitstream lassen sich zur Laufzeit umstellen (Rueckfall-Kommandos)', sampleOpts, async (t) => {
   const m = await startReal(t, {});

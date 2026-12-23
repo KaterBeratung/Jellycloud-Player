@@ -368,6 +368,16 @@ den Server, dann das Ende der eigenen Umsetzung), genau einmal; Anhalten, Spring
   Warnungen von mpv (`request_log_messages warn`; Wiederholungen zusammengefasst, höchstens 2000 Zeilen). Serveradressen werden zu `<server>`,
   Zugangsdaten in Adressen zu `***`; nichts geht ins Netz. Tests: `test/playback-log.test.js`, Szenario `stream-resume.js` (Test-mpv mit
   `FAKE_EOF_ONCE_AT` / `FAKE_EOF_EVERY`).
+  **Seit 1.2.111 nennt die Zeile `titel` auch, warum so geliefert wird:** Datenrate der Datei und des Bildes (`datei`, `bild`, bit/s), die Gründe des
+  Servers (`gruende`, aus `TranscodeReasons`, nie seine Adresse), eine angefragte kleinere Auflösung (`kleiner`), Ton- und Untertitelnummer, die
+  Obergrenze und woher sie kommt (`obergrenze`: Grenze des Servers, Wahl oder ohne). Zeitmarken in ms seit dem Start: `zeiten.grenze` (Netz und Grenze
+  bekannt), `zeiten.antwort` (PlaybackInfo beantwortet), `laeuft.nachMs` (mpv hat geladen), `erstes-bild.nachMs` (das erste Bild steht, einmal je Laden).
+  Damit lässt sich ein langsamer Start oder eine unerwartete Umwandlung am Protokoll des Nutzers ablesen.
+- **Schneller starten unterwegs (seit 1.2.111):** mpv bekommt `--demuxer-lavf-o=http_multiple=0`: FFmpegs HLS-Modul fragt sonst das zweite Stück voraus und
+  gibt das erste erst weiter, wenn der Server auf das zweite antwortet; das tut er erst, wenn es umgewandelt ist. Das erste Bild kam so eine ganze
+  Stücklänge zu spät (gemessen mit dem mitgelieferten mpv an einem nachgestellten Umwandler: 6,5 statt 5,0 s). Test mit dem echten mpv:
+  `test/mpv-real.test.js` (erstes Bild, während das zweite Stück noch fehlt). Dazu fragt ein Start Heimnetz und Grenze nicht mehr jedes Mal neu ab
+  (siehe *Bitratensteuerung*).
 
 ## Detailseite und Kontextmenü
 
@@ -943,6 +953,13 @@ Grenze des Servers immer Vorrang**, gleich was in der App gewählt ist. Die Rege
 Die App hält sich auch dann an die Grenze des Servers, wenn er sie nicht durchsetzt: Hinter einem Reverse Proxy sieht Jellyfin dessen Adresse im eigenen Netz und hält
 jede Verbindung für lokal. Ist *Transcoding erlauben* aus, setzt die App keine eigene Grenze; die des Servers gilt trotzdem.
 
+**Muss der Server umwandeln (Windows seit 1.2.111, wie Apple und Android; `src/shared/transcode-rules.js`):** Kodiert er das Bild wegen der Datenrate neu, fragt
+die App ein zweites Mal mit einer Auflösung, die zu dieser Datenrate passt (`fittingLimits`: unter 4,5 Mbit/s 720p, unter 10 Mbit/s 1080p mit höchstens 30 Bildern je
+Sekunde, unter 20 Mbit/s 1440p; als Pflichtbedingung im Geräteprofil). 4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in Echtzeit. Liegt nur die Datei als
+Ganzes über der Grenze (schwerer Ton) und passt das Bild unter das Ziel, kopiert der Server es (`copiesVideo`): dann wird nichts Kleineres angefragt, 4K und HDR
+bleiben. Bliebe am Ende der Laufzeit ein Rest, der kürzer ist als ein Bild, erzeugt ffmpeg das letzte Stück nie; dann nennt die App eine andere Stücklänge
+(`avoidingTinyLastSegment`). Die Vorschau der Detailseite plant auf demselben Weg.
+
 **Heimnetz oder Internet** (`isHome`, `JellyfinClient.getStreamingLimits`):
 
 1. Sagt der Server „nicht im Heimnetz“ (`GET /System/Endpoint`, `IsInNetwork: false`), ist die Verbindung extern, auch unter einer privaten Adresse. `IsLocal` zählt nicht mehr.
@@ -956,8 +973,10 @@ jede Verbindung für lokal. Ist *Transcoding erlauben* aus, setzt die App keine 
 3. Öffentliche Adresse: Heimnetz nur, wenn unter der Heimadresse, die der Server nennt (`/System/Info/Public`, `LocalAddress`), derselbe Server antwortet
    (gleiche Id, Frist 3 s, ohne Token). Die Einstufung des Servers allein reicht hier nicht (Reverse Proxy).
 
-Das Ergebnis gilt zehn Minuten oder bis sich das Netz des Geräts ändert (Windows: Adapter und Adressen; Android: Art der Verbindung). Beim Start der Wiedergabe und
-mit *Prüfen* wird neu gefragt; die Probe der Heimadresse bleibt je Netz gemerkt. Scheitert das Lesen der Grenze, gilt die zuletzt gelesene weiter („nicht lesbar“ heißt nicht
+Das Ergebnis gilt zehn Minuten oder bis sich das Netz des Geräts ändert (Windows: Adapter und Adressen; Android: Art der Verbindung), auch für den Start der
+Wiedergabe (seit 1.2.111, wie Apple und Android; vorher fragte jeder Start neu und wartete auf die Antworten). Mit *Prüfen* wird neu gefragt, ebenso, solange das
+Ergebnis nicht feststeht (eine Antwort blieb aus); die Probe der Heimadresse bleibt je Netz gemerkt. Eine am Server geänderte Grenze kennt die App damit
+spätestens nach zehn Minuten oder mit *Prüfen*. Scheitert das Lesen der Grenze, gilt die zuletzt gelesene weiter („nicht lesbar“ heißt nicht
 „keine Grenze“). Über welche Schnittstelle eine Verbindung läuft (die Apple-App erkennt so ein VPN), lässt sich unter Windows nicht ohne Weiteres bestimmen:
 **ein VPN ins Heimnetz zählt hier als Heimnetz**, wie bis 1.2.19.
 
@@ -972,8 +991,9 @@ Adresse, die ein Player öffnet, anzeigt oder protokolliert.
 **Fristen auf Android:** Die native HTTP-Schicht der Hülle kennt das Abbruchsignal nicht. Bis 1.2.19 wartete eine Anfrage dort darum bis zu ihrer eigenen Frist
 (10 s Aufbau, 20 s Antwort); jetzt endet das Warten nach der Frist der Anfrage (`fetchWithTimeout`), wie unter Windows.
 
-**Geprüft:** Unit-Tests `bitrate.test.js` (die Fälle aus `BitrateRulesTests` der Apple-App, ohne die zum verlustfreien Ton und zu kleineren Auflösungen, die es hier
-nicht gibt) und `limits.test.js` gegen den Testserver; Szenarien `limits.js`, `transcode-audio.js`, `android-host.js`. **Nicht geprüft:** ein echter Jellyfin mit Grenze,
+**Geprüft:** Unit-Tests `bitrate.test.js` (die Fälle aus `BitrateRulesTests` der Apple-App, ohne die zum verlustfreien Ton, den es hier nicht
+gibt), `transcode-rules.test.js` (dieselben Fälle wie `PlaybackRulesTest.kt`) und `limits.test.js` gegen den Testserver; Szenarien `limits.js`,
+`playback-remote.js`, `transcode-audio.js`, `android-host.js`. **Nicht geprüft:** ein echter Jellyfin mit Grenze,
 ein echter Reverse Proxy, ein echtes VPN, echtes Mobilfunknetz, Android am Gerät.
 
 **Geräteprofil auf Android (seit 1.2.26):** Bis 1.2.25 erlaubte das Profil beim Umwandeln nur H.264 und AAC. Schon AC3-Ton (den viele Handys
@@ -1213,6 +1233,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `home-trending.js` | Startseite: Reihe **Filme im Trend** (nur Filme, Reihenfolge, Stände, Anfragen und Details aus der Reihe, Zwischenspeicher), **ohne Seerr weder Reihe noch Hinweis** (seit 1.2.14, E8; im Editor gesperrt), ausgeblendet keine Abfrage, Verbinden/Trennen baut die Startseite neu, Fehler und abgelaufene Anmeldung ohne leere Reihe (Mock-Seerr, eigener Port 8197) |
 | `limits.js` | Bitratensteuerung (Plan P21, seit 1.2.95 ohne eigene Messung, 39 Prüfungen): Heimnetz ohne Abfrage der Grenzen, Anfrage mit „keine Grenze“ als Zahl; über das Internet fragt die App selbst höchstens die Grenze des Servers an (Konto vor Server), „Automatisch“ ist dort genau diese Grenze und ohne Grenze unbegrenzt, der Server wird nie nach der Leitung gefragt, Qualitätsmenü mit „Automatisch · bis 8 Mbit/s“ und nur Stufen bis zur Grenze (kein Eintrag „Grenze des Servers“), Einstellung über der Grenze gilt als die Grenze, eine Einstellung außerhalb der Stufen bleibt als eigene Zeile im Menü stehen (auch nach einer anderen Wahl im Player), zuletzt bekannte Grenze, Anzeige in den Einstellungen, Technik-Info, keine Einblendung beim Start |
 | `series-start.js` | „Abspielen“ einer Serie (seit 1.2.95, 14 Prüfungen): die Folge kommt mit ihren Mediendateien in einer Antwort („Als Nächstes“ bzw. erste Folge der ersten Staffel) und wird danach nicht noch einmal einzeln abgefragt; Fortsetzen an der gemerkten Stelle, alles gesehen beginnt von vorn; Neuladen (Qualität), die Vorschau der Wiedergabe und ein direkter Start fragen weiter frisch (die Vorschau verbraucht die bereitgehaltene Folge nicht), die bereitgehaltene Folge gilt nur einmal und nur für sich, ungültige Kennung abgelehnt |
+| `playback-remote.js` | Wiedergabe unterwegs (seit 1.2.111, 16 Prüfungen, Port 9311): Datei knapp unter der Grenze des Servers → genau die Grenze angefragt, Direct Play; darüber → Umwandlung mit passender Auflösung (zweite Anfrage) und dem Grund im Protokoll; passt das Bild unter das Ziel, bleibt es bei einer Anfrage; ein zweiter Start fragt Heimnetz und Grenze nicht noch einmal ab; Zeitmarken im Protokoll der Reihe nach, das erste Bild einmal je Titel, keine Adresse und kein Titel darin; die Vorschau der Detailseite plant genauso |
 | `open-app-tick.js` | Abgleich bei offener App (seit 1.2.97, Apple 119.9, 10 Prüfungen, wartet echte Takte ab und läuft rund 2 min): sichtbar gleichen die Mitteilungen innerhalb von 60 s von selbst ab und die Zahl am Reiter *Anfragen* folgt, die Seiten laden dabei nicht nach (das bleibt bei der Viertelstunde); verdeckt geht über einen ganzen Takt keine Abfrage an Seerr; bei der Rückkehr sind Zahl und Mitteilungen gleich wieder aktuell |
 | `row-arrows.js` | Pfeile der Kartenreihen und Auftritt der Karten (seit 1.2.98, Apple 147.1 und 147.2, 33 Prüfungen, echte Mausereignisse): ohne Zeiger kein Pfeil, mit Zeiger nur der in die Richtung, in die es weitergeht; ein Klick stellt die angeschnittene Karte an den Rand der Reihe, höchstens ein Fenster weit, zurück ebenso; Doppelklick zwei Schritte; bis ans Ende stand jede Karte einmal ganz im Bild, dort ist der Pfeil fort und nimmt keinen Klick an; „Bewegung reduzieren“ ohne Gleiten; Besetzung mit denselben Pfeilen mittig auf dem Foto, ohne Pfeil, wenn sie ins Fenster passt; Staffel-Reiter (seit 1.2.110, eine Serie mit 24 Staffeln): kleinere Pfeile im Seitenrand, der gewählte Reiter ganz im Bild nach dem Öffnen einer späten Staffel, nach der Wahl eines angeschnittenen und nach einer neuen Fensterbreite, keine Pfeile in der Kompakt- und der TV-Form; `--rise-step` 35 ms bei 1280 Breite und 28 ms bei 1900 (eigener Port 8948) |
 | `autostart.js` | Minimierter Start mit `--autostart`, Einstellungen in der Entwicklung (Registry bleibt unberührt) |

@@ -40,6 +40,12 @@ test('Direct Stream nur neu verpackt: eine erlaubte Tonspur kommt unveraendert a
   assert.deepEqual(texts(t), ['Direct Stream', '4K', 'HDR10', 'Dolby Atmos', '5.1', 'HEVC']);
 });
 
+test('Adresse des Stroms lesen: Gruende einzeln, Namen ohne Gross und klein, der erste Wert zaehlt, kaputte Zeichen stoeren nicht', () => {
+  assert.deepEqual(T.transcodeReasons(hls('VideoCodec=h264&TranscodeReasons=ContainerBitrateExceedsLimit%2C%20AudioCodecNotSupported')), ['ContainerBitrateExceedsLimit', 'AudioCodecNotSupported']);
+  assert.deepEqual([T.transcodeReasons(hls('VideoCodec=h264')), T.transcodeReasons(null), T.transcodeReasons('')], [[], [], []]);
+  assert.deepEqual(T.streamQuery('/v/master.m3u8?VideoBitrate=5&videobitrate=6&Leer&X=100%&Y=a+b#t=1'), { videobitrate: '5', leer: '', x: '100%', y: 'a b' });
+});
+
 test('Eine Tonspur ueber den Grenzen des Stroms gilt als gewandelt (Kanaele, Datenrate, genannter Grund); ohne Codec-Angabe im Zweifel gewandelt', () => {
   const wide = audio('eac3', { channels: 8, spatial: 'DolbyAtmos', kbps: 768 });
   const heavy = audio('eac3', { channels: 6, spatial: 'DolbyAtmos', kbps: 1536 });

@@ -100,6 +100,7 @@ function finishLoad() {
   setProp('core-idle', false);
   setProp('eof-reached', false);
   broadcast({ event: 'file-loaded' });
+  setTimeout(() => broadcast({ event: 'playback-restart' }), 60); // wie mpv: das erste Bild steht
 }
 
 // Abgerissener Strom (Server liefert nicht weiter): FAKE_EOF_ONCE_AT=s beendet die erste geladene Datei bei s Sekunden (danach laufen alle normal),
@@ -162,6 +163,7 @@ function handle(sock, msg) {
       setProp('time-pos', Math.min(DURATION, Math.max(0, to)));
       setProp('eof-reached', false);
       broadcast({ event: 'seek' });
+      broadcast({ event: 'playback-restart' });
       return ok();
     }
     case 'sub-add':

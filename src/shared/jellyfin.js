@@ -792,11 +792,15 @@ class JellyfinClient {
     // Gemerkt wird nur, was feststeht: hat der Server bei einer privaten Adresse nicht geantwortet, fragt die naechste Planung neu
     const settled = endpoint !== null || !looksLocal;
     if (home) return Bitrate.summarizeLimits({ home, serverView, settled });
+    let denied = false;
     const [me, config] = await Promise.all([
       this.request('GET', '/Users/Me', { timeout: 6000 }).catch(() => null),
-      this.request('GET', '/System/Configuration', { timeout: 6000 }).catch(() => null)
+      this.request('GET', '/System/Configuration', { timeout: 6000 }).catch((e) => ((denied = e?.status === 403), null))
     ]);
-    return Bitrate.summarizeLimits({ home, serverView, settled, me, config });
+    // Blieb eine Antwort aus, steht die Grenze nicht fest: nicht merken, sonst fehlte sie jedem Start der naechsten zehn Minuten. Eine verweigerte Auskunft
+    // (403, Server-Einstellung nur fuer Administratoren) bleibt verweigert, da hilft keine neue Frage
+    const read = Bitrate.readServerLimit({ me, config }) !== undefined || (me !== null && denied);
+    return Bitrate.summarizeLimits({ home, serverView, settled: settled && read, me, config });
   }
 
   async getMediaSegments(id) {

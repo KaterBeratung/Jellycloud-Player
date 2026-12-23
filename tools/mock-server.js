@@ -1962,7 +1962,10 @@ const server = http.createServer(async (req, res) => {
       src.SupportsDirectPlay = false;
       src.SupportsDirectStream = false;
       // Wie Jellyfin (StreamInfo.ToUrl): das Token steht als ApiKey in der Adresse; die App nimmt es heraus (Kopf statt Adresse, Plan Q5)
-      src.TranscodingUrl = `/videos/${item.Id}/master.m3u8?MediaSourceId=${src.Id}&PlaySessionId=mock-session&VideoBitrate=${maxBitrate ?? b.MaxStreamingBitrate}&ApiKey=${TOKEN}`;
+      // Dazu die Grenzen fuer das Bild aus dem Geraeteprofil und der Grund (ein erzwungenes Umwandeln nennt keinen)
+      const conditions = (b.DeviceProfile?.CodecProfiles ?? []).filter((c) => c.Type === 'Video' && !c.Codec).flatMap((c) => c.Conditions ?? []);
+      const cap = (property, name) => conditions.filter((c) => c.Property === property).map((c) => `&${name}=${c.Value}`).join('');
+      src.TranscodingUrl = `/videos/${item.Id}/master.m3u8?MediaSourceId=${src.Id}&PlaySessionId=mock-session&VideoBitrate=${maxBitrate ?? b.MaxStreamingBitrate}${cap('Height', 'MaxHeight')}${cap('VideoFramerate', 'MaxFramerate')}&ApiKey=${TOKEN}${limited ? '&TranscodeReasons=ContainerBitrateExceedsLimit' : ''}`;
       src.TranscodingSubProtocol = 'hls';
       // Wie Jellyfin: gewaehlte Spuren werden zur Vorgabe, ein gewaehlter Textuntertitel kommt als eigene Datei
       if (b.AudioStreamIndex != null) src.DefaultAudioStreamIndex = b.AudioStreamIndex;

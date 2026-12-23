@@ -13,6 +13,7 @@ const Bitrate = require('../shared/bitrate');
 const PlayerRules = require('../shared/player-rules');
 const { PlaybackLog } = require('./playback-log');
 const MediaTags = require('../shared/media-tags');
+const TranscodeRules = require('../shared/transcode-rules');
 const { resolveAudioOutput } = require('./audio-output');
 const { buildPauseInfo } = require('./pause-info');
 const { buildEpisodeList, nextEpisode } = require('./episode-list');
@@ -40,6 +41,8 @@ const PRIMED_MS = 15000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Fuer wen eine Folgenliste geholt wurde: Server und Benutzer (Haken und Fortschritt der Liste sind seine). */
 const episodeOwner = (client) => (client ? `${client.baseUrl}|${client.userId}` : null);
+/** Woher die Obergrenze der Anfrage kommt (Bitrate.ceilingOrigin), wie es im Wiedergabe-Protokoll steht. */
+const CEILING_ORIGIN = { server: 'Grenze des Servers', choice: 'Wahl', none: 'ohne' };
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
 // Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_onEof)
 const STREAM_LOST = 'Die Verbindung zum Server ist abgerissen: der Strom endete vor dem Ende des Titels. Bitte erneut abspielen.';
@@ -55,13 +58,14 @@ class PlayerController extends EventEmitter {
   /**
    * @param {{getClient:()=>import('./jellyfin').JellyfinClient|null, getSettings:()=>any, saveSettings:(patch:any)=>void, paths:{preload:string, playerHtml:string, icon?:string, resources:string, appRoot:string}, fake?:{exe:string, prefix:string[], env:object}|null, audioProbe?:import('./audio-output').AudioOutputProbe|null}} o
    */
-  constructor({ getClient, getSettings, saveSettings, getUi = null, getHostWindow = null, paths, fake = null, audioProbe = null, getLimits = null, refreshLimits = null, nowPlayingArt = null }) {
+  constructor({ getClient, getSettings, saveSettings, getUi = null, getHostWindow = null, paths, fake = null, audioProbe = null, getLimits = null, networkNow = null, nowPlayingArt = null }) {
     super();
     // Bild fuer „Laeuft gerade“ von Windows (src/main/now-playing-art.js): forItem(item) -> Datei oder null
     this.nowPlayingArt = nowPlayingArt;
-    // Heimnetz und Grenze des Servers (JellyfinClient.getStreamingLimits, gemerkt von der Rueckseite): zuletzt bekannter Stand und neue Pruefung (force)
+    // Heimnetz und Grenze des Servers (JellyfinClient.getStreamingLimits, gemerkt von der Rueckseite): zuletzt bekannter Stand und der geltende (Promise;
+    // fragt den Server nur, wenn nichts Feststehendes fuer dieses Netz gemerkt ist)
     this.getLimits = getLimits;
-    this.refreshLimits = refreshLimits;
+    this.networkNow = networkNow;
     this.getUi = getUi;
     this.getHostWindow = getHostWindow;
     this.getClient = getClient;
@@ -186,11 +190,11 @@ class PlayerController extends EventEmitter {
   }
 
   /**
-   * Heimnetz oder Internet und die Grenze des Servers fuer die Planung: die Pruefung, die der Start angestossen hat (sonst eine aus dem Speicher der
-   * Rueckseite), abgewartet; dauert sie ungewoehnlich lange (Server antwortet kaum), gilt der zuletzt bekannte Stand.
+   * Heimnetz oder Internet und die Grenze des Servers fuer die Planung (Start, naechste Folge, Neuladen, Vorschau); dauert eine Pruefung ungewoehnlich
+   * lange (Server antwortet kaum), gilt der zuletzt bekannte Stand.
    */
   async _networkNow() {
-    const p = this._limitsP ?? this.refreshLimits?.(false) ?? null;
+    const p = this.networkNow?.() ?? null;
     if (p) {
       const fresh = await Promise.race([Promise.resolve(p).catch(() => null), sleep(NETWORK_WAIT_MS).then(() => null)]);
       if (fresh) return fresh;
@@ -229,6 +233,7 @@ class PlayerController extends EventEmitter {
     if (this._stopPromise) await this._stopPromise;
     if (this.busy) throw new PlayerError('Die Wiedergabe startet bereits', 'BUSY');
     this.busy = true;
+    const since = Date.now();
     const sid = ++this._session;
     this.log.begin({ fortsetzen: req?.resume !== false, startTicks: req?.startTicks ?? null });
     this._streamRetry = { itemId: null, n: 0, at: 0 }; // jeder neue Start hat wieder alle Versuche
@@ -240,10 +245,7 @@ class PlayerController extends EventEmitter {
       await this._awaitAudioProbe();
       this._ensure(sid);
       this.audio = this._decideAudio();
-      // Heimnetz und Grenze des Servers neu pruefen (die Verbindung kann sich geaendert haben); laeuft parallel zum Start von mpv, die Planung wartet darauf
-      this._limitsP = this.refreshLimits?.(true) ?? null;
-      this._limitsP?.catch(() => {});
-      const prepared = this._prepare(req, { primed: true });
+      const prepared = this._prepare(req, { primed: true, since }); // laeuft parallel zum Start von mpv
       prepared.catch(() => {}); // Fehler erst unten auswerten, nicht als "unbehandelt" melden
       if (!this.mpv) await this._openMpv(sid);
       this._ensure(sid);
@@ -297,12 +299,18 @@ class PlayerController extends EventEmitter {
    * Nur Netzwerk, ohne mpv und ohne den Zustand zu aendern: Eintrag holen, Spuren waehlen, PlaybackInfo anfragen.
    * Die Spuren werden schon fuer die Anfrage gewaehlt: Bei einem Transcode steckt nur die angeforderte Tonspur im Strom.
    * primed: der Start einer Wiedergabe (play) nimmt die Folge, die seriesTarget eben geholt hat; Vorschau (outlook) und Neuladen fragen frisch.
+   * since: Beginn des Starts; times nennt, wann danach die Grenze bekannt war und die Antwort des Servers stand (Wiedergabe-Protokoll).
    */
-  async _prepare(req, { noRewind = false, primed = false } = {}) {
+  async _prepare(req, { noRewind = false, primed = false, since = Date.now() } = {}) {
     const client = this.getClient();
     const ps = this.getSettings().player;
-    // Eintrag und Heimnetz-Pruefung zugleich (die Pruefung laeuft meist schon seit dem Start); die Folge eines Serienstarts ist schon da
-    const [item, network] = await Promise.all([(primed ? this._takePrimed(req.itemId, client) : null) ?? client.getItem(req.itemId), this._networkNow()]);
+    const times = {};
+    const mark = (name) => (times[name] = Date.now() - since);
+    // Eintrag und Heimnetz-Pruefung zugleich (meist gemerkt); die Folge eines Serienstarts ist schon da
+    const [item, network] = await Promise.all([
+      (primed ? this._takePrimed(req.itemId, client) : null) ?? client.getItem(req.itemId),
+      this._networkNow().then((n) => (mark('grenze'), n))
+    ]);
     const startTicks = req.startTicks ?? (req.resume !== false ? item.UserData?.PlaybackPositionTicks ?? 0 : 0);
     const lang = this.getUi?.().language?.slice(0, 2);
     const src0 = item.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? item.MediaSources?.[0];
@@ -314,18 +322,27 @@ class PlayerController extends EventEmitter {
     // "Automatisch" ist ueber das Internet genau die Grenze des Servers, ohne sie unbegrenzt (Apple-App 122.1: keine eigene Messung mehr)
     const allowTranscode = ps.allowTranscode !== false;
     const bitrate = Bitrate.planBitrate({ quality: this._qualityMbps(), allowTranscode, network, sourceBitrate: src0?.Bitrate });
-    const info = await client.getPlaybackInfo(item.Id, {
-      deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: this.audio?.outChannels === 2 ? 2 : 8 }),
-      startTicks,
-      maxBitrate: bitrate.ceiling,
-      mediaSourceId: req.mediaSourceId,
-      audioIndex,
-      subtitleIndex,
-      enableTranscoding: allowTranscode,
-      forceTranscode
-    });
+    const ask = (limits) =>
+      client.getPlaybackInfo(item.Id, {
+        deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: this.audio?.outChannels === 2 ? 2 : 8, maxHeight: limits?.height, maxFramerate: limits?.framerate }),
+        startTicks,
+        maxBitrate: bitrate.ceiling,
+        mediaSourceId: req.mediaSourceId,
+        audioIndex,
+        subtitleIndex,
+        enableTranscoding: allowTranscode,
+        forceTranscode
+      });
+    let info = await ask(null);
+    // Kodiert der Server das Bild wegen der Datenrate neu, eine Aufloesung anfragen, die dazu passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in
+    // Echtzeit). Kopiert er es (nur der Ton oder die Datei als Ganzes liegt darueber), bleibt es bei der ersten Antwort: 4K und HDR kommen an
+    const first = info?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? info?.MediaSources?.[0];
+    const limits = first && (forceTranscode || !first.SupportsDirectPlay) ? TranscodeRules.fittingLimits(first) : null;
+    if (limits) info = await ask(limits);
+    mark('antwort');
     const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
-    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate };
+    if (res.isHls) res.url = TranscodeRules.avoidingTinyLastSegment(res.url, ticksToSeconds(item.RunTimeTicks));
+    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate, limits, since, times };
   }
 
   async _openMpv(sid) {
@@ -353,6 +370,7 @@ class PlayerController extends EventEmitter {
     const live = (fn) => (...a) => this.mpv === mpv && fn(...a);
     mpv.on('property', live((n, v) => this._onProperty(n, v)));
     mpv.on('file-loaded', live(() => this._onFileLoaded()));
+    mpv.on('playback-restart', live(() => this._onFirstPicture()));
     mpv.on('end-file', live((e) => this._onEndFile(e)));
     mpv.on('log-message', live((m) => this.log.note('mpv', `${m.level ?? ''} [${m.prefix ?? ''}] ${String(m.text ?? '').trim()}`)));
     mpv.on('exit', (e) => {
@@ -598,6 +616,7 @@ class PlayerController extends EventEmitter {
       streams,
       media,
       startSec,
+      since: prepared.since,
       selectExternal: externalSelect,
       segments: [],
       next: null,
@@ -618,9 +637,19 @@ class PlayerController extends EventEmitter {
       start: Math.round(startSec),
       methode: res.method,
       hls: !!res.isHls,
+      // Warum so geliefert wird (seit 1.2.111): Datenrate der Datei und des Bildes gegen die Obergrenze, die Gruende des Servers (nie seine Adresse), die
+      // Grenzen fuer das neu kodierte Bild, die gewaehlten Spuren; zeiten in ms seit dem Start (weiter mit "laeuft" und "erstes-bild")
+      datei: Number(res.source.Bitrate) || null,
+      bild: Number(streams.find((s) => s.Type === 'Video')?.BitRate) || null,
+      gruende: MediaTags.transcodeReasons(res.isHls ? res.url : ''),
+      kleiner: prepared.limits ?? null,
+      ton: audioIdx ?? null,
+      untertitel: subIdx ?? null,
       grenzeAnfrage: plan.ceiling ?? null,
+      obergrenze: CEILING_ORIGIN[Bitrate.ceilingOrigin(plan)],
       grenzeServer: limitBps || null,
-      heimnetz: this.getLimits?.()?.home ?? null
+      heimnetz: this.getLimits?.()?.home ?? null,
+      zeiten: prepared.times
     });
     // Ueberspringen und Countdown: je Eintrag neu; ein Neuladen desselben Eintrags (Spur, Qualitaet) behaelt, was schon uebersprungen ist
     if (this._skipItem !== item.Id) {
@@ -825,10 +854,11 @@ class PlayerController extends EventEmitter {
     const c = this.cur;
     if (!c) return;
     c.started = true;
+    const nachMs = Date.now() - c.since;
     await this.mpv?.attachExternalSubs(c.selectExternal).catch(() => {});
     if (this.cur !== c) return;
     this._push({ phase: 'playing' });
-    this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(c.startSec) });
+    this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(c.startSec), nachMs });
     if (this.getSettings().player.fullscreenOnPlay && this.host && !this.host.isDestroyed() && !this.host.isFullScreen()) this.host.setFullScreen(true);
     const client = this.getClient();
     client.reportStart(this._payload({ PositionTicks: secondsToTicks(c.startSec) }));
@@ -836,6 +866,14 @@ class PlayerController extends EventEmitter {
     this.reportTimer = setInterval(() => this._report('TimeUpdate'), 10000);
     this._watchAudio(c);
     this._attachArtwork(c);
+  }
+
+  /** mpv zeigt das erste Bild dieses Ladens ("playback-restart" kommt danach auch nach jedem Sprung): wie lange der Start gedauert hat, fuer das Protokoll. */
+  _onFirstPicture() {
+    const c = this.cur;
+    if (!c?.started || c.shown) return;
+    c.shown = true;
+    this.log.note('erstes-bild', { nachMs: Date.now() - c.since });
   }
 
   /**
@@ -1628,7 +1666,6 @@ class PlayerController extends EventEmitter {
     this.parts = null;
     this._partsOf = null;
     this._pictureApplied = '';
-    this._limitsP = null; // die Pruefung gehoerte zu dieser Wiedergabe; danach (Detailseite) gilt der Speicher der Rueckseite
     this._seekAcc = 0;
     this.mpvBuf = null;
     if (!mpv && !host && !overlay) return;

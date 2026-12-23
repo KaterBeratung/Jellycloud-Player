@@ -53,9 +53,10 @@ test('Server-Einstellung nur fuer Administratoren: die Grenze des Kontos genuegt
   const c = await login();
   Object.assign(state.limits, { local: false, user: 6_000_000, server: 20_000_000, serverForbidden: true });
   const l = await c.getStreamingLimits();
-  assert.deepEqual([l.serverKnown, l.server, l.user, l.limitBps], [false, 0, 6_000_000, 6_000_000]);
+  assert.deepEqual([l.serverKnown, l.server, l.user, l.limitBps, l.settled], [false, 0, 6_000_000, 6_000_000, true]);
   state.limits.user = 0;
   const unknown = await c.getStreamingLimits();
+  assert.equal(unknown.settled, true, 'verweigert bleibt verweigert: nicht vor jedem Start neu fragen');
   assert.deepEqual([unknown.limitRead, unknown.limitBps], [undefined, 0], 'nicht lesbar heisst nicht "keine Grenze" (die Rueckseite nimmt dann die zuletzt bekannte)');
 });
 
@@ -102,12 +103,15 @@ test('Rueckseite: Grenze nicht lesbar -> die zuletzt gelesene gilt weiter; gemer
   state.limits.meMissing = true;
   const stale = await backend.refreshLimits(true);
   assert.deepEqual([stale.limitBps, stale.limitStale], [15_000_000, true], 'zuletzt bekannte Grenze');
+  state.log.length = 0;
+  await backend.refreshLimits();
+  assert.ok(calls().includes('/Users/Me'), 'blieb die Antwort aus, steht die Grenze nicht fest: der naechste Start fragt wieder');
   state.limits.meMissing = false;
   state.limits.user = 0;
   assert.equal((await backend.refreshLimits(true)).limitBps, 0, 'der Server sagt ausdruecklich "keine": das gilt');
   state.log.length = 0;
   await backend.refreshLimits(false);
-  assert.deepEqual(calls(), [], 'gemerkt (zehn Minuten, gleiches Netz)');
+  assert.deepEqual(calls(), [], 'gemerkt (zehn Minuten, gleiches Netz): so auch beim Start der Wiedergabe');
   net.signature = 'mobil';
   await backend.refreshLimits(false);
   assert.ok(calls().includes('/System/Endpoint'), 'anderes Netz: neu gefragt');

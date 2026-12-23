@@ -451,8 +451,9 @@
 
     /**
      * Heimnetz oder Internet und die Grenze des Servers (JellyfinClient.getStreamingLimits). Gemerkt zehn Minuten, solange das Netz dasselbe ist und
-     * das Ergebnis feststand; force (Start der Wiedergabe, "Pruefen") fragt neu, die Probe der Heimadresse bleibt je Netz gemerkt. Scheitert das Lesen
-     * der Grenze, gilt die zuletzt gelesene weiter (limitStale), ohne jede fruehere Antwort keine.
+     * das Ergebnis feststand; der Start der Wiedergabe nimmt diesen Stand (wie Apple und Android; bis 1.2.110 fragte er jedes Mal neu und wartete darauf).
+     * force ("Pruefen") fragt neu, die Probe der Heimadresse bleibt je Netz gemerkt. Scheitert das Lesen der Grenze, gilt die zuletzt gelesene weiter
+     * (limitStale), ohne jede fruehere Antwort keine.
      */
     function refreshLimits(force = false) {
       if (!client) return Promise.resolve(null);

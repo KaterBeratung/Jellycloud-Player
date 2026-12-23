@@ -146,6 +146,10 @@ function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jelly
   const buffer = Math.round(clampNum(p.bufferMb, 32, 2048, 256));
   args.push('--cache=yes', `--demuxer-max-bytes=${buffer}MiB`, `--demuxer-max-back-bytes=${Math.max(32, Math.round(buffer / 3))}MiB`, `--demuxer-readahead-secs=${Math.round(clampNum(p.readaheadSec, 5, 300, 40))}`, '--network-timeout=30');
   // Kurze Netzabbrueche (WLAN, Server-Neustart des Transcoders) ueberbruecken, statt die Wiedergabe mit einem Fehler zu beenden.
+  // HLS vom Umwandler: das naechste Stueck erst holen, wenn es dran ist. Sonst fragt FFmpegs HLS-Modul es voraus (http_multiple, ab HTTP/1.1 von selbst an) und
+  // wartet auf dessen Antwortkopf, bevor es das fertige erste weitergibt; der Server antwortet erst, wenn das zweite umgewandelt ist. Das erste Bild kam so
+  // eine ganze Stuecklaenge zu spaet (gemessen mit diesem mpv: 6,5 statt 5,0 s bei doppeltem Tempo des Umwandlers; test/mpv-real.test.js)
+  args.push('--demuxer-lavf-o=http_multiple=0');
   args.push('--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5');
 
   // ---- Untertitel ----

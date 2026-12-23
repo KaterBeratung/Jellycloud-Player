@@ -283,6 +283,26 @@
     return hdr(video);
   }
 
+  /** Die Angaben in der Adresse eines Stroms (TranscodingUrl von Jellyfin): Name klein geschrieben -> Wert, der erste zaehlt. Ohne Angaben leer. */
+  function streamQuery(url) {
+    var decode = function (s) {
+      s = s.replace(/\+/g, ' ');
+      try { return decodeURIComponent(s); } catch (e) { return s; }
+    };
+    var values = {};
+    (String(url || '').split('#')[0].split('?')[1] || '').split('&').forEach(function (part) {
+      var i = part.indexOf('=');
+      var key = decode(i < 0 ? part : part.slice(0, i)).toLowerCase();
+      if (key && !(key in values)) values[key] = i < 0 ? '' : decode(part.slice(i + 1));
+    });
+    return values;
+  }
+
+  /** Warum der Server umwandelt (TranscodeReasons in der Adresse des Stroms, etwa "ContainerBitrateExceedsLimit"); nennt er nichts, leer. */
+  function transcodeReasons(url) {
+    return String(streamQuery(url).transcodereasons || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
   /**
    * Was der Server aus Bild und Ton macht, gelesen aus der Adresse des Stroms (TranscodingUrl von Jellyfin): Art der Lieferung, erlaubte Codecs (der erste,
    * den er kann), ob er einen Grund gegen die Tonspur nennt, Grenzen fuer den Ton. outputChannels: die im Geraeteprofil angefragte Kanalgrenze, falls die
@@ -292,20 +312,14 @@
     var kind = PLAYBACK[method] ? method : 'Transcode';
     var d = { kind: kind, videoCodecs: [], audioCodecs: [], audioRejected: false, maxChannels: null, audioBitrate: null };
     if (kind === 'DirectPlay' || !url) return d;
-    var query = String(url).split('?')[1] || '';
-    var values = {};
-    query.split('&').forEach(function (part) {
-      var i = part.indexOf('=');
-      var key = decodeURIComponent((i < 0 ? part : part.slice(0, i)).replace(/\+/g, ' ')).toLowerCase();
-      if (key && !(key in values)) values[key] = i < 0 ? '' : decodeURIComponent(part.slice(i + 1).replace(/\+/g, ' '));
-    });
+    var values = streamQuery(url);
     var list = function (name) {
       return String(values[name.toLowerCase()] || '').toLowerCase().split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     };
     var int = function (v) { var n = parseInt(v, 10); return isFinite(n) ? n : null; };
     d.videoCodecs = list('VideoCodec');
     d.audioCodecs = list('AudioCodec');
-    d.audioRejected = String(values.transcodereasons || '').split(',').some(function (r) { r = r.trim(); return r.indexOf('Audio') === 0 || r.indexOf('SecondaryAudio') === 0; });
+    d.audioRejected = transcodeReasons(url).some(function (r) { return r.indexOf('Audio') === 0 || r.indexOf('SecondaryAudio') === 0; });
     d.maxChannels = int(values.transcodingmaxaudiochannels) || int(values.maxaudiochannels) || int(values.audiochannels) || (outputChannels > 0 ? outputChannels : null);
     d.audioBitrate = int(values.audiobitrate);
     return d;
@@ -398,7 +412,7 @@
     paint: paint, emphasis: emphasis, surfaceOver: surfaceOver, contrast: contrast, mix: mix, toned: toned, luminance: luminance,
     resolution: resolution, hdr: hdr, premiumAudio: premiumAudio, audioCodecName: audioCodecName, channels: channels,
     premium: premium, technical: technical, playback: playback, source: source, card: card, streamsOfItem: streamsOfItem, defaultAudio: defaultAudio,
-    playedHDR: playedHDR, delivery: delivery, keepsAudio: keepsAudio, player: player,
+    playedHDR: playedHDR, streamQuery: streamQuery, transcodeReasons: transcodeReasons, delivery: delivery, keepsAudio: keepsAudio, player: player,
     seerr: seerr, seerrAvailability: seerrAvailability, seerrRequest: seerrRequest, link: link
   };
 });

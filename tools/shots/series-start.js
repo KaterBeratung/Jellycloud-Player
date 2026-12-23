@@ -54,7 +54,8 @@ module.exports = async (ctx) => {
   // ---------- Neuladen fragt frisch ----------
   state.log.length = 0;
   await ev(`window.player.send({ type: 'quality', mbps: 4 })`);
-  check('Qualitaet wechseln laedt neu und fragt den Eintrag frisch ab (die bereitgehaltene Folge gilt nur einmal)', await waitFor(() => log('PlaybackInfo').length === 1 && log('/Items one').some((l) => l.id === next.Id) && player.state.phase === 'playing'), JSON.stringify(state.log.map((l) => l.at)));
+  // Zwei Anfragen an PlaybackInfo: bei 4 Mbit/s kodiert der Server das Bild neu, die zweite nennt die passende Aufloesung (seit 1.2.111, playback-remote.js)
+  check('Qualitaet wechseln laedt neu und fragt den Eintrag frisch ab (die bereitgehaltene Folge gilt nur einmal)', await waitFor(() => log('PlaybackInfo').length === 2 && log('/Items one').some((l) => l.id === next.Id) && player.state.phase === 'playing'), JSON.stringify(state.log.map((l) => l.at)));
   await stop();
 
   // ---------- Direkter Start einer Folge ----------

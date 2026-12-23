@@ -95,6 +95,7 @@ test('Netzwerk und Puffer', () => {
   assert.ok(a.includes('--demuxer-max-bytes=512MiB') && a.includes('--demuxer-readahead-secs=90') && a.includes('--tls-verify=no'));
   assert.ok(args({ bufferMb: 99999 }).includes('--demuxer-max-bytes=2048MiB'), 'Obergrenze');
   assert.ok(!args({}).includes('--tls-verify=no'));
+  assert.ok(args({}).includes('--demuxer-lavf-o=http_multiple=0'), 'HLS: nicht auf das zweite Stueck warten (Wirkung: mpv-real.test.js)');
   assert.ok(args({ videoSync: 'display-resample', interpolation: true, deband: true }).includes('--video-sync=display-resample'));
 });
 

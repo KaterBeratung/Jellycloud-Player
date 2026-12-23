@@ -680,7 +680,7 @@ async function startUp() {
   player = new PlayerController({
     getClient: () => backend.client,
     getLimits: () => backend.limits,
-    refreshLimits: (force) => backend.refreshLimits(force), // beim Start neu (force): die Verbindung kann sich geaendert haben
+    networkNow: () => backend.refreshLimits(), // gemerkt je Netz zehn Minuten; ein anderes Netz oder ein offenes Ergebnis fragt neu
     getSettings: () => config.settings,
     saveSettings: (patch) => config.updateSettings(patch),
     getHostWindow: () => mainWin,

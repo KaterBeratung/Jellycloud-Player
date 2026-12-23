@@ -17,10 +17,13 @@ const IMAGE_SUB_FORMATS = ['pgs', 'pgssub', 'dvdsub', 'dvbsub', 'idx'];
  * laufen, sind nie enger begrenzt (MaxStaticBitrate).
  * maxAudioChannels: Kanalzahl, die bei einem Transcode hoechstens geliefert werden soll. Bei Stereo-Ausgabe (2) mischt der
  * Server selbst herunter, statt Surround zu schicken, das am Ende doch nur heruntergemischt wird.
+ * maxHeight, maxFramerate: Grenzen beim Neukodieren wegen der Datenrate (src/shared/transcode-rules.js fittingLimits), Pflicht fuer den Server; sonst keine.
  */
-function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChannels = 8 } = {}) {
+function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChannels = 8, maxHeight = null, maxFramerate = null } = {}) {
   const maxBps = Number.isFinite(+maxBitrate) && +maxBitrate > 0 ? Math.round(+maxBitrate) : unlimitedBitrate(null);
   const audioChannels = String(Math.min(8, Math.max(2, Math.round(Number(maxAudioChannels)) || 8)));
+  const atMost = (Property, value) => (value ? [{ Condition: 'LessThanEqual', Property, Value: String(value), IsRequired: true }] : []);
+  const pictureLimits = [...atMost('Height', maxHeight), ...atMost('VideoFramerate', maxFramerate)];
   return {
     Name: 'Jellycloud Player (mpv)',
     MaxStreamingBitrate: maxBps,
@@ -44,7 +47,7 @@ function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChann
       { Type: 'Audio', Container: 'mp3', Protocol: 'http', Context: 'Streaming', AudioCodec: 'mp3', MaxAudioChannels: '2' }
     ],
     ContainerProfiles: [],
-    CodecProfiles: [],
+    CodecProfiles: pictureLimits.length ? [{ Type: 'Video', Conditions: pictureLimits }] : [],
     ResponseProfiles: [],
     SubtitleProfiles: [
       ...TEXT_SUB_FORMATS.flatMap((Format) => [

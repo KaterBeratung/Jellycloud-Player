@@ -198,6 +198,17 @@ test('Planung: Grenze des Servers nur extern; ohne Transcoding keine eigene Gren
   assert.equal(B.planBitrate({ quality: 0, network: null }).ceiling, 400 * MBIT, 'unbekannt: keine eigene Grenze (der Server setzt seine fuer Entfernte selbst durch)');
 });
 
+test('Herkunft der Obergrenze fuer das Wiedergabe-Protokoll: Grenze des Servers, Wahl oder keine', () => {
+  const origin = (o) => B.ceilingOrigin(B.planBitrate(o));
+  const remote = { home: false, limitBps: 15 * MBIT };
+  assert.equal(origin({ quality: 0, network: remote }), 'server');
+  assert.equal(origin({ quality: 40, network: remote }), 'server', 'eine Wahl darueber kommt nicht zum Zug');
+  assert.equal(origin({ quality: 8, network: remote }), 'choice');
+  assert.equal(origin({ quality: 8, network: { home: true } }), 'choice');
+  assert.equal(origin({ quality: 0, network: { home: true } }), 'none');
+  assert.equal(origin({ quality: 8, allowTranscode: false, network: { home: false, limitBps: 0 } }), 'none');
+});
+
 test('Qualitaetsmenue des Players: "Automatisch" nennt die Grenze des Servers, darunter nur Stufen bis zu ihr; eine Einstellung ausserhalb kommt dazu', () => {
   const names = (o) => B.qualityChoices(o).map((c) => `${c.name}:${c.mbps}`);
   assert.deepEqual(names({}), ['auto:0', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);

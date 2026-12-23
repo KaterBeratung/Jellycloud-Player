@@ -175,10 +175,10 @@
     }
   }
   const unsupported = (what) => () => call(async () => Promise.reject(new Error(`${what} gibt es in dieser Fassung nicht`)));
-  /** Was die Huelle zum Planen braucht (Plan P21): Client, Heimnetz und Grenze des Servers (beim Abspielen neu geprueft). */
-  const playContext = (playing) => ({
+  /** Was die Huelle zum Planen braucht (Plan P21): Client, Heimnetz und Grenze des Servers (gemerkt wie unter Windows, src/shared/backend.js refreshLimits). */
+  const playContext = () => ({
     client: backend.client,
-    network: () => backend.refreshLimits(playing)
+    network: () => backend.refreshLimits()
   });
 
   const listeners = { player: new Set(), closed: new Set(), notices: new Set(), open: new Set(), net: new Set() };
@@ -352,7 +352,7 @@
         const play = window.JCHost?.play; // erst jetzt gelesen: das Gehaeuse darf sich auch nach dem Start der Seite melden
         if (!play) throw new Error('Die Wiedergabe gibt es in dieser Fassung noch nicht');
         if (!backend.client) throw Object.assign(new Error('Nicht angemeldet'), { status: 401 });
-        await play(req, playContext(true));
+        await play(req, playContext());
         return true;
       }),
     // "Abspielen" einer Serie: welche Folge startet (src/shared/season-choice.js); die Huelle holt den Eintrag beim Planen selbst
@@ -369,7 +369,7 @@
         if (!req || typeof req.itemId !== 'string' || !GUID.test(req.itemId)) throw new Error('Ungültiger Eintrag');
         const outlook = window.JCHost?.outlook;
         if (!outlook || !backend.client) return null;
-        return outlook(req, playContext(false));
+        return outlook(req, playContext());
       }),
     openExternal: (url) =>
       call(async () => {

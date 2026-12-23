@@ -28,12 +28,15 @@ module.exports = async (ctx) => {
   };
   const page = (js) => ctx.run(js);
   const limitText = () => page(`document.querySelector('.limit-text')?.textContent ?? ''`);
+  // Neue Grenzen am Testserver; ein Start fragt sie nicht mehr selbst ab (gemerkt zehn Minuten, seit 1.2.111), darum vor dem Abspielen known()
+  const known = () => ctx.backend.refreshLimits(true);
   const setLimits = (patch) => Object.assign(state.limits, { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, patch);
   const calls = () => state.log.map((l) => l.at).filter((a) => ['/System/Endpoint', '/Users/Me', '/System/Configuration'].includes(a));
   const infos = () => state.log.filter((l) => l.at === 'PlaybackInfo');
   const bitrateTests = () => state.log.filter((l) => l.at === 'BitrateTest');
   const movie = [...items.values()].find((i) => i.Name === 'Aurora Protocol'); // 52 Mbit/s
   const play = async () => {
+    await known();
     state.log.length = 0;
     await page(`window.jc.play({ itemId: '${movie.Id}', resume: false })`);
     return waitFor(() => player.state.phase === 'playing');
@@ -185,7 +188,7 @@ module.exports = async (ctx) => {
   check('Wiedergabe startet (Heimnetz, Grenze eingetragen)', await play());
   check('Im Heimnetz: Direct Play, keine Grenze bekannt, kein Hinweis', player.state.method === 'DirectPlay' && !player.state.serverLimit && !player.state.notice, JSON.stringify(player.state.serverLimit));
   check('...die Anfrage nennt "keine Grenze" als Zahl (400 Mbit/s)', infos()[0]?.maxBitrate === 400_000_000, JSON.stringify(infos().map((l) => l.maxBitrate)));
-  check('Im Heimnetz fragt der Start nur /System/Endpoint ab und misst nicht', JSON.stringify([...new Set(calls())]) === JSON.stringify(['/System/Endpoint']) && bitrateTests().length === 0, JSON.stringify([...new Set(calls())]));
+  check('Der Start fragt nichts davon neu ab (der Stand ist gemerkt) und misst nicht', calls().length === 0 && bitrateTests().length === 0, JSON.stringify(calls()));
   await stop();
 
   const pass = results.filter(Boolean).length;
