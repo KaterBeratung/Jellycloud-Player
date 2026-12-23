@@ -43,6 +43,7 @@ const LOGO_WAIT_MS = 1500; // so lange bleibt der Platz des Titels leer, bis fes
  * - Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da, erschoepft ist der Knopf gesperrt.
  * - Serien: Staffelauswahl (vorhandene und angefragte nicht waehlbar). Ein zweiter Klick waehrend einer Anfrage zaehlt nicht; bleibt die Antwort aus, wird
  *   zuerst der Stand bei Seerr gelesen statt erneut zu senden. Danach Startseite, Suche und Anfragen neu.
+ * - Laeuft der Trailer im Hintergrund, steht sein Ton-Knopf am Ende der Knopfreihe und "Trailer ausblenden" im Menue "…" (wie auf der Detailseite).
  */
 export function seerrTitleView({ type, id }) {
   const mediaType = type === 'tv' ? 'tv' : 'movie';
@@ -264,7 +265,9 @@ export function seerrTitleView({ type, id }) {
       [
         ...(onWatchlist() !== null ? [{ id: 'watchlist', icon: onWatchlist() ? 'bookmark-fill' : 'bookmark', label: t(onWatchlist() ? 'seerr.page.watchlisted' : 'seerr.page.watchlist') }] : []),
         ...(trailerUrl() ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])
-      ]
+      ],
+      // Wie auf der Detailseite: der laufende Trailer im Hintergrund laesst sich ausblenden
+      [...(trailerCtl?.isPlaying() ? [{ id: 'hideTrailer', icon: 'x', label: t('trailer.hide') }] : [])]
     ];
     return sectionsOf.filter((s) => s.length).flatMap((s, i) => (i ? [{ separator: true }, ...s] : s));
   };
@@ -278,6 +281,10 @@ export function seerrTitleView({ type, id }) {
         if (e.id === 'request') startRequest();
         else if (e.id === 'watchlist') toggleWatchlist();
         else if (e.id === 'trailer') window.jc.openExternal(trailerUrl()).catch((err) => toast(err.message, { type: 'error' }));
+        else if (e.id === 'hideTrailer') {
+          trailerCtl?.destroy();
+          trailerCtl = null;
+        }
       }
     })
   );
@@ -302,7 +309,10 @@ export function seerrTitleView({ type, id }) {
       const check = s === 'checking';
       list.push(h('div', { class: 'seerr-page-check' }, check ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : null, h('span', null, check ? t('seerr.page.checking') : `Seerr: ${t(`conn.${s === 'none' ? 'checking' : s}`)}`), check ? null : h('button', { class: 'btn glass sm', type: 'button', onclick: () => runSeerrCheck() }, t('seerr.recheck'))));
     }
-    actions.replaceChildren(...list);
+    // Der Ton-Knopf des Trailers (startTrailer) bleibt am Ende der Reihe stehen: neu eingehaengt begaenne seine Einblendung von vorn
+    const sound = actions.querySelector(':scope > .trailer-ctl');
+    for (const c of [...actions.children]) if (c !== sound) c.remove();
+    actions.prepend(...list);
     actions.hidden = !list.length;
     const n = requestNote();
     note.textContent = n;
@@ -453,6 +463,7 @@ export function seerrTitleView({ type, id }) {
     const tr = state.settings.trailer ?? {};
     if (trailerCtl || !key || !tr.autoplay) return;
     trailerCtl = createTrailer({ host: bd, videoId: key, muted: tr.muted !== false, delaySec: tr.delaySec, quality: tr.quality, focusSec: tr.focusSec, focusStyle: tr.focusStyle, volume: tr.volume, onVolume: (v) => updateSettings({ trailer: { volume: v } }).catch(() => {}) });
+    trailerCtl.mountControls(actions); // Ton wie auf der Detailseite: am Ende der Reihe, erst sichtbar, wenn der Trailer laeuft (fehlte hier bis 1.2.107)
   }
 
   // ---------- Anfragen ----------
