@@ -159,6 +159,12 @@ class ShellTest {
             org.junit.Assert.assertEquals("Leiste hoechstens 520 dp", 520f, bar.width.toDp().value, 1f)
             org.junit.Assert.assertEquals("mittig", (width - bar.right), bar.left, 2f)
         }
+        // Im niedrigen Fenster laesst das Banner Platz fuer die erste Reihe (Apple 147.8/147.24): ihr Titel steht ueber der Leiste. Bis 1.2.101
+        // war das Banner hier mindestens 704 dp hoch, der Titel lag hinter der Leiste
+        waitText("Weiterschauen")
+        val firstRow = screen.onAllNodesWithText("Weiterschauen").fetchSemanticsNodes().first { it.layoutInfo.isPlaced }.boundsInRoot
+        assertTrue("der Titel der ersten Reihe steht im Bild (${firstRow.top} bis ${firstRow.bottom})", firstRow.height > 0f)
+        assertTrue("der Titel der ersten Reihe steht ueber der Leiste (${firstRow.bottom}, Leiste ab ${bar.top})", firstRow.bottom <= bar.top)
         // Mediathek auf dem Tablet: Raster ueber die ganze Breite
         screen.onNode(hasContentDescription("Filme")).performClick()
         waitText(" Titel")

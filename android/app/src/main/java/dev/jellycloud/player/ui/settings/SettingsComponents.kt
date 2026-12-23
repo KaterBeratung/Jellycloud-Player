@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -97,7 +98,9 @@ fun SettingsScaffold(
     }
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(title, { nav.pop() })
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
+        // Mit offener Tastatur endet die Seite ueber ihr (Apple 147.21): das Feld mit der Einfuegemarke bleibt im Bild, der Knopf darunter laesst sich
+        // herrollen. Bis 1.2.101 reichte die Seite unter die Tastatur, "Verbinden" in den Seerr-Einstellungen lag auf kleinen Handys dahinter
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally)
                 .then(if (animateSize) Modifier.animateContentSize() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content()

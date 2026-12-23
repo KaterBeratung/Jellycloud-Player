@@ -12,7 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -117,14 +117,16 @@ private fun AppPage(entry: Entry) {
         Page.Settings -> SettingsPage()
         is Page.ProfileEdit -> Column(Modifier.fillMaxSize()) {
             SubpageHeader(stringResource(R.string.profile), { nav.pop() })
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
+            // Mit offener Tastatur endet die Seite ueber ihr: Feld und "Speichern" bleiben erreichbar (Apple 147.21, wie `SettingsScaffold`)
+            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
                 ProfileEditor(model, page.accountId, onClose = { nav.pop() })
                 BottomBarSpace()
             }
         }
         Page.QuickConnectAuthorize -> Column(Modifier.fillMaxSize()) {
             SubpageHeader("Quick Connect", { nav.pop() })
-            Box(Modifier.fillMaxWidth().padding(LocalLayout.current.pad), contentAlignment = Alignment.TopCenter) {
+            // Rollt ueber der Tastatur: auf kleinen Handys lagen "Abbrechen" und "Bestätigen" sonst hinter ihr
+            Box(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(LocalLayout.current.pad), contentAlignment = Alignment.TopCenter) {
                 client?.let { QuickConnectAuthorizeScreen(it, { nav.pop() }) }
             }
         }

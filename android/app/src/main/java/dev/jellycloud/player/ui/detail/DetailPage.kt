@@ -17,6 +17,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -912,7 +913,11 @@ fun ExpandableText(text: String, collapsedLines: Int = 4) {
     }
 }
 
-/** Zeile einer Folge: Standbild (Tippen spielt), Titel, Laufzeit, Handlung; Tippen auf den Text oeffnet die Folge, langes Druecken das Menue. */
+/**
+ * Zeile einer Folge: Standbild (Tippen spielt), Titel, Laufzeit, Handlung. Die Zeile ist ein Ziel (Apple 145.1): langes Druecken oeffnet das Menue
+ * ueberall auf ihr, auch am Rand, im Abstand zwischen Bild und Text und auf dem Bild; ein Tipp neben dem Bild oeffnet die Folge. Bis 1.2.101 nahm
+ * nur der Text beides an, Rand und Abstand taten nichts, und die Welle fuellte ein Rechteck in der runden Zeile.
+ */
 @Composable
 private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
     val theme = LocalTheme.current
@@ -920,25 +925,36 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
     val play = LocalPlayItem.current
     val nav = LocalNavigator.current
     val thumb = remember(e.id, e.face) { artwork?.thumb(e, 480) }
-    val interaction = remember { MutableInteractionSource() }
+    val row = remember { MutableInteractionSource() }
+    val image = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(22.dp)
+    val more = stringResource(R.string.more)
     WithItemActions(e) { onLong ->
-        Row(modifier.fillMaxWidth().contentCard(22.dp).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(150.dp).height(84.dp).cardPress(interaction).cardChrome(14.dp)
-                .clickable(interaction, null, role = Role.Button, onClickLabel = stringResource(R.string.play)) { play(PlayRequest(e)) }) {
-                RemoteImage(thumb?.url, Modifier.fillMaxSize(), placeholderTitle = e.name, blurHash = thumb?.blurHash)
-                Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(30.dp))
-                val p = e.userData?.playedPercentage
-                if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
-                Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
-            }
-            Column(
-                Modifier.weight(1f).combinedClickable(onClickLabel = stringResource(R.string.open_episode), onLongClickLabel = stringResource(R.string.more), onClick = { nav.push(Page.Detail(e.id, e.name)) }, onLongClick = onLong),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+        Box(modifier.fillMaxWidth().contentCard(22.dp)) {
+            // Die Welle in der Rundung der Zeile, als eigene Lage: beschnitte die Zeile sich selbst, verloere das Bild seinen Schatten
+            Box(Modifier.matchParentSize().clip(shape).indication(row, ripple()))
+            Row(
+                Modifier.fillMaxWidth().pressFeedback(row, scale = 1f, fade = false, focusShape = shape)
+                    .combinedClickable(row, null, onClickLabel = stringResource(R.string.open_episode), onLongClickLabel = more,
+                        onClick = { nav.push(Page.Detail(e.id, e.name)) }, onLongClick = onLong)
+                    .testTag("episodeRow").padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" "), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold),
-                    color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Format.runtime(e.runtimeSeconds)?.let { Text(it, style = JcType.caption, color = theme.muted) }
-                e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                Box(Modifier.width(150.dp).height(84.dp).cardPress(image).cardChrome(14.dp)
+                    .combinedClickable(image, null, role = Role.Button, onClickLabel = stringResource(R.string.play), onLongClickLabel = more,
+                        onClick = { play(PlayRequest(e)) }, onLongClick = onLong)) {
+                    RemoteImage(thumb?.url, Modifier.fillMaxSize(), placeholderTitle = e.name, blurHash = thumb?.blurHash)
+                    Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(30.dp))
+                    val p = e.userData?.playedPercentage
+                    if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
+                    Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" "), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                        color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Format.runtime(e.runtimeSeconds)?.let { Text(it, style = JcType.caption, color = theme.muted) }
+                    e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                }
             }
         }
     }

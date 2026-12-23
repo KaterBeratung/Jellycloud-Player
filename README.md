@@ -131,6 +131,19 @@ Bibliotheken einhalten.
   acht: auf einem breiten Tablet stand die neunte schon da, während die vorderen einblendeten) und nach dem ersten Rollen nichts mehr (`RiseGate`: Reihen der Startseite und der Personenseite, Karten
   einer Reihe). Szenario `row-arrows.js`, Android `RowRiseTest`.
 - **Platzhalter in Eingabefeldern (seit 1.2.98, Apple 147.9):** 30 % der hellen Schrift, bei „Kontrast erhöhen“ 55 % (`--placeholder`); die Suche behält Weiß mit 45 %.
+- **Android, Handy und Tablet (seit 1.2.102, Apple Build 145 und 147):**
+  - **Startseite:** Das Banner bleibt hinter der Kopfzeile sichtbar; ihre Fläche kommt erst, wenn der Block des Banners (Logo oder Titel, Angaben, Knöpfe) ihre Unterkante erreicht (145.13, `HomeStore.barSurfaceAt`;
+    bis 1.2.101 deckte sie schon nach 8 dp Rollweg). Die Abdunklung für den Seitentitel sitzt an der Kopfzeile statt am Bild und geht mit der Fläche. Kommt über dem Sichtbaren eine Reihe dazu, geht eine oder ändert
+    sie sich (Top 10, Seerr-Reihen), bleibt die oberste Reihe unter der Kopfzeile stehen (140.8, `HomeStore.heldRow`; bis 1.2.101 hielt die Liste ihren ersten Eintrag fest, auch wenn er schon hinter der Kopfzeile
+    lag). Tablet im niedrigen Fenster (Querformat, geteilter Bildschirm): das Banner lässt immer 80 dp für die erste Reihe (147.8/147.24, `HomeStore.bannerHeight`; bis 1.2.101 war es mindestens 704 dp hoch).
+  - **Folgenzeile:** Langes Drücken öffnet das Menü überall auf der Zeile (Rand, Abstand, Bild, Text), ein Tipp auf das Bild spielt, ein Tipp daneben öffnet die Folge; die Welle füllt die runde Zeile (145.1). Bis
+    1.2.101 hing das lange Drücken nur an der Textspalte, Rand und Abstand der Zeile nahmen nichts an.
+  - **Mediathek:** Das Raster hält am Ende so viel Platz frei, wie die stehende Kapsel über der Reiterleiste hoch ist („Filter und Sortierung merken?“, „Filter zurücksetzen“; gemessen, `StandingCapsules`), und gibt
+    ihn nicht zurück, solange die Seite steht (145.19). Bis 1.2.101 hielt nur die gefilterte Mediathek feste 64 dp frei: die Frage verdeckte die letzte Zeile, wenn nur die Sortierung geändert war.
+  - **Tastatur:** Seiten mit Eingabefeldern enden über der Tastatur (Unterseiten der Einstellungen, Profil bearbeiten, Quick Connect bestätigen, Problemmeldung): das Feld mit der Einfügemarke bleibt im Bild, der
+    Knopf darunter lässt sich herrollen (147.21). Bis 1.2.101 reichten sie unter die Tastatur. Die Blätter (Problem melden, Farbe des Glow) sind dafür nicht geprüft.
+  - Tests: `HomeBannerRulesTest`, `HomeHeaderTest`, `EpisodeRowTest`, `KeyboardSpaceTest`, `LibraryTest.platzFuerDieStehendeKapsel`, `ShellTest.tabletMitLeisteUnten`; Tastatur und Fenstergrößen nachgebildet
+    (Robolectric), **nicht** am Gerät geprüft.
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`

@@ -22,19 +22,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -44,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.R
 import dev.jellycloud.player.app.AppModel
@@ -117,6 +125,7 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
     val account by model.account.collectAsState()
     val visible = question != null && question?.profile == account?.id && !waiting
     val bottom = TransformOrigin(0.5f, 1f)
+    val measure = standingMeasure("filterQuestion", visible)
     AnimatedVisibility(
         visible, Modifier.align(Alignment.BottomCenter),
         enter = if (reduced) fadeIn() else fadeIn(Motion.fade()) + scaleIn(Motion.move(), initialScale = 0.92f, transformOrigin = bottom),
@@ -124,7 +133,7 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
     ) {
         val shape = RoundedCornerShape(28.dp)
         Row(
-            Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
+            Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + CAPSULE_GAP).then(measure)
                 .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth().heightIn(min = 56.dp)
                 // Ohne Weichzeichner hinter dem Glas: dieselbe dichtere Fuellung wie "Auf diesem Gerät fortsetzen", damit der Text auf jedem Inhalt lesbar bleibt
                 .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)
@@ -141,11 +150,55 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
     }
 }
 
+/** Abstand jeder Kapsel zur Reiterleiste. */
+private val CAPSULE_GAP = 8.dp
+
 /**
- * Platz, den "Filter zurücksetzen" ueber der Reiterleiste braucht (Apple `FilterResetCapsule.reserved`): Hoehe der Kapsel (56 dp) und ihr Abstand zur
- * Leiste (8 dp). Um so viel endet das Raster einer gefilterten Mediathek frueher, damit die Kapsel die letzte Zeile nicht verdeckt.
+ * Die Kapsel, die ueber der Reiterleiste stehen bleibt (Apple 145.19, `BottomCapsule.stands`): die Frage "Filter und Sortierung merken?" und "Filter
+ * zurücksetzen". Ein Hinweis, der nach vier Sekunden geht, zaehlt nicht. Die Kapsel meldet ihre gemessene Hoehe, solange sie steht; Listen halten danach
+ * an ihrem Ende Platz (`standingCapsuleSpace`). Bis 1.2.101 hielt nur die gefilterte Mediathek feste 64 dp frei: die Frage verdeckte die letzte Zeile,
+ * wenn nur die Sortierung geaendert war, und eine Kapsel, die mit grosser Schrift zweizeilig wird, ragte in sie hinein.
  */
-val FILTER_RESET_RESERVED = 64.dp
+@Stable
+class StandingCapsules {
+    private val heights = mutableStateMapOf<String, Dp>()
+
+    /** Platz ueber der Reiterleiste: Hoehe der stehenden Kapsel und ihr Abstand zur Leiste; 0 dp, solange keine steht. */
+    val reserve: Dp get() = heights.values.maxOrNull()?.let { it + CAPSULE_GAP } ?: 0.dp
+
+    internal fun report(tag: String, height: Dp?) {
+        if (height == null) heights.remove(tag) else heights[tag] = height
+    }
+}
+
+/** Die stehenden Kapseln der Hauptansicht (`MainShell`); ausserhalb von ihr (Vorschau, Fernseher) steht keine. */
+val LocalStandingCapsules = staticCompositionLocalOf { StandingCapsules() }
+
+/** Misst eine stehende Kapsel und meldet ihre Hoehe, solange sie steht (`visible`); der Modifier gehoert an die Kapsel ohne ihren Abstand zur Leiste. */
+@Composable
+private fun standingMeasure(tag: String, visible: Boolean): Modifier {
+    val standing = LocalStandingCapsules.current
+    val density = LocalDensity.current
+    var height by remember { mutableIntStateOf(0) }
+    // Hier gelesen, nicht erst in der Meldung: kommt das Mass (nach dem ersten Aufbau), meldet die Kapsel es
+    val standsWith = if (visible && height > 0) with(density) { height.toDp() } else null
+    SideEffect { standing.report(tag, standsWith) }
+    DisposableEffect(standing, tag) { onDispose { standing.report(tag, null) } }
+    return Modifier.onSizeChanged { height = it.height }
+}
+
+/**
+ * Platz am Ende einer Liste fuer die stehende Kapsel (Apple 145.19, `HeldCapsuleReserve`): so hoch wie sie mit ihrem Abstand zur Leiste. Er waechst mit
+ * ihr und schrumpft nicht, solange die Seite steht (`StandingSpaceHold`): geht die Kapsel (die Frage ist beantwortet), spraenge sonst das Ende der
+ * Liste. `front`: die Seite steht vorn; die Kapsel einer Seite darueber zaehlt fuer sie nicht.
+ */
+@Composable
+fun standingCapsuleSpace(front: Boolean): Dp {
+    val now = if (front) LocalStandingCapsules.current.reserve else 0.dp
+    val held = remember { arrayOf(0.dp) }
+    if (now > held[0]) held[0] = now
+    return held[0]
+}
 
 /**
  * "Filter zurücksetzen" (Apple Build 116.1, FilterResetRow; Wunsch des Nutzers an die Apple-App: es soll "in der kapsel über der navigationsbar
@@ -164,10 +217,11 @@ fun BoxScope.FilterResetCapsule(waiting: Boolean = false) {
     val playing by PlaybackHost.open.collectAsState()
     val asking = question != null && question?.profile == account?.id
     val visible = offer != null && !waiting && !asking && !handoff && !playing
+    val measure = standingMeasure("filterReset", visible)
     NoticeFrame(visible) {
         val label = stringResource(R.string.reset_filters)
         NoticeRow(JcIcons.Sliders, label, label, stringResource(R.string.reset_filters_hint), enabled = visible, tag = "filterResetCapsule",
-            announce = false, trailing = JcIcons.Close) { model.libraryFilters.requestReset() }
+            announce = false, trailing = JcIcons.Close, measure = measure) { model.libraryFilters.requestReset() }
     }
 }
 
@@ -319,19 +373,19 @@ private fun BoxScope.NoticeFrame(visible: Boolean, content: @Composable () -> Un
 /**
  * Ein Hinweis als Kapsel: links das Symbol im Kreis, daneben `label` (im Bild) bzw. `spoken` (vorgelesen, sobald er erscheint; ohne `announce` nur beim
  * Erreichen), rechts auf Wunsch ein kleines Zeichen (`trailing`, nur im Bild). Ein Tippen (`clickLabel`) fuehrt `onClick` aus; ein ausblendender Hinweis
- * (`enabled` falsch) nimmt keines mehr an.
+ * (`enabled` falsch) nimmt keines mehr an. `measure`: misst die Kapsel ohne ihren Abstand zur Leiste (`standingMeasure`).
  */
 @Composable
 private fun NoticeRow(
     icon: ImageVector, label: String, spoken: String, clickLabel: String, enabled: Boolean, tag: String,
-    announce: Boolean = true, trailing: ImageVector? = null, onClick: () -> Unit,
+    announce: Boolean = true, trailing: ImageVector? = null, measure: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val theme = LocalTheme.current
     val insets = LocalChromeInsets.current
     val shape = RoundedCornerShape(28.dp)
     val interaction = remember { MutableInteractionSource() }
     Row(
-        Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
+        Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + CAPSULE_GAP).then(measure)
             .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
             // Dieselbe dichtere Fuellung und dasselbe Glas wie "Auf diesem Gerät fortsetzen"; gedrueckt gibt die Kapsel leicht nach
             .background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape).clip(shape)

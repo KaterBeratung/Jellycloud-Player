@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -193,7 +194,8 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
         when {
             i == null && error != null -> PageStatus(PageState.Failed(stringResource(R.string.issue), error.orEmpty()) { load(); error }, Modifier.weight(1f))
             i == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
-            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
+            // Mit offener Tastatur endet die Liste ueber ihr: das Antwortfeld und "Antworten" bleiben erreichbar (Apple 147.21)
+            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

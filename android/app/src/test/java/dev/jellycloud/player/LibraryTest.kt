@@ -1,7 +1,9 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.JellyfinClient
@@ -153,6 +156,69 @@ class LibraryTest {
         // Aus verwirft und fragt nicht wieder
         screen.onNode(hasText("Filter und Sortierung merken")).performClick()
         screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).remember == false }
+    }
+
+    /**
+     * Platz fuer die stehende Kapsel (Apple 145.19, Plan-Apple-B147 U5): steht "Filter und Sortierung merken?" ueber der Reiterleiste, endet die
+     * letzte Zeile des Rasters ueber ihr, auch wenn nur die Sortierung geaendert ist (bis 1.2.101 hielt nur die gefilterte Mediathek Platz frei, die
+     * Frage verdeckte die letzte Zeile). Geht die Kapsel, bleibt der Platz, solange die Seite steht: das Ende des Rasters springt nicht.
+     * Bild mediathek-kapsel-platz.png.
+     */
+    @Test fun platzFuerDieStehendeKapsel() {
+        debug("/__debug/movies?count=30")
+        // Die Einstellungen bleiben zwischen den Pruefungen liegen: das Profil hat hier noch nicht geantwortet, und danach wieder nicht
+        var profile: String? = null
+        fun unanswered() = runBlocking { model().settings.update { it.copy(libraryFiltersByProfile = it.libraryFiltersByProfile - profile.orEmpty()) } }
+        try {
+            screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+            screen.runOnUiThread { model().login(mock, "demo", "demo") }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+            profile = model().account.value!!.id
+            unanswered()
+            screen.waitUntil(5_000) { model().prefs.value.libraryFilters(profile).remember == null }
+            screen.onNode(hasContentDescription("Filme")).performClick()
+            waitText(" Titel")
+            val grid = hasTestTag("libraryGrid")
+            fun cards() = screen.onAllNodes(hasAnyAncestor(grid) and hasClickAction()).fetchSemanticsNodes().size
+            fun settle() { screen.mainClock.advanceTimeBy(900); screen.waitForIdle() }
+            fun toEnd() {
+                screen.onNode(grid).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000_000f) }
+                settle()
+            }
+            /**
+             * Unterkante der letzten Zeile: die unterste Schrift im Raster (das Jahr unter dem Plakat). Nur platzierte Karten: das Raster baut die
+             * naechste Zeile vorab auf, ohne sie zu zeigen.
+             */
+            fun end() = screen.onAllNodes(hasAnyAncestor(grid) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+                .fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.maxOf { it.positionInRoot.y + it.size.height }
+            screen.waitUntil(10_000) { cards() > 5 }
+            toEnd()
+            val free = end()
+
+            // Nur die Sortierung: nach dem Schliessen des Menues steht die Frage da, gefiltert ist nichts
+            screen.onNode(hasContentDescription("Sortieren")).performClick()
+            waitText("Hinzugefügt")
+            screen.onNode(hasText("Hinzugefügt") and hasClickAction()).performClick()
+            screen.waitUntil(5_000) { shown("filterQuestion") }
+            assertTrue("nicht gefiltert", !shown("filterResetCapsule") && model().libraryFilters.resetOffer.value == null)
+            screen.waitUntil(10_000) { cards() > 5 }
+            settle()
+            toEnd()
+            val capsule = screen.onNode(hasTestTag("filterQuestion")).fetchSemanticsNode().positionInRoot.y
+            assertTrue("ohne Platz laege die letzte Zeile hinter der Kapsel (Ende $free, Kapsel ab $capsule)", free > capsule)
+            val held = end()
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/mediathek-kapsel-platz.png")
+            assertTrue("die letzte Zeile endet ueber der Kapsel (Ende $held, ohne Kapsel $free, Kapsel ab $capsule)", held <= capsule + 0.5f)
+
+            // Die Frage ist beantwortet, die Kapsel geht: der Platz bleibt, das Raster springt nicht
+            screen.onNode(hasContentDescription("Nicht merken")).performClick()
+            screen.waitUntil(5_000) { !shown("filterQuestion") }
+            settle()
+            assertEquals("das Ende des Rasters bleibt, wo es stand", held, end(), 1f)
+        } finally {
+            debug("/__debug/movies?count=0")
+            if (profile != null) unanswered()
+        }
     }
 
     @Test fun ladenSortierenFiltern() = runBlocking {

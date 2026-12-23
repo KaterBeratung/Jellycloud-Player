@@ -84,7 +84,7 @@ import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
-import dev.jellycloud.player.ui.shell.FILTER_RESET_RESERVED
+import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -273,6 +273,8 @@ private fun LibraryGrid(
         }
     }
     val insets = LocalChromeInsets.current
+    // Steht "Filter und Sortierung merken?" oder "Filter zurücksetzen" ueber der Reiterleiste, endet die letzte Zeile darueber (Apple 116.1, 145.19)
+    val capsuleSpace = standingCapsuleSpace(front = entry != null && nav.top.key == entry.key)
     // Eine andere Abfrage ist gescheitert: der Grund fuer die ganze Seite (das alte Ergebnis bleibt ausgeblendet), wie ohne Ergebnis
     val failed = store.error != null && (store.items.isEmpty() || swapping)
     val waiting = !store.hasLoaded || (store.items.isEmpty() && swapping)
@@ -297,9 +299,8 @@ private fun LibraryGrid(
                         LazyVerticalGrid(
                             GridCells.Fixed(cells.columns), state = grid,
                             modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
-                            // Gefiltert steht "Filter zurücksetzen" ueber der Reiterleiste: die letzte Zeile endet darueber (Apple 116.1)
                             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp,
-                                bottom = insets.bottom + 16.dp + if (filtering && !layout.isTV) FILTER_RESET_RESERVED else 0.dp),
+                                bottom = insets.bottom + 16.dp + capsuleSpace),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->

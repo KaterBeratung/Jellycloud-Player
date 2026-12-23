@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -216,13 +218,41 @@ fun HomePage() {
     val banner = store.hasLoaded && !store.isEmptyPage && store.slides.isNotEmpty()
     val underBarPx = with(density) { 8.dp.toPx() }
     val leadPx = with(density) { 120.dp.toPx() }
-    val underBar by remember(list, underBarPx) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > underBarPx } }
+    // Die Flaeche kommt erst, wenn der Block des Banners mit Logo und Knoepfen ihre Unterkante erreicht: bis dahin bleibt das Banner hinter der
+    // Kopfzeile sichtbar (Apple 145.13, `HomeStore.barSurfaceAt`). Gemessen: die Flaeche (`veil`) und der Block der gezeigten Folie
+    var veilHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val heroContent = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val fadePx = with(density) { BAR_FADE.roundToPx() }
+    val veilPx = if (veilHeight > 0) veilHeight else with(density) { (statusTop + HEAD_HEIGHT).roundToPx() } + fadePx
+    val bannerPx = with(density) { bannerHeight.toPx() }
+    val underBar by remember(list, banner, bannerPx, veilPx, underBarPx) {
+        derivedStateOf {
+            val at = HomeStore.barSurfaceAt(bannerPx.takeIf { banner }, heroContent.intValue.toFloat(), veilPx.toFloat(), underBarPx)
+            list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > at
+        }
+    }
     // Das Banner ist der erste Eintrag der Liste: seine Unterkante liegt so weit ueber dem Rand, wie in den zweiten hineingescrollt ist
     val bannerGone by remember(list, banner, leadPx) {
         derivedStateOf { !banner || list.firstVisibleItemIndex > 1 || (list.firstVisibleItemIndex == 1 && list.firstVisibleItemScrollOffset > leadPx) }
     }
     if (entry != null && !layout.isTV) LaunchedEffect(entry, banner, leadPx) {
         snapshotFlow { bannerGone }.collect { entry.veil = if (it) Veil.GLOW else Veil.PLAIN }
+    }
+    // Die oberste Reihe unter der Kopfzeile bleibt stehen, wenn darueber eine Reihe kommt, geht oder sich aendert (Apple 140.8,
+    // `HomeStore.heldRow`). Vor dem Messen der neuen Reihen angefordert: sie stehen gleich richtig, statt erst zu rutschen. Bis 1.2.101 hielt die
+    // Liste nur ihren ersten Eintrag fest, auch wenn der schon hinter der Kopfzeile lag (die Top 10 schoben dann alles Sichtbare nach unten)
+    if (!layout.isTV) {
+        val rows = store.rows
+        val lastRows = remember { arrayOf(rows) }
+        val hold = if (lastRows[0] === rows) null else androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            HomeStore.heldRow(list.layoutInfo.visibleItemsInfo.map { HomeStore.Placed(it.key, it.offset, it.offset + it.size) }, veilPx - fadePx,
+                lastRows[0].map { it.id to it.content }, rows.map { it.id to it.content })
+        }
+        SideEffect {
+            // Das Banner ist der erste Eintrag der Liste, die Reihen folgen
+            if (hold != null) list.requestScrollToItem(1 + rows.indexOfFirst { it.id == hold.key }, -hold.top)
+            lastRows[0] = rows
+        }
     }
     // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
@@ -250,8 +280,8 @@ fun HomePage() {
                     else -> PullToRefreshBox(isRefreshing = pulling.value, onRefresh = { pulling.value = true; model.refreshAll() }) {
                         LazyColumn(Modifier.fillMaxSize(), state = list) {
                             item("hero") {
-                                if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets)
-                                else Spacer(Modifier.height(statusTop + 76.dp))
+                                if (store.slides.isNotEmpty()) HeroBanner(store.slides, bannerHeight, store.seriesTargets) { heroContent.intValue = it }
+                                else Spacer(Modifier.height(statusTop + HEAD_HEIGHT))
                             }
                             itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row ->
                                 HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60, enabled = rowsGate.open), cardsRise = rowsGate.open)
@@ -269,11 +299,15 @@ fun HomePage() {
             // Hinter Titel und Profil deckend (die Apple-App hat dort ihre Glaskapsel), darunter laeuft sie auf 16 dp aus
             veil = {
                 if (content && !layout.isTV) {
-                    var veilHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
                     val shown by animateFloatAsState(if (underBar) 1f else 0f, Motion.fade(), label = "homeBar")
-                    val solid = if (veilHeight > 0) (1f - with(density) { BAR_FADE.toPx() } / veilHeight).coerceIn(0f, 1f) else 0.7f
-                    GlowVeil(Glow.Scope.HOME, bannerGone, Modifier.onSizeChanged { veilHeight = it.height }.graphicsLayer { alpha = shown },
-                        0f to 1f, solid to 1f, 1f to 0f)
+                    // Leichte Abdunklung fuer Uhr und Kopfzeile ueber dem Banner. Sie gehoert zur Kopfzeile, nicht zum Bild: Titel und Profil bleiben
+                    // lesbar, waehrend das Banner hinter ihnen durchlaeuft (bis 1.2.101 lag sie im Bild und rollte mit ihm weg). Mit der Flaeche der
+                    // Seite weicht sie
+                    if (banner) Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).fillMaxWidth().height(HERO_TOP_SHADE)
+                        .graphicsLayer { alpha = 1f - shown }.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
+                    val solid = if (veilHeight > 0) (1f - fadePx.toFloat() / veilHeight).coerceIn(0f, 1f) else 0.7f
+                    GlowVeil(Glow.Scope.HOME, bannerGone, Modifier.onSizeChanged { veilHeight = it.height }.graphicsLayer { alpha = shown }
+                        .then(if (underBar) Modifier.testTag("homeBarSurface") else Modifier), 0f to 1f, solid to 1f, 1f to 0f)
                 }
             },
             // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
@@ -325,6 +359,12 @@ private val HINT_GAP = 4.dp
 
 /** Wie weit die Flaeche hinter der Kopfzeile der Startseite unter ihr auslaeuft. */
 private val BAR_FADE = 16.dp
+
+/** Platz der Kopfzeile der Startseite unter der Statusleiste: so tief beginnen die Reihen ohne Banner. */
+private val HEAD_HEIGHT = 76.dp
+
+/** Hoehe der leichten Abdunklung fuer Uhr und Kopfzeile ueber dem Banner. */
+private val HERO_TOP_SHADE = 160.dp
 
 /**
  * Eine Reihe: Titel (mit Pfeil, wenn er zur ganzen Bibliothek fuehrt) und Karten nebeneinander. Fernseher: fuehrt der Titel zur Bibliothek ("Neu in
@@ -422,12 +462,16 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, card
  * Banner von selbst: die Liste gibt die Folie dann ab (kein Weiterblaettern, kein Zoom), zurueck im Bild steht dieselbe Folie da und zoomt von vorn.
  */
 @Composable
-fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp, targets: Map<String, BaseItem>) {
+fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp, targets: Map<String, BaseItem>, onContentHeight: (Int) -> Unit = {}) {
     val n = slides.size
     val start = retained("heroStart") { n * 500 }
     val pager = rememberPagerState(initialPage = start) { n * 1000 }
     val lastTouch = remember { mutableLongStateOf(0L) }
     val reduced = LocalMotionReduced.current
+    // Hoehe des Blocks mit Logo, Angaben und Knoepfen je Folie; gemeldet wird die der gezeigten (die Seite legt danach ihre Kopfflaeche)
+    val contentHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    val shownContent = contentHeights[pager.currentPage]
+    LaunchedEffect(shownContent) { shownContent?.let(onContentHeight) }
     LaunchedEffect(pager, n) {
         while (n > 1) {
             delay(8_000)
@@ -440,7 +484,9 @@ fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp, targets: Map<String, B
         .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(pass = PointerEventPass.Initial); lastTouch.longValue = System.currentTimeMillis() } }) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
             val slide = slides[page % n]
-            HeroSlideView(slide, isCurrent = page == pager.currentPage, seriesTarget = if (slide.item.isSeries) targets[slide.item.id] else null)
+            HeroSlideView(slide, isCurrent = page == pager.currentPage, seriesTarget = if (slide.item.isSeries) targets[slide.item.id] else null) {
+                contentHeights[page] = it
+            }
         }
     }
 }
@@ -452,7 +498,7 @@ fun HeroBanner(slides: List<HomeStore.Slide>, height: Dp, targets: Map<String, B
  * mehr darin (sie stehen auf der Seite des Titels). "Abspielen" bleibt der gefuellte Hauptknopf von Material 3 (wie auf der Detailseite).
  */
 @Composable
-private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarget: BaseItem?) {
+private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarget: BaseItem?, onContentHeight: (Int) -> Unit) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
     val layout = LocalLayout.current
@@ -477,13 +523,13 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
         .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = stringResource(R.string.details), role = Role.Button, onClick = open)
         .testTag("heroSlide")) {
         RemoteImage(backdrop?.url, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom.value; scaleY = zoom.value }, blurHash = backdrop?.blurHash)
-        // Oben eine leichte Abdunklung fuer Uhr und Kopfzeile, unten das untere Drittel fuer Text und Knoepfe
-        Box(Modifier.fillMaxWidth().height(160.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
+        // Unten das untere Drittel fuer Text und Knoepfe; die leichte Abdunklung oben fuer Uhr und Kopfzeile liegt an der Kopfzeile (`HomePage`)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0f to Color.Transparent, 0.56f to Color.Transparent, 0.73f to theme.bg.copy(alpha = 0.34f), 0.89f to theme.bg.copy(alpha = 0.86f), 1f to theme.bg,
         )))
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = layout.pad, end = layout.pad, bottom = HERO_BOTTOM_INSET),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { onContentHeight(it.height) }
+                .padding(start = layout.pad, end = layout.pad, bottom = HERO_BOTTOM_INSET),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

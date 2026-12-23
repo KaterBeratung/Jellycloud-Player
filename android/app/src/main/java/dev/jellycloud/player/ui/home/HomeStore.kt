@@ -61,6 +61,9 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
 
     data class Library(val id: String, val name: String, val kind: String)
 
+    /** Ein Eintrag der Liste der Startseite im Bild (`heldRow`): Kennung, Ober- und Unterkante ab dem oberen Rand der Liste. */
+    data class Placed(val key: Any?, val top: Int, val bottom: Int)
+
     private data class Loaded(
         val libraries: List<BaseItem>,
         val results: Map<String, List<BaseItem>>,
@@ -390,16 +393,48 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
          * Hoehe des Banners (Apple `bannerHeight`, Build 112: "der banner koennte noch etwas weiter nach unten also mehr flaeche"): `screen` ohne
          * Statusleiste und Reiterleiste. Handy 96 % (hoechstens 940 dp), darunter bleiben 30 dp fuer die Ueberschrift der ersten Reihe; Tablet 80 %
          * (hoechstens 1040 dp), darunter 80 dp. Bis 1.2.45 Handy 82 % (800, 75), Tablet 62 % (860, 120).
+         *
+         * Tablet im niedrigen Fenster (Querformat, geteilter Bildschirm; Apple 147.8/147.24): der kleinste Wert aus 80 % + 104, Hoehe - 80 und 1144.
+         * Bis 1.2.101 war das Banner dort mindestens 704 dp hoch: auf einem Tablet im Querformat (800 dp) hoeher als der Platz ueber der
+         * Reiterleiste, die erste Reihe war nicht zu sehen.
          */
         fun bannerHeight(screen: Float, tablet: Boolean): Float {
             val reference = if (tablet) 104f else 92f
-            if (tablet) {
-                val room = maxOf(600f, screen - reference - 80f)
-                return minOf(maxOf(screen * 0.80f, 600f), 1040f, room) + reference
-            }
+            if (tablet) return minOf(screen * 0.80f + reference, 1040f + reference, screen - 80f).coerceAtLeast(reference)
             val floor = minOf(600f, screen - reference - 120f)
             val room = maxOf(floor, screen - reference - 30f)
             return minOf(maxOf(screen * 0.96f, floor), 940f, room) + reference
+        }
+
+        /**
+         * Ab welchem Rollweg die Flaeche der Seite hinter der Kopfzeile liegt (Apple 145.13, `HomeScrollState`): das Banner bleibt hinter der
+         * Kopfzeile sichtbar, die Flaeche kommt erst, wenn sein Block mit Logo, Angaben und Knoepfen (`content` hoch, unten im Banner) die Kopfzeile
+         * (`head` hoch) erreicht; ohne Banner (`banner` null), sobald die Reihen unter sie laufen (`rest`). Bis 1.2.101 deckte die Flaeche das
+         * Banner schon nach 8 dp Rollweg, obwohl es noch fast das ganze Bild fuellte.
+         */
+        fun barSurfaceAt(banner: Float?, content: Float, head: Float, rest: Float): Float =
+            if (banner == null) rest else maxOf(rest, banner - content - head)
+
+        /**
+         * Die oberste Reihe unter der Kopfzeile bleibt stehen, wenn sich darueber etwas aendert (Apple 140.8). Die Liste selbst haelt ihren ersten
+         * Eintrag im Bild fest, und das ist oft eine Reihe, die schon hinter der Kopfzeile (`head` hoch) liegt: kommt oder geht dann eine Reihe
+         * zwischen ihr und der ersten sichtbaren, oder aendert die verdeckte ihren Inhalt, rutscht alles Sichtbare. Ergebnis: die Reihe, die an
+         * ihrer Stelle bleiben soll, mit ihrer Oberkante; null, wenn die Liste es schon selbst richtig haelt (dann bleibt auch ein laufendes Rollen
+         * ungestoert). `shown`: was vor der Aenderung im Bild lag, von oben; `before`, `after`: Kennung und Stand (`Row.content`) der Reihen.
+         */
+        fun heldRow(shown: List<Placed>, head: Int, before: List<Pair<String, Int>>, after: List<Pair<String, Int>>): Placed? {
+            val listAnchor = shown.firstOrNull() ?: return null
+            // Sichtbar ist, was unter der Kopfzeile hervorschaut. Ist das Oberste davon keine Reihe (das Banner) oder geht es selbst, haelt die
+            // Liste ihren Eintrag: was darunter steht, rueckt dann nach
+            val held = shown.firstOrNull { it.bottom > head } ?: return null
+            if (held.key == listAnchor.key || before.none { it.first == held.key } || after.none { it.first == held.key }) return null
+            // Der Abschnitt vom Anker der Liste bis vor die gehaltene Reihe; ist der Anker keine Reihe (das Banner) oder gibt es ihn nicht mehr,
+            // beginnt er mit der ersten Reihe. Derselbe Abschnitt mit demselben Stand: nichts verschiebt sich
+            fun stretch(rows: List<Pair<String, Int>>): List<Pair<String, Int>> {
+                val from = rows.indexOfFirst { it.first == listAnchor.key }.coerceAtLeast(0)
+                return rows.subList(from, rows.indexOfFirst { it.first == held.key }.coerceAtLeast(from))
+            }
+            return if (stretch(before) == stretch(after)) null else held
         }
     }
 }

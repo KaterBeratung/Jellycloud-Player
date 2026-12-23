@@ -132,10 +132,13 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         }
     }
     val stillThere: (RetryPlace) -> Boolean = remember(nav) { { place -> place.page == null || nav.top.key == place.page } }
+    // Die stehende Kapsel ueber der Reiterleiste meldet ihre Hoehe, Listen halten danach Platz (Apple 145.19)
+    val standing = remember { StandingCapsules() }
     QuickActionIntake(nav)
     CompositionLocalProvider(
         LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null,
         LocalRetryFeedback provides retryLine, LocalRetryCapsule provides retryCapsule, LocalRetryStillThere provides stillThere,
+        LocalStandingCapsules provides standing,
     ) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
         BoxWithConstraints(Modifier.fillMaxSize().then(if (retryLine != null) Modifier.onPreviewKeyEvent { e ->

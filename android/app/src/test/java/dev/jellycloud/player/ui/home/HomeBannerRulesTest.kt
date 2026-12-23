@@ -34,7 +34,53 @@ class HomeBannerRulesTest {
         // Tablet: 80 % bis 1040 dp, darunter 80 dp, dazu 104 dp
         assertEquals(984f, HomeStore.bannerHeight(1100f, tablet = true), 0.01f)
         assertEquals(104f + 1040f, HomeStore.bannerHeight(1500f, tablet = true), 0.01f)
-        assertEquals(704f, HomeStore.bannerHeight(700f, tablet = true), 0.01f)
+        // Niedriges Fenster (Querformat, geteilter Bildschirm; Apple 147.8/147.24): unter dem Banner bleiben 80 dp. Bis 1.2.101 war es hier 704 dp
+        // hoch, hoeher als der Platz ueber der Reiterleiste
+        assertEquals(620f, HomeStore.bannerHeight(700f, tablet = true), 0.01f)
+        assertEquals(608f, HomeStore.bannerHeight(688f, tablet = true), 0.01f) // 1280 x 800 quer
+        assertEquals(104f, HomeStore.bannerHeight(120f, tablet = true), 0.01f)
+    }
+
+    /** Apple 145.13: das Banner bleibt hinter der Kopfzeile sichtbar, die Flaeche kommt erst mit seinem Block aus Logo, Angaben und Knoepfen. */
+    @Test fun kopfflaecheUeberDemBanner() {
+        // Banner 800 hoch, sein Block 220, Kopfzeile mit Auslauf 120: nach 460 Rollweg steht der Block an der Kopfzeile
+        assertEquals(460f, HomeStore.barSurfaceAt(800f, 220f, 120f, 8f), 0.01f)
+        // Block noch nicht gemessen: spaetestens, wenn die Unterkante des Banners die Kopfzeile erreicht
+        assertEquals(680f, HomeStore.barSurfaceAt(800f, 0f, 120f, 8f), 0.01f)
+        // Nie frueher als ohne Banner; ohne Banner, sobald die Reihen unter die Kopfzeile laufen
+        assertEquals(8f, HomeStore.barSurfaceAt(300f, 220f, 120f, 8f), 0.01f)
+        assertEquals(8f, HomeStore.barSurfaceAt(null, 220f, 120f, 8f), 0.01f)
+    }
+
+    /** Apple 140.8: die oberste Reihe unter der Kopfzeile bleibt stehen, wenn sich darueber etwas aendert. */
+    @Test fun obersteReiheBleibtStehen() {
+        fun rows(vararg ids: String) = ids.map { it to 0 }
+        val head = 100
+        // "Weiterschauen" liegt hinter der Kopfzeile (die Liste haelt sie fest), "Neu in Filme" ist die oberste sichtbare Reihe
+        val shown = listOf(HomeStore.Placed("continue", -150, 50), HomeStore.Placed("movies", 50, 350), HomeStore.Placed("shows", 350, 650))
+        val before = rows("continue", "movies", "shows")
+        val movies = shown[1]
+        // Eine Reihe kommt zwischen die verdeckte und die sichtbare; die verdeckte aendert ihren Inhalt; die verdeckte geht
+        assertEquals(movies, HomeStore.heldRow(shown, head, before, rows("continue", "top-movies", "movies", "shows")))
+        assertEquals(movies, HomeStore.heldRow(shown, head, before, listOf("continue" to 1, "movies" to 0, "shows" to 0)))
+        assertEquals(movies, HomeStore.heldRow(shown, head, before, rows("movies", "shows")))
+        // Darunter kommt, geht oder aendert sich etwas: die Liste haelt es selbst (ein laufendes Rollen bleibt ungestoert)
+        assertNull(HomeStore.heldRow(shown, head, before, rows("continue", "movies", "top-movies", "shows")))
+        assertNull(HomeStore.heldRow(shown, head, before, listOf("continue" to 0, "movies" to 1, "shows" to 0)))
+        assertNull(HomeStore.heldRow(shown, head, before, rows("continue", "movies")))
+        // Die oberste sichtbare Reihe geht selbst: was darunter steht, rueckt nach
+        assertNull(HomeStore.heldRow(shown, head, before, rows("continue", "shows")))
+        // Die oberste sichtbare Reihe ist die erste im Bild der Liste: die Liste haelt sie selbst
+        val flush = listOf(HomeStore.Placed("movies", 40, 340), HomeStore.Placed("shows", 340, 640))
+        assertNull(HomeStore.heldRow(flush, head, before, rows("continue", "top-movies", "movies", "shows")))
+        // Das Banner schaut unter der Kopfzeile hervor: es bleibt, die Reihen darunter ruecken
+        val banner = listOf(HomeStore.Placed("hero", -300, 400), HomeStore.Placed("continue", 400, 700))
+        assertNull(HomeStore.heldRow(banner, head, before, rows("top-movies", "continue", "movies", "shows")))
+        // Das Banner liegt hinter der Kopfzeile, die erste Reihe ist die oberste sichtbare: eine neue Reihe davor verschiebt sie nicht
+        val behind = listOf(HomeStore.Placed("hero", -760, 40), HomeStore.Placed("continue", 40, 340))
+        assertEquals(behind[1], HomeStore.heldRow(behind, head, before, rows("top-movies", "continue", "movies", "shows")))
+        assertNull(HomeStore.heldRow(behind, head, before, rows("continue", "top-movies", "movies", "shows")))
+        assertNull(HomeStore.heldRow(emptyList(), head, before, before))
     }
 
     @Test fun angabenAufDemFernseher() {
