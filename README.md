@@ -979,7 +979,7 @@ Sekunde, unter 20 Mbit/s 1440p; als Pflichtbedingung im Geräteprofil). 4K mit 6
 Ganzes über der Grenze (schwerer Ton) und passt das Bild unter das Ziel, kopiert der Server es (`copiesVideo`): dann wird nichts Kleineres angefragt, 4K und HDR
 bleiben.
 
-**Sprengt nur der Ton die Grenze (Windows seit 1.2.116, `fittingAudio`):** Jellyfin teilt die Grenze auf, zuerst der Ton (Mehrkanal nach AAC 640 kbit/s), das Bild bekommt
+**Sprengt nur der Ton die Grenze (Windows seit 1.2.116, Android seit 1.2.118, `fittingAudio`):** Jellyfin teilt die Grenze auf, zuerst der Ton (Mehrkanal nach AAC 640 kbit/s), das Bild bekommt
 den Rest. Liegt die Bildspur nur wenig über diesem Rest, kodierte der Server sie neu, und 4K und Dolby Vision gingen für ein paar hundert kbit/s Ton verloren (Bild 10 500,
 Grenze 11 000: Ziel des Bildes 10 360). Bleibt neben der unveränderten Bildspur Platz für guten Ton (Mehrkanal mindestens 384 kbit/s; Stereo-Ausgabe oder höchstens zwei
 Kanäle 192), fragt die App das zweite Mal mit einer Grenze für den Ton statt für das Bild (Bedingung `VideoAudio`/`AudioBitrate`, in Stufen von 64 kbit/s; im Beispiel 448,
@@ -987,7 +987,17 @@ Ziel des Bildes 10 552). Reicht der Platz nicht für Mehrkanalton, aber für Ste
 vor, auch bei fest gewählten Kanälen (5.1/7.1); im Player steht dann *Stereo*. Bild und Ton zusammen bleiben immer in der Grenze des Servers. Reicht der Platz auch dafür
 nicht, ist die Datenrate des Bildes unbekannt, spricht etwas gegen das Bild selbst (auch ein Bilduntertitel, den der Server einbrennt) oder kommt das Bild danach
 trotzdem nicht als Kopie, gilt die passende Auflösung wie zuvor. Kopiert der Server das Bild, zeigen Detailseite und Player *Direct Stream* mit 4K und HDR; bis 1.2.115
-stand dort *Transcoding* (Jellyfin nennt auch das so, `shownMethod`). Android fragt noch nicht nach weniger Ton. Geprüft gegen einen Testserver, der die Grenze wie Jellyfin 12.4 aufteilt, nicht gegen einen echten.
+stand dort *Transcoding* (Jellyfin nennt auch das so, `shownMethod`).
+
+Gemessen am 23.12.2026 an einem echten Jellyfin 12.4 (lokal, ohne Grafikkarte, selbst erzeugte 4K-Dateien ohne HDR mit 10,56 Mbit/s Bild und TrueHD 5.1, E-AC3 5.1 oder PCM 7.1):
+bei Grenzen von 11,0 und 10,9 Mbit/s kopierte ffmpeg das Bild (HEVC 3840 × 1608, Ton AAC 5.1 mit 384 kbit/s bzw. Stereo), das erste Stück kam nach 0,3 bis 0,6 s. Ohne die Regel
+kodierte derselbe Server H.264 mit 1920 × 804, das erste Stück kam nach 1,0 bis 1,3 s. Bei 10,7 Mbit/s reicht der Platz nicht, es gilt die passende Auflösung.
+
+**Bedingungen der Decoder (Android, seit 1.2.118):** Das Geräteprofil nennt, was die Decoder des Geräts können (Größe, 10 Bit, Dolby Vision ohne Basis). Hält das Bild
+etwas davon nicht ein und liegt die Datei zugleich über der Datenrate, nennt Jellyfin nur die Datenrate als Grund; die Bedingung steht dann allein in der Adresse
+(`hevc-videobitdepth=8`, `MaxWidth=1920`, `hevc-rangetype=…`), und er kodiert trotzdem neu. Bis 1.2.117 hielt die App das für eine Kopie: sie zeigte *Direct Stream* mit 4K und
+fragte keine kleinere Auflösung an, der Server kodierte 4K. Jetzt liest sie die Bedingungen aus der Adresse mit (`Conversion.breaksCondition`). mpv unter Windows braucht
+keine, dort steht nichts davon im Profil.
 
 Bliebe am Ende der Laufzeit ein Rest, der kürzer ist als ein Bild, erzeugt ffmpeg das letzte Stück nie; dann nennt die App eine andere Stücklänge
 (`avoidingTinyLastSegment`). Die Vorschau der Detailseite plant auf demselben Weg.

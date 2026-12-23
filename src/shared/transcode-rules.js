@@ -1,6 +1,6 @@
 /* Gemeinsames Modul: was die App anfragt, wenn der Server umwandeln muss (Apple: PlaybackPlanner.copiesVideo, fittingLimits, avoidingTinyLastSegment;
-   Android: PlaybackRules in core/Playback.kt, dieselben Testfaelle; weniger Ton fuer ein unveraendertes Bild, fittingAudio, bisher nur hier). Reine Regeln,
-   gelesen aus der Antwort auf PlaybackInfo; angewandt beim Planen der Wiedergabe unter Windows (src/main/player.js _prepare).
+   Android: PlaybackRules in core/Playback.kt, dieselben Testfaelle; dort zaehlen auch die Bedingungen der Decoder, das Profil fuer mpv stellt keine).
+   Reine Regeln, gelesen aus der Antwort auf PlaybackInfo; angewandt beim Planen der Wiedergabe unter Windows (src/main/player.js _prepare).
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCTranscodeRules); braucht src/shared/media-tags.js. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./media-tags'));

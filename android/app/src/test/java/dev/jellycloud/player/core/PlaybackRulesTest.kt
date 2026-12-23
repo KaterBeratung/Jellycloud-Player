@@ -18,6 +18,8 @@ import org.junit.Test
  * BitrateRulesTests und MediaTagTests der Apple-App. Adressen: die Faelle der frueheren PlaybackTransportTest der Testfassung.
  */
 class PlaybackRulesTest {
+    private companion object { const val HEAVY_SOUND = "AudioCodecNotSupported,ContainerBitrateExceedsLimit" }
+
     // ---------- Geraeteprofil (test/android-profile.test.js) ----------
 
     private val phone = DeviceProfile.Caps(
@@ -123,12 +125,21 @@ class PlaybackRulesTest {
     }
 
     @Test fun grenzenBeimNeukodieren() {
-        val p = DeviceProfile.build(8_000_000, caps = phone, maxHeight = 1080, maxFramerate = 30)
+        val p = DeviceProfile.build(8_000_000, caps = phone, limits = PlaybackRules.Limits(height = 1080, framerate = 30))
         val all = p["CodecProfiles"]!!.jsonArray.map { it.jsonObject }.last { it["Codec"] == null }
         val conds = all["Conditions"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("Height" to "1080", "VideoFramerate" to "30"), conds.map { it.s("Property") to it.s("Value") })
         assertTrue(conds.all { it.s("IsRequired") == "true" })
         assertTrue(DeviceProfile.build(8_000_000, caps = phone)["CodecProfiles"]!!.jsonArray.all { it.jsonObject["Codec"] != null })
+    }
+
+    @Test fun grenzenFuerDenTon() {
+        fun general(p: JsonObject) = p["CodecProfiles"]!!.jsonArray.map { it.jsonObject }.single { it["Codec"] == null }.toString()
+        val limit = { bps: Int -> """{"Type":"VideoAudio","Conditions":[{"Condition":"LessThanEqual","Property":"AudioBitrate","Value":"$bps","IsRequired":true}]}""" }
+        val less = DeviceProfile.build(11_000_000, 8, phone, limits = PlaybackRules.Limits(audioBitrate = 448_000))
+        assertEquals(limit(448_000) to "8", general(less) to hls(less).s("MaxAudioChannels"))
+        val stereo = DeviceProfile.build(11_000_000, 8, phone, limits = PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2))
+        assertEquals(limit(320_000) to "2", general(stereo) to hls(stereo).s("MaxAudioChannels"))
     }
 
     // ---------- Adressen (fruehere PlaybackTransportTest) ----------
@@ -184,17 +195,28 @@ class PlaybackRulesTest {
 
     // ---------- Bild kopieren oder neu kodieren (BitrateRulesTests der Apple-App) ----------
 
-    private fun answered(videoKbps: Int?, height: Int = 2160, fps: Double = 24.0, targetKbps: Int, reasons: String): MediaSource {
-        val video = """{"Index":0,"Type":"Video","Codec":"hevc","Width":${height * 16 / 9},"Height":$height,"RealFrameRate":$fps${videoKbps?.let { ",\"BitRate\":${it * 1000}" } ?: ""}}"""
-        val url = "/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&VideoBitrate=${targetKbps * 1000}&AudioBitrate=640000&TranscodeReasons=$reasons"
+    /** Antwort des Servers fuer eine 4K-Datei; more: weitere Angaben der Adresse. */
+    private fun answered(videoKbps: Int?, height: Int = 2160, fps: Double = 24.0, targetKbps: Int, reasons: String, more: String = ""): MediaSource {
+        val video = """{"Index":0,"Type":"Video","Codec":"hevc","Width":${height * 16 / 9},"Height":$height,"RealFrameRate":$fps,"BitDepth":10,"VideoRangeType":"HDR10"${videoKbps?.let { ",\"BitRate\":${it * 1000}" } ?: ""}}"""
+        val url = "/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&VideoBitrate=${targetKbps * 1000}&AudioBitrate=640000&TranscodeReasons=$reasons$more"
         return JellyJson.decodeFromString(MediaSource.serializer(),
             """{"Id":"s","Container":"mkv","MediaStreams":[$video,{"Index":1,"Type":"Audio","Codec":"truehd","Channels":6}],"TranscodingUrl":"$url"}""")
+    }
+
+    /** Dieselbe Datei an einer Grenze von 11 Mbit/s: das Bild (bit/s) und der Ton, dem Jellyfin zuerst seinen Teil gibt; channels: Tonspur, out: Ausgabe. */
+    private fun split(video: Int, audio: Int = 640_000, channels: Int = 8, out: Int = 8): MediaSource {
+        val url = "/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&AudioStreamIndex=1&VideoBitrate=${11_000_000 - audio}&AudioBitrate=$audio" +
+            "&TranscodingMaxAudioChannels=$out&SubtitleMethod=Encode&TranscodeReasons=$HEAVY_SOUND"
+        return JellyJson.decodeFromString(MediaSource.serializer(), """{"Id":"s","MediaStreams":[
+            {"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":1608,"RealFrameRate":24,"BitRate":$video},
+            {"Index":1,"Type":"Audio","Codec":"truehd","Channels":$channels}],"TranscodingUrl":"$url"}""")
     }
 
     @Test fun schwererTonErzwingtKeinNeukodieren() {
         val source = answered(10_930, targetKbps = 14_360, reasons = "AudioCodecNotSupported,ContainerBitrateExceedsLimit")
         assertNull(PlaybackRules.fittingLimits(source))
-        assertTrue(PlaybackRules.copiesVideo(source, listOf("AudioCodecNotSupported", "ContainerBitrateExceedsLimit"), 14_360_000.0))
+        assertTrue(PlaybackRules.copiesVideo(source))
+        assertEquals(emptyList<PlaybackRules.Limits>(), PlaybackRules.alternatives(source))
     }
 
     @Test fun bildUeberDemZielBekommtPassendeAufloesung() {
@@ -206,6 +228,67 @@ class PlaybackRulesTest {
         assertEquals(1440, PlaybackRules.fittingLimits(answered(10_930, targetKbps = 14_360, reasons = "VideoCodecNotSupported,ContainerBitrateExceedsLimit"))?.height)
         // Ohne Grund "Datenrate" keine Grenzen
         assertNull(PlaybackRules.fittingLimits(answered(62_960, targetKbps = 14_360, reasons = "AudioCodecNotSupported")))
+    }
+
+    /** Dieselben Faelle wie test/transcode-rules.test.js: Datei 18,5 Mbit/s, Grenze 11; die Grenzen aufs Bit. */
+    @Test fun nurDerTonSprengtDieGrenze() {
+        fun asked(source: MediaSource) = PlaybackRules.alternatives(source).firstOrNull { it.audioBitrate != null }?.let { it.audioBitrate!! / 1000 to it.audioChannels }
+        assertEquals(448 to null, asked(split(10_500_000))) // der Fall des Nutzers: Ziel des Bildes 10360
+        assertEquals(448 to null, asked(split(10_500_000, audio = 768_000, channels = 6))) // E-AC3 5.1, das der Server uebernaehme
+        // Mehrkanal ab 384 kbit/s, darunter Stereo ab 192, sonst ein kleineres Bild
+        assertEquals(384 to null, asked(split(10_616_000)))
+        assertEquals(320 to 2, asked(split(10_616_001)))
+        assertEquals(192 to 2, asked(split(10_808_000)))
+        assertNull(asked(split(10_808_001)))
+        assertNull(asked(split(16_000_000))) // die Bildspur allein liegt ueber der Grenze
+        // Ausgabe oder Spur in Stereo: nichts herunterzumischen
+        assertNull(asked(split(10_500_000, audio = 384_000, out = 2))) // das Bild passt von sich aus
+        assertEquals(256 to null, asked(split(10_700_000, audio = 384_000, out = 2)))
+        assertEquals(320 to null, asked(split(10_616_001, channels = 2)))
+    }
+
+    @Test fun wenigerTonNurWennDerServerDasBildSonstKopierte() {
+        val picture = PlaybackRules.Limits(height = 1440)
+        val audio = PlaybackRules.Limits(audioBitrate = 448_000)
+        val heavy = answered(10_500, targetKbps = 10_360, reasons = HEAVY_SOUND)
+        assertEquals(listOf(audio, picture), PlaybackRules.alternatives(heavy))
+        // Rueckfall nach einem Fehler: gerade dieses Bild liess sich nicht abspielen
+        assertEquals(listOf(picture), PlaybackRules.alternatives(heavy, keepPicture = false))
+        assertEquals(listOf(picture), PlaybackRules.alternatives(answered(null, targetKbps = 10_360, reasons = HEAVY_SOUND)))
+        assertEquals(listOf(picture), PlaybackRules.alternatives(answered(10_500, targetKbps = 10_360, reasons = "VideoRangeTypeNotSupported,$HEAVY_SOUND")))
+        assertEquals(emptyList<PlaybackRules.Limits>(), PlaybackRules.alternatives(answered(10_500, targetKbps = 10_360, reasons = "AudioCodecNotSupported")))
+        // Ein Untertitel kommt ins Bild: der Server kodiert es neu, auch wenn die Datenrate passte, und nennt das nicht als Grund
+        for (rate in listOf(9_000, 10_500)) {
+            val burned = answered(rate, targetKbps = 10_360, reasons = HEAVY_SOUND, more = "&SubtitleStreamIndex=5&SubtitleMethod=Encode")
+            assertFalse(PlaybackRules.copiesVideo(burned))
+            assertEquals(listOf(picture), PlaybackRules.alternatives(burned))
+        }
+        // Weniger Ton zaehlt nur, wenn das Bild danach wirklich kopiert wird
+        assertTrue(PlaybackRules.delivers(audio, answered(10_500, targetKbps = 10_552, reasons = HEAVY_SOUND)))
+        assertFalse(PlaybackRules.delivers(audio, heavy))
+        assertFalse(PlaybackRules.delivers(audio, null))
+        assertTrue(PlaybackRules.delivers(picture, heavy))
+        assertEquals(listOf("Ton bis 448 kbit/s", "Ton bis 320 kbit/s in Stereo", "Bild bis 1080p 30 fps"),
+            listOf(audio, PlaybackRules.Limits(audioBitrate = 320_000, audioChannels = 2), PlaybackRules.Limits(1080, 30)).map { it.label })
+    }
+
+    /**
+     * Haelt das Bild eine Bedingung des Geraeteprofils nicht ein und liegt die Datei zugleich ueber der Datenrate, nennt Jellyfin 12.4 nur die Datenrate als
+     * Grund; die Bedingung steht allein in der Adresse, und er kodiert neu (so gemessen: Handy ohne 10 Bit, Handy bis 1080p).
+     */
+    @Test fun bedingungDesGeraetsStehtNurInDerAdresse() {
+        val all = "Unknown,SDR,HDR10,HLG,DOVIWithHDR10,HDR10Plus"
+        val fine = "&MaxFramerate=23.976025&MaxWidth=4096&MaxHeight=2304&RequireAvc=false&SubtitleMethod=Encode&hevc-level=150&hevc-videobitdepth=10&hevc-rangetype=$all&h264-videobitdepth=8"
+        assertTrue(PlaybackRules.copiesVideo(answered(10_500, targetKbps = 14_360, reasons = HEAVY_SOUND, more = fine)))
+        for ((broken, height) in listOf("&MaxWidth=1920&MaxHeight=1088" to null, "&hevc-videobitdepth=8" to 1440, "&hevc-rangetype=Unknown,SDR" to 1440)) {
+            val source = answered(10_500, targetKbps = 14_360, reasons = HEAVY_SOUND, more = broken)
+            assertFalse(broken, PlaybackRules.copiesVideo(source))
+            // Am Decoder bis 1080p liefert der Server ohnehin hoechstens 1080p: keine zweite Anfrage
+            assertEquals(broken, listOfNotNull(height?.let { PlaybackRules.Limits(height = it) }), PlaybackRules.alternatives(source))
+            assertEquals(broken, "Transcoding · Datenrate auf 15 Mbit/s", PlaybackRules.outlook(planned(source, source.transcodingUrl!!.substringAfter('?'))).label)
+            // Weniger Ton hilft hier nicht
+            assertTrue(broken, PlaybackRules.alternatives(answered(10_500, targetKbps = 10_360, reasons = HEAVY_SOUND, more = broken)).none { it.audioBitrate != null })
+        }
     }
 
     // ---------- "Wiedergabe" aus dem Plan (MediaTagTests der Apple-App) ----------
@@ -246,6 +329,9 @@ class PlaybackRulesTest {
         assertEquals(PlaybackRules.Kind.TRANSCODE, PlaybackRules.outlook(planned(source, "VideoCodec=hevc,h264&AllowVideoStreamCopy=false&$base")).kind)
         assertEquals(PlaybackRules.Kind.TRANSCODE, PlaybackRules.outlook(planned(source, "VideoCodec=hevc,h264&VideoBitrate=8000000&$base")).kind)
         assertEquals(PlaybackRules.Kind.TRANSCODE, PlaybackRules.outlook(planned(source, base)).kind)
+        // Ein Untertitel, den der Server ins Bild bringt, auch ohne Angabe des Planers; der Grund ist er, nicht die Datenrate
+        val burned = "SubtitleStreamIndex=5&SubtitleMethod=Encode&VideoBitrate=40000000&TranscodeReasons=ContainerBitrateExceedsLimit"
+        assertEquals("Transcoding · Untertitel im Bild", PlaybackRules.outlook(planned(source, "VideoCodec=hevc,h264&$burned&$base")).label)
         val direct = planned(source, "").copy(url = "http://server/Videos/1/stream?static=true", direct = true, hls = false)
         assertEquals(PlaybackRules.Kind.DIRECT_PLAY, PlaybackRules.outlook(direct).kind)
     }

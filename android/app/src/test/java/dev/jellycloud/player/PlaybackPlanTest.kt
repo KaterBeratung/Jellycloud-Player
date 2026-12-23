@@ -6,6 +6,7 @@ import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.PlaybackPlanner
+import dev.jellycloud.player.core.PlaybackRules
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -167,6 +168,54 @@ class PlaybackPlanTest {
         val conds = general(secondAsk)!!["Conditions"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("Height" to "1080", "VideoFramerate" to "30"), conds.map { it["Property"]!!.jsonPrimitive.content to it["Value"]!!.jsonPrimitive.content })
         assertEquals("Transcoding · Datenrate auf 7 Mbit/s", p.outlook.label)
+    }
+
+    /** Nur der Ton sprengt die Grenze (die Datei des Nutzers): Antworten des Servers der Reihe nach; dazu, was der Planer jeweils begrenzte. */
+    private fun heavySound(vararg answers: String, video: Int = 10_500_000, force: Boolean = false): Pair<PlaybackPlanner.Plan, List<String>> {
+        val streams = """[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":1608,"RealFrameRate":24,"BitRate":$video,"VideoRangeType":"DOVIWithHDR10"},
+            {"Index":1,"Type":"Audio","Codec":"truehd","Channels":8,"IsDefault":true}]"""
+        item("""[{"Id":"source1","Bitrate":18512000,"SupportsDirectPlay":true,"MediaStreams":$streams}]""")
+        answers.forEachIndexed { i, query ->
+            respond("""{"PlaySessionId":"p${i + 1}","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":$streams,
+                "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&$query&TranscodeReasons=AudioCodecNotSupported,ContainerBitrateExceedsLimit"}]}""")
+        }
+        val p = runBlocking {
+            PlaybackPlanner.plan(client, PlaybackPlanner.Request(id), AppPrefs(), PlaybackPlanner.Device(outputChannels = 8), "de",
+                network = { Bitrate.Network(home = false, limitBps = 11_000_000) }, forceTranscode = force)
+        }
+        fun JsonObject.s(k: String) = this[k]!!.jsonPrimitive.content
+        val asked = playbackInfoBodies(answers.size).map { b ->
+            assertEquals(11_000_000L, b["MaxStreamingBitrate"]!!.jsonPrimitive.long)
+            val profile = b["DeviceProfile"]!!.jsonObject
+            val limits = profile["CodecProfiles"]!!.jsonArray.map { it.jsonObject }.filter { it["Codec"] == null }
+                .flatMap { c -> c["Conditions"]!!.jsonArray.map { it.jsonObject }.map { "${it.s("Property")}<=${it.s("Value")}" } }
+            (limits + "${profile["TranscodingProfiles"]!!.jsonArray[0].jsonObject.s("MaxAudioChannels")} Kanäle").joinToString(", ")
+        }
+        return p to asked
+    }
+
+    @Test fun wenigerTonHaeltDasBild() {
+        val (p, asked) = heavySound("VideoBitrate=10360000&AudioBitrate=640000", "VideoBitrate=10552000&AudioBitrate=448000")
+        assertEquals(listOf("8 Kanäle", "AudioBitrate<=448000, 8 Kanäle"), asked)
+        assertEquals(PlaybackRules.Limits(audioBitrate = 448_000), p.limits)
+        assertEquals("p2", p.resolved.playSessionId)
+        assertTrue(p.resolved.url, p.resolved.url.contains("VideoBitrate=10552000&AudioBitrate=448000"))
+        assertEquals("Direct Stream · Tonformat", p.outlook.label)
+        // Zu wenig Platz fuer Mehrkanal: Stereo
+        val (narrow, stereo) = heavySound("VideoBitrate=10360000&AudioBitrate=640000", "VideoBitrate=10744000&AudioBitrate=256000", video = 10_700_000)
+        assertEquals(listOf("8 Kanäle", "AudioBitrate<=256000, 2 Kanäle"), stereo)
+        assertEquals("Direct Stream · Tonformat", narrow.outlook.label)
+    }
+
+    @Test fun ohneWirkungDiePassendeAufloesung() {
+        val same = "VideoBitrate=10360000&AudioBitrate=640000"
+        val (p, asked) = heavySound(same, same, "$same&MaxHeight=1440")
+        assertEquals(listOf("8 Kanäle", "AudioBitrate<=448000, 8 Kanäle", "Height<=1440, 8 Kanäle"), asked)
+        assertEquals(PlaybackRules.Limits(height = 1440), p.limits)
+        assertEquals("p3", p.resolved.playSessionId)
+        assertEquals("Transcoding · Datenrate auf 11 Mbit/s", p.outlook.label)
+        // Rueckfall nach einem Fehler: gleich die passende Aufloesung
+        assertEquals(listOf("8 Kanäle", "Height<=1440, 8 Kanäle"), heavySound(same, "$same&MaxHeight=1440", force = true).second)
     }
 
     @Test fun stereoAusgabeWaehltDieStereoSpur() {
