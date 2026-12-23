@@ -2,6 +2,7 @@ package dev.jellycloud.player.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -60,6 +61,22 @@ fun Modifier.floatingGlass(shape: Shape, elevation: Dp = 18.dp, fill: Color? = n
             drawOutline(outline, Brush.verticalGradient(0f to LgEdgeTop.copy(alpha = 0.45f), 0.3f to Color.White.copy(alpha = edge), 1f to Color.White.copy(alpha = edge * 0.5f)),
                 style = Stroke(width = 1.dp.toPx()))
         }
+}
+
+/**
+ * Fuellung einer Leiste: mit Weichzeichner (ab Android 12, `Backdrop`) 0,84, so dass die Farben darunter weich durchscheinen und Schrift auch dann
+ * nicht lesbar wird, wenn ein Geraet den Weichzeichner nicht ausfuehrt (in den Tests unter Robolectric bleibt er wirkungslos); ohne ihn dichter.
+ */
+fun barFill(theme: JcTheme) = theme.glass.copy(alpha = if (Backdrop.BLURS) 0.84f else 0.94f)
+
+/**
+ * Glas der Leisten auf dem Fernseher: die obere Leiste und die Glasleiste der Knoepfe einer Kopfzeile (`TvHeaderButtons`) sind dasselbe Glas (Apple
+ * 132.11; bis 1.2.114 war die Leiste der Kopfzeile heller und ohne Schatten, das Glas eines Knopfs im Inhalt). `backdrop`: die Seite darunter, nur
+ * fuer eine Leiste ausserhalb von ihr. Die Kopfzeile liegt in der Seite und ueber deren Hintergrund, nie ueber Karten (sie rollt mit ihnen): der
+ * weiche Schein scheint dort von selbst durch.
+ */
+fun Modifier.tvBarGlass(backdrop: Backdrop? = null): Modifier = composed {
+    floatingGlass(CircleShape, elevation = 12.dp, fill = barFill(LocalTheme.current), backdrop = backdrop)
 }
 
 /** Flaeche fuer Inhalt (Infokasten, Zeilen der Einstellungen): leicht abgehoben mit feiner Kante, kein Glas. */

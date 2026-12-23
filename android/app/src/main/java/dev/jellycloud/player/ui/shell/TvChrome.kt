@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -79,7 +78,7 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TvFocus
 import dev.jellycloud.player.design.TvInk
-import dev.jellycloud.player.design.floatingGlass
+import dev.jellycloud.player.design.tvBarGlass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -241,7 +240,6 @@ fun TvTopBar(
     badges: Map<MainTab, Int> = emptyMap(), leading: @Composable () -> Unit = {},
 ) {
     val layout = LocalLayout.current
-    val theme = LocalTheme.current
     val focusManager = LocalFocusManager.current
     val first = bar.first
     // Der Reiter mit dem Fokus (null: der Fokus liegt woanders). Gesetzt im selben Ereignis, das den Fokus wechselt: Platz und Auswahl wechseln im
@@ -251,7 +249,6 @@ fun TvTopBar(
     val shown = shownTab(focusedTab, nav.tab)
     val concealed = TvBarRule.concealed(atRoot = nav.top.page is Page.Root, barHasFocus = barHasFocus)
     val visibility by animateFloatAsState(if (concealed) 0f else 1f, Motion.fade(), label = "tvBarVisibility")
-    val shape = RoundedCornerShape(percent = 50)
     TvBarRow(
         modifier.fillMaxWidth()
             .padding(start = layout.pad, end = layout.pad, top = TV_BAR_TOP.dp)
@@ -278,7 +275,7 @@ fun TvTopBar(
     ) {
         Row(
             // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
-            (if (visibility > 0f) Modifier.floatingGlass(shape, elevation = 12.dp, fill = barFill(theme, backdrop), backdrop = backdrop) else Modifier)
+            (if (visibility > 0f) Modifier.tvBarGlass(backdrop) else Modifier)
                 .height(TV_BAR_HEIGHT.dp)
                 .testTag("tvBarCapsule")
                 .padding(horizontal = TV_BAR_SIDE.dp, vertical = TV_BAR_VERTICAL.dp),

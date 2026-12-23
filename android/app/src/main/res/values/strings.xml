@@ -497,7 +497,7 @@
     <string name="requests_mine">Meine</string>
     <string name="requests_all">Alle</string>
     <string name="requests_scope_mine">Meine Anfragen</string>
-    <string name="requests_scope_all">Alle Anfragen</string>
+    <string name="requests_scope_manage">Verwalten</string>
     <string name="requests_view">Ansicht</string>
     <string name="requests_show">Anzeige</string>
     <string name="requests_none_open">Keine offenen Anfragen</string>

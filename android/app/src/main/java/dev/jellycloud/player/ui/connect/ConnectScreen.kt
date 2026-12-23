@@ -40,12 +40,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
@@ -69,11 +71,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.LocalStartAnimation
 import dev.jellycloud.player.core.QuickConnect
 import dev.jellycloud.player.design.CapsuleField
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
+import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
@@ -146,14 +150,24 @@ private fun SignInForm(
     server: String, onServer: (String) -> Unit, username: String, onUser: (String) -> Unit, password: String, onPassword: (String) -> Unit,
     error: String?, problem: AppModel.LoginProblem?, busy: Boolean, canLogin: Boolean, login: () -> Unit, quickConnect: () -> Unit,
 ) {
+    val serverFocus = remember { FocusRequester() }
     val userFocus = remember { FocusRequester() }
     val passFocus = remember { FocusRequester() }
+    // Fernseher: der Fokus steht im ersten Feld, das noch fehlt (Apple 132.7): im Server-Feld, nach dem Abmelden (die Adresse ist gemerkt) im
+    // Benutzernamen; von selbst laege er im obersten Feld, auch wenn die Adresse schon dasteht. Erst wenn die Startanimation gegangen ist: ein Feld
+    // mit Fokus oeffnet die Tastatur. Auch wieder, wenn die Maske nach Quick Connect zurueckkommt
+    val covered = LocalStartAnimation.current
+    if (LocalLayout.current.isTV) LaunchedEffect(covered) {
+        if (covered) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { (if (server.isBlank()) serverFocus else userFocus).requestFocus() }
+    }
     // Welches Feld rot umrandet wird, entscheidet das Ergebnis der Pruefung, nicht der Wortlaut der Meldung (Apple 103.1, AppModel.serverRejected)
     val serverRejected = problem == AppModel.LoginProblem.SERVER
     val credentialsRejected = problem == AppModel.LoginProblem.CREDENTIALS
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.fillMaxWidth().appearRise(3, stepMs = 80, limit = 100), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            CapsuleField(server, onServer, stringResource(R.string.connect_server_hint), label = "Server", invalid = serverRejected,
+            CapsuleField(server, onServer, stringResource(R.string.connect_server_hint), modifier = Modifier.focusRequester(serverFocus), label = "Server", invalid = serverRejected,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onNext = { userFocus.requestFocus() }))
             CapsuleField(username, onUser, stringResource(R.string.username), modifier = Modifier.focusRequester(userFocus), invalid = credentialsRejected,

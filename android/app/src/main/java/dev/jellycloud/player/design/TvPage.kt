@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -79,14 +78,15 @@ private val HeaderBarInsetY = 5.dp
 private val HeaderBarGap = 11.dp
 
 /**
- * Runde Knoepfe der Kopfzeile in einer gemeinsamen Glasleiste (Apple TV `TVHeaderButtons`, dunkel getoent); die Knoepfe selbst sind kein Glas (kein
- * Glas auf Glas), mit dem Fokus weiss. Der Rand laesst dem vergroesserten Fokus Platz. Ein einzelner Knopf steht in einem Kreis (Apple 147.26: seitlich
+ * Runde Knoepfe der Kopfzeile in einer gemeinsamen Glasleiste (Apple TV `TVHeaderButtons`), demselben Glas wie die obere Leiste (`tvBarGlass`, Apple
+ * 132.11); die Knoepfe selbst sind kein Glas (kein Glas auf Glas), mit dem Fokus weiss. Der Rand laesst dem vergroesserten Fokus Platz. Ein
+ * einzelner Knopf steht in einem Kreis (Apple 147.26: seitlich
  * derselbe Rand wie oben und unten; bis 1.2.104 ein Oval, 4 dp breiter als hoch). Wie viele es sind, zaehlt die Leiste selbst: die Seiten zeigen
  * ihre Knoepfe je nach Recht und Stand (Anfragen ohne Verwaltungsrecht, eine Mediathek aus "Neu in …").
  */
 @Composable
 fun TvHeaderButtons(content: @Composable () -> Unit) {
-    Layout(content, Modifier.glass(CircleShape, shade = Color.Black.copy(alpha = 0.25f)).testTag("tvHeaderButtons")) { measurables, constraints ->
+    Layout(content, Modifier.tvBarGlass().testTag("tvHeaderButtons")) { measurables, constraints ->
         val buttons = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
         // Was keine Breite hat (der Anker eines Menues), ist kein Knopf und bekommt keinen Abstand
         val count = buttons.count { it.width > 0 }

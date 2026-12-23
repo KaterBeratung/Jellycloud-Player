@@ -865,8 +865,8 @@ class TvTest {
      * Kopfzeile der Hauptseiten wie Apple TV (`TVPageHeader`, Plan-Apple-B118 TV3, 1.2.78): unter Filme der Titel gross, daneben auf seiner Grundlinie
      * die Zahl der Titel, rechts die runden Knoepfe in einer Glasleiste. "Nach unten" aus der Leiste fuehrt zu den Knoepfen, weiter in das Raster; die
      * Kopfzeile rollt mit dem Raster und steht wieder an ihrem Platz, wenn der Fokus aus der ersten Reihe zu ihr hinauf geht; von dort in die Leiste.
-     * Unter Anfragen schalten die Knoepfe Ansicht und Anzeige mit Auswaehlen um, die Wahl steht neben dem Titel. Bilder tv-filme-kopf,
-     * tv-filme-kopf-gerollt, tv-anfragen-kopf.
+     * Unter Anfragen steht die Wahl von Ansicht und Anzeige neben dem Titel. Die Glasleiste der Knoepfe ist dasselbe Glas wie die obere Leiste
+     * (Apple 132.11). Bilder tv-filme-kopf, tv-filme-kopf-gerollt, tv-anfragen-kopf.
      */
     @Test fun kopfzeilenWieAppleTv() {
         debug("/__debug/reset?seerr=1")
@@ -914,20 +914,176 @@ class TvTest {
         key(Key.DirectionUp)
         assertTrue("Fokus in der Leiste: '${focusedLabel()}'", focusInBar())
 
-        // Anfragen: Ansicht und Anzeige neben dem Titel, die Knoepfe schalten um (ohne Menue)
+        // Anfragen: Ansicht und Anzeige neben dem Titel, dieselbe Glasleiste (ihre Menues: `anfragenKopfzeileMitMenues`)
         repeat(2) { key(Key.DirectionRight) }
         assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
         settle(600)
         waitText("Meine Anfragen · Offen")
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-anfragen-kopf.png")
         assertTrue("Keine Segmentleisten auf dem Fernseher", screen.onAllNodes(hasText("Abgeschlossen") and hasClickAction()).fetchSemanticsNodes().isEmpty())
-        screen.onNode(hasContentDescription("Anzeige") and hasClickAction() and header).performSemanticsAction(SemanticsActions.OnClick)
-        waitText("Meine Anfragen · Abgeschlossen")
-        if (screen.onAllNodes(hasContentDescription("Ansicht") and hasClickAction() and header).fetchSemanticsNodes().isNotEmpty()) {
-            screen.onNode(hasContentDescription("Ansicht") and hasClickAction() and header).performSemanticsAction(SemanticsActions.OnClick)
-            waitText("Alle Anfragen · Abgeschlossen")
+        assertTrue("Knopf der Anzeige in der Kopfzeile", screen.onAllNodes(hasContentDescription("Anzeige") and hasClickAction() and header).fetchSemanticsNodes().size == 1)
+    }
+
+    /** Fokus auf den Knopf `name` der Kopfzeile: aus der Leiste nach unten, dann zur Seite, bis er ihn hat. */
+    private fun toHeaderButton(name: String) {
+        if (!focusIn("tvPageHeader")) key(Key.DirectionDown)
+        repeat(3) { if (!focusedLabel().contains(name)) key(Key.DirectionLeft) }
+        repeat(3) { if (!focusedLabel().contains(name)) key(Key.DirectionRight) }
+        assertTrue("Fokus auf '$name' in der Kopfzeile: '${focusedLabel()}'", focusedLabel().contains(name) && focusIn("tvPageHeader"))
+    }
+    /** Oeffnet das Menue des Knopfs mit dem Fokus und wartet, bis eine seiner Zeilen den Fokus hat. */
+    private fun openHeaderMenu() {
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { panelFocus().isNotEmpty() }
+    }
+    /** Waehlt im offenen Menue die Zeile, die mit `row` beginnt (hoechstens `rows` Schritte nach unten bzw. oben), und wartet, bis es zu ist. */
+    private fun pickInMenu(row: String, rows: Int = 4) {
+        repeat(rows) { if (!panelFocus().startsWith(row)) dialogKey(Key.DirectionDown, "tvMenu") }
+        repeat(rows) { if (!panelFocus().startsWith(row)) dialogKey(Key.DirectionUp, "tvMenu") }
+        assertTrue("Fokus auf '$row': '${panelFocus()}' in ${menuRows()}", panelFocus().startsWith(row))
+        dialogKey(Key.DirectionCenter, "tvMenu")
+        settle(800)
+        screen.waitUntil(5_000) { !menuOpen() }
+    }
+
+    /**
+     * Apple 132.4 (Plan-Apple-B132 S9): unter Anfragen oeffnen die Knoepfe der Kopfzeile Menues wie unter Filme und Serien (bis 1.2.114 schalteten sie
+     * mit Auswaehlen um). "Ansicht": "Meine Anfragen" und "Verwalten", darunter "Gemeldete Probleme"; "Anzeige": "Offen" und "Abgeschlossen". Im Menue
+     * liegt der Fokus auf der gewaehlten Zeile, nach der Wahl wieder auf dem Knopf, die Wahl steht neben dem Titel. "Nach oben" aus der Kopfzeile
+     * fuehrt in die Leiste. "Gemeldete Probleme" oeffnet die Seite, Zurueck kehrt auf den Knopf zurueck. Wird das Recht entzogen, alle Anfragen zu
+     * sehen, schliesst "Verwalten". Bilder tv-anfragen-ansicht, tv-anfragen-anzeige.
+     */
+    @Test fun anfragenKopfzeileMitMenues() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=1049648") // anfragen, verwalten, 4K und Probleme verwalten
+        try {
+            signIn()
+            connectSeerr()
+            repeat(3) { key(Key.DirectionRight) }
+            assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
+            settle(600)
+            waitText("Meine Anfragen · Offen")
+            val header = hasAnyAncestor(hasTestTag("tvPageHeader"))
+            assertEquals("Zwei Knoepfe, die Probleme stehen im Menue der Ansicht", listOf("Ansicht", "Anzeige"),
+                screen.onAllNodes(hasClickAction() and header).fetchSemanticsNodes().sortedBy { it.positionInRoot.x }.map { label(it) })
+
+            // Ansicht: die gewaehlte Zeile hat den Fokus; "Verwalten" gilt, der Fokus steht wieder auf dem Knopf
+            toHeaderButton("Ansicht")
+            openHeaderMenu()
+            val scopes = menuRows()
+            assertTrue("Zeilen der Ansicht: $scopes", scopes.size == 3 && scopes[0].startsWith("Meine Anfragen") && scopes[1].startsWith("Verwalten") &&
+                scopes[2].startsWith("Gemeldete Probleme"))
+            assertTrue("Fokus auf der gewaehlten Ansicht: '${panelFocus()}'", panelFocus().startsWith("Meine Anfragen"))
+            settle(400)
+            captureScreenRoboImage("build/outputs/roborazzi/tv-anfragen-ansicht.png")
+            pickInMenu("Verwalten")
+            waitText("Verwalten · Offen")
+            screen.waitUntil(5_000) { focusedLabel().contains("Ansicht") && focusIn("tvPageHeader") }
+
+            // Anzeige: "Abgeschlossen" gilt und fuellt den Knopf
+            toHeaderButton("Anzeige")
+            openHeaderMenu()
+            val filters = menuRows()
+            assertTrue("Zeilen der Anzeige: $filters", filters.size == 2 && filters[0].startsWith("Offen") && filters[1].startsWith("Abgeschlossen"))
+            assertTrue("Fokus auf der gewaehlten Anzeige: '${panelFocus()}'", panelFocus().startsWith("Offen"))
+            settle(400)
+            captureScreenRoboImage("build/outputs/roborazzi/tv-anfragen-anzeige.png")
+            pickInMenu("Abgeschlossen")
+            waitText("Verwalten · Abgeschlossen")
+            screen.waitUntil(5_000) { focusedLabel().contains("Anzeige") && focusIn("tvPageHeader") }
+            // Wieder geoeffnet steht der Fokus auf "Abgeschlossen"; Zurueck schliesst ohne Wahl
+            openHeaderMenu()
+            assertTrue("Fokus auf der gewaehlten Anzeige: '${panelFocus()}'", panelFocus().startsWith("Abgeschlossen"))
+            menuBack()
+            assertTrue("Menue zu", !menuOpen())
+            waitText("Verwalten · Abgeschlossen")
+
+            // Nach oben aus der Kopfzeile: in die Leiste, auf den Reiter der Seite
+            screen.waitUntil(5_000) { focusIn("tvPageHeader") }
+            key(Key.DirectionUp)
+            assertTrue("Fokus in der Leiste auf Anfragen: '${focusedLabel()}'", focusInBar() && focusedLabel().startsWith("Anfragen"))
+
+            // Gemeldete Probleme: die Seite oeffnet, Zurueck kehrt auf den Knopf der Ansicht zurueck
+            toHeaderButton("Ansicht")
+            openHeaderMenu()
+            pickInMenu("Gemeldete Probleme")
+            waitPumped { screen.onAllNodes(hasText("Gemeldete Probleme") and !hasAnyAncestor(hasTestTag("tvPageHeader"))).fetchSemanticsNodes().isNotEmpty() && !focusIn("tvPageHeader") }
+            settle(800)
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+            settle(900)
+            screen.waitUntil(5_000) { focusedLabel().contains("Ansicht") && focusIn("tvPageHeader") }
+            waitText("Verwalten · Abgeschlossen")
+
+            // Recht entzogen: "Verwalten" schliesst, das Menue der Ansicht bleibt fuer die Probleme
+            debug("/__debug/permissions?set=1048608") // anfragen und Probleme verwalten, nicht mehr alle Anfragen
+            runBlocking { model().seerr.check(quiet = true) }
+            waitText("Meine Anfragen · Abgeschlossen")
+            toHeaderButton("Ansicht")
+            openHeaderMenu()
+            val left = menuRows()
+            assertTrue("Ohne das Recht nur die Probleme: $left", left.size == 1 && left[0].startsWith("Gemeldete Probleme"))
+            menuBack()
+        } finally {
+            debug("/__debug/reset?seerr=1")
         }
-        assertTrue("Kein Menue", screen.onAllNodes(hasTestTag("tvMenu")).fetchSemanticsNodes().isEmpty())
+    }
+
+    /**
+     * Apple 132.7 (Plan-Apple-B132 S9): die Anmeldung hat auf dem Fernseher von sich aus einen Fokus, im ersten Feld, das noch fehlt: ohne gemerkte
+     * Adresse im Server-Feld, nach dem Abmelden (die Adresse ist gemerkt) im Benutzernamen. Bis 1.2.114 lag er auch dann im Server-Feld, dem obersten.
+     */
+    @Test fun anmeldungHatDenFokus() {
+        fun focusIn(field: String, whenever: String) = runCatching { waitPumped(10_000) { focusedLabel().contains(field) } }
+            .onFailure { throw AssertionError("$whenever der Fokus in '$field': '${focusedLabel()}'", it) }
+        fun signOut() {
+            screen.runOnUiThread { model().signOut() }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
+        }
+        screen.waitUntil(15_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
+        // Beim Start kann eine Adresse aus einem frueheren Test gemerkt sein (das Modell behaelt im Testprozess die `Application` des ersten Tests)
+        focusIn(if (model().lastServer.isBlank()) "Server" else "Benutzername", "Am Anfang")
+        signIn()
+        signOut()
+        assertTrue("Die Adresse ist gemerkt", model().lastServer.isNotBlank())
+        focusIn("Benutzername", "Nach dem Abmelden")
+        signIn()
+        model().lastServer = ""
+        signOut()
+        focusIn("Server", "Ohne gemerkte Adresse")
+    }
+
+    /**
+     * Apple 122.3 (Plan-Apple-B132 S9): steht auf einer Seite nur ein Hinweis mit seinem Knopf in der Mitte ("Erneut versuchen", ohne Seerr "Seerr
+     * verbinden"), erreicht "nach unten" aus der Leiste ihn von jedem Reiter aus, auch wenn er nicht unter dem Reiter liegt; unter Filme und Serien
+     * hoechstens ueber die Knoepfe der Kopfzeile. "Nach oben" fuehrt zurueck in die Leiste. Bild tv-erneut-vom-reiter.
+     */
+    @Test fun knopfInDerMitteVonJedemReiter() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        debug("/__debug/fault?lists=503")
+        try {
+            screen.runOnUiThread { model().login(mock, "demo", "demo") }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+            val steps = mutableListOf<String>()
+            listOf("Start" to "Erneut versuchen", "Filme" to "Erneut versuchen", "Serien" to "Erneut versuchen", "Anfragen" to "Seerr verbinden").forEachIndexed { i, (tab, button) ->
+                if (i > 0) key(Key.DirectionRight)
+                settle(600)
+                runCatching { waitPumped(20_000) { focusedLabel().startsWith(tab) && focusInBar() && screen.onAllNodes(hasText(button) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() } }
+                    .onFailure { throw AssertionError("$tab: der Hinweis mit '$button' steht, der Fokus auf dem Reiter: '${focusedLabel()}'", it) }
+                settle(600)
+                var presses = 0
+                while (presses < 2 && !focusedLabel().contains(button)) { key(Key.DirectionDown); presses++ }
+                assertTrue("$tab: 'nach unten' erreicht '$button' (nach $presses Schritten bei '${focusedLabel()}')", focusedLabel().contains(button))
+                steps += "$tab $presses"
+                if (tab == "Filme") screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-erneut-vom-reiter.png")
+                repeat(3) { if (!focusInBar()) key(Key.DirectionUp) }
+                assertTrue("$tab: 'nach oben' fuehrt zurueck auf den Reiter: '${focusedLabel()}'", focusInBar() && focusedLabel().startsWith(tab))
+            }
+            assertEquals("Von Start und Anfragen direkt: $steps", listOf(1, 1), listOf(steps.first(), steps.last()).map { it.substringAfterLast(' ').toInt() })
+        } finally {
+            debug("/__debug/fault?clear=1")
+        }
     }
 
     /**
@@ -1019,7 +1175,7 @@ class TvTest {
      */
     @Test fun kopfleisteMitEinemKnopf() {
         debug("/__debug/reset?seerr=1")
-        debug("/__debug/permissions?set=32") // nur "Anfragen stellen": keine Ansicht "Alle Anfragen", keine gemeldeten Probleme
+        debug("/__debug/permissions?set=32") // nur "Anfragen stellen": kein "Verwalten", keine gemeldeten Probleme (also kein Menue "Ansicht")
         try {
             signIn()
             connectSeerr()

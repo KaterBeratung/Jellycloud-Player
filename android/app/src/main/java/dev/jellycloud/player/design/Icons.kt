@@ -99,6 +99,7 @@ object JcIcons {
         icon("qc") { rect(8.5f, 3.5f, 7f, 17f, 1.8f); stroke("M11 17.5h2M5.6 9a5 5 0 0 0 0 6M3.2 6.8a8.4 8.4 0 0 0 0 10.4M18.4 9a5 5 0 0 1 0 6M20.8 6.8a8.4 8.4 0 0 1 0 10.4") }
     }
     val Tray by lazy { phosphor("tray-fill", BuildConfig.ICON_TRAY_FILL) }
+    val Clock by lazy { icon("clock") { circle(12f, 12f, 8.5f); stroke("M12 7.5V12l3 2") } }
     val Users by lazy {
         icon("users") { circle(9f, 8.5f, 3.3f); stroke("M3 19.5c.8-3.2 3.2-4.8 6-4.8s5.2 1.6 6 4.8"); stroke("M15.4 5.5a3.2 3.2 0 0 1 0 6.1M17.6 14.9c1.7.6 2.9 2.1 3.4 4.6") }
     }

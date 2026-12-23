@@ -80,6 +80,7 @@ import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.GlowVeil
 import dev.jellycloud.player.design.TvFocus
+import dev.jellycloud.player.design.barFill
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
@@ -138,19 +139,13 @@ fun TabBar(nav: Navigator, frame: TabBarFrame, backdrop: Backdrop, modifier: Mod
             .fillMaxWidth()
             .height(TAB_BAR_HEIGHT.dp)
             .testTag("tabBar")
-            .floatingGlass(shape, fill = barFill(theme, backdrop), backdrop = backdrop)
+            .floatingGlass(shape, fill = barFill(theme), backdrop = backdrop)
             .padding(TAB_INSET.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.weight(1f).fillMaxHeight()) { nav.select(t) } }
     }
 }
-
-/**
- * Fuellung der Leiste: mit Weichzeichner (ab Android 12) 0,84, so dass die Farben darunter weich durchscheinen und Schrift auch dann nicht lesbar
- * wird, wenn ein Geraet den Weichzeichner nicht ausfuehrt (in den Tests unter Robolectric bleibt er wirkungslos); ohne ihn dichter.
- */
-internal fun barFill(theme: JcTheme, backdrop: Backdrop) = theme.glass.copy(alpha = if (backdrop.blurs) 0.84f else 0.94f)
 
 @Composable
 private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modifier, onClick: () -> Unit) {

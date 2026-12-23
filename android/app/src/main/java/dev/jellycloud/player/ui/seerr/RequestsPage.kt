@@ -55,6 +55,8 @@ import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SeerrState
 import dev.jellycloud.player.design.PlainIconButton
+import dev.jellycloud.player.design.AppMenuDivider
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
@@ -70,6 +72,8 @@ import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.ui.library.MenuButton
+import dev.jellycloud.player.ui.library.MenuItem
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -246,6 +250,8 @@ fun RequestsPage() {
     val tv = layout.isTV
     val issues = connection.status == SeerrHub.Status.CONNECTED && SeerrRequests.Issues.shows(perms)
     val both = SeerrState.canViewAllRequests(perms)
+    // Recht entzogen: "Verwalten" schliesst (wie Apple und Windows). Sonst bliebe die Ansicht gewaehlt, ohne dass sie sich noch abwaehlen liesse
+    LaunchedEffect(user?.id, both) { if (user != null && !both) store.all = false }
     val ready = model.account.value?.seerr != null && connection.status != SeerrHub.Status.UNAUTHORIZED &&
         connection.status != SeerrHub.Status.UNREACHABLE && user != null
     val shown = store.shown()
@@ -369,32 +375,45 @@ fun RequestsPage() {
 
 /**
  * Fernseher: Kopfzeile wie unter Filme und Serien (Apple TV `RequestsView.tvHeader`, Plan-Apple-B118 TV3; bis 1.2.77 zwei Segmentleisten unter dem
- * Titel): "Anfragen", daneben die gewaehlte Ansicht und Anzeige ("Meine Anfragen · Offen"). Runde Knoepfe in der Glasleiste: Ansicht (nur wer alle
- * sehen darf), Anzeige (gefuellt bei "Abgeschlossen") und gemeldete Probleme. Ansicht und Anzeige schalten mit Auswaehlen um, ohne Menue. Darunter
- * der Grund, wenn eine Aktion an einer Anfrage scheiterte. `ready`: Seerr verbunden und der Benutzer bekannt (vorher gibt es nichts zu waehlen).
+ * Titel): "Anfragen", daneben die gewaehlte Ansicht und Anzeige ("Meine Anfragen · Offen"). Runde Knoepfe in der Glasleiste, jeder mit seinem Menue
+ * wie dort (Apple 132.4, Plan-Apple-B132 S9; bis 1.2.114 schalteten sie mit Auswaehlen um, die gemeldeten Probleme hatten einen eigenen Knopf):
+ * "Ansicht" mit "Meine Anfragen" und "Verwalten" (nur wer alle sehen darf), darunter "Gemeldete Probleme" (nur mit dem Recht dazu; ohne beides gibt
+ * es das Menue nicht), und "Anzeige" mit "Offen" und "Abgeschlossen" (der Knopf gefuellt bei "Abgeschlossen"). Darunter der Grund, wenn eine Aktion
+ * an einer Anfrage scheiterte. `ready`: Seerr verbunden und der Benutzer bekannt (vorher gibt es nichts zu waehlen).
  */
 @Composable
 private fun RequestsTvHeader(
     modifier: Modifier, ready: Boolean, both: Boolean, issues: Boolean, store: RequestsStore, error: String?, onIssues: () -> Unit,
 ) {
     val layout = LocalLayout.current
-    val scopeTitle = stringResource(if (store.all) R.string.requests_scope_all else R.string.requests_scope_mine)
+    val mine = stringResource(R.string.requests_scope_mine)
+    val manage = stringResource(R.string.requests_scope_manage)
+    val scopeTitle = if (store.all) manage else mine
     val filterTitle = store.filter.title
-    val closed = store.filter == SeerrRequests.Filter.CLOSED
+    val scopes = ready && both
     // Den Abstand zur Leiste bringt `modifier` mit (`TvGridPage`)
     Column(modifier) {
         TvPageHeader(stringResource(R.string.tab_requests), if (ready) "$scopeTitle · $filterTitle" else null) {
             if (ready || issues) TvHeaderButtons {
-                if (ready && both) {
-                    PlainIconButton(if (store.all) JcIcons.Users else JcIcons.PersonCircle, stringResource(R.string.requests_view), { store.all = !store.all },
-                        Modifier.semantics { stateDescription = scopeTitle })
+                if (scopes || issues) {
+                    MenuButton(if (store.all) JcIcons.Users else JcIcons.PersonCircle, stringResource(R.string.requests_view),
+                        Modifier.semantics { stateDescription = scopeTitle }) { close ->
+                        if (scopes) {
+                            MenuItem(mine, !store.all, JcIcons.User) { close(); store.all = false }
+                            MenuItem(manage, store.all, JcIcons.Users) { close(); store.all = true }
+                        }
+                        if (scopes && issues) AppMenuDivider()
+                        if (issues) AppMenuItem(stringResource(R.string.issues_title), { close(); onIssues() }, JcIcons.Warning)
+                    }
                 }
                 if (ready) {
-                    PlainIconButton(JcIcons.FilterCircle, stringResource(R.string.requests_show),
-                        { store.filter = if (closed) SeerrRequests.Filter.OPEN else SeerrRequests.Filter.CLOSED },
-                        Modifier.semantics { stateDescription = filterTitle }, selected = closed)
+                    MenuButton(JcIcons.FilterCircle, stringResource(R.string.requests_show), Modifier.semantics { stateDescription = filterTitle },
+                        active = store.filter == SeerrRequests.Filter.CLOSED) { close ->
+                        SeerrRequests.Filter.entries.forEach { f ->
+                            MenuItem(f.title, store.filter == f, if (f == SeerrRequests.Filter.OPEN) JcIcons.Clock else JcIcons.CheckCircle) { close(); store.filter = f }
+                        }
+                    }
                 }
-                if (issues) PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), onIssues)
             }
         }
         if (error != null) Text(error, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad))

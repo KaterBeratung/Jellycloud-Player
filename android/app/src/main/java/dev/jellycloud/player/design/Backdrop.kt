@@ -31,20 +31,24 @@ import androidx.compose.ui.unit.dp
 // darin nur als weicher Farbschein, Schrift darunter ist nicht mehr zu lesen. Android hat dafuer keine Schnittstelle des Systems. Ab Android 12
 // (RenderEffect) haelt die Seite ihr Bild deshalb fest (`backdropSource`, eine Aufzeichnung, kein zweites Zeichnen der Seite), und die Leiste
 // zeichnet den Ausschnitt darunter noch einmal, weichgezeichnet und auf ihre Form beschnitten (`backdropBlur`). Davor gibt es keinen
-// Weichzeichner: die Leiste bekommt dann eine dichtere Fuellung (`Backdrop.blurs`).
+// Weichzeichner: die Leiste bekommt dann eine dichtere Fuellung (`Backdrop.BLURS`, `barFill`).
 //
 // Nur fuer Elemente AUSSERHALB der aufgezeichneten Flaeche: ein Element darin wuerde sich selbst aufzeichnen.
 
-/** Das festgehaltene Bild der Seite; `blurs` sagt, ob es einen Weichzeichner gibt (ab Android 12). */
+/** Das festgehaltene Bild der Seite (ohne Weichzeichner keines: `layer` null). */
 @Stable
 class Backdrop internal constructor(internal val layer: GraphicsLayer?) {
-    val blurs: Boolean get() = layer != null
     internal var origin by mutableStateOf(Offset.Zero)
+
+    companion object {
+        /** Gibt es auf diesem Geraet den Weichzeichner (ab Android 12)? */
+        val BLURS: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    }
 }
 
 @Composable
 fun rememberBackdrop(): Backdrop {
-    val layer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) rememberGraphicsLayer() else null
+    val layer = if (Backdrop.BLURS) rememberGraphicsLayer() else null
     return remember(layer) { Backdrop(layer) }
 }
 

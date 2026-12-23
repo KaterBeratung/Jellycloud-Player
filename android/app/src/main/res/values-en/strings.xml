@@ -491,7 +491,7 @@
     <string name="requests_mine">Mine</string>
     <string name="requests_all">All</string>
     <string name="requests_scope_mine">My requests</string>
-    <string name="requests_scope_all">All requests</string>
+    <string name="requests_scope_manage">Manage</string>
     <string name="requests_view">View</string>
     <string name="requests_show">Show</string>
     <string name="requests_none_open">No open requests</string>

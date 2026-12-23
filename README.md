@@ -207,6 +207,17 @@ Bibliotheken einhalten.
 - **Quick Connect ist eine eigene Seite (seit 1.2.114, Windows):** öffnet man die Maske auf der Startseite, ist von der App darunter nichts mehr zu sehen. Bis 1.2.113 schien das Banner durch: die Maske
   blendet die App über `visibility` aus, und die aktive Folie setzte das für sich wieder auf sichtbar (`.hero-slide.active`, jetzt `inherit`). *Abbrechen* und Escape führen an dieselbe Stelle zurück,
   auch bei gerollter Startseite. Szenario `quick-connect.js`.
+- **Android TV: Kopfzeile unter Anfragen, Glasleiste, Anmeldung (seit 1.2.115, Apple Build 122 und 132):**
+  - **Anfragen (132.4):** die runden Knöpfe der Kopfzeile öffnen Menüs wie unter Filme und Serien. *Ansicht*: „Meine Anfragen“ und „Verwalten“ (nur mit dem Recht, alle Anfragen zu sehen), darunter
+    „Gemeldete Probleme“ (nur mit dem Recht dazu; ohne beides gibt es den Knopf nicht). *Anzeige*: „Offen“ und „Abgeschlossen“. Der Fokus beginnt auf der gewählten Zeile und steht nach der Wahl wieder auf
+    dem Knopf; „nach oben“ führt in die obere Leiste. Bis 1.2.114 schalteten die Knöpfe um, ohne zu zeigen, was es gibt, und die Probleme hatten einen dritten Knopf. Wird das Recht entzogen, während
+    „Verwalten“ gewählt ist, gelten wieder die eigenen Anfragen.
+  - **Glasleiste (132.11):** die Leiste der Knöpfe ist dasselbe Glas wie die obere Leiste (`tvBarGlass`); bis 1.2.114 war sie heller und ohne Schatten.
+  - **Anmeldung (132.7):** der Fokus steht im ersten Feld, das noch fehlt: ohne gemerkte Adresse im Server-Feld, nach dem Abmelden im Benutzernamen (bis 1.2.114 auch
+    dann im Server-Feld). Mit Startanimation setzt ihn die App erst, wenn sie gegangen ist (ein Feld mit Fokus öffnet die Tastatur).
+  - **„Erneut versuchen“ (122.3):** „nach unten“ aus der oberen Leiste erreicht den Knopf in der Mitte der Seite von jedem Reiter aus, unter Filme und Serien über die Knöpfe der Kopfzeile. Das ging schon
+    vorher; ein Test hält es jetzt fest.
+  - Tests `TvTest` (`anfragenKopfzeileMitMenues`, `anmeldungHatDenFokus`, `knopfInDerMitteVonJedemReiter`); nachgebildet in Robolectric, **nicht** auf einem Fernseher geprüft.
 - **Personen ohne Foto:** runde Scheibe in der Akzentfarbe mit Initialen (Klasse `noimg`).
 - **Design-Grundlagen wie in der Apple-App (seit 1.2.6, Paket P5):** Werte als Tokens am Anfang von `app.css` (und für den Player in `player.css`):
   - *Feste Farben:* Fehler und Gefahr `--danger-fg` #ff6b86, Punkt für Ungelesenes `--badge` #ff453a (für die Mitteilungen), **Schalter „an“ fest grün** `--switch-on`
