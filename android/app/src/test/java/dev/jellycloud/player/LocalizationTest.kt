@@ -16,7 +16,6 @@ import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.Libraries
 import dev.jellycloud.player.core.UiLanguage
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -165,8 +164,6 @@ class LocalizationTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        // Reihen wie vorgegeben: HomeTest blendet "Weiterschauen" fuer dieses Profil aus, und im vollen Lauf bleibt die Einstellung bis hierher
-        runBlocking { model().settings.update { it.copy(homeRowsByProfile = emptyMap()) } }
         waitText("Continue watching")
         Thread.sleep(1500)
         settle()

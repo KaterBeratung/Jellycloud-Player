@@ -16,8 +16,6 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -114,10 +112,6 @@ class DiscoverTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        // Die Einstellungen ueberleben im selben Prozess den vorigen Test (DataStore): "Nur Fehlende" aus
-        var job: kotlinx.coroutines.Job? = null
-        screen.runOnUiThread { job = model().viewModelScope.launch { model().settings.update { it.copy(discoverOnlyMissing = false) } } }
-        until("Einstellungen") { job?.isCompleted == true && !model().prefs.value.discoverOnlyMissing }
     }
     private fun connectSeerr() {
         runBlocking { model().seerr.connect(mock, "demo", "demo") }

@@ -224,7 +224,10 @@ module.exports = async (ctx) => {
   await key('ArrowDown');
   const g2 = await focusInfo();
   await shot('07-movies');
-  check('Mediathek: runter in das Raster und darin weiter, Karte im Bild', /card/.test(g2.cls) && g2.onScreen && g2.y >= f.y, JSON.stringify({ f, g2 }));
+  // Weiter unten heisst: spaeter im Raster. Die Hoehe im Bild taugt dafuer nicht, die Seite rollt der Karte nach
+  const place = (href) => ev(`[...document.querySelectorAll('#view .card')].findIndex((c) => c.getAttribute('href') === '${href}')`);
+  const rows = [await place(f.href), await place(g2.href)];
+  check('Mediathek: runter in das Raster und darin weiter, Karte im Bild', /card/.test(g2.cls) && g2.onScreen && rows[0] >= 0 && rows[1] > rows[0], JSON.stringify({ f, g2, rows }));
 
   // Suche: Reiter "Suche", der Fokus steht im Suchfeld; runter verlaesst es
   await ev(`location.hash = '#/search'`);

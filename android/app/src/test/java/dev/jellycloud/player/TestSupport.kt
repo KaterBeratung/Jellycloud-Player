@@ -7,13 +7,21 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.test.core.app.ApplicationProvider
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.AccountStore
+import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Sealer
+import dev.jellycloud.player.core.SettingsStore
 import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 /** Ersatz fuer den Android Keystore (in Robolectric nicht vorhanden): AES-GCM mit festem Schluessel. */
 class TestSealer : Sealer {
@@ -46,7 +54,7 @@ fun ComposeTestRule.waitForText(text: String, ms: Long = 20_000) {
     }
 }
 
-/** Das App-Modell der Tests: Profile in einer eigenen Datei mit `TestSealer`, kurze Abfragen bei Quick Connect. */
+/** Das App-Modell der Tests: Profile in einer eigenen Datei mit `TestSealer`, Einstellungen wie nach der Installation, kurze Abfragen bei Quick Connect. */
 fun useTestAccounts(dir: File) {
     AppModel.POLL_MS = 200
     AppModel.storeFactory = { AccountStore(File(dir, "accounts.bin"), TestSealer()) }
@@ -60,4 +68,9 @@ fun useTestAccounts(dir: File) {
     AppModel.updateApi = null
     // Ein Kurzbefehl am App-Symbol gehoert dem Prozess (Robolectric behaelt ihn zwischen Tests): keiner aus einem vorigen Test
     dev.jellycloud.player.app.QuickActionInbox.clear()
+    // Auch die Einstellungen gehoeren dem Prozess (DataStore): ohne das erbte ein Test ausgeblendete Reihen und Farben eines vorigen, und ob er
+    // bestand, hing an der Reihenfolge der Klassen
+    val scope = CoroutineScope(Job() + Dispatchers.Default)
+    runBlocking { SettingsStore(ApplicationProvider.getApplicationContext(), scope).update { AppPrefs() } }
+    scope.cancel()
 }
