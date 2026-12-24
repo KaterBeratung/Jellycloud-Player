@@ -3,14 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { Updater, UpdateError, normalizeSource, cleanSource, parseManifest, compareVersions, parseVersion } = require('../src/main/updater');
+const tempDir = require('./temp-dir');
 
 const sha = (buf) => crypto.createHash('sha512').update(buf).digest('hex');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jc-upd-'));
+const tmp = () => tempDir('jc-upd-');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const WIN = process.platform === 'win32';
 

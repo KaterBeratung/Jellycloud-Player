@@ -26,6 +26,11 @@ for ($i = 0; $i -lt 50 -and -not $up -and -not $mock.HasExited; $i++) {
 }
 if (-not $up) { "Testserver startet nicht auf Port $Port (belegt?), siehe $log.err"; if (-not $mock.HasExited) { Stop-Process -Id $mock.Id -Force }; exit 1 }
 
+# Eigener Temp-Ordner je Lauf: Conscrypt und Robolectric entpacken dort ihre DLLs und lassen sie unter Windows liegen (Dutzende MB je Lauf)
+$temp = Join-Path $env:TEMP "jc-android-test-$PID"
+New-Item -ItemType Directory -Force $temp | Out-Null
+$env:TEMP = $env:TMP = $temp
+
 $code = 0
 try {
     $tasks = @(':player:testDebugUnitTest', $(if ($Play) { ':app:testPlayUnitTest' } else { ':app:testDebugUnitTest' }))
@@ -45,6 +50,11 @@ try {
     }
 } finally {
     if (-not $mock.HasExited) { Stop-Process -Id $mock.Id -Force }
+    # Der Kotlin-Dienst beendet sich erst kurz nach Gradle und haelt so lange noch eine DLL
+    for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $temp); $i++) {
+        if ($i) { Start-Sleep -Milliseconds 250 }
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Zusammenfassung der Testergebnisse (JUnit-XML) und der Bildaufnahmen

@@ -5,11 +5,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { ConnectionLog, MAX_BYTES, FILE, PREVIOUS } = require('../src/main/connection-log');
+const tempDir = require('./temp-dir');
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jc-conn-'));
+const tmp = () => tempDir('jc-conn-');
 
 test('Verbindungsprotokoll: jede Zeile mit Zeitstempel, Zeilenumbrueche im Text werden zu Leerzeichen', () => {
   const dir = tmp();

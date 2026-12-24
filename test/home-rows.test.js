@@ -2,10 +2,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const HR = require('../src/shared/home-rows');
 const { ConfigStore, DEFAULT_SETTINGS } = require('../src/main/config');
+const tempDir = require('./temp-dir');
 
 test('Standardwerte der Startseite: Banner an, 6 Folien, Top 10 dieser Woche, nichts umgestellt oder ausgeblendet (keine Trend-Folien mehr, E8)', () => {
   assert.deepEqual(HR.DEFAULTS, { hero: true, heroSlides: 6, rankingWindow: 'week', order: [], hidden: [] });
@@ -105,7 +105,7 @@ test('moveRow: um einen Platz verschieben, am Rand bleibt es stehen, Unbekanntes
 });
 
 function store() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-home-'));
+  const dir = tempDir('jc-home-');
   return { dir, s: new ConfigStore(dir, null) };
 }
 

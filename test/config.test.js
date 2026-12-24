@@ -2,11 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { ConfigStore, DEFAULT_SETTINGS, deepMerge } = require('../src/main/config');
+const tempDir = require('./temp-dir');
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jc-cfg-'));
+const tmp = () => tempDir('jc-cfg-');
 const fakeSafe = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(`ENC(${s})`), decryptString: (b) => b.toString().slice(4, -1) };
 
 test('Neue Konfiguration: Standardwerte und Geraete-ID', () => {
