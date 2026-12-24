@@ -2,7 +2,8 @@
 // Umwandlung mit einer Aufloesung, die zur Datenrate passt, und dem Grund im Wiedergabe-Protokoll (logs\wiedergabe.log); passt das Bild unter das Ziel,
 // wird nichts Kleineres angefragt; ein zweiter Start fragt Heimnetz und Grenze nicht noch einmal ab; die Zeitmarken stehen im Protokoll. Sprengt nur der
 // Ton die Grenze (1.2.116), fragt die App mit weniger Ton, notfalls in Stereo (1.2.117), und das Bild kommt unveraendert: Adresse fuer mpv, Protokoll,
-// Tags, Detailseite. Was sie begrenzt, steht schon in der ersten Anfrage (1.2.120). Fortsetzen (1.2.119): im Strom des Umwandlers am Stueckanfang, bei Direct Play und beim Neuladen genau. Port 9311.
+// Tags, Detailseite. Was sie begrenzt, steht schon in der ersten Anfrage (1.2.120). Fortsetzen (1.2.119): im Strom des Umwandlers am Stueckanfang, bei Direct Play und beim Neuladen genau.
+// Stuecklaenge (1.2.121): 3 s bei kopiertem Bild aus MKV, laenger bei MP4, sonst die des Servers. Port 9311.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/playback-remote.js
 const fs = require('node:fs');
 const os = require('node:os');
@@ -129,6 +130,7 @@ module.exports = async (ctx) => {
   check('Nur der Ton sprengt die Grenze: die App fragt gleich mit weniger Ton und derselben Obergrenze, einmal', JSON.stringify(asked()) === '["VideoAudio AudioBitrate<=448000"]' && infos().every((l) => l.maxBitrate === 11_000_000 && l.profileMaxBitrate === 11_000_000), JSON.stringify(asked()));
   const url = opened();
   check('mpv oeffnet den Strom mit kopiertem Bild (10552 fuer das Bild, 448 fuer den Ton, zusammen genau die Grenze, keine kleinere Aufloesung)', url.VideoBitrate === '10552000' && url.AudioBitrate === '448000' && !url.MaxHeight, `Bild ${url.VideoBitrate}, Ton ${url.AudioBitrate}, MaxHeight ${url.MaxHeight ?? '-'}`);
+  check('...in Stuecken von 3 s (MKV: der Server kennt die Schluesselbilder)', url.SegmentLength === '3', url.SegmentLength);
   const kept = line('titel');
   check('Protokoll belegt es: Bild 10500 unter seinem Ziel 10552, Ton 448, Bild kopiert', kept?.bild === 10_500_000 && kept.zielBild === 10_552_000 && kept.zielTon === 448_000 && kept.bildKopiert === true && kept.kleiner?.audioBitrate === 448_000 && kept.methode === 'Transcode', JSON.stringify(kept));
   check('Player zeigt, was ankommt: Direct Stream, 4K, Dolby Vision, gewandelter Ton', JSON.stringify(tagTexts()) === JSON.stringify(['Direct Stream', '4K', 'Dolby Vision', 'AAC', '5.1', 'HEVC']), JSON.stringify(tagTexts()));
@@ -137,7 +139,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'PR-01-player-bild-kopiert.png'), player.overlay);
   await stop();
 
-  // ---------- Fortsetzen (1.2.119): Start am Anfang des Stuecks, statt bis zu 6 s Film zu laden, die niemand sieht ----------
+  // ---------- Fortsetzen (1.2.119): Start am Anfang des Stuecks, statt Film zu laden, den niemand sieht ----------
   /** Startstelle und Genauigkeit beim letzten Laden, dazu die Genauigkeit danach. */
   const started = () => {
     const all = sent().filter((l) => l.cmd === 'loadfile' || (l.cmd === 'set_property' && ['start', 'hr-seek'].includes(l.args[0])));
@@ -146,16 +148,21 @@ module.exports = async (ctx) => {
     return { start: last(all.slice(0, at), 'start'), seek: last(all.slice(0, at), 'hr-seek'), after: last(all, 'hr-seek') };
   };
   const rewind = player.getSettings().player.resumeRewindSec;
-  check('Fortsetzen bei 600 s, kopiertes Bild: am Stueckanfang ab 598 s (Ruecksprung 5 s, im Mittel), danach springt mpv wieder genau', rewind === 5 && (await play(film, 600)) && (await until(() => started().after === 'default', 3000)) && started().start === '598' && started().seek === 'no', JSON.stringify(started()));
+  check('Fortsetzen bei 600 s, kopiertes Bild: am Stueckanfang ab 596,5 s (Ruecksprung 5 s, im Mittel), danach springt mpv wieder genau', rewind === 5 && (await play(film, 600)) && (await until(() => started().after === 'default', 3000)) && started().start === '596.5' && started().seek === 'no', JSON.stringify(started()));
   player.quality = 8;
   await player._reload();
   await until(() => player.state.phase === 'playing' && player.state.method === 'Transcode');
-  check('Neuladen mitten im Film (Qualitaet): genau an der Stelle', started().seek === 'default' && Math.abs(Number(started().start) - 598) < 8, JSON.stringify(started()));
+  check('Neuladen mitten im Film (Qualitaet): genau an der Stelle', started().seek === 'default' && Math.abs(Number(started().start) - 596.5) < 8, JSON.stringify(started()));
   await stop();
   player.quality = 8;
-  check('Fortsetzen bei 600 s, neu kodiertes Bild (Stuecke von 3 s): ab 596,5 s', (await play(film, 600)) && started().start === '596.5' && started().seek === 'no', JSON.stringify(started()));
+  check('Fortsetzen bei 600 s, neu kodiertes Bild (Stuecke von 3 s, die Laenge des Servers): ab 596,5 s', (await play(film, 600)) && started().start === '596.5' && started().seek === 'no' && !opened().SegmentLength, JSON.stringify(started()));
   await stop();
   player.quality = undefined;
+  // MP4: der Server kennt die Schluesselbilder nicht, seine Liste stimmt nur ungefaehr (mit kurzen Stuecken wiederholte mpv den Schluss des Films)
+  film.MediaSources[0].Container = 'mov';
+  check('MP4 mit kopiertem Bild: Stuecke von mindestens 12 s, Fortsetzen mit dem ganzen Ruecksprung', (await play(film, 600)) && Number(opened().SegmentLength) >= 12 && line('titel')?.bildKopiert === true && started().start === '595' && started().seek === 'no', `Stuecke von ${opened().SegmentLength} s, ${JSON.stringify(started())}`);
+  await stop();
+  film.MediaSources[0].Container = 'mkv';
   await ctx.run('window.jc.setSettings({ player: { resumeRewindSec: 0 } })');
   check('Ohne Ruecksprung genau an der Stelle', (await play(film, 600)) && started().start === '600' && started().seek === 'default', JSON.stringify(started()));
   await stop();

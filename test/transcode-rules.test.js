@@ -15,6 +15,9 @@ const answered = (videoKbps, { targetKbps, reasons, fps = 23.976, more = '' }) =
   TranscodingUrl: `/videos/x/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&VideoBitrate=${targetKbps * 1000}&AudioBitrate=640000&TranscodeReasons=${reasons}${more}`
 });
 
+/** Eine Datei, deren Bild der Server kopiert, in diesem Behaelter (MP4 nennt Jellyfin `mov`). */
+const copied = (container) => ({ ...answered(10_930, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported,ContainerBitrateExceedsLimit' }), Container: container });
+
 test('Schwerer Ton erzwingt kein Neukodieren: das Bild passt unter das Ziel, der Server kopiert es, nichts Kleineres anfragen', () => {
   const source = answered(10_930, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported,ContainerBitrateExceedsLimit' });
   assert.equal(T.copiesVideo(source), true);
@@ -66,28 +69,44 @@ test('Weniger Ton hilft nur, wenn der Server das Bild sonst kopierte: nicht bei 
 });
 
 test('Fortsetzen im Strom des Umwandlers: am Stueckanfang, im Mittel so weit vor der Stelle wie eingestellt, nie danach', () => {
-  const converted = answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' }); // Stuecke von 3 s
-  const copied = answered(10_930, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported,ContainerBitrateExceedsLimit' }); // 6 s
-  assert.deepEqual([0, 1, 2, 5, 30].map((s) => T.resumeBack(s, converted)), [0, 0, 0.5, 3.5, 28.5]);
-  assert.deepEqual([0, 1, 3, 5, 30].map((s) => T.resumeBack(s, copied)), [0, 0, 0, 2, 27]);
-  for (const [source, piece] of [[converted, 3], [copied, 6]]) {
-    const starts = Array.from({ length: 60 }, (_, i) => 600 + i / 10).map((at) => at - Math.floor((at - T.resumeBack(5, source)) / piece) * piece);
-    assert.ok(starts.every((back) => back >= 0 && back <= 5 + piece / 2 + 1e-9), `${Math.min(...starts)} bis ${Math.max(...starts)} s vor der Stelle`);
-    assert.ok(Math.abs(starts.reduce((a, b) => a + b) / starts.length - 5) < 0.1);
+  const converted = answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' });
+  const back = (source, runtime) => [0, 1, 2, 5, 30].map((s) => T.resumeBack(s, source, runtime));
+  assert.deepEqual(back(converted, 7200), [0, 0, 0.5, 3.5, 28.5]); // Stuecke von 3 s
+  assert.deepEqual(back(copied('mkv'), 7200), [0, 0, 0.5, 3.5, 28.5]); // ebenso
+  assert.deepEqual(back(copied('mkv'), 30.016), [0, 0, 0, 3, 28], 'Stuecke von 4 s');
+  assert.deepEqual(back(copied('mov'), 7200), [0, 1, 2, 5, 30], 'MP4: das Stueck kann spaeter beginnen, als die Liste sagt');
+  const starts = Array.from({ length: 60 }, (_, i) => 600 + i / 10).map((at) => at - Math.floor((at - T.resumeBack(5, converted, 7200)) / 3) * 3);
+  assert.ok(starts.every((s) => s >= 0 && s <= 6.5 + 1e-9), `${Math.min(...starts)} bis ${Math.max(...starts)} s vor der Stelle`);
+  assert.ok(Math.abs(starts.reduce((x, y) => x + y) / starts.length - 5) < 0.1);
+});
+
+test('Stuecklaenge beim Neukodieren: die des Servers, ausser am Ende bliebe ein winziger Rest', () => {
+  const converted = answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' });
+  assert.equal(T.pieceLength(converted, 30.016), 4, 'bei 3 s und 6 s bliebe ein Rest von 16 ms');
+  for (const runtime of [30, 31.5, null, 0]) assert.equal(T.pieceLength(converted, runtime), null, `${runtime} s`);
+  assert.equal(T.pieceLength(answered(null, { targetKbps: 14_360, reasons: 'AudioCodecNotSupported' }), 7200), null, 'ob er das Bild kopiert, ist unbekannt');
+  assert.equal(T.pieceLength(null, 30.016), 4);
+});
+
+test('Stuecklaenge bei kopiertem Bild: MKV 3 s, sonst mindestens 12 s mit einem Rest, in dem sicher ein Schluesselbild liegt', () => {
+  for (const [runtime, length] of [[7200, 3], [901.52, 3], [null, 3], [7201.5, 3], [30.016, 4], [60.1, 3]]) assert.equal(T.pieceLength(copied('mkv'), runtime), length, `MKV, ${runtime} s`);
+  for (const [runtime, length] of [[7200, 12], [7199, 12], [901.52, 21], [5400.5, 14], [8, 12], [null, 12]]) assert.equal(T.pieceLength(copied('mov'), runtime), length, `MP4, ${runtime} s`);
+  for (let runtime = 25; runtime < 9000; runtime += 7.31) {
+    const length = T.pieceLength(copied('ts'), runtime);
+    const rest = runtime % length;
+    assert.ok(length >= 12 && length <= 24 && (rest < 0.001 || rest >= 8.5), `${runtime.toFixed(2)} s: Stuecke von ${length} s, Rest ${rest.toFixed(2)} s`);
   }
 });
 
-test('Kein winziger Rest am Ende: eine andere Stuecklaenge, nur wo noetig', () => {
+test('Die Stuecklaenge steht in der Adresse, eine Vorgabe des Servers bleibt', () => {
   const url = 'https://s/videos/1/master.m3u8?VideoCodec=h264';
-  assert.equal(T.avoidingTinyLastSegment(url, 30.016), `${url}&SegmentLength=4`, 'bei 3 s und 6 s bliebe ein Rest von 16 ms');
-  assert.equal(T.avoidingTinyLastSegment(url, 30), url);
-  assert.equal(T.avoidingTinyLastSegment(url, 31.5), url);
-  assert.equal(T.avoidingTinyLastSegment(`${url}&SegmentLength=6`, 30.016), `${url}&SegmentLength=6`, 'eine Vorgabe des Servers bleibt');
-  assert.equal(T.avoidingTinyLastSegment('https://s/videos/1/stream?static=true', 30.016), 'https://s/videos/1/stream?static=true');
-  assert.equal(T.avoidingTinyLastSegment(url, null), url);
-  assert.equal(T.avoidingTinyLastSegment('https://s/videos/1/master.m3u8', 30.016), 'https://s/videos/1/master.m3u8?SegmentLength=4');
+  assert.equal(T.withPieceLength(url, copied('mkv'), 7200), `${url}&SegmentLength=3`);
+  assert.equal(T.withPieceLength('https://s/videos/1/master.m3u8', copied('mov'), 7200), 'https://s/videos/1/master.m3u8?SegmentLength=12');
+  assert.equal(T.withPieceLength(`${url}#t=1`, copied('mkv'), 7200), `${url}&SegmentLength=3#t=1`);
+  assert.equal(T.withPieceLength(`${url}&SegmentLength=6`, copied('mkv'), 7200), `${url}&SegmentLength=6`);
+  assert.equal(T.withPieceLength(url, answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' }), 7200), url);
+  assert.equal(T.withPieceLength('https://s/videos/1/stream?static=true', copied('mkv'), 7200), 'https://s/videos/1/stream?static=true');
 });
-
 let c;
 test.before(async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

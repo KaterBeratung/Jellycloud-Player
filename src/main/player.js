@@ -353,7 +353,7 @@ class PlayerController extends EventEmitter {
     }
     mark('antwort');
     const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
-    if (res.isHls) res.url = TranscodeRules.avoidingTinyLastSegment(res.url, ticksToSeconds(item.RunTimeTicks));
+    if (res.isHls) res.url = TranscodeRules.withPieceLength(res.url, res.source, ticksToSeconds(item.RunTimeTicks));
     return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate, limits, audioChannels: limits?.audioChannels ?? outChannels, since, times };
   }
 
@@ -617,7 +617,7 @@ class PlayerController extends EventEmitter {
     // Mit Ruecksprung kommt es auf die Sekunde nicht an: im Strom des Umwandlers beginnt der Film am Anfang eines Stuecks, das erste Bild steht unterwegs so
     // Sekunden frueher. Neuladen (Spur, Qualitaet) und ein Start ohne Ruecksprung bleiben genau
     const atPiece = !!res.isHls && rewind > 0;
-    const startSec = Math.max(0, ticksToSeconds(startTicks) - (atPiece ? TranscodeRules.resumeBack(rewind, res.source) : rewind));
+    const startSec = Math.max(0, ticksToSeconds(startTicks) - (atPiece ? TranscodeRules.resumeBack(rewind, res.source, ticksToSeconds(item.RunTimeTicks)) : rewind));
     const media = describeMedia(res.source);
     const isEpisode = item.Type === 'Episode';
     const title = isEpisode ? item.SeriesName ?? item.Name : item.Name;

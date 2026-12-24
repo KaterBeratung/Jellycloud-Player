@@ -393,19 +393,38 @@ class PlaybackRulesTest {
         assertEquals(PlaybackRules.Kind.DIRECT_PLAY, PlaybackRules.outlook(direct).kind)
     }
 
-    // ---------- Stueckelaenge ----------
+    // ---------- Stuecklaenge, dieselben Faelle wie test/transcode-rules.test.js ----------
 
-    @Test fun keinWinzigerRestAmEnde() {
-        val url = "https://s/videos/1/master.m3u8?VideoCodec=h264"
-        // 30,016 s: bei 3 s und 6 s bliebe ein Rest von 16 ms
-        assertEquals("$url&SegmentLength=4", PlaybackRules.avoidingTinyLastSegment(url, 30.016))
-        assertEquals(url, PlaybackRules.avoidingTinyLastSegment(url, 30.0))
-        assertEquals(url, PlaybackRules.avoidingTinyLastSegment(url, 31.5))
-        assertEquals(url, PlaybackRules.avoidingTinyLastSegment("$url&SegmentLength=6", 30.016).removeSuffix("&SegmentLength=6"))
-        assertEquals("https://s/videos/1/stream?static=true", PlaybackRules.avoidingTinyLastSegment("https://s/videos/1/stream?static=true", 30.016))
-        assertEquals(url, PlaybackRules.avoidingTinyLastSegment(url, null))
+    /** Eine Datei, deren Bild der Server kopiert, in diesem Behaelter (MP4 nennt Jellyfin `mov`). */
+    private fun copied(container: String) = answered(10_930, targetKbps = 14_360, reasons = HEAVY_SOUND).copy(container = container)
+    private val converted get() = answered(62_960, targetKbps = 7_360, reasons = "ContainerBitrateExceedsLimit")
+
+    @Test fun stuecklaengeBeimNeukodieren() {
+        assertEquals(4, PlaybackRules.pieceLength(converted, 30.016)) // bei 3 s und 6 s bliebe ein Rest von 16 ms
+        for (runtime in listOf(30.0, 31.5, null, 0.0)) assertNull("$runtime s", PlaybackRules.pieceLength(converted, runtime))
+        assertNull(PlaybackRules.pieceLength(answered(null, targetKbps = 14_360, reasons = "AudioCodecNotSupported"), 7200.0)) // Kopie unbekannt
     }
 
+    @Test fun stuecklaengeBeiKopiertemBild() {
+        for ((runtime, length) in listOf(7200.0 to 3, 901.52 to 3, null to 3, 7201.5 to 3, 30.016 to 4, 60.1 to 3)) assertEquals("MKV, $runtime s", length, PlaybackRules.pieceLength(copied("mkv"), runtime))
+        for ((runtime, length) in listOf(7200.0 to 12, 7199.0 to 12, 901.52 to 21, 5400.5 to 14, 8.0 to 12, null to 12)) assertEquals("MP4, $runtime s", length, PlaybackRules.pieceLength(copied("mov"), runtime))
+        for (i in 0 until 1228) {
+            val runtime = 25 + i * 7.31
+            val length = PlaybackRules.pieceLength(copied("ts"), runtime)!!
+            val rest = runtime % length
+            assertTrue("$runtime s: Stuecke von $length s, Rest $rest s", length in 12..24 && (rest < 0.001 || rest >= 8.5))
+        }
+    }
+
+    @Test fun stuecklaengeStehtInDerAdresse() {
+        val url = "https://s/videos/1/master.m3u8?VideoCodec=h264"
+        assertEquals("$url&SegmentLength=3", PlaybackRules.withPieceLength(url, copied("mkv"), 7200.0))
+        assertEquals("https://s/videos/1/master.m3u8?SegmentLength=12", PlaybackRules.withPieceLength("https://s/videos/1/master.m3u8", copied("mov"), 7200.0))
+        assertEquals("$url&SegmentLength=3#t=1", PlaybackRules.withPieceLength("$url#t=1", copied("mkv"), 7200.0))
+        assertEquals("$url&SegmentLength=6", PlaybackRules.withPieceLength("$url&SegmentLength=6", copied("mkv"), 7200.0)) // eine Vorgabe des Servers bleibt
+        assertEquals(url, PlaybackRules.withPieceLength(url, converted, 7200.0))
+        assertEquals("https://s/videos/1/stream?static=true", PlaybackRules.withPieceLength("https://s/videos/1/stream?static=true", copied("mkv"), 7200.0))
+    }
     // ---------- Angaben fuer den Player ----------
 
     @Test fun ueberspringenNachDenEinstellungen() {

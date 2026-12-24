@@ -168,12 +168,12 @@ class PlaybackPlanTest {
     }
 
     /** Nur der Ton sprengt die Grenze (die Datei des Nutzers): Antworten des Servers der Reihe nach; dazu, was der Planer jeweils begrenzte. */
-    private fun heavySound(vararg answers: String, video: Int = 10_500_000, force: Boolean = false): Pair<PlaybackPlanner.Plan, List<String>> {
+    private fun heavySound(vararg answers: String, video: Int = 10_500_000, force: Boolean = false, container: String = "mkv"): Pair<PlaybackPlanner.Plan, List<String>> {
         val streams = """[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":1608,"RealFrameRate":24,"BitRate":$video,"VideoRangeType":"DOVIWithHDR10"},
             {"Index":1,"Type":"Audio","Codec":"truehd","Channels":8,"IsDefault":true}]"""
         item("""[{"Id":"source1","Bitrate":18512000,"SupportsDirectPlay":true,"MediaStreams":$streams}]""")
         answers.forEachIndexed { i, query ->
-            respond("""{"PlaySessionId":"p${i + 1}","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"MediaStreams":$streams,
+            respond("""{"PlaySessionId":"p${i + 1}","MediaSources":[{"Id":"source1","Container":"$container","SupportsDirectPlay":false,"MediaStreams":$streams,
                 "TranscodingUrl":"/videos/$id/master.m3u8?VideoCodec=hevc,h264&AudioCodec=aac&$query&TranscodeReasons=AudioCodecNotSupported,ContainerBitrateExceedsLimit"}]}""")
         }
         val p = runBlocking {
@@ -197,6 +197,9 @@ class PlaybackPlanTest {
         assertEquals(PlaybackRules.Limits(audioBitrate = 448_000, audioChannels = 6), p.limits)
         assertEquals("p1", p.resolved.playSessionId)
         assertTrue(p.resolved.url, p.resolved.url.contains("VideoBitrate=10552000&AudioBitrate=448000"))
+        // Stuecklaenge: 3 s bei kopiertem Bild aus MKV, laenger bei MP4
+        assertTrue(p.resolved.url, p.resolved.url.endsWith("&SegmentLength=3"))
+        assertTrue(heavySound("VideoBitrate=10552000&AudioBitrate=448000", container = "mov").first.resolved.url.endsWith("&SegmentLength=12"))
         assertEquals("Direct Stream · Tonformat", p.outlook.label)
         // Zu wenig Platz fuer Mehrkanal: Stereo
         val (narrow, stereo) = heavySound("VideoBitrate=10744000&AudioBitrate=256000", video = 10_700_000)
@@ -210,6 +213,7 @@ class PlaybackPlanTest {
         assertEquals(listOf("AudioBitrate<=448000, 6 Kanäle", "Height<=1440, 8 Kanäle"), asked)
         assertEquals(PlaybackRules.Limits(height = 1440), p.limits)
         assertEquals("p2", p.resolved.playSessionId)
+        assertFalse("neu kodiert: die Laenge des Servers", "SegmentLength" in p.resolved.url)
         assertEquals("Transcoding · Datenrate auf 11 Mbit/s", p.outlook.label)
         // Rueckfall nach einem Fehler: gleich die passende Aufloesung
         assertEquals(listOf("8 Kanäle", "Height<=1440, 8 Kanäle"), heavySound(same, "$same&MaxHeight=1440", force = true).second)

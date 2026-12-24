@@ -1,4 +1,4 @@
-/* Gemeinsames Modul: was die App anfragt, wenn der Server umwandeln muss (Apple: PlaybackPlanner.copiesVideo, fittingLimits, avoidingTinyLastSegment;
+/* Gemeinsames Modul: was die App anfragt, wenn der Server umwandeln muss (Apple: PlaybackPlanner.copiesVideo, fittingLimits;
    Android: PlaybackRules in core/Playback.kt, dieselben Testfaelle; dort zaehlen auch die Bedingungen der Decoder, das Profil fuer mpv stellt keine).
    Reine Regeln, gelesen aus den Angaben der Datei und der Antwort auf PlaybackInfo; angewandt beim Planen der Wiedergabe unter Windows (src/main/player.js _prepare).
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCTranscodeRules); braucht src/shared/media-tags.js. */
@@ -15,6 +15,11 @@
   const leastAudio = (channels) => (channels > 6 ? 512_000 : channels > 2 ? 384_000 : 192_000);
   /** Tonformate, die der Server in den Strom des Umwandlers (TS) uebernimmt; alles andere wird dort AAC. */
   const COPIED_AUDIO = ['aac', 'mp3', 'ac3', 'eac3'];
+  /** So weit liegen Schluesselbilder ueblicher Dateien hoechstens auseinander (Vorgabe von x264 und x265: 250 Bilder, bei 24 je Sekunde 10,4 s). */
+  const KEYFRAME_GAP = 10.5;
+  const LONG_PIECES = Array.from({ length: 13 }, (_, i) => 12 + i);
+  /** Liest der Server die Schluesselbilder vorab aus der Datei? Von sich aus nur bei MKV (encoding.xml, AllowOnDemandMetadataBasedKeyframeExtraction...). */
+  const knowsKeyframes = (source) => source?.Container === 'mkv';
   const videoOf = (source) => (source?.MediaStreams ?? []).find((s) => s.Type === 'Video') ?? null;
   const audioOf = (source, index) => (source?.MediaStreams ?? []).find((s) => s.Type === 'Audio' && s.Index === index) ?? MediaTags.defaultAudio(source);
 
@@ -139,14 +144,29 @@
   const shownMethod = (method, source) => (method === 'Transcode' && copiesVideo(source) ? 'DirectStream' : method);
 
   /**
-   * Jellyfin teilt die Laufzeit in Stuecke von 3 s (Neukodieren) bzw. 6 s (Umverpacken). Ist der Rest am Ende kuerzer als ein Bild, erzeugt ffmpeg das letzte
-   * Stueck nie, und der Server startet beim Nachfragen neu: dann eine Stuecklaenge ohne solchen Rest. runtimeSec: Laufzeit des Eintrags.
+   * Stuecklaenge in Sekunden, um die die App bittet (SegmentLength); null: die des Servers (3 s beim Neukodieren, 6 s beim Umverpacken). runtimeSec: Laufzeit.
+   * Beim Neukodieren setzt er an jede Grenze ein Schluesselbild. Nur ein Rest am Ende, der kuerzer ist als ein Bild, wird nie zu einem Stueck, und er finge beim
+   * Nachfragen neu an: dann eine Laenge ohne solchen Rest. Kopiert er das Bild, kann er nur an den Schluesselbildern schneiden, die da sind (seit 1.2.121,
+   * gemessen an Jellyfin 12.4):
+   * - MKV: er liest sie vorher aus der Datei, die Liste stimmt. 3 s statt 6 s: Starts und Spruenge muessen weniger laden, bevor das Bild steht.
+   * - Sonst (MP4) nennt die Liste gleich lange Stuecke, geschnitten wird spaeter. Liegen die Schluesselbilder weiter auseinander als ein Stueck lang ist, laufen
+   *   Liste und Inhalt davon (Sprung auf 5:00 landet bei 8:40), und Stuecke am Ende der Liste gibt es nicht: der Server faengt fuer sie weiter vorn neu an, und
+   *   der Film wiederholt seinen Schluss. Deshalb Stuecke und ein Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP).
    */
-  function avoidingTinyLastSegment(url, runtimeSec) {
-    if (!(runtimeSec > 0) || !/\.m3u8(?:[?#]|$)/i.test(url) || 'segmentlength' in MediaTags.streamQuery(url)) return url;
-    const tinyRest = (length) => runtimeSec % length > 0.0005 && runtimeSec % length < 0.25;
-    if (!tinyRest(3) && !tinyRest(6)) return url;
-    const length = [4, 5, 2].find((l) => !tinyRest(l));
+  function pieceLength(source, runtimeSec) {
+    const rest = (length) => (runtimeSec > 0 ? runtimeSec % length : 0);
+    const ends = (least) => (length) => rest(length) <= 0.0005 || rest(length) >= least;
+    const visible = ends(0.25);
+    if (!copiesVideo(source)) return visible(3) && visible(6) ? null : [4, 5, 2].find(visible) ?? null;
+    if (knowsKeyframes(source)) return [3, 4, 5, 2].find(visible) ?? 3;
+    if (runtimeSec <= LONG_PIECES[0]) return LONG_PIECES[0];
+    return LONG_PIECES.find(ends(KEYFRAME_GAP)) ?? LONG_PIECES.reduce((a, b) => (rest(b) > rest(a) ? b : a));
+  }
+
+  /** Die Adresse des Stroms mit dieser Stuecklaenge; eine, die der Server schon nennt, bleibt. */
+  function withPieceLength(url, source, runtimeSec) {
+    if (!/\.m3u8(?:[?#]|$)/i.test(url) || 'segmentlength' in MediaTags.streamQuery(url)) return url;
+    const length = pieceLength(source, runtimeSec);
     if (!length) return url;
     const hash = url.indexOf('#');
     const head = hash < 0 ? url : url.slice(0, hash);
@@ -154,11 +174,11 @@
   }
 
   /**
-   * Fortsetzen im Strom des Umwandlers: der Player beginnt am Anfang des Stuecks (3 s, bei kopiertem Bild 6), in dem die Startstelle liegt (mpv.js load,
-   * atPiece). Wie weit diese vor der gemerkten Stelle liegen muss, damit der Film im Mittel so weit davor beginnt, wie der Ruecksprung (rewind, Sekunden)
-   * sagt, und nie dahinter.
+   * Fortsetzen im Strom des Umwandlers: der Player beginnt am Anfang des Stuecks, in dem die Startstelle liegt (mpv.js load, atPiece). Wie weit diese vor der
+   * gemerkten Stelle liegen muss, damit der Film im Mittel so weit davor beginnt, wie der Ruecksprung (rewind, Sekunden) sagt, und nie dahinter. Kennt der
+   * Server die Schluesselbilder nicht, beginnt das Stueck womoeglich spaeter als genannt: dann der ganze Ruecksprung.
    */
-  const resumeBack = (rewind, source) => Math.max(0, rewind - (copiesVideo(source) ? 6 : 3) / 2);
-
-  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, foreseen, followUps, shownMethod, avoidingTinyLastSegment, resumeBack };
+  const resumeBack = (rewind, source, runtimeSec) =>
+    copiesVideo(source) && !knowsKeyframes(source) ? rewind : Math.max(0, rewind - (pieceLength(source, runtimeSec) ?? 3) / 2);
+  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, foreseen, followUps, shownMethod, pieceLength, withPieceLength, resumeBack };
 });

@@ -214,7 +214,7 @@ class MpvPlayer extends EventEmitter {
    * Laedt eine Datei. Startposition, Header und Spuren werden vorher als Optionen gesetzt,
    * damit sie fuer genau diese Datei gelten (funktioniert ab mpv 0.33).
    * atPiece: mit dem ersten Bild des HLS-Stuecks beginnen, in dem start liegt. Sonst laedt und dekodiert mpv vom Anfang des Stuecks bis genau zu dieser
-   * Stelle, bevor es etwas zeigt (bis zu 6 s Film: bei 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
+   * Stelle, bevor es etwas zeigt (bei 6 s Film mit 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
    * wieder genau.
    */
   async load({ url, headers = [], start = 0, atPiece = false, aid = null, sid = null, externalSubs = [], title = '' }) {

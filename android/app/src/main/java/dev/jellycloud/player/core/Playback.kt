@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 // Wiedergabe ohne Android. DeviceProfile: Port von src/shared/android-profile.js (mit dessen Testfaellen). PlaybackRules: Adresse und Untertitel aus
 // PlaybackInfo (resolvePlayback in mobile/host-capacitor.js, Token nie in der Adresse), wie der Server liefert und warum (PlaybackPlan.outlook der
 // Apple-App), was die App beim Umwandeln kleiner anfragt (foreseen, followUps, wie src/shared/transcode-rules.js: weniger Ton, wenn das Bild dafuer
-// unveraendert kommt, sonst eine kleinere Aufloesung) und Stueckelaenge ohne winzigen Rest (avoidingTinyLastSegment), Regeln fuer Ueberspringen aus
+// unveraendert kommt, sonst eine kleinere Aufloesung) und Stuecklaenge des Stroms (pieceLength), Regeln fuer Ueberspringen aus
 // src/shared/player-rules.js. PlaybackPlanner: der Plan fuer den Player wie plan() in mobile/host-capacitor.js, mit der Obergrenze aus
 // `Bitrate.planBitrate`.
 
@@ -399,20 +399,42 @@ object PlaybackRules {
         return if (delivers(asked, source)) list else list + null
     }
 
+    /** So weit liegen Schluesselbilder ueblicher Dateien hoechstens auseinander (Vorgabe von x264 und x265: 250 Bilder, bei 24 je Sekunde 10,4 s). */
+    private const val KEYFRAME_GAP = 10.5
+    private val LONG_PIECES = 12..24
+    /** Liest der Server die Schluesselbilder vorab aus der Datei? Von sich aus nur bei MKV (encoding.xml, AllowOnDemandMetadataBasedKeyframeExtraction...). */
+    private val MediaSource.knowsKeyframes: Boolean get() = container == "mkv"
+
     /**
-     * Jellyfin teilt die Laufzeit in Stuecke von 3 s (Neukodieren) bzw. 6 s (Umverpacken); ist der Rest kuerzer als ein Bild, erzeugt ffmpeg das
-     * letzte Stueck nie, und der Server startet beim Nachfragen neu. Dann eine Stueckelaenge ohne solchen Rest.
+     * Stuecklaenge in Sekunden, um die die App bittet (SegmentLength); null: die des Servers (3 s beim Neukodieren, 6 s beim Umverpacken). runtime: Laufzeit (s).
+     * Beim Neukodieren setzt er an jede Grenze ein Schluesselbild. Nur ein Rest am Ende, der kuerzer ist als ein Bild, wird nie zu einem Stueck, und er finge beim
+     * Nachfragen neu an: dann eine Laenge ohne solchen Rest. Kopiert er das Bild, kann er nur an den Schluesselbildern schneiden, die da sind (seit 1.2.121,
+     * gemessen an Jellyfin 12.4):
+     * - MKV: er liest sie vorher aus der Datei, die Liste stimmt. 3 s statt 6 s: Starts und Spruenge muessen weniger laden, bevor das Bild steht.
+     * - Sonst (MP4) nennt die Liste gleich lange Stuecke, geschnitten wird spaeter. Liegen die Schluesselbilder weiter auseinander als ein Stueck lang ist, laufen
+     *   Liste und Inhalt davon, und Media3 glaubt der Liste: Zeit, Untertitel und gemerkte Stelle passen nach einem Sprung nicht zum Bild. Deshalb Stuecke und ein
+     *   Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP); daneben liegt der Player dann hoechstens um diesen Abstand.
      */
-    fun avoidingTinyLastSegment(url: String, runtime: Double?): String {
-        if (runtime == null || runtime <= 0 || !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true) || "segmentlength" in query(url)) return url
-        fun tinyRest(length: Double): Boolean { val rest = runtime % length; return rest > 0.0005 && rest < 0.25 }
-        if (!tinyRest(3.0) && !tinyRest(6.0)) return url
-        val length = listOf(4, 5, 2).firstOrNull { !tinyRest(it.toDouble()) } ?: return url
+    fun pieceLength(source: MediaSource, runtime: Double?): Int? {
+        fun rest(length: Int) = if (runtime != null && runtime > 0) runtime % length else 0.0
+        fun ends(length: Int, least: Double) = rest(length).let { it <= 0.0005 || it >= least }
+        fun visible(length: Int) = ends(length, 0.25)
+        return when {
+            !copiesVideo(source) -> if (visible(3) && visible(6)) null else listOf(4, 5, 2).firstOrNull(::visible)
+            source.knowsKeyframes -> listOf(3, 4, 5, 2).firstOrNull(::visible) ?: 3
+            runtime != null && runtime <= LONG_PIECES.first -> LONG_PIECES.first
+            else -> LONG_PIECES.firstOrNull { ends(it, KEYFRAME_GAP) } ?: LONG_PIECES.maxBy(::rest)
+        }
+    }
+
+    /** Die Adresse des Stroms mit dieser Stuecklaenge; eine, die der Server schon nennt, bleibt. */
+    fun withPieceLength(url: String, source: MediaSource, runtime: Double?): String {
+        if (!url.substringBefore('#').substringBefore('?').endsWith(".m3u8", ignoreCase = true) || "segmentlength" in query(url)) return url
+        val length = pieceLength(source, runtime) ?: return url
         val hash = url.indexOf('#')
         val (head, tail) = if (hash < 0) url to "" else url.substring(0, hash) to url.substring(hash)
         return head + (if ('?' in head) "&" else "?") + "SegmentLength=$length" + tail
     }
-
     enum class Kind(val method: String, val title: String) {
         DIRECT_PLAY("DirectPlay", "Direct Play"), DIRECT_STREAM("DirectStream", "Direct Stream"), TRANSCODE("Transcode", "Transcoding")
     }
@@ -701,7 +723,7 @@ object PlaybackPlanner {
             break
         }
         val resolved = PlaybackRules.resolve(info, client.baseUrl, item.id, chosen.id, client.deviceId, forceTranscode).let {
-            if (it.hls) it.copy(url = PlaybackRules.avoidingTinyLastSegment(it.url, item.runtimeSeconds)) else it
+            if (it.hls) it.copy(url = PlaybackRules.withPieceLength(it.url, it.source, item.runtimeSeconds)) else it
         }
         val streams = resolved.source.streams
         val audio = streams.firstOrNull { it.isAudio && it.index == (audioIndex ?: resolved.source.defaultAudioStreamIndex) }
