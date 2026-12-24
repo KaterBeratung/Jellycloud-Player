@@ -412,10 +412,11 @@ object PlaybackRules {
      * gemessen an Jellyfin 12.4):
      * - MKV: er liest sie vorher aus der Datei, die Liste stimmt. 3 s statt 6 s: Starts und Spruenge muessen weniger laden, bevor das Bild steht.
      * - Sonst (MP4) nennt die Liste gleich lange Stuecke, geschnitten wird spaeter. Liegen die Schluesselbilder weiter auseinander als ein Stueck lang ist, laufen
-     *   Liste und Inhalt davon, und Media3 glaubt der Liste: Zeit, Untertitel und gemerkte Stelle passen nach einem Sprung nicht zum Bild. Deshalb Stuecke und ein
-     *   Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP); daneben liegt der Player dann hoechstens um diesen Abstand.
+     *   Liste und Inhalt davon. Deshalb Stuecke und ein Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP). Der Player laedt vom Anfang des
+     *   Stuecks bis zur Stelle (`loosePieces`): von diesen Laengen die, bei der die Startstelle (start, Sekunden) nah am Anfang eines Stuecks liegt und das Stueck
+     *   auch fuer die Spruenge danach kurz ist.
      */
-    fun pieceLength(source: MediaSource, runtime: Double?): Int? {
+    fun pieceLength(source: MediaSource, runtime: Double?, start: Double = 0.0): Int? {
         fun rest(length: Int) = if (runtime != null && runtime > 0) runtime % length else 0.0
         fun ends(length: Int, least: Double) = rest(length).let { it <= 0.0005 || it >= least }
         fun visible(length: Int) = ends(length, 0.25)
@@ -423,18 +424,29 @@ object PlaybackRules {
             !copiesVideo(source) -> if (visible(3) && visible(6)) null else listOf(4, 5, 2).firstOrNull(::visible)
             source.knowsKeyframes -> listOf(3, 4, 5, 2).firstOrNull(::visible) ?: 3
             runtime != null && runtime <= LONG_PIECES.first -> LONG_PIECES.first
-            else -> LONG_PIECES.firstOrNull { ends(it, KEYFRAME_GAP) } ?: LONG_PIECES.maxBy(::rest)
+            else -> LONG_PIECES.filter { ends(it, KEYFRAME_GAP) }.minByOrNull { start % it + it / 2.0 } ?: LONG_PIECES.maxBy(::rest)
         }
     }
 
     /** Die Adresse des Stroms mit dieser Stuecklaenge; eine, die der Server schon nennt, bleibt. */
-    fun withPieceLength(url: String, source: MediaSource, runtime: Double?): String {
+    fun withPieceLength(url: String, source: MediaSource, runtime: Double?, start: Double = 0.0): String {
         if (!url.substringBefore('#').substringBefore('?').endsWith(".m3u8", ignoreCase = true) || "segmentlength" in query(url)) return url
-        val length = pieceLength(source, runtime) ?: return url
+        val length = pieceLength(source, runtime, start) ?: return url
         val hash = url.indexOf('#')
         val (head, tail) = if (hash < 0) url to "" else url.substring(0, hash) to url.substring(hash)
         return head + (if ('?' in head) "&" else "?") + "SegmentLength=$length" + tail
     }
+
+    /** Aufnahmen und Scheiben: die Zeit in der Datei beginnt nicht bei 0, der Strom nennt sie so. */
+    private val OWN_CLOCK = setOf("ts", "mpegts", "m2ts", "mts", "mpeg", "mpg", "vob", "wtv")
+
+    /**
+     * Nennt die Liste dieses Stroms die Anfaenge der Stuecke nur ungefaehr (kopiertes Bild, und der Server kennt die Schluesselbilder nicht)? Dann nimmt der
+     * Player die Zeit aus dem Strom statt aus der Liste und laedt noetigenfalls ein Stueck frueher (FilmTimeHls, seit 1.2.124). Bei OWN_CLOCK bleibt es bei der
+     * Liste.
+     */
+    fun loosePieces(source: MediaSource): Boolean = copiesVideo(source) && !source.knowsKeyframes && source.container?.lowercase() !in OWN_CLOCK
+
     enum class Kind(val method: String, val title: String) {
         DIRECT_PLAY("DirectPlay", "Direct Play"), DIRECT_STREAM("DirectStream", "Direct Stream"), TRANSCODE("Transcode", "Transcoding")
     }
@@ -722,15 +734,15 @@ object PlaybackPlanner {
             limits = next
             break
         }
+        val startMs = maxOf(0L, request.startMs ?: if (request.resume) (item.userData?.playbackPositionTicks ?: 0L) / 10_000 else 0L)
         val resolved = PlaybackRules.resolve(info, client.baseUrl, item.id, chosen.id, client.deviceId, forceTranscode).let {
-            if (it.hls) it.copy(url = PlaybackRules.withPieceLength(it.url, it.source, item.runtimeSeconds)) else it
+            if (it.hls) it.copy(url = PlaybackRules.withPieceLength(it.url, it.source, item.runtimeSeconds, startMs / 1000.0)) else it
         }
         val streams = resolved.source.streams
         val audio = streams.firstOrNull { it.isAudio && it.index == (audioIndex ?: resolved.source.defaultAudioStreamIndex) }
         val subtitle = if (subtitleIndex >= 0) streams.firstOrNull { it.isSubtitle && it.index == subtitleIndex } else null
         // Im Strom des Servers (HLS) stehen keine Untertitel: einer, der nicht als eigene Datei kommt, steht im Bild
         val outlook = PlaybackRules.outlook(resolved, subtitleBurnedIn = subtitle != null && resolved.external.none { it.index == subtitle.index })
-        val startMs = request.startMs ?: if (request.resume) (item.userData?.playbackPositionTicks ?: 0L) / 10_000 else 0L
         val home = net?.home ?: false
         log(
             "Plan: ${if (net == null) "Netz unbekannt" else if (home) "Heimnetz" else "extern"}, Datei ${(chosen.bitrate ?: 0) / 1000} kbit/s, Wahl $wish Mbit/s" +
@@ -739,7 +751,7 @@ object PlaybackPlanner {
                 (limits?.let { ", ${it.label}" } ?: "") +
                 ", ${outlook.label}" + (if (forceTranscode) ", Rückfall" else ""),
         )
-        Plan(item, resolved, outlook, audio, subtitle, maxOf(0L, startMs), bitrate, home, forceTranscode, allow, limits, wish)
+        Plan(item, resolved, outlook, audio, subtitle, startMs, bitrate, home, forceTranscode, allow, limits, wish)
     }
 
     /** Abschnitte des Servers (Intro, Abspann, Rueckblick, Vorschau); welche wirken, entscheiden im Player die Einstellungen. */

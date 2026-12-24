@@ -137,6 +137,8 @@ dependencies {
     testImplementation libs.kotlinx.coroutines.test
     testImplementation libs.json
     testImplementation libs.okhttp.mockwebserver
+    testImplementation libs.media3.exoplayer
+    testImplementation libs.media3.exoplayer.hls
     testImplementation libs.robolectric
     testImplementation platform(libs.compose.bom)
     testImplementation libs.compose.ui.test.junit4

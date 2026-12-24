@@ -150,23 +150,27 @@
    * gemessen an Jellyfin 12.4):
    * - MKV: er liest sie vorher aus der Datei, die Liste stimmt. 3 s statt 6 s: Starts und Spruenge muessen weniger laden, bevor das Bild steht.
    * - Sonst (MP4) nennt die Liste gleich lange Stuecke, geschnitten wird spaeter. Liegen die Schluesselbilder weiter auseinander als ein Stueck lang ist, laufen
-   *   Liste und Inhalt davon (Sprung auf 5:00 landet bei 8:40), und Stuecke am Ende der Liste gibt es nicht: der Server faengt fuer sie weiter vorn neu an, und
-   *   der Film wiederholt seinen Schluss. Deshalb Stuecke und ein Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP).
+   *   Liste und Inhalt davon (Sprung auf 5:00 landete bei 8:40), und Stuecke am Ende der Liste gibt es nicht: der Server faengt fuer sie weiter vorn neu an, und
+   *   der Film wiederholt seinen Schluss. Deshalb Stuecke und ein Rest am Ende, in denen sicher ein Schluesselbild liegt (KEYFRAME_GAP). Der Player laedt vom
+   *   Anfang des Stuecks bis zur Stelle (loosePieces): von diesen Laengen die, bei der die Startstelle (startSec) nah am Anfang eines Stuecks liegt und das
+   *   Stueck auch fuer die Spruenge danach kurz ist.
    */
-  function pieceLength(source, runtimeSec) {
+  function pieceLength(source, runtimeSec, startSec = 0) {
     const rest = (length) => (runtimeSec > 0 ? runtimeSec % length : 0);
     const ends = (least) => (length) => rest(length) <= 0.0005 || rest(length) >= least;
     const visible = ends(0.25);
     if (!copiesVideo(source)) return visible(3) && visible(6) ? null : [4, 5, 2].find(visible) ?? null;
     if (knowsKeyframes(source)) return [3, 4, 5, 2].find(visible) ?? 3;
     if (runtimeSec <= LONG_PIECES[0]) return LONG_PIECES[0];
-    return LONG_PIECES.find(ends(KEYFRAME_GAP)) ?? LONG_PIECES.reduce((a, b) => (rest(b) > rest(a) ? b : a));
+    const least = (lengths, cost) => lengths.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+    const sound = LONG_PIECES.filter(ends(KEYFRAME_GAP));
+    return sound.length ? least(sound, (l) => (startSec % l) + l / 2) : least(LONG_PIECES, (l) => -rest(l));
   }
 
   /** Die Adresse des Stroms mit dieser Stuecklaenge; eine, die der Server schon nennt, bleibt. */
-  function withPieceLength(url, source, runtimeSec) {
+  function withPieceLength(url, source, runtimeSec, startSec) {
     if (!/\.m3u8(?:[?#]|$)/i.test(url) || 'segmentlength' in MediaTags.streamQuery(url)) return url;
-    const length = pieceLength(source, runtimeSec);
+    const length = pieceLength(source, runtimeSec, startSec);
     if (!length) return url;
     const hash = url.indexOf('#');
     const head = hash < 0 ? url : url.slice(0, hash);
@@ -174,11 +178,17 @@
   }
 
   /**
-   * Fortsetzen im Strom des Umwandlers: der Player beginnt am Anfang des Stuecks, in dem die Startstelle liegt (mpv.js load, atPiece). Wie weit diese vor der
-   * gemerkten Stelle liegen muss, damit der Film im Mittel so weit davor beginnt, wie der Ruecksprung (rewind, Sekunden) sagt, und nie dahinter. Kennt der
-   * Server die Schluesselbilder nicht, beginnt das Stueck womoeglich spaeter als genannt: dann der ganze Ruecksprung.
+   * Laenge der Stuecke dieses Stroms (url wie aus withPieceLength), wenn die Liste ihre Anfaenge nur ungefaehr nennt, sonst 0: kopiertes Bild, und der Server
+   * kennt die Schluesselbilder nicht. Dann beginnt ein Stueck bis zu einen Abstand der Schluesselbilder vor oder hinter der genannten Stelle; der Player muss
+   * nachsehen, wo der Film wirklich steht (seit 1.2.124; mpv.js seek).
    */
-  const resumeBack = (rewind, source, runtimeSec) =>
-    copiesVideo(source) && !knowsKeyframes(source) ? rewind : Math.max(0, rewind - (pieceLength(source, runtimeSec) ?? 3) / 2);
-  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, foreseen, followUps, shownMethod, pieceLength, withPieceLength, resumeBack };
+  const loosePieces = (url, source) => (copiesVideo(source) && !knowsKeyframes(source) ? Number(MediaTags.streamQuery(url).segmentlength) || 0 : 0);
+
+  /**
+   * Fortsetzen im Strom des Umwandlers: der Player beginnt am Anfang des Stuecks, in dem die Startstelle liegt (mpv.js load, atPiece). Wie weit diese vor der
+   * gemerkten Stelle liegen muss, damit der Film im Mittel so weit davor beginnt, wie der Ruecksprung (rewind, Sekunden) sagt, und nie dahinter. Nicht bei
+   * loosePieces: dort laege der Anfang bis zu eine Stuecklaenge und einen Abstand der Schluesselbilder davor, der Film beginnt dann genau.
+   */
+  const resumeBack = (rewind, source, runtimeSec) => Math.max(0, rewind - (pieceLength(source, runtimeSec) ?? 3) / 2);
+  return { targets, copiesVideo, fittingAudio, fittingLimits, alternatives, delivers, foreseen, followUps, shownMethod, pieceLength, withPieceLength, loosePieces, resumeBack };
 });

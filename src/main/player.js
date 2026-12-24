@@ -353,8 +353,10 @@ class PlayerController extends EventEmitter {
     }
     mark('antwort');
     const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
-    if (res.isHls) res.url = TranscodeRules.withPieceLength(res.url, res.source, ticksToSeconds(item.RunTimeTicks));
-    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, noRewind, forced: forceTranscode, bitrate, limits, audioChannels: limits?.audioChannels ?? outChannels, since, times };
+    // Ruecksprung beim Fortsetzen (Einstellung), nicht beim Neuladen an derselben Stelle
+    const rewind = startTicks > 0 && !noRewind ? ps.resumeRewindSec ?? 0 : 0;
+    if (res.isHls) res.url = TranscodeRules.withPieceLength(res.url, res.source, ticksToSeconds(item.RunTimeTicks), Math.max(0, ticksToSeconds(startTicks) - rewind));
+    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, rewind, forced: forceTranscode, bitrate, limits, audioChannels: limits?.audioChannels ?? outChannels, since, times };
   }
 
   async _openMpv(sid) {
@@ -592,7 +594,7 @@ class PlayerController extends EventEmitter {
     if (!mpv) throw new Cancelled();
     const client = this.getClient();
     const ps = this.getSettings().player;
-    const { item, startTicks, res } = prepared;
+    const { item, startTicks, res, rewind } = prepared;
     const streams = res.source.MediaStreams ?? [];
     // Spuren: ausdruecklich gewaehlte zuerst, sonst nach den Sprach-Einstellungen (gleiche Logik wie die Detailseite), sonst Server-Vorgabe.
     const picked = pickStreams(res.source, ps, this.getUi?.().language?.slice(0, 2), this.audio?.outChannels);
@@ -613,10 +615,11 @@ class PlayerController extends EventEmitter {
     const limitBps = plan.serverLimit ?? 0;
     const serverLimit = limitBps > 0 ? { mbps: +(limitBps / 1e6).toFixed(1), exceeded: res.isTranscode && Number(res.source.Bitrate) > limitBps } : null;
 
-    const rewind = startTicks > 0 && !prepared.noRewind ? ps.resumeRewindSec ?? 0 : 0;
     // Mit Ruecksprung kommt es auf die Sekunde nicht an: im Strom des Umwandlers beginnt der Film am Anfang eines Stuecks, das erste Bild steht unterwegs so
-    // Sekunden frueher. Neuladen (Spur, Qualitaet) und ein Start ohne Ruecksprung bleiben genau
-    const atPiece = !!res.isHls && rewind > 0;
+    // Sekunden frueher. Neuladen (Spur, Qualitaet) und ein Start ohne Ruecksprung bleiben genau, ebenso ein Strom, dessen Stuecke nicht dort beginnen, wo
+    // die Liste sie nennt (loosePieces, MP4)
+    const loosePieces = res.isHls ? TranscodeRules.loosePieces(res.url, res.source) : 0;
+    const atPiece = !!res.isHls && rewind > 0 && !loosePieces;
     const startSec = Math.max(0, ticksToSeconds(startTicks) - (atPiece ? TranscodeRules.resumeBack(rewind, res.source, ticksToSeconds(item.RunTimeTicks)) : rewind));
     const media = describeMedia(res.source);
     const isEpisode = item.Type === 'Episode';
@@ -734,6 +737,7 @@ class PlayerController extends EventEmitter {
       headers: client.mpvHeaders(),
       start: startSec,
       atPiece,
+      loosePieces,
       aid,
       sid: sid2,
       externalSubs,
@@ -1111,7 +1115,7 @@ class PlayerController extends EventEmitter {
     if (!c || !c.started || this.stopping) return;
     const r = this.skip.tick(this._skipContext(pos));
     if (r.skip) {
-      this.mpv?.command('seek', r.skip.to, 'absolute').catch(() => {});
+      this.mpv?.seek(r.skip.to).catch(() => {});
       this._push({ skipNotice: { type: r.skip.type, at: Date.now() } });
     }
     this._applyCountdown(r.countdown);
@@ -1462,7 +1466,7 @@ class PlayerController extends EventEmitter {
         if (cmd.to !== undefined) {
           clearTimeout(this._seekTimer);
           this._seekAcc = 0;
-          m.command('seek', num(cmd.to, 0, 1e7), 'absolute').catch(fail);
+          m.seek(num(cmd.to, 0, 1e7)).catch(fail);
         } else if (transcode) {
           // Jeder Sprung startet beim Server eine neue Codierung: schnelle Tastendruecke zu einem Sprung zusammenfassen.
           this._seekAcc = (this._seekAcc ?? 0) + num(cmd.by, -36000, 36000);
@@ -1470,10 +1474,10 @@ class PlayerController extends EventEmitter {
           this._seekTimer = setTimeout(() => {
             const by = this._seekAcc;
             this._seekAcc = 0;
-            if (by) this.mpv?.command('seek', by, 'relative').catch(fail);
+            if (by) this.mpv?.seekBy(by).catch(fail);
           }, 300);
         } else {
-          m.command('seek', num(cmd.by, -36000, 36000), 'relative').catch(fail);
+          m.seekBy(num(cmd.by, -36000, 36000)).catch(fail);
         }
         break;
       case 'volume':
@@ -1549,7 +1553,7 @@ class PlayerController extends EventEmitter {
         const r = this.skip.skipPressed(this._skipContext());
         if (r?.next) this._applyCountdown(this.skip.countdownFinished());
         else if (r?.to !== undefined) {
-          m.command('seek', r.to, 'absolute').catch(fail);
+          m.seek(r.to).catch(fail);
           this._push({ skip: null });
         }
         break;

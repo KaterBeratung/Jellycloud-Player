@@ -47,6 +47,12 @@ const STATS = [
   'file-format'
 ];
 const STATS_ID_BASE = 1000;
+// Sprung in einem Strom, dessen Liste die Anfaenge der Stuecke nur ungefaehr nennt (seek): so weit darf das Bild hinter der Stelle liegen, so oft holt mpv es
+// ein Stueck frueher. Wo das geladene Stueck beginnt, fragt die App zuerst ohne Pause (auf einer schnellen Leitung folgt das Bild sofort), dann in Abstaenden.
+const SEEK_LATE_SEC = 0.5;
+const SEEK_RETRIES = 2;
+const SEEK_EAGER_MS = 400;
+const SEEK_POLL_MS = 10;
 
 /**
  * Steuert eine mpv-Instanz ueber die JSON-IPC-Schnittstelle (Named Pipe).
@@ -74,6 +80,10 @@ class MpvPlayer extends EventEmitter {
     this.exited = false;
     this.closing = false;
     this.statsOn = false;
+    this.loosePieces = 0;
+    this._jump = null;
+    this._watch = null;
+    this.on('seek', () => this._watchLanding());
   }
 
   /** Schaltet die haeufig wechselnden Statistik-Eigenschaften (Technik-Info) ein oder aus. */
@@ -216,20 +226,69 @@ class MpvPlayer extends EventEmitter {
    * atPiece: mit dem ersten Bild des HLS-Stuecks beginnen, in dem start liegt. Sonst laedt und dekodiert mpv vom Anfang des Stuecks bis genau zu dieser
    * Stelle, bevor es etwas zeigt (bei 6 s Film mit 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
    * wieder genau.
+   * loosePieces: Laenge der Stuecke (Sekunden), wenn ihre Anfaenge in der Liste nur ungefaehr stimmen (transcode-rules.js), sonst 0; siehe seek.
    */
-  async load({ url, headers = [], start = 0, atPiece = false, aid = null, sid = null, externalSubs = [], title = '' }) {
+  async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
     this._pendingExternalSubs = externalSubs;
+    this.loosePieces = loosePieces;
+    this._jump = this._watch = null;
     await Promise.all([
       this.setProperty('http-header-fields', headers),
       this.setProperty('start', start > 0 ? String(start) : 'none'),
       this.setProperty('hr-seek', atPiece ? 'no' : 'default'),
+      this.setProperty('hr-seek-demuxer-offset', 0),
       this.setProperty('aid', aid ?? 'auto'),
       this.setProperty('sid', sid ?? 'no'),
       this.setProperty('force-media-title', title || ''),
       this.command('loadfile', url, 'replace')
     ]);
     if (atPiece) this.once('playback-restart', () => this.setProperty('hr-seek', 'default').catch(() => {}));
+  }
+
+  /**
+   * Springt genau zu dieser Stelle (Sekunden). Bei loosePieces beginnt das Stueck, das die Liste dafuer nennt, womoeglich erst hinter ihr; mpv zeigte den Film
+   * dann von dort an. Wo es beginnt, weiss mpv mit den ersten Daten, lange vor dem ersten Bild: _watchLanding laesst es dann gleich ein Stueck frueher
+   * laden (hr-seek-demuxer-offset) und ungesehen bis zur Stelle dekodieren.
+   */
+  async seek(to) {
+    if (this.loosePieces) {
+      this._jump = { to, back: 0 };
+      this._watch = null;
+      this.setProperty('hr-seek-demuxer-offset', 0).catch(() => {});
+    }
+    return this.command('seek', to, 'absolute');
+  }
+
+  /** Springt um so viele Sekunden. mpv landet dabei am naechsten Schluesselbild; bei loosePieces laege das bis zu zehn Sekunden daneben: dann genau. */
+  async seekBy(by) {
+    if (!this.loosePieces) return this.command('seek', by, 'relative');
+    const at = await this.getProperty('time-pos'); // waehrend eines Sprungs schon dessen Ziel
+    return this.seek(Math.max(0, at + by));
+  }
+
+  /** mpv hat einen Sprung begonnen: beginnt, was es dafuer laedt, hinter der Stelle? Dann noch einmal, ein Stueck frueher. Ein neuer Sprung loest ihn ab. */
+  async _watchLanding() {
+    const jump = this._jump;
+    const watch = (this._watch = {});
+    const ask = (name) => this.getProperty(name).catch(() => null);
+    const since = Date.now();
+    while (jump && this._watch === watch && !this.exited) {
+      const [cache, seeking, shown] = await Promise.all(['demuxer-cache-state', 'seeking', 'time-pos'].map(ask));
+      if (this._watch !== watch) return;
+      // Steht das Bild, gilt seine Stelle. Vorher nennt time-pos das Ziel, und es zaehlt der Anfang des Geladenen; was schon im Puffer lag, passt immer
+      const buffered = cache?.['seekable-ranges']?.some((r) => r.start <= jump.to && jump.to <= r.end);
+      const begins = !seeking || buffered ? shown : Math.abs(shown - jump.to) < 0.001 ? cache?.['reader-pts'] : null;
+      if (typeof begins !== 'number') {
+        if (Date.now() - since > SEEK_EAGER_MS) await new Promise((r) => setTimeout(r, SEEK_POLL_MS));
+        continue;
+      }
+      this._watch = null;
+      if (begins <= jump.to + SEEK_LATE_SEC || jump.back === SEEK_RETRIES) return;
+      jump.back += 1;
+      this.setProperty('hr-seek-demuxer-offset', jump.back * this.loosePieces).catch(() => {});
+      this.setProperty('time-pos', jump.to).catch(() => {}); // anders als der Befehl "seek" wartet das nicht auf das Bild des laufenden Sprungs
+    }
   }
 
   /** Nach `file-loaded` aufrufen: haengt externe Untertitel an und waehlt ggf. einen aus. */

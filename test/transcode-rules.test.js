@@ -74,7 +74,6 @@ test('Fortsetzen im Strom des Umwandlers: am Stueckanfang, im Mittel so weit vor
   assert.deepEqual(back(converted, 7200), [0, 0, 0.5, 3.5, 28.5]); // Stuecke von 3 s
   assert.deepEqual(back(copied('mkv'), 7200), [0, 0, 0.5, 3.5, 28.5]); // ebenso
   assert.deepEqual(back(copied('mkv'), 30.016), [0, 0, 0, 3, 28], 'Stuecke von 4 s');
-  assert.deepEqual(back(copied('mov'), 7200), [0, 1, 2, 5, 30], 'MP4: das Stueck kann spaeter beginnen, als die Liste sagt');
   const starts = Array.from({ length: 60 }, (_, i) => 600 + i / 10).map((at) => at - Math.floor((at - T.resumeBack(5, converted, 7200)) / 3) * 3);
   assert.ok(starts.every((s) => s >= 0 && s <= 6.5 + 1e-9), `${Math.min(...starts)} bis ${Math.max(...starts)} s vor der Stelle`);
   assert.ok(Math.abs(starts.reduce((x, y) => x + y) / starts.length - 5) < 0.1);
@@ -91,6 +90,9 @@ test('Stuecklaenge beim Neukodieren: die des Servers, ausser am Ende bliebe ein 
 test('Stuecklaenge bei kopiertem Bild: MKV 3 s, sonst mindestens 12 s mit einem Rest, in dem sicher ein Schluesselbild liegt', () => {
   for (const [runtime, length] of [[7200, 3], [901.52, 3], [null, 3], [7201.5, 3], [30.016, 4], [60.1, 3]]) assert.equal(T.pieceLength(copied('mkv'), runtime), length, `MKV, ${runtime} s`);
   for (const [runtime, length] of [[7200, 12], [7199, 12], [901.52, 21], [5400.5, 14], [8, 12], [null, 12]]) assert.equal(T.pieceLength(copied('mov'), runtime), length, `MP4, ${runtime} s`);
+  // Von mehreren passenden Laengen die, bei der bis zur Startstelle am wenigsten zu laden ist: bei 901,52 s gehen 21, 22 und 24 s
+  for (const [start, length] of [[0, 21], [395, 24], [441, 21], [440, 22], [480, 24]]) assert.equal(T.pieceLength(copied('mov'), 901.52, start), length, `ab ${start} s`);
+  assert.equal(T.pieceLength(copied('mkv'), 901.52, 395), 3, 'MKV: gleich, wo es beginnt');
   for (let runtime = 25; runtime < 9000; runtime += 7.31) {
     const length = T.pieceLength(copied('ts'), runtime);
     const rest = runtime % length;
@@ -107,6 +109,16 @@ test('Die Stuecklaenge steht in der Adresse, eine Vorgabe des Servers bleibt', (
   assert.equal(T.withPieceLength(url, answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' }), 7200), url);
   assert.equal(T.withPieceLength('https://s/videos/1/stream?static=true', copied('mkv'), 7200), 'https://s/videos/1/stream?static=true');
 });
+
+test('Ungefaehre Stuecke: nur ein kopiertes Bild, dessen Schluesselbilder der Server nicht kennt; ihre Laenge steht in der Adresse', () => {
+  const pieces = (source, url = 'https://s/videos/1/master.m3u8?VideoCodec=h264') => T.loosePieces(T.withPieceLength(url, source, 7200), source);
+  assert.equal(pieces(copied('mov')), 12);
+  assert.equal(pieces(copied('ts'), 'https://s/videos/1/master.m3u8?segmentLength=6'), 6, 'die Vorgabe des Servers');
+  assert.equal(pieces(copied('mkv')), 0, 'MKV: die Liste stimmt');
+  assert.equal(pieces({ ...answered(62_960, { targetKbps: 7_360, reasons: 'ContainerBitrateExceedsLimit' }), Container: 'mov' }), 0, 'neu kodiert: die Liste stimmt');
+  assert.equal(T.loosePieces('https://s/videos/1/master.m3u8', copied('mov')), 0, 'Laenge unbekannt: mpv springt wie sonst');
+});
+
 let c;
 test.before(async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

@@ -327,6 +327,7 @@ object PlaybackHost : PlayerHost {
         putString("url", r.url)
         putString("method", plan.method)
         putBoolean("hls", r.hls)
+        putBoolean("loosePieces", r.hls && PlaybackRules.loosePieces(r.source))
         putString("playSessionId", r.playSessionId.orEmpty())
         putString("mediaSourceId", r.mediaSourceId)
         putLong("durationMs", (item.runTimeTicks ?: r.source.runTimeTicks ?: 0L) / 10_000)

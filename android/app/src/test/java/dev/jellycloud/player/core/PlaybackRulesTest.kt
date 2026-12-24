@@ -408,6 +408,9 @@ class PlaybackRulesTest {
     @Test fun stuecklaengeBeiKopiertemBild() {
         for ((runtime, length) in listOf(7200.0 to 3, 901.52 to 3, null to 3, 7201.5 to 3, 30.016 to 4, 60.1 to 3)) assertEquals("MKV, $runtime s", length, PlaybackRules.pieceLength(copied("mkv"), runtime))
         for ((runtime, length) in listOf(7200.0 to 12, 7199.0 to 12, 901.52 to 21, 5400.5 to 14, 8.0 to 12, null to 12)) assertEquals("MP4, $runtime s", length, PlaybackRules.pieceLength(copied("mov"), runtime))
+        // Von mehreren passenden Laengen die, bei der bis zur Startstelle am wenigsten zu laden ist: bei 901,52 s gehen 21, 22 und 24 s
+        for ((start, length) in listOf(0.0 to 21, 395.0 to 24, 441.0 to 21, 440.0 to 22, 480.0 to 24)) assertEquals("ab $start s", length, PlaybackRules.pieceLength(copied("mov"), 901.52, start))
+        assertEquals("MKV: gleich, wo es beginnt", 3, PlaybackRules.pieceLength(copied("mkv"), 901.52, 395.0))
         for (i in 0 until 1228) {
             val runtime = 25 + i * 7.31
             val length = PlaybackRules.pieceLength(copied("ts"), runtime)!!
@@ -424,6 +427,15 @@ class PlaybackRulesTest {
         assertEquals("$url&SegmentLength=6", PlaybackRules.withPieceLength("$url&SegmentLength=6", copied("mkv"), 7200.0)) // eine Vorgabe des Servers bleibt
         assertEquals(url, PlaybackRules.withPieceLength(url, converted, 7200.0))
         assertEquals("https://s/videos/1/stream?static=true", PlaybackRules.withPieceLength("https://s/videos/1/stream?static=true", copied("mkv"), 7200.0))
+    }
+
+    /** Nur dann nimmt der Player die Zeit aus dem Strom statt aus der Liste (FilmTimeHls). */
+    @Test fun ungefaehreStuecke() {
+        assertTrue(PlaybackRules.loosePieces(copied("mov")))
+        assertTrue(PlaybackRules.loosePieces(copied("avi")))
+        assertFalse("MKV: die Liste stimmt", PlaybackRules.loosePieces(copied("mkv")))
+        assertFalse("neu kodiert: die Liste stimmt", PlaybackRules.loosePieces(converted.copy(container = "mov")))
+        for (own in listOf("ts", "m2ts", "MPEG")) assertFalse("$own: eigene Uhr", PlaybackRules.loosePieces(copied(own)))
     }
     // ---------- Angaben fuer den Player ----------
 

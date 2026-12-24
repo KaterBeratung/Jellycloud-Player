@@ -160,7 +160,7 @@ module.exports = async (ctx) => {
   player.quality = undefined;
   // MP4: der Server kennt die Schluesselbilder nicht, seine Liste stimmt nur ungefaehr (mit kurzen Stuecken wiederholte mpv den Schluss des Films)
   film.MediaSources[0].Container = 'mov';
-  check('MP4 mit kopiertem Bild: Stuecke von mindestens 12 s, Fortsetzen mit dem ganzen Ruecksprung', (await play(film, 600)) && Number(opened().SegmentLength) >= 12 && line('titel')?.bildKopiert === true && started().start === '595' && started().seek === 'no', `Stuecke von ${opened().SegmentLength} s, ${JSON.stringify(started())}`);
+  check('MP4 mit kopiertem Bild: Stuecke von mindestens 12 s, Fortsetzen genau 5 s vor der Stelle (die Liste nennt den Stueckanfang nur ungefaehr)', (await play(film, 600)) && Number(opened().SegmentLength) >= 12 && line('titel')?.bildKopiert === true && started().start === '595' && started().seek === 'default', `Stuecke von ${opened().SegmentLength} s, ${JSON.stringify(started())}`);
   await stop();
   film.MediaSources[0].Container = 'mkv';
   await ctx.run('window.jc.setSettings({ player: { resumeRewindSec: 0 } })');

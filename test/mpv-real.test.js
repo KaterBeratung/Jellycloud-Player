@@ -209,6 +209,61 @@ test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, d
   assert.equal(await load({ start: 10 }), 10, 'und das naechste Laden auch');
 });
 
+test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder Sprung trotzdem genau', opts, async (t) => {
+  // Wie der Server bei MP4: gleich lange Stuecke in der Liste, geschnitten wird erst am naechsten Schluesselbild (alle 5 s): 0, 10, 15, 20, 25, 30, 40, 45 ...
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
+  const made = spawnSync(EXE, ['--no-config', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=60', `--o=${path.join(dir, 'cut.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', '--ovcopts=g=120', '--msg-level=all=error'], { encoding: 'utf8', timeout: 30000 });
+  const pieces = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).length;
+  assert.ok(pieces >= 8, `Stuecke: ${pieces} ${made.stdout}${made.stderr}`);
+  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n${Array.from({ length: pieces }, (_, i) => `#EXTINF:6.0,\ncut${i}.ts\n`).join('')}#EXT-X-ENDLIST\n`;
+  const asked = []; // Stuecke, zu denen gesprungen wurde
+  const server = http.createServer((q, res) => {
+    if (q.url === '/main.m3u8') return res.setHeader('content-type', 'application/vnd.apple.mpegurl').end(list);
+    const piece = Number(q.url.match(/cut(\d+)/)?.[1]);
+    if (piece > 5) asked.push(piece);
+    const file = fs.readFileSync(path.join(dir, path.basename(q.url)));
+    // Eine Leitung wie unterwegs; in der Mitte kommt der Film nur langsam nach: so liegt die Stelle des Sprungs nicht schon im Puffer
+    const chunk = piece > 0 && piece < 6 ? 4096 : 49152;
+    let sent = 0;
+    const line = setInterval(() => (sent < file.length ? res.write(file.subarray(sent, (sent += chunk))) : res.end()), 15);
+    res.on('close', () => clearInterval(line));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const url = `http://127.0.0.1:${server.address().port}/main.m3u8`;
+  /** Laedt den Strom neu (leerer Puffer), springt und liefert, wo mpv nach jedem ersten Bild steht. */
+  const landings = async (loosePieces, jump) => {
+    const m = await startReal(t, { hwdec: 'no' });
+    await m.setProperty('pause', true);
+    const pictures = [];
+    m.on('playback-restart', () => pictures.push(m.getProperty('time-pos').then((s) => Math.round(s * 10) / 10)));
+    const until = async (done) => {
+      for (let i = 0; i < 250 && !done(); i++) await wait(20);
+      await wait(300);
+    };
+    await m.load({ url, loosePieces });
+    await until(() => pictures.length);
+    pictures.length = 0;
+    asked.length = 0;
+    await jump(m);
+    await until(() => pictures.length);
+    const seen = await Promise.all(pictures);
+    await m.quit();
+    return seen;
+  };
+  assert.deepEqual(await landings(0, (m) => m.seek(43)), [45], 'ohne die Angabe zeigt mpv das naechste Schluesselbild');
+  assert.deepEqual(await landings(6, (m) => m.seek(43)), [43], 'das spaete Bild ist nie zu sehen');
+  assert.deepEqual(asked.slice(0, 2), [7, 6], 'dafuer laedt es ein Stueck frueher');
+  assert.deepEqual(await landings(6, (m) => m.seek(47)), [47]);
+  assert.deepEqual(asked[0], 7, 'beginnt das Stueck vor der Stelle, bleibt es bei einem Sprung');
+  assert.deepEqual(await landings(6, (m) => m.seekBy(43)), [43], 'vor und zurueck ebenso');
+  assert.deepEqual(await landings(6, (m) => (m.seek(31), m.seek(43))), [43], 'ein neuer Sprung loest den laufenden ab');
+});
+
 test('echtes mpv: Kanalmodus und Bitstream lassen sich zur Laufzeit umstellen (Rueckfall-Kommandos)', sampleOpts, async (t) => {
   const m = await startReal(t, {});
   const loaded = new Promise((res) => m.once('file-loaded', res));

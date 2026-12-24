@@ -113,6 +113,10 @@ public class PlayerActivity extends AppCompatActivity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExoPlayer player;
+    /** Quelle des Films: Token im Header, siehe setup. */
+    private DefaultHttpDataSource.Factory http;
+    /** Nur bei einem Strom, dessen Liste die Anfaenge der Stuecke ungefaehr nennt (Plan "loosePieces"), sonst null. */
+    private FilmTimeHls filmTime;
     private PlayerView playerView;
     private FrameLayout root;
     /** Alles ueber dem schwarzen Grund (Bild, Steuerung, Einblendungen): haengt beim Herunterwischen am Finger. */
@@ -292,7 +296,7 @@ public class PlayerActivity extends AppCompatActivity {
         // Quelle: Token im Header (nie in der Adresse), Weiterleitungen auch zwischen http und https
         Map<String, String> headers = new HashMap<>();
         if (!auth.isEmpty()) headers.put("Authorization", auth);
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+        http = new DefaultHttpDataSource.Factory()
             .setUserAgent("Jellycloud-Android")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
@@ -377,7 +381,12 @@ public class PlayerActivity extends AppCompatActivity {
             .setMediaMetadata(new MediaMetadata.Builder().setTitle(title).setArtist(subtitle).build());
         if (b.getBoolean("hls", false) || url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8);
         item.setSubtitleConfigurations(subtitleConfigurations(b.getString("subtitles")));
-        player.setMediaItem(item.build(), startMs);
+        filmTime = b.getBoolean("loosePieces", false) ? new FilmTimeHls(http) : null;
+        if (filmTime == null) player.setMediaItem(item.build(), startMs);
+        else {
+            filmTime.seek(startMs, startMs);
+            player.setMediaSource(filmTime.source(item.build()), startMs);
+        }
 
         // Spurwahl je Eintrag: alles neu setzen, was der vorige Eintrag gesetzt hat
         String audioLang = b.getString("audioLang", "");
@@ -519,7 +528,7 @@ public class PlayerActivity extends AppCompatActivity {
         double t = player.getCurrentPosition() / 1000.0;
         SkipRules.Result r = skip.tick(t, durationSec(), segments, prefs, next != null, !player.getPlayWhenReady(), ended);
         if (r.skip != null) {
-            player.seekTo(Math.round(r.skip.end * 1000));
+            jump(Math.round(r.skip.end * 1000));
             showNotice(texts.skipped(r.skip.type));
         }
         if ("start".equals(r.countdown)) showCountdown(r.countdownSeconds, true);
@@ -557,7 +566,7 @@ public class PlayerActivity extends AppCompatActivity {
             skip.dropCountdown();
             playNext();
         } else if (to >= 0) {
-            player.seekTo(Math.round(to * 1000));
+            jump(Math.round(to * 1000));
             hideSkip();
         }
     }
@@ -1136,14 +1145,19 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ---------- Steuerkanal ----------
 
-    /** Befehl ueber den Steuerkanal (auf dem Hauptfaden). */
     /** Springen (Knoepfe ±10 s, Doppeltippen, Zeitleiste des Systems): innerhalb der Laenge, nicht beim Laden. */
     private void seekTo(long positionMs) {
         if (player == null || loading || finishing) return;
         long dur = player.getDuration();
         long to = Math.max(0L, positionMs);
         if (dur != C.TIME_UNSET && dur > 0) to = Math.min(to, dur);
-        player.seekTo(to);
+        jump(to);
+    }
+
+    /** Jeder Sprung des Players geht hier durch: die Quelle muss die Stelle kennen, bevor sie ihr Stueck laedt. */
+    private void jump(long positionMs) {
+        if (filmTime != null) filmTime.seek(positionMs, player.getCurrentPosition());
+        player.seekTo(positionMs);
     }
 
     private void seekBy(long deltaMs) {
@@ -1154,7 +1168,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void togglePlay() {
         if (player == null || loading || finishing) return;
         if (player.getPlaybackState() == Player.STATE_ENDED) {
-            player.seekTo(0L);
+            jump(0L);
             player.play();
         } else if (player.getPlayWhenReady()) player.pause();
         else player.play();
@@ -1282,7 +1296,7 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onSeekTo(long positionMs) {
-                if (player != null && !loading && !finishing) player.seekTo(Math.max(0L, positionMs));
+                if (player != null && !loading && !finishing) jump(Math.max(0L, positionMs));
             }
 
             @Override
