@@ -92,14 +92,16 @@ function setRowsEnabled(rows, on) {
   }
 }
 
+/** Auswahlknopf mit Menue. options: [{ value, label, sub }] oder eine Funktion (Wert) => Liste, wenn die Liste von der Wahl abhaengt. */
 function menuSelect(options, value, onChange) {
-  const label = () => options.find((o) => o.value === value)?.label ?? String(value);
+  const list = () => (typeof options === 'function' ? options(value) : options);
+  const label = () => list().find((o) => o.value === value)?.label ?? String(value);
   const text = h('span', null, label());
   const b = h('button', { class: 'btn glass sm select', type: 'button' }, text, icon('chevron-down', 14));
   b.addEventListener('click', () =>
     openMenu(
       b,
-      options.map((o) => ({ id: o.value, label: o.label, sub: o.sub, selected: o.value === value })),
+      list().map((o) => ({ id: o.value, label: o.label, sub: o.sub, selected: o.value === value })),
       {
         align: 'right',
         onPick: (e) => {
@@ -936,8 +938,10 @@ export function settingsView({ section, query: q }) {
 
   // ---------- Netzwerk & Qualitaet ----------
   function networkPanel() {
-    // Stufen wie die Apple-App (Plan P21, E7): Automatisch, 40, 20, 10, 5, 2 Mbit/s; ein frueher gewaehlter anderer Wert bleibt waehlbar
-    const bitrate = window.JCBitrate.settingChoices(pl().maxBitrateMbps).map((v) => ({ value: v, label: v === 0 ? t('set.qualityAuto') : `${v} Mbit/s` }));
+    // Dieselben Stufen und Namen wie im Qualitaetsmenue des Players; ein gespeicherter anderer Wert steht dabei, solange er gewaehlt ist
+    const stepName = (name) => (name === '4k' ? '4K' : name === '1080high' ? t('set.quality1080high') : `${name}p`);
+    const bitrateLabel = ({ mbps, name }) => (name === 'auto' ? t('set.qualityAuto') : name === 'setting' ? `${mbps} Mbit/s` : `${stepName(name)} · ${mbps} Mbit/s`);
+    const bitrate = (mbps) => window.JCBitrate.settingChoices(mbps).map((c) => ({ value: c.mbps, label: bitrateLabel(c) }));
     const buffers = [64, 128, 256, 512, 1024].map((v) => ({ value: v, label: v >= 1024 ? '1 GB' : `${v} MB` }));
 
     // Grenze des Servers: gilt nur ueber das Internet; im Heimnetz liest die App sie nicht (src/shared/jellyfin.js getStreamingLimits)

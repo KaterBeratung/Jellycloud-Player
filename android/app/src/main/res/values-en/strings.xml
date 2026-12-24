@@ -284,7 +284,6 @@
     <string name="percent">%1$d%%</string>
     <string name="quality">Quality</string>
     <string name="bitrate_limit">Bitrate limit</string>
-    <string name="bitrate_at_most">Up to %1$d Mbit/s</string>
     <string name="bitrate_note">Automatic: no limit on the home network; away from home, up to the limit your server sets for streaming over the internet. If it sets none, there’s no limit away from home either. A fixed step lowers the data rate further and never goes above the server’s limit.</string>
     <string name="autoplay_next">Autoplay next episode</string>
     <string name="other_devices">Other devices</string>

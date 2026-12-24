@@ -185,10 +185,24 @@ class BitrateAddressTest {
         assertEquals(listOf("auto:0", "setting:10", "4k:40", "1080high:20", "1080:8", "720:4", "480:2"), names(q = 10))
         assertEquals(listOf("auto:0", "setting:10", "1080:8", "720:4", "480:2"), names(q = 10, limit = 15 * MBIT))
         assertEquals(listOf("auto:0", "1080:8", "720:4", "480:2"), names(q = 40, limit = 15 * MBIT))
-        assertEquals(listOf(0, 40, 20, 10, 5, 2), Bitrate.settingChoices(0))
-        assertEquals(listOf(0, 40, 20, 10, 5, 2), Bitrate.settingChoices(20))
-        assertEquals(listOf(0, 80, 40, 20, 10, 5, 2), Bitrate.settingChoices(80))
-        assertEquals(listOf(0, 40, 20, 10, 8, 5, 2), Bitrate.settingChoices(8))
+    }
+
+    /** Die Einstellung hat dieselben Stufen und Namen wie der Player; ein gespeicherter anderer Wert steht dabei, solange er gewaehlt ist. */
+    @Test fun stufenDerEinstellung() {
+        fun names(saved: Int) = Bitrate.settingChoices(saved).map { "${it.name}:${it.mbps}" }
+        val steps = Bitrate.qualityChoices().map { "${it.name}:${it.mbps}" }
+        assertEquals(listOf("auto:0", "4k:40", "1080high:20", "1080:8", "720:4", "480:2"), names(0))
+        assertEquals("eine Liste fuer Player und Einstellung", steps, names(0))
+        Bitrate.STEPS.forEach { assertEquals("${it.mbps} ist eine Stufe, keine eigene Zeile", steps, names(it.mbps)) }
+        assertEquals("gespeicherte 10 aus frueheren Versionen", listOf("auto:0", "4k:40", "1080high:20", "setting:10", "1080:8", "720:4", "480:2"), names(10))
+        assertEquals(listOf("auto:0", "4k:40", "1080high:20", "1080:8", "setting:5", "720:4", "480:2"), names(5))
+        assertEquals(listOf("auto:0", "setting:80", "4k:40", "1080high:20", "1080:8", "720:4", "480:2"), names(80))
+        assertEquals("eine gespeicherte 10 gilt weiter", 10 * MBIT, Bitrate.planBitrate(10.0, network = Bitrate.Network(home = true)).ceiling)
+        assertEquals(10, Bitrate.effectiveQuality(10, 15 * MBIT))
+        assertEquals(
+            listOf(0 to "Automatisch", 40 to "4K · 40 Mbit/s", 20 to "1080p hoch · 20 Mbit/s", 10 to "10 Mbit/s", 8 to "1080p · 8 Mbit/s", 4 to "720p · 4 Mbit/s", 2 to "480p · 2 Mbit/s"),
+            PlaybackRules.qualitySettings(10),
+        )
     }
 
     @Test fun tokenAusDerAdresse() {

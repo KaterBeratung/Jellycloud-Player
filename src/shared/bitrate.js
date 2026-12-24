@@ -22,10 +22,8 @@
   /** Ergebnis der Heimnetz-Pruefung: zehn Minuten oder bis sich das Netz des Geraets aendert. */
   const HOME_TTL_MS = 10 * 60 * 1000;
 
-  /** Stufen der Einstellung "Bitratengrenze" in Mbit/s (wie die Apple-App, Einstellungen > Player > Qualitaet); 0 = Automatisch. */
-  const SETTING_STEPS = [0, 40, 20, 10, 5, 2];
-  /** Stufen im Qualitaetsmenue des Players (wie PlayerModel.qualityChoices der Apple-App); die Namen uebersetzt der Player. */
-  const PLAYER_STEPS = [
+  /** Die festen Stufen, eine Liste fuer das Qualitaetsmenue des Players und die Einstellung "Bitratengrenze" (wie die Apple-App); die Namen uebersetzt die Oberflaeche. */
+  const STEPS = [
     { mbps: 40, name: '4k' },
     { mbps: 20, name: '1080high' },
     { mbps: 8, name: '1080' },
@@ -220,22 +218,25 @@
     const limit = Math.round(positive(serverLimit));
     const out = [
       { mbps: 0, name: 'auto', detailMbps: limit > 0 ? Math.round(limit / (MBIT / 10)) / 10 : null },
-      ...PLAYER_STEPS.filter((s) => !exceedsLimit(s.mbps, limit)).map((s) => ({ mbps: s.mbps, name: s.name, detailMbps: s.mbps }))
+      ...STEPS.filter((s) => !exceedsLimit(s.mbps, limit)).map((s) => ({ mbps: s.mbps, name: s.name, detailMbps: s.mbps }))
     ];
     const q = effectiveQuality(settingMbps, limit);
     if (!out.some((c) => c.mbps === q)) out.splice(1, 0, { mbps: q, name: 'setting', detailMbps: q });
     return out;
   }
 
-  /** Stufen der Einstellung; ein frueher gewaehlter Wert ausserhalb der Liste (80, 12, 8 ...) bleibt waehlbar, absteigend einsortiert. */
+  /**
+   * Auswahl der Einstellung: [{ mbps, name }], name wie bei qualityChoices, ohne Ruecksicht auf die Grenze des Servers. Ein gespeicherter Wert ausserhalb
+   * der Stufen (10, 5 bis 1.2.124, noch aeltere) gilt weiter und steht absteigend einsortiert dabei, solange er gewaehlt ist.
+   */
   function settingChoices(saved) {
-    const list = SETTING_STEPS.slice();
-    const s = positive(saved);
-    if (s > 0 && !list.includes(s)) {
-      list.push(s);
-      list.sort((a, b) => (a === 0 ? -1 : b === 0 ? 1 : b - a));
+    const list = STEPS.map(({ mbps, name }) => ({ mbps, name }));
+    const own = positive(saved);
+    if (own > 0 && !list.some((c) => c.mbps === own)) {
+      list.push({ mbps: own, name: 'setting' });
+      list.sort((a, b) => b.mbps - a.mbps);
     }
-    return list;
+    return [{ mbps: 0, name: 'auto' }, ...list];
   }
 
   /**
@@ -298,8 +299,7 @@
     UNLIMITED_FLOOR,
     SERVER_MAX,
     HOME_TTL_MS,
-    SETTING_STEPS,
-    PLAYER_STEPS,
+    STEPS,
     unlimitedBitrate,
     bitrateCeiling,
     effectiveQuality,

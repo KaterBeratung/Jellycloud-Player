@@ -132,6 +132,32 @@ class SettingsFlowTest {
         assertEquals(AppModel.Phase.SIGNED_IN, model().phase.value)
     }
 
+    /** "Bitratengrenze": die Stufen des Players; die 10 aus einer frueheren Version steht dabei, solange sie gewaehlt ist (seit 1.2.125). */
+    @Test fun bitratengrenze() {
+        signIn()
+        kotlinx.coroutines.runBlocking { model().settings.update { it.copy(maxBitrateMbps = 10) } }
+        openSettings()
+        open("Player")
+        waitText("Tonsprache")
+        screen.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Bitratengrenze"))
+        val row = hasText("Bitratengrenze") and hasClickAction()
+        fun openList() {
+            screen.onNode(row).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            waitText("4K · 40 Mbit/s")
+        }
+        screen.onNode(row and hasText("10 Mbit/s")).assertExists()
+        openList()
+        listOf("1080p hoch · 20 Mbit/s", "1080p · 8 Mbit/s", "720p · 4 Mbit/s", "480p · 2 Mbit/s").forEach { assertTrue(it, has(it)) }
+        assertFalse(has("5 Mbit/s"))
+        shot("einstellungen-bitratengrenze")
+        open("1080p · 8 Mbit/s")
+        screen.waitUntil(5_000) { model().prefs.value.maxBitrateMbps == 8 }
+        screen.onNode(row and hasText("1080p · 8 Mbit/s")).assertExists()
+        openList()
+        assertFalse("nach einer anderen Wahl ist die 10 weg", has("10 Mbit/s"))
+        shot("einstellungen-bitratengrenze-danach")
+    }
+
     @Test fun ambientGlow() {
         signIn()
         openSettings()

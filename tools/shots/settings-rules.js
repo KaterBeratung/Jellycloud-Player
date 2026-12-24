@@ -118,6 +118,31 @@ module.exports = async (ctx) => {
   await ctx.wait(300);
   const q2 = await state('Bitratengrenze');
   check('...mit Transcoding: bedienbar', q2 && !q2.off && !q2.disabled, JSON.stringify(q2));
+  // Stufen und Namen wie im Player (seit 1.2.125); eine gespeicherte 10 aus einer frueheren Version steht dabei, solange sie gewaehlt ist
+  const STEPS = ['Automatisch', '4K · 40 Mbit/s', '1080p hoch · 20 Mbit/s', '1080p · 8 Mbit/s', '720p · 4 Mbit/s', '480p · 2 Mbit/s'];
+  const limitButton = `${row('Bitratengrenze')}?.querySelector('.setting-control button')`;
+  const limitMenu = async () => {
+    await ctx.run(`${limitButton}.click()`);
+    await waitFor(`!!document.querySelector('.menu .lbl')`);
+    await ctx.wait(300);
+    return ctx.run(`[...document.querySelectorAll('.menu .lbl')].map((e) => e.textContent)`);
+  };
+  await set({ player: { maxBitrateMbps: 10 } });
+  ctx.win.webContents.reload(); // wie ein Start mit der gespeicherten 10
+  await ctx.wait(500);
+  await waitFor(`!!document.querySelector('.snav.on')`, 15000);
+  await open('network');
+  const old = { value: await ctx.run(`${limitButton}?.textContent.trim()`), menu: await limitMenu() };
+  check('Bitratengrenze: gespeicherte 10 steht da, sonst die Stufen des Players', old.value === '10 Mbit/s' && JSON.stringify(old.menu) === JSON.stringify([...STEPS.slice(0, 3), '10 Mbit/s', ...STEPS.slice(3)]), JSON.stringify(old));
+  await ctx.capture(path.join(out, 'SR-bitratengrenze.png'));
+  await ctx.run(`[...document.querySelectorAll('.menu .lbl')].find((e) => e.textContent === '1080p · 8 Mbit/s').closest('button').click()`);
+  check('...andere Wahl gespeichert', await waitFor(`window.jc.getState().then((s) => s.settings.player.maxBitrateMbps === 8)`, 3000));
+  await ctx.wait(400);
+  const next = { value: await ctx.run(`${limitButton}?.textContent.trim()`), menu: await limitMenu() };
+  check('...danach ist die 10 aus der Liste weg', next.value === '1080p · 8 Mbit/s' && JSON.stringify(next.menu) === JSON.stringify(STEPS), JSON.stringify(next));
+  await ctx.capture(path.join(out, 'SR-bitratengrenze-danach.png'));
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  await ctx.wait(300);
   await open('audio');
   const a1 = await state('WASAPI exklusiv');
   check('Ohne Passthrough: "WASAPI exklusiv" ausgeschaltet, mit Satz', a1?.off && a1.disabled && /gilt nur mit „Audio-Passthrough“/.test(a1.foot), JSON.stringify(a1));

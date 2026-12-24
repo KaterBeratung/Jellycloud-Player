@@ -224,11 +224,18 @@ test('Qualitaetsmenue des Players: "Automatisch" nennt die Grenze des Servers, d
   assert.deepEqual(names({ settingMbps: 8 }), names({}), 'eine Einstellung, die eine Stufe ist, bekommt keine eigene Zeile');
 });
 
-test('Einstellung: Automatisch, 40, 20, 10, 5, 2; ein frueher gewaehlter Wert bleibt waehlbar', () => {
-  assert.deepEqual(B.settingChoices(0), [0, 40, 20, 10, 5, 2]);
-  assert.deepEqual(B.settingChoices(20), [0, 40, 20, 10, 5, 2]);
-  assert.deepEqual(B.settingChoices(80), [0, 80, 40, 20, 10, 5, 2]);
-  assert.deepEqual(B.settingChoices(8), [0, 40, 20, 10, 8, 5, 2]);
+test('Einstellung: dieselben Stufen und Namen wie im Player; ein gespeicherter anderer Wert steht dabei, solange er gewaehlt ist', () => {
+  const names = (saved) => B.settingChoices(saved).map((c) => `${c.name}:${c.mbps}`);
+  const steps = B.qualityChoices().map((c) => `${c.name}:${c.mbps}`);
+  assert.deepEqual(names(0), ['auto:0', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);
+  assert.deepEqual(names(0), steps, 'eine Liste fuer Player und Einstellung');
+  for (const { mbps } of B.STEPS) assert.deepEqual(names(mbps), steps, `${mbps} ist eine Stufe, keine eigene Zeile`);
+  assert.deepEqual(names(10), ['auto:0', '4k:40', '1080high:20', 'setting:10', '1080:8', '720:4', '480:2'], 'gespeicherte 10 aus frueheren Versionen');
+  assert.deepEqual(names(5), ['auto:0', '4k:40', '1080high:20', '1080:8', 'setting:5', '720:4', '480:2']);
+  assert.deepEqual(names(80), ['auto:0', 'setting:80', '4k:40', '1080high:20', '1080:8', '720:4', '480:2']);
+  assert.deepEqual(names(20), steps, 'nach einer anderen Wahl ist die 10 weg');
+  assert.equal(B.planBitrate({ quality: 10, network: { home: true } }).ceiling, 10 * MBIT, 'eine gespeicherte 10 gilt weiter');
+  assert.equal(B.effectiveQuality(10, 15 * MBIT), 10);
 });
 
 test('Tonspur (Android): Stereo-Spur an Lautsprecher und Kopfhoerer, Mehrkanal an einer Mehrkanal-Ausgabe oder mit "Mehrkanalton behalten"', () => {

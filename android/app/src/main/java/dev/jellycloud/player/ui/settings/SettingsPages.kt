@@ -156,8 +156,7 @@ fun PlayerSettingsPage() {
 
         SectionTitle(stringResource(R.string.quality))
         SettingsGroup(stringResource(R.string.bitrate_note)) {
-            ChoiceRow(stringResource(R.string.bitrate_limit), Bitrate.SETTING_STEPS.map { it to if (it == 0) stringResource(R.string.automatic) else stringResource(R.string.bitrate_at_most, it) }, prefs.maxBitrateMbps,
-                { v -> model.save { it.copy(maxBitrateMbps = v) } })
+            ChoiceRow(stringResource(R.string.bitrate_limit), PlaybackRules.qualitySettings(prefs.maxBitrateMbps), prefs.maxBitrateMbps, { v -> model.save { it.copy(maxBitrateMbps = v) } })
         }
 
         SectionTitle(stringResource(R.string.automatic))

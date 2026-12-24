@@ -617,6 +617,23 @@ object PlaybackRules {
         return if (UiLanguage.english()) text else text.replace('.', ',')
     }
 
+    private fun rate(mbps: Double) = "${mbit(mbps)} Mbit/s"
+
+    /** Name einer Stufe (`Bitrate.STEPS`, "auto", "setting") im Player und in den Einstellungen; ein eigener Wert heisst wie seine Datenrate. */
+    private fun qualityName(name: String, mbps: Int): String = when (name) {
+        "auto" -> UiLanguage.text("Automatisch", "Automatic")
+        "setting" -> rate(mbps.toDouble())
+        "1080high" -> UiLanguage.text("1080p hoch", "1080p high")
+        "4k" -> "4K"
+        else -> "${name}p"
+    }
+
+    /** Auswahl der Einstellung "Bitratengrenze": Wert in Mbit/s (0 = Automatisch) und Zeile, "4K · 40 Mbit/s". */
+    fun qualitySettings(saved: Int): List<Pair<Int, String>> = Bitrate.settingChoices(saved).map { (mbps, name) ->
+        val label = qualityName(name, mbps)
+        mbps to if (name == "auto" || name == "setting") label else "$label · ${rate(mbps.toDouble())}"
+    }
+
     /**
      * Abschnitt "Qualitaet" im Menue "Qualitaet & Bildformat" des Players (Apple-App 122.1; unter Windows buildQualityPopup in src/player/player.js):
      * "Automatisch" (ueber das Internet mit der Grenze des Servers: "bis 11 Mbit/s") und darunter die Stufen bis zu ihr (`Bitrate.qualityChoices`).
@@ -626,20 +643,13 @@ object PlaybackRules {
      */
     fun qualityJson(qualityMbps: Int, settingMbps: Int, serverLimit: Long?, allowTranscode: Boolean): String? {
         if (!allowTranscode) return null
-        fun rate(n: Double) = "${mbit(n)} Mbit/s"
         return buildJsonObject {
             put("current", Bitrate.effectiveQuality(qualityMbps, serverLimit))
             putJsonArray("choices") {
                 Bitrate.qualityChoices(maxOf(0, settingMbps), serverLimit).forEach { c ->
                     addJsonObject {
                         put("mbps", c.mbps)
-                        put("label", when (c.name) {
-                            "auto" -> UiLanguage.text("Automatisch", "Automatic")
-                            "setting" -> rate(c.mbps.toDouble())
-                            "1080high" -> UiLanguage.text("1080p hoch", "1080p high")
-                            "4k" -> "4K"
-                            else -> "${c.name}p"
-                        })
+                        put("label", qualityName(c.name, c.mbps))
                         put("detail", when (c.name) {
                             // eine Grenze unter 50 kbit/s rundet sich auf 0: dann wie unter Windows ohne Angabe
                             "auto" -> c.detailMbps?.takeIf { it > 0 }?.let { UiLanguage.text("bis ${rate(it)}", "up to ${rate(it)}") }.orEmpty()

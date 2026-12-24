@@ -23,12 +23,9 @@ object Bitrate {
     const val SERVER_MAX = 2147483647L / 2
     const val HOME_TTL_MS = 10 * 60 * 1000L
 
-    /** Stufen der Einstellung "Bitratengrenze" in Mbit/s; 0 = Automatisch. */
-    val SETTING_STEPS = listOf(0, 40, 20, 10, 5, 2)
-
     data class Step(val mbps: Int, val name: String)
-    /** Stufen im Qualitaetsmenue des Players. */
-    val PLAYER_STEPS = listOf(Step(40, "4k"), Step(20, "1080high"), Step(8, "1080"), Step(4, "720"), Step(2, "480"))
+    /** Die festen Stufen, eine Liste fuer das Qualitaetsmenue des Players und die Einstellung "Bitratengrenze"; Namen: `PlaybackRules.qualityName`. */
+    val STEPS = listOf(Step(40, "4k"), Step(20, "1080high"), Step(8, "1080"), Step(4, "720"), Step(2, "480"))
 
     private fun positive(n: Double?): Double = if (n != null && n.isFinite() && n > 0) n else 0.0
     private fun positive(n: Long?): Double = positive(n?.toDouble())
@@ -171,19 +168,19 @@ object Bitrate {
     fun qualityChoices(settingMbps: Int = 0, serverLimit: Long? = null): List<Choice> {
         val limit = positive(serverLimit).roundToLong()
         val out = mutableListOf(Choice(0, "auto", if (limit > 0) Math.round(limit / (MBIT / 10.0)) / 10.0 else null))
-        PLAYER_STEPS.filter { !exceedsLimit(it.mbps, limit) }.forEach { out += Choice(it.mbps, it.name, it.mbps.toDouble()) }
+        STEPS.filter { !exceedsLimit(it.mbps, limit) }.forEach { out += Choice(it.mbps, it.name, it.mbps.toDouble()) }
         val q = effectiveQuality(settingMbps, limit)
         if (out.none { it.mbps == q }) out.add(1, Choice(q, "setting", q.toDouble()))
         return out
     }
 
-    fun settingChoices(saved: Int): List<Int> {
-        val list = SETTING_STEPS.toMutableList()
-        if (saved > 0 && saved !in list) {
-            list += saved
-            list.sortWith { a, b -> if (a == 0) -1 else if (b == 0) 1 else b - a }
-        }
-        return list
+    /**
+     * Auswahl der Einstellung (name wie bei `qualityChoices`), ohne Ruecksicht auf die Grenze des Servers. Ein gespeicherter Wert ausserhalb der Stufen
+     * (10, 5 bis 1.2.124, noch aeltere) gilt weiter und steht absteigend einsortiert dabei, solange er gewaehlt ist.
+     */
+    fun settingChoices(saved: Int): List<Step> {
+        val own = if (saved > 0 && STEPS.none { it.mbps == saved }) listOf(Step(saved, "setting")) else emptyList()
+        return listOf(Step(0, "auto")) + (STEPS + own).sortedByDescending { it.mbps }
     }
 
     /** Kanaele, die der Server beim Umwandeln des Tons liefern darf: 8 an einer 7.1-Ausgabe, sonst 6. */
