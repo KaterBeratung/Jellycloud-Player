@@ -38,7 +38,8 @@ const CHECK = `(() => {
   for (const a of document.querySelectorAll('.person .avatar')) { const r = rect(a); if (Math.abs(r.width - r.height) > 0.5 || Math.round(r.width) !== 96) issues.push('Besetzung: Avatar nicht rund/96px (' + Math.round(r.width) + 'x' + Math.round(r.height) + ')'); }
   const hero = document.querySelector('.hero-slide.active .hero-content');
   if (hero && rect(hero).top < 100) issues.push('Hero-Inhalt unter der Topbar: top=' + Math.round(rect(hero).top));
-  if (hero) { const d = document.querySelector('.hero-dots'); if (d && overlap(hero, d)) issues.push('Hero-Inhalt x Punkte'); }
+  // die Zeilen selbst, nicht der Rahmen: er ist breiter als sein Inhalt, und die Punkte weichen seit 1.2.123 einer Karte unten rechts nach links aus
+  if (hero) { const d = document.querySelector('.hero-dots'); if (d && [...hero.children].some((c) => overlap(c, d))) issues.push('Hero-Inhalt x Punkte'); }
   for (const t of document.querySelectorAll('.card .thumb')) { const b = t.querySelector('.tags'), p = t.querySelector('.progress'), c = t.querySelector('.corner'); if (b && p && overlap(b, p)) issues.push('Tags x Fortschritt'); if (b && c && overlap(b, c)) issues.push('Tags x Ecke'); }
   for (const s of document.querySelectorAll('.setting')) {
     const a = s.querySelector('.setting-text'), b = s.querySelector('.setting-control');
