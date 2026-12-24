@@ -20,7 +20,7 @@ module.exports = async (ctx) => {
     return false;
   };
   const key = (k, extra = {}) => ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: ${JSON.stringify(k)}, bubbles: true }, ${JSON.stringify(extra)})))`);
-  const toastText = () => ctx.run(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
+  const toastText = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' | ')`);
 
   // Fehler aus dem Hauptprozess kommen mit Statuscode in der Oberflaeche an (Context-Bridge kopiert sonst nur die Meldung)
   const errInfo = await ctx.run(`window.jc.api('getItem', 'ffffffffffffffffffffffffffffffff').then(() => 'ok', (e) => JSON.stringify({ status: e.status, message: e.message, code: e.code }))`);
@@ -37,7 +37,7 @@ module.exports = async (ctx) => {
   movie.Name = `${original} (neu)`;
   await key('F5');
   check('F5 laedt die Detailseite neu (geaenderter Titel erscheint)', await waitFor(`document.querySelector('.detail-title')?.textContent.includes('(neu)')`));
-  check('Hinweis "Neu geladen"', await waitFor(`!![...document.querySelectorAll('.toast')].find((t) => /Neu geladen/.test(t.innerText))`, 3000), await toastText());
+  check('Hinweis "Neu geladen"', await waitFor(`!![...document.querySelectorAll('.notice-cap.in')].find((t) => /Neu geladen/.test(t.innerText))`, 3000), await toastText());
 
   // ---------- Knopf in der Kopfzeile ----------
   movie.Name = `${original} (Knopf)`;
@@ -73,7 +73,7 @@ module.exports = async (ctx) => {
     }
     return false;
   })(), JSON.stringify(state.log.find((x) => x.at === 'Refresh')?.query));
-  check('Hinweis, dass der Server aktualisiert', await waitFor(`!![...document.querySelectorAll('.toast')].find((t) => /aktualisiert/.test(t.innerText))`, 3000), await toastText());
+  check('Hinweis, dass der Server aktualisiert', await waitFor(`!![...document.querySelectorAll('.notice-cap.in')].find((t) => /aktualisiert/.test(t.innerText))`, 3000), await toastText());
   check('Danach laedt die Seite selbst neu (neuer Titel nach wenigen Sekunden)', await waitFor(`document.querySelector('.detail-title')?.textContent.includes('(Metadaten)')`, 8000));
 
   // ---------- Ersetzen, und 403 fuer Nicht-Administratoren ----------
@@ -92,7 +92,7 @@ module.exports = async (ctx) => {
   await ctx.wait(350);
   state.refreshForbidden = true;
   await pick('Fehlende Metadaten');
-  check('Ohne Administratorrechte: verstaendliche Meldung statt Fehlercode', await waitFor(`!![...document.querySelectorAll('.toast')].find((t) => /Administratoren/.test(t.innerText))`, 3000), await toastText());
+  check('Ohne Administratorrechte: verstaendliche Meldung statt Fehlercode', await waitFor(`!![...document.querySelectorAll('.notice-cap.in')].find((t) => /Administratoren/.test(t.innerText))`, 3000), await toastText());
   state.refreshForbidden = false;
 
   // ---------- Strg+Umschalt+R: auch Bildspeicher leeren, alles neu aufbauen ----------

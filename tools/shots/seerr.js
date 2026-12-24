@@ -31,7 +31,7 @@ module.exports = async (ctx) => {
     await ctx.run(`location.hash = ${JSON.stringify(hash)}`);
     await ctx.wait(500);
   };
-  const toasts = () => ctx.run(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
+  const toasts = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' | ')`);
   const type = (sel, value) => ctx.run(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const clickText = (sel, text) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'nicht gefunden'`);
   const cards = () => ctx.run(`[...document.querySelectorAll('.req-card')].map((c) => ({ title: c.querySelector('.l1')?.textContent, chip: c.querySelector('.req-status:not([hidden])')?.textContent ?? '', canRequest: !c.querySelector('.req-actions').hidden, img: c.querySelector('img')?.getAttribute('src') ?? '' }))`);
@@ -161,7 +161,7 @@ module.exports = async (ctx) => {
   const bodies = state.log.filter((l) => l.at === 'seerr:request-body').map(({ at, ...b }) => b);
   check('Server bekommt Film ohne Staffeln und Serie (ohne genannte Staffeln: alle), nie 4K', JSON.stringify(bodies) === JSON.stringify([{ mediaType: 'movie', mediaId: 603, is4k: false }, { mediaType: 'tv', mediaId: 1399, is4k: false, seasons: 'all' }]), JSON.stringify(bodies));
   await ctx.run(`${reqBtn('Mock Quota Exceeded')}.click()`);
-  check('Kontingent erreicht (403): verstaendliche Meldung, Schaltflaeche bleibt', (await waitFor(`/Kontingent/.test([...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' '))`, 4000)) && (await cards()).find((c) => c.title === 'Mock Quota Exceeded')?.canRequest, await toasts());
+  check('Kontingent erreicht (403): verstaendliche Meldung, Schaltflaeche bleibt', (await waitFor(`/Kontingent/.test([...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' '))`, 4000)) && (await cards()).find((c) => c.title === 'Mock Quota Exceeded')?.canRequest, await toasts());
   await ctx.capture(path.join(out, 'S-03-seerr-requested.png'));
 
   // ---------- Anfragen auf der Seite des Titels ----------
@@ -182,7 +182,7 @@ module.exports = async (ctx) => {
   await search('mock');
   SEERR.expired = true;
   await ctx.run(`${reqBtn('Mock Quota Exceeded')}.click()`);
-  check('Abgelaufene Seerr-Sitzung: Hinweis mit Weg in die Einstellungen', await waitFor(`/Seerr-Anmeldung abgelaufen/.test([...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' '))`, 4000), await toasts());
+  check('Abgelaufene Seerr-Sitzung: Hinweis mit Weg in die Einstellungen', await waitFor(`/Seerr-Anmeldung abgelaufen/.test([...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' '))`, 4000), await toasts());
   await ctx.wait(600);
   check('Die Jellyfin-Anmeldung bleibt bestehen (kein Wechsel zum Login)', await ctx.run(`!document.querySelector('.login') && location.hash.startsWith('#/search')`), await ctx.run('location.hash'));
   await search('mock');

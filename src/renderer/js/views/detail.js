@@ -381,7 +381,7 @@ export function detailView({ id, query }) {
       item.UserData = { ...before, IsFavorite: next };
       try {
         await api.setFavorite(item.Id, next);
-        toast(next ? t('toast.favAdded') : t('toast.favRemoved')); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
+        toast(t(next ? 'toast.favAdded' : 'toast.favRemoved'), { symbol: next ? 'heart-fill' : 'heart' }); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
         if (!destroyed) itemStateChanged(item.Id);
       } catch (e) {
         item.UserData = { ...item.UserData, IsFavorite: before.IsFavorite };
@@ -503,7 +503,7 @@ export function detailView({ id, query }) {
     const refreshMeta = async (replaceAll) => {
       try {
         await api.refreshItem(item.Id, { replaceAll });
-        toast(t('toast.metaRefreshing'));
+        toast(t('toast.metaRefreshing'), { symbol: 'refresh' });
         // Der Server arbeitet im Hintergrund: nach kurzer Zeit die Seite neu laden (bei grossen Serien bleibt "Neu laden")
         setTimeout(() => !destroyed && load(), 3500);
       } catch (e) {

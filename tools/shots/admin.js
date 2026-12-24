@@ -48,7 +48,7 @@ module.exports = async (ctx) => {
   };
   const clickMenu = (re) => ctx.run(`[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => ${re}.test(b.textContent))?.click()`);
   const menuText = () => ctx.run(`[...document.querySelectorAll('.menu')].at(-1)?.innerText ?? ''`);
-  const toastText = () => ctx.run(`[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent).join(' | ')`);
+  const toastText = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.textContent).join(' | ')`);
   const logHas = (re) => state.log.some((l) => re.test(l.at));
 
   const paper = [...items.values()].find((i) => i.Name === 'Paper Moons');

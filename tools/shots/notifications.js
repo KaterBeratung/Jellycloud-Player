@@ -103,7 +103,7 @@ module.exports = async (ctx) => {
   await debug('request?id=1&status=2'); // genehmigt (von einem Verwalter)
   await debug('request?id=2&status=5'); // geliefert
   await ctx.run(`window.jc.notificationsSync({ force: true })`);
-  check('Roter Punkt am Profil (#FF453A), die Bezeichnung nennt die Zahl', (await waitFor(`(() => { const d = ${PROFILE}?.querySelector('.notice-dot'); return !!d && !d.hidden; })()`, 4000)) && (await dot()).color === 'rgb(255, 69, 58)' && (await dot()).label === 'Profil, Mitteilungen, 2 neue', JSON.stringify(await dot()));
+  check('Roter Punkt am Profil (Rot von iOS), die Bezeichnung nennt die Zahl', (await waitFor(`(() => { const d = ${PROFILE}?.querySelector('.notice-dot'); return !!d && !d.hidden; })()`, 4000)) && (await dot()).color === 'rgb(255, 66, 69)' && (await dot()).label === 'Profil, Mitteilungen, 2 neue', JSON.stringify(await dot()));
   check('Kein zweiter Punkt', await ctx.run(`document.querySelectorAll('.topbar .notice-dot').length === 1`));
   check('Zahl im Profilmenue', (await profileEntry({ keepOpen: true }))?.sub === '2 neue');
   await ctx.wait(500); // das Menue blendet ein (sonst zeigt die Aufnahme noch das Bild davor)

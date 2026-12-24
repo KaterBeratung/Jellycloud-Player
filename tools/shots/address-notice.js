@@ -183,13 +183,15 @@ module.exports = async (ctx) => {
   await announce(ALT);
   check('Im Player: der Hinweis entfaellt', !(await waitFor(CAP, 1200)));
   await ctx.run(`document.documentElement.classList.remove('playing')`);
-  await ctx.run(`import('./js/ui.js').then((m) => { m.toast('Ein anderer Hinweis', { duration: 1500 }); return true; })`);
+  const hint = (text) => ctx.run(`import('./js/ui.js').then((m) => { m.toast('${text}'); return true; })`);
+  const says = (text) => `!!${CAP}?.querySelector('.notice-cap-btn').getAttribute('aria-label').startsWith('${text}')`;
+  await hint('Ein anderer Hinweis');
   await announce(ALT);
-  const whileToast = await waitFor(CAP, 900);
-  const afterToast = await waitFor(CAP, 4000, 30);
-  check('Steht ein Toast: der Hinweis wartet und kommt danach', !whileToast && afterToast, JSON.stringify({ whileToast, afterToast }));
-  await ctx.run(`import('./js/ui.js').then((m) => { m.toast('Noch ein Hinweis', { duration: 1200 }); return true; })`);
-  check('Ein neuer Toast verdraengt einen sichtbaren Hinweis', await waitFor(`!document.querySelector('.notice-cap.in')`, 1000, 20));
+  const early = await waitFor(says('Verbunden über'), 900);
+  const later = await waitFor(says('Verbunden über'), 6000, 30);
+  check('Steht ein anderer Hinweis: dieser wartet und kommt danach', !early && later, JSON.stringify({ early, later }));
+  await hint('Noch ein Hinweis');
+  check('Ein neuer Hinweis nimmt seinen Platz ein', (await waitFor(says('Noch ein Hinweis'), 1000, 20)) && (await ctx.run(`document.querySelectorAll('.notice-cap.in').length`)) === 1);
   await capGone();
 
   // ---------- Lange Adresse: Umbruch an Punkten, Port ganz ----------

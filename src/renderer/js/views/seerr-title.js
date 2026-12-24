@@ -245,7 +245,7 @@ export function seerrTitleView({ type, id }) {
     details.onWatchlist = next;
     try {
       await window.jc.seerrSetWatchlist({ on: next, mediaType, tmdbId, title: titleText() });
-      toast(t(next ? 'seerr.page.watchlistAdded' : 'seerr.page.watchlistRemoved')); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
+      toast(t(next ? 'seerr.page.watchlistAdded' : 'seerr.page.watchlistRemoved'), { symbol: next ? 'bookmark-fill' : 'bookmark' }); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
       invalidate();
       document.dispatchEvent(new CustomEvent('seerr-changed'));
     } catch (e) {

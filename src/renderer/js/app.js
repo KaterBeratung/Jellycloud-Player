@@ -1,6 +1,6 @@
 import { h, icon, $ } from './dom.js';
 import { t, setLocale } from './i18n.js';
-import { state, refreshState, activeServer, updateSettings } from './state.js';
+import { state, refreshState, activeServer } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
 import { route, start, refresh, navigate, invalidate } from './router.js';
@@ -24,7 +24,7 @@ import { loginView } from './views/login.js';
 import { installNoDrag } from './no-drag.js';
 import { installCompact } from './compact.js';
 import { installTv } from './tv.js';
-import { playSplash, splashActive, afterSplash, splashReady } from './splash.js';
+import { playSplash, splashReady } from './splash.js';
 document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
@@ -120,6 +120,9 @@ function buildTabbar() {
   return { el: h('nav', { class: 'tabbar', 'aria-label': t('nav.tabs') }, items), items };
 }
 
+/** Ein Update ist gefunden, laedt oder liegt bereit: Punkt am Profil, im Profilmenue steht es bei "Einstellungen" und fuehrt gleich zur Info-Seite. */
+const updateFound = () => ['available', 'downloading', 'ready'].includes(state.update?.status);
+
 // Wie TVTopBar: Profile, Aktionen und separat die Abmeldung.
 function openProfileMenu(anchor) {
   if (isPanelOpen(anchor)) return closePanel();
@@ -138,7 +141,7 @@ function openProfileMenu(anchor) {
     { id: 'qc', label: t('qc.title'), icon: 'qc' },
     { id: 'add', label: t('acct.add'), icon: 'plus' },
     ...(state.isAdmin ? [{ id: 'admin', label: t('nav.admin'), icon: 'shield' }] : []),
-    { id: 'settings', label: t('nav.settings'), icon: 'settings' },
+    { id: 'settings', label: t('nav.settings'), sub: updateFound() ? t('upd.dotTitle', { v: state.update.version }) : '', icon: 'settings' },
     { id: 'reload', label: t('action.reload'), icon: 'refresh' },
     { separator: true },
     { id: 'signout', label: t('set.signOut'), icon: 'logout', danger: true }
@@ -171,7 +174,7 @@ function openProfileMenu(anchor) {
       } else if (e.id === 'admin') {
         navigate('/admin');
       } else if (e.id === 'settings') {
-        navigate('/settings');
+        navigate(updateFound() ? '/settings/about' : '/settings');
       } else if (e.id === 'signout') {
         if (!(await confirmDialog({ title: t('acct.signOutTitle'), text: t('acct.signOutText'), confirmLabel: t('set.signOut'), danger: true }))) return;
         try {
@@ -185,7 +188,7 @@ function openProfileMenu(anchor) {
   });
 }
 
-// Punkt am Profil, solange ein Update gefunden, geladen oder bereit ist (wird von buildShell belegt)
+// Malt den Punkt am Profil neu (updateFound; wird von buildShell belegt)
 let paintUpdateDot = () => {};
 let shellCleanup = null; // raeumt die Zuhoerer des zuletzt gebauten Rahmens ab (buildShell)
 
@@ -220,10 +223,6 @@ function buildShell() {
   const tools = h('div', { class: 'tools toolpill' }, who);
   const nowPlaying = nowPlayingButton(who);
   nowPlaying.paint();
-  // Versionshinweis in Gruen unter dem Konto (rechtsbuendig unter der Kapsel), solange ein Update gefunden, geladen oder bereit ist
-  const updateNote = h('a', { class: 'update-note', href: '#/settings/about', hidden: true });
-
-  tools.append(updateNote);
   const pill = h('div', { class: 'navpill' }, nav, tools);
   const topbar = h('header', { class: 'topbar' }, h('div', { class: 'titlebar' }),
     h('div', { class: 'navrow' }, h('span', { class: 'grow' }), pill, h('span', { class: 'grow' })));
@@ -309,18 +308,10 @@ function buildShell() {
   };
 
   paintUpdateDot = () => {
-    const u = state.update;
-    const pending = ['available', 'downloading', 'ready'].includes(u?.status);
-    who.classList.toggle('has-update', pending);
+    const found = updateFound();
+    who.classList.toggle('has-update', found);
     const profile = srv ? (srv.label || srv.userName) + ' @ ' + (srv.name || srv.url) : t('nav.profileMenu');
-    who.title = pending ? profile + ' · ' + t('upd.dotTitle', { v: u.version }) : profile;
-    // Der Hinweis unter dem Konto fuehrt zu Einstellungen > Info und ist dort ueberfluessig (dort steht alles ausfuehrlich)
-    updateNote.hidden = !pending || location.hash.startsWith('#/settings/about');
-    if (pending) {
-      updateNote.textContent = t('upd.badge'); // nur "Update verfuegbar"; die Versionsnummer steht im Tooltip und auf der Info-Seite
-      updateNote.title = t('upd.dotTitle', { v: u.version });
-      updateNote.dataset.status = u.status;
-    }
+    who.title = found ? `${profile} · ${t('upd.dotTitle', { v: state.update.version })}` : profile;
   };
   paintUpdateDot();
 
@@ -379,13 +370,9 @@ async function boot() {
   state.isAdmin = !!conn.jellyfin.isAdmin;
   shownProfile = state.activeServerId;
   buildShell();
-  // Punkt am Profil gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach darf "Neu: …" kommen (N4), nach
-  // "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
+  // Punkt am Profil gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach duerfen "Neu: …" (N4) und die Hinweise zu
+  // Updates kommen, nach "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
   readNotices().then(() => shellReady(noticeToken));
-  if (state.justUpdated && !announcedUpdate) {
-    announcedUpdate = true;
-    afterSplash(() => toast(t('upd.done', { v: state.appVersion }))); // unter der Startanimation sah man ihn nicht
-  }
   if (!/^#\/(home|movies|shows|requests|library|item|seerr|discover|issues|person|search|notifications|settings|admin)/.test(location.hash)) location.hash = '#/home';
   if (!state.isAdmin && /^#\/admin/.test(location.hash)) location.hash = '#/home';
   if (routerStarted) await refresh();
@@ -396,8 +383,6 @@ async function boot() {
   // Startanimation: die Startseite meldet sich selbst, sobald sie steht ('home-ready'); jede andere Seite gilt jetzt als bereit
   if (!/^#\/home/.test(location.hash)) splashReady();
   noticesReady(); // eine Mitteilung des Systems, die die App gestartet hat (oder waehrend des Aufbaus angetippt wurde), oeffnet jetzt ihren Titel
-  // Ein Update, das schon vor der Anmeldung oder dem Aufbau gefunden wurde, meldet sich jetzt (der Punkt am Profil ist ohnehin da)
-  afterSplash(() => setTimeout(announceUpdate, 1500));
 }
 
 /**
@@ -495,32 +480,12 @@ document.addEventListener('relocalize', () => boot());
 
 // ---------- Updates ----------
 
-let announcedUpdate = false; // "Aktualisiert auf ..." nur einmal je Start
-let notifiedVersion = null; // fuer diese Version wurde der Hinweis in diesem Lauf schon gezeigt
-
-/**
- * Hinweis auf ein gefundenes Update, so dass er nicht nervt: hoechstens EINMAL JE VERSION (gemerkt in den Einstellungen, auch ueber Neustarts), kurz und ohne Zwang;
- * danach bleibt nur der kleine Punkt am Profil. Er erscheint nur, wenn man ihn sieht und nichts stoert: Fenster sichtbar (nicht minimiert), keine Wiedergabe und kein Start der Wiedergabe.
- * Sonst wartet er, bis das Fenster wieder sichtbar ist oder der Film zu Ende. Auf der Info-Seite steht das Ergebnis ohnehin, dort gibt es keinen Hinweis (die Version gilt trotzdem als gesehen).
- */
-function announceUpdate() {
-  const s = state.update;
-  if (s?.status !== 'available' || !state.loggedIn || !$('#view')) return;
-  if (notifiedVersion === s.version || state.settings?.general?.updateSeen === s.version) return;
-  const html = document.documentElement;
-  if (document.visibilityState !== 'visible' || html.classList.contains('playing') || html.classList.contains('is-starting') || splashActive()) return;
-  notifiedVersion = s.version;
-  updateSettings({ general: { updateSeen: s.version } }).catch(() => {});
-  if (location.hash.startsWith('#/settings/about')) return;
-  toast(t('upd.found', { v: s.version }), { action: { label: t('upd.show'), run: () => navigate('/settings/about') }, duration: 9000 });
-}
+// Ein gefundenes Update zeigt der Punkt am Profil; der Hinweis kommt einmal je Version (notice-capsule.js, "update-state")
 window.jc.onUpdateState((s) => {
   state.update = s;
   paintUpdateDot();
   document.dispatchEvent(new CustomEvent('update-state'));
-  announceUpdate();
 });
-document.addEventListener('visibilitychange', announceUpdate);
 
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
@@ -544,7 +509,6 @@ setInterval(() => {
  */
 window.jc.onPlayerClosed((info) => {
   if (info?.itemId) itemStateChanged(info.itemId, [info.seriesId]).catch(() => {});
-  setTimeout(announceUpdate, 1500); // ein waehrend des Films gefundenes Update meldet sich erst danach
 });
 
 document.addEventListener('keydown', (e) => {

@@ -83,7 +83,7 @@ module.exports = async (ctx) => {
   await ctx.wait(150);
   check('Staffel 2 dazu: Speichern frei', !(await ctx.run(`document.querySelector('.mdl-scrim .mdl-actions button:last-child').disabled`)));
   await ctx.run(`document.querySelector('.mdl-scrim .mdl-actions button:last-child').click()`);
-  await waitFor(`!!SEERR_EDIT`.replace('SEERR_EDIT', 'document.querySelector(".toast")'), 6000);
+  await waitFor(`!!document.querySelector('.notice-cap.in')`, 6000);
   await ctx.wait(400);
   check('Seerr bekommt die neuen Staffeln', JSON.stringify(SEERR.lastRequestEdit) === JSON.stringify({ id: 1, body: { mediaType: 'tv', seasons: [1, 2] } }), JSON.stringify(SEERR.lastRequestEdit));
   await waitFor(`/Staffeln 1–2|Staffeln 1, 2/.test((${cardSel('Anfrage 90001')})?.querySelector('.l2').textContent ?? '')`, 6000);

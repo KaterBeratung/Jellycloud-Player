@@ -245,7 +245,7 @@ module.exports = async (ctx) => {
   await ctx.wait(1200);
   await still('Staffel wechseln', tabs >= 2);
 
-  // Einstellungen: Schalter, Auswahl, Hinweis (Toast)
+  // Einstellungen: Schalter, Auswahl, Hinweis
   await go('#/settings/appearance', `!!document.querySelector('.snav.on[href="#/settings/appearance"]')`, 600);
   const sw = await ctx.run(`(() => { const s = document.querySelector('.settings-panel .switch:not(:disabled)'); s?.click(); return !!s; })()`);
   await ctx.wait(600);
@@ -254,9 +254,9 @@ module.exports = async (ctx) => {
   await still('Schalter in den Einstellungen', sw);
   await go('#/settings/general', `!!document.querySelector('.snav.on[href="#/settings/general"]')`, 600);
   await ctx.run(`[...document.querySelectorAll('.settings .btn')].find((b) => /^(Leeren|Clear)$/.test(b.textContent.trim()))?.click()`);
-  const toast = await waitFor(`!!document.querySelector('.toast')`, 2500);
+  const toast = await waitFor(`!!document.querySelector('.notice-cap.in')`, 2500);
   await ctx.wait(700);
-  await still('Hinweis (Toast)', toast);
+  await still('Hinweis', toast);
 
   // Rueckfrage (Dialog): auf und zu
   await ctx.run(`import('./js/ui.js').then((m) => void m.confirmDialog({ title: 'Wirklich?', text: 'Eine Rueckfrage.', confirmLabel: 'Ja' }))`);

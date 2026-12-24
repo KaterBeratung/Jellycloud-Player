@@ -160,10 +160,10 @@ module.exports = async (ctx) => {
   check('"…" bei einem neuen Film: "Merken", kein "Zum Film" (nicht in der Mediathek)', m603.includes('Merken') && !m603.includes('Zum Film'), JSON.stringify(m603));
   SEERR.watchlist = [];
   await pickMore('Merken');
-  check('"Merken": Seerr bekommt den Titel auf die Merkliste, ein Hinweis bestaetigt es', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 4000)) && SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie'), JSON.stringify(SEERR.watchlist));
+  check('"Merken": Seerr bekommt den Titel auf die Merkliste, ein Hinweis bestaetigt es', (await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 4000)) && SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie'), JSON.stringify(SEERR.watchlist));
   check('...beim naechsten Oeffnen heisst der Eintrag "Gemerkt"', (await moreLabels()).includes('Gemerkt'));
   await pickMore('Gemerkt');
-  check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
+  check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
   await ctx.capture(path.join(out, 'ST-05-kopf-neu.png'));
 
   // ---------- "In Seerr oeffnen" ----------
@@ -186,7 +186,7 @@ module.exports = async (ctx) => {
   await ctx.wait(350);
   await pickMore('In Seerr öffnen');
   await ctx.wait(300);
-  check('Ein Klick oeffnet die Seite des Films bei Seerr, einmal, und das Menue geht zu', JSON.stringify(opened) === JSON.stringify([`${BASE}/movie/603`]) && (await ctx.run(`!document.querySelector('.menu.open') && !document.querySelector('.toast.error')`)), JSON.stringify(opened));
+  check('Ein Klick oeffnet die Seite des Films bei Seerr, einmal, und das Menue geht zu', JSON.stringify(opened) === JSON.stringify([`${BASE}/movie/603`]) && (await ctx.run(`!document.querySelector('.menu.open') && !/Browser/.test(document.querySelector('.notice-cap.in')?.textContent ?? '')`)), JSON.stringify(opened));
   opened.length = 0;
   await openPage('movie', 7001);
   await openMore();
@@ -205,7 +205,7 @@ module.exports = async (ctx) => {
     throw new Error('Kein Browser gefunden');
   };
   await pickMore('In Seerr öffnen');
-  check('Laesst sich kein Browser oeffnen, sagt es ein Hinweis', await waitFor(`[...document.querySelectorAll('.toast.error')].some((t) => /Kein Browser gefunden/.test(t.innerText))`, 3000));
+  check('Laesst sich kein Browser oeffnen, sagt es ein Hinweis', await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Kein Browser gefunden/.test(t.innerText))`, 3000));
   shell.openExternal = async (url) => {
     opened.push(url);
   };

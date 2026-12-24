@@ -12,6 +12,9 @@ const SeerrState = window.JCSeerrState; // Staende bei Seerr (src/shared/seerr-s
 /** Zeichnet die Karte zu einem Titel neu (Stand geaendert, etwa durch eine Anfrage). */
 const repaint = new WeakMap();
 
+/** Seerr kennt die Anmeldung nicht mehr: der Knopf im Hinweis fuehrt dorthin, wo man sich neu anmeldet. */
+const toastSignedOut = () => toast(t('seerr.signedOut'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
+
 /**
  * Stellt die Anfrage zu einem Titel (Karten der Suche, der Reihe "Filme im Trend" und das Banner), meldet Erfolg und Fehler per Hinweis und aktualisiert die
  * Karte. Bei Serien erst die Staffelauswahl (vorhandene und angefragte Staffeln nicht waehlbar); abgebrochen fragt nichts an. Nie 4K.
@@ -23,14 +26,14 @@ export async function requestOne(r) {
       const d = await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id });
       r.status = d.status;
       repaint.get(r)?.();
-      if (!SeerrState.isRequestable(r.status) && !window.JCSeerrRequests.openSeasons(d.seasonList).length) return toast(t('seerr.alreadyRequested'));
+      if (!SeerrState.isRequestable(r.status) && !window.JCSeerrRequests.openSeasons(d.seasonList).length) return toast(t('seerr.alreadyRequested'), { symbol: 'info' });
       // Nennt Seerr keine Staffeln, die ganze Serie (sonst ginge die Auswahl leer auf)
       if (d.seasonList.length) {
         seasons = await chooseSeasons({ title: r.title, seasons: d.seasonList });
         if (!seasons) return; // abgebrochen
       }
     } catch (e) {
-      if (e.code === 'SEERR_AUTH') return toast(t('seerr.authExpired'), { type: 'error', duration: 8000, action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
+      if (e.code === 'SEERR_AUTH') return toastSignedOut();
       return toast(t('seerr.error', { msg: e.message }), { type: 'error' });
     }
   }
@@ -46,9 +49,9 @@ export async function requestOne(r) {
     if (e.status === 409) {
       r.status = 2;
       repaint.get(r)?.();
-      toast(t('seerr.alreadyRequested'));
+      toast(t('seerr.alreadyRequested'), { symbol: 'info' });
     } else if (e.code === 'SEERR_AUTH') {
-      toast(t('seerr.authExpired'), { type: 'error', duration: 8000, action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
+      toastSignedOut();
     } else {
       toast(t('seerr.error', { msg: e.message }), { type: 'error' });
     }

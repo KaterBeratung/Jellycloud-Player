@@ -46,7 +46,7 @@
   /* Platzhalter in Eingabefeldern (Apple 147.9, FieldStyles.swift): auf jeder Plattform die Farbe von iOS, 30 % der hellen Schrift, deutlich dunkler als
      Eingegebenes; bei "Kontrast erhöhen" 55 %. Bis 1.2.97 --faint (rund 45 %). Die Suche hat ihre eigene Farbe (Weiss 45 %, .search-input). */
   --placeholder: color-mix(in srgb, var(--text) 30%, transparent);
-  --badge: #ff453a; /* Punkt fuer Ungelesenes (Mitteilungen), nie fuer Schrift */
+  --badge: rgb(255 66 69); /* Rot der Kennzeichen (Punkt fuer Ungelesenes, Zahl an "Anfragen") wie das von iOS, in jedem Design gleich; nie fuer Schrift */
   --switch-on: #34c759; /* Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden) */
   --warn-fg: #f5c04d;
 }
@@ -274,18 +274,18 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Zeigen wie hoverEffect(.highlight) der Apple-App (seit 1.2.33): Bedienelemente werden nur heller, sie bewegen sich nicht. Bis 1.2.32 hoben sich Knoepfe,
    Reiter und Kacheln um 1 bis 2 px und die Seitenleiste der Einstellungen rutschte 2 px zur Seite; das wirkte unruhig und brauchte unsichtbare Streifen gegen
    das Zittern am Rand (am Banner reichten sie nicht). Heben ("lift") gilt nur noch fuer Karten. Die Trefferflaeche (::before) braucht nur noch das Druecken. */
-:where(.tab, .chip-btn, .issue-type, .theme-tile, .snav, .tool, .menu-item, .toast-action) { position: relative; }
+:where(.tab, .chip-btn, .issue-type, .theme-tile, .snav, .tool, .menu-item) { position: relative; }
 :is(.btn, .tab, .chip-btn, .issue-type, .theme-tile)::before { content: ''; position: absolute; inset: 0; }
 /* Druecken wie in der Apple-App (PressFeedback): eine Reaktion fuer jeden Knopf, sofort etwas kleiner und blasser, weich zurueck (Uebergang --press-tr am Knopf).
    Eigene Eigenschaft "scale", damit sie sich nicht mit der Hebung beim Zeigen oder dem Einblenden (transform) ins Gehege kommt. Waehrend des Drueckens waechst der
    unsichtbare Streifen auf allen Seiten so weit, wie der Knopf schrumpft: ein Klick ganz am Rand geht nicht verloren (die Maus bleibt ueber dem Knopf, bis sie loslaesst). */
-:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):not(:disabled):active {
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item):not(:disabled):active {
   scale: var(--press-scale); opacity: var(--press-opacity);
   transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out;
 }
 :is(.btn.block, .menu-item):not(:disabled):active { scale: var(--press-scale-wide); } /* breit: derselbe sichtbare Weg wie bei kleinen Knoepfen */
-:is(.tool, .swatch, .arrow, .play-fab, .menu-item, .toast-action)::before { content: ''; position: absolute; inset: 0; }
-:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .toast-action):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
+:is(.tool, .swatch, .arrow, .play-fab, .menu-item)::before { content: ''; position: absolute; inset: 0; }
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
 .link-btn { background: none; border: 0; padding: 4px 0; color: var(--accent-fg, var(--accent)); font-weight: 600; cursor: pointer; }
 .link-btn.center { display: block; margin: 8px auto 0; }
 .link-btn:hover { text-decoration: underline; }
@@ -799,17 +799,10 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .upd-notes-text { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .upd-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .upd-buttons:empty { display: none; }
-/* Update-Hinweise (Punkt am Profil, Versionshinweis unter dem Konto) sind gruen, unabhaengig von der Akzentfarbe */
+/* Gruen: in Ordnung, und der Punkt am Profil bei einem gefundenen Update; unabhaengig von der Akzentfarbe */
 :root { --ok: #34d399; --ok-text: #86efbf; }
 .tool.has-update { position: relative; }
-.tool.has-update::after { content: ''; position: absolute; top: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 32%, transparent); pointer-events: none; }
-.update-note { position: absolute; top: calc(100% + 3px); right: 0; display: inline-flex; align-items: center; gap: 8px; padding: 6px 13px 6px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; line-height: 1.2; white-space: nowrap; color: var(--ok-text); background: color-mix(in srgb, var(--ok) 24%, rgb(8 14 12 / 0.66)); border: 1px solid color-mix(in srgb, var(--ok) 62%, transparent); backdrop-filter: blur(20px) saturate(1.5); box-shadow: 0 8px 22px -10px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.16); transition: background var(--t-fast), transform var(--t-fast) var(--ease); }
-.update-note[hidden] { display: none; }
-.update-note::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 30%, transparent); }
-.update-note:hover { background: color-mix(in srgb, var(--ok) 34%, rgb(8 14 12 / 0.66)); }
-.update-note:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
-.update-note[data-status='downloading']::before { animation: upd-pulse calc(1.4s * var(--dur, 1)) ease-in-out infinite; }
-@keyframes upd-pulse { 50% { opacity: 0.35; } }
+.tool.has-update::after { content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; } /* wie .notice-dot */
 kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: var(--surface2); border: 1px solid var(--line2); border-bottom-width: 2px; font: 700 12px Consolas, monospace; }
 
 /* ---------- Login ---------- */
@@ -895,19 +888,6 @@ html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein 
 .start-status { position: absolute; inset: 0; --topbar-h: 0px; }
 .ps-action:has(.link-btn) { flex-direction: column; align-items: center; gap: 10px; }
 
-/* ---------- Toasts (Flaeche und Rand teilen sie mit den Menues, siehe "Liquid Glass") ---------- */
-#toasts { position: fixed; z-index: 300; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; transition: bottom var(--t-med) var(--ease); }
-/* Solange unten die Kapsel "Auf diesem Gerät fortsetzen" steht (handoff.js setzt data-handoff), stehen Hinweise ueber ihr statt darauf (bis 1.2.70 verdeckte
-   ein Hinweis die Kapsel); 76 px wie der Platz, den die Startseite fuer sie freihaelt */
-html[data-handoff] #toasts { bottom: calc(28px + 76px); }
-.toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: min(560px, 90vw); padding: 12px 18px; border-radius: 16px; font-weight: 600; opacity: 0; transform: translateY(18px) scale(0.96); transition: opacity var(--t-med), transform var(--t-med) var(--ease); }
-.toast.in { opacity: 1; transform: none; }
-.toast.error { border-color: rgb(255 77 109 / 0.5); }
-/* Symbol eines Hinweises im Kreis (wie die Kapsel der Apple-App, AppNotice): "Server antwortet nicht", "Der Favorit wurde nicht gespeichert …" */
-.toast-symbol { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-left: -6px; margin-right: -4px; border-radius: 50%; background: color-mix(in srgb, currentColor 12%, transparent); }
-/* Gelungen ("Gemeldet. Danke!", Apple 119.10: Haken im Kreis): der Haken gruen wie die Update-Hinweise */
-.toast.ok .toast-symbol { color: var(--ok); }
-.toast-action { border: 0; background: none; color: var(--accent-fg, var(--accent)); font-weight: 800; cursor: pointer; padding: 4px 6px; transition: var(--press-tr); }
 .is-starting, .is-starting * { cursor: progress !important; }
 html.playing *, html.playing *::before, html.playing *::after { animation-play-state: paused !important; }
 /* Vorhang beim Abspielen: ab dem Klick schwarz, solange die Wiedergabe laeuft. Das mpv-Fenster liegt als eigenes Fenster ueber der Seite und zeigt erst nach seinem ersten gezeichneten Bild
@@ -916,15 +896,15 @@ html.playing *, html.playing *::before, html.playing *::after { animation-play-s
 html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer-events: auto; transition-duration: 90ms; transition-timing-function: ease-out; }
 
 /* ==========================================================================
-   Liquid Glass: Menues, Toasts, Segment-Schalter, Glas-Buttons
+   Liquid Glass: Menues, Segment-Schalter, Glas-Buttons
    (mehrschichtiges Milchglas, helle Lichtkante oben, starke Unschaerfe + Saettigung)
    ========================================================================== */
 :root { --lg-fill: rgb(26 28 44 / 0.42); --lg-edge: rgb(255 255 255 / 0.2); --lg-edge-top: rgb(255 255 255 / 0.55); --lg-sheen: rgb(255 255 255 / 0.3); --lg-text: #f3f4fa; --lg-muted: rgb(255 255 255 / 0.62); --lg-hover: rgb(255 255 255 / 0.15); }
 :root[data-blur='off'] { --lg-fill: color-mix(in srgb, var(--surface2) 97%, transparent); --pop-fill: color-mix(in srgb, var(--surface2) 97%, transparent); }
-/* Menues (openMenu), Panel (openPanel, Mitteilungen) und Hinweise teilen eine Flaeche: dicht aus der Flaeche des Themes (ein buntes Plakat dahinter faerbt sie nicht),
+/* Menues (openMenu) und Panel (openPanel, Mitteilungen) teilen eine Flaeche: dicht aus der Flaeche des Themes (ein buntes Plakat dahinter faerbt sie nicht),
    ein dezenter Lichtschein oben, Lichtkante und Schatten wie das uebrige Glas */
 :root { --pop-fill: color-mix(in srgb, var(--surface2) 88%, transparent); }
-.menu, .toast {
+.menu {
   background: linear-gradient(180deg, rgb(255 255 255 / 0.08), transparent 56px), var(--pop-fill);
   backdrop-filter: blur(40px) saturate(1.2);
   border: 1px solid var(--lg-edge);
@@ -966,26 +946,23 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 /* Pfeil eines Untermenues: immer am rechten Rand, in allen Zeilen auf einer Linie (sonst stand er bei kurzem Text gleich dahinter) */
 .menu-item .next { flex: none; margin-inline-start: auto; display: grid; color: var(--lg-muted); }
 /* Panel (openPanel in ui.js, Mitteilungen an der Glocke): dieselbe Glasflaeche, Rundung, Schatten und Animation wie ein Menue, aber mit eigenem Inhalt; Kopf und Fuss
-   stehen fest, die Liste scrollt innen (ohne sichtbaren Balken). Zeilen ohne Kartenflaeche, Zeigen und Fokus wie bei den Eintraegen eines Menues. */
-.menu.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-width: calc(100vw - 20px); transform-origin: top right; }
-.notice-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 6px 18px; }
+   stehen fest, die Liste scrollt innen (ohne sichtbaren Balken). Je Mitteilung eine Karte (Masse wie auf der Seite, .notice-card), ihre Flaeche als Schleier auf dem
+   Glas; Zeigen und Fokus hellen sie auf wie den Eintrag eines Menues. Die Rundung des Panels laeuft um die der Karten (22 + 8). */
+.menu.panel { display: flex; flex-direction: column; overflow: hidden; padding: 0; max-width: calc(100vw - 20px); border-radius: 30px; transform-origin: top right; }
+.notice-panel-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 8px 22px; }
 .notice-panel-more { flex: none; }
 .notice-panel-head h2 { font: 650 17px var(--font-display); color: var(--lg-text); }
-.notice-panel-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px 6px 6px; }
-.notice-panel .notice-card { gap: 12px; padding: 10px 12px; border-radius: 14px; background: none; box-shadow: none; animation: none; }
+.notice-panel-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 8px; }
+.notice-panel .notice-card { padding: 12px 14px; background: rgb(255 255 255 / 0.07); box-shadow: none; animation: none; }
 .notice-panel .notice-card:hover, .notice-panel .notice-card:focus-visible { background: var(--lg-hover); outline: none; box-shadow: none; } /* wie ein Menue-Eintrag: nur die Flaeche, kein Ring der Seite */
-.notice-panel .notice-poster { width: 40px; height: 60px; border-radius: 7px; }
-.notice-panel .notice-text { gap: 2px; }
 .notice-panel .notice-title { color: var(--lg-text); }
-.notice-panel .notice-message { color: var(--lg-muted); font-size: 12.5px; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.notice-panel .notice-meta { color: var(--lg-muted); padding-top: 1px; }
+.notice-panel .notice-message { color: var(--lg-muted); }
+.notice-panel .notice-meta { color: var(--lg-muted); }
 .notice-panel .page-status.inline { padding: 36px 28px 44px; }
 .notice-panel .ps-notice { color: var(--lg-muted); }
 .notice-panel .ps-notice h3 { color: var(--lg-text); font-size: 17px; }
 .notice-panel .ps-notice > .ico { color: var(--lg-muted); }
-.notice-panel-foot { flex: none; margin: 0; padding: 10px 18px 14px; border-top: 1px solid rgb(255 255 255 / 0.1); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
-.toast { border-radius: 24px; padding: 13px 20px; }
-.toast-action { padding: 6px 12px; border-radius: 999px; background: rgb(var(--accent-rgb) / 0.22); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5); }
+.notice-panel-foot { flex: none; margin: 0; padding: 10px 22px 16px; border-top: 1px solid rgb(255 255 255 / 0.1); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
 .segmented, .nav { background: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.5); }
 /* Glas mit Weichzeichner nur fuer Bedienelemente, die ueber dem Inhalt schweben (Kopfleiste, Navigation, Menues, Hinweise, Pfeile der Reihen, Seitenpunkte, Tab-Leiste),
    wie in der Apple-App (Entscheidung E11). Was im Inhalt steht (Segment-Schalter, Felder, Suchfeld, Karten, Zeilen, Tags), bekommt eine Flaeche ohne Weichzeichner. */
@@ -1085,7 +1062,7 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .toolpill { flex: none; gap: var(--bar-gap); position: relative; }
 .toolpill .tool { width: var(--bar-item); height: var(--bar-item); color: var(--text); background: transparent; border: 0; box-shadow: none; }
 .toolpill .tool:hover, .toolpill .who[aria-expanded='true'], .toolpill .who.on { background: color-mix(in srgb, var(--text) 16%, transparent); }
-.toolpill .who.has-update:has(.notice-dot:not([hidden]))::after { top: auto; bottom: 0; }
+.toolpill .who.has-update:has(.notice-dot:not([hidden]))::after { top: auto; bottom: 2px; }
 
 /* Icons in Glas-Knoepfen: dezente Tiefe wie bei Apple */
 .btn .ico svg, .tool .ico svg, .arrow .ico svg, .menu-item .ico svg, .snav .ico svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.28)); }
@@ -1710,8 +1687,14 @@ html[data-platform='desktop'] .home-hints > * { position: relative; inset: auto;
 html[data-platform='desktop'] .home-hints .seerr-tip { max-width: 360px; pointer-events: auto; }
 /* Beim Wechsel ins Profil keine angeschnittenen oder weiterhin bedienbaren Karten. */
 .topbar:has(.who[aria-expanded='true']) + #view .home-hints { visibility: hidden; }
+/* In niedrigen Fenstern reichen "Seerr verbinden" und "Neu verfügbar" bis an die Seitenpunkte des Banners: solange die Karte steht, stehen sie links daneben */
+html[data-platform='desktop'] .hero-dots { transition: right var(--t-med) var(--ease); }
+@media (max-height: 1020px) {
+  html[data-platform='desktop'] .home:has(.seerr-tip:not(.out)) .hero-dots { right: calc(24px + 360px + 16px); }
+  html[data-platform='desktop'] .home:has(.avail-hint:not([hidden])) .hero-dots { right: calc(24px + 420px + 16px); }
+}
 @media (max-width: 1480px) {
-  html[data-platform='desktop']:is([data-handoff], :has(.notice-cap.in, #toasts .toast)) .home-hints { padding-bottom: 104px; }
+  html[data-platform='desktop']:is([data-handoff], :has(.notice-cap.in)) .home-hints { padding-bottom: 104px; }
 }
 .avail-hint.in { animation: tip-in var(--t-med) var(--ease) both; }
 .avail-card { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; pointer-events: auto; transform-origin: 50% 100%; transition: transform calc(450ms * var(--dur)) var(--ease), clip-path calc(450ms * var(--dur)) var(--ease), opacity var(--t-med) var(--ease); }
@@ -1751,19 +1734,26 @@ html[data-platform='desktop'] .home-hints .seerr-tip { max-width: 360px; pointer
 .handoff-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .handoff-detail { font-size: 14.5px; line-height: 1.3; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .page.has-handoff { padding-bottom: calc(64px + 76px); }
-/* Hinweis-Kapsel (notice-capsule.js, Apple NoticeCapsule 115.9): Form, Breite und Platz der Kapsel "Auf diesem Gerät fortsetzen", dasselbe Glas;
-   links das Symbol im Kreis (40 px), daneben der Hinweis halbfett. Eine Adresse bricht an ihren Teilen um (Umbruchstellen aus dem Skript), ein einzelner
-   ueberlanger Teil notfalls irgendwo. Erscheint mit Ausblenden und leichtem Wachsen von unten, "Bewegung reduzieren": nur Ausblenden. */
+/* Kurzer Hinweis (capsule.js, Apple NoticeCapsule): die Kapsel aller Hinweise, in Form, Breite und Platz wie "Auf diesem Gerät fortsetzen", dasselbe Glas;
+   links das Symbol im Kreis (40 px), daneben der Hinweis halbfett, eine Aktion als Knopf rechts. Eine Adresse bricht an ihren Teilen um (Umbruchstellen aus
+   dem Skript), ein einzelner ueberlanger Teil notfalls irgendwo. Sie waechst aus ihrer Unterkante, "Bewegung reduzieren": nur Einblenden. Der Rahmen liegt
+   ueber allem (auch ueber Dialogen); eine neue Kapsel loest die alte an derselben Stelle ab. */
+.notice-cap-host { position: fixed; z-index: 300; left: 0; right: 0; bottom: 24px; display: grid; justify-items: center; align-items: end; padding: 0 var(--pad); pointer-events: none; transition: bottom var(--t-med) var(--ease); }
+/* Solange unten "Auf diesem Gerät fortsetzen" steht (handoff.js setzt data-handoff), stehen Hinweise ueber ihm statt darauf; 76 px wie der Platz, den die
+   Startseite dafuer freihaelt */
+html[data-handoff] .notice-cap-host { bottom: calc(24px + 76px); }
 /* Wie bei "Auf diesem Gerät fortsetzen" liegt das Glas auf dem Rahmen; gedrueckt gibt nur der Knopf darin nach (siehe Glas-Knoepfe) */
-.notice-cap { position: fixed; z-index: 56; left: 50%; bottom: 24px; width: min(460px, calc(100% - 2 * var(--pad))); border-radius: 28px; overflow: hidden; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 18px 40px -16px rgb(0 0 0 / 0.75); opacity: 0; transform: translate(-50%, 10px) scale(0.92); transform-origin: 50% 100%; transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease); }
-.notice-cap.in { opacity: 1; transform: translate(-50%, 0) scale(1); }
-.notice-cap-btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 16px 8px 8px; border: 0; border-radius: inherit; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
+.notice-cap { grid-area: 1 / 1; display: flex; align-items: center; width: min(460px, 100%); border-radius: 28px; overflow: hidden; pointer-events: auto; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 18px 40px -16px rgb(0 0 0 / 0.75); opacity: 0; transform: scale(0.92); transform-origin: 50% 100%; transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease); }
+.notice-cap.in { opacity: 1; transform: none; }
+.notice-cap-btn { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 16px 8px 8px; border: 0; border-radius: 28px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
 .notice-cap-btn:hover { background: rgb(255 255 255 / 0.06); }
 .notice-cap-btn:active { scale: var(--press-scale-wide); transition-duration: var(--t-press-in); }
-.notice-cap-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
+.notice-cap-btn:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
 .notice-cap-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--text) 12%, transparent); }
 .notice-cap-text { flex: 1 1 auto; min-width: 0; font-size: 14.5px; font-weight: 650; line-height: 1.3; overflow-wrap: break-word; hyphens: manual; }
-:root[data-anim='reduced'] .notice-cap { transform: translate(-50%, 0); transition-property: opacity; }
+.notice-cap-action { flex: none; margin-right: 11px; }
+:root[data-anim='reduced'] .notice-cap { transform: none; transition-property: opacity; }
+:root[data-anim='reduced'] .notice-cap-host { transition: none; }
 
 /* ==========================================================================
    Kompakte Ansicht (Handy): gilt nur, wenn compact.js <html data-compact="on"> setzt, also nie im Windows-Programm (dort ist data-platform "desktop").
@@ -1786,7 +1776,6 @@ html[data-compact='on'] {
 html[data-compact='on'] .navrow { gap: 0; }
 html[data-compact='on'] .navrow > .grow:last-child, html[data-compact='on'] .navpill .nav { display: none; }
 html[data-compact='on'] .navpill { --bar-item: 42px; padding: 3px; }
-html[data-compact='on'] .update-note { display: none; }
 
 /* Tab-Leiste unten (app.js, buildTabbar) */
 html[data-compact='on'] .tabbar { position: fixed; z-index: 60; inset: auto 0 0 0; height: var(--tabbar-h); display: flex; align-items: stretch; gap: 2px; padding: 6px 6px env(safe-area-inset-bottom, 0px); background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); border-top: 1px solid var(--line); }
@@ -1798,10 +1787,11 @@ html[data-compact='on'] .tabbar-item.on { color: var(--accent-fg, var(--accent))
 html[data-compact='on'] .tabbar-item.on .ico svg { filter: drop-shadow(0 0 8px rgb(var(--accent-rgb) / 0.55)); }
 html[data-compact='on'] .page { padding-bottom: calc(28px + var(--tabbar-h)); }
 html[data-compact='on'] .page-status:not(.inline) { bottom: var(--tabbar-h); } /* Mitte des Inhaltsbereichs: ueber der Tab-Leiste */
-html[data-compact='on'] #toasts { bottom: calc(var(--tabbar-h) + 12px); }
-html[data-compact='on'][data-handoff] #toasts { bottom: calc(var(--tabbar-h) + 12px + 76px); }
 /* Auf diesem Geraet fortsetzen: ueber der Reiterleiste, so breit wie sie (abzueglich des Seitenrands) */
-html[data-compact='on'] .handoff, html[data-compact='on'] .notice-cap { bottom: calc(var(--tabbar-h) + 10px); width: calc(100% - 2 * var(--pad)); }
+html[data-compact='on'] .handoff { bottom: calc(var(--tabbar-h) + 10px); width: calc(100% - 2 * var(--pad)); }
+html[data-compact='on'] .notice-cap-host { bottom: calc(var(--tabbar-h) + 10px); }
+html[data-compact='on'][data-handoff] .notice-cap-host { bottom: calc(var(--tabbar-h) + 10px + 76px); }
+html[data-compact='on'] .notice-cap { width: 100%; }
 html[data-compact='on'] .page.has-handoff { padding-bottom: calc(28px + var(--tabbar-h) + 76px); }
 
 /* Startseite */
@@ -1915,7 +1905,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-anim='reduced'] :is(.card, .hero-slide.active .hero-content > *, .detail-info > *, .ep, .person, .rise, .person-head, .person-bio, .notice-card) { animation: none; }
 :root[data-anim='reduced'] :is(.sk, .hero-slide.active .hero-bg img, .connect-col.shake) { animation: none; }
 :root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl) { animation-name: fade-in; }
-:root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing, .toast, .toast.in) { transform: none; }
+:root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing) { transform: none; }
 :root[data-anim='reduced'] :is(.card .thumb, .card:hover .thumb, .card:focus-visible .thumb) { transform: none; }
 /* Zeigen und Zustand ohne Weg (seit 1.2.103, Durchsicht motion-reduced.js): die Pfeile der Reihen und der Abspielknopf der Karte blenden nur ein, das
    Farbfeld wird beim Zeigen nicht groesser, "Merken" und "Gesehen" federn nicht; die Marke des Banners und die Kapsel "Gesehen" wechseln ohne
@@ -1944,7 +1934,6 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-form='tv'] .topbar { transition: transform var(--t-med) var(--ease), opacity var(--t-med) var(--ease); }
 :root[data-form='tv'].tv-bar-hidden .topbar { transform: translateY(calc(-100% - 12px)); opacity: 0; }
 :root[data-form='tv'] .navrow { padding: 0 var(--pad); }
-:root[data-form='tv'] .update-note { display: none; }
 /* Inhalt mit Abstand zum unteren Bildrand; Reihen scrollen bis an den Rand, die erste Karte steht an der sicheren Kante */
 :root[data-form='tv'] .page { padding-bottom: 48px; }
 :root[data-form='tv'] .scroller { padding-top: 20px; padding-bottom: 34px; scroll-padding-left: var(--pad); scroll-snap-type: none; }
@@ -1969,7 +1958,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-form='tv'] .play-fab { display: none; }
 
 /* Knoepfe (tvOS): im Fokus weiss mit dunkler Schrift, leicht groesser, mit Schatten; der Hauptknopf ohne Fokus bleibt in der Akzentfarbe */
-:root[data-form='tv'] :is(.btn, .tool, .chip-btn, .seg, .tab, .menu-item, .toast-action):focus {
+:root[data-form='tv'] :is(.btn, .tool, .chip-btn, .seg, .tab, .menu-item):focus {
   outline: none;
   background: #fff !important;
   color: #111 !important;

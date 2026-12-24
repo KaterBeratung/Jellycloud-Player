@@ -8,6 +8,7 @@ import { cardTags, linkTag } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
 import { pager } from './pager.js';
+import { showCapsule } from './capsule.js';
 
 const Rows = window.JCCardRows; // Auftritt der Kartenreihen (src/shared/card-rows.js; das Blaettern steht in pager.js)
 
@@ -934,49 +935,11 @@ function measureTail(el, tail, tries = 0) {
   });
 }
 
-// ---------- Toasts ----------
+// ---------- Kurze Hinweise ----------
 
-export function toast(message, { type = 'info', action = null, duration = 4200, symbol = null } = {}) {
-  let host = $('#toasts');
-  if (!host) {
-    host = h('div', { id: 'toasts', 'aria-live': 'polite' });
-    document.body.append(host);
-  }
-  const mark = symbol ? icon(symbol, 20, 'toast-symbol') : null;
-  mark?.setAttribute('aria-hidden', 'true');
-  const el = h('div', { class: `toast ${type}` }, mark, h('span', { class: 'msg' }, message));
-  if (action) {
-    el.append(
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'toast-action',
-          onclick: () => {
-            action.run();
-            dismiss();
-          }
-        },
-        action.label
-      )
-    );
-  }
-  let gone = false;
-  const dismiss = () => {
-    if (gone) return;
-    gone = true;
-    el.classList.remove('in');
-    setTimeout(() => {
-      el.remove();
-      document.dispatchEvent(new CustomEvent('toast-change', { detail: { shown: false } }));
-    }, 260);
-  };
-  host.append(el);
-  // Die Hinweis-Kapsel unten (notice-capsule.js) weicht einem neuen Toast und wartet, bis keiner mehr steht
-  document.dispatchEvent(new CustomEvent('toast-change', { detail: { shown: true } }));
-  requestAnimationFrame(() => el.classList.add('in'));
-  setTimeout(dismiss, duration);
-  return dismiss;
+/** Kurzer Hinweis unten in der Kapsel (capsule.js): ohne Angabe mit Haken (es ist geschehen), bei einem Fehler mit Warndreieck. action: { label, run } als Knopf rechts. */
+export function toast(message, { type = 'done', symbol = type === 'error' ? 'warning' : 'check', action = null } = {}) {
+  return showCapsule({ text: message, symbol, action });
 }
 
 /**

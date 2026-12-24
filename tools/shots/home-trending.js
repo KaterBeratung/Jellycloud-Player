@@ -47,7 +47,7 @@ module.exports = async (ctx) => {
     await ctx.run(`location.hash = ${JSON.stringify(hash)}`);
     await ctx.wait(500);
   };
-  const toasts = () => ctx.run(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
+  const toasts = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' | ')`);
   const type = (sel, value) => ctx.run(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const clickText = (sel, text) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'nicht gefunden'`);
   const trendCount = () => state.log.filter((l) => l.at === 'seerr:GET /discover/trending' && !l.mediaType).length;

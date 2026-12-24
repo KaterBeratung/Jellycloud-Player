@@ -134,11 +134,11 @@ module.exports = async (ctx) => {
   await waitFor(`document.querySelectorAll('.mdl .np-row').length === 1`, 5000);
   const before = await ctx.run('location.hash');
   await ctx.run(`document.querySelector('.np-row .session-open').click()`);
-  const toastShown = await waitFor(`[...document.querySelectorAll('#toasts *')].some((e) => e.textContent === 'Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden.')`, 5000);
+  const toastShown = await waitFor(`[...document.querySelectorAll('.notice-cap.in .notice-cap-text')].some((e) => e.textContent === 'Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden.')`, 5000);
   await ctx.wait(300);
   check('Titel nicht sichtbar: Hinweis, die Seite bleibt', toastShown && (await ctx.run('location.hash')) === before, await ctx.run('location.hash'));
   await ctx.wait(400); // der Hinweis ist eingeblendet
-  const gap = await ctx.run(`(() => { const t = document.querySelector('#toasts .toast')?.getBoundingClientRect(); const c = document.querySelector('.handoff.in')?.getBoundingClientRect(); return t && c ? Math.round(c.top - t.bottom) : null; })()`);
+  const gap = await ctx.run(`(() => { const t = document.querySelector('.notice-cap.in')?.getBoundingClientRect(); const c = document.querySelector('.handoff.in')?.getBoundingClientRect(); return t && c ? Math.round(c.top - t.bottom) : null; })()`);
   check('...der Hinweis steht über der Kapsel, nicht auf ihr (bis 1.2.70 verdeckte er sie)', gap !== null && gap >= 4, `Abstand ${gap}`);
   await ctx.capture(path.join(out, 'ST-04-nicht-sichtbar.png'));
 

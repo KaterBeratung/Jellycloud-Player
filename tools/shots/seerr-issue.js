@@ -65,7 +65,7 @@ module.exports = async (ctx) => {
   const pickType = (key) => ctx.run(`document.querySelector('.issue-type[data-type="${key}"]').click()`);
   const sendBtn = () => `[...document.querySelectorAll('.mdl-actions .btn')].find((b) => b.textContent.trim() === 'Melden')`;
   const lastIssue = () => SEERR.issues[SEERR.issues.length - 1];
-  const toasts = () => ctx.run(`[...document.querySelectorAll('.toast')].map((t) => t.innerText).join(' | ')`);
+  const toasts = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' | ')`);
 
   const movie = [...items.values()].find((i) => i.Name === 'Paper Moons');
   const show = [...items.values()].find((i) => i.Type === 'Series' && i.Name === 'Starfall Station');
@@ -109,7 +109,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'SI-ausgefuellt.png'));
   await ctx.run(`${sendBtn()}.click()`);
   check('Senden: Seerr bekommt Art Untertitel (3), den Kommentar und die Seerr-Nummer des Films (42)', await waitFor(`true`) && (await (async () => { const end = Date.now() + 4000; while (Date.now() < end && !SEERR.issues.length) await ctx.wait(80); return SEERR.issues.length === 1 && lastIssue().issueType === 3 && lastIssue().message === 'Untertitel fehlen ab Minute 10' && lastIssue().media.id === 42; })()), JSON.stringify(lastIssue()));
-  check('...das Fenster schliesst sich, "Gemeldet. Danke!" mit Haken im Kreis erscheint (Apple 119.10)', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000)) && /Gemeldet\. Danke!/.test(await toasts()) && (await ctx.run(`!!document.querySelector('.toast.ok .toast-symbol svg')`)), await toasts());
+  check('...das Fenster schliesst sich, "Gemeldet. Danke!" mit Haken im Kreis erscheint (Apple 119.10)', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000)) && /Gemeldet\. Danke!/.test(await toasts()) && (await ctx.run(`!!document.querySelector('.notice-cap.in .notice-cap-icon svg')`)), await toasts());
   await ctx.wait(400);
   await ctx.capture(path.join(out, 'SI-gemeldet.png'));
 
@@ -188,7 +188,7 @@ module.exports = async (ctx) => {
   await ctx.wait(150);
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   check('Fenster waehrend des Sendens geschlossen: es ist weg', await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000));
-  const sawError = await waitFor(`[...document.querySelectorAll('.toast.error')].some((t) => /darf keine Probleme melden/.test(t.innerText))`, 4000);
+  const sawError = await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /darf keine Probleme melden/.test(t.innerText))`, 4000);
   check('...scheitert die Meldung, erscheint der Fehler als Hinweis (nicht still im geschlossenen Fenster)', sawError && SEERR.issues.length === before, await toasts());
   SEERR.issueForbidden = false;
   SEERR.issueDelay = 0;

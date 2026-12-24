@@ -232,11 +232,12 @@ module.exports = async (ctx) => {
   await ctx.wait(200);
   await ctx.run(`location.hash = '#/home'`);
   await ctx.wait(400);
-  await ctx.run(`import('./js/ui.js').then((m) => { m.toast('Ein anderer Hinweis', { duration: 1500 }); return true; })`);
+  await ctx.run(`import('./js/ui.js').then((m) => { m.toast('Ein anderer Hinweis'); return true; })`);
   await offer(lists[3]);
-  const whileToast = await waitFor(CAP, 900);
-  const afterToast = await waitFor(CAP, 4000, 30);
-  check('Steht ein Toast: die Kapsel wartet und kommt danach', !whileToast && afterToast, JSON.stringify({ whileToast, afterToast }));
+  const news = `!!${CAP}?.querySelector('.notice-cap-btn').getAttribute('aria-label').startsWith('Neu:')`;
+  const early = await waitFor(news, 900);
+  const later = await waitFor(news, 6000, 30);
+  check('Steht ein anderer Hinweis: die Kapsel wartet und kommt danach', !early && later, JSON.stringify({ early, later }));
   const shownFor = Date.now();
   const gone = await capGone();
   const lasted = Date.now() - shownFor;

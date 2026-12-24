@@ -122,7 +122,7 @@ module.exports = async (ctx) => {
     const mpvAt = await watcher.done();
     player.off('active', onActive);
     player.off('closed', onClosed);
-    const toast = await ctx.run(`document.querySelector('#toasts')?.innerText ?? ''`).catch(() => '');
+    const toast = await ctx.run(`document.querySelector('.notice-cap-host')?.innerText ?? ''`).catch(() => '');
     console.log(`[${label}] Ereignisse: ${log.join(' ')}; phase=${player.state?.phase} fehler=${player.state?.error ?? '-'} meldung="${String(toast).replace(/\s+/g, ' ')}"`);
     const cover = series.find((p) => p.ratio < 0.35);
     const mpvMs = mpvAt ? mpvAt - clickAt : null;

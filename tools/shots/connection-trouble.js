@@ -47,9 +47,12 @@ module.exports = async (ctx) => {
     return false;
   };
   const debug = (q) => fetch(`${BASE}/__debug/${q}`, { method: 'POST' }).then((r) => r.json());
-  const clearToasts = () => ctx.run(`document.querySelectorAll('#toasts .toast').forEach((t) => t.remove())`);
-  const toasts = () => ctx.run(`[...document.querySelectorAll('#toasts .toast')].map((t) => ({ text: t.querySelector('.msg')?.textContent ?? '', symbol: !!t.querySelector('.toast-symbol svg') }))`);
-  const toastWith = (text, ms = 5000) => waitFor(`[...document.querySelectorAll('#toasts .toast .msg')].some((m) => m.textContent === ${JSON.stringify(text)})`, ms);
+  const clearToasts = async () => {
+    await ctx.run(`document.querySelector('.notice-cap.in .notice-cap-btn')?.click()`);
+    await waitFor(`!document.querySelector('.notice-cap')`, 2000);
+  };
+  const toasts = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => ({ text: t.querySelector('.notice-cap-text')?.textContent ?? '', symbol: !!t.querySelector('.notice-cap-icon svg') }))`);
+  const toastWith = (text, ms = 5000) => waitFor(`[...document.querySelectorAll('.notice-cap.in .notice-cap-text')].some((m) => m.textContent === ${JSON.stringify(text)})`, ms);
   const status = () => ctx.run(`(() => { const s = document.querySelector('.library .page-status[data-kind="failed"]'); return s ? { title: s.querySelector('h3')?.textContent ?? '', text: s.querySelector('p')?.textContent ?? '', trouble: s.dataset.trouble ?? '', icon: !!s.querySelector('.ps-notice .ico svg'), btn: s.querySelector('.ps-action .btn')?.textContent ?? '' } : null; })()`);
   const retry = () => ctx.run(`document.querySelector('.library .page-status[data-kind="failed"] .ps-action .btn').click()`);
   const logText = () => {
@@ -90,7 +93,7 @@ module.exports = async (ctx) => {
   check('Fehler 500: die Seite nennt den Fehler, nicht die Lage ohne Verbindung', await waitFor(`(() => { const s = document.querySelector('.library .page-status[data-kind="failed"]'); return !!s && !s.dataset.trouble && s.querySelector('h3')?.textContent !== ${JSON.stringify(W)}; })()`, 6000), JSON.stringify(await status()));
   const s500 = await status();
   const first = (s500?.text ?? '').split('. ')[0];
-  check('...der Hinweis mit seiner kurzen Meldung', await waitFor(`[...document.querySelectorAll('#toasts .toast .msg')].some((m) => m.textContent === ${JSON.stringify(first.length <= 60 ? first : 'Unerwarteter Fehler')})`, 5000), `${JSON.stringify(s500)} / ${JSON.stringify(await toasts())}`);
+  check('...der Hinweis mit seiner kurzen Meldung', await waitFor(`[...document.querySelectorAll('.notice-cap.in .notice-cap-text')].some((m) => m.textContent === ${JSON.stringify(first.length <= 60 ? first : 'Unerwarteter Fehler')})`, 5000), `${JSON.stringify(s500)} / ${JSON.stringify(await toasts())}`);
 
   // Statt des Servers antwortet eine Webseite (Anmeldeseite eines WLANs): wie ohne Verbindung
   await clearToasts();
@@ -138,7 +141,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.menu:not(.closing) .menu-item')`, 2000);
   await ctx.wait(250);
   await ctx.run(`[...[...document.querySelectorAll('.menu:not(.closing)')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl')?.textContent === 'Zu Favoriten')?.click()`);
-  check('Favorit mit Fehler 500: was nicht geschah, dahinter die kurze Meldung des Servers', await waitFor(`[...document.querySelectorAll('#toasts .toast .msg')].some((m) => /^Der Favorit wurde nicht gespeichert\\. .+\\.$/.test(m.textContent) && !/Server antwortet nicht/.test(m.textContent))`, 5000), JSON.stringify(await toasts()));
+  check('Favorit mit Fehler 500: was nicht geschah, dahinter die kurze Meldung des Servers', await waitFor(`[...document.querySelectorAll('.notice-cap.in .notice-cap-text')].some((m) => /^Der Favorit wurde nicht gespeichert\\. .+\\.$/.test(m.textContent) && !/Server antwortet nicht/.test(m.textContent))`, 5000), JSON.stringify(await toasts()));
   state.faults = {};
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));

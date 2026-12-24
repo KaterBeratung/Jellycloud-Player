@@ -114,7 +114,7 @@ export async function openIssueDialog(item) {
           try {
             await window.jc.seerrIssue({ ...target, issueType: chosen, message: comment.value.trim(), fallbackMessage: t('issue.fallback', { type: typeLabel }) });
             close();
-            toast(t('issue.sent'), { symbol: 'check', type: 'ok' });
+            toast(t('issue.sent'));
           } catch (e) {
             const message = e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : e.message;
             // Hat man das Fenster inzwischen geschlossen, wuerde der Fehler im unsichtbaren Fenster stehen: dann als Hinweis zeigen

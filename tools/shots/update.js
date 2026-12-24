@@ -78,7 +78,7 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:${server.address().port}', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(2500);
 
-  const toasts = () => page(`[...document.querySelectorAll('#toasts .toast')].map((t) => t.textContent.trim())`);
+  const toasts = () => page(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.textContent.trim())`);
   const upd = () => page(`document.querySelector('.upd-text')?.textContent ?? ''`);
   const btns = () => page(`[...document.querySelectorAll('.upd-buttons button')].map((b) => b.textContent.trim() + (b.disabled ? ' (aus)' : ''))`);
   const dot = () => page(`(() => { const a = document.querySelector('.tool.has-update'); return a ? a.title : ''; })()`);
@@ -87,7 +87,7 @@ module.exports = async (ctx) => {
   // ---------- Hinweis nach einem Update (Start durch den Installer mit --updated) ----------
   const flagged = process.argv.includes('--updated');
   const hello = (await toasts()).join(' | ');
-  check(flagged ? 'Start mit --updated: "Aktualisiert auf Version ..." wird gezeigt' : 'Normaler Start: kein Hinweis auf ein Update', flagged ? /Aktualisiert auf Version \d/.test(hello) : !/Aktualisiert/.test(hello), hello);
+  check(flagged ? 'Start mit --updated: "Neu: ..." oder, ohne Neuerungen, "Aktualisiert auf Version ..." wird gezeigt' : 'Normaler Start: kein Hinweis auf ein Update', flagged ? /^Neu: |Aktualisiert auf Version \d/.test(hello) : !/Aktualisiert/.test(hello), hello);
 
   // ---------- Allgemein: die Update-Quelle ist weder zu sehen noch zu aendern ----------
   await page(`location.hash = '#/settings/general'`);
@@ -124,26 +124,31 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await updater.check({ manual: false });
   await ctx.capture(path.join(out, 'U-01-general-source.png'));
-  // ---------- Hinweis: Toast und Punkt am Profil ----------
+  // ---------- Hinweis (Kapsel) und Punkt am Profil; im Profilmenue steht die Version bei "Einstellungen" ----------
   await waitFor(async () => (await toasts()).some((t) => /Version 0\.0\.99 ist verfügbar/.test(t)), 3000);
   const t1 = await toasts();
-  check('Toast "Version 0.0.99 ist verfuegbar" mit Knopf "Anzeigen"', t1.some((t) => /Version 0\.0\.99 ist verfügbar.*Anzeigen/.test(t)), t1.join(' | '));
+  check('Hinweis "Version 0.0.99 ist verfuegbar" mit Knopf "Anzeigen"', t1.some((t) => /Version 0\.0\.99 ist verfügbar.*Anzeigen/.test(t)), t1.join(' | '));
   check('Punkt am Profil mit Tooltip "Update 0.0.99 verfuegbar"', /Update 0\.0\.99 verfügbar/.test(await dot()), await dot());
-  // Punkt auf dem Rand des Profilknopfs (Mitte des Punkts auf dem Kreis, nicht innen) und gruen; Versionshinweis in Gruen rechtsbuendig unter der Kapsel mit dem Konto
-  const dotGeo = await page(`(() => { const b = document.querySelector('.tool.has-update'); const r0 = b.getBoundingClientRect(); const cs = getComputedStyle(b, '::after'); const bw = parseFloat(getComputedStyle(b).borderTopWidth); const w = parseFloat(cs.width);
-    const cx = r0.left + r0.width - bw - parseFloat(cs.right) - w / 2, cy = r0.top + bw + parseFloat(cs.top) + w / 2;
-    const c = cs.backgroundColor.match(/\\d+/g).map(Number);
-    return { dist: Math.hypot(cx - (r0.left + r0.width / 2), cy - (r0.top + r0.height / 2)), radius: r0.width / 2, green: c[1] > c[0] + 60 && c[1] > c[2] }; })()`);
-  check('Punkt sitzt auf dem Rand des Profilknopfs (Mitte auf dem Kreis, nicht weiter innen) und ist gruen', Math.abs(dotGeo.dist - dotGeo.radius) <= 1.5 && dotGeo.green, JSON.stringify(dotGeo));
-  const noteInfo = () => page(`(() => { const n = document.querySelector('.update-note'); if (!n || n.hidden) return null; const pill = document.querySelector('.toolpill').getBoundingClientRect(); const r = n.getBoundingClientRect(); const m = getComputedStyle(n).color.match(/\\d+/g).map(Number);
-    return { text: n.textContent.trim(), title: n.title, href: n.getAttribute('href'), rightDiff: Math.abs(r.right - pill.right), gap: r.top - pill.bottom, green: m[1] > m[0] + 40 && m[1] > m[2], status: n.dataset.status }; })()`);
-  const n1 = await noteInfo();
-  check('Hinweis unter dem Konto: nur "Update verfuegbar" (ohne Versionsnummer, die steht im Tooltip), gruen, rechtsbuendig unter der Kapsel, fuehrt zu Einstellungen > Info', !!n1 && n1.text === 'Update verfügbar' && /0\.0\.99/.test(n1.title) && n1.green && n1.rightDiff <= 1 && n1.gap >= 0 && n1.gap <= 16 && n1.href === '#/settings/about', JSON.stringify(n1));
+  // Gruen, in Groesse und Lage wie der rote Punkt der Mitteilungen (.notice-dot)
+  const dotGeo = await page(`(() => { const b = document.querySelector('.tool.has-update'); const a = getComputedStyle(b, '::after'); const n = getComputedStyle(b.querySelector('.notice-dot')); const c = a.backgroundColor.match(/\\d+/g).map(Number);
+    return { groesse: [a.width, a.height], lage: [a.top, a.right], wie: [n.width, n.height, n.top, n.right], green: c[1] > c[0] + 60 && c[1] > c[2] }; })()`);
+  check('Punkt am Profil: gruen, Groesse und Lage wie der rote Punkt der Mitteilungen', dotGeo.green && [...dotGeo.groesse, ...dotGeo.lage].join() === dotGeo.wie.join(), JSON.stringify(dotGeo));
   check('Die Version gilt danach als angekuendigt (dauerhaft in den Einstellungen gemerkt)', (await waitFor(() => ctx.config.settings.general.updateSeen === '0.0.99', 3000)) && ctx.config.settings.general.updateSeen === '0.0.99', ctx.config.settings.general.updateSeen);
-  await page(`document.querySelector('#toasts .toast-action')?.click()`);
+  await page(`document.querySelector('.notice-cap.in .notice-cap-action')?.click()`);
   await waitFor(() => page(`location.hash === '#/settings/about'`));
   check('"Anzeigen" fuehrt zu Einstellungen > Info', (await page(`location.hash`)) === '#/settings/about');
-  check('Auf der Info-Seite ist der Versionshinweis weg (dort steht alles ausfuehrlich), der Punkt bleibt', (await noteInfo()) === null && /0\.0\.99/.test(await dot()));
+  check('...der Hinweis ist weg, der Punkt bleibt', (await waitFor(async () => (await toasts()).length === 0, 1500)) && /0\.0\.99/.test(await dot()));
+  // Zeile "Einstellungen" im Profilmenue: die Unterzeile nennt das Update
+  const inMenu = async () => {
+    await page(`document.querySelector('.tool.who').click()`);
+    await waitFor(() => page(`!!document.querySelector('.menu.open:not(.closing)')`), 2000);
+    const sub = await page(`[...document.querySelectorAll('.menu.open:not(.closing) .menu-item')].find((b) => b.querySelector('.lbl').textContent === 'Einstellungen')?.querySelector('.sub')?.textContent ?? ''`);
+    await page(`document.querySelector('.tool.who').click()`);
+    await waitFor(() => page(`!document.querySelector('.menu')`), 2000);
+    return sub;
+  };
+  const m1 = await inMenu();
+  check('Im Profilmenue steht bei "Einstellungen" "Update 0.0.99 verfuegbar"', m1 === 'Update 0.0.99 verfügbar', m1);
 
   // ---------- Info: verfuegbar ----------
   await waitFor(async () => /ist verfügbar/.test(await upd()));
@@ -199,32 +204,30 @@ module.exports = async (ctx) => {
   const before = (await toasts()).filter((t) => /0\.1\.00/.test(t)).length;
   await updater.check({ manual: false });
   await waitFor(async () => (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), 3000);
-  check('Automatische Pruefung: Toast fuer die neue Version 0.1.00', before === 0 && (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), (await toasts()).join(' | '));
+  check('Automatische Pruefung: Hinweis auf die neue Version 0.1.00', before === 0 && (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), (await toasts()).join(' | '));
   check('...Punkt am Profil nennt 0.1.00', /0\.1\.00/.test(await dot()), await dot());
   await updater.check({ manual: false });
   await ctx.wait(500);
-  check('...zweite Pruefung zeigt keinen weiteren Toast fuer dieselbe Version', (await toasts()).filter((t) => /0\.1\.00/.test(t)).length === 1, (await toasts()).join(' | '));
-  const n2 = await noteInfo();
-  check('Auf der Startseite steht "Update verfuegbar", der Tooltip nennt die neue Version 0.1.00', !!n2 && n2.text === 'Update verfügbar' && /0\.1\.00/.test(n2.title) && n2.status === 'available', JSON.stringify(n2));
+  check('...zweite Pruefung zeigt keinen weiteren Hinweis fuer dieselbe Version', (await toasts()).filter((t) => /0\.1\.00/.test(t)).length === 1, (await toasts()).join(' | '));
   await ctx.capture(path.join(out, 'U-05-home-dot.png'));
-  // Zustaende laden/bereit: der Text folgt dem Zustand, beim Installieren oder ohne Update verschwindet der Hinweis
+  // Laden und bereit: Punkt und Zeile im Profilmenue bleiben; ohne Update verschwinden beide
   updater._publish(updater._found({ status: 'downloading', received: 100 }));
   await ctx.wait(200);
-  const n3 = await noteInfo();
+  const m3 = await inMenu();
   updater._publish(updater._found({ status: 'ready' }));
   await ctx.wait(200);
-  const n4 = await noteInfo();
+  const m4 = await inMenu();
   updater._publish({ status: 'none' });
   await ctx.wait(200);
-  const n5 = await noteInfo();
-  check('Der Hinweis bleibt bei Laden und Bereit "Update verfuegbar" (nur der Zustand wechselt), ohne Update ist er weg', n3?.text === 'Update verfügbar' && n3?.status === 'downloading' && n4?.text === 'Update verfügbar' && n4?.status === 'ready' && n5 === null && (await dot()) === '', JSON.stringify({ n3, n4, n5 }));
-  await updater.check({ manual: false }); // zurueck auf "verfuegbar" (derselbe Hinweis-Toast kommt nicht noch einmal)
-  await waitFor(async () => !!(await noteInfo()), 3000);
+  const m5 = await inMenu();
+  check('Beim Laden und danach nennt das Profilmenue das Update weiter, ohne Update sind Zeile und Punkt weg', [m3, m4].every((m) => m === 'Update 0.1.00 verfügbar') && m5 === '' && (await dot()) === '', JSON.stringify({ m3, m4, m5 }));
+  await updater.check({ manual: false }); // zurueck auf "verfuegbar" (derselbe Hinweis kommt nicht noch einmal)
+  await waitFor(async () => /0\.1\.00/.test(await dot()), 3000);
   check('...die Version ist als angekuendigt gemerkt', ctx.config.settings.general.updateSeen === '0.1.00', ctx.config.settings.general.updateSeen);
   // Neustart der Oberflaeche (so wie ein App-Neustart mit demselben gefundenen Update): derselbe Hinweis kommt NICHT noch einmal
   await page(`document.dispatchEvent(new CustomEvent('relogin'))`);
   await ctx.wait(4000);
-  check('Nach einem Neustart der Oberflaeche kommt der Hinweis fuer dieselbe Version nicht noch einmal (nur der Punkt bleibt)', (await toasts()).filter((t) => /0\.1\.00/.test(t)).length === 1 && /0\.1\.00/.test(await dot()), `${(await toasts()).join(' | ')} / dot=${await dot()}`);
+  check('Nach einem Neustart der Oberflaeche kommt der Hinweis fuer dieselbe Version nicht noch einmal (nur der Punkt bleibt)', !(await toasts()).some((t) => /0\.1\.00/.test(t)) && /0\.1\.00/.test(await dot()), `${(await toasts()).join(' | ')} / dot=${await dot()}`);
 
   // ---------- Nicht stoeren: waehrend der Wiedergabe kein Hinweis, er kommt danach ----------
   await page(`document.documentElement.classList.add('playing')`);

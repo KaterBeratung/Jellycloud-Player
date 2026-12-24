@@ -16,7 +16,7 @@ const CHECK = `(() => {
   if (view && view.scrollWidth > view.clientWidth + 1) issues.push('Waagerechtes Scrollen im Inhalt: ' + view.scrollWidth + ' > ' + view.clientWidth);
   if (document.documentElement.scrollWidth > W + 1) issues.push('Dokument breiter als das Fenster');
   const SKIP = /^(svg|path|circle|rect|g|line|polyline|polygon|img|picture|source|use|defs|stop|lineargradient|radialgradient|clippath)$/i;
-  const cands = [...document.querySelectorAll('#view *, .topbar *, .tabbar *, .menu *, .mdl *, .toast')].filter((el) => {
+  const cands = [...document.querySelectorAll('#view *, .topbar *, .tabbar *, .menu *, .mdl *, .notice-cap')].filter((el) => {
     if (SKIP.test(el.tagName) || !vis(el)) return false;
     if (el.closest('.hero-bg, .detail-bd, .imgbox, .ep-thumb, .thumb, [aria-hidden=true]')) return false;
     if (el.closest('details:not([open])') && !el.closest('summary')) return false; // zugeklappte Bereiche (Technik) werden nicht gezeichnet

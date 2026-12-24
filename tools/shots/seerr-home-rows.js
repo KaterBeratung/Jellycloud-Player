@@ -157,14 +157,14 @@ module.exports = async (ctx) => {
   const m0 = has603 ? await moreLabels() : [];
   check('Seerr-Titel: im Menue "…" steht "Merken"', m0.includes('Merken'), JSON.stringify(m0));
   await pickMore('Merken');
-  await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 6000);
+  await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Auf die Merkliste gesetzt/.test(t.innerText))`, 6000);
   check('Merken: bei Seerr gemerkt, danach heisst der Eintrag "Gemerkt"', SEERR.watchlist.some((w) => w.tmdbId === 603 && w.mediaType === 'movie') && (await moreLabels()).includes('Gemerkt'), JSON.stringify(SEERR.watchlist));
   await ctx.run(`location.hash = '#/home'`);
   await waitFor(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return !!s && [...s.querySelectorAll('.l1')].some((x) => x.textContent === 'Mock Matrix Resurrection'); })()`, 9000);
   check('Startseite zeigt den gemerkten Titel in der Merkliste', await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return !!s && [...s.querySelectorAll('.l1')].map((x) => x.textContent).join('|'); })()`) === 'Mock Matrix Resurrection|Mock Thrones');
   await openSeerr('#/seerr/movie/603');
   await pickMore('Gemerkt');
-  await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 6000);
+  await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 6000);
   check('Entfernen: wieder "Merken", bei Seerr entfernt', !SEERR.watchlist.some((w) => w.tmdbId === 603) && (await moreLabels()).includes('Merken'), JSON.stringify(SEERR.watchlist));
   SEERR.noWatchlistField = true;
   await ctx.run(`location.hash = '#/seerr/tv/1399'`);

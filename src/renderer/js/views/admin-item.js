@@ -49,7 +49,7 @@ export async function editMetadata(item) {
     if (!same(list(f.Tags.value), data.Tags ?? [])) patch.Tags = list(f.Tags.value);
     if (!Object.keys(patch).length) {
       close();
-      toast(t('admin.edit.none'));
+      toast(t('admin.edit.none'), { symbol: 'info' });
       return;
     }
     try {

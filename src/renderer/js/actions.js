@@ -16,11 +16,11 @@ export async function playItem(req) {
     return true;
   } catch (e) {
     if (e.code === 'MPV_NOT_FOUND') {
-      toast(t('toast.mpvMissing'), { type: 'error', duration: 9000, action: { label: t('toast.openSettings'), run: () => navigate('/settings/general') } });
+      toast(t('toast.mpvMissing'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/general') } });
     } else if (e.status === 401) {
       toast(t('toast.sessionExpired'), { type: 'error' });
     } else {
-      toast(e.message || t('toast.playFailed'), { type: 'error', duration: 7000 });
+      toast(e.message || t('toast.playFailed'), { type: 'error' });
     }
     return false;
   } finally {
@@ -49,7 +49,7 @@ export async function toggleFavorite(item) {
   try {
     await api.setFavorite(item.Id, next);
     item.UserData = { ...(item.UserData ?? {}), IsFavorite: next };
-    toast(next ? t('toast.favAdded') : t('toast.favRemoved'));
+    toast(t(next ? 'toast.favAdded' : 'toast.favRemoved'), { symbol: next ? 'heart-fill' : 'heart' });
     return true;
   } catch (e) {
     toastNotDone(t('toast.favNotSaved'), e);

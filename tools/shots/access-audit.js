@@ -179,8 +179,8 @@ module.exports = async (ctx) => {
   await ctx.run(`[...document.querySelectorAll('.settings .btn')].find((b) => /^(Leeren|Clear)$/.test(b.textContent.trim()))?.click()`);
   await ctx.wait(80);
   const toastMoves = await ctx.run(MOVING);
-  const toastShown = await waitFor(`!!document.querySelector('.toast')`, 2000);
-  check('Bewegung reduziert: ein Hinweis (Toast) blendet nur ein', toastShown && toastMoves.length === 0, toastMoves.map((m) => `${m.name}@${m.target}`).join(', '));
+  const toastShown = await waitFor(`!!document.querySelector('.notice-cap.in')`, 2000);
+  check('Bewegung reduziert: ein Hinweis blendet nur ein', toastShown && toastMoves.length === 0, toastMoves.map((m) => `${m.name}@${m.target}`).join(', '));
   await ctx.capture(path.join(out, 'AA-reduced-settings.png'));
   await ctx.reducedMotion(false);
 

@@ -69,8 +69,11 @@ module.exports = async (ctx) => {
     await waitFor(`!!document.querySelector('.detail .detail-actions [data-action="play"]')`, 9000);
     await ctx.wait(1200); // Einblenden des Kopfes und Antwort zur Wiedergabe (Tags)
   };
-  const clearToasts = () => ctx.run(`document.querySelectorAll('#toasts .toast').forEach((t) => t.remove())`);
-  const toastWith = (text, ms = 4000) => waitFor(`[...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`, ms);
+  const clearToasts = async () => {
+    await ctx.run(`document.querySelector('.notice-cap.in .notice-cap-btn')?.click()`);
+    await waitFor(`!document.querySelector('.notice-cap')`, 2000);
+  };
+  const toastWith = (text, ms = 4000) => waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => t.textContent.includes(${JSON.stringify(text)}))`, ms);
   const escape = () => ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   // Mitte des Kopfes: .detail-info fuellt die Innenbreite des Kopfes
   const CENTER = `(() => { const r = document.querySelector('.detail .detail-info').getBoundingClientRect(); return r.left + r.width / 2; })()`;

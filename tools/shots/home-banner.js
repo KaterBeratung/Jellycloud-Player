@@ -93,6 +93,10 @@ module.exports = async (ctx) => {
   check('Serien: keine eigene Abfrage der naechsten Folge je Folie (sie kommt aus den Reihen)', seriesNextUp === 0, String(seriesNextUp));
 
   // ---------- 2. Maße ----------
+  // Solange "Seerr verbinden" steht, weichen die Punkte in niedrigen Fenstern der Karte (messages.js); hier geht es um den Normalfall
+  await ctx.run(`document.querySelector('.seerr-tip-close')?.click()`);
+  await waitFor(`!document.querySelector('.seerr-tip')`, 2000);
+  await ctx.wait(400);
   const g = await ctx.run(`(() => {
     const r = (s) => document.querySelector(s).getBoundingClientRect();
     const hero = r('.home .hero'), play = r('.home .hero-slide.active .hero-play'), fav = r('.home .hero-slide.active .hero-fav'), dots = r('.home .hero-dots');
@@ -141,7 +145,7 @@ module.exports = async (ctx) => {
   // Der Server nimmt die Aenderung nicht an: der alte Stand kommt mit Hinweis zurueck
   state.faults.favorites = { how: '500', left: 1 };
   await click(await center('.home .hero-slide.active .hero-fav'));
-  const toastShown = await waitFor(`[...document.querySelectorAll('.toast')].some((t) => /Favorit wurde nicht gespeichert/.test(t.textContent))`, 4000);
+  const toastShown = await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Favorit wurde nicht gespeichert/.test(t.textContent))`, 4000);
   check('Fehler des Servers: Hinweis "Der Favorit wurde nicht gespeichert ..."', toastShown);
   check('...und das Herz zeigt wieder den alten Stand, beim Server unveraendert', (await waitFor(`document.querySelector('.home .hero-slide.active .hero-fav')?.getAttribute('aria-pressed') === '${was}'`, 2000)) && state.fav.has(id) === was);
   delete state.faults.favorites;
