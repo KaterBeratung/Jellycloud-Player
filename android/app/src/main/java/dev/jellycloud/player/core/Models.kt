@@ -126,8 +126,8 @@ data class BaseItem(
 
     val tmdbId: String? get() = providerIds?.entries?.firstOrNull { it.key.equals("Tmdb", ignoreCase = true) }?.value
 
-    /** Titel einer Karte: bei Folgen die Serie. */
-    val cardTitle: String get() = if (isEpisode) seriesName ?: name.orEmpty() else name.orEmpty()
+    /** Titel einer Karte: bei Staffeln und Folgen die Serie. */
+    val cardTitle: String get() = (if (isSeason || isEpisode) seriesName else null) ?: name.orEmpty()
 
     /** Blurhash eines Bildes (Art "Primary", "Backdrop", "Thumb", "Logo") zum Bild-Tag. */
     fun blurHash(type: String, tag: String?): String? {

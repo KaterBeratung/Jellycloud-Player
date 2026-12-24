@@ -132,9 +132,8 @@ fun PosterCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalL
     val image = remember(item.id, item.face, artwork) { artwork?.poster(item, maxWidth = 400) }
     PosterCard(
         title = item.cardTitle,
-        subtitle = if (item.isEpisode) Format.episodeLabel(item) else item.productionYear?.toString(),
+        subtitle = Format.cardDetail(item),
         image = image, modifier = modifier, width = width, tags = remember(item.id, item.face) { MediaTags.cardTags(item) },
-        placeholderTitle = if (item.isEpisode) item.seriesName else item.name,
         mark = { PlayedMark(item, ring = true) }, onLongClick = onLongClick, onClick = onClick,
     )
 }
@@ -146,7 +145,7 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
     val image = remember(item.id, item.face, artwork) { artwork?.thumb(item, maxWidth = 640) }
     val interaction = remember { MutableInteractionSource() }
     Column(modifier.width(width).cardClick(interaction, item.cardTitle, onClick, onLongClick), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CardImage(image, width, width * 9f / 16f, if (item.isEpisode) item.seriesName else item.name, Modifier.cardPress(interaction)) {
+        CardImage(image, width, width * 9f / 16f, item.cardTitle, Modifier.cardPress(interaction)) {
             CardCorner.startedPercent(item)?.let { percent ->
                 // Der Balken nennt den Fortschritt mit demselben Text wie der Ring der Plakate (Apple 119.22)
                 val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(percent))
@@ -155,7 +154,7 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
             MediaTagRow(remember(item.id, item.face) { MediaTags.cardTags(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
         }
-        CardText(item.cardTitle, if (item.isEpisode) Format.episodeLabel(item) else item.productionYear?.toString())
+        CardText(item.cardTitle, Format.cardDetail(item))
     }
 }
 

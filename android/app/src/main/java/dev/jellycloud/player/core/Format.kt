@@ -90,6 +90,13 @@ object Format {
     /** "S2 · E5 · Titel". */
     fun episodeLabel(item: BaseItem?): String = listOf(episodeNumbers(item), item?.name.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
 
+    /** Zeile unter dem Titel einer Karte (`BaseItem.cardTitle`): Folge "S2 · E5 · Titel", Staffel einer Serie "Staffel 2", sonst das Jahr. */
+    fun cardDetail(item: BaseItem): String? = when {
+        item.isEpisode -> episodeLabel(item)
+        item.isSeason && item.seriesName != null -> item.name
+        else -> item.productionYear?.toString()
+    }
+
     fun kindName(type: String?, lang: String? = null): String = words(lang).kinds.let { it[type] ?: it.getValue("Movie") }
 
     /** Art und bis zu drei Genres (Bildkopf einer Detailseite auf dem Fernseher, Apple TV `tvTail`): "Film · Action · Drama · Krimi". */

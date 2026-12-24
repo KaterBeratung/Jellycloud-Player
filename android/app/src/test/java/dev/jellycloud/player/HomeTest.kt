@@ -1,13 +1,17 @@
 package dev.jellycloud.player
 
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
@@ -16,8 +20,13 @@ import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.ui.home.HomeStore
+import dev.jellycloud.player.ui.home.heroMeta
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -123,11 +132,64 @@ class HomeTest {
         screen.waitUntil(10_000) { screen.onAllNodes(hasContentDescription("Zurück")).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun ladenOrdnenUndEinzelnErsetzen() = runBlocking {
-        val probe = JellyfinClient.probe(mock)
-        val c0 = JellyfinClient(probe.url, deviceId = "home-test")
+    private suspend fun client(): JellyfinClient {
+        val c0 = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "home-test")
         val auth = c0.authenticateByName("demo", "demo")
-        val c = c0.withSession(auth.accessToken, auth.user.id)
+        return c0.withSession(auth.accessToken, auth.user.id)
+    }
+
+    /**
+     * Nennt Jellyfin statt der Serie ihre neue Staffel oder Folge (`HomeRows.bannerItems`, 1.2.122), steht im Banner trotzdem die Serie mit Angaben,
+     * "Fortsetzen" und Herz; ihre Karte nennt Serie und Staffel und oeffnet die Serie mit dieser Staffel. Bildaufnahme start-banner-staffel.png.
+     */
+    @Test fun neueStaffelUndFolge() {
+        val http = OkHttpClient()
+        fun parts(on: Int) = http.newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/latest?parts=$on").post("".toRequestBody()).build()).execute().close()
+        parts(1)
+        try {
+            val season = runBlocking {
+                val c = client()
+                val store = HomeStore()
+                store.load(c, AppPrefs(), "p")
+                val new = store.rows.first { it.libraryKind == "tvshows" }.items
+                assertEquals(listOf("Season", "Episode", "Series"), new.take(3).map { it.type })
+                fun shows() = store.slides.map { it.item }.filter { !it.isMovie }
+                assertEquals("Reihenfolge der Neuzugaenge", new.take(3).map { it.seriesId ?: it.id }, shows().take(3).map { it.id })
+                assertTrue("nur Serien mit Angaben: ${shows().map(::heroMeta)}", shows().all { it.isSeries && it.productionYear != null && it.communityRating != null })
+                // Die angefangene Folge kommt aus den Reihen; ein geaenderter Stand der Serie bleibt auch beim Neuordnen
+                assertTrue(store.seriesTargets[shows().first().id]?.resumeSeconds != null)
+                val id = shows()[1].id
+                c.setFavorite(id, true)
+                store.refreshItem(c, id)
+                store.arrange(AppPrefs(), "p")
+                assertEquals(true, shows()[1].userData?.isFavorite)
+                c.setFavorite(id, false)
+                new.first()
+            }
+            screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+            screen.runOnUiThread { model().login(mock, "demo", "demo") }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+            // Die Folie der Serie, deren neue Staffel der Server nennt (das Banner blaettert von selbst bis zu ihr)
+            val slide = hasTestTag("heroSlide") and hasText(season.seriesName!!)
+            screen.waitUntil(20_000) { shownIndex("heroSlide") >= 0 }
+            fun shows() = shownIndex("heroSlide").let { it >= 0 && slide.matches(screen.onAllNodesWithTag("heroSlide")[it].fetchSemanticsNode()) }
+            for (step in 0 until 70) if (shows()) break else screen.mainClock.advanceTimeBy(1_000)
+            assertTrue("Folie der Serie ${season.seriesName}", shows())
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-banner-staffel.png")
+            screen.onAllNodes(hasText("Fortsetzen") and hasClickAction() and hasAnyAncestor(slide)).onFirst().assertExists()
+            screen.onAllNodes(hasTestTag("heroFavorite") and hasAnyAncestor(slide)).onFirst().assertExists()
+            // Die Karte der Staffel oeffnet die Serie mit dieser Staffel
+            val card = hasText(season.seriesName!!) and hasText(season.name!!) and hasClickAction()
+            screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(card)
+            screen.onNode(card).performClick()
+            screen.waitUntil(20_000) { screen.onAllNodes(hasText(season.name!!) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            parts(0)
+        }
+    }
+
+    @Test fun ladenOrdnenUndEinzelnErsetzen() = runBlocking {
+        val c = client()
         val store = HomeStore()
         store.load(c, AppPrefs(), "p")
         assertTrue(store.hasLoaded)

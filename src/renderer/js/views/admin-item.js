@@ -141,7 +141,9 @@ export function identifyItem(item) {
 
 /** Eintrag mit Dateien vom Server loeschen (nach Rueckfrage). Danach geht es zur Startseite. */
 export async function deleteItem(item) {
-  const name = titleOf(item);
+  // Eine Folge oder Staffel heisst wie ihre Serie: was genau geloescht wird, muss dabeistehen
+  const part = item.Type === 'Episode' ? window.JCFormat.episodeLabel(item) : item.Type === 'Season' ? item.Name : '';
+  const name = [titleOf(item), part].filter(Boolean).join(' · ');
   const series = item.Type === 'Series' || item.Type === 'Season';
   const ok = await confirmDialog({
     title: t('admin.del.title', { name }),

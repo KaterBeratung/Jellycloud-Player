@@ -296,8 +296,11 @@ module.exports = async (ctx) => {
   await openManage();
   const epEntries = await ctx.run(`[...${lastMenu}.querySelectorAll('.menu-item .lbl')].map((l) => l.textContent.trim())`);
   check('Folge: Bearbeiten und Loeschen, aber kein Identifizieren (nur Filme und Serien)', epEntries.includes('Metadaten bearbeiten…') && epEntries.includes('Vom Server löschen…') && !epEntries.includes('Identifizieren…'), JSON.stringify(epEntries));
-  await press('Escape');
-  await ctx.wait(300);
+  // Bis 1.2.121 nannte die Rueckfrage nur die Serie: es las sich, als wuerde sie ganz geloescht
+  await clickMenu('/Vom Server löschen/');
+  check('Folge loeschen: die Rueckfrage nennt Serie, Nummer und Folge', (await waitFor(`!!document.querySelector('.mdl')`, 3000)) && [episode.SeriesName, `S${episode.ParentIndexNumber}`, `E${episode.IndexNumber}`, episode.Name].every((x, i, all) => all.length === 4 && x) && (await dialogTitle()).includes(`${episode.SeriesName} · S${episode.ParentIndexNumber} · E${episode.IndexNumber} · ${episode.Name}`), await dialogTitle());
+  await clickDialog('/Abbrechen/');
+  check('...und Abbrechen laesst sie stehen', (await noDialog()) && items.has(episode.Id));
   // Loeschen
   await go(`#/item/${neon.Id}`);
   await waitFor(`!!document.querySelector('.detail-actions button[title="Mehr"]')`, 10000);

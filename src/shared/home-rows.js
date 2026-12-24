@@ -176,5 +176,28 @@
     return onlyMissing ? titles.filter((x) => x?.status !== 5) : titles;
   }
 
-  return { LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_MIXED, DISCOVER_LIMIT, DISCOVER_ROWS, interleave, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
+  // ---------- Banner ----------
+
+  /**
+   * Neues in einer Serie nennt Jellyfin nicht immer als Serie: kam genau eine Staffel dazu, steht in "Neueste" die Staffel, kam eine einzelne Folge dazu, die
+   * Folge (belegt an Jellyfin 12.4). Beide haben weder Jahr, Freigabe, Genre und Bewertung noch die Beschreibung der Serie; bis 1.2.121 stand eine Staffel
+   * deshalb ohne Angaben und ohne "Abspielen" im Banner. Das Banner zeigt an ihrer Stelle die Serie.
+   */
+  const isPartOfSeries = (item) => item?.Type === 'Season' || item?.Type === 'Episode';
+
+  /** Kennungen der Serien, die `bannerItems` zu diesen Neuzugaengen braucht (jede einmal). */
+  const bannerSeriesIds = (items) => [...new Set(items.filter((i) => isPartOfSeries(i) && i.SeriesId).map((i) => i.SeriesId))];
+
+  /** Was das Banner von den Neuzugaengen zeigt, in ihrer Reihenfolge und jeden Titel einmal; Teile einer Serie, die in `series` fehlt, fallen weg. */
+  function bannerItems(items, series) {
+    const byId = new Map(series.map((s) => [s.Id, s]));
+    const shown = new Map();
+    for (const i of items) {
+      const title = isPartOfSeries(i) ? byId.get(i.SeriesId) : i;
+      if (title && !shown.has(title.Id)) shown.set(title.Id, title);
+    }
+    return [...shown.values()];
+  }
+
+  return { bannerSeriesIds, bannerItems, LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_MIXED, DISCOVER_LIMIT, DISCOVER_ROWS, interleave, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
 });

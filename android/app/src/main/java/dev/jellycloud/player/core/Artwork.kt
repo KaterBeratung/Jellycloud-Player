@@ -15,11 +15,12 @@ class Artwork(private val baseUrl: String) {
         return b.build().toString()
     }
 
-    /** Hochformat-Poster; Folgen zeigen das Poster ihrer Serie. */
+    /** Hochformat-Poster; Folgen und Staffeln ohne eigenes Poster zeigen das ihrer Serie. */
     fun poster(item: BaseItem, maxWidth: Int = 400): Image? {
-        if (item.isEpisode && item.seriesId != null && item.seriesPrimaryImageTag != null)
+        val tag = item.imageTags?.primary
+        if ((item.isEpisode || tag == null) && item.seriesId != null && item.seriesPrimaryImageTag != null)
             return url(item.seriesId, tag = item.seriesPrimaryImageTag, maxWidth = maxWidth)?.let { Image(it, item.blurHash("Primary", item.seriesPrimaryImageTag)) }
-        val tag = item.imageTags?.primary ?: return null
+        if (tag == null) return null
         return url(item.id, tag = tag, maxWidth = maxWidth)?.let { Image(it, item.blurHash("Primary", tag)) }
     }
 

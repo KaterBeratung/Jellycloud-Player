@@ -141,8 +141,8 @@ internal class TvHomeState {
 /** Die Knoepfe des Bildkopfs, zwischen denen der Fokus wandert (Apple `TVHeroField`). */
 private enum class HeroField { PLAY, PLAYED, INFO, NEXT }
 
-/** "Abspielen" gibt es fuer Filme, Folgen und Serien (Apple `TVHomeHero.isPlayable`). */
-private fun playable(item: BaseItem): Boolean = item.isMovie || item.isEpisode || item.isSeries
+/** "Abspielen" gibt es fuer Filme und Serien (Apple `TVHomeHero.isPlayable`; eine einzelne Folge steht nie im Bildkopf, `HomeRows.bannerItems`). */
+private fun playable(item: BaseItem): Boolean = item.isMovie || item.isSeries
 
 /** Wohin der Fokus geht, wenn er von aussen in den Bildkopf kommt: "Abspielen", ohne ihn "Gesehen" (Apple `TVHomeHero.entry`). */
 private class HeroFocus {
@@ -268,13 +268,13 @@ private fun Hero(
     }
 }
 
-/** Logo oder Titel, Angaben mit der Freigabe, bei einer Folge ihre Nummer und ihr Name, zwei Zeilen Beschreibung, die Reihe ("Neu in Filme"). */
+/** Logo oder Titel, Angaben mit der Freigabe, zwei Zeilen Beschreibung, die Reihe ("Neu in Filme"). */
 @Composable
 private fun HeroText(slide: HomeStore.Slide) {
     val artwork = LocalArtwork.current
     val item = slide.item
     val logo = remember(item.id, item.face) { artwork?.logo(item, 700) }
-    val title = if (item.isEpisode) item.seriesName ?: item.name.orEmpty() else item.name.orEmpty()
+    val title = item.name.orEmpty()
     val shadow = Shadow(Color.Black.copy(alpha = 0.5f), Offset(0f, 2f), blurRadius = 10f)
     val text = TextStyle(fontSize = JcType.tvPoints(27f), lineHeight = JcType.tvPoints(34f), shadow = shadow)
     // wrapContentWidth: AnimatedContent gibt die volle Breite als Mindestbreite weiter, sonst griffe widthIn nicht (Apple: 800 von 1920 pt)
@@ -291,8 +291,6 @@ private fun HeroText(slide: HomeStore.Slide) {
             ratingBadge(item)?.let { TvRatingBadge(it, ink) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (item.isEpisode) Text(Format.episodeLabel(item), style = text.copy(fontWeight = FontWeight.SemiBold), color = Color.White.copy(alpha = 0.92f),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
             item.overview?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = text, color = Color.White.copy(alpha = 0.88f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

@@ -87,9 +87,12 @@ export function cardCorner(item, { ring = false } = {}) {
 /** "S1 · E3" einer Folge (src/shared/format.js), sonst leer. */
 const episodeLabel = (item) => (item.Type === 'Episode' ? window.JCFormat.episodeNumbers(item) : '');
 
+/** Titel eines Eintrags; Folgen und Staffeln heissen wie ihre Serie, was sie selbst sind, steht darunter. */
 export function titleOf(item) {
-  return item.Type === 'Episode' ? item.SeriesName ?? item.Name : item.Name;
+  return item.Type === 'Episode' || item.Type === 'Season' ? item.SeriesName ?? item.Name : item.Name;
 }
+
+const NO_PLAY = new Set(['Series', 'Season', 'BoxSet', 'Folder', 'CollectionFolder']); // Karten, die selbst nichts abspielen
 
 const TILT_MAX = 7; // Grad
 
@@ -159,7 +162,7 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
     bar.firstChild.style.width = `${p}%`;
     thumb.append(bar);
   }
-  if (item.Type !== 'Series' && item.Type !== 'BoxSet' && item.Type !== 'Folder' && item.Type !== 'CollectionFolder') {
+  if (!NO_PLAY.has(item.Type)) {
     const fab = h(
       'button',
       {
@@ -189,6 +192,8 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
     else line2 = [item.ProductionYear, u.PlaybackPositionTicks && item.RunTimeTicks ? t('card.remaining', { time: fmtDuration(ticksToSec(item.RunTimeTicks - u.PlaybackPositionTicks)) }) : ''].filter(Boolean).join(' · ');
   } else if (item.Type === 'Episode') {
     line2 = `${episodeLabel(item)} · ${item.Name}`;
+  } else if (item.Type === 'Season') {
+    line2 = item.SeriesName ? item.Name : '';
   } else {
     line2 = item.Type === 'Series' && item.Status === 'Continuing' && item.ProductionYear ? `${item.ProductionYear} –` : item.ProductionYear ?? '';
   }

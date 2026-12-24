@@ -1,8 +1,12 @@
 package dev.jellycloud.player.ui.home
 
+import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.HomeRows
+import dev.jellycloud.player.core.ImageTags
+import dev.jellycloud.player.ui.shell.Page
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -23,6 +27,41 @@ class HomeBannerRulesTest {
         assertNull(targets["s4"])
         assertEquals(3, targets.size)
         assertEquals(emptyMap<String, BaseItem>(), HomeStore.seriesTargets(emptyMap()))
+    }
+
+    /** Bis 1.2.121 fielen Serien aus dem Banner, wenn Jellyfin statt ihrer die neue Staffel oder Folge nannte (sie haben kein eigenes Hintergrundbild). */
+    @Test fun neueStaffelUndFolgeStehenAlsSerieDa() {
+        val backdrop = listOf("b")
+        fun series(id: String) = BaseItem(id = id, name = "Serie $id", type = "Series", backdropImageTags = backdrop)
+        val season = BaseItem(id = "st", name = "Staffel 2", type = "Season", seriesId = "s1", seriesName = "Serie s1")
+        val movie = BaseItem(id = "m", name = "Film", type = "Movie", backdropImageTags = backdrop)
+        val new = listOf(season, episode("f1", "s1"), series("s2"), episode("f2", "s2"), episode("f3", "s4"), episode("f4", null))
+        assertEquals(listOf("s1", "s2", "s4"), HomeRows.bannerSeriesIds(new))
+        // Reihenfolge der Neuzugaenge, jede Serie einmal; was der Server nicht nannte, fehlt
+        val known = listOf(series("s1"), series("s2")).associateBy { it.id }
+        assertEquals(listOf("s1", "s2"), HomeRows.bannerItems(new, known).map { it.id })
+        assertEquals(emptyList<String>(), HomeRows.bannerSeriesIds(listOf(movie, series("s2"))))
+
+        val tv = BaseItem(id = "tv", name = "Serien", type = "CollectionFolder", collectionType = "tvshows")
+        val films = BaseItem(id = "f", name = "Filme", type = "CollectionFolder", collectionType = "movies")
+        val slides = HomeStore.makeSlides(listOf(films, tv), mapOf(HomeRows.latest("f") to listOf(movie), HomeRows.latest("tv") to new), known, AppPrefs())
+        assertEquals(listOf("m", "s1", "s2"), slides.map { it.item.id })
+        assertEquals(listOf("Neu in Filme", "Neu in Serien", "Neu in Serien"), slides.map { it.label })
+    }
+
+    /** Die Karte einer Staffel nennt die Serie und die Staffel, zeigt ohne eigenes Plakat das der Serie und oeffnet die Serie mit dieser Staffel. */
+    @Test fun karteEinerStaffel() {
+        val season = BaseItem(id = "st", name = "Staffel 2", type = "Season", seriesId = "s1", seriesName = "Serie", seriesPrimaryImageTag = "p")
+        assertEquals("Serie", season.cardTitle)
+        assertEquals("Staffel 2", Format.cardDetail(season))
+        assertEquals("Staffel 2", season.copy(seriesName = null).cardTitle)
+        assertEquals("2024", Format.cardDetail(BaseItem(id = "m", name = "Film", type = "Movie", productionYear = 2024)))
+        assertEquals("S1 · E2 · Titel", Format.cardDetail(BaseItem(id = "e", name = "Titel", type = "Episode", parentIndexNumber = 1, indexNumber = 2)))
+        val artwork = Artwork("https://server")
+        assertEquals("https://server/Items/s1/Images/Primary?maxWidth=400&quality=90&tag=p", artwork.poster(season)?.url)
+        assertEquals("https://server/Items/st/Images/Primary?maxWidth=400&quality=90&tag=own", artwork.poster(season.copy(imageTags = ImageTags(primary = "own")))?.url)
+        assertEquals(Page.Detail("s1", "Serie", "st"), Page.Detail.of(season))
+        assertEquals(Page.Detail("s2", "Serie s2"), Page.Detail.of(BaseItem(id = "s2", name = "Serie s2", type = "Series")))
     }
 
     @Test fun hoehe() {

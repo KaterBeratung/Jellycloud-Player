@@ -77,6 +77,20 @@ object HomeRows {
         return out.take(limit.coerceAtLeast(0))
     }
 
+    /**
+     * Neues in einer Serie nennt Jellyfin nicht immer als Serie: kam genau eine Staffel dazu, steht in "Neueste" die Staffel, kam eine einzelne Folge dazu,
+     * die Folge (belegt an Jellyfin 12.4). Beide haben weder Jahr, Freigabe, Genre und Bewertung noch die Beschreibung und das Hintergrundbild der Serie;
+     * bis 1.2.121 fehlte die Serie deshalb im Banner ganz. Das Banner zeigt an ihrer Stelle die Serie.
+     */
+    private fun isPartOfSeries(item: BaseItem) = item.isSeason || item.isEpisode
+
+    /** Kennungen der Serien, die `bannerItems` zu diesen Neuzugaengen braucht (jede einmal). */
+    fun bannerSeriesIds(items: List<BaseItem>): List<String> = items.filter(::isPartOfSeries).mapNotNull { it.seriesId }.distinct()
+
+    /** Was das Banner von den Neuzugaengen zeigt, in ihrer Reihenfolge und jeden Titel einmal; Teile einer Serie, die in `series` fehlt, fallen weg. */
+    fun bannerItems(items: List<BaseItem>, series: Map<String, BaseItem>): List<BaseItem> =
+        items.mapNotNull { if (isPartOfSeries(it)) series[it.seriesId] else it }.distinctBy { it.id }
+
     fun clampSlides(v: Number?): Int {
         val d = v?.toDouble()
         if (d == null || !d.isFinite()) return 6

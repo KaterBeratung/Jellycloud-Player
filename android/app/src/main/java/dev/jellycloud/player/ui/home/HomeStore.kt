@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.util.concurrent.ConcurrentHashMap
 
 // Was die Startseite zeigt (Vorlage: HomeStore.swift der Apple-App): Reihen des Servers parallel geladen, geordnet nach den Wuenschen des Profils
 // (`HomeRows`), Banner mit Neuem aus der Mediathek. Ein Laden waehrend eines Ladens wird gemerkt und laeuft gleich danach (der juengste Wunsch
@@ -67,6 +68,8 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     private data class Loaded(
         val libraries: List<BaseItem>,
         val results: Map<String, List<BaseItem>>,
+        /** Die Serien hinter neuen Staffeln und Folgen (Id der Serie), fuer das Banner (`HomeRows.bannerItems`). */
+        val series: Map<String, BaseItem>,
         val serverDown: Boolean,
         /** Beide Reihen fuer den Kurzbefehl "Weiterschauen" kamen (`onResume`). */
         val resumeRowsLoaded: Boolean = false,
@@ -153,7 +156,8 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                 HomeRows.NEXT_UP to { client.getNextUp() },
                 HomeRows.FAVORITES to { client.getFavorites() },
             )
-            for (lib in libs) jobs += HomeRows.latest(lib.id) to { client.getLatest(lib.id) }
+            val series = ConcurrentHashMap<String, BaseItem>()
+            for (lib in libs) jobs += HomeRows.latest(lib.id) to { client.getLatest(lib.id).also { new -> seriesBehind(client, new).associateByTo(series) { it.id } } }
             val results = mutableMapOf<String, List<BaseItem>>()
             val failures = mutableListOf<Exception>()
             val failed = HashSet<String>()
@@ -180,7 +184,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             if (resumeRows) onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
             // Keine Reihe kam an: der Grund der ersten (fehlt die Verbindung, der gemeinsame Satz, Apple 121.5)
             if (!anySucceeded && failures.isNotEmpty()) loadError = ConnectionTrouble.pageError(failures.first(), "Start")
-            loaded = Loaded(libs, results, !anySucceeded && failures.isNotEmpty(), resumeRows)
+            loaded = Loaded(libs, results, series, !anySucceeded && failures.isNotEmpty(), resumeRows)
             owner = r.profile
             arrange(r.prefs, r.profile)
             hasLoaded = true
@@ -191,6 +195,14 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             loadError = ConnectionTrouble.pageError(e, "Start")
         }
     }
+
+    /**
+     * Die Serien hinter neuen Staffeln und Folgen: eine Anfrage, und nur, wenn welche dabei sind. Kommt sie nicht, fehlen diese Serien nur im Banner. Wirft
+     * nur bei 401.
+     */
+    private suspend fun seriesBehind(client: JellyfinClient, new: List<BaseItem>): List<BaseItem> = try {
+        client.itemsInOrder(HomeRows.bannerSeriesIds(new))
+    } catch (e: CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; emptyList() } catch (_: Exception) { emptyList() }
 
     // ---------- Seerr-Reihen (Filme im Trend, Top 10, Meine Anfragen, Entdecken): laden neben der Startseite her ----------
 
@@ -290,7 +302,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                 caption = if (id in HomeRows.RANKING_ROWS) Rankings.caption(top?.window) else null,
             )
         }, rows, focusedRow)
-        slides = makeSlides(l.libraries, l.results, prefs)
+        slides = makeSlides(l.libraries, l.results, l.series, prefs)
         seriesTargets = seriesTargets(l.results)
         emptyByChoice = isEmptyPage && !l.serverDown && HomeRows.hiddenRowsHaveContent(all, setup, ::hasContent)
     }
@@ -324,7 +336,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
         }
         val leftContinue = fresh.resumeSeconds == null && results[HomeRows.CONTINUE].orEmpty().any { it.id == id }
         if (leftContinue) results[HomeRows.CONTINUE] = results[HomeRows.CONTINUE].orEmpty().filter { it.id != id }
-        loaded = l.copy(results = results)
+        loaded = l.copy(results = results, series = if (id in l.series) l.series + (id to fresh) else l.series)
         // Der Kurzbefehl "Weiterschauen" zeigt nicht mehr auf einen Titel, der aus der Reihe gefallen ist
         if (leftContinue && l.resumeRowsLoaded) {
             onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), owner)
@@ -358,11 +370,13 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             row.copy(content = if (before.entryIds == row.entryIds || row.id == held) before.content else before.content + 1)
         }
 
-        /** Banner: nur Neues aus der Mediathek mit Hintergrundbild, Filme und Serien abwechselnd. */
-        fun makeSlides(libraries: List<BaseItem>, results: Map<String, List<BaseItem>>, prefs: AppPrefs): List<Slide> {
+        /** Banner: nur Neues aus der Mediathek mit Hintergrundbild, Filme und Serien abwechselnd; fuer neue Staffeln und Folgen ihre Serie aus `series`. */
+        fun makeSlides(libraries: List<BaseItem>, results: Map<String, List<BaseItem>>, series: Map<String, BaseItem>, prefs: AppPrefs): List<Slide> {
             if (!prefs.homeHero) return emptyList()
-            val movies = libraries.filter { it.collectionType != "tvshows" }.flatMap { results[HomeRows.latest(it.id)].orEmpty() }.filter { !it.backdropImageTags.isNullOrEmpty() }
-            val shows = libraries.filter { it.collectionType == "tvshows" }.flatMap { results[HomeRows.latest(it.id)].orEmpty() }.filter { !it.backdropImageTags.isNullOrEmpty() }
+            fun new(from: List<BaseItem>) = HomeRows.bannerItems(from.flatMap { results[HomeRows.latest(it.id)].orEmpty() }, series).filter { !it.backdropImageTags.isNullOrEmpty() }
+            val (tv, other) = libraries.partition { it.collectionType == "tvshows" }
+            val shows = new(tv)
+            val movies = new(other)
             val own = maxOf(1, prefs.heroSlides)
             val out = mutableListOf<Slide>()
             var i = 0

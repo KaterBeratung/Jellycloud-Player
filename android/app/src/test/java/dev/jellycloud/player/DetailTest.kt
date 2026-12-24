@@ -109,6 +109,14 @@ class DetailTest {
             store.selectSeason(c, other.id)
             assertEquals(other.id, store.selectedSeason)
             assertTrue(store.episodes.all { it.seasonId == null || it.seasonId == other.id })
+            // Mit dieser Staffel geoeffnet (Karte einer neuen Staffel); gibt es sie nicht mehr, gilt die Vorgabe
+            val preset = DetailStore(series.id, other.id)
+            preset.load(c)
+            assertEquals(other.id, preset.selectedSeason)
+            assertEquals(store.episodes.map { it.id }, preset.episodes.map { it.id })
+            val gone = DetailStore(series.id, "ffffffffffffffffffffffffffffffff")
+            gone.load(c)
+            assertTrue(gone.seasons.any { it.id == gone.selectedSeason })
         }
         val movie = c.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.first()
         val m = DetailStore(movie.id)

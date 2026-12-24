@@ -69,6 +69,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -123,6 +124,7 @@ import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.TAB_BAR_HEIGHT
 import dev.jellycloud.player.ui.shell.Veil
 import dev.jellycloud.player.ui.shell.retained
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -381,7 +383,7 @@ internal fun HomeRowView(row: HomeStore.Row, modifier: Modifier = Modifier, card
     val prefs by model.prefs.collectAsState()
     val scope = rememberCoroutineScope()
     val opening = remember { dev.jellycloud.player.ui.seerr.SeerrOpening(scope) }
-    val open = { item: BaseItem -> nav.push(Page.Detail(item.id, item.cardTitle)) }
+    val open = { item: BaseItem -> nav.push(Page.Detail.of(item)) }
     val tv = layout.isTV
     // Fernseher: verschwindet die Karte mit dem Fokus (Menue der Karte, neu geladene Reihe), bekommt ihn die an ihrem Platz (Apple 115.6)
     val cards = if (tv) retained("cards-" + row.id) { CardFocusList() } else null
@@ -512,9 +514,12 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
     val zoom = remember(item.id) { Animatable(if (reduced) 1f else ZOOM) }
     LaunchedEffect(isCurrent) {
         if (reduced) return@LaunchedEffect
-        if (isCurrent) zoom.animateTo(1f, tween(16_000, easing = LinearEasing)) else zoom.snapTo(ZOOM)
+        if (!isCurrent) zoom.snapTo(ZOOM)
+        // Folie um Folie ohne Ende: wie eine Endlosanimation, auf die ein Test nicht wartet (`InfiniteAnimationPolicy`). Bis 1.2.121 lief jeder Test
+        // der Startseite alle Folien ab, 7 Stunden auf seiner Uhr
+        else endless { zoom.animateTo(1f, tween(16_000, easing = LinearEasing)) }
     }
-    // Was "Abspielen" startet: Film oder Folge selbst, bei einer Serie ihre Folge aus den Reihen (fehlt sie, sucht sie erst der Tipp)
+    // Was "Abspielen" startet: den Film selbst, bei einer Serie ihre Folge aus den Reihen (fehlt sie, sucht sie erst der Tipp)
     val target = if (item.isSeries) seriesTarget else item
     val open = { nav.push(Page.Detail(item.id, item.name)) }
     // Beschnitten: das vergroesserte Bild einer Nachbarfolie ragte sonst als Streifen in die gezeigte. Die ganze Folie oeffnet die Seite des Titels,
@@ -543,7 +548,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
             Text(heroMeta(item), style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White.copy(alpha = 0.85f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (item.isMovie || item.isEpisode || item.isSeries) {
+                if (item.isMovie || item.isSeries) {
                     // Tablet: der Hauptknopf ist breiter (Apple: mindestens 200 pt auf dem iPad)
                     PrimaryButton(if (target?.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) },
                         Modifier.then(if (layout.isTablet) Modifier.widthIn(min = 200.dp) else Modifier), fullWidth = false, icon = JcIcons.Play)
@@ -553,6 +558,9 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
         }
     }
 }
+
+private suspend fun <R> endless(animation: suspend () -> R): R =
+    currentCoroutineContext()[InfiniteAnimationPolicy]?.onInfiniteOperation(animation) ?: animation()
 
 private const val ZOOM = 1.08f
 

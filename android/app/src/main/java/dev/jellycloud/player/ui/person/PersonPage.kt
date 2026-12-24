@@ -326,7 +326,7 @@ private fun LibraryRow(title: String, items: List<BaseItem>, thumbs: Boolean, mo
             LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
                 items(items, key = { it.id }) { item ->
                     WithItemActions(item) { long ->
-                        val open = { nav.push(Page.Detail(item.id, item.cardTitle)) }
+                        val open = { nav.push(Page.Detail.of(item)) }
                         if (thumbs) ThumbCard(item, onLongClick = long, onClick = open) else PosterCard(item, onLongClick = long, onClick = open)
                     }
                 }

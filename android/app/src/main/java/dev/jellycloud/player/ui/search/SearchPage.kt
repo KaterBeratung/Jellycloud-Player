@@ -271,7 +271,7 @@ fun SearchPage() {
                     itemsIndexed(store.results, key = { _, it -> "$shownTerm|${it.id}" }) { i, item ->
                         WithItemActions(item) { long ->
                             PosterCard(item, Modifier.gridRise(libraryRise, i), width = cells.cell, onLongClick = long,
-                                onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                                onClick = { nav.push(Page.Detail.of(item)) })
                         }
                     }
                     // Was es in der Bibliothek nicht gibt: dasselbe Raster und dieselbe Karte, mit dem Stand bei Seerr

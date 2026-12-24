@@ -148,8 +148,9 @@ const mockSockets = new Set();
 const providerBackup = new Map();
 // imageRev: Stand der Bilder (POST /__debug/images, Apple 118.1); 0 = wie gebaut, sonst hat jedes Bild ein neues Tag und andere Farben
 // resumeReads: Abfragen von "Weiterschauen" seit dem Start (die Startseite liest es bei jedem Laden; Szenario live-refresh)
+// latestParts: "Neueste" nennt die neueste Serie als neue Staffel und die zweite als neue Folge, wie Jellyfin 12.4 (POST /__debug/latest?parts=1)
 // ignoresAudioLimit: PlaybackInfo beachtet eine Grenze fuer den Ton im Geraeteprofil nicht (fremder oder aelterer Server; Szenario playback-remote)
-const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0 };
+const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
 
 /** Toncodecs, die Jellyfin 12.4 in HLS-Stuecken zulaesst (StreamBuilder.cs _supportedHlsAudioCodecsTs, _supportedHlsAudioCodecsMp4). */
 const HLS_AUDIO = { ts: ['aac', 'ac3', 'eac3', 'mp3'], mp4: ['aac', 'ac3', 'eac3', 'mp3', 'alac', 'flac', 'opus', 'dts', 'truehd'] };
@@ -495,6 +496,22 @@ function limitImages(item, q) {
   if (!wanted.includes('Backdrop')) out.BackdropImageTags = [];
   return out;
 }
+
+/** Was Jellyfin an einer neuen Staffel oder Folge in "Neueste" nicht mitschickt (12.4): Angaben und Bilder der Serie, nur ihr Hintergrund haengt als Parent... daran. */
+const SERIES_ONLY = ['ProductionYear', 'OfficialRating', 'CommunityRating', 'CriticRating', 'Genres', 'Overview', 'Taglines'];
+
+/** latestParts: die neueste Serie kommt als ihre letzte Staffel, die zweite als ihre letzte Folge; der Rest bleibt, wie er ist. */
+function withNewParts(list) {
+  let nth = 0;
+  return list.map((s) => {
+    if (s.Type !== 'Series' || ++nth > 2) return s;
+    const season = items.get(children.get(s.Id).at(-1));
+    const part = { ...(nth === 1 ? season : items.get(children.get(season.Id).at(-1))), BackdropImageTags: [], ParentBackdropItemId: s.Id, ParentBackdropImageTags: s.BackdropImageTags, SeriesPrimaryImageTag: s.ImageTags.Primary };
+    for (const k of SERIES_ONLY) delete part[k];
+    return part;
+  });
+}
+
 // ---------- Bilder (SVG) ----------
 function wrap(text, max) {
   const words = text.split(' ');
@@ -872,9 +889,10 @@ const REQUEST_FILTERS = {
   deleted: (r, ms) => ms === 7
 };
 
-/** Seerr wie beim Start (POST /__debug/reset?seerr=1): Anfragen, Staende, Zaehler, Ausfall, Rechte, Sitzung, Kontingent. */
+/** Seerr wie beim Start (POST /__debug/reset?seerr=1): Anfragen, Meldungen, Staende, Zaehler, Ausfall, Rechte, Sitzung, Kontingent. */
 function resetSeerr() {
   SEERR.requests.length = 0;
+  SEERR.issues.length = 0;
   SEERR.detailsDelay = 0;
   SEERR.statuses = new Map(SEERR_INITIAL.statuses);
   SEERR.media.clear();
@@ -1377,6 +1395,7 @@ function remoteSessions() {
  *   POST /__debug/movies?count=<n>            n weitere Filme "Testfilm …" (0 nimmt sie weg, auch reset?all=1)
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/push?type=library|updated|empty|userdata   Meldung an die offenen Verbindungen wie Jellyfin (Live-Aktualisierung, Apple 116.12)
+ *   POST /__debug/latest?parts=1|0            "Neueste" mit einer neuen Staffel und einer neuen Folge statt ihrer Serien (reset: aus)
  *   POST /__debug/images?rev=<n>              alle Bilder getauscht (neue Tags, andere Farben) mit Meldung ItemsUpdated; 0 (und jeder Reset) stellt zurueck
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/limits?local=1|0&user=<bit/s>&server=<bit/s>   Server stuft die Verbindung als Heimnetz ein oder nicht, Grenze des Kontos und des
@@ -1421,6 +1440,7 @@ function debugControl(p, q) {
     state.log.length = 0;
     state.expired = false;
     state.imageRev = 0;
+    state.latestParts = false;
     downHosts.clear();
     for (const [id, ids] of providerBackup) if (items.has(id)) items.get(id).ProviderIds = ids;
     providerBackup.clear();
@@ -1451,6 +1471,10 @@ function debugControl(p, q) {
   if (p === '/__debug/thumbs') {
     setThumbs(!['0', '', 'off'].includes(q.get('on') ?? '1'));
     return [200, { thumbs: state.thumbs }];
+  }
+  if (p === '/__debug/latest') {
+    state.latestParts = q.get('parts') === '1';
+    return [200, { latestParts: state.latestParts }];
   }
   if (p === '/__debug/movies') {
     const n = Math.max(0, Math.min(5000, Number(q.get('count')) || 0));
@@ -1934,7 +1958,7 @@ const server = http.createServer(async (req, res) => {
     const types = q.get('includeItemTypes')?.split(',').filter(Boolean);
     const list = ids.map((i) => items.get(i)).filter((i) => i && (!types?.length || types.includes(i.Type)))
       .sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1)).slice(0, Number(q.get('limit') ?? 20));
-    return send(res, 200, list.map((i) => limitImages(decorate(i), q)));
+    return send(res, 200, (state.latestParts ? withNewParts(list) : list).map((i) => limitImages(decorate(i), q)));
   }
   if (p === '/UserItems/Resume' || /\/Items\/Resume$/.test(p)) {
     state.resumeReads++; // jedes Laden der Startseite liest "Weiterschauen" (Live-Aktualisierung: wie oft nachgeladen wurde)

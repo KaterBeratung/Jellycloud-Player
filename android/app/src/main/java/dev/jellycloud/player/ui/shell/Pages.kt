@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.JcIcons
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,8 +48,14 @@ val MainTab.title: String
 sealed interface Page {
     /** Die erste Seite eines Reiters. */
     @Serializable data class Root(val tab: MainTab) : Page
-    /** Detailseite eines Titels der Mediathek; `name` steht schon da, bevor die Angaben geladen sind. */
-    @Serializable data class Detail(val id: String, val name: String? = null) : Page
+    /** Detailseite eines Titels der Mediathek; `name` steht schon da, bevor die Angaben geladen sind. `season`: bei einer Serie die gewaehlte Staffel. */
+    @Serializable data class Detail(val id: String, val name: String? = null, val season: String? = null) : Page {
+        companion object {
+            /** Die Seite zu einer Karte: eine Staffel hat keine eigene, sie oeffnet ihre Serie mit dieser Staffel. */
+            fun of(item: BaseItem): Detail =
+                if (item.isSeason && item.seriesId != null) Detail(item.seriesId, item.cardTitle, item.id) else Detail(item.id, item.cardTitle)
+        }
+    }
     /** Eine ganze Bibliothek (Filme, Serien, Kollektion) oder eine Reihe der Startseite. */
     @Serializable data class Library(val viewId: String, val title: String, val kind: String = "") : Page
     @Serializable data class Person(val id: String, val name: String? = null) : Page

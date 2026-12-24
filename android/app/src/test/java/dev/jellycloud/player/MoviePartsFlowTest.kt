@@ -281,13 +281,11 @@ class MoviePartsFlowTest {
 
             // 1080p: neu geplant mit dieser Fassung, an derselben Stelle, Ton und Untertitel nach den Einstellungen
             val fhd = list.getJSONObject(1).getString("id")
-            val count = playbackInfos().size
+            debug("reset") // leert das Protokoll des Testservers: was danach dort steht, ist der neue Plan
             pick(a, "version", fhd)
             assertEquals("wartet auf den Plan", true, field(a, "loading"))
             waitLoaded(a, "1080p") { (field(a, "versions") as JSONObject).getString("current") == fhd }
-            val infos = playbackInfos()
-            assertTrue(infos.size > count)
-            assertEquals(fhd, infos.last()["mediaSourceId"]!!.jsonPrimitive.content)
+            assertEquals(fhd, playbackInfos().last()["mediaSourceId"]!!.jsonPrimitive.content)
             close(player)
         } catch (e: Throwable) {
             if (!player.get().isFinishing) player.get().closeFromHost()
@@ -324,11 +322,10 @@ class MoviePartsFlowTest {
             invoke(a, "dismissDialog")
 
             // "1080p hoch": neu geplant mit 20 Mbit/s, der Player wartet mit dem letzten Bild
-            val count = playbackInfos().size
+            debug("reset") // leert das Protokoll des Testservers: was danach dort steht, ist der neue Plan
             choose(20)
             assertEquals("wartet auf den Plan", true, field(a, "loading"))
             waitLoaded(a, "1080p hoch") { quality().getInt("current") == 20 }
-            assertTrue(playbackInfos().size > count)
             assertEquals(20_000_000L, asked())
             assertEquals("die Liste bleibt dieselbe", 5, rows().size)
 

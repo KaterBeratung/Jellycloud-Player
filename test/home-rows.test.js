@@ -170,6 +170,23 @@ test('"Entdecken" unter Filme und Serien (Apple 116.13): drei Listen, Pfade bei 
   assert.deepEqual(HR.BROWSE_LISTS.filter(HR.browseHasGenres), ['popular']);
 });
 
+test('Banner: statt einer neuen Staffel oder Folge steht die Serie da, jeder Titel einmal und in der Reihenfolge der Neuzugaenge', () => {
+  const film = { Id: 'f1', Type: 'Movie' };
+  const whole = { Id: 's1', Type: 'Series' };
+  const season = { Id: 'st2', Type: 'Season', Name: 'Staffel 2', SeriesId: 's2' };
+  const episode = { Id: 'e4', Type: 'Episode', SeriesId: 's3' };
+  const again = { Id: 'e9', Type: 'Episode', SeriesId: 's2' };
+  const latest = [season, film, episode, whole, again];
+  assert.deepEqual(HR.bannerSeriesIds(latest), ['s2', 's3'], 'nur die fehlenden Serien, jede einmal');
+  assert.deepEqual(HR.bannerSeriesIds([film, whole]), [], 'nichts nachzulesen: keine Anfrage');
+  const s2 = { Id: 's2', Type: 'Series', Overview: 'Handlung' };
+  const s3 = { Id: 's3', Type: 'Series' };
+  assert.deepEqual(HR.bannerItems(latest, [s3, s2]), [s2, film, s3, whole]);
+  assert.deepEqual(HR.bannerItems(latest, [s3]), [film, s3, whole], 'Serie nicht lesbar: keine halbe Folie');
+  assert.deepEqual(HR.bannerItems([{ Id: 'x', Type: 'Season' }], []), [], 'Staffel ohne Serie');
+  assert.deepEqual(HR.bannerItems([], []), []);
+});
+
 test('"Nur Fehlende": blendet nur ganz Vorhandenes aus (Stand 5); teilweise Vorhandenes, Angefragtes und Unbekanntes bleiben', () => {
   const titles = [{ id: 1, status: 0 }, { id: 2, status: 2 }, { id: 3, status: 3 }, { id: 4, status: 4 }, { id: 5, status: 5 }, { id: 6 }];
   assert.deepEqual(HR.browseVisible(titles, true).map((x) => x.id), [1, 2, 3, 4, 6]);

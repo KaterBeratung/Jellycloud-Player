@@ -183,7 +183,7 @@ fun DetailPage(page: Page.Detail) {
     val seerrClient by model.seerr.client.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
     val c = client ?: return
-    val store = retained("detail") { DetailStore(page.id) }
+    val store = retained("detail") { DetailStore(page.id, page.season) }
     val list = retained("detailList") { LazyListState() }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
@@ -1017,7 +1017,7 @@ private fun CardRow(title: String, items: List<BaseItem>) {
         dev.jellycloud.player.design.TvRowScroll {
             LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
                 items(items, key = { it.id }) { item ->
-                    WithItemActions(item) { onLong -> PosterCard(item, onLongClick = onLong, onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) }) }
+                    WithItemActions(item) { onLong -> PosterCard(item, onLongClick = onLong, onClick = { nav.push(Page.Detail.of(item)) }) }
                 }
             }
         }

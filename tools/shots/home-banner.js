@@ -4,6 +4,7 @@
 //  - Herz: sofort gefuellt, beim Server gesetzt, die Reihe "Favoriten" folgt; scheitert der Server, kommt der alte Stand mit Hinweis zurueck
 //  - Punkte rechts in der Reihe der Knoepfe; Hoehe 80 % + 104 px (hoechstens 1144), darunter bleibt die Ueberschrift der ersten Reihe zu sehen
 //  - Serien: "Abspielen"/"Fortsetzen" aus den Reihen, keine eigene Abfrage je Folie beim Server
+//  - neue Staffel oder Folge in "Neueste": die Serie steht da, mit einer Abfrage fuer alle (1.2.122)
 //  - ganz hinausgescrollt ruht das Banner (kein Wechsel, kein Zoom), zurueck im Bild laeuft es weiter
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/home-banner.js
 const path = require('node:path');
@@ -184,6 +185,49 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'B-03-klein.png'));
   ctx.win.setContentSize(1440, 900);
   await ctx.wait(500);
+
+  // ---------- 8. Neue Staffel, neue Folge ----------
+  // Jellyfin 12.4 nennt in "Neueste" statt der Serie ihre neue Staffel bzw. Folge, ohne Jahr, Freigabe, Genre und Bewertung. Bis 1.2.121 stand sie so im
+  // Banner: ohne Angaben, die Staffel auch ohne "Abspielen" und Herz. Dort steht jetzt die Serie: dieselben Folien, als haette der Server sie genannt
+  const slidesNow = () =>
+    ctx.run(`[...document.querySelectorAll('.home .hero-slide')].map((s) => ({ kind: s.dataset.kind, title: s.querySelector('.hero-link').getAttribute('aria-label'), href: s.querySelector('.hero-link').getAttribute('href'),
+      meta: s.querySelector('.hero-meta').textContent, play: s.querySelector('.hero-play')?.textContent.trim() ?? null, heart: s.querySelector('.hero-fav')?.getAttribute('aria-pressed') ?? null }))`);
+  const relogin = async () => {
+    await ctx.run(`(() => { document.querySelector('.home .hero')._old = 1; document.dispatchEvent(new CustomEvent('relogin')); })()`);
+    await waitFor(`(() => { const e = document.querySelector('.home .hero'); return !!e && !e._old && !!e.querySelector('.hero-slide.active .hero-play') && document.querySelectorAll('.home .rows [data-row^="latest:"] .card').length > 0; })()`, 12000);
+    await ctx.wait(800);
+  };
+  await relogin();
+  const asSeries = await slidesNow();
+  const seriesReads = () => state.log.filter((l) => l.at === '/Items list' && l.ids || l.at === '/Items one').length;
+  state.latestParts = true;
+  const reads0 = seriesReads();
+  await relogin();
+  const asParts = await slidesNow();
+  const newSeries = asParts.filter((x) => x.kind === 'series');
+  check('Neue Staffel und neue Folge: im Banner steht die Serie, mit denselben Angaben, "Abspielen" und Herz wie sonst', newSeries.length > 1 && JSON.stringify(asParts) === JSON.stringify(asSeries), JSON.stringify(newSeries.slice(0, 2)));
+  check('...die angefangene Serie mit "Fortsetzen", jede mit Jahr und Bewertung', newSeries[0]?.play === 'Fortsetzen' && newSeries.every((x) => /\d{4}/.test(x.meta) && x.play && x.heart !== null), JSON.stringify(newSeries.map((x) => [x.play, x.meta])));
+  check('...die Serien kommen mit einer einzigen Abfrage', seriesReads() === reads0 + 1, `${seriesReads() - reads0}`);
+  mouseAway();
+  for (let i = 0; i < asParts.length; i++) {
+    await ctx.run(`document.querySelectorAll('.home .hero-dots .dot')[${i}].click()`);
+    await ctx.wait(700);
+    if (asParts[i].kind === 'series' && i < 2) await ctx.capture(path.join(out, 'B-04-serie.png'));
+  }
+  check('...und das Blaettern durch alle Folien fragt nichts nach', seriesReads() === reads0 + 1 && seriesNextUp === 0, `${seriesReads() - reads0} / ${seriesNextUp}`);
+  const [season, episode] = await ctx.run(`[...document.querySelectorAll('.home .rows [data-row^="latest:"] .card')].filter((c) => !c.querySelector('.l2') || !/^\\d{4}/.test(c.querySelector('.l2').textContent)).map((c) => ({ l1: c.querySelector('.l1').textContent, l2: c.querySelector('.l2')?.textContent ?? '', href: c.getAttribute('href'), play: !!c.querySelector('.play-fab') }))`);
+  check('Karte der neuen Staffel: Name der Serie, darunter die Staffel, ohne Abspielknopf; sie fuehrt zur Serie mit dieser Staffel', newSeries[0].title.endsWith(season?.l1) && /^Staffel \d+$/.test(season?.l2) && !season.play && season.href.startsWith(`${newSeries[0].href}?season=`), JSON.stringify(season));
+  check('Karte der neuen Folge: Name der Serie, darunter Nummer und Titel, mit Abspielknopf', newSeries[1].title.endsWith(episode?.l1) && /^S\d.*E\d/.test(episode?.l2) && episode.play, JSON.stringify(episode));
+  // Der Server meldet Neues: die Startseite laedt still nach, das Banner bleibt stehen und seine Serie folgt dem neuen Stand
+  const heartOf = (href) => `[...document.querySelectorAll('.home .hero-slide')].find((s) => s.querySelector('.hero-link').getAttribute('href') === '${href}')?.querySelector('.hero-fav')?.getAttribute('aria-pressed')`;
+  const seriesId = /[0-9a-f]{32}/.exec(newSeries[1].href)[0];
+  await ctx.run(`document.querySelector('.home .hero')._live = 1`);
+  state.fav.add(seriesId);
+  await fetch(`${BASE}/__debug/push?type=library`, { method: 'POST' });
+  const followed = await waitFor(`${heartOf(newSeries[1].href)} === 'true'`, 8000);
+  check('Still nachgeladen: das Banner bleibt stehen, das Herz der Serie folgt dem Server', followed && (await ctx.run(`document.querySelector('.home .hero')._live === 1`)) && (await slidesNow()).length === asParts.length, String(followed));
+  state.fav.delete(seriesId);
+  state.latestParts = false;
 
   check('Keine Fehler in der Konsole', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

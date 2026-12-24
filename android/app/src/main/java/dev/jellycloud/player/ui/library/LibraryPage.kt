@@ -307,7 +307,7 @@ private fun LibraryGrid(
                             itemsIndexed(store.items, key = { _, it -> it.id }) { i, item ->
                                 dev.jellycloud.player.ui.detail.WithItemActions(item) { long ->
                                     PosterCard(item, Modifier.gridRise(rise, i).cardFocusSlot(cards, item.id, i), width = cells.cell, onLongClick = long,
-                                        onClick = { nav.push(Page.Detail(item.id, item.cardTitle)) })
+                                        onClick = { nav.push(Page.Detail.of(item)) })
                                 }
                             }
                             if (store.canLoadMore || (store.isLoading && store.hasLoaded && !swapping)) item(span = { GridItemSpan(maxLineSpan) }) {

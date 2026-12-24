@@ -45,7 +45,7 @@ async function issueTarget(item) {
 
 /** Wie der Eintrag in der Ueberschrift des Fensters steht: Titel, bei Folgen mit Staffel und Folge. */
 function describe(item, target) {
-  const name = item.Type === 'Episode' || item.Type === 'Season' ? item.SeriesName ?? titleOf(item) : titleOf(item);
+  const name = titleOf(item);
   if (target.mediaType !== 'tv' || !target.season) return name;
   return `${name} · ${target.episode ? t('issue.seasonEpisode', { s: target.season, e: target.episode }) : t('issue.season', { s: target.season })}`;
 }

@@ -27,14 +27,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 // die Folgen der gezeigten Staffel, bei Kollektionen ihre Titel, bei Filmen und Folgen aehnliche Titel. Erst wenn alles da ist (oder das Laden
 // scheitert), erscheint der Teil unter Titel und Knoepfen auf einmal (`detailsReady`): nichts schiebt sich spaeter darueber.
 
-class DetailStore(val id: String) {
+/** season: Staffel, die beim Oeffnen gewaehlt ist (Karte einer neuen Staffel); null oder nicht vorhanden: wie `SeasonChoice`. */
+class DetailStore(val id: String, season: String? = null) {
     var item by mutableStateOf<BaseItem?>(null)
         private set
     var error by mutableStateOf<String?>(null)
         private set
     var seasons by mutableStateOf(emptyList<BaseItem>())
         private set
-    var selectedSeason by mutableStateOf<String?>(null)
+    var selectedSeason by mutableStateOf(season)
     /** Die Folgen der Staffel `episodesFor` (Apple `episodes`). */
     var episodes by mutableStateOf(emptyList<BaseItem>())
         private set

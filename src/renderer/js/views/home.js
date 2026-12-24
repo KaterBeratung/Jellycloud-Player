@@ -64,13 +64,23 @@ function loadTrending() {
 }
 
 /**
+ * Neuzugaenge einer Bibliothek: `items` fuer ihre Reihe, `featured` fuers Banner. Neue Staffeln und Folgen vertritt dort ihre Serie (HomeRows.bannerItems);
+ * alle fehlenden Serien kommen mit einer Anfrage gleich hinter den Neuzugaengen. Ohne Banner fragt niemand nach ihnen.
+ */
+async function loadLatest(view, banner) {
+  const items = await api.getLatest(view.Id, LATEST_PER_ROW).catch(() => []);
+  const ids = banner ? HomeRows.bannerSeriesIds(items) : [];
+  const series = ids.length ? await api.getItems({ ids: ids.join(',') }).then((r) => r.Items ?? []).catch(() => []) : [];
+  return { view, items, featured: HomeRows.bannerItems(items, series) };
+}
+
+/**
  * Angaben unter dem Logo (Apple-App HeroSlideView.metaLine, Mac): Jahr, Freigabe, Laufzeit, Staffeln, das erste Genre, Bewertung. Ohne Qualitaets-Tags
  * (Build 112: "die qualitaets tags sollen auch nicht da sein"; sie stehen auf Karten und Detailseite).
  */
 function metaLine(item) {
   const bits = [];
-  if (item.Type === 'Episode') bits.push(Format.episodeLabel(item));
-  else if (item.ProductionYear) bits.push(String(item.ProductionYear));
+  if (item.ProductionYear) bits.push(String(item.ProductionYear));
   if (item.OfficialRating) bits.push(h('span', { class: 'rating-box' }, item.OfficialRating));
   if (item.RunTimeTicks) bits.push(fmtDuration(ticksToSec(item.RunTimeTicks)));
   if (item.Type === 'Series' && Format.seasonCount(item.ChildCount, getLocale())) bits.push(Format.seasonCount(item.ChildCount, getLocale()));
@@ -92,7 +102,7 @@ export function seriesTargets(nextUp, resume) {
   return targets;
 }
 
-/** Was "Abspielen" einer Folie startet: Film oder Folge selbst, bei einer Serie ihre Folge aus den Reihen (oder nichts, dann sucht sie erst der Klick). */
+/** Was "Abspielen" einer Folie startet: den Film selbst, bei einer Serie ihre Folge aus den Reihen (oder nichts, dann sucht sie erst der Klick). */
 const playTarget = (item, targets) => (item.Type === 'Series' ? targets.get(item.Id) ?? null : item);
 const playLabel = (item, targets) => ((playTarget(item, targets)?.UserData?.PlaybackPositionTicks ?? 0) > 0 ? t('action.resume') : t('action.play'));
 
@@ -198,7 +208,7 @@ function heroSlide(entry, first, targets) {
   content.append(h('div', { class: 'hero-meta' }, heroMeta(item)));
   if (tv && item.Overview) content.append(h('p', { class: 'hero-overview' }, item.Overview));
   const actions = h('div', { class: 'hero-actions' });
-  if (['Movie', 'Episode', 'Series', 'Video'].includes(item.Type)) {
+  if (['Movie', 'Series', 'Video'].includes(item.Type)) {
     actions.append(
       h(
         'button',
@@ -252,15 +262,11 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
   let away = false; // das Banner ist ganz aus dem Bild gescrollt (ruht)
   let trailer = null; // Trailer der aktiven Folie
   let hold = false; // ein Trailer startet oder laeuft: nicht von selbst weiterschalten
-  const videoIds = new Map(); // Folie -> YouTube-ID (aus dem vollstaendigen Eintrag, bei Folgen von der Serie), jeweils nur einmal geholt
+  const videoIds = new Map(); // Folie -> YouTube-ID (aus dem vollstaendigen Eintrag), jeweils nur einmal geholt
   const played = new Set(); // Folien, deren Trailer in diesem Besuch der Startseite schon zu Ende gelaufen ist: beim naechsten Durchlauf des Banners bleibt es beim Bild (keine Dauerschleife)
 
   const videoIdOf = (i) => {
-    if (!videoIds.has(i)) {
-      const { item } = entries[i];
-      // Der Trailer steht im vollstaendigen Eintrag (bei Folgen in dem der Serie)
-      videoIds.set(i, api.getItem(item.SeriesId ?? item.Id).then((full) => Media.trailerVideoId(full)).catch(() => null));
-    }
+    if (!videoIds.has(i)) videoIds.set(i, api.getItem(entries[i].item.Id).then((full) => Media.trailerVideoId(full)).catch(() => null));
     return videoIds.get(i);
   };
 
@@ -596,7 +602,7 @@ export function homeView() {
     const cfg = HomeRows.homeConfig(state.settings.home); // Anpassung der Startseite (Einstellungen > Startseite)
     const libs = state.views.filter((v) => SUPPORTED_COLLECTIONS.has(v.CollectionType));
     // Die Neuzugaenge je Bibliothek laufen gleichzeitig mit den anderen Abfragen (frueher erst danach: eine Wartezeit mehr bis zur fertigen Startseite)
-    const latestAll = Promise.all(libs.filter((v) => ['movies', 'tvshows'].includes(v.CollectionType)).map(async (v) => ({ view: v, items: await api.getLatest(v.Id, LATEST_PER_ROW).catch(() => []) })));
+    const latestAll = Promise.all(libs.filter((v) => ['movies', 'tvshows'].includes(v.CollectionType)).map((v) => loadLatest(v, cfg.hero)));
     // Top 10 von vorhin: kennt die Oberflaeche keine (Start der App), fragt sie die Rueckseite nach den gemerkten aus ihrer Ablage, ohne Anfrage an einen
     // Server. Die Reihen stehen damit beim ersten Aufbau sofort da statt als Platzhalter (Apple 145.22); fillTopTen gleicht sie danach still ab
     const topAsked = topKey();
@@ -628,13 +634,12 @@ export function homeView() {
     const entries = [];
     if (cfg.hero && !soft) {
       const withBackdrop = (list) => list.filter((i) => backdropOf(i));
-      const movies = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType !== 'tvshows').flatMap((l) => l.items));
-      const shows = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType === 'tvshows').flatMap((l) => l.items));
+      const movies = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType !== 'tvshows').flatMap((l) => l.featured));
+      const shows = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType === 'tvshows').flatMap((l) => l.featured));
       const seen = new Set();
       const add = (item, kind) => {
-        const key = item.SeriesId ?? item.Id;
-        if (entries.length >= cfg.heroSlides || seen.has(key)) return;
-        seen.add(key);
+        if (entries.length >= cfg.heroSlides || seen.has(item.Id)) return;
+        seen.add(item.Id);
         entries.push({ item, kind });
       };
       for (let i = 0; i < Math.max(movies.length, shows.length) && entries.length < cfg.heroSlides; i++) {
@@ -644,7 +649,7 @@ export function homeView() {
     }
     if (soft) {
       // Neu laden nach einer Aenderung: das Banner bleibt stehen, nur "Fortsetzen"/"Abspielen" und das Herz folgen dem neuen Stand
-      hero?.refresh(new Map(latestPerLib.flatMap((l) => l.items).map((i) => [i.Id, i])), seriesTargets(nextUp, resume));
+      hero?.refresh(new Map(latestPerLib.flatMap((l) => l.featured).map((i) => [i.Id, i])), seriesTargets(nextUp, resume));
     } else if (!cfg.hero) {
       /* Banner ausgeschaltet: kein Platzhalter, die Reihen beginnen unter der Kopfleiste (.home.no-hero) */
     } else if (entries.length) {
