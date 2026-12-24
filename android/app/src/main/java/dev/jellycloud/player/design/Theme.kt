@@ -63,7 +63,7 @@ data class JcTheme(
     companion object {
         /** Fehler und zerstoererische Aktionen, in allen Designs gleich. */
         val Danger = Color(0xffff6b86)
-        /** Kennzeichen (Ungelesenes, Zahl): Systemrot. */
+        /** Punkt fuer Ungelesenes: Systemrot. */
         val Badge = Color(0xffff4245)
         /** Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden). */
         val SwitchOn = Color(0xff34c759)

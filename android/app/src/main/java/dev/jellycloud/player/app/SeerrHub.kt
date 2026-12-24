@@ -61,9 +61,6 @@ class SeerrHub(
     /** Eine Anfrage wurde gestellt oder geaendert: Seiten lesen die Staende von Seerr neu (nicht die Mediathek). */
     private val _requestsTick = MutableStateFlow(0)
     val requestsTick: StateFlow<Int> = _requestsTick.asStateFlow()
-    /** Anfragen, die auf eine Entscheidung warten (Zahl am Reiter Anfragen; nur fuer Verwalter). */
-    private val _pending = MutableStateFlow(0)
-    val pending: StateFlow<Int> = _pending.asStateFlow()
 
     private var epoch = 0
     private var profile: StoredAccount? = null
@@ -88,7 +85,6 @@ class SeerrHub(
         epoch++
         profile = account
         _user.value = null
-        _pending.value = 0
         val saved = account?.seerr
         if (account == null || saved == null || saved.cookie.isEmpty()) {
             _client.value = saved?.let { clientFor(it) }
@@ -149,10 +145,7 @@ class SeerrHub(
         _connection.value = result
         // Nicht erreichbar: die Seiten zeigen den gemeinsamen Satz (Apple 121.5), der Grund steht im Protokoll
         if (result.status == Status.UNREACHABLE) ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Seerr: ${result.message.orEmpty()}")
-        if (result.status == Status.CONNECTED) {
-            onConfirmed()
-            refreshPending()
-        }
+        if (result.status == Status.CONNECTED) onConfirmed()
     }
 
     /**
@@ -270,7 +263,6 @@ class SeerrHub(
         _user.value = user
         _connection.value = Connection(Status.CONNECTED)
         onConfirmed()
-        scope.launch { refreshPending() }
     }
 
     /** Trennt Seerr fuer das aktive Profil (meldet die Sitzung bei Seerr ab). */
@@ -286,7 +278,6 @@ class SeerrHub(
         epoch++
         _client.value = null
         _user.value = null
-        _pending.value = 0
         _connection.value = Connection(Status.NONE)
     }
 
@@ -298,14 +289,6 @@ class SeerrHub(
     /** Eine Anfrage wurde gestellt oder geaendert. */
     fun requested() {
         _requestsTick.value++
-        scope.launch { refreshPending() }
-    }
-
-    suspend fun refreshPending() {
-        val c = _client.value ?: return
-        val perms = _user.value?.permissions
-        if (!dev.jellycloud.player.core.SeerrState.canManageRequests(perms)) { _pending.value = 0; return }
-        _pending.value = try { c.pendingRequestCount() } catch (e: CancellationException) { throw e } catch (_: Exception) { _pending.value }
     }
 
     companion object {

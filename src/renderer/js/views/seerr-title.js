@@ -296,7 +296,7 @@ export function seerrTitleView({ type, id }) {
 
   /** Knoepfe, Stand und Hinweis nach dem tatsaechlichen Stand. */
   function paintActions() {
-    const tag = seerrTitleTag(status, { request: details?.latestRequest ?? null, size: 'regular', surface: 'page' });
+    const tag = seerrTitleTag(status, { request: details?.latestRequest ?? null, size: 'regular' });
     // Nicht "Verfuegbar" bei einem Titel der Mediathek: dort steht "Zur Serie" / "Zum Film"
     tagHost.replaceChildren(...(tag && !(status === SeerrState.SEERR_MEDIA.AVAILABLE && inLibrary()) ? [h('div', { class: 'tags regular on-page' }, tag)] : []));
     tagHost.hidden = !tagHost.childElementCount;
@@ -345,7 +345,7 @@ export function seerrTitleView({ type, id }) {
     const parts = [];
     if (!movie && details.seasonList.length) {
       const rows = details.seasonList.map((s) => {
-        const tag = seerrTitleTag(s.status, { surface: 'page' });
+        const tag = seerrTitleTag(s.status);
         const sub = [s.episodes ? t(s.episodes === 1 ? 'seerr.season.oneEpisode' : 'seerr.season.episodes', { n: s.episodes }) : '', s.airDate ? s.airDate.slice(0, 4) : ''].filter(Boolean).join(' · ');
         return h('div', { class: 'seerr-season' }, h('span', { class: 'seerr-season-name' }, s.name), h('span', { class: 'seerr-season-sub' }, sub), h('span', { class: 'grow' }), tag);
       });

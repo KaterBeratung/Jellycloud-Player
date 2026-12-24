@@ -3,7 +3,7 @@ import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
 import { mapImage } from '../api.js';
 import { pageStatus, showPageStatus, lazyImage, openMenu, segmented, toast, confirmDialog, attachTilt, pageScroller, riseGate, settleCards } from '../ui.js';
-import { mediaTag } from '../tags.js';
+import { posterTags } from '../tags.js';
 import { invalidate } from '../router.js';
 import { seerrState, runSeerrCheck } from '../connection.js';
 import { openSeerrTitle } from '../seerr-open.js';
@@ -151,7 +151,6 @@ export function requestsView() {
       return c.el;
     }
     const thumb = h('div', { class: 'thumb' });
-    const chip = h('span', { class: 'req-status' });
     const l1 = h('div', { class: 'l1' });
     const l2 = h('div', { class: 'l2' });
     const more = h('button', { class: 'rq-more', type: 'button', 'aria-label': t('req.actions'), title: t('req.actions'), 'aria-haspopup': 'menu' }, icon('more', 18));
@@ -167,9 +166,9 @@ export function requestsView() {
       const look = `${posterPath}|${titles().has(keyOf(req)) ? title : ''}`;
       if (c.look !== look) {
         c.look = look;
-        thumb.replaceChildren(lazyImage(posterPath ? { url: mapImage(`jellycloud://tmdb/w342${posterPath}`), hash: null } : null, { alt: '', fallback: titles().has(keyOf(req)) ? title : '' }), chip, spin, more);
+        thumb.replaceChildren(lazyImage(posterPath ? { url: mapImage(`jellycloud://tmdb/w342${posterPath}`), hash: null } : null, { alt: '', fallback: titles().has(keyOf(req)) ? title : '' }), spin, more);
       }
-      chip.replaceChildren(mediaTag(Tags.seerrRequest(req, getLocale()), { short: true }));
+      posterTags(thumb, [Tags.seerrRequest(req, getLocale())]);
       // Titel noch nicht da: eine Platzhalterzeile; liess er sich nicht laden, "Film" bzw. "Serie"
       const waiting = !titles().has(keyOf(req));
       l1.textContent = waiting ? '' : title;

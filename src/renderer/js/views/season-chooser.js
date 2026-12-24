@@ -36,7 +36,7 @@ export function chooseSeasons({ title, seasons, own = null }) {
       const text = h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, s.name), episodes ? h('div', { class: 'setting-desc' }, episodes) : null);
       // Vergebene Staffeln (vorhanden oder schon angefragt) sind eine Angabe ohne Schalter (Apple 117.2): bis 1.2.71 stand dort ein eingeschalteter,
       // gesperrter Schalter, der aussah, als wuerde die Staffel mit angefragt. Rechts ihr Stand als Tag wie in der Staffelliste der Seite.
-      if (isTaken(s)) return h('div', { class: 'setting season-pick taken' }, text, h('div', { class: 'setting-control' }, seerrTitleTag(s.status, { surface: 'page' })));
+      if (isTaken(s)) return h('div', { class: 'setting season-pick taken' }, text, h('div', { class: 'setting-control' }, seerrTitleTag(s.status)));
       const sw = toggle(chosen.has(s.number), (on) => {
         if (on) chosen.add(s.number);
         else chosen.delete(s.number);

@@ -1,12 +1,12 @@
 // Alle Meldungen, Hinweise und Kennzeichen aus einer Familie (1.2.123, nach den Vorgaben der Apple-App), Mock-Server mit Seerr auf Port 8973:
-//  - Kennzeichen: Zahl an "Anfragen" und Punkt am Profil im Rot von iOS, Masse, ein und mehrere Stellen, "99+", bei 0 nichts, in jedem Design und jeder Akzentfarbe
+//  - Kennzeichen: Punkt am Profil im Rot von iOS, in jedem Design und jeder Akzentfarbe gleich; am Reiter "Anfragen" steht nie eine Zahl (seit 1.2.126)
 //  - Mitteilungen: je Mitteilung eine Karte (Rundung 22, Abstand 8, Plakat 46 x 69), Ungelesenes halbfett mit Punkt 8
 //  - kurze Hinweise: eine Kapsel (Masse, Symbol, Lage), immer nur eine zugleich, geht nach vier Sekunden, Aktion als Knopf rechts, bleibt unter der Maus
 //  - Update: dieselbe Kapsel, einmal je Version, wartet auf einen anderen Hinweis; danach nur Punkt am Profil und Zeile im Profilmenue
 //  - "Seerr verbinden" unten rechts verdeckt die Seitenpunkte des Banners nicht
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/messages.js
 const path = require('node:path');
-const { server, SEERR } = require('../mock-server');
+const { server, state, SEERR } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -65,9 +65,11 @@ module.exports = async (ctx) => {
   SEERR.permissions = 32; // anfragen, ohne Anfragen zu verwalten
   await debug('requests?count=3&open=3&by=1');
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
-  await waitFor(`!!document.querySelector('.nav-link .tab-badge')`, 9000);
+  const connected = () => waitFor(`window.jc.seerrCheck().then((r) => r?.seerr?.state === 'connected').catch(() => false)`, 9000, 200);
+
+  await waitFor(`!!document.querySelector('.hero-slide.active')`, 9000);
+  await connected();
   await ctx.run(`window.jc.notificationsSync({ force: true })`); // der erste Abgleich ist still
-  check('Wer Anfragen nicht verwaltet, sieht keine Zahl', await ctx.run(`document.querySelector('.nav-link .tab-badge').hidden`));
   await debug('request?id=1&status=2');
   await debug('request?id=2&status=5');
   await debug('request?id=3&status=3');
@@ -97,32 +99,19 @@ module.exports = async (ctx) => {
   input({ type: 'keyDown', keyCode: 'Escape' });
   await waitFor(`!document.querySelector('.notice-panel')`, 1500);
 
-  // ---------- Zahl an "Anfragen" ----------
+  // ---------- Reiter "Anfragen": keine Zahl ----------
   SEERR.permissions = 16 | 32; // jetzt auch Anfragen verwalten
   await debug('requests?count=3&open=3&by=1');
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
-  await waitFor(`document.querySelector('.nav-link .tab-badge')?.textContent === '3'`, 9000);
-  const badge = () => ctx.run(`(() => { const b = document.querySelector('.nav-link .tab-badge'); if (!b || b.hidden) return null; const s = getComputedStyle(b); const r = b.getBoundingClientRect(); const a = b.closest('.nav-link'); const name = [...a.childNodes].filter((n) => n !== b).at(-1); const range = document.createRange(); range.selectNodeContents(name);
-    return { text: b.textContent, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, bg: s.backgroundColor, fg: s.color, size: s.fontSize, weight: s.fontWeight, tabular: s.fontVariantNumeric, border: s.borderTopWidth, radius: s.borderTopLeftRadius, pad: [s.paddingLeft, s.paddingRight], hinter: r.left >= range.getBoundingClientRect().right }; })()`);
-  const count = async (n) => {
-    while (SEERR.requests.length && SEERR.requests.filter((r) => r.status === 1).length > n) SEERR.requests.find((r) => r.status === 1).status = 5;
-    const open = SEERR.requests.filter((r) => r.status === 1).length;
-    if (n > open) await debug(`requests?count=${n - open}&open=${n - open}&by=1`);
-    await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
-    const text = n > 99 ? '99+' : String(n);
-    await waitFor(n ? `document.querySelector('.nav-link .tab-badge')?.textContent === '${text}'` : `document.querySelector('.nav-link .tab-badge')?.hidden === true`, 5000);
-  };
-  const one = await badge();
-  check('Zahl an "Anfragen": Rot (255, 66, 69), weisse Ziffer 12 halbfett, gleich breite Ziffern, Kreis 18 ohne Rand, hinter dem Namen', one?.text === '3' && one.bg === RED && one.fg === 'rgb(255, 255, 255)' && one.size === '12px' && one.weight === '600' && /tabular-nums/.test(one.tabular) && one.w === 18 && one.h === 18 && one.border === '0px' && one.hinter, JSON.stringify(one));
-  await count(12);
-  const two = await badge();
-  check('Zwei Stellen: Kapsel, 18 hoch, 5 Rand links und rechts', two?.text === '12' && two.h === 18 && two.w > 18 && two.pad.join() === '5px,5px' && parseFloat(two.radius) >= 9, JSON.stringify(two));
-  await shot('04-zahl-anfragen');
-  await count(120);
-  check('Ueber 99 steht "99+"', (await badge())?.text === '99+', JSON.stringify(await badge()));
-  await count(0);
-  check('Bei 0 steht nichts da', (await badge()) === null);
-  await count(4);
+  await waitFor(`!!document.querySelector('.hero-slide.active')`, 9000);
+  await connected();
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await ctx.wait(1500);
+  const tab = await ctx.run(`(() => { const a = document.querySelector('.nav-link[href="#/requests"]'); return { text: a.textContent, kinder: a.children.length, label: a.getAttribute('aria-label') }; })()`);
+  const asked = state.log.filter((l) => l.at === 'seerr:GET /request/count').length;
+  const waiting = SEERR.requests.filter((r) => r.status === 1).length;
+  check('Wer Anfragen verwaltet, sieht am Reiter "Anfragen" keine Zahl wartender Anfragen, und Seerr wird auch nicht danach gefragt', waiting >= 3 && tab.text === 'Anfragen' && tab.kinder === 1 /* nur das Symbol */ && tab.label === null && asked === 0, JSON.stringify({ waiting, tab, asked }));
+  await shot('04-reiter-anfragen');
 
   // ---------- Kurze Hinweise ----------
   const hint = (text, opts = '{}') => ctx.run(`import('./js/ui.js').then((m) => { m.toast(${JSON.stringify(text)}, ${opts}); return true; })`);
@@ -202,15 +191,14 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.hero-slide.active')`);
   check('Ohne Update kein Punkt', await ctx.run(`!document.querySelector('.has-update')`));
 
-  // ---------- Kennzeichen in jedem Design und jeder Akzentfarbe gleich ----------
+  // ---------- Punkt in jedem Design und bei jeder Akzentfarbe gleich ----------
   const seen = [];
   for (const theme of ['midnight', 'graphite', 'amoled', 'midnightBlue']) {
     await ctx.run(`document.documentElement.dataset.theme = '${theme}'; document.documentElement.style.setProperty('--accent', '#2f9e44')`);
     await ctx.wait(60);
-    const b = await badge();
-    seen.push(`${b?.bg}/${b?.fg}/${await ctx.run(`getComputedStyle(${DOT}).backgroundColor`)}`);
+    seen.push(await ctx.run(`getComputedStyle(${DOT}).backgroundColor`));
   }
-  check('Rot und Weiss der Kennzeichen sind in jedem Design und bei jeder Akzentfarbe gleich', seen.every((x) => x === `${RED}/rgb(255, 255, 255)/${RED}`), seen.join(' | '));
+  check('Das Rot des Punkts ist in jedem Design und bei jeder Akzentfarbe gleich', seen.every((x) => x === RED), seen.join(' | '));
 
   check('Keine Fehler in der Konsole', errors.filter((m) => !/Failed to load resource|ERR_/.test(m)).length === 0, errors.slice(0, 3).join(' | '));
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

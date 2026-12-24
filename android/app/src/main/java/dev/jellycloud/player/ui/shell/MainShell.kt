@@ -149,9 +149,6 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 StackHost(nav, pageFocus) { entry -> page(entry) }
             }
-            // Zahl am Reiter Anfragen: wartende Anfragen fuer Verwalter (Apple Build 98)
-            val pending by model.seerr.pending.collectAsState()
-            val badges = if (pending > 0) mapOf(MainTab.REQUESTS to pending) else emptyMap()
             if (tv) {
                 // Sitzungen auf anderen Geraeten: abgefragt, solange die Leiste mit "Hier fortsetzen" steht (erste Seite jedes Reiters, wie Apple TV)
                 // und die Anzeige eingeschaltet ist
@@ -159,11 +156,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 HandoffPolling(front = prefs.showHandoff && nav.top.page is Page.Root)
                 // Glaskapsel wie Apple TV: auf der ersten Seite eines Reiters immer da, auf Unterseiten verborgen, bis der Fokus in sie geht
                 // ("nach oben"); Zurueck ist die Taste der Fernbedienung
-                TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter), badges = badges,
+                TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter),
                     leading = { TvHandoffOffer(scope, bar.first) })
             } else {
                 TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
-                TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter), badges)
+                TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter))
                 // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
                 // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen; "Filter zurücksetzen"
                 // (116.1; der Fernseher behaelt den Eintrag im Menue) wartet hinter allen

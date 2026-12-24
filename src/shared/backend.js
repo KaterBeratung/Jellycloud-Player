@@ -992,14 +992,6 @@
        * Eine Seite der Anfragen (Reiter Anfragen): scope "mine" nur die eigenen (requestedBy, die Nummer aus /auth/me; ohne bekannten Benutzer
        * erst die Pruefung, sonst liefe die Abfrage ohne Filter und zeigte Verwaltern alle), "manage" alle, soweit Seerr sie dem Benutzer zeigt.
        */
-      /**
-       * Zahl der wartenden Anfragen fuer den Reiter "Anfragen" (Build 98 der Apple-App): nur fuer ein Seerr-Konto, das Anfragen verwalten darf (sonst null,
-       * dann keine Zahl). Erst nach einer bestaetigten Verbindung (seerrUser), wie bei den Mitteilungen.
-       */
-      async seerrPendingCount() {
-        if (!seerr || !seerrUser || !SeerrState.canManageRequests(seerrUser.permissions)) return null;
-        return seerrRead((s) => s.pendingRequestCount());
-      },
       async seerrRequests({ scope = 'mine', skip = 0, take = 50 } = {}) {
         const mine = scope !== 'manage';
         let checked = null;

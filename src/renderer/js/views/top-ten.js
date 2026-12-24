@@ -2,7 +2,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { posterOf, itemHref } from '../api.js';
 import { lazyImage, row, titleOf, cardCorner, progressText } from '../ui.js';
-import { cardTags } from '../tags.js';
+import { itemTags, posterTags } from '../tags.js';
 import { state } from '../state.js';
 import { markSharedElement } from '../router.js';
 import { attachItemMenu } from '../actions.js';
@@ -171,8 +171,7 @@ function card(item, rank, { m, aura, index, onPlay }) {
   thumb.style.setProperty('width', `${m.posterW}px`);
   if (item) {
     thumb.append(lazyImage(posterOf(item, 420), { alt: '', fallback: titleOf(item) }));
-    const tags = cardTags(item, { max: 2 });
-    if (tags) thumb.append(tags);
+    posterTags(thumb, itemTags(item));
     const corner = cardCorner(item, { ring: true });
     if (corner) thumb.append(corner);
     if (item.Type !== 'Series') {

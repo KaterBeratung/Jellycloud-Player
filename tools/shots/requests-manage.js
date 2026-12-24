@@ -3,6 +3,7 @@
 //  - "Staffeln ändern": Auswahl mit den Staffeln der Anfrage, Speichern erst nach einer Aenderung, Seerr bekommt die neuen Staffeln
 //  - "Anfrage ändern": Zielserver, Profil, Ordner, "Anfragen als"; Seerr bekommt den ganzen Stand
 //  - "Als verfügbar markieren": nach einer Rueckfrage, danach "Verfügbar"
+//  - "Genehmigen": Seerr bekommt die Entscheidung, das Plakat zeigt den neuen Stand
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/requests-manage.js
 const path = require('node:path');
 const { server, SEERR } = require('../mock-server');
@@ -57,13 +58,6 @@ module.exports = async (ctx) => {
     return ctx.run(`({ heads: [...document.querySelectorAll('.menu.open .menu-head')].map((x) => x.textContent), items: [...document.querySelectorAll('.menu.open .menu-item')].map((b) => b.querySelector('.lbl')?.textContent ?? b.textContent) })`);
   };
   const pick = (label) => ctx.run(`[...document.querySelectorAll('.menu.open .menu-item')].find((b) => (b.querySelector('.lbl')?.textContent ?? b.textContent) === ${JSON.stringify(label)})?.click()`);
-
-  // ---------- Zahl der wartenden Anfragen am Reiter (Build 98 der Apple-App) ----------
-  const badge = () => ctx.run(`(() => { const a = [...document.querySelectorAll('.nav-link')].find((x) => x._tab === 'requests' || x.getAttribute('href') === '#/requests'); const b = a?.querySelector('.tab-badge'); return b && !b.hidden ? { n: b.textContent, label: a.getAttribute('aria-label') } : null; })()`);
-  await waitFor(`!!document.querySelector('.nav-link .tab-badge:not([hidden])')`, 6000);
-  const b0 = await badge();
-  check('Reiter "Anfragen" zeigt Verwaltern die Zahl der wartenden Anfragen (rotes Kennzeichen), Bildschirmleser hoeren sie mit', b0?.n === '2' && b0.label === 'Anfragen, 2 wartend', JSON.stringify(b0));
-  await ctx.capture(path.join(out, 'RM-badge.png'));
 
   // ---------- Menue mit Einzelheiten ----------
   const m1 = await openMenuOf('Anfrage 90001');
@@ -126,14 +120,16 @@ module.exports = async (ctx) => {
   await ctx.wait(1200);
   check('Seerr hat den Titel als verfuegbar gesetzt', (SEERR.markedAvailable ?? []).length === 1, JSON.stringify(SEERR.markedAvailable));
 
-  // ---------- Genehmigen: die Zahl am Reiter sinkt ----------
+  // ---------- Genehmigen ----------
   await ctx.run(`[...document.querySelectorAll('.requests .lib-controls .segmented button, .requests .lib-controls .segmented [role=radio]')].find((b) => b.textContent === 'Alle')?.click()`);
   await ctx.wait(800);
+  const tagOf = (title) => ctx.run(`(${cardSel(title)})?.querySelector('.tags')?.textContent ?? null`);
+  const before = await tagOf('Anfrage 90001');
   const m4 = await openMenuOf('Anfrage 90001');
-  if (m4.items.includes('Genehmigen')) await pick('Genehmigen');
-  else await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
-  const dropped = await waitFor(`(() => { const b = document.querySelector('.nav-link .tab-badge'); return b && !b.hidden && b.textContent === '1'; })()`, 6000);
-  check('Nach dem Genehmigen: eine wartende Anfrage weniger am Reiter', m4.items.includes('Genehmigen') && dropped, JSON.stringify({ items: m4.items, badge: await badge() }));
+  await pick('Genehmigen');
+  await waitFor(`(${cardSel('Anfrage 90001')})?.querySelector('.tags')?.textContent !== ${JSON.stringify(before)}`, 6000);
+  const after = await tagOf('Anfrage 90001');
+  check('Genehmigen: Seerr bekommt die Entscheidung, das Plakat wechselt von "Angefragt" auf "In Bearbeitung"', m4.items.includes('Genehmigen') && SEERR.requests[0].status === 2 && before === 'Angefragt' && after === 'In Bearbeitung', JSON.stringify({ items: m4.items, status: SEERR.requests[0].status, before, after }));
 
   check('Keine Fehler in der Konsole', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

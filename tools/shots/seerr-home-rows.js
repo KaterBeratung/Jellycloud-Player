@@ -56,7 +56,7 @@ module.exports = async (ctx) => {
   check('Alle neuen Reihen da', ROWS.every((n) => shown.includes(n)), JSON.stringify(shown));
   const at = (n) => shown.indexOf(n);
   check('Reihenfolge wie die Apple-App: Anfragen und Merkliste vor den Neuzugaengen, Entdecken ganz unten', at('Meine Anfragen') < at('Merkliste') && shown.findIndex((x) => /^Neu in/.test(x ?? '')) > at('Merkliste') && at('Beliebte Filme') > shown.findIndex((x) => /^Neu in/.test(x ?? '')) && at('Demnächst: Serien') === shown.length - 1, JSON.stringify(shown));
-  const mine = await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Meine Anfragen'); return [...s.querySelectorAll('.card')].map((c) => ({ tag: c.querySelector('.req-status .tag')?.textContent ?? '', title: c.querySelector('.l1')?.textContent })); })()`);
+  const mine = await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Meine Anfragen'); return [...s.querySelectorAll('.card')].map((c) => ({ tag: c.querySelector('.tags .tag')?.textContent ?? '', title: c.querySelector('.l1')?.textContent })); })()`);
   check('Meine Anfragen: je Anfrage ein Plakat mit Stand als Tag', mine.length === 3 && mine.every((c) => c.tag && c.title), JSON.stringify(mine));
   const watch = await ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('h2')?.textContent === 'Merkliste'); return [...s.querySelectorAll('.card .l1')].map((c) => c.textContent); })()`);
   check('Merkliste: der gemerkte Titel', JSON.stringify(watch) === JSON.stringify(['Mock Thrones']), JSON.stringify(watch));

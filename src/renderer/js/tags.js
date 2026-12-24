@@ -135,12 +135,12 @@ function fitRow(row) {
 }
 
 /**
- * Stand eines Titels bei Seerr als Tag (Plakate der Suche und der Trends, Banner, Detailfenster): Bezeichnung und Farbe allein aus
+ * Stand eines Titels bei Seerr als Tag auf seiner Seite und in der Staffelauswahl (auf Plakaten: posterTags): Bezeichnung und Farbe allein aus
  * src/shared/seerr-state.js. request: Stand seiner neuesten Anfrage, falls bekannt. null, wenn es keinen Stand zu zeigen gibt.
  */
-export function seerrTitleTag(mediaStatus, { request = null, size = 'compact', surface = 'image', short = false } = {}) {
+export function seerrTitleTag(mediaStatus, { request = null, size = 'compact' } = {}) {
   const tag = Tags.seerrAvailability(mediaStatus, request, getLocale());
-  return tag ? mediaTag(tag, { size, surface, short }) : null;
+  return tag ? mediaTag(tag, { size, surface: 'page' }) : null;
 }
 
 /**
@@ -161,7 +161,15 @@ export function linkTag({ site, label, url }) {
   return a;
 }
 
-/** Karten-Tags eines Eintrags (4K, HDR, Premium-Ton, HD; hoechstens max). */
-export function cardTags(item, { max = 2, surface = 'image' } = {}) {
-  return mediaTagRow(Tags.card(Tags.streamsOfItem(item)), { size: 'compact', surface, short: true, max });
+/**
+ * Setzt die Tags unten links auf ein Plakat, fuer jede Karte dieselbe Zeile (Mediathek: die Aufloesung, Seerr: der Stand); Platz und Abstaende stehen allein
+ * in .card .tags (app.css). Eine Zeile, die schon da ist, wird ersetzt; ohne Tags (null oder leere Liste) bleibt keine.
+ */
+export function posterTags(thumb, tags) {
+  thumb.querySelector(':scope > .tags')?.remove();
+  const row = mediaTagRow(tags, { size: 'compact', surface: 'image', short: true, max: 2 });
+  if (row) thumb.append(row);
 }
+
+/** Tags auf dem Plakat eines Titels der Mediathek (4K oder HD, siehe Tags.card). */
+export const itemTags = (item) => Tags.card(Tags.streamsOfItem(item));

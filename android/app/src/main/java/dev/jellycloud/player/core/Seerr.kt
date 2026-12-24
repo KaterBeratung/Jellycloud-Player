@@ -553,9 +553,6 @@ class SeerrClient(
         request("POST", "/media/$seerrMediaId/available", body = buildJsonObject { put("is4k", false) })
     }
 
-    /** Wie viele Anfragen auf eine Entscheidung warten (Zahl am Reiter). */
-    suspend fun pendingRequestCount(): Int = obj("GET", "/request/count", timeoutMs = 10_000)?.int("pending")?.takeIf { it > 0 }?.coerceAtMost(9999) ?: 0
-
     suspend fun quota(userId: Int): Pair<SeerrQuota, SeerrQuota> = parseQuota(obj("GET", "/user/$userId/quota"))
 
     suspend fun person(id: Int): SeerrPerson {

@@ -117,7 +117,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.seerr-group')`, 6000);
   await waitFor(settled, 4000);
   const wild = await groups();
-  const partialTag = await ctx.run(`document.querySelector('.seerr-group .req-card .req-status .tag')?.textContent ?? ''`);
+  const partialTag = await ctx.run(`document.querySelector('.seerr-group .req-card .tags .tag')?.textContent ?? ''`);
   check('Teilweise vorhandene Serie bleibt anfragbar (unter den Serien der Mediathek und darunter bei Seerr), mit ihrem Stand', wild.includes('Serien: Code of the Wild') && wild.at(-1) === 'Nicht in der Bibliothek: Code of the Wild' && !!partialTag, `${JSON.stringify(wild.map((x) => x.slice(0, 60)))} | ${partialTag}`);
 
   // ---------- Ausfaelle ----------
@@ -138,7 +138,7 @@ module.exports = async (ctx) => {
   await waitFor(settled, 4000);
   state.log.length = 0;
   await ctx.run(`[...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection').querySelector('.req-actions .btn').click()`);
-  await waitFor(`/Angefragt/.test([...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection')?.querySelector('.req-status')?.textContent ?? '')`, 5000);
+  await waitFor(`/Angefragt/.test([...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection')?.querySelector('.tags')?.textContent ?? '')`, 5000);
   await ctx.wait(800);
   check('Anfrage aus der Suche: danach nur die Treffer von Seerr neu (Stand), die Mediathek nicht noch einmal', state.log.filter((l) => l.at === 'seerr:GET /search').length === 1 && searches().length === 0, JSON.stringify(state.log.map((l) => l.at)));
 

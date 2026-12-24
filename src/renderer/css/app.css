@@ -46,7 +46,7 @@
   /* Platzhalter in Eingabefeldern (Apple 147.9, FieldStyles.swift): auf jeder Plattform die Farbe von iOS, 30 % der hellen Schrift, deutlich dunkler als
      Eingegebenes; bei "Kontrast erhöhen" 55 %. Bis 1.2.97 --faint (rund 45 %). Die Suche hat ihre eigene Farbe (Weiss 45 %, .search-input). */
   --placeholder: color-mix(in srgb, var(--text) 30%, transparent);
-  --badge: rgb(255 66 69); /* Rot der Kennzeichen (Punkt fuer Ungelesenes, Zahl an "Anfragen") wie das von iOS, in jedem Design gleich; nie fuer Schrift */
+  --badge: rgb(255 66 69); /* Rot der Punkte fuer Ungelesenes wie das von iOS, in jedem Design gleich; nie fuer Schrift */
   --switch-on: #34c759; /* Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden) */
   --warn-fg: #f5c04d;
 }
@@ -238,10 +238,6 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts am Profil, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
 .notice-dot { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--badge); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; }
 .notice-dot[hidden] { display: none; }
-/* Zahl der wartenden Anfragen am Reiter (pending-requests.js, Build 98 der Apple-App): wie das Kennzeichen des Systems, roter Kreis 18 px mit weisser Zahl,
-   ohne Rand. In der Kapsel hinter dem Namen des Reiters (wie die Reiterzeile des Macs), in der Reiterleiste oben rechts am Symbol. */
-.tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--badge); color: #fff; font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; vertical-align: 1px; pointer-events: none; }
-.tab-badge[hidden] { display: none; }
 .drag-strip { position: fixed; inset: 0 0 auto 0; height: var(--title-h); -webkit-app-region: drag; z-index: 5; }
 
 /* ---------- Buttons & Formular ----------
@@ -393,7 +389,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .corner.ring svg { display: block; fill: none; stroke-width: 2.5; }
 .corner.ring .track { stroke: rgb(255 255 255 / 0.35); }
 .corner.ring .arc { stroke: #fff; stroke-linecap: round; }
-/* Die Tags stehen unten links (hoechstens zwei, Rand mindestens so gross wie der Schein); den Balken am unteren Rand hat nur die breite Karte, die keine Tags zeigt */
+/* Die Tags jedes Plakats stehen unten links, die Aufloesung wie der Stand bei Seerr (posterTags in tags.js; hoechstens zwei, Rand mindestens so gross wie der Schein); den Balken am unteren Rand hat nur die breite Karte, die keine Tags zeigt */
 .card .tags { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2; }
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgb(255 255 255 / 0.3); overflow: hidden; z-index: 3; }
 .progress i { display: block; height: 100%; background: var(--accent); }
@@ -1330,8 +1326,6 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
 .request-editor .select { max-width: 240px; }
 .request-editor .select > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Stand bei Seerr auf dem Plakat: ein Tag oben links (wie die Tags der Bibliothek ein festes Farbpaar je Stand, keine eigene Palette) */
-.req-status { position: absolute; left: 8px; bottom: 13px; z-index: 2; display: flex; pointer-events: none; } /* unten links wie die Tags jeder Karte (PosterCard der Apple-App: ein Aufbau fuer alle Plakate) */
-.req-status[hidden] { display: none; }
 .req-actions { margin-top: 8px; }
 .req-actions[hidden] { display: none; }
 .req-actions .btn { width: 100%; justify-content: center; }
@@ -1779,8 +1773,7 @@ html[data-compact='on'] .navpill { --bar-item: 42px; padding: 3px; }
 
 /* Tab-Leiste unten (app.js, buildTabbar) */
 html[data-compact='on'] .tabbar { position: fixed; z-index: 60; inset: auto 0 0 0; height: var(--tabbar-h); display: flex; align-items: stretch; gap: 2px; padding: 6px 6px env(safe-area-inset-bottom, 0px); background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); border-top: 1px solid var(--line); }
-html[data-compact='on'] .tabbar-item { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 14px; color: var(--muted); font: 600 10.5px/1.1 var(--font); transition: color var(--t-fast), transform var(--t-fast) var(--ease); }
-html[data-compact='on'] .tabbar-item .tab-badge { position: absolute; top: 4px; left: calc(50% + 4px); margin: 0; }
+html[data-compact='on'] .tabbar-item { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 14px; color: var(--muted); font: 600 10.5px/1.1 var(--font); transition: color var(--t-fast), transform var(--t-fast) var(--ease); }
 html[data-compact='on'] .tabbar-item > span:last-child { max-width: 100%; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-compact='on'] .tabbar-item:active { transform: scale(0.94); }
 html[data-compact='on'] .tabbar-item.on { color: var(--accent-fg, var(--accent)); }

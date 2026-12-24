@@ -1,13 +1,14 @@
 import { h, icon } from '../dom.js';
-import { t } from '../i18n.js';
+import { t, getLocale } from '../i18n.js';
 import { lazyImage, toast } from '../ui.js';
 import { navigate, invalidate } from '../router.js';
 import { mapImage } from '../api.js';
-import { seerrTitleTag } from '../tags.js';
+import { posterTags } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { chooseSeasons } from './season-chooser.js';
 
 const SeerrState = window.JCSeerrState; // Staende bei Seerr (src/shared/seerr-state.js): 6 gesperrt, 7 geloescht
+const Tags = window.JCMediaTags;
 
 /** Zeichnet die Karte zu einem Titel neu (Stand geaendert, etwa durch eine Anfrage). */
 const repaint = new WeakMap();
@@ -72,8 +73,7 @@ export function setCardStatus(r, status) {
 export function requestCard(r, index, { detail = null } = {}) {
   const poster = r.posterPath && /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/.test(r.posterPath) ? { url: mapImage(`jellycloud://tmdb/w342${r.posterPath}`), hash: null } : null;
   const image = lazyImage(poster, { alt: '', fallback: r.title });
-  const chip = h('span', { class: 'req-status', hidden: true });
-  const thumb = h('div', { class: 'thumb' }, image, chip);
+  const thumb = h('div', { class: 'thumb' }, image);
   const btn = h('button', { class: 'btn primary sm', type: 'button' }, icon('plus', 16), h('span', null, t('seerr.request')));
   const actions = h('div', { class: 'req-actions' }, btn);
   const meta = h('div', { class: 'meta' }, h('div', { class: 'l1' }, r.title), h('div', { class: 'l2' }, detail ?? [r.year, t(`seerr.${r.mediaType}`)].filter(Boolean).join(' · ')));
@@ -83,9 +83,8 @@ export function requestCard(r, index, { detail = null } = {}) {
   // Anfragbar (ohne Stand oder geloescht): anfragen. Angefragt bis verfuegbar: der Stand als Tag (Bezeichnung und Farbe aus seerr-state.js). Gesperrt: weder noch.
   const paint = () => {
     actions.hidden = !SeerrState.isRequestable(r.status);
-    const tag = seerrTitleTag(r.status, { short: true });
-    chip.replaceChildren(...(tag ? [tag] : []));
-    chip.hidden = !tag;
+    const tag = Tags.seerrAvailability(r.status, null, getLocale());
+    posterTags(thumb, tag && [tag]);
   };
   paint();
   repaint.set(r, paint);

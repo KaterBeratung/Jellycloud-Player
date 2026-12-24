@@ -339,7 +339,6 @@
     handoffItem: (req) => call(() => backend.handoffItem({ id: String(req?.id ?? ''), timeout: Number(req?.timeout) || undefined })),
     handoffStop: (id) => call(() => backend.handoffStop(String(id ?? '').slice(0, 120))),
     handoffOverview: () => call(() => backend.sessionsOverview()),
-    seerrPendingCount: () => call(() => backend.seerrPendingCount()),
     handoffPlaystate: (req) => call(() => backend.handoffPlaystate({ sessionId: String(req?.sessionId ?? '').slice(0, 120), command: String(req?.command ?? '') })),
     discordStatus: () => call(async () => ({ state: 'off', error: '', user: '' })),
     discordTest: unsupported('Discord'),

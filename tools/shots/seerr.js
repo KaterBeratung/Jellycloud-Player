@@ -34,7 +34,7 @@ module.exports = async (ctx) => {
   const toasts = () => ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' | ')`);
   const type = (sel, value) => ctx.run(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const clickText = (sel, text) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'nicht gefunden'`);
-  const cards = () => ctx.run(`[...document.querySelectorAll('.req-card')].map((c) => ({ title: c.querySelector('.l1')?.textContent, chip: c.querySelector('.req-status:not([hidden])')?.textContent ?? '', canRequest: !c.querySelector('.req-actions').hidden, img: c.querySelector('img')?.getAttribute('src') ?? '' }))`);
+  const cards = () => ctx.run(`[...document.querySelectorAll('.req-card')].map((c) => ({ title: c.querySelector('.l1')?.textContent, chip: c.querySelector('.tags')?.textContent ?? '', canRequest: !c.querySelector('.req-actions').hidden, img: c.querySelector('img')?.getAttribute('src') ?? '' }))`);
   const search = async (q) => {
     await go('#/home'); // gleicher Hash wuerde die Suche nicht neu starten
     await go(`#/search?q=${encodeURIComponent(q)}`);
@@ -154,10 +154,10 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   const reqBtn = (title) => `[...document.querySelectorAll('.req-card')].find((c) => c.querySelector('.l1').textContent === ${JSON.stringify(title)}).querySelector('.req-actions button')`;
   await ctx.run(`${reqBtn('Mock Matrix Resurrection')}.click()`);
-  check('Film anfragen: Beschriftung wechselt zu "Angefragt"', await waitFor(`[...document.querySelectorAll('.req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection').querySelector('.req-status:not([hidden])')?.textContent === 'Angefragt'`, 5000));
+  check('Film anfragen: Beschriftung wechselt zu "Angefragt"', await waitFor(`[...document.querySelectorAll('.req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection').querySelector('.tags')?.textContent === 'Angefragt'`, 5000));
   check('Hinweis "wurde angefragt"', /wurde angefragt/.test(await toasts()), await toasts());
   await ctx.run(`${reqBtn('Mock Thrones')}.click()`);
-  await waitFor(`[...document.querySelectorAll('.req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Thrones').querySelector('.req-status:not([hidden])')`, 5000);
+  await waitFor(`[...document.querySelectorAll('.req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Thrones').querySelector('.tags')`, 5000);
   const bodies = state.log.filter((l) => l.at === 'seerr:request-body').map(({ at, ...b }) => b);
   check('Server bekommt Film ohne Staffeln und Serie (ohne genannte Staffeln: alle), nie 4K', JSON.stringify(bodies) === JSON.stringify([{ mediaType: 'movie', mediaId: 603, is4k: false }, { mediaType: 'tv', mediaId: 1399, is4k: false, seasons: 'all' }]), JSON.stringify(bodies));
   await ctx.run(`${reqBtn('Mock Quota Exceeded')}.click()`);

@@ -4,7 +4,7 @@ import { blurhashUrl } from './blurhash.js';
 import { api, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
 import { fmtDuration, ticksToSec } from './utils.js';
 import { markSharedElement } from './router.js';
-import { cardTags, linkTag } from './tags.js';
+import { itemTags, linkTag, posterTags } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
 import { pager } from './pager.js';
@@ -152,10 +152,7 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
   const corner = cardCorner(item, { ring: !landscape });
   if (corner) thumb.append(corner);
 
-  if (!landscape) {
-    const tags = cardTags(item, { max: 2 });
-    if (tags) thumb.append(tags);
-  }
+  if (!landscape) posterTags(thumb, itemTags(item));
   // Den Balken hat nur die breite Karte; ein Plakat zeigt den Fortschritt als Ring in der Ecke (Apple 119.22)
   const p = landscape ? Corner.startedPercent(item) : null;
   if (p !== null) {

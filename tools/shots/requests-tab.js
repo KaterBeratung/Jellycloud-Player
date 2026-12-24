@@ -53,7 +53,7 @@ module.exports = async (ctx) => {
     await waitFor(`!!document.querySelector('.topbar')`, 8000);
     await ctx.wait(1200);
   };
-  const cards = () => ctx.run(`[...document.querySelectorAll('.requests .rq-item')].map((c) => ({ title: c.querySelector('.l1').textContent, l2: c.querySelector('.l2').textContent, tag: c.querySelector('.req-status .tag')?.textContent ?? '', more: !c.querySelector('.rq-more').hidden, img: !!c.querySelector('.thumb img, .thumb .fallback-title') }))`);
+  const cards = () => ctx.run(`[...document.querySelectorAll('.requests .rq-item')].map((c) => ({ title: c.querySelector('.l1').textContent, l2: c.querySelector('.l2').textContent, tag: c.querySelector('.tags .tag')?.textContent ?? '', more: !c.querySelector('.rq-more').hidden, img: !!c.querySelector('.thumb img, .thumb .fallback-title') }))`);
   const status = () => ctx.run(`document.querySelector('.requests .page-status h3')?.textContent ?? ''`);
   const head = () => ctx.run(`({ scope: document.querySelector('.requests .lib-switch-btn')?.textContent ?? null, seg: [...document.querySelectorAll('.requests .lib-controls .segmented button, .requests .lib-controls .segmented [role=radio]')].map((b) => b.textContent) })`);
   const pickFilter = (label) => ctx.run(`[...document.querySelectorAll('.requests .lib-controls .segmented button, .requests .lib-controls .segmented [role=radio]')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`);
@@ -132,7 +132,7 @@ module.exports = async (ctx) => {
   check('Fremde wartende: Genehmigen, Ablehnen (rot), Anfrage ändern, abgesetzt Entfernen (rot)', JSON.stringify(menu) === JSON.stringify([{ t: 'Genehmigen', danger: false }, { t: 'Ablehnen', danger: true }, { t: 'Anfrage ändern', danger: false }, { t: 'Anfrage entfernen', danger: true }]) && (await ctx.run(`document.querySelectorAll('.menu .menu-sep').length === 2 && /^Angefragt von ben/.test(document.querySelector('.menu .menu-head.note')?.textContent ?? '')`)), JSON.stringify(menu));
   await ctx.capture(path.join(out, 'RQ-02-verwalten-menue.png'));
   await pickMenu('Genehmigen');
-  check('Genehmigen ohne Rueckfrage: der Stand wird "In Bearbeitung", die Anfrage bleibt offen', (await waitFor(`${cardByTitle('Anfrage 90007')}?.querySelector('.req-status .tag')?.textContent === 'In Bearbeitung'`, 5000)) && !(await ctx.run(`!!document.querySelector('.mdl')`)));
+  check('Genehmigen ohne Rueckfrage: der Stand wird "In Bearbeitung", die Anfrage bleibt offen', (await waitFor(`${cardByTitle('Anfrage 90007')}?.querySelector('.tags .tag')?.textContent === 'In Bearbeitung'`, 5000)) && !(await ctx.run(`!!document.querySelector('.mdl')`)));
   await openActions('Anfrage 90006');
   await pickMenu('Ablehnen');
   const declineText = await confirm('Ablehnen');
@@ -143,7 +143,7 @@ module.exports = async (ctx) => {
   check('Entfernen fragt nach und sagt, dass Titel und Dateien bleiben; danach ist die Anfrage weg', /Anfrage entfernen\?/.test(removeText) && /Dateien bleiben unberührt/.test(removeText) && (await waitFor(`!${cardByTitle('Anfrage 90004')}`, 5000)), removeText);
   await pickFilter('Abgeschlossen');
   await waitFor(`!!${cardByTitle('Anfrage 90006')}`, 4000);
-  check('Abgeschlossen: die abgelehnte mit "Abgelehnt"', (await ctx.run(`${cardByTitle('Anfrage 90006')}.querySelector('.req-status .tag').textContent`)) === 'Abgelehnt');
+  check('Abgeschlossen: die abgelehnte mit "Abgelehnt"', (await ctx.run(`${cardByTitle('Anfrage 90006')}.querySelector('.tags .tag').textContent`)) === 'Abgelehnt');
   await pickFilter('Offen');
   await ctx.capture(path.join(out, 'RQ-03-verwalten.png'));
   // Werkzeugleiste: Ansicht-Auswahl am Titel, Segmentleiste und Knopf "Probleme" gleich hoch (±0,5 px) und auf einer Mittellinie

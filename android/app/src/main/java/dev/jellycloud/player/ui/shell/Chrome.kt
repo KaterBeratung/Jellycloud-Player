@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.core.StoredAccount
@@ -129,7 +128,7 @@ data class TabBarFrame(val side: Dp, val bottom: Dp) {
  * Symbol und Name stehen darin mittig. `backdrop`: die Seite darunter, ab Android 12 weichgezeichnet im Glas.
  */
 @Composable
-fun TabBar(nav: Navigator, frame: TabBarFrame, backdrop: Backdrop, modifier: Modifier = Modifier, badges: Map<MainTab, Int> = emptyMap()) {
+fun TabBar(nav: Navigator, frame: TabBarFrame, backdrop: Backdrop, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val shape = RoundedCornerShape(percent = 50)
     Row(
@@ -143,34 +142,28 @@ fun TabBar(nav: Navigator, frame: TabBarFrame, backdrop: Backdrop, modifier: Mod
             .padding(TAB_INSET.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, badges[t] ?: 0, Modifier.weight(1f).fillMaxHeight()) { nav.select(t) } }
+        MainTab.entries.forEach { t -> TabItem(t, t == nav.tab, Modifier.weight(1f).fillMaxHeight()) { nav.select(t) } }
     }
 }
 
 @Composable
-private fun TabItem(tab: MainTab, selected: Boolean, badge: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun TabItem(tab: MainTab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val theme = LocalTheme.current
     val interaction = remember { MutableInteractionSource() }
     val pill by animateFloatAsState(if (selected) 1f else 0f, Motion.move(), label = "tabPill")
     val color by animateColorAsState(if (selected) theme.text else theme.muted, Motion.fade(), label = "tabColor")
     val title = tab.title
-    val spoken = if (badge > 0) stringResource(R.string.tab_badge_a11y, title, badge) else title
     Box(
         modifier
             .clip(RoundedCornerShape(percent = 50))
             .background(Color.White.copy(alpha = 0.13f * pill), RoundedCornerShape(percent = 50))
             .pressFeedback(interaction, fade = false)
             .selectable(selected, interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = spoken },
+            .semantics { contentDescription = title },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box {
-                Icon(tab.icon, null, tint = color, modifier = Modifier.size(23.dp))
-                if (badge > 0) Box(Modifier.align(Alignment.TopEnd).padding(start = 14.dp).size(16.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(if (badge > 9) "9+" else "$badge", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-            }
+            Icon(tab.icon, null, tint = color, modifier = Modifier.size(23.dp))
             CappedFontScale(1.15f) {
                 Text(title, style = JcType.caption2.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium), color = color, maxLines = 1)
             }

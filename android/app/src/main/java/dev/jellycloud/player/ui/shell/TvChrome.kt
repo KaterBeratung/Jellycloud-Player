@@ -1,7 +1,5 @@
 package dev.jellycloud.player.ui.shell
 
-import dev.jellycloud.player.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -70,7 +68,6 @@ import dev.jellycloud.player.design.Backdrop
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.TvPageHeaderHeight
 import dev.jellycloud.player.design.TvPageHeaderTop
-import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
@@ -237,7 +234,7 @@ fun Modifier.tvPageTop(): Modifier = windowInsetsPadding(WindowInsets.statusBars
 @Composable
 fun TvTopBar(
     nav: Navigator, bar: TvBarFocus, page: FocusRequester, backdrop: Backdrop, modifier: Modifier = Modifier,
-    badges: Map<MainTab, Int> = emptyMap(), leading: @Composable () -> Unit = {},
+    leading: @Composable () -> Unit = {},
 ) {
     val layout = LocalLayout.current
     val focusManager = LocalFocusManager.current
@@ -283,7 +280,7 @@ fun TvTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainTab.entries.forEach { t ->
-                TvTabItem(t, shown = t == shown, current = t == nav.tab, badges[t] ?: 0,
+                TvTabItem(t, shown = t == shown, current = t == nav.tab,
                     modifier = if (t == nav.tab) Modifier.focusRequester(first) else Modifier,
                     onFocusChange = { has -> if (has) focusedTab = t else if (focusedTab == t) focusedTab = null },
                     onRest = { if (nav.tab != t) nav.select(t) }) { nav.select(t) }
@@ -317,7 +314,7 @@ private fun TvBarRow(modifier: Modifier, leading: @Composable () -> Unit, capsul
  */
 @Composable
 private fun TvTabItem(
-    tab: MainTab, shown: Boolean, current: Boolean, badge: Int, modifier: Modifier,
+    tab: MainTab, shown: Boolean, current: Boolean, modifier: Modifier,
     onFocusChange: (Boolean) -> Unit, onRest: () -> Unit, onClick: () -> Unit,
 ) {
     val theme = LocalTheme.current
@@ -335,7 +332,6 @@ private fun TvTabItem(
         if (focused && !current) { delay(TV_FOCUS_SWITCH_MS); rest() }
     }
     val title = tab.title
-    val spoken = if (badge > 0) stringResource(R.string.tab_badge_a11y, title, badge) else title
     Row(
         modifier.height(TV_TAB_HEIGHT.dp)
             .graphicsLayer {
@@ -350,15 +346,12 @@ private fun TvTabItem(
             .background(fill)
             .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; focusChange(it.isFocused) } }
             .selectable(current, interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .semantics { contentDescription = spoken }
+            .semantics { contentDescription = title }
             .padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Icon(tab.icon, null, tint = ink, modifier = Modifier.size(18.dp))
         // Groesse der Reiter von Apple TV (29 pt halbfett), nicht verkleinert wie die Rollen (`JcType.TV_TEXT_SCALE`)
         Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = JcType.tvPoints(29f), fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
-        if (badge > 0) Box(Modifier.size(18.dp).background(JcTheme.Badge, CircleShape), contentAlignment = Alignment.Center) {
-            Text(if (badge > 9) "9+" else "$badge", fontSize = JcType.tvPoints(20f), fontWeight = FontWeight.Bold, color = Color.White)
-        }
     }
 }

@@ -83,14 +83,14 @@ module.exports = async (ctx) => {
   const r1 = await rows();
   check('Filmografie ohne die Titel der Mediathek (TMDB 4242 = Paper Moons, 1399 = Starfall Station), Bekanntes zuerst, gleiche Titel einmal', r1[2] === 'Weitere Filme: Mock Matrix Resurrection, Trend Film Drei' && r1[3] === 'Weitere Serien: Wintersignale' && r1[4] === 'Hinter der Kamera: Trend Film Eins', JSON.stringify(r1.slice(2)));
   check('Unter dem Titel Jahr und Rolle (zusammengefasst), hinter der Kamera die Aufgaben', (await cardLine('Mock Matrix Resurrection')) === '2021 · Captain Reyes, Erzählerin' && (await cardLine('Trend Film Eins')) === '2026 · Regie, Drehbuch', `${await cardLine('Mock Matrix Resurrection')} | ${await cardLine('Trend Film Eins')}`);
-  check('Stand bei Seerr auf der Karte ("Wintersignale" teilweise da)', await ctx.run(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Wintersignale')?.querySelector('.req-status .tag')`));
+  check('Stand bei Seerr auf der Karte ("Wintersignale" teilweise da)', await ctx.run(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Wintersignale')?.querySelector('.tags .tag')`));
   check('Seerr: nur die Filmografie, die Person selbst nicht (die Mediathek hat Biografie, Tag und Foto)', seerrGets('/person/9202/combined_credits') === 1 && seerrGets('/person/9202') === 0, JSON.stringify(state.log.filter((l) => /person/.test(l.at ?? '')).map((l) => l.at)));
   await ctx.capture(path.join(out, 'P-01-person-mediathek.png'));
 
   // Anfrage aus der Filmografie: genau eine, danach mit Stand; die Seite liest die Staende neu
   state.log.length = 0;
   await ctx.run(`[...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei').querySelector('.req-actions .btn').click()`);
-  await waitFor(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei')?.querySelector('.req-status .tag')`, 5000);
+  await waitFor(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei')?.querySelector('.tags .tag')`, 5000);
   await ctx.wait(600);
   const bodies = state.log.filter((l) => l.at === 'seerr:request-body').map(({ at, ...b }) => b);
   check('Anfrage aus der Filmografie: genau eine, nie 4K; die Karte zeigt danach den Stand', JSON.stringify(bodies) === JSON.stringify([{ mediaType: 'movie', mediaId: 7003, is4k: false }]), JSON.stringify(bodies));

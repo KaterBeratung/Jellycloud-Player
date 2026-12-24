@@ -33,7 +33,6 @@ import { installNotices, notices, readNotices, noticesReady, setSystemOpener } f
 import { showNotices } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
 import { contentChanged, itemStateChanged } from './actions.js';
-import { installPendingBadge } from './pending-requests.js';
 import { followServerChanges } from './live-updates.js';
 import { notificationsView } from './views/notifications.js';
 import { openSeerrTitle } from './seerr-open.js';
@@ -246,8 +245,6 @@ function buildShell() {
     }
   }
   tabbar?.el.addEventListener('click', (e) => sameTabClick(e, e.target.closest('.tabbar-item')));
-  // Zahl der wartenden Anfragen am Reiter "Anfragen" (nur fuer Verwalter bei Seerr, pending-requests.js)
-  const pendingBadge = installPendingBadge([...links, ...(tabbar?.items ?? [])].filter((a) => a._tab === 'requests'));
   root.replaceChildren(topbar, view, ...(tabbar ? [tabbar.el] : []));
 
   const place = (target) => {
@@ -295,7 +292,7 @@ function buildShell() {
   const resizeObserver = new ResizeObserver(() => place(links.find((a) => a.classList.contains('on'))));
   resizeObserver.observe(nav);
   // Live-Aktualisierung (Apple 116.12, live-updates.js): erst nach dem Abbau des vorigen Rahmens, dessen Ende die Verbindung sonst gleich wieder schloesse
-  const live = followServerChanges({ onAdded: () => pendingBadge.refresh() });
+  const live = followServerChanges();
   shellCleanup = () => {
     document.removeEventListener('route', onRoute);
     document.removeEventListener('notices-changed', paintNotices);
@@ -303,7 +300,6 @@ function buildShell() {
     closePanel();
     resizeObserver.disconnect();
     nowPlaying.destroy();
-    pendingBadge.destroy();
     live.stop();
   };
 
@@ -490,8 +486,8 @@ window.jc.onUpdateState((s) => {
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
 
-// Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): Mitteilungen und wartende Anfragen gleichen jede Minute ab (Apple 119.9; notices.js,
-// pending-requests.js), die offenen Seiten laden jede Viertelstunde still nach (jeden 15. Takt), nie unter dem Player und nie mit verdecktem Fenster.
+// Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): die Mitteilungen gleichen jede Minute ab (Apple 119.9; notices.js), die offenen Seiten
+// laden jede Viertelstunde still nach (jeden 15. Takt), nie unter dem Player und nie mit verdecktem Fenster.
 // Bis 1.2.69 kam Neues der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
 let openPass = 0;
 setInterval(() => {

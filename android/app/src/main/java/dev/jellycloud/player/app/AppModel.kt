@@ -309,7 +309,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 if (seerr.isConnected) launch { syncNotifications() }
             }
         }
-        // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen und Zahl am Reiter). Solange die App zu sehen ist, jede Minute
+        // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen). Solange die App zu sehen ist, jede Minute
         // von selbst (Apple 119.9; bis 1.2.96 alle fuenf, bis 1.2.69 alle 15) und jede Viertelstunde still die offenen Seiten (Apple 116.10,
         // `Notifications.reloadsContent`: nie unter dem Player); im Hintergrund nie (Entscheidung A13)
         viewModelScope.launch { AppVisibility.returns.drop(1).collect { checkAddress(); seerr.check(quiet = true) } }
@@ -327,7 +327,6 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                     delay(Notifications.INTERVAL_MS)
                     pass++
                     syncNotifications()
-                    seerr.refreshPending()
                     // Die Seiten laden wie nach "Ziehen zum Aktualisieren", still und an ihrer Stelle (Mediathek: `LibraryStore.reload(keep)`)
                     if (phase.value == Phase.SIGNED_IN &&
                         Notifications.reloadsContent(pass, PlaybackHost.isActive, AppVisibility.visible.value)) refreshAll()
@@ -408,7 +407,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /**
      * Eine Meldung des Servers (auf dem Hauptfaden): plant ein Nachladen (`LiveRefresh`). Mehrere Meldungen in der Wartezeit ergeben ein Nachladen; eine
      * Meldung, die frueher nachladen darf als das schon geplante, zieht es vor. Unter dem Player und im Hintergrund nicht: das Schliessen des Players und
-     * die Rueckkehr laden ohnehin neu. Kam etwas dazu, gleichen auch Mitteilungen und wartende Anfragen ab (eine Anfrage kann erfuellt sein).
+     * die Rueckkehr laden ohnehin neu. Kam etwas dazu, gleichen auch die Mitteilungen ab (eine Anfrage kann erfuellt sein).
      */
     private fun serverChanged(change: ServerChange) {
         val now = SystemClock.uptimeMillis()
@@ -426,10 +425,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             liveReloadAdded = false
             if (phase.value != Phase.SIGNED_IN || !LiveRefresh.reloads(PlaybackHost.isActive, AppVisibility.visible.value)) return@launch
             refreshAll()
-            if (added) {
-                syncNotifications()
-                seerr.refreshPending()
-            }
+            if (added) syncNotifications()
         }
     }
     fun clearError() { _error.value = null; _loginProblem.value = null }

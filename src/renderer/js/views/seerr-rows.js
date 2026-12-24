@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { lazyImage, row } from '../ui.js';
 import { mapImage } from '../api.js';
-import { mediaTag } from '../tags.js';
+import { posterTags } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { requestCard } from './request-card.js';
 import { state } from '../state.js';
@@ -48,9 +48,9 @@ function requestPoster({ req, media }, index) {
   const thumb = h(
     'div',
     { class: 'thumb', tabindex: '0', role: 'button', 'aria-label': t('seerr.detail.open', { title }) },
-    lazyImage(posterPath ? { url: mapImage(`jellycloud://tmdb/w342${posterPath}`), hash: null } : null, { alt: '', fallback: title }),
-    h('span', { class: 'req-status' }, mediaTag(Tags.seerrRequest(req, getLocale()), { short: true }))
+    lazyImage(posterPath ? { url: mapImage(`jellycloud://tmdb/w342${posterPath}`), hash: null } : null, { alt: '', fallback: title })
   );
+  posterTags(thumb, [Tags.seerrRequest(req, getLocale())]);
   const meta = h('div', { class: 'meta' }, h('div', { class: 'l1' }, title), h('div', { class: 'l2' }, [media?.year, t(`seerr.${req.mediaType}`)].filter(Boolean).join(' · ')));
   const el = h('div', { class: 'card poster req-card my-request', title }, thumb, meta);
   el.style.setProperty('--i', Math.min(index, 18));

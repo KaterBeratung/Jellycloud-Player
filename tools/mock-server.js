@@ -1237,12 +1237,6 @@ async function handleSeerr(req, res, p, q, method) {
     const created = addSeerrRequest({ mediaType: b.mediaType, mediaId: b.mediaId, seasons, requestedBy: seerrUserId(sessionUser) });
     return json(201, seerrRequestDto(created));
   }
-  // Zahl der Anfragen je Stand wie Seerr (GET /request/count): pending zaehlt alle wartenden, nicht nur die eigenen (Zahl am Reiter "Anfragen", Build 98)
-  if (sub === '/request/count' && method === 'GET') {
-    const live = SEERR.requests.filter((r) => !r.deleted);
-    const pending = live.filter((r) => r.status === 1).length;
-    return json(200, { total: live.length, movie: live.filter((r) => r.mediaType === 'movie').length, tv: live.filter((r) => r.mediaType === 'tv').length, pending, approved: live.filter((r) => r.status === 2).length, declined: live.filter((r) => r.status === 3).length, processing: 0, available: 0, completed: 0 });
-  }
   if (sub === '/request' && method === 'GET') {
     SEERR.counters.listRequests++;
     await seerrGate.wait(); // festgehalten bis zur Freigabe (POST /__debug/delay?requests=<s> oder /__debug/reset?seerr=1)
