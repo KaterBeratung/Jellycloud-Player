@@ -7,11 +7,15 @@ function append(el, children) {
   }
 }
 
-/** Erzeugt DOM-Elemente. Texte werden nie als HTML interpretiert (Schutz vor Server-Metadaten mit Markup). */
+/**
+ * Erzeugt DOM-Elemente. Texte werden nie als HTML interpretiert (Schutz vor Server-Metadaten mit Markup). Ein Wahrheitswert setzt das Attribut oder laesst es
+ * weg; bei den Angaben fuer die Bedienungshilfen (aria-*) steht er als Wort da: ohne Wert oder ganz ohne Angabe liest sie ein Bildschirmleser nicht.
+ */
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
+    for (const [k, raw] of Object.entries(attrs)) {
+      const v = typeof raw === 'boolean' && k.startsWith('aria-') ? String(raw) : raw;
       if (v === undefined || v === null || v === false) continue;
       if (k === 'class') el.className = v;
       else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
@@ -26,7 +30,6 @@ export function h(tag, attrs, ...children) {
 }
 
 export const $ = (sel, root = document) => root.querySelector(sel);
-export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 /** Icon als <span class="ico"> (SVG stammt ausschliesslich aus icons.js). */
 export function icon(name, size = 20, cls = '') {
@@ -36,11 +39,37 @@ export function icon(name, size = 20, cls = '') {
   return s;
 }
 
-export function clear(el) {
-  el.replaceChildren();
-  return el;
+/** Was die Tabulatortaste unter root erreicht, in ihrer Reihenfolge. */
+export const tabStops = (root) =>
+  [...root.querySelectorAll('a[href], button, input, textarea, select, [tabindex]')].filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length > 0);
+
+/** Setzt die Kinder von host in diese Folge, ohne stehende Elemente herauszunehmen (neu eingesetzt begaennen ihre Karten den Auftritt von vorn). */
+export function arrange(host, nodes) {
+  const stay = new Set(nodes);
+  for (const n of [...host.childNodes]) if (!stay.has(n)) n.remove();
+  let cur = host.firstChild;
+  for (const n of nodes) {
+    if (n === cur) cur = cur.nextSibling;
+    else host.insertBefore(n, cur);
+  }
 }
 
-export function whenIdle(fn) {
-  return (window.requestIdleCallback ?? ((f) => setTimeout(f, 1)))(fn);
+/**
+ * Ersetzt den Inhalt von host. Stand der Fokus darin, bekommt ihn danach dasselbe Bedienelement des neuen Inhalts: gesucht in der Zeile mit demselben
+ * data-key, sonst an derselben Stelle. Listen, die sich nach jeder Aenderung neu zeichnen, verloeren ihn sonst, und die Tastatur finge oben auf der Seite an.
+ */
+export function replaceKeepingFocus(host, ...nodes) {
+  const active = document.activeElement;
+  const inside = !!active && active !== host && host.contains(active);
+  const keyed = inside ? active.closest('[data-key]') : null;
+  const from = keyed && keyed !== host && host.contains(keyed) ? keyed : host;
+  const path = [];
+  for (let el = inside ? active : from; el !== from; el = el.parentElement) path.unshift([...el.parentElement.children].indexOf(el));
+  host.replaceChildren(...nodes);
+  if (!inside) return;
+  const root = from === host ? host : [...host.querySelectorAll('[data-key]')].find((el) => el.dataset.key === from.dataset.key);
+  if (!root) return;
+  const stops = root.matches('a[href], button, [tabindex]') ? [root, ...tabStops(root)] : tabStops(root);
+  const same = path.reduce((el, i) => el?.children[i], root);
+  (stops.includes(same) ? same : stops[0])?.focus({ preventScroll: true });
 }

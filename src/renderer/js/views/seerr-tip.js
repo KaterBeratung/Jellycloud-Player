@@ -1,7 +1,7 @@
 // Hinweis "Seerr verbinden" auf der Startseite (wie SeerrConnectTip der Apple-App, Build 94): eine Glaskarte je Profil
 // einmal und nur, solange fuer das Profil kein Seerr eingerichtet ist. "Verbinden" fuehrt zur Seite Einstellungen > Anfragen (Seerr), wo der Weg
-// ohne Passwort oben steht; das Schliessen merkt sich der Hinweis auf diesem Geraet (je Profil). Nie ueber der Startanimation oder dem Player
-// (die Startseite ist dann nicht vorne).
+// ohne Passwort oben steht; das Schliessen merkt sich der Hinweis auf diesem Geraet (je Profil). Ist Seerr verbunden oder das Profil ein anderes, entsteht
+// die Startseite neu, dann ohne ihn. Nie ueber der Startanimation oder dem Player (die Startseite ist dann nicht vorne).
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
@@ -38,13 +38,5 @@ export function seerrConnectTip() {
     remove();
     navigate('/settings/seerr');
   });
-  // Seerr anderswo verbunden (oder Profil gewechselt): der Hinweis geht ohne Zutun
-  const onSeerr = () => {
-    if (state.seerr || state.activeServerId !== profile) {
-      document.removeEventListener('seerr-changed', onSeerr);
-      remove();
-    }
-  };
-  document.addEventListener('seerr-changed', onSeerr);
   return el;
 }

@@ -56,9 +56,11 @@ const paths = {
   // zwei Pfeile gegeneinander (wechseln)
   swap: `<g ${S}><path d="M4 8.5h14M14.5 5 18 8.5 14.5 12"/><path d="M20 15.5H6M9.5 12 6 15.5 9.5 19"/></g>`,
   star: `<path ${F} d="m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/>`,
+  'star-line': `<path ${S} d="m12 2.8 2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4L2.8 9.5l6.4-.8z"/>`,
   x: `<path ${S} d="M6 6l12 12M18 6 6 18"/>`,
   'win-min': `<path ${S} d="M6 12h12"/>`,
   'win-max': `<rect ${S} x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,
+  'win-restore': `<rect ${S} x="5.5" y="9" width="9.5" height="9.5" rx="1.5"/><path ${S} d="M9 6.8c.3-.5.8-.8 1.4-.8h6.1c1.1 0 2 .9 2 2v6.1c0 .6-.3 1.1-.8 1.4"/>`,
   more: `<g ${F}><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></g>`,
   volume: `<g ${S}><path d="M4 9.5v5h3.6L13 19V5L7.6 9.5z"/><path d="M16.2 8.8a4.6 4.6 0 0 1 0 6.4M18.8 6.2a8.2 8.2 0 0 1 0 11.6"/></g>`,
   'volume-low': `<g ${S}><path d="M4 9.5v5h3.6L13 19V5L7.6 9.5z"/><path d="M16.2 8.8a4.6 4.6 0 0 1 0 6.4"/></g>`,
@@ -126,5 +128,3 @@ export function iconSvg(name, size = 20) {
   const body = paths[name] ?? paths.info;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true" focusable="false">${body}</svg>`;
 }
-
-export const ICON_NAMES = [...Object.keys(paths), ...Object.keys(phosphor)];

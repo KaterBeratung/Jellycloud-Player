@@ -39,11 +39,13 @@ const auraFor = (scope) => Glow.numeralAura(Glow.resolve(state.settings?.glow, s
 /**
  * Die Rangziffer (wie TopTenNumeral und TopTenNumeralAura der Apple-App): hoch, schmal, halbfett, deckend dunkel gefuellt; darunter ein Schein in zwei Lagen,
  * der der Kontur folgt (weit 6 %, eng 2,2 % der Schriftgroesse), und der Rand im Farbverlauf von oben links nach unten rechts (1 % der Schriftgroesse; die
- * Fuellung liegt darueber, vom Rand bleibt die aeussere Haelfte). Einmal gezeichnet (SVG), keine laufende Bewegung. Die Grundlinie liegt auf der Unterkante
- * des Plakats; die Flaeche reicht so weit ueber die Ziffer hinaus, dass der weite Schein ganz auslaeuft.
+ * Fuellung liegt darueber, vom Rand bleibt die aeussere Haelfte). Einmal gezeichnet (SVG), keine laufende Bewegung. Die Ziffer steht samt Rand auf der
+ * Unterkante des Plakats; die Flaeche reicht so weit ueber sie hinaus, dass der weite Schein ganz auslaeuft.
  */
-/** Schrift der Ziffer (dieselbe in SVG und Canvas, siehe .t10-numeral text in app.css). */
+/** Schrift der Ziffer (dieselbe in SVG und Canvas, siehe .t10-numeral text in app.css; ohne Tabellenziffern, die kennt das Canvas nicht). */
 const NUMERAL_FONT = '"Bahnschrift", "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", sans-serif';
+/** Wo die Ziffer in ihrer Flaeche beginnt (fuer Schein, Rand und Fuellung dieselbe Stelle). */
+const numeralOrigin = (m) => ({ x: m.bleed, y: m.bleed + m.posterH - m.rim });
 
 /**
  * Schon gerechnete Scheine je Rang, Masse, Farbe und Pixeldichte (wie TopTenAuraImages der Apple-App, Build 112): die zweite Reihe und jeder Neuaufbau der
@@ -87,8 +89,7 @@ function glowCanvas(rank, m, aura, w, hgt) {
   g.font = `600 ${m.size}px ${NUMERAL_FONT}`;
   if ('fontStretch' in g) g.fontStretch = 'condensed';
   if ('letterSpacing' in g) g.letterSpacing = `${m.tracking(rank)}px`;
-  const x = m.bleed;
-  const y = m.bleed + m.posterH;
+  const { x, y } = numeralOrigin(m);
   const text = String(rank);
   const box = g.measureText(text);
   const grad = g.createLinearGradient(x - box.actualBoundingBoxLeft, y - box.actualBoundingBoxAscent, x + box.actualBoundingBoxRight, y + box.actualBoundingBoxDescent);
@@ -113,7 +114,7 @@ function numeral(rank, m, aura) {
   const id = `t10n${++uid}`;
   const w = m.numeralWidth(rank) + m.overlap + 2 * m.bleed;
   const hgt = m.posterH + 2 * m.bleed;
-  const text = (attrs) => svg('text', { x: m.bleed, y: m.bleed + m.posterH, 'font-size': m.size, 'letter-spacing': m.tracking(rank) || null, ...attrs }, String(rank));
+  const text = (attrs) => svg('text', { ...numeralOrigin(m), 'font-size': m.size, 'letter-spacing': m.tracking(rank) || null, ...attrs }, String(rank));
   const grad = svg('linearGradient', { id: `${id}g`, x1: 0, y1: 0, x2: 1, y2: 1 }, svg('stop', { offset: 0, 'stop-color': rgb(aura.tone) }), svg('stop', { offset: 1, 'stop-color': rgb(aura.toneEnd) }));
   const el = svg(
     'svg',

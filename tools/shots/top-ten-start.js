@@ -143,11 +143,11 @@ module.exports = async (ctx) => {
     const row = document.querySelector('.home .top10-row[data-kind=movies]');
     const cards = [...row.querySelectorAll('.t10-card')];
     return { marks: [...document.querySelectorAll('.home .top10-row')].map((r) => r.dataset.mark ?? ''), settled: cards.every((c) => c.classList.contains('settled')), animation: [...new Set(cards.map((c) => getComputedStyle(c).animationName))],
-      left: Math.round(row.querySelector('.scroller').scrollLeft), revised: row.classList.contains('revised'), cards: cards.length };
+      left: Math.round(row.querySelector('.scroller').scrollLeft), cards: cards.length };
   })()`);
   check('Die Rangfolge wurde neu geholt (aelter als eine halbe Stunde)', trendAsked() >= 2, String(trendAsked()));
   check('Nur der Stand hat sich geaendert: die Reihe der Filme wechselt an ihrer Stelle (Ring am angefangenen Film), die der Serien bleibt unberuehrt', swapped && JSON.stringify(afterB.marks) === JSON.stringify(['', 'b']), JSON.stringify(afterB.marks));
-  check('Dabei steigen die Karten nicht neu ein, und die Reihe steht waagerecht, wo sie stand', afterB.settled && JSON.stringify(afterB.animation) === JSON.stringify(['none']) && leftB > 100 && Math.abs(afterB.left - leftB) <= 2 && !afterB.revised, JSON.stringify({ ...afterB, vorher: leftB }));
+  check('Dabei steigen die Karten nicht neu ein, und die Reihe steht waagerecht, wo sie stand', afterB.settled && JSON.stringify(afterB.animation) === JSON.stringify(['none']) && leftB > 100 && Math.abs(afterB.left - leftB) <= 2, JSON.stringify({ ...afterB, vorher: leftB }));
 
   // ---------- Start Stunden spaeter mit anderer Rangfolge: die Reihe beginnt vorn, ihre Karten steigen ein ----------
   SEERR.trendLists.movie.week = [...weekLists.movie].reverse();
@@ -160,7 +160,7 @@ module.exports = async (ctx) => {
   const afterC = await ctx.run(`(() => {
     const row = document.querySelector('.home .top10-row[data-kind=movies]');
     const cards = [...row.querySelectorAll('.t10-card')];
-    return { names: cards.map((c) => c.querySelector('.meta .l1').textContent), revised: row.classList.contains('revised'), settled: cards.some((c) => c.classList.contains('settled')), animation: [...new Set(cards.map((c) => getComputedStyle(c).animationName))],
+    return { names: cards.map((c) => c.querySelector('.meta .l1').textContent), settled: cards.some((c) => c.classList.contains('settled')), animation: [...new Set(cards.map((c) => getComputedStyle(c).animationName))],
       marks: [...document.querySelectorAll('.home .top10-row')].map((r) => r.dataset.mark ?? '') };
   })()`);
   // Wo die Reihe steht, zaehlt nach dem Auftritt. Mittendrin gemessen stand sie im Gesamtlauf einmal bei 1 px statt 0 (nicht nachgemessen, vermutlich
@@ -170,7 +170,7 @@ module.exports = async (ctx) => {
     return Promise.all(row.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))).then(() => new Promise((done) => requestAnimationFrame(() => done(Math.round(row.querySelector('.scroller').scrollLeft)))));
   })()`);
   check('Andere Rangfolge: erst die gemerkte, dann die neue Reihenfolge', JSON.stringify(startC.movies) === JSON.stringify(first.movies) && reordered && JSON.stringify(afterC.names) === JSON.stringify([...first.movies].reverse()), JSON.stringify(afterC.names));
-  check('Die Reihe mit anderen Titeln beginnt vorn und ihre Karten steigen ein; die Serien bleiben unberuehrt', afterC.revised && !afterC.settled && JSON.stringify(afterC.animation) === JSON.stringify(['rise']) && afterC.left === 0 && JSON.stringify(afterC.marks) === JSON.stringify(['', 'c']), JSON.stringify(afterC));
+  check('Die Reihe mit anderen Titeln beginnt vorn und ihre Karten steigen ein; die Serien bleiben unberuehrt', !afterC.settled && JSON.stringify(afterC.animation) === JSON.stringify(['rise']) && afterC.left === 0 && JSON.stringify(afterC.marks) === JSON.stringify(['', 'c']), JSON.stringify(afterC));
   await ctx.wait(300);
 
   // ---------- 140.8: faellt eine Reihe ueber dem Sichtbaren weg oder kommt eine dazu, bleibt die oberste sichtbare Reihe stehen ----------

@@ -1,17 +1,18 @@
-import { h, icon, $ } from '../dom.js';
-import { t, getLocale } from '../i18n.js';
+import { h, icon } from '../dom.js';
+import { t, tn, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, posterOf, logoOf, isFolder } from '../api.js';
-import { state, updateSettings } from '../state.js';
-import { fillHeadMeta, infoBlock, lazyImage, logoTitle, onWidthChange, openMenu, pageNames, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, swapImage, toast, toastNotDone, closeMenu } from '../ui.js';
+import { state } from '../state.js';
+import { cornerText, fillHeadMeta, infoBlock, lazyImage, logoTitle, moreButton, onWidthChange, openMenu, pageNames, paintPlayButton, pageStatus, refreshCards, row, showPageStatus, toast, toastNotDone } from '../ui.js';
+import { redirect, rewrite } from '../router.js';
 import { tabRow } from '../pager.js';
 import { mediaTagRow } from '../tags.js';
 import { richText, looksLikeHtml } from '../rich-text.js';
 import { setAmbient } from '../ambient.js';
-import { endsAt, fmtBitrate, fmtDuration, fmtSize, langName, ticksToSec } from '../utils.js';
+import { endsAt, fmtBitrate, fmtDuration, fmtPercent, fmtSize, langName, ticksToSec } from '../utils.js';
 import { attachItemMenu, itemStateChanged, playItem } from '../actions.js';
-import { navigate } from '../router.js';
-import { createTrailer } from '../trailer.js';
-import { seerrState } from '../connection.js';
+import { detailBackdrop } from '../detail-backdrop.js';
+import { seerrUser } from '../connection.js';
+import { openSeerrTitle } from '../seerr-open.js';
 import { editMetadata, identifyItem, deleteItem as deleteItemAdmin } from './admin-item.js';
 import { canReportIssue, openIssueDialog } from './issue-dialog.js';
 import { pageError } from '../trouble.js';
@@ -25,6 +26,7 @@ const SeasonChoice = window.JCSeasonChoice; // welche Staffel zuerst (src/shared
 const DetailFacts = window.JCDetailFacts; // Informationsblock (src/shared/detail-facts.js)
 const Links = window.JCExternalLinks; // Links zu IMDb und TMDB (src/shared/external-links.js)
 const MovieParts = window.JCMovieParts; // Filme aus mehreren Dateien (src/shared/movie-parts.js)
+const Requests = window.JCSeerrRequests; // was sich bei Seerr noch anfragen laesst (src/shared/seerr-requests.js)
 
 const Track = Media.trackLabel; // Spurbezeichnung wie TrackLabel der Apple-App ("Englisch · Dolby TrueHD"), nicht der englische Text des Servers
 
@@ -81,7 +83,7 @@ function groupedSubtitleEntries(streams, selectedIndex, off, expanded) {
   if (expanded || !groups.shown.length) {
     return [...entries, { header: true, label: t('detail.subMoreHead') }, ...[...groups.more].sort(byLanguageName).flatMap(entriesOf)];
   }
-  return [...entries, { id: 'more', more: true, label: t('detail.subMore', { n: groups.more.length }), sub: t('detail.subMoreSub', { n: groups.more.reduce((n, g) => n + g.tracks.length, 0) }) }];
+  return [...entries, { id: 'more', more: true, label: t('detail.subMore', { n: groups.more.length }), sub: tn('detail.subMoreSub', groups.more.reduce((n, g) => n + g.tracks.length, 0)) }];
 }
 
 /** Platzhalter der Detailseite, solange der Titel laedt: Logo, Angabenzeile und Knoepfe mittig wie der Kopf. */
@@ -91,8 +93,11 @@ const loadingPlaceholder = () => h('div', { class: 'detail-loading' }, h('div', 
 const realSeason = (s) => s.IndexNumber === null || s.IndexNumber === undefined || Number(s.IndexNumber) > 0;
 const resumes = (it) => Format.resumeSeconds(it) !== null;
 
-/** Folge: das Logo der Serie ueber dem Titel der Folge (ohne Logo ihr Name), ein Weg zur Seite der Serie (Apple-App seriesLink). */
-function seriesLink(item) {
+/**
+ * Folge: das Logo der Serie ueber dem Titel der Folge, ein Weg zur Seite der Serie (Apple-App seriesLink). Ohne Logo steht dort ihr Name; zeigt sich das erst
+ * beim Laden, meldet es noLogo.
+ */
+function seriesLink(item, noLogo) {
   const name = item.SeriesName ?? '';
   const logo = logoOf(item, 760); // bei einer Folge das Logo der Serie (ParentLogoItemId)
   if (!logo && !name) return null;
@@ -100,7 +105,10 @@ function seriesLink(item) {
   const a = h('a', { class: 'detail-series-link', href: `#/item/${item.SeriesId}`, 'aria-label': t('detail.toSeries', { name }), 'data-action': 'series-logo' });
   if (logo) {
     const img = h('img', { class: 'detail-series-logo', alt: '', src: logo.url, decoding: 'async' });
-    img.addEventListener('error', () => img.replaceWith(text()));
+    img.addEventListener('error', () => {
+      img.replaceWith(text());
+      noLogo();
+    });
     a.append(img);
   } else a.append(text());
   return a;
@@ -113,22 +121,16 @@ function seriesLink(item) {
  * Staffeln und Folgen, Besetzung, Empfohlen (Seerr), Aehnliche Titel, Informationen mit den Links zu IMDb und TMDB.
  */
 export function detailView({ id, query }) {
-  const el = h('div', { class: 'page detail' });
-  const bd = h('div', { class: 'detail-bd' });
-  const body = h('div', { class: 'detail-body' });
-  el.append(bd, body);
-  body.append(loadingPlaceholder());
+  const backdrop = detailBackdrop();
+  const body = h('div', { class: 'detail-body' }, loadingPlaceholder());
+  const el = h('div', { class: 'page detail' }, backdrop.el, body);
 
   let destroyed = false;
-  let trailerCtl = null; // Trailer im Hintergrund (trailer.js)
+  let away = false; // die Seite liegt gerade im Speicher des Routers (nicht im Bild)
+  let leads = null; // waehrenddessen zeigte sich: diese Adresse fuehrt woanders hin
+  let seasonId = query?.get('season') ?? null; // die gewaehlte Staffel; sie steht auch in der Adresse
   let page = null; // was die gezeigte Seite weiss (render): fuer Aenderungen am Stand eines Eintrags (itemChanged)
-  let headWatch = null; // passt die Angabenzeile neu ein, wenn sich die Breite aendert (render)
-  const scroller = () => $('#view');
-  const onScroll = () => {
-    const y = scroller()?.scrollTop ?? 0;
-    if (y < 1400) bd.style.setProperty('--sy', y);
-  };
-  scroller()?.addEventListener('scroll', onScroll, { passive: true });
+  const watches = { meta: null, overview: null }; // passen sich an, wenn sich die Breite aendert: Angabenzeile, "Mehr" unter der Handlung (render)
 
   /** Titel nicht geladen: der Fehler fuer die ganze Seite; "Erneut versuchen" zeigt wieder den Platzhalter und laedt neu. */
   const failed = (e) => {
@@ -140,25 +142,23 @@ export function detailView({ id, query }) {
     } }));
   };
 
-  async function load() {
-    let item;
+  /** Holt den Titel und baut die Seite. Steht sie schon ("Metadaten aktualisieren", die Staffeln noch einmal), bleibt sie, wie sie ist, wenn es scheitert. */
+  async function build() {
     try {
-      item = await api.getItem(id);
-    } catch (e) {
+      const item = await api.getItem(id);
       if (destroyed) return;
-      failed(e);
-      if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
-      return;
-    }
-    if (destroyed) return;
-    if (item.Type === 'Season') return location.replace(`#/item/${item.SeriesId}?season=${item.Id}`);
-    if (isFolder(item)) return location.replace(`#/library/${item.Id}`);
-    try {
+      // Eine Staffel steht auf der Seite ihrer Serie, ein Ordner als Bibliothek. Ist man inzwischen woanders, erst bei der Rueckkehr
+      leads = item.Type === 'Season' ? `/item/${item.SeriesId}?season=${item.Id}` : isFolder(item) ? `/library/${item.Id}` : null;
+      if (leads) return void (away || redirect(leads));
       await render(item);
     } catch (e) {
-      if (!destroyed) failed(e);
+      if (destroyed) return;
+      if (!page) failed(e);
+      if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
     }
   }
+  let loading = null;
+  const load = () => (loading ??= build().finally(() => (loading = null)));
 
   async function render(item) {
     const isSeries = item.Type === 'Series';
@@ -169,35 +169,33 @@ export function detailView({ id, query }) {
     // Vorauswahl wie im Player: Sprach-Einstellungen, sonst Server-Vorgabe (gleiche Funktion)
     const picks = () => Media.pickStreams(cur(), state.settings.player, getLocale(), state.audioOut?.outChannels);
 
-    // Hintergrund
-    const bdImg = backdropOf(item, 1920);
-    bd.replaceChildren(lazyImage(bdImg, { cls: 'detail-bd-img', eager: true }), h('div', { class: 'detail-bd-shade' }));
-    // Trailer: nach kurzer Verzoegerung ueber dem Hintergrundbild (Einstellungen: Wiedergabe > Trailer)
-    trailerCtl?.destroy();
-    trailerCtl = null;
-    const trailerId = Media.trailerVideoId(item);
-    const tr = state.settings.trailer ?? {};
-    if (tr.autoplay && trailerId && !isEpisode) trailerCtl = createTrailer({ host: bd, videoId: trailerId, muted: tr.muted !== false, delaySec: tr.delaySec, quality: tr.quality, focusSec: tr.focusSec, focusStyle: tr.focusStyle, volume: tr.volume, onVolume: (v) => updateSettings({ trailer: { volume: v } }).catch(() => {}) });
-    setAmbient(el, bdImg?.hash ?? posterOf(item, 560)?.hash); // Hintergrundton der Seite (ambient.js)
+    /** Hintergrundbild und der Ton der Seite (ambient.js). */
+    const paintBackdrop = () => {
+      const img = backdropOf(item, 1920);
+      backdrop.setImage(img);
+      setAmbient(el, img?.hash ?? posterOf(item, 560)?.hash);
+    };
+    paintBackdrop();
 
     // Serien: naechste Folge und Staffeln zugleich (vorher nacheinander, und die Staffeln wurden zweimal geholt). Die Staffel beim Oeffnen: die gewaehlte
     // (Karte einer Staffel), sonst die der naechsten Folge, sonst die erste richtige, nicht die Extras (SeasonChoice wie die Apple-App)
     let nextUp = null;
     let seasons = [];
+    let seasonsError = null; // die Staffeln kamen nicht: das ist etwas anderes als eine Serie ohne Staffeln
     let season = null;
     let seasonEpisodes = null;
     if (isSeries) {
-      [nextUp, seasons] = await Promise.all([api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => null), api.getSeasons(item.Id).catch(() => [])]);
+      [nextUp, seasons] = await Promise.all([api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => null), api.getSeasons(item.Id).catch((e) => ((seasonsError = e), []))]);
       if (destroyed) return;
-      season = seasons.find((s) => s.Id === query?.get('season')) ?? SeasonChoice.initial(seasons, nextUp);
+      season = seasons.find((s) => s.Id === seasonId) ?? SeasonChoice.initial(seasons, nextUp);
       if (!nextUp && season) {
         seasonEpisodes = await api.getEpisodes(item.Id, season.Id).catch(() => null);
         if (destroyed) return;
       }
     }
     // Film aus mehreren Dateien (Apple-App 109.7): die weiteren Teile kommen, bevor die Seite steht, so sind Laufzeit, "Teil" im Menue und "Von vorn" vom
-    // ersten Bild an richtig. Gewaehlt ist der Teil, in dem es weitergeht (partChoice null); nach dem Player baut sich die Seite neu und es gilt wieder dieser.
-    const movieParts = MovieParts.hasParts(item) ? MovieParts.create(item, await api.getAdditionalParts(item.Id).catch(() => [])) : null;
+    // ersten Bild an richtig. Gewaehlt ist der Teil, in dem es weitergeht (partChoice null); nach dem Player gilt wieder dieser (refreshState).
+    let movieParts = MovieParts.hasParts(item) ? MovieParts.create(item, await api.getAdditionalParts(item.Id).catch(() => [])) : null;
     if (destroyed) return;
     let partChoice = null;
     const partIndex = () => (movieParts ? movieParts.indexFor(partChoice) : 0);
@@ -212,14 +210,15 @@ export function detailView({ id, query }) {
     // ----- Kopf: Logo (bei einer Folge das der Serie, darunter ihr Titel) -----
     const info = h('div', { class: 'detail-info' });
     if (isEpisode && item.SeriesId) {
-      const link = seriesLink(item);
+      const link = seriesLink(item, () => paintMeta());
       if (link) info.append(link);
     }
     info.append(isEpisode ? h('h1', { class: 'detail-title episode' }, item.Name) : logoTitle(item));
 
     // Angabenzeile (HeadMetaLine der Apple-App): vorn bis zu drei Genres, dann Jahr, Freigabe, Laufzeit, Staffeln, Bewertung und was die Windows-App weiter
     // nennt (Stand der Serie, Kritiken, Endet um). Sie bleibt einzeilig: passen nicht alle Genres, nennt sie eins weniger, zuletzt keins; erst dann bricht sie
-    // um. Eine Folge nennt vorn den Namen ihrer Serie als Weg zu ihr; passt die Zeile nicht, steht er darueber.
+    // um. Eine Folge nennt vorn den Namen ihrer Serie als Weg zu ihr; passt die Zeile nicht, steht er darueber. Fehlt der Serie das Logo, steht ihr Name schon
+    // ueber dem Titel und nicht noch einmal hier.
     const meta = h('div', { class: 'detail-meta' });
     const seasonText = isSeries ? Format.seasonCount(seasons.filter(realSeason).length, getLocale()) : '';
     const metaBits = () => {
@@ -234,14 +233,14 @@ export function detailView({ id, query }) {
       if (seasonText) parts.push(span(seasonText));
       if (isSeries && item.Status) parts.push(span(item.Status === 'Continuing' ? t('detail.continuing') : t('detail.ended')));
       if (Format.score(item.CommunityRating)) parts.push(h('span', { class: 'score' }, icon('star', 14), Format.score(item.CommunityRating)));
-      if (item.CriticRating) parts.push(h('span', { class: 'score critic', title: t('detail.critic') }, `${Math.round(item.CriticRating)}%`));
+      if (item.CriticRating) parts.push(h('span', { class: 'score critic', title: t('detail.critic') }, fmtPercent(item.CriticRating)));
       // Endet um: ab dem Teil, den "Abspielen" startet, bis zum Ende des Films
       const left = movieParts ? movieParts.remainingFrom(partIndex()) : item.RunTimeTicks ? ticksToSec(item.RunTimeTicks - (resumes(item) ? item.UserData.PlaybackPositionTicks : 0)) : null;
       if (left && !isSeries) parts.push(span(t('detail.endsAt', { time: endsAt(left) }), { class: 'muted' }));
       return parts;
     };
     const seriesName = isEpisode && item.SeriesId && item.SeriesName ? h('a', { class: 'meta-series', href: `#/item/${item.SeriesId}`, 'data-action': 'series-name', 'aria-label': t('detail.toSeries', { name: item.SeriesName }) }, item.SeriesName) : null;
-    const paintMeta = () => fillHeadMeta(meta, { lead: seriesName, genres: isEpisode ? [] : item.Genres ?? [], bits: metaBits(), most: HEAD_GENRES });
+    const paintMeta = () => fillHeadMeta(meta, { lead: info.querySelector('.detail-series-logo') ? seriesName : null, genres: isEpisode ? [] : item.Genres ?? [], bits: metaBits(), most: HEAD_GENRES });
     paintMeta();
     info.append(meta);
 
@@ -348,6 +347,7 @@ export function detailView({ id, query }) {
       paintBadges();
       paintMeta();
       paintPlay();
+      paintOverview();
     };
     /**
      * Gesehen und Favorit wechseln sofort (wie die Apple-App); nimmt der Server es nicht an, steht der alte Stand wieder da und ein Hinweis sagt es. Ein zweiter
@@ -364,7 +364,7 @@ export function detailView({ id, query }) {
       pop(playedBtn);
       try {
         await api.setPlayed(item.Id, next);
-        if (!destroyed) itemStateChanged(item.Id);
+        itemStateChanged(item.Id, [item.SeriesId]); // auch, wenn man inzwischen woanders ist: gerade die anderen Seiten zeigen den Eintrag
       } catch (e) {
         item.UserData = before;
         if (!destroyed) repaintState();
@@ -382,7 +382,7 @@ export function detailView({ id, query }) {
       try {
         await api.setFavorite(item.Id, next);
         toast(t(next ? 'toast.favAdded' : 'toast.favRemoved'), { symbol: next ? 'heart-fill' : 'heart' }); // im Menue sieht man den neuen Stand erst beim naechsten Oeffnen
-        if (!destroyed) itemStateChanged(item.Id);
+        itemStateChanged(item.Id);
       } catch (e) {
         item.UserData = { ...item.UserData, IsFavorite: before.IsFavorite };
         toastNotDone(t('toast.favNotSaved'), e);
@@ -429,10 +429,14 @@ export function detailView({ id, query }) {
         // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
         [...(!isSeries && (resumes(item) || (movieParts?.resumeIndex ?? 0) > 0) ? [{ id: 'restart', icon: 'restart', label: t('action.fromStart') }] : []), ...(trailerUrl ? [{ id: 'trailer', icon: 'play-rect', label: t('action.trailer') }] : [])],
         selectorEntries(),
-        [{ id: 'favorite', icon: fav ? 'heart-fill' : 'heart', label: fav ? t('action.unfavorite') : t('action.favorite') }, ...(canReportIssue(item) ? [{ id: 'issue', icon: 'warning', label: t('issue.title') }] : [])],
+        [
+          { id: 'favorite', icon: fav ? 'heart-fill' : 'heart', label: fav ? t('action.unfavorite') : t('action.favorite') },
+          ...(openAtSeerr ? [{ id: 'moreSeasons', icon: 'plus', label: t('seerr.page.request.more') }] : []),
+          ...(canReportIssue(item) ? [{ id: 'issue', icon: 'warning', label: t('issue.title') }] : [])
+        ],
         // Alle Eintraege mit Symbol: ohne staende an seiner Stelle der leere Kreis einer Auswahl (openMenu)
         [
-          ...(trailerCtl?.isPlaying() ? [{ id: 'hideTrailer', icon: 'x', label: t('trailer.hide') }] : []),
+          ...(backdrop.trailerPlaying() ? [{ id: 'hideTrailer', icon: 'x', label: t('trailer.hide') }] : []),
           { id: 'reload', icon: 'refresh', label: t('action.reload') },
           { id: 'metadata', next: true, icon: 'info', label: t('detail.metadata') },
           // Verwalten: nur fuer Administratoren (Richtlinie des Kontos); Folgen lassen sich ebenfalls bearbeiten und loeschen
@@ -507,7 +511,7 @@ export function detailView({ id, query }) {
         // Der Server arbeitet im Hintergrund: nach kurzer Zeit die Seite neu laden (bei grossen Serien bleibt "Neu laden")
         setTimeout(() => !destroyed && load(), 3500);
       } catch (e) {
-        toast(e.status === 403 ? t('toast.metaForbidden') : e.message, { type: 'error' });
+        toast(e.status === 403 ? t('toast.metaForbidden') : pageError(e, 'Metadaten aktualisieren'), { type: 'error' });
       }
     };
     const pickMore = (e) => {
@@ -518,11 +522,10 @@ export function detailView({ id, query }) {
       else if (e.id === 'audio') openAudio();
       else if (e.id === 'subtitles') openSubtitles();
       else if (e.id === 'favorite') setFavorite();
+      else if (e.id === 'moreSeasons') openSeerrTitle({ mediaType: 'tv', tmdbId, known: openAtSeerr, checkLibrary: false });
       else if (e.id === 'issue') openIssueDialog(item);
-      else if (e.id === 'hideTrailer') {
-        trailerCtl?.destroy();
-        trailerCtl = null;
-      } else if (e.id === 'reload') document.dispatchEvent(new CustomEvent('reload-data'));
+      else if (e.id === 'hideTrailer') backdrop.hideTrailer();
+      else if (e.id === 'reload') document.dispatchEvent(new CustomEvent('reload-data'));
       else if (e.id === 'metadata') {
         openSub(t('detail.metadata'), [{ id: 'meta', label: t('action.refreshMeta'), sub: t('action.refreshMetaSub') }, { id: 'metaAll', label: t('action.refreshMetaAll'), sub: t('action.refreshMetaAllSub') }], (x) => refreshMeta(x.id === 'metaAll'));
       } else if (e.id === 'manage') {
@@ -535,35 +538,38 @@ export function detailView({ id, query }) {
     };
     moreBtn.addEventListener('click', openMore);
     actions.append(playBtn, playedBtn, moreBtn);
-    trailerCtl?.mountControls(actions); // Ton und Ausblenden des Trailers: am Ende der Reihe, erst sichtbar, wenn der Trailer laeuft
+    backdrop.setTrailer(isEpisode ? null : Media.trailerVideoId(item), actions); // sein Ton-Knopf steht am Ende der Reihe, sobald er laeuft
     paintPlay();
     paintPlayed();
     info.append(actions);
 
     // ----- Slogan und Handlung unter dem Kopf (Apple-App 112.33: der Slogan ueber der Handlung; die Genres nennt die Angabenzeile und der Block Informationen) -----
     const overviewCol = h('section', { class: 'detail-overview' });
-    const hideSpoiler = isEpisode && state.settings.general.spoilerProtection && !item.UserData?.Played && !(item.UserData?.PlaybackPositionTicks > 0);
-    if (item.Taglines?.[0] && !isEpisode) overviewCol.append(h('p', { class: 'tagline' }, item.Taglines[0]));
-    if (item.Overview) {
-      // Handlung mit HTML formatiert (Absaetze, Listen, fett, kursiv, Links; rich-text.js), sonst wie bisher als Text
-      const rich = !hideSpoiler && looksLikeHtml(item.Overview);
-      const p = h(rich ? 'div' : 'p', { class: `overview clamp${rich ? ' rich' : ''}` }, hideSpoiler ? t('detail.spoilerHidden') : richText(item.Overview));
-      const more = h('button', { class: 'link-btn', type: 'button', hidden: true }, t('action.more'));
-      more.addEventListener('click', () => {
-        const open = p.classList.toggle('clamp');
-        more.textContent = open ? t('action.more') : t('action.less');
-      });
-      overviewCol.append(p, more);
-      requestAnimationFrame(() => {
-        if (p.scrollHeight > p.clientHeight + 2) more.hidden = false;
-      });
-    }
+    let spoilerHidden = null; // steht statt der Handlung einer ungesehenen Folge der Hinweis des Spoiler-Schutzes da?
+    const paintOverview = () => {
+      const hide = isEpisode && !!state.settings.general.spoilerProtection && !item.UserData?.Played && !(item.UserData?.PlaybackPositionTicks > 0);
+      if (hide === spoilerHidden) return;
+      spoilerHidden = hide;
+      watches.overview?.disconnect();
+      watches.overview = null;
+      const parts = item.Taglines?.[0] && !isEpisode ? [h('p', { class: 'tagline' }, item.Taglines[0])] : [];
+      if (item.Overview) {
+        // Handlung mit HTML formatiert (Absaetze, Listen, fett, kursiv, Links; rich-text.js), sonst wie bisher als Text
+        const rich = !hide && looksLikeHtml(item.Overview);
+        const text = h(rich ? 'div' : 'p', { class: `overview${rich ? ' rich' : ''}` }, hide ? t('detail.spoilerHidden') : richText(item.Overview));
+        watches.overview = moreButton(text);
+        parts.push(text, watches.overview.el);
+      }
+      overviewCol.replaceChildren(...parts);
+      overviewCol.hidden = !parts.length;
+    };
+    paintOverview();
 
     const head = h('section', { class: 'detail-head' }, info);
-    body.replaceChildren(head, ...(overviewCol.childElementCount ? [overviewCol] : []));
-    // Die Angabenzeile passt sich ein, sobald sie steht und wenn sich die Breite aendert (Fenster, Seitenleiste)
-    headWatch?.disconnect();
-    headWatch = onWidthChange(info, paintMeta);
+    showPageStatus(el, null); // stand hier eben noch ein Fehler, geht er
+    body.replaceChildren(head, overviewCol);
+    watches.meta?.disconnect();
+    watches.meta = onWidthChange(info, paintMeta); // sobald die Zeile steht und wenn sich die Breite aendert (Fenster, Seitenleiste)
 
     // ----- Serien: Staffeln & Folgen / Folge: die Folgen ihrer Staffel -----
     let seasonCtl = null;
@@ -576,9 +582,15 @@ export function detailView({ id, query }) {
             if (nextUp) return;
             target = eps[0] ?? null;
             paintPlay();
+          },
+          onChoice: (sid) => {
+            seasonId = sid;
+            rewrite(`/item/${id}?season=${sid}`); // "Zurueck" und "Neu laden" zeigen wieder diese Staffel
           }
         });
         body.append(seasonCtl.el);
+      } else if (seasonsError) {
+        body.append(h('section', { class: 'seasons' }, pageStatus({ kind: 'failed', title: t('detail.episodesFailed'), text: pageError(seasonsError, 'Staffeln'), inline: true, retry: load })));
       }
     } else if (isEpisode && item.SeasonId) {
       seasonCtl = seasonSection({ Id: item.SeriesId }, [], item.SeasonId, item.Id, { singleName: item.SeasonName });
@@ -595,75 +607,108 @@ export function detailView({ id, query }) {
     const similarHost = h('div', { class: 'detail-related' });
     body.append(recommendedHost, similarHost, infoHost);
     paintInfo();
-    const tmdbId = Number(Links.providerId(item, 'tmdb'));
-    if ((item.Type === 'Movie' || isSeries) && Number.isInteger(tmdbId) && tmdbId > 0 && state.seerr && seerrState() === 'connected') {
-      window.jc
-        .seerrRelated({ mediaType: isSeries ? 'tv' : 'movie', tmdbId, kind: 'recommendations' })
-        .then((list) => {
-          if (destroyed || !list?.length || !recommendedHost.isConnected) return;
-          recommendedHost.replaceChildren(row(t('seerr.page.recommended'), list, { render: (r, i) => requestCard(r, i) }));
-        })
-        .catch(() => {});
-    }
     if (!isEpisode) {
-      api.getSimilar(item.Id, 14).then((items) => {
-        if (destroyed || !items.length || !similarHost.isConnected) return;
-        similarHost.replaceChildren(row(t('detail.similar'), items, { onPlay: (it) => playItem({ itemId: it.Id, resume: true }) }));
-      });
+      api
+        .getSimilar(item.Id, 14)
+        .then((items) => {
+          if (!destroyed && items.length) similarHost.replaceChildren(row(t('detail.similar'), items, { onPlay: (it) => playItem({ itemId: it.Id, resume: true }) }));
+        })
+        .catch(() => {}); // ohne sie fehlt nur die Reihe
     }
 
-    /**
-     * Der Stand hat sich geaendert (Kontextmenue einer Folge, Gesehen oder Favorit hier oder auf einer anderen Seite): Eintrag und naechste Folge neu vom
-     * Server, dann Gesehen, Tags, Angaben, "Abspielen" und die Folgen der gezeigten Staffel, ohne die Seite neu aufzubauen (der Trailer laeuft weiter).
-     * Waehrend eine Aenderung hier noch gespeichert wird, gilt der gezeigte Stand.
-     */
+    // Was Seerr zu dem Titel weiss, nachgeladen und nie Voraussetzung fuer die Seite: "Empfohlen" (einmal) und bei einer Serie, ob dort noch Staffeln offen sind
+    // (Apple-App Build 94, SeerrMissingSeasons). Dann fuehrt "Weitere Staffeln anfragen" im Menue "…" zu ihrer Seite bei Seerr, wo die Auswahl liegt.
+    const tmdbId = item.Type === 'Movie' || isSeries ? Number(Links.providerId(item, 'tmdb')) : NaN;
+    let openAtSeerr = null; // die Serie bei Seerr, solange sich Staffeln anfragen lassen
+    let seerrAsked = false;
+    const askSeerr = () => {
+      const user = seerrUser();
+      if (!user || !Number.isInteger(tmdbId) || tmdbId <= 0) return;
+      if (!seerrAsked) {
+        window.jc
+          .seerrRelated({ mediaType: isSeries ? 'tv' : 'movie', tmdbId, kind: 'recommendations' })
+          .then((list) => {
+            if (!destroyed && list?.length) recommendedHost.replaceChildren(row(t('seerr.page.recommended'), list, { render: (r, i) => requestCard(r, i) }));
+          })
+          .catch(() => {});
+      }
+      seerrAsked = true;
+      if (!isSeries) return;
+      window.jc
+        .seerrDetails({ mediaType: 'tv', mediaId: tmdbId })
+        .then((d) => (openAtSeerr = d.seasonList.length && Requests.canRequestMore({ mediaType: 'tv', status: d.status, seasonList: d.seasonList, permissions: user.permissions }) ? d : null))
+        .catch(() => {}); // unbekannt oder nicht erreichbar: der Eintrag fehlt
+    };
+    askSeerr();
+
     /**
      * Der Server zeigt den Titel anders (Apple 118.1: getauschtes Bild oder Logo, neuer Name, andere Angaben): Hintergrund, Logo bzw. Titel und Angabenzeile
-     * an ihrem Platz, das neue Bild blendet ueber dem alten ein (swapImage). Bis 1.2.85 blieb der Kopf beim stillen Nachladen, wie er war.
+     * an ihrem Platz, das neue Bild blendet ueber dem alten ein. Bis 1.2.85 blieb der Kopf beim stillen Nachladen, wie er war.
      */
     const repaintFace = (fresh) => {
       for (const k of Media.FACE_FIELDS) item[k] = fresh[k];
-      const img = backdropOf(item, 1920);
-      const old = [...bd.querySelectorAll(':scope > .detail-bd-img')].at(-1);
-      if (old) swapImage(old, lazyImage(img, { cls: 'detail-bd-img', eager: true }));
-      setAmbient(el, img?.hash ?? posterOf(item, 560)?.hash);
+      paintBackdrop();
       info.querySelector(':scope > :is(.detail-logo, .detail-title)')?.replaceWith(isEpisode ? h('h1', { class: 'detail-title episode' }, item.Name) : logoTitle(item));
       const link = isEpisode ? info.querySelector(':scope > .detail-series-link') : null;
-      const nextLink = link ? seriesLink(item) : null;
+      const nextLink = link ? seriesLink(item, paintMeta) : null;
       if (link && nextLink) link.replaceWith(nextLink);
       paintMeta();
     };
 
+    const partStates = () => JSON.stringify(movieParts.parts.map((p) => p.UserData));
     let stateSeq = 0;
+    /**
+     * Der Stand hat sich geaendert (Kontextmenue einer Folge, Gesehen oder Favorit hier oder auf einer anderen Seite, der Player): Eintrag, naechste Folge und
+     * die Teile eines Films neu vom Server, dann Gesehen, Tags, Angaben, "Abspielen" und die Folgen der gezeigten Staffel, ohne die Seite neu aufzubauen (der
+     * Trailer laeuft weiter). Waehrend eine Aenderung hier noch gespeichert wird, gilt der gezeigte Stand.
+     */
     const refreshState = async () => {
+      if (seasonsError) return load(); // die Seite ist noch nicht vollstaendig
       const mine = ++stateSeq;
-      const [fresh, next] = await Promise.all([api.getItem(item.Id).catch(() => null), isSeries ? api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => undefined) : undefined]);
+      const [fresh, next, more] = await Promise.all([
+        api.getItem(item.Id).catch(() => null),
+        isSeries ? api.getNextUp(1, item.Id).then((r) => r[0] ?? null, () => undefined) : undefined,
+        movieParts ? api.getAdditionalParts(item.Id).catch(() => null) : null
+      ]);
       if (destroyed || mine !== stateSeq) return;
       if (fresh && Media.faceKey(fresh) !== Media.faceKey(item)) repaintFace(fresh);
+      const before = movieParts && partStates();
       if (fresh && !saving.played && !saving.favorite) item.UserData = fresh.UserData;
+      if (movieParts) {
+        movieParts = MovieParts.create(item, more) ?? movieParts;
+        if (partStates() !== before) partChoice = null; // weitergesehen: gewaehlt ist wieder der Teil, in dem es weitergeht
+        target = movieParts.parts[partIndex()];
+      }
       if (isSeries && next !== undefined) nextUp = next;
       if (isSeries && nextUp) target = nextUp;
       repaintState();
       seasonCtl?.reload(); // ohne naechste Folge bestimmt danach die erste Folge der Staffel "Abspielen" (onEpisodes)
     };
-    page = { concerns: (changed) => changed === item.Id || changed === target?.Id || !!seasonCtl?.has(changed), refresh: refreshState };
+    page = {
+      concerns: (changed) => changed === item.Id || changed === target?.Id || !!movieParts?.parts.some((p) => p.Id === changed) || !!seasonCtl?.has(changed),
+      refresh: refreshState,
+      paintBadges,
+      askSeerr,
+      seerrMissing: () => !seerrAsked
+    };
   }
 
   /**
-   * Staffel-Reiter und Folgenliste. preloaded: die Folgen der ersten Staffel, schon geholt; onEpisodes(folgen): nach jedem Laden einer Staffel.
+   * Staffel-Reiter und Folgenliste. preloaded: die Folgen der ersten Staffel, schon geholt; onEpisodes(folgen): nach jedem Laden einer Staffel;
+   * onChoice(id): eine andere Staffel wurde gewaehlt.
    * reload(): die gezeigte Staffel still neu (ohne Platzhalter und ohne Einblenden, der Fokus bleibt auf seiner Folge); has(id): steht diese Folge in der Liste?
    * Wechsel der Staffel (Apple 115.5): die Folgen der vorigen blenden aus und nehmen nichts mehr an, bis die neuen da sind; solange steht oben ein Kreisel, die
    * Liste behaelt ihre Hoehe, die Seite springt nicht und rollt nicht zurueck. Dann erscheinen alle neuen gemeinsam. Nur die Antwort zur gewaehlten Staffel zaehlt.
    * Kommen die Folgen nicht, steht "Folgen nicht geladen" mit dem Grund und "Erneut versuchen" da, nicht "keine Folgen" (R115-15); scheitert nur das stille
    * Neuladen der gezeigten Staffel, bleiben ihre Folgen. Eine leere Staffel sagt es ("Keine Folgen in dieser Staffel.").
    */
-  function seasonSection(series, seasons, seasonId, currentId, { singleName = '', preloaded = null, onEpisodes = null } = {}) {
+  function seasonSection(series, seasons, firstId, currentId, { singleName = '', preloaded = null, onEpisodes = null, onChoice = null } = {}) {
     const sec = h('section', { class: 'seasons' });
     const tabs = h('div', { class: 'season-tabs' });
     const strip = seasons.length ? tabRow(tabs, pageNames()) : null; // mehr Staffeln als Platz: Pfeile, die gewaehlte steht immer im Bild
     const list = h('div', { class: 'episodes swappable' });
     const swapMark = h('div', { class: 'season-swap', 'aria-hidden': 'true' }, h('span', { class: 'spinner' }));
-    let active = seasonId;
+    let active = firstId;
     let token = 0;
     let shown = [];
     let shownFor = null; // Staffel, deren Folgen (oder deren Grund, warum sie fehlen) gerade dastehen
@@ -678,7 +723,10 @@ export function detailView({ id, query }) {
     async function showSeason(sid, { quiet = false, given = null, retry = false } = {}) {
       const chosen = sid !== active;
       active = sid;
-      tabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.id === sid));
+      for (const b of tabs.children) {
+        b.classList.toggle('on', b.dataset.id === sid);
+        b.setAttribute('aria-pressed', String(b.dataset.id === sid));
+      }
       if (chosen) strip?.reveal(); // nur nach einer Wahl: stilles Neuladen ruehrt die Zeile nicht an
       const my = ++token;
       // Zurueck zur gezeigten Staffel, waehrend eine andere laedt: ihre Folgen blenden wieder ein und werden still erneuert
@@ -726,8 +774,12 @@ export function detailView({ id, query }) {
     if (seasons.length) {
       for (const s of seasons) {
         // Die gewaehlte Staffel noch einmal: bleibt, wie sie ist (laeuft sie noch, laeuft sie weiter; gescheitert: "Erneut versuchen" in der Liste)
-        const b = h('button', { class: 'tab', type: 'button', 'data-id': s.Id, onclick: () => s.Id !== active && showSeason(s.Id) }, s.Name);
-        tabs.append(b);
+        const choose = () => {
+          if (s.Id === active) return;
+          onChoice?.(s.Id);
+          showSeason(s.Id);
+        };
+        tabs.append(h('button', { class: 'tab', type: 'button', 'data-id': s.Id, onclick: choose }, s.Name));
       }
       sec.append(strip.el);
     } else {
@@ -738,7 +790,10 @@ export function detailView({ id, query }) {
     return { el: sec, reload: () => showSeason(active, { quiet: true }), has: (epId) => shown.some((ep) => ep.Id === epId) };
   }
 
-  /** Eine Folge. Alle einer Staffel steigen gemeinsam ein, ohne Versatz (Apple pageArrival(1) seit 115.5; settled: ohne Einsteigen). */
+  /**
+   * Eine Folge. Alle einer Staffel steigen gemeinsam ein, ohne Versatz (Apple pageArrival(1) seit 115.5; settled: ohne Einsteigen). Die Zeile ist ein Halt der
+   * Tastatur (die Eingabetaste spielt sie), der Titel darin fuehrt auf ihre Seite. Haken und Balken sind nur gezeichnet: die Beschriftung nennt sie in Worten.
+   */
   function episodeRow(ep, isCurrent, settled = false) {
     const img = landscapeOf(ep, 520);
     const watched = !!ep.UserData?.Played || ep.UserData?.PlaybackPositionTicks > 0;
@@ -752,15 +807,17 @@ export function detailView({ id, query }) {
       bar.firstChild.style.width = `${Math.min(99, prog)}%`;
       thumb.append(bar);
     }
-    thumb.append(h('span', { class: 'play-fab' }, icon('play', 20)));
+    thumb.append(h('button', { class: 'play-fab', type: 'button', tabindex: '-1', 'aria-label': t('action.play') }, icon('play', 20)));
+    const number = ep.IndexNumber != null ? String(ep.IndexNumber) : '';
+    const runtime = ep.RunTimeTicks ? fmtDuration(ticksToSec(ep.RunTimeTicks)) : '';
     const a = h(
       'article',
-      { class: `ep${isCurrent ? ' current' : ''}${settled ? ' settled' : ''}`, tabindex: '0', 'data-id': ep.Id },
+      { class: `ep${isCurrent ? ' current' : ''}${settled ? ' settled' : ''}`, tabindex: '0', 'data-id': ep.Id, 'aria-label': [`${number} ${ep.Name}`.trim(), runtime, cornerText(ep, { ring: true })].filter(Boolean).join(', ') },
       thumb,
       h(
         'div',
         { class: 'ep-info' },
-        h('div', { class: 'ep-head' }, h('span', { class: 'ep-no' }, ep.IndexNumber != null ? String(ep.IndexNumber) : ''), h('a', { class: 'ep-title', href: `#/item/${ep.Id}` }, ep.Name), h('span', { class: 'ep-rt' }, ep.RunTimeTicks ? fmtDuration(ticksToSec(ep.RunTimeTicks)) : '')),
+        h('div', { class: 'ep-head' }, h('span', { class: 'ep-no' }, number), h('a', { class: 'ep-title', href: `#/item/${ep.Id}` }, ep.Name), h('span', { class: 'ep-rt' }, runtime)),
         ep.Overview ? h('p', { class: 'ep-ov' }, spoiler ? t('detail.spoilerHidden') : richText(ep.Overview, { compact: true })) : null
       )
     );
@@ -773,9 +830,20 @@ export function detailView({ id, query }) {
   }
 
   load();
+  const onConnection = () => page?.seerrMissing() && page.askSeerr(); // Seerr antwortete beim Aufbau der Seite noch nicht
+  document.addEventListener('connection-state', onConnection);
 
   return {
     el,
+    activate() {
+      away = false;
+      backdrop.activate();
+      if (leads) redirect(leads);
+    },
+    deactivate() {
+      away = true;
+      backdrop.deactivate();
+    },
     /** Der Stand eines Eintrags hat sich geaendert (actions.js itemStateChanged): Aehnliche an ihrem Platz, die Seite selbst, wenn es sie betrifft. */
     itemChanged(changed, related = []) {
       if (destroyed) return;
@@ -783,17 +851,16 @@ export function detailView({ id, query }) {
       if (page && [changed, ...related].some(page.concerns)) page.refresh();
     },
     /** Die offenen Seiten laden still nach (actions.js contentChanged): Stand, "Abspielen" und Folgen an ihrem Platz. */
-    refreshContent() {
-      if (!destroyed) page?.refresh();
-    },
+    refreshContent: () => (page ? page.refresh() : load()),
+    /** Bei Seerr hat sich etwas geaendert (eine Anfrage): sind noch Staffeln offen? */
+    seerrChanged: () => page?.askSeerr(),
+    /** Die Wiedergabe waehlt jetzt vielleicht andere Spuren (Einstellungen, Ausgabegeraet): die Tags nennen sie. */
+    tracksChanged: () => page?.paintBadges(),
     destroy() {
       destroyed = true;
-      trailerCtl?.destroy();
-      headWatch?.disconnect();
-      closeMenu();
-      scroller()?.removeEventListener('scroll', onScroll);
+      backdrop.deactivate();
+      for (const w of Object.values(watches)) w?.disconnect();
+      document.removeEventListener('connection-state', onConnection);
     }
   };
 }
-
-export { navigate };

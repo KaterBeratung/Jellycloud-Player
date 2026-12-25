@@ -1,8 +1,8 @@
-import { h, icon } from '../dom.js';
-import { t } from '../i18n.js';
+import { h, icon, replaceKeepingFocus } from '../dom.js';
+import { t, tn } from '../i18n.js';
 import { api, isFolder } from '../api.js';
 import { state } from '../state.js';
-import { card, openMenu, pageScroller, pageStatus, resultSwap, riseGate, segmented } from '../ui.js';
+import { card, openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate, segmented } from '../ui.js';
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
@@ -21,7 +21,7 @@ const SORTS = [
   { id: 'SortName', order: 'Ascending', key: 'sort.name', icon: 'textformat' },
   { id: 'DateCreated', order: 'Descending', key: 'sort.added', icon: 'calendar-plus' },
   { id: 'PremiereDate', order: 'Descending', key: 'sort.release', icon: 'calendar' },
-  { id: 'CommunityRating', order: 'Descending', key: 'sort.rating', icon: 'star' },
+  { id: 'CommunityRating', order: 'Descending', key: 'sort.rating', icon: 'star-line' },
   { id: 'Runtime', order: 'Ascending', key: 'sort.runtime', icon: 'clock' },
   { id: 'Random', order: 'Ascending', key: 'sort.random', icon: 'shuffle', fixed: true }
 ];
@@ -111,7 +111,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   let destroyed = false;
   let generation = 0;
   let observer = null;
-  let genres = null;
+  let genres = null; // Genres der gezeigten Bibliothek: ihre Namen oder das Versprechen darauf; null, solange sie niemand brauchte
   // Hinweis eines gescheiterten Ladens: bis "Erneut versuchen" (oder eine neue Auswahl) laedt nichts von selbst nach. Sonst meldete sich der Beobachter am Listenende
   // gleich danach, lud ungefragt erneut und raeumte den Hinweis wieder weg (oder versuchte es beim Scrollen immer wieder).
   let loadError = null;
@@ -121,10 +121,14 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
 
   const onPlay = (item) => playSeries(item); // Serie: die naechste Folge (actions.js), sonst der Titel an seiner Stelle
 
-  function skeletons(n = 18) {
-    const chunk = h('div', { class: 'grid-chunk' });
-    for (let i = 0; i < n; i++) chunk.append(h('div', { class: 'card poster sk-card' }, h('div', { class: 'thumb sk' }), h('div', { class: 'meta' }, h('div', { class: 'sk sk-line' }))));
-    grid.append(chunk);
+  const skeletons = () => grid.append(h('div', { class: 'grid-chunk' }, posterSkeletons(18)));
+
+  /** Die Zahl neben dem Titel und, ohne Titel, der Hinweis an Stelle des Rasters: mit gesetzten Filtern samt dem Weg zurueck zu allen. */
+  function showTotal() {
+    countEl.textContent = tn('lib.count', total);
+    if (total) return;
+    const filtered = LF.isFiltering(prefs);
+    grid.append(pageStatus({ symbol: 'film', title: t(filtered ? 'lib.emptyTitle' : 'lib.emptyLibraryTitle'), text: t(filtered ? 'lib.emptyText' : 'lib.emptyLibraryText'), more: filtered ? [resetButton()] : [] }));
   }
 
   // Eine neue Auswahl blendet das bisherige Raster aus, statt es sofort durch Platzhalter zu ersetzen; mit ihrer ersten Seite geht es nach oben (Apple 115.5)
@@ -199,8 +203,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         else rise.add(chunk.children);
       }
       start += items.length;
-      countEl.textContent = t('lib.count', { n: total });
-      if (first && !items.length) grid.append(pageStatus({ symbol: 'film', title: t('lib.emptyTitle'), text: t('lib.emptyText') }));
+      if (first) showTotal();
+      else countEl.textContent = tn('lib.count', total);
       // Alles geladen: kein Beobachter mehr noetig. Sonst weiter, solange das Ende der Liste noch im Blick ist: der Beobachter meldet sich nur bei einer Aenderung, auf einem grossen
       // Bildschirm fuellt die erste Seite den Ansichtsbereich aber nicht, dann kaeme ohne diesen Anstoss nichts mehr nach. Er wird nach jeder Seite neu angelegt (Anstoss ueber die erste Meldung).
       if (start >= total) observer?.disconnect();
@@ -285,8 +289,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       }
       shown = next;
       grid.replaceChildren(...chunks);
-      if (!items.length) grid.append(pageStatus({ symbol: 'film', title: t('lib.emptyTitle'), text: t('lib.emptyText') }));
-      countEl.textContent = t('lib.count', { n: total });
+      showTotal();
       if (focusedId) grid.querySelector(`.card[data-item-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
       if (start >= total) observer?.disconnect();
       else rearm();
@@ -297,9 +300,18 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     }
   }
 
+  /** Genre, Buchstabe und Ansicht zurueck auf alle, die Sortierung bleibt (Apple 115.3). */
+  function resetButton(cls = '') {
+    const b = h('button', { class: `btn glass sm${cls}`, type: 'button' }, icon('x', 16), h('span', null, t('lib.resetFilters')));
+    b.addEventListener('click', () => {
+      prefs = LF.clearing(prefs);
+      persist();
+    });
+    return b;
+  }
+
   function buildControls() {
-    controls.replaceChildren();
-    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${sortLabel(prefs.sort, prefs)}`), icon('chevron-down', 14));
+    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button', 'aria-haspopup': 'menu' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${sortLabel(prefs.sort, prefs)}`), icon('chevron-down', 14));
     sortBtn.addEventListener('click', () =>
       openMenu(
         sortBtn,
@@ -319,18 +331,26 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         }
       )
     );
-    const genreBtn = h('button', { class: 'btn glass sm lib-genre', type: 'button' }, icon('masks', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
-    genreBtn.addEventListener('click', async () => {
-      if (!genres) genres = await api.getGenres(id, base.includeItemTypes).catch(() => []);
-      openMenu(genreBtn, [{ id: '', label: t('lib.allGenres'), selected: !prefs.genre }, ...genres.map((g) => ({ id: g, label: g, selected: g === prefs.genre }))], {
-        maxHeight: 420,
-        onPick: (e) => {
-          if ((e.id || '') === (prefs.genre || '')) return;
-          prefs.genre = e.id;
-          persist();
+    const genreBtn = h('button', { class: 'btn glass sm lib-genre', type: 'button', 'aria-haspopup': 'menu' }, icon('masks', 16), h('span', null, prefs.genre || t('lib.allGenres')), icon('chevron-down', 14));
+    genreBtn.addEventListener('click', () =>
+      openLoadingMenu(
+        genreBtn,
+        {
+          load: loadGenres,
+          fixed: [{ id: '', label: t('lib.allGenres'), selected: !prefs.genre }],
+          entries: (list) => list.map((g) => ({ id: g, label: g, selected: g === prefs.genre })),
+          failed: t('lib.genresFailed')
+        },
+        {
+          maxHeight: 420,
+          onPick: (e) => {
+            if ((e.id || '') === (prefs.genre || '')) return;
+            prefs.genre = e.id;
+            persist();
+          }
         }
-      });
-    });
+      )
+    );
     const seg = segmented(
       [
         { value: 'all', label: t('lib.filterAll') },
@@ -339,27 +359,35 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       ],
       prefs.filter,
       (v) => {
-        if (v === prefs.filter) return;
         prefs.filter = v;
         persist(false);
       },
-      { small: true }
+      { label: t('lib.view') }
     );
-    // "Filter zurücksetzen" (Apple 115.3): nur, solange etwas gefiltert ist; Genre, Buchstabe und Ansicht zurueck auf alle, die Sortierung bleibt.
-    // Vorn in der Zeile: die Knoepfe stehen rechtsbuendig, so rueckt beim Erscheinen und Verschwinden keiner der anderen
-    resetBtn = h('button', { class: 'btn glass sm lib-reset', type: 'button', hidden: !LF.isFiltering(prefs) }, icon('x', 16), h('span', null, t('lib.resetFilters')));
-    resetBtn.addEventListener('click', () => {
-      prefs = LF.clearing(prefs);
-      persist();
-    });
-    controls.append(resetBtn, seg, genreBtn, letterButton(), sortBtn);
+    // "Filter zurücksetzen" (Apple 115.3): nur, solange etwas gefiltert ist. Vorn in der Zeile: die Knoepfe stehen rechtsbuendig, so rueckt beim
+    // Erscheinen und Verschwinden keiner der anderen
+    resetBtn = resetButton(' lib-reset');
+    resetBtn.hidden = !LF.isFiltering(prefs);
+    replaceKeepingFocus(controls, resetBtn, seg, genreBtn, letterButton(), sortBtn);
   }
   let resetBtn = null;
+
+  /** Genres der gezeigten Bibliothek: einmal geholt, solange sie gewaehlt ist; eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt. */
+  function loadGenres() {
+    if (genres) return genres;
+    const asked = api.getGenres(id, base.includeItemTypes);
+    genres = asked;
+    asked.then(
+      (list) => genres === asked && (genres = list),
+      () => genres === asked && (genres = null)
+    );
+    return asked;
+  }
 
   /**
    * Knopf "A–Z" (Apple 115.3, auf dem Mac ein Untermenue unter "Genre"): "Alle", dann die Buchstaben, zu denen es mit den uebrigen Filtern Titel gibt
    * (A bis Z, "#" ganz unten), der gewaehlte mit Haken, auch wenn es zu ihm gerade nichts gibt. Die Buchstaben kommen, sobald der Zeiger auf den Knopf
-   * kommt oder er den Fokus bekommt (wie der Mac beim Hover); fehlen sie beim Klick noch, steht bis dahin "Wird geladen …" im Menue.
+   * kommt oder er den Fokus bekommt (wie der Mac beim Hover); fehlen sie beim Klick noch, steht bis dahin "Wird geladen …" im Menue (openLoadingMenu).
    */
   function letterButton() {
     const label = t('lib.letter', { l: prefs.letter ?? t('lib.filterAll') });
@@ -367,38 +395,26 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     const prepare = () => catalogFor(prefs).catch(() => {});
     b.addEventListener('pointerenter', prepare);
     b.addEventListener('focus', prepare);
-    const entries = (cat, failed) => {
-      const all = { id: null, label: t('lib.filterAll'), selected: !prefs.letter };
-      // Ohne Buchstaben ein ruhiger Hinweis statt eines Eintrags (kein Kreis, nicht waehlbar), wie "Wird geladen …" der Apple-App
-      if (!cat) return [all, { header: true, note: true, label: failed ? t('lib.lettersFailed') : t('lib.lettersLoading') }];
-      const letters = LF.ordered([...cat.letters, ...(prefs.letter ? [prefs.letter] : [])]);
-      return [all, ...letters.map((l) => ({ id: l, label: l, selected: l === prefs.letter }))];
-    };
-    const open = (list) =>
-      openMenu(b, list, {
-        maxHeight: 420,
-        minWidth: 120,
-        onPick: (e) => {
-          if (e.id === prefs.letter) return;
-          prefs.letter = e.id;
-          persist();
+    b.addEventListener('click', () =>
+      openLoadingMenu(
+        b,
+        {
+          load: () => catalogs.get(LF.catalogKey(id, prefs))?.value ?? catalogFor(prefs),
+          fixed: [{ id: null, label: t('lib.filterAll'), selected: !prefs.letter }],
+          entries: (cat) => LF.ordered([...cat.letters, ...(prefs.letter ? [prefs.letter] : [])]).map((l) => ({ id: l, label: l, selected: l === prefs.letter })),
+          failed: t('lib.lettersFailed')
+        },
+        {
+          maxHeight: 420,
+          minWidth: 120,
+          onPick: (e) => {
+            if (e.id === prefs.letter) return;
+            prefs.letter = e.id;
+            persist();
+          }
         }
-      });
-    b.addEventListener('click', async () => {
-      const key = LF.catalogKey(id, prefs);
-      const ready = catalogs.get(key)?.value;
-      if (ready) return open(entries(ready));
-      const menu = open(entries(null));
-      let cat = null;
-      try {
-        cat = await catalogFor(prefs);
-      } catch {
-        /* unten: "nicht verfuegbar" */
-      }
-      // Nur, solange dieses Menue noch offen ist und dieselbe Auswahl gilt
-      if (destroyed || !menu.isConnected || menu.classList.contains('closing') || LF.catalogKey(id, prefs) !== key) return;
-      open(entries(cat, !cat));
-    });
+      )
+    );
     return b;
   }
 

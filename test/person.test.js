@@ -203,7 +203,7 @@ test('Kapsel der Mediathek: ein Titel, Filme und Serien (Folgen zaehlen zu ihrer
   assert.equal(Person.libraryBadge([{ Type: 'Episode', SeriesId: 's1' }]), '1 Titel in deiner Bibliothek');
   assert.equal(Person.libraryBadge([{ Type: 'Movie' }, { Type: 'Movie' }, { Type: 'Series', Id: 's1' }, { Type: 'Episode', SeriesId: 's1' }, { Type: 'Episode', SeriesId: 's2' }]), '2 Filme und 2 Serien in deiner Bibliothek');
   assert.equal(Person.libraryBadge([{ Type: 'Movie' }, { Type: 'Movie' }]), '2 Filme in deiner Bibliothek');
-  assert.equal(Person.libraryBadge([{ Type: 'Movie' }, { Type: 'Series', Id: 's1' }], 'en'), '1 movie and 1 show in your library');
+  assert.equal(Person.libraryBadge([{ Type: 'Movie' }, { Type: 'Series', Id: 's1' }], 'en'), '1 movie and 1 TV show in your library');
 });
 
 test('Besetzung der Mediathek: Schauspiel, Regie und Gastrollen (hoechstens 30), Rolle oder Taetigkeit, Seite nur mit Kennung', () => {

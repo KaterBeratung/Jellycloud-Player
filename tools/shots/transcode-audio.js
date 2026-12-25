@@ -50,7 +50,7 @@ module.exports = async (ctx) => {
     await ctx.wait(300);
   };
   const dev = (over = {}) => ({ id: '{0.0.0.00000000}.{AAAA}', name: 'Test-Geraet', form: 1, channels: 2, mask: 3, physical: 0, default: true, ...over });
-  const probeWith = (list) => ({ get: () => list, ensureFresh: () => list, refresh: async () => list });
+  const probeWith = (list) => ({ get: () => list, known: async () => list, ensureFresh: () => list, refresh: async () => list });
   const settings = (patch) => ctx.config.updateSettings({ player: patch });
 
   // ---------- A. Transcode (Bitratenlimit): Spuren kommen vom Server, Wechsel laedt neu ----------
@@ -177,7 +177,8 @@ module.exports = async (ctx) => {
   check('Kein Bitstream an Kopfhoerern (sonst Stille)', !argv.some((a) => a.startsWith('--audio-spdif') || a === '--audio-exclusive=yes' || a === '--ao=wasapi'), argv.filter((a) => /spdif|exclusive|--ao/.test(a)).join(' '));
   check('Transcode-Profil verlangt hoechstens 2 Kanaele (Server mischt herunter)', infos()[0]?.maxAudioChannels === '2', `MaxAudioChannels=${infos()[0]?.maxAudioChannels}`);
   check('Anzeige kennt das Geraet', player.state.audioCfg?.device === 'Kopfhoerer' && player.state.audioCfg?.passthroughBlocked === true, JSON.stringify(player.state.audioCfg));
-  check('IPC-Auskunft fuer die Oberflaeche', player.audioOutput().outChannels === 2 && player.audioOutput().passthroughBlocked === true);
+  const audio = await player.audioOutput();
+  check('IPC-Auskunft fuer die Oberflaeche', audio.outChannels === 2 && audio.passthroughBlocked === true, JSON.stringify(audio));
   await stop();
 
   // HDMI-Receiver mit 8 Kanaelen: Bitstream erlaubt, Surround bleibt
@@ -227,14 +228,17 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: false })`);
   check('Transcode verboten: Fehleranzeige statt Ausweichen', await waitFor(() => player.state.phase === 'error', 8000), `phase=${player.state.phase}`);
+  check('...und keine zweite PlaybackInfo', infos().length === 1, `${infos().length} Anfragen`);
+  await stop();
+  delete player.fake.env.FAKE_FAIL_DIRECT;
+  await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: false })`);
+  await waitFor(() => player.state.phase === 'playing', 8000);
   await ev(`document.querySelector('.cluster .ibtn[title="Qualität & Bildformat"]').click()`);
   await ctx.wait(450);
   const heads = await ev(`[...document.querySelectorAll('.pop h4')].map((e) => e.textContent)`);
   check('Transcode verboten: das Menue "Qualitaet & Bildformat" bietet nur das Bildformat', player.state.quality?.allowed === false && JSON.stringify(heads) === JSON.stringify(['Bildformat']), JSON.stringify(heads));
-  check('...und keine zweite PlaybackInfo', infos().length === 1, `${infos().length} Anfragen`);
   await stop();
   await settings({ allowTranscode: true });
-  delete player.fake.env.FAKE_FAIL_DIRECT;
 
   const pass = results.filter(Boolean).length;
   console.log(`\nErgebnis: ${pass}/${results.length} Pruefungen bestanden`);

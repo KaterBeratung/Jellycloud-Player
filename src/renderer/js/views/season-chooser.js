@@ -1,5 +1,5 @@
 import { h } from '../dom.js';
-import { t } from '../i18n.js';
+import { t, tn } from '../i18n.js';
 import { openModal, toggle } from '../ui.js';
 import { seerrTitleTag } from '../tags.js';
 
@@ -32,7 +32,7 @@ export function chooseSeasons({ title, seasons, own = null }) {
       if (modal) modal.buttons[1].disabled = !ready();
     };
     const rows = seasons.map((s) => {
-      const episodes = s.episodes ? t(s.episodes === 1 ? 'seerr.season.oneEpisode' : 'seerr.season.episodes', { n: s.episodes }) : '';
+      const episodes = s.episodes ? tn('seerr.season.episodes', s.episodes) : '';
       const text = h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, s.name), episodes ? h('div', { class: 'setting-desc' }, episodes) : null);
       // Vergebene Staffeln (vorhanden oder schon angefragt) sind eine Angabe ohne Schalter (Apple 117.2): bis 1.2.71 stand dort ein eingeschalteter,
       // gesperrter Schalter, der aussah, als wuerde die Staffel mit angefragt. Rechts ihr Stand als Tag wie in der Staffelliste der Seite.
@@ -60,6 +60,6 @@ export function chooseSeasons({ title, seasons, own = null }) {
     });
     paint();
     // Fokus auf die erste offene Staffel, nicht auf "Anfragen": ein zweiter schneller Druck auf "Serie anfragen" fragt so nicht gleich alle Staffeln an
-    requestAnimationFrame(() => requestAnimationFrame(() => body.querySelector('.switch:not(:disabled)')?.focus()));
+    body.querySelector('.switch')?.focus();
   });
 }

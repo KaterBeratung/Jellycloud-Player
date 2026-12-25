@@ -139,3 +139,21 @@ test('AudioOutputProbe: Zwischenspeicher, keine parallelen Abfragen, Ergebnis bl
   assert.equal(calls, 2, 'veraltet -> neue Abfrage (einmal)');
   assert.equal(probe.get().length, 1, 'letzter guter Stand bleibt');
 });
+
+test('AudioOutputProbe: gleich nach dem Start wartet known() auf die erste Abfrage, danach gilt der letzte Stand sofort', async () => {
+  let calls = 0;
+  let result = [dev()];
+  const probe = new AudioOutputProbe({ probe: async () => (calls++, result) });
+  const asked = probe.known();
+  assert.equal(await Promise.race([asked, new Promise((r) => setTimeout(r, 20, 'wartet'))]), 'wartet', 'known() stoesst selbst keine Abfrage an');
+  await probe.refresh();
+  assert.equal((await asked).length, 1);
+  result = null;
+  assert.equal((await probe.known()).length, 1);
+  assert.equal(calls, 1);
+  // Laesst sich nichts erkennen, haengt niemand daran fest
+  const blind = new AudioOutputProbe({ probe: async () => null });
+  const waiting = blind.known();
+  await blind.refresh();
+  assert.equal(await waiting, null);
+});

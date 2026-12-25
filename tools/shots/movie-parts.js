@@ -77,7 +77,7 @@ module.exports = async (ctx) => {
   const q = (sel, prop) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e ? ${prop} : null; })()`);
   const qa = (sel, expr) => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].map((e) => ${expr})`);
   const PARTS = `.ctrls .ibtn[title="Teile"], .ctrls .ibtn[title="Parts"]`;
-  const QUALITY = `.ctrls .ibtn[title="Qualität & Bildformat"], .ctrls .ibtn[title="Quality & Aspect"]`;
+  const QUALITY = `.ctrls .ibtn[title="Qualität & Bildformat"], .ctrls .ibtn[title="Quality & aspect ratio"]`;
   const partsShown = async () => (await q(PARTS, '!e.hidden')) === true;
   let listening = null;
   const playing = async () => {

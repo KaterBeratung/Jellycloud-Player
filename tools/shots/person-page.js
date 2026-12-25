@@ -89,7 +89,7 @@ module.exports = async (ctx) => {
 
   // Anfrage aus der Filmografie: genau eine, danach mit Stand; die Seite liest die Staende neu
   state.log.length = 0;
-  await ctx.run(`[...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei').querySelector('.req-actions .btn').click()`);
+  await ctx.run(`[...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei').querySelector('.card-add').click()`);
   await waitFor(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Drei')?.querySelector('.tags .tag')`, 5000);
   await ctx.wait(600);
   const bodies = state.log.filter((l) => l.at === 'seerr:request-body').map(({ at, ...b }) => b);

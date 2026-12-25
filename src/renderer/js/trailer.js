@@ -21,7 +21,7 @@ const rank = (q) => RANKS.indexOf(q);
  * Einstellbare Hoechststufen. YouTube waehlt die Qualitaet nach der Groesse des Players, deshalb hat der Rahmen je Stufe eine feste Groesse
  * (w x h) und wird auf die Flaeche skaliert. cap: hoechste angeforderte Stufe, min: ab dieser Stufe gilt das Bild als gut genug zum Einblenden.
  */
-export const TRAILER_TIERS = {
+const TRAILER_TIERS = {
   2160: { w: 3840, h: 2160, cap: 'hd2160', min: 'hd1080' },
   1080: { w: 1920, h: 1080, cap: 'hd1080', min: 'hd720' },
   720: { w: 1280, h: 720, cap: 'hd720', min: 'hd720' }
@@ -35,8 +35,8 @@ export const trailerTier = (v) => (String(v) in TRAILER_TIERS ? String(v) : '216
  * das Fenster verdeckt ist, und endet, sobald die Wiedergabe eines Films beginnt (sonst liefen zwei Tonquellen gleichzeitig).
  * Gesteuert wird der Player ueber die postMessage-Schnittstelle der Einbettung (kein fremdes Skript noetig, die CSP erlaubt nur den Rahmen).
  *
- * @param {{ host: HTMLElement, controlsHost?: HTMLElement|null, videoId: string, muted?: boolean, delaySec?: number, quality?: string|number, volume?: number, onVolume?: (v: number) => void }} o
- *   host: Hintergrund-Container (.detail-bd), controlsHost: optional, Container fuer die Knoepfe (Ton, Ausblenden); sonst spaeter mit mountControls,
+ * @param {{ host: HTMLElement, videoId: string, muted?: boolean, delaySec?: number, quality?: string|number, volume?: number, onVolume?: (v: number) => void }} o
+ *   host: Hintergrund-Container (.detail-bd),
  *   quality: Hoechststufe ("2160" = bis 4K, "1080", "720"; siehe TRAILER_TIERS), volume: Lautstaerke 5 bis 100 (Regler und Mausrad aendern sie, onVolume
  *   meldet den neuen Wert zum Speichern), focusSec: nach so vielen Sekunden ohne Bedienung bekommt host die Klasse "tr-focus" (die Seite blendet die Knoepfe aus,
  *   das Logo gleitet verkleinert mit Angabenzeile und Tags an deren Platz, direkt ueber die Handlung; alles unter dem Kopf bleibt stehen; 0 = nie), fadeSec: Dauer
@@ -46,7 +46,7 @@ export const trailerTier = (v) => (String(v) in TRAILER_TIERS ? String(v) : '216
  *   host ist auf der Detailseite .detail-bd, im Banner der Startseite die aktive Folie (.hero-slide)
  * @returns {{ destroy: () => void, isPlaying: () => boolean, mountControls: (parent: HTMLElement) => void }}
  */
-export function createTrailer({ host, controlsHost = null, videoId, muted = true, delaySec = 0, quality = '2160', volume = 10, onVolume = null, focusSec = 0, fadeSec = 4, focusStyle = 'corner', onDone = null, restMs = REST_RELEASE_MS }) {
+export function createTrailer({ host, videoId, muted = true, delaySec = 0, quality = '2160', volume = 10, onVolume = null, focusSec = 0, fadeSec = 4, focusStyle = 'corner', onDone = null, restMs = REST_RELEASE_MS }) {
   const tier = TRAILER_TIERS[trailerTier(quality)];
   const clampVol = (v) => Math.min(100, Math.max(5, Math.round(Number(v) / 5) * 5 || 10));
   let vol = clampVol(volume); // Lautstaerke, wenn der Ton an ist (der Regler ganz links schaltet stumm, aendert sie aber nicht)
@@ -155,7 +155,6 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
   });
   volInput.addEventListener('input', () => openPop(POP_IDLE_MS));
   const controls = h('div', { class: 'trailer-ctl', hidden: true }, sound);
-  controlsHost?.append(controls);
   const paintMute = () => {
     muteBtn.replaceChildren(icon(isMuted ? 'volume-mute' : 'volume', 22));
     muteBtn.title = isMuted ? t('trailer.unmute') : t('trailer.mute');
@@ -354,6 +353,7 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
       if (playing) return;
       playing = true;
       clearTimeout(giveUpTimer);
+      if (blocked() || !inView) post('pauseVideo'); // waehrend des Ladens verdeckt oder aus dem Blick geraten: er begaenne sonst ungesehen, mit Ton
       askForBestQuality();
       post('setVolume', [vol]);
       // Den Trailer erst einblenden, wenn eine gute Stufe laeuft (spaetestens nach REVEAL_MAX_MS), damit kein unscharfer Anfang zu sehen ist
@@ -381,6 +381,11 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
     api.destroy();
     if (!finished) onDone?.('failed'); // war er schon zu Ende ("ended" gemeldet), kein zweites Mal Bescheid geben
   }
+  /** Kommt nichts Abspielbares, geht der Rahmen wieder (spart Daten und Arbeit). Die Frist laeuft nur, solange der Trailer beginnen darf (onVisibility). */
+  const expectStart = () => {
+    clearTimeout(giveUpTimer);
+    if (!playing) giveUpTimer = setTimeout(giveUp, START_TIMEOUT_MS);
+  };
 
   function onMessage(e) {
     if (!frame || e.source !== frame.contentWindow) return;
@@ -426,8 +431,7 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
       }
     });
     layer.append(frame);
-    // Kommt nichts Abspielbares, den Rahmen wieder entfernen (spart Daten und Arbeit)
-    giveUpTimer = setTimeout(giveUp, START_TIMEOUT_MS);
+    expectStart();
   }
 
   /** Lange verdeckt oder aus dem Blick: den Player ganz abbauen (Arbeitsspeicher), das Hintergrundbild ist wieder zu sehen. Beim Zurueckkommen startet onVisibility einen neuen. */
@@ -458,9 +462,12 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
       releaseTimer = null;
     }
     if (blocked() || !inView) {
+      clearTimeout(giveUpTimer);
       if (frame && !document.documentElement.classList.contains('playing')) post('pauseVideo'); // laeuft die Uebergabe an den Player, haelt der Beobachter unten ihn an
-    } else if (frame) post('playVideo');
-    else if (ready) start();
+    } else if (frame) {
+      post('playVideo');
+      expectStart();
+    } else if (ready) start();
   }
 
   // Aus dem Blick gescrollt: pausieren; zurueck: weiter
@@ -504,9 +511,15 @@ export function createTrailer({ host, controlsHost = null, videoId, muted = true
 
   const api = {
     isPlaying: () => playing && !destroyed,
-    /** Haengt die Knoepfe (Ton, Ausblenden) in einen Container, etwa die Aktionsleiste; sie erscheinen erst, wenn der Trailer sichtbar ist. */
+    /**
+     * Haengt den Ton-Knopf ans Ende einer Knopfreihe; er erscheint erst, wenn der Trailer sichtbar ist. Baut die Seite ihren Kopf neu auf, bekommt er die neue
+     * Reihe; der freie Blick galt dem alten Kopf und beginnt von vorn.
+     */
     mountControls(parent) {
-      if (!destroyed && parent) parent.append(controls);
+      if (destroyed) return;
+      setFocus(false);
+      parent.append(controls);
+      armFocus();
     },
     destroy() {
       if (destroyed) return;

@@ -197,7 +197,7 @@ module.exports = async (ctx) => {
   check('Auswahl "Full HD" wird gespeichert', ctx.config.settings.trailer.quality === '1080', ctx.config.settings.trailer.quality);
   const volRow = () => ctx.run(`(() => { const row = [...document.querySelectorAll('.setting')].find((s) => /Lautstärke/.test(s.textContent) && s.querySelector('input[type=range]')); return row ? { v: +row.querySelector('input').value, out: row.querySelector('output')?.textContent } : null; })()`);
   const vr = await volRow();
-  check('Einstellungen > Trailer: Lautstaerke-Regler (5 bis 100 %), zeigt den gespeicherten Wert (hier gesetzt: 100 %)', !!vr && vr.v === 100 && vr.out === '100%', JSON.stringify(vr));
+  check('Einstellungen > Trailer: Lautstaerke-Regler (5 bis 100 %), zeigt den gespeicherten Wert (hier gesetzt: 100 %)', !!vr && vr.v === 100 && /^100\s%$/.test(vr.out), JSON.stringify(vr));
 
   // ---------- 4d. Trailer im Vordergrund (Stil "Logo unten mittig"): Angaben, Tags und Knoepfe im Kopf blenden aus, der Titel bzw. das Logo sinkt kleiner werdend
   // mittig an die Stelle der Knoepfe. Seit 1.2.47 (Apple Build 112) ohne Poster und ohne gleitenden Block; seit 1.2.57 (Plan-Apple-B115 Q2) stehen Angabenzeile und

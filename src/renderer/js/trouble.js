@@ -2,7 +2,9 @@
 // aus `pageError` an pageStatus (ui.js), der Titel und Symbol danach setzt; der technische Grund steht im Verbindungsprotokoll (src/main/connection-log.js).
 // Windows zeigt wie der Mac immer "keine Antwort": ob das Netz fehlt, meldet das Fenster nicht verlaesslich (navigator.onLine sagt nur, ob ein Adapter
 // verbunden ist).
+import { h } from './dom.js';
 import { t } from './i18n.js';
+import { state, updateSettings } from './state.js';
 
 const Trouble = window.JCConnectionTrouble;
 const SITUATION = 'noAnswer';
@@ -32,13 +34,24 @@ export function connectionMessage(detail, page) {
   return t(Trouble.LOOK[SITUATION].text);
 }
 
-/** Titel und Symbol des Hinweises fuer die Lage ohne Verbindung (fuer Seerr nicht erreichbar, ohne Fehler dahinter). */
-export const troubleLook = () => ({ title: t(Trouble.LOOK[SITUATION].title), text: t(Trouble.LOOK[SITUATION].text), symbol: Trouble.LOOK[SITUATION].symbol });
-
 /** Titel und Symbol zu einem Satz, den eine Seite zeigt; null fuer jeden anderen Text. */
 export function lookOf(message) {
   const k = Trouble.fromMessage(message, t);
   return k ? { title: t(Trouble.LOOK[k].title), symbol: Trouble.LOOK[k].symbol, situation: k } : null;
+}
+
+/**
+ * Was unter einem Adressfeld steht, wenn das Verbinden scheiterte (Anmeldung, Seerr, Adressen eines Profils): die Meldung. Gilt nur das Zertifikat des
+ * Servers nicht, steht dabei, was das heisst, und "Trotzdem verbinden" erlaubt selbst erstellte Zertifikate (Einstellungen > Netzwerk) und versucht es noch
+ * einmal. Bis 1.2.126 liess sich das erst nach einer Anmeldung einschalten: ein Server nur mit eigenem Zertifikat war so nie zu erreichen.
+ */
+export function connectProblem(e, message, retry) {
+  if (e.code !== 'CERTIFICATE' || state.platform !== 'desktop' || state.settings?.player?.allowSelfSigned) return [message];
+  const anyway = async () => {
+    await updateSettings({ player: { allowSelfSigned: true } });
+    retry();
+  };
+  return [h('span', null, t('trouble.certificate')), h('button', { class: 'btn glass', type: 'button', 'data-action': 'trust', onclick: anyway }, h('span', null, t('trouble.connectAnyway')))];
 }
 
 /**

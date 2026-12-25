@@ -46,9 +46,8 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   assert.equal(m.prop('track-list').filter((x) => x.type === 'audio').length, 2);
   assert.equal(m.prop('track-list').find((x) => x.type === 'audio' && x.id === 2).selected, true);
 
-  await m.attachExternalSubs(9);
-  const subs = (await waitProp(m, 'track-list', (v) => v?.some((x) => x.external))).filter((x) => x.type === 'sub');
-  assert.ok(subs.find((x) => x.external)?.selected, 'externer Untertitel wurde gewaehlt');
+  await m.attachExternalSubs(() => 9);
+  await waitProp(m, 'track-list', (v) => v?.some((x) => x.external && x.selected)); // der externe Untertitel wurde gewaehlt
 
   await m.command('seek', 117, 'absolute');
   await waitProp(m, 'time-pos', (v) => v >= 117);
@@ -70,7 +69,43 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   assert.equal(m.exited, true);
 });
 
+test('mpv-Controller: ein langsamer Untertitel haelt die Bedienung nicht auf, der gewaehlte kommt zuerst, eine neue Datei bekommt keinen', async (t) => {
+  const m = make({ FAKE_SUB_MS: '500' });
+  await m.start();
+  t.after(() => m.quit());
+  const sub = (index) => ({ index, url: `http://x/${index}.srt`, title: `S${index}`, lang: 'ger' });
+  await m.load({ url: 'http://x/a', externalSubs: [sub(7), sub(8), sub(9)] });
+  await once(m, 'file-loaded');
+  let choice = 9;
+  const attached = m.attachExternalSubs(() => choice);
+  const since = Date.now();
+  await m.setProperty('pause', true);
+  const ms = Date.now() - since;
+  assert.ok(ms < 300, `die Pause wirkt sofort (${ms} ms)`);
+  const external = (await waitProp(m, 'track-list', (v) => v?.some((x) => x.external && x.selected))).filter((x) => x.external);
+  assert.deepEqual(external.map((x) => x['external-filename']), ['http://x/9.srt']);
+
+  await m.load({ url: 'http://x/b', externalSubs: [sub(9)] });
+  await once(m, 'file-loaded');
+  await attached;
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(m.prop('track-list').some((x) => x.external), false, 'Untertitel der vorigen Datei');
+
+  // Waehrend er laedt, waehlt der Nutzer "Aus": dabei bleibt es
+  const late = m.attachExternalSubs(() => choice);
+  choice = -1;
+  await late;
+  const added = (await waitProp(m, 'track-list', (v) => v?.some((x) => x.external))).find((x) => x.external);
+  assert.equal(added.selected, false);
+});
+
+test('mpv-Controller: ein Programm, das sich nicht starten laesst, ist ein Fehler des Starts und kein Absturz', async () => {
+  const m = new MpvPlayer({ exe: path.join(__dirname, 'gibt-es-nicht.exe'), args: [], pipe: `\\\\.\\pipe\\jc-none-${process.pid}-0`, connectTimeoutMs: 3000 });
+  await assert.rejects(() => m.start(), /lässt sich nicht starten: .*ENOENT/);
+  await m.quit();
+});
+
 test('mpv-Controller: Fehler wenn der Prozess sofort endet', async () => {
   const m = new MpvPlayer({ exe: process.execPath, spawnPrefix: ['-e', 'process.exit(3)'], args: [], pipe: `\\\\.\\pipe\\jc-none-${process.pid}`, connectTimeoutMs: 3000 });
-  await assert.rejects(() => m.start(), /beendet|nicht erreichbar/);
+  await assert.rejects(() => m.start(), /sofort beendet|antwortet nicht/);
 });

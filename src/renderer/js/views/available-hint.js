@@ -11,7 +11,7 @@
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
-import { imgUrl, logoOf, mapImage, posterOf } from '../api.js';
+import { imgUrl, logoOf, posterOf, tmdbImage } from '../api.js';
 import { notices, arrivedHandled, applyNotices } from '../notices.js';
 import { findInLibrary, openSeerrTitle } from '../seerr-open.js';
 import { afterSplash, splashActive } from '../splash.js';
@@ -19,12 +19,11 @@ import { afterSplash, splashActive } from '../splash.js';
 const N = window.JCNotifications;
 const Match = window.JCLibraryMatch;
 const Handoff = window.JCHandoff;
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
 /** Apple `HintStackLayout`: so weit schaut zugeklappt jede Kante unter der Karte davor hervor, so weit stehen die Karten aufgeklappt auseinander. */
-export const STEP = 8;
-export const GAP = 8;
+const STEP = 8;
+const GAP = 8;
 /** Je Stufe des zugeklappten Stapels so viel kleiner (hoechstens zwei Stufen), von der Unterkante aus. */
-export const SHRINK = 0.06;
+const SHRINK = 0.06;
 const root = document.documentElement;
 const playing = () => root.classList.contains('playing') || root.classList.contains('is-starting');
 const keyOf = (note) => `${note.mediaType}-${note.tmdbId}`;
@@ -34,7 +33,7 @@ const keyOf = (note) => `${note.mediaType}-${note.tmdbId}`;
  * einem Titel). Liefert je Karte Abstand von oben und Massstab, den Abstand der Knopfzeile und die Hoehe des Ganzen. Zugeklappt schaut jede Kante genau STEP
  * unter der Karte davor hervor, auch wenn sie hoeher ist als die oberste (ihre Unterkante zaehlt); die Knopfzeile liegt dann hinter der obersten Karte.
  */
-export function stackLayout(heights, button, open) {
+function stackLayout(heights, button, open) {
   const first = heights[0] ?? 0;
   let above = 0;
   const cards = heights.map((height, i) => {
@@ -66,9 +65,7 @@ function artworkOf(item, note) {
   if (logo) out.push({ kind: 'logo', url: logo.url });
   const thumb = item ? Handoff.titleThumb(item) : null;
   if (thumb) out.push({ kind: 'thumb', url: imgUrl(thumb.itemId, 'Thumb', { w: 240, tag: thumb.tag }) });
-  const poster = item ? posterOf(item, 160) : null;
-  if (poster) out.push({ kind: 'poster', url: poster.url });
-  if (TMDB_PATH.test(note.posterPath ?? '')) out.push({ kind: 'poster', url: mapImage(`jellycloud://tmdb/w185${note.posterPath}`) });
+  for (const poster of [item && posterOf(item, 160), tmdbImage('w185', note.posterPath)]) if (poster) out.push({ kind: 'poster', url: poster.url });
   return out;
 }
 

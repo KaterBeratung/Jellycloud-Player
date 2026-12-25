@@ -80,7 +80,7 @@ export function sessionTitleHint(btn, s) {
  * die App den Server; einen Titel, den das Konto nicht sehen darf (fremder Stream fuer einen Administrator), oeffnet sie nicht und sagt das. Ein Oeffnen zur
  * Zeit; wer bis zur Antwort anderswo ist oder hier etwas abspielt, bleibt, wo er ist.
  */
-export async function openSessionTitle(s) {
+async function openSessionTitle(s) {
   const id = Handoff.titleId(s);
   if (!id || playing()) return;
   const mine = ++opening;
@@ -188,7 +188,7 @@ export function handoffOffer(page) {
     r.toggle.title = r.toggle.getAttribute('aria-label');
     r.toggle.classList.toggle('busy', busy);
     r.toggle.setAttribute('aria-disabled', String(busy || takingOver));
-    r.here.disabled = takingOver;
+    r.here.setAttribute('aria-disabled', String(takingOver));
     paintTime(r);
     return r.el;
   }
@@ -231,7 +231,7 @@ export function handoffOffer(page) {
         h('span', { class: 'handoff-text' }, h('span', { class: 'handoff-title' }, head), h('span', { class: 'handoff-detail', title }, title)),
         h('span', { class: 'handoff-chevron', 'aria-hidden': 'true' }, takingOver ? h('span', { class: 'spinner' }) : icon('chevron-up', 18))
       );
-      bar.disabled = takingOver;
+      bar.setAttribute('aria-disabled', String(takingOver)); // nicht gesperrt: ein gesperrter Knopf verloere den Fokus
       bar.setAttribute('aria-label', `${head}: ${title}. ${t(open ? 'handoff.collapse' : 'handoff.expand')}`);
       bar.setAttribute('aria-busy', String(takingOver));
     }

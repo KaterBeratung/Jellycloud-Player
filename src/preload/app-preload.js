@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('jc', {
   setSettings: (patch) => call('settings:set', patch),
   detectMpv: () => call('mpv:detect'),
   audioDevices: () => call('mpv:audio-devices'),
-  audioOutput: () => call('audio:output'),
+  audioOutput: (o) => call('audio:output', o),
   streamingLimits: (force) => call('server:limits', force),
   seerrConnect: (p) => call('seerr:connect', p),
   seerrConnectQuick: (p) => call('seerr:connectQuick', p),

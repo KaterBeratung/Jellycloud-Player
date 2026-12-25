@@ -70,13 +70,13 @@ module.exports = async (ctx) => {
   await ctx.run(`location.hash = '#/settings/discord'`);
   check('Der Bereich "Discord" steht in der Seitenleiste und oeffnet sich', await waitFor(`!!document.querySelector('.snav[href="#/settings/discord"].on') && !!document.querySelector('.dc-id')`));
   check('Anfangs ist alles aus: Schalter aus, kein Eintrag, Status "Aus."', (await waitFor(`document.querySelector('.dc-status')?.textContent === 'Aus.'`)) && (await ctx.run(`document.querySelector('.switch').getAttribute('aria-checked')`)) === 'false' && (await ctx.run(`document.querySelector('.dc-id').value`)) === '');
-  check('Anleitung mit vier Schritten und Knopf zum Entwicklerportal', (await ctx.run(`document.querySelectorAll('.dc-steps li').length`)) === 4 && (await ctx.run(`[...document.querySelectorAll('.btn-row .btn')].some((b) => /Entwicklerportal/.test(b.textContent))`)));
+  check('Anleitung mit vier Schritten und Knopf zum Entwicklerportal', (await ctx.run(`document.querySelectorAll('.dc-steps li').length`)) === 4 && (await ctx.run(`[...document.querySelectorAll('.settings-panel .link-row')].some((b) => /Entwicklerportal/.test(b.textContent))`)));
   await ctx.run(`(() => { const i = document.querySelector('.dc-id'); i.value = '12ab34 5'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   check('Die Application-ID nimmt nur Ziffern an (Buchstaben und Leerzeichen fallen weg)', (await ctx.run(`document.querySelector('.dc-id').value`)) === '12345');
   await ctx.run(`document.querySelector('.switch').click()`);
   check('Eingeschaltet mit unvollstaendiger ID: Hinweis, eine gueltige ID einzutragen; es wird keine Verbindung aufgebaut', (await waitFor(`/Application-ID ein/.test(document.querySelector('.dc-status')?.textContent ?? '')`, 4000)) && fake.connections === 0, String(await statusLine()));
 
-  const testBtn = `[...document.querySelectorAll('.btn-row .btn')].find((b) => /testen/.test(b.textContent))`;
+  const testBtn = `[...document.querySelectorAll('.settings-panel .btn')].find((b) => /testen/.test(b.textContent))`;
   const typeId = (id) => ctx.run(`(() => { const i = document.querySelector('.dc-id'); i.value = ${JSON.stringify(id)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await typeId('999999999999999999');
   await ctx.run(`${testBtn}.click()`);
@@ -171,7 +171,7 @@ module.exports = async (ctx) => {
   await ctx.wait(400);
   await ctx.run(`location.hash = '#/settings/discord'`);
   check('Eingebaute Anwendung: das ID-Feld ist nur "optional" und leer, die Anleitung steht unter "Eigene Anwendung"', await waitFor(`!!document.querySelector('.dc-id') && document.querySelector('.dc-id').placeholder === 'Eingebaute Anwendung' && [...document.querySelectorAll('.group-title')].some((g) => /Eigene Anwendung/.test(g.textContent)) && /optional/.test(document.body.innerText)`), await ctx.run(`document.querySelector('.dc-id')?.placeholder`));
-  check('...im Bereich "Verbindung" gibt es nur noch Schalter, Test und Status (kein Entwicklerportal, keine ID)', await ctx.run(`(() => { const g = document.querySelector('.settings-group'); return !g.querySelector('.dc-id') && ![...g.querySelectorAll('.btn')].some((b) => /Entwicklerportal/.test(b.textContent)) && [...g.querySelectorAll('.btn')].some((b) => /testen/.test(b.textContent)); })()`));
+  check('...im Bereich "Verbindung" gibt es nur noch Schalter, Test und Status (kein Entwicklerportal, keine ID)', await ctx.run(`(() => { const g = document.querySelector('.settings-group'); return !g.querySelector('.dc-id') && !g.querySelector('.link-row') && [...g.querySelectorAll('.btn')].some((b) => /testen/.test(b.textContent)); })()`));
   await ctx.wait(900); // die Seite ist gezeichnet, bevor aufgenommen wird
   await ctx.capture(path.join(out, 'DC-eingebaut.png'));
   const hs2 = fake.handshakes.length;

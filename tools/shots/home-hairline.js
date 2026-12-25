@@ -67,6 +67,8 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await ctx.run(`location.hash = '#/home'`);
   await waitFor(`!!document.querySelector('.hero-slide.active')`, 10000);
+  // "Seerr verbinden" steht unten rechts genau im Messbereich: ihre Schrift gaelte als Linie
+  if (await waitFor(`!!document.querySelector('.seerr-tip-close')`, 5000)) await ctx.run(`document.querySelector('.seerr-tip-close').click()`);
   await ctx.wait(2000);
   const skipHome = only === 'detail' || only === 'scan';
   for (let i = 0; i < (skipHome ? 0 : 3); i++) {

@@ -111,12 +111,12 @@ test('echtes mpv: Controller spielt einen echten Videostrom (lavfi) ab', opts, a
   assert.equal(m.exited, true);
 });
 
-test('echtes mpv: Audio-Ausgabegeraete werden gelistet', opts, () => {
+test('echtes mpv: Audio-Ausgabegeraete werden gelistet', opts, async () => {
   const { listAudioDevices } = require('../src/main/mpv-args');
-  const list = listAudioDevices(EXE);
-  assert.ok(list.length >= 1, 'mindestens "auto"');
-  assert.ok(list.some((d) => d.id === 'auto'), JSON.stringify(list.slice(0, 3)));
-  assert.ok(list.every((d) => typeof d.id === 'string' && typeof d.name === 'string'));
+  const list = await listAudioDevices(EXE);
+  assert.equal(list[0].id, 'auto', JSON.stringify(list.slice(0, 3)));
+  assert.ok(list.every((d) => d.name && (d.id === 'auto' || d.id.startsWith('wasapi/'))), JSON.stringify(list));
+  await assert.rejects(() => listAudioDevices(`${EXE}.fehlt`), 'ohne mpv eine Fehlermeldung statt einer leeren Liste');
 });
 
 const SAMPLE = path.join(__dirname, '..', 'tools', 'sample', 'test.mkv');
@@ -148,6 +148,47 @@ const startReal = async (t, over, extra = []) => {
   return m;
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('echtes mpv: nach dem Ende eines Titels laeuft der naechste los, die Pause des Nutzers aber bleibt', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' });
+  const film = (sec) => `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`;
+  const load = async (o) => {
+    const loaded = new Promise((ok) => m.once('file-loaded', ok));
+    await m.load(o);
+    await loaded;
+    await wait(500);
+  };
+  await load({ url: film(1) });
+  for (let i = 0; i < 100 && !m.prop('eof-reached'); i++) await wait(50);
+  assert.equal(m.prop('eof-reached'), true, 'der Titel ist zu Ende');
+  await load({ url: film(30) });
+  assert.equal(await m.getProperty('pause'), false);
+  assert.ok((await m.getProperty('time-pos')) > 0.2, 'der naechste laeuft');
+  await m.setProperty('pause', true);
+  await load({ url: film(30), start: 5 }); // andere Tonspur, andere Qualitaet: neu geladen
+  assert.equal(await m.getProperty('pause'), true);
+});
+
+test('echtes mpv: ein langsamer Untertitel haelt die Pause nicht auf und gilt, sobald er da ist', opts, async (t) => {
+  const server = http.createServer((q, res) => setTimeout(() => res.setHeader('content-type', 'text/plain').end('1\n00:00:00,000 --> 00:00:05,000\nHallo\n'), 1200));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const loaded = new Promise((ok) => m.once('file-loaded', ok));
+  const url = `http://127.0.0.1:${server.address().port}/7.srt`;
+  await m.load({ url: 'av://lavfi:testsrc2=size=320x180:rate=24:duration=60', externalSubs: [{ index: 7, url, title: 'Deutsch', lang: 'ger' }] });
+  await loaded;
+  const attached = m.attachExternalSubs(() => 7);
+  const since = Date.now();
+  await m.setProperty('pause', true);
+  assert.ok(Date.now() - since < 600, `die Pause wirkt sofort (${Date.now() - since} ms)`);
+  await attached;
+  const track = (await m.getProperty('track-list')).find((x) => x.type === 'sub');
+  assert.deepEqual([track.external, track['external-filename'], track.selected], [true, url, true]);
+});
 
 test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch wenn der Umwandler am zweiten noch arbeitet', opts, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));

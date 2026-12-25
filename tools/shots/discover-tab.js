@@ -95,6 +95,7 @@ module.exports = async (ctx) => {
   await go('#/movies', `document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
   check('Der Reiter oeffnet mit der Bibliothek, nicht mit "Entdecken"', !(await ctx.run(`!!document.querySelector('.discover-embedded')`)) && (await ctx.run(`document.querySelector('.library .lib-title h1').textContent`)) === 'Filme');
   SEERR.discoverLog = [];
+  SEERR.discoverLog = []; // die Reihen der Startseite fragen dieselben Listen ab
   await openSwitch();
   await pick('Entdecken');
   await waitFor(`document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)').length >= 8`, 9000);

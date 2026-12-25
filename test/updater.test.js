@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { Updater, UpdateError, normalizeSource, cleanSource, parseManifest, compareVersions, parseVersion } = require('../src/main/updater');
+const { Updater, UpdateError, normalizeSource, parseManifest, compareVersions, parseVersion } = require('../src/main/updater');
+const AppLanguage = require('../src/shared/app-language');
 const tempDir = require('./temp-dir');
 
 const sha = (buf) => crypto.createHash('sha512').update(buf).digest('hex');
@@ -80,7 +81,6 @@ test('Versionen: lesen und vergleichen', () => {
 test('Quelle: https-Adressen, Ordner und abgelehnte Eingaben', () => {
   assert.equal(normalizeSource(''), null);
   assert.equal(normalizeSource('   '), null);
-  assert.equal(cleanSource(''), '');
   assert.equal(normalizeSource('https://example.com/updates').base, 'https://example.com/updates/', 'Schrägstrich wird ergänzt');
   assert.equal(normalizeSource('https://example.com/updates/latest.json').base, 'https://example.com/updates/', 'latest.json wird abgeschnitten');
   assert.equal(normalizeSource('https://example.com/u/?x=1#frag').base, 'https://example.com/u/', 'Abfrage und Anker entfallen');
@@ -94,7 +94,7 @@ test('Quelle: https-Adressen, Ordner und abgelehnte Eingaben', () => {
   assert.throws(() => normalizeSource('updates\\neu'), /vollständigen Pfad/, 'relative Pfade sind mehrdeutig');
   assert.throws(() => normalizeSource('irgendwas'), UpdateError);
   if (WIN) {
-    assert.deepEqual(normalizeSource('C:\\Updates\\Jellycloud'), { kind: 'dir', dir: 'C:\\Updates\\Jellycloud', display: 'C:\\Updates\\Jellycloud' });
+    assert.deepEqual(normalizeSource('C:\\Updates\\Jellycloud'), { kind: 'dir', dir: 'C:\\Updates\\Jellycloud' });
     assert.equal(normalizeSource('C:\\Updates\\latest.json').dir, 'C:\\Updates', 'auch hier: latest.json meint den Ordner');
     assert.equal(normalizeSource('\\\\nas\\freigabe\\updates').kind, 'dir', 'Netzwerkfreigabe');
   }
@@ -499,20 +499,33 @@ test('Automatische Prüfung lässt ein heruntergeladenes Update in Ruhe', async 
   }
 });
 
-test('Quelle gewechselt: bisheriges Ergebnis verfällt', async () => {
+test('Automatische Prüfung ohne Netz: kein Hinweis, ein gefundenes Update bleibt stehen', async () => {
   const root = tmp();
   publish(root, '0.0.27');
   const srv = await serve(root);
+  const { u } = make({ source: srv.url });
+  await u.check({ manual: false });
+  assert.equal(u.state.status, 'available');
+  await srv.close();
+  const states = [];
+  u.on('state', (s) => states.push(s.status));
+  assert.equal((await u.check({ manual: false })).status, 'available');
+  assert.equal(u.failed, true, 'der Zeitplan weiß, dass er es bald wieder versuchen muss');
+  assert.deepEqual(states, [], 'die Oberfläche erfährt nichts davon');
+  const s = await u.check({ manual: true });
+  assert.equal(s.status, 'error', 'wer selbst sucht, erfährt den Grund');
+  assert.match(s.error, /nicht erreichbar/);
+});
+
+test('Meldungen folgen der Sprache der App', async () => {
+  const { u } = make({ source: '' });
+  AppLanguage.set('en');
   try {
-    const { u } = make({ source: srv.url });
-    await u.check({ manual: true });
-    assert.equal(u.state.status, 'available');
-    u.sourceChanged();
-    assert.equal(u.state.status, 'idle');
-    assert.equal(u.state.checkedAt, 0);
-    await assert.rejects(() => u.download(), /kein Update/);
+    assert.equal((await u.check({ manual: true })).error, 'No update source is set yet');
+    assert.throws(() => normalizeSource('http://example.com/updates'), /only downloaded over https/);
+    assert.throws(() => parseManifest('kein json'), /not valid JSON/);
   } finally {
-    await srv.close();
+    AppLanguage.set('de');
   }
 });
 
@@ -574,11 +587,42 @@ test('Zeitplan: prüft nur, wenn es eingeschaltet ist', async () => {
     on = true;
     await sleep(200);
     u.stop();
+    await sleep(100); // eine Prüfung, die gerade lief, geht noch zu Ende
     assert.equal(u.state.status, 'available');
     assert.ok(srv.hits.length >= 1);
     const n = srv.hits.length;
     await sleep(150);
     assert.equal(srv.hits.length, n, 'nach stop() kommt nichts mehr');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Zeitplan: misslingt eine Prüfung (Netz fehlt noch nach dem Einschalten), folgt die nächste bald', async () => {
+  let online = false;
+  let tries = 0;
+  const root = tmp();
+  publish(root, '0.0.27');
+  const srv = await serve(root);
+  try {
+    const { u } = make({
+      source: srv.url,
+      fetch: (...a) => {
+        tries++;
+        return online ? fetch(...a) : Promise.reject(new TypeError('fetch failed'));
+      }
+    });
+    u.schedule({ enabled: () => true, firstMs: 10, everyMs: 60000, retryMs: 40 });
+    await sleep(120);
+    assert.ok(tries >= 2, `${tries} Versuche`);
+    assert.equal(u.state.status, 'idle', 'ohne Netz kein Hinweis');
+    online = true;
+    await sleep(150);
+    assert.equal(u.state.status, 'available');
+    const n = tries;
+    await sleep(120);
+    assert.equal(tries, n, 'nach einer gelungenen Prüfung gilt wieder der lange Abstand');
+    u.stop();
   } finally {
     await srv.close();
   }
@@ -606,7 +650,6 @@ test('GitHub: Seiten des Repos werden zu den Release-Dateien (neuestes Release o
   assert.equal(normalizeSource('https://github.com/orgs/foo/').base, 'https://github.com/orgs/foo/', 'keine Repo-Seite: unveraendert');
   assert.equal(normalizeSource('https://github.com/KaterBeratung/Jellycloud-Player/blob/main/x/').base, 'https://github.com/KaterBeratung/Jellycloud-Player/blob/main/x/', 'andere Seiten bleiben');
   assert.equal(normalizeSource('https://example.com/KaterBeratung/Jellycloud-Player').base, 'https://example.com/KaterBeratung/Jellycloud-Player/', 'nur bei github.com');
-  assert.equal(cleanSource('github:a/b'), 'https://github.com/a/b/releases/latest/download/', 'das Feld zeigt danach die richtige Adresse');
   assert.throws(() => normalizeSource('github:nurname'), UpdateError);
 });
 

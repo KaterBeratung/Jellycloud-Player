@@ -154,11 +154,11 @@ module.exports = async (ctx) => {
   const reset = ctx.config.settings.glow;
   check('Zuruecksetzen: wieder Standard (an, Lila zu Blau, 100 %, keine Bereiche)', reset.enabled === true && reset.firstHex === '#5e3abe' && reset.intensity === 100 && Object.keys(reset.areas).length === 0, JSON.stringify(reset));
   // aus
-  await ctx.run(`${settingRow('Ambient Glow')}.querySelector('button.switch').click()`);
+  await ctx.run(`${settingRow('Lichtschein anzeigen')}.querySelector('button.switch').click()`);
   await ctx.wait(500);
   const allOff = await layer();
   check('Ambient Glow aus: kein Schein, die Seitenfarbe bleibt', !allOff.top && !allOff.bottom);
-  await ctx.run(`${settingRow('Ambient Glow')}.querySelector('button.switch').click()`);
+  await ctx.run(`${settingRow('Lichtschein anzeigen')}.querySelector('button.switch').click()`);
   await ctx.wait(500);
 
   const pass = results.filter(Boolean).length;

@@ -167,7 +167,7 @@ module.exports = async (ctx) => {
   // 6) Quelltext: Abbau und Neustart sind weg, Anhalten bei Sichtbarkeit und bei der Uebergabe, Fortsetzen nur bei Sichtbarkeit
   const code = fs.readFileSync(path.join(root, 'src', 'renderer', 'js', 'trailer.js'), 'utf8');
   check('Quelltext: kein sofortiger Abbau des Players (suspend, quiet, Parameter start); der Abbau nach langer Ruhe steht in trailer-release.js',!/suspend|\bquiet\b|params\.start|lastTime/.test(code));
-  check('Quelltext: "playVideo" nur einmal (bei Sichtbarkeit), "pauseVideo" zweimal (Sichtbarkeit und Uebergabe)', (code.match(/post\(\s*'playVideo'/g) || []).length === 1 && (code.match(/post\(\s*'pauseVideo'/g) || []).length === 2);
+  check('Quelltext: "playVideo" nur einmal (bei Sichtbarkeit), "pauseVideo" dreimal (Sichtbarkeit, Uebergabe und waehrend des Ladens verdeckt)', (code.match(/post\(\s*'playVideo'/g) || []).length === 1 && (code.match(/post\(\s*'pauseVideo'/g) || []).length === 3);
 
   console.log(`Ergebnis: ${pass} PASS, ${fail} FAIL`);
   server.close();

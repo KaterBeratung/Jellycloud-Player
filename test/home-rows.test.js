@@ -44,6 +44,12 @@ test('defaultOrder wie in der Apple-App (Build 94): Weiterschauen und Als Naechs
   assert.equal(new Set(HR.defaultOrder(['a', 'b'])).size, 15, 'keine Reihe doppelt');
 });
 
+test('rowLibraries: Filme, Serien und gemischte Bibliotheken (auch ohne Art) haben eine Reihe "Neu in ...", Kollektionen und Heimvideos nicht', () => {
+  const views = ['movies', 'tvshows', 'mixed', undefined, null, '', 'boxsets', 'homevideos', 'musicvideos', 'music'].map((CollectionType, i) => ({ Id: `l${i}`, CollectionType }));
+  assert.deepEqual(HR.rowLibraries(views).map((v) => v.Id), ['l0', 'l1', 'l2', 'l3', 'l4', 'l5']);
+  assert.deepEqual(HR.rowLibraries(null), []);
+});
+
 test('arrangeRows: eigene Reihenfolge zuerst; eine Reihe, die darin fehlt, steht hinter ihrem Vorgaenger der Standardfolge; Ausgeblendetes fehlt', () => {
   const present = HR.defaultOrder(['a', 'b']);
   assert.deepEqual(HR.arrangeRows(present, [], []), present, 'ohne Wuensche bleibt es die Standardreihenfolge');

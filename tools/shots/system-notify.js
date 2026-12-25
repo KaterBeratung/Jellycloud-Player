@@ -76,7 +76,7 @@ module.exports = async (ctx) => {
   const labels = () => ctx.run(`[...document.querySelectorAll('.settings-panel .setting-label')].map((l) => l.textContent)`);
   const systemToggle = `[...document.querySelectorAll('.settings-panel .setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Mitteilungen des Systems')?.querySelector('.setting-control button, .setting-control input, .setting-control [role=switch]')`;
   const toggleOn = (sel) => ctx.run(`(() => { const t = ${sel}; return !!t && (t.getAttribute('aria-checked') === 'true' || t.checked === true || t.classList.contains('on')); })()`);
-  const panelText = () => ctx.run(`document.querySelector('.settings-panel')?.textContent ?? ''`);
+  const panelText = () => ctx.run(`document.querySelector('.settings-panel')?.innerText ?? ''`);
 
   await ctx.run(`window.jc.login({url:'${BASE}', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(2500);
@@ -105,7 +105,7 @@ module.exports = async (ctx) => {
   // ---------- Einschalten ----------
   await ctx.run(`${systemToggle}.click()`);
   check('Eingeschaltet: der Wunsch ist gemerkt, der Schalter steht auf Ein', await waitFor(`window.jc.notifications().then((d) => d.preferences.system === true)`, 3000) && (await waitFor(`(() => { const t = ${systemToggle}; return !!t && (t.getAttribute('aria-checked') === 'true' || t.checked === true || t.classList.contains('on')); })()`, 3000)));
-  check('...darunter "Windows-Einstellungen öffnen" (Windows sagt nicht, ob es sie zeigt)', await waitFor(`/Windows-Einstellungen öffnen/.test(document.querySelector('.settings-panel')?.textContent ?? '')`, 3000));
+  check('...darunter "Windows-Einstellungen öffnen" (Windows sagt nicht, ob es sie zeigt)', await waitFor(`/Windows-Einstellungen öffnen/.test(document.querySelector('.settings-panel')?.innerText ?? '')`, 3000));
   await ctx.wait(400);
   await ctx.capture(path.join(out, 'SN-01-einstellungen.png'));
   check('Einschalten zeigt nichts nach (die Mitteilung von vorhin bleibt in der App)', made.length === 0);
@@ -217,7 +217,7 @@ module.exports = async (ctx) => {
   await waitFor(`!!(${systemToggle})`, 4000);
   check('Noch nicht gefragt: Schalter aus, kein Weg in die Einstellungen; gefragt wird nicht beim Oeffnen', !(await toggleOn(systemToggle)) && !/Windows-Einstellungen öffnen/.test(await panelText()) && asked === 0);
   await ctx.run(`${systemToggle}.click()`);
-  const deniedShown = await waitFor(`/in den Systemeinstellungen ausgeschaltet/.test(document.querySelector('.settings-panel')?.textContent ?? '') && /Windows-Einstellungen öffnen/.test(document.querySelector('.settings-panel')?.textContent ?? '')`, 4000);
+  const deniedShown = await waitFor(`/in den Systemeinstellungen ausgeschaltet/.test(document.querySelector('.settings-panel')?.innerText ?? '') && /Windows-Einstellungen öffnen/.test(document.querySelector('.settings-panel')?.innerText ?? '')`, 4000);
   check('Einschalten fragt einmal; abgelehnt: Schalter wieder aus, Hinweis und Weg in die Einstellungen; der Wunsch bleibt gemerkt', asked === 1 && deniedShown && !(await toggleOn(systemToggle)) && (await ctx.run(`window.jc.notifications().then((d) => d.preferences.system)`)) === true, `gefragt ${asked}`);
   await ctx.wait(500); // sonst zeigt die Aufnahme noch das Bild vor dem Klick
   await ctx.capture(path.join(out, 'SN-03-verweigert.png'));
@@ -226,7 +226,7 @@ module.exports = async (ctx) => {
   check('Verweigert und noch einmal eingeschaltet: keine zweite Frage, der Schalter springt zurueck', asked === 1 && !(await toggleOn(systemToggle)));
   perm = 'granted'; // in den Einstellungen des Systems erlaubt, zurueck in die App
   await ctx.run(`window.dispatchEvent(new Event('focus'))`);
-  check('Erlaubnis nachtraeglich gegeben: ohne weiteren Schritt wieder ein, Hinweis weg', await waitFor(`(() => { const t = ${systemToggle}; return !!t && t.getAttribute('aria-checked') === 'true' && !/in den Systemeinstellungen ausgeschaltet/.test(document.querySelector('.settings-panel')?.textContent ?? ''); })()`, 4000) && asked === 1);
+  check('Erlaubnis nachtraeglich gegeben: ohne weiteren Schritt wieder ein, Hinweis weg', await waitFor(`(() => { const t = ${systemToggle}; return !!t && t.getAttribute('aria-checked') === 'true' && !/in den Systemeinstellungen ausgeschaltet/.test(document.querySelector('.settings-panel')?.innerText ?? ''); })()`, 4000) && asked === 1);
   ctx.notifier.status = realStatus;
   ctx.notifier.request = realRequest;
   const mainToggle = `[...document.querySelectorAll('.settings-panel .setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Mitteilungen').querySelector('.setting-control button, .setting-control input, .setting-control [role=switch]')`;

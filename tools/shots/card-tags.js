@@ -114,8 +114,10 @@ module.exports = async (ctx) => {
   const swap = await ctx.run(`import('./js/views/request-card.js').then((m) => {
     const r = { id: 7001, mediaType: 'movie', title: 'Neu', year: 2026, status: 0, posterPath: null };
     const el = m.requestCard(r, 0), tags = () => [...el.querySelectorAll('.tag')].map((x) => x.textContent).join();
+    document.querySelector('.requests').append(el);
     const steps = [tags()];
-    for (const s of [2, 5, 7]) { m.setCardStatus(r, s); steps.push(tags()); }
+    for (const s of [2, 5, 7]) { m.showStatuses([{ mediaType: 'movie', id: 7001, status: s }]); steps.push(tags()); }
+    el.remove();
     return steps;
   })`);
   check('Stand wechselt: immer genau ein Tag, ohne Stand keines', JSON.stringify(swap) === JSON.stringify(['', 'Angefragt', 'Verfügbar', '']), JSON.stringify(swap));

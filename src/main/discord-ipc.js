@@ -3,6 +3,7 @@
 const net = require('node:net');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
+const { text } = require('../shared/app-language');
 
 /**
  * Minimaler Client fuer die lokale Schnittstelle des Discord-Programms (IPC, "Rich Presence"): Discord legt unter Windows benannte Pipes
@@ -23,6 +24,7 @@ const PIPE_COUNT = 10;
  *   closed      Verbindung beendet (Discord geschlossen oder neu gestartet)
  *   timeout     keine Antwort
  *   protocol    unerwartete Daten
+ * Der Text steht in den Einstellungen (Discord > Verbindung), wenn es fuer die Art keinen eigenen Hinweis gibt.
  */
 class DiscordError extends Error {
   constructor(message, { kind = 'error', code = 0 } = {}) {
@@ -32,6 +34,10 @@ class DiscordError extends Error {
     this.code = code;
   }
 }
+
+const noAnswer = () => text('Discord antwortet nicht', 'Discord is not responding');
+const ended = () => text('Die Verbindung zu Discord ist beendet', 'The connection to Discord has ended');
+const refused = () => text('Discord lehnt die Anzeige ab', 'Discord refuses the activity');
 
 /**
  * Meldet Discord eine unbekannte Application-ID? Beim Verbinden kommt das als CLOSE mit Code 4000 und "Invalid Client ID"; als Fehlerantwort (ERROR) heisst der Code 4006 bzw. 4007.
@@ -69,13 +75,13 @@ class FrameParser {
     while (this.buf.length >= 8) {
       const op = this.buf.readUInt32LE(0);
       const len = this.buf.readUInt32LE(4);
-      if (len > MAX_PAYLOAD) throw new DiscordError('Unerwartet grosses Paket von Discord', { kind: 'protocol' });
+      if (len > MAX_PAYLOAD) throw new DiscordError(text('Unerwartet großes Paket von Discord', 'Unexpectedly large packet from Discord'), { kind: 'protocol' });
       if (this.buf.length < 8 + len) break;
-      const text = this.buf.subarray(8, 8 + len).toString('utf8');
+      const body = this.buf.subarray(8, 8 + len).toString('utf8');
       this.buf = this.buf.subarray(8 + len);
       let data = null;
       try {
-        data = JSON.parse(text);
+        data = JSON.parse(body);
       } catch {
         /* kein JSON: data bleibt null */
       }
@@ -128,7 +134,7 @@ class DiscordIpc extends EventEmitter {
         if (e.kind === 'bad-id' || e.kind === 'rejected') throw e;
       }
     }
-    throw new DiscordError('Discord ist nicht erreichbar. Laeuft die Discord-App auf diesem Rechner?', { kind: 'no-discord' });
+    throw new DiscordError(text('Discord ist nicht erreichbar. Läuft die Discord-App auf diesem Rechner?', 'Discord cannot be reached. Is the Discord app running on this computer?'), { kind: 'no-discord' });
   }
 
   _dial(path) {
@@ -143,7 +149,7 @@ class DiscordIpc extends EventEmitter {
       };
       const timer = setTimeout(() => {
         socket?.destroy();
-        done(reject, new DiscordError('Zeitueberschreitung beim Verbinden', { kind: 'timeout' }));
+        done(reject, new DiscordError(noAnswer(), { kind: 'timeout' }));
       }, this.dialTimeoutMs);
       try {
         socket = this.connectFn(path);
@@ -173,10 +179,10 @@ class DiscordIpc extends EventEmitter {
       }
       for (const f of frames) this._onFrame(f);
     });
-    socket.on('error', (e) => this._fail(new DiscordError(`Verbindung zu Discord gestoert: ${e.message}`, { kind: 'closed' })));
-    socket.on('close', () => this._fail(new DiscordError('Die Verbindung zu Discord wurde beendet', { kind: 'closed' })));
+    socket.on('error', (e) => this._fail(new DiscordError(`${ended()} (${e.message})`, { kind: 'closed' })));
+    socket.on('close', () => this._fail(new DiscordError(ended(), { kind: 'closed' })));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this._fail(new DiscordError('Discord antwortet nicht', { kind: 'timeout' })), this.timeoutMs);
+      const timer = setTimeout(() => this._fail(new DiscordError(noAnswer(), { kind: 'timeout' })), this.timeoutMs);
       this._handshake = { resolve, reject, timer };
       socket.write(encodeFrame(OP.HANDSHAKE, { v: 1, client_id: this.clientId }));
     });
@@ -190,7 +196,7 @@ class DiscordIpc extends EventEmitter {
     if (op === OP.PONG) return;
     if (op === OP.CLOSE) {
       const code = Number(data?.code) || 0;
-      const message = String(data?.message ?? 'Discord hat die Verbindung beendet');
+      const message = String(data?.message ?? ended());
       this._fail(new DiscordError(message, { kind: isBadId(code, message, { closeFrame: true }) ? 'bad-id' : 'closed', code }));
       return;
     }
@@ -207,7 +213,7 @@ class DiscordIpc extends EventEmitter {
         h.resolve(this.user);
       } else if (data.evt === 'ERROR') {
         const code = Number(data.data?.code) || 0;
-        const message = String(data.data?.message ?? 'Discord lehnt die Verbindung ab');
+        const message = String(data.data?.message ?? refused());
         this._fail(new DiscordError(message, { kind: isBadId(code, message) ? 'bad-id' : 'rejected', code }));
       }
       return;
@@ -219,7 +225,7 @@ class DiscordIpc extends EventEmitter {
     clearTimeout(p.timer);
     if (data.evt === 'ERROR') {
       const code = Number(data.data?.code) || 0;
-      const message = String(data.data?.message ?? 'Discord hat den Befehl abgelehnt');
+      const message = String(data.data?.message ?? refused());
       p.reject(new DiscordError(message, { kind: isBadId(code, message) ? 'bad-id' : 'rejected', code }));
     } else p.resolve(data.data ?? null);
   }
@@ -247,11 +253,11 @@ class DiscordIpc extends EventEmitter {
 
   _request(cmd, args) {
     return new Promise((resolve, reject) => {
-      if (!this.connected) return reject(new DiscordError('Nicht mit Discord verbunden', { kind: 'closed' }));
+      if (!this.connected) return reject(new DiscordError(ended(), { kind: 'closed' }));
       const nonce = crypto.randomUUID();
       const timer = setTimeout(() => {
         this.pending.delete(nonce);
-        reject(new DiscordError('Discord antwortet nicht', { kind: 'timeout' }));
+        reject(new DiscordError(noAnswer(), { kind: 'timeout' }));
       }, this.timeoutMs);
       this.pending.set(nonce, { resolve, reject, timer });
       try {
@@ -259,7 +265,7 @@ class DiscordIpc extends EventEmitter {
       } catch (e) {
         this.pending.delete(nonce);
         clearTimeout(timer);
-        reject(new DiscordError(`Senden an Discord fehlgeschlagen: ${e.message}`, { kind: 'closed' }));
+        reject(new DiscordError(`${ended()} (${e.message})`, { kind: 'closed' }));
       }
     });
   }
@@ -278,7 +284,7 @@ class DiscordIpc extends EventEmitter {
     this._closing = true;
     const s = this.socket;
     this.socket = null; // _fail soll die Pipe nicht sofort zerstoeren: das CLOSE-Paket muss noch hinaus
-    this._fail(new DiscordError('Verbindung beendet', { kind: 'closed' }));
+    this._fail(new DiscordError(ended(), { kind: 'closed' }));
     if (s && !s.destroyed) {
       try {
         s.end(encodeFrame(OP.CLOSE, {}));

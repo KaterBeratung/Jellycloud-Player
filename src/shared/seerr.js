@@ -1,10 +1,12 @@
 /* Gemeinsames Modul: laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCSeerr) in der Oberflaeche der Web-/Handy-Fassung (src/web).
    Keine eigenen Abhaengigkeiten ausser dem eingespeisten fetch. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./seerr-state'));
-  else root.JCSeerr = factory(root.JCSeerrState);
-})(typeof self !== 'undefined' ? self : this, function (SeerrState) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./seerr-state'), require('./app-language'), require('./http'));
+  else root.JCSeerr = factory(root.JCSeerrState, root.JCAppLanguage, root.JCHttp);
+})(typeof self !== 'undefined' ? self : this, function (SeerrState, AppLanguage, Http) {
   'use strict';
+
+  const say = AppLanguage.text;
 /**
  * Anbindung an Seerr (Jellyseerr / Overseerr): Titel suchen, die noch nicht in der Bibliothek sind, und anfragen.
  * Alles laeuft im Hauptprozess, Zugangsdaten verlassen ihn nie (wie beim Jellyfin-Token).
@@ -26,25 +28,30 @@ class SeerrError extends Error {
   }
 }
 
+/** Eine eingegebene Adresse ohne Leerraum; leer: ein Fehler. */
+function typedAddress(input) {
+  const s = String(input ?? '').trim();
+  if (!s) throw new SeerrError(say('Seerr-Adresse fehlt', 'Seerr address missing'));
+  return s;
+}
+
 /** Entfernt Pfadreste wie /api/v1 und schliessende Schraegstriche. */
 function normalizeSeerrUrl(input) {
-  let s = String(input ?? '').trim();
-  if (!s) throw new SeerrError('Seerr-Adresse fehlt');
+  let s = typedAddress(input);
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
-  let u;
+  let u = null;
   try {
     u = new URL(s);
   } catch {
-    throw new SeerrError('Ungültige Seerr-Adresse');
+    /* keine Adresse */
   }
-  if (!u.hostname) throw new SeerrError('Ungültige Seerr-Adresse');
+  if (!u?.hostname) throw new SeerrError(say('Ungültige Seerr-Adresse', 'Invalid Seerr address'));
   return `${u.origin}${u.pathname.replace(/\/api(\/v1)?\/?$/i, '').replace(/\/+$/, '')}`;
 }
 
 /** Ohne Schema probieren wir https, dann http, dann http mit dem Standardport 5055. */
 function candidateSeerrUrls(input) {
-  const s = String(input ?? '').trim();
-  if (!s) throw new SeerrError('Seerr-Adresse fehlt');
+  const s = typedAddress(input);
   if (/^https?:\/\//i.test(s)) return [normalizeSeerrUrl(s)];
   const out = [normalizeSeerrUrl(`https://${s}`), normalizeSeerrUrl(`http://${s}`)];
   try {
@@ -56,42 +63,47 @@ function candidateSeerrUrls(input) {
 }
 
 /**
+ * Abruf bei Seerr. Kommt keine ganze Antwort an, ein Fehler mit Code, damit die Seiten den gemeinsamen Satz zeigen (Apple 121.5, connection-trouble.js).
  * credentials "omit": Der Cookie-Speicher von Chromium (Electron net.fetch) bleibt aussen vor. Sonst legte er das Seerr-Cookie selbst ab und
  * haengte es spaeter an jede Anfrage: eine falsche Anmeldung wuerde durch das alte Cookie akzeptiert, "Trennen" liesse es liegen, und ein Profil saehe das Seerr eines anderen.
  * Die Anmeldung wird ausschliesslich ueber unseren eigenen Header (Cookie) mitgegeben.
  * cache "no-store": keine Antwort aus dem Zwischenspeicher; die Sitzung steht in einer Kopfzeile, die nicht zu dessen Schluessel gehoert, ein Profil bekaeme
  * sonst womoeglich die Antwort eines anderen (wie die Apple-App: eine Sitzung fuer alle Profile, ohne Zwischenspeicher, Frist 20 s).
+ * @param {(init: object) => Promise<any>} run der Abruf (http.js fetchText oder locate)
  */
-async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 20000) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  // Ein Abbruch von aussen (Frist der Verbindungspruefung) bricht diese Anfrage mit ab
-  const outer = init.signal;
-  const onOuter = () => ctrl.abort();
-  if (outer) outer.aborted ? ctrl.abort() : outer.addEventListener('abort', onOuter, { once: true });
+async function reach(init, run) {
   try {
-    return await fetchImpl(url, { credentials: 'omit', cache: 'no-store', ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-    outer?.removeEventListener('abort', onOuter);
+    return await run({ credentials: 'omit', cache: 'no-store', ...init });
+  } catch (e) {
+    const message = {
+      TIMEOUT: () => say('Seerr hat nicht rechtzeitig geantwortet', 'Seerr didn’t respond in time'),
+      CERTIFICATE: () => say('Das Zertifikat des Servers ist nicht vertrauenswürdig', 'The server’s certificate isn’t trusted')
+    }[e.code];
+    throw new SeerrError(message?.() ?? say('Seerr ist nicht erreichbar', 'Seerr can’t be reached'), { code: e.code });
   }
 }
+const fetchSeerr = (fetchImpl, url, init, timeoutMs) => reach(init, (o) => Http.fetchText(fetchImpl, url, o, timeoutMs));
 
-/** Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich). */
+/**
+ * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich); leitet eine Adresse um, gilt die, unter der Seerr antwortet. Im Fehlerfall
+ * zaehlt, was am meisten sagt: eine Antwort (auch eine mit einem Zertifikat, das nicht gilt) vor einer abgelaufenen Frist vor gar keiner Verbindung (wie
+ * probeServer in jellyfin.js).
+ */
 async function probeSeerr(input, fetchImpl = globalThis.fetch) {
-  let lastErr = null;
-  for (const url of candidateSeerrUrls(input)) {
+  const rank = (e) => ({ OFFLINE: 0, TIMEOUT: 1 })[e.code] ?? 2;
+  let best = null;
+  for (const candidate of candidateSeerrUrls(input)) {
     try {
-      const res = await fetchWithTimeout(fetchImpl, `${url}/api/v1/status`, { headers: { Accept: 'application/json' } }, 6000);
-      if (!res.ok) throw new SeerrError(`Server antwortet mit ${res.status}`, { status: res.status });
-      const info = await res.json();
-      if (!info || typeof info.version !== 'string') throw new SeerrError('Das ist kein Seerr-Server');
-      return { url, version: info.version };
+      const { url, res, text } = await reach({ headers: { Accept: 'application/json' } }, (o) => Http.locate(fetchImpl, candidate, '/api/v1/status', o, 6000));
+      if (!res.ok) throw new SeerrError(say(`Unter dieser Adresse antwortet kein Seerr (HTTP ${res.status})`, `No Seerr server responds at this address (HTTP ${res.status})`), { status: res.status });
+      const version = Http.parseJson(text)?.version;
+      if (typeof version !== 'string') throw new SeerrError(say('Das ist kein Seerr-Server', 'This isn’t a Seerr server'));
+      return { url, version };
     } catch (e) {
-      lastErr = e;
+      if (!best || rank(e) > rank(best)) best = e;
     }
   }
-  throw new SeerrError(lastErr?.name === 'AbortError' ? 'Zeitueberschreitung beim Verbinden' : `Seerr nicht erreichbar${lastErr ? `: ${lastErr.message}` : ''}`);
+  throw best;
 }
 
 /** Nimmt den Wert des Session-Cookies connect.sid aus der Antwort. */
@@ -104,22 +116,25 @@ function sessionCookieFrom(res) {
   return null;
 }
 
+/** Die Sitzung aus der Antwort einer Anmeldung; ohne ein Fehler. */
+function sessionOf(res) {
+  const cookie = sessionCookieFrom(res);
+  if (!cookie) throw new SeerrError(say('Seerr hat keine Sitzung geliefert', 'Seerr didn’t return a session'));
+  return cookie;
+}
+
 /** Anmeldung mit dem Jellyfin-Konto. @returns {{cookie:string, user:object}} */
 async function loginWithJellyfin(baseUrl, username, password, fetchImpl = globalThis.fetch) {
-  let res;
-  try {
-    res = await fetchWithTimeout(fetchImpl, `${baseUrl}/api/v1/auth/jellyfin`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-  } catch (e) {
-    throw new SeerrError(e?.name === 'AbortError' ? 'Zeitueberschreitung bei der Anmeldung' : `Netzwerkfehler: ${e?.message ?? e}`);
+  const { res, text } = await fetchSeerr(fetchImpl, `${baseUrl}/api/v1/auth/jellyfin`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ username, password })
+  });
+  if (!res.ok) {
+    const rejected = res.status === 401 || res.status === 403;
+    throw new SeerrError(rejected ? say('Anmeldung bei Seerr abgelehnt (Benutzername oder Passwort?)', 'Seerr rejected the sign-in (username or password?)') : Http.statusMessage(res.status), { status: res.status });
   }
-  if (!res.ok) throw new SeerrError(res.status === 401 || res.status === 403 ? 'Anmeldung bei Seerr abgelehnt (Benutzername oder Passwort?)' : `HTTP ${res.status}`, { status: res.status });
-  const cookie = sessionCookieFrom(res);
-  if (!cookie) throw new SeerrError('Seerr hat keine Sitzung geliefert');
-  return { cookie, user: await res.json().catch(() => ({})) };
+  return { cookie: sessionOf(res), user: Http.parseJson(text) ?? {} };
 }
 
 /**
@@ -131,14 +146,14 @@ async function loginWithJellyfin(baseUrl, username, password, fetchImpl = global
  * Jellyfin-Konto des Profils gehoeren (backend.seerrConnectQuick). Code und Geheimnis werden nie protokolliert oder gespeichert.
  */
 const QC_PROBLEMS = {
-  notAllowed: 'Ohne Passwort geht es nur über eine https-Adresse oder im Heimnetz. Melde dich hier mit Konto und Passwort an.',
-  unsupported: 'Dieser Seerr-Server bietet Quick Connect nicht an. Melde dich mit Konto und Passwort an.',
-  unavailable: 'Quick Connect ist am Jellyfin-Server gerade nicht möglich. Melde dich mit Konto und Passwort an.',
-  denied: 'Seerr lässt dieses Konto nicht zu. Der Verwalter muss es bei Seerr freigeben.',
-  invalidAnswer: 'Seerr hat keine gültige Antwort geliefert. Melde dich mit Konto und Passwort an.',
-  foreignAccount: 'Seerr hat ein anderes Konto angemeldet als das dieses Profils. Die Anmeldung wurde verworfen.'
+  notAllowed: ['Ohne Passwort geht es nur über eine https-Adresse oder im Heimnetz. Melde dich hier mit Konto und Passwort an.', 'Signing in without a password only works with an https address or on your home network. Sign in here with your account and password.'],
+  unsupported: ['Dieser Seerr-Server bietet Quick Connect nicht an. Melde dich mit Konto und Passwort an.', 'This Seerr server doesn’t offer Quick Connect. Sign in with your account and password.'],
+  unavailable: ['Quick Connect ist am Jellyfin-Server gerade nicht möglich. Melde dich mit Konto und Passwort an.', 'Quick Connect isn’t available on the Jellyfin server right now. Sign in with your account and password.'],
+  denied: ['Seerr lässt dieses Konto nicht zu. Der Verwalter muss es bei Seerr freigeben.', 'Seerr doesn’t allow this account. An administrator needs to grant it access in Seerr.'],
+  invalidAnswer: ['Seerr hat keine gültige Antwort geliefert. Melde dich mit Konto und Passwort an.', 'Seerr didn’t return a valid response. Sign in with your account and password.'],
+  foreignAccount: ['Seerr hat ein anderes Konto angemeldet als das dieses Profils. Die Anmeldung wurde verworfen.', 'Seerr signed in a different account than this profile’s. The sign-in was discarded.']
 };
-const qcProblem = (kind) => new SeerrError(QC_PROBLEMS[kind], { code: `QC_${kind}` });
+const qcProblem = (kind) => new SeerrError(say(...QC_PROBLEMS[kind]), { code: `QC_${kind}` });
 /** Ein Code, wie Jellyfin ihn vergibt: nur Ziffern (sechs; aeltere Server kuerzer oder laenger). */
 const validQuickCode = (c) => typeof c === 'string' && /^[0-9]{4,12}$/.test(c);
 /** Das Geheimnis, wie Seerr es selbst prueft: 8 bis 128 Hexadezimalziffern. */
@@ -146,33 +161,25 @@ const validQuickSecret = (s) => typeof s === 'string' && /^[0-9a-fA-F]{8,128}$/.
 /** Automatisch bestaetigt wird nur ueber eine verschluesselte Adresse oder im Heimnetz. */
 const quickConnectAllowed = (seerrUrl, onHomeNetwork) => /^https:/i.test(String(seerrUrl ?? '')) || onHomeNetwork === true;
 
-async function quickConnectCall(baseUrl, step, body, fetchImpl) {
-  try {
-    return await fetchWithTimeout(
-      fetchImpl,
-      `${baseUrl}/api/v1/auth/jellyfin/quickconnect/${step}`,
-      { method: 'POST', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) },
-      20000
-    );
-  } catch (e) {
-    throw new SeerrError(e?.name === 'AbortError' ? 'Zeitueberschreitung bei der Anmeldung' : `Netzwerkfehler: ${e?.message ?? e}`);
-  }
-}
+const quickConnectCall = (baseUrl, step, body, fetchImpl) =>
+  fetchSeerr(fetchImpl, `${baseUrl}/api/v1/auth/jellyfin/quickconnect/${step}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {})
+  });
 /** Schritt 1: Code und Geheimnis von Seerr. */
 async function quickConnectInitiate(baseUrl, fetchImpl = globalThis.fetch) {
-  const res = await quickConnectCall(baseUrl, 'initiate', null, fetchImpl);
+  const { res, text } = await quickConnectCall(baseUrl, 'initiate', null, fetchImpl);
   if (!res.ok) throw qcProblem([403, 404, 405].includes(res.status) ? 'unsupported' : 'unavailable');
-  const o = await res.json().catch(() => null);
+  const o = Http.parseJson(text);
   if (!o || !validQuickCode(o.code) || !validQuickSecret(o.secret)) throw qcProblem('invalidAnswer');
   return { code: o.code, secret: o.secret };
 }
 /** Schritt 3: nach der Bestaetigung bei Jellyfin die Sitzung (Wert des Cookies connect.sid). */
 async function quickConnectAuthenticate(baseUrl, secret, fetchImpl = globalThis.fetch) {
-  const res = await quickConnectCall(baseUrl, 'authenticate', { secret }, fetchImpl);
+  const { res } = await quickConnectCall(baseUrl, 'authenticate', { secret }, fetchImpl);
   if (!res.ok) throw qcProblem(res.status === 403 ? 'denied' : res.status === 404 || res.status === 405 ? 'unsupported' : 'unavailable');
-  const cookie = sessionCookieFrom(res);
-  if (!cookie) throw new SeerrError('Seerr hat keine Sitzung geliefert');
-  return cookie;
+  return sessionOf(res);
 }
 
 const yearOf = (d) => (typeof d === 'string' && /^\d{4}/.test(d) ? Number(d.slice(0, 4)) : null);
@@ -607,6 +614,17 @@ function normalizeUser(d) {
   };
 }
 
+/** Was ein Stand der Antwort heisst, wenn Seerr es nicht besser sagt. */
+const statusText = (status) =>
+  ({
+    401: say('Seerr-Anmeldung abgelaufen', 'Seerr sign-in expired'),
+    403: say('Keine Berechtigung oder Kontingent erreicht', 'No permission, or quota reached'),
+    404: say('Nicht gefunden', 'Not found'),
+    409: say('Bereits angefragt', 'Already requested')
+  })[status] ?? Http.statusMessage(status);
+const noSeason = () => new SeerrError(say('Keine Staffel gewählt', 'No season selected'));
+const strangeAnswer = () => new SeerrError(say('Unerwartete Antwort von Seerr', 'Unexpected response from Seerr'));
+
 class SeerrClient {
   /** Nur mit der Sitzung des Jellyfin-Kontos (Cookie connect.sid); einen API-Schluessel gibt es seit Version 10 nicht mehr (Entscheidung E12).
    * language: Sprache der Texte (Kurzform oder eine Funktion, die sie liefert), geht als language= an die Abfragen von Titeln, Suche und Personen.
@@ -633,38 +651,21 @@ class SeerrClient {
     const q = query ? `?${Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}` : '';
     const init = { method, headers: this.headers(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(signal ? { signal } : {}) };
     if (body !== undefined) init.body = JSON.stringify(body);
-    let res;
-    try {
-      res = await fetchWithTimeout(this.fetch, `${this.baseUrl}/api/v1${path}${q}`, init, timeout);
-    } catch (e) {
-      // Seerr gar nicht erreicht: mit Code, damit die Seiten den gemeinsamen Satz zeigen (Apple 121.5, connection-trouble.js)
-      throw new SeerrError(e?.name === 'AbortError' ? 'Zeitueberschreitung bei der Anfrage an Seerr' : `Netzwerkfehler: ${e?.message ?? e}`, {
-        code: e?.name === 'AbortError' ? 'TIMEOUT' : 'OFFLINE'
-      });
-    }
+    const { res, text: answer } = await fetchSeerr(this.fetch, `${this.baseUrl}/api/v1${path}${q}`, init, timeout);
     if (!res.ok) {
-      let text = '';
-      try {
-        text = await res.text();
-      } catch {
-        /* ignorieren */
-      }
-      let message = '';
-      try {
-        message = JSON.parse(text).message ?? '';
-      } catch {
-        /* kein JSON */
-      }
-      const fallback = { 401: 'Seerr-Anmeldung abgelaufen', 403: 'Keine Berechtigung oder Kontingent erreicht', 404: 'Nicht gefunden', 409: 'Bereits angefragt' }[res.status] ?? `HTTP ${res.status}`;
-      throw new SeerrError(res.status === 401 || res.status === 403 || res.status === 409 ? fallback : message || fallback, { status: res.status, body: text });
+      const own = [401, 403, 409].includes(res.status) ? '' : Http.parseJson(answer)?.message;
+      throw new SeerrError(own || statusText(res.status), { status: res.status, body: answer });
     }
-    return res.status === 204 ? null : res.json();
+    if (!answer) return null;
+    const data = Http.parseJson(answer);
+    if (data === undefined) throw strangeAnswer(); // eine Webseite statt der Schnittstelle
+    return data;
   }
 
   /** Angemeldeter Benutzer mit seinen Rechten (prueft zugleich, ob die Sitzung gilt), siehe normalizeUser; ohne Nummer ein Fehler. */
   async me({ signal, timeout } = {}) {
     const u = normalizeUser(await this.request('GET', '/auth/me', { signal, timeout }));
-    if (!u) throw new SeerrError('Seerr hat keinen Benutzer gemeldet');
+    if (!u) throw new SeerrError(say('Seerr hat keinen Benutzer gemeldet', 'Seerr didn’t return a user'));
     return u;
   }
 
@@ -735,7 +736,11 @@ class SeerrClient {
     const info = await this.request('GET', `/${mediaType}/${Number(tmdbId)}`);
     const mediaId = Number(info?.mediaInfo?.id);
     if (!Number.isInteger(mediaId) || mediaId <= 0) {
-      throw new SeerrError('Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen > Jellyfin > Bibliotheken) und versuche es erneut.', { status: 404 });
+      const unknown = say(
+        'Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen › Jellyfin › Bibliotheken) und versuche es erneut.',
+        'Seerr doesn’t know this title yet. Sync the library in Seerr (Settings › Jellyfin › Libraries) and try again.'
+      );
+      throw new SeerrError(unknown, { status: 404 });
     }
     const nonNegative = (v) => (Number.isInteger(+v) && +v >= 0 ? +v : 0);
     const body = {
@@ -749,7 +754,7 @@ class SeerrClient {
       r = await this.request('POST', '/issue', { body });
     } catch (e) {
       // 403: das Konto darf keine Probleme melden (Berechtigung "Probleme melden" fehlt); 401 bleibt der Abmeldefall (SEERR_AUTH)
-      if (e.status === 403) throw new SeerrError('Dein Seerr-Konto darf keine Probleme melden.', { status: 403, body: e.body });
+      if (e.status === 403) throw new SeerrError(say('Dein Seerr-Konto darf keine Probleme melden.', 'Your Seerr account isn’t allowed to report problems.'), { status: 403, body: e.body });
       throw e;
     }
     return { id: Number.isFinite(+r?.id) ? +r.id : null };
@@ -761,7 +766,7 @@ class SeerrClient {
     if (!Number.isFinite(+mediaId) || +mediaId <= 0) throw new SeerrError('Ungueltige Titel-ID');
     const r = await this.request('GET', `/${mediaType}/${Number(mediaId)}`);
     const d = normalizeDetails(mediaType, r);
-    if (!d) throw new SeerrError('Unerwartete Antwort von Seerr');
+    if (!d) throw strangeAnswer();
     return d;
   }
 
@@ -829,7 +834,7 @@ class SeerrClient {
   async person(id) {
     if (!Number.isInteger(+id) || +id <= 0) throw new SeerrError('Ungueltige Person');
     const p = normalizePerson(Number(id), await this.request('GET', `/person/${Number(id)}`));
-    if (!p) throw new SeerrError('Unerwartete Antwort von Seerr');
+    if (!p) throw strangeAnswer();
     // Leere Biografie in der Sprache der App (TMDB hat keine Uebersetzung): die englische, wie die Apple-App (Build 95, SeerrPerson.needsFallback).
     // Ein Fehler dabei aendert nichts am Rest der Seite.
     const lang = seerrLanguage(typeof this.language === 'function' ? this.language() : this.language);
@@ -865,7 +870,7 @@ class SeerrClient {
     let chosen = 'all';
     if (mediaType === 'tv' && Array.isArray(seasons)) {
       chosen = [...new Set(seasons.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 1000))].sort((a, b) => a - b);
-      if (!chosen.length) throw new SeerrError('Keine Staffel gewaehlt');
+      if (!chosen.length) throw noSeason();
     }
     const body = { mediaType, mediaId: Number(mediaId), is4k: false, ...(mediaType === 'tv' ? { seasons: chosen } : {}) };
     const r = await this.request('POST', '/request', { body });
@@ -878,7 +883,7 @@ class SeerrClient {
   async updateRequest(id, body) {
     if (!Number.isInteger(+id) || +id <= 0) throw new SeerrError('Ungueltige Anfrage');
     if (!body || (body.mediaType !== 'movie' && body.mediaType !== 'tv')) throw new SeerrError('Unbekannter Medientyp');
-    if (body.mediaType === 'tv' && (!Array.isArray(body.seasons) || !body.seasons.length)) throw new SeerrError('Keine Staffel gewaehlt');
+    if (body.mediaType === 'tv' && (!Array.isArray(body.seasons) || !body.seasons.length)) throw noSeason();
     await this.request('PUT', `/request/${Number(id)}`, { body });
   }
 
@@ -895,7 +900,7 @@ class SeerrClient {
     if (!Number.isInteger(+serverId) || +serverId < 0) throw new SeerrError('Ungueltiger Server');
     const r = await this.request('GET', `/service/${movie ? 'radarr' : 'sonarr'}/${Number(serverId)}`);
     return {
-      profiles: (Array.isArray(r?.profiles) ? r.profiles : []).filter((p) => Number.isInteger(+p?.id)).map((p) => ({ id: Number(p.id), name: text(p.name, 120) || `Profil ${p.id}` })),
+      profiles: (Array.isArray(r?.profiles) ? r.profiles : []).filter((p) => Number.isInteger(+p?.id)).map((p) => ({ id: Number(p.id), name: text(p.name, 120) || say(`Profil ${p.id}`, `Profile ${p.id}`) })),
       folders: (Array.isArray(r?.rootFolders) ? r.rootFolders : []).map((f) => text(f?.path, 500)).filter(Boolean)
     };
   }
@@ -905,13 +910,17 @@ class SeerrClient {
     const r = await this.request('GET', '/user', { query: { take: 1000, sort: 'displayname' } });
     return (Array.isArray(r?.results) ? r.results : [])
       .filter((u) => Number.isInteger(+u?.id))
-      .map((u) => ({ id: Number(u.id), name: text(u.displayName || u.jellyfinUsername || u.username || u.email, 120) || `Benutzer ${u.id}` }));
+      .map((u) => ({ id: Number(u.id), name: text(u.displayName || u.jellyfinUsername || u.username || u.email, 120) || say(`Benutzer ${u.id}`, `User ${u.id}`) }));
   }
 
-  /** Setzt den Stand eines Titels bei Seerr auf "verfuegbar" (POST /media/<Seerr-Nummer>/available; Recht "Anfragen verwalten"). */
-  async markAvailable(seerrMediaId, { is4k = false } = {}) {
+  /**
+   * Setzt den Stand eines Titels bei Seerr auf "verfuegbar" (POST /media/<Seerr-Nummer>/available; Recht "Anfragen verwalten"). seasons: die Staffeln einer
+   * Serie, die damit da sind (wie die Apple-App); ohne sie blieben die angefragten Staffeln bei Seerr offen, obwohl die Serie als verfuegbar gilt.
+   */
+  async markAvailable(seerrMediaId, { is4k = false, seasons = null } = {}) {
     if (!Number.isInteger(+seerrMediaId) || +seerrMediaId <= 0) throw new SeerrError('Ungueltiger Titel');
-    await this.request('POST', `/media/${Number(seerrMediaId)}/available`, { body: { is4k: is4k === true } });
+    const numbers = (Array.isArray(seasons) ? seasons : []).filter((n) => Number.isInteger(n) && n > 0 && n < 1000);
+    await this.request('POST', `/media/${Number(seerrMediaId)}/available`, { body: { is4k: is4k === true, ...(numbers.length ? { seasons: numbers.map((seasonNumber) => ({ seasonNumber })) } : {}) } });
   }
 
   // ---------- Gemeldete Probleme (Apple-App Build 94; server/routes/issue.ts) ----------
@@ -930,7 +939,7 @@ class SeerrClient {
   async commentIssue(id, message) {
     if (!Number.isInteger(+id) || +id <= 0) throw new SeerrError('Ungueltige Meldung');
     const m = String(message ?? '').trim().slice(0, 2000);
-    if (!m) throw new SeerrError('Leerer Kommentar');
+    if (!m) throw new SeerrError(say('Der Kommentar ist leer', 'The comment is empty'));
     await this.request('POST', `/issue/${Number(id)}/comment`, { body: { message: m } });
   }
   async setIssueResolved(id, resolved) {
@@ -1015,5 +1024,5 @@ class SeerrClient {
   }
 }
 
-return { MEDIA_STATUS, ISSUE_TYPES, CONTENT_PATHS, REQUEST_ACTIONS, SeerrError, SeerrClient, normalizeSeerrUrl, candidateSeerrUrls, probeSeerr, loginWithJellyfin, quickConnectInitiate, quickConnectAuthenticate, quickConnectAllowed, validQuickCode, validQuickSecret, QC_PROBLEMS, sessionCookieFrom, normalizeResult, normalizeDetails, normalizeUser, normalizeRequest, normalizeIssue, normalizeQuota, normalizePerson, buildFilmography, crewRole, seerrLanguage, tmdbImageUrl };
+return { MEDIA_STATUS, ISSUE_TYPES, CONTENT_PATHS, REQUEST_ACTIONS, SeerrError, SeerrClient, normalizeSeerrUrl, candidateSeerrUrls, probeSeerr, loginWithJellyfin, quickConnectInitiate, quickConnectAuthenticate, quickConnectAllowed, validQuickCode, validQuickSecret, qcProblem, sessionCookieFrom, normalizeResult, normalizeDetails, normalizeUser, normalizeRequest, normalizeIssue, normalizeQuota, normalizePerson, buildFilmography, crewRole, seerrLanguage, tmdbImageUrl };
 });

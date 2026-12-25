@@ -96,6 +96,7 @@ module.exports = async (ctx) => {
   check('Staffel 2 gewaehlt: Reiter und Liste wechseln, keine Folge ist dort die laufende', (await qa('.eps-tab', `e.classList.contains('on')`))[1] === true && rows2.length === perSeason2 && !rows2.some((r) => r.cur), `${rows2.length} Folgen`);
   await ctx.capture(path.join(out, 'EP-02-staffel2.png'), player.overlay);
   const fits = await ev(`(() => { const s = document.querySelector('.eps-tabs'); const wrap = document.querySelector('.pop.eps .tabs-body'); return { more: s.scrollWidth - s.clientWidth, arrows: [...wrap.querySelectorAll('.arrow')].map((a) => a.classList.contains('off')), names: [...wrap.querySelectorAll('.arrow')].map((a) => a.getAttribute('aria-label')).join('|') }; })()`);
+  check('Passen die Staffeln in das Fenster, laeuft kein Rand aus', JSON.stringify(await ev(`(() => { const s = getComputedStyle(document.querySelector('.eps-tabs')); return [s.getPropertyValue('--more-left').trim(), s.getPropertyValue('--more-right').trim()]; })()`)) === JSON.stringify(['0px', '0px']));
   check('Passen die Staffeln in das Fenster, gibt es keinen Pfeil', fits.more <= 1 && fits.arrows.length === 2 && fits.arrows.every(Boolean) && /^(Zurück blättern\|Weiter blättern|Scroll back\|Scroll forward)$/.test(fits.names), JSON.stringify(fits));
 
   // Folge 3 der Staffel 2 anklicken: der Player wechselt
@@ -185,6 +186,9 @@ module.exports = async (ctx) => {
   let st = await strip();
   check('Viele Staffeln: die Reiter laufen ueber das Fenster hinaus, der gewaehlte (Staffel 9) steht beim Oeffnen ganz im Bild', st.n === 14 && st.end > 300 && st.name === 'Staffel 9' && free(st), JSON.stringify({ name: st.name, on: st.on, offset: st.offset, end: st.end }));
   check('Ohne Zeiger auf den Reitern kein Pfeil', st.left.opacity === 0 && st.right.opacity === 0);
+  // Wo es weitergeht, laeuft die Zeile aus (statt mitten in einem Reiter abzubrechen); an ihrem Ende steht der letzte Reiter voll da
+  const fade = () => ev(`(() => { const s = getComputedStyle(document.querySelector('.eps-tabs')); return [s.getPropertyValue('--more-left').trim(), s.getPropertyValue('--more-right').trim(), /gradient/.test(s.maskImage)]; })()`);
+  check('In der Mitte laufen die Reiter an beiden Raendern aus', JSON.stringify(await fade()) === JSON.stringify(['44px', '44px', true]), JSON.stringify(await fade()));
   mouse('mouseMove', (st.box.l + st.box.r) / 2, st.tabY + 21);
   await ctx.wait(450);
   st = await strip();
@@ -201,6 +205,7 @@ module.exports = async (ctx) => {
   await ctx.wait(300);
   st = await strip();
   check('Am Ende ist der Pfeil nach rechts fort und nimmt keinen Klick an', st.offset >= st.end - 1 && st.right.opacity === 0 && st.right.events === 'none' && st.left.opacity === 1, JSON.stringify(st.right));
+  check('Am Ende laeuft nur noch der linke Rand aus', JSON.stringify(await fade()) === JSON.stringify(['44px', '0px', true]), JSON.stringify(await fade()));
   for (let i = 0; i < 6 && st.offset > 1; i++) {
     await click(st.left.x, st.left.y);
     st = await rest();
@@ -208,6 +213,7 @@ module.exports = async (ctx) => {
   await ctx.wait(300);
   st = await strip();
   check('Zurueck bis an den Anfang: dort ist der Pfeil nach links fort', st.offset <= 1 && st.left.opacity === 0 && st.right.opacity === 1, JSON.stringify(st.left));
+  check('Am Anfang laeuft nur der rechte Rand aus', JSON.stringify(await fade()) === JSON.stringify(['0px', '44px', true]), JSON.stringify(await fade()));
   // Ein Reiter am rechten Rand: nach der Wahl steht er ganz im Bild, frei vom Pfeil
   const partly = await ev(`(() => { const s = document.querySelector('.eps-tabs'); const box = s.getBoundingClientRect(); const i = [...s.children].findIndex((b) => b.getBoundingClientRect().right > box.right - 38); return { i, name: s.children[i].textContent }; })()`);
   await ev(`document.querySelectorAll('.eps-tab')[${partly.i}].click()`);

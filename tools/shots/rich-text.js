@@ -65,12 +65,12 @@ module.exports = async (ctx) => {
   check('Folgenkarte: deckende Flaeche, Rundung = Bildrundung + Innenrand', !/rgba\(0, 0, 0, 0\)|transparent/.test(card.bg) && Math.abs(card.outer - (card.inner + card.pad)) < 0.6, JSON.stringify(card));
   await ctx.capture(path.join(out, 'RT-episodes.png'));
 
-  // Seite einer Folge: der Name der Serie vorn in der Angabenzeile fuehrt zur Serie
+  // Seite einer Folge: ueber dem Titel steht der Name der Serie (hier ohne Logo) und fuehrt zu ihr; die Angabenzeile nennt ihn nicht noch einmal
   await ctx.run(`location.hash = '#/item/${episode.Id}'`);
-  await waitFor(`!!document.querySelector('.detail-meta .meta-series')`, 9000);
-  const meta = await ctx.run(`(() => { const a = document.querySelector('.detail-meta .meta-series'); return { text: a.textContent, href: a.getAttribute('href'), first: a === document.querySelector('.detail-meta').firstElementChild, crumb: !!document.querySelector('.crumb') }; })()`);
-  check('Folge: Serienname vorn in der Angabenzeile, fuehrt zur Serie (keine Brotkrume mehr)', meta.text === series.Name && meta.href === `#/item/${series.Id}` && meta.first && !meta.crumb, JSON.stringify(meta));
-  await ctx.run(`document.querySelector('.detail-meta .meta-series').click()`);
+  await waitFor(`!!document.querySelector('.detail-info > .detail-series-link')`, 9000);
+  const meta = await ctx.run(`(() => { const a = document.querySelector('.detail-info > .detail-series-link'); return { text: a.textContent, href: a.getAttribute('href'), above: a.getBoundingClientRect().bottom <= document.querySelector('.detail-title').getBoundingClientRect().top + 1, again: !!document.querySelector('.detail-meta .meta-series') }; })()`);
+  check('Folge: Serienname ueber dem Titel, fuehrt zur Serie, steht nur einmal da', meta.text === series.Name && meta.href === `#/item/${series.Id}` && meta.above && !meta.again, JSON.stringify(meta));
+  await ctx.run(`document.querySelector('.detail-info > .detail-series-link').click()`);
   check('Klick oeffnet die Serie', await waitFor(`location.hash === '#/item/${series.Id}' && !!document.querySelector('.ep')`, 8000));
 
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

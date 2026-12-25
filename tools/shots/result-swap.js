@@ -202,15 +202,15 @@ module.exports = async (ctx) => {
   const newest = [...items.values()].filter((i) => i.Type === 'Movie' && !state.fav.has(i.Id)).sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1))[0];
   state.fav.add(newest.Id);
   await ctx.run(`import('./js/actions.js').then((m) => m.itemStateChanged(${JSON.stringify(newest.Id)}))`);
-  const rebuilt = await waitFor(`(() => { const r = document.querySelector('.home .rows > [data-row="favorites"]'); return !!r && !r.__old && !document.querySelector('.home .rows > [data-row="${latestRow}"]').__old; })()`, 8000);
+  const rebuilt = await waitFor(`(() => { const r = document.querySelector('.home .rows > [data-row="favorites"]'); return !!r && !r.__old && r.querySelector('.card')?.dataset.itemId === ${JSON.stringify(newest.Id)}; })()`, 8000);
   await ctx.wait(80);
   const home = await ctx.run(`(() => {
     const row = (id) => document.querySelector('.home .rows > [data-row="' + id + '"]');
-    const info = (id) => { const r = row(id); const c = r?.querySelector('.card'); return r ? { revised: r.classList.contains('revised'), left: Math.round(r.querySelector('.scroller')?.scrollLeft ?? -1), anim: c ? getComputedStyle(c).animationName : null } : null; };
+    const info = (id) => { const r = row(id); const c = r?.querySelector('.card'); return r ? { same: !!r.__old, left: Math.round(r.querySelector('.scroller')?.scrollLeft ?? -1), anim: c ? getComputedStyle(c).animationName : null } : null; };
     return { latest: info(${JSON.stringify(latestRow)}), fav: info('favorites'), first: row('favorites')?.querySelector('.card')?.dataset.itemId ?? null };
   })()`);
-  check('Startseite neu geladen: die Reihe mit denselben Titeln bleibt stehen (an ihrer Stelle, ohne Einsteigen)', rebuilt && home.latest && !home.latest.revised && Math.abs(home.latest.left - kept) <= 1 && home.latest.anim === 'none', JSON.stringify({ kept, ...home }));
-  check(`...die Favoriten (andere Titel${favBefore ? '' : ', neu'}) beginnen vorn und steigen ein, der neue Favorit vorn`, home.fav && home.fav.revised && home.fav.left === 0 && home.fav.anim !== 'none' && home.first === newest.Id, JSON.stringify(home));
+  check('Startseite neu geladen: die Reihe mit denselben Titeln bleibt stehen (an ihrer Stelle, ohne Einsteigen)', rebuilt && home.latest && Math.abs(home.latest.left - kept) <= 1 && (home.latest.same || home.latest.anim === 'none'), JSON.stringify({ kept, ...home }));
+  check(`...die Favoriten (andere Titel${favBefore ? '' : ', neu'}) beginnen vorn und steigen ein, der neue Favorit vorn`, home.fav && !home.fav.same && home.fav.left === 0 && home.fav.anim !== 'none' && home.first === newest.Id, JSON.stringify(home));
   await shot('RS-07-startseite-neu-geladen.png');
 
   check('Keine Konsolenfehler', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));

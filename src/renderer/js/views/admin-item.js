@@ -5,10 +5,10 @@ import { toast, confirmDialog, openModal, titleOf } from '../ui.js';
 
 /**
  * Verwalten eines Eintrags auf der Detailseite (nur fuer Administratoren; der Server prueft es auch): Metadaten bearbeiten, online identifizieren, vom Server loeschen.
- * Aenderungen laden die Ansicht danach neu (Ereignis reload-data).
+ * Aenderungen laden die Ansicht danach neu (Ereignis reload-data), ohne einen eigenen Hinweis: was geschehen ist, hat die Aktion schon gesagt.
  */
 
-const reload = () => document.dispatchEvent(new CustomEvent('reload-data'));
+const reload = () => document.dispatchEvent(new CustomEvent('reload-data', { detail: { quiet: true } }));
 const list = (text) => String(text ?? '').split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -96,9 +96,12 @@ export function identifyItem(item) {
     body: h('div', { class: 'mdl-form' }, h('p', { class: 'mdl-hint' }, t('admin.id.hint')), h('div', { class: 'mdl-search' }, name, year, go), err, results),
     actions: [{ label: t('action.cancel'), onclick: (close) => close() }]
   });
-  const apply = async (r) => {
+  /** Den Treffer uebernehmen: der Server holt Metadaten und Bilder neu, das kann einige Sekunden dauern. Solange nimmt die Liste nichts an, und der Treffer zeigt es. */
+  const apply = async (r, pick) => {
     const label = `${r.Name ?? '?'}${r.ProductionYear ? ` (${r.ProductionYear})` : ''}`;
     if (!(await confirmDialog({ title: t('admin.id.confirmTitle', { name: label }), text: t('admin.id.confirmText'), confirmLabel: t('admin.id.pick'), danger: true }))) return;
+    pick.classList.add('loading');
+    results.inert = go.disabled = true;
     try {
       await api.applyRemoteMatch(item.Id, r);
       dlg.close();
@@ -106,20 +109,26 @@ export function identifyItem(item) {
       setTimeout(reload, 1500); // der Server uebernimmt im Hintergrund
     } catch (e) {
       toast(e?.message ?? String(e), { type: 'error' });
+      pick.classList.remove('loading');
+      results.inert = go.disabled = false;
     }
   };
+  let seq = 0; // nur die Antwort auf die letzte Suche zaehlt (die Eingabetaste sucht auch, waehrend noch eine laeuft)
   const search = async () => {
+    if (results.inert) return;
+    const mine = ++seq;
     err.hidden = true;
     go.disabled = true;
-    results.replaceChildren(h('p', { class: 'mdl-hint' }, t('admin.loading')));
+    results.replaceChildren(h('p', { class: 'mdl-hint' }, t('action.loading')));
     try {
       const found = await api.searchRemote(item.Id, item.Type, { name: name.value, year: year.value });
+      if (mine !== seq) return;
       results.replaceChildren(
         ...(found.length
           ? found.slice(0, 40).map((r) =>
               h(
                 'button',
-                { class: 'mdl-result', type: 'button', onclick: () => apply(r) },
+                { class: 'mdl-result', type: 'button', onclick: (e) => apply(r, e.currentTarget) },
                 h('span', { class: 'n' }, r.Name ?? '?', r.ProductionYear ? h('em', null, ` (${r.ProductionYear})`) : null),
                 h('span', { class: 'p' }, r.SearchProviderName ?? ''),
                 r.Overview ? h('span', { class: 'o' }, r.Overview) : null
@@ -128,11 +137,12 @@ export function identifyItem(item) {
           : [h('p', { class: 'mdl-hint' }, t('admin.id.none'))])
       );
     } catch (e) {
+      if (mine !== seq) return;
       results.replaceChildren();
       err.textContent = e?.message ?? String(e);
       err.hidden = false;
     } finally {
-      go.disabled = false;
+      if (mine === seq) go.disabled = false;
     }
   };
   go.addEventListener('click', search);

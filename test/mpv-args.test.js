@@ -123,3 +123,11 @@ test('Nur das mitgelieferte mpv wird gefunden (Ressourcen oder vendor), nie PATH
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Am Ende eines Titels schaltet mpv nicht auf Pause (sonst begaenne die naechste Folge angehalten), und der Bildschirmschoner gehoert der App', () => {
+  const a = args();
+  assert.ok(a.includes('--keep-open=always'));
+  assert.ok(a.includes('--keep-open-pause=no'));
+  assert.ok(a.includes('--stop-screensaver=no'));
+  assert.ok(!args({}, { wid: null }).includes('--stop-screensaver=no'), 'eigenes mpv-Fenster (Diagnose): mpv entscheidet selbst');
+});

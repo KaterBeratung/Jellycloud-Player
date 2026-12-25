@@ -160,7 +160,7 @@ module.exports = async (ctx) => {
   // Anlegen
   await clickByText('.admin .btn', '/Benutzer anlegen/');
   await ctx.wait(200);
-  check('Benutzer anlegen: Dialog mit Name und Passwort, Fokus im Namensfeld', (await dialogTitle()) === 'Benutzer anlegen' && (await ctx.run(`document.activeElement?.getAttribute('aria-label')`)) === 'Benutzername');
+  check('Benutzer anlegen: Dialog mit Name und Passwort, Fokus im Namensfeld', (await dialogTitle()) === 'Benutzer anlegen' && (await ctx.run(`document.activeElement?.labels?.[0]?.textContent`)) === 'Benutzername');
   await clickDialog('/^Anlegen$/');
   check('Leerer Name: Fehlermeldung im Dialog, nichts angelegt', (await waitFor(`!!document.querySelector('.mdl-error:not([hidden])')`, 1500)) && state.adminData.users.length === 3, await text('.mdl-error'));
   await ctx.run(`(() => { const i = document.querySelector('.mdl input[type=text]'); i.value = 'tester'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);

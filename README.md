@@ -265,6 +265,11 @@ Angeglichen an die Apple-App (Plan P8; Regeln in `src/shared/quick-connect.js` u
   Wiederholen, keine Doppelanfragen; bei Netzfehlern wird nichts gelöscht. Anlässe: Start, Profilwechsel, Rückkehr in die App (Fenster wieder sichtbar).
   Seit 1.2.9 wartet der Start nur auf Jellyfin (`checkConnection({ seerr: false })`), Seerr meldet sich über `seerrCheck` nach.
   Der Stand steht unter *Konto › Verbindung*; eine abgelehnte Anmeldung führt zur Anmeldung wie jedes 401.
+- **Selbst signierte Zertifikate** (seit 1.2.127 für Jellyfin **und** Seerr, `createServerFetch` in `src/main/net-fetch.js`): vertraut Windows dem Zertifikat eines
+  Servers nicht, sagt das die Meldung, und *Trotzdem verbinden* schaltet *Netzwerk › Selbst signierte Zertifikate* ein und versucht es gleich noch einmal
+  (`connectProblem` in `trouble.js`; Anmeldung, Seerr, Adresse ändern). Electron merkt sich das Urteil über ein Zertifikat je Netz-Sitzung; die Verbindungen zu den
+  eigenen Servern laufen dann deshalb über eine eigene Sitzung, die nur die Rechner annimmt, die die App selbst angesprochen hat. Bilder von TMDB und
+  Updates prüfen immer streng. Ausnahme: der WebSocket der Fernsteuerung (siehe *Auf diesem Gerät fortsetzen*).
 - **Start ohne Server:** statt der Anmeldung „Server nicht erreichbar“ mit *Erneut versuchen* und dem Weg zu einem anderen Profil; die Anmeldung bleibt.
 - Szenario `quick-connect.js`; Unit-Tests `quick-connect.test.js` (13 Fälle der Apple-App), `profiles.test.js`, `server-address.test.js` (7 Fälle der Apple-App).
 
@@ -275,7 +280,7 @@ Windows); Erscheinungsbild, Startseite; Anfragen (Seerr), Mitteilungen; Discord 
 Auf dem Handy eine Liste in vier Gruppen (Konto; Wiedergabe; Darstellung; Anfragen & App). Was eine Plattform nicht hat, steht dort nicht.
 
 **Einstellung ohne Wirkung im gewählten Zusammenhang** (Regel der Apple-App): die Zeile bleibt sichtbar, ist ausgegraut, nimmt nichts an, und unter der
-Gruppe steht in einem Satz warum (`setRowsEnabled` in `views/settings.js`). So bei der Untertitelsprache („Wie auf dem Server“, „Aus“; die Regel
+Gruppe steht in einem Satz warum (`setRowsEnabled` in `views/settings-parts.js`). So bei der Untertitelsprache („Wie auf dem Server“, „Aus“; die Regel
 `JCMedia.subtitleModeNeedsLanguage` wählt auch die Spur, Fälle aus `TrackChoiceTests` in `test/track-choice.test.js`), *Automatisch springen*, den
 Trailer-Einstellungen ohne automatisches Abspielen, *Anzeigen nach* ohne Pausenbildschirm, der Bitratengrenze ohne Transcoding, *WASAPI exklusiv*
 ohne Passthrough und *Minimiert starten* ohne Autostart. Unter dem Untertitel-Modus steht ein Hinweis je Modus. Unteroptionen des Banners
@@ -291,7 +296,7 @@ Bereiche im Einzelnen, orientiert an dem, was verbreitete Mediaplayer und mpv-Fr
 | Ton | Ausgabegerät (mit Anzeige des erkannten Geräts), Kanäle (Auto/Stereo/5.1/7.1), Passthrough (nur digitale Ausgänge), WASAPI exklusiv, Nachtmodus |
 | Sprache & Untertitel | Audiosprache, Untertitel-Modus (Server/Aus/Erzwungen/Immer/Smart), Untertitelsprache, Größe, Position, Farbe, Umrandung (Android: Schalter), Hintergrundkasten, Fett, Schriftart (nur Windows), ASS-Stil, Live-Vorschau |
 | Wiedergabe | **Trailer** (automatisch, stumm starten, Verzögerung, Knöpfe ausblenden, Lautstärke, Qualität bis 4K), nächste Folge automatisch, **Überspringen** (Intro und Abspann: Knopf zeigen/Automatisch/Aus, Rückblick und Vorschau: Automatisch/Aus, *Automatisch springen* sofort oder nach 3/5/8/10 s), **Standardbild** (Automatisch/Einpassen/Füllen/Dehnen), Rücksprung beim Fortsetzen; nur Windows: Vollbild beim Start, Sprungweiten, Mausrad, Pausenbildschirm, Pause beim Minimieren, Bildschirm anlassen |
-| Netzwerk | Grenze des Servers (mit *Prüfen*), Bitratengrenze (Stufen und Namen wie im Player: *Automatisch*, *4K* 40, *1080p hoch* 20, *1080p* 8, *720p* 4, *480p* 2 Mbit/s), Transcoding erlauben; nur Windows: Puffergröße, Vorausladen, selbstsignierte Zertifikate |
+| Netzwerk | Grenze des Servers (mit *Prüfen*), Bitratengrenze (Stufen und Namen wie im Player: *Automatisch*, *4K* 40, *1080p hoch* 20, *1080p* 8, *720p* 4, *480p* 2 Mbit/s), Transcoding erlauben; nur Windows: Puffergröße, Vorausladen, selbstsignierte Zertifikate (für Jellyfin und Seerr) |
 | Anfragen (Seerr) | Verbindung zu Seerr **für das aktive Profil**: Stand mit Hinweis, Adresse (vorbelegt), Anmeldung mit einem Jellyfin-Konto (vorbelegt, änderbar), *Erneut prüfen*, *Trennen* mit Rückfrage, *Erneut anmelden* bei abgelaufener Sitzung |
 | Discord | **Rich Presence** (zeigt, was du schaust): Schalter, Verbindung testen, Statuszeile, **Name in Discord** (frei wählbar, Knopf *Servername*), Poster-Quelle (Automatisch/TMDB/Server/Kein), Titel verbergen, Link zur Titelseite (Knopf und anklickbarer Titel), optional eine eigene Application-ID mit Anleitung |
 | Allgemein | mpv-Status (nur Anzeige), **mit Windows starten**, **minimiert starten**, Fenster merken, Spoiler-Schutz, Bildcache leeren, alles zurücksetzen |
@@ -318,7 +323,7 @@ Weitere Regeln:
 - **Transcode:** Der Server bekommt bei Stereo-Ausgabe `MaxAudioChannels: 2` und mischt selbst herunter.
 - **Rückfall:** Öffnet mpv die Tonausgabe nicht (Gerät lehnt Bitstream, exklusiven Modus oder die Kanalzahl ab) und das Bild läuft trotzdem, schaltet der Player nach
   wenigen Sekunden selbst auf PCM-Stereo im gemeinsamen Modus um und zeigt einen Hinweis.
-- **Im Player umschaltbar:** *Audio & Untertitel → Kanäle* (Auto / Stereo / 5.1 / 7.1) wirkt sofort und gilt bis zum Ende der Wiedergabe. Die Technik-Info zeigt, was mpv
+- **Im Player umschaltbar:** *Ton und Untertitel → Kanäle* (Auto / Stereo / 5.1 / 7.1) wirkt sofort und gilt bis zum Ende der Wiedergabe. Die Technik-Info zeigt, was mpv
   tatsächlich ausgibt (z. B. „stereo · 48 kHz“ oder „Bitstream“).
 
 Grenze: Ob die in Windows eingestellte Lautsprecherkonfiguration der angeschlossenen Anlage entspricht (z. B. 5.1 eingestellt, aber nur zwei Lautsprecher), kann die App nicht wissen.
@@ -1319,6 +1324,8 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `discord.js` | **Discord Rich Presence** (49 Prüfungen, **Fake-Discord** auf eigener Pipe über `JC_DISCORD_PIPE`, Mock-Seerr, Port 9097): Einstellungen (nur Ziffern in der eigenen ID, Test mit falscher und richtiger ID, Status), **eingebaute Anwendung** (Feld nur optional, Einschalten genügt, Test ohne ID) und **eigener Name** (Feld, Servername, leer, auf 128 gekürzt), Anzeige für Film und Folge (Titel, Jahr und Genres, S1E2, Poster von TMDB über Seerr, Fortschritt, Knopf), Pause, Weiterspielen, Sprung, keine Flut bei normalem Weiterlaufen, Titel verbergen, Poster-Quellen (Server im Heimnetz = kein Bild), Ende (Schonfrist, dann weg), Neustart von Discord, Ausschalten; nichts Vertrauliches auf dem Draht |
 | `nav-shell.js` | **Navigation und Hülle** (26 Prüfungen, Port 8994): fünf Reiter in fester Reihenfolge, Profil und Reiter in einer Kapsel, Abstände und Tastaturfokus im schmalen Fenster, Strg+1 bis Strg+5, Filme mit Bibliothekswahl (zweite Bibliothek, Kollektionen, gemerkt), Serien, Reiter bleibt auf der Detailseite gewählt, Klick auf den gewählten Reiter führt nach oben, von der Startseite geöffnete Mediathek, Anfragen ohne Seerr (Überschrift unter der Kopfzeile), gleiche Breite der Leiste mit Seerr, Profilmenü (Aufbau, rechtsbündig, Escape, Einstellungen, Quick Connect, Abmelden mit Rückfrage, Profilwechsel); Aufnahmen `NAV-*.png` |
 | `quick-connect.js` | **Konto, Profile, Quick Connect** (54 Prüfungen, Port 8995): Anmeldung (Marke, Kapselfelder, Fehler am richtigen Feld, Code in Kacheln, *Zurück*), *Konto* (Verbindung, Profile, Abmelden mit Rückfrage), Maske für andere Geräte (verdeckt die App, als wer und wo, Eingabe bereinigt, falscher und schon bestätigter Code, Erfolg, ausgeschaltet, Escape, Code nicht in der Konfiguration; seit 1.2.114 über der Startseite, oben und gerollt: darunter ist nichts sichtbar, zurück an dieselbe Stelle, Folienwechsel des Banners), Profil umbenennen, neue Adresse desselben Servers, fremder Server abgelehnt, Profil entfernen, Rückkehr in die App prüft, Start ohne Server; Aufnahmen `QC-*.png` |
+| `player-controls.js` | **Bedienung des Players** (seit 1.2.127, 34 Prüfungen, Simulator): Klick (auch neben ein offenes Menü), schneller und langsamer Doppelklick, Mausrad und Touchpad, gehaltene Tasten, Menü mit der Tastatur, Lautstärke hebt Stumm auf, andere Qualität bei ausgefallenem Server (der Film läuft weiter), Fehlerbild mit Grund und *Schließen*, Bildschirm nur während der Wiedergabe wach, Vollbild beim Start, Beschriftungen in der Sprache der Oberfläche |
+| `certificate.js` | **Selbst signierte Zertifikate** (seit 1.2.127, 11 Prüfungen, zwei HTTPS-Server mit eigenem Zertifikat): Meldung statt „nicht erreichbar“, *Trotzdem verbinden* bei Anmeldung und Seerr, der Schalter wirkt sofort in beide Richtungen, fremde Rechner bleiben gesperrt |
 | `page-status.js` | **Zustände und Grundmaße** (21 Prüfungen, Port 8996): Leer- und Fehlerhinweis in der Mitte des Inhaltsbereichs, Knopf 18 darunter ohne den Hinweis zu verschieben, Fläche fängt keine Klicks ab, *Erneut versuchen* während des Versuchs gesperrt, Fehler beim Nachladen am Listenende ohne ungefragten neuen Versuch, Detailseite ohne Titel, Suche; Drücken (Knopf 0,94 und blasser, Karte 0,95 und dunkler), Feld so hoch wie der Knopf, Fehlerkontur; Aufnahmen `PS-*.png` |
 | `home-banner.js` | **Banner der Startseite** (33 Prüfungen, Port 8972): Inhalt, Maße und Klickfläche wie die Apple-App, Herz, Ruhe beim Hinausscrollen, kleines Fenster; seit 1.2.122 neue Staffel und neue Folge in *Neueste* (die Serie steht mit Angaben, *Abspielen* und Herz da, eine Abfrage für alle, keine beim Blättern, stilles Nachladen) und ihre Karten; Aufnahmen `B-*.png` |
 | `home-customize.js` | **Startseite anpassen** (32 Prüfungen, Port 8797): Einstellungen *Startseite* (Banner aus, Folien, Reihen ein/aus und umsortieren, Zurücksetzen), Wirkung sofort auf der Startseite, Banner nur aus der Mediathek, neue Bibliothek hinten, alles ausgeblendet, Überstehen eines Neustarts |
@@ -1352,8 +1359,8 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 
 | Pfad | Inhalt |
 | --- | --- |
-| `src/main/` | Hauptprozess: Jellyfin-API (`jellyfin.js`), Direct-Play-Profil (`profile.js`), mpv-Steuerung (`mpv.js`, `mpv-args.js`), Player-Sitzung (`player.js`), Ausgabegerät und Kanäle (`audio-output.js`), Selbst-Aktualisierung (`updater.js`), Angaben für den Pausenbildschirm (`pause-info.js`), Folgenliste des Players (`episode-list.js`), Lage des Overlays im Vollbild (`fullscreen-bounds.js`), Konfiguration (`config.js`), Bildspeicher des App-Protokolls (`image-cache.js`), Discord Rich Presence (`discord-ipc.js`, `discord-presence.js`) |
-| `src/renderer/` | Oberfläche (Vanilla-JS-Module, `css/app.css`) |
+| `src/main/` | Hauptprozess: Jellyfin-API (`jellyfin.js`), Direct-Play-Profil (`profile.js`), mpv-Steuerung (`mpv.js`, `mpv-args.js`), Player-Sitzung (`player.js`), Spuren nach dem, was im Strom steckt, und ihre Namen (`player-tracks.js`), Netzzugriffe samt selbst signierter Zertifikate (`net-fetch.js`), Ausgabegerät und Kanäle (`audio-output.js`), Selbst-Aktualisierung (`updater.js`), Angaben für den Pausenbildschirm (`pause-info.js`), Folgenliste des Players (`episode-list.js`), Lage des Overlays im Vollbild (`fullscreen-bounds.js`), Konfiguration (`config.js`), Bildspeicher des App-Protokolls (`image-cache.js`), Discord Rich Presence (`discord-ipc.js`, `discord-presence.js`) |
+| `src/renderer/` | Oberfläche (Vanilla-JS-Module, `css/app.css`); die Einstellungen je Bereich in `js/views/*-settings.js`, ihre Bausteine in `settings-parts.js` |
 | `src/player/` | Overlay-Fenster über dem mpv-Video |
 | `src/shared/glow.js` | Ambient Glow: Farben, Verläufe, Bereiche, Standard, tolerantes Lesen, Ändern (`set.*`), die eine Lesestelle `resolve`, Begrenzung eigener Farben, Glockenabfall, Reichweite, CSS der zwei Scheine |
 | `src/shared/card-corner.js` | Ecke einer Karte: Haken, Zahl der ungesehenen, Ring eines angefangenen Titels (nur Plakate und Top 10) oder nichts; Fortschritt aus `PlayedPercentage` (Balken und Ring) |
@@ -1361,11 +1368,12 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `src/shared/media.js` | Auswertung von HDR/Dolby Vision/Atmos (Hauptprozess und Oberfläche); Erkennung wie in der Apple-App (`premiumAudio`): Atmos nur auf TrueHD/E-AC-3 und DTS:X nur auf DTS, jeweils mit Nachweis (`AudioSpatialFormat` oder Profil, nie der Name der Spur), `DOVIInvalid` ist kein Dolby Vision, DTS-HD MA nur bei `MA` als Wort oder „Master Audio“, dazu LPCM und ALAC |
 | `src/shared/seerr-state.js` | Stände bei Seerr nach Seerr 3.5.1 (6 gesperrt, 7 gelöscht): anfragbar nur ohne Stand und gelöscht, nie gesperrt (`isRequestable`, `isTaken`, `isPresent`); bis 1.1.6 waren 6 und 7 vertauscht; seit 1.2.5 auch der Stand von Anfrage und Titel (`requestOf`, `titleState`, Staffel-Anfragen), Bezeichnungen DE/EN, Art des Tags und die Rechte (`canRequest`, `canManageRequests`, `canViewAllRequests`) wie `SeerrMediaState.swift` |
 | `src/shared/jellyfin.js`, `seerr.js`, `config-core.js`, `backend.js` | Clients, Konfiguration und die Rückseite der Oberfläche ohne Electron-Abhängigkeit; gemeinsam für Hauptprozess, Tests und `src/web` (siehe „Gemeinsamer Kern und Web-Fassung“) |
+| `src/shared/http.js`, `app-language.js` | Eine Frist für die ganze Antwort, Weiterleitungen, Gründe einer gescheiterten Verbindung und der Stand einer Antwort als Satz; Meldungen in der Sprache der Oberfläche (`text(de, en)`) |
 | `src/web/`, `tools/build-web.js`, `mobile/` | Oberfläche ohne Electron (`jc-web.js`), Baustein für den Ordner `www/` (mit `--host` samt Hülle), Android-App (Capacitor, Media3; Werkzeuge in `%LOCALAPPDATA%\jc-android`) |
 | `android/`, `tools/test-android.ps1` | Native Android-App im Aufbau („Jellycloud Next“, Kotlin und Jetpack Compose) und der Vollbild-Player `android/player`, den auch die Capacitor-App benutzt; Tests gegen den Mock-Server, Bildaufnahmen ohne Gerät (`android/README.md`) |
 | `src/shared/home-rows.js` | Regeln für die angepasste Startseite (Grenzen, Standardreihenfolge wie die Apple-App, neue Reihen hinter ihrem Vorgänger, ausgeblendete Reihen, Seerr-Reihen); gemeinsam für Hauptprozess und Oberfläche |
 | `src/shared/format.js` | Schreibweisen der Angabenzeilen: Laufzeit („2 Std. 10 Min.“), Uhrzeit, Staffeln („Staffeln 1–3, 5“), Bewertung, Folgen („S2 · E5 · Titel“), Art; DE/EN, eine Stelle für alle Ansichten und den Player (Vorlage `Format.swift`) |
-| `tools/` | Mock-Server, Icon-Generator, Screenshot-Szenarien |
+| `tools/` | Mock-Server, Icon-Generator, Screenshot-Szenarien; `self-signed.js` erzeugt für die Tests ein selbst signiertes Zertifikat (kein Schlüssel im Projekt) |
 | `test/` | Tests und `fake-mpv.js` (simuliert mpv per JSON-IPC) |
 
 Das Token verlässt den Hauptprozess nie: Die Oberfläche lädt Bilder über das Protokoll `jellycloud://`, mpv bekommt es als
@@ -1409,7 +1417,22 @@ Aus einer Durchsicht des Codes, jeweils mit Test (`test/` bzw. `tools/shots/revi
   Monitors von *Bild & HDR*). Durchsicht mit `tools/shots/settings-hover-look.js` (Ruhe und Hover jeder Art von Bedienelement als Bild, Stilunterschiede im Protokoll).
 - **Problem melden:** Schließt man das Fenster, während gesendet wird, und es scheitert, erscheint der Fehler als Hinweis (früher stand er im unsichtbaren Fenster).
 
-Nicht geändert, aber gut zu wissen: Der Installer ist **nicht signiert** (die Prüfsumme in `latest.json` kommt aus derselben GitHub-Quelle, sie schützt vor beschädigten Downloads, nicht vor einem manipulierten Repo), und `allowSelfSigned` gilt nur für den Jellyfin-Server, nicht für Seerr.
+Nicht geändert, aber gut zu wissen: Der Installer ist **nicht signiert** (die Prüfsumme in `latest.json` kommt aus derselben GitHub-Quelle, sie schützt vor beschädigten Downloads, nicht vor einem manipulierten Repo).
+
+### Durchsicht 1.2.127
+
+Die ganze Windows-App Datei für Datei gelesen und bedient. Die wichtigsten Änderungen:
+
+- **Player:** ein Weg für jeden Fehler (Fehlerbild mit dem Grund und *Schließen*; der Strom und seine Umsetzung enden auch dann, wenn beim Laden geschlossen wird), ein Weg
+  zum Wechseln der Folge, Spuren und ihre Namen nach dem, was wirklich im Strom steckt, externe Untertitel laden nebenher (wer solange „Aus“ wählt, bekommt sie nicht
+  mehr), der Bildschirm bleibt nur während der Wiedergabe wach, Lautstärke hebt Stumm auf, der Kapitel-Knopf steht von Anfang an da.
+- **Verbindung:** eine Frist für die ganze Antwort statt nur für ihren Anfang, Weiterleitungen, zweite Adresse auch bei 502–504 und 520–530, Meldungen in der Sprache der
+  Oberfläche mit dem Wortlaut der Apple-App.
+- **Seiten:** scheitert ein Teil, bleibt der Rest stehen und lässt sich einzeln wiederholen; Lage, Fokus und Staffel überstehen Neuladen und Zurück; nach mehr als
+  20 s Abwesenheit laden die Seiten bei der Rückkehr still nach; jede Bibliothek mit Filmen oder Serien hat ihre Reihe, auch eine gemischte.
+- **Listen** verlangen vom Server je Titel nur noch Breite und Höhe statt aller Ton- und Untertitelspuren (`LIST_FIELDS`): die Karte zeigt ohnehin nur *4K* oder *HD*.
+- **Darstellung:** Schein und Ziffer der Top 10 aus derselben Schrift, Staffelreiter laufen aus statt abzubrechen, Menüs der Seiten mit Symbolen, Zahlen in der
+  Schreibweise der Sprache („1,5×“).
 
 ## Bekannte Grenzen
 

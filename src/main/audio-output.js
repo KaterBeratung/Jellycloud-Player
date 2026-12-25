@@ -138,10 +138,17 @@ class AudioOutputProbe {
     this.endpoints = null;
     this.at = 0;
     this._running = null;
+    this._first = new Promise((resolve) => (this._answered = resolve));
   }
 
   /** Letzte bekannte Geraete (oder null). */
   get() {
+    return this.endpoints;
+  }
+
+  /** Wie get(), wartet nach dem App-Start aber auf die erste Abfrage (main.js stellt sie bewusst erst kurz danach). */
+  async known() {
+    await this._first;
     return this.endpoints;
   }
 
@@ -159,6 +166,7 @@ class AudioOutputProbe {
       .catch(() => this.endpoints)
       .finally(() => {
         this._running = null;
+        this._answered();
       });
     return this._running;
   }

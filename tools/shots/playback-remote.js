@@ -113,7 +113,7 @@ module.exports = async (ctx) => {
   film.MediaSources[0].Bitrate = 18_512_000;
   Object.assign(filmVideo, { BitRate: 10_500_000, Height: 1608 });
   const receiver = [{ id: '{0.0.0.00000000}.{AAAA}', name: 'AV-Receiver', form: 9, channels: 8, mask: 3, physical: 0, default: true }];
-  player.audioProbe = { get: () => receiver, ensureFresh: () => receiver, refresh: async () => receiver }; // Mehrkanal: an Stereo passte das Bild schon immer
+  player.audioProbe = { get: () => receiver, known: async () => receiver, ensureFresh: () => receiver, refresh: async () => receiver }; // Mehrkanal: an Stereo passte das Bild schon immer
   setLimit(11_000_000);
   await ctx.backend.refreshLimits(true);
   const mpvLog = path.join(os.tmpdir(), `jc-fake-remote-${process.pid}.log`);

@@ -109,7 +109,7 @@ module.exports = async (ctx) => {
   check('Antippen oeffnet den Titel (nicht in der Mediathek: seine Seite bei Seerr)', await waitFor(`location.hash === '#/seerr/movie/90005' && document.querySelector('.seerr-page .detail-title')?.textContent === 'Anfrage 90005'`, 4000), await ctx.run('location.hash'));
   await ctx.run(`history.back()`);
   await waitFor(`location.hash === '#/requests' && document.querySelectorAll('.requests .rq-item').length === 2`, 5000);
-  await ctx.run(`(() => { const c = ${cardByTitle('Anfrage 90004')}; c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })); })()`);
+  await ctx.run(`(() => { const c = ${cardByTitle('Anfrage 90004')}; c.focus(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); /* so meldet Chromium die Kontextmenue-Taste */ })()`);
   check('Tastatur: die Kontextmenue-Taste auf dem Plakat oeffnet die Aktionen', await waitFor(`!!document.querySelector('.menu.open')`, 2000));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);

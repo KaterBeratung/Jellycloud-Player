@@ -7,6 +7,7 @@
  */
 
 const { unlimitedBitrate } = require('../shared/bitrate');
+const { text } = require('../shared/app-language');
 const { withoutAccessToken } = require('../shared/jellyfin');
 const TranscodeRules = require('../shared/transcode-rules');
 
@@ -69,11 +70,13 @@ class PlaybackError extends Error {
   }
 }
 
-const ERROR_TEXT = {
-  NotAllowed: 'Wiedergabe fuer diesen Nutzer nicht erlaubt',
-  NoCompatibleStream: 'Kein kompatibler Stream verfuegbar',
-  RateLimitExceeded: 'Zu viele Streams gleichzeitig'
-};
+/** Warum der Server nichts zum Abspielen nennt, in der Sprache der App. */
+const errorText = (code) =>
+  ({
+    NotAllowed: text('Dieses Konto darf den Titel nicht abspielen.', 'This account is not allowed to play this title.'),
+    NoCompatibleStream: text('Der Server hat keine abspielbare Quelle geliefert.', 'The server didn’t provide a playable source.'),
+    RateLimitExceeded: text('Auf dem Server laufen zu viele Wiedergaben gleichzeitig.', 'Too many streams are playing on the server at once.')
+  })[code] ?? text(`Wiedergabe nicht möglich (${code})`, `Unable to play (${code})`);
 
 function absolute(base, maybeRelative) {
   if (!maybeRelative) return null;
@@ -90,7 +93,7 @@ function resolvePlayback({ info, base, itemId, mediaSourceId, deviceId, forceTra
   const sources = info?.MediaSources ?? [];
   if (!sources.length) {
     const code = info?.ErrorCode ?? 'NoCompatibleStream';
-    throw new PlaybackError(ERROR_TEXT[code] ?? `Wiedergabe nicht moeglich (${code})`, code);
+    throw new PlaybackError(errorText(code), code);
   }
   const source = sources.find((s) => s.Id === mediaSourceId) ?? sources[0];
   const q = new URLSearchParams({ static: 'true', mediaSourceId: source.Id, deviceId });
@@ -112,15 +115,15 @@ function resolvePlayback({ info, base, itemId, mediaSourceId, deviceId, forceTra
     method = 'DirectStream';
     url = `${base}/Videos/${itemId}/stream?${q}`;
   } else {
-    throw new PlaybackError(ERROR_TEXT.NoCompatibleStream, 'NoCompatibleStream');
+    throw new PlaybackError(errorText('NoCompatibleStream'), 'NoCompatibleStream');
   }
 
   const streams = source.MediaStreams ?? [];
   const isTranscode = method === 'Transcode';
   // Direct Play: eingebettete Untertitel liest mpv selbst aus der Datei, nur Dateien neben dem Video kommen per URL.
-  // Transcode: im HLS-Strom stecken keine Untertitel, der Server liefert auch eingebettete Textuntertitel als eigene Datei.
+  // Baut der Server den Strom (HLS), stecken darin keine Untertitel: er liefert auch die eingebetteten Textuntertitel als eigene Datei.
   const external = streams
-    .filter((s) => s.Type === 'Subtitle' && s.DeliveryUrl && (isTranscode || s.IsExternal) && (s.DeliveryMethod === 'External' || (!s.DeliveryMethod && s.IsExternal)))
+    .filter((s) => s.Type === 'Subtitle' && s.DeliveryUrl && (isHls || s.IsExternal) && (s.DeliveryMethod === 'External' || (!s.DeliveryMethod && s.IsExternal)))
     .map((s) => ({
       index: s.Index,
       url: withoutAccessToken(absolute(base, s.DeliveryUrl)),

@@ -166,7 +166,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'settings-general-logs.png'));
   await set({ general: { logRetentionDays: 7 } });
   await open('about');
-  const privacy = await ctx.run(`(() => { const b = document.querySelector('.about-card [data-action="privacy"]'); return b ? { text: b.textContent, visible: b.offsetParent !== null } : null; })()`);
+  const privacy = await ctx.run(`(() => { const b = [...document.querySelectorAll('.settings-panel .link-row')].find((x) => /Datenschutz/.test(x.textContent)); return b ? { text: b.querySelector('.link-row-label').textContent, visible: b.offsetParent !== null } : null; })()`);
   check('Info: Link "Datenschutzerklärung"', privacy?.text === 'Datenschutzerklärung' && privacy.visible, JSON.stringify(privacy));
   await ctx.capture(path.join(out, 'settings-about-privacy.png'));
 

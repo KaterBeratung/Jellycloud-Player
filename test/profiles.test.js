@@ -22,13 +22,16 @@ const aborted = (signal) => new Promise((_, reject) => signal?.addEventListener(
 
 /**
  * Ersatzserver hinter fetch. Hosts: jf.test (Server "srv"), jf2.test (DERSELBE Server unter anderer Adresse), other.test (ein anderer Server).
- * Tokens gelten auf dem Server, der sie ausgegeben hat. Schalter: down (Hosts ohne Netz), hangMe (/Users/Me antwortet nie), qc (Quick Connect).
+ * Tokens gelten auf dem Server, der sie ausgegeben hat; wie Jellyfin meldet er bei jeder Anmeldung die aeltere desselben Kontos mit derselben
+ * Geraetekennung ab. Schalter: down (Hosts ohne Netz), hangMe (/Users/Me antwortet nie), qc (Quick Connect).
  */
 function fakeNet() {
   // proxy.test: meldet sich als derselbe Server, ordnet das Token aber einem anderen Benutzer zu (ein falsch eingerichteter Proxy davor)
   // jf.home: Heimadresse von "srv" (LocalAddress wie bei Jellyfin): sie antwortet, also gilt die Verbindung als Heimnetz und die App liest keine Grenzen (Plan P21)
   const servers = { 'jf.test': 'srv', 'jf2.test': 'srv', 'proxy.test': 'srv', 'other.test': 'srv-other', 'jf.home': 'srv' };
   const tokens = { srv: new Set(), 'srv-other': new Set() };
+  const logins = new Map(); // Server, Konto und Geraet => gueltiges Token
+  let count = 0;
   // seerrDenied: dort gilt keine Sitzung (ein anderes Seerr); seerrForeign: dort meldet die Sitzung ein anderes Konto
   const net = { log: [], down: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set() };
   net.fetch = async (url, init = {}) => {
@@ -55,8 +58,12 @@ function fakeNet() {
     if (u.pathname === '/System/Info/Public') return json(200, { Id: sid, ServerName: sid === 'srv' ? 'Testserver' : 'Fremd', Version: '10.10.3', ...(sid === 'srv' ? { LocalAddress: 'http://jf.home' } : {}) });
     if (u.pathname === '/Users/AuthenticateByName') {
       const b = JSON.parse(init.body);
-      const t = `tok-${b.Username}-${sid}`;
+      const first = `tok-${b.Username}-${sid}`;
+      const t = tokens[sid].has(first) ? `${first}-${++count}` : first;
+      const device = `${sid}|${b.Username}|${/DeviceId="([^"]*)"/.exec(init.headers.Authorization)[1]}`;
+      tokens[sid].delete(logins.get(device));
       tokens[sid].add(t);
+      logins.set(device, t);
       return json(200, { AccessToken: t, User: { Id: `u-${b.Username}`, Name: b.Username }, ServerId: sid });
     }
     if (u.pathname === '/QuickConnect/Enabled') return json(200, net.qc.enabled);
@@ -451,6 +458,71 @@ test('Zweite Adresse entfernen, waehrend die Verbindung ueber sie laeuft: zuruec
   assert.equal(config.getServer(id).alternateUrl, '', 'die neue erste Adresse ist keine zweite mehr');
 });
 
+test('Dasselbe Konto unter zwei Adressen seines Servers: zwei Profile mit eigener Geraetekennung, keines meldet das andere ab', async () => {
+  const { backend, mem, net, config } = make();
+  const signedIn = async (id) => {
+    backend.switchServer(id);
+    return (await backend.checkConnection({ seerr: false })).jellyfin.state;
+  };
+  await login(backend, 'anna');
+  const first = config.data.activeServerId;
+  await login(backend, 'anna', 'jf2.test');
+  const second = config.data.activeServerId;
+  assert.notEqual(first, second);
+  assert.deepEqual([await signedIn(first), await signedIn(second)], ['connected', 'connected'], 'beide Anmeldungen gelten');
+  assert.equal(config.getServer(first).deviceId, config.deviceId, 'das erste behaelt die Kennung des Geraets');
+  const own = config.getServer(second).deviceId;
+  assert.notEqual(own, config.deviceId);
+  // Erneut angemeldet: unter derselben Kennung (der Server ersetzt die alte Anmeldung), auch nach einem Neustart
+  await login(backend, 'anna', 'jf2.test');
+  assert.equal(config.getServer(second).deviceId, own);
+  const next = restart(mem, net);
+  next.switchServer(second);
+  assert.equal(next.client.deviceId, own);
+  // Ein anderes Konto an einer der Adressen nimmt deren Kennung mit
+  await login(backend, 'bert');
+  assert.equal(config.getServer().deviceId, config.deviceId);
+  assert.deepEqual([await signedIn(first), await signedIn(second)], ['connected', 'connected']);
+  // Zwei Profile aus der Zeit davor teilen die Kennung: meldet sich eines neu an, bekommt es seine eigene
+  const old = JSON.parse(mem.store.text);
+  for (const s of old.servers) delete s.deviceId;
+  const before = memoryConfig(JSON.stringify(old)).config;
+  assert.equal(before.getServer(second).deviceId, before.deviceId);
+  assert.notEqual(before.deviceIdForLogin('http://jf2.test'), before.deviceId);
+  assert.notEqual(before.deviceIdForLogin('http://neu.test'), before.deviceId);
+});
+
+test('Anmeldung unter der zweiten Adresse erneuert das Profil, statt ein zweites anzulegen; ein anderes Konto dort ist ein eigenes', async () => {
+  const { backend, net, config } = make();
+  await login(backend, 'anna');
+  const id = config.data.activeServerId;
+  await backend.profileAlternate({ id, url: 'http://jf2.test' });
+  config.setProfileLabel(id, 'Wohnzimmer');
+  net.down.add('jf.test');
+  const s = await login(backend, 'anna', 'jf2.test');
+  assert.equal(s.activeServerId, id);
+  assert.deepEqual(s.servers.map((p) => [p.url, p.alternateUrl, p.label]), [['http://jf.test', 'http://jf2.test', 'Wohnzimmer']]);
+  assert.equal(backend.client.baseUrl, 'http://jf2.test');
+  assert.equal(config.getServer(id).lastUrl, 'http://jf2.test', 'die naechste Verbindung beginnt dort');
+  assert.equal((await login(backend, 'bert', 'jf2.test')).servers.length, 2);
+});
+
+test('Abmelden geht an die Adresse, unter der der Server zuletzt antwortete', async () => {
+  const { backend, net, config } = make();
+  await login(backend, 'anna');
+  const anna = config.data.activeServerId;
+  await backend.profileAlternate({ id: anna, url: 'http://jf2.test' });
+  await login(backend, 'bert');
+  const bert = config.data.activeServerId;
+  backend.switchServer(anna);
+  net.down.add('jf.test');
+  await backend.checkConnection({ seerr: false });
+  backend.switchServer(bert);
+  net.log.length = 0;
+  await backend.removeProfile(anna);
+  assert.deepEqual(calls(net, '/Sessions/Logout').map((l) => l.host), ['jf2.test']);
+});
+
 test('Gespeicherte zweite Adresse: nur http(s); die zuletzt erreichbare gilt nur mit zweiter Adresse', () => {
   const base = { id: 'p', url: 'http://jf.test', name: 'S', userId: 'u', userName: 'u', token: 'plain:dA==' };
   const read = (extra) => memoryConfig(JSON.stringify({ version: 10, deviceId: 'd', activeServerId: 'p', servers: [{ ...base, ...extra }], settings: {} })).config.getServer('p');
@@ -458,6 +530,8 @@ test('Gespeicherte zweite Adresse: nur http(s); die zuletzt erreichbare gilt nur
   assert.equal(read({ alternateUrl: 'http://jf2.test', lastUrl: 'http://jf2.test' }).lastUrl, 'http://jf2.test');
   assert.equal(read({ lastUrl: 'http://jf2.test' }).lastUrl, '', 'ohne zweite Adresse keine zuletzt erreichbare');
   assert.equal(read({}).alternateUrl, '', 'aeltere Profile ohne zweite Adresse bleiben lesbar');
+  assert.equal(read({ deviceId: 'eigene' }).deviceId, 'eigene');
+  assert.equal(read({ deviceId: 7 }).deviceId, 'd', 'eine unlesbare Geraetekennung: die des Geraets');
 });
 
 test('Seerr: zweite Adresse nur bei bestaetigter Verbindung und demselben Konto dort; Ausfall wechselt (erst /status ohne Sitzung), zurueck still; erneute Anmeldung behaelt sie', async () => {

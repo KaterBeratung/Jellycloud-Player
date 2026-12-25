@@ -41,6 +41,7 @@ const ALLOWED = [
   [/^spin @/, 'Ladekreis'],
   [/^dot-run @/, 'Zeitbalken des Banners'],
   [/^Uebergang @ nav\.nav > span\.nav-indicator /, 'Marke des gewaehlten Reiters rueckt zu ihm'],
+  [/^Uebergang @ button\.switch > i /, 'Knopf des Schalters rueckt zur Wahl'],
   [/^Uebergang @ div\.seek > div\.(knob|track) /, 'Zeitleiste des Players: wird unter der Maus griffiger']
 ];
 
@@ -318,9 +319,9 @@ module.exports = async (ctx) => {
     await sweep(pw, size, 12);
     await ctx.capture(path.join(out, 'MR-04-player.png'), player.overlay);
     await still('Player, Bedienung einblenden und Zeigen', shown, ev);
-    // Fenster: Audio & Untertitel, Kapitel, Geschwindigkeit, Qualitaet
+    // Fenster: Ton und Untertitel, Kapitel, Geschwindigkeit, Qualitaet
     let pops = 0;
-    for (const title of ['Audio & Untertitel', 'Kapitel', 'Geschwindigkeit', 'Qualität']) {
+    for (const title of ['Ton und Untertitel', 'Kapitel', 'Geschwindigkeit', 'Qualität']) {
       pw.sendInputEvent({ type: 'mouseMove', x: 400 + pops * 7, y: 300 });
       await ctx.wait(80);
       const hit = await ev(`(() => { const b = [...document.querySelectorAll('.ibtn, .chip')].find((x) => !x.hidden && x.getBoundingClientRect().width > 0 && (x.title || '').startsWith(${JSON.stringify(title)})); b?.click(); return !!b; })()`);

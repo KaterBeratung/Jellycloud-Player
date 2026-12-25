@@ -73,6 +73,9 @@
    */
   const SEERR_ROWS = ['trending', MY_REQUESTS, WATCHLIST, ...RANKING_ROWS, ...DISCOVER_ROWS];
 
+  /** Die Bibliotheken mit einer Reihe "Neu in ...": Filme, Serien und gemischte (auch ohne Art), wie die Apple-App; Kollektionen und Heimvideos haben keine. */
+  const rowLibraries = (views) => (Array.isArray(views) ? views : []).filter((v) => ['movies', 'tvshows', 'mixed'].includes(v?.CollectionType || 'mixed'));
+
   function clampInt(v, min, max, fallback) {
     const n = Math.round(Number(v));
     if (!Number.isFinite(n)) return fallback;
@@ -199,5 +202,5 @@
     return [...shown.values()];
   }
 
-  return { bannerSeriesIds, bannerItems, LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_MIXED, DISCOVER_LIMIT, DISCOVER_ROWS, interleave, SEERR_ROWS, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
+  return { bannerSeriesIds, bannerItems, LIMITS, DEFAULTS, STATIC_ROWS, TOP_ROWS, TOP_MOVIES, TOP_SERIES, RANKING_ROWS, MY_REQUESTS, MY_REQUESTS_LIMIT, WATCHLIST, WATCHLIST_LIMIT, DISCOVER, DISCOVER_MIXED, DISCOVER_LIMIT, DISCOVER_ROWS, interleave, SEERR_ROWS, rowLibraries, homeConfig, defaultOrder, arrangeAll, arrangeRows, moveRow, BROWSE_LISTS, browsePath, browseHasGenres, browseVisible };
 });

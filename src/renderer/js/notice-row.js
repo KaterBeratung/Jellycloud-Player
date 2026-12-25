@@ -1,7 +1,7 @@
 import { h, icon } from './dom.js';
 import { t, getLocale } from './i18n.js';
-import { mapImage } from './api.js';
-import { lazyImage, openMenu } from './ui.js';
+import { tmdbImage } from './api.js';
+import { contextSpot, lazyImage, openMenu } from './ui.js';
 import { mediaTag } from './tags.js';
 import { openSeerrTitle } from './seerr-open.js';
 import { navigate } from './router.js';
@@ -18,7 +18,6 @@ import { state } from './state.js';
 const N = window.JCNotifications; // Wortlaut, Stand (src/shared/notifications.js)
 const News = window.JCAppNews; // Neuerungen der App (src/shared/app-news.js)
 const Tags = window.JCMediaTags;
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
 
 /** Wohin eine Neuerung fuehrt (Apple AppNewsTarget): an ihre Stelle in der App, als Seite; nie startet dabei etwas. */
 const NEWS_TARGETS = {
@@ -27,16 +26,23 @@ const NEWS_TARGETS = {
   librariesSettings: () => '/settings/libraries'
 };
 
-/** "vor 3 Minuten", "gestern" in der Sprache der Oberflaeche. */
+/** Kalendertage von heute bis zu diesem Zeitpunkt (gestern: -1), nach der Uhr des Geraets; ein Tag der Zeitumstellung hat 23 oder 25 Stunden. */
+function daysFromToday(date) {
+  const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return Math.round((midnight(date) - midnight(new Date())) / 86400000);
+}
+
+/** "vor 3 Minuten", "vor 5 Stunden", "gestern" in der Sprache der Oberflaeche. Tage zaehlen nach dem Kalender: was gestern Abend kam, ist morgens "gestern". */
 function relative(iso) {
-  const sec = Math.round((Date.parse(iso) - Date.now()) / 1000);
+  const date = new Date(iso);
+  const minutes = Math.round((date - Date.now()) / 60000);
+  const days = daysFromToday(date);
   const fmt = new Intl.RelativeTimeFormat(getLocale(), { numeric: 'auto' });
-  const abs = Math.abs(sec);
-  if (abs < 45) return fmt.format(0, 'second');
-  if (abs < 45 * 60) return fmt.format(Math.round(sec / 60), 'minute');
-  if (abs < 20 * 3600) return fmt.format(Math.round(sec / 3600), 'hour');
-  if (abs < 6 * 86400) return fmt.format(Math.round(sec / 86400), 'day');
-  return new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
+  if (Math.abs(minutes) < 1) return fmt.format(0, 'second');
+  if (Math.abs(minutes) < 60) return fmt.format(minutes, 'minute');
+  if (days === 0) return fmt.format(Math.round(minutes / 60), 'hour');
+  if (Math.abs(days) < 7) return fmt.format(days, 'day');
+  return new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'long', year: 'numeric' }).format(date);
 }
 
 /** Beide Arten gemischt, neueste zuerst (createCenter list().entries); aeltere Rueckseiten ohne entries: nur die Mitteilungen zu Seerr. Neuerungen, die die App nicht kennt, fallen weg. */
@@ -100,10 +106,8 @@ function shell(n, { act, art, title, text, meta, hint = null, open }) {
     e.preventDefault();
     open();
   });
-  // Rechtsklick am Mauszeiger; langes Druecken und Tastatur unter der Zeile
   c.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    const atPointer = e.pointerType === 'mouse' || e.pointerType === 'pen' || (e.pointerType === undefined && e.button === 2);
     openMenu(
       c,
       [
@@ -112,7 +116,7 @@ function shell(n, { act, art, title, text, meta, hint = null, open }) {
         { id: 'remove', label: t('notify.remove'), icon: 'trash', danger: true }
       ],
       {
-        at: atPointer ? { x: e.clientX, y: e.clientY } : null,
+        ...contextSpot(e),
         columns: false,
         minWidth: 230,
         onPick: (x) => act(() => (x.id === 'remove' ? window.jc.notificationRemove(n.id) : window.jc.notificationRead({ id: n.id, read: !n.read })))
@@ -144,8 +148,8 @@ function newsRow(n, { act, beforeOpen }) {
 function seerrRow(n, { act, beforeOpen }) {
   const lang = getLocale();
   // Ohne Plakat (oder ein nicht ladbares) bleibt das Symbol der Art auf der Flaeche: ein Titel als Text passt in das kleine Plakat nicht
-  const img = TMDB_PATH.test(n.posterPath ?? '') ? lazyImage({ url: mapImage(`jellycloud://tmdb/w185${n.posterPath}`), hash: null }, { cls: 'notice-poster-img' }) : null;
-  const poster = h('span', { class: 'notice-poster', 'aria-hidden': 'true' }, icon(n.mediaType === 'tv' ? 'tv' : 'film', 18), img);
+  const image = tmdbImage('w185', n.posterPath);
+  const poster = h('span', { class: 'notice-poster', 'aria-hidden': 'true' }, icon(n.mediaType === 'tv' ? 'tv' : 'film', 18), image && lazyImage(image, { cls: 'notice-poster-img' }));
   const tag = Tags.seerr(N.stateOf(n), lang);
   return shell(n, {
     act,

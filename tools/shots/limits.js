@@ -27,7 +27,7 @@ module.exports = async (ctx) => {
     return false;
   };
   const page = (js) => ctx.run(js);
-  const limitText = () => page(`document.querySelector('.limit-text')?.textContent ?? ''`);
+  const limitText = () => page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratenlimit des Servers')?.querySelector('.setting-value')?.textContent ?? ''`);
   // Neue Grenzen am Testserver; ein Start fragt sie nicht mehr selbst ab (gemerkt zehn Minuten, seit 1.2.111), darum vor dem Abspielen known()
   const known = () => ctx.backend.refreshLimits(true);
   const setLimits = (patch) => Object.assign(state.limits, { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, patch);
@@ -47,7 +47,7 @@ module.exports = async (ctx) => {
     await ctx.wait(300);
   };
   const check_ = async () => {
-    await page(`document.querySelector('.limit-text')?.closest('.setting')?.querySelector('button')?.click()`);
+    await page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratenlimit des Servers')?.querySelector('button')?.click()`);
     await ctx.wait(700);
   };
   const qualityRows = async () => {

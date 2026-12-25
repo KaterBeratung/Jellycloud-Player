@@ -31,7 +31,7 @@ module.exports = async (ctx) => {
   check('...ohne Abfrage der Grenzen', !asked.includes('/Users/Me') && !asked.includes('/System/Configuration'), asked.filter((a) => a.startsWith('/System') || a.startsWith('/Users')).join(', '));
   await page(`location.hash = '#/settings/network'`);
   await ctx.wait(1500);
-  const text = await page(`document.querySelector('.limit-text')?.textContent ?? ''`);
+  const text = await page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratenlimit des Servers')?.querySelector('.setting-value')?.textContent ?? ''`);
   check('Einstellungen zeigen "Heimnetz"', /Heimnetz/.test(text), text);
 
   // Server sagt "entfernt" (eigenes LAN-Netz am Server, VPN): gilt immer, auch wenn der Name privat aufloest

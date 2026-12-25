@@ -1,9 +1,7 @@
 import { getLocale } from './i18n.js';
 
-export const TICKS = 10_000_000;
+const TICKS = 10_000_000;
 export const ticksToSec = (ticks) => (ticks || 0) / TICKS;
-
-export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export function debounce(fn, ms) {
   let timer;
@@ -21,10 +19,7 @@ const Format = window.JCFormat;
 /** 6720 s -> "1 Std. 52 Min.", 2700 s -> "45 Min." (leer ohne Laufzeit) */
 export const fmtDuration = (sec) => Format.runtime(sec, getLocale()) ?? '';
 
-/** 3725 s -> "1:02:05", 95 s -> "1:35" */
-export const fmtClock = (sec) => Format.clock(sec);
-
-export function clockTime(date) {
+function clockTime(date) {
   return new Intl.DateTimeFormat(getLocale(), { hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
@@ -32,18 +27,13 @@ export function endsAt(remainingSec) {
   return clockTime(new Date(Date.now() + remainingSec * 1000));
 }
 
-export function fmtDate(iso) {
-  if (!iso) return '';
-  try {
-    return new Intl.DateTimeFormat(getLocale(), { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(iso));
-  } catch {
-    return '';
-  }
-}
+/** 80 -> "80 %" (deutsch, mit geschuetztem Leerzeichen), "80%" (englisch) */
+export const fmtPercent = (value) => new Intl.NumberFormat(getLocale(), { style: 'percent', maximumFractionDigits: 0 }).format(value / 100);
 
+/** Datenrate ("12,5 Mbit/s", "640 kbit/s"; leer ohne Angabe) */
 export function fmtBitrate(bps) {
   if (!bps) return '';
-  return bps >= 1e6 ? `${(bps / 1e6).toFixed(bps >= 1e7 ? 0 : 1)} Mbit/s` : `${Math.round(bps / 1e3)} kbit/s`;
+  return bps >= 1e6 ? `${new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(bps / 1e6)} Mbit/s` : `${Math.round(bps / 1e3)} kbit/s`;
 }
 
 /** Groesse einer Datei ("4,27 GB"; dieselbe Schreibweise wie im Informationsblock der Detailseite, src/shared/detail-facts.js). */

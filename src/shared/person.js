@@ -18,7 +18,7 @@
     en: {
       born: 'Born {date}', bornIn: 'Born {date} in {place}', bornPlace: 'Born in {place}', died: 'Died {date}', diedAge: 'Died {date} (aged {age})',
       age: '{age} years old', one: '1 title in your library', inLibrary: '{list} in your library', and: ' and ',
-      movie: '1 movie', movies: '{n} movies', serie: '1 show', series: '{n} shows'
+      movie: '1 movie', movies: '{n} movies', serie: '1 TV show', series: '{n} TV shows'
     }
   };
   const words = (lang) => WORDS[String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de'];

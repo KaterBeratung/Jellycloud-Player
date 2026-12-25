@@ -18,6 +18,9 @@
   --nav-h: 60px;
   --topbar-h: calc(var(--title-h) + var(--nav-h));
   --pad: clamp(20px, 3.6vw, 56px);
+  /* Takt der Abschnitte einer Seite (Reihen, Staffeln, Informationen, Biografie): Luft ueber der Ueberschrift und unter dem Inhalt */
+  --sec-top: 34px;
+  --sec-bottom: 44px;
   /* Bewegung wie in der Apple-App (Motion.swift): Verschieben ohne Nachschwingen (kritisch gedaempft), es gibt keine Kurve mit Ueberschwinger.
      Druecken (PressFeedback): sofort kleiner und blasser (0,1 s, Ende abbremsend), weich zurueck (0,3 s); breite Knoepfe weniger, derselbe sichtbare Weg. */
   --ease: cubic-bezier(0.22, 0.9, 0.24, 1);
@@ -34,10 +37,11 @@
   /* Masse der Bedienelemente (FieldStyles.swift, ButtonStyles.swift): Knoepfe und Felder sind Kapseln, mindestens 48 hoch, 20 seitlich;
      Symbolknopf rund 46; Abstand des Knopfs unter einem Hinweis (pageStatus) 18 */
   --control-h: 48px;
-  --control-h-sm: 34px; /* kleine Bedienelemente in Werkzeugleisten (.btn.sm, .segmented.sm): alle Knoepfe, Auswahlknoepfe und Segmentleisten einer Leiste sind gleich hoch */
+  --control-h-sm: 34px; /* kleine Bedienelemente (.btn.sm, .segmented): in Werkzeugleisten und Zeilen der Einstellungen sind Knoepfe, Auswahlknoepfe, Segmentleisten und Felder gleich hoch */
   --control-pad: 20px;
   --icon-btn: 46px;
   --status-gap: 18px;
+  --note-w: 84ch; /* Zeilenlaenge von Hinweisen und Erklaerungen in den Einstellungen (Schrift 13 px, rund 600 px): ueberall dieselbe */
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   color-scheme: dark;
@@ -170,6 +174,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 ::selection { background: rgb(var(--accent-rgb) / 0.35); }
 :focus { outline: none; }
 :focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+#view:focus-visible { outline: none; } /* der Rollbereich nimmt den Fokus nur fuer die Tasten an (Bild auf und ab, Pos1, Ende) */
 .grow { flex: 1; }
 .muted { color: var(--muted); }
 .ico { display: inline-flex; flex: none; line-height: 0; }
@@ -189,9 +194,10 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 * { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
 .page { position: relative; min-height: 100%; padding-bottom: 64px; }
-.page-enter { animation: page-in calc(420ms * var(--dur)) var(--ease) both; }
-@keyframes page-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@keyframes rise { from { opacity: 0; transform: translateY(16px) scale(0.985); } to { opacity: 1; transform: none; } }
+/* Einblenden: nur woher; danach gilt der eigene Stil. Eine Animation, die ihr Ende festhaelt (both, to), ueberschriebe ihn: ein gesperrter Knopf saehe bereit aus */
+.page-enter { animation: page-in calc(420ms * var(--dur)) var(--ease) backwards; }
+@keyframes page-in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(16px) scale(0.985); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 /* Shared-Element-Uebergang Poster -> Detail */
@@ -212,7 +218,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .navrow { flex: 1; min-height: 0; display: flex; align-items: center; gap: 18px; padding: 0 var(--pad) 4px; }
 .topbar::before, .topbar::after { content: ''; position: absolute; inset: 0; pointer-events: none; transition: opacity var(--t-med) var(--ease); }
 .topbar::before { background: linear-gradient(rgba(0, 0, 0, 0.5), transparent); bottom: -28px; }
-.topbar::after { opacity: 0; background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); border-bottom: 1px solid var(--line); }
+.topbar::after { bottom: -28px; opacity: 0; background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); mask-image: linear-gradient(#000 60%, transparent); }
 .topbar.scrolled::before { opacity: 0; }
 .topbar.scrolled::after { opacity: 1; }
 .topbar > * { position: relative; z-index: 1; }
@@ -237,7 +243,6 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .who { padding: 0; cursor: pointer; font: inherit; }
 /* Ungelesene Mitteilungen: kleiner roter Punkt oben rechts am Profil, mit duennem Rand in der Seitenfarbe (wie die Apple-App, 9 pt, keine Zahl) */
 .notice-dot { position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--badge); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; }
-.notice-dot[hidden] { display: none; }
 .drag-strip { position: fixed; inset: 0 0 auto 0; height: var(--title-h); -webkit-app-region: drag; z-index: 5; }
 
 /* ---------- Buttons & Formular ----------
@@ -264,7 +269,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .btn.icon { width: var(--icon-btn); height: var(--icon-btn); padding: 0; }
 .btn.icon.on, .played-btn.on { color: var(--accent-fg, var(--accent)); border-color: rgb(var(--accent-rgb) / 0.5); background: rgb(var(--accent-rgb) / 0.14); }
 .btn.block { width: 100%; }
-.btn.loading::after { content: ''; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; margin-left: 6px; }
+:is(.btn, .chip-btn).loading::after { content: ''; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; margin-left: 6px; }
 .btn small { font-weight: 500; opacity: 0.75; margin-left: 4px; font-size: 12.5px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* Zeigen wie hoverEffect(.highlight) der Apple-App (seit 1.2.33): Bedienelemente werden nur heller, sie bewegen sich nicht. Bis 1.2.32 hoben sich Knoepfe,
@@ -275,7 +280,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Druecken wie in der Apple-App (PressFeedback): eine Reaktion fuer jeden Knopf, sofort etwas kleiner und blasser, weich zurueck (Uebergang --press-tr am Knopf).
    Eigene Eigenschaft "scale", damit sie sich nicht mit der Hebung beim Zeigen oder dem Einblenden (transform) ins Gehege kommt. Waehrend des Drueckens waechst der
    unsichtbare Streifen auf allen Seiten so weit, wie der Knopf schrumpft: ein Klick ganz am Rand geht nicht verloren (die Maus bleibt ueber dem Knopf, bis sie loslaesst). */
-:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item):not(:disabled):active {
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .card-add, .rq-more, .menu-item):not(:disabled):active {
   scale: var(--press-scale); opacity: var(--press-opacity);
   transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out;
 }
@@ -297,16 +302,14 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .field::placeholder { color: var(--placeholder); }
 .field:disabled { opacity: 0.5; }
 
-.segmented { position: relative; display: inline-flex; padding: 3px; border-radius: 999px; background: var(--glass2); border: 1px solid var(--line); }
+/* Segmentleiste (ui.js segmented): Hoehe, Kapsel, Schrift, seitliches Innenmass und Glasflaeche (siehe "Liquid Glass, Teil 2") wie die kleinen Knoepfe (.btn.sm), neben denen
+   sie steht; der Schieber sitzt 3 px eingerueckt darin. Was nicht gewaehlt ist, hat die Farbe der Reiter in der Kopfleiste: gedaempfte Schrift waere auf dem hellen Glas zu blass. */
+.segmented { position: relative; display: inline-flex; align-items: stretch; height: var(--control-h-sm); padding: 3px; border-radius: 999px; }
 .seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 999px; background: var(--accent); box-shadow: 0 4px 14px -4px rgb(var(--accent-rgb) / 0.7); }
 .segmented.ready .seg-thumb { transition: transform var(--t-med) var(--ease), width var(--t-med) var(--ease); }
-.seg { position: relative; z-index: 1; border: 0; background: none; padding: 6px 15px; border-radius: 999px; color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; transition: color var(--t-fast); }
+.seg { position: relative; z-index: 1; display: inline-flex; align-items: center; border: 0; background: none; padding: 0 12px; border-radius: 999px; color: color-mix(in srgb, var(--text) 80%, transparent); font: 600 13px var(--font); cursor: pointer; white-space: nowrap; transition: color var(--t-fast); }
 .seg:hover { color: var(--text); }
 .seg.on { color: var(--accent-ink); }
-/* Kompakte Segmentleiste (segmented(..., { small: true })) fuer Werkzeugleisten neben kleinen Knoepfen (.btn.sm): Aussenhoehe, Kapsel, Schrift und seitliches Innenmass wie
-   diese, der Schieber sitzt 3 px eingerueckt darin; die Glasflaeche teilt sie mit den Knoepfen (siehe "Liquid Glass, Teil 2"). Die grossen Leisten der Einstellungen bleiben, wie sie sind. */
-.segmented.sm { box-sizing: border-box; height: var(--control-h-sm); align-items: stretch; }
-.segmented.sm .seg { display: inline-flex; align-items: center; padding: 0 12px; font: 600 13px var(--font); }
 .switch { width: 46px; height: 28px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface3); padding: 2px; cursor: pointer; flex: none; transition: background var(--t-med) var(--ease), border-color var(--t-med); }
 .switch i { display: block; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); transition: transform var(--t-med) var(--ease); }
 .switch.on { background: var(--switch-on); border-color: transparent; } /* fest gruen, nie die Akzentfarbe (Theme.swift, switchTint) */
@@ -326,7 +329,6 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .tags.compact { gap: 4px; }
 .tags.regular { gap: 8px; }
 .tag { position: relative; isolation: isolate; flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; border: 1px solid transparent; border-radius: 999px; white-space: nowrap; font-family: var(--font); font-weight: 700; letter-spacing: 0; line-height: 1; text-transform: none; }
-.tag[hidden] { display: none; }
 .tag.compact { height: 17px; min-width: 17px; padding: 0 6px; font-size: 9.5px; }
 .tag.regular { height: 22px; min-width: 22px; padding: 0 8px; font-size: 12px; }
 .tag.large { height: 29px; min-width: 29px; padding: 0 12px; font-size: 16px; }
@@ -356,10 +358,10 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .imgbox.failed img { display: none; }
 .fallback-title { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; text-align: center; font: 700 15px var(--font-display); color: var(--muted); }
 
-.card { position: relative; display: block; width: var(--poster-w); flex: none; scroll-snap-align: start; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); -webkit-user-drag: none; }
+.card { position: relative; display: block; width: var(--poster-w); flex: none; scroll-snap-align: start; animation: rise calc(520ms * var(--dur)) var(--ease) backwards; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); -webkit-user-drag: none; }
 .card.landscape { width: calc(var(--poster-w) * 1.95); }
 /* Mit frischem Stand an ihrem Platz neu gebaut (Kontextmenue, actions.js itemStateChanged): nicht noch einmal einsteigen, sonst flackert die Reihe */
-.card.settled, .rows.settled > :not(.revised) .card, .ep.settled { animation: none; }
+.card.settled, .ep.settled { animation: none; }
 /* Plakatraster (Apple 117.4, ui.js riseGrid): je Zeile gestaffelt, nicht je Karte; unter dem Bild oder nachgeladen ist der Auftritt beim Einsetzen
    schon vorbei (steht sofort da, siehe settleCards) */
 .card.grid-rise { animation-delay: calc(var(--row, 0) * 50ms); }
@@ -398,9 +400,8 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .card .l1 { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .l2 { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 
-.row { position: relative; margin: 26px 0 0; }
+.row { position: relative; }
 .row-head { display: flex; align-items: baseline; gap: 12px; padding: 0 var(--pad); }
-.row-head h2 { font: 700 21px/1.2 var(--font-display); letter-spacing: -0.015em; }
 .row-head .sub { color: var(--muted); font-weight: 600; }
 .row-head .more { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-weight: 600; transition: color var(--t-fast); }
 /* Nur der Pfeil ruckt beim Zeigen nach rechts, der Link selbst bleibt unter der Maus stehen */
@@ -409,7 +410,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .row-head .more:hover svg { transform: translateX(3px); }
 :root[data-anim='reduced'] .row-head .more:hover svg { transform: none; }
 .row-body { position: relative; }
-.scroller { display: flex; gap: 18px; overflow-x: auto; overflow-y: hidden; padding: 16px var(--pad) 30px; scroll-snap-type: x proximity; scroll-padding-left: var(--pad); scrollbar-width: none; }
+.scroller { display: flex; gap: 18px; overflow-x: auto; overflow-y: hidden; padding: 0 var(--pad); scroll-snap-type: x proximity; scroll-padding-left: var(--pad); scrollbar-width: none; }
 .scroller::-webkit-scrollbar { display: none; }
 .arrow { position: absolute; z-index: 5; top: calc(16px + (100% - 100px) / 2 - 18px); width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line2); background: var(--glass); backdrop-filter: blur(16px); color: var(--text); display: grid; place-items: center; cursor: pointer; opacity: 0; transform: scale(0.85); transition: opacity var(--t-med), transform var(--t-med) var(--ease), background var(--t-fast), var(--press-tr); box-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.6); }
 .arrow.left { left: max(4px, calc(var(--pad) / 2 - 18px)); }
@@ -420,6 +421,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr)); gap: 30px 20px; padding: 6px var(--pad) 0; }
 .grid .card { width: auto; }
+.grid.wide { grid-template-columns: repeat(auto-fill, minmax(calc(var(--poster-w) * 1.6), 1fr)); } /* Folgen im Querformat (Suche) */
 /* Bibliothek: jede nachgeladene Seite ist ein eigener Block. So muss nicht bei jedem Nachladen das ganze, wachsende Raster neu berechnet werden,
    und Bloecke ausserhalb des Sichtbereichs kosten kaum Layout (content-visibility). Das Polster oben und unten laesst Platz fuer das Anheben
    und den Schatten der Karten am Blockrand; die negativen Abstaende gleichen es wieder aus (zwischen Reihen bleiben 30 px). */
@@ -431,7 +433,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .grid-chunk:first-child { margin-top: -30px; }
 .grid-chunk .card { width: auto; }
 .sentinel { height: 1px; }
-.sk { border-radius: calc(var(--radius) * 0.6); background: linear-gradient(100deg, var(--surface) 30%, var(--surface2) 50%, var(--surface) 70%); background-size: 200% 100%; animation: shimmer 1.5s linear infinite; }
+.sk { border-radius: calc(var(--radius) * 0.6); background: linear-gradient(100deg, rgb(255 255 255 / 0.06) 30%, rgb(255 255 255 / 0.12) 50%, rgb(255 255 255 / 0.06) 70%); background-size: 200% 100%; animation: shimmer 1.5s linear infinite; }
 .card .thumb.sk { border-radius: var(--radius); }
 .sk-title { width: 190px; height: 24px; }
 .sk-line { height: 14px; width: 70%; margin-top: 4px; }
@@ -468,7 +470,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 @keyframes kenburns { from { transform: scale(1.1) translate3d(-1%, -0.7%, 0); } to { transform: scale(1.02); } }
 .hero-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgb(5 6 10 / 0.9) 0%, rgb(5 6 10 / 0.62) 36%, rgb(5 6 10 / 0.12) 68%, transparent 100%), linear-gradient(0deg, var(--bg) 1%, color-mix(in srgb, var(--bg) 60%, transparent) 14%, transparent 42%); }
 .hero-content { position: absolute; left: var(--pad); bottom: 112px; width: min(660px, 58%); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
-.hero-slide.active .hero-content > * { animation: rise calc(760ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--k, 0) * 80ms + 160ms); }
+.hero-slide.active .hero-content > * { animation: rise calc(760ms * var(--dur)) var(--ease) backwards; animation-delay: calc(var(--k, 0) * 80ms + 160ms); }
 .hero-content > :nth-child(1) { --k: 0; } .hero-content > :nth-child(2) { --k: 1; } .hero-content > :nth-child(3) { --k: 2; } .hero-content > :nth-child(4) { --k: 3; } .hero-content > :nth-child(5) { --k: 4; }
 .hero-label { display: inline-flex; align-items: center; height: 26px; padding: 0 12px; border-radius: 999px; background: rgb(255 255 255 / 0.14); border: 1px solid rgb(255 255 255 / 0.2); backdrop-filter: blur(14px); font: 700 12px var(--font); letter-spacing: 0.08em; text-transform: uppercase; }
 .hero-title { font: 800 clamp(34px, 4.6vw, 64px)/1.02 var(--font-display); letter-spacing: -0.03em; text-shadow: 0 4px 30px rgb(0 0 0 / 0.5); text-wrap: balance; }
@@ -505,10 +507,10 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 /* ---------- Bibliothek ---------- */
 .library, .requests { padding-top: calc(var(--topbar-h) + 6px); }
 .lib-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 0 var(--pad) 22px; }
-.lib-title { display: flex; align-items: baseline; gap: 14px; }
+.lib-title { display: flex; align-items: center; gap: 14px; }
 .lib-title h1 { font: 800 clamp(28px, 3vw, 40px)/1.1 var(--font-display); letter-spacing: -0.025em; }
 .lib-title .count { color: var(--muted); font-weight: 600; }
-.lib-switch { align-self: center; display: inline-flex; min-width: 0; }
+.lib-switch { display: inline-flex; min-width: 0; }
 .lib-switch:empty { display: none; }
 .lib-switch-btn { max-width: 260px; }
 .lib-switch-btn > span { overflow: hidden; text-overflow: ellipsis; }
@@ -520,8 +522,8 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 
 /* ---------- Detail ---------- */
 .detail-bd { position: absolute; inset: 0 0 auto 0; height: round(down, min(86vh, 860px), 4px); overflow: hidden; z-index: 0; pointer-events: none; }
-.detail-bd-img { position: absolute; inset: -4% 0 0; height: 108%; transform: translate3d(0, calc(var(--sy, 0) * 0.28px), 0); animation: bd-in calc(1100ms * var(--dur)) var(--ease) both; }
-@keyframes bd-in { from { opacity: 0; transform: scale(1.06); } to { opacity: 1; } }
+.detail-bd-img { position: absolute; inset: -4% 0 0; height: 108%; transform: translate3d(0, calc(var(--sy, 0) * 0.28px), 0); animation: bd-in calc(1100ms * var(--dur)) var(--ease) backwards; }
+@keyframes bd-in { from { opacity: 0; transform: scale(1.06); } }
 .detail-bd-img img { object-position: center 20%; }
 /* Die Abdunklung ueber dem Hintergrund besteht aus registrierten Zahlen (links, oben, Mitte, Lage der Stufen), damit sie sich weich aendern laesst:
    ueber dem Bild kraeftig, ueber dem laufenden Trailer kaum noch (siehe "Trailer im Hintergrund" weiter unten). */
@@ -540,7 +542,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
    Fensterhoehe, hoechstens 40 px ueber der Unterkante des Bildes. Ein hoher Kopf (Logo, zwei Zeilen) waechst nach oben, oben bleibt Platz fuer die Kopfleiste. */
 .detail-head { --head-h: min(calc(round(down, min(86vh, 860px), 4px) - 40px), 74vh); display: flex; flex-direction: column; justify-content: flex-end; box-sizing: border-box; min-height: var(--head-h); padding: 104px var(--pad) 0; }
 .detail-info { min-width: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; text-shadow: 0 1px 6px rgb(0 0 0 / 0.35); }
-.detail-info > * { max-width: 100%; animation: rise calc(700ms * var(--dur)) var(--ease) backwards; } /* backwards: nach dem Einblenden gilt wieder der normale Stil (sonst hielte die Animation Deckkraft und Position fest) */
+.detail-info > * { max-width: 100%; animation: rise calc(700ms * var(--dur)) var(--ease) backwards; }
 .detail-info > :nth-child(2) { animation-delay: 70ms; } .detail-info > :nth-child(3) { animation-delay: 120ms; } .detail-info > :nth-child(4) { animation-delay: 170ms; } .detail-info > :nth-child(5) { animation-delay: 220ms; } .detail-info > :nth-child(n + 6) { animation-delay: 270ms; }
 .detail-title { font: 800 clamp(30px, 3.6vw, 52px)/1.05 var(--font-display); letter-spacing: -0.03em; text-wrap: balance; }
 .detail-title.episode { font-size: clamp(22px, 2.2vw, 30px); letter-spacing: -0.02em; }
@@ -583,7 +585,6 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .played-btn.pop svg { animation: fav-pop calc(420ms * var(--dur)) var(--ease); }
 /* Slogan und Handlung unter dem Kopf, links buendig in Lesebreite */
 .detail-overview { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: calc(74ch + 2 * var(--pad)); padding: 26px var(--pad) 0; }
-.detail-overview[hidden] { display: none; }
 .overview { max-width: 74ch; font-size: 15px; line-height: 1.65; color: color-mix(in srgb, var(--text) 88%, transparent); }
 .overview.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 /* Handlung mit HTML (rich-text.js): Absaetze mit kleinem Abstand, Listen eingerueckt, Links unterstrichen (wie die Apple-App, R-3); gekuerzt nach
@@ -597,11 +598,9 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .detail-loading { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 14px; box-sizing: border-box; min-height: min(calc(round(down, min(86vh, 860px), 4px) - 40px), 74vh); padding: 104px var(--pad) 0; }
 .detail-loading .sk-line { width: min(420px, 70%); }
 .detail-loading .sk-line.short { width: min(240px, 40%); }
-.sk-stack { flex: 1; display: flex; flex-direction: column; gap: 14px; padding-top: 20px; }
 .sk-title-lg { height: 44px; width: min(480px, 70%); }
 .sk-ep { height: 110px; margin: 10px var(--pad); }
 
-.seasons { margin-top: 36px; }
 .season-tabs { display: flex; gap: 8px; padding: 0 var(--pad) 6px; overflow-x: auto; scroll-padding-inline: var(--pad); scrollbar-width: none; }
 .season-tabs::-webkit-scrollbar { display: none; }
 .tab { flex: none; height: 38px; padding: 0 18px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass2); color: var(--muted); font-weight: 650; cursor: pointer; transition: all var(--t-fast) var(--ease), var(--press-tr); }
@@ -609,13 +608,13 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .tab.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: 0 8px 22px -8px rgb(var(--accent-rgb) / 0.7); }
 /* Jede Folge auf einer gemeinsamen Karte (Apple-App Build 95, EpisodeRow): deckende Flaeche des Designs, feine Kante, kein Glas (viele Zeilen in einer
    scrollenden Liste); die Rundung umschliesst die des Bildes im Abstand des Innenrands. Bild spielt ab, der Titel oeffnet die Seite der Folge. */
-.episodes { display: flex; flex-direction: column; gap: 10px; padding: 8px var(--pad) 0; max-width: calc(1180px - 2 * 14px + 2 * var(--pad)); }
+.episodes { display: flex; flex-direction: column; gap: 10px; padding: 8px var(--pad); max-width: calc(1180px - 2 * 14px + 2 * var(--pad)); }
 /* Wechsel der Staffel (Apple 115.5): der Kreisel oben ueber der ausgeblendeten Liste (dieselbe Breite), die Liste behaelt ihre Hoehe */
 .episodes-host { position: relative; }
 .season-swap { position: absolute; top: 0; left: 0; width: 100%; max-width: calc(1180px - 2 * 14px + 2 * var(--pad)); padding: 20px var(--pad) 0; display: flex; justify-content: center; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity calc(250ms * var(--dur)) var(--ease); }
 .seasons.season-swapping .season-swap { opacity: 1; }
 .eps-empty { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
-.ep { display: flex; gap: 20px; padding: 12px; margin: 0; border-radius: calc(var(--radius) * 0.8 + 12px); background: var(--surface2); box-shadow: 0 0 0 1px var(--line); cursor: default; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * 36ms); transition: background var(--t-fast), box-shadow var(--t-fast); }
+.ep { display: flex; gap: 20px; padding: 12px; margin: 0; border-radius: calc(var(--radius) * 0.8 + 12px); background: var(--surface2); box-shadow: 0 0 0 1px var(--line); cursor: default; animation: rise calc(520ms * var(--dur)) var(--ease) backwards; animation-delay: calc(var(--i, 0) * 36ms); transition: background var(--t-fast), box-shadow var(--t-fast); }
 .ep:hover { background: color-mix(in srgb, var(--surface2) 90%, var(--text)); }
 .ep:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
 .ep.current { background: color-mix(in srgb, var(--surface2) 86%, rgb(var(--accent-rgb))); box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.45); }
@@ -628,7 +627,7 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .ep-title:hover { color: var(--accent-fg, var(--accent)); }
 .ep-rt { margin-left: auto; color: var(--muted); font-weight: 600; flex: none; }
 .ep-ov { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.55; }
-.person { flex: none; width: 112px; text-align: center; animation: rise calc(520ms * var(--dur)) var(--ease) both; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); }
+.person { flex: none; width: 112px; text-align: center; animation: rise calc(520ms * var(--dur)) var(--ease) backwards; animation-delay: calc(var(--i, 0) * var(--rise-step, 35ms)); }
 /* Feste Kreisgroesse: nichts darf sie dehnen (Hoehe und Breite gleich, kein Innenabstand) */
 .avatar { flex: none; width: 96px; height: 96px; padding: 0; margin: 0 auto 10px; border-radius: 50%; box-shadow: 0 0 0 1px var(--line2); transition: transform var(--t-med) var(--ease), box-shadow var(--t-med); }
 /* Nur Personen mit Seite (a.person, views/cast-row.js) heben sich und geben beim Druck nach wie die Karten; ohne Kennung (div) bleiben sie still */
@@ -644,7 +643,6 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 /* Besetzung etwas groesser (Apple-App Build 112): Name 14, Rolle 13 */
 .person .l1 { font-weight: 650; font-size: 14px; line-height: 1.3; }
 .person .l2 { color: var(--muted); font-size: 13px; margin-top: 2px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.detail-information > .info-block { margin-top: 36px; }
 /* Links zu IMDb und TMDB unten im Block Informationen (ui.js infoBlock, tags.js linkTag) */
 .info-links { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px; margin: 10px -6px -6px; }
 .info-groups + .info-links { margin-top: 16px; }
@@ -654,7 +652,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .tag-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 
 /* ---------- Suche ---------- */
-.search { padding-top: calc(var(--topbar-h) + 6px); }
+.search { padding-top: calc(var(--topbar-h) + 12px); }
 .search-bar { display: flex; align-items: center; gap: 14px; margin: 0 var(--pad) 22px; padding: 0 20px; height: 62px; border-radius: calc(var(--radius) * 1.6); background: var(--glass2); border: 1px solid var(--line2); color: var(--muted); transition: border-color var(--t-fast), box-shadow var(--t-med), background var(--t-fast); }
 .search-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.18); background: var(--surface); color: var(--accent-fg, var(--accent)); }
 .search-input { flex: 1; height: 100%; border: 0; background: none; outline: none; color: var(--text); font: 600 20px var(--font-display); }
@@ -675,7 +673,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 /* Zeigen: nur eine ruhige Flaeche (wie hoverEffect(.highlight) der Apple-App), deutlich schwaecher als der gewaehlte Eintrag; keine Bewegung, kein Glas */
 .snav:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
 .snav.on { background: rgb(var(--accent-rgb) / 0.14); color: var(--accent-fg, var(--accent)); }
-.settings-panel { flex: 1; min-width: 0; max-width: 860px; animation: page-in calc(420ms * var(--dur)) var(--ease) both; }
+.settings-panel { flex: 1; min-width: 0; max-width: 860px; animation: page-in calc(420ms * var(--dur)) var(--ease) backwards; }
 .settings-group { display: flex; flex-direction: column; border-radius: calc(var(--radius) * 1.3); background: var(--glass2); border: 1px solid var(--line); overflow: hidden; }
 .setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 28px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
 .setting-text { flex: 1 1 280px; min-width: 0; }
@@ -686,11 +684,10 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
   .settings-nav { position: static; width: auto; flex-direction: row; flex-wrap: wrap; }
   .settings-panel { width: 100%; }
 }
-.setting:last-child { border-bottom: 0; }
-.setting:has(+ .setting[hidden]:last-child) { border-bottom: 0; } /* die letzte sichtbare Zeile, wenn danach nur eine verborgene kommt (Speichern der zweiten Adresse) */
+.setting:not(:has(~ :not([hidden]))) { border-bottom: 0; } /* die letzte sichtbare Zeile, auch wenn danach noch verborgene stehen (Speichern der zweiten Adresse, Farben des Ambient Glow) */
 .setting.wide { flex-direction: column; align-items: stretch; gap: 14px; }
-.setting-label { font-weight: 700; }
-.setting-desc { color: var(--muted); font-size: 13px; margin-top: 2px; max-width: 52ch; }
+.setting-label { font-weight: 600; }
+.setting-desc { color: var(--muted); font-size: 13px; margin-top: 2px; max-width: 68ch; } /* passt neben einen Schieberegler: der Text endet in jeder Zeile an derselben Stelle */
 .setting-desc.path { font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
 .setting-control { flex: 0 1 auto; max-width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 /* Ein Schalter steht immer rechts neben seinem Text, auch auf dem Handy (wie in den Einstellungen von iOS); vorher rutschte er bei schmalem Platz
@@ -715,20 +712,17 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .swatch.custom.on { background: var(--cur, var(--accent)); color: var(--accent-ink); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--cur, var(--accent)); }
 .accent-control { display: flex; flex-direction: column; gap: 16px; width: 100%; }
 .accent-hex { display: flex; align-items: center; gap: 10px; }
-.field.hex { width: 124px; height: 36px; font: 700 13px Consolas, monospace; letter-spacing: 0.04em; text-transform: uppercase; }
+.settings .setting-control .field.hex { width: 124px; min-width: 0; font: 700 13px Consolas, monospace; letter-spacing: 0.04em; text-transform: uppercase; }
 .field:is(.invalid, [aria-invalid='true']) { border-color: transparent; box-shadow: inset 0 0 0 1.5px rgb(255 107 134 / 0.9); }
 .field:is(.invalid, [aria-invalid='true']):focus { border-color: transparent; box-shadow: inset 0 0 0 1.5px rgb(255 107 134 / 0.9), 0 0 0 4px rgb(255 107 134 / 0.2); }
 .color-input { position: absolute; inset: -10px; opacity: 0; cursor: pointer; width: 60px; height: 60px; }
 .mpv-status { display: flex; align-items: center; gap: 14px; color: #3fd68a; }
 .mpv-status.bad { color: #ffb020; }
 .mpv-status .setting-label { color: var(--text); }
-.account-card, .about-card { display: flex; align-items: center; gap: 18px; padding: 22px; border-bottom: 1px solid var(--line); }
-.about-card:last-child { border-bottom: 0; }
-.avatar-lg { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--surface3); color: var(--muted); }
+.about-card { display: flex; align-items: center; gap: 18px; padding: 22px; border-bottom: 1px solid var(--line); }
 /* Konto (wie die Apple-App): Zeilen mit Wert, Zeilen, die etwas oeffnen (Profil, Hinzufuegen, Quick Connect) oder ausloesen (Abmelden), Text unter einer Gruppe */
 .info-row { flex-wrap: nowrap; }
 .info-value { min-width: 0; color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.info-value.small { font-size: 13px; }
 /* Eingabe als Zeile der Karte (Apple-App 113.11, SettingsFieldRow): Bezeichnung links, Eingabe rechts in der Spalte der Werte, ohne Kapsel und ohne Glas;
    Angaben grau (.info-value), Eingaben in der Textfarbe. Die Zeile ist so hoch wie die Angaben darunter; fokussiert hellt sie sich leicht auf, der Text-
    cursor zeigt die Stelle. Fehlerhafte Eingabe: Text in der Fehlerfarbe (die Meldung steht unter den Feldern). */
@@ -747,7 +741,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .link-row.on > .ico:first-child { color: var(--accent-fg, var(--accent)); }
 .link-row.danger, .link-row.danger > .ico { color: var(--danger-fg); }
 .link-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.link-row-label { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-row-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-row-sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Einzeilig in der Mitte gekuerzt (ui.js middleText, Apple truncationMode(.middle), 115.9): der vordere Teil ist hoechstens so breit wie die Zeile ohne
    den hinteren (--tail) und kuerzt mit "…", das Ende bleibt ganz. Beide Teile inline (inline-block), damit der Text im Dokument am Stueck bleibt;
@@ -759,8 +753,8 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
    diesen Viertelpixel Luft hinter der letzten Ziffer ab. */
 .mid-trunc > .mid-a { max-width: calc(100% - var(--tail, 0px) + 0.25px); overflow: hidden; text-overflow: ellipsis; }
 .link-row-tag { flex: none; color: var(--muted); font-size: 13px; }
-.link-row .link-row-chev { color: var(--faint); }
-.group-foot { padding: 8px 8px 0; color: var(--muted); font-size: 13px; max-width: 70ch; }
+.link-row > .ico:last-child { color: var(--faint); } /* was die Zeile tut: weiter (Pfeil) oder ausserhalb der App (Pfeil nach oben rechts) */
+.group-foot { padding: 8px 8px 0; color: var(--muted); font-size: 13px; max-width: var(--note-w); }
 /* Einstellung, die gerade nicht wirkt (z. B. "Automatisch springen" ohne Abschnitt auf "Automatisch"): ausgegraut, der Grund steht darunter */
 .setting.is-off .setting-label { color: var(--muted); }
 .setting.is-off .setting-control { opacity: 0.45; pointer-events: none; } /* wie die Apple-App: der Wert ist grau, die Zeile nimmt nichts an */
@@ -768,30 +762,31 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .link-row:disabled { cursor: default; opacity: 0.45; }
 .link-row:disabled:hover { background: none; }
 /* Seerr (wie die Apple-App, SeerrSection): Stand der Verbindung mit Symbol und, wenn etwas nicht stimmt, einem Hinweis darunter */
-.status-row { display: flex; flex-direction: column; gap: 6px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
-.status-head { display: flex; align-items: center; gap: 12px; font-weight: 650; }
+.status-row { display: flex; flex-direction: column; gap: 6px; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+.status-head { display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .status-head > :first-child { flex: none; width: 22px; display: grid; place-items: center; }
 .status-row[data-state='connected'] .status-head > .ico { color: var(--switch-on); }
 .status-row:is([data-state='unauthorized'], [data-state='unreachable'], [data-state='failed']) .status-head > .ico { color: #ff9f0a; }
-.status-hint { color: var(--muted); font-size: 13px; max-width: 70ch; padding-left: 34px; white-space: pre-line; }
+.status-hint { color: var(--muted); font-size: 13px; max-width: var(--note-w); padding-left: 34px; white-space: pre-line; }
 .status-hint:empty { display: none; }
 .sub-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.settings-back.sub { margin: 0 0 0 -6px; }
+.sub-head .settings-back { margin: 0 0 0 -6px; }
 .sub-title { font: 700 22px var(--font-display); padding: 0 8px; }
 .save-row { justify-content: flex-end; }
 .save-row .form-error { flex: 1; }
 .btn-row { display: flex; gap: 12px; padding: 18px 22px; }
 .group-title { padding: 18px 22px 8px; font: 700 13px var(--font); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; padding: 18px 22px; margin: 0; }
+.keys dt { display: flex; gap: 6px; }
 .keys dd { margin: 0; color: var(--muted); align-self: center; }
 
-/* Updates: Statuszeile, Fortschrittsbalken, Neuigkeiten und Knoepfe (Einstellungen > Info), Punkt am Profil */
-.upd { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
-.upd-text { margin: 0; max-width: 62ch; font-size: 14px; color: var(--text); }
+/* Updates (Einstellungen > Info): Stand links, Knoepfe rechts wie in jeder Zeile; darunter ueber die ganze Breite Fortschrittsbalken und Neuigkeiten. Dazu der Punkt am Profil */
+.upd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; padding: 18px 22px; }
+.upd-text { flex: 1 1 280px; margin: 0; max-width: 68ch; font-size: 14px; color: var(--text); }
 .upd-text.bad { color: var(--danger-fg); font-weight: 600; }
-.upd-bar { height: 6px; max-width: 62ch; border-radius: 999px; background: var(--glass2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.upd-bar { flex: 1 0 100%; height: 6px; border-radius: 999px; background: var(--glass2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .upd-bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.2s linear; }
-.upd-notes { max-width: 62ch; padding: 12px 14px; border-radius: calc(var(--radius) * 0.8); background: var(--glass); border: 1px solid var(--line); }
+.upd-notes { flex: 1 0 100%; padding: 14px 16px; border-radius: calc(var(--radius) * 0.8); background: var(--glass); border: 1px solid var(--line); }
 .upd-notes-text { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .upd-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .upd-buttons:empty { display: none; }
@@ -803,7 +798,6 @@ kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: v
 
 /* ---------- Login ---------- */
 .login { position: absolute; inset: 0; display: grid; place-items: start center; overflow-y: auto; padding: 0 24px 32px; }
-.fatal { padding: 60px; }
 /* ---------- Ambient Glow (Regeln: src/shared/glow.js, Ebene: js/glow.js) ----------
    Feste Ebene hinter dem Inhalt (scrollt nicht mit), je ein Lichtschein vom oberen und unteren Rand; Farbe, Form und Hoehe setzt glow.js
    (elliptischer Verlauf in 15 Stufen, bei zwei Farben als Maske). Keine Unschaerfe, keine laufende Bewegung; Ein- und Ausblenden 0,3 s.
@@ -830,26 +824,29 @@ html.covered #app > :not(.connect-overlay) { visibility: hidden; } /* die App da
 .connect-col.shake { animation: shake 0.45s var(--ease); }
 @keyframes shake { 20% { transform: translateX(-9px); } 40% { transform: translateX(8px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(3px); } }
 .connect-cancel { position: fixed; z-index: 6; top: calc(var(--title-h, 0px) + 8px); left: var(--pad); }
-.connect-cancel[hidden] { display: none; }
 .connect-brand { display: flex; flex-direction: column; align-items: center; gap: 24px; text-align: center; }
-.connect-logo.brand-mark { width: 132px; height: 132px; animation: rise calc(500ms * var(--dur)) var(--ease) both, breathe 3.2s ease-in-out calc(500ms * var(--dur)) infinite alternate; }
+.connect-logo.brand-mark { width: 132px; height: 132px; animation: rise calc(500ms * var(--dur)) var(--ease) backwards, breathe 3.2s ease-in-out calc(500ms * var(--dur)) infinite alternate; }
 @keyframes breathe { to { scale: 1.035; } }
 html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein Auftritt, kein Atmen (ConnectParts der Apple-App) */
 .connect-word { font: 700 20px var(--font-display); letter-spacing: 7px; text-indent: 7px; color: #fff; text-shadow: 0 0 8px rgb(var(--accent-rgb) / 0.5); white-space: nowrap; }
 .connect-sub { color: var(--muted); font-size: 15px; max-width: 40ch; }
-.rise { animation: rise calc(500ms * var(--dur)) var(--ease) calc(var(--i, 0) * 80ms * var(--dur)) both; }
+.rise { animation: rise calc(500ms * var(--dur)) var(--ease) calc(var(--i, 0) * 80ms * var(--dur)) backwards; }
 .login-form { width: 100%; display: flex; flex-direction: column; gap: 24px; }
-.login-form[hidden] { display: none; }
 .login-fields { display: flex; flex-direction: column; gap: 12px; }
 .login-fields .field { width: 100%; }
 .form-error { min-height: 18px; color: var(--danger-fg); font-weight: 600; font-size: 13px; text-align: center; }
 .form-error:empty { display: none; }
 .form-error.left { text-align: left; }
+.form-error:has(.btn) { display: grid; gap: 14px; justify-items: center; } /* mit "Trotzdem verbinden" (trouble.js connectProblem) */
+.form-error.left:has(.btn) { justify-items: start; }
 .recent { width: 100%; display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
 .recent .sub { color: var(--muted); font-size: 13px; text-align: center; }
-.chip-btn { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: calc(var(--radius) * 0.8); border: 1px solid var(--line); background: var(--glass2); cursor: pointer; text-align: left; transition: background var(--t-fast), transform var(--t-fast) var(--ease), border-color var(--t-fast), var(--press-tr); }
+/* Gemerktes Profil auf der Anmeldung: Kapsel in der Hoehe der Knoepfe darueber */
+.chip-btn { display: flex; align-items: center; gap: 10px; min-height: var(--control-h); padding: 0 var(--control-pad); border-radius: 999px; border: 1px solid var(--line); background: var(--glass2); cursor: pointer; text-align: left; transition: background var(--t-fast), border-color var(--t-fast), var(--press-tr); }
 .chip-btn:hover { background: rgb(255 255 255 / 0.12); border-color: var(--line2); }
-.chip-btn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-btn:disabled { pointer-events: none; }
+.chip-btn:disabled:not(.loading) { opacity: 0.5; }
+.chip-btn span:last-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connect-card { width: 100%; padding: 18px; border-radius: 22px; background: var(--glass); border: 1px solid var(--line2); backdrop-filter: blur(34px) saturate(1.5); box-shadow: 0 40px 100px -30px rgb(0 0 0 / 0.8); animation: qc-in calc(250ms * var(--dur)) var(--ease) both; }
 @keyframes qc-in { from { opacity: 0; scale: 0.96; } }
 .qc-panel, .qc-body { display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
@@ -867,7 +864,6 @@ html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein 
 .qc-who strong { font-size: 17px; font-weight: 650; color: var(--text); }
 .qc-who-where { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qc-error { color: var(--danger-fg); font-size: 14px; font-weight: 600; }
-.qc-error[hidden] { display: none; }
 .qc-wait { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 15px; }
 .qc-outcome { display: flex; flex-direction: column; align-items: center; gap: 10px; animation: qc-in calc(250ms * var(--dur)) var(--ease) both; }
 .qc-outcome.ok > .ico { color: var(--switch-on); }
@@ -882,14 +878,15 @@ html[data-anim='reduced'] .connect-logo.brand-mark { animation: none; } /* kein 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Start ohne Verbindung: der Hinweis in der Mitte des ganzen Fensters (ohne Kopfzeile) */
 .start-status { position: absolute; inset: 0; --topbar-h: 0px; }
+.start-status.late .page-status { animation-delay: 0ms; } /* gewartet hat schon showStarting (app.js) */
 .ps-action:has(.link-btn) { flex-direction: column; align-items: center; gap: 10px; }
 
-.is-starting, .is-starting * { cursor: progress !important; }
 html.playing *, html.playing *::before, html.playing *::after { animation-play-state: paused !important; }
 /* Vorhang beim Abspielen: ab dem Klick schwarz, solange die Wiedergabe laeuft. Das mpv-Fenster liegt als eigenes Fenster ueber der Seite und zeigt erst nach seinem ersten gezeichneten Bild
    etwas an; bis dahin schien die Oberflaeche mit dem Hintergrundbild durch. Der Vorhang steckt in der Seite (unter mpv), blendet schnell ein und nach dem Schliessen weich wieder aus. */
 #play-curtain { position: fixed; inset: 0; z-index: 250; background: #000; opacity: 0; pointer-events: none; transition: opacity 180ms ease-in-out; }
 html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer-events: auto; transition-duration: 90ms; transition-timing-function: ease-out; }
+html.is-starting #play-curtain { cursor: progress; }
 
 /* ==========================================================================
    Liquid Glass: Menues, Segment-Schalter, Glas-Buttons
@@ -959,7 +956,7 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
 .notice-panel .ps-notice h3 { color: var(--lg-text); font-size: 17px; }
 .notice-panel .ps-notice > .ico { color: var(--lg-muted); }
 .notice-panel-foot { flex: none; margin: 0; padding: 10px 22px 16px; border-top: 1px solid rgb(255 255 255 / 0.1); color: var(--lg-muted); font-size: 12px; line-height: 1.45; }
-.segmented, .nav { background: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.5); }
+.nav { background: linear-gradient(180deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05)), var(--glass2); border-color: var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.5); }
 /* Glas mit Weichzeichner nur fuer Bedienelemente, die ueber dem Inhalt schweben (Kopfleiste, Navigation, Menues, Hinweise, Pfeile der Reihen, Seitenpunkte, Tab-Leiste),
    wie in der Apple-App (Entscheidung E11). Was im Inhalt steht (Segment-Schalter, Felder, Suchfeld, Karten, Zeilen, Tags), bekommt eine Flaeche ohne Weichzeichner. */
 .nav { backdrop-filter: blur(28px) saturate(1.9); }
@@ -976,7 +973,7 @@ html.is-starting #play-curtain, html.playing #play-curtain { opacity: 1; pointer
   --lg-accent: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #fff), var(--accent));
   --lg-lift: 0 10px 24px -12px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.18);
 }
-.btn:not(.primary):not(.danger), .tool, .tab, .chip-btn, .segmented.sm {
+.btn:not(.primary):not(.danger), .tool, .tab, .chip-btn, .segmented {
   background: var(--lg-grad), var(--glass2);
   border: 1px solid var(--lg-edge);
   box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
@@ -1071,14 +1068,16 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 /* Die freien Flaechen beidseits der Leiste bleiben Ziehflaechen. */
 .navrow { justify-content: center; }
 .navrow > .grow { flex: 1 1 0; min-width: 0; }
+/* "Laeuft gerade" kommt und geht (nur auf der Startseite): die Kapsel waechst nach rechts, die Reiter bleiben unter der Maus stehen */
+html:not([data-compact='on']) .navpill:has(.now-playing) { margin-right: calc(-1 * (var(--bar-item) + var(--bar-gap))); }
 
 /* Karten: grosser Radius, neutraler Schatten, beim Zeigen hebt sich die Karte, neigt sich zum Mauszeiger und bekommt einen Glanzpunkt.
    --rx/--ry/--gx/--gy setzt ui.js (attachTilt); ohne Maus oder bei ausgeschalteten Animationen bleibt es bei Lift und Zoom. */
 .card .thumb { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.07), 0 16px 32px -20px rgb(0 0 0 / 0.85); transition: transform var(--t-med) var(--ease), box-shadow var(--t-med) var(--ease), scale var(--t-press-out) var(--ease), filter var(--t-press-out) var(--ease); }
 .card:hover .thumb, .card:focus-visible .thumb { transform: perspective(900px) translateY(-6px) scale(1.07) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.16), 0 36px 64px -24px rgb(0 0 0 / 0.9); transition: transform calc(160ms * var(--dur)) cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow var(--t-med) var(--ease), scale var(--t-press-out) var(--ease), filter var(--t-press-out) var(--ease); }
 /* Karte gedrueckt (CardPressStyle der Apple-App): das Bild federt leicht ein und dunkelt kurz ab, statt blasser zu werden wie ein Knopf; die Karte selbst bleibt als
-   Trefferflaeche stehen. Nicht, wenn der Abspielknopf auf dem Bild gedrueckt wird (der reagiert selbst). */
-.card:active:not(:has(.play-fab:active)) .thumb { scale: 0.95; filter: brightness(0.95); transition: transform calc(160ms * var(--dur)) cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow var(--t-med) var(--ease), scale var(--t-press-in) ease-out, filter var(--t-press-in) ease-out; }
+   Trefferflaeche stehen. Nicht, wenn ein Knopf auf dem Bild gedrueckt wird (der reagiert selbst). */
+.card:active:not(:has(button:active)) .thumb { scale: 0.95; filter: brightness(0.95); transition: transform calc(160ms * var(--dur)) cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow var(--t-med) var(--ease), scale var(--t-press-in) ease-out, filter var(--t-press-in) ease-out; }
 .card:focus-visible .thumb { box-shadow: 0 0 0 3px var(--ring), 0 36px 64px -24px rgb(0 0 0 / 0.9); }
 .card .thumb::before { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; background: radial-gradient(circle at var(--gx, 50%) var(--gy, 18%), rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.07) 42%, transparent 64%); transition: opacity var(--t-med); }
 .card:hover .thumb::before, .card:focus-visible .thumb::before { opacity: 1; }
@@ -1091,13 +1090,16 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .play-fab:hover { background: rgb(18 18 22 / 0.58); }
 
 /* Reihen: groessere Titel, Titel mit Pfeil fuehrt zur ganzen Bibliothek, mehr Luft */
-.row { margin-top: 34px; }
+:is(.row, .seasons, .info-block, .seerr-seasons, .person-bio) { margin-top: var(--sec-top); }
+:is(.scroller, .episodes, .info-block, .seerr-seasons, .person-bio) { padding-bottom: var(--sec-bottom); }
 .home .rows { margin-top: -40px; }
-.row-head h2 { font: 700 24px/1.2 var(--font-display); letter-spacing: -0.022em; }
+:is(.row-head, .info-block, .seerr-seasons, .person-bio) h2 { font: 700 24px/1.2 var(--font-display); letter-spacing: -0.022em; }
 .row-title { display: inline-flex; align-items: center; gap: 2px; color: inherit; border-radius: 10px; }
 .row-title .ico { color: var(--muted); transition: transform var(--t-fast) var(--ease), color var(--t-fast); }
 .row-title:hover .ico { color: var(--text); transform: translateX(4px); }
-.scroller { gap: 20px; padding: 24px var(--pad) 44px; }
+.scroller { gap: 20px; padding-top: 24px; }
+/* Die Kreise der Besetzung stehen mittig in etwas breiteren Feldern (Namen): der erste schliesst trotzdem mit der Ueberschrift ab */
+.scroller:has(> .person) { padding-left: calc(var(--pad) - 8px); scroll-padding-left: calc(var(--pad) - 8px); }
 .arrow { width: 44px; height: 44px; top: calc(24px + (100% - 122px) / 2 - 22px); background: var(--lg-grad), var(--lg-fill); backdrop-filter: blur(28px) saturate(1.3); }
 .arrow:hover { background: var(--lg-grad), color-mix(in srgb, var(--lg-fill) 60%, rgb(255 255 255 / 0.3)); color: var(--text); }
 .arrow.left { left: max(6px, calc(var(--pad) / 2 - 22px)); }
@@ -1187,8 +1189,8 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
    (auf ein Raster gelegt, damit keine Naht in der Mitte bleibt) und setzt seine Mitte auf einen ganzen Bildpunkt (--tr-cx/--tr-cy; ohne Angabe die Mitte der Ebene). */
 .trailer iframe { position: absolute; left: var(--tr-cx, 50%); top: var(--tr-cy, 50%); width: var(--tr-w, 1920px); height: var(--tr-h, 1080px); border: 0; transform: translate(-50%, -50%) scale(var(--tr-scale, 1)); transform-origin: center; }
 /* Der Ton-Knopf sitzt am Ende der Aktionsleiste. */
-.trailer-ctl { display: flex; align-items: center; animation: tr-fade calc(600ms * var(--dur)) var(--ease) both; }
-@keyframes tr-fade { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+.trailer-ctl { display: flex; align-items: center; animation: tr-fade calc(600ms * var(--dur)) var(--ease) backwards; }
+@keyframes tr-fade { from { opacity: 0; transform: translateX(-6px); } }
 /* Waehrend der Trailer laeuft, soll er klar zu sehen sein, nicht wie hinter Nebel: Die Abdunklung ueber dem Bild (links Seitenfarbe, oben und in der Mitte ein Schleier)
    verschwindet fast ganz. Es bleiben ein leichter Streifen links (Titel, Angaben und Beschreibung bleiben auch ueber hellen Szenen lesbar, dazu ein Schatten am Text)
    und der Uebergang unten in die Seite, der erst im unteren Drittel beginnt. Im Fokus (tr-focus) geht auch der Streifen; der Uebergang unten bleibt, wie er ist:
@@ -1243,7 +1245,6 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 @keyframes tr-relocate { 45%, 65% { opacity: 0; } }
 :root[data-anim='reduced'] .detail-info > :is(.detail-title, .detail-logo, .detail-title-slot) { transition: none; }
 :root[data-anim='reduced'] .detail:has(.detail-bd.tr-focus) .detail-info > :is(.detail-title, .detail-logo, .detail-title-slot) { animation: tr-relocate calc(var(--tr-fade, 4s) * var(--dur)) linear; transition: transform 0s linear calc(var(--tr-fade, 4s) * 0.55 * var(--dur)); }
-.trailer-ctl[hidden] { display: none; }
 /* Ton-Knopf mit Lautstaerke: Knopf und Leiste sind EIN Glasteil. Beim Daruebergehen waechst hinter dem Knopf eine Kapsel nach rechts (frei ueber dem Bild, die Aktionsleiste springt nicht);
    sie hat genau das Glas des Knopfes (gleiche Fuellung, Kante, Kanten-Licht, Schatten, Unschaerfe), waehrend sie offen ist, ist der Knopf selbst durchsichtig: so gibt es keine Naht und
    keine doppelte Schicht, und der Knopf scheint sich zur Kapsel zu dehnen. trailer.js setzt "open" (offen), "closing" (faehrt gerade wieder ein, der Knopf bleibt noch durchsichtig, bis die Kapsel
@@ -1268,20 +1269,26 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 /* ==========================================================================
    Seerr: Anfragen in der Suche und Verbindung in den Einstellungen
    ========================================================================== */
-.req-card .thumb, .req-card .meta { cursor: pointer; }
-.req-card .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* Runder Knopf auf einem Plakat: "+" (Anfragen, views/request-card.js) unten rechts gegenueber dem Stand, immer zu sehen, und "…" (Aktionen einer Anfrage,
+   views/requests.js) oben rechts. Dunkle Scheibe ohne Weichzeichner; der Streifen ringsum macht die Trefferflaeche so gross wie die eines Symbolknopfs. */
+.card-add, .rq-more { position: absolute; right: 8px; z-index: 3; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(18 18 22 / 0.6); color: #fff; transition: opacity var(--t-fast), background var(--t-fast), var(--press-tr); }
+:is(.card-add, .rq-more)::before { content: ''; position: absolute; inset: -6px; }
+:is(.card-add, .rq-more):hover { background: rgb(18 18 22 / 0.8); }
+.card-add { bottom: 8px; }
+.card-add.loading > .ico { visibility: hidden; }
+.card-add.loading::after { content: ''; position: absolute; inset: 8px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; }
+:root[data-form='tv'] .card-add { display: none; } /* die Karte ist ein Halt des Fokus: angefragt wird auf der Seite des Titels */
 /* Seite eines Seerr-Titels (views/seerr-title.js, wie SeerrDetailSheet der Apple-App): Bildkopf und Kopf wie die Detailseite (.detail-*), darunter
    Staffeln, Besetzung, weitere Titel und der Informationsblock. Abdunklung hinter Fenstern ohne Weichzeichner (E11). */
-.seerr-page .detail-actions[hidden], .seerr-page .detail-tags[hidden], .seerr-page-note[hidden] { display: none; }
 .seerr-page-note { max-width: 62ch; margin-top: 2px; font-size: 13.5px; color: var(--muted); }
 .seerr-page-check { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13.5px; }
 /* Platzhalter der Knopfreihe (seerr-title.js placeholderRow): haelt Breite und Hoehe von "Zur Serie" (und "Weitere Staffeln"), solange die Mediathek
    sucht oder die Reihe auf die Staffeln wartet; nicht zu sehen und nicht erreichbar (inert) */
 .seerr-row-placeholder { display: contents; visibility: hidden; }
 .seerr-sections { position: relative; }
-.seerr-seasons { padding: 6px var(--pad) 18px; max-width: calc(640px + var(--pad) * 2); }
-.seerr-seasons h2, .info-block h2 { font: 700 22px var(--font-display); letter-spacing: -0.02em; margin-bottom: 12px; }
-.seerr-season-list { display: flex; flex-direction: column; border-radius: var(--radius); background: var(--glass); border: 1px solid var(--line); overflow: hidden; }
+.seerr-seasons { padding: 0 var(--pad); max-width: calc(640px + var(--pad) * 2); }
+.seerr-seasons h2, .info-block h2 { margin-bottom: 14px; }
+.seerr-season-list { display: flex; flex-direction: column; border-radius: var(--radius); background: var(--glass2); border: 1px solid var(--line); overflow: hidden; }
 .seerr-season { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
 .seerr-season:last-child { border-bottom: 0; }
 .seerr-season-name { font-weight: 650; }
@@ -1300,15 +1307,14 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 .person-name { font: 800 clamp(30px, 3.2vw, 44px)/1.08 var(--font-display); letter-spacing: -0.03em; text-wrap: balance; overflow-wrap: anywhere; }
 .person-fact { color: var(--muted); font-size: 15px; }
 .person-badge { margin-top: 4px; padding: 5px 10px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); font-size: 13px; font-weight: 650; }
-.person-badge[hidden], .person-bio[hidden], .person-head[hidden] { display: none; }
-.person-bio { padding: 30px var(--pad) 0; max-width: calc(74ch + var(--pad) * 2); animation: rise calc(600ms * var(--dur)) var(--ease) 80ms backwards; }
-.person-bio h2 { font: 700 22px var(--font-display); letter-spacing: -0.02em; margin-bottom: 8px; }
+.person-bio { padding: 0 var(--pad); max-width: calc(74ch + var(--pad) * 2); animation: rise calc(600ms * var(--dur)) var(--ease) 80ms backwards; }
+.person-bio h2 { margin-bottom: 8px; }
 .person-bio .overview { color: var(--muted); }
 .person-rows { padding-top: 4px; }
 .person-empty { padding: 30px var(--pad) 0; color: var(--muted); }
 html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px); }
 /* Informationsblock: Gruppen nebeneinander, so viele die Breite fasst; Beschriftung ueber dem Wert */
-.info-block { padding: 10px var(--pad) 40px; }
+.info-block { padding: 0 var(--pad); }
 .info-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 40px; }
 .info-group h3 { margin-bottom: 8px; color: var(--muted); font: 800 12px var(--font); letter-spacing: 0.08em; text-transform: uppercase; }
 .info-group dl { display: grid; gap: 10px; }
@@ -1325,20 +1331,11 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
 .request-editor .setting-control { flex: 0 1 auto; min-width: 0; }
 .request-editor .select { max-width: 240px; }
 .request-editor .select > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Stand bei Seerr auf dem Plakat: ein Tag oben links (wie die Tags der Bibliothek ein festes Farbpaar je Stand, keine eigene Palette) */
-.req-actions { margin-top: 8px; }
-.req-actions[hidden] { display: none; }
-.req-actions .btn { width: 100%; justify-content: center; }
 .seerr-note { margin: 2px var(--pad) 14px; color: var(--muted); }
-.seerr-note[hidden] { display: none; }
-/* Reiter Anfragen (P11, wie RequestsView der Apple-App): Plakatraster wie Filme und Serien, der Stand als Tag oben links; die Aktionen ueber den
-   runden Knopf oben rechts (beim Zeigen, auf dem Handy immer) oder das Kontextmenue. Waehrend einer Aktion ist das Plakat abgeblendet und gesperrt. */
-.rq-item { position: relative; cursor: pointer; outline: none; }
-.rq-item:focus-visible .thumb { outline: 2px solid var(--accent); outline-offset: 3px; }
-.rq-more { position: absolute; top: 8px; right: 8px; z-index: 3; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgb(255 255 255 / 0.28); background: rgb(18 18 22 / 0.55); color: #fff; cursor: pointer; opacity: 0; transition: opacity var(--t-fast), background var(--t-fast), var(--press-tr); }
-.rq-more[hidden] { display: none; }
-.rq-more:hover { background: rgb(18 18 22 / 0.75); }
-.rq-item:hover .rq-more, .rq-item:focus-within .rq-more, html[data-compact='on'] .rq-more { opacity: 1; }
+/* Reiter Anfragen (P11, wie RequestsView der Apple-App): Plakatraster wie Filme und Serien, der Stand als Tag; die Aktionen ueber den runden Knopf oben
+   rechts (beim Zeigen, auf dem Handy immer) oder das Kontextmenue. Waehrend einer Aktion ist das Plakat abgeblendet und gesperrt. */
+.rq-more { top: 8px; opacity: 0; }
+.rq-item:hover .rq-more, .rq-item:focus-within .rq-more, .rq-more[aria-expanded='true'], html[data-compact='on'] .rq-more { opacity: 1; }
 .rq-busy { position: absolute; left: 50%; top: 50%; z-index: 3; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-width: 3px; color: #fff; display: none; }
 .rq-item.busy { pointer-events: none; }
 .rq-item.busy .thumb .imgbox { filter: brightness(0.45); }
@@ -1356,31 +1353,25 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
    das Plakat unter dem Zeiger, bleibt er stehen (vorher tauschte der Hover-Schatten ihn aus, die Ziffer wurde heller); beim Druecken federt die Flaeche
    mit dem Plakat ein, sonst stuende ein schwarzer Rand um das gedrueckte Plakat. Schwarz und deckend: die Ziffer scheint auch dann nicht durch. */
 .t10-shade { position: absolute; top: 0; bottom: 0; z-index: 1; border-radius: var(--radius); background: #000; box-shadow: -5px 2px 18px rgb(0 0 0 / 0.5); pointer-events: none; transition: scale var(--t-press-out) var(--ease); }
-.t10-card:active:not(:has(.play-fab:active)) .t10-shade { scale: 0.95; transition: scale var(--t-press-in) ease-out; }
+.t10-card:active:not(:has(button:active)) .t10-shade { scale: 0.95; transition: scale var(--t-press-in) ease-out; }
 .t10-numeral-box { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .t10-numeral, .t10-glow { position: absolute; overflow: visible; pointer-events: none; }
-.t10-numeral text { font-family: 'Bahnschrift', 'Roboto Condensed', 'sans-serif-condensed', 'Arial Narrow', sans-serif; font-weight: 600; font-stretch: condensed; font-variation-settings: 'wdth' 75, 'wght' 600; font-variant-numeric: tabular-nums; }
+.t10-numeral text { font-family: 'Bahnschrift', 'Roboto Condensed', 'sans-serif-condensed', 'Arial Narrow', sans-serif; font-weight: 600; font-stretch: condensed; font-variation-settings: 'wdth' 75, 'wght' 600; }
 .t10-aura, .t10-glow, .t10-halo { opacity: 0.8; transition: opacity var(--t-fast) var(--ease); }
 .t10-card:hover :is(.t10-aura, .t10-glow, .t10-halo), .t10-card:focus-visible :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .t10-halo { position: absolute; top: 0; z-index: 0; pointer-events: none; }
-.t10-halo[hidden] { display: none; }
 .t10-card .meta { position: relative; z-index: 2; }
 .t10-card.ph .t10-numeral-box { opacity: 0.3; }
 .t10-card.ph .t10-halo { opacity: 0.25; }
 .t10-card.ph .thumb { box-shadow: none; background: rgb(255 255 255 / 0.06); }
-.top10-slot[hidden] { display: none; }
-/* Startseite: Reihe "Filme im Trend" (Seerr): nur mit Seerr und nur mit Titeln (seit 1.2.14 kein Hinweis zum Einrichten mehr, Entscheidung E8). */
-.setting-value { color: var(--muted); font-size: 13.5px; text-align: right; }
+.setting-value { color: var(--muted); text-align: right; }
 .settings .setting-control .field { width: min(380px, 100%); min-width: min(300px, 100%); }
-/* Eine Hoehe in einer Zeile (seit 1.2.33): steht ein Feld neben kleinen Knoepfen ("Name in Discord" mit "Servername"), sind beide 36 px wie das Hex-Feld der
-   Akzentfarbe; vorher stand ein 48 px hohes Feld neben einem 34 px hohen Knopf. Alleinstehende Felder bleiben Kapseln so hoch wie der Hauptknopf (48). */
-.settings .setting-control:has(.btn.sm) :is(.field:not(textarea), .btn.sm) { height: 36px; }
-.settings .setting-control:has(.btn.sm) .field:not(textarea) { padding: 0 16px; font-size: 13.5px; }
+/* Felder rechts in einer Zeile sind so hoch wie die Knoepfe und Auswahlknoepfe der uebrigen Zeilen */
+.settings .setting-control .field:not(textarea) { height: var(--control-h-sm); padding: 0 14px; font-size: 13px; }
 /* "Name in Discord": Feld und "Servername" nebeneinander (vorher zwang die Mindestbreite der Felder den Knopf in eine eigene Zeile) */
 .settings .setting-control .dc-name { flex-wrap: nowrap; }
 .settings .setting-control .dc-name .field { width: 210px; min-width: 0; }
-.setting[hidden] { display: none; }
 
 /* ==========================================================================
    Verwaltung (views/admin.js, views/admin-item.js) und modale Dialoge (ui.js: openModal, confirmDialog)
@@ -1401,7 +1392,6 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .admin-log.sev-warning .setting-label { color: var(--warn-fg); }
 .admin-session.playing .setting-label::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: 1px; box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.2); }
 .btn.sm.icon-only { width: 34px; padding: 0; }
-.btn:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
 
 .mdl-scrim { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: clamp(14px, 3vw, 36px); background: rgb(0 0 0 / 0.6); animation: mdl-fade calc(160ms * var(--dur)) var(--ease) both; }
 @keyframes mdl-fade { from { opacity: 0; } }
@@ -1428,6 +1418,8 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .mdl-results { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; scrollbar-width: none; }
 .mdl-result { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; text-align: left; padding: 10px 14px; border-radius: calc(var(--radius) * 0.8); border: 1px solid var(--line); background: var(--glass2); color: var(--text); cursor: pointer; transition: background var(--t-fast), border-color var(--t-fast); }
 .mdl-result:hover, .mdl-result:focus-visible { background: rgb(var(--accent-rgb) / 0.14); border-color: rgb(var(--accent-rgb) / 0.5); outline: none; }
+.mdl-result.loading { position: relative; padding-right: 44px; }
+.mdl-result.loading::after { content: ''; position: absolute; right: 14px; top: calc(50% - 9px); width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; }
 .mdl-result .n { font-weight: 700; }
 .mdl-result .n em { font-style: normal; font-weight: 600; color: var(--muted); }
 .mdl-result .p { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -1452,11 +1444,11 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 @media (max-width: 560px) { .issue-types { grid-template-columns: repeat(2, 1fr); } }
 /* Discord Rich Presence (Einstellungen > Discord): Eingabefeld der Application-ID, Statuszeile mit Punkt, Ergebnis des Tests, Anleitung */
 /* Einleitung eines Bereichs ueber dem ersten Block: eingerueckt wie Gruppentitel und Hinweise, im Abstand des Stapels */
-.settings-intro { margin: 0; padding: 0 8px; color: var(--muted); font-size: 13px; max-width: 70ch; }
+.settings-intro { margin: 0; padding: 0 8px; color: var(--muted); font-size: 13px; max-width: var(--note-w); }
 .dc-id { width: min(100%, 280px); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 .dc-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .dc-name-input { width: min(100%, 230px); }
-.dc-status, .dc-test { padding: 0 22px 16px; font-size: 13px; color: var(--muted); }
+.dc-test { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .dc-test:empty { display: none; }
 .dc-test.ok { color: var(--ok-text); }
 .dc-test.fail { color: var(--danger-fg); }
@@ -1465,18 +1457,16 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .dc-status[data-state='idle']::before { background: var(--ok); }
 .dc-status[data-state='no-discord']::before, .dc-status[data-state='bad-id']::before, .dc-status[data-state='error']::before { background: var(--danger-fg); }
 .dc-status[data-state='invalid-id']::before { background: var(--warn-fg); }
-.dc-steps { margin: 0; padding: 4px 22px 18px 44px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 6px; max-width: 70ch; }
+.dc-steps { margin: 0; padding: 18px 22px 18px 44px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 6px; max-width: var(--note-w); }
 /* Anpassung der Startseite (Einstellungen > Startseite): Liste der Reihen mit Schalter und Pfeilen */
 .home-rows { display: flex; flex-direction: column; width: 100%; }
 .home-row { display: flex; align-items: center; gap: 12px; padding: 10px 22px; border-bottom: 1px solid var(--line); transition: opacity var(--t-med), background var(--t-fast); }
 .home-row:last-child { border-bottom: 0; }
-.home-row.off { opacity: 0.5; }
-.home-row.off .home-row-name { text-decoration: line-through; text-decoration-color: var(--faint); }
-.home-row-name { flex: 1; min-width: 0; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-row.off .home-row-name { color: var(--muted); } /* ausgeschaltet: verschieben laesst sie sich trotzdem, darum bleiben Pfeile und Schalter, wie sie sind */
+.home-row-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-row-pos { width: 22px; color: var(--faint); font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
 .home-row-move { display: flex; gap: 6px; }
 .home-row-move .btn.icon { width: 34px; height: 34px; border-radius: 50%; }
-.home-rows-note { padding: 14px 22px; color: var(--muted); font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--line); }
 .hero-host { position: relative; }
 .hero-host::after { content: ''; position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; background: var(--page); z-index: 1; pointer-events: none; }
 
@@ -1541,7 +1531,7 @@ html.splash-calm.splash-reveal #app { animation-name: sp-app-fade; }
 .notices-head .page-title { padding-bottom: 22px; }
 .notices-more { flex: none; margin-bottom: 22px; }
 .notices-list { display: flex; flex-direction: column; gap: 8px; max-width: 760px; margin: 0 var(--pad); }
-.notice-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 22px; background: var(--surface2); box-shadow: 0 0 0 1px var(--line); cursor: pointer; animation: rise calc(420ms * var(--dur)) var(--ease) both; transition: background var(--t-fast), box-shadow var(--t-fast), scale var(--t-press-out) var(--ease); outline: none; }
+.notice-card { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 22px; background: var(--surface2); box-shadow: 0 0 0 1px var(--line); cursor: pointer; animation: rise calc(420ms * var(--dur)) var(--ease) backwards; transition: background var(--t-fast), box-shadow var(--t-fast), scale var(--t-press-out) var(--ease); outline: none; }
 .notice-card:hover { background: color-mix(in srgb, var(--surface2) 86%, var(--text)); }
 .notice-card:active { scale: var(--press-scale-wide); transition-duration: var(--t-press-in); }
 .notice-card:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
@@ -1581,7 +1571,6 @@ a.notice-card { color: inherit; text-decoration: none; }
 .issue-note { align-self: center; padding: 4px 12px; color: var(--muted); font-size: 12.5px; }
 /* Antwortfeld fest unten wie eine Eingabezeile einer Nachrichten-App: Glaskapsel ueber dem Verlauf */
 .issue-reply { position: sticky; bottom: 18px; z-index: 4; display: flex; align-items: flex-end; gap: 8px; max-width: 760px; margin: 0 var(--pad); padding: 6px 6px 6px 16px; border-radius: 26px; background: var(--lg-grad), var(--glass); backdrop-filter: blur(26px) saturate(1.9); border: 1px solid var(--lg-edge); box-shadow: inset 0 1px 0 var(--lg-edge-top), 0 18px 40px -16px rgb(0 0 0 / 0.75); }
-.issue-reply[hidden] { display: none; }
 .issue-reply-field { flex: 1 1 auto; min-height: 40px; max-height: 160px; padding: 9px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.45; resize: none; }
 .issue-reply-field:focus { outline: none; box-shadow: none; }
 .issue-send { flex: none; width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; }
@@ -1630,14 +1619,12 @@ a.notice-card { color: inherit; text-decoration: none; }
 .handoff-toggle.busy { opacity: 0.45; pointer-events: none; }
 .handoff-here { width: 100%; justify-content: center; gap: 8px; }
 .handoff-scrim { position: fixed; inset: 0; z-index: 54; background: transparent; }
-.handoff-scrim[hidden] { display: none; }
 .handoff-chevron { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--muted); transition: transform var(--t-med) var(--ease); }
 .handoff.open .handoff-chevron { transform: rotate(180deg); }
 .handoff-chevron .spinner { width: 18px; height: 18px; }
 :root[data-anim='reduced'] .handoff, :root[data-anim='reduced'] .handoff-chevron { transition-property: opacity; }
 /* "Laeuft gerade" (now-playing.js): Blatt mit einer Zeile je Stream */
 .np-list { display: flex; flex-direction: column; gap: 8px; }
-.np-list[hidden] { display: none; }
 .np-row { display: flex; flex-direction: column; gap: 10px; padding: 10px; border-radius: 16px; background: color-mix(in srgb, var(--text) 6%, transparent); }
 .np-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .np-paused { flex: none; font-size: 12px; font-weight: 600; color: var(--text); }
@@ -1662,7 +1649,6 @@ a.notice-card { color: inherit; text-decoration: none; }
 /* Hinweis "Neu verfügbar" (available-hint.js, Apple 116.11): an der Stelle von "Seerr verbinden", etwas breiter fuer das Logo. Die Karten liegen uebereinander
    (Lage und Massstab setzt das Skript: zugeklappt ein Stapel, aufgeklappt untereinander) und fahren mit derselben Kurve an ihren Platz, jederzeit umkehrbar */
 .avail-hint { position: absolute; z-index: 6; top: calc(var(--topbar-h) + 8px); right: var(--pad); width: min(420px, calc(100% - 2 * var(--pad))); pointer-events: none; transition: height calc(450ms * var(--dur)) var(--ease); }
-.avail-hint[hidden], .avail-buttons[hidden] { display: none; }
 /* Der Stapel waechst nach oben. Ist er hoeher als das Fenster, scrollt er mit der Startseite. */
 html[data-platform='desktop'] .home-hints {
   position: absolute;
@@ -1716,12 +1702,12 @@ html[data-platform='desktop'] .hero-dots { transition: right var(--t-med) var(--
 .avail-hint.open .avail-buttons { opacity: 1; pointer-events: auto; }
 .avail-hint.snap, .avail-hint.snap * { transition: none !important; }
 :root[data-anim='reduced'] .avail-hint.in { animation-name: fade-in; }
-.handoff[hidden] { display: none; }
 :root[data-anim='reduced'] .handoff { transform: translate(-50%, 0); } /* Bewegung reduzieren: nur einblenden */
 .handoff-btn { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px 8px 8px; border: 0; border-radius: inherit; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
-.handoff-btn:hover:not(:disabled) { background: rgb(255 255 255 / 0.06); }
-.handoff-btn:active:not(:disabled) { scale: var(--press-scale-wide); transition-duration: var(--t-press-in); }
-.handoff-btn:disabled { cursor: progress; }
+.handoff-btn:hover:not([aria-disabled='true']) { background: rgb(255 255 255 / 0.06); }
+.handoff-btn:active:not([aria-disabled='true']) { scale: var(--press-scale-wide); transition-duration: var(--t-press-in); }
+:is(.handoff-btn, .handoff-here)[aria-disabled='true'] { cursor: progress; } /* waehrend der Uebernahme: der Fokus bleibt auf dem Knopf, gesperrt (disabled) verloere er ihn */
+.handoff-here[aria-disabled='true'] { opacity: 0.5; }
 .handoff-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ring); }
 .handoff-device { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
 .handoff-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -1759,6 +1745,8 @@ html[data-compact='on'] {
   --title-h: env(safe-area-inset-top, 0px); /* kein Fenstertitel; auf dem iPhone halten die Kerbe und die Statusleiste den Platz frei */
   --nav-h: 56px;
   --pad: 16px;
+  --sec-top: 24px;
+  --sec-bottom: 26px;
   --poster-w: 118px;
   --tabbar-h: calc(56px + env(safe-area-inset-bottom, 0px));
   -webkit-tap-highlight-color: transparent;
@@ -1798,14 +1786,13 @@ html[data-compact='on'] .hero-overview { font-size: 14px; -webkit-line-clamp: 3;
 /* Schmal (Kompaktansicht ohne Wischen): die Punkte bleiben mittig unter den Knoepfen, ueber sie wechselt man die Folie */
 html[data-compact='on'] .hero-dots { left: 50%; right: auto; transform: translateX(-50%); bottom: 28px; }
 html[data-compact='on'] .home .rows { margin-top: -20px; }
-html[data-compact='on'] .row { margin-top: 22px; }
-html[data-compact='on'] .row-head h2 { font-size: 20px; }
-html[data-compact='on'] .scroller { gap: 12px; padding: 14px var(--pad) 26px; }
+html[data-compact='on'] :is(.row-head, .info-block, .seerr-seasons, .person-bio) h2 { font-size: 20px; }
+html[data-compact='on'] .scroller { gap: 12px; padding-top: 14px; }
 html[data-compact='on'] .arrow { display: none; }
-html[data-compact='on'] .card.landscape { width: calc(var(--poster-w) * 1.9); }
 /* Bibliothek und Suche: drei Spalten */
 html[data-compact='on'] .grid,
 html[data-compact='on'] .grid-chunk { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 22px 12px; } /* 96 px: auch bei 360 px Breite bleiben es drei Spalten */
+html[data-compact='on'] .grid.wide { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 html[data-compact='on'] .grid-chunk { padding: 28px var(--pad); margin: -17px 0; }
 html[data-compact='on'] .grid-chunk:first-child { margin-top: -22px; }
 html[data-compact='on'] .lib-head { gap: 10px; }
@@ -1839,7 +1826,6 @@ html[data-compact='on'] .ep-thumb { width: clamp(112px, 34vw, 150px); }
 html[data-compact='on'] .ep-title { font-size: 15px; }
 html[data-compact='on'] .ep-ov { -webkit-line-clamp: 2; font-size: 13px; }
 html[data-compact='on'] .ep .play-fab { opacity: 1; transform: scale(0.7); }
-html[data-compact='on'] .seasons { margin-top: 28px; }
 
 /* Einstellungen: die Bereiche als eine waagerecht wischbare Zeile */
 html[data-compact='on'] .page-title { font-size: 28px; padding-bottom: 14px; }
@@ -1858,7 +1844,7 @@ html[data-compact='on'] .mdl { padding: 20px 18px 18px; }
 
 /* Touch-Groessen: Knoepfe mindestens 44 px, Reiter 42 px */
 html[data-compact='on'] .btn { min-height: 44px; }
-html[data-compact='on'] :is(.btn.sm, .segmented.sm) { min-height: 38px; }
+html[data-compact='on'] :is(.btn.sm, .segmented) { min-height: 38px; }
 html[data-compact='on'] .tab { height: 42px; }
 
 /* Gefunden mit tools/shots/compact-audit.js (abgeschnittene Stellen bei 360 und 412 px Breite) */
@@ -1871,7 +1857,6 @@ html[data-compact='on'] .accent-hex,
 html[data-compact='on'] .btn-row { flex-wrap: wrap; }
 html[data-compact='on'] .btn-row { padding: 16px; }
 html[data-compact='on'] .link-row { padding: 12px 16px; }
-html[data-compact='on'] .account-card,
 html[data-compact='on'] .about-card { padding: 18px 16px; }
 
 /* Einstellungen auf dem Handy (settings.js, sectionList): Liste der Bereiche nach Themen, ein Tipp oeffnet den Bereich, oben "Zurueck" */
@@ -1883,7 +1868,7 @@ html[data-compact='on'] .about-card { padding: 18px 16px; }
 .slist-row:active { background: rgb(255 255 255 / 0.08); }
 .slist-ico { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: rgb(var(--accent-rgb) / 0.16); color: var(--accent-fg, var(--accent)); }
 .slist-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.slist-name { font-weight: 650; }
+.slist-name { font-weight: 600; }
 .slist-sub { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slist-row > .ico:last-child { flex: none; color: var(--faint); }
 .settings-back { display: inline-flex; align-items: center; gap: 2px; margin: 0 var(--pad) 4px calc(var(--pad) - 6px); padding: 8px 10px 8px 4px; border-radius: 12px; color: var(--accent-fg, var(--accent)); font-weight: 650; }
@@ -1921,6 +1906,8 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
   --title-h: 12px; /* keine Fensterleiste, nur Abstand zum oberen Bildrand */
   --nav-h: 64px;
   --pad: 48px;
+  --sec-top: 18px;
+  --sec-bottom: 34px;
   --tv-lift: 0 18px 40px -12px rgb(0 0 0 / 0.85);
 }
 :root[data-form='tv'] .titlebar, :root[data-form='tv'] .drag-strip, :root[data-form='tv'] .tabbar, :root[data-form='tv'] .row-body .arrow { display: none !important; }
@@ -1929,8 +1916,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-form='tv'] .navrow { padding: 0 var(--pad); }
 /* Inhalt mit Abstand zum unteren Bildrand; Reihen scrollen bis an den Rand, die erste Karte steht an der sicheren Kante */
 :root[data-form='tv'] .page { padding-bottom: 48px; }
-:root[data-form='tv'] .scroller { padding-top: 20px; padding-bottom: 34px; scroll-padding-left: var(--pad); scroll-snap-type: none; }
-:root[data-form='tv'] .row { margin-top: 18px; }
+:root[data-form='tv'] .scroller { padding-top: 20px; scroll-snap-type: none; }
 
 /* Fokus statt Zeigen: dieselbe Hervorhebung wie beim Zeigen mit der Maus, staerker und mit hellem Rand (auch ohne :focus-visible, das nach
    programmatischem Fokus nicht immer gilt) */
@@ -1976,13 +1962,13 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 :root[data-form='tv'] .nav:focus-within .nav-link.on:not(:focus) { color: var(--text); }
 
 /* Folgen, Zeilen der Einstellungen und Listen: eine helle Flaeche mit Rand */
-:root[data-form='tv'] :is(.ep, .notice-card, .issue-row, .slist-row, .link-row, .settings-row):focus { outline: none; background: rgb(255 255 255 / 0.12); box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.9); border-radius: 16px; }
+:root[data-form='tv'] :is(.ep, .notice-card, .slist-row, .link-row):focus { outline: none; background: rgb(255 255 255 / 0.12); box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.9); border-radius: 16px; }
 :root[data-form='tv'] .ep:focus .ep-thumb { transform: scale(1.04); box-shadow: var(--tv-lift); transition: transform var(--t-med) var(--ease); }
 :root[data-form='tv'] .person:focus, :root[data-form='tv'] .person:focus-visible { outline: none; }
-:root[data-form='tv'] .person:focus :is(.avatar, .person-img, .imgbox) { box-shadow: 0 0 0 3px #fff, var(--tv-lift); transform: scale(1.08); transition: transform var(--t-med) var(--ease); }
+:root[data-form='tv'] .person:focus .avatar { box-shadow: 0 0 0 3px #fff, var(--tv-lift); transform: scale(1.08); transition: transform var(--t-med) var(--ease); }
 :root[data-form='tv'] input:focus, :root[data-form='tv'] select:focus, :root[data-form='tv'] textarea:focus { outline: 3px solid #fff; outline-offset: 2px; }
 /* Suchfeld: die ganze Kapsel zeigt den Fokus, nicht das Feld darin */
 :root[data-form='tv'] .search-bar .search-input:focus { outline: none; }
 :root[data-form='tv'] .search-bar:focus-within { box-shadow: 0 0 0 3px #fff, var(--tv-lift); }
 
-:root[data-form='tv'][data-anim='reduced'] :is(.card:focus .thumb, .btn:focus, .tool:focus, .nav-link:focus, .ep:focus .ep-thumb, .person:focus .imgbox) { transform: none; }
+:root[data-form='tv'][data-anim='reduced'] :is(.card:focus .thumb, .btn:focus, .tool:focus, .nav-link:focus, .ep:focus .ep-thumb, .person:focus .avatar) { transform: none; }

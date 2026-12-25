@@ -58,7 +58,7 @@ test('Adresspruefung: die Meldung nennt den Grund, der etwas sagt, und jeder Ver
   // Rangfolge: Antwort ohne Jellyfin vor Name, Frist und Netz, vor sicherer Verbindung, vor Ablehnung
   const rank = (e) => probeReason(e).rank;
   assert.ok(rank(new JellyfinError('Server antwortet mit 404', { status: 404 })) > rank(netError('ERR_NAME_NOT_RESOLVED')));
-  assert.ok(rank(netError('ERR_NAME_NOT_RESOLVED')) > rank(netError('ERR_CERT_AUTHORITY_INVALID')));
+  assert.ok(rank(netError('ERR_NAME_NOT_RESOLVED')) > rank(netError('ERR_SSL_PROTOCOL_ERROR')));
   assert.ok(rank(Object.assign(new Error('x'), { name: 'AbortError' })) > rank(netError('ERR_CONNECTION_REFUSED')));
   assert.ok(rank(netError('ERR_INTERNET_DISCONNECTED')) > rank(netError('ERR_CONNECTION_REFUSED')));
   assert.ok(rank(netError('ERR_SSL_PROTOCOL_ERROR')) > rank(netError('ERR_CONNECTION_RESET')));

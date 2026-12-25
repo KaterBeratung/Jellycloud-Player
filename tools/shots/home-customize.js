@@ -99,7 +99,7 @@ module.exports = async (ctx) => {
   // ---------- Ausblenden ----------
   await go('#/settings/home');
   await clickRow('Weiterschauen', `r.querySelector('button.switch').click()`);
-  check('Weiterschauen ausschalten: der Eintrag wird blass und durchgestrichen', await ctx.run(`document.querySelector('.home-row[data-row="continue"]')?.classList.contains('off')`));
+  check('Weiterschauen ausschalten: der Eintrag wird blass', await ctx.run(`document.querySelector('.home-row[data-key="continue"]')?.classList.contains('off')`));
   await ctx.wait(500);
   check('...gespeichert in "hidden"', cfgHome().hidden.includes('continue'), JSON.stringify(cfgHome().hidden));
   await homeReady();

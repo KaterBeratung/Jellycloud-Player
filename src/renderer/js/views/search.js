@@ -1,13 +1,13 @@
-import { h, icon, $ } from '../dom.js';
+import { arrange, h, icon, $ } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { state } from '../state.js';
-import { card, pageStatus, riseGrid } from '../ui.js';
+import { card, pageStatus, riseGrid, settleCards } from '../ui.js';
 import { debounce } from '../utils.js';
 import { playItem } from '../actions.js';
-import { navigate } from '../router.js';
+import { navigate, rewrite } from '../router.js';
 import { seerrState } from '../connection.js';
-import { requestCard, setCardStatus } from './request-card.js';
+import { requestCard, showStatuses } from './request-card.js';
 import { isTv } from '../tv.js';
 import { pageError } from '../trouble.js';
 
@@ -50,6 +50,7 @@ export function searchView({ query }) {
 
   let gen = 0;
   let destroyed = false;
+  let asked = null; // Text der juengsten Suche
   let answered = null; // Text der letzten abgeschlossenen Suche (search-status.js)
   let libraryPending = false;
   let seerrPending = false;
@@ -61,14 +62,15 @@ export function searchView({ query }) {
   const term = () => input.value.trim();
 
   // ---------- Zeichnen ----------
-  let libraryShown = null; // die Treffer, deren Gruppen dastehen
+  let libraryShown = null; // die Treffer, deren Gruppen dastehen, und der Text dazu
+  let libraryFor = null;
   let libraryNodes = [];
-  let seerrSig = null;
+  let seerrSig = null; // ebenso die Titel von Seerr
+  let seerrFor = null;
   let seerrNode = null;
-  let seerrCards = new Map(); // "art-nummer" -> Objekt der stehenden Karte
   let statusSig = '';
   let statusNode = null;
-  const freshGrids = []; // seit dem letzten Zeichnen neu gebaute Raster (riseGrid nach dem Einsetzen)
+  let freshGrids = []; // seit dem letzten Zeichnen neu gebaute Raster: { grid, rise }; zu einem Text treten sie nur einmal auf
 
   function libraryGroups() {
     if (libraryShown === items) return libraryNodes;
@@ -83,12 +85,15 @@ export function searchView({ query }) {
       .map(([type, label]) => {
         const list = items.filter((i) => i.Type === type);
         if (!list.length) return null;
-        const grid = h('div', { class: 'grid' });
-        list.forEach((it, i) => grid.append(card(it, { index: i, onPlay })));
-        freshGrids.push(grid);
+        // Folgen im Querformat wie in jeder Reihe: ihr Bild ist ein Standbild, im Hochformat bliebe davon ein schmaler Ausschnitt
+        const wide = type === 'Episode';
+        const grid = h('div', { class: `grid${wide ? ' wide' : ''}` });
+        list.forEach((it, i) => grid.append(card(it, { index: i, onPlay, variant: wide ? 'landscape' : 'poster' })));
+        freshGrids.push({ grid, rise: libraryFor !== asked });
         return h('section', { class: 'search-group' }, h('div', { class: 'row-head' }, h('h2', null, label), h('span', { class: 'sub' }, String(list.length))), grid);
       })
       .filter(Boolean);
+    libraryFor = asked;
     return libraryNodes;
   }
 
@@ -96,20 +101,13 @@ export function searchView({ query }) {
   function seerrGroup(list) {
     const sig = list.map((r) => `${r.mediaType}-${r.id}`).join(',');
     if (sig === seerrSig && seerrNode) {
-      for (const r of list) {
-        const shown = seerrCards.get(`${r.mediaType}-${r.id}`);
-        if (shown && shown.status !== r.status) setCardStatus(shown, r.status);
-      }
+      showStatuses(list);
       return seerrNode;
     }
     seerrSig = sig;
-    seerrCards = new Map();
-    const grid = h('div', { class: 'grid' });
-    list.forEach((r, i) => {
-      seerrCards.set(`${r.mediaType}-${r.id}`, r);
-      grid.append(requestCard(r, i));
-    });
-    freshGrids.push(grid);
+    const grid = h('div', { class: 'grid' }, list.map((r, i) => requestCard(r, i)));
+    freshGrids.push({ grid, rise: seerrFor !== asked });
+    seerrFor = asked;
     seerrNode = h(
       'section',
       { class: 'search-group seerr-group' },
@@ -147,38 +145,24 @@ export function searchView({ query }) {
     return statusNode;
   }
 
-  /** Setzt die Kinder in die gewuenschte Folge, ohne stehende Elemente herauszunehmen (Karten blieben sonst nicht ruhig stehen). */
-  function arrange(nodes) {
-    let cur = results.firstChild;
-    for (const n of nodes) {
-      if (n === cur) {
-        cur = cur.nextSibling;
-        continue;
-      }
-      results.insertBefore(n, cur);
-    }
-    while (cur) {
-      const next = cur.nextSibling;
-      cur.remove();
-      cur = next;
-    }
-  }
-
   function paint() {
     if (destroyed) return;
     const q = term();
     const reqs = q ? Search.requestable(seerrList, items) : [];
     const hits = !!q && (items.length > 0 || reqs.length > 0);
     // Abgeblendet nur, solange die Mediathek fuer einen neuen Text sucht und noch alte Treffer dastehen; Seerr kommt danach ohne Abblenden dazu
-    results.classList.toggle('busy', hits && libraryPending);
+    results.classList.toggle('busy', hits && libraryPending && asked !== answered);
     if (!hits) {
       const st = Search.resolve({ term: q, answered, searching: libraryPending || seerrPending, error });
-      arrange([...(q && st.kind !== 'loading' ? noteNodes() : []), statusFor(st)]);
+      arrange(results, [...(q && st.kind !== 'loading' ? noteNodes() : []), statusFor(st)]);
       return;
     }
-    arrange([...(q ? noteNodes() : []), ...libraryGroups(), ...(reqs.length ? [seerrGroup(reqs)] : [])]);
-    // Neu gebaute Raster treten zeilenweise auf, untereinander fortlaufend (Apple 117.4); stehende bleiben, wie sie sind
-    if (freshGrids.length) riseGrid(freshGrids.splice(0).flatMap((g) => [...g.children]));
+    arrange(results, [...(q ? noteNodes() : []), ...libraryGroups(), ...(reqs.length ? [seerrGroup(reqs)] : [])]);
+    // Neu gebaute Raster treten zeilenweise auf, untereinander fortlaufend (Apple 117.4); stehende bleiben, wie sie sind, und ein still erneuertes steht gleich da
+    const cards = (rise) => freshGrids.filter((g) => g.rise === rise).flatMap((g) => [...g.grid.children]);
+    settleCards(cards(false));
+    riseGrid(cards(true));
+    freshGrids = [];
   }
 
   // ---------- Suchen ----------
@@ -197,8 +181,8 @@ export function searchView({ query }) {
   async function run() {
     const q = term();
     const my = ++gen;
-    lastQuery = q;
-    history.replaceState(null, '', q ? `#/search?q=${encodeURIComponent(q)}` : '#/search');
+    lastQuery = asked = q;
+    rewrite(q ? `/search?q=${encodeURIComponent(q)}` : '/search');
     if (!q) {
       // Eine noch laufende Suche ist damit veraltet und zeichnet nichts mehr
       libraryPending = seerrPending = false;
@@ -214,11 +198,11 @@ export function searchView({ query }) {
     try {
       const found = await api.search(q, 60);
       if (my !== gen || destroyed) return;
-      items = found;
+      if (JSON.stringify(found) !== JSON.stringify(items)) items = found; // dieselben Treffer: ihre Karten bleiben stehen
       error = null;
     } catch (e) {
       if (my !== gen || destroyed) return;
-      items = [];
+      if (q !== answered) items = []; // beim stillen Nachladen bleiben die Treffer
       error = pageError(e, 'Suche');
     }
     libraryPending = false;
@@ -253,14 +237,12 @@ export function searchView({ query }) {
       run();
     }
   });
-  const onSeerrChanged = () => refreshSeerr();
   let seerrWas = seerrState();
   const onConnection = () => {
     const now = seerrState();
     if (now === 'connected' && seerrWas !== 'connected') refreshSeerr(); // Seerr erst jetzt bestaetigt: seine Treffer fehlten sonst bis zur naechsten Eingabe
     seerrWas = now;
   };
-  document.addEventListener('seerr-changed', onSeerrChanged);
   document.addEventListener('connection-state', onConnection);
 
   run();
@@ -270,10 +252,14 @@ export function searchView({ query }) {
 
   return {
     el,
+    // Verlassen, bevor die Eingabe ruhte: gesucht wird erst, wenn man zurueck ist (die Suche schreibt ihren Text in die Adresse)
+    deactivate: debounced.cancel,
+    activate: () => term() !== asked && run(),
+    refreshContent: run,
+    seerrChanged: refreshSeerr,
     destroy() {
       destroyed = true;
       debounced.cancel();
-      document.removeEventListener('seerr-changed', onSeerrChanged);
       document.removeEventListener('connection-state', onConnection);
     }
   };

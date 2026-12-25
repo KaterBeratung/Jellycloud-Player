@@ -8,15 +8,17 @@ import { openModal, openMenu } from '../ui.js';
 
 const Requests = window.JCSeerrRequests;
 
+/** Auswahlfeld einer Zeile; options: die Wahl oder null, solange sie noch geholt wird (dann gesperrt, ohne schon einen Wert zu behaupten). */
 function choiceButton(read, options, onPick, label) {
   const text = h('span');
-  const b = h('button', { class: 'btn glass sm select', type: 'button', 'aria-label': label }, text, icon('chevron-down', 14));
+  const b = h('button', { class: 'btn glass sm select', type: 'button', 'aria-haspopup': 'menu' }, text, icon('chevron-down', 14));
   const paint = () => {
     const list = options();
-    text.textContent = list.find((o) => o.value === read())?.label ?? t('req.edit.default');
-    b.disabled = list.length === 0;
+    text.textContent = list ? list.find((o) => o.value === read())?.label ?? t('req.edit.default') : '…';
+    b.disabled = !list?.length;
+    b.setAttribute('aria-label', `${label}: ${text.textContent}`);
   };
-  b.addEventListener('click', () => openMenu(b, options().map((o) => ({ id: o.value, label: o.label, selected: o.value === read() })), { align: 'right', columns: false, maxHeight: 360, onPick: (e) => onPick(e.id) }));
+  b.addEventListener('click', () => openMenu(b, options().map((o) => ({ id: o.value, label: o.label, selected: o.value === read() })), { align: 'right', columns: false, onPick: (e) => onPick(e.id) }));
   paint();
   return { el: b, paint };
 }
@@ -33,7 +35,7 @@ export async function editRequestTarget(r, { permissions, title }) {
   const servers = Requests.serversFor(allServers, r);
   const start = { serverId: r.serverId, profileId: r.profileId, rootFolder: r.rootFolder, userId: r.requesterId };
   const target = { ...start };
-  let choices = { profiles: [], folders: [] };
+  let choices = null; // Profile und Ordner des gewaehlten Servers; null, solange Seerr sie noch nicht genannt hat
   const changed = () => JSON.stringify(target) !== JSON.stringify(start);
 
   return new Promise((resolve) => {
@@ -49,9 +51,18 @@ export async function editRequestTarget(r, { permissions, title }) {
       controls.forEach((c) => c.paint());
       if (modal) modal.buttons[1].disabled = !changed();
     };
+    const NONE = { profiles: [], folders: [] };
+    let choiceSeq = 0;
+    /** Profile und Ordner zum gewaehlten Server; bis zur Antwort gelten die des vorigen nicht mehr, und nur die Antwort zum zuletzt gewaehlten zaehlt. */
     const loadChoices = async () => {
+      const mine = ++choiceSeq;
       const id = target.serverId ?? servers.find((s) => s.isDefault)?.id ?? null;
-      choices = id === null ? { profiles: [], folders: [] } : await window.jc.seerrServiceChoices({ movie, serverId: id }).catch(() => ({ profiles: [], folders: [] }));
+      choices = id === null ? NONE : null;
+      paint();
+      if (id === null) return;
+      const found = await window.jc.seerrServiceChoices({ movie, serverId: id }).catch(() => NONE);
+      if (mine !== choiceSeq) return;
+      choices = found;
       paint();
     };
     const row = (label, control) => h('div', { class: 'setting' }, h('div', { class: 'setting-text' }, h('div', { class: 'setting-label' }, label)), h('div', { class: 'setting-control' }, control.el));
@@ -61,14 +72,13 @@ export async function editRequestTarget(r, { permissions, title }) {
       target.serverId = s.id;
       target.profileId = s.activeProfileId;
       target.rootFolder = s.activeDirectory;
-      paint();
       loadChoices();
     }, t('req.edit.server'));
-    const profile = choiceButton(() => target.profileId, () => choices.profiles.map((p) => ({ value: p.id, label: p.name })), (id) => {
+    const profile = choiceButton(() => target.profileId, () => choices && choices.profiles.map((p) => ({ value: p.id, label: p.name })), (id) => {
       target.profileId = id;
       paint();
     }, t('req.edit.profile'));
-    const folder = choiceButton(() => target.rootFolder, () => choices.folders.map((f) => ({ value: f, label: f })), (f) => {
+    const folder = choiceButton(() => target.rootFolder, () => choices && choices.folders.map((f) => ({ value: f, label: f })), (f) => {
       target.rootFolder = f;
       paint();
     }, t('req.edit.folder'));
@@ -96,7 +106,6 @@ export async function editRequestTarget(r, { permissions, title }) {
         } }
       ]
     });
-    paint();
     loadChoices();
   });
 }

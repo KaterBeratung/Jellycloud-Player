@@ -83,6 +83,7 @@ test('Karten-Tags: hoechstens ein Premium-Ton, LPCM und ALAC kommen dazu, Atmos 
 
 // ---------- Tags und ihre Reihenfolge (src/shared/media-tags.js; Faelle aus MediaTagTests.swift) ----------
 const Tags = require('../src/shared/media-tags');
+const { LIST_FIELDS, DETAIL_FIELDS } = require('../src/shared/jellyfin');
 const vid = (o = {}) => ({ Index: 0, Type: 'Video', Codec: o.codec ?? 'hevc', Width: o.w ?? 3840, Height: o.h ?? 2160, VideoRange: o.range, VideoRangeType: o.rangeType });
 const aud = (codec, o = {}) => ({ Index: o.index ?? 1, Type: 'Audio', Codec: codec, Channels: o.channels ?? 6, Profile: o.profile, AudioSpatialFormat: o.spatial, IsDefault: o.isDefault ?? true });
 const src = (...streams) => ({ Id: 's', MediaStreams: streams });
@@ -140,17 +141,20 @@ test('Tags: hervorgehobene immer vor den gewoehnlichen; hoechstens 4K plus ein H
   }
 });
 
-test('Tags Karten (Apple 119.22): nur die Aufloesung, 4K oder HD; Detailseite unveraendert; ALAC wie FLAC', () => {
+test('Tags Karten (Apple 119.22): nur die Aufloesung, 4K oder HD, aus Breite und Hoehe des Eintrags; Detailseite unveraendert; ALAC wie FLAC', () => {
   const uhd = [vid({ range: 'HDR', rangeType: 'DOVIWithHDR10' }), aud('truehd', { channels: 8, spatial: 'DolbyAtmos' })];
-  assert.deepEqual(texts(Tags.card(uhd)), ['4K']);
-  assert.equal(Tags.card(uhd)[0].kind, 'uhd'); // weiter das Premium-Tag in Gold
-  assert.deepEqual(texts(Tags.card([vid({ w: 1920, h: 1080, codec: 'h264' }), aud('truehd', { channels: 6 })])), ['HD']);
-  assert.deepEqual(texts(Tags.card([vid({ w: 1920, h: 1080, codec: 'h264' }), aud('aac', { channels: 2 })])), ['HD']);
-  assert.deepEqual(Tags.card([vid({ w: 1280, h: 720, codec: 'h264' }), aud('aac', { channels: 2 })]), []);
-  assert.deepEqual(Tags.card([vid({ w: 2560, h: 1440, codec: 'hevc' }), aud('aac', { channels: 2 })]), []);
-  assert.deepEqual(Tags.card([aud('truehd', { channels: 8, spatial: 'DolbyAtmos' })]), []); // ohne Bild nichts
+  const card = (Width, Height) => Tags.card({ Type: 'Movie', Width, Height });
+  assert.deepEqual(texts(card(3840, 2160)), ['4K']);
+  assert.deepEqual(texts(card(3840, 1600)), ['4K'], 'Breitbild');
+  assert.equal(card(3840, 2160)[0].kind, 'uhd'); // weiter das Premium-Tag in Gold
+  assert.deepEqual(texts(card(1920, 1080)), ['HD']);
+  assert.deepEqual(card(1280, 720), []);
+  assert.deepEqual(card(2560, 1440), []);
+  assert.deepEqual(card(undefined, undefined), [], 'eine Serie, ein Titel ohne Angaben');
   assert.deepEqual(Tags.card(null), []);
-  assert.deepEqual(Tags.card([]), []);
+  // Keine Abfrage verlangt die Datenstroeme der Eintraege: jede Tonspur und jeder Untertitel jedes Titels, dabei zeigt keine Karte sie
+  for (const fields of [LIST_FIELDS, DETAIL_FIELDS]) assert.ok(!fields.includes('MediaStreams') && fields.includes('Width') && fields.includes('Height'));
+  assert.ok(DETAIL_FIELDS.includes('MediaSources'), 'die Spuren einer Datei kommen mit ihr');
   // Die Karten-Regel aendert die Detailseite nicht
   assert.deepEqual(texts(Tags.source(src(...uhd))).slice(0, 3), ['4K', 'Dolby Vision', 'Dolby Atmos']);
   const alac = Tags.premiumAudio(aud('alac', { channels: 2 }));

@@ -23,7 +23,7 @@ const ACTIVITY_WATCHING = 3; // "Schaut ..."
 
 const TEXT = {
   de: { paused: 'Pausiert', movie: 'Schaut einen Film', series: 'Schaut eine Serie', video: 'Schaut ein Video', imdb: 'Auf IMDb ansehen', tmdb: 'Auf TMDB ansehen', test: 'Verbindungstest', testState: 'Alles in Ordnung, das verschwindet gleich wieder' },
-  en: { paused: 'Paused', movie: 'Watching a movie', series: 'Watching a show', video: 'Watching a video', imdb: 'View on IMDb', tmdb: 'View on TMDB', test: 'Connection test', testState: 'All good, this disappears in a moment' }
+  en: { paused: 'Paused', movie: 'Watching a movie', series: 'Watching a TV show', video: 'Watching a video', imdb: 'View on IMDb', tmdb: 'View on TMDB', test: 'Connection test', testState: 'All good, this disappears in a moment' }
 };
 const textFor = (lang) => TEXT[String(lang).toLowerCase().startsWith('de') ? 'de' : 'en'];
 

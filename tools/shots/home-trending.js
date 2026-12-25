@@ -52,7 +52,7 @@ module.exports = async (ctx) => {
   const clickText = (sel, text) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((b) => b.innerText.includes(${JSON.stringify(text)}))?.click() ?? 'nicht gefunden'`);
   const trendCount = () => state.log.filter((l) => l.at === 'seerr:GET /discover/trending' && !l.mediaType).length;
   const rowSeerrCalls = () => state.log.filter((l) => /^seerr:/.test(l.at) && !l.mediaType);
-  const cards = () => ctx.run(`[...document.querySelectorAll('.home .trend-row .req-card')].map((c) => ({ title: c.querySelector('.l1')?.textContent, meta: c.querySelector('.l2')?.textContent, chip: c.querySelector('.tags')?.textContent ?? '', canRequest: !c.querySelector('.req-actions').hidden, img: c.querySelector('img')?.getAttribute('src') ?? '' }))`);
+  const cards = () => ctx.run(`[...document.querySelectorAll('.home .trend-row .req-card')].map((c) => ({ title: c.querySelector('.l1')?.textContent, meta: c.querySelector('.l2')?.textContent, chip: c.querySelector('.tags')?.textContent ?? '', canRequest: !!c.querySelector('.card-add'), img: c.querySelector('img')?.getAttribute('src') ?? '' }))`);
   // Startseite neu aufbauen lassen (wie nach einem Film) und warten, bis die Bibliotheks-Reihen stehen
   const rebuild = async () => {
     await ctx.run(`location.hash = '#/home'; document.dispatchEvent(new CustomEvent('relogin'))`);
@@ -101,7 +101,7 @@ module.exports = async (ctx) => {
   check('Ohne Seerr: weder die Reihe "Filme im Trend" noch ein Hinweis zum Einrichten', await ctx.run(`!document.querySelector('.home .trend-row, .home .trend-hint')`), JSON.stringify(await rowTitles()));
   check('Es gibt keine Anfrage an Seerr, solange es nicht verbunden ist', !state.log.some((l) => /^seerr:/.test(l.at)));
   await go('#/settings/home');
-  check('Einstellungen > Startseite: "Filme im Trend (Seerr)" steht ausgeschaltet und gesperrt da', await ctx.run(`(() => { const r = document.querySelector('.home-row[data-row="trending"]'); return r.classList.contains('locked') && r.querySelector('button.switch').disabled && r.querySelector('.home-row-name').textContent === 'Filme im Trend (Seerr)'; })()`));
+  check('Einstellungen > Startseite: "Filme im Trend (Seerr)" steht ausgeschaltet und gesperrt da', await ctx.run(`(() => { const r = document.querySelector('.home-row[data-key="trending"]'); return r.classList.contains('locked') && r.querySelector('button.switch').disabled && r.querySelector('.home-row-name').textContent === 'Filme im Trend (Seerr)'; })()`));
   check('...es gibt keinen Regler "Trend-Filme im Banner" mehr', !(await ctx.run(`/Trend-Filme im Banner/.test(document.querySelector('.settings-panel').innerText)`)));
 
   // ---------- Mit Seerr: die Reihe ----------
@@ -123,7 +123,7 @@ module.exports = async (ctx) => {
 
   // ---------- Anfragen und Details aus der Reihe ----------
   state.log.length = 0;
-  const reqBtn = (title) => `[...document.querySelectorAll('.home .trend-row .req-card')].find((c) => c.querySelector('.l1').textContent === ${JSON.stringify(title)}).querySelector('.req-actions button')`;
+  const reqBtn = (title) => `[...document.querySelectorAll('.home .trend-row .req-card')].find((c) => c.querySelector('.l1').textContent === ${JSON.stringify(title)}).querySelector('.card-add')`;
   await ctx.run(`${reqBtn('Trend Film Eins')}.click()`);
   check('Film aus der Reihe anfragen: Karte zeigt "Angefragt", Knopf weg, Hinweis "wurde angefragt"', (await waitFor(`[...document.querySelectorAll('.home .trend-row .req-card')].find((c) => c.querySelector('.l1').textContent === 'Trend Film Eins').querySelector('.tags')?.textContent === 'Angefragt'`, 5000)) && /wurde angefragt/.test(await toasts()), await toasts());
   check('Der Server bekam genau diese eine Anfrage (Film, ohne Staffeln, nie 4K)', JSON.stringify(state.log.filter((l) => l.at === 'seerr:request-body').map(({ at, ...b }) => b)) === JSON.stringify([{ mediaType: 'movie', mediaId: 7001, is4k: false }]), JSON.stringify(state.log.map((l) => l.at)));

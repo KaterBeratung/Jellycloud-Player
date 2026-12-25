@@ -76,10 +76,15 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'SH-my-requests.png'));
 
   // ---------- Ausgeblendet: keine Abfrage ----------
-  await ctx.run(`window.jc.setSettings({ home: { hidden: ['seerrUpcomingSeries'] } })`);
   SEERR.discoverLog = [];
+  await ctx.run(`location.hash = '#/settings/home'`);
+  await waitFor(`!!document.querySelector('.settings-panel')`);
+  await ctx.run(`import('./js/state.js').then((m) => m.updateSettings({ home: { hidden: ['seerrUpcomingSeries'] } }))`);
   await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`); // Zwischenspeicher der Reihen leeren
+  await ctx.wait(600);
+  check('Die Startseite im Hintergrund fragt Seerr nicht ab', SEERR.discoverLog.length === 0, JSON.stringify(SEERR.discoverLog.map((d) => d.path)));
   await relogin();
+  await ctx.run(`location.hash = '#/home'`);
   await waitFor(`[...document.querySelectorAll('.rows .row-head h2')].some((h) => h.textContent === 'Beliebte Filme')`, 10000);
   await ctx.wait(800);
   const asked = SEERR.discoverLog.map((d) => d.path);

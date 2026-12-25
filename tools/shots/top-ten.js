@@ -83,11 +83,12 @@ module.exports = async (ctx) => {
   const titles0 = await rowTitles();
   check('Ohne Seerr: weder Top 10 noch "Filme im Trend" noch ein Hinweis zum Einrichten; keine Anfrage an Seerr', !titles0.some((x) => /Top 10|Trend/.test(x)) && !(await ctx.run(`!!document.querySelector('.trend-hint, .top10-row')`)) && seerrCalls() === 0, JSON.stringify(titles0));
   const labels = await ctx.run(`[...document.querySelectorAll('.home .hero-slide')].map((x) => x.dataset.kind)`);
+  const TOP10 = `[...document.querySelectorAll('.settings-block')].find((b) => b.querySelector('.group-title')?.textContent === 'Top 10')`;
   check('Banner: nur Neues aus der Mediathek, Filme und Serien abwechselnd (6 Folien)', labels.length === 6 && labels[0] === 'movies' && labels[1] === 'series' && labels.every((x) => /^(movies|series)$/.test(x)), JSON.stringify(labels));
   await go('#/settings/home', `!!document.querySelector('.home-rows')`);
-  const editor0 = await ctx.run(`[...document.querySelectorAll('.home-row')].map((r) => r.dataset.row + (r.classList.contains('locked') ? ':locked' : '') + (r.querySelector('.switch').disabled ? ':disabled' : ''))`);
-  check('Editor ohne Seerr: Top 10 und Trend stehen ausgeschaltet und gesperrt da, mit Grund', ['top10Movies', 'top10Series', 'trending'].every((id) => editor0.includes(`${id}:locked:disabled`)) && /nur mit Seerr/.test(await ctx.run(`document.querySelector('.home-rows-note').textContent`)), JSON.stringify(editor0));
-  check('Kein Regler "Trend-Filme im Banner" mehr; Top 10: "Seerr ist nicht verbunden"', !(await ctx.run(`/Trend-Filme im Banner/.test(document.querySelector('.settings-panel').innerText)`)) && /Seerr ist nicht verbunden/.test(await ctx.run(`document.querySelector('.top10-settings').innerText`)));
+  const editor0 = await ctx.run(`[...document.querySelectorAll('.home-row')].map((r) => r.dataset.key + (r.classList.contains('locked') ? ':locked' : '') + (r.querySelector('.switch').disabled ? ':disabled' : ''))`);
+  check('Editor ohne Seerr: Top 10 und Trend stehen ausgeschaltet und gesperrt da, mit Grund', ['top10Movies', 'top10Series', 'trending'].every((id) => editor0.includes(`${id}:locked:disabled`)) && /nur mit Seerr/.test(await ctx.run(`document.querySelector('.settings-panel').innerText`)), JSON.stringify(editor0));
+  check('Kein Regler "Trend-Filme im Banner" mehr; Top 10: "Seerr ist nicht verbunden"', !(await ctx.run(`/Trend-Filme im Banner/.test(document.querySelector('.settings-panel').innerText)`)) && /Seerr ist nicht verbunden/.test(await ctx.run(`${TOP10}.innerText`)));
 
   // ---------- Mit Seerr ----------
   SEERR.permissions = 32;
@@ -97,6 +98,9 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.topbar')`, 9000);
   await go('#/home', `!!document.querySelector('.home .rows .row')`);
   const placeholders = await waitFor(`!!document.querySelector('.home .top10-row.loading .t10-card.ph')`, 3000);
+  // Schein (Canvas) und Ziffer (SVG) rechnen mit derselben Schrift: sonst steht der Schein neben der Ziffer (bis 1.2.126 bei der 1 rund 25 px daneben).
+  // Gemessen an den Platzhaltern: sie zeichnen alle zehn Raenge, die Karten danach kopieren nur
+  const together = await ctx.run(`[...document.querySelectorAll('.home .top10-row .t10-card')].filter((c) => c.querySelector('.t10-glow')?.dataset.glow === 'drawn').map((c) => { const text = c.querySelector('.t10-fill'); return { rank: text.textContent, digit: text.getComputedTextLength(), glow: c.querySelector('.t10-glow').getContext('2d').measureText(text.textContent).width }; })`);
   await ctx.run(`document.querySelector('.home .top10-row')?.scrollIntoView({ block: 'center' })`);
   await ctx.wait(200);
   await ctx.capture(path.join(out, 'TT-00-platzhalter.png'));
@@ -106,6 +110,7 @@ module.exports = async (ctx) => {
   const movies = await topCards('movies');
   const series = await topCards('series');
   check('Beim ersten Laden Platzhalter an den Plaetzen der Top 10', placeholders);
+  check('Der Schein ist so breit gesetzt wie seine Ziffer (alle zehn Raenge, dieselbe Schrift, hoechstens 1 px Unterschied)', together.length === 10 && together.every((x) => Math.abs(x.digit - x.glow) <= 1), JSON.stringify(together.map((x) => [x.rank, Math.round(x.digit * 10) / 10, Math.round(x.glow * 10) / 10])));
   check('Top 10 Filme: nur Titel der Mediathek, in der Reihenfolge der Trends dieser Woche', JSON.stringify(movies) === JSON.stringify(['Echoes of Tomorrow', 'Iron Meridian', 'Midnight Cartographers', 'Solar Winds', 'Velocity', 'Hollow Crown', 'Paper Moons']), JSON.stringify(movies));
   check('Top 10 Serien: weniger als zehn, wenn es nicht mehr gibt (keine Ersatzinhalte)', JSON.stringify(series) === JSON.stringify(['Starfall Station', 'Harbor Lights']), JSON.stringify(series));
   const corners = await ctx.run(`(() => Object.fromEntries([...document.querySelectorAll('.home .top10-row .t10-card:not(.ph)')].map((c) => [c.querySelector('.meta .l1').textContent, { corner: c.querySelector('.corner')?.className ?? '', text: c.querySelector('.corner.count')?.textContent ?? '', label: c.getAttribute('aria-label') }])))()`);
@@ -177,14 +182,14 @@ module.exports = async (ctx) => {
   check('Neu laden: keine Platzhalter mehr (die Reihen von vorhin stehen sofort, waehrend die Rangfolge neu kommt), die Rangfolge wird neu geholt', !again.loading && again.cards >= 9 && state.log.some((l) => l.at === 'seerr:GET /discover/trending'), JSON.stringify(again));
 
   // ---------- Einstellungen: Zeitraum und Aktuell ----------
-  await go('#/settings/home', `!!document.querySelector('.top10-settings')`);
-  await waitFor(`/Seerr · diese Woche · 7 Filme, 2 Serien/.test(document.querySelector('.top10-settings').innerText)`, 5000);
-  check('Einstellungen > Startseite > Top 10: Zeitraum (Heute, Diese Woche) und "Aktuell"', /Seerr · diese Woche · 7 Filme, 2 Serien/.test(await ctx.run(`document.querySelector('.top10-settings').innerText`)) && JSON.stringify(await ctx.run(`[...document.querySelectorAll('.top10-settings .seg')].map((b) => b.textContent)`)) === JSON.stringify(['Heute', 'Diese Woche']), await ctx.run(`document.querySelector('.top10-settings').innerText`));
-  const editor1 = await ctx.run(`[...document.querySelectorAll('.home-row')].map((r) => r.dataset.row + (r.classList.contains('locked') ? ':locked' : ''))`);
+  await go('#/settings/home', `!!${TOP10}`);
+  await waitFor(`/Seerr · diese Woche · 7 Filme, 2 Serien/.test(${TOP10}.innerText)`, 5000);
+  check('Einstellungen > Startseite > Top 10: Zeitraum (Heute, Diese Woche) und "Aktuell"', /Seerr · diese Woche · 7 Filme, 2 Serien/.test(await ctx.run(`${TOP10}.innerText`)) && JSON.stringify(await ctx.run(`[...${TOP10}.querySelectorAll('.seg')].map((b) => b.textContent)`)) === JSON.stringify(['Heute', 'Diese Woche']), await ctx.run(`${TOP10}.innerText`));
+  const editor1 = await ctx.run(`[...document.querySelectorAll('.home-row')].map((r) => r.dataset.key + (r.classList.contains('locked') ? ':locked' : ''))`);
   check('Mit Seerr: die Seerr-Reihen sind im Editor bedienbar', ['top10Movies', 'top10Series', 'trending'].every((id) => editor1.includes(id)), JSON.stringify(editor1));
   await ctx.capture(path.join(out, 'TT-02-einstellungen.png'));
-  await ctx.run(`[...document.querySelectorAll('.top10-settings .seg')].find((b) => b.textContent === 'Heute').click()`);
-  check('"Heute" gewaehlt: "Aktuell" sagt es, sobald geladen', await waitFor(`/Seerr · heute · 7 Filme, 2 Serien/.test(document.querySelector('.top10-settings').innerText)`, 6000), await ctx.run(`document.querySelector('.top10-settings').innerText`));
+  await ctx.run(`[...${TOP10}.querySelectorAll('.seg')].find((b) => b.textContent === 'Heute').click()`);
+  check('"Heute" gewaehlt: "Aktuell" sagt es, sobald geladen', await waitFor(`/Seerr · heute · 7 Filme, 2 Serien/.test(${TOP10}.innerText)`, 6000), await ctx.run(`${TOP10}.innerText`));
   await go('#/home', `document.querySelectorAll('.home .top10-row:not(.loading) .t10-card').length >= 9`);
   await ctx.wait(500);
   check('Startseite mit "Heute": andere Reihenfolge, Paper Moons vorn', (await topCards('movies'))[0] === 'Paper Moons' && /Im Trend heute/.test(await ctx.run(`document.querySelector('.home .top10-row .row-head .sub').textContent`)), JSON.stringify(await topCards('movies')));

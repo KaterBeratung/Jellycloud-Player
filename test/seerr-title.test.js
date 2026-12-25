@@ -296,7 +296,7 @@ test('Fall 7: Staffelanfrage: nur offene Staffeln waehlbar; danach als angefragt
   assert.deepEqual(d.seasonList.map((s) => [s.number, s.status]), [[1, 5], [2, 2], [3, 0]], 'Staffel 2 steht jetzt als angefragt da');
   assert.deepEqual(Requests.openSeasons(d.seasonList).map((s) => s.number), [3]);
   await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [2] }), (e) => e.status === 409);
-  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [] }), /Keine Staffel gewaehlt/);
+  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [] }), /Keine Staffel gewählt/);
 });
 
 test('Fall 8: nur allgemeine Anfragen, auch mit dem Recht fuer 4K (1072 = anfragen, verwalten, 4K)', async () => {
@@ -316,7 +316,7 @@ test('Fall 11: bleibt die Antwort aus, wird nicht erneut gesendet; der Stand bei
   const b = await signedIn({ fetch });
   const before = (await b.seerrDetails({ mediaType: 'tv', mediaId: 2001 })).status;
   lose = true;
-  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [3] }), /Netzwerkfehler/);
+  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [3] }), (e) => e.code === 'OFFLINE');
   lose = false;
   assert.equal(bodies().length, 1, 'genau einmal gesendet');
   const d = await b.seerrDetails({ mediaType: 'tv', mediaId: 2001 });

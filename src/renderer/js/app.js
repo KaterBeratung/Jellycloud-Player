@@ -3,9 +3,10 @@ import { t, setLocale } from './i18n.js';
 import { state, refreshState, activeServer } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
-import { route, start, refresh, navigate, invalidate } from './router.js';
-import { toast, closeMenu, closePanel, isPanelOpen, pageStatus, openMenu, confirmDialog, dismissModal, middleText } from './ui.js';
-import { connectionMessage } from './trouble.js';
+import { route, refresh, stop, navigate, tellViews } from './router.js';
+import { toast, closeMenu, closePanel, isPanelOpen, isOverlayOpen, pageStatus, openMenu, dismissModal, middleText } from './ui.js';
+import { connectionMessage, pageError } from './trouble.js';
+import { addProfile, signOut, switchProfile } from './profiles.js';
 import { closeQuickConnect, openQuickConnect } from './views/quick-connect.js';
 import { requestsView } from './views/requests.js';
 import { syncAmbient } from './ambient.js';
@@ -25,11 +26,10 @@ import { installNoDrag } from './no-drag.js';
 import { installCompact } from './compact.js';
 import { installTv } from './tv.js';
 import { playSplash, splashReady } from './splash.js';
-document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 import { installMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
-import { installNotices, notices, readNotices, noticesReady, setSystemOpener } from './notices.js';
+import { installNotices, notices, readNotices, takeSystemOpen, setSystemOpener } from './notices.js';
 import { showNotices } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
 import { contentChanged, itemStateChanged } from './actions.js';
@@ -41,12 +41,12 @@ installNoDrag();
 installMotion(); // Bewegung nur nach der Systemeinstellung "Bewegung reduzieren" (data-anim)
 installCompact(); // Handy: <html data-compact="on"> bei schmalem Fenster (im Desktop-Programm ohne Wirkung)
 installNotices(); // Mitteilungen: Zahl fuer den roten Punkt, Abgleich bei bestaetigter Verbindung und im Takt der offenen App (notices.js)
+document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 /**
  * Antippen einer Mitteilung des Systems (Plan P18): wie eine Karte der Uebersicht, im gewaehlten Reiter, nie eine Wiedergabe. Offene Fenster, Menues und die
  * Quick-Connect-Maske schliessen sich (sonst laege die Seite unsichtbar darunter, wie die Einstellungen der Apple-App).
  */
 setSystemOpener((target) => {
-  if (!state.loggedIn || !$('#view')) return;
   closeQuickConnect();
   closeMenu();
   closePanel();
@@ -54,27 +54,26 @@ setSystemOpener((target) => {
   openSeerrTitle({ mediaType: target.mediaType, tmdbId: target.tmdbId, known: window.JCNotifications.knownTitle(target) });
 });
 const root = $('#app');
-let routerStarted = false;
 let splashStarted = false; // die Startanimation gibt es nur beim Start der App, nicht bei jedem Neuaufbau (erneute Anmeldung, Sprache, Neu laden)
-let booting = false; // boot prueft gerade die Verbindung (ein Wechsel der Adresse baut dann nichts neu auf, die Seite entsteht ohnehin erst danach)
 let shownProfile = null; // Profil, dessen Oberflaeche zuletzt aufgebaut wurde: ein anderes ist ein Start oder Profilwechsel ("Verbunden über …")
-let currentLogin = null;
+let bare = null; // die Seite, die ohne Rahmen dasteht (Anmeldung, Start, Fehler beim Start): { el, destroy?, failed? }
 
 const Nav = window.JCNav; // die fuenf Reiter (src/shared/nav.js), die einzige Stelle dafuer
 
-route(/^\/home$/, () => homeView(), { cache: true, nav: 'home' });
-route(/^\/movies$/, () => libraryView({ tab: 'movies' }), { cache: true, nav: 'movies' });
-route(/^\/shows$/, () => libraryView({ tab: 'shows' }), { cache: true, nav: 'shows' });
-route(/^\/requests$/, () => requestsView(), { nav: 'requests' });
-route(/^\/library\/(?<id>[0-9a-fA-F-]+)$/, (p) => libraryView(p), { cache: true }); // von der Startseite geoeffnet ("Neu in ...")
-route(/^\/item\/(?<id>[0-9a-fA-F-]+)$/, (p) => detailView(p));
-route(/^\/seerr\/(?<type>movie|tv)\/(?<id>\d{1,9})$/, (p) => seerrTitleView(p)); // Seite eines Seerr-Titels (seerr-open.js oeffnet sie)
-route(/^\/discover\/(?<type>movie|tv)$/, (p) => discoverView(p)); // ganze Liste "Beliebte Filme/Serien" mit Genre-Wahl (Titel der Reihe auf der Startseite)
-route(/^\/issues$/, () => issuesView(), { nav: 'requests' }); // Gemeldete Probleme (unter Anfragen)
-route(/^\/issues\/(?<id>\d{1,9})$/, (p) => issueView(p), { nav: 'requests' });
-route(/^\/person\/tmdb\/(?<tmdb>\d{1,9})$/, (p) => personView(p)); // Seite einer Person aus der Besetzung eines Seerr-Titels (Nummer bei TMDB)
-route(/^\/person\/(?<id>[0-9a-fA-F-]{8,40})$/, (p) => personView(p)); // Seite einer Person der Mediathek
-route(/^\/search$/, (p) => searchView(p), { nav: 'search' });
+// keep: was eine verlassene Seite zurueckbringt (router.js). Einstellungen, Verwaltung und Mitteilungen entstehen jedes Mal neu
+route(/^\/home$/, () => homeView(), { keep: 'path', nav: 'home' });
+route(/^\/movies$/, () => libraryView({ tab: 'movies' }), { keep: 'path', nav: 'movies' });
+route(/^\/shows$/, () => libraryView({ tab: 'shows' }), { keep: 'path', nav: 'shows' });
+route(/^\/requests$/, () => requestsView(), { keep: 'path', nav: 'requests' });
+route(/^\/library\/(?<id>[0-9a-fA-F-]+)$/, (p) => libraryView(p), { keep: 'path' }); // von der Startseite geoeffnet ("Neu in ...")
+route(/^\/item\/(?<id>[0-9a-fA-F-]+)$/, (p) => detailView(p), { keep: 'entry' });
+route(/^\/seerr\/(?<type>movie|tv)\/(?<id>\d{1,9})$/, (p) => seerrTitleView(p), { keep: 'entry' }); // Seite eines Seerr-Titels (seerr-open.js oeffnet sie)
+route(/^\/discover\/(?<type>movie|tv)$/, (p) => discoverView(p), { keep: 'path' }); // ganze Liste "Beliebte Filme/Serien" mit Genre-Wahl (Titel der Reihe auf der Startseite)
+route(/^\/issues$/, () => issuesView(), { keep: 'path', nav: 'requests' }); // Gemeldete Probleme (unter Anfragen)
+route(/^\/issues\/(?<id>\d{1,9})$/, (p) => issueView(p), { keep: 'entry', nav: 'requests' });
+route(/^\/person\/tmdb\/(?<tmdb>\d{1,9})$/, (p) => personView(p), { keep: 'entry' }); // Seite einer Person aus der Besetzung eines Seerr-Titels (Nummer bei TMDB)
+route(/^\/person\/(?<id>[0-9a-fA-F-]{8,40})$/, (p) => personView(p), { keep: 'entry' }); // Seite einer Person der Mediathek
+route(/^\/search$/, (p) => searchView(p), { keep: 'path', nav: 'search' });
 route(/^\/notifications$/, () => notificationsView()); // Mitteilungen als Seite (TV-Ansicht; sonst ist es das Panel am Profil): kein Reiter, der gewaehlte Reiter bleibt gewaehlt
 route(/^\/settings(?:\/(?<section>\w+))?$/, (p) => settingsView(p), { nav: 'settings' });
 route(/^\/admin(?:\/(?<section>\w+))?$/, (p) => adminView(p), { nav: 'admin' });
@@ -84,27 +83,45 @@ function localeFromSettings() {
   return l && l !== 'auto' ? l : state.locale || navigator.language;
 }
 
-function showLogin({ cancellable = false, message = '' } = {}) {
-  splashReady();
-  currentLogin?.destroy?.();
-  currentLogin = null;
+/** Sprache und Aussehen nach den Einstellungen. */
+function applySettings() {
+  setLocale(localeFromSettings());
+  applyAppearance(state.settings.appearance);
+}
+
+/** Zeigt eine Seite ohne Rahmen; der Rahmen geht mit allem, was zu ihm gehoert: Fenster, Menues, seine Seiten samt ihrer Zeitgeber, der Hintergrundton. */
+function showBare(view) {
+  dismissModal();
   closeMenu();
   closeQuickConnect();
-  shellCleanup?.(); // der Rahmen weicht der Anmeldung
+  stop();
+  shellCleanup?.();
   shellCleanup = null;
-  const done = async () => {
-    invalidate();
-    location.hash = '#/home';
-    await boot();
+  bare?.destroy?.();
+  bare = view;
+  root.inert = false;
+  root.replaceChildren(h('div', { class: 'drag-strip' }), view.el);
+  syncAmbient(null);
+  syncGlow(view.el);
+}
+
+/** Der Rahmen steht und gehoert dem aktiven Profil: nur dann gelten Tasten, Abgleich und die Meldungen seiner Seiten (beim Profilwechsel ruht er, boot). */
+const shellStands = () => state.loggedIn && !root.inert && !!$('#view');
+
+/** Die Anmeldung. profile: das Profil, das sich neu anmelden muss (vorbelegt). */
+function showLogin({ cancellable = false, message = '', profile = null } = {}) {
+  builds++; // ein Aufbau, der noch auf den Server wartet, kommt ihr nicht mehr dazwischen
+  splashReady();
+  const cancel = () => {
+    showStarting();
+    boot();
   };
-  currentLogin = loginView({
-    onDone: done,
-    onCancel: cancellable ? () => boot() : undefined
-  });
-  root.replaceChildren(h('div', { class: 'drag-strip' }), currentLogin.el);
-  syncGlow(currentLogin.el); // Bereich Anmeldung
+  showBare(loginView({ profile, onDone: () => boot({ home: true }), onCancel: cancellable ? cancel : null }));
   if (message) toast(message, { type: 'error' });
 }
+
+/** Die Anmeldung des aktiven Profils gilt nicht mehr: es bleibt gemerkt, nur das Passwort fehlt. */
+const signInAgain = () => showLogin({ message: t('toast.sessionExpired'), profile: activeServer() });
 
 /**
  * Tab-Leiste unten fuer das Handy (nur ausserhalb des Desktop-Programms gebaut; sichtbar nur in der kompakten Ansicht, siehe app.css): dieselben
@@ -125,8 +142,6 @@ const updateFound = () => ['available', 'downloading', 'ready'].includes(state.u
 // Wie TVTopBar: Profile, Aktionen und separat die Abmeldung.
 function openProfileMenu(anchor) {
   if (isPanelOpen(anchor)) return closePanel();
-  if (anchor.getAttribute('aria-expanded') === 'true') return closeMenu();
-  const max = state.maxProfiles ?? 4;
   const entries = [
     { header: true, label: t('acct.profiles') },
     ...state.servers.map((s) => {
@@ -151,39 +166,17 @@ function openProfileMenu(anchor) {
     maxWidth: 360,
     maxHeight: 640,
     columns: false,
-    onPick: async (e) => {
-      if (e.id === 'profile') {
-        if (e.profile === state.activeServerId) return;
-        try {
-          await window.jc.switchServer(e.profile);
-          document.dispatchEvent(new CustomEvent('relogin'));
-        } catch (err) {
-          toast(err.message, { type: 'error' });
-        }
-      } else if (e.id === 'qc') {
-        openQuickConnect({ onSignedOut: () => document.dispatchEvent(new CustomEvent('session-expired')) });
-      } else if (e.id === 'add') {
-        // Voll (vier Profile): der Hinweis gleich hier, statt erst nach der Anmeldung (die der Server dann wieder abmelden muesste)
-        if (state.servers.length >= max) toast(t('login.profileLimit', { n: max }), { type: 'error' });
-        else document.dispatchEvent(new CustomEvent('add-server'));
-      } else if (e.id === 'notifications') {
-        showNotices();
-      } else if (e.id === 'reload') {
-        reloadData();
-      } else if (e.id === 'admin') {
-        navigate('/admin');
-      } else if (e.id === 'settings') {
-        navigate(updateFound() ? '/settings/about' : '/settings');
-      } else if (e.id === 'signout') {
-        if (!(await confirmDialog({ title: t('acct.signOutTitle'), text: t('acct.signOutText'), confirmLabel: t('set.signOut'), danger: true }))) return;
-        try {
-          await window.jc.logout();
-          document.dispatchEvent(new CustomEvent('relogin'));
-        } catch (err) {
-          toast(err.message, { type: 'error' });
-        }
-      }
-    }
+    onPick: (e) =>
+      ({
+        profile: () => e.profile !== state.activeServerId && switchProfile(e.profile),
+        notifications: showNotices,
+        qc: () => openQuickConnect({ onSignedOut: () => document.dispatchEvent(new CustomEvent('session-expired')) }),
+        add: addProfile,
+        admin: () => navigate('/admin'),
+        settings: () => navigate(updateFound() ? '/settings/about' : '/settings'),
+        reload: () => reloadData(),
+        signout: signOut
+      })[e.id]()
   });
 }
 
@@ -193,15 +186,16 @@ let shellCleanup = null; // raeumt die Zuhoerer des zuletzt gebauten Rahmens ab 
 
 function buildShell() {
   closeQuickConnect(); // eine offene Maske gehoert zum alten Rahmen
-  currentLogin?.destroy?.(); // die Anmeldung (oder der Hinweis "nicht erreichbar") weicht dem Rahmen
-  currentLogin = null;
+  bare?.destroy?.(); // die Anmeldung (oder der Hinweis "nicht erreichbar") weicht dem Rahmen
+  bare = null;
+  root.inert = false;
   const nav = h('nav', { class: 'nav', 'aria-label': t('nav.tabs') });
   const indicator = h('span', { class: 'nav-indicator hidden' });
   nav.append(indicator);
   // Die fuenf Reiter (Start, Filme, Serien, Anfragen, Suche), immer alle; Strg+1 bis Strg+5 waehlen sie. Ein Klick auf den schon gewaehlten
   // Reiter fuehrt an den Anfang seiner Seite zurueck.
   const links = Nav.TABS.map((tab, i) => {
-    const a = h('a', { class: 'nav-link', href: `#${tab.path}`, title: `${t(tab.label)} (Strg+${i + 1})` }, icon(tab.icon, 19), t(tab.label));
+    const a = h('a', { class: 'nav-link', href: `#${tab.path}`, title: `${t(tab.label)} (${t('key.ctrl')}+${i + 1})` }, icon(tab.icon, 19), t(tab.label));
     a._tab = tab.key;
     nav.append(a);
     return a;
@@ -326,94 +320,137 @@ function buildShell() {
   );
 }
 
-async function boot() {
+let builds = 0; // Nummer des juengsten Aufbaus oder der juengsten Anmeldung: ein ueberholter Aufbau, der noch auf eine Antwort wartet, baut nichts mehr
+let connecting = 0; // der Aufbau, der gerade die Verbindung prueft (ein Wechsel der Adresse baut dann nichts neu auf, die Seite entsteht ohnehin erst danach)
+const booting = () => connecting !== 0 && connecting === builds;
+/** So lange bleibt beim Profilwechsel die Oberflaeche des vorigen Profils noch zu sehen (gesperrt): antwortet der Server schnell, folgt gleich die neue. */
+const SWITCH_WAIT_MS = 400;
+
+/**
+ * Verbindet das aktive Profil und baut die Oberflaeche auf (Start, Anmeldung, Profilwechsel, alles neu laden). Antwortet mit true, wenn sie steht.
+ * home: ein anderes Profil beginnt auf der Startseite (nach einer Anmeldung); sonst bleibt der Reiter, und nur Seiten, die es allein beim vorigen Profil gab,
+ * weichen ihr.
+ */
+async function boot({ home = false } = {}) {
+  const mine = ++builds;
+  const overtaken = () => mine !== builds;
   closeMenu();
-  const noticeToken = clearNotices(); // ein Hinweis unten spricht vom vorigen Stand (Profil, Sprache); "Neu: …" wartet auf diesen Aufbau
+  const noticeToken = clearNotices(); // ein Hinweis unten spricht vom vorigen Stand; "Neu: …" wartet auf diesen Aufbau
   try {
     await refreshState();
   } catch (e) {
-    root.replaceChildren(h('div', { class: 'fatal' }, h('h2', null, t('error.startFailed')), h('p', null, e.message)));
-    return;
+    if (!overtaken()) showStartFailure(e, { title: t('error.startFailed') });
+    return false;
   }
-  setLocale(localeFromSettings());
-  applyAppearance(state.settings.appearance);
+  if (overtaken()) return false;
+  applySettings();
   installTv(); // Fernseher: die Huelle hat <html data-form="tv"> vor dem Start gesetzt (tv.js; sonst ohne Wirkung)
   if (!splashStarted) {
     splashStarted = true;
     if (!state.devNoSplash) playSplash(); // darunter baut sich die Oberflaeche ganz normal auf (devNoSplash: nur in den Szenarien, main.js)
   }
-  if (!state.loggedIn) return showLogin();
+  if (!state.loggedIn) {
+    // Ein gemerktes Profil, dessen Anmeldung sich nicht mehr lesen laesst (die Einstellungen kommen von einem anderen Rechner), meldet sich neu an
+    if (activeServer()) signInAgain();
+    else showLogin();
+    return false;
+  }
+  // Ein anderes Profil: die Seiten des vorigen fragen nichts mehr, und nichts darauf laesst sich noch bedienen. Eine Seite ohne Rahmen (Anmeldung, Fehler
+  // beim Start) bleibt stehen, bis der Rahmen da ist
+  const switched = state.activeServerId !== shownProfile;
+  let waiting = 0;
+  if (switched && !bare) {
+    stop();
+    root.inert = true;
+    if (shellCleanup) waiting = setTimeout(() => overtaken() || showStarting({ late: true }), SWITCH_WAIT_MS);
+    else showStarting();
+  }
+  let views;
   let conn;
   try {
     // Bibliotheken und Verbindungspruefung zusammen (Start und Profilwechsel); die Pruefung liest /Users/Me und damit auch, ob das Konto Administrator ist.
     // Scheitern die Bibliotheken, geht es sofort weiter (die Pruefung wirft nie und haelt den Start nicht auf). Mit zweiter Adresse erst die Pruefung: sie
     // legt die Verbindung auf die Adresse, die antwortet, und erst dann kommen die Bibliotheken (sonst warteten sie auf eine Adresse, die hier nicht geht)
-    booting = true;
+    connecting = mine;
     // "Verbunden über …" beim Start der App und nach einem Profilwechsel (Apple 115.9), nicht beim Neuaufbau desselben Profils (Sprache, Neu laden)
-    const announce = state.activeServerId !== shownProfile;
+    const check = () => runConnectionCheck({ quiet: true, announce: switched });
     if (activeServer()?.alternateUrl) {
-      conn = await runConnectionCheck({ quiet: true, announce });
-      state.views = await api.getViews();
-    } else [state.views, conn] = await Promise.all([api.getViews(), runConnectionCheck({ quiet: true, announce })]);
+      conn = await check();
+      views = await api.getViews();
+    } else [views, conn] = await Promise.all([api.getViews(), check()]);
   } catch (e) {
+    if (overtaken()) return false;
     // Nur eine abgelaufene Anmeldung fuehrt zur Anmeldung; ein Netz- oder Serverfehler zeigt den Zustand mit "Erneut versuchen" und loescht nichts
-    if (e.status === 401) return showLogin({ message: t('toast.sessionExpired') });
-    return showStartFailure(e);
+    if (e.status === 401) signInAgain();
+    else showStartFailure(e);
+    return false;
   } finally {
-    booting = false;
+    clearTimeout(waiting);
+    if (connecting === mine) connecting = 0;
   }
-  if (conn.jellyfin.state === 'unauthorized') return showLogin({ message: t('toast.sessionExpired') });
+  if (overtaken()) return false;
+  if (conn.jellyfin.state === 'unauthorized') {
+    signInAgain();
+    return false;
+  }
+  state.views = views;
   state.isAdmin = !!conn.jellyfin.isAdmin;
+  const elsewhere = switched && (home || (shownProfile && /^#\/(library|item|person|seerr|issues)\//.test(location.hash)));
+  if (elsewhere || (!state.isAdmin && /^#\/admin/.test(location.hash))) location.replace('#/home');
   shownProfile = state.activeServerId;
+  await showShell(noticeToken);
+  return true;
+}
+
+/** Baut den Rahmen und darin die Seite der Adresse. noticeToken: aus clearNotices(), vor dem Aufbau. */
+async function showShell(noticeToken) {
   buildShell();
   // Punkt am Profil gleich mit dem gemerkten Stand (der Abgleich folgt, sobald Seerr bestaetigt ist); danach duerfen "Neu: …" (N4) und die Hinweise zu
-  // Updates kommen, nach "Verbunden über …", das die Pruefung oben schon bereitgestellt hat
+  // Updates kommen, nach "Verbunden über …", das die Pruefung der Verbindung schon bereitgestellt hat
   readNotices().then(() => shellReady(noticeToken));
-  if (!/^#\/(home|movies|shows|requests|library|item|seerr|discover|issues|person|search|notifications|settings|admin)/.test(location.hash)) location.hash = '#/home';
-  if (!state.isAdmin && /^#\/admin/.test(location.hash)) location.hash = '#/home';
-  if (routerStarted) await refresh();
-  else {
-    routerStarted = true;
-    await start();
-  }
+  await refresh();
   // Startanimation: die Startseite meldet sich selbst, sobald sie steht ('home-ready'); jede andere Seite gilt jetzt als bereit
   if (!/^#\/home/.test(location.hash)) splashReady();
-  noticesReady(); // eine Mitteilung des Systems, die die App gestartet hat (oder waehrend des Aufbaus angetippt wurde), oeffnet jetzt ihren Titel
+  takeSystemOpen(); // eine Mitteilung des Systems, die die App gestartet hat (oder waehrend des Aufbaus angetippt wurde), oeffnet jetzt ihren Titel
+}
+
+/** Seite ohne Rahmen mit einem Hinweis in der Mitte (pageStatus); daneben fuehrt ein Weg zu einem anderen gemerkten Profil oder Server. */
+function startPage(status, cls = '') {
+  const other = activeServer() ? [h('button', { class: 'link-btn', type: 'button', onclick: () => showLogin({ cancellable: true }) }, t('start.otherProfile'))] : [];
+  return h('div', { class: `page start-status${cls}`, 'data-glow': 'signIn' }, pageStatus({ ...status, more: other }));
+}
+
+/** Die Verbindung entsteht noch. Sichtbar wird es erst nach einem Augenblick; late: der ist schon vorbei. */
+function showStarting({ late = false } = {}) {
+  showBare({ el: startPage({ kind: 'loading', title: t('action.loading') }, late ? ' late' : '') });
 }
 
 /**
  * Start ohne Verbindung (wie die Apple-App): statt der Anmeldung der Zustand mit "Erneut versuchen"; die Anmeldung bleibt gespeichert. Daneben fuehrt
- * ein Weg zu einem anderen gemerkten Profil oder Server.
+ * ein Weg zu einem anderen gemerkten Profil oder Server. Kommt die Verbindung zurueck, geht es von selbst weiter (retryStart). Scheitert ein weiterer
+ * Versuch genauso, bleibt der Hinweis stehen, samt Fokus.
  */
-function showStartFailure(e) {
+function showStartFailure(e, { title = t('start.failedTitle') } = {}) {
   splashReady();
-  currentLogin?.destroy?.();
-  currentLogin = null;
-  closeMenu();
-  closeQuickConnect();
-  shellCleanup?.();
-  shellCleanup = null;
   const srv = activeServer();
   // Ohne Verbindung derselbe Satz wie auf allen Seiten (Apple 121.5; Titel und Symbol setzt pageStatus); ein Fehler ohne Status ist einer der Verbindung
   const offline = !e.status || window.JCConnectionTrouble.isGatewayStatus(e.status);
-  const other = h('button', { class: 'link-btn', type: 'button', onclick: () => showLogin({ cancellable: true }) }, t('start.otherProfile'));
-  const el = h('div', { class: 'page start-status', 'data-glow': 'signIn' });
-  el.append(
-    pageStatus({
-      kind: 'failed',
-      title: t('start.failedTitle'),
-      text: offline ? connectionMessage(`${srv?.name || srv?.url || ''}: ${e.message ?? ''}`, 'Start') : e.message,
-      retry: () => boot(),
-      more: [other]
-    })
-  );
-  currentLogin = { el };
-  root.replaceChildren(h('div', { class: 'drag-strip' }), el);
-  syncGlow(el);
+  const text = offline && srv ? connectionMessage(`${srv.name || srv.url}: ${e.message ?? ''}`, 'Start') : pageError(e, 'Start');
+  if (bare?.failed !== text) showBare({ el: startPage({ kind: 'failed', title, text, retry: () => boot() }), failed: text });
+}
+
+/** Steht der Fehler beim Start, versucht es die App von selbst noch einmal: bei der Rueckkehr in die App, mit einem neuen Netz, jede Minute. */
+function retryStart() {
+  if (bare?.failed && !booting() && document.visibilityState === 'visible') boot();
 }
 
 // ---------- Verbindungspruefung (connection.js) ----------
 
+/** Unter dem Player (oder dem Vorhang seines Starts) laedt keine Seite nach: sein Schliessen tut es (onPlayerClosed). */
+const playerOpen = () => ['playing', 'is-starting'].some((c) => document.documentElement.classList.contains(c));
+
+/** So lange war die App mindestens weg, bis ihre Seiten bei der Rueckkehr nachladen (Apple RootView, appReturned): solange hoert sie auf keine Aenderung. */
+const AWAY_MS = 20 * 1000;
 // Rueckkehr in die App: das Fenster war verdeckt (minimiert, Handy im Hintergrund) und ist wieder sichtbar
 let hiddenSince = 0;
 document.addEventListener('visibilitychange', () => {
@@ -422,57 +459,69 @@ document.addEventListener('visibilitychange', () => {
     return;
   }
   if (!hiddenSince) return;
+  const away = Date.now() - hiddenSince;
   hiddenSince = 0;
-  if (state.loggedIn && $('#view')) runConnectionCheck();
+  if (!shellStands()) return retryStart();
+  runConnectionCheck();
+  if (away >= AWAY_MS && !playerOpen()) contentChanged();
 });
+window.addEventListener('online', retryStart);
 
 // Zweite Adresse: das Netz hat gewechselt (nur fuer ein Profil mit zweiter Adresse gemeldet) - unter welcher Adresse antworten Server und Seerr jetzt?
 window.jc.onNetworkChanged?.(() => {
-  if (state.loggedIn && $('#view') && !booting) runConnectionCheck();
+  if (!shellStands()) retryStart();
+  else if (!booting()) runConnectionCheck();
 });
 
 // Nach einem Ausfall laeuft die Verbindung jetzt ueber die andere Adresse: die sichtbare Seite hat nichts oder Fehler geladen und baut neu auf (wie die
 // Apple-App nach einem Profilwechsel). Der stille Weg zurueck zur ersten Adresse laesst sie stehen; beim Start baut ohnehin alles erst danach auf.
 document.addEventListener('address-changed', (e) => {
-  if (e.detail?.service !== 'jellyfin' || e.detail.kind !== 'failover' || booting || !state.loggedIn || !$('#view')) return;
-  invalidate(); // gemerkte Seiten kennen noch die alte Adresse (Bilder der Web-Fassung)
-  refresh();
+  if (e.detail?.service === 'jellyfin' && e.detail.kind === 'failover' && shellStands() && !booting()) refresh();
 });
+
+// Bei Seerr hat sich etwas geaendert (Anfrage, Merkliste, Verbindung): was Seiten davon gemerkt haben, ist da schon weg (die Zuhoerer ihrer Module stehen vor
+// diesem); jetzt laden sie an ihrem Platz nach
+document.addEventListener('seerr-changed', () => tellViews('seerrChanged'));
+document.addEventListener('tracks-changed', () => tellViews('tracksChanged')); // Einstellungen der Wiedergabe oder ein anderes Ausgabegeraet (state.js)
 
 // ---------- Neu laden ----------
 
-let reloading = false;
+let reloads = 0;
 /**
  * Holt die Daten der sichtbaren Ansicht neu vom Server (F5, Knopf, "Mehr"-Menue). Mit hard (Strg+Umschalt+R) wird zusaetzlich der
- * Bildspeicher geleert und alles neu aufgebaut, etwa wenn sich Bibliotheken oder Bilder auf dem Server geaendert haben.
+ * Bildspeicher geleert und alles neu aufgebaut, etwa wenn sich Bibliotheken oder Bilder auf dem Server geaendert haben. "Neu geladen" heisst es nur, wenn der
+ * Server geantwortet hat (sonst sagt die Seite, was fehlt); quiet: gar nicht (die Aktion hat ihren eigenen Hinweis).
  */
-async function reloadData({ hard = false } = {}) {
-  if (!state.loggedIn || reloading) return;
-  reloading = true;
+async function reloadData({ hard = false, quiet = false } = {}) {
+  if (!shellStands()) return;
+  const mine = ++reloads;
   document.dispatchEvent(new CustomEvent('reload-requested')); // auch Zwischengespeichertes wie die Rangfolge der Top 10 neu holen
-  try {
-    if (hard) {
-      await window.jc.clearCache().catch(() => {});
-      await boot();
-    } else {
-      await refresh();
-    }
-    toast(t('toast.reloaded'));
-  } finally {
-    reloading = false;
+  let done;
+  if (hard) {
+    await window.jc.clearCache().catch(() => {});
+    done = await boot();
+  } else {
+    refresh();
+    done = (await runConnectionCheck()).jellyfin?.state === 'connected';
   }
+  if (done && !quiet && mine === reloads) toast(t('toast.reloaded'));
 }
-document.addEventListener('reload-data', () => reloadData());
+document.addEventListener('reload-data', (e) => reloadData({ quiet: e.detail?.quiet }));
 
 // ---------- globale Ereignisse ----------
 
-document.addEventListener('session-expired', () => showLogin({ message: t('toast.sessionExpired') }));
-document.addEventListener('relogin', () => {
-  invalidate();
-  boot();
+// Nur aus dem stehenden Rahmen heraus: mehrere Abfragen melden dasselbe, und die spaeteren sollen die Anmeldung nicht neu aufbauen, waehrend jemand schon tippt
+document.addEventListener('session-expired', () => {
+  if (shellStands()) signInAgain();
 });
+document.addEventListener('relogin', () => boot());
 document.addEventListener('add-server', () => showLogin({ cancellable: true }));
-document.addEventListener('relocalize', () => boot());
+// Andere Sprache oder alle Einstellungen zurueckgesetzt: nur der Rahmen und seine Seiten entstehen neu, ohne den Server nach der Verbindung zu fragen
+document.addEventListener('relocalize', () => {
+  const noticeToken = clearNotices();
+  applySettings();
+  showShell(noticeToken);
+});
 
 // ---------- Updates ----------
 
@@ -491,11 +540,9 @@ window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('play
 // Bis 1.2.69 kam Neues der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
 let openPass = 0;
 setInterval(() => {
-  if (!state.loggedIn || !$('#view')) return;
+  if (!shellStands()) return retryStart();
   openPass += 1;
-  const html = document.documentElement;
-  const playerOpen = html.classList.contains('playing') || html.classList.contains('is-starting');
-  if (window.JCNotifications.reloadsContent(openPass, { playerOpen, active: document.visibilityState === 'visible' })) contentChanged();
+  if (window.JCNotifications.reloadsContent(openPass, { playerOpen: playerOpen(), active: document.visibilityState === 'visible' })) contentChanged();
 }, window.JCNotifications.INTERVAL_MS);
 
 /**
@@ -508,12 +555,12 @@ window.jc.onPlayerClosed((info) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
-  // Liegt eine Maske ueber der App (Quick Connect), ruhen die Tastenkuerzel der App darunter
-  if (!state.loggedIn || !$('#view') || document.documentElement.classList.contains('covered')) return;
+  const typing = !!document.activeElement?.matches('input:not([type="range"]), textarea, select');
+  // Liegt etwas ueber der Seite (Quick Connect, ein Fenster, ein Menue), ruhen die Tastenkuerzel der App darunter
+  if (!shellStands() || document.documentElement.classList.contains('covered') || isOverlayOpen()) return;
   if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) {
     e.preventDefault();
-    reloadData({ hard: e.shiftKey });
+    if (!e.repeat) reloadData({ hard: e.shiftKey });
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && Nav.tabForDigit(e.key)) {
     // Strg+1 bis Strg+5: Start, Filme, Serien, Anfragen, Suche (Entscheidung E9; am Mac Cmd)
     e.preventDefault();
@@ -524,7 +571,7 @@ document.addEventListener('keydown', (e) => {
   } else if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (!typing && e.key === '/')) {
     e.preventDefault();
     openSearch();
-  } else if (!typing && (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft'))) {
+  } else if ((e.key === 'Backspace' && !typing) || (e.key === 'ArrowLeft' && e.altKey)) {
     e.preventDefault();
     history.back();
   }
@@ -537,9 +584,7 @@ document.addEventListener('jc-back', (e) => {
   const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   document.dispatchEvent(esc);
   if (esc.defaultPrevented) return e.preventDefault();
-  if (!state.loggedIn || !$('#view') || document.documentElement.classList.contains('covered')) return;
-  const path = location.hash.slice(1).split('?')[0];
-  if (!path || path === '/' || path === '/home') return;
+  if (!shellStands() || document.documentElement.classList.contains('covered') || /^#\/home/.test(location.hash)) return;
   e.preventDefault();
   if (history.length > 1) history.back();
   else navigate('/home');

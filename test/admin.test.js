@@ -42,7 +42,7 @@ test('Pruefungen: Kennungen und Texte (kein Pfad-Trick, Laengen, Steuerzeichen, 
   assert.throws(() => checkText('x'.repeat(11), 'Name', 1, 10), /zu lang/);
   assert.deepEqual(checkList(['Drama', ' Drama ', '', 'Action'], 'Genres', 5, 20), ['Drama', 'Action'], 'leere und doppelte fallen weg');
   assert.throws(() => checkList('Drama', 'Genres', 5, 20), /Liste erwartet/);
-  assert.throws(() => checkList(['a', 'b', 'c'], 'Genres', 2, 20), /hoechstens 2/);
+  assert.throws(() => checkList(['a', 'b', 'c'], 'Genres', 2, 20), /höchstens 2/);
 });
 
 test('Ohne Administratorrechte antwortet der Server mit 403 auf jede Verwaltungsaktion, nichts wird veraendert', async () => {
@@ -167,7 +167,7 @@ test('Eintrag bearbeiten: nur die genannten Felder aendern sich, der Server beko
   assert.equal(sent.keepsPeople, true, 'der ganze Eintrag geht zurueck (mit Besetzung), nichts geht verloren');
   assert.ok(sent.fields > 20, `ganzer Eintrag, nicht nur die Aenderung: ${sent.fields} Felder`);
   await assert.rejects(() => c.updateItem(id, { Name: '' }), /Titel fehlt/);
-  await assert.rejects(() => c.updateItem(id, { ProductionYear: 1500 }), /Jahr ungueltig/);
+  await assert.rejects(() => c.updateItem(id, { ProductionYear: 1500 }), /Jahr ist ungültig/);
   await assert.rejects(() => c.updateItem(id, { Genres: 'Drama' }), /Liste erwartet/);
   await assert.rejects(() => c.updateItem('../x', { Name: 'x' }), (e) => e.status === 400);
   assert.equal(items.get(id).Name, 'Papiermonde', 'abgelehnte Aenderungen aendern nichts');

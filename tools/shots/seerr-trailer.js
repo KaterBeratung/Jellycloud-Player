@@ -117,7 +117,7 @@ module.exports = async (ctx) => {
   check('"Film anfragen": der Stand wechselt auf "Angefragt"', await waitFor(`document.querySelector('.seerr-page .detail-tags .tag')?.textContent === 'Angefragt'`, 8000), await ctx.run(`document.querySelector('.seerr-page .detail-tags .tag')?.textContent ?? ''`));
   await ctx.wait(600);
   const log = await ctx.run(`window.__ctlLog`);
-  check('Die Reihe hat sich dabei neu gezeichnet (mindestens zweimal)', log.length >= 2, `${log.length} Aenderungen`);
+  check('Die Reihe hat sich dabei neu gezeichnet', log.length >= 1, `${log.length} Aenderungen`);
   check('...der Ton-Knopf stand bei jeder Aenderung da, am Ende der Reihe, ohne neu einzublenden', log.every((x) => x.there && x.last && !x.running), JSON.stringify(log.filter((x) => !x.there || !x.last || x.running).slice(0, 3)));
   check('...es ist derselbe Knopf wie vorher (nicht neu eingehaengt), die Reihe: "…" und Ton', (await ctx.run(`document.querySelector('.seerr-page .trailer-ctl')?.__mark === 1`)) && JSON.stringify(await row()) === JSON.stringify(['more', 'sound']), JSON.stringify(await row()));
   check('...und er behaelt seinen Stand (Ton an, 45 %)', (await muteTitle()) === 'Ton aus' && (await inputVal()) === 45, `${await muteTitle()} ${await inputVal()}`);

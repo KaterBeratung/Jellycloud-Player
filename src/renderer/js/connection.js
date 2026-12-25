@@ -1,4 +1,5 @@
 import { $ } from './dom.js';
+import { getLocale } from './i18n.js';
 import { state, activeServer } from './state.js';
 import { announceAddress } from './notice-capsule.js';
 
@@ -41,6 +42,12 @@ export function seerrState() {
   return ['connected', 'unreachable', 'unauthorized', 'failed'].includes(s) ? s : 'checking';
 }
 
+/** Das Konto bei Seerr, solange die Verbindung steht, sonst null (Rechte: permissions, ausgewertet in src/shared/seerr-state.js). */
+export const seerrUser = () => (seerrState() === 'connected' ? state.connection?.seerr?.user ?? null : null);
+
+/** Wofuer gilt, was sich Seiten aus Seerr merken: Profil, Adresse, Konto und die Sprache der Titel. */
+export const seerrSession = () => [state.activeServerId, state.seerr?.url, state.seerr?.userName, getLocale()].join('|');
+
 function setSeerr(id, seerr) {
   const c = state.connection?.profileId === id ? state.connection : { profileId: id, jellyfin: { state: 'checking' } };
   state.connection = { ...c, seerr };
@@ -77,12 +84,16 @@ let checkSeq = 0;
 /**
  * Prueft Jellyfin und Seerr des aktiven Profils. Das Versprechen wartet nur auf Jellyfin (der Start haengt davon ab); Seerr laeuft daneben und meldet
  * sich, wenn es so weit ist. quiet: eine abgelehnte Jellyfin-Anmeldung nicht selbst melden (boot entscheidet dann). announce: danach "Verbunden über …"
- * nennen, wenn die Verbindung steht (Start der App und Profilwechsel, Apple 115.9; nicht bei jeder Rueckkehr in die App).
+ * nennen, wenn die Verbindung steht (Start der App und Profilwechsel, Apple 115.9; nicht bei jeder Rueckkehr in die App). Bis das Ergebnis da ist, gilt fuer
+ * dasselbe Profil der letzte Stand: sonst verloren die Seiten bei jeder Rueckkehr in die App fuer einen Augenblick, was es nur mit Seerr gibt.
  */
 export async function runConnectionCheck({ quiet = false, announce = false } = {}) {
   const seq = ++checkSeq;
   const id = state.activeServerId;
-  state.connection = { profileId: id, jellyfin: { state: 'checking' }, seerr: { state: state.seerr ? 'checking' : 'none' } };
+  const known = state.connection?.profileId === id ? state.connection : null;
+  const checking = { state: 'checking' };
+  const knownSeerr = known && known.seerr?.state !== 'none' ? known.seerr : null;
+  state.connection = { profileId: id, jellyfin: known?.jellyfin ?? checking, seerr: state.seerr ? knownSeerr ?? checking : { state: 'none' } };
   emit();
   // Bestaetigte Verbindung zu Seerr (Start, Profilwechsel, Rueckkehr in die App): ein Anlass fuer den Abgleich der Mitteilungen (notices.js). Die Pruefung
   // der Einstellungen alle 20 s ist keiner.

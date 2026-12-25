@@ -1,14 +1,15 @@
-import { h, icon, $ } from './dom.js';
+import { h, icon, tabStops } from './dom.js';
 import { t, getLocale } from './i18n.js';
 import { blurhashUrl } from './blurhash.js';
 import { api, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
 import { fmtDuration, ticksToSec } from './utils.js';
-import { markSharedElement } from './router.js';
+import { markSharedElement, openOrReturn } from './router.js';
 import { itemTags, linkTag, posterTags } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
 import { pager } from './pager.js';
 import { showCapsule } from './capsule.js';
+import { isTv } from './tv.js';
 
 const Rows = window.JCCardRows; // Auftritt der Kartenreihen (src/shared/card-rows.js; das Blaettern steht in pager.js)
 
@@ -32,14 +33,16 @@ export function lazyImage(img, { alt = '', cls = '', fit = 'cover', eager = fals
   el.addEventListener('load', () => el.classList.add('loaded'), { once: true });
   el.addEventListener('error', () => { box.classList.add('failed'); showFallback(); }, { once: true });
   el.src = img.url;
+  // Schon geholt (die Karte stand eben noch da, der Titel auf einer anderen Seite): das Bild steht gleich da, statt noch einmal einzublenden
+  if (el.complete && el.naturalWidth) el.classList.add('loaded');
   box.append(el);
   return box;
 }
 
 /**
  * Ein getauschtes Bild an seinem Platz (Apple 118.1: der Server hat ein neues Plakat oder Hintergrundbild): `next` (ein lazyImage an derselben Stelle,
- * absolut wie `old`) blendet ueber dem alten ein, erst dann geht das alte. Ohne Bild oder ohne altes wird nur ersetzt. Der Platzhalter des neuen laege
- * sonst kurz ueber dem alten Bild (Aufblitzen).
+ * absolut wie `old`) blendet ueber dem alten ein, erst dann geht das alte; laesst es sich nicht laden, bleibt das alte. Ohne Bild oder ohne altes wird nur
+ * ersetzt. Der Platzhalter des neuen laege sonst kurz ueber dem alten Bild (Aufblitzen).
  */
 export function swapImage(old, next) {
   const img = next.querySelector('img');
@@ -47,9 +50,8 @@ export function swapImage(old, next) {
   next.style.backgroundImage = '';
   next.style.animation = 'none'; // kein Einstieg wie beim ersten Aufbau (Hintergrund der Detailseite: Zoom), nur das Einblenden des Bildes
   old.after(next);
-  const drop = () => old.remove();
-  img.addEventListener('load', () => setTimeout(drop, 700), { once: true }); // nach dem Einblenden (--t-slow)
-  img.addEventListener('error', drop, { once: true });
+  img.addEventListener('load', () => setTimeout(() => old.remove(), 700), { once: true }); // nach dem Einblenden (--t-slow)
+  img.addEventListener('error', () => next.remove(), { once: true });
 }
 
 /** Bis zu zwei Initialen aus einem Namen ("Antonio González Guerrero" -> "AG"). */
@@ -67,6 +69,14 @@ const Corner = window.JCCardCorner; // Ecke der Karte und Fortschritt (src/share
 
 /** "45 Prozent gesehen": was die Bedienungshilfen an Ring und Balken nennen (Apple CardCorner.progressText). */
 export const progressText = (percent) => t('card.watchedPercent', { n: Corner.spokenPercent(percent) });
+
+/** Die Ecke einer Karte in Worten: "Gesehen", "3 ungesehen", "45 Prozent gesehen"; leer, wenn sie nichts sagt. */
+export function cornerText(item, { ring = false } = {}) {
+  const c = Corner.of(item, ring);
+  if (c.kind === 'played') return t('detail.watchedTag');
+  if (c.kind === 'unplayed') return t('card.unplayed', { n: c.count });
+  return c.kind === 'progress' ? progressText(c.percent) : '';
+}
 
 /**
  * Was oben rechts auf dem Bild einer Karte steht (Corner.of, Apple 119.22): gesehen der Haken, bei Serien, Staffeln und Sammlungen die Zahl der
@@ -99,7 +109,7 @@ const TILT_MAX = 7; // Grad
 
 /**
  * Fokuseffekt wie bei tvOS: Die Karte neigt sich zum Mauszeiger und bekommt einen Glanzpunkt (CSS-Variablen --rx/--ry/--gx/--gy).
- * Nur mit der Maus und nur, wenn Animationen nicht ausgeschaltet sind. Gibt eine Funktion zurueck, die die Neigung zuruecksetzt.
+ * Nur mit der Maus; bei "Bewegung reduzieren" bleibt das Bild gerade (app.css). Gibt eine Funktion zurueck, die die Neigung zuruecksetzt.
  */
 export function attachTilt(card, thumb) {
   let frame = 0;
@@ -108,7 +118,6 @@ export function attachTilt(card, thumb) {
     for (const k of ['--rx', '--ry', '--gx', '--gy']) thumb.style.removeProperty(k);
   };
   card.addEventListener('pointermove', (e) => {
-    const mode = document.documentElement.dataset.anim;
     if (e.pointerType !== 'mouse') return;
     const { clientX, clientY } = e;
     cancelAnimationFrame(frame);
@@ -117,9 +126,8 @@ export function attachTilt(card, thumb) {
       const r = card.getBoundingClientRect();
       const px = Math.min(1, Math.max(0, (clientX - r.left) / (thumb.offsetWidth || 1)));
       const py = Math.min(1, Math.max(0, (clientY - r.top) / (thumb.offsetHeight || 1)));
-      const max = mode === 'reduced' ? TILT_MAX / 2 : TILT_MAX;
-      thumb.style.setProperty('--ry', `${((px - 0.5) * 2 * max).toFixed(2)}deg`);
-      thumb.style.setProperty('--rx', `${(-(py - 0.5) * 2 * max).toFixed(2)}deg`);
+      thumb.style.setProperty('--ry', `${((px - 0.5) * 2 * TILT_MAX).toFixed(2)}deg`);
+      thumb.style.setProperty('--rx', `${(-(py - 0.5) * 2 * TILT_MAX).toFixed(2)}deg`);
       thumb.style.setProperty('--gx', `${(px * 100).toFixed(1)}%`);
       thumb.style.setProperty('--gy', `${(py * 100).toFixed(1)}%`);
     });
@@ -196,6 +204,8 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
     line2 = item.Type === 'Series' && item.Status === 'Continuing' && item.ProductionYear ? `${item.ProductionYear} –` : item.ProductionYear ?? '';
   }
   a.append(h('div', { class: 'meta' }, h('div', { class: 'l1' }, line1), line2 ? h('div', { class: 'l2' }, String(line2)) : null));
+  // Was die Karte zeigt, in Worten: die Zeilen koennen ausgeblendet sein (Titel unter Postern), und Ecke, Ring und Balken sind nur gezeichnet
+  a.setAttribute('aria-label', [line1, line2, cornerText(item, { ring: true })].filter(Boolean).join(', '));
   return a;
 }
 
@@ -292,8 +302,8 @@ export function riseGate() {
 
 /**
  * Baut die Karten eines Eintrags in den Ansichten unter roots (auch solchen im Speicher des Routers, ausserhalb des Dokuments) mit dem Stand des Servers
- * neu, an ihrem Platz: ohne Einblenden (nichts flackert), der Fokus bleibt auf der Karte. Der Eintrag wird nur einmal geholt; ist er nicht zu holen,
- * bleibt alles, wie es war.
+ * neu, an ihrem Platz: ohne Einblenden (nichts flackert), der Fokus bleibt auf der Karte bzw. auf ihrem Abspielknopf. Der Eintrag wird nur einmal
+ * geholt; ist er nicht zu holen, bleibt alles, wie es war.
  */
 export async function refreshCards(id, roots) {
   const found = (roots ?? []).flatMap((root) => [...root.querySelectorAll('.card[data-item-id]')].filter((el) => el.dataset.itemId === id && cardOptions.has(el)));
@@ -308,11 +318,14 @@ export async function refreshCards(id, roots) {
     if (!old.parentNode) continue; // inzwischen weg (Reihe neu aufgebaut)
     const next = card(fresh, cardOptions.get(old));
     next.classList.add('settled');
-    const focused = document.activeElement === old;
+    const active = old.contains(document.activeElement) ? document.activeElement : null;
     old.replaceWith(next);
-    if (focused) next.focus({ preventScroll: true });
+    if (active) ((active !== old && next.querySelector('.play-fab')) || next).focus({ preventScroll: true });
   }
 }
+
+/** Platzhalter eines Plakatrasters: n Karten in der Form der Plakate. */
+export const posterSkeletons = (n) => Array.from({ length: n }, () => h('div', { class: 'card poster sk-card' }, h('div', { class: 'thumb sk' }), h('div', { class: 'meta' }, h('div', { class: 'sk sk-line' }))));
 
 export function skeletonRow(variant = 'poster', n = 9) {
   return h(
@@ -323,19 +336,26 @@ export function skeletonRow(variant = 'poster', n = 9) {
   );
 }
 
+/**
+ * Eine Reihe wird durch ihren neuen Stand ersetzt. Dieselben Titel (nur ihr Stand ist ein anderer): die Karten stehen gleich da, und die Reihe bleibt gerollt, wie
+ * sie war. Andere: sie beginnt vorn, und ihre Karten steigen ein (Apple 115.5, HomeStore.revised). Der Fokus geht an dieselbe Karte, sonst an die erste; mit ihm
+ * bleibt die Reihe, wo sie ist. Vor dem Tausch aufrufen; liefert, was zu tun bleibt, sobald next in der Seite steht.
+ */
+export function succeedRow(old, next) {
+  const links = (node) => [...node.querySelectorAll('a[href]')];
+  const titles = (node) => links(node).map((a) => a.getAttribute('href')).join();
+  const same = titles(old) === titles(next);
+  if (same) for (const c of next.querySelectorAll('.card')) c.classList.add('settled');
+  const focus = old.contains(document.activeElement) ? document.activeElement.closest('a[href]')?.getAttribute('href') : null;
+  const left = same || focus ? old.querySelector('.scroller')?.scrollLeft ?? 0 : 0;
+  return () => {
+    if (left) next.querySelector('.scroller')?.scrollTo({ left, behavior: 'instant' });
+    if (focus) (links(next).find((a) => a.getAttribute('href') === focus) ?? next.querySelector('.card[href]'))?.focus({ preventScroll: same });
+  };
+}
+
 // ---------- Zustaende einer Seite ----------
 
-/**
- * Leer-, Fehler- und Aktionszustand (wie PageStatus der Apple-App): ein Baustein fuer alle Seiten, keine Seite baut ihn selbst. Laden zeigen die Seiten weiter mit
- * Platzhaltern in der Form ihres Inhalts (skeletonRow, Platzhalter-Karten).
- * - kind 'empty': Symbol, Ueberschrift, Text. 'failed': Warnsymbol, Ueberschrift (sonst "Das konnte nicht geladen werden"), Meldung und mit `retry` der Knopf
- *   "Erneut versuchen" (zweiter Knopf; waehrend der Versuch laeuft, ist er gesperrt, ein zweiter Klick bleibt ohne Wirkung). 'action': Hinweis mit Hauptaktion
- *   (`action`: { label, href } oder { label, run }). 'loading': ein Zustand, der erst geklaert wird (etwa die Pruefung von Seerr), mit Kreisel statt Symbol;
- *   er erscheint erst nach einem Augenblick, so dass eine schnelle Antwort nichts aufblitzen laesst.
- * - Als ganze Seite (Standard) liegt der Hinweis in der Mitte des Inhaltsbereichs, der Knopf haengt darunter und verschiebt ihn nicht. Er gehoert dann in die Seite
- *   selbst (showPageStatus) oder in einen Behaelter ohne eigene Lage (position: static, etwa das Raster der Mediathek). `inline`: im Inhalt, der Knopf in der Folge.
- * - `more`: weitere, leisere Wege unter dem Knopf (etwa "Anderes Profil waehlen" beim Start ohne Verbindung).
- */
 /** Zaehler der Fehlerhinweise: ein "Erneut versuchen" erkennt so den Hinweis, den sein Versuch neu gesetzt hat (`retryFailure`). */
 let failedSeq = 0;
 
@@ -352,9 +372,18 @@ function retryFailure(result, status, scope, before) {
 }
 
 /**
- * Lade-, Leer- und Fehlerzustand (PageStatus der Apple-App). Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): die Seite gibt den Satz aus
- * `pageError` (trouble.js) als text, Titel und Symbol folgen aus ihm. Scheitert "Erneut versuchen", sagt ein Hinweis kurz, warum sich nichts aendert
- * (ohne Verbindung scheitert der Versuch in Millisekunden, sichtbar geschaehe sonst nichts); wechselt man waehrenddessen die Seite, nicht mehr.
+ * Leer-, Fehler- und Aktionszustand (wie PageStatus der Apple-App): ein Baustein fuer alle Seiten, keine Seite baut ihn selbst. Laden zeigen die Seiten weiter mit
+ * Platzhaltern in der Form ihres Inhalts (skeletonRow, Platzhalter-Karten).
+ * - kind 'empty': Symbol, Ueberschrift, Text. 'failed': Warnsymbol, Ueberschrift (sonst "Das konnte nicht geladen werden"), Meldung und mit `retry` der Knopf
+ *   "Erneut versuchen" (zweiter Knopf; waehrend der Versuch laeuft, ist er gesperrt, ein zweiter Klick bleibt ohne Wirkung). 'action': Hinweis mit Hauptaktion
+ *   (`action`: { label, href } oder { label, run }). 'loading': ein Zustand, der erst geklaert wird (etwa die Pruefung von Seerr), mit Kreisel statt Symbol;
+ *   er erscheint erst nach einem Augenblick, so dass eine schnelle Antwort nichts aufblitzen laesst.
+ * - Als ganze Seite (Standard) liegt der Hinweis in der Mitte des Inhaltsbereichs, der Knopf haengt darunter und verschiebt ihn nicht. Er gehoert dann in die Seite
+ *   selbst (showPageStatus) oder in einen Behaelter ohne eigene Lage (position: static, etwa das Raster der Mediathek). `inline`: im Inhalt, der Knopf in der Folge.
+ * - `more`: weitere, leisere Wege unter dem Knopf (etwa "Anderes Profil waehlen" beim Start ohne Verbindung).
+ * - Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): die Seite gibt den Satz aus `pageError` (trouble.js) als text, Titel und Symbol folgen aus
+ *   ihm. Scheitert "Erneut versuchen", sagt ein Hinweis kurz, warum sich nichts aendert (ohne Verbindung scheitert der Versuch in Millisekunden, sichtbar
+ *   geschaehe sonst nichts); wechselt man waehrenddessen die Seite, nicht mehr.
  */
 export function pageStatus({ kind = 'empty', symbol, title, text = '', retry = null, action = null, inline = false, more = [] } = {}) {
   const look = kind === 'failed' ? lookOf(text) : null;
@@ -408,7 +437,7 @@ export function infoBlock(title, groups, links = []) {
     'section',
     { class: 'info-block' },
     h('h2', null, title),
-    groups.length ? h('div', { class: 'info-groups' }, groups.map((g) => h('div', { class: 'info-group' }, h('h3', null, g.title), h('dl', null, g.rows.flatMap((r) => [h('dt', null, r.label), h('dd', null, r.value)]))))) : null,
+    groups.length ? h('div', { class: 'info-groups' }, groups.map((g) => h('div', { class: 'info-group' }, h('h3', null, g.title), h('dl', null, g.rows.map((r) => h('div', null, h('dt', null, r.label), h('dd', null, r.value))))))) : null,
     links.length ? h('div', { class: 'info-links' }, links.map(linkTag)) : null
   );
 }
@@ -500,6 +529,33 @@ export function onWidthChange(el, fn) {
   };
 }
 
+/**
+ * "Mehr" unter einem Text, den app.css auf vier Zeilen kuerzt (.overview.clamp): nur da, wenn er laenger ist. Nachgemessen wird, sobald er auf der Seite steht,
+ * wenn sich seine Breite aendert, und nach einem neuen Text (reset, er ist dann wieder gekuerzt). disconnect() beendet es.
+ */
+export function moreButton(text) {
+  const el = h('button', { class: 'link-btn', type: 'button', hidden: true, 'aria-expanded': false });
+  const fold = (folded) => {
+    text.classList.toggle('clamp', folded);
+    el.textContent = t(folded ? 'action.more' : 'action.less');
+    el.setAttribute('aria-expanded', String(!folded));
+  };
+  const fit = () => {
+    if (text.classList.contains('clamp')) el.hidden = text.scrollHeight <= text.clientHeight + 2;
+  };
+  el.addEventListener('click', () => fold(!text.classList.contains('clamp')));
+  fold(true);
+  const width = onWidthChange(text, fit);
+  return {
+    el,
+    reset() {
+      fold(true);
+      requestAnimationFrame(fit);
+    },
+    disconnect: width.disconnect
+  };
+}
+
 /** Laengste Uebergangsdauer eines Elements in ms (aus dem CSS, dort schon mit --dur fuer "Bewegung reduzieren" gerechnet). */
 function transitionMs(el) {
   const style = getComputedStyle(el);
@@ -587,6 +643,7 @@ export function row(title, items, { variant = 'poster', href = null, onPlay, sub
 // ---------- Menues ----------
 
 let openMenuState = null;
+let menuPress = null; // der Klick, der zuletzt ein Menue geschlossen hat (openModal: er schliesst nicht auch noch das Fenster darunter)
 document.addEventListener('route', () => closeMenu()); // ein Menue gehoert zu seiner Seite
 
 /**
@@ -768,6 +825,12 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
 }
 
 /**
+ * Wo ein Kontextmenue aufgeht (Angabe fuer openMenu): mit der Maus am Zeiger wie ein Menue des Systems; mit dem Finger (langes Druecken) und der Tastatur
+ * (Menue-Taste, Umschalt+F10: ohne Zeiger) an seinem Anker.
+ */
+export const contextSpot = (e) => (e.pointerType === 'mouse' || e.pointerType === 'pen' || (e.pointerType === undefined && e.button === 2) ? { at: { x: e.clientX, y: e.clientY } } : {});
+
+/**
  * Popover-Menue unter einem Anker-Element.
  * Vorn eine schmale Spalte: nur der gewaehlte Eintrag zeigt einen schlichten Haken, sonst steht dort sein Symbol (icon) oder nichts (der Text bleibt buendig).
  * Mit dem Zeiger geoeffnet liegt der Fokus zunaechst auf dem Menue (nichts leuchtet), per Tastatur gleich auf dem gewaehlten bzw. ersten Eintrag.
@@ -779,34 +842,35 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
  * schliesst es dann auch auf dem Anker. Ein Seitenwechsel und das Mausrad ausserhalb des Menues schliessen jedes Menue (es bliebe sonst ohne seinen Anker stehen).
  * maxWidth: breiter wird das Menue nicht (Profilmenue: eine lange Adresse kuerzt dann in der Mitte, middleText).
+ * Tastatur wie in einem Menue des Systems: Pfeile gehen durch die waehlbaren Eintraege (seitlich zwischen den Spalten), Pos1 und Ende an den Rand, Escape und
+ * Tabulator schliessen. Ein zweiter Druck auf den Knopf schliesst sein Menue wieder; steht der Knopf nicht mehr auf der Seite, geht keines auf (dann null).
  * @param {{id?:any,label?:string,sub?:string|Node,selected?:boolean,header?:boolean,separator?:boolean,disabled?:boolean,icon?:string,danger?:boolean}[]} entries
+ * @returns {HTMLElement|null}
  */
 export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 200, maxWidth = 0, maxHeight = 360, columns = true, at = null } = {}) {
+  const again = !at && !!openMenuState && !openMenuState.at && openMenuState.anchor === anchor;
   closeMenu();
+  if (again || !anchor.isConnected) return null;
   if (!openPanelState?.el.contains(anchor)) closePanel(); // ein Menue aus einem Panel (Kontextmenue einer Zeile) laesst es offen, jedes andere schliesst es
-  const paired = entries.some((e) => e.icon && typeof e.selected === 'boolean');
-  // Die vordere Spalte (Haken oder Symbol) gibt es nur, wo ein Eintrag sie braucht (eine Wahl oder ein Symbol); sonst beginnt der Text am Rand
-  const lead = entries.some((e) => e.icon || typeof e.selected === 'boolean');
   const viaPointer = lastInput === 'pointer';
-  const el = h('div', { class: `menu${paired ? ' paired' : ''}`, role: 'menu', tabindex: '-1' });
+  const el = h('div', { class: 'menu', role: 'menu', tabindex: '-1' });
+  let buttons = []; // die waehlbaren Eintraege in ihrer Reihenfolge
   let active = -1;
-  const buttons = [];
-  for (const e of entries) {
-    if (e.header) {
-      // note: ein Satz ueber den Aktionen (Einzelheiten einer Anfrage), keine Gruppenueberschrift
-      el.append(h('div', { class: `menu-head${e.note ? ' note' : ''}` }, e.label));
-      continue;
-    }
-    if (e.separator) {
-      el.append(h('div', { class: 'menu-sep', role: 'separator' }));
-      continue;
-    }
+  let moved = false; // der Nutzer hat sich schon einen Eintrag gesucht (Pfeiltaste, Maus)
+
+  const entryNode = (e, paired, lead) => {
+    // note: ein Satz ueber den Aktionen (Einzelheiten einer Anfrage), keine Gruppenueberschrift
+    if (e.header) return h('div', { class: `menu-head${e.note ? ' note' : ''}` }, e.label);
+    if (e.separator) return h('div', { class: 'menu-sep', role: 'separator' });
+    const choice = typeof e.selected === 'boolean';
     const b = h(
       'button',
       {
         class: `menu-item${e.selected ? ' selected' : ''}${e.danger ? ' danger' : ''}`,
         type: 'button',
-        role: 'menuitem',
+        role: choice ? 'menuitemradio' : 'menuitem',
+        'aria-checked': choice ? e.selected : null,
+        'aria-haspopup': e.next ? (e.next === 'dialog' ? 'dialog' : 'menu') : null,
         disabled: e.disabled,
         onclick: () => {
           closeMenu();
@@ -822,41 +886,66 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
       h('span', { class: 'txt' }, h('span', { class: 'lbl' }, e.label), e.sub ? h('span', { class: 'sub' }, e.sub) : null),
       e.next ? h('span', { class: 'next', 'aria-hidden': 'true' }, icon('chevron-right', 14)) : null
     );
-    if (e.next) b.setAttribute('aria-haspopup', e.next === 'dialog' ? 'dialog' : 'menu');
-    buttons.push(b);
-    el.append(b);
-  }
-  // Lange Listen (z. B. Genres) verteilen sich auf mehrere Spalten, statt zu scrollen.
-  const perColumn = Math.max(6, Math.min(12, Math.floor((innerHeight - 140) / 46)));
-  if (columns && entries.length > perColumn) {
-    el.classList.add('multi');
-    el.style.setProperty('--rows', String(Math.ceil(entries.length / Math.ceil(entries.length / perColumn))));
-  }
-  document.body.append(el);
-  el.style.minWidth = `${Math.max(minWidth, at ? 0 : anchor.getBoundingClientRect().width)}px`;
-  if (maxWidth) el.style.maxWidth = `${Math.max(maxWidth, minWidth)}px`;
-  el.style.maxHeight = `${Math.min(maxHeight, innerHeight - 40)}px`;
+    if (e.disabled) return b;
+    const i = buttons.push(b) - 1;
+    // Maus und Tastatur teilen sich eine Hervorhebung: faehrt die Maus auf einen Eintrag, wandert der Fokus dorthin (sonst waere der zuerst fokussierte Eintrag weiter
+    // hervorgehoben und zwei Eintraege leuchten zugleich); die Pfeiltasten gehen danach von diesem Eintrag aus
+    b.addEventListener('pointermove', () => {
+      if (active === i) return;
+      active = i;
+      moved = true;
+      b.focus({ preventScroll: true });
+    });
+    return b;
+  };
+
+  /** Setzt die Eintraege; in einem offenen Menue an die Stelle der bisherigen (openLoadingMenu), ohne dass es noch einmal aufgeht. */
+  const fill = (list) => {
+    const paired = list.some((e) => e.icon && typeof e.selected === 'boolean');
+    // Die vordere Spalte (Haken oder Symbol) gibt es nur, wo ein Eintrag sie braucht (eine Wahl oder ein Symbol); sonst beginnt der Text am Rand
+    const lead = list.some((e) => e.icon || typeof e.selected === 'boolean');
+    buttons = [];
+    el.replaceChildren(...list.map((e) => entryNode(e, paired, lead)));
+    el.classList.toggle('paired', paired);
+    // Lange Listen (z. B. Genres) verteilen sich auf mehrere Spalten, statt zu scrollen.
+    const perColumn = Math.max(6, Math.min(12, Math.floor((innerHeight - 140) / 46)));
+    const multi = columns && list.length > perColumn;
+    el.classList.toggle('multi', multi);
+    if (multi) el.style.setProperty('--rows', String(Math.ceil(list.length / Math.ceil(list.length / perColumn))));
+  };
   const place = () => placePopover(el, anchor, { align, at });
-  place();
-  requestAnimationFrame(place); // nach dem ersten Zeichnen noch einmal: Hoehe (umbrechende Eintraege) und Lage des Ankers (einblendende Seite) koennen sich dann geaendert haben
-  const selectedIdx = buttons.findIndex((b) => b.classList.contains('selected'));
+  const selectedIndex = () => buttons.findIndex((b) => b.classList.contains('selected'));
   const focusAt = (i) => {
-    if (!buttons.length) return;
+    if (!buttons.length) return el.focus({ preventScroll: true });
     active = (i + buttons.length) % buttons.length;
     buttons[active].focus();
     buttons[active].scrollIntoView({ block: 'nearest' });
   };
-  // Maus und Tastatur teilen sich eine Hervorhebung: faehrt die Maus auf einen Eintrag, wandert der Fokus dorthin (sonst waere der zuerst fokussierte Eintrag weiter hervorgehoben
-  // und zwei Eintraege leuchten zugleich); die Pfeiltasten gehen danach von diesem Eintrag aus
-  buttons.forEach((b, i) =>
-    b.addEventListener('pointermove', () => {
-      if (active === i) return;
-      active = i;
-      b.focus({ preventScroll: true });
-    })
-  );
+  /** Mit dem Zeiger geoeffnet: der Fokus auf dem Menue selbst. Per Tastatur: auf dem gewaehlten Eintrag bzw. dort, wo der Nutzer schon war. */
+  const focusStart = () => {
+    if (viaPointer && !moved) el.focus({ preventScroll: true });
+    else focusAt(moved ? Math.min(Math.max(active, 0), buttons.length - 1) : Math.max(selectedIndex(), 0));
+  };
+  /** Der Eintrag derselben Zeile in der naechsten Spalte (mehrspaltige Menues), sonst -1. */
+  const beside = (dir) => {
+    const from = buttons[active];
+    if (!from) return -1;
+    const ahead = buttons.filter((b) => (b.offsetLeft - from.offsetLeft) * dir > 4);
+    const near = (b) => Math.abs(b.offsetLeft - from.offsetLeft) * 1000 + Math.abs(b.offsetTop - from.offsetTop);
+    return ahead.length ? buttons.indexOf(ahead.reduce((x, y) => (near(y) < near(x) ? y : x))) : -1;
+  };
+
+  fill(entries);
+  document.body.append(el);
+  el.style.minWidth = `${Math.max(minWidth, at ? 0 : anchor.getBoundingClientRect().width)}px`;
+  if (maxWidth) el.style.maxWidth = `${Math.max(maxWidth, minWidth)}px`;
+  el.style.maxHeight = `${Math.min(maxHeight, innerHeight - 40)}px`;
+  place();
+  requestAnimationFrame(place); // nach dem ersten Zeichnen noch einmal: Hoehe (umbrechende Eintraege) und Lage des Ankers (einblendende Seite) koennen sich dann geaendert haben
   const onDown = (ev) => {
-    if (!el.contains(ev.target) && (at || !anchor.contains(ev.target))) closeMenu();
+    if (el.contains(ev.target) || (!at && anchor.contains(ev.target))) return;
+    menuPress = ev;
+    closeMenu();
   };
   // Scrollt der Nutzer ausserhalb des Menues (Mausrad, Touchpad), schliesst es; nicht bei jedem "scroll" (auch eine Reihe, die sich von selbst an ihre Stelle
   // schiebt, oder ein Fokus, der etwas ins Bild holt, meldet eines, und das Menue ginge gleich nach dem Oeffnen wieder zu). Finger: pointerdown oben.
@@ -865,14 +954,23 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   };
   const onKey = (ev) => {
     if (ev.key === 'Escape') {
-      ev.preventDefault();
       ev.stopPropagation();
       closeMenu();
+    } else if (ev.key === 'Tab') {
+      return closeMenu(); // der Fokus steht damit auf dem Knopf, und die Taste geht von dort aus weiter
     } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      ev.preventDefault();
+      moved = true;
       // Noch kein Eintrag im Fokus (mit dem Zeiger geoeffnet): die erste Pfeiltaste geht zum gewaehlten bzw. ersten Eintrag
-      focusAt(active < 0 ? Math.max(selectedIdx, 0) : active + (ev.key === 'ArrowDown' ? 1 : -1));
-    }
+      focusAt(active < 0 ? Math.max(selectedIndex(), 0) : active + (ev.key === 'ArrowDown' ? 1 : -1));
+    } else if (ev.key === 'Home' || ev.key === 'End') {
+      moved = true;
+      focusAt(ev.key === 'Home' ? 0 : -1);
+    } else if ((ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !ev.defaultPrevented) {
+      const i = beside(ev.key === 'ArrowRight' ? 1 : -1);
+      if (i < 0) return;
+      focusAt(i);
+    } else return;
+    ev.preventDefault();
   };
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('keydown', onKey, true);
@@ -882,6 +980,11 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
     el,
     anchor,
     at,
+    fill(list) {
+      fill(list);
+      place();
+      if (el.classList.contains('open')) focusStart();
+    },
     off: () => {
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey, true);
@@ -891,10 +994,32 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   };
   if (!at) markExpanded(anchor, true);
   requestAnimationFrame(() => {
+    if (openMenuState?.el !== el) return; // schon wieder zu: der Fokus bleibt, wo er ist
     el.classList.add('open');
-    if (viaPointer) el.focus({ preventScroll: true });
-    else focusAt(selectedIdx >= 0 ? selectedIdx : 0);
+    focusStart();
   });
+  return el;
+}
+
+/**
+ * Menue, dessen Eintraege erst geholt werden (Genres, Buchstaben, Ausgabegeraete): es geht sofort auf, vorn steht, was schon feststeht (fixed), darunter
+ * "Wird geladen …". Ist die Antwort da, stehen ihre Eintraege an dessen Stelle, aber nur in diesem Menue: ist es inzwischen zu, geschieht nichts (vorher ging es
+ * nach der Antwort auch ueber einer anderen Seite noch auf). Scheitert die Abfrage, steht das da (failed), und beim naechsten Oeffnen wird neu gefragt.
+ * @param {{ load: () => any, entries: (data: any) => object[], fixed?: object[], failed: string }} what load: die Daten, wenn sie schon da sind, sonst ein Versprechen
+ */
+export function openLoadingMenu(anchor, { load, entries, fixed = [], failed }, options = {}) {
+  const found = load();
+  const ready = typeof found?.then !== 'function';
+  const note = (label) => [...fixed, { header: true, note: true, label }];
+  const el = openMenu(anchor, ready ? [...fixed, ...entries(found)] : note(t('action.loading')), options);
+  if (ready) return el;
+  const show = (list) => {
+    if (el && openMenuState?.el === el) openMenuState.fill(list);
+  };
+  found.then(
+    (data) => show([...fixed, ...entries(data)]),
+    () => show(note(failed))
+  );
   return el;
 }
 
@@ -951,79 +1076,105 @@ export function toastNotDone(what, e) {
 
 // ---------- Dialoge ----------
 
-let openModalState = null;
+/** Offene Fenster, das oberste zuletzt: eine Rueckfrage legt sich ueber das Fenster, aus dem sie kommt, und dieses steht danach wieder da. */
+const modals = [];
+let modalSeq = 0;
+/** Der zweite Klick eines Doppelklicks auf den Knopf, der ein Fenster oeffnet, trifft schon den Schleier: so lange schliesst er es nicht. */
+const DOUBLE_CLICK_MS = 300;
+
+// Ein Fenster gehoert zu seiner Seite: fuehrt "Zurueck" (Maustaste, Alt+Pfeil) oder eine Mitteilung anderswohin, schliesst es wie mit "Abbrechen". Laedt dieselbe
+// Seite nur neu, bleibt es.
+document.addEventListener('route', () => closeModals((m) => m.hash !== location.hash));
+
+function closeModals(which) {
+  for (const m of modals.filter(which).reverse()) m.cancel();
+}
+
+/** Ist ein Menue oder ein Fenster offen? Dann gehoeren ihm die Tasten; die Kurzbefehle der App (app.js) wirken nicht auf die Seite darunter. */
+export const isOverlayOpen = () => !!openMenuState || modals.length > 0;
 
 /**
- * Modales Fenster ueber der Seite (Titel, Inhalt, Knoepfe). Escape und Klick neben das Fenster schliessen es (onCancel). Der Fokus bleibt darin (Tab springt im Kreis),
- * danach kehrt er zum vorherigen Element zurueck. actions: [{ label, variant, onclick(close), primary, disabled }]; gibt { close, el, buttons } zurueck.
+ * Modales Fenster ueber der Seite (Titel, Inhalt, Knoepfe). Escape und Klick neben das Fenster schliessen es (onCancel); ist darin ein Menue offen, schliessen sie
+ * nur dieses. Der Fokus bleibt darin (Tab springt im Kreis), danach kehrt er zum vorherigen Element zurueck.
+ * actions: [{ label, variant, onclick(close), primary, disabled, focus }]. Antwortet onclick mit einem Versprechen, zeigt der Knopf solange, dass er arbeitet, und nimmt
+ * keinen zweiten Klick an. Die Eingabetaste in einem Textfeld drueckt den Hauptknopf. Gibt { close, el, buttons } zurueck.
  */
-export function openModal({ title, body, actions = [], wide = false, onCancel = null, labelledBy = 'mdl-title' } = {}) {
-  openModalState?.close();
+export function openModal({ title, body, actions = [], wide = false, onCancel = null } = {}) {
+  closeMenu();
   const previous = document.activeElement;
+  const openedAt = performance.now();
+  const titleId = `mdl-title-${++modalSeq}`;
   const btns = actions.map((a) =>
     h('button', { type: 'button', class: `btn ${a.variant ?? 'glass'}${a.primary ? ' primary' : ''}`, disabled: a.disabled }, a.label)
   );
   const box = h(
     'div',
-    { class: `mdl${wide ? ' wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': labelledBy },
-    h('h2', { class: 'mdl-title', id: labelledBy }, title),
+    { class: `mdl${wide ? ' wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+    h('h2', { class: 'mdl-title', id: titleId }, title),
     h('div', { class: 'mdl-body' }, body),
     actions.length ? h('div', { class: 'mdl-actions' }, btns) : null
   );
   const scrim = h('div', { class: 'mdl-scrim' }, box);
-  let closed = false;
+  const isTop = () => modals.at(-1) === me;
   const close = () => {
-    if (closed) return;
-    closed = true;
+    if (!modals.includes(me)) return;
+    const top = isTop();
+    modals.splice(modals.indexOf(me), 1);
     document.removeEventListener('keydown', onKey, true);
+    scrim.inert = true;
     scrim.classList.add('closing');
     setTimeout(() => scrim.remove(), 160);
-    if (openModalState?.el === scrim) openModalState = null;
-    try {
-      previous?.focus?.();
-    } catch {
-      /* Element schon weg */
-    }
+    if (top) previous?.focus?.({ preventScroll: true });
   };
   const cancel = () => {
+    if (!modals.includes(me)) return;
     close();
     onCancel?.();
   };
+  const me = { hash: location.hash, cancel };
   function onKey(e) {
+    if (!isTop()) return; // die Tasten gehoeren dem Fenster darueber
+    if (openMenuState) {
+      // Ein Menue im Fenster (Auswahl) nimmt seine Tasten selbst; der Tabulator schliesst es und geht dann hier im Kreis weiter
+      if (e.key !== 'Tab') return;
+      closeMenu();
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       cancel();
     } else if (e.key === 'Tab') {
-      const items = [...box.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]')];
-      if (!items.length) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) {
-        e.preventDefault();
-        first.focus();
-      }
+      const stops = tabStops(box);
+      if (!stops.length) return;
+      const at = stops.indexOf(document.activeElement);
+      if (at >= 0 && at !== (e.shiftKey ? 0 : stops.length - 1)) return; // mitten im Fenster: der Browser geht weiter
+      e.preventDefault();
+      stops[e.shiftKey ? stops.length - 1 : 0].focus();
     }
   }
-  actions.forEach((a, i) => btns[i].addEventListener('click', () => a.onclick?.(close)));
+  const main = btns[actions.findIndex((a) => a.primary || a.variant === 'primary')];
+  box.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || !e.target.matches('input')) return;
+    e.preventDefault();
+    main?.click();
+  });
+  actions.forEach((a, i) => btns[i].addEventListener('click', () => runBusy(btns[i], () => a.onclick?.(close))));
   scrim.addEventListener('pointerdown', (e) => {
-    if (e.target === scrim) cancel();
+    // Der Klick, der gerade ein Menue in diesem Fenster geschlossen hat, schliesst nicht auch noch das Fenster
+    if (e.target === scrim && e !== menuPress && performance.now() - openedAt > DOUBLE_CLICK_MS) cancel();
   });
   document.addEventListener('keydown', onKey, true);
   document.body.append(scrim);
-  openModalState = { el: scrim, close, cancel };
+  modals.push(me);
   // Fokus: das erste Eingabefeld, sonst der vorgesehene Knopf (bei gefaehrlichen Aktionen der Abbrechen-Knopf)
-  requestAnimationFrame(() => (box.querySelector('input, textarea, select') ?? btns.find((_, i) => actions[i].focus) ?? btns.at(-1))?.focus());
+  requestAnimationFrame(() => {
+    if (isTop() && !box.contains(document.activeElement)) (box.querySelector('input, textarea, select') ?? btns.find((_, i) => actions[i].focus) ?? btns.at(-1))?.focus();
+  });
   return { close, el: box, buttons: btns };
 }
 
-/** Schliesst ein offenes Fenster wie "Abbrechen" (eine Rueckfrage antwortet dann mit Nein): wenn die App von aussen eine andere Seite oeffnet (Mitteilung des Systems). */
-export function dismissModal() {
-  openModalState?.cancel?.();
-}
+/** Schliesst alle offenen Fenster wie "Abbrechen" (eine Rueckfrage antwortet dann mit Nein): wenn die App von aussen eine andere Seite oeffnet (Mitteilung des Systems) oder sich abmeldet. */
+export const dismissModal = () => closeModals(() => true);
 
 /**
  * Rueckfrage mit Ja/Nein. danger: roter Bestaetigen-Knopf, der Fokus liegt auf "Abbrechen". Antwortet mit true (bestaetigt) oder false (abgebrochen, Escape, Klick daneben).
@@ -1051,20 +1202,56 @@ export function confirmDialog({ title, text, confirmLabel, cancelLabel = t('acti
 
 // ---------- Kleine Bedienelemente ----------
 
-export function button(label, { variant = 'ghost', iconName = null, onclick, cls = '', title } = {}) {
-  return h('button', { type: 'button', class: `btn ${variant} ${cls}`.trim(), onclick, title }, iconName ? icon(iconName, 18) : null, label ? h('span', null, label) : null);
+/** Erst dann zeigt ein Knopf, dass seine Aktion noch laeuft (eine schnelle Antwort laesst nichts aufblitzen). */
+const BUSY_MS = 150;
+const busyButtons = new WeakSet();
+
+/**
+ * Fuehrt work fuer einen Knopf aus. Antwortet es mit einem Versprechen, nimmt der Knopf solange keinen zweiten Klick an und zeigt bald, dass er arbeitet. Er wird
+ * dabei nicht ausgeschaltet: sonst verloere er den Fokus, und die Tastatur finge oben auf der Seite an.
+ */
+export async function runBusy(btn, work) {
+  if (busyButtons.has(btn)) return;
+  const running = work();
+  if (typeof running?.then !== 'function') return;
+  busyButtons.add(btn);
+  const show = setTimeout(() => btn.classList.add('loading'), BUSY_MS);
+  try {
+    await running;
+  } finally {
+    busyButtons.delete(btn);
+    clearTimeout(show);
+    btn.classList.remove('loading');
+  }
 }
 
-/** Segmentleiste; small: kompakte Form fuer Werkzeugleisten neben kleinen Knoepfen (.btn.sm), gleich hoch wie diese (app.css .segmented.sm). */
-export function segmented(options, value, onChange, { small = false } = {}) {
-  const wrap = h('div', { class: `segmented${small ? ' sm' : ''}`, role: 'radiogroup' });
+/** Rueckweg ueber dem Titel einer Unterseite. Liegt die Seite im Verlauf gleich darunter, fuehrt er dorthin zurueck, statt sie noch einmal obenauf zu legen. */
+export function backLink(path, label) {
+  const go = (e) => {
+    e.preventDefault();
+    openOrReturn(path);
+  };
+  return h('a', { class: 'settings-back', href: `#${path}`, onclick: go }, icon('chevron-left', 20), h('span', null, label));
+}
+
+/**
+ * Segmentleiste: eine Wahl aus wenigen. Der Tabulator erreicht sie einmal (den gewaehlten Abschnitt), die Pfeiltasten waehlen den naechsten; am Fernseher bewegen
+ * sie nur den Fokus (tv.js), OK waehlt. label: Name fuer die Bedienungshilfen, wo ihn nicht schon die Zeile gibt (Einstellungen).
+ */
+export function segmented(options, value, onChange, { label = null } = {}) {
+  const wrap = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label });
   const thumb = h('span', { class: 'seg-thumb' });
-  wrap.append(thumb);
-  const btns = options.map((o) => {
-    const b = h('button', { type: 'button', class: `seg${o.value === value ? ' on' : ''}`, role: 'radio', 'aria-checked': o.value === value, onclick: () => select(o.value) }, o.label);
-    wrap.append(b);
-    return b;
-  });
+  const btns = options.map((o) => h('button', { type: 'button', class: 'seg', role: 'radio', onclick: () => select(o.value) }, o.label));
+  wrap.append(thumb, ...btns);
+  let current = value;
+  const paint = () => {
+    const chosen = options.findIndex((o) => o.value === current);
+    btns.forEach((b, i) => {
+      b.classList.toggle('on', i === chosen);
+      b.setAttribute('aria-checked', String(i === chosen));
+      b.tabIndex = i === Math.max(chosen, 0) ? 0 : -1;
+    });
+  };
   // Erst die erste Lage ohne Uebergang, danach weich: vorher kam der Schieber beim Oeffnen jeder Seite von links herein, weil der Uebergang
   // schon lief, bevor der Knopf eine Breite hatte (die Seite war noch nicht im Bild; Plan P23, gefunden mit access-audit.js)
   const place = () => {
@@ -1075,14 +1262,22 @@ export function segmented(options, value, onChange, { small = false } = {}) {
     if (!wrap.classList.contains('ready')) requestAnimationFrame(() => wrap.classList.add('ready'));
   };
   function select(v) {
-    btns.forEach((b, i) => {
-      const on = options[i].value === v;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-checked', on);
-    });
+    if (v === current) return; // schon gewaehlt: nichts speichern, nichts neu laden
+    current = v;
+    paint();
     place();
     onChange(v);
   }
+  wrap.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    const at = btns.indexOf(document.activeElement);
+    if (!step || at < 0 || e.defaultPrevented || isTv()) return;
+    e.preventDefault();
+    const i = (at + step + btns.length) % btns.length;
+    btns[i].focus();
+    select(options[i].value);
+  });
+  paint();
   requestAnimationFrame(place);
   // Groessenaenderung: erst im naechsten Bild messen. place liest die Lage der Knoepfe (offsetWidth/offsetLeft) und erzwingt damit mitten in der Zustellung
   // der Beobachter ein Layout; brach die Steuerzeile dabei um (Mediatheken auf dem Handy, seit dem Knopf "A–Z" in drei Zeilen), blieben Meldungen liegen
@@ -1098,23 +1293,33 @@ export function segmented(options, value, onChange, { small = false } = {}) {
   return wrap;
 }
 
+/** Stellt einen Schalter (toggle) von aussen, ohne dass er sich meldet. */
+export function setSwitch(b, on) {
+  b.classList.toggle('on', !!on);
+  b.setAttribute('aria-checked', String(!!on));
+}
+
 export function toggle(value, onChange, label = '') {
-  const b = h('button', { type: 'button', class: `switch${value ? ' on' : ''}`, role: 'switch', 'aria-checked': String(!!value), 'aria-label': label }, h('i'));
+  const b = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': label }, h('i'));
+  setSwitch(b, value);
   b.addEventListener('click', () => {
     const on = !b.classList.contains('on');
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', on);
+    setSwitch(b, on);
     onChange(on);
   });
   return b;
 }
 
 export function slider({ min, max, step = 1, value, onInput, format = (v) => v }) {
-  const out = h('output', null, String(format(value)));
+  const out = h('output', { 'aria-hidden': 'true' });
   const input = h('input', { type: 'range', min, max, step, value });
-  const paint = () => input.style.setProperty('--fill', `${((input.value - min) / (max - min)) * 100}%`);
+  const paint = () => {
+    const text = String(format(+input.value));
+    out.textContent = text;
+    input.setAttribute('aria-valuetext', text);
+    input.style.setProperty('--fill', `${((input.value - min) / (max - min)) * 100}%`);
+  };
   input.addEventListener('input', () => {
-    out.textContent = String(format(+input.value));
     paint();
     onInput(+input.value);
   });

@@ -1,12 +1,13 @@
 /* Gemeinsames Modul: laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCJellyfin) in der Oberflaeche der Web-/Handy-Fassung (src/web).
    Keine eigenen Abhaengigkeiten ausser dem eingespeisten fetch; `node:os` nur, wenn es Node gibt. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(typeof require === 'function' ? require : null, require('./bitrate'));
-  else root.JCJellyfin = factory(null, root.JCBitrate);
-})(typeof self !== 'undefined' ? self : this, function (nodeRequire, Bitrate) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(typeof require === 'function' ? require : null, require('./bitrate'), require('./app-language'), require('./http'));
+  else root.JCJellyfin = factory(null, root.JCBitrate, root.JCAppLanguage, root.JCHttp);
+})(typeof self !== 'undefined' ? self : this, function (nodeRequire, Bitrate, AppLanguage, Http) {
   'use strict';
 
   const os = nodeRequire ? nodeRequire('node:os') : null;
+  const say = AppLanguage.text;
 const TICKS_PER_SECOND = 10_000_000;
 
 /**
@@ -25,8 +26,9 @@ function withoutAccessToken(url) {
 }
 
 /**
- * Fehler von Jellyfin. code: "OFFLINE" (Server nicht erreicht) oder "TIMEOUT" (keine Antwort in der Frist), sonst null; er geht als einziges Merkmal
- * neben status ueber die IPC-Grenze und trennt in der Oberflaeche "nicht erreichbar" von einer Antwort des Servers.
+ * Fehler von Jellyfin. code: "OFFLINE" (Server nicht erreicht), "TIMEOUT" (keine Antwort in der Frist), "NOT_JELLYFIN" (etwas anderes antwortet, etwa die
+ * Anmeldeseite eines WLANs), bei der Adresspruefung auch "ADDRESS" (die eingegebene Adresse stimmt nicht) und "CERTIFICATE" (das Zertifikat des Servers gilt
+ * nicht), sonst null; er geht als einziges Merkmal neben status ueber die IPC-Grenze und trennt in der Oberflaeche "nicht erreichbar" von einer Antwort.
  */
 class JellyfinError extends Error {
   constructor(message, { status = 0, body = null, code = null } = {}) {
@@ -38,26 +40,31 @@ class JellyfinError extends Error {
   }
 }
 
+/** Eine eingegebene Serveradresse ohne Leerraum; leer: Fehler ADDRESS. */
+function typedAddress(input) {
+  const s = String(input ?? '').trim();
+  if (!s) throw new JellyfinError(say('Server-Adresse fehlt', 'Server address missing'), { code: 'ADDRESS' });
+  return s;
+}
+
 /** Schema ergaenzen (http), Host klein, Standardport, Anfrage, Fragment und Zugangsdaten weg (new URL), Pfad-Reste wie /web/index.html und schliessende Schraegstriche weg. */
 function normalizeServerUrl(input) {
-  let s = String(input ?? '').trim();
-  if (!s) throw new JellyfinError('Server-Adresse fehlt');
+  let s = typedAddress(input);
   if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
-  let u;
+  let u = null;
   try {
     u = new URL(s);
   } catch {
-    throw new JellyfinError('Ungültige Server-Adresse');
+    /* keine Adresse */
   }
-  if (!u.hostname) throw new JellyfinError('Ungültige Server-Adresse');
+  if (!u?.hostname) throw new JellyfinError(say('Ungültige Server-Adresse', 'Invalid server address'), { code: 'ADDRESS' });
   const p = u.pathname.replace(/\/web(\/.*)?$/i, '').replace(/\/+$/, '');
   return `${u.origin}${p}`;
 }
 
 /** Ohne Schema probieren wir https, dann http, dann http mit Standardport 8096. */
 function candidateUrls(input) {
-  const s = String(input ?? '').trim();
-  if (!s) throw new JellyfinError('Server-Adresse fehlt');
+  const s = typedAddress(input);
   if (/^https?:\/\//i.test(s)) return [normalizeServerUrl(s)];
   const withHttps = normalizeServerUrl(`https://${s}`);
   const withHttp = normalizeServerUrl(`http://${s}`);
@@ -70,47 +77,33 @@ function candidateUrls(input) {
   return out;
 }
 
-/**
- * fetch mit Frist: nach timeoutMs wird abgebrochen (signal) und das Warten endet mit einem AbortError, auch wenn die Abruffunktion das Signal
- * nicht kennt (die native HTTP-Schicht der Android-Huelle, mobile/host-capacitor.js; vorher wartete sie dort bis zu ihrer eigenen Frist von 10 s
- * fuer den Aufbau und 20 s fuer die Antwort). Bringt der Aufrufer ein eigenes Signal mit, gilt nur seins.
- */
-async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 20000) {
-  if (init.signal) return fetchImpl(url, init);
-  const ctrl = new AbortController();
-  let timer = null;
-  const expired = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      ctrl.abort();
-      reject(Object.assign(new Error('Zeitueberschreitung'), { name: 'AbortError' }));
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([fetchImpl(url, { ...init, signal: ctrl.signal }), expired]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+/** Gruende, aus denen eine Adresse nicht antwortet; en: derselbe Satz auf Englisch (das Protokoll ist deutsch, die Meldung in der Sprache der App). */
+const UNTRUSTED = { rank: 2, text: 'Zertifikat nicht vertrauenswürdig', en: 'untrusted certificate' };
+const NET_REASONS = [
+  { codes: /TIMED_OUT|ETIMEDOUT|CONNECT_TIMEOUT/, rank: 2, text: 'Zeitüberschreitung', en: 'timed out' },
+  { codes: /NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ENOTFOUND|EAI_AGAIN/, rank: 2, text: 'Name des Servers unbekannt', en: 'unknown server name' },
+  { codes: /INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|NETWORK_CHANGED|NETWORK_ACCESS_DENIED|ENETUNREACH|EHOSTUNREACH/, rank: 2, text: 'Netz nicht erreichbar', en: 'network unreachable' },
+  { codes: /SSL|TLS|EPROTO/, rank: 1, text: 'Sichere Verbindung gescheitert', en: 'secure connection failed' },
+  { codes: /CONNECTION_REFUSED|ECONNREFUSED|CONNECTION_RESET|ECONNRESET|CONNECTION_CLOSED|CONNECTION_ABORTED|EMPTY_RESPONSE|UND_ERR_SOCKET|EPIPE/, rank: 0, text: 'Verbindung abgelehnt', en: 'connection refused' }
+];
 
 /**
  * Grund eines gescheiterten Versuchs der Adresspruefung und wie viel er ueber den Server sagt (Apple JellyfinClient.meaning, Build 115.9):
- * 3 er antwortete, ist aber kein Jellyfin; 2 Name unbekannt, Frist, kein Netz und Uebriges (gilt fuer die ganze Adresse); 1 die sichere Verbindung
- * scheiterte (betrifft nur https); 0 abgelehnt oder abgebrochen (an diesem Port lauscht nichts, unter anderem Schema oder Port kann der Server laufen).
+ * 3 er antwortete, ist aber kein Jellyfin; 2 Name unbekannt, Frist, kein Netz und Uebriges (gilt fuer die ganze Adresse) und ein Zertifikat, das nicht gilt
+ * (dort antwortet ein Server); 1 die sichere Verbindung scheiterte (betrifft nur https); 0 abgelehnt oder abgebrochen (an diesem Port lauscht nichts, unter
+ * anderem Schema oder Port kann der Server laufen).
  * code: der Fehlercode des Netzes (Chromium "ERR_…", Node "E…"), fuer das Protokoll; der Text allein sagt nicht immer, was geschah.
- * @returns {{rank:number, code:string, text:string}}
+ * @returns {{rank:number, code:string, text:string, en:string}}
  */
-function probeReason(e) {
-  if (e instanceof JellyfinError) return { rank: 3, code: e.status ? String(e.status) : '', text: e.message };
+function probeReason(failure) {
+  if (failure instanceof JellyfinError) return { rank: 3, code: failure.status ? String(failure.status) : '', text: failure.message, en: failure.en ?? failure.message };
+  const e = ['OFFLINE', 'TIMEOUT', 'CERTIFICATE'].includes(failure?.code) ? failure.cause : failure; // was das Netz selbst sagt (http.js)
   const raw = `${e?.cause?.code ?? e?.code ?? ''} ${e?.message ?? ''}`;
   const code = (raw.match(/\b(ERR_[A-Z0-9_]+)/) ?? raw.match(/\b(E[A-Z]{4,}|UND_ERR_[A-Z_]+|CERT_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_[A-Z_]+)\b/))?.[1] ?? '';
-  if (e?.name === 'AbortError' || /TIMED_OUT|ETIMEDOUT|CONNECT_TIMEOUT/.test(code)) return { rank: 2, code: code || 'TIMEOUT', text: 'Zeitüberschreitung' };
-  if (/NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|ENOTFOUND|EAI_AGAIN/.test(code)) return { rank: 2, code, text: 'Name des Servers unbekannt' };
-  if (/INTERNET_DISCONNECTED|ADDRESS_UNREACHABLE|NETWORK_CHANGED|NETWORK_ACCESS_DENIED|ENETUNREACH|EHOSTUNREACH/.test(code)) return { rank: 2, code, text: 'Netz nicht erreichbar' };
-  if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_|EPROTO/.test(code)) return { rank: 1, code, text: 'Sichere Verbindung gescheitert' };
-  if (/CONNECTION_REFUSED|ECONNREFUSED|CONNECTION_RESET|ECONNRESET|CONNECTION_CLOSED|CONNECTION_ABORTED|EMPTY_RESPONSE|UND_ERR_SOCKET|EPIPE/.test(code)) {
-    return { rank: 0, code, text: 'Verbindung abgelehnt' };
-  }
-  return { rank: 2, code, text: String(e?.message || e || 'Netzwerkfehler') };
+  if (failure?.code === 'CERTIFICATE') return { ...UNTRUSTED, code };
+  if (e?.name === 'AbortError') return { ...NET_REASONS[0], code: code || 'TIMEOUT' };
+  const message = String(e?.message || e || 'Netzwerkfehler');
+  return { ...(NET_REASONS.find((r) => r.codes.test(code)) ?? { rank: 2, text: message, en: message }), code };
 }
 
 /** Die Adresse eines Versuchs fuer das Protokoll: Schema, Name, Port und Pfad; nie Benutzer, Kennwort, Abfrage oder Anker (Apple JellyfinClient.traced). */
@@ -127,34 +120,33 @@ function tracedUrl(url) {
  * Findet einen erreichbaren Jellyfin-Server und liefert die oeffentlichen Infos. Ohne Schema der Reihe nach https, http, http mit Port 8096. Im
  * Fehlerfall nennt die Meldung den Grund, der am meisten sagt (probeReason; gleich viel: der zuerst gefundene, https vor http), nicht den letzten:
  * Apple 115.9, eine Adresse ohne Schema, deren Server nur http spricht, meldete sonst die abgelehnte Verbindung von https. Jeder Versuch steht mit
- * Adresse und Grund im Protokoll (log), ohne Zugangsdaten.
+ * Adresse und Grund im Protokoll (log), ohne Zugangsdaten. Leitet eine Adresse um, gilt die, unter der der Server antwortet (http.js locate).
  * @param {(line:string)=>void} [log]
  */
 async function probeServer(input, fetchImpl = globalThis.fetch, { log = null } = {}) {
+  const answered = (text, en, status = 0) => Object.assign(new JellyfinError(text, { status }), { en });
   let best = null;
-  for (const url of candidateUrls(input)) {
+  for (const candidate of candidateUrls(input)) {
     try {
-      const res = await fetchWithTimeout(fetchImpl, `${url}/System/Info/Public`, { headers: { Accept: 'application/json' } }, 6000);
-      if (!res.ok) throw new JellyfinError(`Server antwortet mit ${res.status}`, { status: res.status });
-      let info = null;
-      try {
-        info = await res.json();
-      } catch {
-        /* kein JSON: kein Jellyfin */
+      const { url, res, text } = await Http.locate(fetchImpl, candidate, '/System/Info/Public', { headers: { Accept: 'application/json' } }, 6000);
+      if (!res.ok) {
+        const text = `Unter dieser Adresse antwortet kein Jellyfin-Server (HTTP ${res.status}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?`;
+        throw answered(text, `No Jellyfin server responds at this address (HTTP ${res.status}). Does the address include a path, for example example.com/jellyfin?`, res.status);
       }
-      if (!info || !info.Id) throw new JellyfinError('Das ist kein Jellyfin-Server');
+      const info = Http.parseJson(text);
+      if (!info?.Id) throw answered('Das ist kein Jellyfin-Server', 'This isn’t a Jellyfin server');
       log?.(`Adressprüfung: Jellyfin unter ${tracedUrl(url)}`);
       return { url, info };
     } catch (e) {
       const reason = probeReason(e);
-      log?.(`Adressprüfung: ${tracedUrl(url)} – ${reason.text}${reason.code ? ` (Code ${reason.code})` : ''}`);
+      log?.(`Adressprüfung: ${tracedUrl(candidate)} – ${reason.text}${reason.code ? ` (Code ${reason.code})` : ''}`);
       if (!best || reason.rank > best.rank) best = reason;
     }
   }
-  const answered = best?.rank === 3; // etwas hat geantwortet (auch etwas, das kein Jellyfin ist): dann ist es kein Netzfehler
-  throw new JellyfinError(`Server nicht erreichbar${best ? `: ${best.text}` : ''}`, {
-    code: answered ? null : best?.text === 'Zeitüberschreitung' ? 'TIMEOUT' : 'OFFLINE'
-  });
+  // Etwas hat geantwortet (auch etwas, das kein Jellyfin ist): dann liegt es an der Adresse, nicht am Netz
+  if (best.rank === 3) throw new JellyfinError(say(best.text, best.en), { code: 'ADDRESS' });
+  if (best.text === UNTRUSTED.text) throw new JellyfinError(say('Das Zertifikat des Servers ist nicht vertrauenswürdig', 'The server’s certificate isn’t trusted'), { code: 'CERTIFICATE' });
+  throw new JellyfinError(say(`Server nicht erreichbar: ${best.text}`, `Can’t reach the server: ${best.en}`), { code: best.text === NET_REASONS[0].text ? 'TIMEOUT' : 'OFFLINE' });
 }
 
 function toQuery(query) {
@@ -179,11 +171,15 @@ function checkId(id) {
   return s;
 }
 
+/** Angaben, die der Server prueft, auf Englisch (Genres, Tags, Name und Slogan heissen gleich). */
+const FIELD_EN = { Passwort: 'Password', Titel: 'Title', Originaltitel: 'Original title', Beschreibung: 'Description', Altersfreigabe: 'Age rating', Slogan: 'Tagline' };
+const fieldEn = (what) => FIELD_EN[what] ?? what;
+
 /** Text ohne Steuerzeichen (ausser Zeilenumbruechen) in den Laengengrenzen; sonst verstaendlicher Fehler. */
 function checkText(value, what, min, max) {
   const s = String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
-  if (s.length < min) throw new JellyfinError(`${what} fehlt`, { status: 400 });
-  if (s.length > max) throw new JellyfinError(`${what} ist zu lang (hoechstens ${max} Zeichen)`, { status: 400 });
+  if (s.length < min) throw new JellyfinError(say(`${what} fehlt`, `${fieldEn(what)} is missing`), { status: 400 });
+  if (s.length > max) throw new JellyfinError(say(`${what} ist zu lang (höchstens ${max} Zeichen)`, `${fieldEn(what)} is too long (${max} characters at most)`), { status: 400 });
   return s;
 }
 
@@ -195,7 +191,7 @@ function checkList(value, what, maxCount, maxLen) {
     const s = checkText(v, what, 0, maxLen);
     if (s && !out.includes(s)) out.push(s);
   }
-  if (out.length > maxCount) throw new JellyfinError(`${what}: hoechstens ${maxCount} Eintraege`, { status: 400 });
+  if (out.length > maxCount) throw new JellyfinError(say(`${what}: höchstens ${maxCount} Einträge`, `${fieldEn(what)}: ${maxCount} entries at most`), { status: 400 });
   return out;
 }
 
@@ -215,8 +211,15 @@ function pickEditable(dto) {
   };
 }
 
-const LIST_FIELDS = ['PrimaryImageAspectRatio', 'ProductionYear', 'CommunityRating', 'OfficialRating', 'RunTimeTicks', 'ImageBlurHashes', 'ParentIndexNumber', 'IndexNumber', 'SeriesName', 'MediaStreams', 'Overview', 'Taglines', 'Genres', 'DateCreated'];
+/**
+ * Angaben einer Karte. Breite und Hoehe fuer das Tag "4K" oder "HD" (media-tags.js card), nicht die Datenstroeme: jede Tonspur und jeder Untertitel jedes
+ * Titels war bei weitem das Groesste an einer Antwort. Die Spuren einer Datei stehen beim Einzelabruf in MediaSources.
+ */
+const LIST_FIELDS = ['PrimaryImageAspectRatio', 'ProductionYear', 'CommunityRating', 'OfficialRating', 'RunTimeTicks', 'ImageBlurHashes', 'ParentIndexNumber', 'IndexNumber', 'SeriesName', 'Width', 'Height', 'Overview', 'Taglines', 'Genres', 'DateCreated'];
 const DETAIL_FIELDS = [...LIST_FIELDS, 'People', 'MediaSources', 'Chapters', 'Trickplay', 'Studios', 'ProviderIds', 'RemoteTrailers', 'CriticRating', 'ParentId', 'SeasonName', 'SeriesId', 'SeriesPrimaryImageTag', 'ExternalUrls'];
+
+const notSignedIn = (body = '') => new JellyfinError(say('Nicht angemeldet', 'Not signed in'), { status: 401, body });
+const notFound = () => new JellyfinError(say('Eintrag nicht gefunden', 'Item not found'), { status: 404 });
 
 class JellyfinClient {
   /**
@@ -255,37 +258,29 @@ class JellyfinClient {
     return `${this.baseUrl}${path}${toQuery(query)}`;
   }
 
-  async request(method, path, { query, body, signal, timeout = 20000, raw = false } = {}) {
-    const headers = { Authorization: this.authHeader(), Accept: 'application/json' };
-    const init = { method, headers, signal };
+  async request(method, path, { query, body, signal, timeout = 20000 } = {}) {
+    const init = { method, headers: { Authorization: this.authHeader(), Accept: 'application/json' }, signal };
     if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
+      init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
-    let res;
+    let answer;
     try {
-      res = await fetchWithTimeout(this.fetch, this.url(path, query), init, timeout);
+      answer = await Http.fetchText(this.fetch, this.url(path, query), init, timeout);
     } catch (e) {
-      if (e && e.name === 'AbortError') throw new JellyfinError('Zeitueberschreitung bei der Anfrage', { code: 'TIMEOUT' });
-      throw new JellyfinError(`Netzwerkfehler: ${e && e.message ? e.message : e}`, { code: 'OFFLINE' });
+      const message = e.code === 'TIMEOUT' ? say('Der Server hat nicht rechtzeitig geantwortet', 'The server didn’t respond in time') : say('Der Server ist nicht erreichbar', 'The server can’t be reached');
+      throw new JellyfinError(message, { code: e.code });
     }
-    if (raw) return res;
-    if (!res.ok) {
-      let text = '';
-      try {
-        text = await res.text();
-      } catch {
-        /* ignorieren */
-      }
-      throw new JellyfinError(res.status === 401 ? 'Nicht angemeldet' : `HTTP ${res.status}`, { status: res.status, body: text });
-    }
-    if (res.status === 204) return null;
+    const { res, text } = answer;
+    if (!res.ok) throw res.status === 401 ? notSignedIn(text) : new JellyfinError(Http.statusMessage(res.status), { status: res.status, body: text });
     const type = res.headers.get('content-type') || '';
     // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple 121.1).
     // Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten nichts, Aenderungen galten still als gelungen
-    if (/text\/html/i.test(type)) throw new JellyfinError('Statt des Servers antwortet eine Webseite', { code: 'NOT_JELLYFIN' });
-    if (!type.includes('json')) return null;
-    return res.json();
+    if (/text\/html/i.test(type)) throw new JellyfinError(say('Statt des Servers antwortet eine Webseite', 'A web page answers instead of the server'), { code: 'NOT_JELLYFIN' });
+    if (!text || !type.includes('json')) return null;
+    const data = Http.parseJson(text);
+    if (data === undefined) throw new JellyfinError(say('Keine gültige Antwort vom Server', 'Invalid response from the server'), { code: 'NOT_JELLYFIN' });
+    return data;
   }
 
   /** Probiert mehrere Pfade nacheinander (neue / aeltere Jellyfin-Versionen). */
@@ -359,10 +354,6 @@ class JellyfinClient {
     return this.request('GET', '/Users/Me');
   }
 
-  getPublicInfo() {
-    return this.request('GET', '/System/Info/Public');
-  }
-
   /**
    * Faehigkeiten dieser Sitzung. mediaControl: sie nimmt Befehle an (nur waehrend der Wiedergabe, zusammen mit dem offenen Steuerkanal; erst dann fuehrt der
    * Server sie als steuerbar, Plan P19). Keine weiteren Befehle angemeldet.
@@ -410,7 +401,7 @@ class JellyfinClient {
   async handoffItem(id, timeout = 8000) {
     const r = await this.request('GET', '/Items', { query: { userId: this.userId, ids: id, fields: ['MediaSources'], enableUserData: true, enableImages: false }, timeout });
     const item = r?.Items?.[0];
-    if (!item) throw new JellyfinError('Eintrag nicht gefunden', { status: 404 });
+    if (!item) throw notFound();
     const ticks = item.UserData?.PlaybackPositionTicks;
     return { positionTicks: Number.isFinite(ticks) ? ticks : null, playable: Array.isArray(item.MediaSources) && item.MediaSources.length > 0 };
   }
@@ -428,7 +419,7 @@ class JellyfinClient {
   async getItem(id) {
     const r = await this.getItems({ ids: id, fields: DETAIL_FIELDS, imageTypeLimit: 3 });
     const item = r.Items?.[0];
-    if (!item) throw new JellyfinError('Eintrag nicht gefunden', { status: 404 });
+    if (!item) throw notFound();
     return item;
   }
 
@@ -532,7 +523,7 @@ class JellyfinClient {
     const r = await this.getItems({ ids: checkId(id), fields: ['Overview', 'PremiereDate', 'EndDate', 'ProductionLocations', 'ProviderIds'], enableImageTypes: 'Primary,Backdrop' });
     const person = r.Items?.[0];
     // Die Kennung eines Films oder einer Serie ist keine Person (Adresse von Hand)
-    if (!person || (person.Type && person.Type !== 'Person')) throw new JellyfinError('Person nicht gefunden', { status: 404 });
+    if (!person || (person.Type && person.Type !== 'Person')) throw new JellyfinError(say('Person nicht gefunden', 'Person not found'), { status: 404 });
     return person;
   }
 
@@ -639,9 +630,9 @@ class JellyfinClient {
 
   /** Sperrt oder entsperrt einen Benutzer: die Richtlinie des Benutzers wird gelesen und mit geaendertem IsDisabled zurueckgeschrieben (der Server verlangt sie komplett). */
   async setUserDisabled(userId, disabled) {
-    const id = this._otherUser(userId, 'sperren');
+    const id = this._otherUser(userId, say('Das eigene Konto lässt sich hier nicht sperren', 'You can’t disable your own account here'));
     const user = await this.request('GET', `/Users/${id}`);
-    if (user?.Policy?.IsAdministrator && disabled) throw new JellyfinError('Administratoren lassen sich hier nicht sperren', { status: 400 });
+    if (user?.Policy?.IsAdministrator && disabled) throw new JellyfinError(say('Administratoren lassen sich hier nicht sperren', 'Administrators can’t be disabled here'), { status: 400 });
     return this.request('POST', `/Users/${id}/Policy`, { body: { ...(user?.Policy ?? {}), IsDisabled: !!disabled } });
   }
 
@@ -655,12 +646,13 @@ class JellyfinClient {
   }
 
   async deleteUser(userId) {
-    return this.request('DELETE', `/Users/${this._otherUser(userId, 'loeschen')}`);
+    return this.request('DELETE', `/Users/${this._otherUser(userId, say('Das eigene Konto lässt sich hier nicht löschen', 'You can’t delete your own account here'))}`);
   }
 
-  _otherUser(userId, what) {
+  /** Die Kennung eines anderen Benutzers; das eigene Konto wird mit `message` abgelehnt. */
+  _otherUser(userId, message) {
     const id = checkId(userId);
-    if (id.replace(/-/g, '').toLowerCase() === String(this.userId ?? '').replace(/-/g, '').toLowerCase()) throw new JellyfinError(`Das eigene Konto laesst sich hier nicht ${what}`, { status: 400 });
+    if (id.replace(/-/g, '').toLowerCase() === String(this.userId ?? '').replace(/-/g, '').toLowerCase()) throw new JellyfinError(message, { status: 400 });
     return id;
   }
 
@@ -692,7 +684,7 @@ class JellyfinClient {
     if ('Tags' in p) dto.Tags = checkList(p.Tags, 'Tags', 60, 80);
     if ('ProductionYear' in p) {
       const y = p.ProductionYear === null || p.ProductionYear === '' ? null : Math.round(+p.ProductionYear);
-      if (y !== null && !(y >= 1800 && y <= 2200)) throw new JellyfinError('Jahr ungueltig', { status: 400 });
+      if (y !== null && !(y >= 1800 && y <= 2200)) throw new JellyfinError(say('Das Jahr ist ungültig', 'The year is not valid'), { status: 400 });
       dto.ProductionYear = y;
     }
     await this.request('POST', `/Items/${id}`, { body: dto });
@@ -706,7 +698,7 @@ class JellyfinClient {
 
   /** Online-Suche nach dem richtigen Treffer (Identifizieren). type: Movie oder Series. */
   async searchRemote(itemId, type, { name, year } = {}) {
-    if (!['Movie', 'Series'].includes(type)) throw new JellyfinError('Nur Filme und Serien lassen sich identifizieren', { status: 400 });
+    if (!['Movie', 'Series'].includes(type)) throw new JellyfinError(say('Nur Filme und Serien lassen sich identifizieren', 'Only movies and TV shows can be identified'), { status: 400 });
     const y = year === undefined || year === null || year === '' ? undefined : Math.round(+year);
     const r = await this.request('POST', `/Items/RemoteSearch/${type}`, {
       body: { SearchInfo: { Name: checkText(name, 'Name', 1, 300), Year: Number.isFinite(y) ? y : undefined }, ItemId: checkId(itemId), IncludeDisabledProviders: true },
@@ -764,14 +756,8 @@ class JellyfinClient {
     }
     if (!/^https?:$/.test(home.protocol) || !home.hostname) return false;
     if (home.hostname.toLowerCase() === base.hostname.toLowerCase() && home.port === base.port) return false;
-    try {
-      const res = await fetchWithTimeout(this.fetch, `${raw}/System/Info/Public`, { headers: { Accept: 'application/json' } }, 3000);
-      if (!res.ok) return false;
-      const answer = await res.json();
-      return answer?.Id === id;
-    } catch {
-      return false;
-    }
+    const answer = await Http.fetchText(this.fetch, `${raw}/System/Info/Public`, { headers: { Accept: 'application/json' } }, 3000).catch(() => null);
+    return !!answer?.res.ok && Http.parseJson(answer.text)?.Id === id;
   }
 
   /**
@@ -872,6 +858,7 @@ const secondsToTicks = (s) => Math.round((s || 0) * TICKS_PER_SECOND);
 return {
   JellyfinClient,
   JellyfinError,
+  notSignedIn,
   TICKS_PER_SECOND,
   normalizeServerUrl,
   candidateUrls,

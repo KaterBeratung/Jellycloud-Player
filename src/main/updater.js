@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { text } = require('../shared/app-language');
 
 const MANIFEST_NAME = 'latest.json';
 const INSTALLER_RE = /^Jellycloud-Player-Setup-(\d+\.\d+\.\d+)\.exe$/;
@@ -45,7 +46,7 @@ function compareVersions(a, b) {
 
 /**
  * Macht aus der Eingabe eine Quelle.
- * @returns {{kind:'http', base:string, display:string}|{kind:'dir', dir:string, display:string}|null} null bei leerer Eingabe
+ * @returns {{kind:'http', base:string}|{kind:'dir', dir:string}|null} null bei leerer Eingabe
  * @throws {UpdateError} bei einer Eingabe, die nicht erlaubt ist
  */
 function normalizeSource(input) {
@@ -59,10 +60,10 @@ function normalizeSource(input) {
     try {
       u = new URL(s);
     } catch {
-      throw new UpdateError('Die Adresse ist ungültig');
+      throw new UpdateError(text('Die Adresse ist ungültig', 'The address is invalid'));
     }
-    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK.has(u.hostname))) throw new UpdateError('Updates werden nur über https geladen (http nur für den eigenen Rechner)');
-    if (u.username || u.password) throw new UpdateError('Die Adresse darf keine Zugangsdaten enthalten');
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && LOOPBACK.has(u.hostname))) throw new UpdateError(text('Updates werden nur über https geladen (http nur für den eigenen Rechner)', 'Updates are only downloaded over https (http only for this computer)'));
+    if (u.username || u.password) throw new UpdateError(text('Die Adresse darf keine Zugangsdaten enthalten', 'The address must not contain credentials'));
     u.hash = '';
     u.search = '';
     // Wer die Adresse von latest.json einfügt, meint den Ordner davor
@@ -76,32 +77,28 @@ function normalizeSource(input) {
         u.pathname = m[3] ? `/${m[1]}/${m[2]}/releases/download/${m[3]}/` : `/${m[1]}/${m[2]}/releases/latest/download/`;
       }
     }
-    return { kind: 'http', base: u.href, display: u.href };
+    return { kind: 'http', base: u.href };
   }
-  if (!path.isAbsolute(s)) throw new UpdateError('Bitte eine Adresse mit https:// oder den vollständigen Pfad eines Ordners angeben');
-  const dir = path.normalize(/[\\/]latest\.json$/i.test(s) ? path.dirname(s) : s);
-  return { kind: 'dir', dir, display: dir };
+  if (!path.isAbsolute(s)) throw new UpdateError(text('Bitte eine Adresse mit https:// oder den vollständigen Pfad eines Ordners angeben', 'Please enter an address with https:// or the full path of a folder'));
+  return { kind: 'dir', dir: path.normalize(/[\\/]latest\.json$/i.test(s) ? path.dirname(s) : s) };
 }
 
-/** Die Quelle als Text für die Einstellungen (leer, wenn keine). */
-const cleanSource = (input) => normalizeSource(input)?.display ?? '';
-
 /** Prüft latest.json streng; unbekannte Felder werden verworfen. */
-function parseManifest(text) {
+function parseManifest(json) {
   let raw;
   try {
-    raw = JSON.parse(String(text).replace(/^﻿/, ''));
+    raw = JSON.parse(String(json).replace(/^﻿/, ''));
   } catch {
-    throw new UpdateError('latest.json ist kein gültiges JSON');
+    throw new UpdateError(text('latest.json ist kein gültiges JSON', 'latest.json is not valid JSON'));
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UpdateError('latest.json hat ein unerwartetes Format');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UpdateError(text('latest.json hat ein unerwartetes Format', 'latest.json has an unexpected format'));
   const version = typeof raw.version === 'string' && parseVersion(raw.version) ? raw.version.trim() : null;
   const file = typeof raw.file === 'string' && INSTALLER_RE.test(raw.file) ? raw.file : null;
   const size = Number.isSafeInteger(raw.size) && raw.size > 0 && raw.size <= INSTALLER_MAX ? raw.size : null;
   const sha512 = typeof raw.sha512 === 'string' && /^[0-9a-f]{128}$/i.test(raw.sha512) ? raw.sha512.toLowerCase() : null;
   const bad = [!version && 'version', !file && 'file', !size && 'size', !sha512 && 'sha512'].filter(Boolean);
-  if (bad.length) throw new UpdateError(`latest.json ist unvollständig oder ungültig (${bad.join(', ')})`);
-  if (file !== `Jellycloud-Player-Setup-${version}.exe`) throw new UpdateError('Dateiname und Version in latest.json passen nicht zusammen');
+  if (bad.length) throw new UpdateError(text(`latest.json ist unvollständig oder ungültig (${bad.join(', ')})`, `latest.json is incomplete or invalid (${bad.join(', ')})`));
+  if (file !== `Jellycloud-Player-Setup-${version}.exe`) throw new UpdateError(text('Dateiname und Version in latest.json passen nicht zusammen', 'File name and version in latest.json do not match'));
   // eslint-disable-next-line no-control-regex
   const notes = typeof raw.notes === 'string' ? raw.notes.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, NOTES_MAX) : '';
   const date = typeof raw.date === 'string' && !Number.isNaN(Date.parse(raw.date)) ? raw.date : '';
@@ -145,12 +142,12 @@ async function verifyFile(file, m) {
 
 function describe(e) {
   if (e instanceof UpdateError) return e.message;
-  if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return 'Zeitüberschreitung: die Update-Quelle antwortet nicht';
+  if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return text('Zeitüberschreitung: die Update-Quelle antwortet nicht', 'Timed out: the update source does not answer');
   // Node meldet ECONNREFUSED & Co. in cause.code, Electrons net.fetch den Fehler als "net::ERR_..." im Text
   const code = e?.cause?.code ?? e?.code ?? /net::(ERR_\w+)/.exec(e?.message ?? '')?.[1] ?? '';
-  if (code === 'ENOENT') return 'Der Ordner oder die Datei der Update-Quelle wurde nicht gefunden';
-  if (code === 'EACCES' || code === 'EPERM') return 'Kein Zugriff auf die Update-Quelle';
-  return `Update-Quelle nicht erreichbar${code ? ` (${code})` : ''}`;
+  if (code === 'ENOENT') return text('Der Ordner oder die Datei der Update-Quelle wurde nicht gefunden', 'The folder or file of the update source was not found');
+  if (code === 'EACCES' || code === 'EPERM') return text('Kein Zugriff auf die Update-Quelle', 'No access to the update source');
+  return text('Update-Quelle nicht erreichbar', 'Update source not reachable') + (code ? ` (${code})` : '');
 }
 
 class Updater extends EventEmitter {
@@ -190,6 +187,8 @@ class Updater extends EventEmitter {
     this._abort = null;
     this._cancelled = false;
     this._timer = null;
+    this._run = null; // die laufende Reihe von Prüfungen (schedule)
+    this.failed = false; // die letzte Prüfung kam nicht bis zur Antwort
     /** @type {{status:string, current:string, supported:boolean, checkedAt:number, version?:string, notes?:string, size?:number, date?:string, received?:number, error?:string}} */
     this.state = { status: 'idle', current: currentVersion, supported: packaged, checkedAt: 0 };
   }
@@ -207,8 +206,8 @@ class Updater extends EventEmitter {
   // ---------- Prüfen ----------
 
   /**
-   * Fragt die Quelle nach einer neueren Version. Automatische Prüfungen (manual=false) bleiben stumm, wenn keine Quelle eingestellt ist
-   * und lassen ein bereits heruntergeladenes Update in Ruhe.
+   * Fragt die Quelle nach einer neueren Version. Automatische Prüfungen (manual=false) bleiben stumm, wenn daraus nichts wird (keine Quelle, kein Netz): ein
+   * schon gefundenes Update bleibt stehen, und schedule() versucht es bald wieder. Ein heruntergeladenes Update lassen sie in Ruhe.
    */
   check({ manual = false } = {}) {
     if (this._downloadRun || this.state.status === 'installing') return Promise.resolve(this.state);
@@ -221,6 +220,7 @@ class Updater extends EventEmitter {
   }
 
   async _check(manual) {
+    this.failed = false;
     let src;
     try {
       src = normalizeSource(this.getSource());
@@ -229,17 +229,17 @@ class Updater extends EventEmitter {
       return this.state;
     }
     if (!src) {
-      if (manual) this._publish({ status: 'error', error: 'Es ist noch keine Update-Quelle eingestellt', noSource: true });
+      if (manual) this._publish({ status: 'error', error: text('Es ist noch keine Update-Quelle eingestellt', 'No update source is set yet'), noSource: true });
       return this.state;
     }
-    this._publish({ status: 'checking' });
+    if (manual) this._publish({ status: 'checking' });
     try {
       const { chunks } = await this._open(src, MANIFEST_NAME, AbortSignal.timeout(MANIFEST_TIMEOUT_MS));
       let total = 0;
       const parts = [];
       for await (const c of chunks) {
         total += c.length;
-        if (total > MANIFEST_MAX) throw new UpdateError('latest.json ist zu groß (das ist keine Manifest-Datei, vermutlich eine falsche Adresse)');
+        if (total > MANIFEST_MAX) throw new UpdateError(text('latest.json ist zu groß (das ist keine Manifest-Datei, vermutlich eine falsche Adresse)', 'latest.json is too large (this is not a manifest, probably a wrong address)'));
         parts.push(Buffer.from(c));
       }
       const manifest = parseManifest(Buffer.concat(parts).toString('utf8'));
@@ -252,7 +252,8 @@ class Updater extends EventEmitter {
         this._publish({ status: 'none' });
       }
     } catch (e) {
-      this._publish({ status: 'error', error: describe(e) });
+      this.failed = true;
+      if (manual) this._publish({ status: 'error', error: describe(e) });
     }
     return this.state;
   }
@@ -261,11 +262,17 @@ class Updater extends EventEmitter {
   async _open(src, name, signal) {
     if (src.kind === 'http') {
       const res = await this.fetch(src.base + encodeURIComponent(name), { signal, cache: 'no-store' });
-      if (!res.ok) throw new UpdateError(name === MANIFEST_NAME && res.status === 404 ? 'In der Update-Quelle liegt keine latest.json (Fehler 404)' : `Die Update-Quelle antwortet mit Fehler ${res.status}`);
+      if (!res.ok) throw new UpdateError(name === MANIFEST_NAME && res.status === 404 ? text('In der Update-Quelle liegt keine latest.json (Fehler 404)', 'There is no latest.json in the update source (error 404)') : text(`Die Update-Quelle antwortet mit Fehler ${res.status}`, `The update source answers with error ${res.status}`));
       // Eine Webseite statt der Datei (falsche Adresse, Anmeldeseite, Sperrseite): das ist nie eine latest.json oder ein Installer
       if (/text\/html/i.test(res.headers.get('content-type') ?? '')) {
         await res.body?.cancel?.().catch(() => {});
-        throw new UpdateError(`Die Adresse liefert eine Webseite statt ${name === MANIFEST_NAME ? 'der Datei latest.json' : 'des Installers'}. Gemeint ist die Adresse des Ordners mit den Dateien (bei GitHub: …/releases/latest/download/).`);
+        const manifest = name === MANIFEST_NAME;
+        throw new UpdateError(
+          text(
+            `Die Adresse liefert eine Webseite statt ${manifest ? 'der Datei latest.json' : 'des Installers'}. Gemeint ist die Adresse des Ordners mit den Dateien (bei GitHub: …/releases/latest/download/).`,
+            `The address returns a web page instead of ${manifest ? 'the file latest.json' : 'the installer'}. Use the address of the folder with the files (on GitHub: …/releases/latest/download/).`
+          )
+        );
       }
       return { total: Number(res.headers.get('content-length')) || 0, chunks: iterate(res.body) };
     }
@@ -274,7 +281,7 @@ class Updater extends EventEmitter {
     try {
       st = await fs.promises.stat(file);
     } catch (e) {
-      if (e?.code === 'ENOENT') throw new UpdateError(name === MANIFEST_NAME ? 'Im Ordner der Update-Quelle liegt keine latest.json' : `Im Ordner der Update-Quelle fehlt ${name}`);
+      if (e?.code === 'ENOENT') throw new UpdateError(name === MANIFEST_NAME ? text('Im Ordner der Update-Quelle liegt keine latest.json', 'There is no latest.json in the folder of the update source') : text(`Im Ordner der Update-Quelle fehlt ${name}`, `${name} is missing in the folder of the update source`));
       throw e;
     }
     return { total: st.size, chunks: fs.createReadStream(file, { highWaterMark: 1 << 20 }) };
@@ -285,7 +292,7 @@ class Updater extends EventEmitter {
   /** Lädt den Installer des gefundenen Updates und prüft ihn. */
   async download() {
     if (this._downloadRun) return this._downloadRun;
-    if (!this._target || !['available', 'error'].includes(this.state.status)) throw new UpdateError('Es gibt kein Update zum Herunterladen');
+    if (!this._target || !['available', 'error'].includes(this.state.status)) throw new UpdateError(text('Es gibt kein Update zum Herunterladen', 'There is no update to download'));
     this._downloadRun = this._download().finally(() => {
       this._downloadRun = null;
     });
@@ -333,7 +340,7 @@ class Updater extends EventEmitter {
         if (ac.signal.aborted) throw Object.assign(new Error('abgebrochen'), { name: 'AbortError' });
         bump();
         received += chunk.length;
-        if (received > m.size) throw new UpdateError('Die Datei ist größer als in latest.json angegeben');
+        if (received > m.size) throw new UpdateError(text('Die Datei ist größer als in latest.json angegeben', 'The file is larger than stated in latest.json'));
         hash.update(chunk);
         await fh.write(chunk);
         const now = Date.now();
@@ -344,8 +351,8 @@ class Updater extends EventEmitter {
       }
       await fh.close();
       fh = null;
-      if (received !== m.size) throw new UpdateError('Der Download ist unvollständig');
-      if (hash.digest('hex') !== m.sha512) throw new UpdateError('Die Prüfsumme des Downloads stimmt nicht, die Datei wurde verworfen');
+      if (received !== m.size) throw new UpdateError(text('Der Download ist unvollständig', 'The download is incomplete'));
+      if (hash.digest('hex') !== m.sha512) throw new UpdateError(text('Die Prüfsumme des Downloads stimmt nicht, die Datei wurde verworfen', 'The checksum of the download does not match, the file was discarded'));
       await fs.promises.rename(part, final);
       this._publish(this._found({ status: 'ready' }));
     } catch (e) {
@@ -353,7 +360,7 @@ class Updater extends EventEmitter {
       fh = null;
       await fs.promises.rm(part, { force: true }).catch(() => {});
       if (this._cancelled) this._publish(this._found({ status: 'available' }));
-      else this._publish(this._found({ status: 'error', error: e?.name === 'AbortError' ? 'Zeitüberschreitung: die Update-Quelle sendet nichts mehr' : describe(e) }));
+      else this._publish(this._found({ status: 'error', error: e?.name === 'AbortError' ? text('Zeitüberschreitung: die Update-Quelle sendet nichts mehr', 'Timed out: the update source stopped sending') : describe(e) }));
     } finally {
       clearTimeout(idle);
       this._abort = null;
@@ -366,16 +373,16 @@ class Updater extends EventEmitter {
 
   /** Startet den heruntergeladenen Installer im Hintergrund und beendet die App; der Installer startet die neue Version. */
   async install() {
-    if (this.state.status !== 'ready' || !this._target) throw new UpdateError('Es liegt kein heruntergeladenes Update bereit');
-    if (!this.packaged) throw new UpdateError('Installieren geht nur in der installierten App');
-    if (!this.canInstall()) throw new UpdateError('Die Installation ist erst nach der Wiedergabe möglich');
+    if (this.state.status !== 'ready' || !this._target) throw new UpdateError(text('Es liegt kein heruntergeladenes Update bereit', 'There is no downloaded update'));
+    if (!this.packaged) throw new UpdateError(text('Installieren geht nur in der installierten App', 'Updates can only be installed in the installed app'));
+    if (!this.canInstall()) throw new UpdateError(text('Die Installation ist erst nach der Wiedergabe möglich', 'The update can be installed after playback'));
     const m = this._target.manifest;
     const file = path.join(this.dir, m.file);
     // Noch einmal prüfen: zwischen Download und Klick kann die Datei verändert worden sein
     if (!(await verifyFile(file, m))) {
       await fs.promises.rm(file, { force: true }).catch(() => {});
-      this._publish(this._found({ status: 'error', error: 'Die heruntergeladene Datei ist beschädigt, bitte erneut herunterladen' }));
-      throw new UpdateError('Die heruntergeladene Datei ist beschädigt, bitte erneut herunterladen');
+      this._publish(this._found({ status: 'error', error: text('Die heruntergeladene Datei ist beschädigt, bitte erneut herunterladen', 'The downloaded file is damaged, please download it again') }));
+      throw new UpdateError(this.state.error);
     }
     this._publish(this._found({ status: 'installing' }));
     let failed = null;
@@ -390,7 +397,7 @@ class Updater extends EventEmitter {
     }
     await new Promise((r) => setTimeout(r, this.installDelayMs));
     if (failed) {
-      this._publish(this._found({ status: 'error', error: `Der Installer konnte nicht gestartet werden (${failed.code ?? failed.message})` }));
+      this._publish(this._found({ status: 'error', error: text('Der Installer konnte nicht gestartet werden', 'The installer could not be started') + ` (${failed.code ?? failed.message})` }));
       throw new UpdateError(this.state.error);
     }
     this.quit();
@@ -423,24 +430,20 @@ class Updater extends EventEmitter {
     }
   }
 
-  /** Eine andere Quelle wurde eingestellt: bisherige Ergebnisse gelten nicht mehr. */
-  sourceChanged() {
-    if (this._downloadRun || this.state.status === 'installing') return;
-    this._target = null;
-    this.checkedAt = 0;
-    this._publish({ status: 'idle' });
-  }
-
   /**
-   * Prüft kurz nach dem Start und danach in festen Abständen, solange enabled() wahr ist.
-   * @param {{enabled:() => boolean, firstMs?:number, everyMs?:number}} o
+   * Prüft kurz nach dem Start und danach in festen Abständen, solange enabled() wahr ist. Misslingt eine Prüfung (nach dem Einschalten oder Aufwachen fehlt das
+   * Netz oft noch), folgt die nächste schon nach retryMs.
+   * @param {{enabled:() => boolean, firstMs?:number, everyMs?:number, retryMs?:number}} o
    */
-  schedule({ enabled, firstMs = 20000, everyMs = 6 * 3600 * 1000 }) {
+  schedule({ enabled, firstMs = 20000, everyMs = 6 * 3600 * 1000, retryMs = 5 * 60 * 1000 }) {
     this.stop();
+    const run = {};
+    this._run = run;
     const tick = (wait) => {
-      this._timer = setTimeout(() => {
-        if (enabled()) this.check({ manual: false }).catch(() => {});
-        tick(everyMs);
+      this._timer = setTimeout(async () => {
+        const on = enabled();
+        if (on) await this.check({ manual: false }).catch(() => {});
+        if (this._run === run) tick(on && this.failed ? retryMs : everyMs);
       }, wait);
       this._timer.unref?.();
     };
@@ -449,8 +452,8 @@ class Updater extends EventEmitter {
 
   stop() {
     clearTimeout(this._timer);
-    this._timer = null;
+    this._timer = this._run = null;
   }
 }
 
-module.exports = { Updater, UpdateError, normalizeSource, cleanSource, parseManifest, parseVersion, compareVersions, verifyFile, MANIFEST_NAME };
+module.exports = { Updater, UpdateError, normalizeSource, parseManifest, parseVersion, compareVersions, verifyFile, MANIFEST_NAME };

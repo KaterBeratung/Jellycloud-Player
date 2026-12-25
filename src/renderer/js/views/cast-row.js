@@ -1,12 +1,9 @@
 import { h } from '../dom.js';
 import { t } from '../i18n.js';
-import { mapImage, personImage } from '../api.js';
+import { personImage, tmdbImage } from '../api.js';
 import { lazyImage, initialsOf, rowBody } from '../ui.js';
 
 const Person = window.JCPerson; // Ziele, Rollen und Besetzung (src/shared/person.js)
-
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
-const tmdb = (size, file) => (typeof file === 'string' && TMDB_PATH.test(file) ? { url: mapImage(`jellycloud://tmdb/${size}${file}`), hash: null } : null);
 
 /** Rollen in der Sprache der Oberflaeche: Figur oder Aufgabe ({ key } -> seerr.crew.<key>), mit Komma. */
 export const roleText = (roles) => (roles ?? []).map((r) => (r.key ? t(`seerr.crew.${r.key}`) : r.text)).filter(Boolean).join(', ');
@@ -30,7 +27,7 @@ export function castRow(entries) {
   if (!entries?.length) return null;
   const list = h('div', { class: 'scroller people' });
   entries.forEach((e, i) => {
-    const img = e.person ? personImage(e.person) : tmdb('w185', e.profilePath);
+    const img = e.person ? personImage(e.person) : tmdbImage('w185', e.profilePath);
     const av = lazyImage(img, { cls: 'avatar' });
     // Initialen immer anlegen; sichtbar sind sie nur, wenn kein Bild da ist oder es nicht geladen werden kann (siehe .avatar .initial)
     av.append(h('span', { class: 'initial', 'aria-hidden': 'true' }, initialsOf(e.name)));

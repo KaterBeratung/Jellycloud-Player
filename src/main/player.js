@@ -3,7 +3,6 @@
 const { BaseWindow, BrowserWindow, ipcMain, powerSaveBlocker } = require('electron');
 const Format = require('../shared/format');
 const { EventEmitter } = require('node:events');
-const path = require('node:path');
 const { MpvPlayer } = require('./mpv');
 const { MpvZOrder } = require('./zorder');
 const { buildMpvArgs, findMpv, probeMpv, listAudioDevices } = require('./mpv-args');
@@ -17,9 +16,11 @@ const TranscodeRules = require('../shared/transcode-rules');
 const { resolveAudioOutput } = require('./audio-output');
 const { buildPauseInfo } = require('./pause-info');
 const { buildEpisodeList, nextEpisode } = require('./episode-list');
+const { fileTracks, serverTracks } = require('./player-tracks');
 const MovieParts = require('../shared/movie-parts');
 const SeasonChoice = require('../shared/season-choice');
 const { coverBounds } = require('./fullscreen-bounds');
+const { text } = require('../shared/app-language');
 
 class PlayerError extends Error {
   constructor(message, code = 'PLAYER_ERROR') {
@@ -45,7 +46,7 @@ const episodeOwner = (client) => (client ? `${client.baseUrl}|${client.userId}` 
 const CEILING_ORIGIN = { server: 'Grenze des Servers', choice: 'Wahl', none: 'ohne' };
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
 // Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_onEof)
-const STREAM_LOST = 'Die Verbindung zum Server ist abgerissen: der Strom endete vor dem Ende des Titels. Bitte erneut abspielen.';
+const streamLost = () => text('Die Verbindung zum Server ist abgerissen, bevor der Titel zu Ende war. Bitte erneut abspielen.', 'The connection to the server was lost before the title ended. Please play it again.');
 
 /**
  * Verwaltet Wiedergabe: mpv-Prozess, Fenster (Host + Overlay), Fortschrittsmeldungen an Jellyfin,
@@ -141,19 +142,17 @@ class PlayerController extends EventEmitter {
     if (this._mpvProbe) return this._mpvProbe;
     // mpv ist fest eingebaut: nur das mitgelieferte mpv wird verwendet.
     const exe = findMpv({ resourcesPath: this.paths.resources, appRoot: this.paths.appRoot });
-    const probe = exe ? probeMpv(exe) : { ok: false, error: 'Das mitgelieferte mpv fehlt (Installation beschädigt).' };
+    const probe = exe ? probeMpv(exe) : { ok: false, error: text('Das mitgelieferte mpv fehlt (Installation beschädigt).', 'The bundled mpv is missing (damaged installation).') };
     if (probe.ok) this._mpvProbe = probe;
     return probe;
   }
 
-  /** Audio-Ausgabegeraete laut mpv (einmal ermittelt und gemerkt). */
-  audioDevices() {
+  /** Audio-Ausgabegeraete laut mpv, jedes Mal neu gefragt: Kopfhoerer und Fernseher kommen und gehen. */
+  async audioDevices() {
     if (this.fake) return [{ id: 'auto', name: 'Automatisch' }];
-    if (!this._devices) {
-      const probe = this.detectMpv();
-      this._devices = probe.ok ? listAudioDevices(probe.exe) : [];
-    }
-    return this._devices;
+    const probe = this.detectMpv();
+    if (!probe.ok) throw new PlayerError(probe.error, 'MPV_NOT_FOUND');
+    return listAudioDevices(probe.exe);
   }
 
   // ---------- Ton-Ausgabe ----------
@@ -163,8 +162,12 @@ class PlayerController extends EventEmitter {
     return resolveAudioOutput({ player: this.getSettings().player, endpoints });
   }
 
-  /** Erkanntes Ausgabegeraet und daraus gewaehlte Kanaele, fuer Einstellungen und Detailseite (ohne interne IDs). */
-  audioOutput() {
+  /**
+   * Erkanntes Ausgabegeraet und daraus gewaehlte Kanaele, fuer Einstellungen und Detailseite (ohne interne IDs). fresh: vorher neu erkennen (Einstellungen),
+   * sonst gilt der letzte Stand, gleich nach dem App-Start der erste.
+   */
+  async audioOutput({ fresh = false } = {}) {
+    await (fresh ? this.audioProbe?.refresh() : this.audioProbe?.known());
     const d = this._decideAudio();
     const p = this.getSettings().player;
     return {
@@ -231,7 +234,7 @@ class PlayerController extends EventEmitter {
   async play(req) {
     // Wer gleich nach "Zurueck" etwas Neues startet, wartet kurz auf das Ende des Schliessens (mpv beenden), statt abgewiesen zu werden.
     if (this._stopPromise) await this._stopPromise;
-    if (this.busy) throw new PlayerError('Die Wiedergabe startet bereits', 'BUSY');
+    if (this.busy) throw new PlayerError(text('Die Wiedergabe startet bereits', 'Playback is already starting'), 'BUSY');
     this.busy = true;
     const since = Date.now();
     const sid = ++this._session;
@@ -241,7 +244,8 @@ class PlayerController extends EventEmitter {
     this._partsOf = typeof req?.partsOf === 'string' && /^[0-9a-fA-F-]{8,40}$/.test(req.partsOf) ? req.partsOf : null;
     try {
       const client = this.getClient();
-      if (!client) throw new PlayerError('Nicht angemeldet', 'NOT_LOGGED_IN');
+      if (!client) throw new PlayerError(text('Nicht angemeldet', 'Not signed in'), 'NOT_LOGGED_IN');
+      if (this.mpv) this._leaveItem(); // es laeuft schon etwas
       await this._awaitAudioProbe();
       this._ensure(sid);
       this.audio = this._decideAudio();
@@ -249,6 +253,8 @@ class PlayerController extends EventEmitter {
       prepared.catch(() => {}); // Fehler erst unten auswerten, nicht als "unbehandelt" melden
       if (!this.mpv) await this._openMpv(sid);
       this._ensure(sid);
+      // Einmal zum Start: wer das Vollbild verlaesst, bleibt auch bei der naechsten Folge im Fenster
+      if (this.getSettings().player.fullscreenOnPlay) this.mpv?.once('file-loaded', () => this.host && !this.host.isDestroyed() && this.host.setFullScreen(true));
       await this._startItem(await prepared, sid);
       return true;
     } catch (e) {
@@ -282,7 +288,7 @@ class PlayerController extends EventEmitter {
    */
   async seriesTarget(seriesId) {
     const client = this.getClient();
-    if (!client) throw new PlayerError('Nicht angemeldet', 'NOT_LOGGED_IN');
+    if (!client) throw new PlayerError(text('Nicht angemeldet', 'Not signed in'), 'NOT_LOGGED_IN');
     const { episode, resume } = await SeasonChoice.seriesTarget(client, seriesId, { full: true });
     this._primed = episode?.MediaSources?.length ? { item: episode, client, at: Date.now() } : null;
     return { episode: episode ? { Id: episode.Id } : null, resume };
@@ -362,7 +368,7 @@ class PlayerController extends EventEmitter {
   async _openMpv(sid) {
     const settings = this.getSettings();
     const probe = this.detectMpv();
-    if (!probe.ok) throw new PlayerError('Das in die App eingebaute mpv fehlt. Bitte Jellycloud Player neu installieren.', 'MPV_NOT_FOUND');
+    if (!probe.ok) throw new PlayerError(text('Das in die App eingebaute mpv fehlt. Bitte Jellycloud Player neu installieren.', 'The built-in mpv is missing. Please reinstall Jellycloud Player.'), 'MPV_NOT_FOUND');
     await this._createWindows();
     this._ensure(sid);
     const buf = this.host.getNativeWindowHandle();
@@ -388,18 +394,17 @@ class PlayerController extends EventEmitter {
     mpv.on('end-file', live((e) => this._onEndFile(e)));
     mpv.on('log-message', live((m) => this.log.note('mpv', `${m.level ?? ''} [${m.prefix ?? ''}] ${String(m.text ?? '').trim()}`)));
     mpv.on('exit', (e) => {
-      if (this.mpv === mpv && !this.stopping) {
-        this.log.note('ende', { grund: 'mpv unerwartet beendet', code: e.code ?? null, stderr: String(e.stderr ?? '').trim().split(/\r?\n/).slice(-3) });
-        this.mpv = null;
-        this._push({ phase: 'error', error: `mpv wurde unerwartet beendet${e.stderr ? `: ${e.stderr.trim().split(/\r?\n/).pop()}` : ''}` });
-        if (!this.overlay) this.stop(false, 'mpv unerwartet beendet');
-      }
+      if (this.mpv !== mpv || this.stopping) return;
+      const lines = String(e.stderr ?? '').trim().split(/\r?\n/);
+      this.log.note('ende', { grund: 'mpv unerwartet beendet', code: e.code ?? null, stderr: lines.slice(-3) });
+      this.mpv = null;
+      this._fail(text('mpv wurde unerwartet beendet', 'mpv quit unexpectedly') + (lines.at(-1) ? `: ${lines.at(-1)}` : ''));
+      if (!this.overlay) this.stop(false, 'mpv unerwartet beendet');
     });
     await mpv.start();
     this._ensure(sid);
     // mpv-Fenster ueber Chromiums Hilfsfenster halten (sonst bleibt das Video schwarz); der Simulator hat kein Fenster.
     if (!this.fake && process.platform === 'win32') this.zorder = new MpvZOrder(wid).start();
-    if (settings.player.preventSleep && this._sleepId == null) this._sleepId = powerSaveBlocker.start('prevent-display-sleep');
     const vol = Number(settings.player.volume ?? 100);
     await Promise.all([mpv.setProperty('volume', vol), settings.player.muted ? mpv.setProperty('mute', true) : null]);
     this._ensure(sid);
@@ -456,7 +461,7 @@ class PlayerController extends EventEmitter {
       webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false }
     });
     overlay.setMenu(null);
-    overlay.loadFile(playerHtml);
+    overlay.loadFile(playerHtml, { query: { lang: this.getUi?.().language ?? 'de' } }); // so stimmen die Beschriftungen schon vor dem ersten Zustand
 
     const sync = () => {
       if (overlay.isDestroyed() || host.isDestroyed() || host.isMinimized()) return;
@@ -480,6 +485,7 @@ class PlayerController extends EventEmitter {
     for (const ev of ['enter-full-screen', 'leave-full-screen']) on(ev, syncSoon);
     on('enter-full-screen', () => this._push({ fullscreen: true }));
     on('leave-full-screen', () => this._push({ fullscreen: false }));
+    for (const ev of ['maximize', 'unmaximize']) on(ev, () => this._push({ maximized: host.isMaximized() }));
     on('focus', () => !overlay.isDestroyed() && overlay.focus());
     // Beim Minimieren pausieren (und beim Wiederherstellen fortsetzen), wenn eingestellt
     on('minimize', () => {
@@ -535,57 +541,91 @@ class PlayerController extends EventEmitter {
       setTimeout(done, 6000).unref?.();
     });
     overlay.webContents.on('before-input-event', (e, input) => {
-      if (input.type === 'keyDown' && input.key === 'F11') {
-        e.preventDefault();
-        host.setFullScreen(!host.isFullScreen());
-      }
+      if (input.type !== 'keyDown' || input.key !== 'F11') return;
+      e.preventDefault();
+      if (!input.isAutoRepeat) host.setFullScreen(!host.isFullScreen()); // eine gehaltene Taste schaltet nicht hin und her
     });
     this.host = host;
     this.overlay = overlay;
-    this._syncWindows = syncSoon;
-    this._push({ fullscreen: host.isFullScreen(), ownsHost: this.ownsHost });
+    this._push({ fullscreen: host.isFullScreen(), maximized: host.isMaximized() });
     this.emit('active', true);
     return shown;
   }
 
   // ---------- Laden eines Eintrags ----------
 
-  /** Folgewechsel innerhalb einer laufenden Sitzung (naechste Folge): alter Eintrag wird im Hintergrund gemeldet. */
-  async _switchItem(req, { atEnd = false } = {}) {
+  /**
+   * Etwas anderes laden, solange der Player offen ist (Folge, Teil, Spur, Qualitaet, Fassung): immer nur eines zugleich, ein zweiter Wunsch waehrend des
+   * Ladens zaehlt nicht. Scheitert es, steht der Grund im Fehlerbild.
+   * @returns {false|Promise<any>} false, wenn es nicht beginnt
+   */
+  _change(load) {
+    if (!this.cur || this.busy || this.stopping) return false;
+    this.busy = true;
     const sid = this._session;
+    return load(sid)
+      .catch((e) => {
+        if (!(e instanceof Cancelled) && this._session === sid) this._fail(e.message);
+      })
+      .finally(() => {
+        if (this._session === sid) this.busy = false;
+      });
+  }
+
+  /**
+   * Den laufenden Titel verlassen, weil gleich ein anderer kommt; der Server erfaehrt die Stelle im Hintergrund. mpv haelt sofort an, sonst liefen Bild und
+   * Ton weiter, bis der neue da ist. Nach dem Ende des Titels (atEnd) bleibt dagegen das letzte Bild stehen.
+   */
+  _leaveItem(atEnd = false) {
     this._sendStopReport(this._takeStopReport(atEnd));
+    if (!atEnd) this.mpv?.command('stop').catch(() => {});
     this._push({ phase: 'loading', error: null, position: 0, duration: 0 });
-    const prepared = await this._prepare(req);
-    this._ensure(sid);
-    await this._startItem(prepared, sid);
+  }
+
+  /** Fehlerbild: die Wiedergabe ist vorbei. Der Server erfaehrt die Stelle und beendet seine Umwandlung, mpv spielt nicht weiter. */
+  _fail(message) {
+    this._hideCountdown();
+    this._sendStopReport(this._takeStopReport());
+    this.mpv?.command('stop').catch(() => {});
+    this._push({ phase: 'error', error: message });
+  }
+
+  /** Anderer Titel in derselben Sitzung (naechste Folge, Folge aus der Liste, Teil). */
+  _switchItem(req, { atEnd = false } = {}) {
+    return this._change(async (sid) => {
+      this._leaveItem(atEnd);
+      await this._startItem(await this._prepare(req), sid);
+    });
   }
 
   /**
    * Laedt denselben Eintrag neu an der aktuellen Position, z. B. nach einem Spurwechsel im Transcode (die Spur steckt dann
    * im Strom, der Server muss neu codieren) oder als Rueckfall auf Transcode, wenn Direct Play nicht abspielbar war.
+   * Bis der neue Strom geplant ist, spielt der bisherige weiter; lehnt der Server ab (etwa: dieses Konto darf nicht umwandeln), bleibt es bei ihm, und ein
+   * Hinweis nennt den Grund. Ergebnis: ob der neue Strom laedt.
    */
-  async _reload(over = {}) {
+  _reload(over = {}) {
     const c = this.cur;
-    if (!c || this.busy || this.stopping) return;
-    this.busy = true;
-    const sid = this._session;
-    try {
+    return this._change(async (sid) => {
       const pos = Math.max(0, this.state.position ?? c.startSec ?? 0);
-      const req = { itemId: c.item.Id, mediaSourceId: c.res.mediaSourceId, startTicks: secondsToTicks(pos), resume: false, ...over };
+      const req = { itemId: c.item.Id, mediaSourceId: c.res.mediaSourceId, startTicks: secondsToTicks(pos), resume: false, forceTranscode: c.forced, ...over };
       // Die Spuren bleiben, ausser der Aufruf nennt sie ausdruecklich (auch als undefined: eine andere Fassung hat eigene Spuren)
       if (!('audioIndex' in over) && c.audioIdx != null) req.audioIndex = c.audioIdx;
       if (!('subtitleIndex' in over) && c.subIdx != null) req.subtitleIndex = c.subIdx;
       this._push({ phase: 'loading', error: null });
-      const prepared = await this._prepare(req, { noRewind: true });
+      let prepared;
+      try {
+        prepared = await this._prepare(req, { noRewind: true });
+      } catch (e) {
+        if (!c.started || c.broken || this.cur !== c) throw e;
+        this._push({ phase: 'playing', notice: { kind: 'unchanged', detail: e.message, at: Date.now() } });
+        return false;
+      }
       this._ensure(sid);
-      this._sendStopReport(this._takeStopReport(false));
+      this._sendStopReport(this._takeStopReport());
       await this._startItem(prepared, sid);
-    } catch (e) {
-      if (e instanceof Cancelled || this._session !== sid) return;
-      this._push({ phase: 'error', error: e.message });
-    } finally {
-      if (this._session === sid) this.busy = false;
-    }
+      return true;
+    });
   }
 
   async _startItem(prepared, sid) {
@@ -598,16 +638,15 @@ class PlayerController extends EventEmitter {
     const streams = res.source.MediaStreams ?? [];
     // Spuren: ausdruecklich gewaehlte zuerst, sonst nach den Sprach-Einstellungen (gleiche Logik wie die Detailseite), sonst Server-Vorgabe.
     const picked = pickStreams(res.source, ps, this.getUi?.().language?.slice(0, 2), this.audio?.outChannels);
-    // Bei einem Transcode zaehlt, was beim Server angefragt wurde: nur diese Tonspur steckt im Strom.
-    const audioIdx = prepared.reqAudio ?? (res.isTranscode ? prepared.audioIndex : picked.audioIndex) ?? res.defaultAudioIndex;
-    const subIdx = prepared.reqSub ?? (res.isTranscode ? prepared.subtitleIndex : picked.subtitleIndex) ?? res.defaultSubtitleIndex;
+    // Baut der Server den Strom (HLS, auch beim Direct Stream mit kopiertem Bild), zaehlt, was angefragt wurde: nur diese Tonspur steckt darin.
+    const audioIdx = prepared.reqAudio ?? (res.isHls ? prepared.audioIndex : picked.audioIndex) ?? res.defaultAudioIndex;
+    const subIdx = prepared.reqSub ?? (res.isHls ? prepared.subtitleIndex : picked.subtitleIndex) ?? res.defaultSubtitleIndex;
     const subStream = streams.find((s) => s.Type === 'Subtitle' && s.Index === subIdx);
-    const useIds = !res.isTranscode;
+    const useIds = !res.isHls;
     const aid = useIds ? mpvTrackId(streams, 'Audio', audioIdx) : null;
     const sid2 = useIds && subStream && !subStream.IsExternal ? mpvTrackId(streams, 'Subtitle', subIdx) : null;
-    // Direct Play: nur Dateien neben dem Video kommen per URL. Transcode: der Server liefert den gewaehlten Textuntertitel als eigene Datei.
-    const externalSelect = useIds ? (subStream?.IsExternal ? subIdx : null) : subStream?.DeliveryMethod === 'External' ? subIdx : null;
-    const externalSubs = res.isTranscode ? res.externalSubtitles.filter((s) => s.index === subIdx) : res.externalSubtitles;
+    // Direct Play: nur Dateien neben dem Video kommen per URL. Im Strom des Servers: er liefert den gewaehlten Textuntertitel als eigene Datei.
+    const externalSubs = useIds ? res.externalSubtitles : res.externalSubtitles.filter((s) => s.index === subIdx);
 
     // Grenze des Servers (nur ueber das Internet): sie gilt vor jeder Wahl, die App fragt nie mehr an (Plan P21). Steht in der Technik-Info und begrenzt
     // das Qualitaetsmenue; eine hoehere Wahl gilt fuer diese Wiedergabe als "Automatisch" (_qualityState). Beim Abspielen wird nichts eingeblendet.
@@ -635,13 +674,13 @@ class PlayerController extends EventEmitter {
       media,
       startSec,
       since: prepared.since,
-      selectExternal: externalSelect,
       segments: [],
       next: null,
       lastSent: 0,
       ended: false,
       started: false,
-      retried: !!prepared.forced,
+      forced: prepared.forced, // Umwandlung erzwungen, weil sich die Datei nicht direkt abspielen liess: bleibt beim Neuladen so
+      broken: false, // der Strom ist tot (Fehler von mpv, abgerissen)
       audioIdx,
       subIdx,
       audioChannels: prepared.audioChannels, // Kanalgrenze der Anfrage (fuer die Tags, wenn der Server selbst keine nennt)
@@ -703,14 +742,12 @@ class PlayerController extends EventEmitter {
       parts: this._partsState(item), // bekannte Teile gleich (Wechsel zwischen ihnen), sonst kommen sie mit _loadParts
       trickplay: this._trickplayFor(item, res.mediaSourceId),
       jfChapters: (item.Chapters ?? []).map((c) => ({ title: c.Name, time: ticksToSeconds(c.StartPositionTicks) })),
-      posterTag: item.ImageTags?.Primary ?? null,
       position: startSec,
       serverLimit, // nur zum Nachsehen (Technik-Info): beim Abspielen wird nichts eingeblendet
       // Qualitaetswahl im Player (src/shared/bitrate.js qualityChoices): Wahl (0 = Automatisch), ob Transcoding erlaubt ist, die Stufen bis zur Grenze
       // des Servers ("Automatisch" nennt sie)
       quality: this._qualityState(plan),
-      // Im Transcode kennt mpv nur die eine Spur im Strom; die Liste kommt dann vom Server (Wechsel = neu laden).
-      ...(res.isTranscode ? { tracks: this._transcodeTracks(this.cur) } : {})
+      ...(res.isHls ? { tracks: this._buildTracks() } : {})
     });
     this._pushTags();
 
@@ -848,19 +885,10 @@ class PlayerController extends EventEmitter {
     const c = this.cur;
     const list = this.parts?.list ?? [];
     if (!c || this.busy || this.stopping || id === c.item.Id || !list.some((p) => p.Id === id)) return false;
-    this._hideCountdown();
     // Der eben zu Ende gespielte Teil steht in der Liste "Teile" gleich als gesehen da (der Server bestaetigt es erst mit der Meldung)
     if (atEnd) this.parts.list = list.map((p) => (p.Id === c.item.Id ? { ...p, UserData: { ...(p.UserData ?? {}), Played: true, PlaybackPositionTicks: 0 } } : p));
-    this.busy = true;
-    const sid = this._session;
     this.log.note('teil', { naechster: list.findIndex((p) => p.Id === id) + 1, amEnde: atEnd });
-    this._switchItem({ itemId: id, resume: false, startTicks: 0 }, { atEnd })
-      .catch((e) => {
-        if (!(e instanceof Cancelled) && this._session === sid) this._push({ phase: 'error', error: e.message });
-      })
-      .finally(() => {
-        if (this._session === sid) this.busy = false;
-      });
+    this._switchItem({ itemId: id, resume: false, startTicks: 0 }, { atEnd });
     return true;
   }
 
@@ -876,22 +904,19 @@ class PlayerController extends EventEmitter {
 
   // ---------- mpv-Ereignisse ----------
 
-  async _onFileLoaded() {
+  _onFileLoaded() {
     const c = this.cur;
     if (!c) return;
     c.started = true;
-    const nachMs = Date.now() - c.since;
-    await this.mpv?.attachExternalSubs(c.selectExternal).catch(() => {});
-    if (this.cur !== c) return;
+    for (const name of ['duration', 'time-pos']) this._onProperty(name, this.mpv.prop(name)); // was mpv schon vorher gemeldet hat, zaehlt erst jetzt
     this._push({ phase: 'playing' });
-    this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(c.startSec), nachMs });
-    if (this.getSettings().player.fullscreenOnPlay && this.host && !this.host.isDestroyed() && !this.host.isFullScreen()) this.host.setFullScreen(true);
-    const client = this.getClient();
-    client.reportStart(this._payload({ PositionTicks: secondsToTicks(c.startSec) }));
+    this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(c.startSec), nachMs: Date.now() - c.since });
+    this.getClient()?.reportStart(this._payload({ PositionTicks: secondsToTicks(c.startSec) }));
     clearInterval(this.reportTimer);
     this.reportTimer = setInterval(() => this._report('TimeUpdate'), 10000);
     this._watchAudio(c);
     this._attachArtwork(c);
+    this.mpv.attachExternalSubs(() => (this.cur === c ? c.subIdx : null)); // nebenher: einen Untertitel bereitzustellen dauert beim Server womoeglich laenger als das Bild
   }
 
   /** mpv zeigt das erste Bild dieses Ladens ("playback-restart" kommt danach auch nach jedem Sprung): wie lange der Start gedauert hat, fuer das Protokoll. */
@@ -909,29 +934,32 @@ class PlayerController extends EventEmitter {
   async _attachArtwork(c) {
     const file = await this.nowPlayingArt?.forItem(c.item).catch(() => null);
     if (!file || this.cur !== c || !this.mpv) return;
-    await this.mpv.command('video-add', file, 'auto', 'Jellycloud', '', 'yes').catch(() => {});
+    await this.mpv.commandAsync('video-add', file, 'auto', 'Jellycloud', '', 'yes').catch(() => {});
   }
 
   _onEndFile({ reason, error }) {
     this.log.note('end-file', { grund: reason ?? null, fehler: error ?? null, stelle: Number(this.state.position) || 0 });
-    if (reason !== 'error') return;
     const c = this.cur;
-    const ps = this.getSettings().player;
-    // Direct Play ging nicht (Format, Netz, Server): einmal automatisch auf Transcode ausweichen, solange das erlaubt ist.
-    if (c && !c.res.isTranscode && !c.retried && ps.allowTranscode !== false && !this.busy && !this.stopping) {
-      c.retried = true;
-      this._push({ notice: { kind: 'transcodeFallback', at: Date.now() } });
-      this._reload({ forceTranscode: true });
-      return;
-    }
-    this._push({ phase: 'error', error: `Datei konnte nicht geöffnet werden${error ? ` (${error})` : ''}` });
+    if (reason !== 'error' || !c) return;
+    c.broken = true;
+    // Erst im naechsten Umlauf: kommt der Fehler zusammen mit der Antwort auf "loadfile", gilt das Laden sonst noch als im Gang (busy)
+    setImmediate(() => {
+      if (this.cur !== c || this.busy || this.stopping) return;
+      // Direct Play ging nicht (Format, Netz, Server): einmal automatisch auf Transcode ausweichen, solange das erlaubt ist.
+      if (!c.res.isTranscode && !c.forced && this.getSettings().player.allowTranscode !== false) {
+        c.forced = true;
+        this._push({ notice: { kind: 'transcodeFallback', at: Date.now() } });
+        this._reload();
+      } else this._fail(text('Die Datei lässt sich nicht öffnen', 'The file could not be opened') + (error ? ` (${error})` : ''));
+    });
   }
 
   _onProperty(name, value) {
     const s = this.state;
     switch (name) {
       case 'time-pos':
-        if (typeof value === 'number') {
+        // Gilt erst, wenn der Titel geladen ist: beim Wechsel meldet mpv sonst noch die Stelle des vorigen
+        if (typeof value === 'number' && this.cur?.started) {
           s.position = value;
           // mpv meldet die Zeit bei jedem Bild. Weitergegeben wird sie nur etwa zweimal pro Sekunde (oder sofort bei einem Sprung).
           const now = Date.now();
@@ -942,18 +970,17 @@ class PlayerController extends EventEmitter {
             this._pushedPos = { at: now, value };
             this._push({ position: value });
             this._tick(value);
-            if (jumped && !s.paused && this.cur?.started) this.emit('nowplaying'); // Sprung (oder Stocken): der Fortschritt in Discord muss nachziehen
+            if (jumped && !s.paused) this.emit('nowplaying'); // Sprung (oder Stocken): der Fortschritt in Discord muss nachziehen
           }
         }
         break;
       case 'duration':
-        if (typeof value === 'number') this._push({ duration: value });
+        if (typeof value === 'number' && this.cur?.started) this._push({ duration: value });
         break;
       case 'pause':
         this._push({ paused: !!value });
         if (this.cur?.started) this._report(value ? 'Pause' : 'Unpause');
-        // Wer im Abspann anhaelt, will nicht gleich in der naechsten Folge landen (am Ende haelt mpv selbst an: das zaehlt nicht)
-        if (value && this.cur?.started && !this.cur.ended) this._applyCountdown(this.skip.paused());
+        if (value && this.cur?.started) this._applyCountdown(this.skip.paused());
         break;
       case 'volume':
         this._push({ volume: value });
@@ -1057,46 +1084,21 @@ class PlayerController extends EventEmitter {
     };
   }
 
+  /** Spuren fuer das Menue: im Strom des Servers kennt mpv nur die eine, dann gilt die Liste des Servers (Wechsel = neu laden). */
   _buildTracks(list) {
     const c = this.cur;
-    if (c?.res.isTranscode) return this._transcodeTracks(c);
-    const audioJ = (c?.streams ?? []).filter((s) => s.Type === 'Audio' && !s.IsExternal).sort((a, b) => a.Index - b.Index);
-    const subJ = (c?.streams ?? []).filter((s) => s.Type === 'Subtitle' && !s.IsExternal).sort((a, b) => a.Index - b.Index);
-    let ai = 0;
-    let si = 0;
-    const audio = [];
-    const sub = [];
-    for (const t of list) {
-      if (t.type === 'audio') {
-        const j = c ? audioJ[ai] : null;
-        ai++;
-        audio.push({ id: t.id, label: j?.DisplayTitle || t.title || t.lang || `Spur ${t.id}`, lang: t.lang || j?.Language || '', codec: t.codec, channels: t['demux-channel-count'] ?? j?.Channels, selected: !!t.selected, default: !!t.default });
-      } else if (t.type === 'sub') {
-        const j = !t.external && c ? subJ[si] : null;
-        if (!t.external) si++;
-        sub.push({ id: t.id, label: j?.DisplayTitle || t.title || t.lang || `Untertitel ${t.id}`, lang: t.lang || j?.Language || '', codec: t.codec, forced: !!(t.forced || j?.IsForced), external: !!t.external, selected: !!t.selected, default: !!t.default });
-      }
-    }
-    return { audio, sub };
+    return c?.res.isHls ? serverTracks(c.streams, c.audioIdx, c.subIdx) : fileTracks(list, c?.streams ?? [], (t) => this._externalIndex(t));
   }
 
-  /** Spurliste im Transcode: alle Spuren des Eintrags laut Server. Die ID ist der Jellyfin-Stream-Index. */
-  _transcodeTracks(c) {
-    const streams = c?.streams ?? [];
-    const mk = (s, fallback) => ({
-      id: s.Index,
-      label: s.DisplayTitle || s.Title || s.Language || `${fallback} ${s.Index}`,
-      lang: s.Language || '',
-      codec: s.Codec,
-      channels: s.Channels,
-      forced: !!s.IsForced,
-      external: !!s.IsExternal,
-      default: !!s.IsDefault
-    });
-    return {
-      audio: streams.filter((s) => s.Type === 'Audio').map((s) => ({ ...mk(s, 'Spur'), selected: s.Index === c.audioIdx })),
-      sub: streams.filter((s) => s.Type === 'Subtitle').map((s) => ({ ...mk(s, 'Untertitel'), selected: s.Index === c.subIdx }))
-    };
+  /** Index beim Server zu einem angehaengten Untertitel: mpv nennt die Adresse, von der er kam. */
+  _externalIndex(track) {
+    return this.cur?.res.externalSubtitles.find((s) => s.url === track['external-filename'])?.index ?? -1;
+  }
+
+  /** Index beim Server zur Untertitelspur von mpv; -1 = keiner. */
+  _subtitleIndex(id) {
+    const track = this.mpv?.prop('track-list')?.find((t) => t.type === 'sub' && t.id === id);
+    return track?.external ? this._externalIndex(track) : streamIndexFromMpvId(this.cur?.streams, 'Subtitle', id);
   }
 
   /** Was die Regeln fuer Ueberspringen und Countdown ueber die laufende Wiedergabe wissen muessen. */
@@ -1245,16 +1247,7 @@ class PlayerController extends EventEmitter {
   _playNext() {
     const c = this.cur;
     this._hideCountdown();
-    if (!c?.next || this.busy) return;
-    this.busy = true;
-    const sid = this._session;
-    this._switchItem({ itemId: c.next.Id, resume: false }, { atEnd: c.ended })
-      .catch((e) => {
-        if (!(e instanceof Cancelled) && this._session === sid) this._push({ phase: 'error', error: e.message });
-      })
-      .finally(() => {
-        if (this._session === sid) this.busy = false;
-      });
+    if (c?.next) this._switchItem({ itemId: c.next.Id, resume: false }, { atEnd: c.ended });
   }
 
   _persistVolume(now = false) {
@@ -1280,9 +1273,11 @@ class PlayerController extends EventEmitter {
     // kurz hintereinander; erst wer danach wieder zwei Minuten laeuft, hat neue Versuche. Danach eine Meldung statt "am Ende beendet" (sonst gaelte der Titel
     // als gesehen).
     if (PlayerRules.streamInterrupted({ position: pos, runtimeSec, streamDuration: Number(this.state.duration) || 0, fromServerStream: !!c.res.isHls })) {
+      c.broken = true;
+      if (this.busy) return; // ein neuer Strom laedt schon (Spur, Qualitaet)
       const r = this._streamRetry;
       if (r.itemId !== c.item.Id || pos - r.at > 120) Object.assign(r, { itemId: c.item.Id, n: 0 });
-      if (r.n < PlayerRules.STREAM_RETRIES && !this.busy) {
+      if (r.n < PlayerRules.STREAM_RETRIES) {
         r.n += 1;
         r.at = pos;
         this.log.note('neu-laden', { stelle: pos, versuch: r.n });
@@ -1291,7 +1286,7 @@ class PlayerController extends EventEmitter {
         return;
       }
       this.log.note('aufgegeben', { stelle: pos, versuche: r.n });
-      this._push({ phase: 'error', error: STREAM_LOST });
+      this._fail(streamLost());
       return;
     }
     c.ended = true;
@@ -1402,11 +1397,12 @@ class PlayerController extends EventEmitter {
     this.lastStopped = { itemId: c.item.Id, seriesId: c.item.SeriesId ?? null, positionTicks: ticks };
     this.cur = null;
     const client = this.getClient();
-    if (!c.started || !client) return null;
+    if (!client) return null;
     return {
       client,
-      payload: { ItemId: c.item.Id, MediaSourceId: c.res.mediaSourceId, PlaySessionId: c.res.playSessionId, PositionTicks: ticks },
-      // Ende der Umsetzung bei jedem Strom, den der Server baut (Transcode und Direct Stream ueber HLS), nur die eigene (Plan P20, X6)
+      payload: c.started ? { ItemId: c.item.Id, MediaSourceId: c.res.mediaSourceId, PlaySessionId: c.res.playSessionId, PositionTicks: ticks } : null,
+      // Ende der Umsetzung bei jedem Strom, den der Server baut (Transcode und Direct Stream ueber HLS), nur die eigene (Plan P20, X6). Auch wenn der Titel
+      // noch lud: der Umwandler laeuft ab der ersten Anfrage
       encoding: c.res.isHls ? c.res.playSessionId : null
     };
   }
@@ -1414,7 +1410,7 @@ class PlayerController extends EventEmitter {
   _sendStopReport(snap) {
     if (!snap) return Promise.resolve();
     const p = (async () => {
-      await snap.client.reportStopped(snap.payload);
+      if (snap.payload) await snap.client.reportStopped(snap.payload);
       if (snap.encoding) await snap.client.stopEncoding(snap.encoding);
     })()
       .catch(() => {})
@@ -1457,7 +1453,7 @@ class PlayerController extends EventEmitter {
     }
     const num = (v, lo, hi, d = 0) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
     const fail = () => {};
-    const transcode = !!this.cur?.res.isTranscode;
+    const built = !!this.cur?.res.isHls; // der Server baut den Strom: eine Spur steckt darin, und jeder Sprung kostet ihn einen Neustart
     switch (cmd.type) {
       case 'pause':
         m.setProperty('pause', typeof cmd.value === 'boolean' ? cmd.value : !this.state.paused).catch(fail);
@@ -1467,8 +1463,8 @@ class PlayerController extends EventEmitter {
           clearTimeout(this._seekTimer);
           this._seekAcc = 0;
           m.seek(num(cmd.to, 0, 1e7)).catch(fail);
-        } else if (transcode) {
-          // Jeder Sprung startet beim Server eine neue Codierung: schnelle Tastendruecke zu einem Sprung zusammenfassen.
+        } else if (built) {
+          // Schnelle Tastendruecke zu einem Sprung zusammenfassen
           this._seekAcc = (this._seekAcc ?? 0) + num(cmd.by, -36000, 36000);
           clearTimeout(this._seekTimer);
           this._seekTimer = setTimeout(() => {
@@ -1490,7 +1486,7 @@ class PlayerController extends EventEmitter {
         m.setProperty('speed', num(cmd.value, 0.25, 4, 1)).catch(fail);
         break;
       case 'audio':
-        if (transcode) {
+        if (built) {
           if (Number.isInteger(cmd.id)) this._reload({ audioIndex: cmd.id });
           break;
         }
@@ -1500,12 +1496,12 @@ class PlayerController extends EventEmitter {
         this._report('AudioTrackChange');
         break;
       case 'sub':
-        if (transcode) {
+        if (built) {
           this._reload({ subtitleIndex: Number.isInteger(cmd.id) ? cmd.id : -1 });
           break;
         }
         m.setProperty('sid', Number.isInteger(cmd.id) ? cmd.id : 'no').catch(fail);
-        if (this.cur) this.cur.subIdx = Number.isInteger(cmd.id) ? streamIndexFromMpvId(this.cur.streams, 'Subtitle', cmd.id) : -1;
+        if (this.cur) this.cur.subIdx = this._subtitleIndex(cmd.id);
         this._report('SubtitleTrackChange');
         break;
       case 'sub-delay':
@@ -1530,8 +1526,11 @@ class PlayerController extends EventEmitter {
         const limit = this.cur.bitrate?.serverLimit ?? null;
         if (Bitrate.exceedsLimit(mbps, limit)) break;
         if (mbps === Bitrate.effectiveQuality(this._qualityMbps(), limit)) break;
+        const before = this.quality;
         this.quality = mbps;
-        this._reload();
+        this._reload().then((loads) => {
+          if (loads === false) this.quality = before; // abgelehnt: der bisherige Strom laeuft weiter
+        });
         break;
       }
       case 'stats':
@@ -1571,17 +1570,7 @@ class PlayerController extends EventEmitter {
       }
       case 'play-episode':
         // Folge aus der Liste "Folgen": nur eine Folge dieser Serie (so wie sie die Liste zuletzt bekam), ab der gemerkten Position, andere Eintraege und die laufende Folge ignorieren
-        if (typeof cmd.id === 'string' && this.cur?.episodeIds?.has(cmd.id) && cmd.id !== this.cur.item.Id && !this.busy) {
-          this.busy = true;
-          const sid = this._session;
-          this._switchItem({ itemId: cmd.id, resume: true })
-            .catch((e) => {
-              if (!(e instanceof Cancelled) && this._session === sid) this._push({ phase: 'error', error: e.message });
-            })
-            .finally(() => {
-              if (this._session === sid) this.busy = false;
-            });
-        }
+        if (typeof cmd.id === 'string' && this.cur?.episodeIds?.has(cmd.id) && cmd.id !== this.cur.item.Id) this._switchItem({ itemId: cmd.id, resume: true });
         break;
       case 'play-part':
         // Teil aus dem Knopf "Teile": nur ein Teil dieses Films, nicht der laufende; er beginnt am Anfang
@@ -1628,6 +1617,7 @@ class PlayerController extends EventEmitter {
     Object.assign(this.state, patch);
     Object.assign(this.pending, patch);
     if ('phase' in patch || 'paused' in patch || 'speed' in patch || 'duration' in patch) this.emit('nowplaying');
+    if ('phase' in patch || 'paused' in patch) this._keepAwake();
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
@@ -1635,6 +1625,18 @@ class PlayerController extends EventEmitter {
       this.pending = {};
       if (this.overlay && !this.overlay.isDestroyed() && !this.overlay.webContents.isLoading()) this.overlay.webContents.send('player:state', p);
     }, FLUSH_MS);
+  }
+
+  /** Der Bildschirm bleibt wach (Einstellung), solange etwas laedt oder laeuft; in der Pause und im Fehlerbild darf er ausgehen wie sonst auch. */
+  _keepAwake() {
+    const { phase, paused } = this.state;
+    const awake = !!(this.mpv && this.getSettings().player.preventSleep && (phase === 'loading' || (phase === 'playing' && !paused)));
+    if (awake === (this._sleepId != null)) return;
+    if (awake) this._sleepId = powerSaveBlocker.start('prevent-display-sleep');
+    else {
+      powerSaveBlocker.stop(this._sleepId);
+      this._sleepId = null;
+    }
   }
 
   // ---------- Ende ----------
@@ -1698,6 +1700,7 @@ class PlayerController extends EventEmitter {
     if (!mpv && !host && !overlay) return;
 
     offHost?.();
+    const focused = [overlay, host].some((w) => w && !w.isDestroyed() && w.isFocused());
     // Ton sofort aus, Bedienung weg, dann mpv beenden: mit dem Prozess verschwindet auch sein Videofenster.
     mpv?.setProperty('pause', true).catch(() => {});
     if (overlay && !overlay.isDestroyed()) overlay.destroy();
@@ -1715,7 +1718,7 @@ class PlayerController extends EventEmitter {
       } else {
         // Das Hauptfenster bleibt bestehen: Vollbild nur verlassen, wenn die Wiedergabe es erst ausgeloest hat.
         if (host.isFullScreen() && !this.hostWasFullScreen) host.setFullScreen(false);
-        host.focus();
+        if (focused) host.focus(); // wer inzwischen in einem anderen Programm arbeitet, bleibt dort
       }
     }
     if (host) this.emit('active', false);

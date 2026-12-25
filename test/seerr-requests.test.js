@@ -296,9 +296,12 @@ test('Build 94/95 am Testserver: Staffeln aendern, Ziel aendern, als verfuegbar 
   await assert.rejects(() => b.seerrRequestUpdate({ id: 2, body: { mediaType: 'tv', seasons: [1] } }), (e) => e.code === 'SEERR_CHANGED');
   const approved = (await b.seerrRequests({ scope: 'manage' })).requests.find((x) => x.id === 2);
   assert.ok(Requests.actionsFor(approved, { permissions: 16, userId: 1 }).includes('available'));
-  await b.seerrMarkAvailable({ id: 2, seerrMediaId: approved.seerrMediaId });
+  await b.seerrMarkAvailable({ id: 2, seerrMediaId: approved.seerrMediaId, is4k: approved.is4k, seasons: approved.seasons });
   assert.deepEqual(SEERR.markedAvailable, [approved.seerrMediaId]);
+  assert.deepEqual(SEERR.lastAvailable, { is4k: false, seasons: [{ seasonNumber: 1 }] }, 'mit den Staffeln der Anfrage, sonst blieben sie bei Seerr offen');
   assert.equal((await b.seerrRequests({ scope: 'manage' })).requests.find((x) => x.id === 2).mediaStatus, 5, 'der Titel gilt jetzt als verfuegbar');
+  await b.seerrMarkAvailable({ seerrMediaId: approved.seerrMediaId, is4k: true });
+  assert.deepEqual(SEERR.lastAvailable, { is4k: true }, 'ein Film hat keine Staffeln');
 });
 
 test('Fall 4: mit "Anfragen verwalten": Genehmigen, Ablehnen, Erneut versuchen, Entfernen; eine entfernte Anfrage gibt es danach nicht mehr (SEERR_GONE)', async () => {

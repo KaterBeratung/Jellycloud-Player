@@ -4,7 +4,7 @@
  * (Tab-Leiste unten, schmale Kopfleiste, gestapelte Detailseite, kein Scrollbalken).
  * Im Windows-Programm tut das Modul nichts: das Aussehen dort bleibt unveraendert.
  */
-export const COMPACT_QUERY = '(max-width: 820px), (max-height: 500px) and (pointer: coarse)';
+const COMPACT_QUERY = '(max-width: 820px), (max-height: 500px) and (pointer: coarse)';
 
 export function installCompact() {
   const root = document.documentElement;

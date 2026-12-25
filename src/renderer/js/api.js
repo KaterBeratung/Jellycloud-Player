@@ -13,7 +13,11 @@ export const api = new Proxy(
  * Bilder werden als jellycloud://-Adressen genannt. Im Desktop-Programm holt sie ein Protokoll im Hauptprozess (mit Zugangsdaten und Bildspeicher),
  * in der Web-/Handy-Fassung macht window.jc.mapImage (src/web/jc-web.js) daraus die Adresse des Servers.
  */
-export const mapImage = (url) => (window.jc.mapImage ? window.jc.mapImage(url) : url);
+const mapImage = (url) => (window.jc.mapImage ? window.jc.mapImage(url) : url);
+
+const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
+/** Bild von TMDB (Plakat, Foto; size etwa "w342") zu dem Pfad, den Seerr nennt; ohne Bild oder mit einem Pfad anderer Form null. */
+export const tmdbImage = (size, file) => (typeof file === 'string' && TMDB_PATH.test(file) ? { url: mapImage(`jellycloud://tmdb/${size}${file}`), hash: null } : null);
 
 /** Bild-URL ueber das jellycloud://-Protokoll, das im Hauptprozess authentifiziert und cached. */
 export function imgUrl(id, type, { w, h, tag, q = 88, idx } = {}) {

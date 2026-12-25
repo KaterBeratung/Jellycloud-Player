@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeServerUrl, candidateUrls, JellyfinError } = require('../src/shared/jellyfin');
 const { normalizeSeerrUrl, candidateSeerrUrls, SeerrError } = require('../src/shared/seerr');
+const AppLanguage = require('../src/shared/app-language');
 
 test('Jellyfin: Schema ergaenzt, Host klein, Reste der Web-Oberflaeche und Schraegstriche weg', () => {
   assert.equal(normalizeServerUrl('  Jelly.Example.COM/web/index.html '), 'http://jelly.example.com');
@@ -51,6 +52,13 @@ test('Fehlertexte wie in der Apple-App', () => {
   assert.equal(text(() => normalizeServerUrl('http://')), 'Ungültige Server-Adresse');
   assert.equal(text(() => normalizeSeerrUrl('')), 'Seerr-Adresse fehlt');
   assert.equal(text(() => normalizeSeerrUrl('http://')), 'Ungültige Seerr-Adresse');
+  AppLanguage.set('en-GB');
+  try {
+    assert.equal(text(() => normalizeServerUrl('')), 'Server address missing');
+    assert.equal(text(() => normalizeSeerrUrl('http://')), 'Invalid Seerr address');
+  } finally {
+    AppLanguage.set('de');
+  }
 });
 
 test('Ohne Schema: https, dann http, dann http mit dem Standardport des Dienstes', () => {

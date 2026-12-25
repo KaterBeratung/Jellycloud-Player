@@ -1,117 +1,149 @@
 import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
-import { lazyImage, toast } from '../ui.js';
-import { navigate, invalidate } from '../router.js';
-import { mapImage } from '../api.js';
+import { attachTilt, lazyImage, toast } from '../ui.js';
+import { liveViews, navigate } from '../router.js';
+import { tmdbImage } from '../api.js';
 import { posterTags } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
+import { seerrUser } from '../connection.js';
 import { chooseSeasons } from './season-chooser.js';
 
-const SeerrState = window.JCSeerrState; // Staende bei Seerr (src/shared/seerr-state.js): 6 gesperrt, 7 geloescht
+const SeerrState = window.JCSeerrState; // Staende und Rechte bei Seerr (src/shared/seerr-state.js)
+const Requests = window.JCSeerrRequests;
 const Tags = window.JCMediaTags;
 
-/** Zeichnet die Karte zu einem Titel neu (Stand geaendert, etwa durch eine Anfrage). */
-const repaint = new WeakMap();
+/**
+ * Plakat eines Titels von Seerr: Bild von TMDB, darunter der Titel und eine zweite Zeile. Ein Verweis wie die Karten der Mediathek; der Klick fuehrt dorthin,
+ * wo der Titel liegt (Mediathek, sonst seine Seite bei Seerr; seerr-open.js). known(): was die Karte schon weiss, fuer die Seite, die gleich aufgeht.
+ * showTag(tag) zeigt den Stand als Tag und nennt ihn in der Beschriftung (null: keiner).
+ */
+export function seerrPoster({ mediaType, tmdbId, title, detail, posterPath, known }, index) {
+  const thumb = h('div', { class: 'thumb' }, lazyImage(tmdbImage('w342', posterPath), { fallback: title }));
+  const meta = h('div', { class: 'meta' }, h('div', { class: 'l1' }, title), h('div', { class: 'l2' }, detail));
+  const el = h('a', { class: 'card poster req-card', href: `#/seerr/${mediaType}/${tmdbId}`, draggable: 'false', title }, thumb, meta);
+  el.style.setProperty('--i', Math.min(index, 18));
+  const resetTilt = attachTilt(el, thumb);
+  el.addEventListener('click', (e) => {
+    e.preventDefault();
+    resetTilt();
+    openSeerrTitle({ mediaType, tmdbId, known: known() });
+  });
+  const showTag = (tag) => {
+    posterTags(thumb, tag && [tag]);
+    el.setAttribute('aria-label', [title, detail, tag?.text].filter(Boolean).join(', '));
+  };
+  return { el, thumb, showTag };
+}
 
-/** Seerr kennt die Anmeldung nicht mehr: der Knopf im Hinweis fuehrt dorthin, wo man sich neu anmeldet. */
-const toastSignedOut = () => toast(t('seerr.signedOut'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
+// ---------- Karten, die sich anfragen lassen ----------
+
+const cards = new WeakMap(); // Karte -> { r, paint }
+const liveCards = () => liveViews().flatMap((view) => [...view.el.querySelectorAll('.req-card')]).map((el) => cards.get(el)).filter(Boolean);
+const titleKey = (x) => `${x.mediaType}-${x.id}`;
 
 /**
- * Stellt die Anfrage zu einem Titel (Karten der Suche, der Reihe "Filme im Trend" und das Banner), meldet Erfolg und Fehler per Hinweis und aktualisiert die
- * Karte. Bei Serien erst die Staffelauswahl (vorhandene und angefragte Staffeln nicht waehlbar); abgebrochen fragt nichts an. Nie 4K.
+ * Seerr nennt den Stand dieser Titel (nach einer Anfrage, beim Neuladen einer Seite): alle ihre Karten zeigen ihn, auf der sichtbaren Seite und auf den verlassenen.
+ * @param {{mediaType:string, id:number, status:number}[]} titles
  */
-export async function requestOne(r) {
+export function showStatuses(titles) {
+  const now = new Map(titles.map((x) => [titleKey(x), x.status]));
+  for (const { r, paint } of liveCards()) {
+    const status = now.get(titleKey(r));
+    if (status === undefined || status === r.status) continue;
+    r.status = status;
+    paint();
+  }
+}
+
+/** Darf dieses Konto solche Titel anfragen? Solange Seerr die Rechte noch nicht genannt hat, ja (es entscheidet ohnehin selbst). */
+function mayRequest(movie) {
+  const user = seerrUser();
+  return !user || SeerrState.canRequest(user.permissions, movie);
+}
+let rights = null; // Rechte, mit denen die Karten zuletzt gezeichnet wurden
+document.addEventListener('connection-state', () => {
+  const now = seerrUser()?.permissions ?? null;
+  if (now === null || now === rights) return;
+  rights = now;
+  for (const c of liveCards()) c.paint();
+});
+
+/**
+ * Stellt die Anfrage zu einem Titel und meldet das Ergebnis per Hinweis. Bei Serien erst die Staffelauswahl (vorhandene und angefragte Staffeln nicht waehlbar);
+ * abgebrochen fragt nichts an. Nie 4K.
+ */
+async function requestTitle(r) {
+  const where = location.hash;
+  const show = (status) => showStatuses([{ ...r, status }]);
   let seasons = null;
-  if (r.mediaType === 'tv') {
-    try {
+  try {
+    if (r.mediaType === 'tv') {
       const d = await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id });
-      r.status = d.status;
-      repaint.get(r)?.();
-      if (!SeerrState.isRequestable(r.status) && !window.JCSeerrRequests.openSeasons(d.seasonList).length) return toast(t('seerr.alreadyRequested'), { symbol: 'info' });
+      show(d.status);
+      if (location.hash !== where) return; // inzwischen auf einer anderen Seite: dort fragt niemand nach Staffeln
+      if (!SeerrState.isRequestable(d.status) && !Requests.openSeasons(d.seasonList).length) return void toast(t('seerr.alreadyRequested'), { symbol: 'info' });
       // Nennt Seerr keine Staffeln, die ganze Serie (sonst ginge die Auswahl leer auf)
       if (d.seasonList.length) {
         seasons = await chooseSeasons({ title: r.title, seasons: d.seasonList });
-        if (!seasons) return; // abgebrochen
+        if (!seasons) return;
       }
-    } catch (e) {
-      if (e.code === 'SEERR_AUTH') return toastSignedOut();
-      return toast(t('seerr.error', { msg: e.message }), { type: 'error' });
     }
-  }
-  try {
     const res = await window.jc.seerrRequest({ mediaType: r.mediaType, mediaId: r.id, ...(seasons ? { seasons } : {}) });
-    r.status = res.mediaStatus ?? 2;
-    repaint.get(r)?.();
+    show(res.mediaStatus ?? SeerrState.SEERR_MEDIA.PENDING);
     toast(t('seerr.requested', { title: r.title }));
-    // Startseite und Anfragen verwerfen ihren gemerkten Stand (die Karte selbst zeigt ihn schon)
-    invalidate();
     document.dispatchEvent(new CustomEvent('seerr-changed'));
   } catch (e) {
     if (e.status === 409) {
-      r.status = 2;
-      repaint.get(r)?.();
+      show(SeerrState.SEERR_MEDIA.PENDING);
       toast(t('seerr.alreadyRequested'), { symbol: 'info' });
     } else if (e.code === 'SEERR_AUTH') {
-      toastSignedOut();
+      toast(t('seerr.signedOut'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
     } else {
-      toast(t('seerr.error', { msg: e.message }), { type: 'error' });
+      toast(e.status === 403 ? t('seerr.page.denied') : t('seerr.error', { msg: e.message }), { type: 'error' });
     }
   }
 }
 
-/** Neuer Stand eines Titels, dessen Karte schon steht (etwa nach einer Anfrage auf einer anderen Karte desselben Titels): die Karte zeigt ihn sofort. */
-export function setCardStatus(r, status) {
-  r.status = status;
-  repaint.get(r)?.();
-}
-
 /**
- * Karte fuer einen Titel, der bei Seerr angefragt werden kann (Poster kommen ueber das App-Protokoll von TMDB). Ein Klick darauf oeffnet die Details.
- * Gebraucht in der Suche (Gruppe "Bei Seerr anfragen"), in der Reihe "Filme im Trend" auf der Startseite, auf der Seite eines Titels und einer Person.
- * detail: Zeile unter dem Titel (Seite einer Person: Jahr und Rolle); ohne Angabe Jahr und Art.
+ * Karte fuer einen Titel, der sich bei Seerr anfragen laesst (Suche, Entdecken, Reihen der Startseite, Seite eines Titels oder einer Person). Anfragbar (ohne
+ * Stand oder geloescht) traegt das Plakat unten rechts ein "+": gegenueber dem Stand und nicht in der Mitte wie der Abspielknopf, denn eine Anfrage geht ohne
+ * Rueckfrage hinaus und ein Klick auf das Plakat oeffnet den Titel. Angefragt bis verfuegbar steht dort der Stand als Tag, gesperrt weder noch.
+ * detail: die Zeile unter dem Titel (Seite einer Person: Jahr und Rolle); ohne Angabe Jahr und Art.
  */
 export function requestCard(r, index, { detail = null } = {}) {
-  const poster = r.posterPath && /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/.test(r.posterPath) ? { url: mapImage(`jellycloud://tmdb/w342${r.posterPath}`), hash: null } : null;
-  const image = lazyImage(poster, { alt: '', fallback: r.title });
-  const thumb = h('div', { class: 'thumb' }, image);
-  const btn = h('button', { class: 'btn primary sm', type: 'button' }, icon('plus', 16), h('span', null, t('seerr.request')));
-  const actions = h('div', { class: 'req-actions' }, btn);
-  const meta = h('div', { class: 'meta' }, h('div', { class: 'l1' }, r.title), h('div', { class: 'l2' }, detail ?? [r.year, t(`seerr.${r.mediaType}`)].filter(Boolean).join(' · ')));
-  const el = h('div', { class: 'card poster req-card', title: r.title }, thumb, meta, actions);
-  el.style.setProperty('--i', Math.min(index, 18));
-
-  // Anfragbar (ohne Stand oder geloescht): anfragen. Angefragt bis verfuegbar: der Stand als Tag (Bezeichnung und Farbe aus seerr-state.js). Gesperrt: weder noch.
+  const { el, thumb, showTag } = seerrPoster({
+    mediaType: r.mediaType,
+    tmdbId: r.id,
+    title: r.title,
+    detail: detail ?? [r.year, t(`seerr.${r.mediaType}`)].filter(Boolean).join(' · '),
+    posterPath: r.posterPath,
+    known: () => r
+  }, index);
+  const add = h('button', { class: 'card-add', type: 'button', title: t('seerr.request'), 'aria-label': t('seerr.request') }, icon('plus', 18));
+  let busy = false;
+  add.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busy) return;
+    busy = true;
+    add.classList.add('loading');
+    try {
+      await requestTitle(r);
+    } finally {
+      busy = false;
+      add.classList.remove('loading');
+    }
+  });
   const paint = () => {
-    actions.hidden = !SeerrState.isRequestable(r.status);
-    const tag = Tags.seerrAvailability(r.status, null, getLocale());
-    posterTags(thumb, tag && [tag]);
+    showTag(Tags.seerrAvailability(r.status, null, getLocale()));
+    const offered = SeerrState.isRequestable(r.status) && mayRequest(r.mediaType === 'movie');
+    if (offered === !!add.parentNode) return;
+    const focused = add === document.activeElement;
+    if (offered) thumb.append(add);
+    else add.remove();
+    if (focused) el.focus({ preventScroll: true }); // der Knopf geht, sein Fokus bleibt bei der Karte
   };
   paint();
-  repaint.set(r, paint);
-
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    btn.classList.add('loading');
-    try {
-      await requestOne(r);
-    } finally {
-      btn.disabled = false;
-      btn.classList.remove('loading');
-    }
-  });
-
-  // Karte anklicken (Poster, Beschriftung, Stand) oeffnet den Titel (Mediathek oder seine Seite bei Seerr, seerr-open.js); per Tastatur ueber das Poster
-  const openDetails = () => openSeerrTitle({ mediaType: r.mediaType, tmdbId: r.id, known: r });
-  thumb.tabIndex = 0;
-  thumb.setAttribute('role', 'button');
-  thumb.setAttribute('aria-label', t('seerr.detail.open', { title: r.title }));
-  thumb.addEventListener('click', openDetails);
-  thumb.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      openDetails();
-    }
-  });
-  meta.addEventListener('click', openDetails);
+  cards.set(el, { r, paint });
   return el;
 }

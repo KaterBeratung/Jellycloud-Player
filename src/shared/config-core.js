@@ -179,9 +179,11 @@ function withAddresses(out, src) {
 /**
  * Ein gespeichertes Profil tolerant: eigener Name und Seerr nur, wenn sie lesbar sind (eine leere Sitzung heisst: eingerichtet, aber abgemeldet). Zweite
  * Adresse (Apple-App Build 113, src/shared/server-addresses.js) und die zuletzt erreichbare nur als lesbare Adresse, die zuletzt erreichbare nur mit zweiter.
+ * deviceId: die eigene Geraetekennung des Profils, falls es eine hat (deviceIdForLogin).
  */
 function readProfile(s) {
   const out = withAddresses({ ...s, label: cleanLabel(s.label) }, s);
+  if (typeof s.deviceId !== 'string' || !s.deviceId) delete out.deviceId;
   const z = s.seerr;
   if (z && typeof z === 'object' && typeof z.url === 'string' && z.url && typeof z.secret === 'string')
     out.seerr = withAddresses({ url: z.url, userName: String(z.userName ?? ''), jellyfinUserId: typeof z.jellyfinUserId === 'string' ? z.jellyfinUserId : '', secret: z.secret }, z);
@@ -423,7 +425,6 @@ class ConfigCore {
     const active = this.data.servers.find((s) => s.id === this.data.activeServerId);
     const rows = this.homeRows();
     return {
-      deviceId: this.data.deviceId,
       activeServerId: this.data.activeServerId,
       servers: this.data.servers.map(({ id, url, name, userId, userName, label, alternateUrl }) => ({ id, url, name, userId, userName, label: label || '', alternateUrl: alternateUrl || '' })),
       maxProfiles: MAX_PROFILES,
@@ -473,6 +474,28 @@ class ConfigCore {
   /** Kennung eines Profils (Server und Benutzer). */
   profileId(url, userId) {
     return this.env.hashId(`${url}|${userId}`);
+  }
+
+  /**
+   * Das gemerkte Profil eines Kontos an einer Adresse: der ersten des Profils, sonst seiner zweiten (dasselbe Konto am selben Server, nur auf dem anderen
+   * Weg erreicht; bis 1.2.126 entstand daraus ein zweites Profil); null: noch keines.
+   */
+  profileAt(url, userId) {
+    const id = this.profileId(url, userId);
+    const { servers } = this.data;
+    return servers.find((s) => s.id === id) ?? servers.find((s) => s.alternateUrl && Addresses.same(s.alternateUrl, url) && Addresses.sameId(s.userId, userId)) ?? null;
+  }
+
+  /**
+   * Die Geraetekennung fuer eine Anmeldung unter einer Adresse (wie die Apple-App, deviceIdForLogin). Jellyfin haelt je Konto und Geraet nur EINE
+   * Anmeldung: mit derselben Kennung meldete ein zweites Profil desselben Kontos (derselbe Server unter einer anderen Adresse) das erste ab. Es gilt also
+   * die der Profile an dieser Adresse oder die des Geraets, solange kein Profil an einer anderen Adresse sie benutzt, sonst eine neue.
+   */
+  deviceIdForLogin(url) {
+    const { servers, deviceId } = this.data;
+    const here = servers.filter((s) => Addresses.same(s.url, url) || (s.alternateUrl && Addresses.same(s.alternateUrl, url)));
+    const taken = new Set(servers.filter((s) => !here.includes(s)).map((s) => s.deviceId || deviceId));
+    return [...here.map((s) => s.deviceId || deviceId), deviceId].find((id) => !taken.has(id)) ?? this.env.uuid();
   }
 
   /** Hoechstens vier Profile (wie in der Apple-App): ein schon gemerktes darf sich immer neu anmelden; ueber der Grenze kommt nur keines dazu. */
@@ -565,6 +588,7 @@ class ConfigCore {
       label: s.label || '',
       alternateUrl: s.alternateUrl || '',
       lastUrl: s.lastUrl || '',
+      deviceId: s.deviceId || this.data.deviceId,
       token: this._decode(s.token)
     };
   }
@@ -591,18 +615,31 @@ class ConfigCore {
   }
 
   /**
-   * Legt ein Profil (Server und Benutzer) an oder aktualisiert es und macht es aktiv; eigener Name und Seerr bleiben. serverId: Kennung des Servers
-   * (/System/Info/Public), damit eine neue Adresse spaeter als derselbe Server erkannt wird. Ueber der Grenze: Fehler PROFILE_LIMIT.
+   * Legt ein Profil (Server und Benutzer) an oder aktualisiert es und macht es aktiv; eigener Name, Seerr und beide Adressen bleiben (wie die Apple-App,
+   * adopt), die naechste Verbindung beginnt an der Adresse der Anmeldung. serverId: Kennung des Servers (/System/Info/Public), damit eine neue Adresse
+   * spaeter als derselbe Server erkannt wird; deviceId: die Kennung, unter der die Anmeldung geschah. Ueber der Grenze: Fehler PROFILE_LIMIT.
    */
-  saveServer({ url, name, serverId = '', userId, userName, token }) {
-    const id = this.profileId(url, userId);
-    const i = this.data.servers.findIndex((s) => s.id === id);
-    if (i < 0 && !this.mayAddProfile(id)) throw Object.assign(new Error(`Höchstens ${MAX_PROFILES} Profile`), { code: 'PROFILE_LIMIT' });
-    const prev = i >= 0 ? this.data.servers[i] : {};
-    const sid = typeof serverId === 'string' && serverId ? serverId : typeof prev.serverId === 'string' ? prev.serverId : '';
-    // Eine erneute Anmeldung behaelt die zweite Adresse des Profils (wie die Apple-App, adopt)
-    const entry = withAddresses({ id, url, name, ...(sid ? { serverId: sid } : {}), userId, userName, token: this._encode(token), label: prev.label || '', ...(prev.seerr ? { seerr: prev.seerr } : {}) }, prev);
-    if (i >= 0) this.data.servers[i] = entry;
+  saveServer({ url, name, serverId = '', userId, userName, token, deviceId = '' }) {
+    const prev = this.profileAt(url, userId);
+    const id = prev?.id ?? this.profileId(url, userId);
+    if (!this.mayAddProfile(id)) throw Object.assign(new Error(`Höchstens ${MAX_PROFILES} Profile`), { code: 'PROFILE_LIMIT' });
+    const sid = typeof serverId === 'string' && serverId ? serverId : typeof prev?.serverId === 'string' ? prev.serverId : '';
+    const entry = withAddresses(
+      {
+        id,
+        url: prev?.url ?? url,
+        name,
+        ...(sid ? { serverId: sid } : {}),
+        userId,
+        userName,
+        token: this._encode(token),
+        ...(deviceId && deviceId !== this.data.deviceId ? { deviceId } : {}),
+        label: prev?.label || '',
+        ...(prev?.seerr ? { seerr: prev.seerr } : {})
+      },
+      { alternateUrl: prev?.alternateUrl, lastUrl: url }
+    );
+    if (prev) this.data.servers[this.data.servers.indexOf(prev)] = entry;
     else this.data.servers.push(entry);
     this.data.activeServerId = id;
     this._adoptHomeRows(); // das erste Profil nach einem Start ohne Profil bekommt die Reihen des Geraets

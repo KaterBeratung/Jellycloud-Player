@@ -317,13 +317,13 @@
     return list.some(function (x) { return String(x).toLowerCase() === low; });
   }
 
-  /** Kurzangaben einer Spur: Format, Kanaele, Atmos; bei Untertiteln Erzwungen, SDH, Extern, Bild; Standard; ein Titel, der mehr als die Sprache sagt. */
   /** Format einer Spur, wie man es kennt ("subrip" -> "SRT", "eac3" -> "Dolby Digital Plus"); null ohne Angabe. */
   function codecName(codec) {
     var c = String(codec || '').toLowerCase();
     return c ? CODEC_NAMES[c] || c.toUpperCase() : null;
   }
 
+  /** Kurzangaben einer Spur: Format, Kanaele, Atmos; bei Untertiteln Erzwungen, SDH, Extern, Bild; Standard; ein Titel, der mehr als die Sprache sagt. */
   function trackDetails(t, lang) {
     var w = TRACK_WORDS[uiLang(lang)];
     var out = [];

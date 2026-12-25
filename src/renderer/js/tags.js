@@ -172,4 +172,4 @@ export function posterTags(thumb, tags) {
 }
 
 /** Tags auf dem Plakat eines Titels der Mediathek (4K oder HD, siehe Tags.card). */
-export const itemTags = (item) => Tags.card(Tags.streamsOfItem(item));
+export const itemTags = Tags.card;

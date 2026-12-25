@@ -268,10 +268,10 @@
   /**
    * Tags auf Karten und Top 10: nur die Aufloesung, "4K" (Premium, Gold) oder "HD" (1080p); 1440p, 720p und SD nichts, kein HDR-, Ton- oder
    * Wiedergabe-Tag (Apple 119.22, MediaTags.card). Bis 1.2.89: 4K, HDR-Format, Premium-Ton, danach "HD". Detailseite und Player bleiben, wie sie sind.
+   * Breite und Hoehe stehen am Eintrag selbst (jellyfin.js LIST_FIELDS).
    */
-  function card(streams) {
-    var video = (streams || []).filter(function (s) { return s && s.Type === 'Video'; })[0];
-    var res = video ? resolution(video.Width, video.Height) : null;
+  function card(item) {
+    var res = item ? resolution(item.Width, item.Height) : null;
     return res && (res.highlighted || res.text === 'HD') ? [res] : [];
   }
 
@@ -402,17 +402,11 @@
     return neutral(SeerrState.label(Number(r && r.status) === SeerrState.SEERR_REQUEST.COMPLETED ? 'completed' : 'unknown', lang));
   }
 
-  /** Die Datenstroeme eines Eintrags fuer seine Karte (erste MediaSource oder MediaStreams des Eintrags). */
-  function streamsOfItem(item) {
-    var s = item && item.MediaSources && item.MediaSources[0];
-    return (s && s.MediaStreams) || (item && item.MediaStreams) || [];
-  }
-
   return {
     GROUP: GROUP, STYLES: STYLES, SEERR_STYLE: SEERR_STYLE, STRENGTH: STRENGTH, SIZES: SIZES,
     paint: paint, emphasis: emphasis, surfaceOver: surfaceOver, contrast: contrast, mix: mix, toned: toned, luminance: luminance,
     resolution: resolution, hdr: hdr, premiumAudio: premiumAudio, audioCodecName: audioCodecName, channels: channels,
-    premium: premium, technical: technical, playback: playback, source: source, card: card, streamsOfItem: streamsOfItem, defaultAudio: defaultAudio,
+    premium: premium, technical: technical, playback: playback, source: source, card: card, defaultAudio: defaultAudio,
     playedHDR: playedHDR, streamQuery: streamQuery, transcodeReasons: transcodeReasons, delivery: delivery, keepsAudio: keepsAudio, player: player,
     seerr: seerr, seerrAvailability: seerrAvailability, seerrRequest: seerrRequest, link: link
   };

@@ -11,19 +11,19 @@ installMotion(); // Bewegung nur nach der Systemeinstellung "Bewegung reduzieren
 // ---------- Texte ----------
 const TEXT = {
   de: {
-    minimize: 'Minimieren', maximize: 'Maximieren', closeWindow: 'Fenster schließen',
+    minimize: 'Minimieren', maximize: 'Maximieren', restore: 'Verkleinern', closeWindow: 'Fenster schließen',
     back: 'Zurück', pause: 'Pause', play: 'Abspielen', rew: '10 Sekunden zurück', fwd: '10 Sekunden vor', volume: 'Lautstärke', mute: 'Stumm',
-    tracks: 'Audio & Untertitel', audio: 'Audio', subs: 'Untertitel', off: 'Aus', speed: 'Geschwindigkeit', aspect: 'Bildformat', chapters: 'Kapitel',
-    info: 'Technik-Info', fullscreen: 'Vollbild', next: 'Nächste Folge', skipIntro: 'Intro überspringen', close: 'Schließen', loading: 'Wird geladen…',
+    tracks: 'Ton und Untertitel', audio: 'Ton', subs: 'Untertitel', off: 'Aus', speed: 'Geschwindigkeit', aspect: 'Bildformat', chapters: 'Kapitel',
+    info: 'Technik-Info', fullscreen: 'Vollbild', exitFullscreen: 'Vollbild verlassen', next: 'Nächste Folge', skipIntro: 'Intro überspringen', close: 'Schließen', loading: 'Wird geladen …',
     skipped: '{name} übersprungen', segIntro: 'Intro', segOutro: 'Abspann', segRecap: 'Rückblick', segPreview: 'Vorschau',
     upnextIn: 'Startet in {n} s', upnextPlay: 'Abspielen', upnextHide: 'Ausblenden', qualityFormat: 'Qualität & Bildformat',
-    buffering: 'Puffert…', error: 'Wiedergabefehler', forced: 'Erzwungen', external: 'Extern', delay: 'Verzögerung', size: 'Größe', auto: 'Automatisch',
-    fit: 'Einpassen', fill: 'Füllen', stretch: 'Dehnen', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Methode', container: 'Container',
-    video: 'Video', audioSec: 'Audio', output: 'Ausgabe', codec: 'Codec', resolution: 'Auflösung', fps: 'Bilder/s', hdr: 'Dynamikbereich', depth: 'Farbtiefe',
+    buffering: 'Puffert …', error: 'Wiedergabe nicht möglich', forced: 'Erzwungen', external: 'Extern', delay: 'Verzögerung', size: 'Größe', auto: 'Automatisch',
+    percent: '{n} %', fit: 'Einpassen', fill: 'Füllen', stretch: 'Dehnen', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Methode', container: 'Container',
+    video: 'Video', output: 'Ausgabe', codec: 'Codec', resolution: 'Auflösung', fps: 'Bilder/s', hdr: 'Dynamikbereich', depth: 'Farbtiefe',
     channels: 'Kanäle', hwdec: 'Hardware-Dekodierung', renderer: 'Renderer', dropped: 'Verworfene Bilder', bitrate: 'Bitrate', cache: 'Puffer', mpv: 'mpv',
-    volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Geschwindigkeit {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend', elapsed: 'Laufzeit',
-    device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu',
-    loadingTranscode: 'Transcodierung wird vorbereitet…', quality: 'Qualität', mbit: '{n} Mbit/s', qualityUpTo: 'bis {n} Mbit/s',
+    volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Geschwindigkeit {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend',
+    device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu', unchanged: 'Umschalten nicht möglich',
+    loadingTranscode: 'Transcodierung wird vorbereitet …', quality: 'Qualität', mbit: '{n} Mbit/s', qualityUpTo: 'bis {n} Mbit/s',
     q1080high: '1080p hoch', qSetting: 'Einstellung',
     serverLimit: 'Server-Limit (Internet)',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
@@ -31,18 +31,18 @@ const TEXT = {
     episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
   },
   en: {
-    minimize: 'Minimize', maximize: 'Maximize', closeWindow: 'Close window',
+    minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close window',
     back: 'Back', pause: 'Pause', play: 'Play', rew: 'Back 10 seconds', fwd: 'Forward 10 seconds', volume: 'Volume', mute: 'Mute',
-    tracks: 'Audio & Subtitles', audio: 'Audio', subs: 'Subtitles', off: 'Off', speed: 'Speed', aspect: 'Aspect ratio', chapters: 'Chapters',
-    info: 'Technical info', fullscreen: 'Fullscreen', next: 'Next episode', skipIntro: 'Skip intro', close: 'Close', loading: 'Loading…',
+    tracks: 'Audio and subtitles', audio: 'Audio', subs: 'Subtitles', off: 'Off', speed: 'Speed', aspect: 'Aspect ratio', chapters: 'Chapters',
+    info: 'Technical info', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', next: 'Next episode', skipIntro: 'Skip intro', close: 'Close', loading: 'Loading…',
     skipped: '{name} skipped', segIntro: 'Intro', segOutro: 'Credits', segRecap: 'Recap', segPreview: 'Preview',
-    upnextIn: 'Starts in {n} s', upnextPlay: 'Play', upnextHide: 'Hide', qualityFormat: 'Quality & Aspect',
-    buffering: 'Buffering…', error: 'Playback error', forced: 'Forced', external: 'External', delay: 'Delay', size: 'Size', auto: 'Automatic',
-    fit: 'Fit', fill: 'Fill', stretch: 'Stretch', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Method', container: 'Container',
-    video: 'Video', audioSec: 'Audio', output: 'Output', codec: 'Codec', resolution: 'Resolution', fps: 'Frames/s', hdr: 'Dynamic range', depth: 'Bit depth',
+    upnextIn: 'Starts in {n} s', upnextPlay: 'Play', upnextHide: 'Hide', qualityFormat: 'Quality & aspect ratio',
+    buffering: 'Buffering…', error: 'Unable to play', forced: 'Forced', external: 'External', delay: 'Delay', size: 'Size', auto: 'Automatic',
+    percent: '{n}%', fit: 'Fit', fill: 'Fill', stretch: 'Stretch', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Method', container: 'Container',
+    video: 'Video', output: 'Output', codec: 'Codec', resolution: 'Resolution', fps: 'Frames/s', hdr: 'Dynamic range', depth: 'Bit depth',
     channels: 'Channels', hwdec: 'Hardware decoding', renderer: 'Renderer', dropped: 'Dropped frames', bitrate: 'Bitrate', cache: 'Buffer', mpv: 'mpv',
-    volumeNow: 'Volume {v}%', muted: 'Muted', unmuted: 'Sound on', speedNow: 'Speed {v}×', chapter: 'Chapter {n}', noTracks: 'No tracks', remaining: 'Remaining', elapsed: 'Elapsed',
-    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Cannot play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position',
+    volumeNow: 'Volume {v}%', muted: 'Muted', unmuted: 'Sound on', speedNow: 'Speed {v}×', chapter: 'Chapter {n}', noTracks: 'No tracks', remaining: 'Remaining',
+    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Cannot play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position', unchanged: 'Could not switch',
     loadingTranscode: 'Preparing transcode…', quality: 'Quality', mbit: '{n} Mbit/s', qualityUpTo: 'up to {n} Mbit/s',
     q1080high: '1080p high', qSetting: 'Setting',
     serverLimit: 'Server limit (internet)',
@@ -51,12 +51,17 @@ const TEXT = {
     episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
   }
 };
-let lang = 'de';
+// Die Sprache steht in der Adresse des Fensters (src/main/player.js): so stimmen schon beim Aufbau alle Beschriftungen
+const lang = String(new URLSearchParams(location.search).get('lang') ?? 'de').toLowerCase().startsWith('de') ? 'de' : 'en';
+document.documentElement.lang = lang;
 const tr = (k, vars) => {
   let s = TEXT[lang][k] ?? TEXT.en[k] ?? k;
   if (vars) for (const [a, b] of Object.entries(vars)) s = s.replace(`{${a}}`, b);
   return s;
 };
+
+/** Zahl in der Schreibweise der Oberflaeche ("1,5" oder "1.5") mit hoechstens `max` und mindestens `min` Nachkommastellen. */
+const num = (v, max = 1, min = 0) => (+v).toLocaleString(lang, { maximumFractionDigits: max, minimumFractionDigits: min, useGrouping: false });
 
 // ---------- Zustand ----------
 const S = { phase: 'loading', position: 0, duration: 0, paused: false, buffering: false, volume: 100, mute: false, speed: 1, tracks: { audio: [], sub: [] }, chapters: [], jfChapters: [], segments: [], next: null, media: null, stats: {}, skip: null, upnext: null, format: null };
@@ -71,6 +76,45 @@ let remainingMode = false;
 let lastSentUi = null;
 
 const send = (cmd) => window.player.send(cmd);
+
+// Die eigene Wahl (Pause, Lautstaerke, Ton, Tempo, Stelle) gilt sofort. Was der Hauptprozess kurz danach meldet, war womoeglich schon vorher unterwegs und
+// naehme sie fuer einen Augenblick zurueck: der Regler spraenge, ein zweiter Tastendruck rechnete mit dem alten Wert. Es zaehlt erst nach HOLD_MS wieder, dann
+// aber der wirkliche Stand.
+const HOLD_MS = 500;
+const held = new Map();
+function choose(key, value, command) {
+  send(command);
+  clearTimeout(held.get(key));
+  const release = async () => {
+    held.delete(key);
+    const now = await window.player.getState();
+    if (now && key in now && now[key] !== S[key] && !held.has(key)) apply({ [key]: now[key] });
+  };
+  held.set(key, setTimeout(release, HOLD_MS));
+  apply({ [key]: value });
+}
+function receive(patch) {
+  apply(Object.fromEntries(Object.entries(patch).filter(([key]) => !held.has(key))));
+}
+
+const seekTo = (to) => choose('position', to, { type: 'seek', to });
+const setSpeed = (value) => choose('speed', value, { type: 'speed', value });
+function togglePause() {
+  const value = !S.paused;
+  choose('paused', value, { type: 'pause', value });
+}
+function setMute(value) {
+  choose('mute', value, { type: 'mute', value });
+}
+function setVolume(to) {
+  const value = Math.min(130, Math.max(0, Math.round(to)));
+  if (S.mute && value > 0) setMute(false); // wer am Regler dreht, will etwas hoeren
+  choose('volume', value, { type: 'volume', value });
+}
+const stepVolume = (by) => {
+  setVolume((S.volume ?? 100) + by);
+  showFlash(tr('volumeNow', { v: S.volume }));
+};
 
 // ---------- Aufbau ----------
 const root = document.getElementById('ui');
@@ -102,7 +146,13 @@ const backBtn = h('button', { class: 'round', type: 'button', 'aria-label': tr('
 const t1 = h('div', { class: 't1' });
 const t2 = h('div', { class: 't2' }, h('span', { class: 'txt' }), h('span', { class: 'badges' }));
 const winBtn = (name, label, action, cls = '') => h('button', { class: `wbtn ${cls}`.trim(), type: 'button', title: label, 'aria-label': label, onclick: () => send({ type: 'window', action }) }, icon(name, 18));
-const winctl = h('div', { class: 'winctl' }, winBtn('win-min', tr('minimize'), 'minimize'), winBtn('win-max', tr('maximize'), 'maximize'), winBtn('x', tr('closeWindow'), 'close', 'close'));
+const maxBtn = winBtn('win-max', tr('maximize'), 'maximize');
+const winctl = h('div', { class: 'winctl' }, winBtn('win-min', tr('minimize'), 'minimize'), maxBtn, winBtn('x', tr('closeWindow'), 'close', 'close'));
+/** Beschriftung eines Knopfs, der nur ein Symbol zeigt: Kurzhinweis und Name fuer die Bedienungshilfen. */
+function relabel(btn, label) {
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+}
 const top = h('div', { class: 'top' }, backBtn, h('div', { class: 'titles' }, t1, t2), winctl);
 
 // Fenster per Ziehen am Titelbereich verschieben, Doppelklick maximiert (das Overlay liegt ueber der System-Titelleiste).
@@ -128,7 +178,7 @@ top.addEventListener('dblclick', (e) => {
 const spinner = h('div', { class: 'spinner' });
 const pulse = h('div', { class: 'pulse' });
 const status = h('div', { class: 'status' });
-const flash = h('div', { class: 'flash' });
+const flash = h('div', { class: 'flash', role: 'status' });
 const center = h('div', { class: 'center' }, spinner, pulse, status);
 
 // Ueber dem Bild nur "Intro ueberspringen" (Plan P22, E10, wie die Apple-App). Steht das Intro auf "Automatisch", fuellt sich der Knopf hinter dem Text von links
@@ -157,7 +207,7 @@ const upnext = h(
 );
 
 const tCur = h('div', { class: 'time' }, '0:00');
-const tEnd = h('div', { class: 'time right', title: tr('remaining'), onclick: () => { remainingMode = !remainingMode; paintTimes(); } }, '0:00');
+const tEnd = h('button', { class: 'time right', type: 'button', title: tr('remaining'), onclick: () => { remainingMode = !remainingMode; paintTimes(); } }, '0:00');
 const bufEl = h('i', { class: 'buf' });
 const playedEl = h('i', { class: 'played' });
 const knob = h('div', { class: 'knob' });
@@ -169,7 +219,7 @@ const preview = h('div', { class: 'preview' }, pvImg, pvChap, pvTime);
 const seek = h('div', { class: 'seek', tabindex: '0', role: 'slider', 'aria-label': 'Position' }, track, knob, preview);
 
 const mkBtn = (name, label, onclick, extra = '') => h('button', { class: `ibtn ${extra}`.trim(), type: 'button', title: label, 'aria-label': label, onclick }, icon(name, 24));
-const playBtn = mkBtn('pause', tr('pause'), () => send({ type: 'pause' }), 'big');
+const playBtn = mkBtn('pause', tr('pause'), togglePause, 'big');
 // Sprungweiten kommen aus den Einstellungen (Standard 5 s / 10 s)
 const pb = () => ({ seekSmall: 5, seekBig: 10, wheelAction: 'volume', ...(S.ui?.playback ?? {}) });
 const rewBtn = mkBtn('back10', tr('rew'), () => jump(-1), 'jump');
@@ -193,21 +243,17 @@ function paintSeekButtons() {
   const n = pb().seekBig;
   for (const [btn, key] of [[rewBtn, 'rew'], [fwdBtn, 'fwd']]) {
     btn.querySelector('svg text').textContent = String(n);
-    btn.title = tr(key).replace('10', String(n));
-    btn.setAttribute('aria-label', btn.title);
+    relabel(btn, tr(key).replace('10', String(n)));
   }
 }
 const nextBtn = mkBtn('skip-next', tr('next'), () => send({ type: 'next' }));
 nextBtn.hidden = true;
-const volBtn = mkBtn('volume', tr('mute'), () => send({ type: 'mute' }));
-const volInput = h('input', { type: 'range', min: 0, max: 130, step: 1, value: 100, 'aria-label': tr('volume') });
-volInput.addEventListener('input', () => {
-  volInput.style.setProperty('--fill', `${(volInput.value / 130) * 100}%`);
-  send({ type: 'volume', value: +volInput.value });
-});
+const volBtn = mkBtn('volume', tr('mute'), () => setMute(!S.mute));
+const volInput = h('input', { type: 'range', min: 0, max: 130, step: 1, value: 100, 'aria-label': tr('volume'), oninput: () => setVolume(+volInput.value) });
 const vol = h('div', { class: 'vol' }, volBtn, h('div', { class: 'vol-slider' }, volInput));
 const tracksBtn = mkBtn('subtitles', tr('tracks'), (e) => togglePopup('tracks', e.currentTarget));
 const chapBtn = mkBtn('list', tr('chapters'), (e) => togglePopup('chapters', e.currentTarget));
+chapBtn.disabled = true;
 // Folgen und Staffeln der laufenden Serie (wie bei Netflix): nur bei Serien mit mehr als einer Folge
 const epsBtn = mkBtn('layers', tr('episodes'), (e) => togglePopup('episodes', e.currentTarget));
 epsBtn.hidden = true;
@@ -229,11 +275,11 @@ root.classList.add('pre');
 bar.inert = true;
 
 const infoPanel = h('aside', { class: 'info', hidden: true });
-const errCard = h('div', { class: 'errcard', hidden: true });
+const errCard = h('div', { class: 'errcard', role: 'alertdialog', 'aria-labelledby': 'err-title', hidden: true });
 
 // Pausenbildschirm (Logo, Beschreibung, "Endet um ..."): liegt ganz unten, die Bedienung kommt bei jeder Regung wieder darueber
 const pauseCard = h('div', { class: 'pause-card' });
-const pauseLayer = h('section', { class: 'pause', hidden: true, 'aria-hidden': 'true', 'aria-label': 'Pause' }, pauseCard);
+const pauseLayer = h('section', { class: 'pause', hidden: true, 'aria-hidden': 'true', 'aria-label': tr('pauseTag') }, pauseCard);
 
 root.append(pauseLayer, top, center, flash, floaters, infoPanel, bar, upnext, errCard);
 
@@ -367,7 +413,7 @@ function paintPause() {
       h('div', { class: 'pause-times' }, pos, end)
     )
   );
-  kids.push(h('div', { class: 'pause-actions' }, h('button', { class: 'pause-go', type: 'button', onclick: () => send({ type: 'pause' }) }, icon('play', 18), h('span', null, tr('pauseResume'))), h('span', { class: 'pause-hint' }, h('kbd', null, tr('pauseKey')))));
+  kids.push(h('div', { class: 'pause-actions' }, h('button', { class: 'pause-go', type: 'button', onclick: togglePause }, icon('play', 18), h('span', null, tr('pauseResume'))), h('span', { class: 'pause-hint' }, h('kbd', null, tr('pauseKey')))));
   kids.forEach((k, i) => k.style.setProperty('--i', String(i))); // gestaffeltes Einblenden
   pauseCard.replaceChildren(...kids);
   paintPauseTimes();
@@ -422,6 +468,8 @@ function paintTimes() {
   const pos = shown.position;
   tCur.textContent = clock(pos);
   tEnd.textContent = S.duration ? (remainingMode ? `−${clock(S.duration - pos)}` : clock(S.duration)) : '--:--';
+  const at = { 'aria-valuemin': 0, 'aria-valuemax': Math.round(S.duration || 0), 'aria-valuenow': Math.round(pos), 'aria-valuetext': tr('pauseOf', { a: tCur.textContent, b: clock(S.duration) }) };
+  for (const [name, value] of Object.entries(at)) seek.setAttribute(name, value);
 }
 
 function paintBar() {
@@ -456,7 +504,7 @@ function paintTitle() {
 function paintPlayState() {
   const paused = !!S.paused;
   playBtn.replaceChildren(icon(paused ? 'play' : 'pause', 26));
-  playBtn.title = paused ? tr('play') : tr('pause');
+  relabel(playBtn, paused ? tr('play') : tr('pause'));
   root.classList.toggle('busy', closing || S.phase === 'loading' || !!S.buffering);
   status.textContent = closing ? '' : S.phase === 'loading' ? (S.method === 'Transcode' ? tr('loadingTranscode') : tr('loading')) : S.buffering ? tr('buffering') : '';
   if (paused && S.phase === 'playing') wake();
@@ -465,14 +513,14 @@ function paintPlayState() {
 function paintVolume() {
   const v = S.mute ? 0 : S.volume ?? 100;
   volBtn.replaceChildren(icon(v === 0 ? 'volume-mute' : v < 50 ? 'volume-low' : 'volume', 24));
-  if (document.activeElement !== volInput) volInput.value = S.volume ?? 100;
+  relabel(volBtn, S.mute ? tr('unmuted') : tr('mute'));
+  volInput.value = S.volume ?? 100;
   volInput.style.setProperty('--fill', `${((S.volume ?? 100) / 130) * 100}%`);
 }
 
 /** "Intro ueberspringen" und der Knopf "Naechste Folge" in der Leiste; die Regeln stehen im Hauptprozess (src/shared/player-rules.js). */
 function paintSkip() {
   skipBtn.hidden = !(S.skip?.type === 'Intro') || !!S.upnext;
-  if (!skipBtn.hidden) skipBtn.querySelector('span:last-child').textContent = tr('skipIntro'); // Sprache steht erst nach dem ersten Zustand fest
   skipBtn.classList.toggle('counting', !skipBtn.hidden && !!S.skip?.timer);
   nextBtn.hidden = !S.next && !episodesPending();
   nextBtn.disabled = !S.next;
@@ -535,8 +583,6 @@ function paintUpnext() {
     upThumb.dataset.src = src;
     upThumb.src = src;
   }
-  upKicker.textContent = tr('next');
-  upPlay.querySelector('span:last-child').textContent = tr('upnextPlay');
   upLabel.textContent = u.next?.label ?? '';
   upTitle.textContent = u.next?.title ?? '';
   upText.textContent = u.next?.overview ?? '';
@@ -549,10 +595,15 @@ function paintUpnext() {
 function paintError() {
   const err = S.phase === 'error';
   errCard.hidden = !err;
-  if (err) {
-    errCard.replaceChildren(h('h3', null, tr('error')), h('p', null, S.error ?? ''), h('button', { class: 'chip', type: 'button', onclick: requestClose }, tr('close')));
-    setUi(true);
-  }
+  root.classList.toggle('failed', err); // es laeuft nichts mehr: die Leiste verschwindet, "Zurueck" bleibt
+  bar.inert = err || root.classList.contains('pre');
+  if (!err) return;
+  const close = h('button', { class: 'chip', type: 'button', onclick: requestClose }, tr('close'));
+  errCard.replaceChildren(icon('warning', 34), h('h3', { id: 'err-title' }, tr('error')), h('p', null, S.error ?? ''), close);
+  closePopup();
+  flash.classList.remove('show'); // ein Hinweis von eben gehoert nicht mehr dazu
+  setUi(true);
+  close.focus({ preventScroll: true });
 }
 
 function paintInfo() {
@@ -577,35 +628,36 @@ function paintInfo() {
       )
     );
   const methodLabel = S.method === 'DirectPlay' ? tr('directPlay') : S.method === 'DirectStream' ? tr('directStream') : S.method ? tr('transcode') : '';
-  const kbps = (b) => (b ? `${(b / 1e6).toFixed(1)} Mbit/s` : '');
+  const rate = (b) => (b ? tr('mbit', { n: num(b / 1e6, 1, 1) }) : '');
+  const fps = +(st['container-fps'] || m.fps);
   const hw = st['hwdec-current'];
   // Was mpv tatsaechlich an die Tonausgabe gibt: macht sichtbar, ob Surround, Stereo oder Bitstream ankommt
   const ao = S.audioOut;
-  const outText = !ao ? '' : !ao.active ? tr('noAudioOut') : [ao.spdif ? tr('bitstream') : ao.layout ?? (ao.channels ? `${ao.channels} ch` : ''), ao.rate ? `${+(ao.rate / 1000).toFixed(1)} kHz` : ''].filter(Boolean).join(' · ');
+  const outText = !ao ? '' : !ao.active ? tr('noAudioOut') : [ao.spdif ? tr('bitstream') : ao.layout ?? (ao.channels ? `${ao.channels} ch` : ''), ao.rate ? `${num(ao.rate / 1000)} kHz` : ''].filter(Boolean).join(' · ');
   infoPanel.replaceChildren(
     h(
       'div',
       { class: 'icol' },
-      section(tr('method'), [[tr('method'), methodLabel], [tr('serverLimit'), S.serverLimit ? tr('mbit', { n: S.serverLimit.mbps }) : ''], [tr('container'), m.container ?? st['file-format'], true]]),
+      section(tr('method'), [[tr('method'), methodLabel], [tr('serverLimit'), S.serverLimit ? tr('mbit', { n: num(S.serverLimit.mbps) }) : ''], [tr('container'), m.container ?? st['file-format'], true]]),
       section(tr('video'), [
         [tr('codec'), [m.videoCodec, st['video-codec']].find(Boolean)],
         [tr('resolution'), v.w ? `${v.w}×${v.h}` : m.width ? `${m.width}×${m.height}` : ''],
         [tr('hdr'), m.hdr ?? (v.hdr ? 'SDR' : '')],
         [tr('output'), v.hdr],
-        [tr('fps'), st['container-fps'] ? Number(st['container-fps']).toFixed(3).replace(/\.?0+$/, '') : m.fps, true],
+        [tr('fps'), fps ? num(fps, 3) : '', true],
         [tr('depth'), m.bitDepth ? `${m.bitDepth} bit` : '', true],
-        [tr('bitrate'), kbps(st['video-bitrate']), true]
+        [tr('bitrate'), rate(st['video-bitrate']), true]
       ])
     ),
     h(
       'div',
       { class: 'icol' },
-      section(tr('audioSec'), [
+      section(tr('audio'), [
         [tr('codec'), m.audio?.name ?? st['audio-codec-name']],
         [tr('channels'), m.audio?.channels, true],
         [tr('output'), outText],
         [tr('device'), S.audioCfg?.device, true],
-        [tr('bitrate'), kbps(st['audio-bitrate']), true]
+        [tr('bitrate'), rate(st['audio-bitrate']), true]
       ]),
       section(tr('mpv'), [
         [tr('renderer'), st['current-vo']],
@@ -659,42 +711,68 @@ function toggleInfo(force) {
 }
 
 // ---------- Popups ----------
+const POPUPS = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup, parts: buildPartsPopup };
+const isShelf = (kind) => kind === 'episodes' || kind === 'parts'; // Listen mit Bildern: sie scrollen in sich und werden nicht verdichtet
+
 function closePopup() {
   if (!popup) return;
-  const { el, btn } = popup;
+  const { el, btn, from } = popup;
   popup = null;
   root.classList.remove('pop-open');
-  btn?.classList.remove('on');
+  btn.classList.remove('on');
   el.classList.remove('open');
   setTimeout(() => el.remove(), 160);
-  document.removeEventListener('pointerdown', onOutside, true);
+  // Der Fokus geht dorthin zurueck, wo er vor dem Oeffnen war; ohne Fokus davor nirgendwohin (die Leertaste gilt dann wieder der Pause)
+  if (el.contains(document.activeElement)) from ? from.focus({ preventScroll: true }) : document.activeElement.blur();
 }
-function onOutside(e) {
-  if (popup && !popup.el.contains(e.target) && !popup.btn?.contains(e.target)) closePopup();
-}
-function openPopup(kind, btn, el) {
-  closePopup();
-  root.append(el);
+/** Passt ein offenes Menue in seinen Platz ein und stellt es mittig ueber seinen Knopf. */
+function placePopup() {
+  const { kind, el, btn } = popup;
   for (const c of el.classList.contains('cols') ? el.querySelectorAll('.col') : [el]) groupOpts(c);
-  const shelf = kind === 'episodes' || kind === 'parts';
-  if (!shelf) fit(el, ['compact', 'dense', 'tight']); // die Folgenliste (und die der Teile) scrollt in sich, sie wird nicht verdichtet
+  if (!isShelf(kind)) fit(el, ['compact', 'dense', 'tight']);
   const r = btn.getBoundingClientRect();
   const w = el.offsetWidth;
-  const left = Math.max(16, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 16));
-  el.style.left = `${left}px`;
+  el.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 16))}px`;
+}
+function togglePopup(kind, btn, { focus = false } = {}) {
+  if (popup?.kind === kind) return closePopup();
+  closePopup();
+  const el = POPUPS[kind]();
+  root.append(el);
+  popup = { kind, el, btn, from: document.activeElement === document.body ? null : document.activeElement };
+  placePopup();
   btn.classList.add('on');
   root.classList.add('pop-open');
-  popup = { kind, el, btn };
   requestAnimationFrame(() => el.classList.add('open'));
-  document.addEventListener('pointerdown', onOutside, true);
-  if (shelf) epsScrollToCurrent();
+  if (isShelf(kind)) epsScrollToCurrent();
+  // Mit der Tastatur geoeffnet: gleich auf dem Gewaehlten, die Pfeile gehen dann durch die Zeilen (unten, Tastatur)
+  if (focus) (el.querySelector('.opt.sel, .ep-row.cur') ?? el.querySelector('button'))?.focus({ preventScroll: true });
   wake();
 }
-function togglePopup(kind, btn) {
-  if (popup?.kind === kind) return closePopup();
-  const builders = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup, parts: buildPartsPopup };
-  openPopup(kind, btn, builders[kind]());
+/** Erneuert ein offenes Menue an Ort und Stelle (angehaengte Untertitel kommen nach und nach dazu): Stelle, Fokus und aufgeklappte Sprachen bleiben. */
+function refreshPopup(kind) {
+  if (popup?.kind !== kind) return;
+  const { el } = popup;
+  const scrollers = () => [el, ...el.querySelectorAll('.col')];
+  const tops = scrollers().map((n) => n.scrollTop);
+  const focused = el.contains(document.activeElement) ? document.activeElement.textContent : null;
+  const expanded = !!el.querySelector('.more-toggle.open');
+  el.replaceChildren(...POPUPS[kind]().childNodes);
+  if (expanded) el.querySelector('.more-toggle')?.click();
+  placePopup();
+  scrollers().forEach((n, i) => (n.scrollTop = tops[i] ?? 0));
+  if (focused !== null) [...el.querySelectorAll('button')].find((b) => b.textContent === focused)?.focus({ preventScroll: true });
 }
+// Ein Klick neben ein offenes Menue schliesst nur das Menue; auf dem Video haelt er nicht auch noch die Wiedergabe an
+let closedMenu = false;
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    closedMenu = !!popup && !popup.el.contains(e.target) && !popup.btn.contains(e.target);
+    if (closedMenu) closePopup();
+  },
+  true
+);
 
 const optRow = ({ label, sub, selected, right, onclick }) =>
   h('button', { class: `opt${selected ? ' sel' : ''}`, type: 'button', onclick }, h('span', { class: 'ck' }, selected ? icon('check', 16) : null), h('span', { class: 'tx' }, h('span', { class: 'lb' }, label), sub ? h('span', { class: 'sb' }, sub) : null), right ? h('span', { class: 'rt' }, right) : null);
@@ -704,6 +782,8 @@ function stepper(label, value, fmt, onMinus, onPlus) {
   return h('div', { class: 'stepper' }, h('span', { class: 'lbl' }, label), h('div', { class: 'ctl' }, h('button', { type: 'button', onclick: () => out.textContent = fmt(onMinus()) }, '−'), out, h('button', { type: 'button', onclick: () => out.textContent = fmt(onPlus()) }, '+')));
 }
 
+const signedSeconds = (v) => `${v > 0 ? '+' : ''}${num(v, 1, 1)} s`;
+
 const MANY_SUBS = 8; // ab mehr Untertitelspuren wird die Liste nach Sprache geordnet und gekuerzt
 
 function buildTracksPopup() {
@@ -712,10 +792,10 @@ function buildTracksPopup() {
   const aCol = h('div', { class: 'col' }, h('h4', null, tr('audio')));
   if (!audio.length) aCol.append(h('div', { class: 'opt' }, h('span', { class: 'ck' }), h('span', { class: 'tx' }, h('span', { class: 'sb' }, tr('noTracks')))));
   for (const a of audio) {
-    aCol.append(optRow({ label: a.label, sub: [a.codec?.toUpperCase(), a.channels ? `${a.channels}ch` : ''].filter(Boolean).join(' · '), selected: a.selected, onclick: () => { send({ type: 'audio', id: a.id }); closePopup(); showFlash(`${tr('audio')}: ${a.label}`); } }));
+    aCol.append(optRow({ label: a.label, sub: a.detail, selected: a.selected, onclick: () => { send({ type: 'audio', id: a.id }); closePopup(); showFlash(`${tr('audio')}: ${a.label}`); } }));
   }
   let ad = S.audioDelay ?? 0;
-  aCol.append(stepper(tr('delay'), ad, (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} s`, () => (send({ type: 'audio-delay', value: (ad = +(ad - 0.1).toFixed(1)) }), ad), () => (send({ type: 'audio-delay', value: (ad = +(ad + 0.1).toFixed(1)) }), ad)));
+  aCol.append(stepper(tr('delay'), ad, signedSeconds, () => (send({ type: 'audio-delay', value: (ad = +(ad - 0.1).toFixed(1)) }), ad), () => (send({ type: 'audio-delay', value: (ad = +(ad + 0.1).toFixed(1)) }), ad)));
   // Kanalmodus waehrend der Wiedergabe: ist nichts zu hoeren (Surround auf Stereo-Anlage), reicht ein Klick auf "Stereo"
   const modes = ['auto', 'stereo', '5.1', '7.1'];
   let cm = S.audioCfg?.mode ?? 'auto';
@@ -727,12 +807,12 @@ function buildTracksPopup() {
   const pickSub = (s, label) => () => { send({ type: 'sub', id: s.id }); closePopup(); showFlash(`${tr('subs')}: ${label}`); };
   if (subs.length <= MANY_SUBS || !window.JCMedia) {
     for (const s of subs) {
-      sCol.append(optRow({ label: s.label, sub: [s.forced ? tr('forced') : '', s.external ? tr('external') : '', s.codec?.toUpperCase()].filter(Boolean).join(' · '), selected: s.selected, onclick: pickSub(s, s.label) }));
+      sCol.append(optRow({ label: s.label, sub: s.detail, selected: s.selected, onclick: pickSub(s, s.label) }));
     }
   } else {
     // Viele Spuren: nach Sprache geordnet, nur die bevorzugten Sprachen (und die gewaehlte Spur) gleich zu sehen, der Rest hinter "Weitere Sprachen"
     const Media = window.JCMedia;
-    const kindOf = (s) => Media.subtitleKind({ IsForced: s.forced, DisplayTitle: s.label });
+    const kindOf = (s) => s.kind;
     const kindText = { full: '', forced: tr('forced'), sdh: 'SDH' };
     const selAudio = (S.tracks?.audio ?? []).find((a) => a.selected);
     const wanted = [S.ui?.subtitleLanguage && S.ui.subtitleLanguage !== 'server' ? S.ui.subtitleLanguage : null, lang, selAudio?.lang, 'en'].filter(Boolean);
@@ -745,7 +825,7 @@ function buildTracksPopup() {
         const kind = kinds[i];
         seen[kind] = (seen[kind] ?? 0) + 1;
         const label = [`${name}${kinds.filter((k) => k === kind).length > 1 ? ` ${seen[kind]}` : ''}`, kindText[kind]].filter(Boolean).join(' · ');
-        return optRow({ label, sub: [s.external ? tr('external') : '', s.codec?.toUpperCase()].filter(Boolean).join(' · '), selected: s.selected, onclick: pickSub(s, label) });
+        return optRow({ label, sub: [s.external ? tr('external') : '', s.codec].filter(Boolean).join(' · '), selected: s.selected, onclick: pickSub(s, label) });
       });
     };
     for (const g of groups.shown) sCol.append(...rowsOf(g));
@@ -769,8 +849,8 @@ function buildTracksPopup() {
   let sd = S.subDelay ?? 0;
   let sc = S.subScale ?? 1;
   sCol.append(
-    stepper(tr('delay'), sd, (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} s`, () => (send({ type: 'sub-delay', value: (sd = +(sd - 0.1).toFixed(1)) }), sd), () => (send({ type: 'sub-delay', value: (sd = +(sd + 0.1).toFixed(1)) }), sd)),
-    stepper(tr('size'), sc, (v) => `${Math.round(v * 100)}%`, () => (send({ type: 'sub-scale', value: (sc = +Math.max(0.4, sc - 0.1).toFixed(2)) }), sc), () => (send({ type: 'sub-scale', value: (sc = +Math.min(3, sc + 0.1).toFixed(2)) }), sc))
+    stepper(tr('delay'), sd, signedSeconds, () => (send({ type: 'sub-delay', value: (sd = +(sd - 0.1).toFixed(1)) }), sd), () => (send({ type: 'sub-delay', value: (sd = +(sd + 0.1).toFixed(1)) }), sd)),
+    stepper(tr('size'), sc, (v) => tr('percent', { n: Math.round(v * 100) }), () => (send({ type: 'sub-scale', value: (sc = +Math.max(0.4, sc - 0.1).toFixed(2)) }), sc), () => (send({ type: 'sub-scale', value: (sc = +Math.min(3, sc + 0.1).toFixed(2)) }), sc))
   );
   return h('div', { class: 'pop cols' }, aCol, sCol);
 }
@@ -781,9 +861,8 @@ function buildChaptersPopup() {
   list.forEach((c, i) => {
     const next = list[i + 1];
     const active = shown.position >= c.time && (!next || shown.position < next.time);
-    el.append(optRow({ label: c.title || tr('chapter', { n: i + 1 }), selected: active, right: clock(c.time), onclick: () => { send({ type: 'seek', to: c.time }); closePopup(); } }));
+    el.append(optRow({ label: c.title || tr('chapter', { n: i + 1 }), selected: active, right: clock(c.time), onclick: () => { seekTo(c.time); closePopup(); } }));
   });
-  if (!list.length) el.append(h('div', { class: 'opt' }, h('span', { class: 'ck' }), h('span', { class: 'tx' }, h('span', { class: 'sb' }, tr('noTracks')))));
   return el;
 }
 
@@ -893,12 +972,9 @@ function buildEpisodesPopup() {
 
 function buildSpeedPopup() {
   const el = h('div', { class: 'pop' }, h('h4', null, tr('speed')));
-  for (const v of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) el.append(optRow({ label: `${v}×`, selected: Math.abs((S.speed ?? 1) - v) < 0.01, onclick: () => { send({ type: 'speed', value: v }); closePopup(); } }));
+  for (const v of [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) el.append(optRow({ label: `${num(v, 2)}×`, selected: Math.abs((S.speed ?? 1) - v) < 0.01, onclick: () => { setSpeed(v); closePopup(); } }));
   return el;
 }
-
-/** Zahl in Mbit/s fuer die Anzeige (deutsch mit Komma). */
-const fmtMbps = (n) => (lang === 'de' ? String(+(+n).toFixed(1)).replace('.', ',') : String(+(+n).toFixed(1)));
 
 /**
  * Qualitaet = Obergrenze der Datenrate (Plan P21, wie das Qualitaetsmenue der Apple-App): "Automatisch" (im Heimnetz ohne Grenze, ueber das Internet genau
@@ -921,9 +997,9 @@ function buildQualityPopup() {
   if (q.allowed !== false && q.choices?.length) {
     el.append(h('h4', null, tr('quality')));
     const label = (c) =>
-      c.name === 'auto' ? tr('auto') : c.name === 'setting' ? tr('mbit', { n: fmtMbps(c.mbps) }) : c.name === '1080high' ? tr('q1080high') : c.name === '4k' ? '4K' : `${c.name}p`;
+      c.name === 'auto' ? tr('auto') : c.name === 'setting' ? tr('mbit', { n: num(c.mbps) }) : c.name === '1080high' ? tr('q1080high') : c.name === '4k' ? '4K' : `${c.name}p`;
     const sub = (c) =>
-      c.name === 'auto' ? (c.detailMbps ? tr('qualityUpTo', { n: fmtMbps(c.detailMbps) }) : '') : c.name === 'setting' ? tr('qSetting') : tr('mbit', { n: fmtMbps(c.detailMbps) });
+      c.name === 'auto' ? (c.detailMbps ? tr('qualityUpTo', { n: num(c.detailMbps) }) : '') : c.name === 'setting' ? tr('qSetting') : tr('mbit', { n: num(c.detailMbps) });
     for (const c of q.choices) {
       const name = label(c);
       el.append(optRow({ label: name, sub: sub(c), selected: Math.abs(cur - c.mbps) < 0.01, onclick: () => { send({ type: 'quality', mbps: c.mbps }); closePopup(); showFlash(`${tr('quality')}: ${name}`); } }));
@@ -998,94 +1074,108 @@ const endDrag = (e) => {
   if (!dragging) return;
   dragging = false;
   seek.classList.remove('drag');
-  const { frac } = seekPos(e);
-  const t = frac * (S.duration || 0);
-  shown = { position: t, at: performance.now() };
-  send({ type: 'seek', to: t });
+  seekTo(seekPos(e).frac * (S.duration || 0));
 };
 seek.addEventListener('pointerup', endDrag);
 seek.addEventListener('pointercancel', () => {
   dragging = false;
   seek.classList.remove('drag');
 });
-seek.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-    e.preventDefault();
-    e.stopPropagation();
-    send({ type: 'seek', by: e.key === 'ArrowLeft' ? -5 : 5 });
-  }
-});
 
 // ---------- Maus auf dem Video ----------
+// Ein Klick haelt an oder spielt weiter, ein Doppelklick schaltet das Vollbild. Zwischen seinen beiden Klicks darf mehr Zeit liegen als die kurze Wartezeit des
+// ersten: hat der schon gewirkt, nimmt der zweite es zurueck.
 let clickTimer = null;
+let clickToggled = false;
 root.addEventListener('click', (e) => {
-  if (e.target !== root && !e.target.classList.contains('center')) return;
-  if (popup) return closePopup();
-  if (e.detail >= 2) {
-    clearTimeout(clickTimer);
+  if (closedMenu || (e.target !== root && !e.target.classList.contains('center'))) return;
+  clearTimeout(clickTimer);
+  if (e.detail > 0 && e.detail % 2 === 0) {
+    if (clickToggled) togglePause();
+    clickToggled = false;
     send({ type: 'fullscreen' });
     return;
   }
-  clearTimeout(clickTimer);
+  clickToggled = false;
   clickTimer = setTimeout(() => {
-    send({ type: 'pause' });
+    clickToggled = true;
+    togglePause();
   }, 230);
 });
+
+/** Schritte des Mausrads: -1, 0 oder 1. Ein Rad meldet grosse Betraege, ein Touchpad viele kleine; die summieren sich erst zu einem Schritt. */
+const WHEEL_STEP = 50;
+let wheelSum = 0;
+let wheelAt = 0;
+function wheelStep(e) {
+  const now = performance.now();
+  if (now - wheelAt > 250 || e.deltaY * wheelSum < 0) wheelSum = 0;
+  wheelAt = now;
+  wheelSum += e.deltaY;
+  if (Math.abs(wheelSum) < WHEEL_STEP) return 0;
+  const step = -Math.sign(wheelSum);
+  wheelSum = 0;
+  return step;
+}
 root.addEventListener(
   'wheel',
   (e) => {
     if (popup && popup.el.contains(e.target)) return;
     e.preventDefault();
     const action = pb().wheelAction;
-    if (action === 'none') return;
-    if (action === 'seek') {
-      const s = -Math.sign(e.deltaY) * pb().seekSmall;
-      send({ type: 'seek', by: s });
-      showFlash(`${s > 0 ? '+' : '−'}${Math.abs(s)} s`);
-      return;
-    }
-    const v = Math.min(130, Math.max(0, Math.round((S.volume ?? 100) - Math.sign(e.deltaY) * 5)));
-    send({ type: 'volume', value: v });
-    showFlash(tr('volumeNow', { v }));
+    if (action === 'none' || e.ctrlKey) return; // mit Strg: Zoomgeste des Touchpads
+    const step = wheelStep(e);
+    if (!step) return;
+    if (action === 'seek') seekStep(step * pb().seekSmall);
+    else stepVolume(step * 5);
   },
   { passive: false }
 );
 
 // ---------- Tastatur ----------
+const flashSeek = (s) => showFlash(`${s > 0 ? '+' : '−'}${Math.abs(s)} s`);
+function seekStep(s) {
+  send({ type: 'seek', by: s });
+  flashSeek(s);
+}
+// J und L sind die Sprungknoepfe auf der Tastatur: derselbe Sprung, der Knopf dreht mit
+function jumpKey(dir) {
+  jump(dir);
+  flashSeek(dir * pb().seekBig);
+}
+/** Pfeil hoch/runter in einem offenen Menue, in dem der Fokus steht: zur vorigen oder naechsten Zeile. */
+function moveInPopup(e) {
+  if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || !popup?.el.contains(document.activeElement)) return false;
+  const rows = [...popup.el.querySelectorAll('button')].filter((b) => b.offsetParent && !b.disabled);
+  const at = rows.indexOf(document.activeElement) + (e.key === 'ArrowUp' ? -1 : 1);
+  e.preventDefault();
+  rows[Math.min(rows.length - 1, Math.max(0, at))]?.focus();
+  return true;
+}
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
-  const flashSeek = (s) => showFlash(`${s > 0 ? '+' : '−'}${Math.abs(s)} s`);
-  const seekBy = (s) => {
-    send({ type: 'seek', by: s });
-    flashSeek(s);
-  };
-  // J und L sind die Sprungknoepfe auf der Tastatur: derselbe Sprung, der Knopf dreht mit
-  const jumpKey = (dir) => {
-    jump(dir);
-    flashSeek(dir * pb().seekBig);
-  };
-  const vol = (d) => {
-    const v = Math.min(130, Math.max(0, Math.round((S.volume ?? 100) + d)));
-    send({ type: 'volume', value: v });
-    showFlash(tr('volumeNow', { v }));
-  };
   wake();
+  if (moveInPopup(e)) return;
+  // Mit der Tastatur auf einem Knopf: die Leertaste drueckt ihn
+  if (k === ' ' && !e.repeat && document.activeElement?.matches('button:focus-visible')) return;
+  // Eine gehaltene Taste wiederholt nur, was in Schritten geht (Sprung, Lautstaerke, Tempo), und schaltet nichts hin und her
+  if (e.repeat && !/^(Arrow\w+|Tab|[jl[\]])$/i.test(k)) return e.preventDefault();
   switch (k) {
     case ' ':
     case 'k':
     case 'K':
       e.preventDefault();
-      send({ type: 'pause' });
-      doPulse(S.paused ? 'play' : 'pause');
+      togglePause();
+      doPulse(S.paused ? 'pause' : 'play');
       break;
     case 'ArrowLeft':
       e.preventDefault();
-      seekBy(e.shiftKey ? -pb().seekBig * 3 : -pb().seekSmall);
+      seekStep(e.shiftKey ? -pb().seekBig * 3 : -pb().seekSmall);
       break;
     case 'ArrowRight':
       e.preventDefault();
-      seekBy(e.shiftKey ? pb().seekBig * 3 : pb().seekSmall);
+      seekStep(e.shiftKey ? pb().seekBig * 3 : pb().seekSmall);
       break;
     case 'j':
     case 'J':
@@ -1097,28 +1187,26 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'ArrowUp':
       e.preventDefault();
-      vol(5);
+      stepVolume(5);
       break;
     case 'ArrowDown':
       e.preventDefault();
-      vol(-5);
+      stepVolume(-5);
       break;
     case 'm':
     case 'M':
-      send({ type: 'mute' });
-      showFlash(S.mute ? tr('unmuted') : tr('muted'));
+      setMute(!S.mute);
+      showFlash(tr(S.mute ? 'muted' : 'unmuted'));
       break;
     case 'f':
-    case 'F':
-    case 'F11':
-      e.preventDefault();
+    case 'F': // F11 nimmt der Hauptprozess entgegen
       send({ type: 'fullscreen' });
       break;
     case 'a':
     case 'A':
     case 's':
     case 'S':
-      togglePopup('tracks', tracksBtn);
+      togglePopup('tracks', tracksBtn, { focus: true });
       break;
     case 'i':
     case 'I':
@@ -1131,21 +1219,21 @@ window.addEventListener('keydown', (e) => {
     case 'e':
     case 'E':
       if (!epsBtn.hidden) {
-        if (!epsBtn.disabled) togglePopup('episodes', epsBtn);
-      } else if (!partsBtn.hidden) togglePopup('parts', partsBtn);
+        if (!epsBtn.disabled) togglePopup('episodes', epsBtn, { focus: true });
+      } else if (!partsBtn.hidden) togglePopup('parts', partsBtn, { focus: true });
       break;
     case '[':
     case ']': {
       const v = Math.min(4, Math.max(0.25, +((S.speed ?? 1) + (k === ']' ? 0.25 : -0.25)).toFixed(2)));
-      send({ type: 'speed', value: v });
-      showFlash(tr('speedNow', { v }));
+      setSpeed(v);
+      showFlash(tr('speedNow', { v: num(v, 2) }));
       break;
     }
     case 'Home':
-      send({ type: 'seek', to: 0 });
+      seekTo(0);
       break;
     case 'End':
-      if (S.duration) send({ type: 'seek', to: Math.max(0, S.duration - 5) });
+      if (S.duration) seekTo(Math.max(0, S.duration - 5));
       break;
     case 'Escape':
       e.preventDefault();
@@ -1161,7 +1249,7 @@ window.addEventListener('keydown', (e) => {
       goBack();
       break;
     default:
-      if (/^[0-9]$/.test(k) && S.duration) send({ type: 'seek', to: (S.duration * +k) / 10 });
+      if (/^[0-9]$/.test(k) && S.duration) seekTo((S.duration * +k) / 10);
   }
 });
 
@@ -1176,10 +1264,8 @@ window.addEventListener('mouseup', (e) => {
 function apply(patch) {
   const keys = Object.keys(patch);
   Object.assign(S, patch);
-  if (keys.includes('notice') && S.notice?.kind) showFlash(tr(S.notice.kind), 4500);
+  if (keys.includes('notice') && S.notice?.kind) showFlash([tr(S.notice.kind), S.notice.detail].filter(Boolean).join(': '), 4500);
   if (patch.ui) {
-    lang = String(patch.ui.language ?? 'de').toLowerCase().startsWith('de') ? 'de' : 'en';
-    document.documentElement.lang = lang;
     const a = patch.ui.appearance ?? {};
     if (a.accent) {
       // Gleiche Regeln wie die Oberflaeche (src/shared/accent.js); Text und Icons auf dem dunklen Video brauchen Kontrast >= 4,5:1
@@ -1208,19 +1294,26 @@ function apply(patch) {
       bar.inert = false;
     }
     epsSeasonKey = undefined; // die Folgenliste beginnt wieder bei der Staffel der laufenden Folge
-    if (popup?.kind === 'episodes' || popup?.kind === 'parts') closePopup();
+    closePopup();
   }
   if (keys.includes('episodes')) paintEpisodes();
   if (keys.includes('parts')) paintParts();
   if (keys.includes('fullscreen')) {
     fsBtn.replaceChildren(icon(S.fullscreen ? 'fullscreen-exit' : 'fullscreen', 24));
+    relabel(fsBtn, tr(S.fullscreen ? 'exitFullscreen' : 'fullscreen'));
     winctl.hidden = !!S.fullscreen; // im Vollbild gibt es keine Fensterknoepfe
   }
+  if (keys.includes('maximized')) {
+    maxBtn.replaceChildren(icon(S.maximized ? 'win-restore' : 'win-max', 18));
+    relabel(maxBtn, tr(S.maximized ? 'restore' : 'maximize'));
+  }
+  // Ohne Kapitel bleibt der Knopf an seinem Platz: Kapitel aus der Datei kennt erst mpv, da ist die Leiste schon zu sehen
+  if (keys.some((k) => ['chapters', 'jfChapters'].includes(k))) chapBtn.disabled = !chaptersList().length;
   if (keys.some((k) => ['title', 'subtitle', 'tags'].includes(k))) paintTitle();
   if (keys.includes('tags') && pauseShown) paintPause();
   if (keys.some((k) => ['paused', 'phase', 'buffering'].includes(k))) paintPlayState();
   if (keys.some((k) => ['volume', 'mute'].includes(k))) paintVolume();
-  if (keys.includes('speed')) speedBtn.textContent = `${+(S.speed ?? 1).toFixed(2)}×`;
+  if (keys.includes('speed')) speedBtn.textContent = `${num(S.speed ?? 1, 2)}×`;
   if (keys.includes('quality')) qualityBtn.classList.toggle('lim', (S.quality?.mbps ?? 0) > 0); // Begrenzung aktiv: Symbol in Akzentfarbe
   if (keys.some((k) => ['segments', 'duration', 'chapters', 'jfChapters'].includes(k))) paintSegments();
   if (keys.includes('upnext')) paintUpnext();
@@ -1229,12 +1322,8 @@ function apply(patch) {
   if (keys.includes('skipNotice') && S.skipNotice?.type) showFlash(tr('skipped', { name: tr(`seg${S.skipNotice.type}`) }), 3000);
   if (keys.some((k) => ['phase', 'error'].includes(k))) paintError();
   if (infoOpen && keys.some((k) => ['stats', 'video', 'media', 'method', 'mpv', 'audioOut', 'audioCfg'].includes(k))) paintInfo();
-  if (keys.includes('tracks') && popup?.kind === 'tracks') {
-    const btn = popup.btn;
-    closePopup();
-    setTimeout(() => togglePopup('tracks', btn), 180);
-  }
-  if (keys.some((k) => ['phase'].includes(k)) && S.phase === 'playing') wake();
+  if (keys.includes('tracks')) refreshPopup('tracks');
+  if (keys.includes('phase') && S.phase === 'playing') wake();
   paintTimes();
 }
 
@@ -1262,16 +1351,11 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (infoOpen) paintInfo();
-    if (popup) {
-      fit(popup.el, ['compact', 'dense', 'tight']);
-      const r = popup.btn.getBoundingClientRect();
-      const w = popup.el.offsetWidth;
-      popup.el.style.left = `${Math.max(16, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 16))}px`;
-    }
+    if (popup) placePopup();
   }, 120);
 });
 
-window.player.onState(apply);
+window.player.onState(receive);
 window.player.getState().then((s) => {
   if (s) apply(s);
   paintTitle();

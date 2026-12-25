@@ -75,8 +75,10 @@ test('"Abspielen" einer Serie: die naechste Folge an ihrer Stelle; Fehler zaehle
     throw new Error('kein Netz');
   };
   assert.deepEqual(await SC.seriesTarget(client({ next: fail, seasons: () => [season(1, 'one')], episodes: () => [{ Id: 'x' }] }), 's'), { episode: { Id: 'x' }, resume: false }, 'ohne Antwort zur naechsten Folge: die erste Folge');
-  assert.deepEqual(await SC.seriesTarget(client({ next: () => [], seasons: fail, episodes: () => [{ Id: 'x' }] }), 's'), { episode: null, resume: false }, 'ohne Staffeln nichts');
-  assert.deepEqual(await SC.seriesTarget(client({ next: () => [], seasons: () => [season(1, 'one')], episodes: fail }), 's'), { episode: null, resume: false });
+  assert.deepEqual(await SC.seriesTarget(client({ next: () => [], seasons: () => [], episodes: () => [{ Id: 'x' }] }), 's'), { episode: null, resume: false }, 'ohne Staffeln nichts');
+  // Ohne Antwort weiss niemand, ob es Folgen gibt: der Fehler geht an den Aufrufer (bis 1.2.126 hiess es dann "Diese Serie hat keine Folgen")
+  await assert.rejects(SC.seriesTarget(client({ next: () => [], seasons: fail, episodes: () => [{ Id: 'x' }] }), 's'), /kein Netz/);
+  await assert.rejects(SC.seriesTarget(client({ next: () => [], seasons: () => [season(1, 'one')], episodes: fail }), 's'), /kein Netz/);
 });
 
 test('"Abspielen" einer Serie holt die Folge gleich mit ihren Mediendateien (full, Apple-App 122.2): eine Folge, MediaSources in den Feldern', async () => {

@@ -71,7 +71,7 @@ module.exports = async (ctx) => {
   updater.quit = () => quits++;
   updater.packaged = true;
   updater.current = '0.0.98'; // Ausgangsversion vor dem ersten Test-Update 0.0.99
-  updater.sourceChanged();
+  updater._publish({}); // so sieht die Oberflaeche den ersetzten Stand
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   await ctx.wait(500);

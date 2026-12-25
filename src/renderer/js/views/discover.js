@@ -5,11 +5,12 @@
 //   Wahl ("Beliebt · Action"), neben dem Titel die Bibliotheksauswahl des Reiters; das Menue "Liste und Filter" waehlt die Liste (Beliebt, Im Trend,
 //   Demnaechst), das Genre (nur bei "Beliebt", nur das kennt Seerr mit Genre) und "Nur Fehlende" (gemerkt; blendet nur ganz Vorhandenes aus). Ohne Seerr
 //   "Seerr nicht verbunden" mit dem Weg zur Einrichtung, abgelaufen "Erneut anmelden".
-import { h, icon } from '../dom.js';
+import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t } from '../i18n.js';
 import { runSeerrCheck, seerrState } from '../connection.js';
-import { openMenu, pageScroller, pageStatus, resultSwap, riseGate } from '../ui.js';
+import { openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate } from '../ui.js';
 import { store } from '../utils.js';
+import { seerrStatus } from '../seerr-status.js';
 import { requestCard } from './request-card.js';
 import { pageError } from '../trouble.js';
 
@@ -36,7 +37,7 @@ export function discoverView({ type, embedded = null }) {
 
   let list = 'popular'; // "Entdecken" oeffnet immer mit den beliebten Titeln; die Seite hinter der Reihe kennt nur sie
   let genre = null; // { id, name } oder null (alle)
-  let genres = null;
+  let genres = null; // Genres von Seerr: die Liste oder das Versprechen darauf; null, solange sie niemand brauchte
   let onlyMissing = embedded ? !!store.get(ONLY_MISSING, false) : false;
   let titles = []; // alle geladenen Titel der Wahl; zu sehen ist davon `visible()`
   let page = 0;
@@ -54,18 +55,12 @@ export function discoverView({ type, embedded = null }) {
    * schon geladene Liste stehen (wie Apple); `empty`: es soll eine neue geladen werden.
    */
   function gate(empty = !titles.length) {
-    if (!embedded) return null;
     const s = seerrState();
-    if (s === 'none') return pageStatus({ kind: 'action', symbol: 'sparkle', title: t('req.noSeerrTitle'), text: t('discover.noSeerrText'), action: { label: t('req.connect'), href: '#/settings/seerr' } });
-    if (s === 'unauthorized' && empty) return pageStatus({ kind: 'action', symbol: 'key-off', title: t('req.expiredTitle'), text: t('req.expiredText'), action: { label: t('req.signInAgain'), href: '#/settings/seerr' } });
-    return null;
+    if (!embedded || !(s === 'none' || (s === 'unauthorized' && empty))) return null;
+    return seerrStatus('Entdecken', { symbol: 'sparkle', text: t('discover.noSeerrText') });
   }
 
-  function skeletons(n = 18) {
-    const chunk = h('div', { class: 'grid-chunk' });
-    for (let i = 0; i < n; i++) chunk.append(h('div', { class: 'card poster sk-card' }, h('div', { class: 'thumb sk' }), h('div', { class: 'meta' }, h('div', { class: 'sk sk-line' }))));
-    grid.append(chunk);
-  }
+  const skeletons = () => grid.append(h('div', { class: 'grid-chunk' }, posterSkeletons(18)));
   // Eine andere Liste oder ein anderes Genre blendet das bisherige Raster aus; mit der ersten Seite geht es nach oben (Apple 115.5, wie die Mediathek)
   const swap = resultSwap(grid, { placeholder: skeletons, top: () => el.isConnected && pageScroller()?.scrollTo?.({ top: 0 }) });
 
@@ -83,7 +78,7 @@ export function discoverView({ type, embedded = null }) {
   function emptyStatus() {
     grid.querySelectorAll(':scope > .page-status:not(.inline)').forEach((s) => s !== loadError && s.remove());
     if (visible(titles).length || loadError) return;
-    if (hasMore) return grid.append(pageStatus({ kind: 'loading', title: t('discover.loading') }));
+    if (hasMore) return grid.append(pageStatus({ kind: 'loading', title: t('action.loading') }));
     grid.append(titles.length
       ? pageStatus({ symbol: 'check-circle', title: t('discover.allThereTitle'), text: t('discover.allThereText') })
       : pageStatus({ symbol: 'film', title: t('discover.emptyTitle'), text: t('discover.emptyText') }));
@@ -201,56 +196,69 @@ export function discoverView({ type, embedded = null }) {
     subEl.textContent = seerrState() === 'none' ? '' : [t(`discover.list.${list}`), HomeRows.browseHasGenres(list) ? genre?.name : null].filter(Boolean).join(' · ');
   }
 
-  async function ensureGenres() {
-    if (!genres) genres = await window.jc.seerrGenres(movies ? 'movie' : 'tv').catch(() => null);
-    return genres ?? [];
+  /** Genres von Seerr: einmal geholt, solange die Seite steht; eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt. */
+  function loadGenres() {
+    if (genres) return genres;
+    const asked = window.jc.seerrGenres(movies ? 'movie' : 'tv');
+    genres = asked;
+    asked.then(
+      (list) => (genres = list),
+      () => (genres = null)
+    );
+    return asked;
   }
 
   /** Wahl des Genres; `back`: als Untermenue von "Liste und Filter", vorn "Zurueck" und die Ueberschrift (wie die Untermenues im Menue "…"). */
-  function pickGenre(anchor, all, back = null) {
+  function pickGenre(anchor, back = null) {
     const head = back ? [{ back: true, icon: 'chevron-left', label: t('action.back') }, { header: true, label: t('discover.genre') }] : [];
-    openMenu(anchor, [...head, { id: 0, label: t('lib.allGenres'), selected: !genre }, ...all.map((g) => ({ id: g.id, label: g.name, selected: g.id === genre?.id }))], {
-      maxHeight: 420,
-      align: back ? 'right' : 'left',
-      onPick: (e) => {
-        if (e.back) return back();
-        if ((e.id || null) === (genre?.id ?? null)) return; // dieselbe Wahl: das Raster bleibt, wie es ist
-        genre = e.id ? all.find((g) => g.id === e.id) ?? null : null;
-        buildControls();
-        loadMore(true); // nach oben erst mit dem neuen Ergebnis (resultSwap)
+    openLoadingMenu(
+      anchor,
+      {
+        load: loadGenres,
+        fixed: [...head, { genre: null, label: t('lib.allGenres'), selected: !genre }],
+        entries: (list) => list.map((g) => ({ genre: g, label: g.name, selected: g.id === genre?.id })),
+        failed: t('lib.genresFailed')
+      },
+      {
+        maxHeight: 420,
+        align: back ? 'right' : 'left',
+        onPick: (e) => {
+          if (e.back) return back();
+          if (e.genre?.id === genre?.id) return; // dieselbe Wahl: das Raster bleibt, wie es ist
+          genre = e.genre;
+          buildControls();
+          loadMore(true); // nach oben erst mit dem neuen Ergebnis (resultSwap)
+        }
       }
-    });
+    );
   }
 
   function buildControls() {
     describe();
     if (!embedded) {
-      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre' }, icon('masks', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
-      btn.addEventListener('click', async () => {
-        const all = await ensureGenres();
-        if (!destroyed) pickGenre(btn, all);
-      });
-      controls.replaceChildren(btn);
+      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre', 'aria-haspopup': 'menu' }, icon('masks', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
+      btn.addEventListener('click', () => pickGenre(btn));
+      replaceKeepingFocus(controls, btn);
       return;
     }
     // "Liste und Filter" (Apple: ein Menue rechts in der Kopfzeile): die Liste, das Genre als Untermenue (nur bei "Beliebt"), "Nur Fehlende"
     const filtering = (HomeRows.browseHasGenres(list) && !!genre) || onlyMissing;
     const btn = h('button', { class: `btn glass sm discover-options${filtering ? ' on' : ''}`, type: 'button', 'data-action': 'options', 'aria-haspopup': 'menu', disabled: seerrState() === 'none' },
       icon('filter', 16), h('span', null, t('discover.options')), icon('chevron-down', 14));
-    const open = async () => {
-      const all = HomeRows.browseHasGenres(list) ? await ensureGenres() : [];
-      if (destroyed || !btn.isConnected) return;
+    const open = () => {
+      const withGenres = HomeRows.browseHasGenres(list);
+      if (withGenres) Promise.resolve(loadGenres()).catch(() => {}); // sie sind dann meist schon da, wenn man das Untermenue oeffnet
       // Jede Liste mit ihrem Symbol, der Haken vorn an der gewaehlten (Apple 121.10, SeerrBrowseList.symbol)
       const entries = HomeRows.BROWSE_LISTS.map((l) => ({ id: `list:${l}`, label: t(`discover.list.${l}`), icon: LIST_ICONS[l], selected: l === list }));
-      // Das Genre nur bei "Beliebt" und nur, wenn Seerr Genres nennt (wie Apple)
-      if (all.length) entries.push({ separator: true }, { id: 'genre', icon: 'masks', label: t('discover.genre'), sub: genre?.name ?? t('lib.allGenres'), next: true });
+      // Das Genre nur bei "Beliebt" (wie Apple) und nicht, wenn Seerr keine nennt
+      if (withGenres && genres?.length !== 0) entries.push({ separator: true }, { id: 'genre', icon: 'masks', label: t('discover.genre'), sub: genre?.name ?? t('lib.allGenres'), next: true });
       // Ein Schalter: ausgeschaltet der leere Kreis, eingeschaltet der Haken (wie die Wahl der Liste darueber)
       entries.push({ separator: true }, { id: 'missing', label: t('discover.onlyMissing'), icon: 'circle-dashed', selected: onlyMissing });
       openMenu(btn, entries, {
         align: 'right',
         columns: false,
         onPick: (e) => {
-          if (e.id === 'genre') return pickGenre(btn, all, open);
+          if (e.id === 'genre') return pickGenre(btn, open);
           if (e.id === 'missing') {
             onlyMissing = !onlyMissing;
             store.set(ONLY_MISSING, onlyMissing);
@@ -267,7 +275,7 @@ export function discoverView({ type, embedded = null }) {
       });
     };
     btn.addEventListener('click', open);
-    controls.replaceChildren(btn);
+    replaceKeepingFocus(controls, btn);
   }
 
   /**

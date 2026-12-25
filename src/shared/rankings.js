@@ -36,8 +36,8 @@
       day: 'Today', week: 'This week', dayPhrase: 'today', weekPhrase: 'this week',
       caption: 'Trending {w} · from your library · source Seerr',
       notConnected: 'Seerr is not connected', loading: 'Seerr · loading …', unreachable: 'Seerr · unreachable',
-      current: 'Seerr · {w} · {m} {mw}, {s} {sw}', movie: 'movie', movies: 'movies', serie: 'show', series: 'shows',
-      footer: 'The rows “Top 10 Movies” and “Top 10 Shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown.',
+      current: 'Seerr · {w} · {m} {mw}, {s} {sw}', movie: 'movie', movies: 'movies', serie: 'TV show', series: 'TV shows',
+      footer: 'The rows “Top 10 movies” and “Top 10 TV shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown.',
       footerNoSeerr: ' Without Seerr, the rows stay off.',
       footerDayOnly: ' This Seerr server only provides today’s trends.',
       footerStats: ' Playback statistics of your own server are not offered: Jellyfin does not provide them without an add-on plugin and administrator rights.'

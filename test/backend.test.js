@@ -6,6 +6,7 @@ const { createBackend } = require('../src/shared/backend');
 const { ConfigCore } = require('../src/shared/config-core');
 const { JellyfinError } = require('../src/shared/jellyfin');
 const { SeerrError } = require('../src/shared/seerr');
+const AppLanguage = require('../src/shared/app-language');
 
 /** Konfiguration im Speicher mit "plain:"-Kodierung, wie in der Web-Fassung ohne sicheren Speicher. */
 function memoryConfig(initial = null) {
@@ -19,12 +20,14 @@ function memoryConfig(initial = null) {
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : null) }, json: async () => body, text: async () => JSON.stringify(body) });
 
-/** Kleiner Jellyfin-Ersatz hinter fetch; `log` hat alle Aufrufe. */
+/** Kleiner Jellyfin-Ersatz hinter fetch; `log` hat alle Aufrufe, `devices` je Pfad die Geraetekennung der letzten Anfrage. */
 function fakeFetch({ qc = true, endpoint = { IsLocal: false, IsInNetwork: false }, me = null } = {}) {
   const log = [];
+  const devices = {};
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     log.push(`${init.method ?? 'GET'} ${u.pathname}`);
+    devices[u.pathname] = /DeviceId="([^"]*)"/.exec(init.headers?.Authorization ?? '')?.[1];
     if (u.pathname === '/System/Info/Public') return json(200, { Id: 'srv', ServerName: 'Testserver', Version: '10.10.3' });
     if (u.pathname === '/Users/AuthenticateByName') {
       const b = JSON.parse(init.body);
@@ -40,7 +43,7 @@ function fakeFetch({ qc = true, endpoint = { IsLocal: false, IsInNetwork: false 
     if (u.pathname === '/System/Configuration') return json(200, {});
     return json(404, {});
   };
-  return { fetch, log };
+  return { fetch, log, devices };
 }
 
 function make(opts = {}) {
@@ -96,10 +99,14 @@ test('Quick Connect: Start liefert Code, Abfrage meldet an; ohne Quick Connect g
   const a = make();
   const st = await a.backend.quickConnectStart('http://jf.test:8096');
   assert.deepEqual({ code: st.code, secret: st.secret, name: st.name }, { code: '123456', secret: 's3', name: 'Testserver' });
-  const done = await a.backend.quickConnectPoll({ url: st.url, name: st.name, secret: st.secret });
+  const done = await a.backend.quickConnectPoll(st);
   assert.equal(done.done, true);
   assert.equal(done.state.loggedIn, true);
   assert.equal(done.state.servers[0].userName, 'Handy');
+  const { devices } = a.net;
+  assert.ok(devices['/QuickConnect/Initiate']);
+  assert.equal(devices['/QuickConnect/Connect'], devices['/QuickConnect/Initiate']);
+  assert.equal(devices['/Users/AuthenticateWithQuickConnect'], devices['/QuickConnect/Initiate'], 'die Anmeldung gehoert dem Geraet, das den Code holte');
   const b = make({ qc: false });
   await assert.rejects(() => b.backend.quickConnectStart('http://jf.test:8096'), /Quick Connect/);
 });
@@ -122,7 +129,14 @@ test('Abmelden und Serverwechsel', async () => {
   const s = backend.switchServer(id1);
   assert.equal(s.loggedIn, true);
   assert.equal(s.activeServerId, id1);
-  assert.throws(() => backend.switchServer('gibtsnicht'), /Unbekannter Server/);
+  assert.throws(() => backend.switchServer('gibtsnicht'), (e) => e.code === 'NO_PROFILE');
+  // Die Anmeldung eines Profils laesst sich nicht mehr lesen (etwa nach dem Umzug auf einen anderen Rechner): es ist trotzdem das aktive und meldet sich neu an
+  const readable = mem.config.data.servers[0].token;
+  mem.config.data.servers[0].token = 'unlesbar';
+  const unread = backend.switchServer(id1);
+  assert.deepEqual([unread.activeServerId, unread.loggedIn], [id1, false]);
+  mem.config.data.servers[0].token = readable;
+  assert.equal(backend.switchServer(id1).loggedIn, true);
   const out = await backend.logout();
   assert.equal(out.servers.length, 1, 'das aktive Konto ist weg, das andere bleibt');
   assert.equal(out.loggedIn, true, 'und ist jetzt aktiv');
@@ -325,8 +339,7 @@ test('Profilgrenze: ein fuenftes Profil wird nach der Anmeldung abgelehnt (PROFI
   assert.equal(mem.config.data.activeServerId, active, 'das aktive Profil bleibt');
   assert.equal(backend.client.userId, 'u-d', 'und seine Verbindung auch');
   await assert.rejects(async () => {
-    const qc = await backend.quickConnectStart('http://jf.test:8096');
-    await backend.quickConnectPoll({ url: qc.url, name: qc.name, secret: qc.secret });
+    await backend.quickConnectPoll(await backend.quickConnectStart('http://jf.test:8096'));
   }, (e) => e.code === 'PROFILE_LIMIT', 'auch ueber Quick Connect');
   await backend.login({ url: 'http://jf.test:8096', username: 'a', password: 'geheim' });
   assert.equal(backend.client.userId, 'u-a', 'ein gemerktes Profil meldet sich neu an');
@@ -356,5 +369,17 @@ test('Verbindungspruefung (Apple 121.1): Cloudflare ohne Server und die Anmeldes
   assert.equal(await state(html), 'unreachable', 'eine Webseite statt des Servers');
   assert.equal(await state(json(200, { Name: 'Portal' })), 'unreachable', 'eine Antwort ohne Kennung');
   assert.equal(await state(json(500, {})), 'failed');
+  assert.equal(await state(json(403, {})), 'failed', 'ausserhalb der erlaubten Zeiten: das Konto ist noch angemeldet');
   assert.equal(await state(json(401, {})), 'unauthorized');
+});
+
+test('Meldungen in der Sprache der App: beim Start die der Einstellung oder des Systems, danach bei jeder Aenderung', async () => {
+  AppLanguage.set('en');
+  const { backend } = make({ qc: false });
+  const message = () => backend.quickConnectStart('http://jf.test:8096').then(() => '', (e) => e.message);
+  assert.equal(await message(), 'Quick Connect ist auf diesem Server nicht aktiviert');
+  backend.setSettings({ language: 'en' });
+  assert.equal(await message(), 'Quick Connect isn’t enabled on this server');
+  backend.resetSettings();
+  assert.equal(await message(), 'Quick Connect ist auf diesem Server nicht aktiviert');
 });

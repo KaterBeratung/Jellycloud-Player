@@ -61,8 +61,8 @@ module.exports = async (ctx) => {
   const shown = ctx.win.isVisible();
   await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: true })`);
   check('Wiedergabe gestartet', await waitFor(() => player.state.phase === 'playing'), `phase=${player.state.phase}`);
-  check('Sprach-Einstellung: deutsche Tonspur gewaehlt (Server schlaegt Englisch vor)', player.cur?.audioIdx === 2 && player.mpv.prop('aid') === 2, `Index=${player.cur?.audioIdx} aid=${player.mpv.prop('aid')}`);
-  check('Sprach-Einstellung: deutscher Untertitel gewaehlt (Modus "Immer")', player.cur?.subIdx === 4 && player.mpv.prop('sid') === 2, `Index=${player.cur?.subIdx} sid=${player.mpv.prop('sid')}`);
+  check('Sprach-Einstellung: deutsche Tonspur gewaehlt (Server schlaegt Englisch vor)', player.cur?.audioIdx === 2 && (await player.mpv.getProperty('aid')) === 2, `Index=${player.cur?.audioIdx} aid=${(await player.mpv.getProperty('aid'))}`);
+  check('Sprach-Einstellung: deutscher Untertitel gewaehlt (Modus "Immer")', player.cur?.subIdx === 4 && (await player.mpv.getProperty('sid')) === 2, `Index=${player.cur?.subIdx} sid=${(await player.mpv.getProperty('sid'))}`);
   const { BrowserWindow } = require('electron');
   check('Wiedergabe im selben Fenster: Host ist das Hauptfenster, kein zusaetzliches Fenster', player.host === ctx.win && player.ownsHost === false && BrowserWindow.getAllWindows().length === 2, `Fenster=${BrowserWindow.getAllWindows().length}`);
   check('Hauptfenster bleibt, wie es war (sichtbar bzw. im Testlauf versteckt)', ctx.win.isVisible() === shown, `vorher ${shown}, jetzt ${ctx.win.isVisible()}`);
@@ -95,7 +95,7 @@ module.exports = async (ctx) => {
   check('Panel listet Audio und Untertitel', /TrueHD|Atmos/i.test(trackText) && /PGS/i.test(trackText), trackText.replace(/\s+/g, ' ').slice(0, 100));
   await ev(`[...document.querySelectorAll('.pop .col')[1].querySelectorAll('.opt')].find(b => /Erzwungen/.test(b.textContent)).click()`);
   await ctx.wait(500);
-  check('Untertitel-Auswahl erreicht mpv', player.mpv.prop('sid') === 3, `sid=${player.mpv.prop('sid')}`);
+  check('Untertitel-Auswahl erreicht mpv', (await player.mpv.getProperty('sid')) === 3, `sid=${(await player.mpv.getProperty('sid'))}`);
   check('Panel schliesst nach der Auswahl', await ev(`!document.querySelector('.pop')`) || (await ctx.wait(300), await ev(`!document.querySelector('.pop')`)));
 
   await key(' ');

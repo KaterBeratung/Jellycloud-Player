@@ -1,16 +1,15 @@
-import { h, icon } from '../dom.js';
+import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
-import { state, updateSettings, SUPPORTED_COLLECTIONS } from '../state.js';
-import { lazyImage, pageScroller, pageStatus, row, showPageStatus, skeletonRow, swapImage, titleOf, toastNotDone } from '../ui.js';
+import { state, updateSettings } from '../state.js';
+import { lazyImage, pageScroller, pageStatus, row, showPageStatus, skeletonRow, succeedRow, swapImage, titleOf, toastNotDone } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
 import { playItem, playSeries, itemStateChanged } from '../actions.js';
 import { isTv } from '../tv.js';
 import { refreshGlow } from '../glow.js';
 import { createTrailer } from '../trailer.js';
-import { requestCard } from './request-card.js';
 import { topTenRow } from './top-ten.js';
-import { SEERR_HOME_ROWS, seerrRowSlot, fillSeerrRow } from './seerr-rows.js';
+import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
 import { availableHint } from './available-hint.js';
 import { seerrState } from '../connection.js';
@@ -24,7 +23,6 @@ const Rankings = window.JCRankings; // Top 10 (src/shared/rankings.js)
 const HERO_MS = 9000; // so lange bleibt eine Folie ohne Trailer stehen
 const HERO_AFTER_TRAILER_MS = 1200; // nach dem Ende eines Trailers noch kurz das Bild, dann geht es weiter
 const LATEST_PER_ROW = 30;
-const TREND_TTL_MS = 10 * 60 * 1000; // so lange gilt die Liste der Trend-Filme, bevor Seerr wieder gefragt wird
 
 /**
  * Was die Startseite zuletzt von den Top 10 wusste, je Profil, Seerr und Zeitraum: steht es schon fest (oder ist das Laden schon einmal gescheitert),
@@ -36,39 +34,14 @@ let forceTopTen = false; // "Neu laden": auch die Rangfolge neu holen
 document.addEventListener('reload-requested', () => (forceTopTen = true));
 const topWindow = () => HomeRows.homeConfig(state.settings.home).rankingWindow;
 const topKey = () => `${state.activeServerId}|${state.seerr?.url ?? ''}|${topWindow()}`;
-
-/**
- * Filme im Trend von Seerr. Die Startseite wird oft neu aufgebaut (etwa nach jedem Film): innerhalb von TREND_TTL_MS kommt die Liste aus dem Speicher. Gemerkt wird das laufende
- * Versprechen (nicht erst das Ergebnis): fragt die Startseite waehrenddessen noch einmal, gilt dieselbe Antwort; ein Fehlschlag wird nicht gemerkt.
- */
-let trendCache = null; // { key, at, list: Promise }
-const trendKey = () => `${state.activeServerId}|${state.seerr?.url}|${state.seerr?.userName}`; // Seerr gilt je Profil
-/**
- * Die gemerkte Liste gehoert zu genau einem Profil und seiner Seerr-Sitzung: baut sich die Startseite fuer ein anderes Profil auf (auch eines ohne Seerr),
- * ist sie weg, ebenso nach dem Verbinden oder Trennen von Seerr (wie die Apple-App: der Zwischenspeicher des vorigen Profils gilt sofort nicht mehr).
- */
-function dropForeignTrend() {
-  if (trendCache && trendCache.key !== trendKey()) trendCache = null;
-}
-document.addEventListener('seerr-changed', () => (trendCache = null));
-function loadTrending() {
-  dropForeignTrend();
-  const key = trendKey();
-  if (trendCache && Date.now() - trendCache.at < TREND_TTL_MS) return trendCache.list;
-  const entry = { key, at: Date.now(), list: window.jc.seerrTrending() };
-  trendCache = entry;
-  entry.list.catch(() => {
-    if (trendCache === entry) trendCache = null;
-  });
-  return entry.list;
-}
+const topResult = (r) => (r?.available ? { window: r.window, movies: r.movies ?? [], series: r.series ?? [] } : null);
 
 /**
  * Neuzugaenge einer Bibliothek: `items` fuer ihre Reihe, `featured` fuers Banner. Neue Staffeln und Folgen vertritt dort ihre Serie (HomeRows.bannerItems);
  * alle fehlenden Serien kommen mit einer Anfrage gleich hinter den Neuzugaengen. Ohne Banner fragt niemand nach ihnen.
  */
 async function loadLatest(view, banner) {
-  const items = await api.getLatest(view.Id, LATEST_PER_ROW).catch(() => []);
+  const items = await api.getLatest(view.Id, LATEST_PER_ROW);
   const ids = banner ? HomeRows.bannerSeriesIds(items) : [];
   const series = ids.length ? await api.getItems({ ids: ids.join(',') }).then((r) => r.Items ?? []).catch(() => []) : [];
   return { view, items, featured: HomeRows.bannerItems(items, series) };
@@ -94,10 +67,10 @@ function metaLine(item) {
  * Jellyfin dazu), sonst die angefangene aus "Weiterschauen". Fehlt eine Serie in beiden, steht dort "Abspielen", und erst der Klick sucht ihre Folge.
  * Die Folie fragt nichts selbst beim Server.
  */
-export function seriesTargets(nextUp, resume) {
+function seriesTargets(nextUp, resume) {
   const targets = new Map();
-  for (const ep of [...(nextUp ?? []), ...(resume ?? [])]) {
-    if (ep?.Type === 'Episode' && ep.SeriesId && !targets.has(ep.SeriesId)) targets.set(ep.SeriesId, ep);
+  for (const ep of [...nextUp, ...resume]) {
+    if (ep.Type === 'Episode' && ep.SeriesId && !targets.has(ep.SeriesId)) targets.set(ep.SeriesId, ep);
   }
   return targets;
 }
@@ -150,12 +123,6 @@ function heroFavorite(item) {
   };
 }
 
-/**
- * Eine Folie des Banners (Apple HeroSlideView, Mac): Bild bis an den oberen Rand, unten links Logo (oder Titel), Angaben und die Knoepfe "Abspielen" und
- * Favorit. Ein Klick auf das Banner oeffnet die Seite des Titels (Build 111: "man soll auf den banner klicken koennen und das i dann weg"); Logo und
- * Angaben lassen den Klick durch, die Knoepfe nehmen ihren eigenen. "Neu in ...", Beschreibung und Tags stehen nicht mehr darin (Build 112), sie stehen
- * auf der Seite des Titels. Fernseher (Fernbedienung, kein Zeiger): wie bisher mit "Neu in ...", Beschreibung und dem Knopf "Details".
- */
 /** Bild einer Folie: das Hintergrundbild, ohne eines das Querformat. */
 const heroImage = (item) => backdropOf(item, 1920) ?? landscapeOf(item, 1280);
 
@@ -177,11 +144,9 @@ const heroMeta = (item) => metaLine(item).map((b) => (typeof b === 'string' ? h(
  * ihrem Platz, Trailer und Knoepfe bleiben. Ein neues Bild blendet ueber dem alten ein (swapImage).
  */
 function repaintHeroFace(slide, item) {
-  const bd = heroImage(item);
-  slide._hash = bd?.hash ?? null;
   // Nur das juengste Bild zaehlt: ein noch ausblendendes aelteres bleibt liegen, bis es geht
   const old = [...slide.querySelectorAll(':scope > .hero-bg')].at(-1);
-  const next = lazyImage(bd, { cls: 'hero-bg', eager: true });
+  const next = lazyImage(heroImage(item), { cls: 'hero-bg', eager: true });
   if (old) swapImage(old, next);
   else slide.prepend(next);
   slide.querySelector('.hero-link')?.setAttribute('aria-label', `${t('action.details')}: ${titleOf(item)}`);
@@ -189,17 +154,20 @@ function repaintHeroFace(slide, item) {
   slide.querySelector('.hero-meta')?.replaceChildren(...heroMeta(item));
 }
 
+/**
+ * Eine Folie des Banners (Apple HeroSlideView, Mac): Bild bis an den oberen Rand, unten links Logo (oder Titel), Angaben und die Knoepfe "Abspielen" und
+ * Favorit. Ein Klick auf das Banner oeffnet die Seite des Titels (Build 111: "man soll auf den banner klicken koennen und das i dann weg"); Logo und
+ * Angaben lassen den Klick durch, die Knoepfe nehmen ihren eigenen. "Neu in ...", Beschreibung und Tags stehen nicht mehr darin (Build 112), sie stehen
+ * auf der Seite des Titels. Fernseher (Fernbedienung, kein Zeiger): wie bisher mit "Neu in ...", Beschreibung und dem Knopf "Details".
+ */
 function heroSlide(entry, first, targets) {
   const { item, kind } = entry;
   const tv = isTv();
-  const bd = heroImage(item);
   const playText = h('span', null, playLabel(item, targets));
 
-  const slide = h('article', { class: 'hero-slide' });
+  const slide = h('article', { class: 'hero-slide', 'data-kind': kind }); // Neues aus Filme oder Serien (sichtbar nur auf dem Fernseher)
   slide._playText = playText; // "Fortsetzen" bzw. "Abspielen", folgt dem Stand (createHero refresh)
-  slide._hash = bd?.hash ?? null; // Hintergrundton der Seite (ambient.js)
-  const bg = lazyImage(bd, { cls: 'hero-bg', eager: first });
-  slide.append(bg, h('div', { class: 'hero-shade' }));
+  slide.append(lazyImage(heroImage(item), { cls: 'hero-bg', eager: first }), h('div', { class: 'hero-shade' }));
   if (!tv) slide.append(h('a', { class: 'hero-link', href: itemHref(item), 'aria-label': `${t('action.details')}: ${titleOf(item)}` }));
 
   const content = h('div', { class: 'hero-content' });
@@ -240,23 +208,41 @@ function heroSlide(entry, first, targets) {
 }
 
 /**
+ * Titel des Banners (wie die Apple-App, Entscheidung E8): nur Neues aus der Mediathek, Filme und Serien abwechselnd, jeweils die neuesten zuerst, nur mit
+ * Hintergrundbild, so viele wie eingestellt. Keine Titel aus Seerr und kein Weiterschauen darin.
+ * @param {{view:object, featured:object[]}[]} latest Neuzugaenge je Bibliothek (loadLatest)
+ */
+function bannerEntries(latest, count) {
+  const of = (series) => latest.filter((l) => (l.view.CollectionType === 'tvshows') === series).flatMap((l) => l.featured.filter((i) => backdropOf(i)));
+  const movies = of(false);
+  const shows = of(true);
+  const entries = new Map(); // Kennung -> Eintrag: jeder Titel einmal
+  const add = (item, kind) => {
+    if (item && entries.size < count && !entries.has(item.Id)) entries.set(item.Id, { item, kind });
+  };
+  for (let i = 0; i < Math.max(movies.length, shows.length); i++) {
+    add(movies[i], 'movies');
+    add(shows[i], 'series');
+  }
+  return [...entries.values()];
+}
+const titlesOf = (entries) => entries.map((e) => e.item.Id).join();
+
+/**
  * Hero-Banner mit automatischem Wechsel. Mit `trailers` (die Trailer-Einstellungen) spielt die aktive Folie ihren Trailer im Hintergrund ab (wie auf der
  * Detailseite): das Banner bleibt dann stehen, bis der Trailer zu Ende ist, und geht danach weiter. Laesst er sich nicht abspielen, gilt wieder die normale Zeit.
- * `targets`: je Serie die Folge fuer "Abspielen" (seriesTargets). Ganz hinausgescrollt ruht das Banner (Apple Build 107, HeroBanner.onScreen): kein
- * Wechsel, kein Trailer, das Bild steht still in seiner Ruhelage; zurueck im Bild beginnt die gezeigte Folie von vorn.
+ * `targets`: je Serie die Folge fuer "Abspielen" (seriesTargets); `start`: die erste Folie. Ganz hinausgescrollt ruht das Banner (Apple Build 107,
+ * HeroBanner.onScreen): kein Wechsel, kein Trailer, das Bild steht still in seiner Ruhelage; zurueck im Bild beginnt die gezeigte Folie von vorn.
  */
-function createHero(entries, { autoplay, onActive, trailers = null, targets: initialTargets = new Map() }) {
+function createHero(entries, { autoplay, trailers, targets: initialTargets, start }) {
   const el = h('section', { class: 'hero', 'aria-roledescription': 'carousel' });
   const targets = new Map(initialTargets); // dieselbe Map fuer alle Folien: refresh setzt den neuen Stand ein
-  const slides = entries.map((e, i) => {
-    const s = heroSlide(e, i === 0, targets);
-    s.dataset.kind = e.kind; // Neues aus Filme oder Serien (ohne sichtbare Zeile "Neu in ...")
-    return s;
-  });
+  const slides = entries.map((e, i) => heroSlide(e, i === start, targets));
   const dots = h('div', { class: 'hero-dots', role: 'group', 'aria-label': t('home.heroPages') });
-  let index = 0;
+  let index = start;
   let timer = null;
-  let hovering = false;
+  let hovering = false; // der Zeiger liegt auf dem Banner
+  let keyboard = false; // der Fokus kam zuletzt mit der Tastatur in das Banner
   let destroyed = false;
   let paused = false; // die Startseite ist gerade nicht zu sehen (im Speicher des Routers): kein Wechsel, kein Trailer
   let away = false; // das Banner ist ganz aus dem Bild gescrollt (ruht)
@@ -291,7 +277,7 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
       muted: trailers.muted !== false,
       delaySec: trailers.delaySec,
       quality: String(trailers.quality) === '2160' ? '1080' : trailers.quality, // das Banner ist nie groesser als Full HD: 4K waere nur Rechen- und Netzlast
-      volume: trailers.volume,
+      volume: state.settings.trailer.volume, // der Regler einer vorigen Folie gilt auch fuer diese
       onVolume: (v) => updateSettings({ trailer: { volume: v } }).catch(() => {}),
       // kein "freier Blick" im Banner: Titel, Angaben und Knoepfe bleiben stehen (nur die Detailseite blendet nach einer Weile aus)
       onDone: (why) => {
@@ -300,31 +286,31 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
         ctl.destroy();
         trailer = null;
         hold = false;
-        if (why === 'ended' && autoplay && slides.length > 1) timer = setTimeout(() => go((i + 1) % slides.length), HERO_AFTER_TRAILER_MS);
-        else schedule();
+        schedule(why === 'ended' ? HERO_AFTER_TRAILER_MS : HERO_MS);
       }
     });
     trailer = ctl;
     ctl.mountControls(slides[i].querySelector('.hero-actions')); // Ton-Knopf am Ende der Knopfleiste
   }
 
-  const dotEls = entries.map((_, i) => {
-    const d = h('button', { class: 'dot', type: 'button', 'aria-label': t('home.heroPage', { n: i + 1, count: entries.length }), onclick: () => go(i, true) }, h('i'));
-    dots.append(d);
-    return d;
-  });
-  // Die Punkte nur mit mehr als einer Folie (Apple HeroBanner: rechts in der Reihe der Knoepfe)
+  const dotEls = entries.map((_, i) => h('button', { class: 'dot', type: 'button', 'aria-label': t('home.heroPage', { n: i + 1, count: entries.length }), onclick: () => go(i) }, h('i')));
   el.append(...slides);
-  if (slides.length > 1) el.append(dots);
-
-  function schedule() {
-    clearTimeout(timer);
-    const runs = autoplay && slides.length > 1 && !hovering && !hold && !away;
-    dotEls.forEach((d, i) => d.classList.toggle('run', i === index && runs));
-    if (!runs) return;
-    timer = setTimeout(() => go((index + 1) % slides.length), HERO_MS);
+  // Die Punkte nur mit mehr als einer Folie (Apple HeroBanner: rechts in der Reihe der Knoepfe)
+  if (slides.length > 1) {
+    dots.append(...dotEls);
+    el.append(dots);
   }
-  function go(i, manual = false) {
+
+  /** Bedient der Nutzer das Banner? Mit dem Zeiger oder der Tastatur darauf wechselt es nicht: der Knopf darunter waere sonst ploetzlich der eines anderen Titels. */
+  const inUse = () => hovering || (keyboard && el.contains(document.activeElement));
+  /** Von selbst zur naechsten Folie nach ms. Der Balken im Punkt zeigt die normale Zeit. */
+  function schedule(ms = HERO_MS) {
+    clearTimeout(timer);
+    const runs = autoplay && slides.length > 1 && !hold && !away && !paused && !destroyed && !inUse();
+    dotEls.forEach((d, i) => d.classList.toggle('run', runs && ms === HERO_MS && i === index));
+    if (runs) timer = setTimeout(() => go((index + 1) % slides.length), ms);
+  }
+  function go(i) {
     stopTrailer();
     index = i;
     const again = !!trailers && !played.has(i) && !away; // ein schon gespielter Trailer laeuft in diesem Besuch nicht noch einmal
@@ -332,19 +318,15 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
     if (again) startTrailer(i);
     slides.forEach((s, k) => {
       s.classList.toggle('active', k === i);
-      s.setAttribute('aria-hidden', k === i ? 'false' : 'true');
+      s.setAttribute('aria-hidden', String(k !== i));
       // Eine Folie, die ausblendet oder verdeckt ist, nimmt nichts mehr an (Fokus, Klick), auch waehrend sie noch sichtbar verblasst (Plan P23, B3)
       s.inert = k !== i;
     });
     dotEls.forEach((d, k) => d.classList.toggle('on', k === i));
-    onActive?.(slides[i]._hash);
-    // Animation der aktiven Markierung neu starten
-    dotEls.forEach((d) => {
-      d.classList.remove('run');
-    });
+    // Balken der aktiven Markierung neu starten
+    for (const d of dotEls) d.classList.remove('run');
     void el.offsetWidth;
     schedule();
-    if (manual) hovering = false;
   }
   el.addEventListener('pointerenter', () => {
     hovering = true;
@@ -354,7 +336,13 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
     hovering = false;
     schedule();
   });
-  go(0);
+  // Auf dem Fernseher liegt der Fokus fast immer hier; dort wechselt das Banner weiter (tv.js fuehrt ihn mit)
+  el.addEventListener('focusin', (e) => {
+    keyboard = !isTv() && e.target.matches(':focus-visible');
+    schedule();
+  });
+  el.addEventListener('focusout', () => schedule());
+  go(start);
 
   // Ganz hinausgescrollt ruht das Banner (Apple Build 107: bis dahin blaetterte und zoomte es unsichtbar weiter, und die Grafik setzte die ganze Zeit
   // Bilder zusammen); zurueck im Bild beginnt die gezeigte Folie von vorn (Bild, Trailer, Zeit bis zur naechsten). Beobachtet ab dem naechsten Bild,
@@ -376,25 +364,24 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
   });
   return {
     el,
+    titles: titlesOf(entries),
+    shownId: () => entries[index].item.Id,
+    /** Bedient der Nutzer das Banner oder laeuft darin ein Trailer? Dann bekommt es noch keine anderen Titel. */
+    engaged: () => inUse() || slides[index].classList.contains('has-trailer'),
     /**
      * Neuer Stand der Eintraege (Neu laden nach einer Aenderung, Live-Aktualisierung): die Beschriftung von Abspielen/Fortsetzen (mit den Folgen der Serien
      * aus den neuen Reihen), das Herz und, wenn der Server ihn anders zeigt, Bild, Logo, Titel und Angaben (Apple 118.1; bis 1.2.85 nur der Spielstand).
      * Das Banner selbst bleibt (Folien, Trailer).
      */
     refresh(byId, nextTargets) {
-      if (nextTargets) {
-        targets.clear();
-        for (const [k, v] of nextTargets) targets.set(k, v);
-      }
+      targets.clear();
+      for (const [k, v] of nextTargets) targets.set(k, v);
       entries.forEach((e, i) => {
         const fresh = byId.get(e.item.Id);
         if (fresh) {
           const changed = Media.faceKey(fresh) !== Media.faceKey(e.item);
           Object.assign(e.item, fresh); // dieselbe Instanz: Knoepfe und Herz der Folie lesen sie
-          if (changed) {
-            repaintHeroFace(slides[i], e.item);
-            if (i === index) onActive?.(slides[i]._hash); // der Hintergrundton der Seite folgt dem neuen Bild der gezeigten Folie
-          }
+          if (changed) repaintHeroFace(slides[i], e.item);
         }
         const text = playLabel(e.item, targets);
         if (slides[i]._playText.textContent !== text) slides[i]._playText.textContent = text;
@@ -410,6 +397,7 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
     resume() {
       if (!paused || destroyed) return;
       paused = false;
+      hovering = false; // die Seite ging unter dem Zeiger weg, sein Verlassen meldete niemand
       played.clear(); // neuer Besuch der Startseite: die aktive Folie spielt ihren Trailer wieder
       go(index);
     },
@@ -421,343 +409,284 @@ function createHero(entries, { autoplay, onActive, trailers = null, targets: ini
   };
 }
 
+/**
+ * Die Startseite: das Banner, darunter die Reihen in der Reihenfolge des Nutzers (HomeRows). Sie laedt oft neu (nach einem Film, einer Anfrage, der Rueckkehr
+ * in die App) und bewegt sich dabei nicht: was gleich bleibt, wird nicht angefasst, was der Nutzer sieht, bleibt an seiner Stelle (holdView, succeedRow), und
+ * was nicht antwortet, behaelt seinen letzten Stand.
+ */
 export function homeView() {
   const el = h('div', { class: 'page home', 'data-glow': 'home' }); // Ambient Glow der Startseite (glow.js)
   const heroHost = h('div', { class: 'hero-host' });
   const rows = h('div', { class: 'rows' });
-  el.append(heroHost, rows);
   // Hinweis "Seerr verbinden" (Apple-App Build 94): je Profil einmal, nur ohne Seerr (seerr-tip.js); an derselben Stelle mit Seerr "Neu verfügbar" (Apple
   // 116.11, available-hint.js), sie stehen nie zugleich
-  const tip = seerrConnectTip();
   const arrivals = availableHint();
-  el.append(h('div', { class: 'home-hints' }, tip, arrivals.el));
-  const heroOn = HomeRows.homeConfig(state.settings.home).hero; // ohne Banner gibt es auch keinen Platzhalter dafuer
-  /** Platzhalter, bis die Startseite steht (beim ersten Aufbau und nach "Erneut versuchen") */
-  const placeholders = () => {
-    rows.replaceChildren(skeletonRow('poster', 9), skeletonRow('landscape', 5));
-    heroHost.replaceChildren(...(heroOn ? [h('div', { class: 'hero hero-skeleton' }, h('div', { class: 'sk' }))] : []));
-    el.classList.toggle('no-hero', !heroOn);
-  };
-  placeholders();
+  el.append(heroHost, rows, h('div', { class: 'home-hints' }, seerrConnectTip(), arrivals.el));
 
-  let destroyed = false;
-  let away = false; // die Startseite liegt gerade im Speicher des Routers (nicht im Bild)
   let hero = null;
+  let destroyed = false;
+  let stands = false; // die Startseite steht: von da an laedt sie still nach, vorher gibt es Platzhalter oder den Fehler
+  let away = false; // sie liegt gerade im Speicher des Routers (nicht im Bild)
+  let stale = false; // waehrenddessen hat sich etwas geaendert: bei der Rueckkehr neu laden
+  let nothing = false; // die Mediathek hat nichts zu zeigen
+  const known = new Map(); // was jede Abfrage der Mediathek zuletzt geliefert hat: scheitert sie beim Neuladen, gilt das weiter
   const onPlay = (item) => playItem({ itemId: item.Id, resume: true });
   const onPlaySeries = (item) => playSeries(item);
-  let loadSeq = 0; // juengstes Laden: ein ueberholtes (zwei Aenderungen kurz hintereinander) setzt nichts mehr ein
-  let stale = false; // der Stand eines Eintrags hat sich geaendert, waehrend die Startseite im Speicher lag
-  let loadedOnce = false; // die Reihen standen schon einmal (erst dann gibt es ein Banner, das beim Neuladen stehen bleiben kann)
-  // Titel jeder Reihe der Mediathek beim letzten Aufbau (Kennungen in ihrer Folge): beim Neuladen bleibt eine Reihe mit denselben Titeln stehen, wie sie war,
-  // eine mit anderen beginnt vorn und ihre Karten steigen neu ein (Apple 115.5, HomeStore.revised)
-  let shownTitles = new Map();
-  const reload = () => load({ soft: loadedOnce }).catch(() => {}); // scheitert es, bleibt die Startseite, wie sie war
+
+  // ---------- Reihen an ihrem Platz ----------
 
   /**
-   * Reihe "Filme im Trend" (Seerr) an der Stelle von `slot`: nur mit Seerr und nur mit Titeln (Entscheidung E8 wie die Apple-App: kein Hinweis zum Einrichten,
-   * bei einem Ausfall oder einer abgelaufenen Anmeldung keine leere Reihe). Die Reihen der Mediathek warten nicht darauf.
+   * Eine Reihe traegt ihre Kennung (data-row) und in _shown, was sie zeigt: aendert sich daran nichts, bleibt sie stehen. Eine Reihe von Seerr hat einen Platz,
+   * auch solange sie nichts zu zeigen hat (verborgen, _shown leer).
    */
-  function fillTrending(slot) {
-    dropForeignTrend();
-    loadTrending()
-      .then((list) => {
-        if (destroyed) return;
-        if (!list.length) return slot.remove();
-        const sec = row(t('home.trending'), list, { sub: t('home.trendingSub'), render: (r, i) => requestCard(r, i) });
-        sec.classList.add('trend-row');
-        takePlace(slot, sec);
-        syncEmpty();
-      })
-      .catch(() => {
-        if (!destroyed) slot.remove();
-      });
+  const rowNode = (id) => [...rows.children].find((r) => r.dataset.row === id);
+  const mark = (node, id, shown) => {
+    node.dataset.row = id;
+    node._shown = shown;
+    return node;
+  };
+  const emptyPlace = (id) => mark(h('div', { hidden: true }), id, '');
+
+  /**
+   * Was im Bild ist, bleibt stehen, wenn sich darueber etwas aendert (eine Reihe kommt, geht oder wird hoeher; Apple 140.8): misst vorher und liefert das
+   * Nachfuehren fuer danach. Es zaehlt die oberste Reihe, deren Karten unter der Kopfleiste zu sehen sind (nicht nur ihr leerer unterer Rand), und geht
+   * diese selbst, die naechste, die bleibt. Chromium haelt den Inhalt selbst nur fest, wenn sein eigener Anker unter der Aenderung liegt, und nimmt als
+   * Anker auch einen solchen Rest: dann bliebe die Reihe darueber stehen, und alles Sichtbare rutschte weg.
+   */
+  function holdView() {
+    const view = pageScroller();
+    if (!view?.scrollTop || !rows.isConnected) return () => {};
+    const line = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? view.getBoundingClientRect().top;
+    const tops = new Map();
+    for (const r of rows.children) {
+      if (r.dataset.row && !r.hidden && (r.querySelector('.scroller > *') ?? r).getBoundingClientRect().bottom > line) tops.set(r.dataset.row, r.getBoundingClientRect().top);
+    }
+    return () => {
+      const id = [...tops.keys()].find((k) => rowNode(k)?.hidden === false);
+      if (id === undefined) return;
+      const shift = rowNode(id).getBoundingClientRect().top - tops.get(id);
+      if (Math.abs(shift) >= 1) view.scrollBy({ top: shift, behavior: 'instant' });
+    };
   }
 
-  /** Eine Top-10-Reihe aus einem Ergebnis. Sie merkt sich, was sie zeigt: fillTopTen laesst eine Reihe stehen, an der sich nichts geaendert hat. */
-  function topRow(kind, result) {
-    const sec = topTenRow(kind, { items: result[kind], caption: Rankings.caption(result.window, getLocale()), onPlay });
-    sec._shown = { window: result.window, items: result[kind] };
-    return sec;
+  /** Setzt eine Reihe von Seerr an ihren Platz (emptyPlace: sie hat nichts zu zeigen). */
+  function putRow(next) {
+    const old = rowNode(next.dataset.row);
+    const settle = holdView();
+    const done = succeedRow(old, next);
+    old.replaceWith(next);
+    done();
+    settle();
+    syncEmpty();
+  }
+
+  /** "Noch nichts da" fuer die ganze Seite, wenn die Mediathek nichts zu zeigen hat; kommt eine Reihe von Seerr dazu, geht der Hinweis (wie die Apple-App). */
+  function syncEmpty() {
+    if (!nothing) return;
+    const bare = [...rows.children].every((r) => r.hidden);
+    if (bare !== !!el.querySelector(':scope > .page-status')) showPageStatus(el, bare ? pageStatus({ symbol: 'film', title: t('home.emptyTitle'), text: t('home.emptyText') }) : null);
+  }
+
+  // ---------- Reihen von Seerr ----------
+
+  const kindOf = (id) => Object.keys(Rankings.KINDS).find((kind) => Rankings.KINDS[kind].row === id);
+  /** Eine Top-10-Reihe aus einem Ergebnis, ohne passende Titel nur ihr Platz. */
+  function topRow(id, result) {
+    const items = result?.[kindOf(id)] ?? [];
+    if (!items.length) return emptyPlace(id);
+    return mark(topTenRow(kindOf(id), { items, caption: Rankings.caption(result.window, getLocale()), onPlay }), id, JSON.stringify([result.window, items]));
   }
 
   /**
-   * Platz einer Top-10-Reihe (rankings.js, wie RankingStore der Apple-App): die Reihe von vorhin (nach dem Start der App die gemerkte aus der Ablage der
-   * Rueckseite), beim ersten Laden ohne Gemerktes Platzhalter, sonst nichts Sichtbares. Die Startseite wartet nie auf die Rangliste.
+   * Platz einer Reihe von Seerr, bis er antwortet; die Startseite wartet nie darauf. Die Top 10 (rankings.js, wie RankingStore der Apple-App) stehen gleich mit
+   * dem Stand von vorhin da, beim ersten Laden als Platzhalter (nur, wenn Seerr nicht gerade als unerreichbar oder abgemeldet bekannt ist).
    */
-  function topSlot(kind, memo, first) {
-    if (memo?.result?.[kind]?.length) return topRow(kind, memo.result);
-    if (first) return topTenRow(kind, { loading: true, caption: Rankings.caption(topWindow(), getLocale()) });
-    return h('div', { class: 'top10-slot', hidden: true });
+  function seerrPlace(id) {
+    if (!kindOf(id)) return emptyPlace(id);
+    if (topMemory?.key === topKey()) return topRow(id, topMemory.result);
+    if (!['connected', 'checking'].includes(seerrState())) return emptyPlace(id);
+    return mark(topTenRow(kindOf(id), { loading: true, caption: Rankings.caption(topWindow(), getLocale()) }), id, null);
   }
 
-  /**
-   * Fuellt die Plaetze der Top 10, sobald die Rueckseite antwortet. Ohne Quelle oder ohne passende Titel fehlt die Reihe; scheitert es, bleibt, was dastand.
-   * Steht schon eine Reihe da (von vorhin, aus der Ablage): zeigt sie genau den frischen Stand, bleibt sie unberuehrt; hat sich nur der Stand der Titel
-   * geaendert (gesehen, gemerkte Stelle), wechselt sie an ihrer Stelle, ohne dass die Karten neu einsteigen; mit anderen Titeln beginnt sie vorn und ihre
-   * Karten steigen ein (wie die Reihen der Mediathek, Apple 115.5).
-   */
-  function fillTopTen(slots) {
+  let topFills = 0; // juengste Frage nach den Top 10; eine aeltere Antwort zaehlt nicht mehr
+  /** Gleicht die Top 10 mit der Rueckseite ab. Scheitert es, bleibt, was dasteht; nur Platzhalter gehen, und beim naechsten Aufbau kommen keine mehr. */
+  async function fillTopTen() {
+    if (!HomeRows.RANKING_ROWS.some(rowNode)) return;
+    const mine = ++topFills;
     const key = topKey();
     const force = forceTopTen;
     forceTopTen = false;
-    const put = (kind, next) => {
-      takePlace(slots[kind], next);
-      slots[kind] = next;
-    };
-    const titles = (list) => list.map((i) => i.Id).join(',');
-    window.jc
-      .topTen({ window: topWindow(), force })
-      .then((r) => {
-        const result = r?.available ? { window: r.window, movies: r.movies ?? [], series: r.series ?? [] } : null;
-        topMemory = { key, result };
-        if (destroyed) return;
-        for (const kind of Object.keys(slots)) {
-          const items = result?.[kind] ?? [];
-          const old = slots[kind];
-          const shown = old._shown;
-          if (!items.length) {
-            put(kind, h('div', { class: 'top10-slot', hidden: true }));
-            continue;
-          }
-          if (shown && shown.window === result.window && JSON.stringify(shown.items) === JSON.stringify(items)) continue;
-          const next = topRow(kind, result);
-          if (shown && titles(shown.items) === titles(items)) {
-            for (const c of next.querySelectorAll('.card')) c.classList.add('settled');
-            keptScroll.set(old.dataset.row, old.querySelector(':scope > .row-body > .scroller')?.scrollLeft ?? 0);
-          } else if (shown) {
-            next.classList.add('revised');
-            keptScroll.delete(old.dataset.row);
-          }
-          put(kind, next);
-        }
-        syncEmpty();
-      })
-      .catch((e) => {
-        if (e?.code === 'RANKINGS_STALE') return; // gehoert zu einem vorigen Profil
-        // Gescheitert: die Reihen von vorhin bleiben stehen; Platzhalter gehen, und beim naechsten Aufbau kommen keine mehr
-        if (topMemory?.key !== key) topMemory = { key, result: null };
-        if (destroyed) return;
-        for (const kind of Object.keys(slots)) if (slots[kind].classList.contains('loading')) put(kind, h('div', { class: 'top10-slot', hidden: true }));
-      });
-  }
-
-  /**
-   * Stelle jeder Reihe, solange sie neu aufgebaut wird (Neu laden nach einer Aenderung): eine Reihe, die wiederkommt, steht an derselben Stelle wie vorher,
-   * auch wenn sie erst spaeter kommt (Top 10, Trends).
-   */
-  let keptScroll = new Map();
-  const restoreScroll = (node) => {
-    const left = keptScroll.get(node.dataset?.row);
-    const scroller = node.querySelector?.(':scope > .row-body > .scroller');
-    if (left && scroller) scroller.scrollTo({ left, behavior: 'instant' });
-  };
-  /**
-   * Die oberste Reihe, die unter der Kopfleiste zu sehen ist, bleibt stehen, wenn sich darueber etwas aendert (eine Reihe kommt, geht oder wird hoeher;
-   * Apple 140.8): misst vor der Aenderung an `changing` und liefert das Nachfuehren fuer danach. Sichtbar ist eine Reihe mit ihren Karten, nicht mit ihrem
-   * leeren unteren Rand und nicht hinter der Kopfleiste. Chromium haelt den Inhalt selbst nur fest, wenn sein eigener Anker unter der Aenderung liegt, und
-   * nimmt als Anker auch einen solchen Rest: dann bliebe die Reihe darueber stehen, und alles Sichtbare rutschte weg.
-   */
-  function holdTopRow(changing) {
-    const scroller = pageScroller();
-    if (!scroller?.scrollTop || !rows.isConnected) return () => {};
-    const line = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? scroller.getBoundingClientRect().top;
-    const cardsBottom = (r) => (r.querySelector(':scope > .row-body > .scroller > *') ?? r).getBoundingClientRect().bottom;
-    const top = [...rows.children].find((r) => r !== changing && !r.hidden && cardsBottom(r) > line);
-    if (!top || !(changing.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING)) return () => {};
-    const before = top.getBoundingClientRect().top;
-    return () => {
-      const shift = top.getBoundingClientRect().top - before;
-      if (Math.abs(shift) >= 1) scroller.scrollBy({ top: shift, behavior: 'instant' });
-    };
-  }
-
-  /**
-   * Ein Platz (Seerr-Reihe) wird zur Reihe oder verschwindet: die Reihe uebernimmt seine Kennung und ihre alte Stelle. Liegt der Platz ueber der obersten
-   * sichtbaren Reihe, bleibt diese stehen (holdTopRow).
-   */
-  function takePlace(slot, next) {
-    if (slot.dataset.row) next.dataset.row = slot.dataset.row;
-    const settle = holdTopRow(slot);
-    slot.replaceWith(next);
-    restoreScroll(next);
-    settle();
-  }
-
-  /** "Noch nichts da" gilt nur, solange weder Banner noch eine Reihe dasteht: kommt eine Reihe von Seerr dazu, geht der Hinweis (wie die Apple-App). */
-  let emptyShown = false;
-  function syncEmpty() {
-    if (!emptyShown || destroyed) return;
-    if ([...rows.children].some((c) => !c.hidden && c.matches('section.row:not(.loading)'))) {
-      showPageStatus(el, null);
-      emptyShown = false;
+    try {
+      topMemory = { key, result: topResult(await window.jc.topTen({ window: topWindow(), force })) };
+    } catch (e) {
+      if (e?.code === 'RANKINGS_STALE') return; // gehoert zu einem vorigen Profil
+      if (topMemory?.key !== key) topMemory = { key, result: null };
+    }
+    if (destroyed || mine !== topFills) return;
+    if (away) return void (stale = true);
+    for (const id of HomeRows.RANKING_ROWS) {
+      const next = topRow(id, topMemory.result);
+      if (rowNode(id) && rowNode(id)._shown !== next._shown) putRow(next);
     }
   }
 
+  let seerrFills = 0;
   /**
-   * Startseite laden. soft: neu laden, nachdem sich der Stand eines Eintrags geaendert hat (Kontextmenue, Detailseite): das Banner bleibt stehen, die Reihen
-   * wechseln in einem Zug ohne Platzhalter und ohne Einblenden, jede an ihrer Stelle.
+   * Gleicht die uebrigen Reihen von Seerr ab (Meine Anfragen, Merkliste, Trend, Entdecken; seerr-rows.js merkt sich ihre Listen eine Weile). Ausgeblendete haben
+   * keinen Platz und fragen nicht. Verglichen wird mit dem Stand, den die Karten jetzt zeigen: eine Anfrage hat ihn auf der Karte schon geaendert (request-card.js).
    */
-  async function load({ soft = false } = {}) {
-    const mine = ++loadSeq;
-    const cfg = HomeRows.homeConfig(state.settings.home); // Anpassung der Startseite (Einstellungen > Startseite)
-    const libs = state.views.filter((v) => SUPPORTED_COLLECTIONS.has(v.CollectionType));
-    // Die Neuzugaenge je Bibliothek laufen gleichzeitig mit den anderen Abfragen (frueher erst danach: eine Wartezeit mehr bis zur fertigen Startseite)
-    const latestAll = Promise.all(libs.filter((v) => ['movies', 'tvshows'].includes(v.CollectionType)).map((v) => loadLatest(v, cfg.hero)));
-    // Top 10 von vorhin: kennt die Oberflaeche keine (Start der App), fragt sie die Rueckseite nach den gemerkten aus ihrer Ablage, ohne Anfrage an einen
-    // Server. Die Reihen stehen damit beim ersten Aufbau sofort da statt als Platzhalter (Apple 145.22); fillTopTen gleicht sie danach still ab
-    const topAsked = topKey();
-    const topRemembered = state.seerr && topMemory?.key !== topAsked ? window.jc.topTenRemembered({ window: topWindow() }).catch(() => null) : null;
-    const [resume, nextUp, favorites, remembered] = await Promise.all([
-      api.getResume(16).catch(() => []),
-      api.getNextUp(16).catch(() => []),
-      api.getItems({ filters: 'IsFavorite', recursive: true, includeItemTypes: 'Movie,Series', limit: 20, sortBy: 'DateCreated', sortOrder: 'Descending' }).then((r) => r.Items ?? []).catch(() => []),
-      topRemembered
+  function fillSeerrRows() {
+    const mine = ++seerrFills;
+    for (const id of SEERR_HOME_ROWS) {
+      if (!rowNode(id)) continue;
+      loadSeerrRow(id).then(
+        (list) => {
+          if (destroyed || mine !== seerrFills) return;
+          if (away) return void (stale = true);
+          const old = rowNode(id);
+          if (!old || JSON.stringify(old._shown || []) === JSON.stringify(list)) return;
+          putRow(list.length ? mark(buildSeerrRow(id, list), id, list) : emptyPlace(id));
+        },
+        () => {} // gescheitert: was dasteht, bleibt
+      );
+    }
+  }
+
+  // ---------- Laden ----------
+
+  /** Setzt das Banner mit diesen Titeln ein (ohne Titel ein Leerraum). Stand schon eines da, geht es mit dessen gezeigtem Titel weiter. */
+  function placeHero(entries, targets) {
+    const shown = hero?.shownId();
+    hero?.destroy();
+    const trailers = state.settings.trailer ?? {};
+    hero = entries.length
+      ? createHero(entries, {
+          autoplay: state.settings.appearance.heroAutoplay,
+          // Trailer im Banner: Einstellungen "Trailer automatisch abspielen" und "Auch auf der Startseite"; ohne Netz gar nicht erst versuchen (sonst wartete jede Folie auf den Zeitablauf)
+          trailers: trailers.autoplay && trailers.home !== false && navigator.onLine !== false ? trailers : null,
+          targets,
+          start: Math.max(0, entries.findIndex((e) => e.item.Id === shown))
+        })
+      : null;
+    if (away) hero?.pause(); // schon wieder weg, bevor die Daten da waren: nichts starten
+    heroHost.replaceChildren(hero?.el ?? h('div', { class: 'hero-empty' }));
+    refreshGlow(); // Ambient Glow: das Banner steht jetzt (Reichweite von unten, oberer Schein erst ohne Banner)
+  }
+
+  let loads = 0; // juengstes Laden: ein ueberholtes (zwei Aenderungen kurz hintereinander) setzt nichts mehr ein
+  /** Holt den Stand des Servers und setzt ein, was sich geaendert hat. Wirft nur, wenn keine einzige Abfrage der Mediathek durchkam. */
+  async function load() {
+    const mine = ++loads;
+    const cfg = HomeRows.homeConfig(state.settings.home); // Anpassung der Startseite (Einstellungen > Startseite, je Profil)
+    const libs = HomeRows.rowLibraries(state.views);
+    const fresh = new Map();
+    let failure = null;
+    const ask = (id, run) => run().then((answer) => fresh.set(id, answer), (e) => (failure ??= e));
+    // Alles zugleich: die Startseite wartet nur auf die langsamste Abfrage. Kennt die Oberflaeche noch keine Top 10 (Start der App), fragt sie die Rueckseite
+    // nach den gemerkten aus ihrer Ablage, ohne Anfrage an einen Server: die Reihen stehen damit sofort da statt als Platzhalter (Apple 145.22)
+    const key = topKey();
+    const [remembered] = await Promise.all([
+      state.seerr && topMemory?.key !== key ? window.jc.topTenRemembered({ window: topWindow() }).catch(() => null) : null,
+      ask('continue', () => api.getResume(16)),
+      ask('nextUp', () => api.getNextUp(16)),
+      ask('favorites', () => api.getItems({ filters: 'IsFavorite', recursive: true, includeItemTypes: 'Movie,Series', limit: 20, sortBy: 'DateCreated', sortOrder: 'Descending' }).then((r) => r.Items ?? [])),
+      ...libs.map((v) => ask(`latest:${v.Id}`, () => loadLatest(v, cfg.hero)))
     ]);
-    const latestPerLib = await latestAll;
-    if (destroyed || mine !== loadSeq) return;
-    if (remembered?.available && topAsked === topKey() && topMemory?.key !== topAsked) {
-      topMemory = { key: topAsked, result: { window: remembered.window, movies: remembered.movies ?? [], series: remembered.series ?? [] } };
+    if (destroyed || mine !== loads) return;
+    if (away && stands) return void (stale = true); // nicht im Bild: eingesetzt wird bei der Rueckkehr, die Reihen verloeren sonst ihre Stelle
+    if (!fresh.size) throw failure;
+    if (remembered?.available && topMemory?.key !== key) topMemory = { key, result: topResult(remembered) };
+    for (const [id, answer] of fresh) known.set(id, answer);
+    const [resume, nextUp, favorites] = ['continue', 'nextUp', 'favorites'].map((id) => known.get(id) ?? []);
+    const latest = libs.map((v) => known.get(`latest:${v.Id}`)).filter(Boolean);
+
+    // Banner: mit denselben Titeln bleibt es stehen und folgt nur ihrem Stand, sonst zeigt es die neuen (nicht, waehrend der Nutzer es bedient oder ein
+    // Trailer laeuft: dann beim naechsten Laden)
+    el.classList.toggle('no-hero', !cfg.hero);
+    if (cfg.hero) {
+      const entries = bannerEntries(latest, cfg.heroSlides);
+      const targets = seriesTargets(nextUp, resume);
+      if (hero && (hero.titles === titlesOf(entries) || hero.engaged())) hero.refresh(new Map(latest.flatMap((l) => l.featured).map((i) => [i.Id, i])), targets);
+      else placeHero(entries, targets);
     }
 
-    keptScroll = soft ? new Map([...rows.querySelectorAll(':scope > [data-row]')].map((r) => [r.dataset.row, r.querySelector(':scope > .row-body > .scroller')?.scrollLeft ?? 0])) : new Map();
-    rows.replaceChildren();
-    rows.classList.toggle('settled', soft); // nur beim ersten Aufbau steigen die Karten ein
-    showPageStatus(el, null);
-    emptyShown = false;
-    if (!soft) {
-      heroHost.replaceChildren();
-      el.classList.toggle('no-hero', !cfg.hero);
-    }
+    // Reihen: die der Mediathek, soweit sie Titel haben; mit Seerr seine Reihen (Top 10 nur mit Titeln der Mediathek, sonst gibt es nichts zu ordnen).
+    // Geordnet wird ueber alle, gefiltert danach (Apple HomeStore.arrange): so steht jede dort, wo sie auch unter "Reihen" in den Einstellungen steht
+    const library = new Map();
+    const offer = (id, title, items, options) => items.length && library.set(id, { title, items, options });
+    offer('continue', t('home.continue'), resume, { variant: 'landscape', onPlay });
+    offer('nextUp', t('home.nextUp'), nextUp, { variant: 'landscape', onPlay });
+    for (const { view, items } of latest) offer(`latest:${view.Id}`, t('home.latestIn', { name: view.Name }), items, { href: `#/library/${view.Id}`, onPlay: onPlaySeries });
+    offer('favorites', t('home.favorites'), favorites, { onPlay: onPlaySeries });
+    const seerr = new Set(state.seerr ? [...(library.size ? HomeRows.RANKING_ROWS : []), ...SEERR_HOME_ROWS] : []);
+    const shown = HomeRows.arrangeRows(HomeRows.defaultOrder(libs.map((v) => v.Id)), cfg.order, cfg.hidden).filter((id) => library.has(id) || seerr.has(id));
+    const finish = [];
+    const nodes = shown.map((id) => {
+      const old = rowNode(id);
+      if (seerr.has(id)) return old ?? seerrPlace(id);
+      const { title, items, options } = library.get(id);
+      const content = JSON.stringify([title, items]);
+      if (old?._shown === content) return old;
+      const next = mark(row(title, items, options), id, content);
+      if (old) finish.push(succeedRow(old, next));
+      return next;
+    });
+    // Alles ausgeblendet: der Weg in die Einstellungen, unter dem Banner oder fuer die ganze Seite
+    const hint = library.size && !shown.length ? pageStatus({ kind: 'action', symbol: 'settings', title: t('home.allHiddenTitle'), text: t('home.allHiddenText'), action: { label: t('toast.openSettings'), href: '#/settings/home' }, inline: !!hero }) : null;
+    if (hint && hero) nodes.push(hint);
+    const settle = holdView();
+    arrange(rows, nodes);
+    for (const done of finish) done();
+    settle();
+    showPageStatus(el, hero ? null : hint);
+    nothing = !library.size;
+    syncEmpty();
 
-    // Banner (wie die Apple-App, Entscheidung E8): nur Neues aus der Mediathek, Filme und Serien abwechselnd, jeweils die neuesten zuerst, nur mit
-    // Hintergrundbild, so viele Folien wie eingestellt. Keine Titel aus Seerr und kein Weiterschauen darin.
-    const entries = [];
-    if (cfg.hero && !soft) {
-      const withBackdrop = (list) => list.filter((i) => backdropOf(i));
-      const movies = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType !== 'tvshows').flatMap((l) => l.featured));
-      const shows = withBackdrop(latestPerLib.filter((l) => l.view.CollectionType === 'tvshows').flatMap((l) => l.featured));
-      const seen = new Set();
-      const add = (item, kind) => {
-        if (entries.length >= cfg.heroSlides || seen.has(item.Id)) return;
-        seen.add(item.Id);
-        entries.push({ item, kind });
-      };
-      for (let i = 0; i < Math.max(movies.length, shows.length) && entries.length < cfg.heroSlides; i++) {
-        if (movies[i]) add(movies[i], 'movies');
-        if (shows[i]) add(shows[i], 'series');
-      }
+    if (!stands) {
+      stands = true;
+      // Die Startseite steht (Banner und Reihen; die Reihen von Seerr kommen nach): die Startanimation darf laufen (splash.js, Vorlauf). Nach zwei Bildtakten,
+      // damit das erste Zeichnen der Seite nicht in die Animation faellt
+      requestAnimationFrame(() => requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('home-ready'))));
     }
-    if (soft) {
-      // Neu laden nach einer Aenderung: das Banner bleibt stehen, nur "Fortsetzen"/"Abspielen" und das Herz folgen dem neuen Stand
-      hero?.refresh(new Map(latestPerLib.flatMap((l) => l.featured).map((i) => [i.Id, i])), seriesTargets(nextUp, resume));
-    } else if (!cfg.hero) {
-      /* Banner ausgeschaltet: kein Platzhalter, die Reihen beginnen unter der Kopfleiste (.home.no-hero) */
-    } else if (entries.length) {
-      const tr = state.settings.trailer ?? {};
-      hero = createHero(entries, {
-        autoplay: state.settings.appearance.heroAutoplay,
-        // Trailer im Banner: Einstellungen "Trailer automatisch abspielen" und "Auch auf der Startseite"; ohne Netz gar nicht erst versuchen (sonst wartete jede Folie auf den Zeitablauf)
-        trailers: tr.autoplay && tr.home !== false && navigator.onLine !== false ? tr : null,
-        targets: seriesTargets(nextUp, resume)
-      });
-      heroHost.append(hero.el);
-      if (away) hero.pause(); // schon wieder weg, bevor die Daten da waren: nichts starten
-    } else {
-      heroHost.append(h('div', { class: 'hero-empty' }));
-    }
-    if (!soft) refreshGlow(); // Ambient Glow: das Banner steht jetzt (Reichweite von unten, oberer Schein erst ohne Banner)
-
-    // Reihen in der Standardreihenfolge aus HomeRows.defaultOrder (Weiterschauen, Als Naechstes, Top 10, Neuzugaenge je Bibliothek, Favoriten, Filme im Trend);
-    // der Nutzer kann sie umordnen und ausblenden (Einstellungen > Startseite, je Profil). Die Reihen von Seerr (Top 10, Filme im Trend) gibt es nur mit
-    // Seerr; sie kommen als Platz an ihre Stelle und fuellen sich, sobald Seerr geantwortet hat.
-    const builders = new Map();
-    const titles = new Map(); // Reihe der Mediathek -> ihre Titel (siehe shownTitles)
-    const offer = (id, build, items = null) => {
-      builders.set(id, build);
-      if (items) titles.set(id, items.map((i) => i.Id).join(','));
-    };
-    if (resume.length) offer('continue', () => row(t('home.continue'), resume, { variant: 'landscape', onPlay }), resume);
-    for (const { view, items } of latestPerLib) {
-      if (items.length) offer(`latest:${view.Id}`, () => row(t('home.latestIn', { name: view.Name }), items, { href: `#/library/${view.Id}`, onPlay: onPlaySeries }), items);
-    }
-    if (nextUp.length) offer('nextUp', () => row(t('home.nextUp'), nextUp, { variant: 'landscape', onPlay }), nextUp);
-    if (favorites.length) offer('favorites', () => row(t('home.favorites'), favorites, { onPlay: onPlaySeries }), favorites);
-    const contentRows = builders.size;
-    let trendSlot = null;
-    const topSlots = {};
-    const seerrSlots = new Map(); // Meine Anfragen, Merkliste, Entdecken (seerr-rows.js)
-    if (state.seerr) {
-      offer('trending', () => (trendSlot = h('div', { class: 'trend-slot', hidden: true })));
-      for (const id of SEERR_HOME_ROWS) offer(id, () => seerrSlots.set(id, seerrRowSlot(id)).get(id));
-      // Top 10 nur mit Titeln der Mediathek: ist sie leer, gibt es nichts zu ordnen. Platzhalter nur beim ersten Laden und nur, wenn Seerr nicht
-      // gerade als nicht erreichbar oder abgemeldet bekannt ist
-      if (contentRows) {
-        const memo = topMemory?.key === topKey() ? topMemory : null;
-        const first = !memo && ['connected', 'checking'].includes(seerrState());
-        for (const kind of ['movies', 'series']) offer(Rankings.KINDS[kind].row, () => (topSlots[kind] = topSlot(kind, memo, first)));
-      }
-    }
-    const present = HomeRows.defaultOrder(latestPerLib.map((l) => l.view.Id)).filter((id) => builders.has(id));
-    const shown = HomeRows.arrangeRows(present, cfg.order, cfg.hidden);
-    for (const id of shown) {
-      const node = builders.get(id)();
-      node.dataset.row = id;
-      if (soft && titles.has(id) && shownTitles.get(id) !== titles.get(id)) {
-        // Andere Titel (oder die Reihe ist neu): sie beginnt vorn, ihre Karten steigen ein (.rows.settled > .revised im CSS)
-        node.classList.add('revised');
-        keptScroll.delete(id);
-      }
-      rows.append(node);
-      restoreScroll(node);
-    }
-    shownTitles = titles;
-    loadedOnce = true;
-    if (!contentRows) {
-      // Nichts aus der Mediathek (und damit auch kein Banner): "Noch nichts da" fuer die ganze Seite; kommt eine Reihe von Seerr, geht der Hinweis
-      showPageStatus(el, pageStatus({ symbol: 'film', title: t('home.emptyTitle'), text: t('home.emptyText') }));
-      emptyShown = true;
-    } else if (!shown.length) {
-      // Alles ausgeblendet: der Weg in die Einstellungen, fuer die ganze Seite oder unter dem Banner
-      const status = pageStatus({ kind: 'action', symbol: 'settings', title: t('home.allHiddenTitle'), text: t('home.allHiddenText'), action: { label: t('toast.openSettings'), href: '#/settings/home' }, inline: !!hero });
-      if (hero) rows.prepend(status);
-      else showPageStatus(el, status);
-    }
-    // Die Startseite steht (Banner und Reihen; die Reihen von Seerr kommen nach): die Startanimation darf laufen (splash.js, Vorlauf). Nach zwei Bildtakten,
-    // damit das erste Zeichnen der Seite nicht in die Animation faellt
-    if (!soft) requestAnimationFrame(() => requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('home-ready'))));
-    if (trendSlot) fillTrending(trendSlot);
-    if (Object.keys(topSlots).length) fillTopTen(topSlots);
-    // Ausgeblendete Reihen bekommen keinen Platz und fragen Seerr nicht ab
-    for (const [id, slot] of seerrSlots) {
-      if (!slot.isConnected) continue;
-      fillSeerrRow(slot, id, {
-        alive: () => !destroyed && mine === loadSeq && slot.isConnected,
-        place: (s, sec) => {
-          takePlace(s, sec);
-          syncEmpty();
-        }
-      });
-    }
+    fillTopTen();
+    fillSeerrRows();
   }
 
-  /** Startseite laden; scheitert es, steht der Fehler fuer die ganze Seite da (ohne Banner und Platzhalter), "Erneut versuchen" baut sie neu auf. */
-  function start() {
-    return load().catch((e) => {
-      document.dispatchEvent(new CustomEvent('home-ready')); // auch ein Fehler ist ein fertiger Stand: die Startanimation wartet nicht laenger
-      if (destroyed) return;
-      hero?.destroy();
-      hero = null;
-      heroHost.replaceChildren();
-      rows.replaceChildren();
-      el.classList.add('no-hero');
-      showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: () => {
-        showPageStatus(el, null);
-        placeholders();
-        return start();
-      } }));
+  /** Laedt. Scheitert es, bleibt die Startseite, wie sie ist; stand sie noch nie, steht der Fehler fuer die ganze Seite da. */
+  const run = () =>
+    load().catch((e) => {
+      if (!stands) {
+        document.dispatchEvent(new CustomEvent('home-ready')); // auch ein Fehler ist ein fertiger Stand: die Startanimation wartet nicht laenger
+        heroHost.replaceChildren();
+        rows.replaceChildren();
+        el.classList.add('no-hero');
+        showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: start }));
+      }
       if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
     });
+
+  /** Beginnt mit Platzhaltern (beim ersten Aufbau und mit "Erneut versuchen"); ohne Banner auch keiner dafuer. */
+  function start() {
+    const banner = HomeRows.homeConfig(state.settings.home).hero;
+    showPageStatus(el, null);
+    heroHost.replaceChildren(...(banner ? [h('div', { class: 'hero hero-skeleton' }, h('div', { class: 'sk' }))] : []));
+    rows.replaceChildren(skeletonRow('poster', 9), skeletonRow('landscape', 5));
+    el.classList.toggle('no-hero', !banner);
+    return run();
   }
+
+  let queued = false;
+  /** Laedt still nach; mehrere Anlaesse zugleich (Rueckkehr auf die Seite, geaenderter Eintrag) sind ein Laden. */
+  function reload() {
+    if (away) stale = true;
+    if (away || queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (!destroyed) run();
+    });
+  }
+
   start();
   // "Auf diesem Geraet fortsetzen" (Plan P19): fragt die Sitzungen ab, solange die Startseite vorne ist
   const handoff = handoffOffer(el);
@@ -774,20 +703,18 @@ export function homeView() {
       away = false;
       hero?.resume();
       handoff.activate();
-      if (stale) {
-        stale = false;
-        reload();
-      }
+      if (!stale) return;
+      stale = false;
+      reload();
     },
     /** Der Stand eines Eintrags hat sich geaendert (actions.js itemStateChanged): Weiterschauen, Als Naechstes, Favoriten und die Haken neu vom Server. */
-    itemChanged() {
-      if (destroyed) return;
+    itemChanged: reload,
+    /** Die offenen Seiten laden still nach (actions.js contentChanged). */
+    refreshContent: reload,
+    /** Bei Seerr hat sich etwas geaendert (eine Anfrage): nur seine Reihen, und nur im Bild (sonst mit der Rueckkehr). */
+    seerrChanged() {
       if (away) stale = true;
-      else reload();
-    },
-    /** Die offenen Seiten laden still nach (actions.js contentChanged): wie nach einer Aenderung am Stand, die Reihen bleiben bis zur Antwort stehen. */
-    refreshContent() {
-      this.itemChanged();
+      else fillSeerrRows();
     },
     destroy() {
       destroyed = true;

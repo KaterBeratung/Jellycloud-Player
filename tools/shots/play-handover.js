@@ -85,6 +85,11 @@ module.exports = async (ctx) => {
   await ctx.run(`location.hash = '#/home'`);
   await waitFor(`!!document.querySelector('.hero-slide.active')`, 10000);
   check('Banner: der Trailer der ersten Folie laeuft', await waitFor(`!!document.querySelector('.hero-slide.active .trailer.on')`, 45000));
+  // Ohne Grafikkarte stockt die Bildausgabe, solange der Trailer einblendet (gemessen: 200 ms je Bild, ganz ohne Klick): erst klicken, wenn sie ruhig laeuft
+  await waitFor(
+    `new Promise((resolve) => { let last = performance.now(); let n = 0; (function tick() { const now = performance.now(); const calm = now - last < 60; last = now; if (n && !calm) return resolve(false); if (++n > 20) return resolve(true); requestAnimationFrame(tick); })(); })`,
+    15000
+  );
   verdict('Banner', await clickAndSample('.hero-slide.active'));
   await ctx.wait(600);
   await player.stop();

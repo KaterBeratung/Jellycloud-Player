@@ -1,36 +1,47 @@
 import { t } from './i18n.js';
-import { toast, toastNotDone, openMenu, refreshCards } from './ui.js';
+import { contextSpot, openMenu, refreshCards, toast, toastNotDone } from './ui.js';
 import { api } from './api.js';
-import { navigate, liveViews } from './router.js';
+import { navigate, liveViews, tellViews } from './router.js';
 import { isTv } from './tv.js';
 
-let starting = false;
+let starts = 0; // Nummer des juengsten Starts: ein aelterer, der noch auf den Server wartet, gibt auf
+let pending = null; // was gerade startet: { id, opening }; opening: der Player oeffnet schon, bis dahin gilt ein anderer Klick
 
-/** Startet die Wiedergabe im Hauptprozess (mpv) und zeigt verstaendliche Fehler. */
-export async function playItem(req) {
-  if (starting) return false;
-  starting = true;
+/**
+ * Startet eine Wiedergabe im Hauptprozess (mpv), ab dem Klick hinter dem Vorhang (.is-starting). find() nennt sie, notfalls erst nach einer Antwort des
+ * Servers (null: es gibt nichts abzuspielen): dann startet sie nur, wenn der Nutzer inzwischen nichts anderes getan hat (dieselbe Seite, kein neuerer Start;
+ * wie DeferredAction der Apple-App). Ein zweiter Klick auf dasselbe zaehlt nicht.
+ */
+async function startPlayback(id, find) {
+  if (pending && (pending.opening || pending.id === id)) return false;
+  const mine = ++starts;
+  const where = location.hash;
+  pending = { id, opening: false };
   document.documentElement.classList.add('is-starting');
   try {
+    const req = await find();
+    if (!req || mine !== starts || location.hash !== where) return false;
+    pending.opening = true;
     await window.jc.play(req);
     return true;
   } catch (e) {
-    if (e.code === 'MPV_NOT_FOUND') {
-      toast(t('toast.mpvMissing'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/general') } });
-    } else if (e.status === 401) {
-      toast(t('toast.sessionExpired'), { type: 'error' });
-    } else {
-      toast(e.message || t('toast.playFailed'), { type: 'error' });
-    }
+    if (mine !== starts || e.code === 'BUSY') return false;
+    if (e.code === 'MPV_NOT_FOUND') toast(t('toast.mpvMissing'), { type: 'error' });
+    else toastNotDone(t('toast.playFailed'), e);
     return false;
   } finally {
-    starting = false;
-    document.documentElement.classList.remove('is-starting');
+    if (mine === starts) {
+      pending = null;
+      document.documentElement.classList.remove('is-starting');
+    }
   }
 }
 
+/** Startet einen Eintrag (req wie jc.play: itemId, resume, startTicks, Fassung und Spuren). */
+export const playItem = (req) => startPlayback(req.itemId, () => req);
+
 /** Gesehen umschalten. true, wenn der Server es uebernommen hat (dann steht der neue Stand in item.UserData). */
-export async function toggleWatched(item) {
+async function toggleWatched(item) {
   const next = !item.UserData?.Played;
   try {
     await api.setPlayed(item.Id, next);
@@ -44,7 +55,7 @@ export async function toggleWatched(item) {
 }
 
 /** Favorit umschalten. true, wenn der Server es uebernommen hat. */
-export async function toggleFavorite(item) {
+async function toggleFavorite(item) {
   const next = !item.UserData?.IsFavorite;
   try {
     await api.setFavorite(item.Id, next);
@@ -57,24 +68,18 @@ export async function toggleFavorite(item) {
   }
 }
 
-let seriesSeq = 0;
 /**
  * Serie abspielen (Karten, Banner, Kontextmenue): die naechste Folge, sonst die erste Folge der ersten richtigen Staffel, nicht der Extras
  * (src/shared/season-choice.js seriesTarget, wie JellyfinClient.playTarget der Apple-App; der Hauptprozess holt die Folge gleich mit ihren Mediendateien,
- * Apple-App 122.2). Die Folge steht erst nach einer Antwort des Servers fest: sie startet nur, wenn der Nutzer inzwischen nichts anderes getan hat
- * (dieselbe Seite, kein neuerer Start; wie DeferredAction der Apple-App). Ein Fehler zaehlt wie "keine Folgen".
+ * Apple-App 122.2).
  */
-export async function playSeries(item) {
+export function playSeries(item) {
   if (item.Type !== 'Series') return playItem({ itemId: item.Id, resume: true });
-  const mine = ++seriesSeq;
-  const where = location.hash;
-  const { episode, resume } = await window.jc.seriesTarget(item.Id).catch(() => ({ episode: null, resume: false }));
-  if (mine !== seriesSeq || location.hash !== where) return false;
-  if (!episode) {
-    toast(t('toast.noEpisodes'), { type: 'error' });
-    return false;
-  }
-  return playItem({ itemId: episode.Id, resume });
+  return startPlayback(item.Id, async () => {
+    const { episode, resume } = await window.jc.seriesTarget(item.Id);
+    if (!episode) toast(t('toast.noEpisodes'), { type: 'error' });
+    return episode && { itemId: episode.Id, resume };
+  });
 }
 
 // ---------- Stand eines Eintrags hat sich geaendert ----------
@@ -98,12 +103,12 @@ export function itemStateChanged(id, related = []) {
 }
 
 /**
- * Die offenen Seiten laden still nach (Apple 116.10, bei offener App jede Viertelstunde; app.js): jede lebende Ansicht mit refreshContent() fuer sich, an ihrem
- * Platz (kein Sprung an den Anfang, keine Platzhalter). Startseite, Detailseite und Mediathek; die uebrigen bleiben, bis man sie wieder oeffnet.
+ * Die offenen Seiten laden still nach (Apple 116.10, bei offener App jede Viertelstunde; app.js): jede mit refreshContent() fuer sich, an ihrem Platz (kein
+ * Sprung an den Anfang, keine Platzhalter); eine verlassene erst, wenn man zu ihr zurueckkehrt.
  */
 export function contentChanged() {
   reloadedAt = Date.now();
-  for (const view of liveViews()) if (typeof view.refreshContent === 'function') view.refreshContent();
+  tellViews('refreshContent');
 }
 
 let reloadedAt = null;
@@ -119,7 +124,7 @@ const NO_MENU = new Set(['Folder', 'CollectionFolder', 'UserView', 'Playlist', '
  * Eintraege des Kontextmenues einer Karte (wie ItemActions der Apple-App): Abspielen bzw. Fortsetzen (Filme, Folgen, Serien), bei angefangenen Titeln
  * Von vorn und Aus "Weiterschauen" entfernen, dann Gesehen und Favorit. Ordner und Personen haben keines.
  */
-export function itemMenuEntries(item) {
+function itemMenuEntries(item) {
   if (!item?.Id || NO_MENU.has(item.Type)) return [];
   const u = item.UserData ?? {};
   const playable = PLAYABLE.has(item.Type);
@@ -127,7 +132,7 @@ export function itemMenuEntries(item) {
   const entries = [];
   if (playable || item.Type === 'Series') entries.push({ id: 'play', label: resume ? t('action.resume') : t('action.play'), icon: 'play' });
   if (resume) {
-    entries.push({ id: 'restart', label: t('action.fromStart'), icon: 'refresh' });
+    entries.push({ id: 'restart', label: t('action.fromStart'), icon: 'restart' });
     // Jellyfin kennt kein eigenes "Entfernen": als ungesehen markiert verliert der Eintrag seine gemerkte Stelle und faellt aus der Reihe
     entries.push({ id: 'removeContinue', label: t('menu.removeContinue'), icon: 'x' });
   }
@@ -157,18 +162,18 @@ async function runItemAction(item, action) {
         toast(t('toast.removedContinue'));
         ok = true;
       } catch (e) {
-        toast(e.message, { type: 'error' });
+        toastNotDone(t('toast.playedNotSaved'), e);
       }
     }
     // Scheitert die Aenderung (kein Netz), bleibt alles, wie es war
-    if (ok) await itemStateChanged(item.Id);
+    if (ok) await itemStateChanged(item.Id, [item.SeriesId]);
   } finally {
     busyItems.delete(item.Id);
   }
 }
 
-/** Oeffnet das Kontextmenue eines Eintrags; at: { x, y } am Mauszeiger, sonst unter anchor (dem Plakat). */
-export function openItemMenu(item, anchor, { at = null } = {}) {
+/** Oeffnet das Kontextmenue eines Eintrags unter anchor (dem Plakat), mit at: { x, y } dort (contextSpot). */
+function openItemMenu(item, anchor, { at = null } = {}) {
   const entries = itemMenuEntries(item);
   if (!entries.length) return null;
   return openMenu(anchor, entries, { at, columns: false, minWidth: 230, onPick: (e) => runItemAction(item, e.id) });
@@ -185,8 +190,6 @@ export function attachItemMenu(el, getItem, { anchor = el } = {}) {
     if (!itemMenuEntries(item).length) return;
     e.preventDefault();
     e.stopPropagation();
-    // Maus: am Zeiger. Finger (pointerType touch) und Tastatur (ohne Zeiger): unter dem Plakat
-    const atPointer = e.pointerType === 'mouse' || e.pointerType === 'pen' || (e.pointerType === undefined && e.button === 2);
-    openItemMenu(item, anchor, atPointer ? { at: { x: e.clientX, y: e.clientY } } : {});
+    openItemMenu(item, anchor, contextSpot(e));
   });
 }

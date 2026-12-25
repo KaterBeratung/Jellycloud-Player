@@ -3,6 +3,7 @@
 const { EventEmitter } = require('node:events');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+const { text } = require('../shared/app-language');
 
 // Immer beobachtet: aendert sich selten oder wird dauernd gebraucht.
 const OBSERVED = [
@@ -15,15 +16,9 @@ const OBSERVED = [
   'eof-reached',
   'core-idle',
   'paused-for-cache',
-  'seekable',
   'track-list',
   'chapter-list',
-  'chapter',
-  'aid',
-  'sid',
   'video-params',
-  'video-aspect-override',
-  'panscan',
   'sub-delay',
   'audio-delay',
   'sub-scale',
@@ -56,7 +51,7 @@ const SEEK_POLL_MS = 10;
 
 /**
  * Steuert eine mpv-Instanz ueber die JSON-IPC-Schnittstelle (Named Pipe).
- * Ereignisse: 'property' (name, value), 'file-loaded', 'end-file' ({reason}), 'seek', 'exit' ({code, signal}), 'error'.
+ * Ereignisse: 'property' (name, value), 'file-loaded', 'end-file' ({reason}), 'seek', 'exit' ({code, signal}).
  */
 class MpvPlayer extends EventEmitter {
   /**
@@ -100,9 +95,11 @@ class MpvPlayer extends EventEmitter {
     this.proc.stderr?.on('data', (d) => {
       this.stderrTail = (this.stderrTail + d.toString()).slice(-2000);
     });
+    // Laesst sich das Programm gar nicht starten, meldet Node "error" statt "exit"; den Grund nennt dann start()
     this.proc.on('error', (e) => {
+      if (this.proc.pid !== undefined) return; // es liess sich nur nicht beenden
+      this.startError = e.message;
       this.exited = true;
-      this.emit('error', e);
     });
     this.proc.on('exit', (code, signal) => {
       this.exited = true;
@@ -120,8 +117,11 @@ class MpvPlayer extends EventEmitter {
     const deadline = Date.now() + this.connectTimeoutMs;
     return new Promise((resolve, reject) => {
       const attempt = () => {
-        if (this.exited) return reject(new Error(`mpv ist sofort beendet: ${this.stderrTail.trim() || 'keine Ausgabe'}`));
-        if (Date.now() > deadline) return reject(new Error('mpv-IPC nicht erreichbar (Zeitueberschreitung)'));
+        if (this.exited) {
+          const why = this.startError ?? (this.stderrTail.trim() || text('es hat sich sofort beendet', 'it quit right away'));
+          return reject(new Error(text(`mpv lässt sich nicht starten: ${why}`, `mpv could not be started: ${why}`)));
+        }
+        if (Date.now() > deadline) return reject(new Error(text('mpv antwortet nicht (Zeitüberschreitung)', 'mpv does not answer (timed out)')));
         const sock = net.connect(this.pipe);
         sock.once('connect', () => {
           this.sock = sock;
@@ -176,10 +176,9 @@ class MpvPlayer extends EventEmitter {
     }
   }
 
-  _write(command, requestId) {
+  _write(command, options) {
     if (!this.sock || this.sock.destroyed) return false;
-    const payload = requestId === undefined ? { command } : { command, request_id: requestId };
-    this.sock.write(`${JSON.stringify(payload)}\n`);
+    this.sock.write(`${JSON.stringify({ command, ...options })}\n`);
     return true;
   }
 
@@ -190,10 +189,22 @@ class MpvPlayer extends EventEmitter {
 
   /** Sendet einen Befehl, z.B. command('seek', 30, 'absolute'). */
   command(...command) {
+    return this._send(command);
+  }
+
+  /**
+   * Wie command, aber mpv nimmt inzwischen weitere Befehle an. Einen Untertitel zu laden dauert so lange, wie der Server dafuer braucht, und hielte sonst
+   * alles auf, was danach kommt (gemessen mit diesem mpv: die Pause wirkte 3 s nach dem Druck statt sofort).
+   */
+  commandAsync(...command) {
+    return this._send(command, { async: true });
+  }
+
+  _send(command, options) {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
       this.pending.set(id, { resolve, reject });
-      if (!this._write(command, id)) {
+      if (!this._write(command, { ...options, request_id: id })) {
         this.pending.delete(id);
         reject(new Error('mpv nicht verbunden'));
         return;
@@ -201,7 +212,7 @@ class MpvPlayer extends EventEmitter {
       setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
-          reject(new Error(`mpv: Zeitueberschreitung bei ${command[0]}`));
+          reject(new Error(`mpv: Zeitüberschreitung bei ${command[0]}`));
         }
       }, 15000).unref?.();
     });
@@ -230,7 +241,7 @@ class MpvPlayer extends EventEmitter {
    */
   async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
-    this._pendingExternalSubs = externalSubs;
+    this._externalSubs = externalSubs;
     this.loosePieces = loosePieces;
     this._jump = this._watch = null;
     await Promise.all([
@@ -291,14 +302,20 @@ class MpvPlayer extends EventEmitter {
     }
   }
 
-  /** Nach `file-loaded` aufrufen: haengt externe Untertitel an und waehlt ggf. einen aus. */
-  async attachExternalSubs(selectIndex = null) {
-    const subs = this._pendingExternalSubs ?? [];
-    this._pendingExternalSubs = [];
-    for (const s of subs) {
-      const flag = selectIndex !== null && s.index === selectIndex ? 'select' : 'auto';
+  /**
+   * Nach `file-loaded` aufrufen: haengt die externen Untertitel nacheinander an, den gewaehlten zuerst (er soll nicht auf die anderen warten).
+   * wanted() nennt den Index des Untertitels, der gelten soll; gefragt wird erst, wenn er da ist: solange kann der Nutzer anders gewaehlt haben.
+   * Sobald eine andere Datei geladen wird, ist Schluss.
+   */
+  async attachExternalSubs(wanted = () => null) {
+    const subs = this._externalSubs ?? [];
+    const first = wanted();
+    for (const s of [...subs].sort((a, b) => (b.index === first) - (a.index === first))) {
+      if (this._externalSubs !== subs || this.exited) return;
       try {
-        await this.command('sub-add', s.url, flag, s.title, s.lang || 'und');
+        await this.commandAsync('sub-add', s.url, 'auto', s.title, s.lang || 'und');
+        const track = (await this.getProperty('track-list')).find((t) => t['external-filename'] === s.url);
+        if (track && this._externalSubs === subs && wanted() === s.index) await this.setProperty('sid', track.id);
       } catch {
         /* einzelne defekte Untertitel ignorieren */
       }

@@ -11,7 +11,7 @@
   const WORDS = {
     // season/seasons: vor Nummern ("Staffel 3", "Season 3"); one/many: nach einer Anzahl ("1 Staffel", "3 seasons")
     de: { h: 'Std.', min: 'Min.', season: 'Staffel', seasons: 'Staffeln', one: 'Staffel', many: 'Staffeln', kinds: { Movie: 'Film', Series: 'Serie', Episode: 'Folge', Season: 'Staffel', BoxSet: 'Kollektion' }, play: 'Abspielen', resumeAt: 'Fortsetzen ab', playOf: 'Abspielen: ', resumeOf: 'Fortsetzen: ', left: (t) => `noch ${t}`, playEpisode: (e) => `${e} Abspielen`, resumeEpisode: (e, at) => `${e} Fortsetzen ab ${at}` },
-    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', kinds: { Movie: 'Movie', Series: 'Show', Episode: 'Episode', Season: 'Season', BoxSet: 'Collection' }, play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ', left: (t) => `${t} left`, playEpisode: (e) => `Play ${e}`, resumeEpisode: (e, at) => `Resume ${e} from ${at}` }
+    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', kinds: { Movie: 'Movie', Series: 'TV show', Episode: 'Episode', Season: 'Season', BoxSet: 'Collection' }, play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ', left: (t) => `${t} left`, playEpisode: (e) => `Play ${e}`, resumeEpisode: (e, at) => `Resume ${e} from ${at}` }
   };
   const words = (lang) => WORDS[String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de'];
   const int = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));

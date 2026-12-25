@@ -8,7 +8,8 @@
  * Steuerung per Umgebung: FAKE_DURATION (Sekunden, Standard 5400), FAKE_LOG (Datei fuer empfangene Befehle),
  * FAKE_NO_AO=1 (Tonausgabe laesst sich nicht oeffnen, bis ao-reload mit Stereo kommt), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
  * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen),
- * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten).
+ * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten),
+ * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam).
  */
 
 const net = require('node:net');
@@ -41,7 +42,9 @@ const observers = new Map(); // name -> id
 let noAo = process.env.FAKE_NO_AO === '1';
 let sockets = [];
 let loaded = false;
-let extraSubs = 0;
+let loading = null; // Laden im Gang
+let extraSubs = []; // Adressen der angehaengten Untertitel
+let waiting = null; // Befehle, die auf einen Untertitel ohne "async" warten
 
 const send = (sock, obj) => sock.writable && sock.write(`${JSON.stringify(obj)}\n`);
 const broadcast = (obj) => sockets.forEach((s) => send(s, obj));
@@ -64,7 +67,7 @@ function tracks() {
   // FAKE_SUBS=n: n zusaetzliche Untertitelspuren (fuer Layout-Tests mit langen Listen)
   const langs = ['eng', 'fra', 'spa', 'ita', 'por', 'pol', 'rus', 'tur', 'jpn', 'kor', 'nld', 'swe'];
   for (let i = 0; i < Number(process.env.FAKE_SUBS ?? 0); i++) list.push({ id: 100 + i, type: 'sub', codec: 'subrip', lang: langs[i % langs.length], title: `Zusatz ${i + 1}`, selected: sid === 100 + i });
-  for (let i = 0; i < extraSubs; i++) list.push({ id: 4 + i, type: 'sub', codec: 'subrip', lang: 'ger', title: 'Extern', external: true, selected: sid === 4 + i });
+  extraSubs.forEach((url, i) => list.push({ id: 4 + i, type: 'sub', codec: 'subrip', lang: 'ger', title: 'Extern', external: true, 'external-filename': url, selected: sid === 4 + i }));
   return list;
 }
 
@@ -117,8 +120,39 @@ setInterval(() => {
   if (!loaded || props.pause || props['eof-reached']) return;
   const next = Math.min(eofAt, props['time-pos'] + 0.25 * props.speed);
   setProp('time-pos', next);
-  if (next >= eofAt) setProp('eof-reached', true);
+  if (next < eofAt) return;
+  setProp('eof-reached', true);
+  if (!argv.includes('--keep-open-pause=no')) setProp('pause', true); // wie mpv: haelt am Ende an, und die naechste Datei beginnt angehalten
 }, 250);
+
+/** Untertitel laden: dauert FAKE_SUB_MS; wird inzwischen eine andere Datei geladen, scheitert er wie in mpv. */
+function addSub(sock, msg, [url, flag]) {
+  const file = loads;
+  const add = () => {
+    const ok = loaded && file === loads;
+    if (ok) {
+      extraSubs.push(url);
+      if (flag === 'select') setProp('sid', 3 + extraSubs.length);
+      setProp('track-list', tracks());
+    }
+    send(sock, { error: ok ? 'success' : 'error running command', data: null, request_id: msg.request_id });
+  };
+  const ms = Number(process.env.FAKE_SUB_MS ?? 0);
+  if (!ms) return add();
+  if (!msg.async) waiting = [];
+  setTimeout(() => {
+    add();
+    if (msg.async) return;
+    const late = waiting;
+    waiting = null;
+    late.forEach((args) => receive(...args));
+  }, ms);
+}
+
+function receive(sock, msg) {
+  if (waiting) waiting.push([sock, msg]);
+  else handle(sock, msg);
+}
 
 function handle(sock, msg) {
   const [cmd, ...a] = msg.command ?? [];
@@ -147,17 +181,26 @@ function handle(sock, msg) {
       return ok(props[a[0]] ?? null);
     case 'loadfile':
       broadcast({ event: 'start-file' });
+      clearTimeout(loading);
       loaded = false;
-      extraSubs = 0;
+      extraSubs = [];
       setProp('eof-reached', false);
       updateAo();
       ok();
       if (process.env.FAKE_FAIL_DIRECT === '1' && /\/Videos\/[^/]+\/stream/.test(String(a[0]))) {
-        setTimeout(() => broadcast({ event: 'end-file', reason: 'error', file_error: 'loading failed' }), 150);
+        loading = setTimeout(() => broadcast({ event: 'end-file', reason: 'error', file_error: 'loading failed' }), 150);
         return;
       }
-      setTimeout(finishLoad, 250);
+      loading = setTimeout(finishLoad, 250);
       return;
+    case 'stop':
+      clearTimeout(loading);
+      loaded = false;
+      extraSubs = [];
+      for (const name of ['time-pos', 'duration']) setProp(name, null);
+      setProp('track-list', []);
+      broadcast({ event: 'end-file', reason: 'stop' });
+      return ok();
     case 'seek': {
       const to = a[1] === 'relative' ? props['time-pos'] + a[0] : a[0];
       setProp('time-pos', Math.min(DURATION, Math.max(0, to)));
@@ -167,10 +210,7 @@ function handle(sock, msg) {
       return ok();
     }
     case 'sub-add':
-      extraSubs += 1;
-      if (a[1] === 'select') setProp('sid', 3 + extraSubs);
-      setProp('track-list', tracks());
-      return ok();
+      return addSub(sock, msg, a);
     case 'quit':
       ok();
       setTimeout(() => process.exit(0), 30);
@@ -192,7 +232,7 @@ const server = net.createServer((sock) => {
       buf = buf.slice(i + 1);
       if (!line) continue;
       try {
-        handle(sock, JSON.parse(line));
+        receive(sock, JSON.parse(line));
       } catch (e) {
         send(sock, { error: `invalid: ${e.message}` });
       }

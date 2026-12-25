@@ -151,9 +151,9 @@ module.exports = async (ctx) => {
   // ---------- 4. Menues, Info und Puffern verhindern ihn ----------
   await togglePause();
   await waitFor(() => player.state.paused === true, 3000);
-  await ev(`document.querySelector('.ibtn[title="Audio & Untertitel"]').click()`);
+  await ev(`document.querySelector('.ibtn[title="Ton und Untertitel"]').click()`);
   await ctx.wait(3500);
-  check('Bei offenem Menue (Audio und Untertitel) erscheint er nicht', !(await shown()) && (await exists('.pop.open')));
+  check('Bei offenem Menue (Ton und Untertitel) erscheint er nicht', !(await shown()) && (await exists('.pop.open')));
   await key('Escape');
   await ctx.wait(300);
   check('...nach dem Schliessen des Menues erscheint er', await waitFor(shown, 6000));

@@ -1,44 +1,33 @@
-import { h, icon } from '../dom.js';
+import { arrange, h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
-import { mapImage } from '../api.js';
-import { pageStatus, showPageStatus, lazyImage, openMenu, segmented, toast, confirmDialog, attachTilt, pageScroller, riseGate, settleCards } from '../ui.js';
+import { tmdbImage } from '../api.js';
+import { attachTilt, confirmDialog, contextSpot, lazyImage, openMenu, pageScroller, pageStatus, posterSkeletons, riseGate, segmented, settleCards, showPageStatus, toast } from '../ui.js';
 import { posterTags } from '../tags.js';
-import { invalidate } from '../router.js';
-import { seerrState, runSeerrCheck } from '../connection.js';
+import { runSeerrCheck, seerrSession, seerrState, seerrUser } from '../connection.js';
+import { knownMedia, loadMedia, mediaKey } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
+import { seerrExpired, seerrStatus } from '../seerr-status.js';
 import { chooseSeasons } from './season-chooser.js';
 import { editRequestTarget } from './request-editor.js';
-import { connectionMessage, pageError } from '../trouble.js';
+import { pageError } from '../trouble.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests; // Blaettern, Aktionen, Angabe unter dem Plakat (src/shared/seerr-requests.js)
 const Tags = window.JCMediaTags; // Tag eines Stands (src/shared/media-tags.js)
 
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
 const ACTION_ICONS = { approve: 'check-circle', decline: 'x', retry: 'refresh', seasons: 'layers', edit: 'edit', available: 'check', withdraw: 'back', remove: 'trash' };
 
-/**
- * Gemerkt ueber den Aufbau der Seite hinaus (Neu laden baut sie neu, ein Reiterwechsel auch): Ansicht, Anzeige und wie viel geladen war, damit
- * Neuladen so viel holt, wie da war (nichts springt); dazu Titel und Bilder der Anfragen. Alles gehoert zu einem Profil und seiner Seerr-Sitzung.
- */
+/** Gemerkt ueber den Aufbau der Seite hinaus (Neu laden baut sie neu): Ansicht, Anzeige und wie viel geladen war, damit Neuladen so viel holt, wie da war. */
 let memo = { key: null, scope: 'mine', filter: 'open', received: 0 };
-let titleCache = { key: null, map: new Map() };
-const sessionKey = () => `${state.activeServerId}|${state.seerr?.url}|${state.seerr?.userName}`;
-for (const ev of ['relogin', 'seerr-changed']) document.addEventListener(ev, () => (titleCache = { key: null, map: new Map() }));
-const titles = () => {
-  if (titleCache.key !== sessionKey()) titleCache = { key: sessionKey(), map: new Map() };
-  return titleCache.map;
-};
 
 /**
  * Reiter "Anfragen" (wie die Apple-App, Features/Requests/RequestsView.swift). Er steht immer da, auch ohne Seerr: die Leiste aendert ihre Breite
- * nicht beim Einrichten oder Ausfall von Seerr. Ohne Verbindung die vier Zustaende aus der Verbindungspruefung (nicht eingerichtet, nicht
- * erreichbar, Anmeldung abgelaufen, fehlgeschlagen; connection.js). Verbunden:
+ * nicht beim Einrichten oder Ausfall von Seerr. Ohne Verbindung sagt sie, warum (seerr-status.js). Verbunden:
  * - "Meine Anfragen" und, mit dem Recht alle zu sehen, "Verwalten" (entzogenes Recht schliesst es); Anzeige offen oder abgeschlossen.
  * - Plakatraster wie Filme und Serien mit dem Stand als Tag; seitenweise zu je 50 (naechste Seite, wenn das Ende in Sicht kommt oder die Anzeige den
- *   Bildschirm nicht fuellt); Neuladen holt so viel, wie geladen war.
- * - Antippen oeffnet den Titel (in der Mediathek die Detailseite, sonst das Seerr-Fenster); die Aktionen (nur die erlaubten, allein nach den
+ *   Bildschirm nicht fuellt); Neuladen holt so viel, wie geladen war. Wer zur Seite zurueckkehrt, bekommt den Stand von jetzt, ohne dass etwas springt.
+ * - Antippen oeffnet den Titel (in der Mediathek die Detailseite, sonst die Seite bei Seerr); die Aktionen (nur die erlaubten, allein nach den
  *   Rechten aus /auth/me) ueber den Knopf auf dem Plakat oder das Kontextmenue; destruktive mit Rueckfrage, eine Aktion je Anfrage zur Zeit.
  */
 export function requestsView() {
@@ -50,7 +39,7 @@ export function requestsView() {
   const sentinel = h('div', { class: 'sentinel' });
   el.append(h('header', { class: 'lib-head' }, h('div', { class: 'lib-title' }, h('h1', null, t('nav.requests')), switchHost), controls), note, grid, sentinel);
 
-  const fresh = memo.key !== sessionKey();
+  const fresh = memo.key !== seerrSession();
   let scope = fresh ? 'mine' : memo.scope;
   let filter = fresh ? 'open' : memo.filter;
   let reloadAtLeast = fresh ? 0 : memo.received;
@@ -69,52 +58,46 @@ export function requestsView() {
   const rise = riseGate(); // Auftritt der Plakate (Apple 117.4)
   const busy = new Set();
   const cards = new Map(); // Anfrage-Nummer -> { el, r, paint }
+  let nameless = new Set(); // Titel, deren Angaben sich nicht laden liessen: sie heissen "Film" bzw. "Serie", bis der naechste Versuch gelingt
 
-  const user = () => (seerrState() === 'connected' ? state.connection?.seerr?.user ?? null : null);
-  const perms = () => user()?.permissions ?? 0;
+  const perms = () => seerrUser()?.permissions ?? 0;
+  const who = () => ({ permissions: perms(), userId: seerrUser()?.id ?? null });
   const canManageView = () => SeerrState.canViewAllRequests(perms());
-  const keyOf = (r) => `${r.mediaType}-${r.tmdbId}`;
   const shown = () => paging.requests.filter((r) => Requests.matches(r, filter));
-  const titleOf = (r) => titles().get(keyOf(r))?.title || t(r.mediaType === 'movie' ? 'seerr.movie' : 'seerr.tv');
+  const titleOf = (r) => knownMedia(r)?.title || t(`seerr.${r.mediaType}`);
   const remember = () => {
-    memo = { key: sessionKey(), scope, filter, received: Math.max(paging.received, reloadAtLeast) };
+    memo = { key: seerrSession(), scope, filter, received: Math.max(paging.received, reloadAtLeast) };
   };
 
   // ---------- Kopfzeile: Ansicht (nur mit Recht) und Anzeige ----------
-  function buildHead() {
-    switchHost.replaceChildren();
-    controls.replaceChildren();
-    if (seerrState() !== 'connected') return;
-    if (canManageView()) {
-      const label = t(scope === 'manage' ? 'req.manage' : 'req.mine');
-      const b = h('button', { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-label': `${t('req.scope')}: ${label}`, title: t('req.scope') }, icon(scope === 'manage' ? 'users' : 'user', 16), h('span', null, label), icon('chevron-down', 14));
-      b.addEventListener('click', () =>
-        openMenu(
-          b,
-          [
-            { id: 'mine', label: t('req.mine'), selected: scope === 'mine' },
-            { id: 'manage', label: t('req.manage'), selected: scope === 'manage' }
-          ],
-          { onPick: (e) => setScope(e.id) }
-        )
-      );
-      switchHost.append(b);
-    }
-    controls.append(
-      segmented(
-        [
-          { value: 'open', label: t('req.open') },
-          { value: 'closed', label: t('req.closed') }
-        ],
-        filter,
-        (v) => setFilter(v),
-        { small: true }
-      )
+  const SCOPES = { mine: { label: 'req.mine', icon: 'user' }, manage: { label: 'req.manage', icon: 'users' } };
+  function scopeButton() {
+    const label = t(SCOPES[scope].label);
+    const b = h(
+      'button',
+      { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `${t('req.scope')}: ${label}`, title: t('req.scope') },
+      icon(SCOPES[scope].icon, 16),
+      h('span', null, label),
+      icon('chevron-down', 14)
     );
-    // Gemeldete Probleme (Apple-App Build 94: im Menue der Ansicht; hier ein Knopf neben der Anzeige): nur mit einem der Rechte dafuer
-    if (Requests.issues.shows(perms())) {
-      controls.append(h('a', { class: 'btn glass sm', href: '#/issues', 'data-action': 'issues' }, icon('warning', 16), h('span', null, t('issues.title'))));
-    }
+    b.addEventListener('click', () => {
+      const entries = Object.entries(SCOPES).map(([id, s]) => ({ id, label: t(s.label), icon: s.icon, selected: scope === id }));
+      openMenu(b, entries, { onPick: (e) => setScope(e.id) });
+    });
+    return b;
+  }
+
+  function buildHead() {
+    const on = seerrState() === 'connected';
+    replaceKeepingFocus(switchHost, ...(on && canManageView() ? [scopeButton()] : []));
+    if (!on) return controls.replaceChildren();
+    const views = ['open', 'closed'].map((value) => ({ value, label: t(`req.${value}`) }));
+    replaceKeepingFocus(
+      controls,
+      segmented(views, filter, (v) => setFilter(v)),
+      // Gemeldete Probleme (Apple-App Build 94: im Menue der Ansicht; hier ein Knopf neben der Anzeige): nur mit einem der Rechte dafuer
+      ...(Requests.issues.shows(perms()) ? [h('a', { class: 'btn glass sm', href: '#/issues', 'data-action': 'issues' }, icon('warning', 16), h('span', null, t('issues.title')))] : [])
+    );
   }
 
   function setScope(next) {
@@ -136,9 +119,9 @@ export function requestsView() {
     filter = next;
     moreError = null;
     remember();
-    el.parentElement?.scrollTo?.({ top: 0 });
+    pageScroller().scrollTo({ top: 0 });
     render();
-    loadTitles(shown(), generation);
+    loadTitles(shown());
     fillScreen();
   }
 
@@ -155,79 +138,67 @@ export function requestsView() {
     const l2 = h('div', { class: 'l2' });
     const more = h('button', { class: 'rq-more', type: 'button', 'aria-label': t('req.actions'), title: t('req.actions'), 'aria-haspopup': 'menu' }, icon('more', 18));
     const spin = h('span', { class: 'spinner rq-busy', 'aria-hidden': 'true' });
-    const card = h('div', { class: 'card poster rq-item', role: 'button', tabindex: '0' }, thumb, h('div', { class: 'meta' }, l1, l2));
+    const card = h('a', { class: 'card poster rq-item', href: `#/seerr/${r.mediaType}/${r.tmdbId}`, draggable: 'false' }, thumb, h('div', { class: 'meta' }, l1, l2));
+    thumb.append(spin, more);
+    let picture = null;
     c = { el: card, r, look: null };
-    const paint = () => {
+    c.paint = () => {
       const req = c.r;
-      const media = titles().get(keyOf(req));
+      const media = knownMedia(req);
       const title = titleOf(req);
+      // Titel noch nicht da: eine Platzhalterzeile; liess er sich nicht laden, "Film" bzw. "Serie"
+      const waiting = media === undefined && !nameless.has(mediaKey(req));
       // Bild nur neu, wenn sich das Plakat geaendert hat (Titel nachgeladen): sonst bliebe das geladene Bild stehen. Ohne Bild steht der Titel darauf.
-      const posterPath = media?.posterPath && TMDB_PATH.test(media.posterPath) ? media.posterPath : null;
-      const look = `${posterPath}|${titles().has(keyOf(req)) ? title : ''}`;
+      const image = tmdbImage('w342', media?.posterPath);
+      const look = `${image?.url}|${waiting ? '' : title}`;
       if (c.look !== look) {
         c.look = look;
-        thumb.replaceChildren(lazyImage(posterPath ? { url: mapImage(`jellycloud://tmdb/w342${posterPath}`), hash: null } : null, { alt: '', fallback: titles().has(keyOf(req)) ? title : '' }), spin, more);
+        picture?.remove();
+        thumb.prepend((picture = lazyImage(image, { fallback: waiting ? '' : title })));
       }
       posterTags(thumb, [Tags.seerrRequest(req, getLocale())]);
-      // Titel noch nicht da: eine Platzhalterzeile; liess er sich nicht laden, "Film" bzw. "Serie"
-      const waiting = !titles().has(keyOf(req));
       l1.textContent = waiting ? '' : title;
       l1.classList.toggle('sk', waiting);
       l1.classList.toggle('sk-line', waiting);
       l2.textContent = Requests.detailLine(req, { year: media?.year ?? null, manage: scope === 'manage', lang: getLocale(), kinds: { movie: t('seerr.movie'), tv: t('seerr.tv') }, by: (name) => t('req.by', { name }) });
-      const acts = Requests.actionsFor(req, { permissions: perms(), userId: user()?.id ?? null });
-      more.hidden = !acts.length;
+      more.hidden = !Requests.actionsFor(req, who()).length;
       const working = busy.has(req.id);
       card.classList.toggle('busy', working);
       card.setAttribute('aria-busy', String(working));
       more.disabled = working;
-      card.setAttribute('aria-label', `${title}, ${SeerrState.label(SeerrState.requestOf(req) ?? 'unknown', getLocale())}`);
+      card.setAttribute('aria-label', [title, l2.textContent, SeerrState.label(SeerrState.requestOf(req) ?? 'unknown', getLocale())].join(', '));
       card.title = title;
     };
-    c.paint = paint;
     cards.set(r.id, c);
-    paint();
+    c.paint();
     const resetTilt = attachTilt(card, thumb);
     card.addEventListener('click', (e) => {
-      if (e.target.closest('.rq-more')) return;
+      e.preventDefault(); // wohin es geht, entscheidet openTitle (Mediathek oder Seerr)
+      if (e.target.closest('.rq-more')) return void showActions(c.r, more);
       resetTilt();
       openTitle(c.r);
     });
-    card.addEventListener('keydown', (e) => {
-      if (e.target !== card) return;
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openTitle(c.r);
-      } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
-        e.preventDefault();
-        showActions(c.r, more);
-      }
-    });
-    more.addEventListener('click', (e) => {
-      e.stopPropagation();
-      showActions(c.r, more);
-    });
     card.addEventListener('contextmenu', (e) => {
-      if (!Requests.actionsFor(c.r, { permissions: perms(), userId: user()?.id ?? null }).length) return;
+      if (!Requests.actionsFor(c.r, who()).length) return;
       e.preventDefault();
-      showActions(c.r, more);
+      showActions(c.r, more, contextSpot(e));
     });
     return card;
   }
 
-  function showActions(r, anchor) {
+  function showActions(r, anchor, spot = {}) {
     if (busy.has(r.id)) return;
-    const acts = Requests.actionsFor(r, { permissions: perms(), userId: user()?.id ?? null });
+    const acts = Requests.actionsFor(r, who());
     if (!acts.length) return;
     // Kopf: wer wann angefragt und wer entschieden hat (Apple-App Build 94). Entfernen steht abgesetzt am Ende (es gilt fuer jede Anfrage, die anderen nur fuer ihren Stand)
-    const head = Requests.detailLines(r, { userId: user()?.id ?? null, lang: getLocale(), t }).map((line) => ({ header: true, note: true, label: line }));
+    const head = Requests.detailLines(r, { userId: who().userId, lang: getLocale(), t }).map((line) => ({ header: true, note: true, label: line }));
     const entries = [...head, ...(head.length ? [{ separator: true }] : []), ...acts.flatMap((a, i) => [...(a === 'remove' && i > 0 ? [{ separator: true }] : []), { id: a, label: t(`req.act.${a}`), icon: ACTION_ICONS[a], danger: Requests.DESTRUCTIVE.includes(a) }])];
-    openMenu(anchor, entries, { align: 'right', columns: false, onPick: (e) => act(r, e.id) });
+    openMenu(anchor, entries, { ...spot, align: 'right', columns: false, onPick: (e) => act(r, e.id) });
   }
 
   /**
    * Was eine Aktion schickt; null heisst abgebrochen. Staffeln aendern: erst die Auswahl (die Staffeln der Anfrage vorgewaehlt); Anfrage aendern: das Blatt mit
-   * Zielserver, Profil, Ordner und "Anfragen als" (request-editor.js); Als verfuegbar markieren: nach einer Rueckfrage.
+   * Zielserver, Profil, Ordner und "Anfragen als" (request-editor.js); Als verfuegbar markieren: nach einer Rueckfrage, bei einer Serie nur die Staffeln der Anfrage.
    */
   async function prepare(r, action) {
     if (action === 'seasons') {
@@ -241,12 +212,12 @@ export function requestsView() {
     }
     if (action === 'available') {
       const ok = await confirmDialog({ title: t('req.confirm.available'), text: t('req.confirm.availableText', { title: titleOf(r) }), confirmLabel: t('req.confirmBtn.available') });
-      return ok ? () => window.jc.seerrMarkAvailable({ id: r.id, seerrMediaId: r.seerrMediaId, is4k: r.is4k }) : null;
+      return ok ? () => window.jc.seerrMarkAvailable({ id: r.id, seerrMediaId: r.seerrMediaId, is4k: r.is4k, ...(r.mediaType === 'tv' ? { seasons: r.seasons } : {}) }) : null;
     }
     if (Requests.DESTRUCTIVE.includes(action)) {
       const ok = await confirmDialog({
         title: t(`req.confirm.${action}`),
-        text: action === 'remove' ? t('req.confirm.removeText') : `„${titleOf(r)}“`,
+        text: t(action === 'remove' ? 'req.confirm.removeText' : 'req.confirm.titleText', { title: titleOf(r) }),
         confirmLabel: t(`req.confirmBtn.${action}`),
         danger: true
       });
@@ -255,104 +226,90 @@ export function requestsView() {
     return () => window.jc.seerrRequestAction({ id: r.id, action });
   }
 
-  const failure = (e) => {
-    if (e.code === 'SEERR_AUTH') return runSeerrCheck();
+  const failure = async (e) => {
+    if (await seerrExpired(e)) return;
     toast(e.code === 'SEERR_DENIED' ? t('req.denied') : e.code === 'SEERR_GONE' ? t('req.gone') : e.code === 'SEERR_CHANGED' ? t('req.changed') : t('seerr.error', { msg: e.message }), { type: 'error' });
-    if (e.code === 'SEERR_DENIED') runSeerrCheck({ quiet: true }); // still nachsehen, ob die Sitzung noch gilt (gilt sie nicht: "Erneut anmelden")
   };
 
-  /** Eine Aktion einmal ausfuehren (ein zweiter Klick zaehlt nicht), nach Auswahl bzw. Rueckfrage; danach den Stand vom Server laden. */
+  /**
+   * Eine Aktion einmal ausfuehren (ein zweiter Klick zaehlt nicht), nach Auswahl bzw. Rueckfrage. Danach kommt der Stand vom Server, hier und auf jeder anderen
+   * Seite, die Seerr zeigt ("seerr-changed"); auch nach einem Fehler, denn dann ist er oft ein anderer als gezeigt.
+   */
   async function act(r, action) {
     if (busy.has(r.id) || destroyed) return;
-    let run = null;
-    busy.add(r.id); // schon waehrend der Auswahl: ein zweites Menue derselben Anfrage oeffnet sich nicht
+    const paint = (working) => {
+      busy[working ? 'add' : 'delete'](r.id);
+      cards.get(r.id)?.paint();
+    };
+    paint(true); // schon waehrend der Auswahl: ein zweites Menue derselben Anfrage oeffnet sich nicht
+    let sent = false;
     try {
-      run = await prepare(r, action);
-    } catch (e) {
-      if (!destroyed) failure(e);
-    }
-    if (!run || destroyed) {
-      busy.delete(r.id);
-      return;
-    }
-    cards.get(r.id)?.paint();
-    try {
+      const run = await prepare(r, action);
+      if (!run || destroyed) return;
+      sent = true;
       await run();
       if (action === 'available' || action === 'seasons' || action === 'edit') toast(t(`req.done.${action}`));
     } catch (e) {
-      failure(e);
+      if (sent || !destroyed) await failure(e);
     } finally {
-      busy.delete(r.id);
+      paint(false);
+      if (sent) document.dispatchEvent(new CustomEvent('seerr-changed'));
     }
-    // Stand auch in Suche und "Filme im Trend": die gemerkten Seiten verwerfen
-    invalidate();
-    document.dispatchEvent(new CustomEvent('seerr-changed'));
-    if (!destroyed) await load();
   }
 
   /** Antippen: ist der Titel in der Mediathek, seine Detailseite (dort abspielen); sonst seine Seite bei Seerr (seerr-open.js, ein Oeffnen zur Zeit). */
   function openTitle(r) {
     if (busy.has(r.id)) return;
-    const known = titles().get(keyOf(r));
+    const known = knownMedia(r);
     openSeerrTitle({ mediaType: r.mediaType, tmdbId: r.tmdbId, known: known ? { ...known, status: r.mediaStatus } : null, checkLibrary: SeerrState.isPresent(r.mediaStatus) });
   }
 
   // ---------- Laden ----------
-  function skeletons(n = 12) {
-    return Array.from({ length: n }, () => h('div', { class: 'card poster sk-card' }, h('div', { class: 'thumb sk' }), h('div', { class: 'meta' }, h('div', { class: 'sk sk-line' }))));
-  }
-
-  /** Titel und Bilder der Plakate, hoechstens sechs Abrufe zugleich; schon bekannte nicht noch einmal. */
-  async function loadTitles(list, gen) {
-    const map = titles();
-    const missing = [...new Map(list.filter((r) => !map.has(keyOf(r))).map((r) => [keyOf(r), r])).values()];
-    let next = 0;
-    const worker = async () => {
-      while (next < missing.length && gen === generation && !destroyed) {
-        const r = missing[next++];
-        let media = null;
-        try {
-          media = await window.jc.seerrMedia({ mediaType: r.mediaType, tmdbId: r.tmdbId });
-        } catch (e) {
-          if (e.code === 'SEERR_STALE') return;
-        }
-        if (gen !== generation || destroyed) return;
-        map.set(keyOf(r), media);
-        for (const c of cards.values()) if (keyOf(c.r) === keyOf(r)) c.paint();
-      }
+  /** Titel und Bilder der Plakate (seerr-media.js, jeder einmal). Was sich nicht laden liess, fragt das naechste Neuladen wieder. */
+  function loadTitles(list) {
+    const paint = (key) => {
+      if (!destroyed) for (const c of cards.values()) if (mediaKey(c.r) === key) c.paint();
     };
-    await Promise.all(Array.from({ length: Math.min(6, missing.length) }, worker));
+    for (const r of new Map(list.map((x) => [mediaKey(x), x])).values()) {
+      const key = mediaKey(r);
+      if (knownMedia(r) !== undefined) continue;
+      loadMedia(r).then(
+        () => (nameless.delete(key), paint(key)),
+        () => (nameless.add(key), paint(key))
+      );
+    }
   }
 
-  /** Die erste Seite in einem Abruf, so lang wie die Liste schon war (nach einer Aktion oder dem Neuladen springt nichts), mindestens eine Seite. */
+  /**
+   * Die erste Seite in einem Abruf, so lang wie die Liste schon war (nach einer Aktion oder dem Neuladen springt nichts), mindestens eine Seite. Bis sie da
+   * ist, bleibt stehen, was die Seite zeigt.
+   */
   async function load() {
     if (destroyed || seerrState() !== 'connected') return;
     const gen = ++generation;
+    const stale = () => gen !== generation || destroyed;
     firstLoading = true;
     moreRun = null;
-    render();
     try {
       const page = await window.jc.seerrRequests({ scope, skip: 0, take: Math.max(paging.reloadSize, reloadAtLeast) });
-      if (gen !== generation || destroyed) return;
+      if (stale()) return;
+      firstLoading = false;
       paging.start(page);
       reloadAtLeast = 0;
       loaded = true;
       listError = null;
       moreError = null;
       remember();
-      firstLoading = false;
       render();
-      loadTitles(page.requests, gen);
+      loadTitles(page.requests);
       fillScreen();
     } catch (e) {
-      if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
+      if (stale() || (await seerrExpired(e)) || stale()) return;
       firstLoading = false;
+      if (e.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
       loaded = true;
       listError = e;
-      handleSeerrError(e);
       render();
-    } finally {
-      if (gen === generation) firstLoading = false;
     }
   }
 
@@ -368,11 +325,11 @@ export function requestsView() {
         paging.append(page);
         remember();
         render();
-        loadTitles(page.requests.filter((r) => Requests.matches(r, filter)), gen);
+        loadTitles(page.requests.filter((r) => Requests.matches(r, filter)));
       } catch (e) {
-        if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
+        const stale = () => gen !== generation || destroyed;
+        if (stale() || e.code === 'SEERR_STALE' || (await seerrExpired(e)) || stale()) return;
         moreError = e;
-        handleSeerrError(e);
         render();
       }
     })().finally(() => {
@@ -390,12 +347,6 @@ export function requestsView() {
     }
   }
 
-  /** Abgelaufene Anmeldung: der Reiter zeigt "Erneut anmelden"; sonst still nachsehen, ob Seerr noch erreichbar ist. */
-  function handleSeerrError(e) {
-    if (e.code === 'SEERR_AUTH') runSeerrCheck();
-    else runSeerrCheck({ quiet: true });
-  }
-
   // ---------- Zeichnen ----------
   function render() {
     if (destroyed) return;
@@ -403,25 +354,26 @@ export function requestsView() {
     grid.hidden = s !== 'connected';
     note.hidden = true;
     const list = shown();
+    const nothing = !paging.requests.length;
     // Stehen danach keine Plakate da, tritt das naechste Raster wieder auf
-    if (s !== 'connected' || !loaded || !list.length || (firstLoading && !paging.requests.length) || (listError && !paging.requests.length)) risen = null;
+    if (s !== 'connected' || !loaded || !list.length) risen = null;
     if (s !== 'connected') {
       grid.replaceChildren();
-      showPageStatus(el, statusFor(s));
+      showPageStatus(el, seerrStatus('Anfragen'));
       return;
     }
-    if (!loaded || (firstLoading && !paging.requests.length)) {
+    if (!loaded || (firstLoading && nothing)) {
       showPageStatus(el, null);
-      grid.replaceChildren(...skeletons());
+      grid.replaceChildren(...posterSkeletons(12));
       return;
     }
-    if (listError && !paging.requests.length) {
+    if (listError && nothing) {
       grid.replaceChildren();
-      showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(listError, 'Anfragen'), retry: () => load() }));
+      showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(listError, 'Anfragen'), retry: load }));
       return;
     }
     if (listError) {
-      note.textContent = t('req.reloadFailed', { msg: listError.message });
+      note.textContent = t('req.reloadFailed', { msg: pageError(listError, 'Anfragen') });
       note.hidden = false;
     }
     if (!list.length) {
@@ -431,7 +383,7 @@ export function requestsView() {
       } else if (paging.hasMore) {
         // Unter den geladenen ist keine fuer diese Anzeige, bei Seerr liegen aber aeltere: "keine Anfragen" waere ungeprueft, es laedt weiter
         showPageStatus(el, null);
-        grid.replaceChildren(...skeletons(6));
+        grid.replaceChildren(...posterSkeletons(6));
       } else {
         showPageStatus(el, pageStatus({ symbol: 'tray', title: t(filter === 'open' ? 'req.emptyOpen' : 'req.emptyClosed'), text: t(scope === 'manage' ? 'req.emptyManage' : 'req.emptyMine') }));
       }
@@ -455,36 +407,17 @@ export function requestsView() {
       grid.append(...added);
       rise.add(added);
     } else if (!same) {
-      grid.replaceChildren(...els);
+      const held = kids.findIndex((x) => x.contains(document.activeElement));
+      arrange(grid, els);
       if (risen !== set) {
         risen = set;
         rise.open(els);
       } else settleCards(els);
+      // Das Plakat mit dem Fokus ist weg (zurueckgezogen, entfernt): er geht auf das, das an seine Stelle rueckt
+      if (held >= 0 && !kids[held].isConnected) els[Math.min(held, els.length - 1)].focus({ preventScroll: true });
     }
     if (moreError) grid.append(pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(moreError, 'Anfragen'), inline: true, retry: () => ((moreError = null), loadMore()) }));
     rearm();
-  }
-
-  /** Der Satz, solange Seerr nicht antwortet (Grund ins Protokoll). */
-  const seerrTrouble = () => connectionMessage(state.connection?.seerr?.detail ?? '', 'Anfragen');
-  /** Erneut pruefen; gibt zurueck, was die Seite danach zeigt (pageStatus, Apple `seerrRetryFailure`): ihren Satz, solange Seerr nicht antwortet. */
-  const retry = async () => {
-    const s = await runSeerrCheck();
-    return s?.state === 'unreachable' || s?.state === 'failed' ? seerrTrouble() : null;
-  };
-  function statusFor(s) {
-    switch (s) {
-      case 'none':
-        return pageStatus({ kind: 'action', symbol: 'tray', title: t('req.noSeerrTitle'), text: t('req.noSeerrText'), action: { label: t('req.connect'), href: '#/settings/seerr' } });
-      case 'unreachable':
-      case 'failed':
-        // Seerr antwortet nicht oder die Pruefung scheiterte: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2 vom 8.12.2026)
-        return pageStatus({ kind: 'failed', text: seerrTrouble(), retry });
-      case 'unauthorized':
-        return pageStatus({ kind: 'action', symbol: 'key-off', title: t('req.expiredTitle'), text: t('req.expiredText'), action: { label: t('req.signInAgain'), href: '#/settings/seerr' } });
-      default:
-        return pageStatus({ kind: 'loading', title: t('req.checking') });
-    }
   }
 
   // Das Ende der Liste kommt in Sicht: die naechste Seite (wie das Raster unter Filme und Serien). Der Beobachter meldet sich nur bei einer
@@ -498,7 +431,7 @@ export function requestsView() {
   /** Stand von Seerr geaendert (Pruefung): verbunden laden, sonst den Zustand zeigen; ein anderer Benutzer oder entzogene Rechte laden neu. */
   function onConnection() {
     const s = seerrState();
-    const u = user();
+    const u = seerrUser();
     const nextUser = u ? `${u.id}` : null;
     if (scope === 'manage' && s === 'connected' && !canManageView()) {
       shownState = s;
@@ -522,14 +455,13 @@ export function requestsView() {
     shownState = s;
     if (nextUser) userKey = nextUser;
     buildHead();
-    if (s === 'connected' && (!loaded || userChanged || back)) {
-      if (userChanged) {
-        paging = Requests.createPaging();
-        cards.clear();
-        loaded = false;
-      }
-      load();
-    } else render();
+    if (userChanged) {
+      paging = Requests.createPaging();
+      cards.clear();
+      loaded = false;
+    }
+    if (!loaded || userChanged || back) load(); // vor dem Zeichnen: es zeigt dann Platzhalter statt "Keine Anfragen"
+    render();
   }
 
   document.addEventListener('connection-state', onConnection);
@@ -539,6 +471,9 @@ export function requestsView() {
 
   return {
     el,
+    activate: load,
+    refreshContent: load,
+    seerrChanged: load,
     destroy() {
       destroyed = true;
       remember();

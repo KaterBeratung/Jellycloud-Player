@@ -49,7 +49,7 @@ function visible(el) {
 }
 
 /** Ziele, die selbst ein Ganzes sind (Folge, Mitteilung): Links darin (Titel der Folge) erreicht die Fernbedienung nicht einzeln, OK wirkt auf das Ganze. */
-const WHOLE = '.ep, .notice-card, .issue-row';
+const WHOLE = '.ep, .notice-card';
 
 function candidates(scope) {
   return [...scope.querySelectorAll(FOCUSABLE)].filter((el) => !el.closest('.drag-strip, .titlebar, .tabbar') && !el.parentElement?.closest(WHOLE) && visible(el));

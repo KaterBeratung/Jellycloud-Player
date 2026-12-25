@@ -2,6 +2,7 @@
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/subtitles.js
 const path = require('node:path');
 const { server, items } = require('../mock-server');
+const { trackLabel } = require('../../src/shared/media');
 
 module.exports = async (ctx) => {
   const out = process.env.SHOT_DIR || path.join(__dirname, '..', '..', 'shots');
@@ -160,6 +161,7 @@ module.exports = async (ctx) => {
   // Deutsch: die PGS-Spur und die vom Player geladene externe Spur (beide normal, deshalb nummeriert) und die erzwungene
   check('Player: zuerst Aus, dann Deutsch (zwei normale Spuren nummeriert, dazu Erzwungen) und Englisch (drei Spuren, nummeriert)', l1[0] === 'Aus' && l1.slice(1, 4).join('|') === 'Deutsch 1|Deutsch 2|Deutsch · Erzwungen' && l1.slice(4).join('|') === 'Englisch 1|Englisch 2|Englisch 3', JSON.stringify(l1));
   check('Player: die ausgewaehlte Spur (deutsch, Modus "Immer") ist markiert', r1.find((r) => r.sel)?.label === 'Deutsch 1', JSON.stringify(r1.filter((r) => r.sel)));
+  check('Player: das Format heisst, wie man es kennt (SRT, PGS), nicht wie in der Datei', r1.slice(1).every((r) => /^(Extern · )?(SRT|PGS)$/.test(r.sub)), JSON.stringify(r1.map((r) => r.sub)));
   const toggleText = await ev(`${subCol}.querySelector('.more-toggle .lb')?.textContent.trim()`);
   check('Player: dahinter "Weitere Sprachen (11)" (elf uebrige Sprachen), aufgeklappt wird mit einem Klick', toggleText === 'Weitere Sprachen (11)', toggleText);
   check('Player: Der Rest ist zu', await ev(`${subCol}.querySelector('.more').hidden === true && ${subCol}.querySelector('.more-toggle').getAttribute('aria-expanded') === 'false'`));
@@ -173,7 +175,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'S-04-player-alle.png'), ov());
   await ev(`[...${subCol}.querySelectorAll('.more .opt')].find((b) => b.querySelector('.lb').textContent.trim() === 'Japanisch 2').click()`);
   await ctx.wait(600);
-  check('Player: Auswahl aus dem aufgeklappten Rest erreicht mpv (Japanisch, zweite Spur = Zusatz 21)', player.mpv.prop('sid') === 100 + 8 + 12, `sid=${player.mpv.prop('sid')}`);
+  check('Player: Auswahl aus dem aufgeklappten Rest erreicht mpv (Japanisch, zweite Spur = Zusatz 21)', (await player.mpv.getProperty('sid')) === 100 + 8 + 12, `sid=${(await player.mpv.getProperty('sid'))}`);
   await key('s');
   await ctx.wait(600);
   const r2 = await rows();
@@ -185,6 +187,23 @@ module.exports = async (ctx) => {
   await ev(`window.player.send({ type: 'close' })`);
   await waitPlayer(() => !player.mpv && !player.host, 8000);
   delete player.fake.env.FAKE_SUBS;
+
+  // ---------- 4. Player: wenige Spuren heissen wie im Menue der Detailseite (Sprache, darunter Format und Besonderheiten) ----------
+  await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: false })`);
+  check('Wiedergabe mit wenigen Untertiteln gestartet', await waitPlayer(() => player.state.phase === 'playing' && player.state.tracks?.sub?.length === 4), JSON.stringify(player.state.tracks?.sub?.length));
+  const shown = async () => {
+    await key('s');
+    await ctx.wait(600);
+    const cols = await ev(`[...document.querySelectorAll('.pop.cols .col')].map((c) => [...c.querySelectorAll('.opt')].map((b) => [b.querySelector('.lb').textContent, b.querySelector('.sb')?.textContent ?? ''].join(' | ')))`);
+    return cols;
+  };
+  const wanted = (type, word) => player.cur.streams.filter((s) => s.Type === type).map((s, _, all) => `${trackLabel.name(s, word, all, 'de')} | ${trackLabel.details(s, 'de').join(' · ')}`);
+  const [audioRows, subRows] = await shown();
+  check('Player: Tonspuren wie auf der Detailseite', JSON.stringify(audioRows) === JSON.stringify(wanted('Audio', 'Ton')) && audioRows.some((r) => r.startsWith('Deutsch | Dolby Digital · 5.1')), JSON.stringify(audioRows));
+  check('Player: Untertitel ebenso, die externe Spur am Ende', JSON.stringify(subRows.slice(1)) === JSON.stringify(wanted('Subtitle', 'Untertitel')) && /Extern/.test(subRows.at(-1)), JSON.stringify(subRows));
+  await ctx.capture(path.join(out, 'S-05-player-wenige.png'), ov());
+  await ev(`window.player.send({ type: 'close' })`);
+  await waitPlayer(() => !player.mpv && !player.host, 8000);
 
   const pass = results.filter(Boolean).length;
   console.log(`\nErgebnis: ${pass}/${results.length} Pruefungen bestanden`);

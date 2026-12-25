@@ -1,3 +1,4 @@
+import { $ } from './dom.js';
 import { state } from './state.js';
 
 /**
@@ -60,7 +61,6 @@ export function installNotices() {
 
 // ---------- Angetippte Mitteilung des Systems ----------
 let opener = null;
-let ready = false;
 let taking = false;
 let again = false;
 
@@ -69,18 +69,14 @@ export function setSystemOpener(fn) {
   opener = typeof fn === 'function' ? fn : null;
 }
 
-/** Die Oberflaeche steht (nach dem Aufbau der Huelle): eine angetippte Mitteilung, die schon wartet (kalter Start durch Antippen), oeffnet sich jetzt. */
-export function noticesReady() {
-  ready = true;
-  takeSystemOpen();
-}
-
 /**
  * Holt das Ziel einer angetippten Mitteilung des Systems ab, wenn eines wartet (die Rueckseite hat schon geprueft, dass es zum aktiven Profil gehoert, und den
- * Eintrag als gelesen gemerkt). Nie zwei Abholungen zugleich; kommt waehrenddessen eine weitere Meldung, wird danach noch einmal nachgesehen.
+ * Eintrag als gelesen gemerkt). Erst wenn die Oberflaeche steht: bei der Anmeldung oder einem Fehler beim Start bleibt es liegen, bis app.js nach dem Aufbau
+ * nachsieht (auch nach einem kalten Start durch Antippen). Nie zwei Abholungen zugleich; kommt waehrenddessen eine weitere Meldung, wird danach noch einmal
+ * nachgesehen.
  */
 export function takeSystemOpen() {
-  if (!ready || !opener || !window.jc.notificationTakeOpen) return;
+  if (!state.loggedIn || !$('#view') || !opener || !window.jc.notificationTakeOpen) return;
   if (taking) {
     again = true;
     return;
@@ -90,7 +86,7 @@ export function takeSystemOpen() {
     .notificationTakeOpen()
     .then(
       (target) => {
-        if (target && state.loggedIn) opener(target);
+        if (target && $('#view')) opener(target);
       },
       () => {}
     )

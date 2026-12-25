@@ -98,7 +98,7 @@ test('"Abspielen" (PlayAction.label der Apple-App): Serie mit der Folge davor, a
 
 test('Art eines Eintrags in einem Wort; Unbekanntes heisst Film', () => {
   assert.deepEqual(['Movie', 'Series', 'Episode', 'Season', 'BoxSet', 'Video'].map((k) => F.kindName(k)), ['Film', 'Serie', 'Folge', 'Staffel', 'Kollektion', 'Film']);
-  assert.equal(F.kindName('Series', 'en'), 'Show');
+  assert.equal(F.kindName('Series', 'en'), 'TV show');
 });
 
 test('Inhalt von "Abspielen" (PlayButtonLabel der Apple-App): Balken und Restzeit, bei Serien die Folge; sonst Worte', () => {

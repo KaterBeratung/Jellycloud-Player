@@ -1,18 +1,16 @@
-import { h } from '../dom.js';
+import { arrange, h } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
-import { api, imgUrl, mapImage } from '../api.js';
-import { lazyImage, pageStatus, row, initialsOf, skeletonRow } from '../ui.js';
+import { api, imgUrl, tmdbImage } from '../api.js';
+import { initialsOf, lazyImage, moreButton, pageStatus, row, skeletonRow, succeedRow } from '../ui.js';
 import { playItem } from '../actions.js';
 import { runSeerrCheck, seerrState } from '../connection.js';
-import { requestCard, setCardStatus } from './request-card.js';
+import { requestCard, showStatuses } from './request-card.js';
 import { roleText, takeKnownPerson } from './cast-row.js';
 import { pageError } from '../trouble.js';
 
 const Person = window.JCPerson; // Lebensdaten, Reihen, Abgleich (src/shared/person.js)
 
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
-const tmdb = (size, file) => (typeof file === 'string' && TMDB_PATH.test(file) ? { url: mapImage(`jellycloud://tmdb/${size}${file}`), hash: null } : null);
 const libraryImage = (p) => (p?.ImageTags?.Primary ? { url: imgUrl(p.Id, 'Primary', { w: 420, tag: p.ImageTags.Primary }), hash: null } : null);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,13 +47,9 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   const factsEl = h('div', { class: 'person-facts' });
   const badge = h('span', { class: 'person-badge', hidden: true });
   const head = h('section', { class: 'person-head' }, photo, h('div', { class: 'person-info' }, nameEl, factsEl, badge));
-  const bioText = h('p', { class: 'overview clamp' });
-  const bioMore = h('button', { class: 'link-btn', type: 'button', hidden: true }, t('action.more'));
-  bioMore.addEventListener('click', () => {
-    const open = bioText.classList.toggle('clamp');
-    bioMore.textContent = open ? t('action.more') : t('action.less');
-  });
-  const bio = h('section', { class: 'person-bio', hidden: true }, h('h2', null, t('person.biography')), bioText, bioMore);
+  const bioText = h('p', { class: 'overview' });
+  const bioMore = moreButton(bioText);
+  const bio = h('section', { class: 'person-bio', hidden: true }, h('h2', null, t('person.biography')), bioText, bioMore.el);
   const content = h('div', { class: 'person-rows' });
   el.append(head, bio, content);
 
@@ -84,15 +78,13 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   function paintBio(text) {
     if (bioText.textContent === text && !bio.hidden === !!text) return;
     bioText.textContent = text;
-    bioText.classList.add('clamp');
-    bioMore.textContent = t('action.more');
     bio.hidden = !text;
-    requestAnimationFrame(() => (bioMore.hidden = !(bioText.scrollHeight > bioText.clientHeight + 2)));
+    bioMore.reset();
   }
 
   // ---------- Reihen ----------
-  /** Je Reihe ein Element, solange sich ihre Titel nicht aendern (sonst bliebe beim Nachladen der Filmografie keine Reihe stehen: Ruckeln, Scrollstand weg). */
-  let rowEls = new Map(); // Signatur -> { el, cards }
+  /** Je Reihe ihr Element und was sie zeigt: aendert sich daran nichts, bleibt sie stehen (sonst ruckelte beim Nachladen der Filmografie die ganze Seite). */
+  let rowEls = new Map(); // Reihe -> { sig, el, done }
   let statusEl = null;
   let statusSig = '';
   const skeleton = skeletonRow('poster', 8);
@@ -100,70 +92,41 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   /** Unter dem Titel einer Karte der Filmografie: Jahr und Rolle bzw. Aufgabe (ohne Rolle die Art). */
   const creditLine = (c) => [c.year, roleText(c.roles) || t(`seerr.${c.mediaType}`)].filter(Boolean).join(' · ');
 
-  function rowElement(r) {
-    const sig = `${r.kind}:${r.key}:${(r.items ?? r.credits).map((x) => x.Id ?? `${x.mediaType}-${x.id}`).join(',')}`;
-    const have = rowEls.get(sig);
-    if (have) {
-      // Dieselben Titel: nur die Staende (etwa nach einer Anfrage)
-      if (r.kind === 'credits') for (const c of r.credits) {
-        const shown = have.cards.get(`${c.mediaType}-${c.id}`);
-        if (shown && shown.status !== c.status) setCardStatus(shown, c.status);
-      }
-      return [sig, have];
-    }
-    const cards = new Map();
+  function rowEntry(r) {
+    const library = r.kind === 'library';
+    const id = `${r.kind}:${r.key}`;
+    const have = rowEls.get(id);
+    const sig = library ? JSON.stringify(r.items) : r.credits.map((c) => `${c.mediaType}-${c.id}`).join(); // der Stand eines Titels bei Seerr aendert nur seine Karte
+    if (have?.sig === sig) return [id, have];
     const title = t(`person.row.${r.key}`);
-    const el =
-      r.kind === 'library'
-        ? row(title, r.items, { variant: r.thumbs ? 'landscape' : 'poster', onPlay: (it) => playItem({ itemId: it.Id, resume: true }) })
-        : row(title, r.credits, {
-            render: (c, i) => {
-              cards.set(`${c.mediaType}-${c.id}`, c);
-              return requestCard(c, i, { detail: creditLine(c) });
-            }
-          });
-    return [sig, { el, cards }];
-  }
-
-  /** Setzt die Kinder in die gewuenschte Folge, ohne stehende Elemente herauszunehmen (sonst begaennen ihre Karten von vorn). */
-  function arrange(host, nodes) {
-    let cur = host.firstChild;
-    for (const n of nodes) {
-      if (n === cur) {
-        cur = cur.nextSibling;
-        continue;
-      }
-      host.insertBefore(n, cur);
-    }
-    while (cur) {
-      const next = cur.nextSibling;
-      cur.remove();
-      cur = next;
-    }
+    const el = library
+      ? row(title, r.items, { variant: r.thumbs ? 'landscape' : 'poster', onPlay: (it) => playItem({ itemId: it.Id, resume: true }) })
+      : row(title, r.credits, { render: (c, i) => requestCard(c, i, { detail: creditLine(c) }) });
+    return [id, { sig, el, done: have ? succeedRow(have.el, el) : null }];
   }
 
   function paintRows() {
     if (!loaded) return arrange(content, [skeleton]);
     const list = Person.rows({ items, filmography });
-    const next = new Map();
-    const nodes = [];
-    for (const r of list) {
-      const [sig, entry] = rowElement(r);
-      next.set(sig, entry);
-      nodes.push(entry.el);
-    }
-    rowEls = next;
-    if (!list.length) {
+    rowEls = new Map(list.map(rowEntry));
+    const nodes = [...rowEls.values()].map((entry) => entry.el);
+    // Nichts da, oder die Titel der Mediathek fehlen (dann steht der Grund ueber dem, was Seerr kennt)
+    if (loadError || !list.length) {
       const sig = loadError ? `error:${loadError}` : `${filmography ? 'all' : 'lib'}:${name()}`;
       if (sig !== statusSig || !statusEl) {
         statusSig = sig;
         statusEl = loadError
-          ? pageStatus({ kind: 'failed', title: t('person.failed'), text: loadError, retry: () => load(), inline: true })
+          ? pageStatus({ kind: 'failed', title: t('person.failed'), text: loadError, retry: load, inline: true })
           : h('p', { class: 'person-empty' }, t(filmography ? 'person.emptyAll' : 'person.emptyLibrary', { name: name() }));
       }
-      nodes.push(statusEl);
+      nodes.unshift(statusEl);
     }
     arrange(content, nodes);
+    for (const entry of rowEls.values()) {
+      entry.done?.();
+      entry.done = null;
+    }
+    showStatuses(list.flatMap((r) => r.credits ?? []));
   }
 
   function paint() {
@@ -187,8 +150,10 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     if (stale()) return;
     const person = p?.error ? null : p;
     if (person) profile = Person.fillGaps(Person.fromLibrary(person, libraryImage(person)), profile);
-    items = Array.isArray(list) ? list : items;
-    loadError = person || Array.isArray(list) ? null : p.error ? pageError(p.error, 'Person') : t('error.loadFailed');
+    if (Array.isArray(list)) items = list;
+    // Was schon dasteht, bleibt bei einem Fehler stehen; ohne Namen oder ohne die Titel sagt die Seite, dass etwas fehlt
+    const lost = (!name() && p?.error) || (!items.length && list?.error);
+    loadError = lost ? pageError(lost, 'Person') : null;
     loaded = true;
     paint();
     if (!person) return;
@@ -219,7 +184,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     const [credits, sp] = await Promise.all([window.jc.seerrFilmography(personTmdb).catch(() => null), Person.hasGaps(profile) ? window.jc.seerrPerson(personTmdb).catch(() => null) : null]);
     if (stale()) return;
     if (credits) filmography = credits;
-    if (sp && profile) profile = Person.fillGaps(profile, Person.fromSeerr(sp, tmdb('w500', sp.profilePath)));
+    if (sp && profile) profile = Person.fillGaps(profile, Person.fromSeerr(sp, tmdbImage('w500', sp.profilePath)));
     paint();
   }
 
@@ -233,11 +198,11 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     const [sp, credits] = await Promise.all([window.jc.seerrPerson(route.seerr).catch((error) => ({ error })), window.jc.seerrFilmography(route.seerr).catch(() => null)]);
     if (stale()) return;
     if (sp?.error?.code === 'SEERR_STALE') return; // Profil gewechselt: die Seite baut ohnehin neu
-    if (!sp?.error) profile = Person.fromSeerr(sp, tmdb('w500', sp.profilePath));
+    if (!sp?.error) profile = Person.fromSeerr(sp, tmdbImage('w500', sp.profilePath));
     if (credits) filmography = credits;
     // Bei einem kurzen Netzfehler bleibt stehen, was schon da ist
     loadError = sp?.error && !profile ? (sp.error.code === 'SEERR_AUTH' ? t('seerr.authExpired') : sp.error.status === 404 ? t('person.notFound') : pageError(sp.error, 'Person')) : null;
-    if (sp?.error?.code === 'SEERR_AUTH') runSeerrCheck();
+    if (sp?.error?.code === 'SEERR_AUTH') runSeerrCheck({ quiet: true });
     loaded = true;
     paint();
     const lp = await api.personByTmdb(route.seerr, name()).catch(() => null);
@@ -255,16 +220,15 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     else await loadFromSeerr(stale);
   }
 
-  // Nach einer Anfrage (auf einer Karte dieser Seite): nur die Staende der Filmografie neu
-  const onSeerrChanged = async () => {
+  /** Nach einer Anfrage (hier oder auf einer anderen Seite): nur die Staende der Filmografie neu. */
+  async function refreshStatuses() {
     if (!filmography || !personTmdb) return;
     const gen = generation;
     const fresh = await window.jc.seerrFilmography(personTmdb).catch(() => null);
     if (destroyed || gen !== generation || !fresh) return;
     filmography = fresh;
     paint();
-  };
-  document.addEventListener('seerr-changed', onSeerrChanged);
+  }
 
   // Seerr erst jetzt bestaetigt (Pruefung beim Start, erneute Anmeldung): was dazu fehlte, nachholen
   const onConnection = () => {
@@ -282,9 +246,11 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
 
   return {
     el,
+    refreshContent: load,
+    seerrChanged: refreshStatuses,
     destroy() {
       destroyed = true;
-      document.removeEventListener('seerr-changed', onSeerrChanged);
+      bioMore.disconnect();
       document.removeEventListener('connection-state', onConnection);
     }
   };

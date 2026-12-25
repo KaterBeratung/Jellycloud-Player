@@ -22,16 +22,22 @@ module.exports = async (ctx) => {
   };
 
   await shot('01-login', 1200);
+  const empty = await ctx.run(`[...document.querySelectorAll('.login-form .btn')].map((b) => ({ disabled: b.disabled, opacity: Number(getComputedStyle(b).opacity) }))`);
+  const dimmed = empty.length === 2 && empty.every((b) => b.disabled && b.opacity < 0.7);
+  console.log(`${dimmed ? 'PASS' : 'FAIL'}  Leere Anmeldung: beide Knoepfe sind gesperrt und sehen auch so aus  ${JSON.stringify(empty)}`);
+  if (!dimmed) process.exitCode = 1;
   // Falsche Anmeldung -> Fehlermeldung
   await ctx.run(`(async () => {
     const [url, user, pass] = document.querySelectorAll('.login-form input');
     url.value = '127.0.0.1:8097'; user.value = 'demo'; pass.value = 'falsch';
+    for (const f of [url, user, pass]) f.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.login-form').requestSubmit();
   })()`);
   await shot('02-login-error', 1200);
   await ctx.run(`(async () => {
     const [url, user, pass] = document.querySelectorAll('.login-form input');
     pass.value = 'demo';
+    for (const f of [url, user, pass]) f.dispatchEvent(new Event('input', { bubbles: true }));
     document.querySelector('.login-form').requestSubmit();
   })()`);
   await ctx.wait(3500);

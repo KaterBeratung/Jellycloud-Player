@@ -81,7 +81,7 @@ module.exports = async (ctx) => {
   // ---------- Einstellungen > Info: Protokolle zeigen (Wiedergabe und Verbindung) ----------
   await ctx.run(`location.hash = '#/settings/about'`);
   await ctx.wait(1200);
-  check('Einstellungen > Info: "Protokolle zeigen"', await ctx.run(`[...document.querySelectorAll('.settings-panel .link-btn')].some((b) => b.textContent === 'Protokolle zeigen')`));
+  check('Einstellungen > Info: "Protokolle zeigen"', await ctx.run(`[...document.querySelectorAll('.settings-panel .link-row-label')].some((b) => b.textContent === 'Protokolle zeigen')`));
 
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);
   server.close();

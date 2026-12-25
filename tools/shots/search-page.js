@@ -137,7 +137,7 @@ module.exports = async (ctx) => {
   // ---------- Anfrage aus der Suche: nur Seerr neu ----------
   await waitFor(settled, 4000);
   state.log.length = 0;
-  await ctx.run(`[...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection').querySelector('.req-actions .btn').click()`);
+  await ctx.run(`[...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection').querySelector('.card-add').click()`);
   await waitFor(`/Angefragt/.test([...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Matrix Resurrection')?.querySelector('.tags')?.textContent ?? '')`, 5000);
   await ctx.wait(800);
   check('Anfrage aus der Suche: danach nur die Treffer von Seerr neu (Stand), die Mediathek nicht noch einmal', state.log.filter((l) => l.at === 'seerr:GET /search').length === 1 && searches().length === 0, JSON.stringify(state.log.map((l) => l.at)));

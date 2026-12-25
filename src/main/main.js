@@ -21,7 +21,9 @@ const { pipePath: discordPipePath } = require('./discord-ipc');
 const { SystemNotifier, posterIcon } = require('./system-notify');
 const { RemoteChannel } = require('./remote-channel');
 const { attachPowerLifecycle } = require('./power');
+const { netFetch, createServerFetch } = require('./net-fetch');
 const { createLifecycle } = require('../shared/lifecycle');
+const AppLanguage = require('../shared/app-language');
 
 const ROOT = path.join(__dirname, '..', '..');
 const EMBED_REFERER = 'https://jellycloud.player/';
@@ -46,13 +48,13 @@ let player;
 /** @type {ConnectionLog} Verbindungsprotokoll (src/main/connection-log.js) */
 let connectionLog;
 const audioProbe = new AudioOutputProbe();
+/** Abrufe bei Jellyfin und Seerr, auch mit selbst erstelltem Zertifikat, wenn es erlaubt ist (Einstellungen > Netzwerk) */
+const serverFetch = createServerFetch(() => config.settings.player.allowSelfSigned);
 let quitting = false;
 /** Wahr, sobald die IPC-Handler stehen. Vorher darf kein Fenster entstehen: die Oberflaeche bekaeme auf "state:get" keine Antwort und zeigt "Start fehlgeschlagen". */
 let booted = false;
 /** Nur in den Szenarien (JC_DEV=1, --shots): die Oberflaeche spielt keine Startanimation (Zustand devNoSplash). */
 let devNoSplash = DEV && process.argv.some((a) => a.startsWith('--shots='));
-
-const netFetch = (url, init) => net.fetch(url, init);
 
 /** Kennzeichen des Netzes dieses Rechners: Name und Adresse jedes aktiven Adapters (ohne Loopback). Nur fuer den Vergleich, nie gespeichert oder gemeldet. */
 function networkSignature() {
@@ -147,6 +149,7 @@ function wrap(fn) {
     }
   };
 }
+
 // ---------- Bild-Protokoll mit Cache ----------
 
 const IMAGE_CACHE_LIMIT = 64 * 1024 * 1024; // Bildspeicher im Hauptprozess (Poster rund 40 KB, Hintergruende einige 100 KB): bleibt nach dem Durchblaettern grosser Bibliotheken im Arbeitsspeicher
@@ -185,7 +188,7 @@ function resolveImageTarget(url) {
 /** Holt ein Bild (mit den Zugangsdaten des Kontos, TMDB-Bilder ohne) und legt es im Bildspeicher ab. */
 async function fetchImage(target, tmdb) {
   if (!tmdb && !backend.client) return { status: 401 };
-  const res = await net.fetch(target, tmdb ? {} : { headers: { Authorization: backend.client.authHeader() } });
+  const res = tmdb ? await net.fetch(target) : await serverFetch(target, { headers: { Authorization: backend.client.authHeader() } });
   if (!res.ok) return { status: res.status };
   let buf = Buffer.from(await res.arrayBuffer());
   let type = res.headers.get('content-type') ?? 'image/jpeg';
@@ -343,12 +346,21 @@ function createMainWindow() {
       spellcheck: false
     }
   });
-  if (saved?.maximized) mainWin.maximize();
   mainWin.on('resize', scheduleWindowSave);
   mainWin.on('move', scheduleWindowSave);
   mainWin.on('close', saveWindowState);
-  // Beim Autostart (und "Minimiert starten") bleibt das Fenster in der Taskleiste, bis man es oeffnet.
-  mainWin.once('ready-to-show', () => (shouldStartMinimized({ general: config.settings.general }) ? mainWin.minimize() : mainWin.show()));
+  // Beim Autostart (und "Minimiert starten") bleibt das Fenster in der Taskleiste, bis man es oeffnet. maximize() zeigt ein Fenster schon von sich aus: vor
+  // dem ersten Bild gerufen stuende es leer da, beim Autostart blitzte es auf.
+  mainWin.once('ready-to-show', () => {
+    const maximize = () => saved?.maximized && mainWin.maximize();
+    if (shouldStartMinimized({ general: config.settings.general })) {
+      mainWin.once('restore', maximize);
+      mainWin.minimize();
+      return;
+    }
+    maximize();
+    mainWin.show();
+  });
   mainWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWin.webContents.on('will-navigate', (e) => e.preventDefault());
   // Trailer-Rahmen: gleich beim Anlegen des Dokuments (Navigation uebernommen) und nach dem Laden, damit das Symbol auch beim allerersten Bild nicht aufblitzt
@@ -488,7 +500,7 @@ function registerIpc() {
   // mpv ist fest eingebaut: nur Statusabfrage und Geraeteliste, keine Pfadauswahl.
   ipcMain.handle('mpv:audio-devices', wrap(() => player.audioDevices()));
   // Erkanntes Ausgabegeraet und die daraus gewaehlte Kanalzahl (Einstellungen, Detailseite)
-  ipcMain.handle('audio:output', wrap(() => player.audioOutput()));
+  ipcMain.handle('audio:output', wrap((o) => player.audioOutput(o)));
   // Bitratengrenze des Servers fuer diese Verbindung (null, wenn nicht angemeldet)
   ipcMain.handle('server:limits', wrap((force) => backend.streamingLimits(force)));
   ipcMain.handle('cache:info', wrap(() => ({ images: imageCache.size, bytes: imageCache.bytes })));
@@ -538,13 +550,13 @@ function registerIpc() {
       })
       .filter(Boolean)
       .sort((a, b) => b.at - a.at)[0];
-    if (!newest) throw new Error('Noch kein Protokoll: es entsteht mit der nächsten Wiedergabe oder Verbindung.');
+    if (!newest) throw new Error(AppLanguage.text('Noch kein Protokoll. Es entsteht mit der nächsten Wiedergabe oder Verbindung.', 'There’s no log yet. It’s created with the next playback or connection.'));
     shell.showItemInFolder(newest.file);
     return true;
   }));
 
   ipcMain.handle('shell:open', wrap((url) => {
-    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Nur http(s)-Links erlaubt');
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error(AppLanguage.text('Nur http(s)-Links erlaubt', 'Only http(s) links are allowed'));
     return shell.openExternal(url);
   }));
 
@@ -576,7 +588,7 @@ function startupFailed(e) {
   console.error('Start fehlgeschlagen:', e);
   if (!DEV) {
     try {
-      dialog.showErrorBox('Jellycloud Player', `Der Start ist fehlgeschlagen:\n${e?.message ?? e}`);
+      dialog.showErrorBox('Jellycloud Player', `${AppLanguage.text('Der Start ist fehlgeschlagen:', 'Jellycloud Player couldn’t start:')}\n${e?.message ?? e}`);
     } catch {
       /* ohne Meldung beenden */
     }
@@ -593,7 +605,7 @@ async function startUp() {
   connectionLog = new ConnectionLog(path.join(app.getPath('userData'), 'logs'), { days: () => config.settings.general.logRetentionDays });
   backend = createBackend({
     config,
-    fetch: netFetch,
+    fetch: serverFetch,
     appVersion: () => app.getVersion(),
     locale: () => app.getLocale(),
     clientName: 'Jellycloud Windows',
@@ -609,13 +621,11 @@ async function startUp() {
       ...(devNoSplash ? { devNoSplash: true } : {})
     }),
     onSettings: (patch, settings) => {
-      if (patch === null) setAutostart(app, settings.general.autostart); // Standardwerte (Autostart: aus)
-      else {
-        if (patch?.general && 'autostart' in patch.general) setAutostart(app, settings.general.autostart);
-        if (patch?.discord || patch?.language) presence?.refresh();
-      }
+      const touches = (section, key) => patch === null || (patch?.[section] != null && (key === undefined || key in patch[section])); // null: alles auf die Standardwerte
+      if (touches('general', 'autostart')) setAutostart(app, settings.general.autostart);
+      if (touches('discord') || touches('language')) presence?.refresh();
       // Aufbewahrung der Protokolle: eine kuerzere Frist gilt sofort (src/main/playback-log.js, src/main/connection-log.js)
-      if (patch === null || (patch?.general && 'logRetentionDays' in patch.general)) {
+      if (touches('general', 'logRetentionDays')) {
         player?.log.prune();
         connectionLog.prune();
       }
@@ -665,12 +675,6 @@ async function startUp() {
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://www.youtube-nocookie.com/embed/*'] }, (details, cb) => {
     cb({ requestHeaders: { ...details.requestHeaders, Referer: EMBED_REFERER } });
   });
-  session.defaultSession.setCertificateVerifyProc((req, cb) => {
-    const allow = config.settings.player.allowSelfSigned;
-    const host = backend.client ? new URL(backend.client.baseUrl).hostname : null;
-    cb(allow && host && req.hostname === host ? 0 : -3);
-  });
-
   const fake =
     DEV && process.env.JC_FAKE_MPV === '1'
       ? { exe: process.execPath, prefix: [path.join(ROOT, 'test', 'fake-mpv.js')], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
@@ -685,7 +689,7 @@ async function startUp() {
     getHostWindow: () => mainWin,
     getUi: () => ({
       appearance: config.settings.appearance,
-      language: config.settings.language === 'auto' ? app.getLocale() : config.settings.language,
+      language: AppLanguage.code,
       playback: { seekSmall: config.settings.player.seekSmall, seekBig: config.settings.player.seekBig, wheelAction: config.settings.player.wheelAction },
       pauseScreen: { on: config.settings.player.pauseScreen !== false, sec: Number(config.settings.player.pauseScreenSec) || 6 },
       subtitleLanguage: config.settings.player.subtitleLanguage // bevorzugte Sprache: lange Untertitel-Listen zeigen sie zuerst
@@ -718,7 +722,7 @@ async function startUp() {
   presence = new DiscordPresence({
     getSettings: () => config.settings.discord,
     getPlaying: () => player.nowPlaying(),
-    getLanguage: () => (config.settings.language === 'auto' ? app.getLocale() : config.settings.language),
+    getLanguage: () => AppLanguage.code,
     resolvePoster: createPosterResolver({ getClient: () => backend.client, getSeerr: () => backend.seerr, tmdbImageUrl }),
     // Die Szenarien (JC_DEV) lenken die Verbindung auf eine eigene Fake-Pipe um (tools/shots/discord.js), damit ein echtes Discord nie angefasst wird
     pathFor: (i) => (DEV && process.env.JC_DISCORD_PIPE ? `${process.env.JC_DISCORD_PIPE}${i}` : discordPipePath(i))
@@ -727,15 +731,9 @@ async function startUp() {
   // Lebenszyklus (Plan P20, src/main/power.js): Ruhezustand beendet die Sitzung sofort, langer Schlaf nach dem Aufwachen; ein Fenster im Hintergrund spielt weiter
   power = attachPowerLifecycle({ player, power: powerMonitor, createLifecycle, log: DEV ? (text) => console.log(`JCLifecycle ${text}`) : undefined });
   presence.refresh(); // ist es schon eingeschaltet, steht die Verbindung, bevor etwas laeuft
-  player.on('closed', (info) => {
-    if (quitting) return;
-    showMain();
-    mainWin?.webContents.send('player:closed', info);
-  });
-  // Kam die Stopped-Meldung erst nach "closed" beim Server an, laedt die Oberflaeche ihre Listen noch einmal.
-  player.on('reported', (info) => {
-    if (!quitting) mainWin?.webContents.send('player:closed', info);
-  });
+  // Nach der Wiedergabe laedt die Oberflaeche ihre Listen neu; kam die Stopped-Meldung erst danach beim Server an ("reported"), noch einmal. Das Fenster bleibt,
+  // wie es ist: wer inzwischen in einem anderen Programm arbeitet oder es minimiert hat, wird nicht gestoert.
+  for (const event of ['closed', 'reported']) player.on(event, (info) => !quitting && mainWin?.webContents.send('player:closed', info));
 
   registerImageProtocol();
   registerIpc();

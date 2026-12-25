@@ -478,7 +478,11 @@ function decorate(item, { detail = false } = {}) {
   if (state.variants && item.Type === 'Movie' && item.Name === VARIANT_PARTS && !item.PartOf) out.PartCount = 2;
   if (detail && item.MediaSources && hasVersions(item)) out.MediaSources = versionsOf(item);
   delete out.PartOf;
+  // Wie Jellyfin: Breite und Hoehe stehen am Eintrag, die Spuren nur beim Einzelabruf (in Listen verlangt die App sie nicht)
+  const video = item.MediaStreams?.find((s) => s.Type === 'Video');
+  if (video) Object.assign(out, { Width: video.Width, Height: video.Height });
   if (!detail) {
+    delete out.MediaStreams;
     delete out.MediaSources;
     delete out.People;
     delete out.Chapters;
@@ -905,6 +909,7 @@ function resetSeerr() {
   SEERR.discoverExtra = 0;
   SEERR.lastRequestEdit = null;
   SEERR.markedAvailable = [];
+  SEERR.lastAvailable = null;
   SEERR.expired = false;
   SEERR.permissions = null;
   SEERR.identity = null;
@@ -1305,8 +1310,9 @@ async function handleSeerr(req, res, p, q, method) {
     if ((seerrPermissions() & (2 | 8)) === 0) return json(403, { message: 'Forbidden' });
     return json(200, { pageInfo: { results: 3 }, results: [{ id: 1, displayName: 'Demo' }, { id: 2, displayName: 'Demo Zwei' }, { id: 3, displayName: 'ben' }] });
   }
-  // Als verfuegbar markieren (server/routes/media.ts, POST /media/<Seerr-Nummer>/available; Recht "Anfragen verwalten")
+  // Als verfuegbar markieren (server/routes/media.ts, POST /media/<Seerr-Nummer>/available; Recht "Anfragen verwalten"); SEERR.lastAvailable: der Koerper
   if ((um = /^\/media\/(\d+)\/available$/.exec(sub)) && method === 'POST') {
+    SEERR.lastAvailable = await readBody(req);
     if ((seerrPermissions() & (2 | 16)) === 0) return json(403, { message: 'Forbidden' });
     const r = SEERR.requests.find((x) => x.media.id === Number(um[1]) && !x.deleted);
     const key = r ? `${r.mediaType}:${r.mediaId}` : [...SEERR.mediaIds].find(([, v]) => v === Number(um[1]))?.[0];

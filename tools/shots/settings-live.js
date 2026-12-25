@@ -82,7 +82,7 @@ module.exports = async (ctx) => {
 
   // ---------- Reihen der Startseite gehoeren dem Profil ----------
   await go('#/settings/home');
-  const favSw = `document.querySelector('.home-row[data-row="favorites"] button.switch')`;
+  const favSw = `document.querySelector('.home-row[data-key="favorites"] button.switch')`;
   await waitFor(`!!${favSw}`, 4000);
   await ctx.run(`${favSw}.click()`);
   const rowsSaved = async (want) => {

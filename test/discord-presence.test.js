@@ -100,7 +100,7 @@ test('Titel verbergen: nur "Schaut einen Film", kein Titel, kein Poster, kein Kn
   assert.equal(m.buttons, undefined);
   assert.equal(m.status_display_type, 0);
   assert.ok(m.timestamps, 'der Fortschritt bleibt');
-  assert.equal(buildActivity({ playing: play(episode), now: NOW, cfg, lang: 'en' }).details, 'Watching a show');
+  assert.equal(buildActivity({ playing: play(episode), now: NOW, cfg, lang: 'en' }).details, 'Watching a TV show');
   assert.equal(buildActivity({ playing: play({ ...movie, Type: 'Video' }), now: NOW, cfg, lang: 'en' }).details, 'Watching a video');
   assert.ok(!JSON.stringify(m).includes('Paper Moons'), 'der Titel steht nirgends');
 });

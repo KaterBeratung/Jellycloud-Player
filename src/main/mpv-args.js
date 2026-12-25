@@ -2,7 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
+const { text: say } = require('../shared/app-language');
 
 /** "mpv 0.39.0-..." oder "mpv v0.40.0" -> [0, 40, 0] */
 function parseMpvVersion(text) {
@@ -47,22 +48,22 @@ function probeMpv(exe) {
 }
 
 /**
- * Listet die Audio-Ausgabegeraete, die mpv sieht (`--audio-device=help`).
- * @returns {{id:string, name:string}[]}
+ * Die Ausgabegeraete, die mpv gerade sieht (`--audio-device=help`): "auto" und die von Windows (WASAPI). Ueber OpenAL nennt mpv dieselben Geraete ein
+ * zweites Mal unter Namen, mit denen niemand etwas anfangen kann: die fehlen hier.
+ * @returns {Promise<{id:string, name:string}[]>}
  */
 function listAudioDevices(exe) {
-  try {
-    const r = spawnSync(exe, ['--no-config', '--audio-device=help'], { encoding: 'utf8', timeout: 10000 });
-    const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-    const list = [];
-    for (const line of out.split(/\r?\n/)) {
-      const m = /^\s*'([^']+)'\s*\((.*)\)\s*$/.exec(line);
-      if (m) list.push({ id: m[1], name: m[2] });
-    }
-    return list;
-  } catch {
-    return [];
-  }
+  return new Promise((resolve, reject) => {
+    execFile(exe, ['--no-config', '--audio-device=help'], { encoding: 'utf8', timeout: 10000, windowsHide: true }, (error, stdout, stderr) => {
+      const list = [];
+      for (const line of `${stdout}${stderr}`.split(/\r?\n/)) {
+        const m = /^\s*'(auto|wasapi\/[^']+)'\s*\((.*)\)\s*$/.exec(line);
+        if (m) list.push({ id: m[1], name: m[2] });
+      }
+      if (list.length) resolve(list);
+      else reject(error ?? new Error(say('mpv nennt keine Ausgabegeräte', 'mpv lists no output devices')));
+    });
+  });
 }
 
 const TONE_MAPPINGS = new Set(['auto', 'bt.2390', 'spline', 'mobius', 'reinhard', 'hable', 'clip']);
@@ -96,7 +97,9 @@ function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jelly
     `--input-ipc-server=${pipe}`,
     '--idle=yes',
     '--force-window=yes',
+    // Am Ende bleibt das letzte Bild stehen, aber mpv schaltet dabei nicht auf Pause: sonst begaenne auch die naechste Folge angehalten
     '--keep-open=always',
+    '--keep-open-pause=no',
     '--no-terminal',
     '--msg-level=all=warn',
     `--title=${title}`,
@@ -164,8 +167,8 @@ function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jelly
   args.push(`--sub-ass-override=${p.subtitleAssStyle ? 'force' : 'scale'}`);
 
   if (embedded) {
-    // Eingebettet: die Jellycloud-Oberflaeche uebernimmt Maus und Tastatur komplett.
-    args.push(`--wid=${wid}`, '--osc=no', '--osd-level=0', '--load-scripts=no', '--no-input-default-bindings', '--no-input-vo-keyboard', '--no-input-cursor', '--no-border');
+    // Eingebettet: die Jellycloud-Oberflaeche uebernimmt Maus und Tastatur komplett. Sie allein entscheidet auch, ob der Bildschirm wach bleibt (player.js).
+    args.push(`--wid=${wid}`, '--osc=no', '--osd-level=0', '--load-scripts=no', '--no-input-default-bindings', '--no-input-vo-keyboard', '--no-input-cursor', '--no-border', '--stop-screensaver=no');
   } else {
     args.push('--osc=yes', '--autofit-larger=90%x90%');
   }

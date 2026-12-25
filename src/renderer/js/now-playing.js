@@ -1,5 +1,5 @@
 import { h, icon } from './dom.js';
-import { t } from './i18n.js';
+import { t, tn } from './i18n.js';
 import { openModal } from './ui.js';
 import { feed, subscribe, controllable, pausedOf, isSending, togglePause } from './sessions-feed.js';
 import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from './handoff.js';
@@ -16,7 +16,6 @@ import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from '.
  */
 const Handoff = window.JCHandoff;
 const isTv = () => document.documentElement.dataset.form === 'tv';
-const streamCount = (n) => t(n === 1 ? 'np.oneStream' : 'np.streams', { n });
 
 /**
  * Der Knopf fuer die Kopfleiste (app.js buildShell); destroy beim Neubau des Rahmens. Er haengt nur in der Kapsel, solange er zu sehen ist (vor dem
@@ -34,7 +33,7 @@ export function nowPlayingButton(before) {
       return;
     }
     if (btn.nextSibling !== before) before.before(btn);
-    const label = `${t('np.title')}, ${streamCount(n)}`;
+    const label = `${t('np.title')}, ${tn('np.streams', n)}`;
     btn.setAttribute('aria-label', label);
     btn.title = label;
   };
@@ -43,7 +42,7 @@ export function nowPlayingButton(before) {
 }
 
 /** Das Blatt "Laeuft gerade"; zeichnet sich bei jeder Abfrage und jede Sekunde neu, solange es offen ist. */
-export function openNowPlaying() {
+function openNowPlaying() {
   const list = h('div', { class: 'np-list', role: 'list' });
   const empty = h('p', { class: 'np-empty', hidden: true }, t('np.empty'));
   const dialog = openModal({

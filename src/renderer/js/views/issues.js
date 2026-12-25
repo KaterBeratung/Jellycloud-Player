@@ -3,34 +3,26 @@
 // mit dem Verlauf als Gespraech (eigene Beitraege rechts), Antwortfeld fest unten, "Als gelöst markieren"/"Wieder öffnen" und "Meldung löschen" im Menue.
 // Rechte wie Seerr (SeerrIssueRules): antworten und den Stand aendern darf, wer Probleme verwaltet, und der Meldende; loeschen der Verwalter, der
 // Meldende nur, solange niemand geantwortet hat. Seerr entscheidet; eine abgelehnte Aktion erscheint als Hinweis.
-import { h, icon } from '../dom.js';
+// Beide Seiten holen den Stand bei jeder Rueckkehr neu; was schon dasteht, bleibt stehen, bis er da ist.
+import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
-import { state } from '../state.js';
-import { mapImage } from '../api.js';
-import { lazyImage, openMenu, pageStatus, segmented, showPageStatus, toast, confirmDialog } from '../ui.js';
+import { tmdbImage } from '../api.js';
+import { backLink, confirmDialog, lazyImage, openMenu, pageStatus, segmented, showPageStatus, toast } from '../ui.js';
 import { mediaTag } from '../tags.js';
-import { navigate } from '../router.js';
-import { seerrState, runSeerrCheck } from '../connection.js';
+import { redirect } from '../router.js';
+import { seerrState, seerrUser } from '../connection.js';
+import { knownMedia, loadMedia } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
+import { seerrExpired, seerrStatus } from '../seerr-status.js';
 import { pageError } from '../trouble.js';
 
-const R = window.JCSeerrRequests;
-const Issues = R.issues;
+const Issues = window.JCSeerrRequests.issues;
 const Tags = window.JCMediaTags;
-const TMDB_PATH = /^\/[\w-]{8,64}\.(?:jpg|jpeg|png|webp)$/;
 
-const user = () => (seerrState() === 'connected' ? state.connection?.seerr?.user ?? null : null);
-const perms = () => user()?.permissions ?? 0;
-const viewer = () => user()?.id ?? null;
-
-/** Titel und Plakate der Meldungen, je Titel einmal (gemerkt, solange die App laeuft; ein Wechsel von Seerr leert sie). */
-const titles = new Map();
-document.addEventListener('seerr-changed', () => titles.clear());
-function titleOf(issue) {
-  const key = `${issue.mediaType}-${issue.tmdbId}`;
-  if (!titles.has(key)) titles.set(key, window.jc.seerrMedia({ mediaType: issue.mediaType, tmdbId: issue.tmdbId }).catch(() => null));
-  return titles.get(key);
-}
+const perms = () => seerrUser()?.permissions ?? 0;
+const viewer = () => seerrUser()?.id ?? null;
+/** Wovon abhaengt, was die Seiten zeigen duerfen: der Stand der Verbindung, das Konto und seine Rechte. */
+const access = () => `${seerrState()}|${viewer()}|${perms()}`;
 
 const dateText = (iso) => (iso ? new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso)) : '');
 const timeText = (iso) => (iso ? new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '');
@@ -42,35 +34,36 @@ function origin(issue) {
 }
 function stateTag(issue) {
   const tag = Tags.seerr(Issues.stateKind(issue), getLocale());
-  return tag ? mediaTag({ ...tag, text: t(issue.open ? 'issues.open' : 'issues.resolved'), short: t(issue.open ? 'issues.open' : 'issues.resolved') }, { size: 'compact', surface: 'page' }) : null;
+  const text = t(issue.open ? 'issues.open' : 'issues.resolved');
+  return tag ? mediaTag({ ...tag, text, short: text }, { size: 'compact', surface: 'page' }) : null;
 }
-const failure = (e) => {
-  if (e.code === 'SEERR_AUTH') return runSeerrCheck();
-  toast(e.code === 'SEERR_DENIED' ? t('issues.denied') : e.code === 'SEERR_GONE' ? t('issues.gone') : t('seerr.error', { msg: e.message }), { type: 'error' });
-};
 
-/** Eine Zeile (wie eine Mitteilung): Plakat, Titel, Art, Stand und Herkunft. Das Plakat kommt nach. */
-function issueRow(issue, { onOpen, head = false } = {}) {
-  const poster = h('div', { class: 'notice-poster-host' }, lazyImage(null, { cls: 'notice-poster' }));
-  const name = h('span', null, '…');
+/** Eine Zeile (wie eine Mitteilung): Plakat, Titel, Art, Stand und Herkunft. In der Liste fuehrt sie zur Meldung, als deren Kopf (head) zum Titel. */
+function issueRow(issue, { head = false } = {}) {
+  const poster = h('div', { class: 'notice-poster-host' });
+  const name = h('span');
   const row = h(
-    head ? 'div' : 'a',
-    { class: `notice-card issue-row${head ? ' head' : ''}`, ...(head ? { role: 'button', tabindex: '0' } : { href: `#/issues/${issue.id}` }), 'data-id': issue.id },
+    'a',
+    { class: `notice-card issue-row${head ? ' head' : ''}`, href: head ? `#/seerr/${issue.mediaType}/${issue.tmdbId}` : `#/issues/${issue.id}`, 'data-id': issue.id },
     poster,
     h('div', { class: 'notice-text' }, h('div', { class: 'notice-title' }, name), h('p', { class: 'notice-message' }, Issues.subject(issue, t)), h('div', { class: 'notice-meta' }, stateTag(issue), h('span', null, origin(issue))))
   );
-  titleOf(issue).then((m) => {
-    name.textContent = m?.title ?? t(`seerr.${issue.mediaType}`);
-    poster.replaceChildren(lazyImage(m?.posterPath && TMDB_PATH.test(m.posterPath) ? { url: mapImage(`jellycloud://tmdb/w185${m.posterPath}`), hash: null } : null, { cls: 'notice-poster', fallback: m?.title ?? '' }));
-  });
-  if (onOpen) {
-    row.addEventListener('click', onOpen);
-    row.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && e.target === row && (e.preventDefault(), onOpen()));
-  }
+  // Titel und Plakat kommen nach (seerr-media.js); liessen sie sich nicht laden, "Film" bzw. "Serie"
+  const paint = (media) => {
+    name.textContent = media === undefined ? '…' : media?.title ?? t(`seerr.${issue.mediaType}`);
+    poster.replaceChildren(lazyImage(tmdbImage('w185', media?.posterPath), { cls: 'notice-poster', fallback: media?.title ?? '' }));
+  };
+  paint(knownMedia(issue));
+  if (knownMedia(issue) === undefined) loadMedia(issue).then(paint, () => paint(null));
+  if (head)
+    row.addEventListener('click', (e) => {
+      e.preventDefault();
+      openSeerrTitle({ mediaType: issue.mediaType, tmdbId: issue.tmdbId });
+    });
   return row;
 }
 
-const backLink = () => h('a', { class: 'settings-back sub', href: '#/requests' }, icon('chevron-left', 20), h('span', null, t('nav.requests')));
+const placeholder = () => h('div', { class: 'notice-card sk-card' }, h('div', { class: 'notice-poster sk' }), h('div', { class: 'notice-text' }, h('div', { class: 'sk sk-line' })));
 
 /** Die Liste: offen oder geloest, die zuletzt geaenderten zuerst (50; die Seite sagt, wenn es mehr sind). */
 export function issuesView() {
@@ -78,36 +71,72 @@ export function issuesView() {
   const list = h('div', { class: 'notices-list' });
   const foot = h('p', { class: 'notices-foot', hidden: true });
   const seg = h('div', { class: 'issues-filter' });
-  el.append(h('div', { class: 'notices-head' }, h('div', null, backLink(), h('h1', { class: 'page-title' }, t('issues.title')))), seg, list, foot);
+  el.append(h('div', { class: 'notices-head' }, h('div', null, backLink('/requests', t('nav.requests')), h('h1', { class: 'page-title' }, t('issues.title')))), seg, list, foot);
   let open = true;
+  let rows = null; // was dasteht: Nummer der Meldung -> { sig, el }; null, solange diese Anzeige noch nicht geladen ist
+  let shownFor = null; // access(), fuer das zuletzt geladen wurde
   let destroyed = false;
   let generation = 0;
 
+  /** Statt der Liste ein Zustand der Seite (null: gleich kommt sie). */
+  function clear(status) {
+    rows = null;
+    list.replaceChildren();
+    foot.hidden = true;
+    showPageStatus(el, status);
+  }
+
   async function load() {
     const gen = ++generation;
-    showPageStatus(el, null);
-    list.replaceChildren(...Array.from({ length: 4 }, () => h('div', { class: 'notice-card sk-card' }, h('div', { class: 'notice-poster sk' }), h('div', { class: 'notice-text' }, h('div', { class: 'sk sk-line' })))));
-    foot.hidden = true;
+    const stale = () => gen !== generation || destroyed;
+    shownFor = access();
+    const off = seerrStatus('Gemeldete Probleme') ?? (Issues.shows(perms()) ? null : pageStatus({ symbol: 'warning', title: t('issues.noRight') }));
+    seg.hidden = !!off;
+    if (off) return clear(off);
+    if (!rows) {
+      clear(null);
+      list.replaceChildren(...Array.from({ length: 4 }, placeholder));
+    }
     try {
       const r = await window.jc.seerrIssues({ open });
-      if (gen !== generation || destroyed) return;
-      list.replaceChildren(...r.issues.map((x) => issueRow(x)));
-      if (!r.issues.length) showPageStatus(el, pageStatus({ symbol: 'check-circle', title: t(open ? 'issues.emptyOpen' : 'issues.emptyResolved'), text: t('issues.emptyText') }));
-      foot.textContent = r.total > r.issues.length ? t('issues.more', { n: r.issues.length, total: r.total }) : '';
+      if (stale()) return;
+      const before = rows;
+      rows = new Map(
+        r.issues.map((x) => {
+          const sig = JSON.stringify(x);
+          const have = before?.get(x.id);
+          return [x.id, have?.sig === sig ? have : { sig, el: issueRow(x) }];
+        })
+      );
+      arrange(list, [...rows.values()].map((x) => x.el));
+      showPageStatus(el, rows.size ? null : pageStatus({ symbol: 'check-circle', title: t(open ? 'issues.emptyOpen' : 'issues.emptyResolved'), text: t('issues.emptyText') }));
+      foot.textContent = r.total > rows.size ? t('issues.more', { n: rows.size, total: r.total }) : '';
       foot.hidden = !foot.textContent;
     } catch (e) {
-      if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
-      list.replaceChildren();
-      showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Gemeldete Probleme'), retry: load }));
+      if (stale() || e.code === 'SEERR_STALE' || (await seerrExpired(e)) || stale()) return;
+      if (!rows) clear(pageStatus({ kind: 'failed', text: pageError(e, 'Gemeldete Probleme'), retry: load }));
     }
   }
-  seg.append(segmented([{ value: 'open', label: t('issues.open') }, { value: 'resolved', label: t('issues.resolved') }], 'open', (v) => {
-    open = v === 'open';
-    load();
-  }, { small: true }));
-  if (!Issues.shows(perms())) showPageStatus(el, pageStatus({ symbol: 'warning', title: t('issues.title'), text: t('issues.noRight') }));
-  else load();
-  return { el, destroy: () => (destroyed = true) };
+
+  seg.append(
+    segmented([{ value: 'open', label: t('issues.open') }, { value: 'resolved', label: t('issues.resolved') }], 'open', (v) => {
+      open = v === 'open';
+      rows = null;
+      load();
+    })
+  );
+  const onConnection = () => access() !== shownFor && load();
+  document.addEventListener('connection-state', onConnection);
+  load();
+  return {
+    el,
+    activate: load,
+    refreshContent: load,
+    destroy() {
+      destroyed = true;
+      document.removeEventListener('connection-state', onConnection);
+    }
+  };
 }
 
 /** Eine Meldung: Kopf (oeffnet den Titel), Verlauf, Antwortfeld, Menue mit Stand und Loeschen. */
@@ -119,54 +148,93 @@ export function issueView({ id }) {
   const field = h('textarea', { class: 'field issue-reply-field', rows: '1', maxlength: '2000', placeholder: t('issues.replyPh'), 'aria-label': t('issues.replyPh') });
   const send = h('button', { class: 'btn primary icon issue-send', type: 'button', title: t('issues.send'), 'aria-label': t('issues.send'), disabled: true }, icon('chevron-up', 20));
   const composer = h('div', { class: 'issue-reply', hidden: true }, field, send);
-  el.append(h('div', { class: 'notices-head' }, h('div', null, h('a', { class: 'settings-back sub', href: '#/issues' }, icon('chevron-left', 20), h('span', null, t('issues.title')))), moreBtn), headHost, thread, composer);
+  el.append(h('div', { class: 'notices-head' }, h('div', null, backLink('/issues', t('issues.title'))), moreBtn), headHost, thread, composer);
   let issue = null;
+  let headSig = '';
+  let messages = new Map(); // Beitrag -> sein Element: stehende bleiben, sonst laese ein Bildschirmleser den ganzen Verlauf noch einmal vor
+  let shownFor = null; // access(), fuer das zuletzt geladen wurde
   let busy = false;
   let destroyed = false;
+  let generation = 0;
+
+  const mayAnswer = () => Issues.canAnswer(issue, viewer(), perms());
+  const mayDelete = () => Issues.canDelete(issue, viewer(), perms());
 
   const paintSend = () => (send.disabled = busy || !Issues.comment(field.value));
-  field.addEventListener('input', () => {
+  function onInput() {
     field.style.height = 'auto';
     field.style.height = `${Math.min(field.scrollHeight, 160)}px`;
     paintSend();
-  });
+  }
+  field.addEventListener('input', onInput);
   field.addEventListener('keydown', (e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.preventDefault(), reply()));
   send.addEventListener('click', () => reply());
 
   function paint() {
-    const own = (c) => viewer() !== null && c.authorId === viewer();
-    headHost.replaceChildren(issueRow(issue, { head: true, onOpen: () => openSeerrTitle({ mediaType: issue.mediaType, tmdbId: issue.tmdbId }) }));
+    const sig = JSON.stringify([viewer(), { ...issue, comments: null, updated: null }]);
+    if (sig !== headSig) {
+      headSig = sig;
+      headHost.replaceChildren(issueRow(issue, { head: true }));
+    }
+    const before = messages;
+    const entry = (key, make) => [key, before.get(key) ?? make()];
     const note = Issues.statusNote(issue);
-    thread.replaceChildren(
-      ...issue.comments.map((c, i) =>
-        h(
-          'div',
-          { class: `issue-msg${own(c) ? ' own' : ''}${i === 0 ? ' first' : ''}` },
-          h('div', { class: 'issue-bubble' }, c.message),
-          h('div', { class: 'issue-msg-meta' }, [own(c) ? t('req.detail.you') : c.author || t('issues.someone'), timeText(c.created)].filter(Boolean).join(' · '))
-        )
-      ),
-      ...(note ? [h('div', { class: 'issue-note' }, `${t(note.key)} · ${timeText(note.date)}`)] : [])
-    );
-    composer.hidden = !Issues.canAnswer(issue, viewer(), perms());
-    moreBtn.hidden = !(Issues.canAnswer(issue, viewer(), perms()) || Issues.canDelete(issue, viewer(), perms()));
+    const noteText = note && `${t(note.key)} · ${timeText(note.date)}`;
+    messages = new Map([
+      ...issue.comments.map((c, i) => {
+        const own = viewer() !== null && c.authorId === viewer();
+        const meta = [own ? t('req.detail.you') : c.author || t('issues.someone'), timeText(c.created)].filter(Boolean).join(' · ');
+        return entry(`${c.id}|${own}|${c.message}`, () => h('div', { class: `issue-msg${own ? ' own' : ''}${i === 0 ? ' first' : ''}` }, h('div', { class: 'issue-bubble' }, c.message), h('div', { class: 'issue-msg-meta' }, meta)));
+      }),
+      ...(note ? [entry(noteText, () => h('div', { class: 'issue-note' }, noteText))] : [])
+    ]);
+    arrange(thread, [...messages.values()]);
+    composer.hidden = !mayAnswer();
+    moreBtn.hidden = !mayAnswer() && !mayDelete();
     paintSend();
   }
 
+  /** Statt der Meldung ein Zustand der Seite (null: gleich kommt sie). */
+  function clear(status) {
+    issue = null;
+    headSig = '';
+    messages.clear();
+    headHost.replaceChildren();
+    thread.replaceChildren();
+    composer.hidden = true;
+    moreBtn.hidden = true;
+    showPageStatus(el, status);
+  }
+
   async function load() {
+    const gen = ++generation;
+    const stale = () => gen !== generation || destroyed;
+    shownFor = access();
+    const off = seerrStatus('Meldung');
+    if (off) {
+      if (!issue) clear(off); // was schon dasteht, bleibt lesbar
+      return;
+    }
+    if (!issue) {
+      clear(null);
+      headHost.replaceChildren(placeholder());
+    }
+    const gone = () => clear(pageStatus({ symbol: 'warning', title: t('issues.gone') }));
     try {
       const next = await window.jc.seerrIssueGet(Number(id));
-      if (destroyed) return;
-      if (!next) return showPageStatus(el, pageStatus({ symbol: 'warning', title: t('issues.gone') }));
+      if (stale()) return;
+      if (!next) return gone();
       issue = next;
       showPageStatus(el, null);
       paint();
     } catch (e) {
-      if (destroyed || e.code === 'SEERR_STALE') return;
-      showPageStatus(el, pageStatus({ kind: 'failed', text: e.code === 'SEERR_GONE' || e.status === 404 ? t('issues.gone') : pageError(e, 'Meldung'), retry: load }));
+      if (stale() || e.code === 'SEERR_STALE' || (await seerrExpired(e)) || stale()) return;
+      if (e.code === 'SEERR_GONE' || e.status === 404) return gone();
+      if (!issue) clear(pageStatus({ kind: 'failed', text: pageError(e, 'Meldung'), retry: load }));
     }
   }
 
+  /** Eine Aktion zur Zeit; danach der Stand von Seerr. Liefert, ob sie geklappt hat. */
   async function run(fn, { reload = true } = {}) {
     if (busy) return false;
     busy = true;
@@ -176,44 +244,53 @@ export function issueView({ id }) {
       if (reload) await load();
       return true;
     } catch (e) {
-      failure(e);
+      if (!(await seerrExpired(e))) toast(e.code === 'SEERR_DENIED' ? t('issues.denied') : e.code === 'SEERR_GONE' ? t('issues.gone') : t('seerr.error', { msg: e.message }), { type: 'error' });
       return false;
     } finally {
       busy = false;
-      if (!destroyed) paintSend();
-    }
-  }
-
-  async function reply() {
-    const message = Issues.comment(field.value);
-    if (!message || !issue) return;
-    if (await run(() => window.jc.seerrIssueComment({ id: issue.id, message }))) {
-      field.value = '';
-      field.style.height = 'auto';
       paintSend();
     }
   }
 
+  async function reply() {
+    const text = field.value;
+    const message = Issues.comment(text);
+    if (!message || !issue) return;
+    if (!(await run(() => window.jc.seerrIssueComment({ id: issue.id, message })))) return;
+    // Nur das Gesendete geht: was waehrenddessen dazugeschrieben wurde, bleibt
+    if (field.value.startsWith(text)) field.value = field.value.slice(text.length).trimStart();
+    onInput();
+  }
+
   moreBtn.addEventListener('click', () => {
     if (!issue) return;
+    const { id: number, open } = issue;
     const entries = [];
-    if (Issues.canAnswer(issue, viewer(), perms())) entries.push({ id: 'state', label: t(issue.open ? 'issues.markResolved' : 'issues.reopen'), icon: issue.open ? 'check-circle' : 'refresh' });
-    if (Issues.canDelete(issue, viewer(), perms())) entries.push(...(entries.length ? [{ separator: true }] : []), { id: 'delete', label: t('issues.delete'), icon: 'trash', danger: true });
+    if (mayAnswer()) entries.push({ id: 'state', label: t(open ? 'issues.markResolved' : 'issues.reopen'), icon: open ? 'check-circle' : 'refresh' });
+    if (mayDelete()) entries.push(...(entries.length ? [{ separator: true }] : []), { id: 'delete', label: t('issues.delete'), icon: 'trash', danger: true });
     openMenu(moreBtn, entries, {
       align: 'right',
       columns: false,
       onPick: async (e) => {
-        if (e.id === 'state') return run(() => window.jc.seerrIssueResolve({ id: issue.id, resolved: issue.open }));
-        if (e.id === 'delete' && (await confirmDialog({ title: t('issues.deleteTitle'), text: t('issues.deleteText'), confirmLabel: t('issues.deleteConfirm'), danger: true }))) {
-          if (await run(() => window.jc.seerrIssueDelete(issue.id), { reload: false })) {
-            toast(t('issues.deleted'));
-            navigate('/issues');
-          }
-        }
+        if (e.id === 'state') return run(() => window.jc.seerrIssueResolve({ id: number, resolved: open }));
+        if (!(await confirmDialog({ title: t('issues.deleteTitle'), text: t('issues.deleteText'), confirmLabel: t('issues.deleteConfirm'), danger: true }))) return;
+        if (!(await run(() => window.jc.seerrIssueDelete(number), { reload: false }))) return;
+        toast(t('issues.deleted'));
+        if (!destroyed && el.isConnected) redirect('/issues'); // die Seite der geloeschten Meldung steht nicht mehr im Verlauf
       }
     });
   });
 
+  const onConnection = () => access() !== shownFor && load();
+  document.addEventListener('connection-state', onConnection);
   load();
-  return { el, destroy: () => (destroyed = true) };
+  return {
+    el,
+    activate: load,
+    refreshContent: load,
+    destroy() {
+      destroyed = true;
+      document.removeEventListener('connection-state', onConnection);
+    }
+  };
 }

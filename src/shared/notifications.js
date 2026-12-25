@@ -156,7 +156,7 @@
       q: (t) => `“${t}”`,
       headline: {
         availableMovie: 'Your requested movie is now available',
-        availableSeries: 'Your requested show is now available',
+        availableSeries: 'Your requested TV show is now available',
         availableSeason: 'Your requested season is now available',
         availableSeasons: 'Your requested seasons are now available',
         partiallyAvailable: 'First episodes are available',
