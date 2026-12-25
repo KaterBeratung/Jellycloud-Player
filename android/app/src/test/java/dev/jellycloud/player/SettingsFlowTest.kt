@@ -135,7 +135,7 @@ class SettingsFlowTest {
     /** "Bitratengrenze": die Stufen des Players; die 10 aus einer frueheren Version steht dabei, solange sie gewaehlt ist (seit 1.2.125). */
     @Test fun bitratengrenze() {
         signIn()
-        kotlinx.coroutines.runBlocking { model().settings.update { it.copy(maxBitrateMbps = 10) } }
+        onMain { model().settings.update { it.copy(maxBitrateMbps = 10) } }
         openSettings()
         open("Player")
         waitText("Tonsprache")

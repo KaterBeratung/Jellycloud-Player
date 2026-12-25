@@ -47,11 +47,9 @@ object JcIcons {
     }
 
     private const val HEART = "M12 20.2s-7.5-4.6-7.5-10.3A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"
-    private const val BOOKMARK = "M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z"
 
     val Play by lazy { icon("play") { fill("M7 4.6v14.8a1 1 0 0 0 1.5.86l12-7.4a1 1 0 0 0 0-1.72l-12-7.4A1 1 0 0 0 7 4.6z") } }
     val Pause by lazy { icon("pause") { rect(6f, 4f, 4.2f, 16f, 1.2f, true); rect(13.8f, 4f, 4.2f, 16f, 1.2f, true) } }
-    val Back by lazy { icon("back") { stroke("M15 5l-7 7 7 7") } }
     val ChevronLeft by lazy { icon("chevron-left") { stroke("m15 18-6-6 6-6") } }
     /** Zurueck-Pfeil von Android (obere Leiste). */
     val ArrowBack by lazy { icon("arrow-back") { stroke("M20 12H4.8M11 5.2 4.2 12l6.8 6.8") } }
@@ -75,8 +73,6 @@ object JcIcons {
     val Heart by lazy { icon("heart") { stroke(HEART) } }
     val HeartFill by lazy { icon("heart-fill") { fill(HEART) } }
     val HeartOff by lazy { icon("heart-off") { stroke(HEART); stroke("M4 4.5l16 15") } }
-    val Bookmark by lazy { icon("bookmark") { stroke(BOOKMARK) } }
-    val BookmarkFill by lazy { icon("bookmark-fill") { fill(BOOKMARK) } }
     val Check by lazy { icon("check") { stroke("m5 12.5 4.6 4.6L19.5 7") } }
     val CheckCircle by lazy { icon("check-circle") { circle(12f, 12f, 9f); stroke("m8 12.4 2.8 2.8L16.2 9.6") } }
     val CheckCircleFill by lazy {
@@ -109,8 +105,6 @@ object JcIcons {
     val Plus by lazy { phosphor("plus", BuildConfig.ICON_PLUS) }
     val Close by lazy { icon("x") { stroke("M6 6l12 12M18 6 6 18") } }
     val More by lazy { icon("more") { circle(5.5f, 12f, 1.7f, true); circle(12f, 12f, 1.7f, true); circle(18.5f, 12f, 1.7f, true) } }
-    val Volume by lazy { icon("volume") { stroke("M4 9.5v5h3.6L13 19V5L7.6 9.5z"); stroke("M16.2 8.8a4.6 4.6 0 0 1 0 6.4M18.8 6.2a8.2 8.2 0 0 1 0 11.6") } }
-    val VolumeMute by lazy { icon("volume-mute") { stroke("M4 9.5v5h3.6L13 19V5L7.6 9.5z"); stroke("m16.5 9.5 5 5M21.5 9.5l-5 5") } }
     val Subtitles by lazy { icon("subtitles") { rect(3f, 5f, 18f, 14f, 3f); stroke("M7 11.5h3.2M13 11.5h4M7 15h5.4M15 15h2") } }
     val Audio by lazy { icon("audio") { stroke("M4 10v4M8 6.5v11M12 3.5v17M16 7.5v9M20 10.5v3") } }
     val Info by lazy { icon("info") { circle(12f, 12f, 9f); stroke("M12 11v5.2M12 7.8h.01") } }
@@ -125,7 +119,6 @@ object JcIcons {
     val CloudOff by lazy {
         icon("cloud-off") { stroke("M7.2 18.5h10.3a4 4 0 0 0 .7-7.94A6.1 6.1 0 0 0 6.6 9.3a4.6 4.6 0 0 0 .6 9.2z"); stroke("M4 3.5l16 17") }
     }
-    val SkipNext by lazy { icon("skip-next") { fill("M5.5 5.2v13.6a.9.9 0 0 0 1.4.75l9.6-6.8a.9.9 0 0 0 0-1.5L6.9 4.45a.9.9 0 0 0-1.4.75z"); stroke("M19 5v14") } }
     val List by lazy { icon("list") { stroke("M8.5 6h12M8.5 12h12M8.5 18h12M4 6h.01M4 12h.01M4 18h.01") } }
     /** Buchstabenfilter der Mediatheken (Neuerung "Nach Buchstaben filtern"). */
     val Az by lazy { icon("az") { stroke("M3.5 18 7.5 6l4 12M5 14h5M14 6h6.5L14 18h6.5") } }
@@ -148,7 +141,6 @@ object JcIcons {
     val ShieldFill by lazy { phosphor("shield-fill", BuildConfig.ICON_SHIELD_FILL) }
     val InfoFill by lazy { phosphor("info-fill", BuildConfig.ICON_INFO_FILL) }
     val SettingsFill by lazy { phosphor("gear-fill", BuildConfig.ICON_GEAR_FILL) }
-    val Monitor by lazy { icon("monitor") { rect(3f, 4f, 18f, 12.5f, 2.4f); stroke("M8.5 20.5h7M12 16.5v4") } }
     val Phone by lazy { icon("phone") { rect(6.5f, 2.5f, 11f, 19f, 2.6f); stroke("M10.5 18.5h3") } }
     val Tablet by lazy { icon("tablet") { rect(4f, 2.5f, 16f, 19f, 2.4f); stroke("M10.5 18.5h3") } }
     val Laptop by lazy { icon("laptop") { rect(4.5f, 5f, 15f, 10.5f, 1.8f); stroke("M2.5 19h19") } }
@@ -169,10 +161,6 @@ object JcIcons {
         }
     }
     val Globe by lazy { icon("globe") { circle(12f, 12f, 9f); stroke("M3 12h18M4.6 7.5h14.8M4.6 16.5h14.8"); stroke("M12 3a13.5 13.5 0 0 1 0 18a13.5 13.5 0 0 1 0-18z") } }
-    val Link by lazy { icon("link") { stroke("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"); stroke("M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1") } }
-    val Shield by lazy { phosphor("shield", BuildConfig.ICON_SHIELD) }
-    val Edit by lazy { icon("edit") { stroke("M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"); stroke("m14 7 3 3") } }
-    val Power by lazy { icon("power") { stroke("M12 3v8"); stroke("M6.6 6.6a8 8 0 1 0 10.8 0") } }
     val Sparkle by lazy { icon("sparkle") { fill("M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9zM18.5 15l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z") } }
 
     // Menues zum Sortieren und Filtern (Apple 121.10, `FilterMenuSymbol`): Name, Hinzugefuegt, Jahr, Genre, die Listen von Entdecken, "Nur Fehlende",
@@ -205,12 +193,8 @@ object JcIcons {
     val Grid by lazy {
         icon("grid") { rect(4f, 4f, 6.6f, 6.6f, 1.6f); rect(13.4f, 4f, 6.6f, 6.6f, 1.6f); rect(4f, 13.4f, 6.6f, 6.6f, 1.6f); rect(13.4f, 13.4f, 6.6f, 6.6f, 1.6f) }
     }
-    val Speed by lazy { icon("speed") { stroke("M4.5 17a8 8 0 1 1 15 0"); stroke("m12 16 3.6-5.2") } }
 
-    /** Logo: die Wolke mit Play-Symbol (gleiche Form wie das Symbol der Windows-App), im 24er-Raster wie die anderen Symbole. */
-    val CloudLogo by lazy { cloud(512f, 512f, 0f, 36.9f) }
-
-    /** Dieselbe Wolke eng zugeschnitten (Seitenverhaeltnis 3:2), fuer die Marke der Anmeldung und der Startanimation. */
+    /** Logo: die Wolke mit Play-Symbol (dieselbe Form wie das Symbol der Windows-App), eng zugeschnitten (3:2), fuer Anmeldung und Startanimation. */
     val CloudLogoTight by lazy { cloud(449f, 298f, -32f, -70f) }
 
     private fun cloud(w: Float, h: Float, dx: Float, dy: Float): ImageVector {

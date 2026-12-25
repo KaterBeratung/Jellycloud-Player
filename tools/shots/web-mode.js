@@ -259,11 +259,13 @@ module.exports = async (ctx) => {
   await ctx.wait(700);
   const back = await ev(`(() => ({ compact: document.documentElement.dataset.compact, tabbar: getComputedStyle(document.querySelector('.tabbar')).display, pill: getComputedStyle(document.querySelector('.navpill .nav')).display, sb: getComputedStyle(document.querySelector('#view')).scrollbarWidth }))()`);
   check('Wieder auf 1280: Desktop-Layout (Kapsel statt Tab-Leiste), weiterhin kein Scrollbalken', back.compact === 'off' && back.tabbar === 'none' && back.pill !== 'none' && back.sb === 'none', JSON.stringify(back));
+  await page('#/settings/appearance', `!!document.querySelector('.settings-nav .snav.on')`);
   win.setSize(390, 844);
   await ctx.wait(600);
+  check('Das Fenster wird schmal, waehrend die Einstellungen offen stehen: der Weg zurueck fuehrt zur Liste der Bereiche', (await page('#/settings', `!!document.querySelector('.settings-list .slist-row')`)) && (await ev(`!document.querySelector('.settings-nav')`)) === true);
 
   // ---------- Abmelden ----------
-  const out1 = await ev(`window.jc.logout().then((s) => ({ loggedIn: s.loggedIn, servers: s.servers.length }))`);
+  const out1 = await ev(`window.jc.getState().then((s) => window.jc.removeProfile(s.activeServerId)).then((s) => ({ loggedIn: s.loggedIn, servers: s.servers.length }))`);
   check('Abmelden: kein Konto mehr', out1.loggedIn === false && out1.servers === 0, JSON.stringify(out1));
   await ev(`document.dispatchEvent(new CustomEvent('relogin'))`);
   check('Anmeldeseite im schmalen Fenster: Marke und Felder liegen ganz im Bild', await waitFor(`(() => { const c = document.querySelector('.login .connect-col')?.getBoundingClientRect(); const f = document.querySelector('.login-fields .field')?.getBoundingClientRect(); return !!c && !!f && c.left >= 0 && c.right <= innerWidth && c.width > 250 && f.left >= 0 && f.right <= innerWidth && Math.round(f.height) === 48; })()`, 6000));

@@ -19,7 +19,7 @@
       general: 'General', languages: 'Languages', file: 'File',
       genre: 'Genre', released: 'Released', runtime: 'Runtime', parts: 'Parts', certification: 'Rating', studio: 'Studio',
       audio: 'Audio', subtitles: 'Subtitles', version: 'Version', video: 'Video', container: 'File', playback: 'Playback',
-      pending: 'Checking …', failed: 'Unknown', mono: 'Mono', stereo: 'Stereo', channels: 'channels'
+      pending: 'Determining…', failed: 'Unknown', mono: 'Mono', stereo: 'Stereo', channels: 'channels'
     }
   };
   const langOf = (lang) => (String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de');

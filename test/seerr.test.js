@@ -209,7 +209,26 @@ test('Kein API-Schluessel mehr (Entscheidung E12): der Baustein nimmt keinen an 
   const c = new SeerrClient({ baseUrl: base, apiKey: SEERR.apiKey });
   assert.equal(c.apiKey, undefined);
   assert.ok(!('X-Api-Key' in c.headers()));
-  await assert.rejects(() => c.search('mock'), (e) => e.status === 403, 'ein Schluessel oeffnet nichts');
+  await assert.rejects(() => c.search('mock'), (e) => e.status === 401, 'ein Schluessel oeffnet nichts');
+});
+
+test('Abgelehnt: Seerr antwortet ohne Sitzung wie ohne Recht; eine Nachfrage bei /auth/me trennt beides (401 abgelaufen, 403 nicht erlaubt)', async () => {
+  // Antwort auf die Aktion, auf /auth/me (0: keine) und was die App daraus macht. 401 trotz gueltiger Sitzung: eine fremde Anfrage zurueckziehen (Seerr 3.5.1)
+  for (const [answer, me, expected] of [[403, 200, 403], [401, 200, 403], [403, 403, 401], [401, 401, 401], [403, 0, 403]]) {
+    const asked = [];
+    const answers = async (url) => {
+      asked.push(new URL(url).pathname.replace('/api/v1', ''));
+      const status = asked.at(-1) === '/auth/me' ? me : answer;
+      if (!status) throw new TypeError('fetch failed');
+      return new Response(JSON.stringify(status === 200 ? { id: 1 } : {}), { status });
+    };
+    const c = new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: answers });
+    await assert.rejects(() => c.requestAction(3, 'withdraw'), (e) => e.status === expected && (expected === 401 ? /abgelaufen/ : /Keine Berechtigung/).test(e.message), `${answer}, /auth/me ${me}`);
+    assert.deepEqual(asked, ['/request/3', '/auth/me']);
+    asked.length = 0;
+    if (me === 403) await assert.rejects(() => c.me(), (e) => e.status === 401, 'die Pruefung selbst fragt nicht nach');
+    assert.ok(asked.length <= 1);
+  }
 });
 
 test('Anfragen: Film ohne Staffeln, Serie ohne Wahl komplett; nie 4K; Antwort mit Status', async () => {

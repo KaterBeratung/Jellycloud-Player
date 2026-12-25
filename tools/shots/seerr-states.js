@@ -2,7 +2,8 @@
 //  - Einstellungen > Seerr: Stand mit Symbol und Hinweis, Adresse, "Jellyfin-Konto (Name)", "Erneut pruefen", "Trennen" mit Rueckfrage
 //  - Reiter Anfragen: verbunden, nicht erreichbar ("Erneut versuchen"), Anmeldung abgelaufen ("Erneut anmelden"); ein Ausfall loescht nichts
 //  - fremde Sitzung: meldet Seerr ein anderes Konto, wird die Sitzung abgemeldet und verworfen, "Erneut anmelden"
-//  - zwei Profile, zwei Seerr-Benutzer (eines mit einem anderen Jellyfin-Konto): der Wechsel stellt jeweils die eigene Sitzung her
+//  - zwei Profile, zwei Seerr-Benutzer (eines mit einem anderen Jellyfin-Konto): der Wechsel stellt jeweils die eigene Sitzung her, und die gewaehlte
+//    Ansicht der Anfragen gilt nur fuer das Profil, das sie gewaehlt hat (in jeder Sprache)
 //  - Sprache der Seerr-Texte (language=de an Suche und Trends, nicht an Anmeldung und Rechte)
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-states.js
 const path = require('node:path');
@@ -170,12 +171,12 @@ module.exports = async (ctx) => {
   check('...eine spaetere Pruefung laesst es verbunden (keine fremde Sitzung), Seerr-Benutzer "Demo Zwei"', b.state === 'connected' && b.user?.displayName === 'Demo Zwei' && b.user?.id === 2, JSON.stringify(b));
 
   // ---------- Wechsel zwischen den Profilen ----------
-  const switchTo = async (port) => {
+  const switchTo = async (port, ready = `!!document.querySelector('.home')`) => {
     await ctx.run(`document.querySelector('.toolpill .who').click()`);
     await waitFor(`!!document.querySelector('.menu.open')`, 2000);
     await ctx.wait(250);
     await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => (b.querySelector('.sub')?.textContent ?? '').endsWith(':${port}'))?.click()`);
-    await waitFor(`!!document.querySelector('.home')`, 8000);
+    await waitFor(ready, 8000);
     await ctx.wait(1200);
   };
   await switchTo(PORT);
@@ -191,6 +192,32 @@ module.exports = async (ctx) => {
   await ctx.wait(1500);
   const trendLangs = state.log.filter((l) => l.at === 'seerr:GET /discover/trending').map((l) => l.language);
   check('Trends der Startseite mit language=de', trendLangs.length >= 1 && trendLangs.every((v) => v === 'de'), JSON.stringify(trendLangs));
+
+  // ---------- Gewaehlte Ansicht der Anfragen ----------
+  const requestsHead = () => ctx.run(`[document.querySelector('.requests .lib-switch-btn')?.textContent ?? '', document.querySelector('.requests .lib-controls .seg.on')?.textContent ?? '']`);
+  // Bis der neue Rahmen steht, bleibt die alte Seite zu sehen
+  const markOld = () => ctx.run(`void (document.querySelector('.requests').__old = true)`);
+  const anew = `[...document.querySelectorAll('.requests')].some((x) => !x.__old && x.querySelector('.lib-switch-btn'))`;
+  await go('#/requests', `!!document.querySelector('.requests .lib-switch-btn')`);
+  await clickText('.requests .lib-controls .seg', 'Abgeschlossen');
+  await ctx.run(`document.querySelector('.requests .lib-switch-btn').click()`);
+  await waitFor(`!!document.querySelector('.menu.open')`, 2000);
+  await ctx.wait(250);
+  await clickText('.menu.open .menu-item', 'Verwalten');
+  await waitFor(`document.querySelector('.requests .lib-switch-btn')?.textContent === 'Verwalten'`, 3000);
+  const chosen = await requestsHead();
+  const spoken = {};
+  for (const language of ['en', 'de']) {
+    await markOld();
+    await ctx.run(`import('./js/state.js').then((m) => m.updateSettings({ language: '${language}' })).then(() => void document.dispatchEvent(new CustomEvent('relocalize')))`);
+    await waitFor(anew);
+    spoken[language] = (await requestsHead()).join();
+  }
+  check('Andere Sprache: im Reiter Anfragen bleibt die gewaehlte Ansicht', spoken.en === 'Manage,Completed' && spoken.de === chosen.join(), JSON.stringify(spoken));
+  await markOld();
+  await switchTo(PORT, anew);
+  const entered = await requestsHead();
+  check('Profilwechsel im Reiter Anfragen: das andere Profil beginnt mit "Meine Anfragen" und "Offen"', chosen.join() === 'Verwalten,Abgeschlossen' && entered.join() === 'Meine Anfragen,Offen', JSON.stringify({ chosen, entered }));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

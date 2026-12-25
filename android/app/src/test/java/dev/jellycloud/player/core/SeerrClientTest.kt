@@ -17,8 +17,11 @@ class SeerrClientTest {
 
     @Before fun needsServer() {
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
-        OkHttpClient().newCall(Request.Builder().url("$mock/__debug/reset?seerr=1").post("".toRequestBody()).build()).execute().close()
+        debug("reset?seerr=1")
     }
+
+    private fun debug(command: String) =
+        OkHttpClient().newCall(Request.Builder().url("$mock/__debug/$command").post("".toRequestBody()).build()).execute().close()
 
     private suspend fun signedIn(): SeerrClient {
         val base = SeerrClient.probe(mock)
@@ -98,7 +101,7 @@ class SeerrClientTest {
 
     @Test fun problemMeldenMitEigenerNummer() = runBlocking {
         // Melden und die eigenen Meldungen sehen: Recht "Probleme melden" dazu
-        OkHttpClient().newCall(Request.Builder().url("$mock/__debug/permissions?set=${1072 + 4194304}").post("".toRequestBody()).build()).execute().close()
+        debug("permissions?set=${1072 + 4194304}")
         val c = signedIn()
         val id = c.reportIssue("movie", 4242, 1, "", "Gemeldet über Jellycloud")
         assertNotNull(id)
@@ -107,6 +110,23 @@ class SeerrClientTest {
         assertEquals("Gemeldet über Jellycloud", issue.comments.first().message)
         val unknown = runCatching { c.reportIssue("movie", 603, 1, "x", "y") }.exceptionOrNull()
         assertTrue("$unknown", unknown is SeerrError && unknown.message!!.contains("Synchronisiere"))
+    }
+
+    /**
+     * Ohne gueltige Sitzung antwortet Seerr genauso wie ohne das Recht dazu (403), und eine fremde Anfrage zurueckzuziehen lehnt es mit 401 ab. In der App
+     * heisst 401 trotzdem immer "abgelaufen" und 403 immer "nicht erlaubt".
+     */
+    @Test fun abgelaufenOderNichtErlaubt() = runBlocking {
+        debug("permissions?set=32") // nur anfragen
+        debug("requests?count=1&open=1&by=3")
+        val c = signedIn()
+        suspend fun status(work: suspend () -> Unit) = (runCatching { work() }.exceptionOrNull() as? SeerrError)?.status
+        assertEquals("fremde Anfrage genehmigen", 403, status { c.requestAction(1, "approve") })
+        assertEquals("fremde Anfrage zurueckziehen", 403, status { c.requestAction(1, "withdraw") })
+        debug("mode?set=expired")
+        assertEquals("Aktion mit abgelaufener Sitzung", 401, status { c.requestAction(1, "approve") })
+        assertEquals("Abfrage mit abgelaufener Sitzung", 401, status { c.search("glass") })
+        assertEquals("die Pruefung selbst", 401, status { c.me() })
     }
 
     @Test fun personUndFilmografie() = runBlocking {

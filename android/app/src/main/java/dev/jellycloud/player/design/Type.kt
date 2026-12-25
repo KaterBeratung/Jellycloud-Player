@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
@@ -16,9 +17,9 @@ import androidx.compose.ui.unit.sp
 // Segoe UI und die Apple-App SF nimmt.
 
 object JcType {
-    val largeTitle = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em)
-    val title = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em)
-    val title2 = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em)
+    val largeTitle = TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em).balanced()
+    val title = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.015).em).balanced()
+    val title2 = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em).balanced()
     /** Reihentitel wie `.row-head h2` / `RowTitle`: 20 fett, enger Zeichenabstand. */
     val rowTitle = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.022).em)
     val headline = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -31,8 +32,6 @@ object JcType {
     /** Titel unter einer Karte (13 halbfett) und die Angabe darunter (11). */
     val cardTitle = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
     val cardDetail = TextStyle(fontSize = 11.sp, lineHeight = 14.sp)
-    /** Beschriftung der Knoepfe. */
-    val button = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 
     /**
      * Schriftrollen der Bausteine von Material 3 (Knoepfe, Menues, Dialoge, Felder, Listenzeilen der Einstellungen): die von Android, damit sie
@@ -52,6 +51,12 @@ object JcType {
     /** Eine feste Schriftgroesse von Apple TV (Punkte auf 1920 x 1080) fuer den Fernseher: die Haelfte in sp, ohne den Faktor `TV_TEXT_SCALE`. */
     fun tvPoints(points: Float): TextUnit = (points / 2f / TV_TEXT_SCALE).sp
 }
+
+/**
+ * Verteilt den Text gleichmaessig auf seine Zeilen: ein Titel, eine kurze Meldung oder mittig gesetzter Text laesst auf der letzten Zeile kein einzelnes
+ * Wort uebrig (iOS bricht von selbst so um, Windows mit `text-wrap: balance`). Nicht fuer lange Absaetze: dort wuerden alle Zeilen kuerzer.
+ */
+fun TextStyle.balanced(): TextStyle = copy(lineBreak = LineBreak.Heading)
 
 /** Inhalt waechst mit der Systemschrift hoechstens bis `limit` (Knoepfe, Tags, Kennzeichen). */
 @Composable

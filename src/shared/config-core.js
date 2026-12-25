@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
     // Eckenradius fest 18 px und keine Animationsstufe mehr (Entscheidung E7, wie in der Apple-App): Bewegung nimmt allein die Systemeinstellung zurueck
     blur: true, // Glas-Effekte (Backdrop-Blur)
     heroAutoplay: true, // Hero-Banner wechselt automatisch
-    ambient: true, // Hintergrund nimmt dezent die Farbe des gezeigten Banners/Titels auf (wie Apple TV)
+    ambient: true, // die Detailseite nimmt dezent die Farbe ihres Bilds auf (wie Apple TV)
     cardTitles: true // Titel unter den Postern
   },
   // Startseite anpassen: Banner (an/aus, Folien), Zeitraum der Top 10 und Reihen (Reihenfolge, ausgeblendet, je Profil); Regeln in src/shared/home-rows.js.
@@ -493,7 +493,7 @@ class ConfigCore {
    */
   deviceIdForLogin(url) {
     const { servers, deviceId } = this.data;
-    const here = servers.filter((s) => Addresses.same(s.url, url) || (s.alternateUrl && Addresses.same(s.alternateUrl, url)));
+    const here = servers.filter((s) => Addresses.belongs(url, s));
     const taken = new Set(servers.filter((s) => !here.includes(s)).map((s) => s.deviceId || deviceId));
     return [...here.map((s) => s.deviceId || deviceId), deviceId].find((id) => !taken.has(id)) ?? this.env.uuid();
   }
@@ -513,14 +513,19 @@ class ConfigCore {
   }
 
   // ---------- Seerr je Profil (seit Version 10; nur mit dem Jellyfin-Konto, kein API-Schluessel) ----------
-  /** Seerr des aktiven Profils. secret = Sitzungs-Cookie, verschluesselt wie die Jellyfin-Token. */
+  /** Seerr des aktiven Profils. url: wo die Anmeldung geschah; secret = Sitzungs-Cookie, verschluesselt wie die Jellyfin-Token. */
   saveSeerr({ url, userName, jellyfinUserId = '', secret }) {
     const s = this.data.servers.find((x) => x.id === this.data.activeServerId);
     if (!s) throw Object.assign(new Error('Kein Profil angemeldet'), { code: 'NO_PROFILE' });
-    // Erneut angemeldet beim selben Seerr: seine zweite Adresse bleibt (wie die zweite Adresse des Profils bei einer erneuten Anmeldung)
-    const keep = s.seerr && s.seerr.url === url ? s.seerr : null;
-    s.seerr = withAddresses({ url, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) }, keep);
-    this.data.seerrAddress = String(url).slice(0, 300); // zuletzt verwendete Adresse: ein anderes Profil findet sie vorbelegt (wie die Apple-App), keine Zugangsdaten
+    // Erneut angemeldet beim selben Seerr, unter der ersten oder der zweiten Adresse: beide bleiben (wie die des Profils, saveServer), die naechste Verbindung
+    // beginnt dort
+    const keep = s.seerr && Addresses.belongs(url, s.seerr) ? s.seerr : null;
+    const first = keep?.url ?? url;
+    s.seerr = withAddresses(
+      { url: first, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) },
+      { alternateUrl: keep?.alternateUrl, lastUrl: url }
+    );
+    this.data.seerrAddress = String(first).slice(0, 300); // zuletzt verwendete Adresse: ein anderes Profil findet sie vorbelegt (wie die Apple-App), keine Zugangsdaten
     this._save();
   }
 
@@ -611,6 +616,14 @@ class ConfigCore {
     const s = this.data.servers.find((x) => x.id === id);
     if (!s || !s.alternateUrl || (s.lastUrl || '') === (url || '')) return;
     withAddresses(s, { alternateUrl: s.alternateUrl, lastUrl: url || '' });
+    this._save();
+  }
+
+  /** Traegt einem Profil aus einer aelteren Version die Kennung seines Servers nach: nur mit ihr zeigt sich, ob eine neue Adresse zu demselben fuehrt. */
+  learnServerId(id, serverId) {
+    const s = this.data.servers.find((x) => x.id === id);
+    if (!s || s.serverId || typeof serverId !== 'string' || !serverId) return;
+    s.serverId = serverId;
     this._save();
   }
 

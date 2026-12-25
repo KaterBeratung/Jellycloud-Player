@@ -217,7 +217,7 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' })`);
   await ctx.run(`window.jc.topTen({ window: 'week' })`);
   const again = !!saved();
-  await ctx.run(`window.jc.logout()`);
+  await ctx.run(`window.jc.getState().then((s) => window.jc.removeProfile(s.activeServerId))`);
   check('Abgemeldet: die Ablage ist leer (vorher wieder gefuellt)', again && !fs.existsSync(file));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));

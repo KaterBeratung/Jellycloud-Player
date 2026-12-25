@@ -159,7 +159,7 @@ module.exports = async (ctx) => {
   check('...unter der Maus geht sie nicht weg; der Knopf loest die Aktion einmal aus und schliesst sie', held && (await waitFor(`!document.querySelector('.notice-cap')`, 1500)) && (await ctx.run(`window.__ran`)) === 1, JSON.stringify({ held, ran: await ctx.run(`window.__ran`) }));
   input({ type: 'mouseMove', x: 10, y: 400 });
   // Ein langer Satz bricht um, nichts steht ueber
-  await hint('Auf einem Gerät sind höchstens 4 Profile möglich. Um ein weiteres hinzuzufügen, entferne zuerst eines.', `{ type: 'error' }`);
+  await hint('Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil, dann kannst du ein weiteres hinzufügen.', `{ type: 'error' }`);
   await waitFor(`!!document.querySelector('.notice-cap.in')`, 1500);
   await ctx.wait(400);
   check('Ein langer Satz bricht in der Kapsel um, nichts ragt heraus', await ctx.run(`(() => { const c = document.querySelector('.notice-cap.in').getBoundingClientRect(); const x = document.querySelector('.notice-cap-text'); const r = document.createRange(); r.selectNodeContents(x); const t = r.getBoundingClientRect(); return t.left > c.left && t.right <= c.right - 14 && t.top > c.top && t.bottom < c.bottom && t.height > 30 && Math.round(innerHeight - c.bottom) === 24; })()`));

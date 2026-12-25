@@ -16,7 +16,7 @@
       movie: '1 Film', movies: '{n} Filme', serie: '1 Serie', series: '{n} Serien'
     },
     en: {
-      born: 'Born {date}', bornIn: 'Born {date} in {place}', bornPlace: 'Born in {place}', died: 'Died {date}', diedAge: 'Died {date} (aged {age})',
+      born: 'Born {date}', bornIn: 'Born {date} in {place}', bornPlace: 'Born in {place}', died: 'Died {date}', diedAge: 'Died {date} (age {age})',
       age: '{age} years old', one: '1 title in your library', inLibrary: '{list} in your library', and: ' and ',
       movie: '1 movie', movies: '{n} movies', serie: '1 TV show', series: '{n} TV shows'
     }

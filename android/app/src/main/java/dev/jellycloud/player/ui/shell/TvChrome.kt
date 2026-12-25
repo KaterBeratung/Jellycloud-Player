@@ -104,6 +104,8 @@ const val TV_BAR_HEIGHT = TV_TAB_HEIGHT + 2 * TV_BAR_VERTICAL
 private const val TV_BAR_GAP = 8
 /** Mindestabstand zwischen "Hier fortsetzen" und der Kapsel. */
 private const val TV_OFFER_GAP = 16
+/** So weit rollt die Kopfzeile einer Hauptseite, bis ihre Schrift die Leiste erreicht: bis dahin ist sie ausgeblendet (`TvGridPage`). */
+private val HEADER_FADE = 30.dp
 /** Wie lange der Fokus auf einem Reiter liegen muss, bis er gewechselt wird. */
 private const val TV_FOCUS_SWITCH_MS = 220L
 
@@ -189,8 +191,8 @@ fun TvTopOnBar(grid: LazyGridState) = TvTopOnBar { animate -> if (animate) grid.
 
 /**
  * Fernseher: Hauptseite mit Raster und Kopfzeile (`TvPageHeader`; Filme, Serien, Anfragen). Die Kopfzeile rollt mit dem Raster wie bei Apple TV
- * (Wunsch des Nutzers vom 22.11.2026: "dass sich die kopfzeile mitbewegt mit der seite") und laeuft dann unter das Glas der Leiste. Sie liegt ueber
- * dem Raster statt in ihm: ein Raster, das fuer ein anderes Ergebnis neu entsteht (Mediathek), naehme ihre Knoepfe samt Fokus mit. `scrolls` false
+ * (Wunsch des Nutzers vom 22.11.2026: "dass sich die kopfzeile mitbewegt mit der seite") und blendet aus, bevor sie unter das Glas der Leiste laeuft. Sie
+ * liegt ueber dem Raster statt in ihm: ein Raster, das fuer ein anderes Ergebnis neu entsteht (Mediathek), naehme ihre Knoepfe samt Fokus mit. `scrolls` false
  * (Laden, Hinweis statt Raster): sie steht fest. Bekommt sie den Fokus ("nach oben" aus der ersten Reihe), rollt das Raster an seinen Anfang.
  * `header` bekommt den Modifier fuer ihre aeussere Flaeche (samt Abstand zur Leiste, `tvPageTop`), `content` den Platz, den sie oben braucht: so tief beginnt das Raster
  * (plus `TvPageHeaderGap`) bzw. steht ein Hinweis. Bis sie gemessen ist, gilt ihre Hoehe bei normaler Schriftgroesse.
@@ -213,6 +215,11 @@ fun TvGridPage(
             .offset {
                 val h = height.coerceAtLeast(0)
                 IntOffset(0, if (!scrolls) 0 else -(if (grid.firstVisibleItemIndex == 0) minOf(grid.firstVisibleItemScrollOffset, h) else h))
+            }
+            // Auf dem Weg unter das Glas blendet sie aus: mit nur zwei Reihen bleibt die Seite dort stehen, und die Leiste verdeckte sie halb
+            .graphicsLayer {
+                val gone = if (scrolls && grid.firstVisibleItemIndex == 0) grid.firstVisibleItemScrollOffset.toFloat() else 0f
+                alpha = 1f - (gone / HEADER_FADE.toPx()).coerceIn(0f, 1f)
             }
             // Der Abstand zur Leiste liegt ausserhalb der Fokusgruppe: sonst begaenne sie am oberen Bildrand, und "nach unten" aus der Leiste
             // faende sie nicht (die Suche nimmt nur, was ganz unterhalb des Reiters beginnt)

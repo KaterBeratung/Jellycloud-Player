@@ -1,6 +1,5 @@
 package dev.jellycloud.player.playback;
 
-import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -11,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,19 +19,17 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
@@ -75,6 +73,7 @@ import org.json.JSONObject;
  * Naechste Folge, andere Spur bei HLS und der Rueckfall auf Transcode laufen ueber die Huelle, der Player bleibt dabei offen: er bittet sie um einen neuen
  * Plan (PlayerHost.request) und bekommt ihn mit load(). So blitzt die Oberflaeche nicht auf und das Bild dreht sich nicht zurueck. Ebenso ein anderer Teil
  * eines Films aus mehreren Dateien (Knopf "Teile", am Ende der naechste ohne Countdown) und eine andere Fassung (Knopf "Version"): PlayerHost.requestItem.
+ * Gibt es fuer eine andere Spur, Fassung oder Qualitaet keinen Plan, laeuft weiter, was lief (keepPlaying).
  * Startet die Huelle den Player ohne "url" (nur Sitzung und Darstellung), oeffnet er sofort mit dem Ladekreis und bittet um den ersten Plan ("start").
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -89,6 +88,15 @@ public class PlayerActivity extends AppCompatActivity {
     private static final long RULES_MS = 250L;
     /** So lange steht "... uebersprungen" (player-rules.js NOTICE_MS). */
     private static final long NOTICE_MS = 3000L;
+    /** Und so lange, warum ein Umschalten nicht ging (wie unter Windows, src/player/player.js). */
+    private static final long REASON_MS = 4500L;
+    /** Neue Ansaetze nach einem Netzfehler: Pausen (ms) und wie lange hoechstens (retryHere). */
+    private static final long[] RETRY_MS = { 1_000L, 3_000L, 6_000L };
+    private static final long RETRY_FOR_MS = 60_000L;
+    /** Folgt ein Sprung um 10 s so bald auf den vorigen, sammeln sie sich zu einem (seekBy). */
+    private static final long JUMP_MS = 300L;
+    /** Angehalten bleibt der Bildschirm noch so lange an, danach gilt die Bildschirmsperre des Geraets. */
+    private static final long AWAKE_MS = 5 * 60_000L;
 
     /** Der offene Player (nur auf dem Hauptfaden): ihm gibt die Huelle den naechsten Plan. */
     private static WeakReference<PlayerActivity> open = new WeakReference<>(null);
@@ -172,6 +180,8 @@ public class PlayerActivity extends AppCompatActivity {
     private FileTracks fileMap;
     /** Direct Play: die Spuren des Plans sind noch genau zu waehlen, sobald Media3 die Spuren der Datei kennt (selectPlannedTracks). */
     private boolean plannedPending;
+    /** Direct Play: die Tags neben dem Titel je Tonspur (Nummer bei Jellyfin), fuer eine Wahl im Menue; sonst null. */
+    private JSONObject audioTags;
     /** Film aus mehreren Dateien (Apple-App 112.35): alle Teile ({ id, label, detail, current }) und der Teil, der am Ende von selbst folgt; sonst null. */
     private JSONArray parts;
     private String nextPart;
@@ -184,10 +194,31 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean ended;
     private boolean finishing;
     private boolean reportedStart;
+    /** Dieser Strom stand schon bereit, der Server gibt ihn also heraus (retryHere). Bleibt, wenn keepPlaying ihn dem Server neu meldet. */
+    private boolean ran;
     /** Wartet auf den Plan der Huelle (naechste Folge, andere Spur, Transcode): Steuerung aus, Ladekreis an. */
     private boolean loading;
     private String errorText;
     private String errorKind;
+
+    // ---- Netzfehler (retryHere) ----
+    private int retries;
+    private long failedAt;
+    private long failingSince;
+    /** Seit wann der Film nach dem letzten Netzfehler wieder bereit steht (SystemClock.elapsedRealtime); -1: noch nicht. */
+    private long recoveredAt = -1L;
+    private final Runnable retry = () -> {
+        if (player != null && !finishing && !loading) player.prepare();
+    };
+
+    // ---- gesammelte Spruenge ----
+    private long jumpTo = -1L;
+    private long jumpedAt = -JUMP_MS;
+    private final Runnable jumpNow = () -> {
+        if (jumpTo >= 0 && player != null && !finishing && !loading) jump(jumpTo);
+    };
+
+    private final Runnable letSleep = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
     // ---- Ueberspringen und Countdown ----
     private double skipTimerStart = Double.NaN;
@@ -222,7 +253,7 @@ public class PlayerActivity extends AppCompatActivity {
         public void run() {
             if (player == null || finishing || loading) return;
             snapshot();
-            if (reportedStart) reporter.progress(lastPos, !player.getPlayWhenReady());
+            if (reportedStart) reporter.progress(lastPos, PlayerControls.paused(player));
             handler.postDelayed(this, PROGRESS_MS);
         }
     };
@@ -281,7 +312,13 @@ public class PlayerActivity extends AppCompatActivity {
         // Fernseher: nur die Sitzung (keine Mitteilung); das Symbol der Statusleiste gibt die Huelle mit
         nowPlaying = new NowPlaying(this, tv ? 0 : b.getInt("nowPlayingIcon", 0), texts, nowPlayingCommands);
 
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        keepAwake(true);
+        // Kamera-Aussparung: der Film nutzt den ganzen Bildschirm, statt daneben einen schwarzen Rand zu lassen; die Steuerung weicht ihr aus (applyInsets)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         buildViews();
         hideSystemBars();
@@ -293,18 +330,25 @@ public class PlayerActivity extends AppCompatActivity {
             }
         });
 
-        // Quelle: Token im Header (nie in der Adresse), Weiterleitungen auch zwischen http und https
+        // Quelle: Token im Header (nie in der Adresse). Einer Weiterleitung folgt sie nur innerhalb von http bzw. https: dort laesst das System das Token an
+        // einem fremden Ziel weg, Media3 schickte es sonst mit. Die Adresse des Servers hat die Anmeldung schon aufgeloest
         Map<String, String> headers = new HashMap<>();
         if (!auth.isEmpty()) headers.put("Authorization", auth);
         http = new DefaultHttpDataSource.Factory()
             .setUserAgent("Jellycloud-Android")
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(headers);
         // Scheitert der erste Decoder (z. B. der Hardware-Decoder bei einer ungewoehnlichen Datei), versucht Media3 die naechsten, bevor es den Server bittet
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
-        player = new ExoPlayer.Builder(this, renderers).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+        // Tonfokus: ein Anruf haelt an, danach geht es weiter; eine andere App mit Ton haelt ganz an. Abgezogene Kopfhoerer halten auch an, statt den
+        // Film aus dem Lautsprecher weiterspielen zu lassen
+        player = new ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build();
         playerView.setPlayer(player);
         player.addListener(listener);
         controls.bind(player);
@@ -339,19 +383,17 @@ public class PlayerActivity extends AppCompatActivity {
         durationHint = b.getLong("durationMs", 0L);
         long startMs = Math.max(0L, b.getLong("startMs", 0L));
         canTranscode = b.getBoolean("canTranscode", false);
-        segments = SkipRules.segmentsFromJson(b.getString("segments"));
         prefs = SkipRules.Prefs.fromJson(b.getString("skip"));
-        next = parseObject(b.getString("next"));
         tracks = parseObject(b.getString("tracks"));
         fileMap = tracks == null ? FileTracks.fromJson(b.getString("fileTracks")) : null;
         plannedPending = fileMap != null;
-        parts = parseArray(b.getString("parts"));
-        String np = b.getString("nextPart");
-        nextPart = np == null || np.isEmpty() ? null : np;
+        audioTags = parseObject(b.getString("audioTags"));
         versions = parseObject(b.getString("versions"));
         quality = parseObject(b.getString("quality"));
         ended = false;
         reportedStart = false;
+        ran = false;
+        retries = 0;
         errorText = null;
         errorKind = null;
         lastPos = startMs;
@@ -367,12 +409,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (!sameItem) requestArtwork(itemId);
         controls.tagRow.setTags(b.getString("tags"));
         controls.setDurationHint(durationHint);
-        controls.setNextAvailable(next != null);
-        JSONArray versionList = versions == null ? null : versions.optJSONArray("list");
-        controls.setItemButtons(versionList != null && versionList.length() > 1, parts != null && parts.length() > 1);
-        List<long[]> marks = new ArrayList<>();
-        for (SkipRules.Segment s : segments) marks.add(new long[] { Math.round(s.start * 1000), Math.round(s.end * 1000) });
-        controls.setSegments(marks);
+        takeExtras(b);
         updateTrackButtons();
         applySubtitleStyle(b.getString("subtitleStyle"));
 
@@ -417,6 +454,28 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     /**
+     * Nachgereichtes zum laufenden Eintrag (Abschnitte, naechste Folge, Teile): die Huelle gibt den Plan, sobald er steht, und diese Angaben, wenn sie da
+     * sind; der Film wartet nicht darauf. Fuer einen anderen Eintrag gelten sie nicht mehr.
+     */
+    public void supply(Bundle b) {
+        if (!finishing && player != null && itemId.equals(b.getString("itemId", ""))) takeExtras(b);
+    }
+
+    private void takeExtras(Bundle b) {
+        segments = SkipRules.segmentsFromJson(b.getString("segments"));
+        next = parseObject(b.getString("next"));
+        parts = parseArray(b.getString("parts"));
+        String np = b.getString("nextPart");
+        nextPart = np == null || np.isEmpty() ? null : np;
+        controls.setNextAvailable(next != null);
+        JSONArray versionList = versions == null ? null : versions.optJSONArray("list");
+        controls.setItemButtons(versionList != null && versionList.length() > 1, parts != null && parts.length() > 1);
+        List<long[]> marks = new ArrayList<>();
+        for (SkipRules.Segment s : segments) marks.add(new long[] { Math.round(s.start * 1000), Math.round(s.end * 1000) });
+        controls.setSegments(marks);
+    }
+
+    /**
      * Knoepfe Tonspur und Untertitel: bei HLS aus der Liste des Servers (Media3 kennt dort nur die Spur im Strom, Wechsel = neuer Plan), sonst aus den
      * Spuren der Datei (Wechsel im Player).
      */
@@ -442,10 +501,32 @@ public class PlayerActivity extends AppCompatActivity {
         close();
     }
 
+    /**
+     * Die Huelle hat fuer eine andere Spur, Fassung oder Qualitaet keinen Plan: was lief, laeuft an derselben Stelle weiter, und eine Meldung nennt den
+     * Grund. Der Server beginnt es neu, denn dass es endet, weiss er schon (endHere).
+     */
+    public void keepPlaying(String reason) {
+        if (finishing || player == null || !loading) return;
+        loading = false;
+        reportedStart = false;
+        retries = 0;
+        spinner.setVisibility(View.GONE);
+        jump(lastPos); // auch ein gesammelter Sprung, den endHere verworfen hat
+        player.prepare();
+        controls.setActive(true);
+        controls.show();
+        updateNowPlaying();
+        showNotice(texts.unchanged(reason), REASON_MS);
+    }
+
     private final Player.Listener listener = new Player.Listener() {
         @Override
         public void onPlaybackStateChanged(int state) {
             if (loading || finishing) return;
+            if (state == Player.STATE_READY) {
+                ran = true;
+                if (recoveredAt < 0) recoveredAt = SystemClock.elapsedRealtime();
+            }
             if (state == Player.STATE_READY && !reportedStart) {
                 reportedStart = true;
                 snapshot();
@@ -468,20 +549,25 @@ public class PlayerActivity extends AppCompatActivity {
         public void onIsPlayingChanged(boolean isPlaying) {
             if (reportedStart && !finishing && !loading) {
                 snapshot();
-                reporter.progress(lastPos, !isPlaying);
+                reporter.progress(lastPos, PlayerControls.paused(player)); // Laden ist keine Pause
             }
         }
 
         @Override
         public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-            // Wer im Abspann anhaelt, will nicht gleich in der naechsten Folge landen: der Countdown verschwindet und kommt erst am Ende wieder
-            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !ended && !loading && skip.paused()) hideCountdown();
+            keepAwake(playWhenReady);
+            if (!playWhenReady) stopCreditsCountdown();
+        }
+
+        @Override
+        public void onPlaybackSuppressionReasonChanged(int reason) {
+            if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) stopCreditsCountdown();
         }
 
         @Override
         public void onEvents(Player p, Player.Events events) {
             // „Laeuft gerade“: einmal je Schub von Aenderungen (Abspielen, Pause, Puffern, Sprung, Tempo, Laenge)
-            if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+            if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TIMELINE_CHANGED)) updateNowPlaying();
         }
 
@@ -510,11 +596,45 @@ public class PlayerActivity extends AppCompatActivity {
                 requestPlan("transcode", audioIndex, subtitleIndex);
                 return;
             }
+            if ("source".equals(kind) && retryHere(e)) return;
             errorKind = kind;
             errorText = describe(e);
             close();
         }
     };
+
+    /**
+     * Netzfehler (Funkloch, Wechsel zwischen WLAN und Mobilfunk, Neustart des Servers): an derselben Stelle neu ansetzen, nach 1, 3 und 6 s und hoechstens
+     * eine Minute lang, dann false. Je Ansatz hat Media3 schon selbst mehrmals gefragt. Das letzte Bild bleibt stehen, die Steuerung zeigt das Laden.
+     * Vor dem ersten Bild nur ohne Verbindung: lehnt der Server den Strom von Anfang an ab, hilft Warten nicht. Bis 1.2.127 schloss der Player beim ersten
+     * Fehler.
+     */
+    private boolean retryHere(PlaybackException e) {
+        if (!ran && e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) return false;
+        long now = SystemClock.elapsedRealtime();
+        // Lief der Film dazwischen weiter oder stand er seit dem letzten Ansatz laenger bereit (angehalten), ist das eine neue Stoerung
+        if (Math.abs(lastPos - failedAt) > 10_000L || (recoveredAt >= 0 && now - recoveredAt > RETRY_FOR_MS)) retries = 0;
+        // Die Minute zaehlt nur, solange kein Ansatz gelingt
+        if (retries == 0 || recoveredAt >= 0) failingSince = now;
+        failedAt = lastPos;
+        recoveredAt = -1L;
+        if (retries >= RETRY_MS.length || now - failingSince > RETRY_FOR_MS) return false;
+        playerView.setKeepContentOnPlayerReset(true);
+        handler.postDelayed(retry, RETRY_MS[retries++]);
+        return true;
+    }
+
+    /** Der Bildschirm bleibt an, solange der Film spielen will; angehalten noch AWAKE_MS. */
+    private void keepAwake(boolean playing) {
+        handler.removeCallbacks(letSleep);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!playing) handler.postDelayed(letSleep, AWAKE_MS);
+    }
+
+    /** Wer im Abspann anhaelt, will nicht gleich in der naechsten Folge landen (auch bei einem Anruf): der Countdown verschwindet und kommt erst am Ende wieder. */
+    private void stopCreditsCountdown() {
+        if (!ended && !loading && skip.paused()) hideCountdown();
+    }
 
     // ---------- Regeln: Ueberspringen und Countdown ----------
 
@@ -526,10 +646,10 @@ public class PlayerActivity extends AppCompatActivity {
     private void tickRules() {
         if (player == null || finishing || loading || !reportedStart) return;
         double t = player.getCurrentPosition() / 1000.0;
-        SkipRules.Result r = skip.tick(t, durationSec(), segments, prefs, next != null, !player.getPlayWhenReady(), ended);
+        SkipRules.Result r = skip.tick(t, durationSec(), segments, prefs, next != null, PlayerControls.paused(player), ended);
         if (r.skip != null) {
             jump(Math.round(r.skip.end * 1000));
-            showNotice(texts.skipped(r.skip.type));
+            showNotice(texts.skipped(r.skip.type), NOTICE_MS);
         }
         if ("start".equals(r.countdown)) showCountdown(r.countdownSeconds, true);
         else if ("hide".equals(r.countdown)) hideCountdown();
@@ -577,34 +697,77 @@ public class PlayerActivity extends AppCompatActivity {
         skipButton.animate().cancel();
         if (skipButton.getVisibility() != View.VISIBLE) {
             skipButton.setAlpha(0f);
+            // Auch die Groesse: das Ausblenden bricht den Rueckweg von Fokus und Druck ab
+            skipButton.setScaleX(1f);
+            skipButton.setScaleY(1f);
             skipButton.setTranslationX(dp(24));
+            skipButton.setTranslationY(0f);
             skipButton.setVisibility(View.VISIBLE);
         }
-        skipButton.animate().alpha(1f).translationX(0f).setDuration(420).start();
+        skipButton.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(420).start();
+        focusSkip();
+    }
+
+    /**
+     * Platz von "Intro ueberspringen": unten rechts, mit gezeigter Steuerung ueber deren unterem Teil und buendig mit "Naechste Folge". Der Platz ist ein
+     * Rand und keine Verschiebung, denn die Pfeile der Fernbedienung suchen nach dem Platz (bis 1.2.127 lagen "hoch" und "runter" dort vertauscht); vom
+     * alten gleitet der Knopf hinueber.
+     */
+    private void placeSkip() {
+        boolean chrome = controls.isChromeShown();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) skipButton.getLayoutParams();
+        int end = lastInsets.right + dp(chrome ? 20 : 28);
+        int bottom = lastInsets.bottom + dp(28) + (chrome ? Math.max(dp(76), controls.bottomHeight() - lastInsets.bottom - dp(12)) : 0);
+        int dx = end - lp.rightMargin;
+        int dy = bottom - lp.bottomMargin;
+        if (dx == 0 && dy == 0) return;
+        lp.setMargins(0, 0, end, bottom);
+        skipButton.setLayoutParams(lp);
+        if (skipButton.getVisibility() != View.VISIBLE) return;
+        skipButton.setTranslationX(skipButton.getTranslationX() + dx);
+        skipButton.setTranslationY(skipButton.getTranslationY() + dy);
+        skipButton.animate().translationX(0f).translationY(0f).setDuration(220).start();
+    }
+
+    /** Fernbedienung: steht der Knopf ohne die Steuerung im Bild, hat er den Fokus (OK drueckt ihn, siehe PlayerControls.handleKey). */
+    private void focusSkip() {
+        if (skipShown() && !controls.isChromeShown() && !skipButton.isInTouchMode()) skipButton.requestFocus();
+    }
+
+    private boolean skipShown() {
+        return skipButton.getVisibility() == View.VISIBLE && skipButton.isEnabled();
     }
 
     /** Ausblenden; schon waehrend des Ausblendens nimmt der Knopf nichts mehr an. */
     private void hideSkip() {
         skipTimerStart = Double.NaN;
         if (skipButton.getVisibility() != View.VISIBLE) return;
+        // Der Fokus geht vorher auf Abspielen/Pause: mit dem Knopf fiele er sonst auf den ersten der Steuerung ("Zurueck"), und das naechste OK schloesse
+        if (skipButton.hasFocus() && controls.isChromeShown()) controls.focusPlay();
         skipButton.setEnabled(false);
         skipButton.setProgress(null);
         skipButton.animate().cancel();
-        skipButton.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+        skipButton.animate().alpha(0f).translationX(0f).translationY(0f).setDuration(180).withEndAction(() -> {
             if (!skipButton.isEnabled()) skipButton.setVisibility(View.GONE);
         }).start();
     }
 
-    private void showNotice(String s) {
+    private void showNotice(String s, long ms) {
         notice.setText(s);
-        notice.animate().cancel();
+        notice.animate().cancel(); // auch den Weg, auf den die Steuerung sie gerade schickt (onChromeChanged): sie faehrt unten neu dorthin
         if (notice.getVisibility() != View.VISIBLE) {
             notice.setAlpha(0f);
+            notice.setTranslationY(noticeOffset());
             notice.setVisibility(View.VISIBLE);
         }
-        notice.animate().alpha(1f).setDuration(180).start();
+        notice.animate().alpha(1f).translationY(noticeOffset()).setDuration(180).start();
         handler.removeCallbacks(noticeEnd);
-        handler.postDelayed(noticeEnd, NOTICE_MS);
+        handler.postDelayed(noticeEnd, ms);
+    }
+
+    /** Die Meldung steht oben im Bild, mit gezeigter Steuerung unter deren Leiste (deren Hoehe enthaelt den Rand der Kerbe schon). */
+    private float noticeOffset() {
+        return controls.isChromeShown() ? Math.max(0, controls.topHeight() - lastInsets.top - dp(12)) : 0f;
     }
 
     private void hideNotice() {
@@ -716,6 +879,8 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean endHere(String kind) {
         if (finishing || loading || player == null) return false;
         snapshot();
+        dropJump();
+        handler.removeCallbacks(retry);
         handler.removeCallbacks(progressTick);
         reporter.stop(lastPos, "transcode".equals(kind));
         loading = true;
@@ -781,7 +946,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         int mode = mini != null ? AspectRatioFrameLayout.RESIZE_MODE_FIT : resizeMode(shownFormat(format));
         if (playerView.getResizeMode() != mode) playerView.setResizeMode(mode);
-        if (countdownOn) upnext.place(mini, UpNextView.miniPicture(w, h, 16f / 9f), w);
+        if (countdownOn) upnext.place(mini, UpNextView.miniPicture(w, h, 16f / 9f), w, h);
     }
 
     // ---------- Auswahl: Qualitaet und Bildformat, Spuren (HLS) ----------
@@ -915,9 +1080,18 @@ public class PlayerActivity extends AppCompatActivity {
      */
     private void noteStream(int type, int streamIndex) {
         if (fileMap == null || streamIndex == FileTracks.UNKNOWN) return;
-        if (type == C.TRACK_TYPE_AUDIO) audioIndex = streamIndex;
-        else subtitleIndex = streamIndex;
+        if (type == C.TRACK_TYPE_AUDIO) {
+            audioIndex = streamIndex;
+            JSONArray tags = audioTags == null ? null : audioTags.optJSONArray(String.valueOf(streamIndex));
+            if (tags != null) controls.tagRow.setTags(tags.toString());
+        } else subtitleIndex = streamIndex;
         reporter.setStreams(audioIndex, subtitleIndex);
+    }
+
+    /** Zeile einer Spur der Datei: benannt wie auf der Detailseite; ohne sichere Zuordnung zum Server aus dem, was in der Datei steht. */
+    private FileTracks.Name nameOf(FileTrack t, int n) {
+        FileTracks.Name known = fileMap == null ? null : fileMap.name(t.streamIndex);
+        return known != null ? known : new FileTracks.Name(trackLabel(t.format(), n), trackDetail(t.format()));
     }
 
     /** Name einer Spur: ihr Titel, sonst die Sprache in der Sprache der App, sonst "Spur n". */
@@ -964,8 +1138,9 @@ public class PlayerActivity extends AppCompatActivity {
         String[] details = new String[list.size()];
         int checked = -1;
         for (int i = 0; i < list.size(); i++) {
-            labels[i] = trackLabel(list.get(i).format(), i + 1);
-            details[i] = trackDetail(list.get(i).format());
+            FileTracks.Name name = nameOf(list.get(i), i + 1);
+            labels[i] = name.label;
+            details[i] = name.detail;
             if (list.get(i).selected()) checked = i;
         }
         showChoice(texts.audio, labels, details, checked, which -> {
@@ -987,8 +1162,9 @@ public class PlayerActivity extends AppCompatActivity {
         boolean on = player != null && !player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT);
         int checked = 0;
         for (int i = 0; i < list.size(); i++) {
-            labels[i + 1] = trackLabel(list.get(i).format(), i + 1);
-            details[i + 1] = trackDetail(list.get(i).format());
+            FileTracks.Name name = nameOf(list.get(i), i + 1);
+            labels[i + 1] = name.label;
+            details[i + 1] = name.detail;
             if (on && list.get(i).selected()) checked = i + 1;
         }
         showChoice(texts.subtitles, labels, details, checked, which -> {
@@ -1015,15 +1191,17 @@ public class PlayerActivity extends AppCompatActivity {
         JSONArray a = tracks.optJSONArray("audio");
         if (a == null || a.length() == 0) return;
         String[] labels = new String[a.length()];
+        String[] details = new String[a.length()];
         int[] index = new int[a.length()];
         int checked = -1;
         for (int i = 0; i < a.length(); i++) {
             JSONObject s = a.optJSONObject(i);
             labels[i] = s == null ? "" : s.optString("label", "");
+            details[i] = s == null ? "" : s.optString("detail", "");
             index[i] = s == null ? -1 : s.optInt("index", -1);
             if (index[i] == audioIndex) checked = i;
         }
-        showChoice(texts.audio, labels, null, checked, which -> {
+        showChoice(texts.audio, labels, details, checked, which -> {
             if (index[which] != audioIndex) requestPlan("switch", index[which], subtitleIndex);
         });
     }
@@ -1036,17 +1214,20 @@ public class PlayerActivity extends AppCompatActivity {
         JSONArray a = tracks.optJSONArray("subtitles");
         if (a == null) return;
         String[] labels = new String[a.length() + 1];
+        String[] details = new String[a.length() + 1];
         int[] index = new int[a.length() + 1];
         labels[0] = texts.off;
+        details[0] = "";
         index[0] = -1;
         int checked = 0;
         for (int i = 0; i < a.length(); i++) {
             JSONObject s = a.optJSONObject(i);
             labels[i + 1] = s == null ? "" : s.optString("label", "");
+            details[i + 1] = s == null ? "" : s.optString("detail", "");
             index[i + 1] = s == null ? -1 : s.optInt("index", -1);
             if (index[i + 1] == subtitleIndex && subtitleIndex >= 0) checked = i + 1;
         }
-        showChoice(texts.subtitles, labels, null, checked, which -> {
+        showChoice(texts.subtitles, labels, details, checked, which -> {
             if (index[which] != subtitleIndex) requestPlan("switch", audioIndex, index[which]);
         });
     }
@@ -1145,23 +1326,52 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ---------- Steuerkanal ----------
 
-    /** Springen (Knoepfe ±10 s, Doppeltippen, Zeitleiste des Systems): innerhalb der Laenge, nicht beim Laden. */
-    private void seekTo(long positionMs) {
-        if (player == null || loading || finishing) return;
+    /** Innerhalb der Laenge des Films. */
+    private long within(long positionMs) {
         long dur = player.getDuration();
         long to = Math.max(0L, positionMs);
-        if (dur != C.TIME_UNSET && dur > 0) to = Math.min(to, dur);
-        jump(to);
+        return dur != C.TIME_UNSET && dur > 0 ? Math.min(to, dur) : to;
+    }
+
+    /** Springen auf der Zeitleiste des Systems: innerhalb der Laenge, nicht beim Laden. */
+    private void seekTo(long positionMs) {
+        if (player == null || loading || finishing) return;
+        jump(within(positionMs));
     }
 
     /** Jeder Sprung des Players geht hier durch: die Quelle muss die Stelle kennen, bevor sie ihr Stueck laedt. */
     private void jump(long positionMs) {
         if (filmTime != null) filmTime.seek(positionMs, player.getCurrentPosition());
         player.seekTo(positionMs);
+        dropJump();
     }
 
-    private void seekBy(long deltaMs) {
-        if (player != null) seekTo(player.getCurrentPosition() + deltaMs);
+    /**
+     * Springen um 10 s (Knoepfe, Doppeltippen, Fernbedienung): der erste Druck gilt sofort, weitere kurz danach (gehaltene Taste, schnelles Tippen) sammeln
+     * sich zu einem Sprung, die Zeitleiste steht schon am Ziel. Beim Umwandeln waere jeder einzelne ein neuer Strom des Servers. `held`: eine gehaltene
+     * Taste meldet sich erst nach einer halben Sekunde wieder und gehoert trotzdem noch zum selben Druck.
+     */
+    private void seekBy(long deltaMs, boolean held) {
+        if (player == null || loading || finishing) return;
+        long to = within((jumpTo >= 0 ? jumpTo : player.getCurrentPosition()) + deltaMs);
+        long now = SystemClock.uptimeMillis();
+        boolean alone = !held && jumpTo < 0 && now - jumpedAt >= JUMP_MS;
+        jumpedAt = now;
+        if (alone) {
+            jump(to);
+            return;
+        }
+        handler.removeCallbacks(jumpNow);
+        jumpTo = to;
+        controls.setTarget(to);
+        handler.postDelayed(jumpNow, JUMP_MS);
+    }
+
+    /** Gesammelte Spruenge verfallen: gesprungen, oder diese Wiedergabe endet. */
+    private void dropJump() {
+        handler.removeCallbacks(jumpNow);
+        jumpTo = -1L;
+        controls.setTarget(-1L);
     }
 
     /** Abspielen/Pause; am Ende beginnt Abspielen von vorn. */
@@ -1170,20 +1380,20 @@ public class PlayerActivity extends AppCompatActivity {
         if (player.getPlaybackState() == Player.STATE_ENDED) {
             jump(0L);
             player.play();
-        } else if (player.getPlayWhenReady()) player.pause();
-        else player.play();
+        } else if (PlayerControls.paused(player)) player.play();
+        else player.pause();
     }
 
     /** Befehle aus „Laeuft gerade“ des Systems (Schnelleinstellungen, Sperrbildschirm, Kopfhoerer) wie die eigenen Knoepfe. */
     private final NowPlaying.Commands nowPlayingCommands = new NowPlaying.Commands() {
         @Override
         public void play() {
-            if (player != null && !player.getPlayWhenReady()) togglePlay();
+            if (player != null && PlayerControls.paused(player)) togglePlay();
         }
 
         @Override
         public void pause() {
-            if (player != null && player.getPlayWhenReady()) player.pause();
+            if (player != null && !PlayerControls.paused(player)) player.pause();
         }
 
         @Override
@@ -1193,7 +1403,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         @Override
         public void seekBy(long deltaMs) {
-            PlayerActivity.this.seekBy(deltaMs);
+            PlayerActivity.this.seekBy(deltaMs, false);
         }
     };
 
@@ -1201,7 +1411,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void updateNowPlaying() {
         if (nowPlaying == null || player == null || finishing) return;
         long d = player.getDuration();
-        nowPlaying.setPlayback(player.getPlayWhenReady(), player.isPlaying(), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
+        nowPlaying.setPlayback(!PlayerControls.paused(player), player.isPlaying(), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
             player.getPlaybackParameters().speed);
     }
 
@@ -1221,18 +1431,23 @@ public class PlayerActivity extends AppCompatActivity {
                 close();
                 break;
             case "Pause":
-                if (player.getPlayWhenReady()) player.pause();
+                if (!PlayerControls.paused(player)) player.pause();
                 break;
             case "Unpause":
-                if (!player.getPlayWhenReady() && !loading) player.play();
+                playFromAfar();
                 break;
             case "PlayPause":
-                if (player.getPlayWhenReady()) player.pause();
-                else if (!loading) player.play();
+                if (PlayerControls.paused(player)) playFromAfar();
+                else player.pause();
                 break;
             default:
                 break;
         }
+    }
+
+    /** "Fortsetzen" von einem anderen Geraet: nur, solange der Player zu sehen ist (im Hintergrund wartet er angehalten auf sein Ende, wie bei „Laeuft gerade“). */
+    private void playFromAfar() {
+        if (leftAt < 0 && !loading && PlayerControls.paused(player)) player.play();
     }
 
     // ---------- Ansicht ----------
@@ -1300,8 +1515,8 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onSeekBy(long deltaMs) {
-                seekBy(deltaMs);
+            public void onSeekBy(long deltaMs, boolean held) {
+                seekBy(deltaMs, held);
             }
 
             @Override
@@ -1310,13 +1525,21 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public boolean onSkip() {
+                if (!skipShown()) return false;
+                onSkipPressed();
+                return true;
+            }
+
+            @Override
             public void onChromeChanged(boolean shown) {
                 // "Intro ueberspringen" rueckt ueber die Zeitleiste, die Meldung unter die Leiste oben, die Untertitel ueber die Steuerung
                 int lift = shown ? controls.bottomHeight() : 0;
-                skipButton.animate().translationY(shown ? -Math.max(dp(76), lift - dp(12)) : 0f).setDuration(220).start();
-                notice.animate().translationY(shown ? controls.topHeight() : 0f).setDuration(220).start();
+                placeSkip();
+                notice.animate().translationY(noticeOffset()).setDuration(220).start();
                 SubtitleView sv = playerView.getSubtitleView();
                 if (sv != null) sv.animate().translationY(shown ? -lift * 0.6f : 0f).setDuration(220).start();
+                if (!shown) focusSkip();
             }
 
             @Override
@@ -1358,9 +1581,14 @@ public class PlayerActivity extends AppCompatActivity {
         notice.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         notice.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         notice.setPadding(dp(18), dp(10), dp(18), dp(10));
+        // Der Grund eines Fehlers braucht auf dem Handy zwei Zeilen: etwa gleich lang und mittig; einzeilig bleibt es eine Kapsel
+        notice.setGravity(Gravity.CENTER);
+        notice.setMaxWidth(dp(460));
+        notice.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         GradientDrawable nb = new GradientDrawable();
-        nb.setCornerRadius(dp(999));
-        nb.setColor(0xD9141418);
+        nb.setCornerRadius(dp(20));
+        nb.setColor(0xF2141418); // fast dicht: auf niedrigen Handys reicht sie ueber den grossen Knopf, und der schien durch die Schrift
         nb.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         notice.setBackground(nb);
         notice.setVisibility(View.GONE);
@@ -1387,11 +1615,10 @@ public class PlayerActivity extends AppCompatActivity {
             Insets i = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             lastInsets = i;
             controls.applyInsets(i);
-            FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) skipButton.getLayoutParams();
-            sp.setMargins(0, 0, dp(28) + i.right, dp(28) + i.bottom);
-            skipButton.setLayoutParams(sp);
+            placeSkip();
             FrameLayout.LayoutParams np = (FrameLayout.LayoutParams) notice.getLayoutParams();
-            np.topMargin = dp(24) + i.top;
+            int side = dp(24) + Math.max(i.left, i.right); // beidseits gleich: sie steht in der Mitte des Bildes
+            np.setMargins(side, dp(24) + i.top, side, 0);
             notice.setLayoutParams(np);
             return insets;
         });
@@ -1560,6 +1787,7 @@ public class PlayerActivity extends AppCompatActivity {
             case PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES:
             case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
             case PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED:
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED: // der Server ist bei einer unsauberen Datei nachsichtiger als das Geraet
             case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
             case PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
                 return "decoder";
@@ -1587,7 +1815,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void snapshot() {
         if (player == null || loading) return;
-        lastPos = Math.max(0L, player.getCurrentPosition());
+        lastPos = jumpTo >= 0 ? jumpTo : Math.max(0L, player.getCurrentPosition());
         long d = player.getDuration();
         lastDur = d == C.TIME_UNSET || d <= 0 ? durationHint : d;
     }
@@ -1600,7 +1828,7 @@ public class PlayerActivity extends AppCompatActivity {
         handler.removeCallbacksAndMessages(null);
         if (settle != null) settle.cancel();
         dismissDialog();
-        if (!loading && reporter != null && (reportedStart || errorText == null)) reporter.stop(lastPos, errorText != null);
+        if (!loading && reporter != null) reporter.stop(lastPos, errorText != null);
         if (channel != null) channel.close(); // nicht mehr steuerbar: Kanal zu, Steuerung abgemeldet
         if (nowPlaying != null) nowPlaying.release(); // „Laeuft gerade“ und Mitteilung weg
         if (player != null) {
@@ -1678,7 +1906,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (!finishing) {
             snapshot();
             finishing = true;
-            if (reportedStart && !loading && reporter != null) reporter.stop(lastPos, false);
+            if (!loading && reporter != null) reporter.stop(lastPos, false);
             if (player != null) {
                 player.release();
                 player = null;
@@ -1689,6 +1917,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (nowPlaying != null) nowPlaying.release();
         dismissDialog();
         if (upnext != null) upnext.release();
+        if (controls != null) controls.release();
         if (open.get() == this) open.clear();
         super.onDestroy();
     }

@@ -1,5 +1,8 @@
 package dev.jellycloud.player.core
 
+import dev.jellycloud.player.TestSealer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,9 +12,8 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
+import java.io.File
+import java.util.concurrent.CountDownLatch
 
 /** Einstellungen (nachsichtig gelesen) und gemerkte Profile (hoechstens vier, verschluesselt). */
 class SettingsAccountsTest {
@@ -53,21 +55,6 @@ class SettingsAccountsTest {
         assertTrue(AppPrefs.subtitleLanguageUnusedReason("server")!!.contains("Jellyfin"))
     }
 
-    /** Ersatz fuer den Android Keystore (im Test nicht vorhanden): AES-GCM mit festem Schluessel. */
-    private class TestSealer : Sealer {
-        private val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
-        override fun seal(plain: ByteArray): ByteArray {
-            val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.ENCRYPT_MODE, key)
-            return c.iv + c.doFinal(plain)
-        }
-        override fun open(data: ByteArray): ByteArray? = runCatching {
-            val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
-            c.doFinal(data, 12, data.size - 12)
-        }.getOrNull()
-    }
-
     private fun account(n: Int, url: String = "http://srv$n.test") =
         StoredAccount(url, "Server $n", "user$n", "Benutzer $n", "token-$n", deviceId = AccountStore.newDeviceId())
 
@@ -100,5 +87,24 @@ class SettingsAccountsTest {
         })
         assertTrue(foreign.load().accounts.isEmpty())
         assertTrue(account(1).toString().contains("user1") && !account(1).toString().contains("token"))
+    }
+
+    /** Geht der Aufrufer, waehrend ein Profil gespeichert wird, gilt es trotzdem ganz: bis 1.2.127 stand es dann nur in der Datei, die App kannte es nicht. */
+    @Test fun abgebrochenesSpeichernGiltGanz() = runBlocking {
+        val file = File(temp.root, "accounts.bin")
+        val sealer = TestSealer()
+        val writing = CompletableDeferred<Unit>()
+        val go = CountDownLatch(1)
+        val store = AccountStore(file, object : Sealer by sealer {
+            override fun seal(plain: ByteArray): ByteArray { writing.complete(Unit); go.await(); return sealer.seal(plain) }
+        })
+        store.load()
+        val job = launch { store.add(account(1)) }
+        writing.await()
+        job.cancel()
+        go.countDown()
+        job.join()
+        assertEquals("http://srv1.test|user1", store.active?.id)
+        assertEquals(store.accounts.value, AccountStore(file, sealer).load())
     }
 }

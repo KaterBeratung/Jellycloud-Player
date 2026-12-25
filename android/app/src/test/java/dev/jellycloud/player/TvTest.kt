@@ -504,7 +504,7 @@ class TvTest {
     @Test fun seerrTitel() {
         OkHttpClient().newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/reset?seerr=1").post("".toRequestBody()).build()).execute().close()
         signIn()
-        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         settle(800)
         // Nach dem Verbinden fragt die App einmal nach den Mitteilungen
@@ -600,7 +600,7 @@ class TvTest {
         // Recht "Probleme melden" dazu
         OkHttpClient().newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/permissions?set=${1072 + 4194304}").post("".toRequestBody()).build()).execute().close()
         signIn()
-        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().seerr.user.value != null }
         settle(800)
         if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
@@ -801,6 +801,45 @@ class TvTest {
         screen.waitUntil(5_000) { focusedLabel().contains("Untertitelstil") && focusedLabel().contains("Mit Hintergrund") }
     }
 
+    /** Ein entferntes Profil: seine Seite schliesst, wenn es fort ist, und der Fokus bleibt in "Konto" (bis 1.2.127 fiel er in die obere Leiste). */
+    @Test fun entferntesProfilLaesstDenFokusAufDerSeite() {
+        signIn()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        onMain {
+            val accounts = model().accounts
+            val me = accounts.active!!
+            accounts.add(me.copy(userId = "ffeeddccbbaa99887766554433221100", userName = "Alex", token = "token-alex"))
+            accounts.activate(me.id)
+        }
+        screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        screen.onNode(hasText("Einstellungen") and hasClickAction() and inMenu).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        waitText("Erscheinungsbild")
+        screen.waitUntil(5_000) { focusedLabel().contains("demo") }
+        key(Key.DirectionCenter)
+        settle(800)
+        val alex = hasText("Alex", substring = true) and hasClickAction()
+        screen.waitUntil(5_000) { screen.onAllNodes(alex).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(alex).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(400)
+        key(Key.DirectionCenter)
+        settle(800)
+        waitText("Profil entfernen")
+        screen.onNode(hasText("Profil entfernen") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+        settle(400)
+        key(Key.DirectionCenter)
+        settle(800)
+        screen.waitUntil(5_000) { panelFocus().contains("Abbrechen") }
+        dialogKey(Key.DirectionLeft)
+        assertTrue("Fokus auf Entfernen: ${panelFocus()}", panelFocus().contains("Entfernen"))
+        dialogKey(Key.DirectionCenter)
+        waitPumped { model().savedAccounts.value.size == 1 && screen.onAllNodes(alex).fetchSemanticsNodes().isEmpty() }
+        settle(900)
+        assertTrue("Fokus in der Seite: '${focusedLabel()}'", focusedLabel().isNotEmpty() && !focusInBar())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-konto-nach-dem-entfernen.png")
+    }
+
     /**
      * Buchstabenfilter auf dem Fernseher (Plan-Apple-B115 N1): das Menue "Filter" ist eine Glaskarte am Knopf (bis 1.2.77 eine Tafel); nach "A–Z"
      * wechseln die Zeilen, der Fokus geht auf die gewaehlte ("Alle"), nicht verloren; "Zurueck" der Fernbedienung fuehrt von dort ins Hauptmenue auf
@@ -871,7 +910,7 @@ class TvTest {
     @Test fun kopfzeilenWieAppleTv() {
         debug("/__debug/reset?seerr=1")
         signIn()
-        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         settle(800)
         if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
@@ -960,10 +999,7 @@ class TvTest {
         try {
             signIn()
             connectSeerr()
-            repeat(3) { key(Key.DirectionRight) }
-            assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
-            settle(600)
-            waitText("Meine Anfragen · Offen")
+            toRequests()
             val header = hasAnyAncestor(hasTestTag("tvPageHeader"))
             assertEquals("Zwei Knoepfe, die Probleme stehen im Menue der Ansicht", listOf("Ansicht", "Anzeige"),
                 screen.onAllNodes(hasClickAction() and header).fetchSemanticsNodes().sortedBy { it.positionInRoot.x }.map { label(it) })
@@ -1008,7 +1044,7 @@ class TvTest {
             toHeaderButton("Ansicht")
             openHeaderMenu()
             pickInMenu("Gemeldete Probleme")
-            waitPumped { screen.onAllNodes(hasText("Gemeldete Probleme") and !hasAnyAncestor(hasTestTag("tvPageHeader"))).fetchSemanticsNodes().isNotEmpty() && !focusIn("tvPageHeader") }
+            waitPumped { screen.onAllNodes(hasText("Gemeldete Probleme") and header).fetchSemanticsNodes().isNotEmpty() && !focusIn("tvPageHeader") }
             settle(800)
             screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
             settle(900)
@@ -1017,13 +1053,158 @@ class TvTest {
 
             // Recht entzogen: "Verwalten" schliesst, das Menue der Ansicht bleibt fuer die Probleme
             debug("/__debug/permissions?set=1048608") // anfragen und Probleme verwalten, nicht mehr alle Anfragen
-            runBlocking { model().seerr.check(quiet = true) }
+            checkSeerr(model(), quiet = true)
             waitText("Meine Anfragen · Abgeschlossen")
             toHeaderButton("Ansicht")
             openHeaderMenu()
             val left = menuRows()
             assertTrue("Ohne das Recht nur die Probleme: $left", left.size == 1 && left[0].startsWith("Gemeldete Probleme"))
             menuBack()
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /** Aus der Leiste nach rechts auf "Anfragen", bis die Seite mit den eigenen offenen Anfragen steht. */
+    private fun toRequests() {
+        repeat(3) { key(Key.DirectionRight) }
+        assertTrue("Fokus auf Anfragen: '${focusedLabel()}'", focusedLabel().startsWith("Anfragen"))
+        settle(600)
+        waitText("Meine Anfragen · Offen")
+    }
+
+    /** Verbindet Seerr, meldet `reports` und oeffnet "Gemeldete Probleme" aus der Kopfzeile von Anfragen. */
+    private fun openIssues(reports: List<String>) {
+        signIn()
+        connectSeerr()
+        reports.forEach { runBlocking { model().seerr.client.value!!.reportIssue("movie", 4242, 1, it, "-") } }
+        toRequests()
+        toHeaderButton("Ansicht")
+        openHeaderMenu()
+        pickInMenu("Gemeldete Probleme")
+        waitPumped { shownIssues(reports) == reports }
+        settle(800)
+    }
+    private fun shownIssues(reports: List<String>) = reports.filter { screen.onAllNodes(hasText(it) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    private val resolve = hasText("Als gelöst markieren") and hasClickAction()
+    /** Oeffnet die Meldung mit dem Fokus. */
+    private fun openIssue() {
+        key(Key.DirectionCenter)
+        waitPumped { screen.onAllNodes(resolve).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+    }
+    private fun resolveIssue() {
+        screen.onNode(resolve).performSemanticsAction(SemanticsActions.OnClick)
+        waitPumped { screen.onAllNodes(hasText("Wieder öffnen") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+    }
+    private fun goBack() {
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle(900)
+    }
+    private fun awaitFocus(whenever: String, on: String) = runCatching { screen.waitUntil(5_000) { settle(100); focusedLabel().contains(on) && !focusInBar() } }
+        .onFailure { throw AssertionError("$whenever der Fokus auf '$on': '${focusedLabel()}', in der Leiste: ${focusInBar()}", it) }
+
+    /**
+     * "Gemeldete Probleme": zurueck von einer Meldung liegt der Fokus wieder auf ihr (bis 1.2.127 auf der Wahl "Offen | Gelöst" darueber). Dort als
+     * geloest markiert faellt sie aus der Liste; den Fokus hat dann die an ihrem Platz.
+     */
+    @Test fun gemeldeteProblemeMerkenSichDieZeile() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=1049648") // anfragen, verwalten, 4K und Probleme verwalten
+        try {
+            val reports = listOf("Erste Meldung", "Zweite Meldung", "Dritte Meldung")
+            openIssues(reports)
+            screen.onNode(hasText(reports[1]) and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+            settle(400)
+            openIssue()
+            goBack()
+            awaitFocus("Zurueck", reports[1])
+            openIssue()
+            resolveIssue()
+            goBack()
+            awaitFocus("Zurueck", reports[2])
+            assertEquals("Die geloeste steht nicht mehr unter den offenen", listOf(reports[0], reports[2]), shownIssues(reports))
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /** War die geloeste die letzte offene, geht die Liste mit ihr: der Fokus liegt auf der Wahl darueber (bis 1.2.127 auf dem Reiter der Leiste). */
+    @Test fun letzteMeldungGeloest() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=1049648") // anfragen, verwalten, 4K und Probleme verwalten
+        try {
+            val report = "Einzige Meldung"
+            openIssues(listOf(report))
+            screen.onNode(hasText(report) and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+            settle(400)
+            openIssue()
+            resolveIssue()
+            goBack()
+            waitText("Keine offenen Meldungen")
+            awaitFocus("Ohne Meldung", "Offen")
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /**
+     * Rueckfrage "Als verfügbar markieren?" als Dialogkarte: ihre beiden Knoepfe teilen sich die Breite, und die Beschriftung zum Bestaetigen ist kurz genug
+     * dafuer (bis 1.2.127 "Als verfügbar m…"). Bestaetigt faellt die Anfrage aus "Offen". Bild tv-als-verfuegbar.
+     */
+    @Test fun alsVerfuegbarMarkieren() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/requests?count=1&open=1") // ein Film (TMDB 90001), von demo; das Testkonto darf Anfragen verwalten
+        debug("/__debug/request?id=1&status=2")
+        try {
+            signIn()
+            connectSeerr()
+            toRequests()
+            val request = hasText("Anfrage 90001", substring = true) and hasClickAction()
+            waitPumped { screen.onAllNodes(request).fetchSemanticsNodes().isNotEmpty() }
+            settle(600)
+            screen.onNode(request).performSemanticsAction(SemanticsActions.OnLongClick)
+            settle(800)
+            screen.waitUntil(5_000) { menuOpen() && panelFocus().isNotEmpty() }
+            pickInMenu("Als verfügbar markieren")
+            screen.waitUntil(10_000) { screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isNotEmpty() }
+            settle(900)
+            captureScreenRoboImage("build/outputs/roborazzi/tv-als-verfuegbar.png")
+            val cut = screen.onAllNodes(hasAnyAncestor(hasTestTag("tvDialog")) and
+                androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+                .map { n -> mutableListOf<androidx.compose.ui.text.TextLayoutResult>().also { n.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single() }
+                .filter { it.isLineEllipsized(it.lineCount - 1) }.map { it.layoutInput.text.text }
+            assertEquals("Alles auf der Karte ist ganz zu lesen", emptyList<String>(), cut)
+            assertTrue("Die Frage nennt die Handlung ganz: '${texts("tvDialog")}'", texts("tvDialog").contains("Als verfügbar markieren?"))
+            assertEquals("Fokus auf der Handlung", "Markieren", panelFocus())
+            dialogKey(Key.DirectionCenter)
+            waitPumped { screen.onAllNodes(request).fetchSemanticsNodes().isEmpty() }
+            assertTrue("Bei Seerr verfuegbar: ${log()}", log().contains("/media/90001/available"))
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /** Eine Aktion an einer Anfrage scheitert an der abgelaufenen Anmeldung: die Seite sagt es einmal, nicht dazu noch rot in der Kopfzeile. */
+    @Test fun abgelaufeneAnmeldungStehtEinmalDa() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/requests?count=1&open=1") // ein Film (TMDB 90001), von demo; das Testkonto darf Anfragen verwalten
+        try {
+            signIn()
+            connectSeerr()
+            toRequests()
+            val request = hasText("Anfrage 90001", substring = true) and hasClickAction()
+            waitPumped { screen.onAllNodes(request).fetchSemanticsNodes().isNotEmpty() }
+            settle(600)
+            screen.onNode(request).performSemanticsAction(SemanticsActions.OnLongClick)
+            settle(800)
+            screen.waitUntil(5_000) { menuOpen() && panelFocus().isNotEmpty() }
+            debug("/__debug/mode?set=expired")
+            pickInMenu("Genehmigen")
+            waitText("Melde dich in den Einstellungen neu bei Seerr an.")
+            settle(600)
+            assertEquals(1, screen.onAllNodes(hasText("Seerr-Anmeldung abgelaufen")).fetchSemanticsNodes().size)
         } finally {
             debug("/__debug/reset?seerr=1")
         }
@@ -1094,7 +1275,7 @@ class TvTest {
     @Test fun entdeckenAufDemFernseher() {
         debug("/__debug/reset?seerr=1")
         signIn()
-        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         settle(800)
         if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {
@@ -1144,7 +1325,7 @@ class TvTest {
 
     /** Seerr verbinden wie ein Nutzer mit dem Testkonto; die Frage nach den Mitteilungen des Systems beantwortet "Nicht jetzt". */
     private fun connectSeerr() {
-        runBlocking { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+        onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
         settle(800)
         if (screen.onAllNodes(hasText("Nicht jetzt") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()) {

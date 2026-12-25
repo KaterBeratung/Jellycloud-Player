@@ -70,6 +70,7 @@ class AppUpdater(
                 else -> State.UpToDate
             }
         } catch (e: CancellationException) {
+            _state.value = State.Idle
             throw e
         } catch (_: Exception) {
             State.Failed(t("Keine Verbindung zu GitHub.", "Can’t connect to GitHub."))
@@ -146,12 +147,21 @@ class AppUpdater(
         }
     }
 
+    /** Die Rueckfrage des Systems zur Installation, solange sie offen ist. */
+    private var confirm: Intent? = null
+
+    /** Zeigt die offene Rueckfrage (noch einmal): im Hintergrund laesst Android sie nicht erscheinen, dann kommt sie bei der Rueckkehr in die App. */
+    fun showConfirm() {
+        if (AppVisibility.visible.value) confirm?.let { runCatching { context.startActivity(it) } }
+    }
+
     /** Ergebnis des Installers (aus `UpdateResultReceiver`): Rueckfrage zeigen oder Fehler melden. */
-    internal fun onResult(status: Int, message: String?) {
+    internal fun onResult(status: Int, message: String?, confirm: Intent? = null) {
         val current = _state.value
         val release = (current as? State.Installing)?.release
+        this.confirm = confirm
         when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> Unit
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> showConfirm()
             PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
             PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = release?.let { State.Available(it) } ?: State.Idle
             else -> _state.value = State.Failed(message?.takeIf { it.isNotBlank() }?.let { t("Installation fehlgeschlagen: $it", "Installation failed: $it") }
@@ -169,11 +179,11 @@ class AppUpdater(
 class UpdateResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+        val confirm = if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) null else {
             @Suppress("DEPRECATION")
-            val confirm = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT))
-            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { runCatching { context.startActivity(it) } }
+            (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT))
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        AppUpdater.current?.onResult(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+        AppUpdater.current?.onResult(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), confirm)
     }
 }

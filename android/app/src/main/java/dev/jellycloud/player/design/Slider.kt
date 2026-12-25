@@ -18,6 +18,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -53,7 +60,7 @@ fun JcSlider(
                 change.value(s)
             }
         },
-        modifier = modifier.fillMaxWidth().semantics {
+        modifier = modifier.fillMaxWidth().then(if (LocalLayout.current.isTV) Modifier.leavesVertically() else Modifier).semantics {
             contentDescription = label
             stateDescription = valueText
         },
@@ -68,4 +75,22 @@ fun JcSlider(
             else SliderDefaults.Track(sliderState = state, enabled = enabled, colors = colors)
         },
     )
+}
+
+/**
+ * Fernbedienung: links und rechts stellen den Regler ein, hoch und runter verlassen ihn. Der Regler von Material nimmt alle vier Richtungen (auch ihr
+ * Loslassen); bis 1.2.127 blieb der Fokus darin gefangen, und nur "Zurueck" half.
+ */
+@Composable
+private fun Modifier.leavesVertically(): Modifier {
+    val focus = LocalFocusManager.current
+    return onPreviewKeyEvent { e ->
+        val way = when (e.key) {
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            else -> return@onPreviewKeyEvent false
+        }
+        if (e.type == KeyEventType.KeyDown) focus.moveFocus(way)
+        true
+    }
 }

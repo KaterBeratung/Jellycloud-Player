@@ -11,6 +11,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import kotlin.math.max
 
 // Masse je Geraet (Vorlage: Layout.swift der Apple-App). Handys folgen der Handy-Ansicht (Poster 118), Tablets und aufgeklappte Klapphandys
@@ -23,17 +29,17 @@ data class JcLayout(
     /** Fensterbreite in dp (bei geteiltem Bildschirm die Breite des Fensters). */
     val width: Dp,
     val height: Dp,
+    /** Querformat: so breit sind Kamera oder Navigationsleiste an der Seite (die breitere von beiden). Der Rand waechst darum, Bilder reichen darunter. */
+    val side: Dp = 0.dp,
 ) {
     // Fernseher: ein Bild in Full HD ist 960 x 540 dp gross (halb so viele Einheiten wie Punkte auf Apple TV); die Masse sind die von Apple TV
     // halbiert (Plakate 230 -> 115 dp, Raster ab 220 -> 110 dp, Abstand 28 -> 14 dp: 7 Spalten wie Apple TV, bis 1.2.68 waren es 6; Plan-Apple-B118
     // TV1 f). Nur der Rand bleibt mit 48 dp breiter als 80 / 2: er ist auch der Sicherheitsrand fuer Overscan, den Android-Fernseher verlangen
-    val pad: Dp get() = if (isTV) 48.dp else if (isTablet) 28.dp else 16.dp
+    val pad: Dp get() = side + if (isTV) 48.dp else if (isTablet) 28.dp else 16.dp
     val posterWidth: Dp get() = if (isTV) 115.dp else if (isTablet) 150.dp else 118.dp
     val landscapeWidth: Dp get() = posterWidth * 1.9f
     val gridMin: Dp get() = if (isTV) 110.dp else if (isTablet) 150.dp else 96.dp
     val readable: Dp get() = if (isTV) 620.dp else 760.dp
-    /** Spalte der Knopfreihe einer Detailseite auf Tablets und dem Fernseher; auf dem Handy die volle Breite. */
-    val actionColumn: Dp get() = if (isTablet || isTV) 560.dp else Dp.Infinity
     val gap: Dp get() = if (isTV) 14.dp else 12.dp
 
     data class Grid(val columns: Int, val cell: Dp)
@@ -59,12 +65,17 @@ fun rememberLayout(): JcLayout {
     val config = LocalConfiguration.current
     val context = LocalContext.current
     val tv = remember(context) { isTelevision(context) }
-    return remember(config.screenWidthDp, config.screenHeightDp, config.smallestScreenWidthDp, tv) {
+    // Ohne die Tastatur (`WindowInsets.safeDrawing` zaehlt sie mit): deren Bewegung baute sonst bei jedem Bild alles neu auf
+    val sides = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val direction = LocalLayoutDirection.current
+    val side = if (tv) 0.dp else with(LocalDensity.current) { max(sides.getLeft(this, direction), sides.getRight(this, direction)).toDp() }
+    return remember(config.screenWidthDp, config.screenHeightDp, config.smallestScreenWidthDp, tv, side) {
         JcLayout(
             isTablet = !tv && config.smallestScreenWidthDp >= 600,
             isTV = tv,
             width = config.screenWidthDp.dp,
             height = config.screenHeightDp.dp,
+            side = side,
         )
     }
 }

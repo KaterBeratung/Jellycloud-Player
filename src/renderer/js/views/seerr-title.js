@@ -12,7 +12,7 @@ import { findInLibrary, takeKnownTitle } from '../seerr-open.js';
 import { requestCard, showStatuses } from './request-card.js';
 import { chooseSeasons } from './season-chooser.js';
 import { castRow } from './cast-row.js';
-import { pageError } from '../trouble.js';
+import { pageError, seerrMessage } from '../trouble.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests; // was sich noch anfragen laesst, Kontingent (src/shared/seerr-requests.js)
@@ -298,7 +298,7 @@ export function seerrTitleView({ type, id }) {
       document.dispatchEvent(new CustomEvent('seerr-changed'));
     } catch (e) {
       title.onWatchlist = !next;
-      toast(t('seerr.error', { msg: e.message }), { type: 'error' });
+      toast(seerrMessage(e), { type: 'error' });
     } finally {
       watchBusy = false;
     }
@@ -462,7 +462,7 @@ export function seerrTitleView({ type, id }) {
       await afterRequest();
     } catch (e) {
       if (e.code === 'SEERR_AUTH') {
-        if (!(await seerrExpired(e))) error = t('seerr.error', { msg: e.message }); // sonst sagt es die Reihe (accountLine)
+        if (!(await seerrExpired(e))) error = seerrMessage(e); // sonst sagt es die Reihe (accountLine)
       } else {
         await afterRequest();
         if (e.status === 403) error = t(quotaGone() ? 'seerr.page.quotaGoneShort' : 'seerr.page.denied');
@@ -534,8 +534,9 @@ export function seerrTitleView({ type, id }) {
   async function refresh() {
     if (!details) return void load();
     if (busy || watchBusy || loading) return;
-    await loadDetails();
+    const failure = await loadDetails();
     if (destroyed || busy) return;
+    if (!failure) error = ''; // der Hinweis zur letzten Anfrage galt dem alten Stand
     loadQuota();
     paintHead();
     paintSections();
@@ -550,15 +551,19 @@ export function seerrTitleView({ type, id }) {
     connected = !!seerrUser();
     paintActions();
     if (!connected || before) return;
-    // Seerr antwortet wieder (angemeldet, erreichbar): nachholen, was ohne ihn fehlte
-    if (!details) load();
+    // Seerr antwortet wieder (angemeldet, erreichbar): nachholen, was ohne ihn fehlte. Ein neuer Aufbau fragt das Kontingent selbst; laeuft er schon, tat er es
+    // noch ohne Konto
+    if (!details && !loading) load();
     else if (!quota) loadQuota();
   };
   document.addEventListener('connection-state', onConnection);
 
   return {
     el,
-    activate: backdrop.activate,
+    activate() {
+      backdrop.activate();
+      paintMeta(); // wie auf der Detailseite: aenderten sich die Angaben, waehrend sie nicht im Bild war, entstand die Zeile ohne Mass
+    },
     deactivate: backdrop.deactivate,
     refreshContent: refresh,
     /** Bei Seerr hat sich etwas geaendert (eine Anfrage auf einer anderen Seite). */

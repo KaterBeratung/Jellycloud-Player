@@ -20,10 +20,10 @@
     en: {
       general: 'General', ratings: 'Ratings', production: 'Production',
       original: 'Original title', genre: 'Genre', released: 'Released', firstAired: 'First aired', lastAired: 'Last aired', nextEpisode: 'Next episode',
-      runtime: 'Runtime', runtimeEp: 'Runtime per episode', extent: 'Extent', certification: 'Rating',
+      runtime: 'Runtime', runtimeEp: 'Episode runtime', extent: 'Seasons & episodes', certification: 'Rating',
       status: 'Status', networks: 'Network', studios: 'Studio', countries: 'Country', language: 'Original language',
       vote: 'vote', votes: 'votes', episode: 'episode', episodes: 'episodes',
-      states: { 'Returning Series': 'Returning', Ended: 'Ended', CanceledMovie: 'Canceled', Canceled: 'Canceled', 'In Production': 'In production', 'Post Production': 'Post production', Planned: 'Planned', Pilot: 'Pilot' }
+      states: { 'Returning Series': 'Returning series', Ended: 'Ended', CanceledMovie: 'Canceled', Canceled: 'Canceled', 'In Production': 'In production', 'Post Production': 'Post production', Planned: 'Planned', Pilot: 'Pilot' }
     }
   };
   const langOf = (lang) => (String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de');

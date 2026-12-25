@@ -61,12 +61,15 @@ final class PlayerControls extends FrameLayout {
 
         void onNext();
 
-        /** Springt an die Stelle (ms) bzw. um delta (ms). */
+        /** Springt an die Stelle (ms) bzw. um delta (ms); `held`: Wiederholung einer gehaltenen Taste. */
         void onSeekTo(long positionMs);
 
-        void onSeekBy(long deltaMs);
+        void onSeekBy(long deltaMs, boolean held);
 
         void onTogglePlay();
+
+        /** OK bei ausgeblendeter Steuerung: drueckt "Intro ueberspringen", wenn der Knopf im Bild steht; sonst false. */
+        boolean onSkip();
 
         /** Die Steuerung erscheint oder verschwindet (Knopf "Intro ueberspringen", Meldung und Untertitel ruecken mit). */
         void onChromeChanged(boolean shown);
@@ -83,6 +86,9 @@ final class PlayerControls extends FrameLayout {
 
     private static final long HIDE_MS = 3500L;
     private static final long STEP_MS = 10_000L;
+    /** Kleinste Beruehrflaeche (dp) und Hoehe von Zurueck und Kapsel in der Leiste oben: beide gleich hoch. */
+    private static final int TOUCH_DP = 48;
+    private static final int BAR_DP = 52;
     /** So lange zaehlt weiteres Tippen auf derselben Seite nach einem Doppeltippen weiter. */
     private static final long STREAK_MS = 700L;
 
@@ -123,6 +129,8 @@ final class PlayerControls extends FrameLayout {
     private boolean active;
     private boolean shown;
     private boolean held; // Menue offen: nicht ausblenden
+    /** Ziel gesammelter Spruenge, bevor der Player springt (die Zeitleiste zeigt es schon); -1: keins. */
+    private long target = -1L;
     private long streakUntil;
     private int streakSide; // -1 links, 1 rechts
     private boolean streakTap;
@@ -153,18 +161,18 @@ final class PlayerControls extends FrameLayout {
 
         // Verlaeufe oben und unten, damit Schrift und Knoepfe auf hellem Bild lesbar bleiben (.top, .bar)
         topScrim = new View(c);
-        topScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xB8000000, 0x52000000, 0x00000000 }));
-        chrome.addView(topScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150), Gravity.TOP));
+        topScrim.setBackground(Glass.scrim(GradientDrawable.Orientation.TOP_BOTTOM, 0.72f));
+        chrome.addView(topScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170), Gravity.TOP));
         bottomScrim = new View(c);
-        bottomScrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[] { 0xD1000000, 0x5C000000, 0x00000000 }));
-        chrome.addView(bottomScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170), Gravity.BOTTOM));
+        bottomScrim.setBackground(Glass.scrim(GradientDrawable.Orientation.BOTTOM_TOP, 0.82f));
+        chrome.addView(bottomScrim, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190), Gravity.BOTTOM));
 
         // ---- oben ----
         top = new LinearLayout(c);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView back = roundGlass(R.drawable.jc_ic_back, texts.back, 44, 26, v -> host.onBack());
-        top.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ImageView back = roundGlass(R.drawable.jc_ic_back, texts.back, BAR_DP, 26, v -> host.onBack());
+        top.addView(back, new LinearLayout.LayoutParams(dp(BAR_DP), dp(BAR_DP)));
 
         LinearLayout info = new LinearLayout(c);
         info.setOrientation(LinearLayout.VERTICAL);
@@ -197,7 +205,7 @@ final class PlayerControls extends FrameLayout {
         cluster.setOrientation(LinearLayout.HORIZONTAL);
         cluster.setGravity(Gravity.CENTER_VERTICAL);
         cluster.setBackground(Glass.surface(999 * d, d));
-        cluster.setPadding(dp(4), dp(4), dp(4), dp(4));
+        cluster.setPadding(dp(4), dp((BAR_DP - TOUCH_DP) / 2f), dp(4), dp((BAR_DP - TOUCH_DP) / 2f));
         audioButton = clusterButton(R.drawable.jc_ic_audio, texts.audio, v -> host.onAudio());
         subtitleButton = clusterButton(R.drawable.jc_ic_subtitles, texts.subtitles, v -> host.onSubtitles());
         // Fassung und Teile nur, wenn es sie gibt (Reihenfolge wie bei Apple: Version vor "Qualitaet & Bildformat", Teile danach)
@@ -253,7 +261,7 @@ final class PlayerControls extends FrameLayout {
         nextChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         nextChip.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         nextChip.setGravity(Gravity.CENTER_VERTICAL);
-        nextChip.setMinHeight(dp(40));
+        nextChip.setMinHeight(dp(TOUCH_DP));
         nextChip.setPadding(dp(16), 0, dp(18), 0);
         nextChip.setCompoundDrawablePadding(dp(6));
         android.graphics.drawable.Drawable ni = c.getDrawable(R.drawable.jc_ic_next);
@@ -296,12 +304,35 @@ final class PlayerControls extends FrameLayout {
                 if (!cancelled) host.onSeekTo(positionMs);
                 poke();
             }
+
+            @Override
+            public void onStep(boolean forward, boolean held) {
+                host.onSeekBy(forward ? STEP_MS : -STEP_MS, held);
+                poke();
+            }
+
+            @Override
+            public void onToggle() {
+                host.onTogglePlay();
+                poke();
+            }
         });
         seekRow.addView(timeLeft, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        seekRow.addView(seekBar, new LinearLayout.LayoutParams(0, dp(TOUCH_DP), 1f));
         seekRow.addView(timeRight, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bottom.addView(seekRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         chrome.addView(bottom, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        // Der Knopf mit dem Fokus waechst (focusLift), der grosse wirft einen Schatten: ihre Zeilen schneiden das nicht an ihrem Rand ab
+        for (ViewGroup row : new ViewGroup[] { chrome, top, info, cluster, center, bottom }) {
+            row.setClipChildren(false);
+            row.setClipToPadding(false);
+        }
+        // "Naechste Folge" kommt erst mit dem Plan: der untere Teil waechst, und was darueber steht (Intro ueberspringen, Untertitel), rueckt mit
+        bottom.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (shown && b - t != ob - ot) handler.post(() -> {
+                if (shown) host.onChromeChanged(true);
+            });
+        });
 
         // Laden ohne Steuerung: weisser Ring mitten im Bild (mit Steuerung dreht er sich im Knopf)
         freeRing = new ProgressBar(c);
@@ -325,7 +356,7 @@ final class PlayerControls extends FrameLayout {
                 // Nach einem Doppeltippen zaehlt jedes weitere Tippen auf derselben Seite sofort weiter
                 int side = sideOf(e.getX());
                 streakTap = side != 0 && side == streakSide && android.os.SystemClock.uptimeMillis() < streakUntil;
-                if (streakTap) step(side);
+                if (streakTap) step(side, false);
                 return streakTap;
             }
 
@@ -346,7 +377,7 @@ final class PlayerControls extends FrameLayout {
                     toggle();
                     return true;
                 }
-                step(side);
+                step(side, false);
                 return true;
             }
         });
@@ -376,7 +407,7 @@ final class PlayerControls extends FrameLayout {
         ImageView b = new ImageView(getContext());
         b.setImageResource(icon);
         b.setContentDescription(label);
-        b.setPadding(dp(10), dp(10), dp(10), dp(10));
+        b.setPadding(dp(12), dp(12), dp(12), dp(12));
         GradientDrawable mask = new GradientDrawable();
         mask.setShape(GradientDrawable.OVAL);
         mask.setColor(Color.WHITE);
@@ -388,7 +419,7 @@ final class PlayerControls extends FrameLayout {
             poke();
         });
         focusLift(b);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(TOUCH_DP), dp(TOUCH_DP)));
         return b;
     }
 
@@ -408,7 +439,7 @@ final class PlayerControls extends FrameLayout {
         JumpTurn turn = new JumpTurn();
         Runnable undim = () -> arrow.setAlpha(1f);
         f.setOnClickListener(v -> {
-            host.onSeekBy(forward ? STEP_MS : -STEP_MS);
+            host.onSeekBy(forward ? STEP_MS : -STEP_MS, false);
             if (animationsOff()) {
                 arrow.removeCallbacks(undim);
                 arrow.setAlpha(JumpTurn.DIM_ALPHA);
@@ -423,7 +454,7 @@ final class PlayerControls extends FrameLayout {
         TextView n = new TextView(getContext());
         n.setText("10");
         n.setTextColor(Color.WHITE);
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9); // Teil des Zeichens: mit grosser Schrift laege die Zahl auf dem Pfeil
         n.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         n.setGravity(Gravity.CENTER);
         n.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -518,7 +549,8 @@ final class PlayerControls extends FrameLayout {
     private final Player.Listener playerListener = new Player.Listener() {
         @Override
         public void onEvents(Player p, Player.Events events) {
-            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) {
+            if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) {
                 updatePlayState();
                 if (shown) {
                     if (canAutoHide()) scheduleHide();
@@ -529,9 +561,16 @@ final class PlayerControls extends FrameLayout {
         }
     };
 
+    /** Steht der Film? Pause oder ein Anruf, der den Ton gerade hat (danach geht es von selbst weiter); Laden zaehlt nicht dazu: da will er spielen. */
+    static boolean paused(Player p) {
+        return !p.getPlayWhenReady() || p.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+    }
+
     private void updatePlayState() {
-        boolean playing = player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
-        boolean buffering = active && player != null && player.getPlayWhenReady() && player.getPlaybackState() == Player.STATE_BUFFERING;
+        int state = player == null ? Player.STATE_IDLE : player.getPlaybackState();
+        boolean playing = player != null && !paused(player) && state != Player.STATE_ENDED;
+        // Ohne Quelle (IDLE) steht der Player hier nur, wenn er nach einem Netzfehler gleich neu ansetzt: auch das ist Laden
+        boolean buffering = active && playing && (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE);
         playIcon.setImageResource(playing ? R.drawable.jc_ic_pause : R.drawable.jc_ic_play);
         playButton.setContentDescription(playing ? texts.pause : texts.play);
         playIcon.setVisibility(buffering ? INVISIBLE : VISIBLE);
@@ -544,10 +583,17 @@ final class PlayerControls extends FrameLayout {
         return dur == C.TIME_UNSET || dur <= 0 ? durationHint : dur;
     }
 
+    /** Ziel gesammelter Spruenge (PlayerActivity.seekBy): Zeit und Knopf stehen gleich dort; -1, sobald gesprungen ist. */
+    void setTarget(long positionMs) {
+        if (target == positionMs) return;
+        target = positionMs;
+        updateTimes();
+    }
+
     private void updateTimes() {
         if (player == null) return;
         long dur = duration();
-        long pos = Math.max(0, player.getCurrentPosition());
+        long pos = target >= 0 ? target : Math.max(0, player.getCurrentPosition());
         if (!seekBar.isScrubbing()) {
             seekBar.setTimes(pos, player.getBufferedPosition(), dur);
             showTimes(pos, dur);
@@ -605,6 +651,7 @@ final class PlayerControls extends FrameLayout {
         handler.post(tick);
         if (!shown) {
             shown = true;
+            boolean kept = chrome.hasFocus(); // vor dem Einblenden gefragt: danach hat ihn schon der erste Knopf ("Zurueck"), Android gibt ihn von selbst
             chrome.animate().cancel();
             chrome.setVisibility(VISIBLE);
             chrome.animate().alpha(1f).setDuration(220).setInterpolator(new DecelerateInterpolator()).start();
@@ -615,7 +662,7 @@ final class PlayerControls extends FrameLayout {
             updatePlayState();
             host.onChromeChanged(true);
             // Fernbedienung (kein Touch-Modus, z. B. Android TV): der Fokus steht gleich auf Abspielen/Pause, damit OK sofort wirkt
-            if (!isInTouchMode() && !chrome.hasFocus()) playButton.requestFocus();
+            if (!isInTouchMode() && !kept) playButton.requestFocus();
         }
         poke();
     }
@@ -651,6 +698,11 @@ final class PlayerControls extends FrameLayout {
         else show();
     }
 
+    /** Fernbedienung: der Fokus geht auf Abspielen/Pause (im Touch-Modus ohne Wirkung). */
+    void focusPlay() {
+        playButton.requestFocus();
+    }
+
     /** Eine Bedienung: die Frist bis zum Ausblenden beginnt neu. */
     void poke() {
         handler.removeCallbacks(hideLater);
@@ -663,7 +715,7 @@ final class PlayerControls extends FrameLayout {
     }
 
     private boolean canAutoHide() {
-        return shown && active && !held && !talkback && !seekBar.isScrubbing() && player != null && player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED;
+        return shown && active && !held && !talkback && !seekBar.isScrubbing() && player != null && !paused(player) && player.getPlaybackState() != Player.STATE_ENDED;
     }
 
     // ---------- Spulen per Doppeltippen ----------
@@ -675,13 +727,13 @@ final class PlayerControls extends FrameLayout {
         return x < w * 0.38f ? -1 : x > w * 0.62f ? 1 : 0;
     }
 
-    private void step(int side) {
+    private void step(int side, boolean held) {
         if (!active || player == null) return;
         long now = android.os.SystemClock.uptimeMillis();
         boolean continuing = side == streakSide && now < streakUntil;
         streakSide = side;
         streakUntil = now + STREAK_MS;
-        host.onSeekBy(side * STEP_MS);
+        host.onSeekBy(side * STEP_MS, held);
         SeekFeedback f = side < 0 ? rewindFeedback : forwardFeedback;
         (side < 0 ? forwardFeedback : rewindFeedback).clear();
         f.bump(continuing, texts);
@@ -797,38 +849,50 @@ final class PlayerControls extends FrameLayout {
         return super.performClick();
     }
 
+    /** Gehaltene Taste: jede vierte Wiederholung zaehlt als Sprung (alle 0,2 s 10 s weiter), sonst waere der Film in Sekunden durch. */
+    static boolean counts(KeyEvent e) {
+        return e.getRepeatCount() % 4 == 0;
+    }
+
     /** Tasten (Tastatur, Fernbedienung, Kopfhoerer): Medientasten immer; Leertaste/OK und Pfeile links/rechts, solange die Steuerung aus ist. */
     boolean handleKey(KeyEvent e) {
         if (!active || e.getAction() != KeyEvent.ACTION_DOWN) return false;
+        boolean first = e.getRepeatCount() == 0; // gehalten schaltet nichts hin und her
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_HEADSETHOOK:
             case KeyEvent.KEYCODE_MEDIA_PLAY:
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY && player != null && player.getPlayWhenReady()) return true;
-                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE && player != null && !player.getPlayWhenReady()) return true;
+                if (!first) return true;
+                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY && player != null && !paused(player)) return true;
+                if (e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE && player != null && paused(player)) return true;
                 host.onTogglePlay();
                 show();
                 return true;
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
-                host.onSeekBy(STEP_MS);
-                return true;
             case KeyEvent.KEYCODE_MEDIA_REWIND:
-                host.onSeekBy(-STEP_MS);
+                if (counts(e)) step(e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_REWIND ? -1 : 1, !first);
                 return true;
             case KeyEvent.KEYCODE_MEDIA_NEXT:
-                if (nextChip.getVisibility() == VISIBLE) host.onNext();
+                if (first && nextChip.getVisibility() == VISIBLE) host.onNext();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                if (first) host.onBack();
                 return true;
             case KeyEvent.KEYCODE_SPACE:
                 if (shown && findFocus() != null) return false;
-                host.onTogglePlay();
-                show();
+                if (first) {
+                    host.onTogglePlay();
+                    show();
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 if (shown) return false; // der fokussierte Knopf
-                show();
-                playButton.requestFocus();
+                if (first && !host.onSkip()) {
+                    show();
+                    playButton.requestFocus();
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_DPAD_RIGHT:
@@ -836,7 +900,7 @@ final class PlayerControls extends FrameLayout {
                     poke();
                     return false;
                 }
-                step(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                if (counts(e)) step(e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1, !first);
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
@@ -850,6 +914,26 @@ final class PlayerControls extends FrameLayout {
             default:
                 return false;
         }
+    }
+
+    /**
+     * Schmales Fenster (geteilter Bildschirm) mit allen Knoepfen: sie ruecken zusammen, sonst waere die Kapsel rechts abgeschnitten und vom Titel kaum etwas
+     * zu sehen. Ueberall sonst ist jeder so breit wie seine Beruehrflaeche.
+     */
+    @Override
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        int count = 0;
+        for (int i = 0; i < cluster.getChildCount(); i++) if (cluster.getChildAt(i).getVisibility() != GONE) count++;
+        int free = MeasureSpec.getSize(widthSpec) - top.getPaddingLeft() - top.getPaddingRight() - dp(BAR_DP + 14 + 72 + 12 + 8);
+        int width = Math.max(dp(34), Math.min(dp(TOUCH_DP), free / Math.max(1, count)));
+        int side = (width - dp(24)) / 2; // das Zeichen selbst bleibt 24 gross
+        for (int i = 0; i < cluster.getChildCount(); i++) {
+            View b = cluster.getChildAt(i);
+            if (b.getLayoutParams().width == width) continue;
+            b.getLayoutParams().width = width;
+            b.setPadding(side, dp(12), side, dp(12));
+        }
+        super.onMeasure(widthSpec, heightSpec);
     }
 
     /** Abstaende fuer Kerbe und Systemleisten. */
@@ -920,7 +1004,7 @@ final class PlayerControls extends FrameLayout {
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             label.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
             label.setFontFeatureSettings("tnum");
-            addView(label);
+            addView(label, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)); // ohne Angabe so breit wie der Kreis: die Zahl stand links
         }
 
         void bump(boolean continuing, PlayerTexts texts) {

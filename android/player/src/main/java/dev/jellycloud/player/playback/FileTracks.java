@@ -1,5 +1,7 @@
 package dev.jellycloud.player.playback;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -9,14 +11,33 @@ import org.json.JSONObject;
  * die Nummern der Ton- und Untertitelspuren in der Datei ({ "audio": [1, 2], "subtitles": [3, 4] }); Untertitel aus Dateien neben dem Video
  * tragen ihre Nummer in der Kennung ihrer Spur (externalId). Sieht Media3 je Art nicht genauso viele Spuren wie der Server (eine Spur, die nur einer
  * von beiden kennt), gilt keine Zuordnung: UNKNOWN, die Spuren des Plans bleiben dann, was sie sind.
+ * Dazu die Namen aller Spuren ("names": [{ index, label, detail }]), wie sie auch auf der Detailseite stehen.
  */
 final class FileTracks {
     /** Keine sichere Zuordnung. */
     static final int UNKNOWN = Integer.MIN_VALUE;
     private static final String EXTERNAL = "jellyfin-stream:";
 
+    /** Zeile einer Spur im Menue: die Sprache (sonst ihr Titel), darunter Format und Besonderheiten. */
+    static final class Name {
+        final String label;
+        final String detail;
+
+        Name(String label, String detail) {
+            this.label = label;
+            this.detail = detail;
+        }
+
+        /** Eine Spur aus der Liste der Huelle; null ohne Namen. */
+        static Name of(JSONObject o) {
+            String label = o == null ? "" : o.optString("label", "");
+            return label.isEmpty() ? null : new Name(label, o.optString("detail", ""));
+        }
+    }
+
     private final int[] audio;
     private final int[] subtitles;
+    private final Map<Integer, Name> names = new HashMap<>();
 
     /** Nummern der Ton- und der Untertitelspuren in der Datei, je in ihrer Reihenfolge. */
     FileTracks(int[] audio, int[] subtitles) {
@@ -29,10 +50,22 @@ final class FileTracks {
         if (json == null || json.isEmpty() || "null".equals(json)) return null;
         try {
             JSONObject o = new JSONObject(json);
-            return new FileTracks(numbers(o.optJSONArray("audio")), numbers(o.optJSONArray("subtitles")));
+            FileTracks t = new FileTracks(numbers(o.optJSONArray("audio")), numbers(o.optJSONArray("subtitles")));
+            JSONArray list = o.optJSONArray("names");
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject one = list.optJSONObject(i);
+                Name name = Name.of(one);
+                if (name != null) t.names.put(one.optInt("index", UNKNOWN), name);
+            }
+            return t;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Name der Spur mit dieser Nummer bei Jellyfin; null, wenn die Huelle keinen nennt. */
+    Name name(int streamIndex) {
+        return names.get(streamIndex);
     }
 
     private static int[] numbers(JSONArray a) {

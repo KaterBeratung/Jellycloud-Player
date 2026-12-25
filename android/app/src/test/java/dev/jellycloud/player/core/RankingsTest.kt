@@ -1,7 +1,9 @@
 package dev.jellycloud.player.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 
 /** Faelle aus test/rankings.test.js der Windows-App (RankingRulesTests und NumeralAuraTests der Apple-App). */
 class RankingsTest {
@@ -50,7 +53,7 @@ class RankingsTest {
         assertEquals(base, Rankings.cacheKey("https://a", "u1", "https://seerr-a", "week"))
         assertEquals("Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr", Rankings.caption("week"))
         assertEquals("Im Trend heute · aus deiner Mediathek · Quelle Seerr", Rankings.caption("day"))
-        assertEquals("Trending this week · from your library · source Seerr", Rankings.caption("week", "en"))
+        assertEquals("Trending this week · from your library · via Seerr", Rankings.caption("week", "en"))
     }
 
     @Test fun reihenDerStartseite() {
@@ -214,7 +217,7 @@ class RankingsTest {
         assertEquals("Titel $M2", kept.movies.first().name)
         assertEquals("week", kept.window)
         assertEquals(1_000_000L, kept.loadedAt)
-        assertEquals(true, again.honorsSeen)
+        assertTrue(kept.honors)
         assertEquals("keine Anfrage", pages to itemCalls, f.pages.size to f.itemCalls)
         assertNull("ohne Schluessel (kein Seerr) nichts", again.remembered(null))
         assertNull("ohne Ablage nichts", Rankings.Store().remembered(KEY))
@@ -310,6 +313,28 @@ class RankingsTest {
         store.forget()
         assertTrue(running.await().exceptionOrNull() is Rankings.Store.Stale)
         assertNull(slot.text)
+        assertNull(store.current)
+    }
+
+    /** Geht der Aufrufer, waehrend die Ablage fuer ein anderes Profil gelesen wird, steht dort nie die Liste des vorigen (bis 1.2.127 blieb sie stehen). */
+    @Test fun abgebrochenerWechselBehaeltNichtsVomVorigen() = runBlocking {
+        val reading = CompletableDeferred<Unit>()
+        val go = CountDownLatch(1)
+        var slow = false
+        val store = Rankings.Store(object : Rankings.Slot {
+            override fun read(): String? { if (slow) { reading.complete(Unit); go.await() }; return null }
+            override fun write(text: String) {}
+            override fun remove() {}
+        })
+        val f = Fake(movies = mapOf(1 to M1), trendMovies = listOf(1))
+        assertEquals(1, store.get(KEY, full = { f.load() }, items = { f.items(it) })!!.movies.size)
+        slow = true
+        val job = launch { store.remembered(OTHER) }
+        reading.await()
+        job.cancel()
+        go.countDown()
+        job.join()
+        assertNull(store.remembered(OTHER))
         assertNull(store.current)
     }
 

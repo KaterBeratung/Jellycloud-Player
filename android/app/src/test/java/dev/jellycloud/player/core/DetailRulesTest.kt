@@ -40,8 +40,13 @@ class DetailRulesTest {
         val fail: suspend () -> List<BaseItem> = { throw IllegalStateException("kein Netz") }
         val x = BaseItem(id = "x")
         assertEquals(SeasonChoice.Target(x, false), SeasonChoice.seriesTarget(fail, { listOf(season(1, "one")) }, { listOf(x) }))
-        assertEquals(SeasonChoice.Target(null, false), SeasonChoice.seriesTarget({ emptyList() }, fail, { listOf(x) }))
-        assertEquals(SeasonChoice.Target(null, false), SeasonChoice.seriesTarget({ emptyList() }, { listOf(season(1, "one")) }, { throw IllegalStateException() }))
+        // Nichts abzuspielen: ohne Fehler "keine Folgen", mit einem der Fehler selbst
+        assertEquals(SeasonChoice.Target(null, false), SeasonChoice.seriesTarget({ emptyList() }, { emptyList() }, { listOf(x) }))
+        suspend fun reason(next: suspend () -> List<BaseItem>, seasons: suspend () -> List<BaseItem>, episodes: suspend (String) -> List<BaseItem>) =
+            runCatching { SeasonChoice.seriesTarget(next, seasons, episodes) }.exceptionOrNull()?.message
+        assertEquals("kein Netz", reason({ emptyList() }, fail, { listOf(x) }))
+        assertEquals("Zeit um", reason({ emptyList() }, { listOf(season(1, "one")) }, { throw IllegalStateException("Zeit um") }))
+        assertEquals("der erste Fehler zaehlt", "kein Netz", reason(fail, { emptyList() }, { listOf(x) }))
         // ohne naechste Folge: die erste Folge der ersten richtigen Staffel, nicht der Extras
         var asked: String? = null
         val r2 = SeasonChoice.seriesTarget({ emptyList() }, { listOf(season(0, "extras"), season(1, "one")) }, { id -> asked = id; listOf(BaseItem(id = "folge-$id")) })

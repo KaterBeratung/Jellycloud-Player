@@ -200,7 +200,7 @@ function seerrFetch(state = { expired: false }) {
       r.headers = { get: (k) => (k.toLowerCase() === 'set-cookie' ? `connect.sid=SID-${b.username}; Path=/; HttpOnly` : k.toLowerCase() === 'content-type' ? 'application/json' : null) };
       return r;
     }
-    if (state.expired) return json(401, { message: 'no' });
+    if (state.expired) return json(403, { message: 'no' });
     const who = /connect\.sid=SID-(\w+)/.exec(init.headers?.Cookie ?? '')?.[1];
     if (u.pathname === '/api/v1/auth/me') return who ? json(200, { id: 7, displayName: `Seerr-${who}`, jellyfinUserId: state.identity?.[who] ?? `jf-${who}`, permissions: 32 }) : json(403, {});
     if (u.pathname === '/api/v1/auth/logout') return json(200, { status: 'ok' });
@@ -210,7 +210,7 @@ function seerrFetch(state = { expired: false }) {
   return { fetch, log, jf };
 }
 
-test('Seerr je Profil: nur mit dem Jellyfin-Konto, ohne Profil keine Verbindung, Profilwechsel nimmt das eigene Seerr; ein 401 wird SEERR_AUTH', async () => {
+test('Seerr je Profil: nur mit dem Jellyfin-Konto, ohne Profil keine Verbindung, Profilwechsel nimmt das eigene Seerr; eine abgelaufene Sitzung wird SEERR_AUTH', async () => {
   const state = { expired: false };
   const net = seerrFetch(state);
   const mem = memoryConfig();
@@ -344,6 +344,17 @@ test('Profilgrenze: ein fuenftes Profil wird nach der Anmeldung abgelehnt (PROFI
   await backend.login({ url: 'http://jf.test:8096', username: 'a', password: 'geheim' });
   assert.equal(backend.client.userId, 'u-a', 'ein gemerktes Profil meldet sich neu an');
 });
+
+test('Profilgrenze und abgelaufenes aktives Profil: auch ueber Quick Connect tritt das angemeldete Konto an seine Stelle', async () => {
+  let answer = null;
+  const { backend, mem } = make({ me: () => answer });
+  for (const u of ['a', 'b', 'c', 'd']) await backend.login({ url: 'http://jf.test:8096', username: u, password: 'geheim' });
+  answer = json(401, {});
+  const done = await backend.quickConnectPoll(await backend.quickConnectStart('http://jf.test:8096'));
+  assert.deepEqual(done.state.servers.map((s) => s.userName), ['a', 'b', 'c', 'Handy']);
+  assert.equal(mem.config.getServer().userName, 'Handy');
+});
+
 test('ConfigCore: defekte Konfiguration wird gesichert statt stumm ueberschrieben, BOM stoert nicht, Neues ergaenzt sich', () => {
   const m = memoryConfig('{kaputt');
   assert.equal(m.store.corrupt, '{kaputt', 'die alte Datei ist gesichert');

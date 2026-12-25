@@ -2,13 +2,13 @@
 // Zeilen der gewaehlten Art (Verlauf: 14 vorgegebene und zwei eigene Farben; Einzelfarbe: sechs feste und eine eigene); dann die Bereiche
 // (je Bereich "Allgemein", "Eigene" oder "Aus", bei "Eigene" dieselben Zeilen fuer den Bereich und "Bereich zuruecksetzen"); zuletzt
 // "Ambient Glow zuruecksetzen" mit Rueckfrage. Gelesen und geaendert wird nur ueber src/shared/glow.js (resolve, set.*).
-import { h, icon } from '../dom.js';
+import { h } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
 import { confirmDialog, segmented, slider, toggle } from '../ui.js';
 import { fmtPercent } from '../utils.js';
 import { paintPreview, refreshGlow } from '../glow.js';
-import { foot, group, groupWithFoot, setting } from './settings-parts.js';
+import { foot, group, groupWithFoot, resetButton, setting } from './settings-parts.js';
 
 const Glow = window.JCGlow;
 const css = (rgb) => `rgb(${rgb.join(' ')})`;
@@ -107,8 +107,6 @@ export function glowSection({ save }) {
     });
     return [...two, ...one];
   }
-
-  const resetButton = (onclick) => h('button', { class: 'btn glass sm', type: 'button', onclick }, icon('refresh', 15), h('span', null, t('set.reset')));
 
   /** Zeile eines Bereichs und darunter, bei "Eigene", seine eigene Einstellung (gebaut, sobald sie das erste Mal gebraucht wird). */
   function areaRows(scope) {

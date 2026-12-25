@@ -43,16 +43,18 @@ class TvMenuRuleTest {
         assertEquals("Unterkante 22 ueber dem Knopf", 800f - 22f - 400f, p.y, 0.01f)
     }
 
-    @Test fun passtNirgendsGanzDieGroessereSeite() {
+    @Test fun passtNirgendsGanzRuecktUeberDenKnopf() {
+        assertEquals("bis an den Rand oben und unten", 960f, TvMenuRule.room(h, margin), 0.01f)
+        // Unten sind 638 frei: genau so hoch steht sie noch ganz darunter, hoeher rueckt sie hinauf, bis alle Zeilen im Bild sind
         val anchor = TvMenuRule.Bounds(200f, 300f, 500f, 360f)
-        assertEquals("Platz unten 1080 - 60 - 360 - 22", 638f, TvMenuRule.room(anchor, h, gap, margin), 0.01f)
-        val p = place(anchor, 638f)
+        assertEquals(382f, place(anchor, 638f).y, 0.01f)
+        val p = place(anchor, 700f)
         assertTrue(p.below)
-        assertEquals(382f, p.y, 0.01f)
-        // Weiter unten ist oben mehr Platz: die Karte steht darueber, nie ueber dem oberen Rand
+        assertEquals(h - margin - 700f, p.y, 0.01f)
+        // Weiter unten ist oben mehr Platz: sie beginnt am oberen Rand und reicht ueber den Knopf
         val low = TvMenuRule.Bounds(200f, 700f, 500f, 760f)
-        assertEquals(618f, TvMenuRule.room(low, h, gap, margin), 0.01f)
-        val q = place(low, 618f)
+        assertEquals(margin, place(low, 618f).y, 0.01f)
+        val q = place(low, 700f)
         assertFalse(q.below)
         assertEquals(margin, q.y, 0.01f)
     }

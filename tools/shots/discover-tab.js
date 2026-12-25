@@ -92,10 +92,12 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' })`);
   await relogin();
   await go('#/home', `!!document.querySelector('.home')`);
+  // Ihre Reihen von Seerr fragen dieselben Listen ab: erst danach zaehlt das Protokoll
+  const homeLists = ['/discover/movies', '/discover/tv', '/discover/movies/upcoming', '/discover/tv/upcoming'];
+  for (let i = 0; i < 90 && !homeLists.every((p) => SEERR.discoverLog?.some((l) => l.path === p)); i++) await ctx.wait(100);
   await go('#/movies', `document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
   check('Der Reiter oeffnet mit der Bibliothek, nicht mit "Entdecken"', !(await ctx.run(`!!document.querySelector('.discover-embedded')`)) && (await ctx.run(`document.querySelector('.library .lib-title h1').textContent`)) === 'Filme');
   SEERR.discoverLog = [];
-  SEERR.discoverLog = []; // die Reihen der Startseite fragen dieselben Listen ab
   await openSwitch();
   await pick('Entdecken');
   await waitFor(`document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)').length >= 8`, 9000);

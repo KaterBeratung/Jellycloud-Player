@@ -139,6 +139,11 @@ module.exports = async (ctx) => {
   state.adminData.tasks.find((x) => /Cache/.test(x.Name)).State = 'Running';
   state.adminData.tasks.find((x) => /Cache/.test(x.Name)).CurrentProgressPercentage = 77;
   check('Aufgaben aktualisieren sich von selbst (Fortschritt einer neu gestarteten Aufgabe nach wenigen Sekunden)', await waitFor(`/Läuft \\(77 %\\)/.test(document.querySelector('.admin')?.innerText ?? '')`, 9000));
+  await go('#/admin/sessions');
+  state.delays.tasks = 5600;
+  await go('#/admin/tasks');
+  check('Antwortet der Server langsamer, als die Ansicht von selbst nachfragt: die Aufgaben kommen trotzdem', await waitFor(`document.querySelectorAll('.admin-task').length === 4`, 9000));
+  state.delays.tasks = 0;
 
   // ---------- 4. Aktivitaet ----------
   await go('#/admin/sessions');
@@ -270,6 +275,18 @@ module.exports = async (ctx) => {
   await openManage();
   await clickMenu('/Metadaten bearbeiten/');
   await waitFor(`!!document.querySelector('.mdl .field')`, 3000);
+  // Ein ungueltiges Jahr in einem niedrigen Fenster: die Felder fuellen es, die Meldung steht erst darunter
+  const roomy = ctx.win.getContentSize();
+  ctx.win.setContentSize(1000, 640);
+  await ctx.wait(500);
+  await ctx.run(`(() => { document.querySelector('.mdl-body').scrollTop = 0; document.querySelector('.mdl input[type=number]').value = '99'; })()`);
+  await clickDialog('/Speichern/');
+  await waitFor(`!!document.querySelector('.mdl-error:not([hidden])')`, 3000);
+  const refused = await ctx.run(`(() => { const b = document.querySelector('.mdl-body'), m = document.querySelector('.mdl-error'), box = b.getBoundingClientRect(), r = m.getBoundingClientRect(); return { text: m.textContent, scrolls: b.scrollHeight - b.clientHeight, seen: r.top >= box.top && r.bottom <= box.bottom + 1 }; })()`);
+  check('Ungueltiges Jahr: das Fenster bleibt offen, und die Meldung ist auch in einem niedrigen Fenster zu sehen', refused.text === 'Das Jahr ist ungültig' && refused.scrolls > 40 && refused.seen, JSON.stringify(refused));
+  await ctx.capture(path.join(out, 'A-07b-jahr-ungueltig.png'));
+  ctx.win.setContentSize(...roomy);
+  await ctx.wait(500);
   await ctx.run(`(() => { const f = [...document.querySelectorAll('.mdl .field')]; f[0].value = 'Papiermonde'; f[3].value = 'Ein Slogan'; const y = document.querySelector('.mdl input[type=number]'); y.value = '2020'; const g = f.find((x) => x.value === 'Romance, Drama'); g.value = 'Drama, Romanze, Drama'; })()`);
   await clickDialog('/Speichern/');
   await ctx.wait(1200);

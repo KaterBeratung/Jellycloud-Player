@@ -1,6 +1,7 @@
 // Folgen und Staffeln im Player (JC_DEV=1, JC_FAKE_MPV=1): Knopf "Folgen" nur bei Serien, Liste mit Staffel-Reitern, laufende Folge hervorgehoben,
 // Klick auf eine Folge wechselt im laufenden Player (mit Berichten an den Server), Spoiler-Schutz, Tastatur (E, Escape), Mausrad scrollt die Liste statt die Lautstaerke zu aendern.
 // Viele Staffeln (seit 1.2.110): Pfeile an den Reitern (echte Mausereignisse), der gewaehlte Reiter steht beim Oeffnen und nach der Wahl ganz im Bild.
+// Kurze Stoerungen des Servers: die Folgen beim Start und der Wechsel zu einer anderen Folge gelingen mit einem weiteren Versuch.
 const path = require('node:path');
 const { server, items, children, add, state } = require('../mock-server');
 
@@ -60,8 +61,11 @@ module.exports = async (ctx) => {
   check('Film: kein Knopf "Folgen"', (await q(BTN, 'true')) === true && !(await btnShown()));
   await stop();
 
-  // ---------- Serie: Knopf, Liste, Reiter ----------
+  // ---------- Serie: Knopf, Liste, Reiter; Folgen und Segmente kommen erst mit dem zweiten Versuch (kurze Stoerung beim Start) ----------
+  for (const kind of ['episodes', 'segments']) state.faults[kind] = { how: '503', left: 1 };
   check('Serie startet (Harbor Lights, S1E1)', await play(ep11, 100));
+  check('Folgen nicht erreichbar: der Knopf "Folgen" wartet, statt zu fehlen', !state.faults.episodes && (await q(BTN, '!e.hidden && e.disabled')) === true, player.state.episodes ? `${player.state.episodes.length} Folgen` : 'laedt noch');
+  check('...der Player fragt noch einmal: der Knopf geht, Intro und Abspann sind bekannt', await waitFor(async () => (await q(BTN, '!e.hidden && !e.disabled')) === true && player.cur?.segments.length > 0), `${player.state.episodes?.length} Folgen, ${player.cur?.segments.length} Abschnitte`);
   check('Der Knopf "Folgen" ist da', await waitFor(btnShown));
   check('Der Zustand enthaelt alle Folgen der Serie', player.state.episodes?.length === eps.length && player.state.episodes[0]?.id === ep11.Id, `${player.state.episodes?.length} von ${eps.length}`);
   await ev(`document.querySelector('${BTN}').click()`);
@@ -99,11 +103,17 @@ module.exports = async (ctx) => {
   check('Passen die Staffeln in das Fenster, laeuft kein Rand aus', JSON.stringify(await ev(`(() => { const s = getComputedStyle(document.querySelector('.eps-tabs')); return [s.getPropertyValue('--more-left').trim(), s.getPropertyValue('--more-right').trim()]; })()`)) === JSON.stringify(['0px', '0px']));
   check('Passen die Staffeln in das Fenster, gibt es keinen Pfeil', fits.more <= 1 && fits.arrows.length === 2 && fits.arrows.every(Boolean) && /^(Zurück blättern\|Weiter blättern|Scroll back\|Scroll forward)$/.test(fits.names), JSON.stringify(fits));
 
-  // Folge 3 der Staffel 2 anklicken: der Player wechselt
+  // Folge 3 der Staffel 2 anklicken: der Player wechselt, auch wenn der Server gerade kurz nicht antwortet; die Pause gilt nur der alten Folge
+  const failedPlans = () => state.log.filter((l) => /^fault .*\/PlaybackInfo/.test(l.at)).length;
+  await ev(`window.player.send({ type: 'pause', value: true })`);
+  await waitFor(() => player.state.paused, 2000);
+  state.faults.plan = { how: '503', left: 1 };
   state.log.length = 0;
   await ev(`document.querySelectorAll('.ep-row')[2].click()`);
   check('Klick auf eine Folge schliesst die Liste', await waitFor(async () => (await q('.pop.eps', 'true')) === null, 1500));
   check('...und der Player wechselt zu dieser Folge (S2E3)', await waitFor(() => player.cur?.item?.Id === ep23.Id && player.state.phase === 'playing', 9000), `aktuell ${player.cur?.item?.Name}`);
+  check('...mit dem zweiten Versuch (beim ersten antwortete der Server nicht)', failedPlans() === 1, `${failedPlans()} gescheitert`);
+  check('...und sie spielt, obwohl die vorige angehalten war', await waitFor(() => !player.state.paused && player.state.position > 0.5, 4000), `${player.state.paused ? 'angehalten' : 'laeuft'} bei ${player.state.position?.toFixed(1)} s`);
   await waitFor(() => state.log.some((l) => l.at === '/Sessions/Playing' && l.ItemId === ep23.Id), 4000);
   const names = state.log.map((l) => `${l.at.replace('/Sessions/', '')}${l.ItemId === ep11.Id ? '(1)' : l.ItemId === ep23.Id ? '(S2E3)' : ''}`);
   check('Server-Log: S1E1 gestoppt, S2E3 gestartet', names.includes('Playing/Stopped(1)') && names.includes('Playing(S2E3)'), names.join(' > '));
@@ -124,7 +134,17 @@ module.exports = async (ctx) => {
   await ev(`document.querySelector('.ep-row.cur').click()`);
   await ctx.wait(600);
   check('Klick auf die laufende Folge schliesst nur die Liste (kein Neustart)', (await q('.pop.eps', 'true')) === null && player.cur?.item?.Id === idBefore && player.state.phase === 'playing');
-  await stop();
+
+  // Andere Folge, der Server bleibt weg: der Player versucht es weiter und laesst sich dabei jederzeit schliessen
+  state.faults.plan = { how: '503', left: null };
+  state.log.length = 0;
+  await ev(`window.player.send({ type: 'play-episode', id: '${ep11.Id}' })`);
+  check('Server weg beim Wechsel: der Player versucht es noch einmal, statt gleich aufzugeben', (await waitFor(() => failedPlans() === 2, 4000)) && player.state.phase === 'loading', `${failedPlans()} Versuche, ${player.state.phase}`);
+  await ev(`window.player.send({ type: 'close' })`);
+  check('...und schliesst sofort', await waitFor(() => !player.mpv && !player.overlay, 1500));
+  await ctx.wait(3500); // laenger als bis zum naechsten Versuch
+  check('...danach fragt er nicht mehr', failedPlans() === 2, `${failedPlans()} Versuche`);
+  delete state.faults.plan;
 
   // ---------- Spoiler-Schutz: Bilder ungesehener Folgen verwischt, die laufende nicht ----------
   ctx.config.updateSettings({ general: { spoilerProtection: true } });

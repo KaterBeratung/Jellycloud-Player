@@ -26,7 +26,7 @@ test('Die Untertitelsprache aendert die Wahl genau in den Modi, in denen die Ein
     for (const language of LANGUAGES) for (const ui of ['de', 'en']) results.add(pick(film(), mode, language, ui));
     assert.equal(results.size > 1, Media.subtitleModeNeedsLanguage(mode), `Modus ${mode}: ${[...results].sort()}`);
   }
-  assert.equal(Media.subtitleModeNeedsLanguage(undefined), false, 'ohne Angabe: wie auf dem Server');
+  assert.equal(Media.subtitleModeNeedsLanguage(undefined), false, 'ohne Angabe: Vorgabe des Servers');
   assert.equal(Media.subtitleModeNeedsLanguage('unbekannt'), false);
 });
 
@@ -36,7 +36,7 @@ test('Alle Modi x Untertitelsprache x Sprache der Oberflaeche: die gewaehlte Spu
     if (mode === 'forced') return lang === 'de' ? 4 : lang === 'en' ? 6 : -1;
     if (mode === 'always') return lang === 'de' ? 3 : lang === 'en' ? 5 : -1;
     if (mode === 'smart') return lang === 'en' ? 6 : lang === 'de' ? 3 : -1; // der Ton ist Englisch: bei Englisch nur erzwungene
-    return 5; // wie auf dem Server
+    return 5; // Vorgabe des Servers
   };
   for (const mode of MODES) {
     for (const language of LANGUAGES) {
@@ -50,7 +50,7 @@ test('Alle Modi x Untertitelsprache x Sprache der Oberflaeche: die gewaehlte Spu
   assert.equal(pick(source([audio(1, 'eng'), subtitle(2, 'ger')]), 'server', 'de', 'de'), -1, 'ohne Vorschlag des Servers keine');
 });
 
-test('Wie auf dem Server: die Spur, die Jellyfin fuer das Konto vorschlaegt, gleich welche Sprache die App eingestellt hat', () => {
+test('Vorgabe des Servers: die Spur, die Jellyfin fuer das Konto vorschlaegt, gleich welche Sprache die App eingestellt hat', () => {
   for (const language of LANGUAGES) for (const ui of ['de', 'en']) assert.equal(pick(mixed(7), 'server', language, ui), 7, `${language}/${ui}`);
   assert.equal(pick(mixed(4), 'server', 'en'), 4, 'auch eine erzwungene, wenn Jellyfin sie nennt');
   assert.equal(pick(mixed(null), 'server', 'de'), -1);
@@ -82,5 +82,5 @@ test('Hinweise der Einstellungen: einer je Modus in beiden Sprachen, der Grund f
       assert.equal(has(block, `set.subLangUnused.${mode}`), !Media.subtitleModeNeedsLanguage(mode), `Grund ${mode} (${name})`);
     }
   }
-  assert.match(de, /'set\.subLangUnused\.server':\s*'[^']*Jellyfin[^']*Konto[^']*Einstellungen › Untertitel/, 'sagt, wo man die Sprache dann einstellt');
+  assert.match(de, /'set\.subLangUnused\.server':\s*'[^']*Jellyfin[^']*Konto[^']*Einstellungen\\u00A0› Untertitel/, 'sagt, wo man die Sprache dann einstellt');
 });

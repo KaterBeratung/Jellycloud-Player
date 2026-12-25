@@ -125,7 +125,7 @@ class HomeBannerRulesTest {
     @Test fun angabenAufDemFernseher() {
         val film = BaseItem(id = "m", name = "Film", type = "Movie", productionYear = 2024, genres = listOf("Animation", "", "Abenteuer", "Familie"),
             communityRating = 8.1, officialRating = "FSK 6")
-        assertEquals(listOf(Format.kindName("Movie"), "2024", "Animation", "Abenteuer", Format.rating(8.1)).joinToString(" · "), kindLine(film))
+        assertEquals(listOf(Format.kindName("Movie"), "2024", "Animation", "Abenteuer").joinToString(" · "), kindLine(film))
         assertEquals("FSK 6", ratingBadge(film))
         // Ohne Freigabe keine Marke, ohne Angaben nur die Art
         val bare = BaseItem(id = "s", name = "Serie", type = "Series", officialRating = " ")

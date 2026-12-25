@@ -99,6 +99,23 @@ test('mpv-Controller: ein langsamer Untertitel haelt die Bedienung nicht auf, de
   assert.equal(added.selected, false);
 });
 
+test('mpv-Controller: ein Untertitel darf so lange laden, wie der Server braucht; jeder andere Befehl hat eine Frist', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = new MpvPlayer({ exe: '', args: [], pipe: '' });
+  const sent = [];
+  m.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  const pause = assert.rejects(m.setProperty('pause', true), /Zeitüberschreitung bei set_property/);
+  const sub = m.commandAsync('sub-add', 'http://x/9.srt', 'auto', 'S9', 'ger');
+  t.mock.timers.tick(60000);
+  await pause;
+  m._onData(`${JSON.stringify({ request_id: sent[1].request_id, error: 'success', data: { id: 4 } })}\n`);
+  assert.deepEqual(await sub, { id: 4 }, 'die Antwort nach einer Minute zaehlt noch');
+  // Endet mpv, bleibt nichts offen
+  const open = assert.rejects(m.commandAsync('sub-add', 'http://x/8.srt'), /beendet/);
+  m._failPending(new Error('mpv wurde beendet'));
+  await open;
+});
+
 test('mpv-Controller: ein Programm, das sich nicht starten laesst, ist ein Fehler des Starts und kein Absturz', async () => {
   const m = new MpvPlayer({ exe: path.join(__dirname, 'gibt-es-nicht.exe'), args: [], pipe: `\\\\.\\pipe\\jc-none-${process.pid}-0`, connectTimeoutMs: 3000 });
   await assert.rejects(() => m.start(), /lässt sich nicht starten: .*ENOENT/);

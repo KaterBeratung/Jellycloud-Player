@@ -260,14 +260,15 @@
    * einem abgerissenen Strom selbst falsch). Spielraum: am Ende fehlt hoechstens eine Minute oder 5 % (Abspann ohne Bild, ungenaue Laufzeit).
    * Ausnahme Direct Play (fromServerStream false): dort kennt mpv die wahre Laenge der Datei (streamDuration); endet sie genau dort, ist es das echte Ende,
    * auch wenn die Laufzeit bei Jellyfin abweicht. Bei HLS vom Server leitet sich die Laenge aus der Laufzeit ab und sagt nichts Eigenes.
+   * missed: position ist das Ziel eines Sprungs, von dem nichts kam (mpv.js, aim). Dort zaehlen die 5 % nicht: der Film war an dieser Stelle nie zu sehen.
    */
-  function streamInterrupted({ position, runtimeSec, streamDuration = 0, fromServerStream = true }) {
+  function streamInterrupted({ position, runtimeSec, streamDuration = 0, fromServerStream = true, missed = false }) {
     const pos = Number(position);
     const run = Number(runtimeSec);
     if (!(run > 0) || !Number.isFinite(pos) || pos < 0) return false;
     const dur = Number(streamDuration);
     if (!fromServerStream && dur > 0 && pos >= dur - 3) return false;
-    return run - pos > Math.max(60, run * 0.05);
+    return run - pos > (missed ? 60 : Math.max(60, run * 0.05));
   }
 
   return {

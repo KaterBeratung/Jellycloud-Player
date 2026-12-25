@@ -19,7 +19,6 @@ contextBridge.exposeInMainWorld('jc', {
   login: (p) => call('auth:login', p),
   quickConnectStart: (url) => call('auth:qc-start', url),
   quickConnectPoll: (p) => call('auth:qc-poll', p),
-  logout: () => call('auth:logout'),
   switchServer: (id) => call('auth:switch', id),
   updateProfile: (p) => call('profile:update', p),
   setProfileAlternate: (p) => call('profile:alternate', p),

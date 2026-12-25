@@ -65,6 +65,15 @@ class QuickConnectTest {
         assertEquals(QuickConnect.Hint.DISABLED, QuickConnect.hintOf(http(401, "Quick connect is disabled")))
     }
 
+    /** Die Nummer der Antwort steht dabei, wo sie hilft; ohne Antwort steht keine leere Klammer da, sondern der Grund. */
+    @Test fun meldungen() {
+        fun text(e: Throwable) = QuickConnect.classify(e).message
+        assertTrue(text(http(500)).startsWith("Der Server hat den Code nicht angenommen (HTTP 500). "))
+        assertEquals("Der Server hat die Anfrage nicht angenommen (HTTP 531).", text(http(531)))
+        assertEquals("Der Server hat die Anfrage nicht angenommen.", text(IllegalStateException()))
+        assertEquals("Zertifikat abgelaufen", text(IllegalStateException("Zertifikat abgelaufen")))
+    }
+
     @Test fun bestaetigen() = runBlocking {
         val s = Server()
         val m = s.authorizer()

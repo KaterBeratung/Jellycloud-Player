@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { state } from './state.js';
 import { navigate } from './router.js';
 
 const SeerrState = window.JCSeerrState;
@@ -51,7 +52,8 @@ export async function openSeerrTitle({ mediaType, tmdbId, known = null, checkLib
   if ((mediaType !== 'movie' && mediaType !== 'tv') || !Number.isInteger(+tmdbId) || +tmdbId <= 0) return;
   const mine = ++opening;
   const from = location.hash;
-  const stale = () => mine !== opening || location.hash !== from; // ueberholt oder inzwischen woanders
+  const profile = state.activeServerId;
+  const stale = () => mine !== opening || location.hash !== from || state.activeServerId !== profile; // ueberholt, inzwischen woanders oder in einem anderen Profil
   const id = Number(tmdbId);
   const movie = mediaType === 'movie';
   const lookUp = checkLibrary ?? (known ? SeerrState.isPresent(known.status) : true);

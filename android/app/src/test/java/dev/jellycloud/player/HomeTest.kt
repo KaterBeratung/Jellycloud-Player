@@ -1,5 +1,8 @@
 package dev.jellycloud.player
 
+import android.os.Looper
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -23,11 +26,15 @@ import dev.jellycloud.player.ui.home.HomeStore
 import dev.jellycloud.player.ui.home.heroMeta
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -38,8 +45,10 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /**
  * Startseite (K5) gegen den Testserver: Reihen in der Standardfolge, Banner, Anordnung je Profil ohne Neuladen, ein geaenderter Eintrag wird
@@ -73,7 +82,7 @@ class HomeTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/start.png")
         // Weiterschauen ausblenden: die Reihe geht ohne Neuladen weg
         val profile = model().account.value!!.id
-        runBlocking { model().settings.update { it.copy(homeRowsByProfile = mapOf(profile to HomeRowSetup(hidden = listOf(HomeRows.CONTINUE)))) } }
+        onMain { model().settings.update { it.copy(homeRowsByProfile = mapOf(profile to HomeRowSetup(hidden = listOf(HomeRows.CONTINUE)))) } }
         screen.waitUntil(10_000) { screen.onAllNodesWithText("Weiterschauen").fetchSemanticsNodes().isEmpty() }
         // Editor "Startseite anpassen" ueber Profilmenue und Einstellungen
         screen.onNode(androidx.compose.ui.test.hasContentDescription("Profil", substring = true)).performClick()
@@ -132,6 +141,107 @@ class HomeTest {
         screen.waitUntil(10_000) { screen.onAllNodes(hasContentDescription("Zurück")).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private val http = OkHttpClient()
+    private fun debug(query: String) = http.newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/$query").post("".toRequestBody()).build()).execute().close()
+    /** Wie oft die Startseite seit dem Start des Testservers geladen hat. */
+    private fun homeLoads(): Int = http.newCall(Request.Builder().url("${mock.trimEnd('/')}/__debug/state").build()).execute()
+        .use { Regex("\"resumeReads\":(\\d+)").find(it.body?.string().orEmpty())!!.groupValues[1].toInt() }
+
+    private fun signIn() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        screen.waitUntil(20_000) { shownIndex("heroSlide") >= 0 }
+    }
+    private fun tab(name: String) = screen.onNode(hasContentDescription(name) and hasClickAction()).performClick()
+    /** Titel der Folie, die ganz im Bild steht. */
+    private fun shownTitle(): String =
+        screen.onAllNodesWithTag("heroSlide")[shownIndex("heroSlide")].fetchSemanticsNode().config[SemanticsProperties.Text].first().text
+
+    /**
+     * Das Herz im Banner und gleich weiter in einen anderen Reiter, bevor der Server antwortet: die Aenderung laeuft zu Ende, bei der Rueckkehr ist das Herz
+     * gefuellt; nimmt der Server sie nicht an, sagt es ein Hinweis. Bis 1.2.127 brach sie mit dem Banner ab, stumm.
+     */
+    @Test fun herzUndGleichWeiter() {
+        debug("reset?all=1")
+        signIn()
+        val slide = hasTestTag("heroSlide") and hasText(shownTitle())
+        fun filled() = screen.onAllNodes(hasTestTag("heroFavorite") and hasContentDescription("Favorit entfernen") and hasAnyAncestor(slide)).fetchSemanticsNodes().isNotEmpty()
+        /** Tippt auf das Herz und wechselt den Reiter; erst danach antwortet der Server. */
+        fun tapAndLeave() {
+            debug("delay?favorites=hold")
+            val before = filled()
+            screen.onAllNodesWithTag("heroFavorite")[shownIndex("heroFavorite")].performClick()
+            screen.waitUntil(5_000) { filled() != before }
+            tab("Filme")
+            screen.waitUntil(5_000) { screen.onAllNodesWithTag("heroSlide").fetchSemanticsNodes().isEmpty() }
+            debug("delay?favorites=0")
+        }
+        try {
+            assertTrue("noch kein Favorit", !filled())
+            tapAndLeave()
+            tab("Start")
+            screen.waitUntil(10_000) { filled() }
+
+            debug("fault?favorites=500&count=1")
+            tapAndLeave()
+            screen.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowToast.getTextOfLatestToast().orEmpty().startsWith("Der Favorit wurde nicht gespeichert.")
+            }
+            tab("Start")
+            screen.waitUntil(10_000) { filled() }
+        } finally {
+            debug("fault?clear=1")
+            debug("reset?all=1")
+        }
+    }
+
+    /**
+     * Heruntergezogen, und der Server antwortet nicht: der Grund steht kurz in der Kapsel ueber der Reiterleiste, die Reihen bleiben (bis 1.2.127 verschwand
+     * nur der Kreisel). Stilles Nachladen bleibt still.
+     */
+    @Test fun herunterziehenOhneAntwort() {
+        signIn()
+        fun notice() = screen.onAllNodesWithTag("retryNotice").fetchSemanticsNodes().firstOrNull()?.config?.get(SemanticsProperties.ContentDescription)?.first()
+        try {
+            debug("fault?lists=503")
+            val loads = homeLoads()
+            screen.runOnUiThread { model().refreshAll() }
+            screen.waitUntil(10_000) { screen.waitForIdle(); homeLoads() > loads }
+            repeat(10) { Thread.sleep(80); screen.mainClock.advanceTimeBy(80); screen.waitForIdle() }
+            assertEquals("still nachgeladen", null, notice())
+
+            screen.onAllNodes(hasScrollToIndexAction())[0].performTouchInput { swipe(Offset(centerX, height * 0.3f), Offset(centerX, height * 0.8f), 400) }
+            screen.waitUntil(10_000) { notice() != null }
+            assertEquals("Server antwortet nicht", notice())
+            assertTrue("das Banner steht noch", shownIndex("heroSlide") >= 0)
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-ziehen-ohne-antwort.png")
+        } finally {
+            debug("fault?clear=1")
+        }
+    }
+
+    /** Weniger Folien (Nachladen, "Folien im Banner"): das Banner bleibt bei dem Titel, den es zeigt, und blaettert von dort weiter. */
+    @Test fun bannerMitWenigerFolien() {
+        signIn()
+        fun next(): String {
+            screen.onAllNodesWithTag("heroSlide")[shownIndex("heroSlide")].performTouchInput { swipeLeft() }
+            screen.mainClock.advanceTimeBy(1_000)
+            screen.waitUntil(5_000) { shownIndex("heroSlide") >= 0 }
+            return shownTitle()
+        }
+        val first = shownTitle()
+        val second = next()
+        assertNotEquals(first, second)
+        onMain { model().settings.update { it.copy(heroSlides = 2) } }
+        screen.waitUntil(5_000) { screen.waitForIdle(); model().prefs.value.heroSlides == 2 }
+        screen.mainClock.advanceTimeBy(500)
+        screen.waitForIdle()
+        assertEquals("derselbe Titel", second, shownTitle())
+        assertEquals("weiter von vorn: nur noch zwei Folien", listOf(first, second), listOf(next(), next()))
+    }
+
     private suspend fun client(): JellyfinClient {
         val c0 = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "home-test")
         val auth = c0.authenticateByName("demo", "demo")
@@ -150,7 +260,7 @@ class HomeTest {
             val season = runBlocking {
                 val c = client()
                 val store = HomeStore()
-                store.load(c, AppPrefs(), "p")
+                store.load(c, { AppPrefs() }, "p")
                 val new = store.rows.first { it.libraryKind == "tvshows" }.items
                 assertEquals(listOf("Season", "Episode", "Series"), new.take(3).map { it.type })
                 fun shows() = store.slides.map { it.item }.filter { !it.isMovie }
@@ -188,10 +298,33 @@ class HomeTest {
         }
     }
 
+    /** Der letzte Favorit nimmt seine Reihe mit, der erste bringt sie an ihren Platz (bis 1.2.127 blieb die Ueberschrift allein stehen bzw. fehlte die Reihe). */
+    @Test fun favoritenReiheGehtUndKommt() = runBlocking {
+        val c = client()
+        val before = c.getFavorites(200).map { it.id }
+        val movie = HomeStore().apply { load(c, { AppPrefs() }, "p") }.rows.first { it.id.startsWith("latest:") }.items.first { it.isMovie }.id
+        try {
+            c.setFavorite(movie, true)
+            val store = HomeStore()
+            store.load(c, { AppPrefs() }, "p")
+            val order = store.rows.map { it.id }
+            assertTrue("Reihe da: $order", HomeRows.FAVORITES in order)
+            for (id in (before + movie).distinct()) { c.setFavorite(id, false); store.refreshItem(c, id) }
+            assertEquals("ohne Favoriten keine Reihe", order - HomeRows.FAVORITES, store.rows.map { it.id })
+            c.setFavorite(movie, true)
+            store.refreshItem(c, movie)
+            assertEquals("an ihrem Platz", order, store.rows.map { it.id })
+            assertEquals(listOf(movie), store.rows.first { it.id == HomeRows.FAVORITES }.items.map { it.id })
+        } finally {
+            c.setFavorite(movie, movie in before)
+            for (id in before) c.setFavorite(id, true)
+        }
+    }
+
     @Test fun ladenOrdnenUndEinzelnErsetzen() = runBlocking {
         val c = client()
         val store = HomeStore()
-        store.load(c, AppPrefs(), "p")
+        store.load(c, { AppPrefs() }, "p")
         assertTrue(store.hasLoaded)
         val ids = store.rows.map { it.id }
         assertEquals("Weiterschauen und Als Naechstes oben", HomeRows.CONTINUE, ids.first())

@@ -319,9 +319,9 @@ module.exports = async (ctx) => {
     await sweep(pw, size, 12);
     await ctx.capture(path.join(out, 'MR-04-player.png'), player.overlay);
     await still('Player, Bedienung einblenden und Zeigen', shown, ev);
-    // Fenster: Ton und Untertitel, Kapitel, Geschwindigkeit, Qualitaet
+    // Fenster: Ton und Untertitel, Kapitel, Tempo, Qualitaet
     let pops = 0;
-    for (const title of ['Ton und Untertitel', 'Kapitel', 'Geschwindigkeit', 'Qualität']) {
+    for (const title of ['Ton und Untertitel', 'Kapitel', 'Tempo', 'Qualität']) {
       pw.sendInputEvent({ type: 'mouseMove', x: 400 + pops * 7, y: 300 });
       await ctx.wait(80);
       const hit = await ev(`(() => { const b = [...document.querySelectorAll('.ibtn, .chip')].find((x) => !x.hidden && x.getBoundingClientRect().width > 0 && (x.title || '').startsWith(${JSON.stringify(title)})); b?.click(); return !!b; })()`);
@@ -357,7 +357,7 @@ module.exports = async (ctx) => {
   wc.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
   await ctx.wait(500);
   await ctx.run(`window.__mv.take()`);
-  await ctx.run(`window.jc.logout().then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.run(`window.jc.getState().then((s) => window.jc.removeProfile(s.activeServerId)).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   const login = await waitFor(`!!document.querySelector('.login .connect-col')`, 8000);
   await ctx.wait(1200);
   await sweep();

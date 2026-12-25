@@ -223,18 +223,9 @@ object MediaTags {
     /**
      * Tags auf Karten und Top 10: nur die Aufloesung, "4K" (Premium, Gold) oder "HD" (1080p); 1440p, 720p und SD nichts, kein HDR-, Ton- oder
      * Wiedergabe-Tag (Apple 119.22, `MediaTags.card`). Bis 1.2.89: 4K, HDR-Format, Premium-Ton, danach "HD". Detailseite und Player bleiben, wie sie sind.
+     * Breite und Hoehe stehen am Eintrag selbst (`JellyfinClient.LIST_FIELDS`).
      */
-    fun card(streams: List<MediaStream>?): List<MediaTag> {
-        val video = streams?.firstOrNull { it.isVideo } ?: return emptyList()
-        val res = resolution(video.width, video.height) ?: return emptyList()
-        return if (res.highlighted || res.text == "HD") listOf(res) else emptyList()
-    }
-
-    /** Die Datenstroeme eines Eintrags fuer seine Karte (erste MediaSource oder MediaStreams des Eintrags). */
-    fun streamsOfItem(item: BaseItem?): List<MediaStream> =
-        item?.mediaSources?.firstOrNull()?.mediaStreams ?: item?.mediaStreams.orEmpty()
-
-    fun cardTags(item: BaseItem): List<MediaTag> = card(streamsOfItem(item))
+    fun card(item: BaseItem): List<MediaTag> = listOfNotNull(resolution(item.width, item.height)?.takeIf { it.highlighted || it.text == "HD" })
 
     // ---------- Player: was gerade laeuft ----------
 
@@ -283,7 +274,11 @@ object MediaTags {
 
     data class Presented(val width: Int, val height: Int)
 
-    /** Tags des Players: Lieferung, ankommende Aufloesung, ausgegebenes HDR, ankommender Ton mit Kanaelen, Bildcodec. */
+    /**
+     * Tags des Players: Lieferung, ankommende Aufloesung, ausgegebenes HDR, ankommender Ton mit Kanaelen, Bildcodec. HDR ohne HDR-Ausgabe rechnet das Geraet
+     * selbst um, der Server verpackt nur neu: das bleibt "Direct Stream", wie auf der Detailseite (bei Apple rechnet dann der Server, media-tags.js
+     * `toneMapsLocally`; bis 1.2.127 stand auch hier "Transcoding").
+     */
     fun player(
         source: MediaSource?, audio: MediaStream? = null, delivery: Delivery? = null, hdrOutput: Boolean = false,
         presented: Presented? = null, lang: String? = null,
@@ -291,10 +286,8 @@ object MediaTags {
         val d = delivery ?: delivery("DirectPlay")
         val video = source?.video
         val a = audio ?: source?.defaultAudio
-        val toneMapped = d.kind == "DirectStream" && !hdrOutput && hdr(video) != null
-        val kind = if (toneMapped) "Transcode" else d.kind
-        val videoKept = kind != "Transcode"
-        val out = mutableListOf<MediaTag?>(playback(kind))
+        val videoKept = d.kind != "Transcode"
+        val out = mutableListOf<MediaTag?>(playback(d.kind))
         val res = when {
             presented != null -> resolution(presented.width, presented.height)
             videoKept && video != null -> resolution(video.width, video.height)
@@ -313,7 +306,7 @@ object MediaTags {
             if (d.maxChannels != null && (count ?: 0) > d.maxChannels) count = d.maxChannels
         }
         channels(count, lang)?.let { out += neutral(it) }
-        val vcodec = if (videoKept) video?.codec.orEmpty().lowercase() else if (!toneMapped && d.videoCodecs.size == 1) d.videoCodecs[0] else ""
+        val vcodec = if (videoKept) video?.codec.orEmpty().lowercase() else d.videoCodecs.singleOrNull().orEmpty()
         Media.VIDEO_CODEC_NAMES[vcodec]?.let { out += neutral(it) }
         return out.filterNotNull()
     }

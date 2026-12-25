@@ -73,7 +73,7 @@ class PlaybackError extends Error {
 /** Warum der Server nichts zum Abspielen nennt, in der Sprache der App. */
 const errorText = (code) =>
   ({
-    NotAllowed: text('Dieses Konto darf den Titel nicht abspielen.', 'This account is not allowed to play this title.'),
+    NotAllowed: text('Dieses Konto darf den Titel nicht abspielen.', 'This account isn’t allowed to play this title.'),
     NoCompatibleStream: text('Der Server hat keine abspielbare Quelle geliefert.', 'The server didn’t provide a playable source.'),
     RateLimitExceeded: text('Auf dem Server laufen zu viele Wiedergaben gleichzeitig.', 'Too many streams are playing on the server at once.')
   })[code] ?? text(`Wiedergabe nicht möglich (${code})`, `Unable to play (${code})`);

@@ -259,7 +259,6 @@
     login: (p) => call(() => backend.login(p)),
     quickConnectStart: (url) => call(() => backend.quickConnectStart(url)),
     quickConnectPoll: (p) => call(() => backend.quickConnectPoll(p)),
-    logout: () => call(() => backend.logout()),
     switchServer: (id) => call(() => backend.switchServer(id)),
     updateProfile: (p) => call(() => backend.updateProfile(p)),
     setProfileAlternate: (p) => call(() => backend.profileAlternate({ id: p?.id, url: typeof p?.url === 'string' ? p.url : '' })),

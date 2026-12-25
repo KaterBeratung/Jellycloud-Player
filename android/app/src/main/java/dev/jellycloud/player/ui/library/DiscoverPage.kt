@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -31,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,11 +52,14 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.LocalRetryCapsule
 import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.gridFooter
 import dev.jellycloud.player.design.SubmenuState
 import dev.jellycloud.player.design.TvPageHeaderGap
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
+import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.design.resultSwap
@@ -68,9 +67,11 @@ import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrPosterCard
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.TvGridPage
 import dev.jellycloud.player.ui.shell.TvTopOnBar
+import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -103,8 +104,6 @@ class DiscoverStore(private val movies: Boolean) {
         private set
     var genresFailed by mutableStateOf(false)
         private set
-    /** Wofuer zuletzt geladen wurde (Server, Profil, Abfrage): kein Neuladen bei jeder Rueckkehr. */
-    var loadedKey: String? = null
     private var profile: String? = null
     private var page = 0
     private var generation = 0
@@ -128,35 +127,42 @@ class DiscoverStore(private val movies: Boolean) {
         if (id == profile) return
         profile = id
         generation++
-        titles = emptyList(); shownQuery = null; hasMore = false; isLoading = false; error = null; page = 0; loadedKey = null
+        titles = emptyList(); shownQuery = null; hasMore = false; isLoading = false; error = null; page = 0
         genres = null; genresFailed = false
     }
 
-    /** Erste Seite der gewaehlten Abfrage. `expired`: Seerr antwortet mit 401 (die Anmeldung ist abgelaufen). */
-    suspend fun reload(seerr: SeerrClient, expired: () -> Unit) {
+    /**
+     * Erste Seite der gewaehlten Abfrage. `expired`: die Anmeldung bei Seerr ist abgelaufen (401). Ergebnis: warum es nicht ging, sonst null.
+     * Stehen schon Titel dieser Abfrage da, bleiben sie, und die Seite zeigt keinen Fehler (wie die Mediathek).
+     */
+    suspend fun reload(seerr: SeerrClient, expired: (SeerrClient) -> Unit): String? {
         val mine = ++generation
         val q = query
         isLoading = true
         error = null
         try {
             val (list, more) = seerr.discover(q.source.path(movies), 1, q.genre?.id, mediaType)
-            if (mine != generation) return
+            if (mine != generation) return null
             val merged = SeerrBrowse.merged(emptyList(), list)
             titles = merged.titles
             page = 1
             hasMore = more && merged.fresh > 0
             shownQuery = q
+            return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (mine == generation) failed(e, expired)
+            if (mine != generation) return null
+            val reason = failed(e, seerr, expired)
+            if (titles.isEmpty() || shownQuery != q) error = reason
+            return reason
         } finally {
             if (mine == generation) isLoading = false
         }
     }
 
     /** Die naechste Seite; eine zur Zeit, nicht waehrend eines Wechsels. Eine Seite ohne neue Titel beendet die Liste (`SeerrBrowse.merged`). */
-    suspend fun loadMore(seerr: SeerrClient, expired: () -> Unit) {
+    suspend fun loadMore(seerr: SeerrClient, expired: (SeerrClient) -> Unit) {
         if (isLoading || !canLoadMore) return
         val mine = generation
         val q = query
@@ -171,15 +177,15 @@ class DiscoverStore(private val movies: Boolean) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (mine == generation) failed(e, expired)
+            if (mine == generation) error = failed(e, seerr, expired)
         } finally {
             if (mine == generation) isLoading = false
         }
     }
 
     /** Nach einem Fehler: die erste Seite neu, wenn noch nichts (oder ein anderes Ergebnis) dasteht, sonst die naechste. */
-    suspend fun retry(seerr: SeerrClient, expired: () -> Unit) {
-        if (!hasLoaded || swapping) { reload(seerr, expired); return }
+    suspend fun retry(seerr: SeerrClient, expired: (SeerrClient) -> Unit) {
+        if (titles.isEmpty() || swapping) { reload(seerr, expired); return }
         error = null
         loadMore(seerr, expired)
     }
@@ -199,9 +205,9 @@ class DiscoverStore(private val movies: Boolean) {
         }
     }
 
-    private fun failed(e: Exception, expired: () -> Unit) {
-        if (e is SeerrError && e.status == 401) expired()
-        error = ConnectionTrouble.pageError(e, "Entdecken")
+    private fun failed(e: Exception, seerr: SeerrClient, expired: (SeerrClient) -> Unit): String {
+        if (e is SeerrError && e.status == 401) expired(seerr)
+        return ConnectionTrouble.pageError(e, "Entdecken")
     }
 }
 
@@ -228,26 +234,26 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     // Fernseher: das Raster merkt sich die Karte mit dem Fokus (wie die Mediathek)
     val cards = if (layout.isTV) retained("discoverCards") { CardFocusList() } else null
     TvTopOnBar(grid)
+    val still = dev.jellycloud.player.design.LocalMotionReduced.current
+    OnReselect { if (still) grid.scrollToItem(0) else grid.animateScrollToItem(0) }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     var pulling by remember { mutableStateOf(false) }
-    val expired = { model.seerr.sessionExpired() }
+    val expired = model.seerr::sessionExpired
     val connected = account?.seerr != null
     // Geladen wird nur, solange die Anmeldung gilt (oder eben geprueft wird); abgelaufen oder nicht erreichbar steht der Hinweis da
     val live = connected && (connection.status == SeerrHub.Status.CONNECTED || connection.status == SeerrHub.Status.CHECKING)
 
-    LaunchedEffect(seerr, store.query, live, account?.id) {
+    val capsule = LocalRetryCapsule.current
+    val origin = seerr?.takeIf { live }?.baseUrl
+    val reload = loadInStack("discover", origin?.let { listOf(it, account?.id, store.query) }) {
         store.forProfile(account?.id)
-        val c = seerr
-        if (c == null || !live) { pulling = false; return@LaunchedEffect }
-        val key = "${c.baseUrl}|${account?.id}|${store.query}"
-        // Nach einem Fehler (auch einer abgelaufenen Anmeldung, die inzwischen erneuert ist) laedt die Seite von selbst neu, sobald Seerr wieder antwortet
-        if (store.loadedKey != key || (store.error != null && (store.titles.isEmpty() || store.swapping))) {
-            store.loadedKey = key
-            store.reload(c, expired)
-        }
+        val pulled = pulling
+        model.seerr.client.value?.let { c -> store.reload(c, expired)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
         pulling = false
     }
+    // Nach einem Fehler (auch einer abgelaufenen Anmeldung, die inzwischen erneuert ist) laedt die Seite von selbst neu, sobald Seerr wieder antwortet
+    LaunchedEffect(live) { if (live && store.error != null && (store.titles.isEmpty() || store.swapping)) reload() }
     val visible = remember(store.titles, onlyMissing) { SeerrBrowse.visible(store.titles, onlyMissing) }
     // Nachladen, wenn das Ende naht oder zu wenig zu sehen ist (auch wenn "Nur Fehlende" eine ganze Seite ausblendet)
     LaunchedEffect(grid, store, seerr, live) {
@@ -286,6 +292,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
 
     val insets = LocalChromeInsets.current
     val cells = layout.grid()
+    val title = stringResource(R.string.discover)
     val hidden = store.titles.isEmpty() || store.swapping
     val failed = store.error != null && (visible.isEmpty() || store.swapping)
     val waiting = !store.hasLoaded || (store.titles.isEmpty() && store.swapping) || (visible.isEmpty() && (store.canLoadMore || store.isLoading))
@@ -315,27 +322,21 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
                     else PageState.Empty(stringResource(R.string.discover_empty), if (movies) JcIcons.Film else JcIcons.Tv, stringResource(R.string.discover_empty_note)),
                     status,
                 )
-                else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = {
-                    val c = seerr
-                    if (c != null && live) { pulling = true; scope.launch { store.reload(c, expired); pulling = false } }
-                }) {
+                else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { if (live) { pulling = true; scope.launch { reload() } } }) {
                     // Ein anderes Ergebnis ist ein neuer Inhalt: alle Karten treten gemeinsam auf (Apple 115.5, `resultSwap`)
                     key(store.shownQuery) {
                         val rise = rememberGridRise(grid, cells, store.shownQuery, visible.size) { i -> visible.getOrNull(i)?.posterPath?.let { SeerrClient.imageUrl("w342", it) } }
                         LazyVerticalGrid(
                             GridCells.Fixed(cells.columns), state = grid,
-                            modifier = Modifier.fillMaxSize().resultSwap(store.swapping).cardFocusList(cards, visible.map { it.key }).testTag("discoverGrid"),
+                            modifier = Modifier.fillMaxSize().then(if (layout.isTV) Modifier else Modifier.fadesUnderHeader(grid)).resultSwap(store.swapping)
+                                .cardFocusList(cards, visible.map { it.key }).testTag("discoverGrid"),
                             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(visible, key = { _, r -> r.key }) { i, r ->
                                 SeerrPosterCard(r, Modifier.gridRise(rise, i).cardFocusSlot(cards, r.key, i), width = cells.cell) { opening.open(r, model, nav) }
                             }
-                            if (store.canLoadMore || (store.isLoading && !store.swapping)) item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
-                                }
-                            }
+                            gridFooter(store.canLoadMore, title, store.error) { seerr?.let { store.retry(it, expired) }; store.error }
                         }
                     }
                     AnimatedVisibility(store.swapping, Modifier.fillMaxSize(), enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
@@ -345,7 +346,6 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
             }
         }
     }
-    val title = stringResource(R.string.discover)
     if (layout.isTV) TvGridPage(grid, cards, scrolls = showsGrid, header = { m -> LibraryHeader(title, subtitle, pushed = false, m, tools) }) { top ->
         body(Modifier.fillMaxSize(), top)
     } else Column(Modifier.fillMaxSize()) {

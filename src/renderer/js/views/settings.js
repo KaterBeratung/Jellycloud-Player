@@ -7,7 +7,7 @@ import { debounce, fmtBitrate, langName, fmtPercent, fmtSize } from '../utils.js
 import { trailerTier } from '../trailer.js';
 import { invalidate, rewrite } from '../router.js';
 import { libraryMemory, setRemembering } from '../library-memory.js';
-import { dependent, foot, group, groupWithFoot, menuSelect, setting } from './settings-parts.js';
+import { dependent, foot, group, groupWithFoot, menuSelect, resetButton, sectionPage, setting } from './settings-parts.js';
 import { accountPanel } from './account-settings.js';
 import { seerrPanel } from './seerr-settings.js';
 import { notificationsPanel } from './notification-settings.js';
@@ -104,17 +104,42 @@ function sectionList(sections) {
   );
 }
 
-export function settingsView({ section, query }) {
-  section = ALIASES[section] ?? section;
-  const el = h('div', { class: 'page settings', 'data-glow': 'settings' });
-  const nav = h('nav', { class: 'settings-nav' });
-  const panel = h('div', { class: 'settings-panel' });
-  el.append(h('h1', { class: 'page-title' }, t('nav.settings')), h('div', { class: 'settings-layout' }, nav, panel));
+export function settingsView(params) {
+  const title = t('nav.settings');
+  const sections = SECTIONS.filter(([id]) => state.platform === 'desktop' || !DESKTOP_ONLY.has(id));
+  const known = (section) => sections.find(([id]) => id === (ALIASES[section] ?? section))?.[0];
+  if (document.documentElement.dataset.compact === 'on') {
+    // Handy: ohne Bereich in der Adresse eine Liste der Bereiche nach Themen, sonst der eine Bereich mit "Zurueck" (keine Chip-Zeile oben, siehe sectionList)
+    const page = (...content) => h('div', { class: 'page settings', 'data-glow': 'settings' }, content);
+    const section = known(params.section);
+    if (!section) return { el: page(h('h1', { class: 'page-title' }, title), sectionList(sections)) };
+    const { panel, destroy } = settingsSection(section, params.query);
+    return { el: page(backLink('/settings', title), h('h1', { class: 'page-title' }, t(`set.sec.${section}`)), h('div', { class: 'settings-layout' }, panel)), destroy };
+  }
+  const page = sectionPage(
+    {
+      title,
+      sections: sections.map(([id, symbol]) => ({ id, symbol, label: t(`set.sec.${id}`), href: `#/settings/${id}` })),
+      open: ({ section, query }) => settingsSection(known(section) ?? sections[0][0], query) // ohne Bereich in der Adresse der erste (Konto, wie die Apple-App)
+    },
+    params
+  );
+  return {
+    ...page,
+    // Das Fenster ist inzwischen schmal (nur im Browser): dort gibt es statt der Leiste die Liste der Bereiche, der Router baut die Seite dafuer neu auf
+    get showSection() {
+      return document.documentElement.dataset.compact === 'on' ? null : page.showSection;
+    }
+  };
+}
 
+/** Ein Bereich der Einstellungen, mit allem, was an ihm haengt, bis ein anderer kommt. */
+function settingsSection(section, query) {
+  const panel = h('div', { class: 'settings-panel' });
   const app = () => state.settings.appearance;
   const pl = () => state.settings.player;
   const gen = () => state.settings.general;
-  const life = new AbortController(); // endet mit der Seite; ihre Zuhoerer und Zeitgeber haengen daran
+  const life = new AbortController(); // endet mit dem Bereich; seine Zuhoerer und Zeitgeber haengen daran
 
   // Aenderungen sofort anwenden, gebuendelt speichern (Slider loesen sehr viele Ereignisse aus) und der Reihe nach. Die Antwort nennt den gespeicherten Stand: was
   // waehrenddessen dazukam, gilt trotzdem schon (sonst ginge der naechste Klick von einem alten Stand aus).
@@ -155,11 +180,11 @@ export function settingsView({ section, query }) {
   };
   const langOptions = (first) => [{ value: 'server', label: first }, ...LANGS.map((c) => ({ value: c, label: langName(c) || c }))];
 
-  /** Die Seite fuer die Bereiche in eigenen Dateien: signal endet mit ihr, show ersetzt den Bereich, setAddress gleicht die Adresse an. */
+  /** Fuer die Bereiche in eigenen Dateien: signal endet mit dem Bereich, show ersetzt seinen Inhalt, setAddress gleicht die Adresse an. */
   const page = {
     signal: life.signal,
     show: (el) => panel.replaceChildren(el),
-    setAddress: (path) => !life.signal.aborted && rewrite(path), // danach gehoert die Adresse einer anderen Seite
+    setAddress: (path) => !life.signal.aborted && rewrite(path), // danach gehoert die Adresse einem anderen Bereich oder einer anderen Seite
     saveSoon
   };
 
@@ -218,9 +243,8 @@ export function settingsView({ section, query }) {
       if (isHexColor(v)) setAccent(v.toLowerCase(), { fromHex: true });
       else hex.classList.toggle('invalid', v.length >= 7);
     });
-    const reset = h('button', { class: 'btn glass sm', type: 'button', onclick: () => setAccent(DEFAULT_ACCENT) }, icon('refresh', 15), h('span', null, t('set.reset')));
     swatches.append(h('label', { class: 'swatch custom', title: t('set.accentCustom') }, icon('plus', 16), color));
-    const accentControl = h('div', { class: 'accent-control' }, swatches, h('div', { class: 'accent-hex' }, hex, reset));
+    const accentControl = h('div', { class: 'accent-control' }, swatches, h('div', { class: 'accent-hex' }, hex, resetButton(() => setAccent(DEFAULT_ACCENT))));
     mark();
 
     return h(
@@ -316,13 +340,13 @@ export function settingsView({ section, query }) {
     }
     paintRows();
 
-    const resetBtn = h('button', { class: 'btn glass sm', type: 'button' }, t('set.homeResetBtn'));
-    resetBtn.addEventListener('click', () => {
+    const resetHome = async () => {
+      if (!(await confirmDialog({ title: t('set.homeResetTitle'), text: t('set.homeResetDesc'), confirmLabel: t('set.reset'), danger: true }))) return;
       setHome(structuredClone(HomeRows.DEFAULTS));
       setAppearance({ heroAutoplay: true });
       toast(t('set.homeResetDone'));
       replaceKeepingFocus(panel, homePanel());
-    });
+    };
 
     // ---------- Top 10 (wie TopTenSettingsSection der Apple-App): Zeitraum (nur, was Seerr liefert), "Aktuell" und der Fusstext ----------
     const Rankings = window.JCRankings;
@@ -409,7 +433,7 @@ export function settingsView({ section, query }) {
       ),
       groupWithFoot(t('set.top10Group'), topFoot, state.seerr ? setting(t('set.top10Window'), null, windowHost) : null, setting(t('set.top10Current'), null, current)),
       groupWithFoot(t('set.homeRowsGroup'), foot(`${t('set.homeRowsDesc')}${state.seerr ? '' : ` ${t('set.homeRowsNoSeerr')}`}`), list),
-      group(null, setting(t('set.homeReset'), t('set.homeResetDesc'), resetBtn))
+      group(null, setting(t('set.homeReset'), t('set.homeResetDesc'), resetButton(resetHome)))
     );
   }
 
@@ -655,7 +679,7 @@ export function settingsView({ section, query }) {
       colors.append(b);
     }
 
-    // Untertitel wie die Apple-App (Plan P23, E-P3): ein Hinweis je Modus; die Untertitelsprache wirkt nur bei "Nur erzwungene", "Immer" und "Smart"
+    // Untertitel wie die Apple-App (Plan P23, E-P3): ein Hinweis je Modus; die Untertitelsprache wirkt nur bei "Nur erzwungene", "Immer" und "Intelligent"
     // (JCMedia.subtitleModeNeedsLanguage, dieselbe Regel waehlt die Spur), sonst ist sie ausgeschaltet und der Hinweis sagt warum
     const SUB_MODES = ['server', 'off', 'forced', 'always', 'smart'];
     const subMode = () => (SUB_MODES.includes(pl().subtitleMode) ? pl().subtitleMode : 'server');
@@ -965,6 +989,7 @@ export function settingsView({ section, query }) {
       try {
         await save(); // sonst kaeme eine noch nicht gespeicherte Aenderung hinterher
         state.settings = await window.jc.resetSettings();
+        refreshAudioOut(); // Kanaele und Geraet stehen wieder auf "Automatisch": die Seiten nennen sonst weiter die Tonspur der alten Wahl
         document.dispatchEvent(new CustomEvent('relocalize')); // auch Sprache und Aussehen: der Rahmen entsteht neu
         toast(t('set.resetDone'));
       } catch (e) {
@@ -1043,23 +1068,7 @@ export function settingsView({ section, query }) {
     general: generalPanel,
     about: () => aboutPanel(page)
   };
-  const sections = SECTIONS.filter(([id]) => state.platform === 'desktop' || !DESKTOP_ONLY.has(id));
-  const known = (id) => !!panels[id] && sections.some(([sid]) => sid === id);
-  const active = known(section) ? section : sections[0][0]; // ohne Bereich in der Adresse der erste (Konto, wie die Apple-App)
-  if (document.documentElement.dataset.compact === 'on') {
-    // Handy: ohne Bereich in der Adresse eine Liste der Bereiche nach Themen, sonst der eine Bereich mit "Zurueck" (keine Chip-Zeile oben, siehe sectionList)
-    if (known(section)) {
-      el.replaceChildren(backLink('/settings', t('nav.settings')), h('h1', { class: 'page-title' }, t(`set.sec.${section}`)), h('div', { class: 'settings-layout' }, panel));
-      panel.append(panels[section]());
-    } else {
-      el.replaceChildren(h('h1', { class: 'page-title' }, t('nav.settings')), sectionList(sections));
-    }
-  } else {
-    sections.forEach(([id, ic]) => {
-      nav.append(h('a', { class: `snav${id === active ? ' on' : ''}`, href: `#/settings/${id}` }, icon(ic, 20), h('span', null, t(`set.sec.${id}`))));
-    });
-    panel.append(panels[active]());
-  }
+  panel.append(panels[section]());
 
-  return { el, destroy: () => life.abort() };
+  return { id: section, panel, destroy: () => life.abort() };
 }

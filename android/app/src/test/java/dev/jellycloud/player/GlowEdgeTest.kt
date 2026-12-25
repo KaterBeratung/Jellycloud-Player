@@ -3,6 +3,7 @@ package dev.jellycloud.player
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
@@ -31,6 +33,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Ambient Glow vom obersten und untersten Rand (Wunsch des Nutzers vom 3.12.2026: "der soll von ganz oben kommen und ganz unten", Fernseher und
@@ -85,6 +90,13 @@ class GlowEdgeTest {
         return abs((p shr 16 and 0xff) - (bg shr 16 and 0xff)) + abs((p shr 8 and 0xff) - (bg shr 8 and 0xff)) + abs((p and 0xff) - (bg and 0xff))
     }
 
+    /** Farbstich eines Bildpunkts (Abstand seiner Kanaele): der Schein ist farbig, das Banner im Test grau. */
+    private fun Bitmap.tint(x: Int, y: Int): Int {
+        val p = getPixel(x, y)
+        val (r, g, b) = Triple(p shr 16 and 0xff, p shr 8 and 0xff, p and 0xff)
+        return max(max(r, g), b) - min(min(r, g), b)
+    }
+
     @Test fun handyEinstellungenVonGanzOben() {
         signIn()
         screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
@@ -101,16 +113,49 @@ class GlowEdgeTest {
     @Test @Config(qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
     fun handyStartseiteObenErstOhneBanner() {
         signIn()
-        // Solange das Banner unter der Statusleiste liegt, steht dort nur die Seitenfarbe (Schein des Banners und Ambient Glow nie uebereinander)
+        // Solange das Banner bis an den oberen Rand reicht, steht dort nur sein Bild (Schein des Banners und Ambient Glow nie uebereinander)
         val rest = shot("glow-start-banner")
         // Das Banner ist hinausgescrollt: der Schein kommt von ganz oben
         screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(3)
         settle()
         val scrolled = shot("glow-start-gescrollt")
-        val atRest = rest.lit(rest.width / 2, 2, page = scrolled)
-        assertTrue("kein Glow ueber dem Banner ($atRest)", atRest < 30)
+        val atRest = rest.tint(rest.width / 2, 2)
+        assertTrue("kein Glow ueber dem Banner ($atRest)", atRest < 12)
         val top = scrolled.lit(scrolled.width / 2, 2)
         assertTrue("Schein in der obersten Zeile ohne Banner ($top)", top > 60)
+
+        // Nach einem Wechsel des Reiters ebenso: bis 1.2.127 blieb die Flaeche oben ohne ihn stehen, als schwarzer Streifen
+        screen.onNode(hasContentDescription("Filme") and hasClickAction()).performClick()
+        waitText(" Titel")
+        settle()
+        screen.onNode(hasContentDescription("Start") and hasClickAction()).performClick()
+        settle()
+        screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(3)
+        settle()
+        val back = shot("glow-start-nach-reiterwechsel")
+        val again = back.lit(back.width / 2, 2, page = scrolled)
+        assertTrue("Schein in der obersten Zeile nach dem Reiterwechsel ($again)", again > 60)
+    }
+
+    /**
+     * Beim Rollen wandert die Unterkante des Banners durch das Bild: ueber ihr endet es in der Farbe der Seite, unter ihr steht dieselbe (Apple: der obere
+     * Schein kommt erst, wenn das Banner hinaus ist). Bis 1.2.127 lag er schon unter dem Banner, und eine waagerechte Kante rollte mit.
+     */
+    @Test @Config(qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
+    fun keineKanteUnterDemBanner() {
+        signIn()
+        fun edge() = screen.onAllNodes(hasTestTag("heroSlide")).fetchSemanticsNodes().maxOf { it.boundsInRoot.bottom }
+        // Knapp unter der Kopfzeile: dort ist der obere Schein kraeftig
+        val at = 200 * screen.density.density
+        screen.onAllNodes(hasScrollToIndexAction())[0].performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, edge() - at) }
+        settle()
+        val image = shot("glow-start-unterkante")
+        val y = edge().roundToInt()
+        assertTrue("die Unterkante steht im Bild ($y)", y in 300..900)
+        for (x in listOf(image.width / 4, image.width / 2, image.width - 8)) {
+            val step = image.tint(x, y + 4) - image.tint(x, y - 4)
+            assertTrue("keine Kante bei $x (${image.tint(x, y - 4)} ueber ihr, ${image.tint(x, y + 4)} darunter)", abs(step) < 6)
+        }
     }
 
     /**

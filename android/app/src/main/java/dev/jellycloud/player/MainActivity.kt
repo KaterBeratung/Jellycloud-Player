@@ -10,12 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -29,13 +25,8 @@ import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
 import dev.jellycloud.player.app.SystemNotifications
-import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.core.UiLanguage
 import dev.jellycloud.player.design.AmbientGlow
-import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.LocalLayout
-import dev.jellycloud.player.design.PageState
-import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.ui.connect.QuickConnectAuthorizeScreen
 import dev.jellycloud.player.ui.detail.DetailPage
 import dev.jellycloud.player.ui.home.HomePage
@@ -58,16 +49,17 @@ import dev.jellycloud.player.ui.settings.GlowAreaPage
 import dev.jellycloud.player.ui.settings.InfoSettingsPage
 import dev.jellycloud.player.ui.settings.LibrariesSettingsPage
 import dev.jellycloud.player.ui.settings.PlayerSettingsPage
+import dev.jellycloud.player.ui.settings.SettingsCategory
+import dev.jellycloud.player.ui.settings.SettingsScaffold
+import dev.jellycloud.player.ui.settings.aside
+import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.ui.settings.ProfileEditor
 import dev.jellycloud.player.ui.settings.SettingsPage
-import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.Entry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.MainShell
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Page
-import dev.jellycloud.player.ui.shell.PageHeader
-import dev.jellycloud.player.ui.shell.SubpageHeader
 import dev.jellycloud.player.ui.shell.glowScope
 
 /** Die eine Activity der Oberflaeche (dazu die PlayerActivity aus dem Modul android/player). Kanten bis zum Rand, Systemleisten durchsichtig. */
@@ -104,8 +96,9 @@ private fun AppPage(entry: Entry) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val client by model.client.collectAsState()
-    // Ambient Glow hinter der Seite, im Bereich, zu dem sie gehoert (die Startseite zeichnet ihren eigenen: der untere Schein endet unter dem Banner)
-    entry.page.glowScope()?.takeIf { it != Glow.Scope.HOME }?.let { AmbientGlow(it) }
+    // Ambient Glow hinter der Seite, im Bereich, zu dem sie gehoert (die Startseite zeichnet ihren eigenen: der untere Schein endet unter dem Banner; die
+    // Einstellungen zu ihrem Glow zeigen ihn wie die der anderen Bereiche)
+    entry.page.glowScope()?.takeIf { entry.page != Page.Root(MainTab.HOME) }?.let { AmbientGlow(it) }
     when (val page = entry.page) {
         is Page.Root -> when (page.tab) {
             MainTab.HOME -> HomePage()
@@ -115,19 +108,17 @@ private fun AppPage(entry: Entry) {
         }
         is Page.Detail -> DetailPage(page)
         Page.Settings -> SettingsPage()
-        is Page.ProfileEdit -> Column(Modifier.fillMaxSize()) {
-            SubpageHeader(stringResource(R.string.profile), { nav.pop() })
-            // Mit offener Tastatur endet die Seite ueber ihr: Feld und "Speichern" bleiben erreichbar (Apple 147.21, wie `SettingsScaffold`)
-            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = LocalLayout.current.pad)) {
-                ProfileEditor(model, page.accountId, onClose = { nav.pop() })
-                BottomBarSpace()
-            }
+        // Beide gehoeren zu "Konto": im selben Rahmen wie seine Seite (lesbare Breite auf Tablets, zweispaltig auf dem Fernseher). Er endet ueber der
+        // Tastatur: Felder und Knoepfe bleiben erreichbar
+        is Page.ProfileEdit -> SettingsScaffold(stringResource(R.string.profile), SettingsCategory.ACCOUNT.aside()) {
+            // Nur diese Seite: ein entferntes Profil meldet sich etwas spaeter, und bis dahin kann sie schon zu sein
+            ProfileEditor(model, page.accountId, onClose = { if (nav.top === entry) nav.pop() })
         }
-        Page.QuickConnectAuthorize -> Column(Modifier.fillMaxSize()) {
-            SubpageHeader("Quick Connect", { nav.pop() })
-            // Rollt ueber der Tastatur: auf kleinen Handys lagen "Abbrechen" und "Bestätigen" sonst hinter ihr
-            Box(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(LocalLayout.current.pad), contentAlignment = Alignment.TopCenter) {
-                client?.let { QuickConnectAuthorizeScreen(it, { nav.pop() }) }
+        Page.QuickConnectAuthorize -> SettingsScaffold("Quick Connect", SettingsCategory.ACCOUNT.aside()) {
+            val account by model.account.collectAsState()
+            Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
+                val profile = account
+                client?.let { c -> if (profile != null) QuickConnectAuthorizeScreen(profile, c, onSignedOut = { model.sessionExpired(c) }, onClose = { nav.pop() }) }
             }
         }
         Page.HomeRowsEditor -> HomeRowsEditor()

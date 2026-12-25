@@ -117,6 +117,17 @@ object SeerrRequests {
         if (manage && r.requesterName.isNotEmpty()) add(UiLanguage.text("von ${r.requesterName}", "by ${r.requesterName}", lang))
     }.joinToString(" · ")
 
+    /**
+     * Der Titel, den die Karte einer Anfrage oeffnet, mit dem Stand der Anfrage: sie kommt mit jedem Laden neu, der Titel dazu (`known`, null: noch nicht
+     * da) nur einmal. Bis 1.2.127 oeffnete ein inzwischen verfuegbarer Titel deshalb seine Seite bei Seerr statt der in der Mediathek. Eine Anfrage in 4K
+     * nennt den Stand ihrer 4K-Fassung: solange die fehlt, gilt weiter der des Titels.
+     */
+    fun title(r: SeerrRequest, known: SeerrResult?): SeerrResult = when {
+        known == null -> SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus)
+        r.is4k && !SeerrState.isPresent(r.mediaStatus) -> known
+        else -> known.copy(status = r.mediaStatus)
+    }
+
     // ---------- Anfragen auf der Seite eines Titels ----------
 
     /** Staffeln, die sich noch anfragen lassen: weder da noch angefragt. */
@@ -146,6 +157,44 @@ object SeerrRequests {
 
     fun quotaExhausted(q: SeerrQuota?): Boolean = q != null && (q.restricted || (q.remaining != null && q.remaining <= 0))
 
+    /**
+     * Ein Satz unter den Knoepfen eines Titels (Apple `requestNote`, seerr-title.js): gesperrt, kein Recht, Kontingent; null: nichts zu sagen. `permissions`
+     * null: noch nicht bekannt, dann kein Wort ueber Rechte. Bis 1.2.127 fehlten der gesperrte Titel, das verbleibende Kontingent und der Grund bei offenen
+     * Staffeln einer teilweise vorhandenen Serie.
+     */
+    fun note(mediaType: String, status: Int, seasonList: List<SeerrSeason>?, permissions: Long?, quota: SeerrQuota?, lang: String? = null): String? {
+        fun t(de: String, en: String) = UiLanguage.text(de, en, lang)
+        val movie = mediaType == "movie"
+        if (SeerrState.isBlocklisted(status)) return t("Dieser Titel ist bei Seerr gesperrt und lässt sich nicht anfragen.",
+            "This title is blacklisted on Seerr and can’t be requested.")
+        val somethingOpen = SeerrState.isRequestable(status) || openSeasons(seasonList).isNotEmpty()
+        if (permissions != null && somethingOpen && !SeerrState.canRequest(permissions, movie)) return if (movie)
+            t("Dein Seerr-Konto darf keine Filme anfragen.", "Your Seerr account isn’t allowed to request movies.")
+        else t("Dein Seerr-Konto darf keine Serien anfragen.", "Your Seerr account isn’t allowed to request TV shows.")
+        if (quota == null || !canRequestMore(mediaType, status, seasonList, permissions)) return null
+        val days = when (quota.days) { null -> ""; 1 -> t(" am Tag", " per day"); else -> t(" in ${quota.days} Tagen", " in ${quota.days} days") }
+        return when {
+            quotaExhausted(quota) && quota.limit == null -> t("Dein Kontingent ist erschöpft.", "You’ve reached your request limit.")
+            quotaExhausted(quota) -> t("Dein Kontingent ist erschöpft (${quota.limit}$days).", "You’ve reached your request limit (${quota.limit}$days).")
+            quota.limit != null && quota.remaining != null ->
+                t("Noch ${quota.remaining} von ${quota.limit} Anfragen$days.", "${quota.remaining} of ${quota.limit} requests left$days.")
+            else -> null
+        }
+    }
+
+    /** Warum Seerr eine Aktion an einer Anfrage (`issue`: an einer Meldung) nicht ausgefuehrt hat. */
+    fun refusal(e: SeerrError, issue: Boolean = false, lang: String? = null): String {
+        fun t(de: String, en: String) = UiLanguage.text(de, en, lang)
+        return when (e.status) {
+            403 -> if (issue) t("Das ist mit deinem Seerr-Konto nicht möglich.", "This isn’t possible with your Seerr account.")
+                else t("Das ist mit deinem Seerr-Konto nicht möglich, oder die Anfrage hat sich inzwischen geändert.",
+                    "This isn’t possible with your Seerr account, or the request has changed in the meantime.")
+            404 -> if (issue) t("Diese Meldung gibt es nicht mehr.", "This report no longer exists.") else t("Diese Anfrage gibt es nicht mehr.", "This request no longer exists.")
+            409 -> t("Die Anfrage wartet nicht mehr auf eine Entscheidung und lässt sich nicht mehr ändern.", "The request is no longer pending and can’t be changed.")
+            else -> ConnectionTrouble.pageError(e, if (issue) "Meldung" else "Anfrage")
+        }
+    }
+
     /** Ist eine Anfrage, deren Antwort ausblieb, doch angekommen? Erneut gesendet wird nie. */
     fun arrived(seasons: List<Int>?, seasonList: List<SeerrSeason>?, before: Int, status: Int): Boolean {
         if (!seasons.isNullOrEmpty()) return seasons.all { n -> SeerrState.isTaken(seasonList.orEmpty().firstOrNull { it.number == n }?.status) }
@@ -156,8 +205,11 @@ object SeerrRequests {
 
     object Issues {
         const val PAGE_SIZE = 50
-        fun shows(perms: Long?) = SeerrState.has(perms, SeerrState.Permission.MANAGE_ISSUES) || SeerrState.has(perms, SeerrState.Permission.VIEW_ISSUES) ||
-            SeerrState.has(perms, SeerrState.Permission.CREATE_ISSUES)
+        /** Hoechste Laenge eines Kommentars (wie Windows): so viel nehmen die Felder an und so viel geht an Seerr. */
+        const val MAX_COMMENT = 2000
+        /** Zeigt Seerr diesem Konto alle Meldungen? Ohne das Recht, sie anzusehen oder zu verwalten, nur die eigenen. */
+        fun seesAll(perms: Long?) = SeerrState.has(perms, SeerrState.Permission.MANAGE_ISSUES) || SeerrState.has(perms, SeerrState.Permission.VIEW_ISSUES)
+        fun shows(perms: Long?) = seesAll(perms) || SeerrState.has(perms, SeerrState.Permission.CREATE_ISSUES)
         fun canReport(perms: Long?) = SeerrState.has(perms, SeerrState.Permission.CREATE_ISSUES) || SeerrState.has(perms, SeerrState.Permission.MANAGE_ISSUES)
 
         /** "Video · Staffel 2, Folge 5"; ohne Staffel und Folge nur die Art. */
@@ -174,6 +226,6 @@ object SeerrRequests {
         fun canDelete(issue: SeerrIssue, viewer: Int?, perms: Long?) = SeerrState.has(perms, SeerrState.Permission.MANAGE_ISSUES) ||
             (SeerrState.has(perms, SeerrState.Permission.CREATE_ISSUES) && viewer != null && issue.creatorId == viewer && issue.comments.size <= 1)
 
-        fun comment(text: String?): String? = text.orEmpty().trim().takeIf { it.isNotEmpty() }?.take(2000)
+        fun comment(text: String?): String? = text.orEmpty().trim().takeIf { it.isNotEmpty() }?.take(MAX_COMMENT)
     }
 }

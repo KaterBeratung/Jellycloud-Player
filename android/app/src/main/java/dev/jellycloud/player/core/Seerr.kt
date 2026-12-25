@@ -1,8 +1,6 @@
 package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -20,7 +18,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import java.net.SocketTimeoutException
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -155,16 +154,15 @@ class SeerrClient(
         fun imageUrl(size: String, path: String?): String? =
             if (size in TMDB_SIZES && path != null && TMDB_PATH.matches(path)) "https://image.tmdb.org/t/p/$size$path" else null
 
-        private suspend fun call(http: OkHttpClient, request: Request, timeoutMs: Long): Response = withContext(Dispatchers.IO) {
+        /** Ruft auf und liest die Antwort mit `read` (`Call.read`); was das Netz dabei wirft, auch mitten in der Antwort, wird ein `SeerrError`. */
+        private suspend fun <T> call(http: OkHttpClient, request: Request, timeoutMs: Long, read: (Response) -> T): T {
             val c = http.newCall(request)
             c.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
-            try {
-                c.execute()
-            } catch (e: SocketTimeoutException) {
-                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"), code = SeerrError.TIMEOUT)
-            } catch (e: java.io.InterruptedIOException) {
-                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "Seerr didn’t respond in time"), code = SeerrError.TIMEOUT)
-            } catch (e: java.io.IOException) {
+            return try {
+                c.read(read)
+            } catch (e: InterruptedIOException) {
+                throw SeerrError(t("Zeitüberschreitung bei der Anfrage an Seerr", "The request to Seerr timed out"), code = SeerrError.TIMEOUT)
+            } catch (e: IOException) {
                 throw SeerrError(t("Netzwerkfehler", "Network error") + ": ${e.message ?: e.javaClass.simpleName}", code = SeerrError.OFFLINE)
             }
         }
@@ -174,7 +172,7 @@ class SeerrClient(
             var last: Exception? = null
             for (url in candidateUrls(input)) {
                 try {
-                    call(http, Request.Builder().url("$url/api/v1/status").header("Accept", "application/json").build(), 6_000).use { r ->
+                    call(http, Request.Builder().url("$url/api/v1/status").header("Accept", "application/json").build(), 6_000) { r ->
                         if (!r.isSuccessful) throw SeerrError(t("Server antwortet mit ${r.code}", "Server responds with ${r.code}"), r.code)
                         val info = runCatching { JellyJson.parseToJsonElement(r.body?.string().orEmpty()) }.getOrNull() as? JsonObject
                         if ((info?.get("version") as? JsonPrimitive)?.isString != true) throw SeerrError(t("Das ist kein Seerr-Server", "This isn’t a Seerr server"))
@@ -186,20 +184,23 @@ class SeerrClient(
                     last = e
                 }
             }
-            throw SeerrError(t("Seerr nicht erreichbar", "Seerr can’t be reached") + (last?.message?.let { ": $it" } ?: ""),
+            throw SeerrError(t("Seerr nicht erreichbar", "Can’t reach Seerr") + (last?.message?.let { ": $it" } ?: ""),
                 code = if ((last as? SeerrError)?.isNetworkProblem == true) SeerrError.OFFLINE else "")
         }
 
         /** Der Wert des Session-Cookies connect.sid aus der Antwort. */
         fun sessionCookie(r: Response): String? = r.headers("Set-Cookie").firstNotNullOfOrNull { Regex("(?:^|[\\s,])connect\\.sid=([^;,\\s]+)").find(it)?.groupValues?.get(1) }
 
+        /** Seerr nennt keinen Grund: nur die Zahl der Antwort, als Satz. */
+        private fun unexpected(code: Int) = t("Seerr antwortet mit HTTP $code", "Seerr responded with HTTP $code")
+
         /** Anmeldung mit dem Jellyfin-Konto: die Sitzung. Das Passwort geht nur an Seerr und wird nirgends behalten. */
         suspend fun loginWithJellyfin(baseUrl: String, username: String, password: String, http: OkHttpClient = SHARED): String {
             val body = buildJsonObject { put("username", username); put("password", password) }.toString().toRequestBody(JSON_TYPE)
-            call(http, Request.Builder().url("$baseUrl/api/v1/auth/jellyfin").post(body).header("Accept", "application/json").build(), 20_000).use { r ->
+            return call(http, Request.Builder().url("$baseUrl/api/v1/auth/jellyfin").post(body).header("Accept", "application/json").build(), 20_000) { r ->
                 if (!r.isSuccessful) throw SeerrError(if (r.code == 401 || r.code == 403) t("Anmeldung bei Seerr abgelehnt (Benutzername oder Passwort?)",
-                    "Seerr rejected the sign-in (username or password?)") else "HTTP ${r.code}", r.code)
-                return sessionCookie(r) ?: throw SeerrError(t("Seerr hat keine Sitzung geliefert", "Seerr didn’t return a session"))
+                    "Seerr rejected the sign-in (username or password?)") else unexpected(r.code), r.code)
+                sessionCookie(r) ?: throw SeerrError(t("Seerr hat keine Sitzung geliefert", "Seerr didn’t return a session"))
             }
         }
 
@@ -208,13 +209,13 @@ class SeerrClient(
         /** Meldungen zu Quick Connect ueber Seerr, in der Sprache der App. */
         fun qcProblems(): Map<String, String> = mapOf(
             "notAllowed" to t("Ohne Passwort geht es nur über eine https-Adresse oder im Heimnetz. Melde dich hier mit Konto und Passwort an.",
-                "Without a password, this only works over an https address or on your home network. Sign in here with your account and password."),
+                "Signing in without a password only works with an https address or on your home network. Sign in here with your account and password."),
             "unsupported" to t("Dieser Seerr-Server bietet Quick Connect nicht an. Melde dich mit Konto und Passwort an.",
                 "This Seerr server doesn’t offer Quick Connect. Sign in with your account and password."),
             "unavailable" to t("Quick Connect ist am Jellyfin-Server gerade nicht möglich. Melde dich mit Konto und Passwort an.",
                 "Quick Connect isn’t available on the Jellyfin server right now. Sign in with your account and password."),
             "denied" to t("Seerr lässt dieses Konto nicht zu. Der Verwalter muss es bei Seerr freigeben.",
-                "Seerr doesn’t allow this account. The administrator has to enable it in Seerr."),
+                "Seerr doesn’t allow this account. An administrator needs to grant it access in Seerr."),
             "invalidAnswer" to t("Seerr hat keine gültige Antwort geliefert. Melde dich mit Konto und Passwort an.",
                 "Seerr didn’t return a valid response. Sign in with your account and password."),
             "foreignAccount" to t("Seerr hat ein anderes Konto angemeldet als das dieses Profils. Die Anmeldung wurde verworfen.",
@@ -226,12 +227,12 @@ class SeerrClient(
         /** Automatisch bestaetigt wird nur ueber eine verschluesselte Adresse oder im Heimnetz. */
         fun quickConnectAllowed(seerrUrl: String?, onHomeNetwork: Boolean?) = seerrUrl.orEmpty().startsWith("https:", ignoreCase = true) || onHomeNetwork == true
 
-        private suspend fun quickCall(http: OkHttpClient, baseUrl: String, step: String, secret: String?): Response {
+        private suspend fun <T> quickCall(http: OkHttpClient, baseUrl: String, step: String, secret: String?, read: (Response) -> T): T {
             val body = (secret?.let { buildJsonObject { put("secret", it) }.toString() } ?: "").toRequestBody(if (secret != null) JSON_TYPE else null)
-            return call(http, Request.Builder().url("$baseUrl/api/v1/auth/jellyfin/quickconnect/$step").post(body).header("Accept", "application/json").build(), 20_000)
+            return call(http, Request.Builder().url("$baseUrl/api/v1/auth/jellyfin/quickconnect/$step").post(body).header("Accept", "application/json").build(), 20_000, read)
         }
 
-        suspend fun quickConnectInitiate(baseUrl: String, http: OkHttpClient = SHARED): Pair<String, String> = quickCall(http, baseUrl, "initiate", null).use { r ->
+        suspend fun quickConnectInitiate(baseUrl: String, http: OkHttpClient = SHARED): Pair<String, String> = quickCall(http, baseUrl, "initiate", null) { r ->
             if (!r.isSuccessful) throw qcProblem(if (r.code in listOf(403, 404, 405)) "unsupported" else "unavailable")
             val o = runCatching { JellyJson.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject }.getOrNull()
             val code = o?.str("code")
@@ -240,7 +241,7 @@ class SeerrClient(
             code!! to secret!!
         }
 
-        suspend fun quickConnectAuthenticate(baseUrl: String, secret: String, http: OkHttpClient = SHARED): String = quickCall(http, baseUrl, "authenticate", secret).use { r ->
+        suspend fun quickConnectAuthenticate(baseUrl: String, secret: String, http: OkHttpClient = SHARED): String = quickCall(http, baseUrl, "authenticate", secret) { r ->
             if (!r.isSuccessful) throw qcProblem(if (r.code == 403) "denied" else if (r.code == 404 || r.code == 405) "unsupported" else "unavailable")
             sessionCookie(r) ?: throw SeerrError(t("Seerr hat keine Sitzung geliefert", "Seerr didn’t return a session"))
         }
@@ -474,24 +475,38 @@ class SeerrClient(
             "DELETE" -> if (body != null) rb.delete(body.toString().toRequestBody(JSON_TYPE)) else rb.delete()
             else -> rb.method(method, (body?.toString() ?: "{}").toRequestBody(JSON_TYPE))
         }
-        call(http, rb.build(), timeoutMs).use { r ->
-            val text = withContext(Dispatchers.IO) { r.body?.string().orEmpty() }
-            if (!r.isSuccessful) {
-                val message = runCatching { (JellyJson.parseToJsonElement(text) as? JsonObject)?.str("message") }.getOrNull().orEmpty()
-                val fallback = mapOf(401 to t("Seerr-Anmeldung abgelaufen", "Seerr sign-in expired"), 403 to t("Keine Berechtigung oder Kontingent erreicht", "No permission or quota reached"),
-                    404 to t("Nicht gefunden", "Not found"), 409 to t("Bereits angefragt", "Already requested"))[r.code] ?: "HTTP ${r.code}"
-                throw SeerrError(if (r.code in listOf(401, 403, 409)) fallback else message.ifEmpty { fallback }, r.code)
+        return try {
+            call(http, rb.build(), timeoutMs) { r ->
+                val text = r.body?.string().orEmpty()
+                if (!r.isSuccessful) {
+                    val message = runCatching { (JellyJson.parseToJsonElement(text) as? JsonObject)?.str("message") }.getOrNull().orEmpty()
+                    throw SeerrError(if (r.code == 409) t("Bereits angefragt", "Already requested")
+                        else message.ifEmpty { if (r.code == 404) t("Nicht gefunden", "Not found") else unexpected(r.code) }, r.code)
+                }
+                if (r.code == 204 || text.isBlank()) return@call null
+                runCatching { JellyJson.parseToJsonElement(text) }.getOrElse { throw SeerrError(t("Unerwartete Antwort von Seerr", "Unexpected response from Seerr")) }
             }
-            if (r.code == 204 || text.isBlank()) return null
-            return runCatching { JellyJson.parseToJsonElement(text) }.getOrElse { throw SeerrError(t("Unerwartete Antwort von Seerr", "Unexpected response from Seerr")) }
+        } catch (e: SeerrError) {
+            throw if (e.status == 401 || e.status == 403) refusal(path) else e
         }
+    }
+
+    /**
+     * Was eine Ablehnung heisst. Ohne gueltige Sitzung antwortet Seerr genauso wie ohne das Recht dazu (403, server/middleware/auth.ts), und manche Aktion ohne
+     * Recht lehnt es mit 401 ab (Seerr 3.5.1). Erst /auth/me trennt beides: in der App heisst 401 immer, dass die Anmeldung abgelaufen ist, und 403, dass Seerr
+     * es diesem Konto nicht erlaubt. Kommt die Nachfrage nicht an, bleibt es bei der Ablehnung.
+     */
+    private suspend fun refusal(path: String): SeerrError {
+        val expired = path == "/auth/me" || try { request("GET", "/auth/me"); false } catch (e: SeerrError) { e.status == 401 }
+        return if (expired) SeerrError(t("Seerr-Anmeldung abgelaufen", "Seerr sign-in expired"), 401)
+            else SeerrError(t("Keine Berechtigung oder Kontingent erreicht", "No permission, or quota reached"), 403)
     }
 
     private suspend fun obj(method: String, path: String, query: Map<String, Any?> = emptyMap(), body: JsonElement? = null, timeoutMs: Long = 20_000) =
         request(method, path, query, body, timeoutMs) as? JsonObject
 
     /** Angemeldeter Benutzer mit Rechten (prueft zugleich die Sitzung). */
-    suspend fun me(timeoutMs: Long = 20_000): SeerrUser = parseUser(obj("GET", "/auth/me", timeoutMs = timeoutMs)) ?: throw SeerrError(t("Seerr hat keinen Benutzer gemeldet", "Seerr returned no user"))
+    suspend fun me(timeoutMs: Long = 20_000): SeerrUser = parseUser(obj("GET", "/auth/me", timeoutMs = timeoutMs)) ?: throw SeerrError(t("Seerr hat keinen Benutzer gemeldet", "Seerr didn’t return a user"))
 
     suspend fun logout() {
         if (cookie.isNullOrEmpty()) return
@@ -548,9 +563,17 @@ class SeerrClient(
         }
     }
 
-    suspend fun markAvailable(seerrMediaId: Int) {
+    /**
+     * Setzt den Stand eines Titels bei Seerr auf "verfuegbar". seasons: die Staffeln einer Serie, die damit da sind (wie Apple und Windows); ohne sie blieben
+     * die angefragten Staffeln bei Seerr offen, obwohl die Serie als verfuegbar gilt.
+     */
+    suspend fun markAvailable(seerrMediaId: Int, is4k: Boolean = false, seasons: List<Int> = emptyList()) {
         if (seerrMediaId <= 0) throw SeerrError(t("Ungültiger Titel", "Invalid title"))
-        request("POST", "/media/$seerrMediaId/available", body = buildJsonObject { put("is4k", false) })
+        val numbers = seasons.filter { it in 1..999 }
+        request("POST", "/media/$seerrMediaId/available", body = buildJsonObject {
+            put("is4k", is4k)
+            if (numbers.isNotEmpty()) putJsonArray("seasons") { numbers.forEach { n -> add(buildJsonObject { put("seasonNumber", n) }) } }
+        })
     }
 
     suspend fun quota(userId: Int): Pair<SeerrQuota, SeerrQuota> = parseQuota(obj("GET", "/user/$userId/quota"))
@@ -648,11 +671,11 @@ class SeerrClient(
         check(mediaType, id)
         if (issueType !in issueTypes()) throw SeerrError(t("Unbekannte Art des Problems", "Unknown problem type"))
         val mediaId = obj("GET", "/$mediaType/$id")?.obj("mediaInfo")?.int("id")?.takeIf { it > 0 }
-            ?: throw SeerrError(t("Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen > Jellyfin > Bibliotheken) und versuche es erneut.",
-                "Seerr doesn’t know this title yet. Sync the library in Seerr (Settings > Jellyfin > Libraries) and try again."), 404)
+            ?: throw SeerrError(t("Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen\u00A0› Jellyfin\u00A0› Bibliotheken) und versuche es erneut.",
+                "Seerr doesn’t know this title yet. Sync the library in Seerr (Settings\u00A0› Jellyfin\u00A0› Libraries) and try again."), 404)
         val body = buildJsonObject {
             put("issueType", issueType)
-            put("message", message.take(2000).trim().ifEmpty { fallbackMessage.take(2000).trim() }.ifEmpty { "-" })
+            put("message", SeerrRequests.Issues.comment(message) ?: SeerrRequests.Issues.comment(fallbackMessage) ?: "-")
             put("mediaId", mediaId)
             if (mediaType == "tv") { put("problemSeason", maxOf(0, season)); put("problemEpisode", maxOf(0, episode)) }
         }
@@ -671,8 +694,7 @@ class SeerrClient(
     suspend fun issue(id: Int): SeerrIssue? = parseIssue(obj("GET", "/issue/$id"))
 
     suspend fun commentIssue(id: Int, message: String) {
-        val m = message.trim().take(2000)
-        if (m.isEmpty()) throw SeerrError(t("Leerer Kommentar", "Empty comment"))
+        val m = SeerrRequests.Issues.comment(message) ?: throw SeerrError(t("Leerer Kommentar", "Empty comment"))
         request("POST", "/issue/$id/comment", body = buildJsonObject { put("message", m) })
     }
 

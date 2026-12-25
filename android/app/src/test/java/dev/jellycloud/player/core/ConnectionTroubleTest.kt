@@ -66,9 +66,9 @@ class ConnectionTroubleTest {
     /** Scheiterte die sichere Verbindung, sagt der kurze Grund das (auch tief in der Kette), sonst die Lage. */
     @Test fun sichereVerbindung() {
         val ssl = JellyfinError("Netzwerkfehler", code = JellyfinError.Code.OFFLINE, cause = SSLHandshakeException("cert"))
-        assertEquals("Sichere Verbindung fehlgeschlagen", ConnectionTrouble.shortReason(ssl, ConnectionTrouble.NO_ANSWER))
+        assertEquals("Sichere Verbindung gescheitert", ConnectionTrouble.shortReason(ssl, ConnectionTrouble.NO_ANSWER))
         val cert = JellyfinError("Netzwerkfehler", code = JellyfinError.Code.OFFLINE, cause = IOException("x", CertificateException("abgelaufen")))
-        assertEquals("Sichere Verbindung fehlgeschlagen", ConnectionTrouble.shortReason(cert, ConnectionTrouble.NO_ANSWER))
+        assertEquals("Sichere Verbindung gescheitert", ConnectionTrouble.shortReason(cert, ConnectionTrouble.NO_ANSWER))
         assertEquals("Keine Verbindung", ConnectionTrouble.shortReason(JellyfinError("Netz", code = JellyfinError.Code.OFFLINE), ConnectionTrouble.NO_NETWORK))
         assertEquals("Server antwortet nicht", ConnectionTrouble.shortReason(null, ConnectionTrouble.NO_ANSWER))
     }

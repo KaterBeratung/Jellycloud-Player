@@ -265,7 +265,7 @@
 
   // ---------- Einstellungen ----------
 
-  /** Je Profil und Seerr-Server: in der App an, Mitteilungen des Systems erst auf Wunsch, alle Arten. */
+  /** Womit ein Profil beginnt: in der App an, Mitteilungen des Systems erst auf Wunsch, alle Arten. */
   const defaultPreferences = () => ({ enabled: true, system: false, kinds: [...KINDS] });
 
   /** Je Feld tolerant gelesen: ein unlesbares Feld faellt auf seinen Standard; eine unbekannte Art faellt aus der Auswahl, die uebrigen bleiben. */

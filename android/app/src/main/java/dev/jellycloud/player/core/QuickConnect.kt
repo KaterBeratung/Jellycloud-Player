@@ -32,21 +32,25 @@ object QuickConnect {
         /** Die Meldung unter den Kacheln (wie QuickConnectAuthorizeError der Apple-App), in der Sprache der App. */
         val message: String
             get() = when (kind) {
-                Kind.DISABLED -> t("Quick Connect ist auf diesem Server ausgeschaltet.", "Quick Connect is turned off on this server.")
-                Kind.UNKNOWN_CODE -> t("Diesen Code kennt der Server nicht. Er ist falsch oder abgelaufen; lass dir auf dem anderen Gerät einen neuen zeigen.",
-                    "The server doesn’t know this code. It’s wrong or has expired; show a new one on the other device.")
-                Kind.ALREADY_AUTHORIZED -> t("Dieser Code ist schon bestätigt.", "This code has already been confirmed.")
-                Kind.REJECTED -> t("Der Server hat den Code nicht angenommen. Prüfe ihn und versuche es erneut.",
-                    "The server didn’t accept the code. Check it and try again.")
-                Kind.FORBIDDEN -> t("Dein Konto darf keine anderen Geräte anmelden.", "Your account isn’t allowed to sign in other devices.")
-                Kind.SIGNED_OUT -> t("Deine Anmeldung ist abgelaufen. Melde dich neu an und versuche es erneut.",
-                    "Your sign-in has expired. Sign in again and try once more.")
-                Kind.UNREACHABLE -> t("Der Server ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
-                    "The server can’t be reached right now. Try again in a moment.")
-                Kind.TIMED_OUT -> t("Der Server hat nicht rechtzeitig geantwortet. Vielleicht kam der Code trotzdem an: sieh auf dem anderen Gerät nach.",
-                    "The server didn’t respond in time. The code may have arrived anyway: check the other device.")
-                Kind.FAILED -> text?.takeIf { it.isNotEmpty() } ?: (t("Bestätigen fehlgeschlagen", "Confirming failed") + status?.let { " (HTTP $it)" }.orEmpty() + ".")
+                Kind.DISABLED -> t("Quick Connect ist auf diesem Server ausgeschaltet. Es lässt sich im Dashboard von Jellyfin einschalten.",
+                    "Quick Connect is turned off on this server. You can turn it on in the Jellyfin dashboard.")
+                Kind.UNKNOWN_CODE -> t("Der Code ist ungültig oder abgelaufen. Lass dir auf dem anderen Gerät einen neuen anzeigen.",
+                    "The code is invalid or has expired. Show a new one on the other device.")
+                Kind.ALREADY_AUTHORIZED -> t("Dieser Code ist schon bestätigt. Das andere Gerät meldet sich bereits an; für eine weitere Anmeldung braucht es einen neuen Code.",
+                    "This code has already been confirmed. The other device is already signing in; another sign-in needs a new code.")
+                Kind.REJECTED -> t("Der Server hat den Code nicht angenommen$answer. Ist er schon bestätigt, meldet sich das andere Gerät bereits an; sonst lass dir einen neuen Code anzeigen.",
+                    "The server didn’t accept the code$answer. If it’s already confirmed, the other device is already signing in; otherwise, show a new code.")
+                Kind.FORBIDDEN -> t("Der Server lehnt die Bestätigung für dieses Konto ab.", "The server rejected the confirmation for this account.")
+                Kind.SIGNED_OUT -> t("Die Anmeldung dieses Profils ist abgelaufen. Melde dich neu an und versuche es noch einmal.",
+                    "This profile’s sign-in has expired. Sign in again and try once more.")
+                Kind.UNREACHABLE -> t("Der Server ist nicht erreichbar. Prüfe die Verbindung und versuche es noch einmal.",
+                    "The server can’t be reached. Check the connection and try again.")
+                Kind.TIMED_OUT -> t("Der Server hat nicht rechtzeitig geantwortet. Sieh auf dem anderen Gerät nach, ob es schon angemeldet ist, bevor du es noch einmal versuchst.",
+                    "The server didn’t respond in time. Check whether the other device is already signed in before trying again.")
+                Kind.FAILED -> text?.takeIf { it.isNotEmpty() } ?: t("Der Server hat die Anfrage nicht angenommen$answer.", "The server didn’t accept the request$answer.")
             }
+        /** Was der Server geantwortet hat; ohne Antwort nichts. */
+        private val answer get() = status?.let { " (HTTP $it)" }.orEmpty()
 
         private fun t(de: String, en: String) = UiLanguage.text(de, en)
     }
@@ -85,7 +89,7 @@ object QuickConnect {
     }
 
     /** Zustand der Maske: eine Bestaetigung zur Zeit, nichts mehr nach dem Schliessen, der Code bleibt nirgends stehen. */
-    class Authorizer(private val isEnabled: suspend () -> Boolean, private val authorize: suspend (String) -> Unit) {
+    class Authorizer(private val isEnabled: suspend () -> Boolean, private val authorize: suspend (String) -> Unit) : AutoCloseable {
         private val state = MutableStateFlow(View(Phase.CHECKING, "", null))
         val view: StateFlow<View> = state.asStateFlow()
         private var epoch = 0
@@ -144,7 +148,7 @@ object QuickConnect {
         fun cancel() { epoch++ }
 
         /** Die Maske ist zu: der Code ist weg. */
-        fun close() {
+        override fun close() {
             epoch++
             set(Phase.CHECKING, "", null)
         }

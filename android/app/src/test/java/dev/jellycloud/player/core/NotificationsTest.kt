@@ -152,14 +152,24 @@ class NotificationsTest {
     }
 
     @Test fun zeitInWorten() {
-        val t = 1_800_000_000_000L
-        assertEquals("jetzt", Notifications.relativeTime(t - 20_000, t))
-        assertEquals("vor 1 Minute", Notifications.relativeTime(t - 60_000, t))
-        assertEquals("vor 3 Minuten", Notifications.relativeTime(t - 180_000, t))
-        assertEquals("vor 2 Stunden", Notifications.relativeTime(t - 7_200_000, t))
-        assertEquals("gestern", Notifications.relativeTime(t - 86_400_000, t))
-        assertEquals("vor 4 Tagen", Notifications.relativeTime(t - 4 * 86_400_000L, t))
-        assertEquals("5. Januar 2027", Notifications.relativeTime(Instant.parse("2027-01-05T12:00:00Z").toEpochMilli(), Instant.parse("2027-02-05T12:00:00Z").toEpochMilli(), java.util.TimeZone.getTimeZone("UTC")))
+        fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
+        val now = ms("2027-02-05T08:00:00Z")
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        fun de(iso: String) = Notifications.relativeTime(ms(iso), now, utc, "de")
+        fun en(iso: String) = Notifications.relativeTime(ms(iso), now, utc, "en")
+        assertEquals("jetzt", de("2027-02-05T07:59:40Z"))
+        assertEquals("vor 1 Minute", de("2027-02-05T07:59:00Z"))
+        assertEquals("vor 3 Minuten", de("2027-02-05T07:57:00Z"))
+        assertEquals("vor 2 Stunden", de("2027-02-05T06:00:00Z"))
+        assertEquals("ueber Nacht zaehlt der Kalender, nicht die Stunden", "gestern", de("2027-02-04T23:00:00Z"))
+        assertEquals("vorgestern", de("2027-02-03T09:00:00Z"))
+        assertEquals("vor 4 Tagen", de("2027-02-01T09:00:00Z"))
+        assertEquals("5. Januar 2027", de("2027-01-05T12:00:00Z"))
+        assertEquals("now", en("2027-02-05T07:59:40Z"))
+        assertEquals("1 minute ago", en("2027-02-05T07:59:00Z"))
+        assertEquals("2 hours ago", en("2027-02-05T06:00:00Z"))
+        assertEquals("yesterday", en("2027-02-04T23:00:00Z"))
+        assertEquals("2 days ago", en("2027-02-03T09:00:00Z"))
     }
 
     // ---------- Ablage ----------

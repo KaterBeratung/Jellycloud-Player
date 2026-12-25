@@ -28,8 +28,8 @@ object HomeRows {
     val DISCOVER: Map<String, Discover> = linkedMapOf(
         "seerrPopularMovies" to Discover("/discover/movies", "movie", true, "Beliebte Filme", "Popular movies"),
         "seerrPopularSeries" to Discover("/discover/tv", "tv", true, "Beliebte Serien", "Popular TV shows"),
-        "seerrUpcomingMovies" to Discover("/discover/movies/upcoming", "movie", false, "Demnächst im Kino", "Upcoming movies"),
-        "seerrUpcomingSeries" to Discover("/discover/tv/upcoming", "tv", false, "Demnächst als Serie", "Upcoming TV shows"),
+        "seerrUpcomingMovies" to Discover("/discover/movies/upcoming", "movie", false, "Demnächst: Filme", "Upcoming movies"),
+        "seerrUpcomingSeries" to Discover("/discover/tv/upcoming", "tv", false, "Demnächst: Serien", "Upcoming TV shows"),
     )
     /**
      * "Entdecken" (Apple 116.14, `SeerrDiscoverRow.mixed`): beliebte Filme und Serien im Wechsel (`interleaved`), aus denselben beiden Listen wie
@@ -134,15 +134,23 @@ object HomeRows {
         return arrangeAll(present, order).filter { it !in off }
     }
 
-    fun moveRow(list: List<String>, id: String, delta: Int): List<String> {
-        val i = list.indexOf(id)
-        if (i < 0) return list.toList()
-        val j = (i + delta).coerceIn(0, list.size - 1)
-        val out = list.toMutableList()
-        out.removeAt(i)
-        out.add(j, id)
+    /**
+     * Verschiebt eine Reihe um einen Platz unter den gezeigten (`shown`). Was gerade nicht in der Liste steht (Seerr-Reihen ohne Verbindung, eine noch nicht
+     * geladene Bibliothek), behaelt seinen Platz in `all`; bis 1.2.127 fiel es dabei aus der gespeicherten Reihenfolge und stand danach wieder am
+     * Standardplatz.
+     */
+    fun moveRow(all: List<String>, shown: List<String>, id: String, delta: Int): List<String> {
+        val i = shown.indexOf(id)
+        if (i < 0) return all
+        val neighbour = shown[(i + delta).coerceIn(0, shown.lastIndex)]
+        if (neighbour == id) return all
+        val out = (all - id).toMutableList()
+        out.add(out.indexOf(neighbour) + if (delta > 0) 1 else 0, id)
         return out
     }
+
+    /** Die Bibliotheken mit einer Reihe "Neu in ...": Filme, Serien und gemischte (auch ohne Art); Kollektionen und Heimvideos haben keine. */
+    fun rowLibraries(views: List<BaseItem>): List<BaseItem> = views.filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }
 
     /** Hat eine ausgeblendete Reihe Inhalt? Dann ist eine leere Startseite die Wahl des Nutzers, nicht ein leerer Server. */
     fun hiddenRowsHaveContent(all: List<String>, setup: HomeRowSetup, hasContent: (String) -> Boolean): Boolean =

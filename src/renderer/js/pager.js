@@ -1,7 +1,7 @@
 /* Waagerechte Flaechen mit Pfeilen (Apple 147.2, wie am Mac: Pfeile statt Scrollleiste, an jeder Reihe, die man sonst nur mit einem waagerechten Mausrad
    bewegen koennte). Benutzt von den Kartenreihen (ui.js, rowBody), den Staffeln der Detailseite und den Staffeln der Folgenliste im Player (tabRow).
    Das Aussehen steht in app.css und player.css (.row-body, .arrow, .tabs-body), die Regeln in src/shared/card-rows.js. */
-import { h, icon } from './dom.js';
+import { h, icon, onTabInto } from './dom.js';
 import { reducedMotion } from './motion.js';
 
 const Rows = window.JCCardRows;
@@ -43,6 +43,15 @@ export function pager(scroller, { names, glyph = 22, onSize }) {
   };
   left.addEventListener('click', () => page(false));
   right.addEventListener('click', () => page(true));
+  // Mit der Tabulatortaste auf eine angeschnittene Karte: blaettern wie mit dem Pfeil. Ein kleinerer Schritt, der nicht an einer Kante endet, rastete zurueck
+  onTabInto(scroller, (el) => {
+    const card = Array.from(scroller.children).find((c) => c.contains(el));
+    if (!card) return;
+    const { start, end } = edges(card);
+    const { offset, viewport } = ahead();
+    if (end > offset + viewport - cover() + Rows.SLACK) page(true);
+    else if (start < offset + cover() - Rows.SLACK) page(false);
+  });
   scroller.addEventListener('scroll', update, { passive: true });
   scroller.addEventListener('scrollend', () => (goal = null));
   requestAnimationFrame(update);

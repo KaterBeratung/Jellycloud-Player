@@ -5,9 +5,16 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackRules
+import dev.jellycloud.player.core.SeasonChoice
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -25,10 +32,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 /**
  * Der Planer gegen einen nachgebauten Server: was er anfragt (Obergrenze, Spuren, Rueckfall, Aufloesung beim Neukodieren) und was der Player bekommt
- * (Stelle, Adresse ohne Token, Kennung der Wiedergabe). Uebernimmt die Faelle der frueheren PlaybackPlanTest der Testfassung.
+ * (Stelle, Adresse ohne Token, Kennung der Wiedergabe). Uebernimmt die Faelle der frueheren PlaybackPlanTest der Testfassung. Dazu, was neben dem Plan
+ * kommt (Abschnitte, naechste Folge, Teile), und dass ein Aussetzer dabei nicht als Antwort gilt.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
@@ -228,5 +237,73 @@ class PlaybackPlanTest {
         val p = plan(PlaybackPlanner.Request(id), prefs = AppPrefs(audioLanguage = "de"))
         assertEquals(2, p.audio?.index)
         assertEquals(2, playbackInfoBodies(1).single()["AudioStreamIndex"]!!.jsonPrimitive.content.toInt())
+    }
+
+    // ---------- Was neben dem Plan kommt: Abschnitte, naechste Folge, Teile ----------
+
+    private val series = "a".repeat(32)
+    private val episode = JellyJson.decodeFromString(BaseItem.serializer(), """{"Id":"$id","Name":"Folge","Type":"Episode","SeriesId":"$series"}""")
+
+    /** Nur die laufende Folge und die danach, ohne die fehlenden (Konto mit "Fehlende Episoden anzeigen"): sie haben keine Datei. */
+    @Test fun naechsteFolgeIstEineVorhandene() {
+        val next = "b".repeat(32)
+        respond("""{"Items":[{"Id":"$id","Type":"Episode"},{"Id":"$next","Type":"Episode"}]}""")
+        assertEquals(next, runBlocking { PlaybackPlanner.nextEpisode(client, episode) }?.id)
+        val asked = server.takeRequest().requestUrl!!
+        assertEquals("/jellyfin/Shows/$series/Episodes", asked.encodedPath)
+        assertEquals(listOf(id, "2", "false"), listOf("startItemId", "limit", "isMissing").map(asked::queryParameter))
+        // Die Folgenliste der Detailseite zeigt sie weiter
+        respond("""{"Items":[]}""")
+        runBlocking { client.getEpisodes(series, null) }
+        assertNull(server.takeRequest().requestUrl!!.queryParameter("isMissing"))
+        // Nach der letzten Folge kommt keine
+        respond("""{"Items":[{"Id":"$id","Type":"Episode"}]}""")
+        assertNull(runBlocking { PlaybackPlanner.nextEpisode(client, episode) })
+        // Auch "Abspielen" einer noch nicht angefangenen Serie startet die erste vorhandene
+        server.takeRequest()
+        respond("""{"Items":[]}""")
+        respond("""{"Items":[{"Id":"$next","Type":"Season","IndexNumber":1}]}""")
+        respond("""{"Items":[{"Id":"$id","Type":"Episode"}]}""")
+        assertEquals(id, runBlocking { SeasonChoice.seriesTarget(client, series, full = true) }.episode?.id)
+        repeat(2) { server.takeRequest() }
+        val first = server.takeRequest().requestUrl!!
+        assertEquals(listOf(next, "1", "false"), listOf("seasonId", "limit", "isMissing").map(first::queryParameter))
+    }
+
+    /** Ein Fehler des Servers ist keine leere Antwort: bis 1.2.127 fehlte danach bis zum Ende des Titels, was gerade nicht kam. */
+    @Test fun einFehlerIstKeineLeereAntwort() = runBlocking {
+        val asks = listOf<suspend () -> Any?>({ PlaybackPlanner.segments(client, id) }, { PlaybackPlanner.nextEpisode(client, episode) }, { client.additionalParts(id) })
+        for (ask in asks) {
+            server.enqueue(MockResponse().setResponseCode(503))
+            assertEquals(503, (runCatching { ask() }.exceptionOrNull() as? JellyfinError)?.status)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nebenDemFilmFragtErBisZurAntwort() = runTest {
+        fun status(code: Int) = JellyfinError("HTTP $code", code)
+        val failures = ArrayDeque(listOf(JellyfinError("kein Netz", code = JellyfinError.Code.OFFLINE), status(503), status(500), IOException("abgerissen"), status(502)))
+        val asked = mutableListOf<Long>()
+        val answer = PlaybackPlanner.untilAnswered {
+            asked += currentTime / 1000
+            failures.removeFirstOrNull()?.let { throw it }
+            "da"
+        }
+        assertEquals("da", answer)
+        assertEquals("nach 3, 10 und 30 s, dann jede Minute", listOf(0L, 3L, 13L, 43L, 103L, 163L), asked)
+        // Jede andere Ablehnung gilt: 404 heisst bei /MediaSegments, dass der Server keine Abschnitte kennt
+        for (e in listOf(status(404), status(401), JellyfinError("nicht lesbar"))) {
+            var tries = 0
+            assertNull(PlaybackPlanner.untilAnswered<String> { tries++; throw e })
+            assertEquals("$e", 1, tries)
+        }
+        // Ein anderer Eintrag oder Player zu: es fragt nicht weiter
+        var tries = 0
+        val job = launch { PlaybackPlanner.untilAnswered<String> { tries++; throw status(503) } }
+        advanceTimeBy(5_000)
+        assertEquals(2, tries)
+        job.cancel()
+        advanceTimeBy(300_000)
+        assertEquals(2, tries)
     }
 }

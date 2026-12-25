@@ -16,14 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -39,22 +35,23 @@ import dev.jellycloud.player.design.resultSwap
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
+import dev.jellycloud.player.design.fadesUnderHeader
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
@@ -80,7 +77,9 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.LocalRetryCapsule
 import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.gridFooter
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.gridRise
@@ -89,9 +88,12 @@ import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.HeaderTitle
 import dev.jellycloud.player.ui.shell.MainTab
+import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ProfileButton
+import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
 import dev.jellycloud.player.ui.shell.title
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -189,22 +191,21 @@ private fun LibraryGrid(
     // Fernseher: das Raster merkt sich die Karte mit dem Fokus (aus der oberen Leiste oder dem Kopf hinein: diese Karte, Apple `cardFocusMemory`)
     val cards = if (layout.isTV) retained("cards-$libraryId") { CardFocusList() } else null
     dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
+    val still = dev.jellycloud.player.design.LocalMotionReduced.current
+    OnReselect { if (still) grid.scrollToItem(0) else grid.animateScrollToItem(0) }
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }
     suspend fun guarded(work: suspend () -> Unit) {
         try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
     }
-    LaunchedEffect(c, refresh, store.query) {
-        val key = "${c.userId}|$refresh|${store.query}"
-        val refreshed = store.loadedRefresh != null && store.loadedRefresh != refresh
-        if (refreshed) store.invalidateCatalogs()
-        store.loadedRefresh = refresh
-        // Aktualisieren (Ziehen, bei offener App jede Viertelstunde, Apple 116.10) liest so viele Titel neu, wie schon da sind: das Raster bleibt, wo es ist
-        val keep = if (refreshed && store.shownQuery == store.query) store.loaded else 0
-        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.reload(c, keep) } }
+    val capsule = LocalRetryCapsule.current
+    // Je Bibliothek: der Reiter wechselt sie auf derselben Seite. Bis 1.2.126 kam ein Haken in der zweiten nie an, sie hoerte weiter fuer die erste
+    val reload = loadInStack("items-$libraryId", listOf(c.userId, refresh, store.query)) {
+        val pulled = pulling
+        guarded { store.load(c, refresh)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
         pulling = false
     }
-    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
+    dev.jellycloud.player.ui.shell.CollectInStack("itemChanged-$libraryId", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Jede Aenderung der Auswahl wird gemerkt, solange das Profil merkt; schaltet es das Merken ein (Haken der Frage), gleich die, die gerade gilt
     val prefs by model.prefs.collectAsState()
     val account by model.account.collectAsState()
@@ -226,17 +227,14 @@ private fun LibraryGrid(
     }
     // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist)
     val ended by model.playbackEndedTick.collectAsState()
-    LaunchedEffect(c, ended) {
-        if (store.seenEnded == null) { store.seenEnded = ended; return@LaunchedEffect }
-        if (store.seenEnded == ended) return@LaunchedEffect
-        store.seenEnded = ended
+    val since = retained("endedSince-$libraryId") { ended }
+    loadInStack("played-$libraryId", ended.takeIf { it != since }) {
         model.lastPlayback?.let { done -> (done.itemIds + done.seriesIds).forEach { store.refreshItem(c, it) } }
     }
     // Nachladen, wenn das Ende des Rasters naht (20 Titel vorher)
     LaunchedEffect(grid, store) {
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
-            if (last >= store.items.size - 20) guarded { store.loadMore(c) }
-        }
+        snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= store.items.size - 20 && store.canLoadMore && !store.isLoading }
+            .distinctUntilChanged().collect { if (it) guarded { store.loadMore(c) } }
     }
     val cells = layout.grid()
     // Kommt das Ergebnis einer anderen Abfrage, beginnt das Raster oben (Apple 115.5; nicht beim ersten Ergebnis und nicht beim Aktualisieren). Vor dem
@@ -267,7 +265,7 @@ private fun LibraryGrid(
         val sub = remember { SubmenuState<FilterSub>() }
         MenuButton(JcIcons.Sliders, "Filter", active = LibraryFilter.isFiltering(store.query), submenu = sub, onOpen = {
             sub.reset()
-            scope.launch { store.loadGenres(c) }
+            scope.launch { guarded { store.loadGenres(c) } }
             scope.launch { guarded { store.loadLetters(c) } }
         }, onClose = asked) { close ->
             FilterMenu(store, sub, close)
@@ -284,7 +282,7 @@ private fun LibraryGrid(
         val status = Modifier.padding(top = top)
         Box(modifier) {
             when {
-                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { guarded { store.reload(c) }; store.error }, status)
+                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty()) { reload(); store.error }, status)
                 waiting -> PageStatus(PageState.Loading, status)
                 store.items.isEmpty() -> PageStatus(
                     if (LibraryFilter.isFiltering(store.query))
@@ -299,7 +297,8 @@ private fun LibraryGrid(
                         val rise = rememberGridRise(grid, cells, store.shownQuery, store.items.size) { i -> store.items.getOrNull(i)?.let { artwork?.poster(it, maxWidth = 400)?.url } }
                         LazyVerticalGrid(
                             GridCells.Fixed(cells.columns), state = grid,
-                            modifier = Modifier.fillMaxSize().resultSwap(swapping).cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
+                            modifier = Modifier.fillMaxSize().then(if (layout.isTV) Modifier else Modifier.fadesUnderHeader(grid)).resultSwap(swapping)
+                                .cardFocusList(cards, store.items.map { it.id }).testTag("libraryGrid"),
                             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp,
                                 bottom = insets.bottom + 16.dp + capsuleSpace),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -310,11 +309,7 @@ private fun LibraryGrid(
                                         onClick = { nav.push(Page.Detail.of(item)) })
                                 }
                             }
-                            if (store.canLoadMore || (store.isLoading && store.hasLoaded && !swapping)) item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
-                                }
-                            }
+                            gridFooter(store.canLoadMore, title, store.error) { guarded { store.retry(c) }; store.error }
                         }
                     }
                     // Bis das andere Ergebnis da ist: der Ladehinweis der Seite an Stelle des ausgeblendeten Rasters; er blendet ein und aus wie das Raster
@@ -364,15 +359,18 @@ internal fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, mo
         TvPageHeader(title, subtitle, modifier) { if (tools != null) TvHeaderButtons { tools() } }
         return
     }
+    // Titel, Pfeil, Werkzeuge und Profil auf der Hoehe der uebrigen Kopfzeilen (`PageHeader` der Reiter, `SubpageHeader` der Unterseiten): beim Wechsel
+    // springt nichts. Bis 1.2.127 zog die Zahl unter dem Titel alles um ihre halbe Hoehe nach oben, und Unterseiten hatten eine eigene Schrift
+    val style = if (pushed) MaterialTheme.typography.titleLarge else JcType.largeTitle
+    val lead = with(LocalDensity.current) { (HEADER_ROW - style.lineHeight.toDp()) / 2 }.coerceAtLeast(0.dp)
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-            .padding(start = if (pushed) layout.pad - 4.dp else layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(start = if (pushed) 4.dp + layout.side else layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (pushed) 4.dp else 8.dp),
     ) {
         if (pushed) BackArrowButton({ nav.pop() })
-        Column(Modifier.weight(1f)) {
-            Text(title, style = if (pushed) JcType.title2 else JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() })
+        Column(Modifier.weight(1f).padding(top = lead)) {
+            HeaderTitle(title, style)
             // Die Zeile darunter steht immer, leer bis die Zahl kommt (bzw. in Entdecken ohne Seerr): sonst saesse der Titel bis dahin tiefer und
             // spraenge beim Laden und beim Wechsel zwischen Bibliothek und Entdecken
             Text(subtitle.orEmpty(), style = JcType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.muted, maxLines = 1,
@@ -382,6 +380,9 @@ internal fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, mo
         if (!pushed) ProfileButton()
     }
 }
+
+/** Hoehe der Knoepfe einer Kopfzeile: der Titel steht auf ihrer Mitte. */
+private val HEADER_ROW = 48.dp
 
 /** Untermenues von "Filter" (wie "Genre" und "A–Z" im Menue der Apple-App). */
 private enum class FilterSub { GENRE, LETTERS }

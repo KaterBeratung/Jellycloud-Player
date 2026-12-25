@@ -138,18 +138,17 @@ class MediaTagsTest {
         }
     }
 
-    /** Karten (Apple 119.22, MediaTagTests.cardTags): nur die Aufloesung, 4K oder HD; die Detailseite bleibt, wie sie ist. */
+    /** Karten (Apple 119.22, MediaTagTests.cardTags): nur die Aufloesung, 4K oder HD, aus Breite und Hoehe des Eintrags; die Detailseite bleibt, wie sie ist. */
     @Test fun karten() {
+        fun card(w: Int?, h: Int?) = MediaTags.card(BaseItem(id = "m", width = w, height = h))
+        assertEquals(listOf("4K"), texts(card(3840, 2160)))
+        assertEquals(MediaTag.Kind.UHD, card(3840, 2160).single().kind)
+        assertEquals("Kinoformat", listOf("4K"), texts(card(3840, 1600)))
+        assertEquals(listOf("HD"), texts(card(1920, 1080)))
+        assertEquals(emptyList<MediaTag>(), card(1280, 720))
+        assertEquals(emptyList<MediaTag>(), card(2560, 1440))
+        assertEquals("ohne Angabe (Serie, Sammlung)", emptyList<MediaTag>(), card(null, null))
         val uhd = listOf(v(range = "HDR", rangeType = "DOVIWithHDR10"), a("truehd", 8, spatial = "DolbyAtmos"))
-        assertEquals(listOf("4K"), texts(MediaTags.card(uhd)))
-        assertEquals(MediaTag.Kind.UHD, MediaTags.card(uhd).single().kind)
-        assertEquals(listOf("HD"), texts(MediaTags.card(listOf(v(1920, 1080, "h264"), a("truehd", 6)))))
-        assertEquals(listOf("HD"), texts(MediaTags.card(listOf(v(1920, 1080, "h264"), a("aac", 2)))))
-        assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(v(1280, 720, "h264"), a("aac", 2))))
-        assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(v(2560, 1440, "hevc"), a("aac", 2))))
-        assertEquals(emptyList<MediaTag>(), MediaTags.card(listOf(a("truehd", 8, spatial = "DolbyAtmos"))))
-        assertEquals(emptyList<MediaTag>(), MediaTags.card(null))
-        assertEquals(emptyList<MediaTag>(), MediaTags.card(emptyList()))
         assertEquals(listOf("4K", "Dolby Vision", "Dolby Atmos"), texts(MediaTags.source(src(*uhd.toTypedArray()))).take(3))
         val alac = MediaTags.premiumAudio(a("alac", 2))!!
         assertEquals(MediaTag.Kind.FLAC to "ALAC", alac.kind to alac.text)
@@ -299,7 +298,8 @@ class MediaTagsTest {
         val film = src(pv(range = "HDR", rangeType = "DOVIWithHDR10"), pa("eac3", kbps = 640))
         val query = "VideoCodec=hevc,h264&AudioCodec=aac,ac3,eac3&TranscodingMaxAudioChannels=6&TranscodeReasons=ContainerNotSupported"
         assertEquals(listOf("Direct Stream", "4K", "Dolby Vision", "EAC3", "5.1", "HEVC"), texts(ptags(film, "DirectStream", query, hdr = true)))
-        assertEquals(listOf("Transcoding", "4K", "EAC3", "5.1"), texts(ptags(film, "DirectStream", query, hdr = false, presented = MediaTags.Presented(3840, 2160))))
+        assertEquals("das Geraet rechnet selbst um, der Server verpackt nur neu", listOf("Direct Stream", "4K", "EAC3", "5.1", "HEVC"),
+            texts(ptags(film, "DirectStream", query, hdr = false, presented = MediaTags.Presented(3840, 2160))))
         val sdr = src(pv(1920, 1080), pa("eac3", kbps = 640))
         assertEquals(listOf("Direct Stream", "HD", "EAC3", "5.1", "HEVC"), texts(ptags(sdr, "DirectStream", query, hdr = false)))
         assertEquals(listOf("Direct Play", "4K", "EAC3", "5.1", "HEVC"), texts(ptags(film, "DirectPlay", hdr = false)))

@@ -14,6 +14,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ripple
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.luminance
+import dev.jellycloud.player.design.AppSheet
+import dev.jellycloud.player.design.focusMemorySlot
+import dev.jellycloud.player.design.pressFeedback
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.Alignment
@@ -43,7 +55,6 @@ import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcSlider
-import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Segmented
@@ -65,8 +76,9 @@ fun GlowControls(target: Glow.Scope?) {
     val theme = LocalTheme.current
     val prefs by model.prefs.collectAsState()
     val fields = Glow.fields(prefs, target)
-    // Der Regler zeigt waehrend des Ziehens seinen Wert; gespeichert wird beim Loslassen (kein Schreiben je Bild)
-    var dragging by remember(target) { mutableFloatStateOf(-1f) }
+    // Der Regler zeigt waehrend des Ziehens seinen Wert; gespeichert wird beim Loslassen (kein Schreiben je Bild). Er behaelt ihn, bis der gespeicherte
+    // da ist: bis 1.2.127 sprang er beim Loslassen kurz auf den alten zurueck
+    var dragging by remember(target, fields.intensity) { mutableFloatStateOf(-1f) }
     val shown = if (dragging >= 0f) dragging.toInt() else fields.intensity
     SettingsGroup(if (fields.gradient) stringResource(R.string.glow_gradient_note) else stringResource(R.string.glow_single_note)) {
         Column(Modifier.fillMaxWidth().settingsBlock().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
@@ -76,7 +88,6 @@ fun GlowControls(target: Glow.Scope?) {
             }
             JcSlider(shown, { dragging = it.toFloat() }, {
                 val v = dragging.toInt()
-                dragging = -1f
                 if (v >= 0) model.saveGlow { Glow.setIntensity(it, target, v) }
             }, label = stringResource(R.string.intensity), valueText = if (shown == 0) stringResource(R.string.off) else stringResource(R.string.percent_spoken, shown))
         }
@@ -89,14 +100,14 @@ fun GlowControls(target: Glow.Scope?) {
             if (fields.gradient) {
                 val chosen = Glow.presetGradient(prefs, target)?.id
                 Glow.GRADIENTS.forEach { p ->
-                    Swatch(Brush.linearGradient(listOf(rgbColor(p.from), rgbColor(p.to))), p.title, p.id == chosen) {
+                    Swatch(listOf(rgbColor(p.from), rgbColor(p.to)), p.title, p.id == chosen) {
                         model.saveGlow { Glow.setPreset(it, target, p.id) }
                     }
                 }
             } else {
                 val chosen = Glow.presetColor(prefs, target)
                 Glow.COLORS.forEach { (id, rgb) ->
-                    Swatch(Brush.linearGradient(listOf(rgbColor(rgb), rgbColor(rgb))), Glow.COLOR_TITLES[id] ?: id, id == chosen) {
+                    Swatch(listOf(rgbColor(rgb)), Glow.COLOR_TITLES[id] ?: id, id == chosen) {
                         model.saveGlow { Glow.setColor(it, target, id) }
                     }
                 }
@@ -121,7 +132,7 @@ private fun hexRgb(hex: String?): Int? = Glow.normHex(hex).takeIf { it.isNotEmpt
 @Composable
 private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: (String) -> Unit) {
     val theme = LocalTheme.current
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val current = rgb ?: Glow.COLORS.getValue("purple")
     val state = if (chosen) stringResource(R.string.color_chosen, Glow.hex(current)) else Glow.hex(current)
     SettingsLine(
@@ -133,34 +144,35 @@ private fun OwnColorRow(title: String, rgb: Int?, chosen: Boolean = true, pick: 
         Box(Modifier.size(32.dp).background(rgbColor(current), CircleShape)
             .then(if (chosen) Modifier.border(2.dp, ink ?: theme.text, CircleShape) else Modifier.border(1.dp, theme.line2, CircleShape)))
     }
-    if (open) ColorPickerSheet(title, current, onClose = { open = false }) { hex -> open = false; if (hex != Glow.hex(current) || !chosen) pick(hex) }
+    if (open) ColorPickerSheet(title, current, onClose = { open = false }) { hex -> if (hex != Glow.hex(current) || !chosen) pick(hex) }
 }
 
 /**
  * Farbwaehler (Android hat keinen des Systems): die zwoelf weiteren Farben der Apple-App, darunter Farbton, Saettigung und Helligkeit als Regler mit
  * Verlauf und das Feld fuer die Hex-Angabe. Uebernommen wird erst mit "Übernehmen"; die Vorschau oben zeigt die Wahl sofort.
  */
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, onPick: (String) -> Unit) {
     val theme = LocalTheme.current
     val start = remember(initial) { FloatArray(3).also { android.graphics.Color.colorToHSV(0xff000000.toInt() or initial, it) } }
-    var hue by remember { mutableFloatStateOf(start[0]) }
-    var sat by remember { mutableFloatStateOf(start[1]) }
-    var value by remember { mutableFloatStateOf(start[2]) }
+    var hue by rememberSaveable { mutableFloatStateOf(start[0]) }
+    var sat by rememberSaveable { mutableFloatStateOf(start[1]) }
+    var value by rememberSaveable { mutableFloatStateOf(start[2]) }
     fun rgbOf(h: Float, s: Float, v: Float) = android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) and 0xffffff
     // Ein Wert aus Feld oder Palette gilt genau (die Umrechnung ueber Farbton, Saettigung, Helligkeit koennte ihn um eins verschieben)
-    var exact by remember { mutableStateOf<Int?>(initial) }
+    var exact by rememberSaveable { mutableStateOf<Int?>(initial) }
     val rgb = exact ?: rgbOf(hue, sat, value)
-    var hexText by remember { mutableStateOf(Glow.hex(initial)) }
+    var hexText by rememberSaveable { mutableStateOf(Glow.hex(initial)) }
     fun take(c: Int, keepText: Boolean = false) {
         val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(0xff000000.toInt() or c, it) }
         hue = hsv[0]; sat = hsv[1]; value = hsv[2]; exact = c
         if (!keepText) hexText = Glow.hex(c)
     }
     fun moved() { exact = null; hexText = Glow.hex(rgbOf(hue, sat, value)) }
-    androidx.compose.material3.ModalBottomSheet(onClose) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    AppSheet(onClose) { close ->
+        // Zu hoch fuer den Bildschirm (Querformat, grosse Schrift) rollt der Inhalt: "Übernehmen" steht unten
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 val preview = stringResource(R.string.color_preview, Glow.hex(rgb))
                 Box(Modifier.size(48.dp).background(rgbColor(rgb), CircleShape).border(1.dp, theme.line2, CircleShape)
@@ -169,7 +181,7 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Glow.PALETTE.forEachIndexed { i, c ->
-                    Swatch(Brush.linearGradient(listOf(rgbColor(c), rgbColor(c))), Glow.PALETTE_NAMES[i], c == rgb) { take(c) }
+                    Swatch(listOf(rgbColor(c)), Glow.PALETTE_NAMES[i], c == rgb) { take(c) }
                 }
             }
             val hues = remember { Brush.horizontalGradient((0..6).map { rgbColor(android.graphics.Color.HSVToColor(floatArrayOf(it * 60f % 360f, 1f, 1f)) and 0xffffff) }) }
@@ -185,8 +197,8 @@ private fun ColorPickerSheet(title: String, initial: Int, onClose: () -> Unit, o
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
                     keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                dev.jellycloud.player.design.SecondaryButton(stringResource(R.string.cancel), onClose, Modifier.weight(1f), fullWidth = true)
-                dev.jellycloud.player.design.PrimaryButton(stringResource(R.string.apply), { onPick(Glow.hex(rgb)) }, Modifier.weight(1f))
+                dev.jellycloud.player.design.SecondaryButton(stringResource(R.string.cancel), close, Modifier.weight(1f), fullWidth = true)
+                dev.jellycloud.player.design.PrimaryButton(stringResource(R.string.apply), { close(); onPick(Glow.hex(rgb)) }, Modifier.weight(1f))
             }
         }
     }
@@ -204,16 +216,20 @@ private fun PickerSlider(label: String, valueText: String, value: Int, range: In
     }
 }
 
+/** Farbe (oder Verlauf) zur Wahl: Akzentfarbe, Ambient Glow, Farbwaehler. Gewaehlt mit Rand und Haken, auf hellen Farben dunkel. */
 @Composable
-private fun Swatch(brush: Brush, name: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Swatch(colors: List<Color>, name: String, selected: Boolean, onClick: () -> Unit) {
     val theme = LocalTheme.current
+    val interaction = remember { MutableInteractionSource() }
+    val light = colors.map { it.luminance() }.average() > 0.42
     Box(
-        Modifier.size(44.dp).background(brush, CircleShape)
+        Modifier.size(44.dp).pressFeedback(interaction, fade = false, focusShape = CircleShape).clip(CircleShape)
+            .background(Brush.linearGradient(listOf(colors.first(), colors.last())))
             .then(if (selected) Modifier.border(2.dp, theme.text, CircleShape) else Modifier)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .clickable(interaction, ripple(), role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = name; this.selected = selected },
         contentAlignment = Alignment.Center,
-    ) { if (selected) Icon(JcIcons.Check, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+    ) { if (selected) Icon(JcIcons.Check, null, tint = if (light) Color(0xff12131a) else Color.White, modifier = Modifier.size(18.dp)) }
 }
 
 /** Abschnitt "Ambient Glow" unter Erscheinungsbild: allgemein, die Bereiche, Zuruecksetzen. */
@@ -222,6 +238,7 @@ fun GlowSection() {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val prefs by model.prefs.collectAsState()
+    val lastArea = remember { FocusRequester() }
     SectionTitle("Ambient Glow")
     GlowControls(null)
     SectionTitle(stringResource(R.string.glow_areas))
@@ -229,23 +246,28 @@ fun GlowSection() {
         Glow.Scope.entries.forEachIndexed { i, scope ->
             if (i > 0) PlainDivider()
             val own = Glow.area(prefs, scope).own
-            InfoRowButton(scope.title, if (own) Glow.area(prefs, scope).intensity.let { if (it == 0) stringResource(R.string.glow_own_off) else stringResource(R.string.glow_own_value, it) } else stringResource(R.string.glow_general)) {
+            InfoRowButton(scope.title, if (own) Glow.area(prefs, scope).intensity.let { if (it == 0) stringResource(R.string.glow_own_off) else stringResource(R.string.glow_own_value, it) } else stringResource(R.string.glow_general),
+                Modifier.focusMemorySlot("glow-" + scope.id).then(if (i == Glow.Scope.entries.lastIndex) Modifier.focusRequester(lastArea) else Modifier)) {
                 nav.push(Page.SettingsGlowArea(scope.id))
             }
         }
     }
     if (!Glow.isStandard(prefs)) {
         SettingsGroup {
-            SettingsRow(stringResource(R.string.glow_reset), icon = JcIcons.Refresh, onClick = { model.saveGlow { Glow.reset(it) } })
+            SettingsRow(stringResource(R.string.glow_reset), icon = JcIcons.Refresh, onClick = {
+                // Die Zeile geht mit dem Druck: den Fokus des Fernsehers bekommt die darueber, sonst fiele er aus der Seite
+                runCatching { lastArea.requestFocus() }
+                model.saveGlow { Glow.reset(it) }
+            })
         }
     }
 }
 
-/** Eine Zeile mit Wert darunter, die eine Seite oeffnet (Fernseher: der Wert rechts mit dem Pfeil). */
+/** Eine Zeile mit Wert darunter, die eine Seite oeffnet (Fernseher: der Wert rechts mit dem Pfeil). `modifier` steht vor dem Knopf der Zeile. */
 @Composable
-private fun InfoRowButton(title: String, value: String, onClick: () -> Unit) {
+private fun InfoRowButton(title: String, value: String, modifier: Modifier, onClick: () -> Unit) {
     val tv = LocalLayout.current.isTV
-    SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) {
+    SettingsLine(modifier.rowClick(onClick = onClick), twoLine = true) {
         if (tv) TvLinkLabel(title, value) else RowText(title, value, Modifier.weight(1f))
     }
 }

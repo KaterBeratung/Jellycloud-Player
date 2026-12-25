@@ -35,7 +35,7 @@ class DiscordError extends Error {
   }
 }
 
-const noAnswer = () => text('Discord antwortet nicht', 'Discord is not responding');
+const noAnswer = () => text('Discord antwortet nicht', 'Discord isn’t responding');
 const ended = () => text('Die Verbindung zu Discord ist beendet', 'The connection to Discord has ended');
 const refused = () => text('Discord lehnt die Anzeige ab', 'Discord refuses the activity');
 
@@ -134,7 +134,7 @@ class DiscordIpc extends EventEmitter {
         if (e.kind === 'bad-id' || e.kind === 'rejected') throw e;
       }
     }
-    throw new DiscordError(text('Discord ist nicht erreichbar. Läuft die Discord-App auf diesem Rechner?', 'Discord cannot be reached. Is the Discord app running on this computer?'), { kind: 'no-discord' });
+    throw new DiscordError(text('Discord ist nicht erreichbar. Läuft die Discord-App auf diesem Rechner?', 'Discord can’t be reached. Is the Discord app running on this computer?'), { kind: 'no-discord' });
   }
 
   _dial(path) {

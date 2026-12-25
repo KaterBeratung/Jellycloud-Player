@@ -25,6 +25,10 @@ test('Strom abgerissen: Ende mitten im Titel (mehr als eine Minute bzw. 5 % fehl
   // HLS vom Server: die Laenge des Stroms sagt nichts Eigenes (auch ein abgeschnittener Strom "endet an seiner Laenge")
   assert.equal(Rules.streamInterrupted({ position: 34, runtimeSec: 7200, streamDuration: 34, fromServerStream: true }), true);
   assert.equal(Rules.streamInterrupted({ position: NaN, runtimeSec: 7200 }), false);
+  // Vom Ziel eines Sprungs kam nichts (mpv.js, aim): das ist kein Ende, ausser in der letzten Minute oder am Ende der Datei
+  assert.equal(Rules.streamInterrupted({ position: 7000, runtimeSec: 7200, missed: true }), true, 'Sprung ins letzte Kapitel, waehrend der Server weg ist');
+  assert.equal(Rules.streamInterrupted({ position: 7150, runtimeSec: 7200, missed: true }), false, '50 s vor Schluss: Ende');
+  assert.equal(Rules.streamInterrupted({ position: 7198, runtimeSec: 7300, streamDuration: 7200, fromServerStream: false, missed: true }), false, 'bis ans Ende der Datei gezogen: Ende');
   assert.ok(Rules.STREAM_RETRIES >= 1);
 });
 
@@ -35,6 +39,35 @@ test('Protokoll schwaerzt Adressen und Zugangsdaten', () => {
   assert.match(out, /<server>\/videos\/abc\/hls1\/main\/12\.ts\?DeviceId=x&api_key=\*\*\*&ApiKey=\*\*\*&PlaySessionId=p/);
   assert.equal(redact('MediaBrowser Client="Jellycloud", Token="abc123"'), 'MediaBrowser Client="Jellycloud", Token="***"');
   assert.equal(redact('http://192.168.1.5:8096/System/Info'), '<server>/System/Info');
+  // Fehlermeldungen nennen den Server auch ohne "https://" davor
+  const hosts = ['jf.example.int'];
+  assert.equal(redact('error [curl] Could not resolve host: JF.example.int', hosts), 'error [curl] Could not resolve host: <server>');
+  assert.equal(redact('Failed to connect to jf.example.int port 8920 after 21 ms', hosts), 'Failed to connect to <server> port 8920 after 21 ms');
+  assert.equal(redact('connect ECONNREFUSED 192.168.1.5:8096'), 'connect ECONNREFUSED <server>');
+  assert.equal(redact('[2001:db8::1]:8096, fd00::5, 2001:db8:0:1:1:1:1:1'), '<server>, <server>, <server>');
+  const harmless = 'tls: error:0A000086:SSL routines::certificate verify failed, lavf 61.19.100, 00:12:34.5, {"stelle":34.2}';
+  assert.equal(redact(harmless, hosts), harmless);
+  assert.equal(redact('Failed to open https://server/x: server-side error in webserver.log', ['server']), 'Failed to open <server>/x: server-side error in webserver.log', 'ein kurzer Name trifft nur sich selbst');
+});
+
+test('Protokoll: der Name des Servers steht nirgends, auch nicht nach dem Wechsel auf seine andere Adresse', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-log-'));
+  try {
+    let server = 'https://aussen.example.int';
+    const log = new PlaybackLog(dir, { server: () => server });
+    log.begin({});
+    log.note('mpv', 'error [curl] Could not resolve host: aussen.example.int');
+    server = 'http://kiste:8096/jellyfin';
+    log.note('mpv', 'error [curl] Failed to connect to kiste port 8096');
+    log.note('mpv', 'error [curl] Recv failure: aussen.example.int');
+    server = null; // abgemeldet
+    log.note('ende', { grund: 'geschlossen' });
+    const all = fs.readFileSync(path.join(dir, 'wiedergabe.log'), 'utf8');
+    assert.ok(!/example\.int|kiste/.test(all), all);
+    assert.equal(all.match(/<server>/g).length, 3, all);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Protokoll: je Wiedergabe eine Datei, die vorige bleibt als "vorher"; hoechstens MAX_LINES Zeilen', () => {

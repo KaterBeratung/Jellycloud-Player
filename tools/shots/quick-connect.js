@@ -5,6 +5,7 @@
 //  - Maske ueber der Startseite (seit 1.2.114): von Banner, Reihen und Leiste ist nichts zu sehen, auch bei gerollter Seite; Abbrechen und Escape
 //    fuehren an dieselbe Stelle zurueck, und die Banner-Folien blenden weiter ineinander ueber
 //  - Start ohne Server: "Über den Wolken ist gerade niemand" (Apple 121.5) mit "Erneut versuchen" statt der Anmeldung, nichts geloescht; Rueckkehr in die App prueft die Verbindung
+//  - Vier Profile, deren Server es nicht mehr gibt: ein Platz laesst sich an der Anmeldung freimachen
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/quick-connect.js
 const path = require('node:path');
 const fs = require('node:fs');
@@ -93,7 +94,7 @@ module.exports = async (ctx) => {
   await type('.login-fields input[type=password]', 'falsch');
   check('Mit Adresse und Benutzer ist "Anmelden" frei', await ctx.run(`!document.querySelector('.login-form .btn.primary').disabled`));
   await click('.login-form .btn.primary');
-  const bad = await waitFor(`/falsch/.test(document.querySelector('.login .form-error')?.textContent ?? '')`, 6000);
+  const bad = await waitFor(`/Benutzername oder Passwort stimmt nicht/.test(document.querySelector('.login .form-error')?.textContent ?? '')`, 6000);
   check('Falsches Passwort: Meldung, Benutzer und Passwort rot umrandet, die Adresse nicht', bad && (await ctx.run(`document.querySelector('.login-fields input[type=password]').getAttribute('aria-invalid') === 'true' && document.querySelector('.login-fields input[autocomplete=username]').getAttribute('aria-invalid') === 'true' && !document.querySelector('.login-fields input[type=text]').hasAttribute('aria-invalid')`)));
   await type('.login-fields input[type=password]', 'x');
   check('...die Markierung geht mit der naechsten Eingabe', await ctx.run(`!document.querySelector('.login-fields input[type=password]').hasAttribute('aria-invalid')`));
@@ -159,7 +160,7 @@ module.exports = async (ctx) => {
   const connected = await waitFor(`[...document.querySelectorAll('.settings-panel .info-row')].some((r) => /Verbindung/.test(r.textContent) && /Verbunden/.test(r.textContent))`, 6000);
   const acct = await ctx.run(`(() => { const rows = [...document.querySelectorAll('.settings-panel .info-row')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim()); return { rows, profiles: [...document.querySelectorAll('.settings-panel a.link-row')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim()), qc: !!document.querySelector('.settings-panel .link-row .ico svg') && [...document.querySelectorAll('.settings-panel .link-row')].some((r) => /Quick Connect/.test(r.textContent)), out: [...document.querySelectorAll('.settings-panel .link-row.danger')].map((r) => r.textContent.trim()), foot: [...document.querySelectorAll('.settings-panel .group-foot')].map((p) => p.textContent) }; })()`);
   check('Aktuelles Profil: Server, Benutzer, Adresse, Verbindung "Verbunden"', connected && acct.rows.length === 4 && /Mock Jellyfin/.test(acct.rows[0]) && /demo/.test(acct.rows[1]) && acct.rows[2].includes('127.0.0.1') && /Verbunden/.test(acct.rows[3]), JSON.stringify(acct.rows));
-  check('Profile: das aktive mit "Aktiv", Text zur Grenze von vier Profilen; Quick Connect nicht hier (es liegt im Profilmenue); Abmelden mit Erklaerung', acct.profiles.length === 1 && /Aktiv/.test(acct.profiles[0]) && !acct.qc && acct.out.includes('Abmelden') && acct.foot.some((f) => /höchstens 4 Profile/.test(f)) && acct.foot.some((f) => /Einstellungen der App/.test(f)), JSON.stringify(acct));
+  check('Profile: das aktive mit "Aktiv", Text zur Grenze von vier Profilen; Quick Connect nicht hier (es liegt im Profilmenue); Abmelden mit Erklaerung', acct.profiles.length === 1 && /Aktiv/.test(acct.profiles[0]) && !acct.qc && acct.out.includes('Abmelden') && acct.foot.some((f) => /höchstens vier Profile/.test(f)) && acct.foot.some((f) => /Einstellungen der App/.test(f)), JSON.stringify(acct));
   await ctx.wait(700); // die Seite blendet ein: danach aufnehmen
   await ctx.capture(path.join(out, 'QC-03-konto.png'));
 
@@ -320,6 +321,32 @@ module.exports = async (ctx) => {
   await ctx.wait(200);
   await ctx.run(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
   check('Abgelaufene Anmeldung bei der Rueckkehr: die Anmeldung erscheint', await waitFor(`!!document.querySelector('.login .login-form')`, 8000));
+
+  // ---------- Alle Plaetze belegt, und den Server der vier gibt es nicht mehr ----------
+  for (const s of [...ctx.config.data.servers]) ctx.config.removeServer(s.id);
+  for (const n of ['Anna', 'Ben', 'Cleo', 'Dora']) ctx.config.saveServer({ url: 'http://127.0.0.1:1', name: 'Altes NAS', serverId: 'altes-nas', userId: `u-${n}`, userName: n, token: `tok-${n}` });
+  await ctx.run(`window.jc.switchServer(${JSON.stringify(ctx.config.data.servers[0].id)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await waitFor(`!!document.querySelector('.start-status .ps-action .link-btn')`, 10000);
+  await click('.start-status .ps-action .link-btn');
+  await waitFor(`!!document.querySelector('.login .login-form')`, 4000);
+  await type('.login-fields input[type=text]', BASE);
+  await type('.login-fields input[autocomplete=username]', 'demo');
+  await type('.login-fields input[type=password]', 'demo');
+  await click('.login-form .btn.primary');
+  const full = await waitFor(`!!document.querySelector('.login .form-error [data-action="make-room"]')`, 8000);
+  check('Neuer Server, aber alle vier Plaetze belegt: die Meldung nennt die Grenze und bietet "Profil entfernen" an (Fokus darauf)', full && (await ctx.run(`/höchstens vier Profile/.test(document.querySelector('.login .form-error').textContent) && document.activeElement?.dataset.action === 'make-room'`)) && ctx.config.data.servers.length === 4);
+  await ctx.wait(700); // das Schuetteln ist vorbei
+  await ctx.capture(path.join(out, 'QC-10-platz-machen.png'));
+  await click('.login .form-error [data-action="make-room"]');
+  check('...die Wahl nennt alle vier', await waitFor(`document.querySelectorAll('.menu.open .menu-item').length === 4`, 3000));
+  await ctx.wait(300);
+  await ctx.capture(path.join(out, 'QC-11-platz-wahl.png'));
+  await clickText('.menu.open .menu-item', '/Ben/');
+  check('...gefragt wird vorher', await waitFor(`/„Ben · Altes NAS“ wird von diesem Gerät entfernt/.test(document.querySelector('.mdl')?.textContent ?? '')`, 3000));
+  await clickText('.mdl .btn', '/^Entfernen$/');
+  const inside = await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 15000);
+  const left = ctx.config.data.servers.map((s) => s.userName);
+  check('...danach gelingt dieselbe Anmeldung von selbst, die uebrigen Profile bleiben', inside && left.join() === 'Anna,Cleo,Dora,demo' && ctx.config.getServer().userName === 'demo', left.join());
 
   console.log('Konsolenfehler:', consoleErrors.length ? `\n${consoleErrors.join('\n')}` : 'keine');
   console.log(`\nErgebnis: ${pass} bestanden, ${fail} fehlgeschlagen`);

@@ -168,7 +168,7 @@ class LibraryTest {
         debug("/__debug/movies?count=30")
         // Die Einstellungen bleiben zwischen den Pruefungen liegen: das Profil hat hier noch nicht geantwortet, und danach wieder nicht
         var profile: String? = null
-        fun unanswered() = runBlocking { model().settings.update { it.copy(libraryFiltersByProfile = it.libraryFiltersByProfile - profile.orEmpty()) } }
+        fun unanswered() = onMain { model().settings.update { it.copy(libraryFiltersByProfile = it.libraryFiltersByProfile - profile.orEmpty()) } }
         try {
             screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
             screen.runOnUiThread { model().login(mock, "demo", "demo") }
@@ -273,12 +273,11 @@ class LibraryTest {
             assertTrue(store.items.size > 2 * LibraryStore.PAGE)
 
             store.change(store.query.copy(letter = "T"))
-            store.reload(c)
+            store.load(c, refresh = 1)
             store.loadMore(c)
             val letter = store.items.map { it.id }
             assertTrue("mit Buchstabe mehr als eine Seite: ${letter.size}", letter.size > LibraryStore.PAGE)
-            store.invalidateCatalogs()
-            store.reload(c, keep = store.loaded)
+            store.load(c, refresh = 2) // aktualisiert: auch der Katalog der Buchstaben kommt neu
             assertEquals("mit Buchstabe dieselben, in der Reihenfolge des Katalogs", letter, store.items.map { it.id })
             assertTrue(store.items.all { it.name.orEmpty().startsWith("T") })
         } finally {

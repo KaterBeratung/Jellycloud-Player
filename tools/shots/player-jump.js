@@ -2,7 +2,8 @@
 // Knopfes einmal in Pfeilrichtung, die Zahl bleibt stehen. Geprueft mit echten Mausereignissen im Steuerungs-Fenster: Klick zurueck und vor (Sprung um die
 // eingestellte Weite, eine Drehung gegen bzw. mit dem Uhrzeigersinn), die Zahl steht waehrenddessen still, ein zweiter Klick waehrend der Drehung haengt eine
 // weitere an (der Winkel laeuft nie zurueck), J und L drehen mit, die Pfeiltasten (kleiner Sprung) nicht, eine andere Sprungweite wechselt nur die Zahl,
-// "Bewegung reduzieren": keine Drehung, der Kreis blendet kurz ab.
+// "Bewegung reduzieren": keine Drehung, der Kreis blendet kurz ab. Laesst das Bild der neuen Stelle auf sich warten (FAKE_SEEK_MS), erscheint nach einem
+// Augenblick der Kreisel, und die Zeit steht solange.
 const path = require('node:path');
 const { server, items } = require('../mock-server');
 
@@ -160,6 +161,7 @@ module.exports = async (ctx) => {
 
   // ---------- 7) Andere Sprungweite (Einstellungen > Wiedergabe): Zahl, Hinweistext und Sprung folgen, der Kreis dreht wie sonst ----------
   cfg({ seekBig: 30 });
+  player.fake.env.FAKE_SEEK_MS = '2000';
   await ctx.run(`window.jc.play({ itemId: '${movie.Id}', startTicks: ${300 * 1e7}, resume: false })`);
   check('Wiedergabe mit Sprungweite 30 s', await waitFor(() => player.state.phase === 'playing'));
   player.overlay.webContents.on('console-message', (e) => (e.level === 'error' || e.level === 'warning' || e.level >= 2) && errors.push(`[${e.level}] ${e.message}`));
@@ -174,12 +176,26 @@ module.exports = async (ctx) => {
   const fwd2 = await centre(1);
   wc2.sendInputEvent({ type: 'mouseMove', x: Math.round(fwd2.x), y: Math.round(fwd2.y) });
   await ctx.wait(60);
+  const waiting = () => ev(`({ spinner: parseFloat(getComputedStyle(document.querySelector('.spinner')).opacity), at: Number(document.querySelector('[aria-valuenow]').getAttribute('aria-valuenow')), text: document.querySelector('.status').textContent })`);
+  await waitFor(async () => (await waiting()).spinner < 0.05, 3000); // der Kreisel vom Laden ist weg
   const pos6 = player.state.position;
+  const clicked = Date.now();
   wc2.sendInputEvent({ type: 'mouseDown', x: Math.round(fwd2.x), y: Math.round(fwd2.y), button: 'left', clickCount: 1 });
   wc2.sendInputEvent({ type: 'mouseUp', x: Math.round(fwd2.x), y: Math.round(fwd2.y), button: 'left', clickCount: 1 });
+  await waitFor(() => ev(`!!document.querySelector('.waits')`), 1000); // das Overlay weiss vom Sprung
+  await ctx.wait(60);
+  const soon = await waiting();
   const run6 = await follow(1);
   check('Der Klick springt um 30 s und dreht den Kreis einmal', run6.angles.at(-1) === 360 && (await waitFor(() => Math.abs(player.state.position - (pos6 + 30)) < 2.5, 3000)), `${pos6?.toFixed(1)} -> ${player.state.position?.toFixed(1)} s`);
   await ctx.capture(path.join(out, 'J-04-dreissig.png'), player.overlay);
+  await ctx.wait(Math.max(0, 1500 - (Date.now() - clicked)));
+  const late = await waiting();
+  check('Das Bild laesst zwei Sekunden auf sich warten: erst nach einem Augenblick der Kreisel, ohne Text, und die Zeit steht am Ziel', soon.spinner < 0.05 && late.spinner > 0.95 && !late.text && Math.abs(late.at - (pos6 + 30)) < 1, JSON.stringify([soon, late, pos6 + 30]));
+  await waitFor(() => !player.state.buffering, 3000);
+  await ctx.wait(500);
+  const after = await waiting();
+  check('Ist es da, geht der Kreisel, und die Zeit laeuft von dort weiter', after.spinner < 0.05 && after.at >= late.at && after.at - late.at <= 2, JSON.stringify(after));
+  delete player.fake.env.FAKE_SEEK_MS;
   await ev(`window.player.send({ type: 'close' })`);
   await waitFor(() => !player.mpv && !player.overlay);
   cfg({ seekBig: big0 });

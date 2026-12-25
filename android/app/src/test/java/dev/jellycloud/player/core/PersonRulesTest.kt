@@ -97,7 +97,7 @@ class PersonRulesTest {
             BaseItem(id = "e1", type = "Episode", seriesId = "s1"), BaseItem(id = "e2", type = "Episode", seriesId = "s2"))
         assertEquals("2 Filme und 2 Serien in deiner Bibliothek", PersonRules.libraryBadge(mixed))
         assertEquals("2 Filme in deiner Bibliothek", PersonRules.libraryBadge(mixed.take(2)))
-        assertEquals("1 movie and 1 show in your library", PersonRules.libraryBadge(listOf(BaseItem(id = "a", type = "Movie"), BaseItem(id = "s1", type = "Series")), "en"))
+        assertEquals("1 movie and 1 TV show in your library", PersonRules.libraryBadge(listOf(BaseItem(id = "a", type = "Movie"), BaseItem(id = "s1", type = "Series")), "en"))
     }
 
     @Test fun besetzungDerMediathek() {

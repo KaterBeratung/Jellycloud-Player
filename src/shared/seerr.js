@@ -653,13 +653,25 @@ class SeerrClient {
     if (body !== undefined) init.body = JSON.stringify(body);
     const { res, text: answer } = await fetchSeerr(this.fetch, `${this.baseUrl}/api/v1${path}${q}`, init, timeout);
     if (!res.ok) {
-      const own = [401, 403, 409].includes(res.status) ? '' : Http.parseJson(answer)?.message;
-      throw new SeerrError(own || statusText(res.status), { status: res.status, body: answer });
+      const refused = res.status === 401 || res.status === 403;
+      const status = refused ? await this.refusal(path, signal) : res.status;
+      const own = refused || status === 409 ? '' : Http.parseJson(answer)?.message;
+      throw new SeerrError(own || statusText(status), { status, body: answer });
     }
     if (!answer) return null;
     const data = Http.parseJson(answer);
     if (data === undefined) throw strangeAnswer(); // eine Webseite statt der Schnittstelle
     return data;
+  }
+
+  /**
+   * Was eine Ablehnung heisst. Ohne gueltige Sitzung antwortet Seerr genauso wie ohne das Recht dazu (403, server/middleware/auth.ts), und manche Aktion ohne
+   * Recht lehnt es mit 401 ab (Seerr 3.5.1). Erst /auth/me trennt beides: in der App heisst 401 immer, dass die Anmeldung abgelaufen ist, und 403, dass Seerr
+   * es diesem Konto nicht erlaubt. Kommt die Nachfrage nicht an, bleibt es bei der Ablehnung.
+   */
+  async refusal(path, signal) {
+    if (path === '/auth/me') return 401;
+    return this.request('GET', '/auth/me', { signal }).then(() => 403, (e) => (e.status === 401 ? 401 : 403));
   }
 
   /** Angemeldeter Benutzer mit seinen Rechten (prueft zugleich, ob die Sitzung gilt), siehe normalizeUser; ohne Nummer ein Fehler. */
@@ -737,8 +749,8 @@ class SeerrClient {
     const mediaId = Number(info?.mediaInfo?.id);
     if (!Number.isInteger(mediaId) || mediaId <= 0) {
       const unknown = say(
-        'Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen › Jellyfin › Bibliotheken) und versuche es erneut.',
-        'Seerr doesn’t know this title yet. Sync the library in Seerr (Settings › Jellyfin › Libraries) and try again.'
+        'Seerr kennt diesen Titel noch nicht. Synchronisiere die Bibliothek in Seerr (Einstellungen\u00A0› Jellyfin\u00A0› Bibliotheken) und versuche es erneut.',
+        'Seerr doesn’t know this title yet. Sync the library in Seerr (Settings\u00A0› Jellyfin\u00A0› Libraries) and try again.'
       );
       throw new SeerrError(unknown, { status: 404 });
     }

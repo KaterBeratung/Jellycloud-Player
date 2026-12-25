@@ -238,7 +238,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
    * dabei laesst alles stehen.
    */
   async function refreshQuietly() {
-    if (destroyed || !parent || loading || loadError || !start) return;
+    if (destroyed || !parent || loading || loadError || total === Infinity) return;
     loading = true;
     const gen = generation;
     // Neue oder verschwundene Titel aendern auch die Buchstaben: die Kataloge ("A–Z") entstehen beim naechsten Bedarf neu
@@ -267,6 +267,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         start = items.length;
         total = r.TotalRecordCount ?? items.length;
       }
+      if (!items.length && !shown.size) return; // weiter leer: der Hinweis bleibt stehen, auch der Fokus auf "Filter zurücksetzen"
       const focusedId = grid.contains(document.activeElement) ? document.activeElement.closest('.card')?.dataset.itemId : null;
       const old = new Map([...grid.querySelectorAll('.card[data-item-id]')].map((c) => [c.dataset.itemId, c]));
       const next = new Map();

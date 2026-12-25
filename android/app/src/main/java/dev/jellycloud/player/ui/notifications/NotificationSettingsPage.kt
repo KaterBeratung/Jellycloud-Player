@@ -9,30 +9,15 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
@@ -40,13 +25,9 @@ import dev.jellycloud.player.app.SystemNotifications.Permission
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Notifications.Kind
 import dev.jellycloud.player.core.SeerrState
-import dev.jellycloud.player.design.FieldLabel
 import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.JcSwitch
-import dev.jellycloud.player.design.JcType
-import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
-import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.design.ConfirmDialog
 import dev.jellycloud.player.ui.settings.RowDivider
 import dev.jellycloud.player.ui.settings.SectionTitle
 import dev.jellycloud.player.ui.settings.SettingsCategory
@@ -56,9 +37,9 @@ import dev.jellycloud.player.ui.settings.SettingsScaffold
 import dev.jellycloud.player.ui.settings.aside
 import dev.jellycloud.player.ui.shell.LocalNavigator
 
-// Einstellungen der Mitteilungen, je Profil und Seerr-Server (Vorlage: NotificationSettingsSection und SystemNotificationRows der Apple-App): an oder
-// aus (aus: kein Abgleich, kein Punkt; die Liste bleibt), Mitteilungen des Systems, die Arten einzeln; "Neue Anfragen" nur fuer Konten, die alle
-// Anfragen sehen. Ohne Seerr nur der Hinweis.
+// Einstellungen der Mitteilungen, je Profil (Vorlage: NotificationSettingsSection und SystemNotificationRows der Apple-App): an oder aus (aus: kein
+// Abgleich, kein Punkt; die Liste bleibt), Mitteilungen des Systems, die Arten einzeln; "Neue Anfragen" nur fuer Konten, die alle Anfragen sehen.
+// Ohne Seerr nur der Hinweis.
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -119,7 +100,7 @@ fun NotificationSettingsPage() {
             }
             return@SettingsScaffold
         }
-        // Was "Aus" bedeutet und wofuer die Einstellung gilt ("Trennen" nimmt Mitteilungen und Einstellungen mit)
+        // Was "Aus" bedeutet und wofuer die Einstellung gilt ("Trennen" nimmt nur die Mitteilungen mit)
         SettingsGroup((if (prefs.enabled) "" else stringResource(R.string.notif_off_note) + " ") + stringResource(R.string.notif_scope_note)) {
             toggle(stringResource(R.string.notifications), stringResource(R.string.notif_enabled_detail), prefs.enabled) { on ->
                 model.notifications.setPreferences(prefs.copy(enabled = on))
@@ -177,7 +158,7 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
     val theme = LocalTheme.current
     val state by model.notifications.state.collectAsState()
     val permission = rememberSystemPermission(model)
-    var showing by remember { mutableStateOf(false) }
+    var showing by rememberSaveable { mutableStateOf(false) }
 
     // Die Mitteilungen gehoeren erst zum neuen Seerr, wenn das Profil es gemerkt hat: so lange wartet die Frage
     LaunchedEffect(armed, state.active) {
@@ -189,20 +170,15 @@ fun SystemNotificationOffer(armed: Boolean, done: () -> Unit) {
         }
     }
 
-    if (showing) AlertDialog(
-        onDismissRequest = { showing = false },
-        title = { Text(stringResource(R.string.notif_offer_title)) },
-        text = { Text(stringResource(R.string.notif_offer_text)) },
-        confirmButton = {
-            TextButton(stringResource(R.string.notif_turn_on), {
-                showing = false
-                val p = model.notifications.preferences
-                model.notifications.setPreferences(p.copy(enabled = true, system = true))
-                permission.ask { after ->
-                    if (after != Permission.GRANTED) model.notifications.setPreferences(model.notifications.preferences.copy(system = false))
-                }
-            })
+    if (showing) ConfirmDialog(
+        stringResource(R.string.notif_offer_title), stringResource(R.string.notif_offer_text), stringResource(R.string.notif_turn_on),
+        onConfirm = {
+            val p = model.notifications.preferences
+            model.notifications.setPreferences(p.copy(enabled = true, system = true))
+            permission.ask { after ->
+                if (after != Permission.GRANTED) model.notifications.setPreferences(model.notifications.preferences.copy(system = false))
+            }
         },
-        dismissButton = { TextButton(stringResource(R.string.not_now), { showing = false }) },
+        onDismiss = { showing = false }, dismiss = stringResource(R.string.not_now),
     )
 }

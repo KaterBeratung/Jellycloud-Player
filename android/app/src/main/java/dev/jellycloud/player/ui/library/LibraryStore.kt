@@ -39,12 +39,8 @@ class LibraryStore(initial: Libraries.Query) {
     var genresLoaded by mutableStateOf(false)
         private set
     private var generation = 0
-    /** Fuer welchen Stand des Aktualisierens zuletzt geladen wurde (kein Neuladen bei jeder Rueckkehr). */
-    var loadedKey: String? = null
     /** Das zuletzt eingearbeitete Aktualisieren (`AppModel.refresh`): ein neues holt auch die Kataloge neu. */
-    var loadedRefresh: Int? = null
-    /** Das zuletzt eingearbeitete Ende einer Wiedergabe (`AppModel.playbackEndedTick`); null: die Seite ist neu. */
-    var seenEnded: Int? = null
+    private var loadedRefresh: Int? = null
 
     /** Kennungen der Titel des gewaehlten Buchstabens in der Reihenfolge des Katalogs; null ohne Buchstaben. */
     private var letterIds: List<String>? = null
@@ -85,20 +81,39 @@ class LibraryStore(initial: Libraries.Query) {
     }
 
     /**
-     * Erste Seite (neu) laden. `keep`: so viele Titel, wie schon zu sehen sind (Aktualisieren, Apple `reload(keepLoaded:)`, 116.10): das Raster bleibt an
-     * seiner Stelle, statt auf die erste Seite zurueckzufallen (bis 1.2.69 sprang es nach oben). Wirft nur bei 401.
+     * Laedt fuer einen Stand des Aktualisierens. Aktualisieren (Ziehen, bei offener App jede Viertelstunde, Apple 116.10) liest so viele Titel neu, wie schon
+     * da sind: das Raster bleibt, wo es ist. Ergebnis und Fehler wie `reload`.
      */
-    suspend fun reload(client: JellyfinClient, keep: Int = 0) {
+    suspend fun load(client: JellyfinClient, refresh: Int): String? {
+        val again = loadedRefresh != null && loadedRefresh != refresh
+        if (again) invalidateCatalogs()
+        loadedRefresh = refresh
+        return reload(client, if (again && shownQuery == query) loaded else 0)
+    }
+
+    /** Nach einem Fehler: die erste Seite neu, wenn noch nichts (oder ein anderes Ergebnis) dasteht, sonst die naechste. */
+    suspend fun retry(client: JellyfinClient) {
+        if (items.isEmpty() || swapping) { reload(client); return }
+        error = null
+        loadMore(client)
+    }
+
+    /**
+     * Erste Seite (neu) laden. `keep`: so viele Titel, wie schon zu sehen sind (Aktualisieren, Apple `reload(keepLoaded:)`, 116.10): das Raster bleibt an
+     * seiner Stelle, statt auf die erste Seite zurueckzufallen (bis 1.2.69 sprang es nach oben). Wirft nur bei 401. Ergebnis: warum es nicht ging, sonst
+     * null. Steht schon das Ergebnis dieser Abfrage da, bleibt es, und die Seite zeigt keinen Fehler (das naechste Aktualisieren versucht es wieder).
+     */
+    suspend fun reload(client: JellyfinClient, keep: Int = 0): String? {
         val mine = ++generation
         isLoading = true
         error = null
         val count = maxOf(keep, PAGE)
+        val q = query
         try {
-            val q = query
             val letter = q.letter
             if (letter == null) {
                 val page = client.getItems(q.params(0, count))
-                if (mine != generation) return
+                if (mine != generation) return null
                 letterIds = null
                 consumed = 0
                 items = page.items
@@ -106,31 +121,35 @@ class LibraryStore(initial: Libraries.Query) {
                 total = page.totalRecordCount ?: page.items.size
                 hasLoaded = true
                 noteTotal(q, total)
-                return
+                return null
             }
             val catalog = catalog(client, q.withoutLetter)
-            if (mine != generation) return
+            if (mine != generation) return null
             if (restoringLetter) {
                 restoringLetter = false
                 val kept = LibraryFilter.keepingLetter(q, catalog)
                 // Die Seite laedt mit der neuen Auswahl von vorn (sie wird auch so gemerkt)
-                if (kept != q) { change(kept); return }
+                if (kept != q) { change(kept); return null }
             }
             val ids = catalog.ids(letter)
             val first = ids.take(count)
             val page = itemsFor(client, first)
-            if (mine != generation) return
+            if (mine != generation) return null
             letterIds = ids
             consumed = first.size
             items = page
             shownQuery = q
             total = ids.size
             hasLoaded = true
+            return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            if (mine == generation) error = ConnectionTrouble.pageError(e, "Mediathek")
+            if (mine != generation) return null
+            val reason = ConnectionTrouble.pageError(e, "Mediathek")
+            if (items.isEmpty() || shownQuery != q) error = reason
+            return reason
         } finally {
             if (mine == generation) isLoading = false
         }
@@ -177,11 +196,15 @@ class LibraryStore(initial: Libraries.Query) {
         return ids.mapNotNull { byId[it] }
     }
 
+    /** Die Genres fuer das Menue; kamen sie nicht, fragt das naechste Oeffnen noch einmal (bis 1.2.126 blieb es dann ohne Genres). Wirft nur bei 401. */
     suspend fun loadGenres(client: JellyfinClient) {
         if (genresLoaded) return
-        genres = runCatching { client.getGenres(query.parentId, query.includeTypes) }
-            .onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
-        genresLoaded = true
+        try {
+            genres = client.getGenres(query.parentId, query.includeTypes)
+            genresLoaded = true
+        } catch (e: JellyfinError) {
+            if (e.isUnauthorized) throw e
+        }
     }
 
     /**
@@ -246,7 +269,7 @@ class LibraryStore(initial: Libraries.Query) {
     }
 
     /** Aktualisieren, Gesehen oder Favorit: die Buchstaben koennen sich geaendert haben, die Kataloge werden beim naechsten Bedarf neu geholt. */
-    fun invalidateCatalogs() {
+    private fun invalidateCatalogs() {
         catalogs.clear()
         running.clear()
         letterMenu = null

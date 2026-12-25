@@ -86,19 +86,23 @@ module.exports = async (ctx) => {
     await ctx.run(`location.hash = '#/home'`);
     await trace(`Bibliothek und zurueck (${i + 1}. Mal, nach ${150 + i * 400} ms)`);
   }
-  // 4. Einstellungen: etwas aendern (Startseite wird neu aufgebaut), zurueck
-  await ctx.run(`location.hash = '#/settings/appearance'`);
-  await ctx.wait(700);
-  await ctx.run(`[...document.querySelectorAll('.setting')].find((s) => /Qualitäts-Badges/.test(s.textContent))?.querySelector('button.switch')?.click()`);
-  await ctx.wait(500);
-  await ctx.run(`location.hash = '#/home'`);
-  await trace('Einstellung geaendert und zurueck (Startseite wird neu aufgebaut)');
-  await ctx.run(`location.hash = '#/settings/appearance'`);
-  await ctx.wait(700);
-  await ctx.run(`[...document.querySelectorAll('.setting')].find((s) => /Qualitäts-Badges/.test(s.textContent))?.querySelector('button.switch')?.click()`);
-  await ctx.wait(500);
-  await ctx.run(`location.hash = '#/home'`);
-  await trace('Einstellung zurueckgestellt und zurueck');
+  // 4. Einstellungen: etwas umstellen, das die Startseite beim Aufbau liest (sie wird neu gebaut), zurueck; danach wieder zurueckstellen
+  const autoplay = `window.jc.getState().then((s) => s.settings.appearance.heroAutoplay)`;
+  const heroSwitch = `[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Banner wechselt automatisch')?.querySelector('button.switch')`;
+  const change = async (label) => {
+    const before = await ctx.run(autoplay);
+    await ctx.run(`document.querySelector('.page.home').dataset.same = '1'`);
+    await ctx.run(`location.hash = '#/settings/home'`);
+    await waitFor(`!!(${heroSwitch})`);
+    await ctx.wait(700);
+    await ctx.run(`${heroSwitch}?.click()`);
+    const switched = await waitFor(`${autoplay}.then((on) => on !== ${before})`, 3000);
+    await ctx.run(`location.hash = '#/home'`);
+    await trace(label);
+    check(`${label}: umgestellt, und die Startseite ist neu gebaut`, switched && (await ctx.run(`document.querySelector('.page.home')?.dataset.same !== '1'`)), `heroAutoplay vorher ${before}`);
+  };
+  await change('Einstellung geaendert und zurueck');
+  await change('Einstellung zurueckgestellt und zurueck');
   // 5. Mit Fensterwechsel waehrend der Startseite ausser Sicht (Sichtbarkeit)
   await ctx.run(`location.hash = '#/search'`);
   await ctx.wait(500);

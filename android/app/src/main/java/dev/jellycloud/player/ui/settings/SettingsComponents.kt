@@ -39,6 +39,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.FieldLabel
@@ -63,6 +65,8 @@ import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.design.TvChevron
 import dev.jellycloud.player.design.TvInk
+import dev.jellycloud.player.design.fadesUnderHeader
+import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.design.pressFeedback
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
@@ -101,7 +105,8 @@ fun SettingsScaffold(
         SubpageHeader(title, { nav.pop() })
         // Mit offener Tastatur endet die Seite ueber ihr (Apple 147.21): das Feld mit der Einfuegemarke bleibt im Bild, der Knopf darunter laesst sich
         // herrollen. Bis 1.2.101 reichte die Seite unter die Tastatur, "Verbinden" in den Seerr-Einstellungen lag auf kleinen Handys dahinter
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = layout.pad)) {
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxSize().imePadding().fadesUnderHeader(scroll).verticalScroll(scroll).padding(horizontal = layout.pad)) {
             Column(Modifier.widthIn(max = layout.readable).fillMaxWidth().align(Alignment.CenterHorizontally)
                 .then(if (animateSize) Modifier.animateContentSize() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 content()
@@ -234,7 +239,8 @@ internal fun RowText(title: String, summary: String?, modifier: Modifier = Modif
             else -> MaterialTheme.typography.bodyLarge
         }
         // `titleColor` (Abmelden in Rot) gilt auch auf der hellen Flaeche des Fokus; der Aufrufer waehlt dafuer den dunkleren Ton
-        Text(title, style = titleStyle, color = titleColor ?: ink ?: theme.text)
+        // Ein Wort, das allein nicht in die Zeile passt (grosse Schrift), trennt an der Silbe statt mitten darin ("Datenschutzerklä/rung")
+        Text(title, style = titleStyle.copy(hyphens = Hyphens.Auto), color = titleColor ?: ink ?: theme.text)
         if (!summary.isNullOrEmpty()) {
             val style = if (tv) TvRowDetail else MaterialTheme.typography.bodyMedium
             val color = ink?.copy(alpha = 0.7f) ?: theme.muted
@@ -256,7 +262,8 @@ fun SettingsIcon(icon: ImageVector, tint: Color) {
 
 /**
  * Rubrik der ersten Seite: farbiges Symbol, Titel mit Kurzbeschreibung, rechts der Wert; oeffnet ihre Seite. Fernseher (Apple TV): Titel, Wert und
- * Pfeil; Symbol und Kurzbeschreibung stehen gross links, solange die Zeile den Fokus hat.
+ * Pfeil; Symbol und Kurzbeschreibung stehen gross links, solange die Zeile den Fokus hat. Zurueck von ihrer Seite liegt er wieder auf ihr
+ * (`focusMemorySlot`; bis 1.2.127 auf der ersten Zeile).
  */
 @Composable
 fun CategoryRow(title: String, category: SettingsCategory, value: String? = null, onClick: () -> Unit) {
@@ -264,7 +271,7 @@ fun CategoryRow(title: String, category: SettingsCategory, value: String? = null
     val large = largeText()
     val detail = category.detail?.let { stringResource(it) }.orEmpty()
     if (LocalLayout.current.isTV) {
-        SettingsLine(Modifier.rowClick(onClick = onClick), aside = category.aside()) { TvLinkLabel(title, value, strong = true) }
+        SettingsLine(Modifier.focusMemorySlot("settings-" + category.name).rowClick(onClick = onClick), aside = category.aside()) { TvLinkLabel(title, value, strong = true) }
         return
     }
     SettingsLine(Modifier.rowClick(onClick = onClick), twoLine = true) {
@@ -286,7 +293,7 @@ internal fun largeText(): Boolean = androidx.compose.ui.platform.LocalDensity.cu
  */
 @Composable
 fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit, enabled: Boolean = true) {
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: options.firstOrNull()?.second.orEmpty()
     val tv = LocalLayout.current.isTV
     SettingsLine(
@@ -358,7 +365,10 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, deta
         explanation = if (aside) detail else null,
     ) {
         RowText(title, if (aside) null else detail, Modifier.weight(1f))
-        JcSwitch(checked, null, enabled = enabled)
+        // Fernseher: der Stand in Worten wie in den Einstellungen von tvOS (die Zeile schaltet mit einem Druck)
+        if (tv) Text(stringResource(if (checked) R.string.on else R.string.off), style = TvRowDetail,
+            color = LocalRowInk.current?.copy(alpha = 0.7f) ?: LocalTheme.current.muted)
+        else JcSwitch(checked, null, enabled = enabled)
     }
 }
 

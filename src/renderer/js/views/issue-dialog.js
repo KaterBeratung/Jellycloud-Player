@@ -2,6 +2,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { state } from '../state.js';
+import { pageError } from '../trouble.js';
 import { openModal, toast, titleOf } from '../ui.js';
 
 // Arten eines Problems (Zahlen wie bei Seerr: IssueType) mit Symbol und Textschluessel
@@ -51,7 +52,7 @@ function describe(item, target) {
 }
 
 /**
- * Fenster "Problem melden": Art des Problems waehlen (Video, Audio, Untertitel, Sonstiges), optional einen Kommentar schreiben, an Seerr senden.
+ * Fenster "Problem melden": Art des Problems waehlen (Video, Ton, Untertitel, Sonstiges), optional einen Kommentar schreiben, an Seerr senden.
  * Gesendet: das Fenster schliesst, "Gemeldet. Danke!" mit Haken als Hinweis (Apple 119.10). Fehler (kein Recht, Titel Seerr unbekannt, Seerr nicht
  * erreichbar) stehen oben im Fenster (Apple 119.10), es bleibt offen und der Text geht nicht verloren.
  */
@@ -60,7 +61,7 @@ export async function openIssueDialog(item) {
   try {
     target = await issueTarget(item);
   } catch (e) {
-    return toast(e.message, { type: 'error' });
+    return toast(pageError(e, 'Problem melden'), { type: 'error' });
   }
   if (!target.tmdbId) return toast(t('issue.noTmdb'), { type: 'error' });
 
@@ -116,7 +117,7 @@ export async function openIssueDialog(item) {
             close();
             toast(t('issue.sent'));
           } catch (e) {
-            const message = e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : e.message;
+            const message = e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : pageError(e, 'Problem melden');
             // Hat man das Fenster inzwischen geschlossen, wuerde der Fehler im unsichtbaren Fenster stehen: dann als Hinweis zeigen
             if (gone) return toast(message, { type: 'error' });
             err.textContent = message;

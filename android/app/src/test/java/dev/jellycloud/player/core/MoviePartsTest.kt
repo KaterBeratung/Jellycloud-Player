@@ -41,7 +41,7 @@ class MoviePartsTest {
         assertEquals("alles gesehen: von vorn", 0, MovieParts.create(part("a", played = true), listOf(part("b", played = true)))!!.resumeIndex)
     }
 
-    @Test fun folgendeWahlUndRestzeit() {
+    @Test fun folgendeUndWahl() {
         val p = MovieParts.create(part("a"), listOf(part("b"), part("c")))!!
         assertEquals(listOf("b", "c"), p.following(0).map { it.id })
         assertEquals(listOf("c"), p.following(1).map { it.id })
@@ -53,10 +53,6 @@ class MoviePartsTest {
         assertEquals(0, q.indexFor(0))
         assertEquals(1, q.indexFor(5))
         assertEquals(1, q.indexFor(-1))
-        val r = MovieParts.create(part("a", 50), listOf(part("b", 40, resume = 600), part("c", 30)))!!
-        assertEquals("Rest von Teil 2 (40 - 10 Min.) und Teil 3", 60 * 60.0, r.remainingFrom(1)!!, 0.001)
-        assertEquals(120 * 60.0, r.remainingFrom(0)!!, 0.001)
-        assertNull(MovieParts.create(part("a"), listOf(part("b", minutes = null)))!!.remainingFrom(0))
     }
 
     @Test fun angabeJeTeilUndGesehenMarkieren() {

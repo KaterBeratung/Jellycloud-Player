@@ -18,7 +18,6 @@ import dev.jellycloud.player.app.QuickActionInbox
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.QuickActions
 import dev.jellycloud.player.playback.PlayerActivity
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -117,7 +116,7 @@ class QuickActionFlowTest {
         assertEquals(setOf(QuickActions.KEY_ITEM, QuickActions.KEY_PROFILE), intent.extras!!.keySet())
 
         // Mit Seerr kommt "Anfragen" dazu
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         waitFor { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitFor { ids() == QuickActions.Action.entries.map { it.id } }
         assertEquals("Anfragen", shortcuts()[2].shortLabel)

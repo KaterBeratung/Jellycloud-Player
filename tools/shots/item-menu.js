@@ -2,7 +2,7 @@
 //  - Kontextmenue jeder Karte (Rechtsklick am Mauszeiger, langes Druecken und Tastatur unter dem Plakat): Fortsetzen/Abspielen, Von vorn, Aus
 //    "Weiterschauen" entfernen, Gesehen, Favorit; danach zeigen alle Seiten den Stand des Servers, ohne Neuaufbau (Startseite: Reihen an ihrer Stelle,
 //    Banner bleibt; Mediathek: die Karte an ihrem Platz; Detailseite: Folgen und "Abspielen"); Top 10: am Plakat, nicht an der Ziffer
-//  - Detailseite: "S1 E4 Fortsetzen ab 12:40", Staffel beim Oeffnen (nicht die Extras), Knopfreihe in zwei Zeilen, "Gesehen" als Tag, Informationsblock
+//  - Detailseite: "S1 E4 Fortsetzen ab 12:40", Staffel beim Oeffnen (nicht die Extras), Knopfreihe Abspielen, Gesehen, "…" (kein Gesehen-Tag), Informationsblock
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/item-menu.js
 const path = require('node:path');
 const crypto = require('node:crypto');

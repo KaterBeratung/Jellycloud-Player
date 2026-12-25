@@ -88,8 +88,9 @@ const safeDevice = (s) => (/^[\w/{}\-.:() ]{1,200}$/.test(String(s)) ? String(s)
  * @param {number[]|null} o.version mpv-Version
  * @param {{channels:string, passthrough:boolean, exclusive:boolean}|null} [o.audio] Ergebnis von resolveAudioOutput (audio-output.js);
  *        ohne Angabe gelten die Einstellungen unveraendert
+ * @param {string|null} [o.certificates] Datei mit den Zertifikaten, denen mpv trauen darf (certificates.js); ohne sie fragt es nur Windows
  */
-function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jellycloud Player', audio = null }) {
+function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jellycloud Player', audio = null, certificates = null }) {
   const embedded = !!wid;
   const p = player;
   const args = ['--no-config'];
@@ -146,14 +147,17 @@ function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jelly
 
   // ---- Netzwerk / Puffer fuer grosse Remux-Dateien ----
   if (p.allowSelfSigned) args.push('--tls-verify=no');
+  else if (certificates) args.push(`--tls-ca-file=${certificates}`);
   const buffer = Math.round(clampNum(p.bufferMb, 32, 2048, 256));
-  args.push('--cache=yes', `--demuxer-max-bytes=${buffer}MiB`, `--demuxer-max-back-bytes=${Math.max(32, Math.round(buffer / 3))}MiB`, `--demuxer-readahead-secs=${Math.round(clampNum(p.readaheadSec, 5, 300, 40))}`, '--network-timeout=30');
-  // Kurze Netzabbrueche (WLAN, Server-Neustart des Transcoders) ueberbruecken, statt die Wiedergabe mit einem Fehler zu beenden.
+  args.push('--cache=yes', `--demuxer-max-bytes=${buffer}MiB`, `--demuxer-max-back-bytes=${Math.max(32, Math.round(buffer / 3))}MiB`, `--demuxer-readahead-secs=${Math.round(clampNum(p.readaheadSec, 5, 300, 40))}`);
+  // Kurze Netzabbrueche beim direkten Abspielen (WLAN, Neustart des Servers; mpv.js load, bridge): FFmpeg verbindet sich nach 0, 1, 3 und 7 s neu und liest an
+  // derselben Stelle weiter, auch wenn ein Proxy vor dem Server solange 502 bis 504 meldet. Dauert es laenger, uebernimmt der Player (player.js _streamBroke).
+  // Einer Weiterleitung folgt es nicht (max_redirects): es schickte das Token auch an einen fremden Rechner, curl laesst es dort weg (player.js _onEndFile)
+  args.push('--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=7,max_redirects=0', '--stream-lavf-o-append=reconnect_on_http_error=502,503,504');
   // HLS vom Umwandler: das naechste Stueck erst holen, wenn es dran ist. Sonst fragt FFmpegs HLS-Modul es voraus (http_multiple, ab HTTP/1.1 von selbst an) und
   // wartet auf dessen Antwortkopf, bevor es das fertige erste weitergibt; der Server antwortet erst, wenn das zweite umgewandelt ist. Das erste Bild kam so
   // eine ganze Stuecklaenge zu spaet (gemessen mit diesem mpv: 6,5 statt 5,0 s bei doppeltem Tempo des Umwandlers; test/mpv-real.test.js)
   args.push('--demuxer-lavf-o=http_multiple=0');
-  args.push('--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5');
 
   // ---- Untertitel ----
   args.push('--sub-auto=no', '--embeddedfonts=yes', `--sub-scale=${clampNum(p.subtitleScale, 0.3, 3, 1)}`, `--sub-pos=${Math.round(clampNum(p.subtitlePos, 0, 100, 100))}`);

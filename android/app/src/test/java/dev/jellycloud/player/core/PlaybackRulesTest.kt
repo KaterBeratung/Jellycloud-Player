@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 /**
  * Wiedergabe-Regeln. Geraeteprofil: die Faelle aus test/android-profile.test.js. Bild kopieren oder neu kodieren und "Wiedergabe" aus dem Plan:
@@ -437,6 +438,42 @@ class PlaybackRulesTest {
         assertFalse("neu kodiert: die Liste stimmt", PlaybackRules.loosePieces(converted.copy(container = "mov")))
         for (own in listOf("ts", "m2ts", "MPEG")) assertFalse("$own: eigene Uhr", PlaybackRules.loosePieces(copied(own)))
     }
+    // ---------- Spurwahl nach Sprache, dieselben Faelle wie test/profile.test.js und test/audio-output.test.js ----------
+
+    private fun track(index: Int, type: String, language: String, channels: Int? = null, title: String? = null, default: Boolean = false, forced: Boolean = false, sdh: Boolean = false) =
+        MediaStream(index = index, type = type, language = language, channels = channels, title = title, isDefault = default, isForced = forced, isHearingImpaired = sdh)
+
+    private fun pick(source: MediaSource, audio: String? = null, mode: String? = null, subtitle: String? = null, ui: String = "de", out: Int? = null) =
+        Media.pickStreams(source, Media.StreamPrefs(audio, mode, subtitle), ui, out)
+
+    @Test fun spurwahlNachSprache() {
+        val s = MediaSource(id = "s", defaultAudioStreamIndex = 1, defaultSubtitleStreamIndex = -1, mediaStreams = listOf(
+            track(1, "Audio", "eng", 8, default = true), track(2, "Audio", "ger", 6), track(3, "Audio", "ger", 2),
+            track(4, "Subtitle", "eng"), track(5, "Subtitle", "ger"), track(6, "Subtitle", "ger", forced = true),
+        ))
+        assertEquals("ohne Vorgaben gilt der Server", Media.StreamChoice(1, -1), pick(s, "server", "server"))
+        assertEquals("bei mehreren die mit mehr Kanaelen", 2, pick(s, "de").audioIndex)
+        assertEquals("ohne passende Spur bleibt die Vorgabe", 1, pick(s, "fr").audioIndex)
+        assertEquals("Stereo-Ausgabe: die Stereo-Spur derselben Sprache", 3, pick(s, "de", out = 2).audioIndex)
+        assertEquals(-1, pick(s, mode = "off").subtitleIndex)
+        assertEquals(6, pick(s, mode = "forced", subtitle = "de").subtitleIndex)
+        assertEquals("volle vor erzwungenen", 5, pick(s, mode = "always", subtitle = "de").subtitleIndex)
+        assertEquals("Ton ist Englisch: volle", 5, pick(s, mode = "smart", subtitle = "de").subtitleIndex)
+        assertEquals("Ton ist schon Deutsch: nur erzwungene", 6, pick(s, "de", "smart", "de").subtitleIndex)
+        assertEquals("keine passende Sprache", -1, pick(s, mode = "always", subtitle = "fr").subtitleIndex)
+    }
+
+    @Test fun zusatzspurenStehenHintenAn() {
+        val s = MediaSource(id = "s", defaultAudioStreamIndex = 1, mediaStreams = listOf(
+            track(1, "Audio", "eng", 6, default = true), track(2, "Audio", "ger", 6, title = "Hörfilmfassung"), track(3, "Audio", "ger", 6, title = "Regiekommentar"),
+            track(4, "Audio", "ger", 2), track(5, "Subtitle", "ger", sdh = true), track(6, "Subtitle", "ger", title = "Deutsch (SDH)"), track(7, "Subtitle", "ger"),
+        ))
+        assertEquals("die Hauptspur, auch mit weniger Kanaelen", 4, pick(s, "de").audioIndex)
+        assertEquals("volle Untertitel vor denen fuer Hoergeschaedigte", 7, pick(s, mode = "always").subtitleIndex)
+        val only = s.copy(mediaStreams = s.mediaStreams!!.filter { it.index != 4 && it.index != 7 })
+        assertEquals("gibt es nichts anderes in der Sprache, bleibt sie", Media.StreamChoice(2, 5), pick(only, "de", "always"))
+    }
+
     // ---------- Angaben fuer den Player ----------
 
     @Test fun ueberspringenNachDenEinstellungen() {
@@ -463,7 +500,7 @@ class PlaybackRulesTest {
         assertEquals("", hidden.s("overview"))
         assertEquals("", hidden.s("imageUrl"))
         assertNull(PlaybackRules.nextJson(null, "https://s", false))
-        assertEquals("Serie · S1:E2", PlaybackRules.subtitleLine(next.copy(seriesName = "Serie")))
+        assertEquals("Serie · S1 · E2", PlaybackRules.subtitleLine(next.copy(seriesName = "Serie")))
         assertEquals("", PlaybackRules.subtitleLine(BaseItem(id = "m", name = "Film", type = "Movie")))
     }
 
@@ -559,8 +596,27 @@ class PlaybackRulesTest {
             MediaStream(index = 4, type = "Subtitle"),
             MediaStream(index = 5, type = "Subtitle", isExternal = false),
         )
-        assertEquals("""{"audio":[2,3],"subtitles":[4,5]}""", PlaybackRules.fileTracksJson(streams))
-        assertEquals("""{"audio":[],"subtitles":[]}""", PlaybackRules.fileTracksJson(emptyList()))
+        val file = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams)).jsonObject
+        assertEquals("[2,3]", file["audio"].toString())
+        assertEquals("[4,5]", file["subtitles"].toString())
+        assertEquals("""{"audio":[],"subtitles":[],"names":[]}""", PlaybackRules.fileTracksJson(emptyList()))
+        // Namen aller Spuren fuer das Menue, auch der Untertitel aus Dateien daneben
+        assertEquals(listOf("3", "2", "0", "4", "5"), file["names"]!!.jsonArray.map { it.jsonObject["index"].toString() })
+    }
+
+    /** Die Zeilen im Menue heissen wie auf der Detailseite: die Sprache der Oberflaeche, darunter Format und Besonderheiten, nie der englische Text des Servers. */
+    @Test fun spurnamenImMenueDesPlayers() {
+        val streams = listOf(
+            MediaStream(index = 1, type = "Audio", language = "ger", codec = "eac3", channels = 6, displayTitle = "German - Dolby Digital+ - 5.1 - Default", isDefault = true),
+            MediaStream(index = 2, type = "Audio", codec = "aac", channels = 2, displayTitle = "AAC - Stereo"),
+            MediaStream(index = 3, type = "Subtitle", language = "eng", codec = "subrip", displayTitle = "English - SUBRIP", isForced = true),
+        )
+        val server = JellyJson.parseToJsonElement(PlaybackRules.tracksJson(streams)).jsonObject
+        fun rows(list: String) = server[list]!!.jsonArray.map { r -> r.jsonObject.let { "${it["index"]}: ${it.s("label")} / ${it.s("detail")}" } }
+        assertEquals(listOf("1: Deutsch / Dolby Digital Plus · 5.1 · Standard", "2: Ton 2 / AAC · Stereo"), rows("audio"))
+        assertEquals(listOf("3: Englisch / SRT · Forced"), rows("subtitles"))
+        val names = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams)).jsonObject["names"]!!.jsonArray
+        assertEquals("Direct Play zeigt dieselben Zeilen", server["audio"]!!.jsonArray + server["subtitles"]!!.jsonArray, names.toList())
     }
 
     @Test fun protokollOhneAdressenUndZugangsdaten() {
@@ -569,5 +625,31 @@ class PlaybackRulesTest {
         assertFalse(text, "abc" in text)
         assertFalse(text, "geheim" in text)
         assertTrue(text, "<server>" in text)
+        // Fehlermeldungen nennen den Server auch ohne "https://" davor
+        val hosts = listOf("media.example.org")
+        assertEquals("Unable to resolve host \"<server>\"", PlaybackLog.redact("Unable to resolve host \"Media.example.org\"", hosts))
+        assertEquals("Failed to connect to <server>", PlaybackLog.redact("Failed to connect to media.example.org/192.168.1.5:8096", hosts).replace("<server>/<server>", "<server>"))
+        assertEquals("<server>, <server>, <server>", PlaybackLog.redact("[2001:db8::1]:8096, fd00::5, 2001:db8:0:1:1:1:1:1"))
+        val harmless = "SSL routines::certificate verify failed, media3 1.11.1, bei 34 von 5400 s, 00:12:34.5"
+        assertEquals(harmless, PlaybackLog.redact(harmless, hosts))
+    }
+
+    @Test fun protokollOhneNamenDesServersAuchNachDemWechselDerAdresse() {
+        val dir = Files.createTempDirectory("jc-log").toFile()
+        try {
+            var server: String? = "https://aussen.example.org"
+            val log = PlaybackLog(dir, server = { server })
+            log.begin("Art Movie")
+            log.note("fehler", "Unable to resolve host \"aussen.example.org\"")
+            server = "http://kiste:8096/jellyfin"
+            log.note("fehler", "Failed to connect to kiste")
+            log.note("fehler", "timeout aussen.example.org")
+            log.flush()
+            val all = log.file!!.readText()
+            assertFalse(all, "example.org" in all || "kiste" in all)
+            assertEquals(all, 3, Regex("<server>").findAll(all).count())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

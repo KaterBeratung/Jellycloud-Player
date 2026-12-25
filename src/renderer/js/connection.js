@@ -6,8 +6,8 @@ import { announceAddress } from './notice-capsule.js';
 /**
  * Verbindungspruefung (wie die Apple-App, ConnectionCheck): Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst 30 s (mit zweiter Adresse 8 s,
  * dann die andere Adresse), ohne Wiederholung, und nie wird dabei etwas geloescht. Der Stand liegt in state.connection ({ profileId, jellyfin, seerr });
- * jede Aenderung meldet das Ereignis "connection-state". Anlaesse: Start und Profilwechsel (boot), Rueckkehr in die App, Wechsel des Netzes (nur mit
- * zweiter Adresse), Einstellungen > Seerr (beim Oeffnen und alle 20 s).
+ * jede Aenderung meldet das Ereignis "connection-state". Anlaesse: Start und Profilwechsel (boot), Rueckkehr in die App, Wechsel des Netzes und Ende der
+ * Wiedergabe (beides nur mit zweiter Adresse), Einstellungen > Seerr (beim Oeffnen und alle 20 s).
  */
 
 const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
@@ -15,12 +15,14 @@ const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
 /**
  * Zweite Adresse (src/shared/server-addresses.js): die Pruefung hat die Verbindung auf die andere Adresse gelegt (switched: "failover" nach einem Ausfall,
  * "return" still zurueck zur ersten). Die benutzte Adresse ("Verbunden über") steht danach im Zustand; das Ereignis "address-changed" sagt es der Oberflaeche
- * (app.js baut nach einem Ausfall die Seite neu auf). Ein Ausfall von Seerr verwirft zudem, was Seiten von Seerr geladen haben ("seerr-changed").
+ * (app.js baut nach einem Ausfall die Seite neu auf). Ein Ausfall von Seerr verwirft zudem, was Seiten von Seerr geladen haben ("seerr-changed"). Gilt die
+ * Anmeldung am Server dort nicht mehr, folgt die Anmeldung: davor soll keine Seite noch einmal laden.
  */
 function adoptSwitch(service, result) {
   if (!result?.switched) return false;
   if (service === 'jellyfin') state.connectedUrl = result.address;
   else state.seerrConnectedUrl = result.address;
+  if (service === 'jellyfin' && result.state !== 'connected') return true;
   document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: result.switched } }));
   if (service === 'seerr' && result.switched === 'failover') document.dispatchEvent(new CustomEvent('seerr-changed'));
   // Wechselt die App selbst die Adresse des Servers, nennt sie sie immer (Apple 115.9, adoptReachableAddress)
@@ -45,8 +47,11 @@ export function seerrState() {
 /** Das Konto bei Seerr, solange die Verbindung steht, sonst null (Rechte: permissions, ausgewertet in src/shared/seerr-state.js). */
 export const seerrUser = () => (seerrState() === 'connected' ? state.connection?.seerr?.user ?? null : null);
 
-/** Wofuer gilt, was sich Seiten aus Seerr merken: Profil, Adresse, Konto und die Sprache der Titel. */
-export const seerrSession = () => [state.activeServerId, state.seerr?.url, state.seerr?.userName, getLocale()].join('|');
+/** Fuer wen gilt, was sich Seiten zu Seerr merken: Profil, Adresse und Konto. */
+export const seerrAccount = () => [state.activeServerId, state.seerr?.url, state.seerr?.userName].join('|');
+
+/** Dazu die Sprache, wenn sie sich Titel merken: die nennt Seerr in der Sprache der App. */
+export const seerrSession = () => `${seerrAccount()}|${getLocale()}`;
 
 function setSeerr(id, seerr) {
   const c = state.connection?.profileId === id ? state.connection : { profileId: id, jellyfin: { state: 'checking' } };
@@ -79,6 +84,12 @@ export async function runSeerrCheck({ quiet = false } = {}) {
   setSeerr(id, r.seerr);
   return r.seerr;
 }
+
+/**
+ * Zurueck auf einer Seite von Seerr und bei jedem Anlass, der sie neu holt (load): antwortete Seerr zuletzt nicht, erst nachsehen; antwortet es wieder, laedt
+ * die Seite selbst ("connection-state").
+ */
+export const revisitSeerr = (load) => (['unreachable', 'failed', 'unauthorized'].includes(seerrState()) ? runSeerrCheck({ quiet: true }) : load());
 
 let checkSeq = 0;
 /**

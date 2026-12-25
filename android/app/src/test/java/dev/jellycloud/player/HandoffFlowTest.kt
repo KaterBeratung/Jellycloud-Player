@@ -101,12 +101,12 @@ class HandoffFlowTest {
         assertTrue("Läuft gerade $now, Profil $profile", kotlin.math.abs(now.width - profile.width) < 1f && kotlin.math.abs(now.height - profile.height) < 1f &&
             kotlin.math.abs(now.center.y - profile.center.y) < 1f)
 
-        // "Läuft gerade": ein Blatt mit dem Stream (Konto · Programm · Geraet, Titel, Stelle)
+        // "Läuft gerade": ein Blatt mit dem Stream (Konto · Programm, Titel, Geraet, Stelle)
         screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
-        waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
+        waitFor { has("demo · Jellycloud") }
         shot("laeuft-gerade")
         androidx.test.espresso.Espresso.pressBack()
-        waitFor { !has("Jellycloud · Wohnzimmer Apple TV") }
+        waitFor { !has("demo · Jellycloud") }
 
         // Aufklappen: Steuerkarte mit Pause und "Hier fortsetzen"
         screen.onNode(hasContentDescription("Läuft auf Wohnzimmer Apple TV", substring = true) and hasClickAction()).performClick()
@@ -160,7 +160,7 @@ class HandoffFlowTest {
 
         // Blatt: zwei Knoepfe mit Bild und Angaben; jeder nennt, was er oeffnet; Pause liegt nicht darin
         screen.onNode(hasContentDescription("Läuft gerade, 2 Streams") and hasClickAction()).performClick()
-        waitFor { has("Jellycloud iPadOS · iPad") }
+        waitFor { has("demo · Jellycloud iPadOS") }
         val titles = screen.onAllNodes(hasTestTag("sessionTitle")).fetchSemanticsNodes()
         assertEquals(2, titles.size)
         assertEquals(setOf("Titel öffnen", "Serie öffnen"), titles.map { it.config[SemanticsActions.OnClick].label }.toSet())
@@ -171,14 +171,14 @@ class HandoffFlowTest {
 
         // Die Folge oeffnet ihre Serie, das Blatt geht zu
         screen.onNode(hasTestTag("sessionTitle") and hasText("Starfall Station", substring = true)).performClick()
-        waitFor { !has("Jellycloud iPadOS · iPad") }
+        waitFor { !has("demo · Jellycloud iPadOS") }
         waitFor { detailShown() && has("Staffel 1") }
         shot("sitzung-titel-serie")
         androidx.test.espresso.Espresso.pressBack()
         waitFor { !detailShown() }
         // Zurueck auf der Startseite laeuft die Abfrage wieder; das Blatt bleibt zu (bis 1.2.106 ging es unter Last einmal von selbst wieder auf)
         waitFor { hasDescription("Läuft gerade, 2 Streams") }
-        assertTrue("Das Blatt bleibt zu", !has("Jellycloud iPadOS · iPad"))
+        assertTrue("Das Blatt bleibt zu", !has("demo · Jellycloud iPadOS"))
 
         // Karte: der Film oeffnet seine Seite, die Karte klappt zu
         screen.onNode(hasContentDescription("Läuft auf 2 Geräten", substring = true) and hasClickAction()).performClick()
@@ -198,11 +198,11 @@ class HandoffFlowTest {
         debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&title=Neon%20Harbor&hidden=1")
         waitFor { hasDescription("Läuft gerade, 1 Stream") }
         screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
-        waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
+        waitFor { has("demo · Jellycloud") }
         screen.onNode(hasTestTag("sessionTitle")).performClick()
         // Was nicht geschah, dahinter kurz der Grund (Apple `noteNotDone`, 121.5): der Server kennt den Titel fuer dieses Konto nicht
         waitFor { org.robolectric.shadows.ShadowToast.getTextOfLatestToast() == "Der Titel lässt sich gerade nicht öffnen. Eintrag nicht gefunden." }
-        waitFor { !has("Jellycloud · Wohnzimmer Apple TV") }
+        waitFor { !has("demo · Jellycloud") }
         assertTrue("die Startseite bleibt", !detailShown())
     }
 
@@ -218,7 +218,7 @@ class HandoffFlowTest {
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitFor { hasDescription("Läuft gerade, 1 Stream") }
         screen.onNode(hasContentDescription("Läuft gerade, 1 Stream") and hasClickAction()).performClick()
-        waitFor { has("Jellycloud · Wohnzimmer Apple TV") }
+        waitFor { has("demo · Jellycloud") }
         screen.mainClock.advanceTimeBy(1000)
         screen.waitForIdle()
 
@@ -236,7 +236,7 @@ class HandoffFlowTest {
         androidx.test.espresso.Espresso.pressBack()
         waitFor { !detailShown() }
         waitFor { hasDescription("Läuft gerade, 1 Stream") }
-        assertTrue("Das Blatt bleibt zu", !has("Jellycloud · Wohnzimmer Apple TV"))
+        assertTrue("Das Blatt bleibt zu", !has("demo · Jellycloud"))
     }
 
     /** Eine Detailseite ist vorn: nur sie hat die Kapsel "Gesehen" ("Informationen" liegt bei Serien unter dem sichtbaren Teil). */

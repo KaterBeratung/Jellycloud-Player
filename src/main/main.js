@@ -22,6 +22,7 @@ const { SystemNotifier, posterIcon } = require('./system-notify');
 const { RemoteChannel } = require('./remote-channel');
 const { attachPowerLifecycle } = require('./power');
 const { netFetch, createServerFetch } = require('./net-fetch');
+const { certificateList } = require('./certificates');
 const { createLifecycle } = require('../shared/lifecycle');
 const AppLanguage = require('../shared/app-language');
 
@@ -323,8 +324,20 @@ function quietEmbedFrame(processId, routingId) {
   }
 }
 
+/**
+ * Fensterknoepfe des Systems, in den Farben des Designs (theme.js). Windows zeichnet sie ueber alles, was die Seite zeigt, auch ueber den schwarzen
+ * Vorhang beim Start einer Wiedergabe; die Steuerung des Players bringt ihre eigenen mit. Bis das Bild das Fenster deckte, sah man beide (Nutzerbericht):
+ * solange der Player offen ist, sind die des Systems unsichtbar.
+ */
+const titleBar = { color: '#00000000', symbolColor: '#e8e9ee', height: 36 };
+let titleBarHidden = false;
+function paintTitleBar() {
+  if (!mainWin || mainWin.isDestroyed() || process.platform !== 'win32') return false;
+  mainWin.setTitleBarOverlay(titleBarHidden ? { ...titleBar, symbolColor: '#00000000' } : titleBar);
+  return true;
+}
+
 function createMainWindow() {
-  const theme = { color: '#00000000', symbolColor: '#e8e9ee', height: 36 };
   const saved = restoredBounds();
   mainWin = new BrowserWindow({
     width: 1400,
@@ -337,7 +350,7 @@ function createMainWindow() {
     backgroundColor: '#0a0b10',
     icon: path.join(ROOT, 'build', 'icon.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: theme,
+    titleBarOverlay: titleBar,
     webPreferences: {
       preload: path.join(ROOT, 'src', 'preload', 'app-preload.js'),
       contextIsolation: true,
@@ -410,7 +423,6 @@ function registerIpc() {
   ipcMain.handle('auth:login', wrap((p) => backend.login(p)));
   ipcMain.handle('auth:qc-start', wrap((url) => backend.quickConnectStart(url)));
   ipcMain.handle('auth:qc-poll', wrap((p) => backend.quickConnectPoll(p)));
-  ipcMain.handle('auth:logout', wrap(() => backend.logout()));
   ipcMain.handle('auth:switch', wrap((id) => backend.switchServer(id)));
   // Profile (eigener Name, Adresse, entfernen), Verbindungspruefung und Quick Connect fuer andere Geraete (der Code wird nirgends protokolliert)
   ipcMain.handle('profile:update', wrap((p) => backend.updateProfile(p)));
@@ -561,11 +573,9 @@ function registerIpc() {
   }));
 
   ipcMain.handle('window:titlebar', wrap((o) => {
-    if (!mainWin || mainWin.isDestroyed() || process.platform !== 'win32') return false;
-    const color = typeof o?.color === 'string' && /^#[0-9a-fA-F]{6,8}$/.test(o.color) ? o.color : '#00000000';
-    const symbolColor = typeof o?.symbolColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.symbolColor) ? o.symbolColor : '#e8e9ee';
-    mainWin.setTitleBarOverlay({ color, symbolColor, height: 36 });
-    return true;
+    if (typeof o?.color === 'string' && /^#[0-9a-fA-F]{6,8}$/.test(o.color)) titleBar.color = o.color;
+    if (typeof o?.symbolColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.symbolColor)) titleBar.symbolColor = o.symbolColor;
+    return paintTitleBar();
   }));
 }
 
@@ -702,6 +712,7 @@ async function startUp() {
       appRoot: ROOT,
       logs: path.join(app.getPath('userData'), 'logs') // Wiedergabe-Protokoll (src/main/playback-log.js)
     },
+    getCertificates: () => certificateList(path.join(app.getPath('userData'), 'certificates.pem'), serverFetch.chain(backend.client.baseUrl)),
     fake,
     audioProbe: fake ? null : audioProbe,
     // Bild fuer „Laeuft gerade“ von Windows (Logo auf Schwarz, sonst Plakat; src/main/now-playing-art.js)
@@ -713,6 +724,8 @@ async function startUp() {
     connectionLog.prune();
   });
   player.on('active', (on) => {
+    titleBarHidden = on;
+    paintTitleBar();
     mainWin?.webContents.send('player:active', on);
     // Steuerbar nur waehrend der Wiedergabe: Kanal und Anmeldung der Steuerung kommen und gehen mit dem Player
     if (on) channel.open(backend.client);

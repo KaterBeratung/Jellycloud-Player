@@ -114,22 +114,22 @@ data class AppPrefs(
         val SUBTITLE_MODES: List<SubtitleMode> get() = listOf(
             SubtitleMode("server", t("Vorgabe des Servers", "Server default"),
                 t("Die Spur, die Jellyfin nach den Untertitel-Einstellungen deines Kontos vorschlägt.",
-                    "The track Jellyfin suggests from the subtitle settings of your account.")),
+                    "The track Jellyfin suggests based on your account’s subtitle settings.")),
             SubtitleMode("off", t("Aus", "Off"), t("Nie Untertitel anzeigen.", "Never show subtitles.")),
             SubtitleMode("forced", t("Nur erzwungene", "Forced only"),
                 t("Nur Stellen, die in einer Fremdsprache gesprochen werden, in der gewählten Untertitelsprache.",
-                    "Only scenes spoken in a foreign language, in the chosen subtitle language.")),
+                    "Only lines spoken in a foreign language, in the selected subtitle language.")),
             SubtitleMode("always", t("Immer", "Always"), t("Immer Untertitel in der gewählten Untertitelsprache.",
-                "Always subtitles in the chosen subtitle language.")),
+                "Always show subtitles in the selected subtitle language.")),
             SubtitleMode("smart", t("Intelligent", "Smart"), t("Ist der Ton in der gewählten Untertitelsprache, nur erzwungene Untertitel, sonst volle.",
-                "If the audio is in the chosen subtitle language, only forced subtitles, otherwise full ones.")),
+                "If the audio is in the selected subtitle language, only forced subtitles; otherwise full subtitles.")),
         )
 
         fun subtitleLanguageUnusedReason(mode: String): String? = when {
             Media.subtitleModeNeedsLanguage(mode) -> null
             mode == "off" -> t("Ohne Untertitel gilt auch keine Untertitelsprache.", "With subtitles off, no subtitle language applies.")
-            else -> t("Die Untertitelsprache der App gilt hier nicht; die Sprache stellst du in Jellyfin ein, in deinem Konto unter Einstellungen › Untertitel.",
-                "The app’s subtitle language doesn’t apply here; you set the language in Jellyfin, in your account under Settings › Subtitles.")
+            else -> t("Die Untertitelsprache der App gilt hier nicht; die Sprache stellst du in Jellyfin ein, in deinem Konto unter Einstellungen\u00A0› Untertitel.",
+                "The app’s subtitle language doesn’t apply here; you set the language in Jellyfin, in your account under Settings\u00A0› Subtitles.")
         }
 
         val SKIP_CHOICES = listOf(10, 15, 30)

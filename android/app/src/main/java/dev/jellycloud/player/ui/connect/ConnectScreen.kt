@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,12 +54,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -73,7 +79,12 @@ import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalStartAnimation
 import dev.jellycloud.player.core.QuickConnect
+import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.design.AppMenu
+import dev.jellycloud.player.design.AppMenuItem
+import dev.jellycloud.player.design.CappedFontScale
 import dev.jellycloud.player.design.CapsuleField
+import dev.jellycloud.player.design.ConfirmDialog
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcTheme
 import dev.jellycloud.player.design.JcType
@@ -83,9 +94,16 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.design.appearRise
+import dev.jellycloud.player.design.balanced
+import dev.jellycloud.player.design.glass
 
-// Anmeldung (Vorlage: ConnectView.swift und ConnectParts.swift der Apple-App): Serveradresse, Benutzer und Passwort, oder Quick Connect. Solange ein
-// Quick-Connect-Code laeuft, ersetzt die Karte mit dem Code die Maske ganz; die Eingaben bleiben erhalten.
+// Anmeldung (Vorlage: ConnectView.swift, ConnectView+TV.swift und ConnectParts.swift der Apple-App): Serveradresse, Benutzer und Passwort, oder Quick
+// Connect. Solange ein Quick-Connect-Code laeuft, ersetzt die Karte mit dem Code die Maske ganz; die Eingaben bleiben erhalten.
+
+/** Glaskarte der Anmeldung auf dem Fernseher (Apple TV: 820 pt breit, Rand 52 pt, Ecken 48 pt, Abstand 22 pt, Ueberschrift 38 pt fett). */
+private val TvCardWidth = 410.dp
+private val TvCardShape = RoundedCornerShape(24.dp)
+private val TvCardTitle = TextStyle(fontSize = JcType.tvPoints(38f), fontWeight = FontWeight.Bold)
 
 @Composable
 fun ConnectScreen(model: AppModel) {
@@ -95,48 +113,92 @@ fun ConnectScreen(model: AppModel) {
     val error by model.errorMessage.collectAsState()
     val problem by model.loginProblem.collectAsState()
     val code by model.quickConnectCode.collectAsState()
-    var server by rememberSaveable { mutableStateOf(model.lastServer) }
-    var username by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    val saved by model.savedAccounts.collectAsState()
+    // Nach einer abgelaufenen Sitzung steht die Anmeldung mit Adresse und Namen ihres Profils bereit (wie Windows)
+    val expired = remember { model.expiredAccount }
+    var server by rememberSaveable { mutableStateOf(expired?.let(model::signInAddress) ?: model.lastServer) }
+    var username by rememberSaveable { mutableStateOf(expired?.userName.orEmpty()) }
+    var password by remember { mutableStateOf(model.keptPassword) }
+    // Zuletzt gedrueckt: nur dieser Knopf zeigt den Kreisel
+    var quick by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val layout = LocalLayout.current
+    val tv = layout.isTV
+    // Fernseher: nur die Tastatur geht zu, der Fokus bleibt, wo er ist. Scheiterte die Anmeldung, begann der naechste Druck bis 1.2.127 wieder im obersten
+    // Feld, und das oeffnete die Tastatur
+    fun closeKeyboard() { if (tv) keyboard?.hide() else focus.clearFocus() }
     val canLogin = server.isNotBlank() && username.isNotBlank() && !busy
     val login = {
         if (canLogin) {
-            focus.clearFocus()
+            closeKeyboard()
+            quick = false
             model.login(server, username, password)
         }
     }
-    BackHandler(enabled = adding || code != null) { if (code != null) model.cancelQuickConnect() else model.cancelAddAccount() }
-    // Quick Connect endet mit der Seite (wie onDisappear der Apple-App)
-    DisposableEffect(Unit) { onDispose { model.cancelQuickConnect() } }
+    BackHandler(enabled = adding || code != null) { if (code != null) model.cancelSignIn() else model.cancelAddAccount() }
+    // Die Anmeldung endet mit der Seite (wie onDisappear der Apple-App); wird das Fenster nur neu gebaut (Drehen), laeuft sie weiter, der Code gilt noch
+    // und das Passwort bleibt stehen (bis 1.2.127 war es fort, und "Profil entfernen" meldete ohne an)
+    val activity = LocalActivity.current
+    DisposableEffect(activity) {
+        model.keptPassword = ""
+        onDispose {
+            if (activity?.isChangingConfigurations != true) model.cancelSignIn()
+            // Angemeldet oder abgebrochen blendet die Seite nur noch aus: dann merkt sie nichts mehr
+            else if (model.phase.value == AppModel.Phase.SIGNED_OUT || model.isAddingAccount.value) model.keptPassword = password
+        }
+    }
+    val subtitle = stringResource(if (adding) R.string.connect_add_subtitle else R.string.connect_subtitle)
+
+    /** Die Maske, oder an ihrer Stelle der laufende Code. */
+    @Composable
+    fun step() = AnimatedContent(code, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "connect") { shown ->
+        if (shown != null) QuickConnectPanel(shown, model::cancelSignIn)
+        else SignInForm(server, { server = it }, username, { username = it }, password, { password = it }, error, problem, busy, quick, canLogin, login,
+            quickConnect = {
+                closeKeyboard()
+                quick = true
+                model.startQuickConnect(server)
+            },
+            saved = saved, onMakeRoom = { profile -> model.makeRoom(profile) { if (quick) model.startQuickConnect(server) else model.login(server, username, password) } })
+    }
+
+    /** Gemerkte Profile (wie Windows): laesst der Server das aktive nicht mehr hinein, geht es mit einem anderen gleich weiter. */
+    @Composable
+    fun profiles() {
+        val others = if (adding || code != null) emptyList() else saved.filter { it.id != expired?.id }
+        if (others.isNotEmpty()) Column(Modifier.fillMaxWidth().appearRise(6, stepMs = 80, limit = 100), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.connect_saved), style = JcType.footnote, color = theme.muted, modifier = Modifier.semantics { heading() })
+            for (a in others) SecondaryButton("${a.displayName} · ${a.serverName}", { model.switchAccount(a) }, fullWidth = true, enabled = !busy,
+                icon = JcIcons.PersonCircle)
+        }
+    }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-        Column(
+        if (tv) Row(
+            // Fernseher (Apple TV `tvBody`): links die Marke, rechts eine Glaskarte mit allem, was zu tun ist. Untereinander reichte das Bild nicht: bis
+            // 1.2.127 stand "Mit Quick Connect anmelden" unter seinem Rand. Oben und unten bleibt der Sicherheitsrand frei (Overscan)
+            Modifier.fillMaxSize().padding(horizontal = 55.dp, vertical = 27.dp),
+            horizontalArrangement = Arrangement.spacedBy(55.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                ConnectBrand(subtitle)
+                profiles()
+            }
+            // Glas wie die Felder der Detailseite, etwas dunkler, damit gedaempfte Schrift auf dem Schein lesbar bleibt. Mit offener Tastatur rollt die
+            // Karte in sich
+            Box(Modifier.width(TvCardWidth).appearRise(3, stepMs = 80, limit = 100).glass(TvCardShape, shade = Color.Black.copy(alpha = 0.5f)).clip(TvCardShape)
+                .verticalScroll(rememberScrollState()).padding(26.dp)) { step() }
+        } else Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                ConnectBrand(if (adding) stringResource(R.string.connect_add_subtitle) else stringResource(R.string.connect_subtitle), topPadding = if (adding) 64.dp else 28.dp)
-                AnimatedContent(code, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.96f)) togetherWith fadeOut() }, label = "connect") { shown ->
-                    if (shown != null) {
-                        Column(Modifier.fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                            QuickConnectHeader()
-                            Text(stringResource(R.string.connect_qc_instructions),
-                                style = JcType.subheadline, color = theme.muted, textAlign = TextAlign.Center)
-                            QuickConnectDigits(shown)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                CircularProgressIndicator(Modifier.size(18.dp), color = theme.muted, strokeWidth = 2.dp)
-                                Text(stringResource(R.string.connect_qc_waiting), style = JcType.subheadline, color = theme.muted)
-                            }
-                            SecondaryButton(stringResource(R.string.back), model::cancelQuickConnect)
-                        }
-                    } else {
-                        SignInForm(server, { server = it }, username, { username = it }, password, { password = it }, error, problem, busy, canLogin, login) {
-                            focus.clearFocus()
-                            model.startQuickConnect(server)
-                        }
-                    }
-                }
+                // Hohe Bildschirme (Tablet): Marke und Maske etwas ueber der Mitte statt unter dem oberen Rand
+                ConnectBrand(subtitle, topPadding = maxOf(if (adding) 64.dp else 28.dp, (layout.height - 760.dp) * 0.4f))
+                step()
+                profiles()
             }
         }
         if (adding) {
@@ -145,28 +207,66 @@ fun ConnectScreen(model: AppModel) {
     }
 }
 
+/** Der Code dieses Geraets, der Weg dorthin und der Wartezustand; auf dem Handy eine eigene Karte, auf dem Fernseher steht sie schon darum. */
+@Composable
+private fun QuickConnectPanel(code: String, onBack: () -> Unit) {
+    val theme = LocalTheme.current
+    val tv = LocalLayout.current.isTV
+    Column(
+        Modifier.fillMaxWidth().then(if (tv) Modifier
+            else Modifier.background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp)),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        QuickConnectHeader()
+        Text(stringResource(R.string.connect_qc_instructions), style = JcType.subheadline.balanced(), color = theme.muted, textAlign = TextAlign.Center)
+        QuickConnectDigits(code)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = theme.muted, strokeWidth = 2.dp)
+            Text(stringResource(R.string.connect_qc_waiting), style = JcType.subheadline, color = theme.muted)
+        }
+        // Fernseher: der einzige Knopf der Karte hat gleich den Fokus
+        val back = remember { FocusRequester() }
+        if (tv) LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { back.requestFocus() }
+        }
+        SecondaryButton(stringResource(R.string.back), onBack, Modifier.focusRequester(back))
+    }
+}
+
+/** Adresse, Benutzer, Passwort, "Anmelden" und der Weg zu Quick Connect; auf dem Fernseher mit Ueberschrift, "oder" und einem Satz dazu (Apple TV `tvForm`). */
 @Composable
 private fun SignInForm(
     server: String, onServer: (String) -> Unit, username: String, onUser: (String) -> Unit, password: String, onPassword: (String) -> Unit,
-    error: String?, problem: AppModel.LoginProblem?, busy: Boolean, canLogin: Boolean, login: () -> Unit, quickConnect: () -> Unit,
+    error: String?, problem: AppModel.LoginProblem?, busy: Boolean, quick: Boolean, canLogin: Boolean, login: () -> Unit, quickConnect: () -> Unit,
+    saved: List<StoredAccount>, onMakeRoom: (StoredAccount) -> Unit,
 ) {
     val serverFocus = remember { FocusRequester() }
     val userFocus = remember { FocusRequester() }
     val passFocus = remember { FocusRequester() }
+    val loginFocus = remember { FocusRequester() }
+    val quickFocus = remember { FocusRequester() }
+    val theme = LocalTheme.current
+    val tv = LocalLayout.current.isTV
     // Fernseher: der Fokus steht im ersten Feld, das noch fehlt (Apple 132.7): im Server-Feld, nach dem Abmelden (die Adresse ist gemerkt) im
     // Benutzernamen; von selbst laege er im obersten Feld, auch wenn die Adresse schon dasteht. Erst wenn die Startanimation gegangen ist: ein Feld
     // mit Fokus oeffnet die Tastatur. Auch wieder, wenn die Maske nach Quick Connect zurueckkommt
     val covered = LocalStartAnimation.current
-    if (LocalLayout.current.isTV) LaunchedEffect(covered) {
+    if (tv) LaunchedEffect(covered) {
         if (covered) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { (if (server.isBlank()) serverFocus else userFocus).requestFocus() }
+        runCatching { (if (server.isBlank()) serverFocus else if (username.isBlank()) userFocus else passFocus).requestFocus() }
     }
     // Welches Feld rot umrandet wird, entscheidet das Ergebnis der Pruefung, nicht der Wortlaut der Meldung (Apple 103.1, AppModel.serverRejected)
     val serverRejected = problem == AppModel.LoginProblem.SERVER
     val credentialsRejected = problem == AppModel.LoginProblem.CREDENTIALS
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth().appearRise(3, stepMs = 80, limit = 100), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Fernseher: die Karte erscheint als Ganzes, ihre Teile nicht noch einmal einzeln
+    fun rise(index: Int) = if (tv) Modifier else Modifier.appearRise(index, stepMs = 80, limit = 100)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (tv) 11.dp else 24.dp),
+        horizontalAlignment = if (tv) Alignment.Start else Alignment.CenterHorizontally) {
+        if (tv) Text(stringResource(R.string.sign_in), style = TvCardTitle, color = theme.text, modifier = Modifier.semantics { heading() })
+        // Jedes Feld bringt oben schon Platz fuer seine Beschriftung mit (8)
+        Column(Modifier.fillMaxWidth().then(rise(3)), verticalArrangement = Arrangement.spacedBy(if (tv) 0.dp else 12.dp)) {
             CapsuleField(server, onServer, stringResource(R.string.connect_server_hint), modifier = Modifier.focusRequester(serverFocus), label = "Server", invalid = serverRejected,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onNext = { userFocus.requestFocus() }))
@@ -178,33 +278,77 @@ private fun SignInForm(
                 keyboardActions = KeyboardActions(onGo = { login() }), visualTransformation = PasswordVisualTransformation(), contentType = ContentType.Password)
         }
         if (error != null) {
-            Text(error, style = JcType.callout, color = JcTheme.Danger, textAlign = TextAlign.Center,
+            Text(error, style = JcType.callout.balanced(), color = JcTheme.Danger, textAlign = if (tv) TextAlign.Start else TextAlign.Center,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        PrimaryButton(stringResource(R.string.sign_in), login, Modifier.appearRise(4, stepMs = 80, limit = 100), enabled = canLogin, busy = busy)
-        SecondaryButton(stringResource(R.string.connect_sign_in_qc), quickConnect, Modifier.appearRise(5, stepMs = 80, limit = 100), fullWidth = true,
-            enabled = server.isNotBlank() && !busy, icon = JcIcons.QuickConnect)
+        // Auf dem Fernseher fuellen die Knoepfe ihre Karte (Apple TV, wie in den Dialogkarten)
+        val fill = if (tv) Modifier.fillMaxWidth() else Modifier
+        if (problem == AppModel.LoginProblem.PROFILE_LIMIT) MakeRoom(saved, fill) { profile ->
+            // Fernseher: dieser Knopf geht gleich, der Fokus liegt wieder auf dem, dessen Anmeldung neu beginnt
+            if (tv) (if (quick) quickFocus else loginFocus).requestFocus()
+            onMakeRoom(profile)
+        }
+        PrimaryButton(stringResource(R.string.sign_in), login, fill.focusRequester(loginFocus).then(rise(4)), enabled = canLogin, busy = busy && !quick)
+        if (tv) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            HorizontalDivider(Modifier.weight(1f), color = theme.line)
+            Text(stringResource(R.string.connect_or), style = JcType.footnote, color = theme.muted)
+            HorizontalDivider(Modifier.weight(1f), color = theme.line)
+        }
+        SecondaryButton(stringResource(R.string.connect_sign_in_qc), quickConnect, fill.focusRequester(quickFocus).then(rise(5)), fullWidth = true,
+            enabled = server.isNotBlank() && !busy, busy = busy && quick, icon = JcIcons.QuickConnect)
+        if (tv) Text(stringResource(R.string.connect_qc_note), style = JcType.footnote, color = theme.muted)
     }
 }
 
-/** Marke der Anmeldung: Logo (atmet langsam), Schriftzug wie in der Startanimation, ein Satz darunter. */
+/**
+ * Alle vier Plaetze belegt: eines der gemerkten Profile entfernen, danach laeuft dieselbe Anmeldung noch einmal (wie Windows, `limitProblem`). Abgemeldet
+ * geht es nur hier: bis 1.2.127 verwies die Meldung auf die Einstellungen, in die gerade kein Weg fuehrte.
+ */
 @Composable
-fun ConnectBrand(subtitle: String, topPadding: androidx.compose.ui.unit.Dp = 28.dp) {
+private fun MakeRoom(saved: List<StoredAccount>, modifier: Modifier, onRemove: (StoredAccount) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val tv = LocalLayout.current.isTV
+    // Fernseher: der Fokus liegt gleich auf dem Weg weiter (unter Windows ebenso)
+    val focus = remember { FocusRequester() }
+    if (tv) LaunchedEffect(Unit) {
+        withFrameNanos { }
+        focus.requestFocus()
+    }
+    val label = stringResource(R.string.profile_remove)
+    Box(modifier) {
+        SecondaryButton(label, { open = true }, (if (tv) Modifier.fillMaxWidth() else Modifier).focusRequester(focus))
+        AppMenu(open, { open = false }, title = label) {
+            for (a in saved) AppMenuItem("${a.displayName} · ${a.serverName}", { open = false; chosen = a.id }, icon = JcIcons.PersonCircle)
+        }
+    }
+    saved.firstOrNull { it.id == chosen }?.let { a ->
+        ConfirmDialog(stringResource(R.string.profile_remove_q), stringResource(R.string.profile_remove_other, a.displayName), stringResource(R.string.remove),
+            onConfirm = { onRemove(a) }, onDismiss = { chosen = null }, danger = true)
+    }
+}
+
+/** Marke der Anmeldung: Logo (atmet langsam), Schriftzug wie in der Startanimation, ein Satz darunter. Auf dem Fernseher in den Massen von Apple TV. */
+@Composable
+private fun ConnectBrand(subtitle: String, topPadding: androidx.compose.ui.unit.Dp = 24.dp) {
     val theme = LocalTheme.current
+    val tv = LocalLayout.current.isTV
     val reduced = LocalMotionReduced.current
     val breath = if (reduced) 1f else rememberInfiniteTransition(label = "breath")
         .animateFloat(1f, 1.035f, infiniteRepeatable(tween(3200), RepeatMode.Reverse), label = "logo").value
-    Spacer(Modifier.height(topPadding - 24.dp))
-    Icon(JcIcons.CloudLogoTight, null, tint = Color.White, modifier = Modifier.size(132.dp, 88.dp).graphicsLayer { scaleX = breath; scaleY = breath }.appearRise(0, stepMs = 80, limit = 100))
-    Text("JELLYCLOUD", style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 7.sp,
+    // Der Abstand der Spalte (24) liegt schon darunter
+    if (!tv) Spacer(Modifier.height(topPadding - 24.dp))
+    Icon(JcIcons.CloudLogoTight, null, tint = Color.White,
+        modifier = Modifier.size(if (tv) 115.dp else 132.dp, if (tv) 77.dp else 88.dp).graphicsLayer { scaleX = breath; scaleY = breath }.appearRise(0, stepMs = 80, limit = 100))
+    Text("JELLYCLOUD", style = TextStyle(fontSize = if (tv) JcType.tvPoints(40f) else 20.sp, fontWeight = FontWeight.Bold, letterSpacing = if (tv) JcType.tvPoints(14f) else 7.sp,
         shadow = Shadow(theme.accentTint.copy(alpha = 0.5f), blurRadius = 16f)), color = Color.White,
         modifier = Modifier.padding(start = 7.dp).appearRise(1, stepMs = 80, limit = 100).semantics { heading() })
-    Text(subtitle, style = JcType.body, color = theme.muted, textAlign = TextAlign.Center, modifier = Modifier.appearRise(2, stepMs = 80, limit = 100))
+    Text(subtitle, style = JcType.body.balanced(), color = theme.muted, textAlign = TextAlign.Center, modifier = Modifier.appearRise(2, stepMs = 80, limit = 100))
 }
 
 /** Kopf der Quick-Connect-Karte: Symbol und Name. */
 @Composable
-fun QuickConnectHeader() {
+private fun QuickConnectHeader() {
     val theme = LocalTheme.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(JcIcons.QuickConnect, null, tint = theme.text, modifier = Modifier.size(22.dp))
@@ -223,9 +367,11 @@ fun QuickConnectDigits(code: String, entry: Boolean = false, focused: Boolean = 
     val count = if (entry) QuickConnect.LENGTH else digits.size
     val shape = RoundedCornerShape(12.dp)
     val spoken = stringResource(R.string.connect_code_a11y, code.toList().joinToString(" "))
+    // Je Kachel hoechstens 42 dp; reicht der Platz nicht (schmales Handy), werden alle gleich schmaler statt nur die letzte
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.semantics(mergeDescendants = !entry) { if (!entry) contentDescription = spoken },
+        modifier = Modifier.widthIn(max = 42.dp * count + 8.dp * (count - 1).coerceAtLeast(0))
+            .semantics(mergeDescendants = !entry) { if (!entry) contentDescription = spoken },
     ) {
         for (i in 0 until count) {
             val border = when {
@@ -234,11 +380,11 @@ fun QuickConnectDigits(code: String, entry: Boolean = false, focused: Boolean = 
                 else -> null
             }
             Box(
-                Modifier.size(42.dp, 54.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest, shape)
+                Modifier.weight(1f).heightIn(min = 54.dp).background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest, shape)
                     .then(if (border != null) Modifier.androidxBorder(border, shape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(digits.getOrNull(i)?.toString() ?: " ", style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Bold), color = theme.text)
+                CappedFontScale { Text(digits.getOrNull(i)?.toString() ?: " ", style = TextStyle(fontSize = 30.sp, fontWeight = FontWeight.Bold), color = theme.text) }
             }
         }
     }

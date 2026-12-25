@@ -195,7 +195,8 @@ export function detailView({ id, query }) {
     }
     // Film aus mehreren Dateien (Apple-App 109.7): die weiteren Teile kommen, bevor die Seite steht, so sind Laufzeit, "Teil" im Menue und "Von vorn" vom
     // ersten Bild an richtig. Gewaehlt ist der Teil, in dem es weitergeht (partChoice null); nach dem Player gilt wieder dieser (refreshState).
-    let movieParts = MovieParts.hasParts(item) ? MovieParts.create(item, await api.getAdditionalParts(item.Id).catch(() => [])) : null;
+    let partsError = null; // die Teile kamen nicht: die Seite zeigt solange nur den ersten
+    let movieParts = MovieParts.hasParts(item) ? MovieParts.create(item, await api.getAdditionalParts(item.Id).catch((e) => ((partsError = e), []))) : null;
     if (destroyed) return;
     let partChoice = null;
     const partIndex = () => (movieParts ? movieParts.indexFor(partChoice) : 0);
@@ -663,7 +664,7 @@ export function detailView({ id, query }) {
      * Trailer laeuft weiter). Waehrend eine Aenderung hier noch gespeichert wird, gilt der gezeigte Stand.
      */
     const refreshState = async () => {
-      if (seasonsError) return load(); // die Seite ist noch nicht vollstaendig
+      if (seasonsError || partsError) return load(); // die Seite ist noch nicht vollstaendig
       const mine = ++stateSeq;
       const [fresh, next, more] = await Promise.all([
         api.getItem(item.Id).catch(() => null),
@@ -687,6 +688,7 @@ export function detailView({ id, query }) {
     page = {
       concerns: (changed) => changed === item.Id || changed === target?.Id || !!movieParts?.parts.some((p) => p.Id === changed) || !!seasonCtl?.has(changed),
       refresh: refreshState,
+      paintMeta,
       paintBadges,
       askSeerr,
       seerrMissing: () => !seerrAsked
@@ -838,6 +840,7 @@ export function detailView({ id, query }) {
     activate() {
       away = false;
       backdrop.activate();
+      page?.paintMeta(); // aenderte sich der Stand auf einer anderen Seite, entstand die Zeile ohne Mass (ui.js fillHeadMeta); auch "Endet um" gilt ab jetzt
       if (leads) redirect(leads);
     },
     deactivate() {

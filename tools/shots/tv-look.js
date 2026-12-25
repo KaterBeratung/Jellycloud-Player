@@ -16,12 +16,12 @@ module.exports = async (ctx) => {
     await ctx.run(`location.hash = '#/home'`);
     await ctx.wait(2800);
     await ctx.capture(path.join(out, `T-${w}x${h}-hero.png`));
-    const geo = await ctx.run(`(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; }; return { hero: r('.hero'), content: r('.hero-slide.active .hero-content'), play: r('.hero-slide.active .hero-play'), dots: r('.hero-dots'), pill: r('.navpill'), tools: r('.toolpill'), row: r('.rows .row') }; })()`);
+    const geo = await ctx.run(`(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; }; return { hero: r('.hero'), content: r('.hero-slide.active .hero-content'), actions: r('.hero-slide.active .hero-actions'), play: r('.hero-slide.active .hero-play'), dots: r('.hero-dots'), pill: r('.navpill'), tools: r('.toolpill'), row: r('.rows .row') }; })()`);
     console.log(`[${w}x${h}]`, JSON.stringify(geo));
     const center = geo.pill.x + geo.pill.w / 2;
     check(`[${w}] Navigationskapsel mittig`, Math.abs(center - w / 2) < 14 || Math.abs(center - (w - 15) / 2) < 14, `Mitte ${Math.round(center)} von ${w}`);
     // Seit 1.2.46 wie am Mac (Apple Build 112): rechts in der Reihe der Knoepfe statt mittig darunter
-    check(`[${w}] Seitenpunkte rechts neben dem Hero-Inhalt, auf der Linie der Knoepfe`, geo.dots && geo.content && geo.play && geo.dots.x > geo.content.x + geo.content.w && Math.abs(geo.dots.y + geo.dots.h / 2 - (geo.play.y + geo.play.h / 2)) <= 2, `Punkte x=${geo.dots?.x} y=${geo.dots?.y}, Inhalt endet bei x=${geo.content ? geo.content.x + geo.content.w : '?'}, Abspielen y=${geo.play?.y}`);
+    check(`[${w}] Seitenpunkte rechts neben den Knoepfen, auf ihrer Linie`, geo.dots && geo.actions && geo.play && geo.dots.x > geo.actions.x + geo.actions.w && Math.abs(geo.dots.y + geo.dots.h / 2 - (geo.play.y + geo.play.h / 2)) <= 2, `Punkte x=${geo.dots?.x} y=${geo.dots?.y}, Knoepfe enden bei x=${geo.actions ? geo.actions.x + geo.actions.w : '?'}, Abspielen y=${geo.play?.y}`);
     check(`[${w}] Hero-Inhalt liegt unter der Kopfzeile`, geo.content && geo.content.y >= 100, `y=${geo.content?.y}`);
   }
 
@@ -50,14 +50,14 @@ module.exports = async (ctx) => {
   const rest = await ctx.run(`(() => { const t = document.querySelector('.rows .card .thumb'); return { transform: getComputedStyle(t).transform, ry: t.style.getPropertyValue('--ry') }; })()`);
   check('Nach dem Verlassen ist die Karte wieder gerade', rest.ry === '' && (rest.transform === 'none' || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(rest.transform)), JSON.stringify(rest));
 
-  // System "Bewegung reduzieren" (eine eigene Animationsstufe gibt es nicht mehr): halbe Neigung an derselben Stelle
+  // System "Bewegung reduzieren" (eine eigene Animationsstufe gibt es nicht mehr): an derselben Stelle bleibt die Karte gerade
   await ctx.reducedMotion(true);
   wc.sendInputEvent(at(0.5, 0.5));
   await ctx.wait(120);
   wc.sendInputEvent(at(0.85, 0.2));
   await ctx.wait(600);
-  const calm = await ctx.run(`({ anim: document.documentElement.dataset.anim, ry: document.querySelector('.rows .card .thumb').style.getPropertyValue('--ry') })`);
-  check('Bewegung reduzieren: die Karte neigt sich nur halb so weit', calm.anim === 'reduced' && Math.abs(parseFloat(calm.ry) * 2 - parseFloat(hov.ry)) < 0.6, `${JSON.stringify(calm)}, voll ${hov.ry}`);
+  const calm = await ctx.run(`(() => { const t = document.querySelector('.rows .card .thumb'); return { anim: document.documentElement.dataset.anim, hover: t.matches(':hover'), transform: getComputedStyle(t).transform }; })()`);
+  check('Bewegung reduzieren: die Karte bleibt unter dem Zeiger gerade', calm.anim === 'reduced' && calm.hover && calm.transform === 'none', JSON.stringify(calm));
   await ctx.reducedMotion(false);
 
   // Nur Aufnahmen (keine Pruefung): Reihe mit Pfeil im Titel und Detailseite

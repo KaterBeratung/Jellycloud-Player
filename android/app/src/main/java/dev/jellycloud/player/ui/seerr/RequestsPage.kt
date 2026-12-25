@@ -13,17 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,27 +55,33 @@ import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.AppMenuDivider
 import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.CardFocusList
+import dev.jellycloud.player.design.ErrorText
 import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.JcTheme
-import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PageState
+import dev.jellycloud.player.design.LocalRetryCapsule
 import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.gridFooter
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
-import dev.jellycloud.player.design.TextButton
+import dev.jellycloud.player.design.fadesUnderHeader
+import dev.jellycloud.player.design.ConfirmDialog
 import dev.jellycloud.player.ui.library.MenuButton
 import dev.jellycloud.player.ui.library.MenuItem
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
+import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.PageHeader
 import dev.jellycloud.player.ui.shell.ProfileButton
+import dev.jellycloud.player.ui.shell.loadInStack
+import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -104,29 +107,66 @@ class RequestsStore {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var filter by mutableStateOf(SeerrRequests.Filter.OPEN)
-    var all by mutableStateOf(false)
+    private var chosenFilter by mutableStateOf(SeerrRequests.Filter.OPEN)
+    private var chosenAll by mutableStateOf(false)
+    /** Offen oder abgeschlossen; `all`: die Anfragen aller statt der eigenen. Mit einer anderen Wahl ist `actionError` erledigt. */
+    var filter: SeerrRequests.Filter
+        get() = chosenFilter
+        set(value) { if (value != chosenFilter) { chosenFilter = value; actionError = null } }
+    var all: Boolean
+        get() = chosenAll
+        set(value) { if (value != chosenAll) { chosenAll = value; actionError = null } }
+    /**
+     * Rueckfrage vor einer Aktion und der Grund, warum die letzte scheiterte: beides steht nach dem Drehen noch da (bis 1.2.127 war es fort). Der Grund geht
+     * mit dem Verlassen der Seite.
+     */
+    var confirm by mutableStateOf<Pair<SeerrRequest, SeerrRequests.Action>?>(null)
+    var actionError by mutableStateOf<String?>(null)
     /** Titel der Anfragen (die Liste nennt nur Art und Nummer), je "Art-Nummer". */
     val media = mutableStateMapOf<String, SeerrResult>()
-    var loadedKey: String? = null
+    /** Wessen Anfragen dastehen (Server, Benutzer, Ansicht). */
+    private var owner: String? = null
+    /** Weiterblaettern: nicht waehrend eines Ladens und nach einem Fehler erst wieder auf Zuruf (`retry`). */
+    val canLoadMore: Boolean get() = hasLoaded && !loading && error == null && paging.hasMore
     /** Der Nutzer hat eben selbst eine Anfrage geaendert: die Mitteilungen merken sich den neuen Stand beim naechsten Laden sofort. */
     var afterAction = false
+    /** Anfragen, an denen gerade eine Aktion laeuft: ein zweites Tippen zaehlt nicht. */
+    val busy = HashSet<Int>()
     private var generation = 0
 
     fun shown(): List<SeerrRequest> = requests.filter { SeerrRequests.matches(it, filter) }
 
-    /** Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. */
-    suspend fun reload(model: AppModel, keepSize: Boolean = false) {
-        val seerr = model.seerr.client.value ?: return
+    /** Laedt die Anfragen von `who`: dieselben still neu, andere von vorn. Ergebnis wie `reload`. */
+    suspend fun load(model: AppModel, who: String): String? {
+        val same = owner == who
+        if (!same) clear()
+        owner = who
+        return reload(model, keepSize = same)
+    }
+
+    /** Nach einem Fehler: die erste Seite neu, wenn noch nichts dasteht, sonst die naechste. */
+    suspend fun retry(model: AppModel) {
+        if (requests.isEmpty()) { reload(model); return }
+        error = null
+        loadMore(model)
+    }
+
+    /**
+     * Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. Ergebnis: warum es nicht ging, sonst null. Stehen schon Anfragen
+     * da, bleiben sie, und die Seite zeigt keinen Fehler (wie die Mediathek).
+     */
+    suspend fun reload(model: AppModel, keepSize: Boolean = false): String? {
+        val seerr = model.seerr.client.value ?: return null
         val mine = ++generation
         loading = true
+        // Der alte Fehler geht mit dem neuen Versuch, wie in der Mediathek (bis 1.2.127 erst mit der Antwort: neu angemeldet, stand noch "abgelaufen" da)
+        if (error != null) { error = null; if (requests.isEmpty()) hasLoaded = false }
         try {
             val userId = if (all) null else model.seerr.user.value?.id
             val page = seerr.requestPage(userId, 0, if (keepSize) paging.reloadSize else SeerrRequests.PAGE_SIZE)
-            if (mine != generation) return
+            if (mine != generation) return null
             paging.start(page)
             requests = paging.requests
-            error = null
             hasLoaded = true
             resolveMedia(seerr)
             // Die eigenen Anfragen sind gerade geladen: die Mitteilungen gleichen damit ab (kein zweiter Abruf, Titel schon da); nach einer eigenen
@@ -136,11 +176,16 @@ class RequestsStore {
                 afterAction = false
                 model.syncNotifications(force = force, own = page.requests.take(SeerrRequests.PAGE_SIZE), known = media.toMap())
             }
+            return null
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired()
-            if (mine == generation) { error = ConnectionTrouble.pageError(e, "Anfragen"); hasLoaded = true }
+            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            if (mine != generation) return null
+            val reason = ConnectionTrouble.pageError(e, "Anfragen")
+            if (requests.isEmpty()) error = reason
+            hasLoaded = true
+            return reason
         } finally {
             if (mine == generation) loading = false
         }
@@ -148,7 +193,7 @@ class RequestsStore {
 
     suspend fun loadMore(model: AppModel) {
         val seerr = model.seerr.client.value ?: return
-        if (loading || !paging.hasMore) return
+        if (!canLoadMore) return
         val mine = generation
         loading = true
         try {
@@ -161,6 +206,7 @@ class RequestsStore {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
+            if (e.status == 401) model.seerr.sessionExpired(seerr)
             if (mine == generation) error = ConnectionTrouble.pageError(e, "Anfragen")
         } finally {
             if (mine == generation) loading = false
@@ -178,7 +224,7 @@ class RequestsStore {
         }
     }
 
-    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; generation++ }
+    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; actionError = null; generation++ }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -197,41 +243,52 @@ fun RequestsPage() {
     // Fernseher: schliesst eine Aktion im Menue eine Anfrage ab (sie faellt aus "Offen"), geht der Fokus auf die Karte an ihrem Platz (Apple 115.6)
     val cards = if (layout.isTV) retained("requestsCards") { CardFocusList() } else null
     dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
+    val still = dev.jellycloud.player.design.LocalMotionReduced.current
+    OnReselect { if (still) grid.scrollToItem(0) else grid.animateScrollToItem(0) }
     val scope = rememberCoroutineScope()
+    // Eine Aktion an einer Anfrage laeuft zu Ende, auch wenn die Seite dabei verlassen wird
+    val pageScope = rememberPageScope()
     val opening = remember { SeerrOpening(scope) }
+    val entry = LocalEntry.current
+    // Beim Drehen ist die Seite noch die oberste. Was erst nach dem Verlassen scheitert, steht bei der Rueckkehr da
+    DisposableEffect(store) { onDispose { if (nav.top !== entry) store.actionError = null } }
     var pulling by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf<Pair<SeerrRequest, SeerrRequests.Action>?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
     val perms = user?.permissions
     val manage = SeerrState.canManageRequests(perms)
 
-    LaunchedEffect(seerrClient, user?.id, store.all, tick) {
-        if (seerrClient == null || user == null) return@LaunchedEffect
-        val key = "${seerrClient?.baseUrl}|${user?.id}|${store.all}|$tick"
-        if (store.loadedKey != key) {
-            val keep = store.loadedKey?.substringBeforeLast('|') == key.substringBeforeLast('|')
-            if (!keep) store.clear()
-            store.loadedKey = key
-            store.reload(model, keepSize = keep)
-        }
+    val capsule = LocalRetryCapsule.current
+    // Auch beim Aktualisieren der App (Rueckkehr, jede Viertelstunde, eine Meldung des Servers): bis 1.2.126 blieb die Liste, wie sie beim ersten Oeffnen war
+    val refresh by model.refresh.collectAsState()
+    // Das Seerr unter seiner ersten Adresse, nicht unter der gerade benutzten: wechselt sie still, bleibt die Liste stehen
+    val who = seerrClient?.let { s -> user?.let { u -> "${s.origin}|${u.id}|${store.all}" } }
+    val reload = loadInStack("requests", who?.let { listOf(it, tick, refresh) }) {
+        val pulled = pulling
+        who?.let { w -> store.load(model, w)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
         pulling = false
     }
-    // Weiterblaettern, wenn das Ende naht oder die gewaehlte Anzeige den Bildschirm nicht fuellt
+    // Weiterblaettern, wenn das Ende naht oder die gewaehlte Anzeige den Bildschirm nicht fuellt. Dazu gehoert, ob gerade etwas zu laden ist: brachte eine
+    // Seite nichts fuer die Anzeige, aenderte sich bis 1.2.126 sonst nichts, und "Offen" drehte ohne Ende
     LaunchedEffect(grid, store) {
-        snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to store.shown().size }.distinctUntilChanged().collect { (last, count) ->
-            if (store.hasLoaded && (last >= count - 12 || count < SeerrRequests.FILL)) store.loadMore(model)
-        }
+        snapshotFlow { Triple(grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, store.shown().size, store.canLoadMore) }.distinctUntilChanged()
+            .collect { (last, count, can) -> if (can && (last >= count - 12 || count < SeerrRequests.FILL)) store.loadMore(model) }
+    }
+    // Eine andere Ansicht oder Anzeige beginnt oben
+    val view = store.filter to store.all
+    val lastView = remember { arrayOf(view) }
+    SideEffect {
+        if (lastView[0] != view) { grid.requestScrollToItem(0); cards?.forgetPlace() }
+        lastView[0] = view
     }
 
     suspend fun perform(r: SeerrRequest, a: SeerrRequests.Action) {
         val seerr = model.seerr.client.value ?: return
-        actionError = null
-        if (a == SeerrRequests.Action.SEASONS || a == SeerrRequests.Action.EDIT) return
+        if (a == SeerrRequests.Action.SEASONS || a == SeerrRequests.Action.EDIT || !store.busy.add(r.id)) return
+        store.actionError = null
         // Was der Nutzer hier selbst ausloest, meldet die App ihm nicht
         model.notifications.willChange(r.id)
         try {
             when (a) {
-                SeerrRequests.Action.AVAILABLE -> r.seerrMediaId?.let { seerr.markAvailable(it) }
+                SeerrRequests.Action.AVAILABLE -> r.seerrMediaId?.let { seerr.markAvailable(it, r.is4k, if (r.mediaType == "tv") r.seasons else emptyList()) }
                 SeerrRequests.Action.APPROVE -> seerr.requestAction(r.id, "approve")
                 SeerrRequests.Action.DECLINE -> seerr.requestAction(r.id, "decline")
                 SeerrRequests.Action.RETRY -> seerr.requestAction(r.id, "retry")
@@ -239,12 +296,13 @@ fun RequestsPage() {
                 SeerrRequests.Action.REMOVE -> seerr.requestAction(r.id, "remove")
                 SeerrRequests.Action.SEASONS, SeerrRequests.Action.EDIT -> return
             }
-            store.afterAction = true
-            model.seerr.requested()
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired()
-            actionError = e.message
-        }
+            store.actionError = SeerrRequests.refusal(e)
+            if (e.status == 401) model.seerr.sessionExpired(seerr)
+        } finally { store.busy.remove(r.id) }
+        // Auch nach einem Fehler neu laden: dann ist der Stand oft ein anderer als gezeigt
+        store.afterAction = true
+        model.seerr.requested()
     }
 
     val tv = layout.isTV
@@ -255,6 +313,7 @@ fun RequestsPage() {
     val ready = model.account.value?.seerr != null && connection.status != SeerrHub.Status.UNAUTHORIZED &&
         connection.status != SeerrHub.Status.UNREACHABLE && user != null
     val shown = store.shown()
+    val tabTitle = stringResource(R.string.tab_requests)
     val failed = store.error != null && store.requests.isEmpty()
     val nothing = shown.isEmpty() && !store.paging.hasMore
     // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
@@ -287,7 +346,7 @@ fun RequestsPage() {
                             if (both) scopeControl(Modifier.fillMaxWidth())
                         }
                     }
-                    actionError?.let { Text(it, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad)) }
+                    store.actionError?.let { ErrorText(it, Modifier.padding(horizontal = layout.pad, vertical = 4.dp)) }
                 }
                 val insets = LocalChromeInsets.current
                 val cells = layout.grid()
@@ -295,16 +354,16 @@ fun RequestsPage() {
                 Box(Modifier.weight(1f)) {
                     when {
                         !store.hasLoaded -> PageStatus(PageState.Loading, inner)
-                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { store.reload(model); store.error }, inner)
+                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { reload(); store.error }, inner)
                         nothing -> PageStatus(PageState.Empty(
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)), inner)
-                        else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { store.reload(model, keepSize = true); pulling = false } }) {
+                        else -> PullToRefreshBox(isRefreshing = pulling, onRefresh = { pulling = true; scope.launch { reload() } }) {
                             val rise = rememberGridRise(grid, cells, store.filter to store.all, shown.size) { i ->
                                 shown.getOrNull(i)?.let { r -> store.media["${r.mediaType}-${r.tmdbId}"]?.posterPath?.let { SeerrClient.imageUrl("w342", it) } }
                             }
                             LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid,
-                                modifier = Modifier.fillMaxSize().cardFocusList(cards, shown.map { it.id }),
+                                modifier = Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.fadesUnderHeader(grid)).cardFocusList(cards, shown.map { it.id }),
                                 contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (tv) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 itemsIndexed(shown, key = { _, r -> r.id }) { i, r ->
@@ -318,24 +377,20 @@ fun RequestsPage() {
                                             modifier = Modifier.gridRise(rise, i).cardFocusSlot(cards, r.id, i), width = cells.cell,
                                             tags = listOf(MediaTags.seerrRequest(r.facts)), placeholderTitle = m?.title,
                                             onLongClick = if (actions.isEmpty()) null else ({ menu = true }),
-                                            onClick = { opening.open(m ?: SeerrResult(r.mediaType, r.tmdbId, "", null, status = r.mediaStatus), model, nav) },
+                                            onClick = { opening.open(SeerrRequests.title(r, m), model, nav) },
                                         )
                                         dev.jellycloud.player.design.AppMenu(menu, { menu = false }, title = m?.title) {
                                             SeerrRequests.detailLines(r, user?.id).forEach { line -> dev.jellycloud.player.design.AppMenuNote(line) }
                                             actions.filter { it != SeerrRequests.Action.SEASONS && it != SeerrRequests.Action.EDIT }.forEach { a ->
                                                 dev.jellycloud.player.design.AppMenuItem(a.title, {
                                                     menu = false
-                                                    if (a.destructive || a.confirmed) confirm = r to a else scope.launch { perform(r, a) }
+                                                    if (a.destructive || a.confirmed) store.confirm = r to a else pageScope.launch { perform(r, a) }
                                                 }, danger = a.destructive)
                                             }
                                         }
                                     }
                                 }
-                                if (store.paging.hasMore) item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(Modifier.size(24.dp), color = theme.muted, strokeWidth = 2.dp)
-                                    }
-                                }
+                                gridFooter(store.paging.hasMore, tabTitle, store.error) { store.retry(model); store.error }
                             }
                         }
                     }
@@ -344,7 +399,7 @@ fun RequestsPage() {
         }
     }
     if (tv) TvGridPage(grid, cards, scrolls = ready && store.hasLoaded && !failed && !nothing, header = { m ->
-        RequestsTvHeader(m, ready, both, issues, store, actionError) { nav.push(Page.SeerrIssues) }
+        RequestsTvHeader(m, ready, both, issues, store) { nav.push(Page.SeerrIssues) }
     }) { top -> Column(Modifier.fillMaxSize()) { content(top) } }
     else Column(Modifier.fillMaxSize()) {
         PageHeader(stringResource(R.string.tab_requests), trailing = {
@@ -356,7 +411,7 @@ fun RequestsPage() {
         content(0.dp)
     }
 
-    confirm?.let { (r, a) ->
+    store.confirm?.let { (r, a) ->
         val title = store.media["${r.mediaType}-${r.tmdbId}"]?.title ?: stringResource(R.string.this_request)
         val (question, text) = when (a) {
             SeerrRequests.Action.DECLINE -> stringResource(R.string.request_decline_q) to stringResource(R.string.request_decline_text, title)
@@ -364,12 +419,9 @@ fun RequestsPage() {
             SeerrRequests.Action.REMOVE -> stringResource(R.string.request_remove_q) to stringResource(R.string.request_remove_text, title)
             else -> stringResource(R.string.request_available_q) to stringResource(R.string.request_available_text, title)
         }
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(question) }, text = { Text(text) },
-            confirmButton = { TextButton(a.title, { confirm = null; scope.launch { perform(r, a) } }, color = if (a.destructive) JcTheme.Danger else null) },
-            dismissButton = { TextButton(stringResource(R.string.cancel), { confirm = null }) },
-        )
+        // "Als verfügbar markieren" steht schon in der Frage; auf dem Knopf der Dialogkarte (Fernseher) waere es abgeschnitten
+        ConfirmDialog(question, text, if (a == SeerrRequests.Action.AVAILABLE) stringResource(R.string.request_available_confirm) else a.title,
+            onConfirm = { pageScope.launch { perform(r, a) } }, onDismiss = { store.confirm = null }, danger = a.destructive)
     }
 }
 
@@ -379,11 +431,11 @@ fun RequestsPage() {
  * wie dort (Apple 132.4, Plan-Apple-B132 S9; bis 1.2.114 schalteten sie mit Auswaehlen um, die gemeldeten Probleme hatten einen eigenen Knopf):
  * "Ansicht" mit "Meine Anfragen" und "Verwalten" (nur wer alle sehen darf), darunter "Gemeldete Probleme" (nur mit dem Recht dazu; ohne beides gibt
  * es das Menue nicht), und "Anzeige" mit "Offen" und "Abgeschlossen" (der Knopf gefuellt bei "Abgeschlossen"). Darunter der Grund, wenn eine Aktion
- * an einer Anfrage scheiterte. `ready`: Seerr verbunden und der Benutzer bekannt (vorher gibt es nichts zu waehlen).
+ * an einer Anfrage scheiterte. `ready`: Seerr verbunden und der Benutzer bekannt (vorher gibt es nichts zu waehlen, und die Seite sagt selbst, was fehlt).
  */
 @Composable
 private fun RequestsTvHeader(
-    modifier: Modifier, ready: Boolean, both: Boolean, issues: Boolean, store: RequestsStore, error: String?, onIssues: () -> Unit,
+    modifier: Modifier, ready: Boolean, both: Boolean, issues: Boolean, store: RequestsStore, onIssues: () -> Unit,
 ) {
     val layout = LocalLayout.current
     val mine = stringResource(R.string.requests_scope_mine)
@@ -416,6 +468,6 @@ private fun RequestsTvHeader(
                 }
             }
         }
-        if (error != null) Text(error, style = JcType.footnote, color = JcTheme.Danger, modifier = Modifier.padding(horizontal = layout.pad))
+        store.actionError?.takeIf { ready }?.let { ErrorText(it, Modifier.padding(horizontal = layout.pad)) }
     }
 }

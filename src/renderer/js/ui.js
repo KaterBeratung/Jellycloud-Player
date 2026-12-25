@@ -643,6 +643,7 @@ export function row(title, items, { variant = 'poster', href = null, onPlay, sub
 // ---------- Menues ----------
 
 let openMenuState = null;
+let openedFrom = null; // waehrend ein Eintrag handelt: Knopf und Seite seines Menues; das Untermenue, das er am selben Knopf oeffnet, bleibt dort
 let menuPress = null; // der Klick, der zuletzt ein Menue geschlossen hat (openModal: er schliesst nicht auch noch das Fenster darunter)
 document.addEventListener('route', () => closeMenu()); // ein Menue gehoert zu seiner Seite
 
@@ -685,18 +686,26 @@ export function closeMenu() {
 
 /**
  * Lage eines Popovers (Menue, Panel) am Anker: unter ihm (8 px Abstand), links- oder rechtsbuendig (align); passt es an dieser Kante nicht ins Fenster (abzueglich des Seitenrandes), steht es an der anderen
- * (nie ueber den Knopf hinaus), erst dann begrenzt das Fenster; passt es unten nicht, darueber. at: { x, y } legt es
+ * (nie ueber den Knopf hinaus), erst dann begrenzt das Fenster; passt es unten nicht, darueber. above: darueber, sobald es dort passt (Untermenue eines
+ * Menues, das schon darueber stand; bis 1.2.127 sprang es auf die andere Seite des Knopfes). at: { x, y } legt es
  * wie ein Kontextmenue an den Mauszeiger (rechts unterhalb, sonst links bzw. oberhalb).
+ * Es waechst aus der Ecke an seinem Knopf bzw. am Zeiger (transform-origin, --from).
+ * @returns {boolean} ob es darueber steht
  */
-function placePopover(el, anchor, { align = 'left', at = null } = {}) {
+function placePopover(el, anchor, { align = 'left', at = null, above = false } = {}) {
   const mw = el.offsetWidth;
   const mh = el.offsetHeight;
-  if (at) {
-    const left = at.x + mw > innerWidth - 10 ? at.x - mw : at.x;
-    const top = at.y + mh > innerHeight - 10 ? at.y - mh : at.y;
+  const put = (left, top, right, up) => {
     el.style.left = `${Math.max(10, Math.min(left, innerWidth - mw - 10))}px`;
-    el.style.top = `${Math.max(10, Math.min(top, innerHeight - mh - 10))}px`;
-    return;
+    el.style.top = `${Math.max(10, Math.min(top, innerHeight - mh - 10))}px`; // passt es weder unter noch ueber den Anker, ganz an den Rand (nie unten aus dem Bild)
+    el.style.transformOrigin = `${up ? 'bottom' : 'top'} ${right ? 'right' : 'left'}`;
+    el.style.setProperty('--from', up ? '4px' : '-4px');
+    return up;
+  };
+  if (at) {
+    const right = at.x + mw > innerWidth - 10;
+    const up = at.y + mh > innerHeight - 10;
+    return put(right ? at.x - mw : at.x, up ? at.y - mh : at.y, right, up);
   }
   const r = anchor.getBoundingClientRect();
   // Das Popover endet an der Kante seines Knopfes und ragt nie darueber hinaus: passt es dort nicht ins Fenster, steht es an der anderen Kante; erst dann begrenzt das Fenster
@@ -708,14 +717,12 @@ function placePopover(el, anchor, { align = 'left', at = null } = {}) {
   const fits = (x) => x >= pad - 1 && x + mw <= innerWidth - pad + 1; // 1 px Toleranz: ein Knopf am Seitenrand endet genau dort
   const byLeft = r.left;
   const byRight = r.right - mw;
-  let left = align === 'right' ? byRight : byLeft;
-  if (!fits(left) && fits(align === 'right' ? byLeft : byRight)) left = align === 'right' ? byLeft : byRight;
-  left = Math.max(10, Math.min(left, innerWidth - mw - 10));
-  let top = r.bottom + 8;
-  if (top + mh > innerHeight - 10) top = Math.max(10, r.top - mh - 8);
-  top = Math.max(10, Math.min(top, innerHeight - 10 - mh)); // passt es weder unter noch ueber den Anker, ganz an den Rand ruecken (nie unten aus dem Bild)
-  el.style.left = `${left}px`;
-  el.style.top = `${top}px`;
+  let right = align === 'right';
+  if (!fits(right ? byRight : byLeft) && fits(right ? byLeft : byRight)) right = !right;
+  const over = r.top - mh - 8;
+  const under = r.bottom + 8;
+  const up = under + mh > innerHeight - 10 || (above && over >= 10);
+  return put(right ? byRight : byLeft, up ? over : under, right, up);
 }
 
 // ---------- Panel (Popover mit eigenem Inhalt) ----------
@@ -853,6 +860,8 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   if (again || !anchor.isConnected) return null;
   if (!openPanelState?.el.contains(anchor)) closePanel(); // ein Menue aus einem Panel (Kontextmenue einer Zeile) laesst es offen, jedes andere schliesst es
   const viaPointer = lastInput === 'pointer';
+  const stayAbove = openedFrom?.anchor === anchor && openedFrom.above;
+  let above = false;
   const el = h('div', { class: 'menu', role: 'menu', tabindex: '-1' });
   let buttons = []; // die waehlbaren Eintraege in ihrer Reihenfolge
   let active = -1;
@@ -874,7 +883,12 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
         disabled: e.disabled,
         onclick: () => {
           closeMenu();
-          onPick?.(e);
+          openedFrom = { anchor, above };
+          try {
+            onPick?.(e);
+          } finally {
+            openedFrom = null;
+          }
         }
       },
       ...(paired
@@ -913,7 +927,7 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
     el.classList.toggle('multi', multi);
     if (multi) el.style.setProperty('--rows', String(Math.ceil(list.length / Math.ceil(list.length / perColumn))));
   };
-  const place = () => placePopover(el, anchor, { align, at });
+  const place = () => (above = placePopover(el, anchor, { align, at, above: stayAbove }));
   const selectedIndex = () => buttons.findIndex((b) => b.classList.contains('selected'));
   const focusAt = (i) => {
     if (!buttons.length) return el.focus({ preventScroll: true });
@@ -1208,20 +1222,20 @@ const busyButtons = new WeakSet();
 
 /**
  * Fuehrt work fuer einen Knopf aus. Antwortet es mit einem Versprechen, nimmt der Knopf solange keinen zweiten Klick an und zeigt bald, dass er arbeitet. Er wird
- * dabei nicht ausgeschaltet: sonst verloere er den Fokus, und die Tastatur finge oben auf der Seite an.
+ * dabei nicht ausgeschaltet: sonst verloere er den Fokus, und die Tastatur finge oben auf der Seite an. show(an): wie er es zeigt, wenn er kein .btn ist.
  */
-export async function runBusy(btn, work) {
+export async function runBusy(btn, work, show = (on) => btn.classList.toggle('loading', on)) {
   if (busyButtons.has(btn)) return;
   const running = work();
   if (typeof running?.then !== 'function') return;
   busyButtons.add(btn);
-  const show = setTimeout(() => btn.classList.add('loading'), BUSY_MS);
+  const soon = setTimeout(() => show(true), BUSY_MS);
   try {
     await running;
   } finally {
     busyButtons.delete(btn);
-    clearTimeout(show);
-    btn.classList.remove('loading');
+    clearTimeout(soon);
+    show(false);
   }
 }
 

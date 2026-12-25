@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.core.BaseItem
-import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.UserData
 import dev.jellycloud.player.design.JellycloudTheme
@@ -37,9 +36,8 @@ import org.robolectric.annotation.GraphicsMode
 class CardRingTest {
     @get:Rule val compose = createComposeRule()
 
-    private val uhd = listOf(MediaStream(index = 0, type = "Video", codec = "hevc", width = 3840, height = 2160, videoRange = "HDR", videoRangeType = "DOVIWithHDR10"),
-        MediaStream(index = 1, type = "Audio", codec = "truehd", channels = 8, audioSpatialFormat = "DolbyAtmos"))
-    private val started = BaseItem(id = "m1", name = "Aurora Protocol", type = "Movie", productionYear = 2024, mediaStreams = uhd, userData = UserData(playedPercentage = 37.4))
+    private val started = BaseItem(id = "m1", name = "Aurora Protocol", type = "Movie", productionYear = 2024, width = 3840, height = 2160,
+        userData = UserData(playedPercentage = 37.4))
 
     private fun show(content: @Composable () -> Unit) {
         compose.setContent { JellycloudTheme(ThemeName.MIDNIGHT, "#f5f5f7", motionReduced = true) { content() } }

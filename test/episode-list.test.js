@@ -54,6 +54,14 @@ test('nextEpisode: die Folge danach, auch ueber die Staffelgrenze, am Ende null'
   assert.equal(nextEpisode(null, 'e1'), null);
 });
 
+test('Fehlende Folgen (LocationType "Virtual", ohne Datei): nie die naechste und nicht in der Liste des Players', () => {
+  const missing = (n) => ep(n, { LocationType: 'Virtual' });
+  const eps = [ep(1, { LocationType: 'FileSystem' }), missing(2), missing(3), ep(4), missing(5)];
+  assert.equal(nextEpisode(eps, 'e1').Id, 'e4', 'die naechste, die es gibt');
+  assert.equal(nextEpisode(eps, 'e4'), null, 'danach fehlen alle');
+  assert.deepEqual(buildEpisodeList(eps).map((e) => e.id), ['e1', 'e4']);
+});
+
 test('Ueberspringen (Plan P22): Standard wie die Apple-App, Wartezeit 5 s, Rueckblick und Vorschau aus', () => {
   const p = DEFAULT_SETTINGS.player;
   assert.deepEqual([p.skipIntro, p.skipOutro, p.skipRecap, p.skipPreview, p.skipDelay, p.videoFormat], ['button', 'button', 'off', 'off', 5, 'auto']);

@@ -3,7 +3,6 @@ package dev.jellycloud.player.ui.search
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +20,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,12 +36,10 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -67,12 +62,13 @@ import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.RiseRule
+import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.ui.detail.WithItemActions
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
-import dev.jellycloud.player.ui.shell.MainTab
+import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ProfileButton
 import dev.jellycloud.player.ui.shell.retained
@@ -84,8 +80,6 @@ import androidx.compose.ui.semantics.heading
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.ui.seerr.SeerrPosterCard
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 
 // Suche (Vorlage: SearchView.swift der Apple-App, search-status.js der Windows-App): das Suchfeld ist die Kopfzeile; gesucht wird, wenn die Eingabe
 // 350 ms ruht; die Treffer der Mediathek stehen als Raster wie die Bibliothek und bleiben stehen, bis die neue Suche antwortet (kein Flackern).
@@ -189,20 +183,17 @@ fun SearchPage() {
     val seerrConnection by model.seerr.connection.collectAsState()
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
+    fun searchKey() = "${c.userId}|${seerr?.baseUrl}|$seerrTick|${store.term}|$ended"
+    suspend fun search(quiet: Boolean) {
+        try { store.search(c, searchKey(), quiet, seerr) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+    }
     LaunchedEffect(c, store.text, ended, seerr, seerrTick) {
-        val key = "${c.userId}|${seerr?.baseUrl}|$seerrTick|${store.term}|$ended"
-        if (store.doneKey == key) return@LaunchedEffect
-        try { store.search(c, key, quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|'), seerr = seerr) } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.sessionExpired(c)
-        }
+        val key = searchKey()
+        if (store.doneKey != key) search(quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|'))
     }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Reiter Suche erneut gewaehlt (auf seiner ersten Seite): das Suchfeld bekommt den Fokus
-    LaunchedEffect(nav) {
-        snapshotFlow { nav.reselect to nav.tab }.drop(1).distinctUntilChanged().collect { (_, tab) ->
-            if (tab == MainTab.SEARCH) runCatching { focus.requestFocus() }
-        }
-    }
+    OnReselect { runCatching { focus.requestFocus() } }
     // Kurzbefehl "Suche" am App-Symbol: Fokus ins Feld, die Tastatur erscheint (auch wenn diese Seite erst mit dem Wechsel auf den Reiter entstand;
     // ein Bild warten, bis das Feld steht)
     LaunchedEffect(nav) {
@@ -236,7 +227,8 @@ fun SearchPage() {
                     { PlainIconButton(JcIcons.Close, stringResource(R.string.search_clear), { store.text = "" }) }
                 },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focusManager.clearFocus() }),
+                // Fernseher: nur die Tastatur geht zu, der Fokus bleibt im Feld (ohne ihn begaenne der naechste Druck oben in der Leiste)
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); if (!layout.isTV) focusManager.clearFocus() }),
             )
             ProfileButton()
         }
@@ -262,9 +254,9 @@ fun SearchPage() {
                 val seerrRise = rememberGridRise(grid, cells, seerrTerm, requestable.size) { i -> requestable.getOrNull(i)?.let { SeerrClient.imageUrl("w342", it.posterPath) } }
                 val seerrFirstRow = if (results.isEmpty()) 0 else RiseRule.gridRow(results.size - 1, cells.columns) + 2
                 LazyVerticalGrid(
-                    GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize(),
+                    GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize().fadesUnderHeader(grid),
                     contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     // Der Suchtext gehoert zur Kennung der Karte: ein Titel, der schon unter dem vorigen Text stand, steht nicht sofort da, waehrend die
                     // uebrigen aufsteigen (Apple 115.5)
@@ -297,10 +289,7 @@ fun SearchPage() {
                 when (val s = store.status) {
                     SearchStatus.Status.Prompt -> PageStatus(PageState.Empty(stringResource(R.string.tab_search), JcIcons.Search, stringResource(R.string.search_prompt)))
                     SearchStatus.Status.Loading -> PageStatus(PageState.Loading)
-                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message) {
-                        try { store.search(c, "${c.userId}|${store.term}|$ended", quiet = false) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
-                        store.error
-                    })
+                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message) { search(quiet = false); store.error })
                     is SearchStatus.Status.NoResults -> PageStatus(PageState.NoResults(s.term))
                 }
             }

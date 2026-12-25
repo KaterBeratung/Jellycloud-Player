@@ -517,13 +517,71 @@ test('Automatische Prüfung ohne Netz: kein Hinweis, ein gefundenes Update bleib
   assert.match(s.error, /nicht erreichbar/);
 });
 
+test('Selbst gesucht, während die automatische Prüfung läuft: sie meldet sich ab dann, auch wenn sie scheitert', async () => {
+  const runs = [];
+  const { u } = make({ source: 'https://example.com/updates/', fetch: () => new Promise((_resolve, reject) => runs.push(() => reject(new TypeError('fetch failed')))) });
+  const states = [];
+  u.on('state', (s) => states.push(s.status));
+  const silent = u.check({ manual: false });
+  assert.deepEqual(states, [], 'die automatische Prüfung bleibt stumm');
+  const clicks = [u.check({ manual: true }), u.check({ manual: true })];
+  assert.deepEqual(states, ['checking'], 'der Klick zeigt gleich, dass gesucht wird');
+  assert.equal(runs.length, 1, 'eine Anfrage für alle');
+  runs[0]();
+  for (const s of await Promise.all([silent, ...clicks])) assert.match(s.error, /nicht erreichbar/);
+  assert.deepEqual(states, ['checking', 'error']);
+
+  const next = u.check({ manual: false });
+  runs[1]();
+  await next;
+  assert.deepEqual(states, ['checking', 'error'], 'die nächste automatische Prüfung ist wieder stumm');
+});
+
+test('Heruntergeladen, während die automatische Prüfung noch läuft: ihr Ergebnis nimmt weder den Fortschritt noch das fertige Update weg', async () => {
+  const root = tmp();
+  publish(root, '0.0.27');
+  const srv = await serve(root);
+  const gates = {}; // hält die Antworten auf latest.json bzw. den Installer zurück
+  const gate = (name) => {
+    let open;
+    gates[name] = new Promise((r) => (open = r));
+    return open;
+  };
+  const slow = async (url, o) => {
+    await gates[url.endsWith('latest.json') ? 'manifest' : 'installer'];
+    return fetch(url, o);
+  };
+  try {
+    for (const during of [true, false]) {
+      const { u } = make({ source: srv.url, fetch: slow });
+      gates.manifest = gates.installer = null;
+      await u.check({ manual: true });
+      const states = [];
+      u.on('state', (s) => states.push(s.status));
+      const answer = gate('manifest');
+      const silent = u.check({ manual: false });
+      const file = during ? gate('installer') : () => {};
+      const run = u.download();
+      if (!during) await run;
+      answer();
+      await silent;
+      assert.equal(u.state.status, during ? 'downloading' : 'ready');
+      file();
+      assert.equal((await run).status, 'ready');
+      assert.deepEqual([...new Set(states)], ['downloading', 'ready'], states.join());
+    }
+  } finally {
+    await srv.close();
+  }
+});
+
 test('Meldungen folgen der Sprache der App', async () => {
   const { u } = make({ source: '' });
   AppLanguage.set('en');
   try {
     assert.equal((await u.check({ manual: true })).error, 'No update source is set yet');
     assert.throws(() => normalizeSource('http://example.com/updates'), /only downloaded over https/);
-    assert.throws(() => parseManifest('kein json'), /not valid JSON/);
+    assert.throws(() => parseManifest('kein json'), /isn’t valid JSON/);
   } finally {
     AppLanguage.set('de');
   }

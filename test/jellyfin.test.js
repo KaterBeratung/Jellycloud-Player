@@ -205,6 +205,16 @@ test('Fortschritt melden und Segmente laden', async () => {
   for (const p of ['/Sessions/Playing', '/Sessions/Playing/Progress', '/Sessions/Playing/Stopped']) assert.ok(paths.includes(p), p);
 });
 
+test('Teile und Segmente: kennt der Server sie nicht, gibt es keine; eine Stoerung ist ein Fehler, keine leere Antwort', async () => {
+  const client = (fetch) => new JellyfinClient({ baseUrl: 'http://srv.test', token: 't', userId: 'u', deviceId: 'd', fetch });
+  const id = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  for (const name of ['getAdditionalParts', 'getMediaSegments']) {
+    const answering = (status) => client(async () => new Response('', { status }))[name](id);
+    for (const status of [404, 405]) assert.deepEqual(await answering(status), [], `${name} ${status}`);
+    for (const status of [401, 500, 503]) await assert.rejects(() => answering(status), (e) => e.status === status, `${name} ${status}`);
+    await assert.rejects(() => client(() => Promise.reject(new TypeError('fetch failed')))[name](id), (e) => e.code === 'OFFLINE', `${name} ohne Netz`);
+  }
+});
 
 test('Abmelden: ein nicht erreichbarer Server haelt das Abmelden nur kurz auf (eigene kurze Zeitgrenze, kein Fehler)', async () => {
   let aborted = false;

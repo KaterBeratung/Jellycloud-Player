@@ -23,20 +23,30 @@ object SeasonChoice {
 
     data class Target(val episode: BaseItem?, val resume: Boolean)
 
-    /** Was "Abspielen" einer Serie startet: die naechste Folge (an ihrer Stelle), sonst die erste Folge der ersten richtigen Staffel. */
+    /**
+     * Was "Abspielen" einer Serie startet: die naechste Folge (an ihrer Stelle), sonst die erste Folge der ersten richtigen Staffel. Scheitert eine Abfrage,
+     * zaehlt sie wie eine leere Antwort, solange eine andere die Folge nennt; fehlt sie danach, ist das der Fehler und nicht "keine Folgen" (bis 1.2.127
+     * meldete die App ohne Netz "Diese Serie hat noch keine Folgen"). Wie season-choice.js der Windows-App.
+     */
     suspend fun seriesTarget(nextUp: suspend () -> List<BaseItem>, seasons: suspend () -> List<BaseItem>, episodes: suspend (String) -> List<BaseItem>): Target {
-        suspend fun <T> ask(f: suspend () -> T): T? = try { f() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        var failure: Exception? = null
+        suspend fun <T> ask(f: suspend () -> T): T? = try { f() } catch (e: CancellationException) { throw e } catch (e: Exception) { if (failure == null) failure = e; null }
         ask(nextUp)?.firstOrNull()?.let { return Target(it, true) }
         val season = first(ask(seasons))
-        val list = season?.let { s -> ask { episodes(s.id) } }
-        return Target(list?.firstOrNull(), false)
+        val episode = season?.let { s -> ask { episodes(s.id) } }?.firstOrNull()
+        if (episode == null) failure?.let { throw it }
+        return Target(episode, false)
     }
 
     /** `full`: die Folge kommt mit ihren Mediendateien (Apple-App 122.2): "Abspielen" plant damit ohne eine zweite Anfrage nach dem Eintrag. */
     suspend fun seriesTarget(client: JellyfinClient, seriesId: String, full: Boolean = false): Target = seriesTarget(
         { client.getNextUp(1, seriesId, full) }, { client.getSeasons(seriesId) },
-        { if (full) client.getEpisodes(seriesId, it, limit = 1, full = true) else client.getEpisodes(seriesId, it) },
+        { client.getEpisodes(seriesId, it, limit = if (full) 1 else null, full = full, present = true) },
     )
+
+    /** Die Folge fuer die Beschriftung von "Abspielen": laesst sie sich gerade nicht ermitteln, bleibt es bei der Beschriftung ohne Folge. */
+    suspend fun previewEpisode(client: JellyfinClient, seriesId: String): BaseItem? =
+        try { seriesTarget(client, seriesId).episode } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 }
 
 object DetailFacts {
@@ -52,7 +62,7 @@ object DetailFacts {
     private val DE = Words("Allgemein", "Sprachen", "Datei", "Genre", "Erschienen", "Laufzeit", "Freigabe", "Studio", "Ton", "Untertitel", "Version", "Video",
         "Datei", "Wiedergabe", "Wird ermittelt …", "Nicht ermittelt", "Mono", "Stereo", "Kanäle", "Teile")
     private val EN = Words("General", "Languages", "File", "Genre", "Released", "Runtime", "Rating", "Studio", "Audio", "Subtitles", "Version", "Video",
-        "File", "Playback", "Checking …", "Unknown", "Mono", "Stereo", "channels", "Parts")
+        "File", "Playback", "Determining…", "Unknown", "Mono", "Stereo", "channels", "Parts")
     private fun en(lang: String?) = UiLanguage.english(lang)
     private fun words(lang: String?) = if (en(lang)) EN else DE
     private fun locale(lang: String?) = if (en(lang)) Locale.US else Locale.GERMANY

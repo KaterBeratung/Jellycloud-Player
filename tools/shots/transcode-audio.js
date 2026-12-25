@@ -90,13 +90,56 @@ module.exports = async (ctx) => {
   check('Untertitel aus: neue Anfrage mit -1', await waitFor(() => infos().some((l) => l.subtitleIndex === -1)), JSON.stringify(infos().map((l) => l.subtitleIndex)));
   await waitFor(() => player.state.phase === 'playing');
 
+  // Solange der Server den neuen Strom plant, laeuft der bisherige weiter und nimmt Spruenge an: der neue beginnt, wo er dann steht
+  state.delays.playbackInfo = 1200;
+  const old = player.cur;
+  await cmd({ type: 'audio', id: 1 });
+  await cmd({ type: 'seek', to: 1800 });
+  let goal = 1800;
+  for (; player.cur === old && goal < 2400; goal += 10) {
+    await cmd({ type: 'seek', by: 10 });
+    await ctx.wait(120);
+  }
+  state.delays.playbackInfo = 0;
+  await waitFor(() => player.state.phase === 'playing' && player.cur?.audioIdx === 1);
+  check('Spruenge waehrend des Tonwechsels bleiben: der neue Strom beginnt dort, wo der alte stand', goal > 1820 && Math.abs(player.cur.startSec - goal) < 15, `${player.cur.startSec.toFixed(1)} s ~ ${goal} s`);
+  await ctx.wait(400); // der letzte Sprung kann den neuen Strom getroffen haben: er soll unten nicht mitzaehlen
+
   // Schnelle Spruenge werden zu einem zusammengefasst (jeder Sprung startet beim Server eine neue Codierung)
   fresh();
+  const before = player.mpv.prop('time-pos');
   for (let i = 0; i < 4; i++) await cmd({ type: 'seek', by: 10 });
   await ctx.wait(900);
   const seeks = fakeLog().filter((l) => l.cmd === 'seek');
-  check('Mehrere schnelle Spruenge im Transcode = ein Seek', seeks.length === 1 && seeks[0].args[0] === 40, JSON.stringify(seeks.map((s) => s.args)));
+  const ahead = seeks[0]?.args[0] - before; // etwas mehr als 40: der Film laeuft weiter, bis der Sprung abgeht
+  check('Mehrere schnelle Spruenge im Transcode = ein Seek um alle zusammen', seeks.length === 1 && ahead >= 40 && ahead < 42, `${before} -> ${JSON.stringify(seeks.map((s) => s.args))}`);
   await stop();
+
+  // Spruenge, solange der Strom noch laedt: mpv lehnt sie bis dahin ab (bis 1.2.126 gingen sie verloren)
+  player.fake.env.FAKE_LOAD_MS = '1500';
+  const loadingAt = async (sec) => {
+    fresh();
+    state.log.length = 0;
+    await ctx.run(`window.jc.play({ itemId: '${movie.Id}', resume: false, startTicks: ${sec * 1e7} })`);
+    return player.cur?.started === false ? player.cur.startSec : NaN;
+  };
+  const near = (a, b, d = 2) => Math.abs(a - b) <= d;
+  const from = await loadingAt(600);
+  await ev(`document.querySelector('.seek').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 300, pointerId: 1 }))`); // Laenge noch unbekannt
+  await cmd({ type: 'seek', by: 10 });
+  await cmd({ type: 'seek', by: 10 });
+  check('Sprung waehrend des Ladens: die Leiste zeigt die Stelle sofort', near(player.state.position, from + 20, 0.01) && (await waitFor(() => ev(`document.querySelector('.seek').getAttribute('aria-valuenow') === '${Math.round(from + 20)}'`), 1500)), `${from} -> ${player.state.position} s`);
+  check('...und dort beginnt der Film', (await waitFor(() => player.state.phase === 'playing')) && (await waitFor(() => player.mpv.prop('time-pos') > from + 19, 2000)) && near(player.state.position, from + 21, 3), `${player.state.position?.toFixed(1)} s`);
+  check('...mit einem Sprung fuer beide Tastendruecke', fakeLog().filter((l) => l.cmd === 'seek').length === 1, JSON.stringify(fakeLog().filter((l) => l.cmd === 'seek').map((l) => l.args)));
+  check('...der Server erfaehrt gleich diese Stelle', near(state.log.find((l) => l.at === '/Sessions/Playing')?.PositionTicks / 1e7, from + 20, 0.1), `${state.log.find((l) => l.at === '/Sessions/Playing')?.PositionTicks / 1e7} s`);
+  await stop();
+  // Danach noch waehrend des Ladens eine andere Tonspur: der neue Strom beginnt gleich an der gewuenschten Stelle
+  await loadingAt(600);
+  await cmd({ type: 'seek', to: 2400 });
+  await cmd({ type: 'audio', id: 2 });
+  check('Sprung und Tonwechsel waehrend des Ladens: der neue Strom beginnt an der gewuenschten Stelle', (await waitFor(() => player.state.phase === 'playing' && player.cur?.audioIdx === 2)) && near(infos().at(-1).startTicks / 1e7, 2400, 0.1) && near(player.state.position, 2400, 3), `${infos().at(-1).startTicks / 1e7} s, laeuft bei ${player.state.position?.toFixed(1)} s`);
+  await stop();
+  delete player.fake.env.FAKE_LOAD_MS;
 
   // ---------- B. Direct Play: Spruenge gehen einzeln durch ----------
   await settings({ maxBitrateMbps: 0 });
@@ -210,7 +253,39 @@ module.exports = async (ctx) => {
   check('Funktionierender Ton loest keinen Rueckfall aus', player.state.notice?.kind !== 'audioFallback' && player.state.audioCfg?.mode === 'auto', JSON.stringify(player.state.audioCfg));
   await stop();
 
-  // ---------- E. Rueckfall auf Transcode, wenn Direct Play nicht abspielbar ist ----------
+  // ---------- E. Rueckfall, wenn sich die Datei nicht oeffnen laesst: erst dieselbe Adresse mit curl, dann ein Transcode ----------
+  /** Jedes Laden in mpv: die Adresse und ob curl eingeschaltet war. */
+  const loads = () => {
+    let curl = null;
+    return fakeLog().flatMap((l) => {
+      if (l.cmd === 'set_property' && l.args[0] === 'curl-enabled') curl = l.args[1];
+      return l.cmd === 'loadfile' ? [{ url: l.args[0], curl }] : [];
+    });
+  };
+  player.fake.env.FAKE_FAIL_DIRECT = 'ffmpeg';
+  const opened = await start();
+  check('Oeffnet FFmpeg die Datei nicht (etwa weil der Server weiterleitet), laedt der Player dieselbe Adresse mit curl', opened && player.state.method === 'DirectPlay' && JSON.stringify(loads().map((l) => l.curl)) === '[false,true]' && loads()[0].url === loads()[1].url, JSON.stringify({ phase: player.state.phase, loads: loads() }));
+  check('...ohne eine zweite Anfrage und ohne Hinweis', infos().length === 1 && player.state.notice?.kind !== 'transcodeFallback', `${infos().length} Anfragen, ${JSON.stringify(player.state.notice)}`);
+  await stop();
+  // Auf einen Server, der schweigt, wartet curl ohne Ende: der zweite Versuch endet eine Minute nach dem Wunsch. Damit das hier nicht so lange dauert, liegt der
+  // Wunsch schon weiter zurueck, wenn FFmpeg aufgibt
+  const { log: playbackLog } = player;
+  const silent = async (waitedSec) => {
+    playbackLog.note = (event, fields) => {
+      if (event === 'end-file' && player.cur && !player.cur.res.isHls) player.cur.since = Date.now() - waitedSec * 1000;
+      return Object.getPrototypeOf(playbackLog).note.call(playbackLog, event, fields);
+    };
+    const plays = await start();
+    delete playbackLog.note;
+    return { plays, notice: player.state.notice?.kind, loads: loads().map((l) => `${l.curl ? 'curl' : 'FFmpeg'} ${/m3u8/.test(l.url) ? 'Umwandlung' : 'Datei'}`) };
+  };
+  player.fake.env.FAKE_FAIL_DIRECT = 'silent';
+  const ended = await silent(58.5);
+  check('Antwortet auch curl niemand, endet der Versuch nach der Frist, und der Player weicht auf Transcode aus', ended.plays && ended.notice === 'transcodeFallback' && JSON.stringify(ended.loads) === '["FFmpeg Datei","curl Datei","curl Umwandlung"]', JSON.stringify(ended));
+  await stop();
+  const tooLate = await silent(61);
+  check('Hat schon FFmpeg die ganze Frist gewartet, faellt der zweite Versuch weg', tooLate.plays && JSON.stringify(tooLate.loads) === '["FFmpeg Datei","curl Umwandlung"]', JSON.stringify(tooLate));
+  await stop();
   player.fake.env.FAKE_FAIL_DIRECT = '1';
   fresh();
   state.log.length = 0;

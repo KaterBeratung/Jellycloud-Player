@@ -24,6 +24,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.ImageTags
+import dev.jellycloud.player.core.MediaSource
 import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.MediaTag
 import dev.jellycloud.player.core.MediaTags
@@ -99,11 +100,12 @@ private fun audio(codec: String, channels: Int = 6, spatial: String? = null, pro
 private fun Catalog() {
     val theme = LocalTheme.current
     val film = BaseItem(id = "a1", name = "Der lange Weg nach Hause", type = "Movie", productionYear = 2024, imageTags = ImageTags(primary = null),
-        mediaStreams = listOf(video(3840, 2160, "HDR", "DOVIWithHDR10"), audio("truehd", 8, "DolbyAtmos")), userData = UserData(played = true))
+        width = 3840, height = 2160, userData = UserData(played = true),
+        mediaSources = listOf(MediaSource(mediaStreams = listOf(video(3840, 2160, "HDR", "DOVIWithHDR10"), audio("truehd", 8, "DolbyAtmos")))))
     val serie = BaseItem(id = "s1", name = "Nordlicht", type = "Series", productionYear = 2021, userData = UserData(unplayedItemCount = 4),
-        mediaStreams = listOf(video(1920, 1080), audio("eac3")))
+        width = 1920, height = 1080)
     val folge = BaseItem(id = "e1", name = "Die Ankunft", type = "Episode", seriesName = "Nordlicht", parentIndexNumber = 2, indexNumber = 5,
-        userData = UserData(playedPercentage = 42.0), mediaStreams = listOf(video(1920, 1080), audio("aac", 2)))
+        userData = UserData(playedPercentage = 42.0), width = 1920, height = 1080)
     Column(
         Modifier.fillMaxWidth().background(theme.bg).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -141,7 +143,7 @@ private fun Catalog() {
             SeerrState.State.entries.forEach { MediaTagRow(listOf(MediaTags.seerr(it)), size = TagSize.REGULAR, surface = TagSurface.PAGE) }
         }
         Box(Modifier.fillMaxWidth().height(40.dp)) {
-            MediaTagRow(MediaTags.source(film.mediaSources?.firstOrNull() ?: dev.jellycloud.player.core.MediaSource(mediaStreams = film.mediaStreams), playback = "DirectPlay"),
+            MediaTagRow(MediaTags.source(film.mediaSources?.first(), playback = "DirectPlay"),
                 size = TagSize.COMPACT, surface = TagSurface.DARK, modifier = Modifier.padding(6.dp))
         }
         RowTitle("Karten", showsChevron = true)

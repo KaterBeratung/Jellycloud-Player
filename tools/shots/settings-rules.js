@@ -52,11 +52,50 @@ module.exports = async (ctx) => {
   );
   check('Ohne Bereich in der Adresse ist das Konto offen (der erste Bereich)', nav.active === '#/settings/account', nav.active);
 
+  // ---------- Leiste der Bereiche: steht still, waehrend der Bereich wechselt, und rollt im niedrigen Fenster fuer sich ----------
+  const size = ctx.win.getContentSize();
+  ctx.win.setContentSize(1280, 672); // 1920 x 1080 bei 150 %, ohne die Taskleiste
+  await ctx.wait(500);
+  // Was auftritt, haelt das Ereignis fest: bis hier gemessen wird, kann die Bewegung laengst zu Ende sein
+  await ctx.reducedMotion(false);
+  await ctx.run(`(() => { window.entered = []; document.addEventListener('animationstart', (e) => { if (e.animationName === 'page-in') window.entered.push(e.target.className); }); })()`);
+  const bar = () =>
+    ctx.run(`(() => {
+      const nav = document.querySelector('.settings-nav');
+      const on = nav.querySelector('.snav.on');
+      const box = nav.getBoundingClientRect();
+      const r = on.getBoundingClientRect();
+      return { same: nav.dataset.same === '1' && document.querySelector('.page-title').dataset.same === '1', on: on.getAttribute('href').split('/').pop(), current: on.getAttribute('aria-current'), focus: document.activeElement === on, seen: r.top >= box.top + 6 && r.bottom <= Math.min(box.bottom, innerHeight) - 22, rolls: nav.scrollHeight > nav.clientHeight, panels: document.querySelectorAll('.settings-panel').length, entered: window.entered };
+    })()`);
+  const pick = async (section) => {
+    await ctx.run(`(() => { window.entered = []; const a = document.querySelector('.snav[href="#/settings/${section}"]'); a.focus(); a.click(); })()`);
+    await waitFor(`!!document.querySelector('.snav.on[href="#/settings/${section}"]')`);
+    await waitFor(`window.entered.length > 0`, 2000);
+    await ctx.wait(200); // auch eine zweite Bewegung waere jetzt da
+    return bar();
+  };
+  await ctx.run(`document.querySelectorAll('.settings-nav, .page-title').forEach((e) => (e.dataset.same = '1'))`);
+  const b1 = await pick('audio');
+  check('Anderer Bereich: Titel und Leiste stehen still, nur der Bereich tritt auf; der Fokus bleibt auf dem Eintrag', b1.same && b1.on === 'audio' && b1.current === 'page' && b1.focus && b1.panels === 1 && JSON.stringify(b1.entered) === '["settings-panel"]', JSON.stringify(b1));
+  const b2 = await pick('about');
+  check('Niedriges Fenster (1280 x 672): die Leiste rollt fuer sich, der letzte Eintrag steht ganz im Bild', b2.same && b2.rolls && b2.seen, JSON.stringify(b2));
+  await ctx.wait(600);
+  await ctx.capture(path.join(out, 'SR-leiste-niedrig.png'));
+  await ctx.run(`location.hash = '#/search'`);
+  await waitFor(`!document.querySelector('.settings-nav')`);
+  await ctx.run(`location.hash = '#/settings/general'`);
+  await waitFor(`!!document.querySelector('.snav.on')`);
+  await ctx.wait(700); // Auftritt der Seite
+  const b3 = await bar();
+  check('...ein tiefer Bereich, frisch geoeffnet: sein Eintrag steht im Bild', !b3.same && b3.on === 'general' && b3.seen, JSON.stringify(b3));
+  ctx.win.setContentSize(...size);
+  await ctx.wait(500);
+
   // ---------- Untertitel: Hinweis je Modus, Sprache nur wo sie wirkt ----------
   await set({ player: { subtitleMode: 'server' } });
   await open('subtitles');
   const s1 = await state('Untertitelsprache');
-  check('"Wie auf dem Server": Untertitelsprache ausgeschaltet, der Hinweis sagt, dass Jellyfin waehlt und wo man die Sprache einstellt', s1?.off && s1.disabled && /Jellyfin nach den Untertitel-Einstellungen/.test(s1.foot) && /Einstellungen › Untertitel/.test(s1.foot), JSON.stringify(s1));
+  check('"Vorgabe des Servers": Untertitelsprache ausgeschaltet, der Hinweis sagt, dass Jellyfin waehlt und wo man die Sprache einstellt', s1?.off && s1.disabled && /Jellyfin nach den Untertitel-Einstellungen/.test(s1.foot) && /Einstellungen\u00A0› Untertitel/.test(s1.foot), JSON.stringify(s1));
   await ctx.capture(path.join(out, 'SR-untertitel-server.png'));
   await ctx.run(`${row('Untertitelsprache')}?.querySelector('button')?.click()`);
   await ctx.wait(300);
@@ -70,7 +109,7 @@ module.exports = async (ctx) => {
   };
   await pickMode('Immer');
   const s2 = await state('Untertitelsprache');
-  check('"Immer": Untertitelsprache bedienbar, der Hinweis beschreibt den Modus ohne Grund zum Ausschalten', s2 && !s2.off && !s2.disabled && /Volle Untertitel in der gewählten Untertitelsprache/.test(s2.foot) && !/gilt hier nicht/.test(s2.foot), JSON.stringify(s2));
+  check('"Immer": Untertitelsprache bedienbar, der Hinweis beschreibt den Modus ohne Grund zum Ausschalten', s2 && !s2.off && !s2.disabled && /Immer Untertitel in der gewählten Untertitelsprache/.test(s2.foot) && !/gilt hier nicht/.test(s2.foot), JSON.stringify(s2));
   check('...gespeichert', await waitFor(`window.jc.getState().then((s) => s.settings.player.subtitleMode === 'always')`, 3000));
   await pickMode('Aus');
   const s3 = await state('Untertitelsprache');
@@ -181,6 +220,19 @@ module.exports = async (ctx) => {
   await clickSwitch('Banner anzeigen');
   await ctx.wait(300);
   check('Banner wieder an: gespeichert, Unteroptionen wieder da', (await waitFor(`window.jc.getState().then((s) => s.settings.home.hero === true)`, 3000)) && (await ctx.run(`${row('Folien im Banner')}?.offsetParent !== null`)) === true);
+
+  // ---------- Alles zuruecksetzen: auch die Tonausgabe, nach der die Seiten die Tonspur nennen ----------
+  const audioOut = `import('./js/state.js').then((m) => JSON.stringify(m.state.audioOut))`;
+  await open('audio');
+  const automatic = await ctx.run(audioOut);
+  await pickSeg('Kanäle', '7.1');
+  const chosen = await waitFor(`${audioOut}.then((s) => JSON.parse(s).outChannels === 8)`, 3000);
+  await open('general');
+  await ctx.run(`${row('Alle Einstellungen zurücksetzen')}.querySelector('button').click()`);
+  await waitFor(`!!document.querySelector('.mdl')`, 2000);
+  await ctx.run(`[...document.querySelectorAll('.mdl .btn')].find((b) => b.textContent === 'Zurücksetzen').click()`);
+  const reset = await waitFor(`/Einstellungen zurückgesetzt/.test(document.querySelector('.notice-cap.in')?.textContent ?? '')`, 5000);
+  check('Alle Einstellungen zuruecksetzen: die gewaehlte Tonausgabe (7.1) gilt nicht mehr, auch nicht fuer die Seiten', chosen && reset && (await waitFor(`${audioOut}.then((s) => s === ${JSON.stringify(automatic)})`, 3000)), `${automatic} -> ${await ctx.run(audioOut)}`);
 
   check('Keine Konsolenfehler oder -warnungen', errors.length === 0, errors.slice(0, 4).join(' | '));
   const pass = results.filter(Boolean).length;

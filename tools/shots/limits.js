@@ -27,7 +27,7 @@ module.exports = async (ctx) => {
     return false;
   };
   const page = (js) => ctx.run(js);
-  const limitText = () => page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratenlimit des Servers')?.querySelector('.setting-value')?.textContent ?? ''`);
+  const limitText = () => page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratengrenze des Servers')?.querySelector('.setting-value')?.textContent ?? ''`);
   // Neue Grenzen am Testserver; ein Start fragt sie nicht mehr selbst ab (gemerkt zehn Minuten, seit 1.2.111), darum vor dem Abspielen known()
   const known = () => ctx.backend.refreshLimits(true);
   const setLimits = (patch) => Object.assign(state.limits, { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, patch);
@@ -47,7 +47,7 @@ module.exports = async (ctx) => {
     await ctx.wait(300);
   };
   const check_ = async () => {
-    await page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratenlimit des Servers')?.querySelector('button')?.click()`);
+    await page(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Bitratengrenze des Servers')?.querySelector('button')?.click()`);
     await ctx.wait(700);
   };
   const qualityRows = async () => {
@@ -86,7 +86,7 @@ module.exports = async (ctx) => {
   check('Grenze nicht lesbar: die zuletzt bekannte gilt weiter und das steht da', /begrenzt auf 6 Mbit\/s/.test(await limitText()) && /zuletzt bekannte/.test(await limitText()), await limitText());
   setLimits({ local: false });
   await check_();
-  check('Internet ohne Grenze: "kein Limit festgestellt"', /kein Limit festgestellt/.test(await limitText()), await limitText());
+  check('Internet ohne Grenze: "keine Grenze festgestellt"', /keine Grenze festgestellt/.test(await limitText()), await limitText());
   setLimits({ local: false, user: 8_000_000, endpointMissing: true });
   await check_();
   check('Verbindungsart nicht genannt, private Adresse: Heimnetz (wie die Apple-App), und das wird gesagt', /Verbindungsart nicht erkennbar/.test(await limitText()) && /Heimnetz/.test(await limitText()), await limitText());
@@ -103,7 +103,7 @@ module.exports = async (ctx) => {
   await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))`);
   await ctx.wait(500);
   const info = (await ev(`document.querySelector('.info')?.innerText ?? ''`)).replace(/\s+/g, ' ');
-  check('Technik-Info zeigt "Server-Limit (Internet) 8 Mbit/s"', /Server-Limit \(Internet\) 8 Mbit\/s/.test(info), info.slice(0, 140));
+  check('Technik-Info zeigt "Grenze des Servers 8 Mbit/s"', /Grenze des Servers 8 Mbit\/s/.test(info), info.slice(0, 140));
   await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))`);
   const rows = await qualityRows();
   check('Qualitaetsmenue: Automatisch nennt die Grenze (bis 8 Mbit/s), darunter 1080p 8, 720p 4, 480p 2; nichts darueber, keine Stufe \"Grenze des Servers\"', JSON.stringify(rows) === JSON.stringify(['Automatisch bis 8 Mbit/s', '1080p 8 Mbit/s', '720p 4 Mbit/s', '480p 2 Mbit/s']), JSON.stringify(rows));

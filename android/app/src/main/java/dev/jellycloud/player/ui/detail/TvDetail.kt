@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -138,7 +139,7 @@ private fun TvTitleBlock(shown: BaseItem, store: DetailStore, source: MediaSourc
     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (shown.isEpisode) {
             if (shown.seriesId != null) SeriesLogoLink(shown, logoUrl, Alignment.BottomStart)
-            else shown.seriesName?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.headline, color = theme.muted, maxLines = 1) }
+            else shown.seriesName?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.headline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(name, style = JcType.title, color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = OVERVIEW_WIDTH).semantics { heading() })
         } else {
@@ -164,7 +165,8 @@ private fun TvTitleBlock(shown: BaseItem, store: DetailStore, source: MediaSourc
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 val meta = tvMetaLine(shown, if (store.detailsReady && shown.isCollection) store.collection.size else null, store.parts?.totalSeconds)
-                if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted, maxLines = 1)
+                if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
                 DetailTags(shown, store, source, audio)
             }
         }
@@ -210,7 +212,7 @@ internal fun TvExpandableText(
     text: String, style: TextStyle = JcType.body, color: Color = LocalTheme.current.text, lines: Int = 3, below: FocusRequester? = null,
 ) {
     val reduced = LocalMotionReduced.current
-    var expanded by remember(text) { mutableStateOf(false) }
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
     var long by remember(text) { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     Text(
@@ -303,11 +305,11 @@ internal fun TvEpisodeRow(e: BaseItem, modifier: Modifier = Modifier, retryFocus
         withFrameNanos { }
         runCatching { retryFocus.first.requestFocus() }
     }
-    WithItemActions(e) { onLong ->
-        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(17.dp), verticalAlignment = Alignment.Top) {
+    WithItemActions(e, modifier) { onLong ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(17.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.then(if (retryFocus != null) Modifier.focusRequester(retryFocus.first) else Modifier)
                 .cardClick(thumb, playLabel, { play(PlayRequest(e)) }, onLong).semantics { contentDescription = playLabel }) {
-                CardImage(image, THUMB_WIDTH, THUMB_HEIGHT, e.name, Modifier.cardPress(thumb)) {
+                CardImage(image, THUMB_WIDTH, THUMB_HEIGHT, e.name, Modifier.cardPress(thumb), placeholderText = false) {
                     Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(26.dp))
                     val p = e.userData?.playedPercentage
                     if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp))

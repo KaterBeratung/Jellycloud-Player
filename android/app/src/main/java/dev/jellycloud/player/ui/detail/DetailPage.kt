@@ -4,7 +4,6 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -30,10 +29,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -58,10 +59,12 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +76,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -98,6 +100,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
@@ -107,7 +110,6 @@ import dev.jellycloud.player.core.DetailFacts
 import dev.jellycloud.player.core.ExternalLinks
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.Libraries
-import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.MediaSource
@@ -125,12 +127,15 @@ import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.CappedFontScale
 import dev.jellycloud.player.design.ImageBackButton
 import dev.jellycloud.player.design.JcIcons
+import dev.jellycloud.player.design.JcLayout
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
+import dev.jellycloud.player.design.LocalPageHeight
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.LogoTitle
+import dev.jellycloud.player.design.focusRing
 import dev.jellycloud.player.design.MediaTagChip
 import dev.jellycloud.player.design.MediaTagRow
 import dev.jellycloud.player.design.Motion
@@ -158,9 +163,13 @@ import dev.jellycloud.player.design.resultSwap
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrRow
 import dev.jellycloud.player.ui.shell.BottomBarSpace
-import dev.jellycloud.player.ui.shell.LocalEntry
+import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.TOP_VEIL
+import dev.jellycloud.player.ui.shell.TopVeil
+import dev.jellycloud.player.ui.shell.loadInStack
+import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -186,6 +195,7 @@ fun DetailPage(page: Page.Detail) {
     val store = retained("detail") { DetailStore(page.id, page.season) }
     val list = retained("detailList") { LazyListState() }
     val scope = rememberCoroutineScope()
+    val work = rememberPageScope()
     val opening = remember { SeerrOpening(scope) }
     val context = LocalContext.current
     val toggle = rememberToggle(store)
@@ -193,14 +203,14 @@ fun DetailPage(page: Page.Detail) {
     val retryFocus = remember { EpisodeRetryFocus() }
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
     // Nach einer Wiedergabe (vom Server bestaetigt) still nachlesen: Stelle, Gesehen, naechste Folge
-    LaunchedEffect(c, refresh, ended) {
-        val key = "${c.userId}|$refresh|$ended"
-        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c) } }
-    }
+    val reload = loadInStack("detail", listOf(c.userId, refresh, ended)) { guarded { store.load(c) } }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> guarded { store.refresh(c, id) } }
-    // "Empfohlen" (Seerr): neu, wenn der Titel geladen ist oder sich Seerr bzw. das Konto dort aendert
-    LaunchedEffect(store.item?.id, ExternalLinks.providerId(store.item, "Tmdb"), seerrClient, seerrUser?.id) {
-        store.loadRecommended(seerrClient, seerrUser != null)
+    // "Empfohlen" (Seerr): neu, wenn der Titel geladen ist oder sich Seerr bzw. das Konto dort aendert; die Staffeln auch nach einer Anfrage
+    val tmdb = ExternalLinks.providerId(store.item, "Tmdb")
+    val requestsTick by model.seerr.requestsTick.collectAsState()
+    loadInStack("recommended", listOf(store.item?.id, tmdb, seerrClient, seerrUser?.id)) { store.loadRecommended(seerrClient, seerrUser != null) }
+    loadInStack("missingSeasons", listOf(store.item?.id, tmdb, seerrClient, seerrUser?.id, seerrUser?.permissions, requestsTick)) {
+        store.loadMissingSeasons(seerrClient, seerrUser?.permissions)
     }
 
     val shown = store.item
@@ -208,7 +218,7 @@ fun DetailPage(page: Page.Detail) {
         when {
             shown == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.name ?: stringResource(R.string.title), store.error.orEmpty()) { guarded { store.load(c) }; store.error }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.name ?: stringResource(R.string.title), store.error.orEmpty()) { reload(); store.error }, Modifier.weight(1f))
             }
             shown == null -> PageStatus(PageState.Loading)
             else -> {
@@ -241,7 +251,7 @@ fun DetailPage(page: Page.Detail) {
                         // 18 unter den Knoepfen wie bei Apple (`DetailView`, VStack spacing 18)
                         if (!layout.isTV) item("overview") { Overview(shown, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 10.dp)) }
                         if (shown.isSeries && store.seasons.isNotEmpty()) {
-                            val pick: (String) -> Unit = { id -> scope.launch { guarded { store.selectSeason(c, id) } } }
+                            val pick: (String) -> Unit = { id -> work.launch { guarded { store.selectSeason(c, id) } } }
                             item("seasons") {
                                 // Fernseher (Apple TV, Plan-Apple-B118 TV2c): "Folgen" mit der Staffelwahl als Feld daneben, darunter die Folgen als Liste
                                 if (layout.isTV) TvEpisodesHeader(store, pick, Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp, bottom = 3.dp))
@@ -299,6 +309,7 @@ fun DetailPage(page: Page.Detail) {
                     item("end") { BottomBarSpace() }
                 }
                 }
+                TopVeil(headerPassed(list))
                 // "…" oben rechts, gegenueber dem Zurueck-Knopf und im selben Abstand zum Rand (Apple Build 112); auf dem Fernseher Knoepfe im Kopf
                 if (!layout.isTV) DetailMoreButton(shown, store, sources, source, audioIndex, subtitleIndex, toggle,
                     Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp))
@@ -316,17 +327,14 @@ fun DetailPage(page: Page.Detail) {
 internal fun rememberToggle(store: DetailStore): (DetailStore.Toggle) -> Unit {
     val model = LocalAppModel.current
     val context = LocalContext.current.applicationContext
-    // Im Bereich der Seite (`LocalEntry`, wie "Titel öffnen"): der setzt sicher auf dem Hauptfaden fort, den der Hinweis (Toast) braucht; der Bereich
-    // der Oberflaeche tut das nicht ueberall (in den Compose-Tests auf dem Faden der Antwort)
-    val scope = LocalEntry.current?.scope ?: rememberCoroutineScope()
-    return remember(store, model, scope) {
+    return remember(store, model) {
         { which ->
             model.client.value?.let { c ->
-                scope.launch {
+                // Im Bereich der App: er setzt auf dem Hauptfaden fort, den der Hinweis (Toast) braucht, und endet nicht mit der Seite. Bis 1.2.127 war
+                // die Aenderung verloren, wenn man gleich danach zurueckging
+                model.viewModelScope.launch {
                     val saved = try { store.toggle(c, which) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                        if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(c)
-                        else Toast.makeText(context, ConnectionTrouble.notDone(context.getString(if (which == DetailStore.Toggle.PLAYED) R.string.watched_not_saved
-                            else R.string.favorite_not_saved), e), Toast.LENGTH_LONG).show()
+                        noteStateNotSaved(context, model, c, isFavorite = which == DetailStore.Toggle.FAVORITE, e)
                         false
                     }
                     if (saved) model.itemStateChanged(store.id)
@@ -336,12 +344,67 @@ internal fun rememberToggle(store: DetailStore): (DetailStore.Toggle) -> Unit {
     }
 }
 
-/** Hoehe des Bildes oben (Apple `DetailMetrics.headerHeight`) und wie weit der Inhalt darueber ragt. */
-@Composable
-private fun headerHeight(): Dp {
-    val h = LocalConfiguration.current.screenHeightDp.toFloat()
-    return if (LocalLayout.current.isTablet) (h * 0.44f).coerceIn(520f, 640f).dp else (h * 0.5f).coerceIn(430f, 560f).dp
+/**
+ * Kopf der Detailseite auf Handy und Tablet, auch bei einem Titel aus Seerr: Hoehe des Bildes (Apple `DetailMetrics.headerHeight`), wie weit der
+ * Titelblock darin hinaufreicht, hoechste Hoehe seines Logos. In einem niedrigen Fenster (Handy quer, geteilter Bildschirm, kleines Handy, kleines Tablet
+ * quer) endet das Bild ueber der Reiterleiste, und "Abspielen" und "Gesehen" sind beim Oeffnen zu sehen. Bis 1.2.127 war das Bild auf dem Handy quer hoeher
+ * als der Bildschirm: zu sehen war nur sein leerer oberer Teil.
+ */
+internal data class HeaderFrame(val height: Dp, val overlap: Dp, val logo: Dp) {
+    /**
+     * So breit ist der Titel (Logo oder Text) hoechstens: beginnt der Block schon auf der Hoehe des Zurueck-Knopfs und von "…" (geteilter Bildschirm),
+     * bleibt er zwischen ihnen (je 44 breit, 2 naeher am Rand als der Inhalt, 8 Abstand); sonst ist er frei.
+     */
+    fun titleWidth(layout: JcLayout): Dp = if (height - overlap < BUTTONS.dp) layout.width - (layout.pad + 50.dp) * 2 else Dp.Infinity
+
+    companion object {
+        /** Die Reiterleiste mit Abstand darunter und darueber (bei Gestensteuerung; ueber den drei Tasten steht sie hoeher). */
+        const val BAR = 96f
+        /** Der Titelblock: Logo, Angaben, eine Zeile Tags, Knoepfe; auf dem Tablet ist das Logo hoeher. */
+        const val BLOCK = 280f
+        const val TABLET_BLOCK = 290f
+        /** So weit reicht er auf einem gewoehnlichen Handy bzw. Tablet in das Bild. */
+        private const val OVERLAP = 170f
+        private const val TABLET_OVERLAP = 240f
+        /** Hoeher als unter die Statusleiste geht er nicht. */
+        const val TOP = 30f
+        /** Bis hier reichen der Zurueck-Knopf und "…": Statusleiste, 6 Abstand, 44 hoch. */
+        const val BUTTONS = 80f
+
+        /** `page`: Hoehe der Seite, `bar`: wie viel davon unten die Reiterleiste braucht. */
+        fun of(page: Float, tablet: Boolean, bar: Float = BAR): HeaderFrame {
+            val room = page - bar
+            if (tablet) {
+                val height = minOf((page * 0.44f).coerceIn(520f, 640f), maxOf(room, BUTTONS + TABLET_OVERLAP))
+                return HeaderFrame(height.dp, TABLET_OVERLAP.dp, if (room - height < TABLET_BLOCK - TABLET_OVERLAP) 96.dp else 150.dp)
+            }
+            val height = minOf((page * 0.5f).coerceIn(430f, 560f), maxOf(room, 250f))
+            val top = (room - BLOCK).coerceIn(TOP, height - OVERLAP)
+            return HeaderFrame(height.dp, (height - top).dp, if (height < 430f) 96.dp else 130.dp)
+        }
+    }
 }
+
+@Composable
+internal fun headerFrame(): HeaderFrame = LocalLayout.current.let { layout ->
+    HeaderFrame.of((LocalPageHeight.current ?: layout.height).value, layout.isTablet, (LocalChromeInsets.current.bottom + 8.dp).value)
+}
+
+/**
+ * Der Titelblock kommt oben bei Uhr und Knoepfen an (Apple `scrolledDown`): ab hier steht dort `TopVeil`. Vorher reicht das Bild bis an den Rand, in Ruhe
+ * auch in einem niedrigen Fenster, wo der Block schon so hoch beginnt.
+ */
+@Composable
+internal fun headerPassed(list: LazyListState): Boolean {
+    val frame = headerFrame()
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val at = with(LocalDensity.current) { (frame.height - frame.overlap - status - TOP_VEIL - VEIL_LEAD).coerceAtLeast(8.dp).toPx() }
+    val passed by remember(list, at) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > at } }
+    return passed
+}
+
+/** So viel frueher beginnt der Verlauf oben zu erscheinen, damit er steht, wenn der Titelblock ihn erreicht. */
+private val VEIL_LEAD = 32.dp
 
 /**
  * Kopf auf Handy und Tablet (Apple `centeredHead` und `actions`, Build 112): Logo (bei einer Folge das der Serie als Weg zu ihr, darunter der Titel
@@ -355,9 +418,10 @@ private fun DetailTop(
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
-    val height = headerHeight()
+    val frame = headerFrame()
+    val (height, overlap, logoHeight) = frame
     val tablet = layout.isTablet
-    val overlap = if (tablet) 240.dp else 170.dp
+    val side = if (tablet) Alignment.Start else Alignment.CenterHorizontally
     val alignment = if (tablet) Alignment.CenterStart else Alignment.Center
     val textAlign = if (tablet) TextAlign.Start else TextAlign.Center
     val backdropItem = backdropSource(shown, store)
@@ -368,23 +432,27 @@ private fun DetailTop(
     val target = rememberPlayTarget(shown, store)
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(height)) {
-            RemoteImage(backdrop?.url, Modifier.fillMaxSize(), blurHash = backdrop?.blurHash)
+            // Ohne Bild derselbe Farbverlauf wie auf den Karten und der Seite aus Seerr; das Filmsymbol stand quer hinter dem Titel
+            RemoteImage(backdrop?.url, Modifier.fillMaxSize(), placeholderTitle = shown.name, placeholderText = false, blurHash = backdrop?.blurHash)
             Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
             Box(Modifier.fillMaxWidth().height(300.dp).align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.62f to theme.bg.copy(alpha = 0.7f), 1f to theme.bg)))
         }
+        // Wenig Inhalt (kurzer Titel ohne Tags) steht unten im Bild: die Knoepfe schliessen mit ihm ab, darunter bleibt keine Luecke
         Column(
-            Modifier.padding(top = height - overlap).padding(horizontal = layout.pad).fillMaxWidth(),
-            horizontalAlignment = if (tablet) Alignment.Start else Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.padding(top = height - overlap).padding(horizontal = layout.pad).fillMaxWidth().heightIn(min = overlap),
+            horizontalAlignment = side,
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         ) {
-            if (shown.isEpisode) {
-                if (shown.seriesId != null) SeriesLogoLink(shown, logo?.url, alignment)
-                Text(shown.name.orEmpty(), style = JcType.title2.copy(fontWeight = FontWeight.Bold), color = theme.text, textAlign = textAlign,
-                    modifier = Modifier.semantics { heading() })
-            } else {
-                LogoTitle(logo?.url, shown.name.orEmpty(), width = if (tablet) 480.dp else 320.dp, height = if (tablet) 150.dp else 130.dp, alignment = alignment) {
-                    Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, textAlign = textAlign, modifier = Modifier.semantics { heading() })
+            Column(Modifier.widthIn(max = frame.titleWidth(layout)), Arrangement.spacedBy(10.dp), side) {
+                if (shown.isEpisode) {
+                    if (shown.seriesId != null) SeriesLogoLink(shown, logo?.url, alignment)
+                    Text(shown.name.orEmpty(), style = JcType.title2.copy(fontWeight = FontWeight.Bold), color = theme.text, textAlign = textAlign,
+                        modifier = Modifier.semantics { heading() })
+                } else {
+                    LogoTitle(logo?.url, shown.name.orEmpty(), width = if (tablet) 480.dp else 320.dp, height = logoHeight, alignment = alignment) {
+                        Text(shown.name.orEmpty(), style = JcType.largeTitle, color = theme.text, textAlign = textAlign, modifier = Modifier.semantics { heading() })
+                    }
                 }
             }
             HeadMeta(shown, store, tablet)
@@ -414,8 +482,9 @@ internal fun SeriesLogoLink(shown: BaseItem, logoUrl: String?, alignment: Alignm
     val layout = LocalLayout.current
     val (width, height) = when {
         layout.isTV -> 220.dp to 55.dp
-        layout.isTablet -> 380.dp to 110.dp
-        else -> 270.dp to 80.dp
+        // Darunter steht noch der Titel der Folge: dem Logo der Serie bleibt entsprechend weniger als dem eines Films, auch in einem niedrigen Fenster
+        layout.isTablet -> 380.dp to headerFrame().logo - 40.dp
+        else -> 270.dp to minOf(80.dp, headerFrame().logo - 40.dp)
     }
     val open = rememberSeriesOpener(shown)
     val name = shown.seriesName.orEmpty()
@@ -427,7 +496,8 @@ internal fun SeriesLogoLink(shown: BaseItem, logoUrl: String?, alignment: Alignm
             .clearAndSetSemantics { contentDescription = spoken; role = Role.Button },
     ) {
         LogoTitle(logoUrl, name, width = width, height = height, alignment = alignment) {
-            Text(name, style = JcType.headline, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(name, style = JcType.headline, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                textAlign = if (alignment == Alignment.Center) TextAlign.Center else TextAlign.Start)
         }
     }
 }
@@ -510,7 +580,7 @@ private fun HeadMeta(shown: BaseItem, store: DetailStore, leading: Boolean) {
  * Angabenzeile, die umbrechen muss (grosse Schrift, schmale Spalte): nur nach einem Punkt, nie innerhalb einer Angabe ("1 Std. 30 Min.", "★ 6.3"
  * stand sonst als "★" am Zeilenende und "6.3" allein darunter) und nie vor dem Punkt (eine Zeile beginnt nicht mit "·").
  */
-private fun wrappingLine(parts: List<String>): String = parts.joinToString(" · ") { it.replace(' ', ' ') }
+internal fun wrappingLine(parts: List<String>): String = parts.joinToString(" · ") { it.replace(' ', ' ') }
 
 /**
  * Einzeilige Angabenzeile mit den Genres vorn (Apple `HeadMetaLine`): bis zu zwei Genres (Tablet drei), passen nicht alle, eins weniger, zuletzt
@@ -559,7 +629,7 @@ internal fun rememberPlayTarget(shown: BaseItem, store: DetailStore): BaseItem? 
     val client by LocalAppModel.current.client.collectAsState()
     var seriesTarget by remember(shown.id) { mutableStateOf<BaseItem?>(null) }
     LaunchedEffect(shown.id, store.nextUp, client) {
-        if (shown.isSeries) seriesTarget = store.nextUp ?: client?.let { dev.jellycloud.player.core.SeasonChoice.seriesTarget(it, shown.id).episode }
+        if (shown.isSeries) seriesTarget = store.nextUp ?: client?.let { dev.jellycloud.player.core.SeasonChoice.previewEpisode(it, shown.id) }
     }
     return when {
         shown.isSeries -> seriesTarget
@@ -674,6 +744,7 @@ private fun DetailMoreButton(
     onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier,
 ) {
     val model = LocalAppModel.current
+    val nav = LocalNavigator.current
     val play = LocalPlayItem.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -681,7 +752,8 @@ private fun DetailMoreButton(
     val seerrUser by model.seerr.user.collectAsState()
     var open by remember { mutableStateOf(false) }
     val sub = remember { SubmenuState<MoreSub>() }
-    var reporting by remember { mutableStateOf(false) }
+    // Das Blatt uebersteht das Drehen samt Art und Text darin
+    var reporting by rememberSaveable { mutableStateOf(false) }
     val playable = shown.isMovie || shown.isEpisode
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
     // "Von vorn", wenn es eine Stelle zum Fortsetzen gibt, bei Teilen auch, wenn es in einem spaeteren weiterginge (beginnt beim ersten Teil)
@@ -714,6 +786,10 @@ private fun DetailMoreButton(
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onToggle(DetailStore.Toggle.FAVORITE)
                     }, if (favorite) JcIcons.HeartFill else JcIcons.Heart)
+                    // Bei Seerr sind noch Staffeln offen: die Seite der Serie dort, mit der Staffelwahl (Apple Build 94)
+                    store.missingSeasonsAt?.let { tmdb ->
+                        AppMenuItem(stringResource(R.string.request_more_seasons), { close(); nav.push(Page.SeerrTitle("tv", tmdb, shown.name)) }, JcIcons.Plus)
+                    }
                     if (canReport) AppMenuItem(stringResource(R.string.report_problem), { close(); reporting = true }, JcIcons.Warning)
                 }
                 else -> SelectorSubmenu(at, store, sources, source, audioIndex, subtitleIndex, { sub.back() }, ::close)
@@ -821,7 +897,7 @@ internal fun TvActions(
     val context = LocalContext.current
     val seerrConnection by model.seerr.connection.collectAsState()
     val seerrUser by model.seerr.user.collectAsState()
-    var reporting by remember { mutableStateOf(false) }
+    var reporting by rememberSaveable { mutableStateOf(false) }
     val playable = shown.isMovie || shown.isEpisode
     val canRestart = playable && (shown.resumeSeconds != null || (store.parts?.resumeIndex ?: 0) > 0)
     val trailer = remember(shown.id) { Media.trailerVideoId(shown) }
@@ -868,23 +944,11 @@ internal fun TvActions(
 /** Fernseher: hat die Seite "Abspielen" (Film, Folge, Serie, Kollektion)? */
 internal fun hasTvPlay(shown: BaseItem): Boolean = shown.isMovie || shown.isEpisode || shown.isSeries || shown.isCollection
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ReportSheet(item: BaseItem, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val done = { message: String? ->
-        onClose()
-        if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-    }
     // Fernseher: Dialogkarte in der Mitte (Apple TV `TVDialogCard`, seit 1.2.79), sonst das Blatt von unten
-    if (LocalLayout.current.isTV) {
-        dev.jellycloud.player.ui.seerr.TvReportIssue(item, done)
-        return
-    }
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    androidx.compose.material3.ModalBottomSheet(onClose, sheetState = sheet) {
-        dev.jellycloud.player.ui.seerr.ReportIssueSheet(item, done)
-    }
+    if (LocalLayout.current.isTV) dev.jellycloud.player.ui.seerr.TvReportIssue(item, onClose)
+    else dev.jellycloud.player.design.AppSheet(onClose) { close -> dev.jellycloud.player.ui.seerr.ReportIssueSheet(item, close) }
 }
 
 /** Slogan ueber der Handlung (Apple 112.33), die Handlung aufklappbar. Die Genres nennen die Angabenzeile im Kopf und der Block "Informationen". */
@@ -903,7 +967,7 @@ private fun Overview(item: BaseItem, modifier: Modifier) {
 @Composable
 fun ExpandableText(text: String, collapsedLines: Int = 4) {
     val theme = LocalTheme.current
-    var expanded by remember(text) { mutableStateOf(false) }
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
     var overflows by remember(text) { mutableStateOf(false) }
     Column(Modifier.animateContentSize().clickable(enabled = overflows || expanded, onClickLabel = if (expanded) stringResource(R.string.less) else stringResource(R.string.more)) { expanded = !expanded }) {
         Text(text, style = JcType.body, color = theme.text, maxLines = if (expanded) Int.MAX_VALUE else collapsedLines, overflow = TextOverflow.Ellipsis,
@@ -928,30 +992,32 @@ private fun EpisodeRow(e: BaseItem, modifier: Modifier) {
     val row = remember { MutableInteractionSource() }
     val image = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(22.dp)
+    val title = listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" ")
     val more = stringResource(R.string.more)
-    WithItemActions(e) { onLong ->
-        Box(modifier.fillMaxWidth().contentCard(22.dp)) {
+    val playTitle = stringResource(R.string.play_title, title)
+    WithItemActions(e, modifier) { onLong ->
+        Box(Modifier.fillMaxWidth().contentCard(22.dp)) {
             // Die Welle in der Rundung der Zeile, als eigene Lage: beschnitte die Zeile sich selbst, verloere das Bild seinen Schatten
             Box(Modifier.matchParentSize().clip(shape).indication(row, ripple()))
             Row(
                 Modifier.fillMaxWidth().pressFeedback(row, scale = 1f, fade = false, focusShape = shape)
-                    .combinedClickable(row, null, onClickLabel = stringResource(R.string.open_episode), onLongClickLabel = more,
+                    .combinedClickable(row, null, role = Role.Button, onClickLabel = stringResource(R.string.open_episode), onLongClickLabel = more,
                         onClick = { nav.push(Page.Detail(e.id, e.name)) }, onLongClick = onLong)
                     .testTag("episodeRow").padding(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(Modifier.width(150.dp).height(84.dp).cardPress(image).cardChrome(14.dp)
                     .combinedClickable(image, null, role = Role.Button, onClickLabel = stringResource(R.string.play), onLongClickLabel = more,
-                        onClick = { play(PlayRequest(e)) }, onLongClick = onLong)) {
-                    RemoteImage(thumb?.url, Modifier.fillMaxSize(), placeholderTitle = e.name, blurHash = thumb?.blurHash)
+                        onClick = { play(PlayRequest(e)) }, onLongClick = onLong)
+                    .semantics { contentDescription = playTitle }) {
+                    RemoteImage(thumb?.url, Modifier.fillMaxSize(), placeholderTitle = e.name, placeholderText = false, blurHash = thumb?.blurHash)
                     Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(30.dp))
                     val p = e.userData?.playedPercentage
                     if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
                     Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(listOfNotNull(e.indexNumber?.let { "$it." }, e.name).joinToString(" "), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold),
-                        color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Format.runtime(e.runtimeSeconds)?.let { Text(it, style = JcType.caption, color = theme.muted) }
                     e.overview?.takeIf { it.isNotBlank() }?.let { Text(it, style = JcType.caption, color = theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 }
@@ -1043,6 +1109,7 @@ internal fun castMetrics(): CastMetrics {
 /**
  * Eine Person der Besetzung: rundes Bild (darunter die Initialen, bis es da ist), Name und Rolle. Alle Karten gleich hoch (mit der Schriftgroesse des
  * Systems): sonst gilt eine hoehere Karte daneben fuer die Fernbedienung als "weiter unten", und nach unten sprang der Fokus seitwaerts in der Reihe.
+ * Der helle Rand des Fokus liegt um das runde Bild (wie Apple TV), nicht als Kasten um Bild und Namen.
  */
 @Composable
 internal fun CastCard(name: String, role: String, imageUrl: String?, metrics: CastMetrics, onClick: (() -> Unit)?) {
@@ -1050,12 +1117,12 @@ internal fun CastCard(name: String, role: String, imageUrl: String?, metrics: Ca
     val interaction = remember { MutableInteractionSource() }
     val height = with(LocalDensity.current) { metrics.image + 6.dp + (metrics.name.lineHeight * metrics.nameLines).toDp() + 6.dp + metrics.role.lineHeight.toDp() }
     Column(
-        Modifier.width(metrics.width).height(height).pressFeedback(interaction, 0.95f, fade = false, focusShape = RoundedCornerShape(16.dp))
+        Modifier.width(metrics.width).height(height).pressFeedback(interaction, 0.95f, fade = false, focusShape = null)
             .clickable(interaction, null, enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
             .semantics(mergeDescendants = true) {},
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.size(metrics.image).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(metrics.image).focusRing(interaction, CircleShape).clip(CircleShape).background(theme.surface2), contentAlignment = Alignment.Center) {
             Text(name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""), style = JcType.title2, color = theme.muted)
             if (imageUrl != null) RemoteImage(imageUrl, Modifier.fillMaxSize(), bare = true)
         }
@@ -1088,12 +1155,25 @@ private fun CastRow(cast: List<PersonRules.CastEntry>) {
     }
 }
 
-/** Informationsblock (immer offen, kurz): Allgemein, Sprachen, Datei; unten die Links zu IMDb und TMDB (Apple `InformationBlock`, 112.31). */
+/** Das Leerzeichen zwischen einer Zahl und dem Wort danach. */
+private val NUMBER_AND_UNIT = Regex("(\\d) (?=\\p{L})")
+
+/**
+ * Informationsblock (immer offen, kurz): Allgemein, Sprachen, Datei; unten die Links zu IMDb und TMDB (Apple `InformationBlock`, 112.31). Die
+ * Bezeichnungen sind so breit wie die laengste (bis 1.2.127 fest 110 dp: "Erstausstrahlung" brach mitten im Wort um); wird sie mit grosser Schrift zu
+ * breit, steht der Wert darunter.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Information(groups: List<DetailFacts.Group>, links: List<ExternalLinks.Link>, modifier: Modifier) {
     val theme = LocalTheme.current
     if (LocalLayout.current.isTV) return TvInformation(groups, modifier)
+    val measurer = rememberTextMeasurer()
+    val style = JcType.subheadline
+    val labels = groups.flatMap { g -> g.rows.map { it.label } }
+    val widest = remember(labels, style, measurer) { labels.maxOfOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width } ?: 0 }
+    val labelWidth = with(LocalDensity.current) { widest.toDp() } + 1.dp
+    val stacked = labelWidth > 160.dp
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.information), style = JcType.rowTitle, color = theme.text, modifier = Modifier.semantics { heading() })
         Column(Modifier.fillMaxWidth().contentCard().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1101,9 +1181,18 @@ internal fun Information(groups: List<DetailFacts.Group>, links: List<ExternalLi
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(g.title, style = JcType.headline, color = theme.text, modifier = Modifier.semantics { heading() })
                     g.rows.forEach { r ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(r.label, style = JcType.subheadline, color = theme.muted, modifier = Modifier.width(110.dp))
-                            Text(r.value, style = JcType.subheadline, color = theme.text, modifier = Modifier.weight(1f))
+                        // TalkBack liest Bezeichnung und Wert zusammen
+                        val together = Modifier.semantics(mergeDescendants = true) {}
+                        // Bricht der Wert um, dann nach dem Punkt: keine Zeile beginnt mit "·" (wie die Angabenzeile im Kopf), und Zahl und Einheit bleiben
+                        // beisammen ("24 Folgen", "57,7 GB")
+                        val value = r.value.replace(" · ", "\u00A0· ").replace(NUMBER_AND_UNIT, "$1\u00A0")
+                        if (stacked) Column(together) {
+                            Text(r.label, style = style, color = theme.muted)
+                            Text(value, style = style, color = theme.text)
+                        } else Row(together, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            // Auf einer Grundlinie: der Stern der Bewertung macht seine Zeile hoeher, der Wert saesse sonst tiefer als die Bezeichnung
+                            Text(r.label, style = style, color = theme.muted, modifier = Modifier.width(labelWidth).alignByBaseline())
+                            Text(value, style = style, color = theme.text, modifier = Modifier.weight(1f).alignByBaseline())
                         }
                     }
                 }

@@ -199,6 +199,20 @@ module.exports = async (ctx) => {
   SEERR.mode = 'ok';
   await ctx.run(`document.querySelector('.requests .ps-action .btn').click()`);
   check('...nach "Erneut versuchen" wieder die Anfragen', await waitFor(`document.querySelectorAll('.requests .rq-item').length > 0`, 8000));
+  // Der Reiter bleibt beim Verlassen stehen: war Seerr weg und ist wieder da, sieht die Rueckkehr selbst nach
+  SEERR.mode = 'down';
+  await go('#/home');
+  await go('#/requests', `!!document.querySelector('.requests .page-status[data-kind="failed"]')`);
+  const wasDown = await status();
+  await ctx.run(`(() => { const s = document.querySelector('.requests > .page-status'); s.__mark = true; s.querySelector('.ps-action .btn').focus(); })()`);
+  await ctx.run(`import('./js/actions.js').then((m) => { m.contentChanged(); return true; })`);
+  await ctx.wait(1200);
+  const stillDown = await ctx.run(`(() => { const s = document.querySelector('.requests > .page-status'); return { same: !!s?.__mark, focus: !!s?.contains(document.activeElement) }; })()`);
+  check('Antwortet Seerr weiter nicht, laesst die stille Pruefung den Hinweis und den Fokus auf "Erneut versuchen" stehen', stillDown.same && stillDown.focus, JSON.stringify(stillDown));
+  await go('#/home');
+  SEERR.mode = 'ok';
+  await go('#/requests');
+  check('Seerr wieder da: die Rueckkehr in den Reiter zeigt die Anfragen ohne Klick', wasDown === 'Über den Wolken ist gerade niemand' && (await waitFor(`document.querySelectorAll('.requests .rq-item').length > 0 && !document.querySelector('.requests .page-status')`, 8000)), JSON.stringify({ wasDown, now: await status() }));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

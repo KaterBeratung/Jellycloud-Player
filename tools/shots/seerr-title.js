@@ -73,6 +73,13 @@ module.exports = async (ctx) => {
   const info = await ctx.run(`Object.fromEntries([...document.querySelectorAll('.seerr-page .info-group dt')].map((d) => [d.textContent, d.nextElementSibling.textContent]))`);
   check('Informationen: Erstausstrahlung, Umfang, Laufzeit je Folge, Status, Sender, Originalsprache', info.Erstausstrahlung === '1. Oktober 2025' && info.Umfang === '3 Staffeln · 24 Folgen' && info['Laufzeit je Folge'] === '48 Min.' && info.Status === 'Wird fortgesetzt' && info.Sender === 'Kanal Eins' && info.Originalsprache === 'Deutsch', JSON.stringify(info));
   await ctx.capture(path.join(out, 'ST-01-serie.png'));
+  const gaps = await ctx.run(`['.scroller', '.seerr-seasons', '.info-block'].map((sel) => parseFloat(getComputedStyle(document.querySelector('.seerr-page ' + sel)).paddingBottom))`);
+  check('Unter den Staffeln und den Informationen ist so viel Platz wie unter jeder Reihe', gaps[0] > 0 && gaps.every((g) => g === gaps[0]), JSON.stringify(gaps));
+  await ctx.run(`document.querySelector('.seerr-page .seerr-seasons').scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  await ctx.wait(500);
+  await ctx.capture(path.join(out, 'ST-01b-abschnitte.png'));
+  await ctx.run(`document.getElementById('view').scrollTo({ top: 0, behavior: 'instant' })`);
+  await ctx.wait(300);
   state.log.length = 0;
   await ctx.run(`document.querySelector('.seerr-page .seerr-request').click()`);
   check('"Weitere Staffeln anfragen" oeffnet die Staffelauswahl', await waitFor(`/Staffeln anfragen/.test(document.querySelector('.mdl .mdl-title')?.textContent ?? '')`, 3000));
@@ -329,6 +336,52 @@ module.exports = async (ctx) => {
   check('Film der Mediathek: Hauptknopf "Zum Film", ohne Tag "Verfügbar"', film.text === 'Zum Film' && film.row[0] === 'library' && !film.row.includes('more-seasons') && !film.tags.includes('Verfügbar'), JSON.stringify(film));
   await ctx.run(`document.querySelector('.seerr-page [data-action="library"]').click()`);
   check('"Zum Film" oeffnet die Detailseite der Mediathek', await waitFor(`/^#\\/item\\//.test(location.hash) && !!document.querySelector('.detail')`, 5000), await ctx.run('location.hash'));
+
+  // ---------- Was erst spaeter feststeht ----------
+  // Seerr wird erst verbunden, waehrend die Seite ihre Einzelheiten noch laedt: auch das Kontingent kommt nach
+  const recheck = () => ctx.run(`import('./js/connection.js').then((m) => m.runSeerrCheck({ quiet: true })).then((s) => s?.state)`);
+  const noteNow = () => page('.seerr-page-note');
+  SEERR.quota.movie = { limit: 5, days: 7, used: 1 };
+  await go('#/home', `!!document.querySelector('.home')`);
+  SEERR.mode = 'down';
+  const states = [await recheck()];
+  SEERR.mode = 'ok';
+  SEERR.detailsDelay = 1500;
+  await ctx.run(`location.hash = '#/seerr/movie/603'`);
+  await ctx.wait(300);
+  states.push(await recheck());
+  await waitFor(loaded, 6000);
+  check('Seerr verbunden, waehrend die Seite noch laedt: das Kontingent steht trotzdem da', states.join() === 'unreachable,connected' && (await waitFor(`document.querySelector('.seerr-page .seerr-page-note')?.textContent === 'Noch 4 von 5 Anfragen in 7 Tagen.'`, 3000)), JSON.stringify({ states, note: await noteNow() }));
+  SEERR.detailsDelay = 0;
+  SEERR.quota.movie = { limit: 0, days: 7, used: 0 };
+  // Jemand war schneller: Seerr lehnt die Anfrage ab. Der Grund geht, sobald die Seite den Stand neu geholt hat
+  await openPage('movie', 603);
+  SEERR.media.set('movie:603', 2);
+  await ctx.run(`document.querySelector('.seerr-page .seerr-request').click()`);
+  const refused = await waitFor(`document.querySelector('.seerr-page .seerr-page-note')?.textContent === 'Dieser Titel ist schon angefragt.'`, 6000);
+  await ctx.wait(400);
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  check('Der Grund einer abgelehnten Anfrage geht mit dem naechsten Stand von Seerr', refused && (await waitFor(`document.querySelector('.seerr-page .seerr-page-note')?.hidden === true`, 4000)), JSON.stringify({ refused, note: await noteNow(), tag: await page('.detail-tags .tag') }));
+  SEERR.media.delete('movie:603');
+
+  // ---------- Rueckkehr: neue Angaben kamen erst, als die Seite nicht mehr im Bild war ----------
+  const { genres } = SEERR.details['movie:603'];
+  SEERR.details['movie:603'].genres = ['Science Fiction und Fantasy', 'Dokumentation und Zeitgeschichte', 'Familienunterhaltung'].map((name, i) => ({ id: 90 + i, name }));
+  ctx.win.setContentSize(920, 860); // schmal: nur zwei der drei Genres passen
+  await openPage('movie', 603);
+  const metaFit = () => ctx.run(`(() => { const m = document.querySelector('.seerr-page .detail-meta'); return { genres: m.querySelectorAll('.genre').length, oneLine: m.scrollWidth <= m.clientWidth + 1 }; })()`);
+  const fits = [await metaFit()];
+  SEERR.detailsDelay = 800;
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await go('#/home', `!!document.querySelector('.home')`);
+  await ctx.wait(1200);
+  await ctx.run('history.back()');
+  await waitFor(loaded, 6000);
+  await ctx.wait(300);
+  fits.push(await metaFit());
+  check('Zurueck auf der Seite: die Angabenzeile ist eingepasst wie vorher', fits[0].genres === 2 && fits[0].oneLine && JSON.stringify(fits[1]) === JSON.stringify(fits[0]), JSON.stringify(fits));
+  SEERR.detailsDelay = 0;
+  SEERR.details['movie:603'].genres = genres;
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

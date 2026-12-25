@@ -72,11 +72,20 @@ class HomeRowsTest {
 
     @Test fun verschieben() {
         val l = listOf("a", "b", "c")
-        assertEquals(listOf("b", "a", "c"), HomeRows.moveRow(l, "b", -1))
-        assertEquals(listOf("a", "c", "b"), HomeRows.moveRow(l, "b", 1))
-        assertEquals(l, HomeRows.moveRow(l, "a", -1))
-        assertEquals(l, HomeRows.moveRow(l, "c", 1))
-        assertEquals(l, HomeRows.moveRow(l, "z", 1))
-        assertEquals(listOf("b", "c", "a"), HomeRows.moveRow(l, "a", 5))
+        assertEquals(listOf("b", "a", "c"), HomeRows.moveRow(l, l, "b", -1))
+        assertEquals(listOf("a", "c", "b"), HomeRows.moveRow(l, l, "b", 1))
+        assertEquals(l, HomeRows.moveRow(l, l, "a", -1))
+        assertEquals(l, HomeRows.moveRow(l, l, "c", 1))
+        assertEquals(l, HomeRows.moveRow(l, l, "z", 1))
+        assertEquals(listOf("b", "c", "a"), HomeRows.moveRow(l, l, "a", 5))
+    }
+
+    /** Ohne Verbindung zu Seerr stehen dessen Reihen nicht in der Liste; wer dann eine andere verschiebt, darf ihren Platz nicht verlieren. */
+    @Test fun verschiebenLaesstNichtGezeigteReihenStehen() {
+        val all = listOf("continue", "myRequests", "nextUp", "latest:a", "trending")
+        val shown = listOf("continue", "nextUp", "latest:a")
+        assertEquals(listOf("myRequests", "nextUp", "continue", "latest:a", "trending"), HomeRows.moveRow(all, shown, "continue", 1))
+        assertEquals(listOf("nextUp", "continue", "myRequests", "latest:a", "trending"), HomeRows.moveRow(all, shown, "nextUp", -1))
+        assertEquals(all, HomeRows.moveRow(all, shown, "trending", -1))
     }
 }

@@ -71,6 +71,8 @@ class PlaybackFlowTest {
         return conf.javaClass.getField("uri").get(conf)?.toString()
     }
 
+    private fun playbackLog(): String = model().playbackLog.run { flush(); file?.takeIf { it.exists() }?.readText().orEmpty() }
+
     @Test fun abspielenUndSchliessen() {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
@@ -102,7 +104,7 @@ class PlaybackFlowTest {
             screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); loadedUri(player.get()) != null }
         } catch (e: Throwable) {
             throw AssertionError("Kein Plan im Player (offen: ${PlaybackHost.isActive}, schliesst: ${player.get().isFinishing}); Protokoll:\n" +
-                model().playbackLog.file?.takeIf { it.exists() }?.readText(), e)
+                playbackLog(), e)
         }
         val uri = loadedUri(player.get())!!
         assertTrue(uri, uri.startsWith(mock.trimEnd('/') + "/"))
@@ -124,7 +126,7 @@ class PlaybackFlowTest {
         // Genau einmal
         assertEquals(before + 1, model().playbackEndedTick.value)
         // Wiedergabe-Protokoll: Plan, Laden und Ende stehen darin, Adressen und Titel nicht
-        val log = model().playbackLog.file!!.readText()
+        val log = playbackLog()
         for (line in listOf(" plan Plan: ", " geladen Direct Play", " ende bei ")) assertTrue(log, line in log)
         assertFalse(log, "Brightwater" in log || mock.substringAfter("://") in log)
     }

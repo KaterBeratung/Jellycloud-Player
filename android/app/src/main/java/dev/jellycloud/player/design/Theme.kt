@@ -67,7 +67,8 @@ data class JcTheme(
         val Badge = Color(0xffff4245)
         /** Schalter "an": nie die Akzentfarbe (Silberweiss waere vom weissen Knopf nicht zu unterscheiden). */
         val SwitchOn = Color(0xff34c759)
-        val Warn = Color(0xfff5c04d)
+        /** Warnzeichen (nicht erreichbar, ausgeschaltet): Systemorange. */
+        val Warning = Color(0xffff9f0a)
 
         const val CONTRAST_MUTED = 0.5
         const val CONTRAST_FAINT = 0.55

@@ -1,12 +1,13 @@
 // Bei offener App (R1, Apple 116.10 und 116.7), mit dem Mock-Server auf Port 8991:
 //  - Die Mediathek laedt still nach (actions.js contentChanged, sonst jede Viertelstunde von app.js): so viele Titel wie schon da sind, das Raster bleibt an
 //    seiner Stelle (kein Sprung nach oben, keine Platzhalter), unveraenderte Karten bleiben dieselben, der Fokus bleibt auf seinem Titel; neue Titel kommen
-//    dazu, geaenderte zeigen den neuen Stand; danach geht das Weiterblaettern ohne Doppelte weiter; mit Buchstabe ("A–Z") ebenso
+//    dazu, geaenderte zeigen den neuen Stand; danach geht das Weiterblaettern ohne Doppelte weiter; mit Buchstabe ("A–Z") ebenso. Eine leere Auswahl fuellt
+//    sich, sobald es etwas zu zeigen gibt; bleibt sie leer, bleiben Hinweis und Fokus
 //  - Ein Seerr-Titel, den Seerr vorhanden nennt, dessen TMDB-Nummer die Mediathek aber nicht kennt (Serie nur mit TVDB-Nummer): er oeffnet trotzdem die
 //    Detailseite der Mediathek; nennt Seerr ihn nicht vorhanden, seine Seite bei Seerr
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/open-app-refresh.js
 const path = require('node:path');
-const { server, items, add, addMovies, MOVIES_VIEW, SEERR } = require('../mock-server');
+const { server, state, items, add, addMovies, MOVIES_VIEW, SEERR } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -146,6 +147,23 @@ module.exports = async (ctx) => {
     `${lBefore.count} -> ${lAfter.count}, ${lScroll} -> ${lScrollAfter}, ${lAfter.letter}`);
   check('Buchstabe: nur die geaenderte Karte ist neu, sie zeigt den neuen Namen', lAfter.reused === lAfter.count - 1 && lAfter.renamedText.includes('(neu)'), `${lAfter.reused} von ${lAfter.count}; ${lAfter.renamedText.slice(0, 50)}`);
   await ctx.capture(path.join(out, 'OR-03-buchstabe.png'));
+
+  // ---------- Leere Auswahl (Favoriten, noch keine) ----------
+  state.fav.clear();
+  await ctx.run(`document.querySelector('.library .lib-reset').click()`);
+  await ctx.run(`[...document.querySelectorAll('.library .lib-controls .seg')].find((b) => b.textContent === 'Favoriten').click()`);
+  await waitFor(`!!document.querySelector('.library .grid > .page-status[data-kind="empty"]')`);
+  await ctx.run(`(() => { const s = document.querySelector('.library .grid > .page-status'); s.__mark = true; s.querySelector('.btn').focus(); })()`);
+  await ctx.run(`import('./js/actions.js').then((m) => { m.contentChanged(); return true; })`);
+  await ctx.wait(1200);
+  const stillEmpty = await ctx.run(`(() => { const s = document.querySelector('.library .grid > .page-status'); return { same: !!s?.__mark, focus: !!s?.contains(document.activeElement) }; })()`);
+  check('Leere Auswahl, die leer bleibt: derselbe Hinweis, der Fokus bleibt auf seinem Knopf', stillEmpty.same && stillEmpty.focus, JSON.stringify(stillEmpty));
+  const likedId = before.ids[5];
+  state.fav.add(likedId); // auf einem anderen Geraet gemerkt
+  await ctx.run(`import('./js/actions.js').then((m) => { m.contentChanged(); return true; })`);
+  await waitFor(`!!document.querySelector('.library .grid .card[data-item-id="${likedId}"]')`, 4000);
+  const filled = await ctx.run(`({ ids: [...document.querySelectorAll('.library .grid .card[data-item-id]')].map((c) => c.dataset.itemId), status: document.querySelectorAll('.library .grid .page-status').length, label: document.querySelector('.lib-title .count')?.textContent ?? '' })`);
+  check('...und kommt ein Favorit dazu, steht er beim stillen Nachladen da, der Hinweis geht', filled.ids.join() === likedId && filled.status === 0 && /^1\b/.test(filled.label), JSON.stringify(filled));
 
   // ---------- Seerr-Titel: gruendliche Suche beim Oeffnen ----------
   // "Harbor Lights" fuehrt Jellyfin hier nur mit TVDB-Nummer; Seerr kennt die Serie unter TMDB 8201 mit TVDB 424242

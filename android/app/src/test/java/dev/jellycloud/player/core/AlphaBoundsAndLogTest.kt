@@ -51,6 +51,7 @@ class AlphaBoundsAndLogTest {
         var days = 7
         val log = PlaybackLog(dir, days = { days })
         log.prune() // ohne Dateien: nichts
+        log.flush()
         file("wiedergabe.log").writeText("neu")
         file("wiedergabe-vorher.log").writeText("alt")
         file("fremd.txt").writeText("bleibt")
@@ -58,25 +59,29 @@ class AlphaBoundsAndLogTest {
         age("wiedergabe.log", 6)
         age("fremd.txt", 100)
         log.prune()
+        log.flush()
         assertFalse("8 Tage alt bei 7 Tagen Frist", file("wiedergabe-vorher.log").exists())
         assertTrue(file("wiedergabe.log").exists())
         assertTrue("nur die eigenen Protokolle", file("fremd.txt").exists())
         // Kuerzere Frist: die laufende Wiedergabe bleibt, die abgeloeste (6 Tage alt) faellt weg
         log.begin("Art Movie")
+        log.flush()
         assertTrue(file("wiedergabe-vorher.log").exists())
         days = 1
         age("wiedergabe.log", 2)
         log.prune()
+        log.flush()
         assertTrue("laufende Wiedergabe", file("wiedergabe.log").exists())
         assertFalse(file("wiedergabe-vorher.log").exists())
         // Neue Wiedergabe: ein abgelaufenes Protokoll wird nicht erst zu "vorher"
         age("wiedergabe.log", 3)
         log.begin("Art Episode")
+        log.flush()
         assertFalse(file("wiedergabe-vorher.log").exists())
         assertTrue(file("wiedergabe.log").readText().contains("Wiedergabe-Protokoll, begonnen"))
         // Ausdruecklich genannte Frist (Start der App, bevor die Einstellungen geladen sind) gilt vor der gemerkten
         age("wiedergabe.log", 20)
-        PlaybackLog(dir, days = { 1 }).prune(30)
+        PlaybackLog(dir, days = { 1 }).apply { prune(30); flush() }
         assertTrue(file("wiedergabe.log").exists())
         PlaybackLog(null).prune() // ohne Ordner: nichts
     }

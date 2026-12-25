@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Was die App teilen darf (FileProvider): nur der Ordner "share" im Zwischenspeicher, darin die langen Protokolle -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

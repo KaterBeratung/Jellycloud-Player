@@ -1,6 +1,5 @@
 package dev.jellycloud.player.core
 
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -118,6 +117,17 @@ class SeerrRulesTest {
         SeerrRequest(id, status, false, null, mediaType, id, mediaStatus, seasons, ready, requester, "Ben", null, "", null, seerrMediaId)
     private fun page(ids: List<Int>, total: Int?, asked: Int = 50) = SeerrRequestPage(ids.map { req(it) }, ids.size, asked, total)
     private fun range(a: Int, b: Int) = (b downTo a).toList()
+
+    /** Was die Karte einer Anfrage oeffnet: der gemerkte Titel mit dem Stand der Anfrage; eine 4K-Fassung, die fehlt, macht einen vorhandenen nicht fehlend. */
+    @Test fun titelEinerAnfrage() {
+        val (pending, there) = SeerrState.Media.PENDING to SeerrState.Media.AVAILABLE
+        val known = SeerrResult("movie", 7, "Nordlicht", 2024, status = pending)
+        assertEquals("inzwischen da", known.copy(status = there), SeerrRequests.title(req(7, 5, mediaStatus = there), known))
+        assertEquals("wieder fort", known, SeerrRequests.title(req(7, 1, mediaStatus = pending), known.copy(status = there)))
+        assertEquals("nur 4K fehlt noch", there, SeerrRequests.title(req(7, 1, mediaStatus = pending).copy(is4k = true), known.copy(status = there)).status)
+        assertEquals("in 4K da", there, SeerrRequests.title(req(7, 5, mediaStatus = there).copy(is4k = true), known).status)
+        assertEquals("noch nicht geladen", SeerrResult("movie", 7, "", null, status = there), SeerrRequests.title(req(7, 5, mediaStatus = there), null))
+    }
 
     @Test fun blaettern() {
         val p = SeerrRequests.Paging()
@@ -261,6 +271,36 @@ class SeerrRulesTest {
         assertFalse(SeerrRequests.arrived(null, null, 0, 0))
     }
 
+    /** Der Satz unter den Knoepfen eines Titels (seerr-title.js requestNote). */
+    @Test fun hinweisUnterDenKnoepfen() {
+        val request = SeerrState.Permission.REQUEST
+        val open = SeerrState.Media.UNKNOWN
+        fun note(quota: SeerrQuota?, status: Int = open, permissions: Long? = request, lang: String = "de") = SeerrRequests.note("movie", status, null, permissions, quota, lang)
+        assertEquals("Noch 3 von 10 Anfragen in 7 Tagen.", note(SeerrQuota(10, 3, 7, false)))
+        assertEquals("Noch 1 von 2 Anfragen am Tag.", note(SeerrQuota(2, 1, 1, false)))
+        assertEquals("Dein Kontingent ist erschöpft (3 in 7 Tagen).", note(SeerrQuota(3, 0, 7, false)))
+        assertEquals("You’ve reached your request limit (3 in 7 days).", note(SeerrQuota(3, 0, 7, false), lang = "en"))
+        assertEquals("Dein Kontingent ist erschöpft.", note(SeerrQuota(null, null, null, true)))
+        assertNull("ohne Grenze gibt es nichts zu sagen", note(SeerrQuota(null, null, null, false)))
+        assertEquals("Dieser Titel ist bei Seerr gesperrt und lässt sich nicht anfragen.", note(null, status = SeerrState.Media.BLOCKLISTED))
+        assertEquals("Dein Seerr-Konto darf keine Filme anfragen.", note(null, permissions = 0))
+        assertNull("Rechte noch nicht bekannt: kein Wort darueber", note(null, permissions = null))
+        assertNull("schon da: nichts anzufragen", note(SeerrQuota(10, 3, 7, false), status = SeerrState.Media.AVAILABLE))
+    }
+
+    /** Eine verweigerte Aktion (403) ist keine abgelaufene Anmeldung (401): der Client trennt beides. */
+    @Test fun verweigerteAktion() {
+        fun de(status: Int, issue: Boolean = false) = SeerrRequests.refusal(SeerrError("HTTP $status", status), issue, "de")
+        assertEquals("Das ist mit deinem Seerr-Konto nicht möglich, oder die Anfrage hat sich inzwischen geändert.", de(403))
+        assertEquals("Das ist mit deinem Seerr-Konto nicht möglich.", de(403, issue = true))
+        assertEquals("abgelaufen: der Satz des Clients", "HTTP 401", de(401))
+        assertEquals("Diese Anfrage gibt es nicht mehr.", de(404))
+        assertEquals("Diese Meldung gibt es nicht mehr.", de(404, issue = true))
+        assertTrue(de(409).startsWith("Die Anfrage wartet nicht mehr"))
+        assertEquals("sonst der Grund, den Seerr nennt", "HTTP 500", de(500))
+        assertEquals("ohne Verbindung der gemeinsame Satz", ConnectionTrouble.NO_ANSWER.message, SeerrRequests.refusal(SeerrError("timeout", code = SeerrError.TIMEOUT), lang = "de"))
+    }
+
     @Test fun gemeldeteProbleme() {
         val i = SeerrClient.parseIssue(obj("""{"id":5,"issueType":1,"status":1,"problemSeason":2,"problemEpisode":5,"createdBy":{"id":3,"displayName":"Ben"},
             "media":{"tmdbId":1399,"mediaType":"tv"},"comments":[{"id":2,"message":"Antwort","user":{"id":1,"displayName":"Demo"}},{"id":1,"message":"Ruckelt","user":{"id":3}}]}"""))!!
@@ -277,6 +317,10 @@ class SeerrRulesTest {
         assertEquals(2000, SeerrRequests.Issues.comment("x".repeat(3000))!!.length)
         assertTrue(SeerrRequests.Issues.shows(SeerrState.Permission.VIEW_ISSUES))
         assertFalse(SeerrRequests.Issues.shows(32))
+        // Wer nur melden darf, sieht die Seite, aber von Seerr nur die eigenen Meldungen
+        assertTrue(SeerrRequests.Issues.shows(SeerrState.Permission.CREATE_ISSUES))
+        assertFalse(SeerrRequests.Issues.seesAll(SeerrState.Permission.CREATE_ISSUES))
+        assertTrue(SeerrRequests.Issues.seesAll(SeerrState.Permission.MANAGE_ISSUES))
     }
 
     private fun assertFalse(value: Boolean, message: String) = org.junit.Assert.assertFalse(message, value)

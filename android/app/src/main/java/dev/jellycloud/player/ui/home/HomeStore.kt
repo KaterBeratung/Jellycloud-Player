@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
@@ -15,7 +16,6 @@ import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrRequest
 import dev.jellycloud.player.core.SeerrResult
-import dev.jellycloud.player.core.SeerrState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -76,7 +76,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     )
 
     /** seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird, solange es verbunden ist, noch prueft oder gerade nicht antwortet (sonst null). */
-    private data class Request(val client: JellyfinClient, val prefs: AppPrefs, val profile: String?, val seerr: String?)
+    private data class Request(val client: JellyfinClient, val prefs: () -> AppPrefs, val profile: String?, val seerr: String?)
 
     var rows by mutableStateOf(emptyList<Row>())
         private set
@@ -105,13 +105,12 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     var owner: String? = null
         private set
 
-    /** Fuer welches Profil und welchen Stand des Aktualisierens zuletzt geladen wurde (kein Neuladen bei jeder Rueckkehr). */
-    var loadedKey: String? = null
     /** Das zuletzt eingearbeitete Schliessen des Players (`AppModel.playbackStoppedTick`). */
     var seenStop: Int = 0
 
     private var loaded: Loaded? = null
-    private var pending: Request? = null
+    /** Zaehlt die Laeufe: nur der juengste traegt sein Ergebnis ein. */
+    private var run = 0
 
     /**
      * Meldet nach jedem Laden den Titel fuer den Kurzbefehl "Weiterschauen" am App-Symbol (`QuickActions.resumeCandidate`, Apple 115.1) mit dem Profil,
@@ -126,30 +125,29 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
      * seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird (`SeerrHub.rememberedAddress`: auch waehrend es noch prueft oder gerade nicht
      * antwortet; null ohne Seerr oder ohne gueltige Sitzung). Mit ihr stehen die zuletzt geladenen Top 10 schon beim ersten Aufbau da (aus der Ablage,
      * ohne Anfrage; Apple 145.22). Bis 1.2.100 fehlten die Reihen nach jedem Start, bis Seerr geantwortet hatte, und schoben sich dann vor "Neu in …".
+     *
+     * prefs: am Ende des Ladens noch einmal gelesen, geordnet wird nach dem, was dann gilt. Bis 1.2.127 galten die Einstellungen vom Beginn: wer waehrend
+     * eines langsamen Ladens "Startseite anpassen" benutzte, bekam an dessen Ende die alte Anordnung zurueck.
      */
-    suspend fun load(client: JellyfinClient, prefs: AppPrefs, profile: String?, seerr: String? = null) {
-        if (isLoading) { pending = Request(client, prefs, profile, seerr); return }
+    suspend fun load(client: JellyfinClient, prefs: () -> AppPrefs, profile: String?, seerr: String? = null) {
+        // Ein neuer Lauf loest den vorigen ab. Bis 1.2.126 reihte er sich hinter ihm ein; brach der vorige gerade ab (andere Adresse des Servers), ging der
+        // eingereihte mit ihm verloren, und die Startseite lud ohne Ende
+        val mine = ++run
         isLoading = true
         loadError = null
         try {
-            var request = Request(client, prefs, profile, seerr)
-            while (true) {
-                performLoad(request)
-                request = pending ?: break
-                pending = null
-            }
+            performLoad(Request(client, prefs, profile, seerr)) { mine == run }
         } finally {
-            isLoading = false
-            pending = null
+            if (mine == run) isLoading = false
         }
     }
 
-    private suspend fun performLoad(r: Request) {
+    private suspend fun performLoad(r: Request, current: () -> Boolean) {
         val client = r.client
         try {
             val views = client.getViews()
-            // Nur Video-Bibliotheken: Filme, Serien oder gemischt (ohne Art)
-            val libs = views.filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }
+            if (!current()) return
+            val libs = HomeRows.rowLibraries(views)
             libraries = libs.map { Library(it.id, it.name ?: UiLanguage.text("Bibliothek", "Library"), it.collectionType ?: "movies") }
             val jobs = mutableListOf<Pair<String, suspend () -> List<BaseItem>>>(
                 HomeRows.CONTINUE to { client.getResume() },
@@ -164,7 +162,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             var anySucceeded = false
             coroutineScope {
                 // Die gemerkten Top 10 neben den Reihen des Servers her (eine Datei, keine Anfrage): nur, solange die Seite noch keine Rangfolge kennt
-                val kept = async { if (ranking == null && r.seerr != null) quiet { rankings.remembered(Rankings.keyFor(client, r.seerr, r.prefs.rankingWindow)) } else null }
+                val kept = async { if (ranking == null && r.seerr != null) quiet { rankings.remembered(Rankings.keyFor(client, r.seerr, r.prefs().rankingWindow)) } else null }
                 jobs.map { (id, work) ->
                     async {
                         try { Triple(id, work(), null as Exception?) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
@@ -180,19 +178,26 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                 }
                 kept.await()?.let { if (ranking == null) ranking = it }
             }
+            if (!current()) return
             val resumeRows = HomeRows.CONTINUE !in failed && HomeRows.NEXT_UP !in failed
             if (resumeRows) onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), r.profile)
-            // Keine Reihe kam an: der Grund der ersten (fehlt die Verbindung, der gemeinsame Satz, Apple 121.5)
-            if (!anySucceeded && failures.isNotEmpty()) loadError = ConnectionTrouble.pageError(failures.first(), "Start")
+            val before = loaded?.takeIf { owner == r.profile && !it.serverDown }
+            // Keine Reihe kam an: der Grund der ersten (fehlt die Verbindung, der gemeinsame Satz, Apple 121.5); eine Startseite, die schon steht, bleibt
+            if (!anySucceeded && failures.isNotEmpty()) {
+                loadError = ConnectionTrouble.pageError(failures.first(), "Start")
+                if (before != null) return
+            }
+            // Eine einzelne gescheiterte Reihe zeigt weiter, was sie zeigte; bis 1.2.127 verschwand sie bis zum naechsten Laden
+            for (id in failed) before?.results?.get(id)?.let { results[id] = it }
             loaded = Loaded(libs, results, series, !anySucceeded && failures.isNotEmpty(), resumeRows)
             owner = r.profile
-            arrange(r.prefs, r.profile)
+            arrange(r.prefs(), r.profile)
             hasLoaded = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: JellyfinError) {
             if (e.isUnauthorized) throw e
-            loadError = ConnectionTrouble.pageError(e, "Start")
+            if (current()) loadError = ConnectionTrouble.pageError(e, "Start")
         }
     }
 
@@ -210,62 +215,58 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     private var seerrRows: Map<String, List<SeerrResult>> = emptyMap()
     private var myRequests: List<Pair<SeerrRequest, SeerrResult?>> = emptyList()
     private var ranking: Rankings.Result? = null
-    var rankingLoading by mutableStateOf(false)
-        private set
-    var seerrKey: String? = null
 
     /**
      * Laedt die Seerr-Reihen; ohne Seerr fallen sie weg (kein Hinweis, keine Ersatzinhalte). Jede Reihe fuer sich: scheitert eine, bleiben die anderen.
-     * Danach ordnen sich nur die Reihen neu (keine Anfrage an den Server fuer die uebrigen). keepRanking (nur ohne `seerr`): Seerr prueft noch oder
-     * antwortet gerade nicht; die Top 10 von vorhin bleiben dann stehen (wie unter Windows), statt nach dem Start gleich wieder zu verschwinden.
+     * Danach ordnen sich nur die Reihen neu (keine Anfrage an den Server fuer die uebrigen). Eine ausgeblendete Reihe laedt nicht, eine gescheiterte zeigt
+     * weiter, was sie zeigte. keepRanking (nur ohne `seerr`): Seerr prueft noch oder antwortet gerade nicht; die Top 10 von vorhin bleiben dann stehen (wie
+     * unter Windows), statt nach dem Start gleich wieder zu verschwinden. prefs wie in `load`; was geladen wird, richtet sich nach dem Beginn.
      */
-    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, userId: Int?, prefs: AppPrefs, profile: String?, force: Boolean = false, keepRanking: Boolean = false) {
+    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, userId: Int?, prefs: () -> AppPrefs, profile: String?, force: Boolean = false, keepRanking: Boolean = false) {
         if (seerr == null) {
             seerrRows = emptyMap(); myRequests = emptyList()
             if (!keepRanking) {
                 ranking = null
                 runCatching { rankings.get(null, full = { error("") }, items = { emptyList() }) }
             }
-            arrange(prefs, profile)
+            arrange(prefs(), profile)
             return
         }
-        rankingLoading = ranking == null
-        try {
-            coroutineScope {
-                val trending = async { quiet { seerr.trending(20) } }
-                val discover = HomeRows.DISCOVER.map { (id, d) -> id to async { quiet { seerr.discover(d.path).first.take(HomeRows.DISCOVER_LIMIT) } } }
-                val requests = async {
-                    if (userId == null) null else quiet {
-                        val page = seerr.requestPage(userId, 0, HomeRows.MY_REQUESTS_LIMIT)
-                        page.requests.filter { SeerrState.isOpen(it.facts) }.map { r -> r to runCatching { seerr.media(r.mediaType, r.tmdbId) }.getOrNull() }
-                    }
+        val start = prefs()
+        val hidden = start.homeRows(profile).hidden.toSet()
+        // "Entdecken" mischt die beiden beliebten Listen (Apple 116.14): sie laden, solange eine der drei Reihen zu sehen ist
+        fun wanted(id: String) = id !in hidden || (id in POPULAR && HomeRows.DISCOVER_MIXED !in hidden)
+        coroutineScope {
+            val trending = async { if (wanted(HomeRows.TRENDING)) quiet { seerr.trending(20) } else null }
+            val discover = HomeRows.DISCOVER.filterKeys(::wanted).map { (id, d) -> id to async { quiet { seerr.discover(d.path).first.take(HomeRows.DISCOVER_LIMIT) } } }
+            val requests = async {
+                if (userId == null || !wanted(HomeRows.MY_REQUESTS)) null else quiet {
+                    // Die juengsten eigenen Anfragen mit ihrem Stand (wie Apple und Windows); bis 1.2.127 fehlten die erledigten, und die Titel kamen einer
+                    // nach dem anderen. Ein schon bekannter Titel wird nicht noch einmal geholt
+                    val known = myRequests.mapNotNull { it.second }.associateBy { it.key }
+                    seerr.requestPage(userId, 0, HomeRows.MY_REQUESTS_LIMIT).requests.map { r ->
+                        async { r to (known["${r.mediaType}-${r.tmdbId}"] ?: quiet { seerr.media(r.mediaType, r.tmdbId) }) }
+                    }.awaitAll()
                 }
-                val top = async {
-                    try {
-                        rankings.get(Rankings.keyFor(client, seerr.origin, prefs.rankingWindow), force, full = {
-                            Rankings.load(
-                                index = { kind -> client.tmdbIndex(kind.itemType) },
-                                rankingPage = { kind, w, page -> Rankings.parsePage(seerr.trendingPage(kind.mediaType, w, page), kind, page) },
-                                items = { client.itemsInOrder(it) }, window = prefs.rankingWindow,
-                            )
-                        }, items = { client.itemsInOrder(it) })
-                    } catch (e: CancellationException) { throw e } catch (e: JellyfinError) { if (e.isUnauthorized) throw e; null } catch (_: Exception) { null }
-                }
-                seerrRows = buildMap {
-                    trending.await()?.let { put(HomeRows.TRENDING, it.filter { r -> r.isMovie }) }
-                    discover.forEach { (id, d) -> d.await()?.let { put(id, it) } }
-                    // "Entdecken" aus denselben beiden Listen (Apple 116.14); fehlt eine, steht die Reihe mit der anderen, fehlen beide, gibt es keine
-                    val movies = get("seerrPopularMovies")
-                    val series = get("seerrPopularSeries")
-                    if (movies != null || series != null) put(HomeRows.DISCOVER_MIXED, HomeRows.interleaved(movies.orEmpty(), series.orEmpty()))
-                }
-                requests.await()?.let { myRequests = it }
-                ranking = top.await() ?: ranking
             }
-        } finally {
-            rankingLoading = false
+            val top = async {
+                if (HomeRows.RANKING_ROWS.none(::wanted)) null
+                else try { Rankings.of(rankings, client, seerr, start.rankingWindow, force) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
+                    if (e.isUnauthorized) throw e
+                    null
+                } catch (_: Exception) { null }
+            }
+            seerrRows = seerrRows + buildMap<String, List<SeerrResult>> {
+                trending.await()?.let { put(HomeRows.TRENDING, it.filter { r -> r.isMovie }) }
+                discover.forEach { (id, d) -> d.await()?.let { put(id, it) } }
+                // "Entdecken" aus denselben beiden Listen; fehlt eine, steht die Reihe mit der anderen, fehlen beide, gibt es keine
+                val (movies, series) = POPULAR.map { get(it) ?: seerrRows[it] }
+                if (movies != null || series != null) put(HomeRows.DISCOVER_MIXED, HomeRows.interleaved(movies.orEmpty(), series.orEmpty()))
+            }
+            requests.await()?.let { myRequests = it }
+            ranking = top.await() ?: ranking
         }
-        arrange(prefs, profile)
+        arrange(prefs(), profile)
     }
 
     private suspend fun <T> quiet(work: suspend () -> T): T? = try { work() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -273,15 +274,28 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     /** Bildet Reihen und Folien aus dem zuletzt Geladenen nach den Einstellungen (ohne Anfrage an den Server). */
     fun arrange(prefs: AppPrefs, profile: String?) {
         val l = loaded ?: return
-        val byRow = l.libraries.associateBy { HomeRows.latest(it.id) }
-        val top = ranking
-        fun topItems(id: String) = when (id) { HomeRows.TOP_MOVIES -> top?.movies.orEmpty(); HomeRows.TOP_SERIES -> top?.series.orEmpty(); else -> emptyList() }
-        fun hasContent(id: String) = l.results[id].orEmpty().isNotEmpty() || seerrRows[id].orEmpty().isNotEmpty() ||
-            (id == HomeRows.MY_REQUESTS && myRequests.isNotEmpty()) || topItems(id).isNotEmpty()
-        val all = HomeRows.defaultOrder(l.libraries.map { it.id })
         val setup = prefs.homeRows(profile)
-        val present = if (l.serverDown) emptyList() else HomeRows.arrangeRows(all, setup.order, setup.hidden)
-        rows = revised(present.filter(::hasContent).map { id ->
+        arranged = setup
+        rows = revised(rowsOf(l, setup), rows, focusedRow)
+        slides = makeSlides(l.libraries, l.results, l.series, prefs)
+        seriesTargets = seriesTargets(l.results)
+        emptyByChoice = isEmptyPage && !l.serverDown && HomeRows.hiddenRowsHaveContent(HomeRows.defaultOrder(l.libraries.map { it.id }), setup) { hasContent(l, it) }
+    }
+
+    /** Die Auswahl der Reihen, mit der die Seite zuletzt gebaut wurde. */
+    private var arranged: HomeRowSetup? = null
+
+    private fun topItems(id: String): List<BaseItem> =
+        when (id) { HomeRows.TOP_MOVIES -> ranking?.movies.orEmpty(); HomeRows.TOP_SERIES -> ranking?.series.orEmpty(); else -> emptyList() }
+
+    private fun hasContent(l: Loaded, id: String) = l.results[id].orEmpty().isNotEmpty() || seerrRows[id].orEmpty().isNotEmpty() ||
+        (id == HomeRows.MY_REQUESTS && myRequests.isNotEmpty()) || topItems(id).isNotEmpty()
+
+    /** Die Reihen aus dem Geladenen: gewaehlt, in der gewaehlten Reihenfolge und mit Inhalt. */
+    private fun rowsOf(l: Loaded, setup: HomeRowSetup): List<Row> {
+        val byRow = l.libraries.associateBy { HomeRows.latest(it.id) }
+        val present = if (l.serverDown) emptyList() else HomeRows.arrangeRows(HomeRows.defaultOrder(l.libraries.map { it.id }), setup.order, setup.hidden)
+        return present.filter { hasContent(l, it) }.map { id ->
             val lib = byRow[id]
             Row(
                 id = id,
@@ -299,23 +313,28 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                 libraryKind = lib?.let { it.collectionType ?: "movies" },
                 seerr = seerrRows[id].orEmpty(),
                 requests = if (id == HomeRows.MY_REQUESTS) myRequests else emptyList(),
-                caption = if (id in HomeRows.RANKING_ROWS) Rankings.caption(top?.window) else null,
+                caption = if (id in HomeRows.RANKING_ROWS) Rankings.caption(ranking?.window) else null,
             )
-        }, rows, focusedRow)
-        slides = makeSlides(l.libraries, l.results, l.series, prefs)
-        seriesTargets = seriesTargets(l.results)
-        emptyByChoice = isEmptyPage && !l.serverDown && HomeRows.hiddenRowsHaveContent(all, setup, ::hasContent)
+        }
     }
 
-    /** Der Player wurde geschlossen: Karten dieses Titels zeigen die neue Stelle sofort; Weiterschauen bekommt ihn vorn. */
+    /**
+     * Der Player wurde geschlossen: Karten dieses Titels zeigen die neue Stelle sofort; Weiterschauen bekommt ihn vorn. Auch das Geladene bekommt sie, die
+     * Rueckkehr auf die Seite baut die Reihen daraus neu (`arrange`): bis 1.2.127 stand dann bis zur Antwort des Servers wieder die alte Stelle da.
+     */
     fun applyLocalStop(item: BaseItem, seconds: Double) {
-        val updated = item.resuming(seconds)
+        fun stopped(row: String, items: List<BaseItem>) =
+            if (row == HomeRows.CONTINUE && items.none { it.id == item.id }) listOf(item.resuming(seconds)) + items
+            else items.changed(item.id) { it.resuming(seconds) }
+        loaded = loaded?.let { l -> l.copy(results = l.results.mapValues { (row, items) -> stopped(row, items) }) }
+        ranking = ranking?.changed(item.id) { it.resuming(seconds) }
         // Neu vorn in "Weiterschauen" ist ein anderer Inhalt der Reihe (`revised`); nur eine neue Stelle laesst die Karten stehen
-        rows = revised(rows.map { r ->
-            val items = r.items.map { if (it.id == item.id) it.resuming(seconds) else it }
-            if (r.id == HomeRows.CONTINUE && items.none { it.id == item.id }) r.copy(items = listOf(updated) + items) else r.copy(items = items)
-        }, rows, focusedRow)
+        rows = revised(rows.map { it.copy(items = stopped(it.id, it.items)) }, rows, focusedRow)
     }
+
+    private fun List<BaseItem>.changed(id: String, change: (BaseItem) -> BaseItem) = map { if (it.id == id) change(it) else it }
+
+    private fun Rankings.Result.changed(id: String, change: (BaseItem) -> BaseItem) = copy(movies = movies.changed(id, change), series = series.changed(id, change))
 
     /**
      * Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit): er wird einzeln neu gelesen und in Reihen und Banner ersetzt, ohne Neuaufbau
@@ -326,7 +345,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     suspend fun refreshItem(client: JellyfinClient, id: String) {
         val fresh = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
         val l = loaded ?: return
-        val results = l.results.mapValues { (_, list) -> list.map { if (it.id == id) fresh else it } }.toMutableMap()
+        val results = l.results.mapValues { (_, list) -> list.changed(id) { fresh } }.toMutableMap()
         val favs = results[HomeRows.FAVORITES].orEmpty()
         val favorite = fresh.userData?.isFavorite == true && (fresh.isMovie || fresh.isSeries)
         results[HomeRows.FAVORITES] = when {
@@ -336,29 +355,42 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
         }
         val leftContinue = fresh.resumeSeconds == null && results[HomeRows.CONTINUE].orEmpty().any { it.id == id }
         if (leftContinue) results[HomeRows.CONTINUE] = results[HomeRows.CONTINUE].orEmpty().filter { it.id != id }
-        loaded = l.copy(results = results, series = if (id in l.series) l.series + (id to fresh) else l.series)
+        val now = l.copy(results = results, series = if (id in l.series) l.series + (id to fresh) else l.series)
+        loaded = now
+        ranking = ranking?.changed(id) { fresh }
         // Der Kurzbefehl "Weiterschauen" zeigt nicht mehr auf einen Titel, der aus der Reihe gefallen ist
         if (leftContinue && l.resumeRowsLoaded) {
             onResume?.invoke(QuickActions.resumeCandidate(results[HomeRows.CONTINUE].orEmpty(), results[HomeRows.NEXT_UP].orEmpty()), owner)
         }
-        rows = revised(rows.map { r ->
+        // Ohne ihren letzten Eintrag geht die Reihe mit (bis 1.2.127 blieb ihre Ueberschrift allein stehen)
+        val shown = rows.map { r ->
             r.copy(items = when (r.id) {
                 HomeRows.FAVORITES -> results[HomeRows.FAVORITES].orEmpty()
-                HomeRows.CONTINUE -> r.items.filter { it.id != id || fresh.resumeSeconds != null }.map { if (it.id == id) fresh else it }
-                else -> r.items.map { if (it.id == id) fresh else it }
+                HomeRows.CONTINUE -> r.items.filter { it.id != id || fresh.resumeSeconds != null }.changed(id) { fresh }
+                else -> r.items.changed(id) { fresh }
             })
-        }, rows, focusedRow)
+        }.filter { it.entryIds.isNotEmpty() }
+        rows = revised(withFavorites(shown, now), rows, focusedRow)
         slides = slides.map { if (it.item.id == id) it.copy(item = fresh) else it }
         seriesTargets = seriesTargets(results)
     }
 
-    /** Nach dem Profilwechsel nichts vom alten Profil zeigen. */
-    fun clear() {
-        rows = emptyList(); slides = emptyList(); seriesTargets = emptyMap(); libraries = emptyList(); loaded = null; hasLoaded = false; loadError = null; owner = null
-        seerrRows = emptyMap(); myRequests = emptyList(); ranking = null; seerrKey = null
+    /** Der erste Favorit: seine Reihe gab es noch nicht, sie kommt an ihren Platz (bis 1.2.127 erst mit dem naechsten Laden). */
+    private fun withFavorites(shown: List<Row>, l: Loaded): List<Row> {
+        val setup = arranged ?: return shown
+        if (shown.any { it.id == HomeRows.FAVORITES }) return shown
+        val all = rowsOf(l, setup)
+        val at = all.indexOfFirst { it.id == HomeRows.FAVORITES }
+        if (at < 0) return shown
+        val before = all.take(at).map { it.id }
+        val place = shown.indexOfLast { it.id in before } + 1
+        return shown.take(place) + all[at] + shown.drop(place)
     }
 
     companion object {
+        /** Die beiden Listen hinter der Reihe "Entdecken": beliebte Filme und Serien. */
+        private val POPULAR = listOf("seerrPopularMovies", "seerrPopularSeries")
+
         /**
          * Fuehrt den Stand des Inhalts jeder Reihe fort (Apple Build 115.5): gleiche Eintraege in gleicher Reihenfolge behalten den Stand der vorigen Reihe
          * mit derselben Kennung, alles andere bekommt den naechsten. Bis dahin trugen die Karten allein die Kennung ihres Titels: kam beim Neuladen eine

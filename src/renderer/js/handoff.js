@@ -206,7 +206,7 @@ export function handoffOffer(page) {
     // Abfragen ruht
     const visible = !!first && !destroyed && active && (running || takingOver) && !playing() && !document.documentElement.classList.contains('covered');
     page.classList.toggle('has-handoff', visible);
-    // Fuer die Hinweis-Kapsel an derselben Stelle (notice-capsule.js): solange das Angebot steht, weicht "Verbunden über …"
+    // Fuer die Hinweis-Kapsel an derselben Stelle (notice-capsule.js): solange das Angebot steht, weicht "Verbunden über …"; andere Hinweise stehen darueber
     document.documentElement.toggleAttribute('data-handoff', visible);
     if (!visible) {
       setOpen(false);
@@ -258,6 +258,8 @@ export function handoffOffer(page) {
       if (!el.isConnected) $('#app')?.append(scrim, el);
       requestAnimationFrame(() => shown && el.classList.add('in'));
     }
+    // Hinweise (capsule.js) stehen darueber: wie hoch die Kapsel ist, aufgeklappt samt der Karte, die gerade erst waechst
+    document.documentElement.style.setProperty('--handoff-h', `${bar.offsetHeight + (open ? card.firstElementChild.offsetHeight : 0)}px`);
   }
   function setOpen(next) {
     next = !!next && !takingOver;

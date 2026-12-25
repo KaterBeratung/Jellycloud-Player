@@ -2,7 +2,7 @@
 import { h } from '../dom.js';
 import { t } from '../i18n.js';
 import { state, activeServer } from '../state.js';
-import { backLink, confirmDialog, middleText, toast } from '../ui.js';
+import { backLink, confirmDialog, middleText, runBusy, toast } from '../ui.js';
 import { invalidate } from '../router.js';
 import { addProfile, profilesFull, signOut, switchProfile } from '../profiles.js';
 import { moveLibraryMemory } from '../library-memory.js';
@@ -13,6 +13,9 @@ const displayName = (s) => s?.label || s?.userName || '';
 
 /** Adresse ohne Schema und schliessenden Schraegstrich ("192.168.1.10:8096"), wie die Apple-App bei "Verbunden über" (StoredAccount.address). */
 const bareAddress = (url) => String(url ?? '').replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+
+/** So zeigt eine Zeile, dass ihre Aktion noch laeuft (show fuer runBusy): mit einem Kreisel an ihrem Ende. */
+const spins = (row) => (on) => (on ? row.append(h('span', { class: 'spinner', 'aria-hidden': 'true' })) : row.querySelector(':scope > .spinner')?.remove());
 
 function connectionText() {
   const c = state.connection;
@@ -57,6 +60,7 @@ export function accountPanel(page, editing = null) {
     activeSub = next;
   };
   document.addEventListener('address-changed', onAddress, { signal: page.signal });
+  const signOutRow = linkRow({ ico: 'logout', label: t('set.signOut'), danger: true, onclick: () => signOut(signOutRow, spins(signOutRow)) });
   return h(
     'div',
     { class: 'settings-stack' },
@@ -67,8 +71,8 @@ export function accountPanel(page, editing = null) {
       infoRow(t('acct.address'), addressValue), // mit zweiter Adresse die gerade benutzte (wie die Apple-App)
       infoRow(t('acct.connection'), conn)
     ),
-    groupWithFoot(t('acct.profiles'), foot(t(profilesFull() ? 'acct.profilesFootFull' : 'acct.profilesFoot', { n: state.maxProfiles })), rows, linkRow({ ico: 'plus', label: t('acct.add'), onclick: addProfile })),
-    groupWithFoot(null, foot(t('acct.signOutFoot')), linkRow({ ico: 'logout', label: t('set.signOut'), danger: true, onclick: signOut }))
+    groupWithFoot(t('acct.profiles'), foot(t(profilesFull() ? 'acct.profilesFootFull' : 'acct.profilesFoot')), rows, linkRow({ ico: 'plus', label: t('acct.add'), onclick: addProfile })),
+    groupWithFoot(null, foot(t('acct.signOutFoot')), signOutRow)
   );
 }
 
@@ -122,7 +126,7 @@ function profileEditor(page, startId) {
   const profileError = (e, second) => {
     const key = second
       ? { SAME_ADDRESS: 'profile.sameAddress', PRIMARY_DOWN: 'profile.primaryDown', OTHER_SERVER: 'profile.alternateOther', PROFILE_UNKNOWN: 'profile.unknownThere', NO_PROFILE: 'profile.missing' }[e.code]
-      : { OTHER_SERVER: 'profile.otherServer', PROFILE_EXISTS: 'profile.exists', NO_PROFILE: 'profile.missing' }[e.code];
+      : { PRIMARY_DOWN: 'profile.previousDown', OTHER_SERVER: 'profile.otherServer', PROFILE_EXISTS: 'profile.exists', NO_PROFILE: 'profile.missing' }[e.code];
     return key ? t(key) : e.message;
   };
   async function save() {
@@ -132,6 +136,7 @@ function profileEditor(page, startId) {
     err.textContent = '';
     paint();
     const wasActive = id === state.activeServerId;
+    const oldId = id;
     const oldUrl = current()?.url;
     let second = false; // der Fehler gehoert zur externen Adresse
     try {
@@ -146,7 +151,10 @@ function profileEditor(page, startId) {
       name.value = s?.label || '';
       addr.value = s?.url ?? '';
       title.textContent = displayName(s);
-      if (wasActive && s && s.url !== oldUrl) invalidate(); // Seiten im Speicher kennen noch die alte Adresse (Bilder)
+      if (wasActive && s && s.url !== oldUrl) {
+        invalidate(); // Seiten im Speicher kennen noch die alte Adresse (Bilder)
+        document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: oldId, to: id } })); // die Oberflaeche kennt es unter seiner alten Kennung (app.js)
+      }
       // Danach die externe Adresse, wenn sie sich geaendert hat (eigene Pruefung: derselbe Server, das Profil ist dort angemeldet)
       if (s && alt.value.trim() !== (s.alternateUrl || '')) {
         second = true;
@@ -185,13 +193,16 @@ function profileEditor(page, startId) {
       const active = isActive();
       const ok = await confirmDialog({ title: t('profile.removeTitle'), text: active ? t('profile.removeActive') : t('profile.removeOther', { name: displayName(current()) }), confirmLabel: t('profile.removeConfirm'), danger: true });
       if (!ok) return;
-      try {
+      const remove = async () => {
         const next = await window.jc.removeProfile(id);
         page.setAddress('/settings/account');
         if (active) return document.dispatchEvent(new CustomEvent('relogin')); // abgemeldet: das naechste Profil oder die Anmeldung
         Object.assign(state, { servers: next.servers, activeServerId: next.activeServerId });
         toast(t('profile.removed'));
         page.show(accountPanel(page));
+      };
+      try {
+        await runBusy(removeRow, remove, spins(removeRow)); // antwortet sein Server nicht, dauert es einige Sekunden
       } catch (e) {
         toast(e.message, { type: 'error' });
       }

@@ -14,6 +14,9 @@ const sec = (ticks) => {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 };
 
+/** Fehlende Folge (der Server nennt sie, wenn das Konto fehlende Folgen anzeigt): es gibt keine Datei, der Player kann sie nicht spielen und bietet sie nicht an. */
+const isMissing = (e) => e?.LocationType === 'Virtual';
+
 /**
  * @param {object[]} eps Folgen laut Server (Items von /Shows/<Id>/Episodes mit UserData)
  * @param {{spoilerProtection?: boolean}} [o] Spoiler-Schutz: Bild ungesehener Folgen verwischen (`spoiler`), wie auf der Detailseite
@@ -23,7 +26,7 @@ function buildEpisodeList(eps, { spoilerProtection = false } = {}) {
   const out = [];
   for (const e of Array.isArray(eps) ? eps : []) {
     if (out.length >= MAX_EPISODES) break;
-    if (!e || typeof e.Id !== 'string' || !e.Id) continue;
+    if (!e || typeof e.Id !== 'string' || !e.Id || isMissing(e)) continue;
     const u = e.UserData ?? {};
     const played = !!u.Played;
     const posSec = sec(u.PlaybackPositionTicks);
@@ -43,11 +46,11 @@ function buildEpisodeList(eps, { spoilerProtection = false } = {}) {
   return out;
 }
 
-/** Die Folge nach `id` in der Liste (die naechste der Serie, auch ueber die Staffelgrenze) oder null. */
+/** Die Folge nach `id` in der Liste (die naechste der Serie, die nicht fehlt, auch ueber die Staffelgrenze) oder null. */
 function nextEpisode(eps, id) {
   const list = Array.isArray(eps) ? eps : [];
   const i = list.findIndex((e) => e?.Id === id);
-  return i >= 0 ? list[i + 1] ?? null : null;
+  return i >= 0 ? list.slice(i + 1).find((e) => !isMissing(e)) ?? null : null;
 }
 
 module.exports = { buildEpisodeList, nextEpisode, MAX_EPISODES };

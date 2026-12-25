@@ -47,7 +47,7 @@ class LiveRefreshTest {
             movie().copy(name = "Aurora Protocol (Director's Cut)"),
             movie().copy(productionYear = 2025),
             movie().copy(officialRating = "FSK 16"),
-            movie().copy(mediaStreams = listOf(MediaStream(type = "Video", height = 2160, width = 3840))),
+            movie().copy(width = 3840, height = 2160),
         )
         changed.forEachIndexed { i, item -> assertNotEquals("Aenderung $i", base, item.face) }
         assertEquals(base, movie().copy(overview = "Neuer Text", userData = UserData(played = true)).face)

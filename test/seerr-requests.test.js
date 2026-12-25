@@ -270,10 +270,26 @@ test('Fall 3: normaler Benutzer: Seerr liefert nur die eigenen; Genehmigen lehnt
   const all = await b.seerrRequests({ scope: 'manage' });
   assert.deepEqual(all.requests.map((r) => r.requesterId), [1, 1], 'ohne das Recht, alle zu sehen, nur die eigenen');
   await assert.rejects(() => b.seerrRequestAction({ id: 3, action: 'approve' }), (e) => e.code === 'SEERR_DENIED' && e.status === 403);
-  await assert.rejects(() => b.seerrRequestAction({ id: 3, action: 'withdraw' }), (e) => e.code === 'SEERR_DENIED' && e.status === 401, 'fremde zurueckziehen: Seerr antwortet 401, das ist keine abgelaufene Anmeldung');
+  await assert.rejects(() => b.seerrRequestAction({ id: 3, action: 'withdraw' }), (e) => e.code === 'SEERR_DENIED' && e.status === 403, 'fremde zurueckziehen: Seerr antwortet 401, das ist keine abgelaufene Anmeldung');
   assert.equal((await b.checkConnection()).seerr.state, 'connected', 'die Sitzung gilt weiter');
   assert.equal(await b.seerrRequestAction({ id: 2, action: 'withdraw' }), true);
   assert.deepEqual(ids(await b.seerrRequests({ scope: 'mine' })), [1]);
+});
+
+test('Sitzung bei Seerr abgelaufen: jede Aktion meldet SEERR_AUTH, nicht das fehlende Recht (Seerr antwortet fuer beides mit 403)', async () => {
+  const b = await signedIn(16 | 32);
+  await seed('count=1&open=1&by=1');
+  SEERR.expired = true;
+  for (const action of [
+    () => b.seerrRequestAction({ id: 1, action: 'approve' }),
+    () => b.seerrRequestUpdate({ id: 1, body: { mediaType: 'movie' } }),
+    () => b.seerrMarkAvailable({ id: 1, seerrMediaId: 1 }),
+    () => b.seerrIssueComment({ id: 1, message: 'x' }),
+    () => b.seerrRequest({ mediaType: 'movie', mediaId: 603 })
+  ]) {
+    await assert.rejects(action, (e) => e.code === 'SEERR_AUTH' && e.status === 0 && /abgelaufen/.test(e.message), String(action));
+  }
+  assert.equal((await b.checkConnection()).seerr.state, 'unauthorized');
 });
 
 test('Build 94/95 am Testserver: Staffeln aendern, Ziel aendern, als verfuegbar markieren; nicht mehr ausstehend ergibt SEERR_CHANGED', async () => {

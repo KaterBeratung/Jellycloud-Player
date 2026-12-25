@@ -11,9 +11,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,7 +93,9 @@ import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.design.softEdges
 import dev.jellycloud.player.ui.seerr.SeerrOpening
+import dev.jellycloud.player.ui.settings.largeText
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import kotlinx.coroutines.CancellationException
 
@@ -100,10 +107,11 @@ import kotlinx.coroutines.CancellationException
  *   Feder auf: je Titel eine Karte (hoechstens [Notifications.ARRIVALS_SHOWN]) mit eigenem X, darunter "Weniger anzeigen" und "Alle schließen". Das X
  *   des zugeklappten Stapels schliesst alle. Die Bewegung laesst sich mittendrin umkehren (jede Groesse folgt ihrem Ziel mit derselben Feder).
  * Angetippt oder geschlossen gilt fuer den Titel endgueltig; die Eintraege unter Mitteilungen bleiben, wie sie sind. Nicht waehrend der Startanimation
- * und des Players (Apple `AvailableHint.shows`), nicht auf dem Fernseher (die Startseite zeigt ihn dort nicht).
+ * und des Players (Apple `AvailableHint.shows`), nicht auf dem Fernseher (die Startseite zeigt ihn dort nicht). `onOpen`: so hoch ist der aufgeklappte
+ * Stapel (Pixel, 0 zugeklappt), und ob er den ganzen Platz fuellt und rollt.
  */
 @Composable
-internal fun AvailableHint(modifier: Modifier = Modifier) {
+internal fun AvailableHint(modifier: Modifier = Modifier, onOpen: (height: Float, fills: Boolean) -> Unit) {
     val model = LocalAppModel.current
     val notices by model.notifications.state.collectAsState()
     val account by model.account.collectAsState()
@@ -116,15 +124,16 @@ internal fun AvailableHint(modifier: Modifier = Modifier) {
     var last by remember { mutableStateOf<List<AppNotification>>(emptyList()) }
     if (all.isNotEmpty()) last = all
     AnimatedVisibility(shows, modifier, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
-        HintStackView(last, reduced, interactive = shows)
+        BoxWithConstraints { HintStackView(last, reduced, interactive = shows, room = constraints.maxHeight, onOpen = onOpen) }
     }
 }
 
 /** Die Feder des Aufklappens (Apple: response 0,45 s, Daempfung 0,86): zuegig, ohne Nachschwingen. */
 private val UNFOLD = spring<Float>(dampingRatio = 0.86f, stiffness = 195f)
 
+/** `room`: Platz bis zur Reiterleiste bzw. zur Kapsel darueber (Pixel). */
 @Composable
-private fun HintStackView(all: List<AppNotification>, reduced: Boolean, interactive: Boolean) {
+private fun HintStackView(all: List<AppNotification>, reduced: Boolean, interactive: Boolean, room: Int, onOpen: (Float, Boolean) -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val density = LocalDensity.current
@@ -151,6 +160,10 @@ private fun HintStackView(all: List<AppNotification>, reduced: Boolean, interact
         if (reduced && fade.value == 1f) { fade.snapTo(0f); fade.animateTo(1f, tween(200)) }
     }
     val height = follow(target?.height ?: 0f, spec, measured)
+    // Gleich mit dem Ziel gemeldet: was darunter weicht, tut es, waehrend die Karten auseinanderfahren
+    val openHeight = if (open && interactive) target?.height ?: 0f else 0f
+    LaunchedEffect(openHeight, room) { onOpen(openHeight, openHeight > room) }
+    DisposableEffect(Unit) { onDispose { onOpen(0f, false) } }
 
     fun openTitle(n: AppNotification) {
         model.notifications.arrivedHandled(n.id)
@@ -158,10 +171,17 @@ private fun HintStackView(all: List<AppNotification>, reduced: Boolean, interact
         opening.open(Notifications.knownTitle(n), model, nav)
     }
 
+    // Passt der aufgeklappte Stapel nicht (Handy quer, kleines Handy, grosse Schrift), rollt er: "Weniger anzeigen" und "Alle schließen" lagen sonst
+    // hinter der Reiterleiste oder unter dem Bildschirm und waren nicht zu erreichen. Oben und unten laeuft er aus, solange dort noch etwas herausgerollt ist
+    val scroll = rememberScrollState()
+    val tall = height > room
+    // Jedes Aufklappen beginnt oben (zugeklappt rollt nichts, die Stelle von vorhin bliebe gemerkt)
+    LaunchedEffect(open) { if (open) scroll.scrollTo(0) }
     // Karten und Knoepfe messen in ihrer vollen Hoehe (daraus entsteht das Ziel); nach aussen zaehlt die Hoehe, der der Stapel gerade folgt. Mit
     // `height(...)` maessen sie in der anfangs leeren Hoehe 0 und kaemen nie zu ihrer Groesse
     Box(
         Modifier.fillMaxWidth()
+            .then(if (tall) Modifier.softEdges(24.dp, below = { scroll.maxValue - scroll.value }) { scroll.value }.verticalScroll(scroll) else Modifier)
             .layout { measurable, constraints ->
                 val p = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
                 layout(p.width, height.roundToInt().coerceAtLeast(0)) { p.place(0, 0) }
@@ -171,11 +191,12 @@ private fun HintStackView(all: List<AppNotification>, reduced: Boolean, interact
         if (several) {
             val y = follow(target?.buttonY ?: 0f, spec, measured)
             val shown = follow(if (open) 1f else 0f, spec, measured)
-            Row(
+            // Passen beide nicht nebeneinander (schmales Handy, grosse Schrift), stehen sie untereinander: der zweite wurde sonst zu "Alle schließ…"
+            FlowRow(
                 Modifier.align(Alignment.TopCenter).zIndex(0f).onSizeChanged { buttonHeight = it.height }
                     .graphicsLayer { translationY = y; alpha = shown.coerceIn(0f, 1f) }
                     .then(if (open) Modifier else Modifier.clearAndSetSemantics { }),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StackButton(JcIcons.ChevronUp, stringResource(R.string.avail_less), open && interactive, "availableHintCollapse") { expanded = false }
                 StackButton(JcIcons.Close, stringResource(R.string.avail_close_all), open && interactive, "availableHintCloseAll") {
@@ -278,7 +299,8 @@ private fun HintCard(
                 Text(title, style = JcType.headline, color = theme.text)
                 Text(message, style = JcType.subheadline, color = theme.text.copy(alpha = 0.8f))
             }
-            AvailableArtwork(note)
+            // Grosse Schrift braucht auf dem Handy die ganze Breite: neben dem Bild brach "verfügbar" mitten im Wort um
+            if (!largeText() || LocalLayout.current.width >= 600.dp) AvailableArtwork(note)
         }
         val close = remember { MutableInteractionSource() }
         Box(
@@ -304,11 +326,12 @@ private fun StackButton(icon: ImageVector, label: String, enabled: Boolean, tag:
     Row(
         Modifier.heightIn(min = 48.dp).pressFeedback(press, 0.96f).background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape, elevation = 8.dp)
             .clip(shape).clickable(press, null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp).testTag(tag),
+            .padding(horizontal = 12.dp).testTag(tag),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(icon, null, tint = theme.text, modifier = Modifier.size(16.dp))
-        Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1)
+        Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

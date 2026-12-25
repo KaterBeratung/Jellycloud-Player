@@ -3,12 +3,10 @@ package dev.jellycloud.player.ui.shell
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.LocalStartAnimation
@@ -39,7 +38,7 @@ import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.QuickActions
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import dev.jellycloud.player.design.LocalGlowCanvas
+import dev.jellycloud.player.design.LocalPageHeight
 import dev.jellycloud.player.design.LocalRetryCapsule
 import dev.jellycloud.player.design.LocalRetryFeedback
 import dev.jellycloud.player.design.LocalRetryStillThere
@@ -57,24 +56,24 @@ import dev.jellycloud.player.design.rememberBackdrop
 import dev.jellycloud.player.ui.home.HandoffPolling
 import dev.jellycloud.player.ui.home.TvHandoffOffer
 import dev.jellycloud.player.ui.seerr.SeerrOpening
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.MapSerializer
 
 // Die Hauptansicht nach der Anmeldung (Vorlage: MainTabView.swift): fuenf Reiter mit je eigenem Seitenstapel, Reiterleiste unten, auf Tablets
 // genauso (wie die Apple-App auf dem iPad: das Layout des iPhones mit der schwebenden Leiste unten; die Seiten reichen bis an den Rand). Fernseher:
 // die Leiste steht oben (`TvTopBar`, wie Apple TV), bedient mit der Fernbedienung.
 // Zurueck auf der ersten Seite eines Reiters fuehrt zum Start (Android: von dort beendet Zurueck die App).
 
-@Serializable
-private data class SavedNav(val tab: MainTab, val stacks: Map<MainTab, List<Page>>)
-
-private val NavigatorSaver = Saver<Navigator, String>(
-    save = { JellyJson.encodeToString(SavedNav.serializer(), SavedNav(it.tab, it.snapshot())) },
-    restore = { text ->
-        runCatching { JellyJson.decodeFromString(SavedNav.serializer(), text) }.getOrNull()?.let { Navigator(it.stacks, it.tab) } ?: Navigator()
-    },
-)
+/** Die Stapel fuer ein Profil: die vorhandenen (`ShellModel`), nach einem Beenden durch das System die gesicherten, sonst neue. */
+@Composable
+private fun rememberNavigator(epoch: Int): Navigator {
+    val shell = viewModel<ShellModel>()
+    val saver = remember(shell, epoch) {
+        Saver<Navigator, String>(
+            save = { JellyJson.encodeToString(SavedNav.serializer(), it.snapshot()) },
+            restore = { text -> shell.navigator(epoch, runCatching { JellyJson.decodeFromString(SavedNav.serializer(), text) }.getOrNull()) },
+        )
+    }
+    return rememberSaveable(epoch, saver = saver) { shell.navigator(epoch) }
+}
 
 /** Richtungstasten der Fernbedienung (und der Tastatur). */
 private val DIRECTION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
@@ -86,7 +85,7 @@ private val DIRECTION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.Direc
 fun MainShell(page: @Composable (Entry) -> Unit) {
     val model = LocalAppModel.current
     val epoch by model.accountEpoch.collectAsState()
-    val nav = rememberSaveable(epoch, saver = NavigatorSaver) { Navigator() }
+    val nav = rememberNavigator(epoch)
     val tv = LocalLayout.current.isTV
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val frame = TabBarFrame.of(navBottom)
@@ -140,11 +139,11 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
         LocalRetryFeedback provides retryLine, LocalRetryCapsule provides retryCapsule, LocalRetryStillThere provides stillThere,
         LocalStandingCapsules provides standing,
     ) {
-        // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen die Flaechen hinter Leisten fuer die Reichweite des Scheins (`GlowVeil`)
+        // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen Banner und Bildkoepfe, und die Flaechen hinter Leisten fuer die Reichweite des Scheins
         BoxWithConstraints(Modifier.fillMaxSize().then(if (retryLine != null) Modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyDown && e.key in DIRECTION_KEYS) retryLine.userMoved()
             false
-        } else Modifier)) { CompositionLocalProvider(LocalGlowCanvas provides maxHeight) {
+        } else Modifier)) { CompositionLocalProvider(LocalPageHeight provides maxHeight) {
             // Die Seiten werden fuer das Glas der Leiste festgehalten (ab Android 12 weichgezeichnet darin, `Backdrop`)
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
                 StackHost(nav, pageFocus) { entry -> page(entry) }
@@ -159,7 +158,6 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter),
                     leading = { TvHandoffOffer(scope, bar.first) })
             } else {
-                TopVeil(nav.top, Modifier.align(Alignment.TopCenter))
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter))
                 // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
                 // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen; "Filter zurücksetzen"

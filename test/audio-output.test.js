@@ -75,7 +75,6 @@ test('mpv-Argumente folgen der Entscheidung (und ohne Entscheidung den Einstellu
   assert.ok(!blocked.some((x) => x.startsWith('--audio-spdif')), 'Entscheidung hat Vorrang vor der Einstellung');
   const legacy = buildMpvArgs({ ...base, player: player({ audioPassthrough: true }) });
   assert.ok(legacy.some((x) => x.startsWith('--audio-spdif')));
-  assert.ok(stereo.some((x) => x.startsWith('--stream-lavf-o=reconnect=1')), 'kurze Netzabbrueche werden ueberbrueckt');
 });
 
 test('Spurauswahl: bei Stereo-Ausgabe die Stereo-Spur derselben Sprache statt Surround', () => {

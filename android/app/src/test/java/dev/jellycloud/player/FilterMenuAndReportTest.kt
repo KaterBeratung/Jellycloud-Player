@@ -3,25 +3,29 @@ package dev.jellycloud.player
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,7 +48,7 @@ import java.time.Duration
  * Menues und Melden nach Apple 121.10 und 119.10 (Plan-Apple-B132 S3) gegen den Testserver:
  * - Sortieren: "Jahr" statt "Erscheinungsjahr", der Haken an der gewaehlten mit ihrer Richtung, dieselbe noch einmal kehrt die Richtung um.
  * - "Problem melden": ein Fehler steht oben im Blatt, ueber der Wahl der Art (unten verdeckte ihn die Tastatur); gesendet schliesst das Blatt und
- *   der Hinweis sagt "Gemeldet. Danke!".
+ *   der Hinweis sagt "Gemeldet. Danke!". Was unterwegs ist, kommt auch nach dem Zurueckgehen an; der Entwurf uebersteht das Drehen.
  * Bilder mediathek-sortieren-symbole.png, melden-fehler-oben.png.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -67,6 +71,7 @@ class FilterMenuAndReportTest {
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
         debug("/__debug/reset?seerr=1")
     }
+    @After fun aufraeumen() { if (mock.isNotEmpty()) { debug("/__debug/reset?seerr=1"); debug("/__debug/fault?clear=1") } }
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private val main get() = shadowOf(Looper.getMainLooper())
@@ -103,7 +108,7 @@ class FilterMenuAndReportTest {
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         if (seerr) {
-            runBlocking { model().seerr.connect(mock, "demo", "demo") }
+            onMain { model().seerr.connect(mock, "demo", "demo") }
             until("Seerr verbunden") { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         }
     }
@@ -137,13 +142,19 @@ class FilterMenuAndReportTest {
         pick("Name")
     }
 
-    @Test fun meldenFehlerObenUndDanke() {
+    private val send = hasText("Melden") and hasClickAction()
+    /** Zu ist das Blatt erst ohne seine Ueberschrift: der Knopf "Melden" verliert seine Schrift schon waehrend des Sendens (Ladekreis). */
+    private fun sheetOpen() = screen.onAllNodes(hasText("Problem melden") and isHeading()).fetchSemanticsNodes().isNotEmpty()
+    private fun issues() = org.json.JSONObject(state()).getJSONObject("seerr").getJSONArray("issues")
+
+    /** Angemeldet mit Seerr, auf der Detailseite von "Paper Moons" (bei Seerr bekannt) das Blatt "Problem melden". */
+    private fun openReport() {
         debug("/__debug/permissions?set=${1072 + 4194304}") // Recht "Probleme melden" dazu
         signIn(seerr = true)
         until("Seerr-Benutzer") { model().seerr.user.value != null }
         screen.onNode(hasContentDescription("Filme")).performClick()
         until("Mediathek") { seen(" Titel") }
-        // "Paper Moons" (bei Seerr bekannt) liegt weiter unten im Raster
+        // "Paper Moons" liegt weiter unten im Raster
         val paperMoons = hasText("Paper Moons") and hasClickAction()
         screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(paperMoons)
         settle(400)
@@ -153,9 +164,12 @@ class FilterMenuAndReportTest {
         screen.onNode(hasContentDescription("Mehr") and hasClickAction()).performClick()
         until("Menue") { menu().contains("Problem melden") }
         screen.onNode(inMenu and hasClickAction() and hasText("Problem melden")).performClick()
-        val send = hasText("Melden") and hasClickAction()
         until("Blatt Problem melden") { screen.onAllNodes(send).fetchSemanticsNodes().isNotEmpty() }
         settle()
+    }
+
+    @Test fun meldenFehlerObenUndDanke() {
+        openReport()
 
         // Seerr antwortet nicht: der Fehler steht oben im Blatt, ueber der Wahl der Art
         debug("/__debug/mode?set=down")
@@ -174,10 +188,56 @@ class FilterMenuAndReportTest {
         // Wieder erreichbar: gesendet schliesst das Blatt, der Hinweis dankt
         debug("/__debug/mode?set=ok")
         screen.onNode(send).performClick()
-        // Zu ist das Blatt erst ohne seine Ueberschrift: der Knopf "Melden" verliert seine Schrift schon waehrend des Sendens (Ladekreis)
-        until("Blatt zu") { screen.onAllNodes(hasText("Problem melden") and isHeading()).fetchSemanticsNodes().isEmpty() }
-        val issues = org.json.JSONObject(state()).getJSONObject("seerr").getJSONArray("issues")
-        assertEquals("eine Meldung bei Seerr: $issues", 1, issues.length())
+        until("Blatt zu") { !sheetOpen() }
+        assertEquals("eine Meldung bei Seerr: ${issues()}", 1, issues().length())
         until("Hinweis") { ShadowToast.getTextOfLatestToast() == "Gemeldet. Danke!" }
+    }
+
+    /** "Melden" gedrueckt, und waehrend die Meldung unterwegs ist, das Blatt zu und zurueck in die Mediathek. */
+    private fun sendAndLeave() {
+        openReport()
+        debug("/__debug/delay?writes=hold")
+        screen.onNode(send).performClick()
+        until("Meldung unterwegs") { "held POST /api/v1/issue" in state() }
+        screen.onNode(hasText("Abbrechen") and hasClickAction()).performClick()
+        until("Blatt zu") { !sheetOpen() }
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        until("Detailseite zu") { screen.onAllNodes(hasContentDescription("Mehr") and hasClickAction()).fetchSemanticsNodes().isEmpty() }
+        settle()
+    }
+
+    /** Die Meldung geht hinaus, auch wenn man gleich zurueckgeht (bis 1.2.127 brach sie mit der Seite ab); der Hinweis dankt trotzdem. */
+    @Test fun meldungGehtNachDemZurueckHinaus() {
+        sendAndLeave()
+        debug("/__debug/delay?writes=0")
+        until("Hinweis") { ShadowToast.getTextOfLatestToast() == "Gemeldet. Danke!" }
+        assertEquals("eine Meldung bei Seerr: ${issues()}", 1, issues().length())
+    }
+
+    /** Scheitert sie erst, wenn das Blatt schon zu ist, sagt es ein Hinweis: die Zeile im Blatt saehe niemand mehr. */
+    @Test fun gescheiterteMeldungSagtEsNachDemZurueck() {
+        sendAndLeave()
+        debug("/__debug/mode?set=down")
+        debug("/__debug/delay?writes=0")
+        until("Hinweis") { ShadowToast.getTextOfLatestToast() == "Melden fehlgeschlagen. Server antwortet nicht." }
+        assertEquals("keine Meldung bei Seerr: ${issues()}", 0, issues().length())
+    }
+
+    /** Das Geraet dreht sich, waehrend man schreibt (die Aktivitaet beginnt neu): Blatt, Art und Text stehen noch da und gehen so hinaus. */
+    @Test fun entwurfUeberstehtDasDrehen() {
+        openReport()
+        val inSheet = hasAnyAncestor(isDialog())
+        screen.onNode(inSheet and hasClickAction() and hasText("Ton")).performClick()
+        screen.onNode(inSheet and hasSetTextAction()).performTextInput("Ab Minute 12 stumm")
+        settle(400)
+        screen.activityRule.scenario.recreate()
+        until("Blatt nach dem Drehen") { sheetOpen() }
+        settle()
+        assertTrue("der Text steht noch da", seen("Ab Minute 12 stumm"))
+        screen.onNode(inSheet and hasClickAction() and hasText("Ton")).assertIsSelected()
+        screen.onNode(send).performClick()
+        until("Blatt zu") { !sheetOpen() }
+        val sent = issues().getJSONObject(0)
+        assertEquals("Ton (2) mit dem Text: $sent", 2 to "Ab Minute 12 stumm", sent.getInt("issueType") to sent.getString("message"))
     }
 }

@@ -1,4 +1,4 @@
-// Problem an Seerr melden (Detailseite > Warnschild bei den Knoepfen): Art (Video, Audio, Untertitel, Sonstiges), Kommentar freiwillig, Staffel und Folge bei Serien,
+// Problem an Seerr melden (Detailseite > Warnschild bei den Knoepfen): Art (Video, Ton, Untertitel, Sonstiges), Kommentar freiwillig, Staffel und Folge bei Serien,
 // Fehler im Fenster (JC_DEV=1). Nutzt den Mock-Server mit Mock-Seerr (eigener Port 8897).
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-issue.js
 const path = require('node:path');
@@ -96,7 +96,7 @@ module.exports = async (ctx) => {
   check('Mit Seerr: kein zweiter Weg (kein Warnschild mehr in der Leiste)', !(await ctx.run(`!!document.querySelector('[data-action="issue"]')`)));
   await openIssue();
   check('Das Fenster oeffnet sich mit dem Titel des Films', (await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000)) && (await ctx.run(`/Problem melden: Paper Moons/.test(document.querySelector('.mdl-title').textContent)`)), await ctx.run(`document.querySelector('.mdl-title')?.textContent`));
-  check('...vier Arten: Video, Audio, Untertitel, Sonstiges', JSON.stringify(await ctx.run(`[...document.querySelectorAll('.issue-type')].map((b) => b.textContent.trim())`)) === JSON.stringify(['Video', 'Audio', 'Untertitel', 'Sonstiges']));
+  check('...vier Arten: Video, Ton, Untertitel, Sonstiges', JSON.stringify(await ctx.run(`[...document.querySelectorAll('.issue-type')].map((b) => b.textContent.trim())`)) === JSON.stringify(['Video', 'Ton', 'Untertitel', 'Sonstiges']));
   check('...ein freiwilliger Kommentar (Beschriftung "Kommentar (freiwillig)")', await ctx.run(`/freiwillig/.test(document.querySelector('.mdl-field span')?.textContent ?? '') && !!document.querySelector('textarea.issue-comment')`));
   check('..."Melden" ist erst nach der Wahl einer Art moeglich', await ctx.run(`${sendBtn()}.disabled === true`));
   await ctx.capture(path.join(out, 'SI-fenster.png'));
@@ -121,7 +121,7 @@ module.exports = async (ctx) => {
   await waitFor(`true`);
   const end1 = Date.now() + 4000;
   while (Date.now() < end1 && SEERR.issues.length < 2) await ctx.wait(80);
-  check('Ohne Kommentar: die Meldung geht trotzdem raus, mit Ersatztext (Art genannt, nie leer)', SEERR.issues.length === 2 && lastIssue().issueType === 2 && /Audio/.test(lastIssue().message) && lastIssue().message.length > 5, JSON.stringify(lastIssue()));
+  check('Ohne Kommentar: die Meldung geht trotzdem raus, mit Ersatztext (Art genannt, nie leer)', SEERR.issues.length === 2 && lastIssue().issueType === 2 && /Problem mit Ton/.test(lastIssue().message), JSON.stringify(lastIssue()));
   await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 3000);
 
   // ---------- Abbrechen ----------
@@ -192,6 +192,19 @@ module.exports = async (ctx) => {
   check('...scheitert die Meldung, erscheint der Fehler als Hinweis (nicht still im geschlossenen Fenster)', sawError && SEERR.issues.length === before, await toasts());
   SEERR.issueForbidden = false;
   SEERR.issueDelay = 0;
+
+  // Seerr antwortet nicht: derselbe Satz wie auf jeder Seite, der Text bleibt, und danach geht dasselbe Fenster
+  await openItem(movie);
+  await openIssue();
+  await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000);
+  await pickType('audio');
+  await ctx.run(`(() => { const t = document.querySelector('textarea.issue-comment'); t.value = 'Ton fehlt'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  SEERR.mode = 'down';
+  await ctx.run(`${sendBtn()}.click()`);
+  check('Seerr antwortet nicht: im Fenster steht der gemeinsame Satz, der Text bleibt', (await waitFor(`!!document.querySelector('.mdl-error:not([hidden])')`, 6000)) && (await ctx.run(`/^Dein Server antwortet nicht/.test(document.querySelector('.mdl-error').textContent) && document.querySelector('textarea.issue-comment').value === 'Ton fehlt'`)), await ctx.run(`document.querySelector('.mdl-error')?.textContent`));
+  SEERR.mode = 'ok';
+  await ctx.run(`${sendBtn()}.click()`);
+  check('...danach geht dieselbe Meldung hinaus', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 4000)) && SEERR.issues.length === before + 1 && lastIssue().message === 'Ton fehlt', JSON.stringify(lastIssue()));
 
   // Titel, den Seerr nicht kennt
   await openItem(unknown);

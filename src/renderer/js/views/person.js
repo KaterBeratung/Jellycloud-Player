@@ -112,11 +112,12 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     const nodes = [...rowEls.values()].map((entry) => entry.el);
     // Nichts da, oder die Titel der Mediathek fehlen (dann steht der Grund ueber dem, was Seerr kennt)
     if (loadError || !list.length) {
-      const sig = loadError ? `error:${loadError}` : `${filmography ? 'all' : 'lib'}:${name()}`;
+      const inline = !!name() || list.length > 0; // steht sonst nichts da (unbekannte Person), gilt der Fehler der ganzen Seite: in ihrer Mitte
+      const sig = loadError ? `error:${inline}:${loadError}` : `${filmography ? 'all' : 'lib'}:${name()}`;
       if (sig !== statusSig || !statusEl) {
         statusSig = sig;
         statusEl = loadError
-          ? pageStatus({ kind: 'failed', title: t('person.failed'), text: loadError, retry: load, inline: true })
+          ? pageStatus({ kind: 'failed', title: t('person.failed'), text: loadError, retry: load, inline })
           : h('p', { class: 'person-empty' }, t(filmography ? 'person.emptyAll' : 'person.emptyLibrary', { name: name() }));
       }
       nodes.unshift(statusEl);

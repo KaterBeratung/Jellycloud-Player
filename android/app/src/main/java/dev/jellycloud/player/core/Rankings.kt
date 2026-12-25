@@ -3,6 +3,7 @@ package dev.jellycloud.player.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
@@ -115,6 +116,16 @@ object Rankings {
      */
     fun keyFor(client: JellyfinClient, seerrOrigin: String, window: String) = cacheKey(client.origin, client.userId.orEmpty(), seerrOrigin, window)
 
+    /** Die Rangfolge dieses Profils aus dem Zwischenspeicher, sonst aus der Trendliste von Seerr und der Mediathek (Startseite und "Startseite anpassen"). */
+    suspend fun of(store: Store, client: JellyfinClient, seerr: SeerrClient, window: String, force: Boolean = false): Result? =
+        store.get(keyFor(client, seerr.origin, window), force, full = {
+            load(
+                index = { kind -> client.tmdbIndex(kind.itemType) },
+                rankingPage = { kind, w, page -> parsePage(seerr.trendingPage(kind.mediaType, w, page), kind, page) },
+                items = { client.itemsInOrder(it) }, window = window,
+            )
+        }, items = { client.itemsInOrder(it) })
+
     /** Ablage der zuletzt geladenen Rangfolge: ein Platz (Datei im Ordner der App; Tests im Speicher). `Store` benutzt sie nie auf dem Hauptthread. */
     interface Slot {
         fun read(): String?
@@ -205,18 +216,18 @@ object Rankings {
         private var running: Deferred<Result?>? = null
         var failure: String? = null
             private set
-        /** Befolgt das Seerr Art und Zeitraum? (letzte Antwort, fuer die Einstellungen) */
-        var honorsSeen: Boolean? = null
-            private set
 
         class Stale : Exception("Die Rangliste gehoert zu einem vorigen Profil")
 
         /** Unter `lock`: ein anderer Schluessel verwirft das Vorige; fuer den neuen gilt, was die Ablage von ihm weiss. */
         private suspend fun switchTo(k: String?) {
             if (k == key) return
-            key = k; epoch++; failure = null; running = null
-            entry = if (k == null || io == null) null else withContext(Dispatchers.IO) { runCatching { io.read() }.getOrNull()?.let { parseSaved(it, k) } }
-            entry?.let { honorsSeen = it.honors }
+            key = k; epoch++; entry = null; failure = null; running = null
+            // Schluessel und Liste gehoeren zusammen, auch wenn der Aufrufer waehrend des Lesens geht: bis 1.2.127 blieb dann die Liste des vorigen
+            // Profils unter dem neuen Schluessel stehen
+            if (k != null && io != null) withContext(NonCancellable) {
+                entry = withContext(Dispatchers.IO) { runCatching { io.read() }.getOrNull()?.let { parseSaved(it, k) } }
+            }
         }
 
         /** Unter `lock`. Scheitert das Schreiben, bleibt die Rangfolge im Speicher gueltig; das naechste Laden schreibt wieder. */
@@ -265,7 +276,7 @@ object Rankings {
                 if (mine != epoch) throw Stale()
                 entry = result
                 failure = null
-                result?.let { honorsSeen = it.honors; save(k!!, it) }
+                result?.let { save(k!!, it) }
                 result
             }
         }
@@ -299,7 +310,7 @@ object Rankings {
             }
         }
 
-        private fun drop() { key = null; epoch++; entry = null; failure = null; running = null; honorsSeen = null }
+        private fun drop() { key = null; epoch++; entry = null; failure = null; running = null }
     }
 
     // ---------- Masse der Karten (Apple: TopTenMetrics) ----------
@@ -333,33 +344,33 @@ object Rankings {
 
     /** "Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr". */
     fun caption(window: String?, lang: String? = null) =
-        if (en(lang)) "Trending ${phrase(window, lang)} · from your library · source Seerr" else "Im Trend ${phrase(window, lang)} · aus deiner Mediathek · Quelle Seerr"
+        if (en(lang)) "Trending ${phrase(window, lang)} · from your library · via Seerr" else "Im Trend ${phrase(window, lang)} · aus deiner Mediathek · Quelle Seerr"
 
     fun windowTitle(window: String?, lang: String? = null) = if (normWindow(window) == "day") (if (en(lang)) "Today" else "Heute") else (if (en(lang)) "This week" else "Diese Woche")
 
     /** "Seerr · diese Woche · 10 Filme, 4 Serien": was die Reihen gerade zeigen. */
     fun currentLine(connected: Boolean, result: Result?, loading: Boolean, failure: String?, lang: String? = null): String {
         val e = en(lang)
-        if (!connected) return if (e) "Seerr is not connected" else "Seerr ist nicht verbunden"
+        if (!connected) return if (e) "Seerr isn’t connected" else "Seerr ist nicht verbunden"
         if (result != null) {
             val m = result.movies.size
             val s = result.series.size
             val mw = if (e) (if (m == 1) "movie" else "movies") else (if (m == 1) "Film" else "Filme")
-            val sw = if (e) (if (s == 1) "show" else "shows") else (if (s == 1) "Serie" else "Serien")
+            val sw = if (e) (if (s == 1) "TV show" else "TV shows") else (if (s == 1) "Serie" else "Serien")
             return "Seerr · ${phrase(result.window, lang)} · $m $mw, $s $sw"
         }
-        if (loading) return if (e) "Seerr · loading …" else "Seerr · wird geladen …"
+        if (loading) return if (e) "Seerr · loading…" else "Seerr · wird geladen …"
         if (failure != null) return if (e) "Seerr · unreachable" else "Seerr · nicht erreichbar"
         return "Seerr"
     }
 
     fun footer(connected: Boolean, honors: Boolean?, lang: String? = null): String {
         val e = en(lang)
-        var text = if (e) "The rows “Top 10 movies” and “Top 10 TV shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown."
+        var text = if (e) "The “Top 10 movies” and “Top 10 TV shows” rows show which titles in your library are trending right now: the ranking comes from Seerr, and only titles you have and your profile is allowed to see are shown."
         else "Die Reihen „Top 10 Filme“ und „Top 10 Serien“ zeigen, welche Titel deiner Mediathek gerade im Trend liegen: die Rangfolge kommt von Seerr, gezeigt wird nur, was es bei dir gibt und was dein Profil sehen darf."
         if (!connected) text += if (e) " Without Seerr, the rows stay off." else " Ohne Seerr bleiben die Reihen aus."
         if (connected && honors == false) text += if (e) " This Seerr server only provides today’s trends." else " Dieser Seerr-Server liefert nur die Trends von heute."
-        return text + if (e) " Playback statistics of your own server are not offered: Jellyfin does not provide them without an add-on plugin and administrator rights."
+        return text + if (e) " Playback statistics from your own server aren’t an option: Jellyfin doesn’t provide them without an additional plugin and administrator rights."
         else " Wiedergabestatistiken des eigenen Servers stehen nicht zur Wahl: Jellyfin gibt sie ohne Zusatz-Plugin und Administratorrechte nicht heraus."
     }
 

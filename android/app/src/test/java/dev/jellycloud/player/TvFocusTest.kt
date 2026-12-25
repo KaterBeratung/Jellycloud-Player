@@ -10,19 +10,25 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.Glow
+import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.JellyfinClient
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -30,6 +36,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -48,7 +55,8 @@ import java.time.Duration
 /**
  * Fokus auf dem Fernseher (Plan-Apple-B115 N6, Apple Build 115.6 bis 115.8) gegen den Testserver: verschwindet die Karte mit dem Fokus (Menue der
  * Karte, Rueckkehr von ihrer Seite), bekommt ihn die Karte an ihrem Platz; nach einem anderen Filter bleibt er auf dem Knopf "Filter"; "hoch" von
- * "Erneut versuchen" (Folgen nicht geladen) geht auf die gewaehlte Staffel. Bilder tv-fokus-*.png.
+ * "Erneut versuchen" (Folgen nicht geladen) geht auf die gewaehlte Staffel; zurueck von einer Seite der Einstellungen liegt er auf der Zeile, die sie
+ * geoeffnet hat. Bilder tv-fokus-*.png.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -308,6 +316,96 @@ class TvFocusTest {
         assertEquals("auf der gemerkten Karte", third, focusedLabel())
     }
 
+    /** Die Reihen der Startseite (`homeRow-…`) von oben nach unten, auch die unter dem Bildschirm. */
+    private fun homeRows(): List<String> = screen.onAllNodes(SemanticsMatcher("Reihe der Startseite") { rowTag(it).isNotEmpty() })
+        .fetchSemanticsNodes().sortedBy { it.positionInRoot.y }.map(::rowTag)
+    private fun rowTag(n: SemanticsNode): String = n.config.getOrElse(SemanticsProperties.TestTag) { "" }.takeIf { it.startsWith("homeRow-") }.orEmpty()
+    /** Der Fokus liegt auf einer Karte der Reihe (`homeRow-…`), nicht auf ihrem Titel. */
+    private fun onCardOf(row: String): Boolean =
+        screen.onAllNodes(isFocused() and hasAnyAncestor(hasTestTag(row)) and hasAnyAncestor(hasScrollToIndexAction())).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Mit der letzten Karte geht ihre ganze Reihe: der Fokus geht auf eine Karte der Reihe, die an ihren Platz rueckt, ohne eine andere in den Bildkopf.
+     * Bis 1.2.127 ueberliess ihn die Startseite dem System, und er lag oben in der Leiste.
+     */
+    @Test fun reiheVerschwindetMitIhrerLetztenKarte() {
+        signIn()
+        toRow("favorites")
+        assertEquals("ein Favorit", 1, cards("favorites").size)
+        val rows = homeRows()
+        val at = rows.indexOf("homeRow-favorites")
+        val next = (rows - "homeRow-favorites").let { it[minOf(at, it.lastIndex)] }
+        cardMenu(card("favorites", "The Last Lighthouse"), "Favorit entfernen")
+        screen.waitUntil(20_000) { "homeRow-favorites" !in homeRows() }
+        waitFocus("in der Reihe am Platz der Favoriten ($next)") { onCardOf(next) }
+        settle(600)
+        assertTrue("und bleibt dort: '${focusedLabel()}'", onCardOf(next))
+
+        // Nur noch eine Reihe, und auch sie geht: in den Bildkopf
+        val c = client()
+        val movie = runBlocking { c.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "sortBy" to "SortName", "sortOrder" to "Ascending")).items.first() }
+        runBlocking {
+            c.setFavorite(movie.id, true)
+            val hidden = homeRows().map { it.removePrefix("homeRow-") }
+            model().settings.update { it.copy(homeRowsByProfile = mapOf(model().account.value!!.id to HomeRowSetup(hidden = hidden))) }
+        }
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(20_000) { settle(100); homeRows() == listOf("homeRow-favorites") }
+        settle(600)
+        toRow("favorites")
+        cardMenu(card("favorites", movie.name.orEmpty()), "Favorit entfernen")
+        screen.waitUntil(20_000) { homeRows().isEmpty() }
+        waitFocus("im Bildkopf") { focusIn("tvHero") }
+        settle(1_200)
+        assertTrue("und bleibt dort: '${focusedLabel()}'", focusIn("tvHero"))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-ohne-reihen.png")
+    }
+
+    /** Ebenso beim Nachladen: der Titel ist zu Ende gesehen, "Weiterschauen" faellt weg, und die Reihe darunter kommt zugleich mit neuem Inhalt. */
+    @Test fun reiheVerschwindetBeimNachladen() {
+        val c = client()
+        val started = runBlocking { c.getResume() }
+        val episode = started.first { it.isEpisode }
+        runBlocking { started.filter { it.id != episode.id }.forEach { c.setPlayed(it.id, false) } }
+        signIn()
+        toRow("continue")
+        assertEquals("nur die Folge", 1, cards("continue").size)
+        val next = homeRows()[1]
+        val before = cardsIn(next).map { label(it) }
+        runBlocking { c.setPlayed(episode.id, true) }
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(20_000) { "homeRow-continue" !in homeRows() }
+        waitFocus("in der naechsten Reihe ($next)") { onCardOf(next) }
+        assertNotEquals("mit neuem Inhalt", before, cardsIn(next).map { label(it) })
+        settle(1_200)
+        assertTrue("und bleibt dort: '${focusedLabel()}'", onCardOf(next))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-reihe-fort.png")
+    }
+
+    /** Ebenso bei der Rueckkehr: die Reihe ging, waehrend die Seite ihres letzten Titels offen war (bis 1.2.127 lag der Fokus danach im Bildkopf). */
+    @Test fun reiheVerschwindetHinterDerSeiteDesTitels() {
+        signIn()
+        toRow("favorites")
+        assertEquals("ein Favorit", 1, cards("favorites").size)
+        val rows = homeRows()
+        val at = rows.indexOf("homeRow-favorites")
+        assertTrue("nicht die erste Reihe: $rows", at > 0)
+        val next = (rows - "homeRow-favorites").let { it[minOf(at, it.lastIndex)] }
+        key(Key.DirectionCenter)
+        val remove = hasContentDescription("Favorit entfernen") and hasClickAction()
+        screen.waitUntil(20_000) { screen.onAllNodes(remove).fetchSemanticsNodes().isNotEmpty() }
+        settle(800)
+        screen.onNode(remove).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitUntil(20_000) { screen.onAllNodes(hasContentDescription("Zu Favoriten")).fetchSemanticsNodes().isNotEmpty() }
+        settle(1_200)
+        back()
+        screen.waitUntil(20_000) { homeRows().isNotEmpty() && "homeRow-favorites" !in homeRows() }
+        waitFocus("nach der Rueckkehr in der Reihe am Platz der Favoriten ($next)") { onCardOf(next) }
+        settle(1_200)
+        assertTrue("und bleibt dort: '${focusedLabel()}'", onCardOf(next))
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-reihe-fort-rueckkehr.png")
+    }
+
     /**
      * Plan-Apple-B118 TV1 d (Apple `menuFocusesTopBar`, `PageScroll`): Zurueck aus dem Inhalt der ersten Seite eines Reiters geht in die Leiste und die
      * Seite rollt an ihren Anfang; erst aus der Leiste nach "Start". Bis 1.2.68 wechselte Zurueck sofort nach "Start".
@@ -384,5 +482,97 @@ class TvFocusTest {
         key(Key.DirectionCenter)
         waitFocus("erste Folge nach Erneut versuchen") { it.contains("abspielen") }
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-erneut-folgen.png")
+    }
+
+    /** Zeile der Einstellungen (ein Reiter der verborgenen Leiste kann genauso heissen). */
+    private fun line(title: String): SemanticsMatcher = hasText(title) and hasClickAction() and !hasAnyAncestor(hasTestTag("tvTopBar"))
+    private fun waitLine(what: String, title: String) =
+        waitFocus("$what auf $title") { screen.onAllNodes(line(title) and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    /** Oeffnet mit der Fernbedienung die Seite der Zeile `title`; `inside` steht nur auf ihr. */
+    private fun openLine(title: String, inside: String) {
+        screen.onNode(line(title)).performSemanticsAction(SemanticsActions.RequestFocus)
+        waitLine("Fokus", title)
+        key(Key.DirectionCenter)
+        screen.waitForText(inside)
+        settle(800)
+    }
+    private fun backTo(title: String) {
+        back()
+        waitLine("zurueck", title)
+    }
+
+    /**
+     * Quick Connect fuer ein anderes Geraet, nur mit der Fernbedienung: der Fokus liegt in jedem Zustand auf dem, was die Karte anbietet (bis 1.2.127 lag
+     * er bei "Erneut prüfen" und "Fertig" nirgends), nach einer Meldung auf "Bestätigen". "Fertig" fuehrt zurueck auf die Zeile. Bilder tv-quickconnect-*.
+     */
+    private fun quickConnect() {
+        debug("quickconnect?disabled=1")
+        try {
+            openLine("Quick Connect", "Quick Connect ist ausgeschaltet")
+            waitFocus("ausgeschaltet") { it == "Erneut prüfen" }
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-quickconnect-aus.png")
+        } finally {
+            debug("quickconnect?disabled=0")
+        }
+        key(Key.DirectionCenter)
+        waitFocus("Eingabe") { it == "Code des anderen Geräts" }
+        val field = hasSetTextAction() and hasContentDescription("Code des anderen Geräts")
+        screen.onNode(field).performTextInput("111111")
+        // Die Taste "Fertig" der Tastatur bestaetigt
+        screen.onNode(field).performImeAction()
+        screen.waitForText("Der Code ist ungültig oder abgelaufen")
+        waitFocus("nach der Meldung") { it == "Bestätigen" }
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-quickconnect-meldung.png")
+        val code = runBlocking { JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "tv-anderes-geraet").quickConnectInitiate().code }
+        screen.onNode(field).performTextReplacement(code)
+        screen.onNode(hasText("Bestätigen") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFocus("Bestaetigen") { it == "Bestätigen" }
+        key(Key.DirectionCenter)
+        screen.waitForText("Gerät bestätigt")
+        waitFocus("bestaetigt") { it == "Fertig" }
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-quickconnect-bestaetigt.png")
+        key(Key.DirectionCenter)
+        waitLine("zurueck", "Quick Connect")
+    }
+
+    /**
+     * Einstellungen: zurueck von einer Seite liegt der Fokus wieder auf der Zeile, die sie geoeffnet hat (bis 1.2.127 auf der ersten der Seite), auf der
+     * ersten Seite wie auf den Unterseiten. "Ambient Glow zurücksetzen" geht mit dem Druck: der Fokus steht dann auf der letzten Zeile darueber, nicht in
+     * der Leiste. Bild tv-fokus-einstellungen.
+     */
+    @Test fun einstellungenMerkenSichDieZeile() {
+        signIn()
+        // Wie auf einem Fernseher: die Karte des Profils ist ein eigenes Fenster und begaenne im Test sonst im Beruehrungsmodus
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText("Einstellungen") and hasClickAction() and inPanel).fetchSemanticsNodes().isNotEmpty() }
+        settle(600)
+        screen.onNode(hasText("Einstellungen") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitForText("Erscheinungsbild")
+        settle(800)
+
+        openLine("Info", "Datenschutzerklärung")
+        backTo("Info")
+
+        openLine("demo", "Profil hinzufügen")
+        openLine("Quick Connect", "Gib den Code ein")
+        backTo("Quick Connect")
+        quickConnect()
+        backTo("demo")
+
+        openLine("Erscheinungsbild", "Akzentfarbe")
+        openLine("Suche", "Eigene Einstellung")
+        backTo("Suche")
+        onMain { model().settings.update { Glow.setIntensity(it, null, 40) } }
+        val reset = line("Ambient Glow zurücksetzen")
+        screen.waitUntil(10_000) { screen.onAllNodes(reset).fetchSemanticsNodes().isNotEmpty() }
+        screen.onNode(reset).performSemanticsAction(SemanticsActions.RequestFocus)
+        waitLine("Fokus", "Ambient Glow zurücksetzen")
+        key(Key.DirectionCenter)
+        screen.waitUntil(10_000) { screen.onAllNodes(reset).fetchSemanticsNodes().isEmpty() }
+        settle(600)
+        waitLine("nach dem Zuruecksetzen", "Einstellungen")
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-einstellungen.png")
+        backTo("Erscheinungsbild")
     }
 }

@@ -79,6 +79,8 @@ module.exports = async (ctx) => {
   const CENTER = `(() => { const r = document.querySelector('.detail .detail-info').getBoundingClientRect(); return r.left + r.width / 2; })()`;
   const centerOf = (sel) => ctx.run(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const kids = [...e.children].filter((k) => !k.hidden && k.getClientRects().length); const box = (kids.length && e.matches('.detail-meta, .detail-actions')) ? { l: Math.min(...kids.map((k) => k.getBoundingClientRect().left)), r: Math.max(...kids.map((k) => k.getBoundingClientRect().right)) } : { l: e.getBoundingClientRect().left, r: e.getBoundingClientRect().right }; return (box.l + box.r) / 2; })()`);
   const near = (a, b, tol) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
+  // Das offene Menue und sein Knopf "…": auf welcher Seite es steht, wie weit weg, und aus welcher Ecke es waechst
+  const menuSide = () => ctx.run(`(() => { const m = [...document.querySelectorAll('.menu:not(.closing)')].at(-1); if (!m) return null; const r = m.getBoundingClientRect(); const b = document.querySelector('.detail [data-action="more"]').getBoundingClientRect(); const above = r.bottom <= b.top + 1; const [x, y] = getComputedStyle(m).transformOrigin.split(' ').map(parseFloat); return { above, gap: Math.round(above ? b.top - r.bottom : r.top - b.bottom), from: (y > 1 ? 'unten' : 'oben') + ' ' + (x > 1 ? 'rechts' : 'links') }; })()`);
 
   // Angabenzeile: Genres, einzeilig, und ob noch ein Genre gepasst haette (dann haette die Zeile es nennen muessen)
   const metaFit = (all) =>
@@ -124,14 +126,15 @@ module.exports = async (ctx) => {
   const m0 = await metaFit(['Science Fiction', 'Thriller']);
   check('Angabenzeile: vorn die Genres, einzeilig', m0?.firstIsGenre && m0.oneLine && JSON.stringify(m0.genres) === JSON.stringify(['Science Fiction', 'Thriller']), JSON.stringify(m0));
   check('Angabenzeile mittig', near(await centerOf('.detail .detail-meta'), c0, 2), `${await centerOf('.detail .detail-meta')} / ${c0}`);
+  check('...und sie schneidet den Schatten ihres Textes nicht ab (sonst steht sie vor hellen Bildern in einem dunklen Kasten)', await ctx.run(`getComputedStyle(document.querySelector('.detail .detail-meta')).overflow === 'visible'`));
   const tags0 = await ctx.run(`[...document.querySelectorAll('.detail .detail-tags .tag')].filter((t) => t.style.visibility !== 'hidden' && !t.hidden).map((t) => t.textContent.trim())`);
   check('Tags: die Wiedergabe vorn, dann Bild und Ton (alle sichtbar, Platz ist genug), keine Marke "Gesehen"', /^(Direct Play|Direct Stream|Transcoding)$/.test(tags0[0] ?? '') && JSON.stringify(tags0.slice(1)) === JSON.stringify(['4K', 'Dolby Vision', 'Dolby Atmos']), JSON.stringify(tags0));
   check('...und mittig', near(await centerOf('.detail .detail-tags > .tags'), c0, 2), `${await centerOf('.detail .detail-tags > .tags')} / ${c0}`);
   const row0 = await ctx.run(`[...document.querySelectorAll('.detail .detail-actions > *')].filter((b) => !b.hidden).map((b) => b.dataset.action)`);
   check('Knoepfe: Abspielen, Gesehen, "…"', JSON.stringify(row0) === JSON.stringify(['play', 'played', 'more']), JSON.stringify(row0));
   check('Knoepfe mittig', near(await centerOf('.detail .detail-actions'), c0, 2), `${await centerOf('.detail .detail-actions')} / ${c0}`);
-  const play0 = await ctx.run(`(() => { const b = document.querySelector('.detail .detail-play'); const bar = b.querySelector('.play-bar > i'); return { aria: b.getAttribute('aria-label') ?? '', bar: bar ? parseFloat(bar.style.width) : null, time: b.querySelector('.play-time')?.textContent ?? '', text: b.textContent.trim(), ep: !!b.querySelector('.play-ep') }; })()`);
-  check('Abspielen: "Fortsetzen ab …", Balken beim Stand (37 %), Restzeit', play0.aria.startsWith('Fortsetzen ab ') && near(play0.bar, 37, 1.5) && !!play0.time && play0.aria.endsWith(`, noch ${play0.time}`), JSON.stringify(play0));
+  const play0 = await ctx.run(`(() => { const b = document.querySelector('.detail .detail-play'); const bar = b.querySelector('.play-bar > i'); return { aria: b.getAttribute('aria-label') ?? '', bar: bar ? parseFloat(bar.style.width) : null, wide: bar?.parentElement.getBoundingClientRect().width, time: b.querySelector('.play-time')?.textContent ?? '', text: b.textContent.trim(), ep: !!b.querySelector('.play-ep') }; })()`);
+  check('Abspielen: "Fortsetzen ab …", Balken (56 px breit) beim Stand (37 %), Restzeit', play0.aria.startsWith('Fortsetzen ab ') && near(play0.bar, 37, 1.5) && near(play0.wide, 56, 0.6) && !!play0.time && play0.aria.endsWith(`, noch ${play0.time}`), JSON.stringify(play0));
   check('...beim Film ohne Folge nur Balken und Restzeit im Knopf (kein "null")', play0.text === play0.time && !play0.ep, JSON.stringify(play0));
   await ctx.capture(path.join(out, 'DH-01-film-kopf.png'));
   await openMore();
@@ -141,6 +144,34 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'DH-01b-menue-angefangen.png'));
   await escape();
   await ctx.wait(300);
+
+  // Laeuft der Trailer, liegt hinter dem Kopf ein Schatten. An der Unterkante des Bildes muss er ausgelaufen sein: darunter steht die Seite in ihrer vollen Farbe, und ein
+  // Rest gaebe dort eine waagerechte Kante. Gemessen mit einer hellen Seitenfarbe (in AMOLED ist die Seite dort schwarz), dazu die Gegenprobe ohne Auslauf
+  await ctx.run(`(document.documentElement.style.setProperty('--page', 'rgb(90 90 90)'), document.querySelector('.detail-bd').classList.add('has-trailer'))`);
+  await ctx.wait(1300); // der Schatten blendet in 900 ms ein
+  const bottomEdge = async () => {
+    const edge = await ctx.run(`({ y: document.querySelector('.detail-bd').getBoundingClientRect().bottom, w: innerWidth })`);
+    const shot = await ctx.win.webContents.capturePage();
+    const { width } = shot.getSize();
+    const px = shot.toBitmap();
+    // Helligkeit einer Bildzeile, gemittelt ueber die Mitte neben der Handlung (dort steht kein Text)
+    const light = (y) => {
+      let sum = 0;
+      let n = 0;
+      for (let x = Math.round(width * 0.5); x < width * 0.62; x++, n++) sum += px[(y * width + x) * 4 + 1];
+      return sum / n;
+    };
+    const rows = Array.from({ length: 25 }, (_, i) => light(Math.round((edge.y * width) / edge.w) - 12 + i));
+    return { step: +Math.max(...rows.slice(1).map((v, i) => Math.abs(v - rows[i]))).toFixed(2), page: +rows.at(-1).toFixed(1) };
+  };
+  const soft = await bottomEdge();
+  await ctx.capture(path.join(out, 'DH-01c-schatten.png'));
+  const off = await ctx.win.webContents.insertCSS('.detail-bd::after { mask-image: none !important; }');
+  await ctx.wait(100);
+  const hard = await bottomEdge();
+  await ctx.win.webContents.removeInsertedCSS(off);
+  await ctx.run(`document.documentElement.style.removeProperty('--page')`);
+  check('Laufender Trailer: der Schatten hinter dem Kopf ist an der Unterkante des Bildes ausgelaufen (keine waagerechte Kante)', near(soft.page, 90, 1) && soft.step < 2 && hard.step > 5, `groesster Sprung ${soft.step}, ohne Auslauf ${hard.step}, Seite ${soft.page}`);
 
   // ---------- 2. Film ohne Logo: Angabenzeile, Gesehen ----------
   await openItem(paper.Id);
@@ -201,7 +232,18 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
 
   // ---------- 3. "…" ----------
-  await openMore();
+  const opening = await ctx.run(`(async () => {
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    document.querySelector('.detail [data-action="more"]').click();
+    await frame();
+    await frame();
+    const move = [...document.querySelectorAll('.menu:not(.closing)')].at(-1)?.getAnimations().find((a) => a.transitionProperty === 'transform');
+    if (!move) return null;
+    const from = new DOMMatrix(move.effect.getKeyframes()[0].transform); // der Weg steht dort in Geraetepixeln
+    return { scale: from.a, y: from.f / devicePixelRatio };
+  })()`);
+  check('"…" geht auf: das Menue bewegt sich vom Knopf her an seinen Platz', near(opening?.scale, 0.98, 0.002) && opening.y > 1, JSON.stringify(opening));
+  await ctx.wait(400);
   const menu = await menuLabels();
   check('"…": Trailer | Ton, Untertitel | Favorit, Problem melden | Neu laden, Metadaten', JSON.stringify(menu) === JSON.stringify(['Trailer', '|', 'Ton', 'Untertitel', '|', 'Zu Favoriten', 'Problem melden', '|', 'Neu laden', 'Metadaten']), JSON.stringify(menu));
   const icons = await ctx.run(`(() => { const m = [...document.querySelectorAll('.menu:not(.closing)')].at(-1); return Object.fromEntries([...m.querySelectorAll('.menu-item')].map((b) => [b.querySelector('.lbl').textContent, { ico: !!b.querySelector('.check.sym svg'), next: !!b.querySelector('.next'), sub: b.querySelector('.sub')?.textContent ?? '' }])); })()`);
@@ -213,12 +255,16 @@ module.exports = async (ctx) => {
   const menuPos = await ctx.run(`(() => { const m = [...document.querySelectorAll('.menu:not(.closing)')].at(-1).getBoundingClientRect(); const b = document.querySelector('.detail [data-action="more"]').getBoundingClientRect(); return { mr: Math.round(m.right), br: Math.round(b.right), mt: Math.round(m.top), mb: Math.round(m.bottom), bt: Math.round(b.top), bb: Math.round(b.bottom), vh: innerHeight }; })()`);
   check('...das Menue haengt rechts buendig am Knopf, darunter oder (ohne Platz) darueber, ganz im Fenster', Math.abs(menuPos.mr - menuPos.br) <= 2 && (menuPos.mt >= menuPos.bb - 1 || menuPos.mb <= menuPos.bt + 1) && menuPos.mt >= 0 && menuPos.mb <= menuPos.vh, JSON.stringify(menuPos));
   await ctx.capture(path.join(out, 'DH-03-menue.png'));
+  const mainSide = await menuSide();
+  check('...hier ohne Platz darunter also darueber, und es waechst aus der Ecke an seinem Knopf', mainSide?.above && mainSide.from === 'unten rechts', JSON.stringify(mainSide));
   await pick('Ton');
   const audio = await menuLabels();
   check('Untermenue Ton: vorn Zurueck, dann die Ueberschrift, dann die Spuren', audio[0] === 'Zurück' && audio[1] === '#Ton' && audio.length > 2, JSON.stringify(audio));
   await ctx.capture(path.join(out, 'DH-04-untermenue.png'));
+  const subSide = await menuSide();
+  check('...es bleibt am selben Rand des Knopfes (auch wenn es darunter Platz haette)', JSON.stringify(subSide) === JSON.stringify(mainSide), JSON.stringify(subSide));
   await pick('Zurück');
-  check('Zurueck fuehrt ins Hauptmenue', (await menuLabels())[0] === 'Trailer', JSON.stringify(await menuLabels()));
+  check('Zurueck fuehrt ins Hauptmenue, an derselben Stelle', (await menuLabels())[0] === 'Trailer' && JSON.stringify(await menuSide()) === JSON.stringify(mainSide), `${JSON.stringify(await menuLabels())} ${JSON.stringify(await menuSide())}`);
   await escape();
   await ctx.wait(400);
   check('Escape schliesst das Menue', !(await ctx.run(`!!document.querySelector('.menu:not(.closing)')`)));
@@ -305,6 +351,32 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'DH-07-folge.png'));
   await ctx.run(`document.querySelector('.detail .detail-series-link').click()`);
   check('Klick aufs Logo: die Seite der Serie, mit ihrem Logo', (await waitFor(`location.hash === '#/item/${starfall.Id}'`, 4000)) && (await waitFor(`!!document.querySelector('.detail .detail-info > .detail-logo')`, 6000)), await ctx.run('location.hash'));
+
+  // ---------- 7. Rueckkehr auf die Seite der Serie, deren Stand sich inzwischen geaendert hat ----------
+  starfall.Genres = GENRES;
+  starfall.GenreItems = paper.GenreItems;
+  ctx.win.setContentSize(920, 860); // schmal: nicht alle Genres passen
+  await openItem(starfall.Id);
+  await ctx.run(`document.querySelector('.detail .season-tabs .tab:not(.on)').click()`);
+  await ctx.wait(300);
+  await waitFor(`!!document.querySelector('.detail .episodes:not(.swapping) .ep')`, 5000);
+  await ctx.run(`document.querySelector('#view').scrollTo({ top: 360, behavior: 'instant' })`);
+  await ctx.wait(400);
+  const place = () => ctx.run(`({ hash: location.hash, season: document.querySelector('.detail .season-tabs .tab.on')?.textContent ?? '', top: Math.round(document.querySelector('#view').scrollTop) })`);
+  const [leftAt, leftMeta] = [await place(), await metaFit(GENRES)];
+  await ctx.run(`document.querySelector('.detail .episodes .ep .ep-title').click()`);
+  await waitFor(`!!document.querySelector('.detail .detail-title.episode')`, 6000);
+  const seen = state.played.size;
+  await ctx.run(`document.querySelector('.detail .played-btn').click()`);
+  for (let i = 0; i < 50 && state.played.size === seen; i++) await ctx.wait(80);
+  await ctx.wait(900); // die Seite der Serie zeichnet sich neu, waehrend sie nicht im Bild ist
+  await ctx.run('history.back()');
+  await waitFor(`!!document.querySelector('.detail .season-tabs')`, 5000);
+  await ctx.wait(500);
+  const [backAt, backMeta] = [await place(), await metaFit(GENRES)];
+  check('Zurueck auf der Serie: dieselbe Staffel an derselben Stelle', leftAt.top === 360 && /\?season=/.test(leftAt.hash) && JSON.stringify(backAt) === JSON.stringify(leftAt), JSON.stringify({ leftAt, backAt }));
+  check('...die Angabenzeile ist wieder eingepasst: einzeilig, so viele Genres wie vorher', state.played.size !== seen && leftMeta?.genres.length < 3 && backMeta?.oneLine && JSON.stringify(backMeta.genres) === JSON.stringify(leftMeta.genres), JSON.stringify({ leftMeta, backMeta }));
+  await ctx.capture(path.join(out, 'DH-08-zurueck.png'));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

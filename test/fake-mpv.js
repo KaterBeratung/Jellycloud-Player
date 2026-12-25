@@ -7,9 +7,14 @@
  * Aufruf wie mpv: node fake-mpv.js --input-ipc-server=<pipe> [weitere mpv-Optionen]
  * Steuerung per Umgebung: FAKE_DURATION (Sekunden, Standard 5400), FAKE_LOG (Datei fuer empfangene Befehle),
  * FAKE_NO_AO=1 (Tonausgabe laesst sich nicht oeffnen, bis ao-reload mit Stereo kommt), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
- * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen),
+ * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen; "ffmpeg": nur solange curl ausgeschaltet ist; "silent": mit
+ * curl kommt dann nie eine Antwort),
  * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten),
- * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam).
+ * FAKE_STALL_AT=s (bei s Sekunden kommt nichts mehr an: das Bild der ersten geladenen Datei steht, mpv wartet auf Daten),
+ * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam),
+ * FAKE_LOAD_MS=n (eine Datei braucht n ms bis file-loaded, Standard 250; wie mpv lehnt der Prozess Spruenge bis dahin ab),
+ * FAKE_SEEK_MS=n (nach einem Sprung steht das Bild erst nach n ms, Standard 0; die Stelle nennt mpv sofort),
+ * FAKE_LOST_SEEK=1 (beim ersten Sprung in der ersten geladenen Datei ist der Server weg: mpv landet auf dem letzten Bild und meldet das Ende).
  */
 
 const net = require('node:net');
@@ -31,7 +36,7 @@ const log = (obj) => logFile && fs.appendFileSync(logFile, `${JSON.stringify(obj
 log({ args: argv });
 
 const props = {
-  pause: false, volume: 100, mute: false, speed: 1, 'eof-reached': false, 'core-idle': true, 'paused-for-cache': false, seekable: true,
+  pause: false, volume: 100, mute: false, speed: 1, 'eof-reached': false, 'core-idle': true, seeking: false, 'paused-for-cache': false, seekable: true,
   'time-pos': null, duration: null, 'track-list': [], 'chapter-list': [], chapter: null, aid: 'auto', sid: 'no', start: 'none',
   'video-params': null, 'hwdec-current': 'no', 'current-vo': 'gpu-next', 'audio-codec-name': null, 'video-codec': null, 'file-format': null,
   'container-fps': null, 'frame-drop-count': 0, 'decoder-frame-drop-count': 0, 'demuxer-cache-time': 0, 'sub-delay': 0, 'audio-delay': 0, 'sub-scale': 1,
@@ -43,6 +48,7 @@ let noAo = process.env.FAKE_NO_AO === '1';
 let sockets = [];
 let loaded = false;
 let loading = null; // Laden im Gang
+let landing = null; // Sprung im Gang
 let extraSubs = []; // Adressen der angehaengten Untertitel
 let waiting = null; // Befehle, die auf einen Untertitel ohne "async" warten
 
@@ -103,7 +109,30 @@ function finishLoad() {
   setProp('core-idle', false);
   setProp('eof-reached', false);
   broadcast({ event: 'file-loaded' });
-  setTimeout(() => broadcast({ event: 'playback-restart' }), 60); // wie mpv: das erste Bild steht
+  pictureAfter(60);
+}
+
+/** Wie mpv: das Bild nach dem Laden oder einem Sprung steht. */
+function pictureAfter(ms) {
+  clearTimeout(landing);
+  setProp('seeking', true);
+  setProp('demuxer-cache-time', null); // bis das erste Stueck Film da ist
+  const shown = () => {
+    setProp('seeking', false);
+    setProp('demuxer-cache-time', 0);
+    broadcast({ event: 'playback-restart' });
+  };
+  if (ms) landing = setTimeout(shown, ms);
+  else shown();
+}
+
+/** Wie mpv, wenn am Ziel eines Sprungs nichts kommt, weil der Server weg ist: es springt von sich aus auf das letzte Bild. */
+function lastPicture() {
+  setProp('seeking', true);
+  for (const event of ['playback-restart', 'seek', 'playback-restart']) broadcast({ event });
+  setProp('time-pos', DURATION);
+  setProp('eof-reached', true);
+  setProp('seeking', false);
 }
 
 // Abgerissener Strom (Server liefert nicht weiter): FAKE_EOF_ONCE_AT=s beendet die erste geladene Datei bei s Sekunden (danach laufen alle normal),
@@ -117,9 +146,10 @@ function streamEnd(start) {
 }
 
 setInterval(() => {
-  if (!loaded || props.pause || props['eof-reached']) return;
+  if (!loaded || props.pause || props['eof-reached'] || props['paused-for-cache'] || props.seeking) return;
   const next = Math.min(eofAt, props['time-pos'] + 0.25 * props.speed);
   setProp('time-pos', next);
+  if (process.env.FAKE_STALL_AT && loads === 1 && next >= Number(process.env.FAKE_STALL_AT)) setProp('paused-for-cache', true);
   if (next < eofAt) return;
   setProp('eof-reached', true);
   if (!argv.includes('--keep-open-pause=no')) setProp('pause', true); // wie mpv: haelt am Ende an, und die naechste Datei beginnt angehalten
@@ -182,31 +212,40 @@ function handle(sock, msg) {
     case 'loadfile':
       broadcast({ event: 'start-file' });
       clearTimeout(loading);
+      clearTimeout(landing);
       loaded = false;
       extraSubs = [];
       setProp('eof-reached', false);
+      setProp('seeking', true);
+      setProp('paused-for-cache', false);
       updateAo();
       ok();
-      if (process.env.FAKE_FAIL_DIRECT === '1' && /\/Videos\/[^/]+\/stream/.test(String(a[0]))) {
-        loading = setTimeout(() => broadcast({ event: 'end-file', reason: 'error', file_error: 'loading failed' }), 150);
-        return;
+      if (process.env.FAKE_FAIL_DIRECT && /\/Videos\/[^/]+\/stream/.test(String(a[0]))) {
+        if (process.env.FAKE_FAIL_DIRECT === '1' || props['curl-enabled'] === false) {
+          loading = setTimeout(() => broadcast({ event: 'end-file', reason: 'error', file_error: 'loading failed' }), 150);
+          return;
+        }
+        if (process.env.FAKE_FAIL_DIRECT === 'silent') return;
       }
-      loading = setTimeout(finishLoad, 250);
+      loading = setTimeout(finishLoad, Number(process.env.FAKE_LOAD_MS ?? 250));
       return;
     case 'stop':
       clearTimeout(loading);
+      clearTimeout(landing);
       loaded = false;
       extraSubs = [];
+      for (const name of ['seeking', 'paused-for-cache']) setProp(name, false);
       for (const name of ['time-pos', 'duration']) setProp(name, null);
       setProp('track-list', []);
       broadcast({ event: 'end-file', reason: 'stop' });
       return ok();
     case 'seek': {
-      const to = a[1] === 'relative' ? props['time-pos'] + a[0] : a[0];
-      setProp('time-pos', Math.min(DURATION, Math.max(0, to)));
+      if (!loaded) return send(sock, { error: 'error running command', data: null, request_id: msg.request_id });
+      broadcast({ event: 'seek' }); // wie mpv: erst das Ereignis, dann die neue Stelle
+      setProp('time-pos', Math.min(DURATION, Math.max(0, a[0])));
       setProp('eof-reached', false);
-      broadcast({ event: 'seek' });
-      broadcast({ event: 'playback-restart' });
+      if (process.env.FAKE_LOST_SEEK === '1' && loads === 1) lastPicture();
+      else pictureAfter(Number(process.env.FAKE_SEEK_MS ?? 0));
       return ok();
     }
     case 'sub-add':

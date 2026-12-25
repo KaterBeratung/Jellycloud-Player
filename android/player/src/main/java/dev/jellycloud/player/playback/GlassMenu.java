@@ -247,7 +247,7 @@ final class GlassMenu extends FrameLayout {
         lb.setTextColor(Color.WHITE);
         lb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         lb.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        lb.setSingleLine(true);
+        lb.setMaxLines(2); // lange Namen und Angaben (Tonspur mit eigenem Titel) brechen um, statt mitten darin zu enden
         lb.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tx.addView(lb);
         if (detail != null && !detail.isEmpty()) {
@@ -255,7 +255,7 @@ final class GlassMenu extends FrameLayout {
             sb.setText(detail);
             sb.setTextColor(0x9EFFFFFF);
             sb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            sb.setSingleLine(true);
+            sb.setMaxLines(2);
             sb.setEllipsize(android.text.TextUtils.TruncateAt.END);
             tx.addView(sb);
         }

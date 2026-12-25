@@ -55,6 +55,22 @@ module.exports = async (ctx) => {
   state.log.length = 0;
   await ev(`window.player.send({ type: 'quality', mbps: 4 })`);
   check('Qualitaet wechseln laedt neu und fragt den Eintrag frisch ab (die bereitgehaltene Folge gilt nur einmal)', await waitFor(() => log('PlaybackInfo').length === 1 && log('/Items one').some((l) => l.id === next.Id) && player.state.phase === 'playing'), JSON.stringify(state.log.map((l) => l.at)));
+
+  // ---------- Die Folge endet, bevor die naechste Wahl der Qualitaet geplant ist ----------
+  const end = player.state.duration; // die Datei des Ersatzes fuer mpv ist laenger als der Titel
+  await ev(`window.player.send({ type: 'seek', to: ${end - 2} })`);
+  await waitFor(() => player.state.position > end - 1.4, 4000);
+  state.delays.playbackInfo = 2500;
+  await ev(`window.player.send({ type: 'quality', mbps: 8 })`);
+  const over = await waitFor(() => player.mpv?.prop('eof-reached') === true, 4000);
+  state.delays.playbackInfo = 0;
+  const asked = await waitFor(() => !!player.state.upnext && !player.busy, 6000);
+  await ev(`window.player.send({ type: 'seek', to: 600 })`);
+  const back = await waitFor(() => !player.state.upnext && player.state.position < 700, 4000);
+  check('Die Folge endet waehrend eines Wechsels der Qualitaet, dann geht es ein Stueck zurueck: sie laeuft im alten Strom weiter', over && asked && back && player.state.quality?.mbps === 4, JSON.stringify({ over, asked, back, quality: player.state.quality?.mbps }));
+  state.log.length = 0;
+  await ev(`window.player.send({ type: 'quality', mbps: 8 })`);
+  check('...und dieselbe Stufe laesst sich noch einmal waehlen', await waitFor(() => log('PlaybackInfo').some((l) => l.maxBitrate === 8_000_000) && player.state.phase === 'playing' && player.state.quality?.mbps === 8), `${JSON.stringify(log('PlaybackInfo').map((l) => l.maxBitrate))} Wahl ${player.state.quality?.mbps}`);
   await stop();
 
   // ---------- Direkter Start einer Folge ----------

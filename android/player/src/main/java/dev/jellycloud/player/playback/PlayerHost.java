@@ -7,7 +7,7 @@ package dev.jellycloud.player.playback;
 public interface PlayerHost {
     /**
      * Der Player braucht einen Plan und wartet mit dem Ladekreis: "start" (ohne Plan geoeffnet), "next" (naechste Folge), "switch" (andere Spur bei HLS)
-     * oder "transcode" (Rueckfall). Die Antwort kommt spaeter mit PlayerActivity.load oder, ohne Plan, mit closeFromHost.
+     * oder "transcode" (Rueckfall). Die Antwort kommt spaeter mit PlayerActivity.load; ohne Plan mit keepPlaying (es laeuft weiter, was lief) oder closeFromHost.
      *
      * @return false, wenn die Huelle gerade keinen Plan liefern kann; der Player schliesst dann.
      */
@@ -18,7 +18,7 @@ public interface PlayerHost {
      * Teil, von Anfang an), "nextPart" (Ende eines Teils: der naechste, der alte gilt als gesehen) oder "version" (andere Fassung an derselben Stelle, Ton
      * und Untertitel nach den Einstellungen). Antwort wie bei request.
      *
-     * @return false, wenn die Huelle das nicht kann (so die Capacitor-App, sie schickt weder Teile noch Fassungen); der Player bleibt dann, wie er ist.
+     * @return false, wenn die Huelle das nicht kann (so die Capacitor-App, sie schickt weder Teile noch Fassungen); der Player schliesst dann.
      */
     default boolean requestItem(String kind, String id, long positionMs) {
         return false;

@@ -2,7 +2,8 @@
 // sie mit state.variants ein: "Paper Moons" besteht aus zwei Dateien, "Iron Meridian" hat die Fassungen "4K" und "1080p".
 // Detailseite: Laufzeit aller Teile, "Teile" im Informationsblock, "Teil" im Menue "…" (die Wahl aendert "Abspielen" und "Endet um", Version/Ton/Untertitel
 // gelten nur fuer den ersten Teil), "Von vorn" bei einem angefangenen spaeteren Teil. Player: Knopf "Teile" mit Liste, Wechsel per Klick, am Ende eines Teils
-// startet der naechste von selbst; "Version" als erster Abschnitt in "Qualitaet & Bildformat", der Wechsel plant neu an derselben Stelle.
+// startet der naechste von selbst; "Version" als erster Abschnitt in "Qualitaet & Bildformat", der Wechsel plant neu an derselben Stelle. Kommen die Teile
+// wegen einer kurzen Stoerung nicht, holen Player und Seite sie nach.
 const path = require('node:path');
 const { server, items, state } = require('../mock-server');
 const Format = require('../../src/shared/format');
@@ -159,12 +160,15 @@ module.exports = async (ctx) => {
   check('Die Liste liegt im Fenster ueber der Steuerleiste', geo.l >= 0 && geo.r <= geo.W && geo.b <= geo.ctrlsTop + 1, JSON.stringify(geo));
   await ctx.capture(path.join(out, 'MP-03-player-teile.png'), player.overlay);
 
-  // Klick auf Teil 1: der Player wechselt, Meldungen an den Server
+  // Klick auf Teil 1, waehrend Teil 2 angehalten ist: der Player wechselt, Meldungen an den Server; die Pause gilt nur dem alten Teil
+  await ev(`window.player.send({ type: 'pause', value: true })`);
+  await waitFor(() => player.state.paused, 2000);
   state.log.length = 0;
   await ev(`document.querySelectorAll('.ep-row')[0].click()`);
   check('Klick auf Teil 1 wechselt im laufenden Player', await waitFor(() => player.cur?.item?.Id === paper.Id && player.state.phase === 'playing', 9000), player.cur?.item?.Id);
   await waitFor(() => logAt('/Sessions/Playing', paper.Id), 4000);
   check('Server: Teil 2 gestoppt, Teil 1 gestartet', logAt('/Sessions/Playing/Stopped', part2?.Id) && logAt('/Sessions/Playing', paper.Id));
+  check('Teil 1 spielt, obwohl Teil 2 angehalten war', await waitFor(() => !player.state.paused && player.state.position > 0.5, 4000), `${player.state.paused ? 'angehalten' : 'laeuft'} bei ${player.state.position?.toFixed(1)} s`);
   check('Teil 1 beginnt am Anfang', (player.state.position ?? 99) < 30, `${player.state.position?.toFixed(1)} s`);
   check('Die Teile bleiben bekannt (kein neues Laden)', (await waitFor(partsShown, 2000)) && player.state.parts?.length === 2);
 
@@ -178,6 +182,20 @@ module.exports = async (ctx) => {
   check('Server: Teil 1 zu Ende gemeldet, Teil 2 gestartet', logAt('/Sessions/Playing/Stopped', paper.Id) && logAt('/Sessions/Playing', part2?.Id));
   const partsAfter = player.state.parts ?? [];
   check('In der Liste steht Teil 1 jetzt als gesehen', partsAfter[0]?.played === true, JSON.stringify(partsAfter.map((p) => p.played)));
+
+  // Ende von Teil 1, waehrend der Server gerade eine andere Qualitaet plant: es geht trotzdem mit Teil 2 weiter (bis 1.2.126 schloss der Player)
+  await ev(`document.querySelector('${PARTS}').click()`);
+  await waitFor(() => q('.pop.eps', `e.classList.contains('open')`), 2000);
+  await ev(`document.querySelectorAll('.ep-row')[0].click()`);
+  await waitFor(() => player.cur?.item?.Id === paper.Id && player.state.phase === 'playing', 9000);
+  await ev(`window.player.send({ type: 'seek', to: 5398 })`);
+  await waitFor(() => player.state.position > 5398.6, 4000);
+  state.delays.playbackInfo = 2000;
+  await ev(`window.player.send({ type: 'quality', mbps: 4 })`);
+  const over = await waitFor(() => player.mpv?.prop('eof-reached') === true, 4000);
+  state.delays.playbackInfo = 0;
+  check('Teil 1 endet waehrend eines Qualitaetswechsels: Teil 2 folgt', over && (await waitFor(() => player.cur?.item?.Id === part2?.Id && player.state.phase === 'playing', 9000)), `${over ? 'Ende erreicht' : 'kein Ende'}, danach ${player.cur?.item?.Id ?? 'geschlossen'}`);
+  check('...in der gewaehlten Qualitaet', player.state.quality?.mbps === 4 && player.state.method === 'Transcode', `${player.state.quality?.mbps} Mbit/s, ${player.state.method}`);
   await ev(`window.player.send({ type: 'seek', to: 600 })`);
   await ctx.wait(1500);
   await stop();
@@ -244,6 +262,21 @@ module.exports = async (ctx) => {
   check('...die Tonspur waehlt der Player fuer die neue Datei neu (nach den Einstellungen, nicht die Nummer der alten)', infoV1?.audioIndex === prefAudio && prefAudio !== otherAudio, `${otherAudio} -> ${infoV1?.audioIndex}, Einstellung ${prefAudio}`);
   check('Bei einem Film aus einer Datei kein Knopf "Teile"', !(await partsShown()));
   await stop();
+
+  // =============== 3. Die Teile kommen wegen einer kurzen Stoerung nicht: der Film gilt trotzdem nicht als einteilig ===============
+  for (const id of [paper.Id, part2.Id]) {
+    state.progress.delete(id);
+    state.played.delete(id);
+  }
+  state.faults.parts = { how: '503', left: 1 };
+  await openItem(paper.Id);
+  check('Teile nicht erreichbar: die Seite steht mit dem ersten Teil', (await infoRow('Teile')) === null && (await infoRow('Laufzeit')) === Format.runtime(sec1, 'de'), `${await infoRow('Laufzeit')} / ${await infoRow('Teile')}`);
+  state.faults.parts = { how: '503', left: 1 };
+  await ctx.run(`document.querySelector('.detail [data-action="play"]').click()`);
+  check('Auch der Player bekommt sie nicht: er spielt, noch ohne den Knopf "Teile"', (await playing()) && player.cur?.item?.Id === paper.Id && !state.faults.parts && !(await partsShown()));
+  check('...fragt aber noch einmal, und der Knopf kommt nach', (await waitFor(partsShown, 9000)) && player.state.parts?.length === 2);
+  await stop();
+  check('Zurueck auf der Seite sind auch dort beide Teile da', await waitFor(async () => (await infoRow('Teile')) === '2' && (await infoRow('Laufzeit')) === total, 8000), `${await infoRow('Laufzeit')} / ${await infoRow('Teile')}`);
 
   // ---------- ohne Teile und Fassungen: wie bisher ----------
   state.variants = false;

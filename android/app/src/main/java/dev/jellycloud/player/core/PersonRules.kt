@@ -83,7 +83,7 @@ object PersonRules {
         if (died != null) {
             out += if (p.born != null) {
                 val age = yearsBetween(p.born, p.died!!)
-                if (e) "Died $died (aged $age)" else "Gestorben am $died ($age Jahre)"
+                if (e) "Died $died (age $age)" else "Gestorben am $died ($age Jahre)"
             } else if (e) "Died $died" else "Gestorben am $died"
         } else if (p.born != null) {
             val age = yearsBetween(p.born, today.toString())
@@ -114,7 +114,7 @@ object PersonRules {
         val series = list.mapNotNull { if (it.type == "Series") it.id else if (it.type == "Episode") it.seriesId else null }.toSet().size
         val parts = listOfNotNull(
             if (movies == 0) null else if (e) (if (movies == 1) "1 movie" else "$movies movies") else (if (movies == 1) "1 Film" else "$movies Filme"),
-            if (series == 0) null else if (e) (if (series == 1) "1 show" else "$series shows") else (if (series == 1) "1 Serie" else "$series Serien"),
+            if (series == 0) null else if (e) (if (series == 1) "1 TV show" else "$series TV shows") else (if (series == 1) "1 Serie" else "$series Serien"),
         )
         if (parts.isEmpty()) return null
         return parts.joinToString(if (e) " and " else " und ") + if (e) " in your library" else " in deiner Bibliothek"
@@ -136,7 +136,7 @@ object PersonRules {
 
     /** Ueberschriften der Reihen. */
     fun rowTitle(key: String, lang: String? = null): String = if (en(lang)) when (key) {
-        "movies" -> "Movies"; "series" -> "Shows"; "episodes" -> "Episodes"; "moreMovies" -> "More movies"; "moreSeries" -> "More shows"; else -> "Behind the camera"
+        "movies" -> "Movies"; "series" -> "TV shows"; "episodes" -> "Episodes"; "moreMovies" -> "More movies"; "moreSeries" -> "More TV shows"; else -> "Behind the camera"
     } else when (key) {
         "movies" -> "Filme"; "series" -> "Serien"; "episodes" -> "Folgen"; "moreMovies" -> "Weitere Filme"; "moreSeries" -> "Weitere Serien"; else -> "Hinter der Kamera"
     }
@@ -172,7 +172,7 @@ object PersonRules {
         "camera" to "Kamera", "editing" to "Schnitt", "sound" to "Ton", "art" to "Ausstattung", "costume" to "Kostüm und Maske", "effects" to "Effekte",
         "lighting" to "Licht", "acting" to "Schauspiel", "crew" to "Stab", "guestStar" to "Gaststar")
     private val ROLE_EN = mapOf("director" to "Director", "writer" to "Writer", "producer" to "Producer", "music" to "Music", "creator" to "Creator",
-        "source" to "Source material", "camera" to "Camera", "editing" to "Editing", "sound" to "Sound", "art" to "Art", "costume" to "Costume & make-up",
+        "source" to "Source material", "camera" to "Camera", "editing" to "Editing", "sound" to "Sound", "art" to "Art", "costume" to "Costume & makeup",
         "effects" to "Visual effects", "lighting" to "Lighting", "acting" to "Acting", "crew" to "Crew", "guestStar" to "Guest star")
 
     fun roleLabel(roles: List<Role>, lang: String? = null): String =

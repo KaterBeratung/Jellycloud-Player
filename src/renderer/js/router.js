@@ -6,6 +6,7 @@ import { $ } from './dom.js';
  *   deactivate()      sie verschwindet aus dem Bild, bleibt aber stehen: Zeitgeber und Wiedergabe halten an
  *   activate()        sie ist wieder da
  *   refreshContent()  den Stand des Servers still nachladen (tellViews)
+ *   showSection(...)  dieselbe Seite zeigt einen anderen ihrer Bereiche (Einstellungen, Verwaltung): sie bleibt stehen, statt neu zu entstehen
  *   seerrChanged()    bei Seerr hat sich etwas geaendert (tellViews)
  *   itemChanged(...)  der Stand eines Eintrags hat sich geaendert (actions.js)
  * Ansichten duerfen ihren Inhalt nachladen.
@@ -20,7 +21,7 @@ const routes = [];
 const LIMIT = 8; // so viele Seiten je Art bleiben stehen, die aeltesten gehen
 const kept = new Map(); // Schluessel -> verlassene Seite, die aelteste zuerst
 let running = false; // erst mit start(); ohne Rahmen (Anmeldung, Aufbau) wechselt keine Seite
-let current = null; // die sichtbare Seite: { view, keep, hash, step, info, scroll, focus, due }
+let current = null; // die sichtbare Seite: { view, route, keep, hash, step, info, scroll, focus, link, due }
 // Nummer der juengsten Navigation. Beim Uebergang mit Poster (startViewTransition) wird der Seitenwechsel erst einen Augenblick spaeter ausgefuehrt; kommt in
 // der Zeit schon die naechste Navigation (etwa "Zurueck" gleich nach dem Klick), muss der veraltete Wechsel entfallen. Sonst steht die Seite des Klicks da,
 // obwohl die Adresse schon wieder die alte ist.
@@ -128,13 +129,20 @@ function standStill(el) {
   for (const a of el.getAnimations({ subtree: true })) if (ENTRANCES.has(a.animationName)) a.finish();
 }
 
+/** Die Karte, auf der der Fokus war, ist inzwischen neu gebaut (etwa nach "Gesehen"): der Link mit demselben Ziel, von mehreren der an ihrem Platz. */
+function rebuiltLink({ view, link }) {
+  if (!link) return null;
+  const off = (a) => Math.abs(a.getBoundingClientRect().top - link.top);
+  return [...view.el.querySelectorAll('a[href]')].filter((a) => a.getAttribute('href') === link.href).sort((a, b) => off(a) - off(b))[0];
+}
+
 /**
- * Fokus nach dem Seitenwechsel: zurueck dort, wo er war, sonst auf dem Inhalt, damit Bild hoch/runter und das Vorlesen dort beginnen. In der Kopfleiste bleibt
- * er, wo er ist. Der Fernseher fuehrt seinen eigenen (tv.js).
+ * Fokus nach dem Seitenwechsel: zurueck dort, wo er war, sonst auf dem Inhalt, damit Bild hoch/runter und das Vorlesen dort beginnen. Der Inhalt selbst hat ihn
+ * oft noch von der vorigen Seite, das haelt nichts auf. In der Kopfleiste bleibt er, wo er ist. Der Fernseher fuehrt seinen eigenen (tv.js).
  */
 function placeFocus(host, page) {
-  if (document.documentElement.dataset.form === 'tv' || (document.activeElement ?? document.body) !== document.body) return;
-  (page.focus?.isConnected ? page.focus : host).focus({ preventScroll: true });
+  if (document.documentElement.dataset.form === 'tv' || ![null, document.body, host].includes(document.activeElement)) return;
+  ((page.focus?.isConnected ? page.focus : rebuiltLink(page)) ?? host).focus({ preventScroll: true });
 }
 
 /** Die sichtbare Seite geht: sie bleibt stehen oder wird abgebaut. */
@@ -145,6 +153,8 @@ function leave(host) {
   if (!page.keep) return void page.view.destroy?.();
   page.scroll = host.scrollTop;
   page.focus = host.contains(document.activeElement) ? document.activeElement : null;
+  const link = page.focus?.closest('a[href]');
+  page.link = link && { href: link.getAttribute('href'), top: link.getBoundingClientRect().top };
   page.view.deactivate?.();
   const key = page.keep === 'path' ? page.hash : page.step;
   kept.get(key)?.view.destroy?.(); // dieselbe Adresse noch einmal (eine Suche, deren Text geaendert wurde)
@@ -164,16 +174,25 @@ async function render() {
   const host = $('#view');
   if (!running || !hit || !host || current?.hash === hash) return;
   const step = stepId();
+  const info = { path: hit.path, nav: hit.r.nav, params: hit.params };
 
   const swap = () => {
     if (mine !== seq) return; // von einer neueren Navigation ueberholt
+    if (current?.route === hit.r && current.view.showSection) {
+      Object.assign(current, { hash, step, info }); // zuerst: ein Bereich darf die Adresse schon beim Aufbau angleichen (rewrite)
+      current.view.showSection(hit.params);
+      host.scrollTop = 0;
+      placeFocus(host, current);
+      document.dispatchEvent(new CustomEvent('route', { detail: info }));
+      return;
+    }
     leave(host);
     const key = hit.r.keep === 'path' ? hash : step;
     const back = hit.r.keep ? kept.get(key) : null;
     kept.delete(key);
-    const page = back ?? { view: hit.r.factory(hit.params), keep: hit.r.keep, due: new Set() };
+    const page = back ?? { view: hit.r.factory(hit.params), route: hit.r, keep: hit.r.keep, due: new Set() };
     // Die Adresse erst jetzt: eine Ansicht darf sie schon beim Aufbau angleichen (rewrite)
-    current = Object.assign(page, { hash: address(), step, info: { path: hit.path, nav: hit.r.nav, params: hit.params } });
+    current = Object.assign(page, { hash: address(), step, info });
     host.replaceChildren(page.view.el);
     if (back) standStill(page.view.el);
     host.scrollTop = back ? page.scroll : 0;
@@ -185,7 +204,7 @@ async function render() {
       for (const call of calls) call?.call(page.view);
     }
     placeFocus(host, page);
-    document.dispatchEvent(new CustomEvent('route', { detail: page.info }));
+    document.dispatchEvent(new CustomEvent('route', { detail: info }));
   };
 
   const animate = document.startViewTransition && document.documentElement.dataset.anim !== 'reduced' && sharedEl;

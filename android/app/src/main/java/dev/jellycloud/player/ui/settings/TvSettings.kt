@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import dev.jellycloud.player.design.LocalFocusMemory
 import androidx.compose.foundation.background
@@ -46,14 +47,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -74,11 +72,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import dev.jellycloud.player.R
+import dev.jellycloud.player.design.FAR
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
+import dev.jellycloud.player.design.balanced
+import dev.jellycloud.player.design.softEdges
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 
 // Einstellungen auf dem Fernseher wie die von tvOS (Apple TV `SettingsScaffold` mit `TVSettingsAside`, `TVSettingsRowStyle` und `ChoiceList`;
@@ -150,8 +151,8 @@ internal fun TvSettingsScaffold(title: String, aside: SettingsAside?, root: Bool
 }
 
 private val TitleStyle = TextStyle(fontSize = JcType.tvPoints(46f), fontWeight = FontWeight.Bold)
-private val AsideText = TextStyle(fontSize = JcType.tvPoints(29f), textAlign = TextAlign.Center)
-private val AsideCompactText = TextStyle(fontSize = JcType.tvPoints(26f), textAlign = TextAlign.Center)
+private val AsideText = TextStyle(fontSize = JcType.tvPoints(29f), textAlign = TextAlign.Center).balanced()
+private val AsideCompactText = TextStyle(fontSize = JcType.tvPoints(26f), textAlign = TextAlign.Center).balanced()
 
 /** Breite der Zeilen rechts (Apple 800 pt von 1920, wie die Einstellungen von tvOS), dazu je 8 Platz fuer die groessere Zeile im Fokus. */
 private val RowsWidth = 416.dp
@@ -190,13 +191,8 @@ private val RowsInset = 8.dp
 private val RowsTop = 10.dp
 private val RowsEnd = 46.dp
 
-/** Rollende Zeilen enden oben weich (Apple `fadesAtTopEdge`). */
-private fun Modifier.topEdgeFade(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
-        drawContent()
-        val fade = 10.dp.toPx()
-        drawRect(Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black), blendMode = BlendMode.DstIn)
-    }
+/** Rollende Zeilen enden oben weich (Apple `fadesAtTopEdge`), auch in Ruhe: dort steht nur der Schatten der ersten Zeile mit dem Fokus. */
+private fun Modifier.topEdgeFade(): Modifier = softEdges(RowsTop) { FAR }
 
 /** Die Zeilen: rollen, oben weich auslaufend; seitlich und unten Platz fuer die Zeile mit dem Fokus (groesser, mit Schatten). */
 @Composable
@@ -270,6 +266,8 @@ private fun AsideColumn(aside: SettingsAside, compact: Boolean) {
 @Composable
 internal fun <T> TvChoicePage(title: String, options: List<Pair<T, String>>, selected: T, onDismiss: () -> Unit, onPick: (T) -> Unit) {
     val page = LocalTvAside.current
+    // Die Schriftgroesse der Seite gilt auch im eigenen Fenster (wie `TvDimmedWindow`)
+    val density = LocalDensity.current
     DisposableCoverEffect(page)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
@@ -288,7 +286,7 @@ internal fun <T> TvChoicePage(title: String, options: List<Pair<T, String>>, sel
         val shown = remember { Animatable(0f) }
         LaunchedEffect(Unit) { shown.animateTo(1f, Motion.fade()) }
         // Das Fokusgedaechtnis der Seite gilt im eigenen Fenster nicht; die Zeilen melden nichts an die Seite darunter
-        CompositionLocalProvider(LocalTvAside provides null, LocalFocusMemory provides null) {
+        CompositionLocalProvider(LocalTvAside provides null, LocalFocusMemory provides null, LocalDensity provides density) {
             TvSettingsFrame(title, page?.category, Modifier.testTag("tvChoice").graphicsLayer { alpha = shown.value }) {
                 Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     options.forEachIndexed { i, (key, label) ->

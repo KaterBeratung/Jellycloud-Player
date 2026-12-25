@@ -22,7 +22,6 @@ import androidx.compose.ui.unit.dp
 // deshalb dichter (`JcTheme.glass`), Knoepfe auf dem Inhalt bleiben durchscheinend wie in Windows. Ausnahme ab Android 12: Leisten ausserhalb der
 // Seite (Reiterleiste) zeichnen die Seite darunter weichgezeichnet (`Backdrop`) und sind dann so durchscheinend wie in Windows mit Weichzeichner.
 
-private val LgEdge = Color.White.copy(alpha = 0.2f)
 private val LgEdgeTop = Color.White.copy(alpha = 0.55f)
 
 /** Glas eines Bedienelements im Inhalt (Knoepfe, Auswahlfelder, runde Symbolknoepfe). `shade`: dunkle Toenung, etwa ueber Bildern. */

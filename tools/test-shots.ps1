@@ -35,7 +35,8 @@ foreach ($n in $names) {
   New-Item -ItemType Directory -Force -Path $env:SHOT_DIR | Out-Null # manche Szenarien legen ihren Aufnahmeordner nicht selbst an
   $log = Join-Path $LogDir "$n.out.txt"; $err = Join-Path $LogDir "$n.err.txt"
   $t0 = Get-Date
-  $p = Start-Process -FilePath $exe -ArgumentList @('.', "--user-data-dir=`"$ud`"", "--shots=tools/shots/$n.js") -WorkingDirectory $Root -RedirectStandardOutput $log -RedirectStandardError $err -PassThru -WindowStyle $style
+  # Ein Fenster, das ein anderes ganz verdeckt (mehrere Laeufe zugleich), haelt Chromium sonst fuer unsichtbar und zeichnet es nicht mehr
+  $p = Start-Process -FilePath $exe -ArgumentList @('.', "--user-data-dir=`"$ud`"", "--shots=tools/shots/$n.js", '--disable-features=CalculateNativeWinOcclusion') -WorkingDirectory $Root -RedirectStandardOutput $log -RedirectStandardError $err -PassThru -WindowStyle $style
   $null = $p.Handle # sonst liefert ExitCode nach dem Ende nichts
   $done = $p.WaitForExit($TimeoutSec * 1000)
   if (-not $done) { try { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } } catch {}; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }

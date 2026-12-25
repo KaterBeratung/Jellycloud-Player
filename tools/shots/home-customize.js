@@ -131,6 +131,10 @@ module.exports = async (ctx) => {
   check('Startseite ohne Banner: kein Banner, kein Platzhalter', await ctx.run(`!document.querySelector('.home .hero, .home .hero-slide, .home .hero-skeleton') && document.querySelector('.home').classList.contains('no-hero')`));
   const geo = await ctx.run(`(() => { const top = document.querySelector('.topbar').getBoundingClientRect(); const first = document.querySelector('.home .rows .row').getBoundingClientRect(); return { barBottom: Math.round(top.bottom), rowTop: Math.round(first.top) }; })()`);
   check('...die erste Reihe beginnt unter der Kopfleiste (keine Ueberdeckung)', geo.rowTop >= geo.barBottom, JSON.stringify(geo));
+  /** Wo die Seite selbst beginnt, und wie weit sie rollt. */
+  const extent = () => ctx.run(`(() => { const v = document.querySelector('#view'); return { top: Math.round(document.querySelector('.home').getBoundingClientRect().top - v.getBoundingClientRect().top + v.scrollTop), rolls: v.scrollHeight - v.clientHeight }; })()`);
+  const plain = await extent();
+  check('...die Seite selbst beginnt ganz oben (Hinweise und Karten darauf stehen an ihrem Platz)', plain.top === 0, JSON.stringify(plain));
   await ctx.capture(path.join(out, 'HC-ohne-banner.png'));
 
   // ---------- Alles ausgeblendet ----------
@@ -140,13 +144,24 @@ module.exports = async (ctx) => {
   await homeReady();
   // Ohne Banner steht sonst nichts auf der Seite: der Hinweis gilt fuer die ganze Seite (pageStatus), mit der Hauptaktion darunter
   check('Alle Reihen aus: eine Erklaerung mit Weg in die Einstellungen statt einer leeren Seite', await waitFor(`!!document.querySelector('.home > .page-status[data-kind="action"] a.btn.primary[href="#/settings/home"]')`, 5000) && (await ctx.run(`/ausgeblendet/.test(document.querySelector('.home .page-status h3').textContent)`)));
+  const calm = { ...(await extent()), ...(await ctx.run(`(() => { const n = document.querySelector('.home > .page-status .ps-notice').getBoundingClientRect(); const bar = parseFloat(getComputedStyle(document.querySelector('.home > .page-status')).top); return { off: Math.round((n.top + n.bottom) / 2 - (bar + innerHeight) / 2) }; })()`)) };
+  check('...mitten im freien Bereich, und eine Seite ohne Inhalt rollt nicht', calm.rolls === 0 && Math.abs(calm.off) <= 2, JSON.stringify(calm));
   await ctx.capture(path.join(out, 'HC-alles-aus.png'));
   await ctx.run(`document.querySelector('.home .page-status a[href="#/settings/home"]').click()`);
   check('...der Knopf fuehrt in die Einstellungen der Startseite', await waitFor(`location.hash === '#/settings/home' && !!document.querySelector('.home-rows')`, 3000), await ctx.run('location.hash'));
 
-  // ---------- Zuruecksetzen ----------
-  await ctx.run(`document.querySelector('.settings-panel .btn.glass.sm:not(.icon)')?.click()`);
-  await ctx.wait(500);
+  // ---------- Zuruecksetzen: erst nach Rueckfrage ----------
+  const before = JSON.stringify(cfgHome());
+  const answer = async (last) => {
+    await ctx.run(`[...document.querySelectorAll('.setting')].find((s) => s.querySelector('.setting-label')?.textContent === 'Startseite zurücksetzen').querySelector('button').click()`);
+    const asked = await waitFor(`document.querySelector('.mdl .mdl-title')?.textContent === 'Startseite zurücksetzen?'`, 3000);
+    await ctx.run(`(() => { const b = [...document.querySelectorAll('.mdl .mdl-actions .btn')]; (${last} ? b.at(-1) : b[0]).click(); })()`);
+    await waitFor(`!document.querySelector('.mdl')`, 3000);
+    await ctx.wait(500);
+    return asked;
+  };
+  check('Zuruecksetzen fragt nach; "Abbrechen" laesst alles, wie es ist', (await answer(false)) && JSON.stringify(cfgHome()) === before);
+  await answer(true);
   const reset = JSON.stringify(cfgHome());
   check('Zuruecksetzen: Standardwerte der Startseite', reset === JSON.stringify({ hero: true, heroSlides: 6, rankingWindow: 'week', order: [], hidden: [] }) && ctx.config.settings.appearance.heroAutoplay === true && !('homeTrending' in ctx.config.settings.appearance), reset);
   check('...die Liste zeigt wieder alle Reihen eingeschaltet in Standardreihenfolge', JSON.stringify(await listNames()) === JSON.stringify(names) && (await ctx.run(`!document.querySelector('.home-row.off')`)));

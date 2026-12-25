@@ -61,6 +61,8 @@ class SeerrHub(
     /** Eine Anfrage wurde gestellt oder geaendert: Seiten lesen die Staende von Seerr neu (nicht die Mediathek). */
     private val _requestsTick = MutableStateFlow(0)
     val requestsTick: StateFlow<Int> = _requestsTick.asStateFlow()
+    /** Seerr antwortete zuletzt nicht: meldet es sich wieder, laden die Seiten neu (`requested`). */
+    private var outage = false
 
     private var epoch = 0
     private var profile: StoredAccount? = null
@@ -86,22 +88,27 @@ class SeerrHub(
         profile = account
         _user.value = null
         val saved = account?.seerr
-        if (account == null || saved == null || saved.cookie.isEmpty()) {
-            _client.value = saved?.let { clientFor(it) }
-            _connection.value = if (saved == null) Connection(Status.NONE) else Connection(Status.UNAUTHORIZED)
+        if (account == null || saved == null) {
+            _client.value = null
+            _connection.value = Connection(Status.NONE)
             return
         }
+        // Auch ohne Sitzung unter der zuletzt benutzten Adresse: dort meldet man sich wieder an
         _client.value = startClient(account, saved)
+        if (saved.cookie.isEmpty()) { _connection.value = Connection(Status.UNAUTHORIZED); return }
         _connection.value = Connection(Status.CHECKING)
-        scope.launch { check() }
+        scope.launch { checkNow(quiet = false) }
     }
 
     /**
      * Prueft die gemerkte Sitzung: erreichbar (status), gueltig (auth/me), dem richtigen Konto. `quiet`: der Stand bleibt waehrend der Pruefung stehen.
      * Mit zweiter Adresse eine kurze Frist; antwortet die benutzte Adresse nicht, kommt die andere an die Reihe, und ein zweiter Durchgang prueft dort
-     * Anmeldung und Rechte (`adopting`).
+     * Anmeldung und Rechte (`adopting`). Sie laeuft im Bereich der App: wer wartet, darf gehen (verliess man die Einstellungen waehrend der Pruefung,
+     * stand "Anfragen" bis zur naechsten Rueckkehr in die App auf "Laden").
      */
-    suspend fun check(quiet: Boolean = false, adopting: Boolean = true) {
+    suspend fun check(quiet: Boolean = false) = scope.launch { checkNow(quiet) }.join()
+
+    private suspend fun checkNow(quiet: Boolean, adopting: Boolean = true) {
         val c = _client.value ?: return
         val p = profile ?: return
         val saved = p.seerr ?: return
@@ -120,7 +127,7 @@ class SeerrHub(
                         val cleared = saved.copy(cookie = "")
                         accounts.setSeerr(p.id, cleared)
                         profile = p.copy(seerr = cleared)
-                        _client.value = clientFor(cleared)
+                        _client.value = clientFor(cleared, c.baseUrl)
                         _user.value = null
                         Connection(Status.UNAUTHORIZED)
                     } else {
@@ -128,7 +135,9 @@ class SeerrHub(
                         Connection(Status.CONNECTED)
                     }
                 } catch (e: SeerrError) {
-                    if (e.status == 401 || e.status == 403) { _user.value = null; Connection(Status.UNAUTHORIZED) } else Connection(Status.UNREACHABLE, e.message)
+                    // Inzwischen neu angemeldet: abgelehnt wurde die alte Sitzung, der neue Benutzer bleibt
+                    if (mine != epoch) return@withTimeout null
+                    if (e.status == 401) { _user.value = null; Connection(Status.UNAUTHORIZED) } else Connection(Status.UNREACHABLE, e.message)
                 }
             } ?: return
         } catch (e: CancellationException) {
@@ -137,15 +146,29 @@ class SeerrHub(
             Connection(Status.UNREACHABLE, e.message)
         }
         if (mine != epoch) return
+        // Steht die Verbindung, gilt sie sofort: ob die erste Adresse wieder geht, zeigt sich daneben (bis zu vier Sekunden)
+        if (result.status == Status.CONNECTED) report(result)
         if (adopting && saved.alternateUrl != null && adoptReachableAddress(c, p, saved, result.status, mine)) {
-            check(quiet, adopting = false)
+            checkNow(quiet = quiet || result.status == Status.CONNECTED, adopting = false)
             return
         }
-        if (mine != epoch) return
+        if (mine == epoch && result.status != Status.CONNECTED) report(result)
+    }
+
+    private fun report(result: Connection) {
         _connection.value = result
-        // Nicht erreichbar: die Seiten zeigen den gemeinsamen Satz (Apple 121.5), der Grund steht im Protokoll
-        if (result.status == Status.UNREACHABLE) ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Seerr: ${result.message.orEmpty()}")
-        if (result.status == Status.CONNECTED) onConfirmed()
+        when (result.status) {
+            Status.UNREACHABLE -> {
+                outage = true
+                // Die Seiten zeigen den gemeinsamen Satz (Apple 121.5), der Grund steht im Protokoll
+                ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Seerr: ${result.message.orEmpty()}")
+            }
+            Status.CONNECTED -> {
+                if (outage) requested()
+                onConfirmed()
+            }
+            else -> Unit
+        }
     }
 
     /**
@@ -168,7 +191,9 @@ class SeerrHub(
         val reachable = try {
             withTimeout(if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) {
                 SeerrClient.probe(trial.baseUrl)
-                saved.accepts(trial.me(), p.userId)
+                // Dort antwortet Seerr und nimmt nur die Sitzung nicht mehr an: die Adresse gilt trotzdem, der zweite Durchgang bittet dort um die
+                // Anmeldung. Bis 1.2.127 hiess es "nicht erreichbar"
+                try { saved.accepts(trial.me(), p.userId) } catch (e: SeerrError) { if (!failed || e.status != 401) throw e; true }
             }
         } catch (_: TimeoutCancellationException) {
             false
@@ -181,7 +206,7 @@ class SeerrHub(
         _client.value = trial
         rememberAddress(p.id, other)
         log("Seerr: Adresse gewechselt auf ${JellyfinClient.traced(other)} (${if (failed) "die bisherige antwortet nicht" else "Adresse des Profils wieder erreichbar"})")
-        if (failed) _requestsTick.value++
+        if (failed) requested()
         return true
     }
 
@@ -248,30 +273,30 @@ class SeerrHub(
             c.logout()
             throw SeerrClient.qcProblem("foreignAccount")
         }
-        // Neu angemeldet unter derselben Adresse: die zweite Adresse bleibt (wie in der Windows-App; eine andere Adresse ist ein anderes Seerr)
-        val keep = p.seerr?.takeIf { ServerAddresses.same(it.url, base) }?.alternateUrl
-        val saved = SeerrAccount(base, cookie, userName, user.jellyfinUserId, keep)
+        // Neu angemeldet unter einer seiner beiden Adressen (unterwegs der zweiten): beide bleiben, an der ersten haengen Mitteilungen und Top 10. Eine
+        // andere Adresse ist ein anderes Seerr
+        val known = p.seerr?.takeIf { s -> ServerAddresses.same(s.url, base) || s.alternateUrl?.let { ServerAddresses.same(it, base) } == true }
+        val saved = SeerrAccount(known?.url ?: base, cookie, userName, user.jellyfinUserId, known?.alternateUrl)
         // Die vorige Sitzung dieses Profils bei Seerr abmelden
-        p.seerr?.takeIf { it.cookie.isNotEmpty() && it.cookie != cookie }?.let { old -> scope.launch { clientFor(old).logout() } }
+        if (p.seerr?.cookie != cookie) forget(p)
         accounts.setSeerr(p.id, saved)
         // Inzwischen das Profil gewechselt: die Sitzung gehoert dem Profil, fuer das sie angelegt wurde
         if (profile?.id != p.id) return
         rememberAddress(p.id, base)
         profile = p.copy(seerr = saved)
         epoch++
-        _client.value = c
+        _client.value = clientFor(saved, base)
         _user.value = user
         _connection.value = Connection(Status.CONNECTED)
+        requested()
         onConfirmed()
     }
 
     /** Trennt Seerr fuer das aktive Profil (meldet die Sitzung bei Seerr ab). */
     fun disconnect() {
         val p = profile ?: return
-        p.seerr?.let {
-            forget(it)
-            onDisconnected(p.id, it.url)
-        }
+        forget(p)
+        p.seerr?.let { onDisconnected(p.id, it.url) }
         scope.launch { accounts.setSeerr(p.id, null) }
         rememberAddress(p.id, null)
         profile = p.copy(seerr = null)
@@ -281,13 +306,19 @@ class SeerrHub(
         _connection.value = Connection(Status.NONE)
     }
 
-    /** Meldet eine Sitzung bei Seerr ab (Profil entfernt, abgemeldet). */
-    fun forget(account: SeerrAccount) {
-        if (account.cookie.isNotEmpty()) scope.launch { clientFor(account).logout() }
+    /** Meldet die Sitzung eines Profils bei Seerr ab (Profil entfernt, abgemeldet), unter der Adresse, die zuletzt antwortete. */
+    fun forget(account: StoredAccount) {
+        val session = account.seerr?.takeIf { it.cookie.isNotEmpty() } ?: return
+        val c = startClient(account, session)
+        scope.launch { c.logout() }
     }
 
-    /** Eine Anfrage wurde gestellt oder geaendert. */
+    /**
+     * Die Seiten, die Seerr zeigen, laden neu: eine Anfrage wurde gestellt oder geaendert, neu angemeldet, oder Seerr antwortet wieder (bis 1.2.127 stand
+     * nach den beiden letzten weiter der alte Fehler da, bis man "Erneut versuchen" antippte).
+     */
     fun requested() {
+        outage = false
         _requestsTick.value++
     }
 
@@ -295,17 +326,19 @@ class SeerrHub(
         val SAME_ADDRESS get() = UiLanguage.text("Das ist die Adresse der Verbindung. Trage hier eine andere Adresse desselben Seerr ein.",
             "This is the connection’s address. Enter a different address of the same Seerr here.")
         val NOT_CONNECTED get() = UiLanguage.text("Seerr ist gerade nicht verbunden. Die zweite Adresse lässt sich nur eintragen, solange die Verbindung steht.",
-            "Seerr is not connected right now. The second address can only be entered while the connection is up.")
+            "Seerr isn’t connected right now. The second address can only be entered while the connection is up.")
         val OTHER_SEERR get() = UiLanguage.text("Unter dieser Adresse antwortet ein anderer Seerr, oder die Anmeldung gilt dort nicht.",
-            "A different Seerr responds at this address, or the sign-in is not valid there.")
+            "A different Seerr responds at this address, or the sign-in isn’t valid there.")
         private val NO_PROFILE get() = UiLanguage.text("Kein Profil angemeldet", "No profile signed in")
     }
 
-    /** Eine Anfrage an Seerr wurde mit 401 abgelehnt: die Sitzung gilt nicht mehr (Jellyfin laeuft unberuehrt weiter). */
-    fun sessionExpired() {
-        if (_connection.value.status == Status.CONNECTED) {
-            _user.value = null
-            _connection.value = Connection(Status.UNAUTHORIZED)
-        }
+    /**
+     * Seerr nimmt die Sitzung von `rejected` nicht mehr an (401); Jellyfin laeuft unberuehrt weiter. Wurde inzwischen das Profil gewechselt oder neu angemeldet,
+     * betrifft es die jetzige Sitzung nicht.
+     */
+    fun sessionExpired(rejected: SeerrClient) {
+        if (_client.value !== rejected || _connection.value.status != Status.CONNECTED) return
+        _user.value = null
+        _connection.value = Connection(Status.UNAUTHORIZED)
     }
 }

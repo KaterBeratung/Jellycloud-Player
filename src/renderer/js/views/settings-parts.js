@@ -1,7 +1,36 @@
 // Bausteine der Einstellungen und der Verwaltung: Zeilen (mit Bedienelement, Eingabe, Wert oder Ziel), Gruppen mit Titel und Hinweis darunter, Auswahlknopf. Die
 // Bereiche stehen in settings.js, die groesseren je in einer eigenen Datei (account-, seerr-, notification-, discord-, glow- und about-settings.js).
 import { h, icon } from '../dom.js';
+import { t } from '../i18n.js';
 import { openMenu } from '../ui.js';
+
+/**
+ * Seite mit einer Leiste ihrer Bereiche (Einstellungen, Verwaltung). Wechselt der Bereich, stehen Titel und Leiste still, samt Fokus und der Stelle, an die sie
+ * gerollt ist, wie in den Systemeinstellungen von macOS: nur der Bereich daneben tritt auf. Bis 1.2.127 trat jedes Mal die ganze Seite auf, der Fokus war weg.
+ * @param {{ cls?: string, title: string, sections: { id: string, symbol: string, label: string, href: string }[],
+ *   open: (params: object) => { id: string, panel: HTMLElement, destroy: () => void } }} page open baut den Bereich, den die Adresse nennt
+ * @param {object} params aus der Adresse (router.js)
+ */
+export function sectionPage({ cls = '', title, sections, open }, params) {
+  const links = new Map(sections.map(({ id, symbol, label, href }) => [id, h('a', { class: 'snav', href }, icon(symbol, 20), h('span', null, label))]));
+  const layout = h('div', { class: 'settings-layout' }, h('nav', { class: 'settings-nav', 'aria-label': title }, [...links.values()]));
+  let shown = null;
+  const showSection = (next) => {
+    shown?.destroy();
+    shown?.panel.remove();
+    shown = open(next);
+    layout.append(shown.panel);
+    for (const [id, link] of links) {
+      link.classList.toggle('on', id === shown.id);
+      if (id === shown.id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    // Der gewaehlte Eintrag ist zu sehen, auch wenn die Leiste nicht ganz ins Fenster passt; beim ersten Mal haengt die Seite erst gleich im Dokument
+    queueMicrotask(() => links.get(shown.id).scrollIntoView({ block: 'nearest', container: 'nearest' }));
+  };
+  showSection(params);
+  return { el: h('div', { class: `page settings ${cls}`.trim(), 'data-glow': 'settings' }, h('h1', { class: 'page-title' }, title), layout), showSection, destroy: () => shown.destroy() };
+}
 
 let named = 0;
 
@@ -72,6 +101,9 @@ export function dependent(rows, on, note) {
   paint();
   return { foot: el, paint };
 }
+
+/** Knopf "Zuruecksetzen" (Akzentfarbe, Ambient Glow, Startseite). */
+export const resetButton = (onclick) => h('button', { class: 'btn glass sm', type: 'button', onclick }, icon('refresh', 15), h('span', null, t('set.reset')));
 
 /** Auswahlknopf mit Menue. options: [{ value, label, sub }] oder eine Funktion (Wert) => Liste, wenn die Liste von der Wahl abhaengt. */
 export function menuSelect(options, value, onChange) {

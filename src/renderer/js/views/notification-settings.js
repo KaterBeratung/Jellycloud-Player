@@ -17,7 +17,7 @@ const KINDS = [
 ];
 
 /**
- * Je Profil und Seerr-Server: Hauptschalter (aus: kein Abgleich, kein Punkt; die Liste bleibt), darunter die Mitteilungen des Systems und die Arten einzeln;
+ * Je Profil: Hauptschalter (aus: kein Abgleich, kein Punkt; die Liste bleibt), darunter die Mitteilungen des Systems und die Arten einzeln;
  * "Neue Anfragen" nur fuer Konten, die alle Anfragen sehen. Ohne Seerr nur der Hinweis.
  * Mitteilungen des Systems: Standard aus; die Erlaubnis fragt die App erst beim Einschalten (Android ab 13), nie beim Start. Der Schalter ist der Wunsch fuer
  * dieses Profil, die Erlaubnis gilt fuer das Geraet: er steht nur auf "Ein", wenn beides stimmt; nimmt der Nutzer die Erlaubnis zurueck, bleibt der Wunsch

@@ -2,8 +2,7 @@
 
 Die native Android-App nach dem Vorbild der iOS-App: Handy, Tablet, Android TV und Google TV. Seit 1.2.38 trägt sie die Kennung der Capacitor-App
 (`dev.jellycloud.player`), deren Version und Schlüssel: installiert über die alte App, ersetzt sie sie als normales Update und übernimmt beim ersten Start
-deren Profile, Seerr-Sitzungen und Einstellungen (`core/LegacyImport`). Bis zur Veröffentlichung bleibt `mobile/` die veröffentlichte Android-Version.
-Zum Ausprobieren daneben gibt es die Fassung **Jellycloud Next** (Kennung `dev.jellycloud.player.next`, `tools\test-android.ps1 -Apk -Next`).
+deren Profile, Seerr-Sitzungen und Einstellungen (`core/LegacyImport`). Zum Ausprobieren daneben gibt es die Fassung **Jellycloud Next** (Kennung `dev.jellycloud.player.next`, `tools\test-android.ps1 -Apk -Next`).
 
 **Stand 1.2.38 (Ablösung):** Kennung, Name und Version der Capacitor-App; Übernahme ihrer Daten beim ersten Start; Updates in der App aus den
 Vorabversionen `android-v…` auf GitHub mit Prüfung von Größe und SHA-512 vor der Installation über Android (Einstellungen > Info > Updates; Suche beim
@@ -47,7 +46,7 @@ Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 Die Hülle meldet sich mit `PlayerActivity.setHost(host)` an und startet die `PlayerActivity`.
 
 - **Start:** Die Capacitor-App gibt den fertigen Plan schon beim Start mit (Extra `url`). Die native App gibt nur Sitzung und Sprache mit. Der Player öffnet dann sofort mit dem Ladekreis und bittet um den ersten Plan (`request("start", …)`).
-- **Pläne:** Für die nächste Folge (`next`), eine andere Spur bei HLS (`switch`) oder den Rückfall auf Transcode (`transcode`) bittet der Player ebenso um einen Plan. Die Antwort kommt mit `load(Bundle)`, ohne Plan mit `closeFromHost()`.
+- **Pläne:** Für die nächste Folge (`next`), eine andere Spur bei HLS (`switch`) oder den Rückfall auf Transcode (`transcode`) bittet der Player ebenso um einen Plan, für einen anderen Teil oder eine andere Fassung mit `requestItem`, für eine andere Qualität mit `requestQuality`. Die Antwort kommt mit `load(Bundle)`, ohne Plan mit `closeFromHost()` oder, bei einer anderen Spur, Fassung oder Qualität, mit `keepPlaying(Grund)`: dann läuft weiter, was lief.
 - **Ende:** Am Schluss ruft der Player `finished(position, dauer, ended, fehler, art)` auf.
 - **Nach dem Schließen:** `PlayerActivity.afterReports(task)` läuft, sobald die Meldungen an Jellyfin raus sind, etwa um Seiten still zu aktualisieren.
 - **Native App:** `app/PlaybackHost` plant mit `core/PlaybackPlanner` und meldet das Schließen zweimal an das App-Modell: sofort (`playbackStoppedTick`, Karten zeigen die neue Stelle) und nach den Meldungen (`playbackEndedTick`, Seiten lesen still nach). Das Protokoll liegt in `logs/wiedergabe.log` im Ordner der App.
@@ -105,6 +104,13 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `core/LibrariesTest`, `LibraryTest` | Bibliotheken je Reiter (`nav.test.js`), Zahl, Abfrage; Raster gegen den Testserver (Sortieren, Filter, Nachladen ohne Doppelte), Bildaufnahmen `mediathek-*.png` |
 | `core/DetailRulesTest`, `DetailTest` | Staffelwahl und Informationsblock (`season-choice.test.js`, `detail-facts.test.js`); Detailseite gegen den Testserver (Film, Serie mit Staffeln, Favorit einzeln), Bildaufnahme `detail-film.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
+| `PlayerKeysTest` | Fernbedienung und Störungen im Player: eine gehaltene Pfeiltaste ergibt einen Sprung, OK drückt *Intro überspringen* auch ohne Steuerung, nach einem Netzfehler setzt er neu an und schließt erst nach drei vergeblichen Ansätzen oder einer Minute, das Ende meldet nur, wer angefangen hat |
+| `TvFocusTest`, `TvButtonTest` | Fokus auf dem Fernseher: verschwindet die Karte oder ihre ganze Reihe, bekommt ihn die an ihrem Platz; zurück liegt er auf der Karte oder Zeile, von der man kam; ein gesperrter Knopf behält ihn; Bildaufnahmen `tv-fokus-*.png` |
+| `SecondAddressFlowTest`, `ConnectionTroubleFlowTest` | Zweite Adresse (Wechsel bei einem Ausfall, abgelaufene Anmeldung unterwegs, nur derselbe Server bekommt das Token) und was ohne Verbindung auf den Seiten steht; Bildaufnahmen `zweite-adresse-*.png`, `verbindung-*.png` |
+| `FieldCaretTest` | Eingabefelder: die Marke steht hinter dem Text, auch wenn die App ihn setzt, und bleibt, wo man sie hinsetzt |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
+
+Ruft ein Test etwas am `AppModel` auf (Anmelden, Seerr verbinden, Einstellungen ändern), dann mit `onMain { … }` (`TestSupport.kt`), nicht mit `runBlocking`: der Testfaden ist der
+Hauptfaden, `runBlocking` hält ihn an, und wartet der Aufruf auf etwas, das dort noch dran ist, hängt der ganze Lauf ohne Meldung.
 
 Auf einem echten Gerät ist diese Fassung **nicht geprüft**. Diese Windows-VM kann keinen Emulator ausführen.

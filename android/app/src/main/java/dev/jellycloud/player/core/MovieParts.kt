@@ -37,17 +37,6 @@ class MovieParts private constructor(val parts: List<BaseItem>) {
     /** Index eines Eintrags unter den Teilen, -1 wenn er keiner ist. */
     fun indexOf(id: String): Int = parts.indexOfFirst { it.id == id }
 
-    /** Restzeit ab einem Teil bis zum Ende des Films in Sekunden: der Rest dieses Teils und alle spaeteren; null, wenn eine Laufzeit fehlt. */
-    fun remainingFrom(index: Int): Double? {
-        val start = if (index in parts.indices) index else 0
-        var sum = 0.0
-        for (n in start until parts.size) {
-            val s = seconds(parts[n].runTimeTicks) ?: return null
-            sum += if (n == start) maxOf(0.0, s - (resumeOf(parts[n]) ?: 0.0)) else s
-        }
-        return sum
-    }
-
     /** Angabe zu einem Teil (Menue "Teil" der Detailseite, Liste "Teile" im Player): Gesehen, sonst die Restzeit (ab einer Minute), sonst die Laufzeit. */
     fun detail(index: Int): String? {
         val p = parts.getOrNull(index) ?: return null

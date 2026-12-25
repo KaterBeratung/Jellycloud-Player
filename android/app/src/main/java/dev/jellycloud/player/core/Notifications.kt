@@ -191,7 +191,7 @@ object Notifications {
     private val EN = Words(
         q = { "“$it”" },
         headline = mapOf(
-            "availableMovie" to "Your requested movie is now available", "availableSeries" to "Your requested show is now available",
+            "availableMovie" to "Your requested movie is now available", "availableSeries" to "Your requested TV show is now available",
             "availableSeason" to "Your requested season is now available", "availableSeasons" to "Your requested seasons are now available",
             "partiallyAvailable" to "First episodes are available", "approved" to "Request approved", "declined" to "Request declined",
             "failed" to "Request failed", "newRequest" to "New request",
@@ -291,26 +291,33 @@ object Notifications {
     fun arrivalIds(title: AppNotification, items: List<AppNotification>): Set<String> =
         items.filter { it.mediaType == title.mediaType && it.tmdbId == title.tmdbId }.mapTo(HashSet()) { it.id }
 
-    /** "jetzt", "vor 3 Minuten", "gestern", "5. November 2026" (wie die Uebersicht der Windows-App, Deutsch wie die Oberflaeche). */
-    fun relativeTime(date: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
-        val sec = Math.round((date - now) / 1000.0)
-        val abs = kotlin.math.abs(sec)
-        fun unit(n: Long, one: String, many: String): String {
+    /**
+     * "jetzt", "vor 3 Minuten", "gestern", "5. November 2026" (wie die Uebersicht der Windows-App). Tage zaehlen nach dem Kalender: was gestern Abend kam, ist
+     * heute frueh "gestern". Bis 1.2.127 zaehlten Bloecke von 24 Stunden, und die Angabe blieb auch in der englischen App deutsch.
+     */
+    fun relativeTime(date: Long, now: Long, zone: TimeZone = TimeZone.getDefault(), lang: String? = null): String {
+        val english = Dates.english(lang)
+        val minutes = Math.round((date - now) / 60_000.0)
+        fun epochDay(ms: Long) = Dates.Day.ofEpochMillis(ms, zone).let { Dates.epochDay(it.year, it.month, it.day) }
+        val days = epochDay(date) - epochDay(now)
+        fun unit(n: Long, de: Pair<String, String>, en: Pair<String, String>): String {
             val count = kotlin.math.abs(n)
-            return "${if (n < 0) "vor" else "in"} $count ${if (count == 1L) one else many}"
+            val name = (if (english) en else de).let { if (count == 1L) it.first else it.second }
+            return when {
+                english -> if (n < 0) "$count $name ago" else "in $count $name"
+                else -> "${if (n < 0) "vor" else "in"} $count $name"
+            }
         }
         return when {
-            abs < 45 -> "jetzt"
-            abs < 45 * 60 -> unit(Math.round(sec / 60.0), "Minute", "Minuten")
-            abs < 20 * 3600 -> unit(Math.round(sec / 3600.0), "Stunde", "Stunden")
-            abs < 6 * 86400 -> when (val d = Math.round(sec / 86400.0)) {
-                -1L -> "gestern"
-                -2L -> "vorgestern"
-                1L -> "morgen"
-                2L -> "übermorgen"
-                else -> unit(d, "Tag", "Tagen")
-            }
-            else -> Dates.format(Dates.Day.ofEpochMillis(date, zone))
+            minutes == 0L -> if (english) "now" else "jetzt"
+            kotlin.math.abs(minutes) < 60 -> unit(minutes, "Minute" to "Minuten", "minute" to "minutes")
+            days == 0L -> unit(Math.round(minutes / 60.0), "Stunde" to "Stunden", "hour" to "hours")
+            days == -1L -> if (english) "yesterday" else "gestern"
+            days == 1L -> if (english) "tomorrow" else "morgen"
+            days == -2L && !english -> "vorgestern"
+            days == 2L && !english -> "übermorgen"
+            kotlin.math.abs(days) < 7 -> unit(days, "Tag" to "Tagen", "day" to "days")
+            else -> Dates.format(Dates.Day.ofEpochMillis(date, zone), english)
         }
     }
 
@@ -384,7 +391,7 @@ object Notifications {
 
     // ---------- Einstellungen ----------
 
-    /** Je Profil und Seerr-Server: in der App an, Mitteilungen des Systems erst auf Wunsch, alle Arten. */
+    /** Womit ein Profil beginnt: in der App an, Mitteilungen des Systems erst auf Wunsch, alle Arten. */
     data class Preferences(val enabled: Boolean = true, val system: Boolean = false, val kinds: Set<Kind> = Kind.entries.toSet())
 
     /** Je Feld tolerant gelesen: ein unlesbares Feld faellt auf seinen Standard; eine unbekannte Art faellt aus der Auswahl, die uebrigen bleiben. */

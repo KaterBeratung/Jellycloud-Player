@@ -12,7 +12,6 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -77,14 +76,18 @@ class FocusMemory {
     internal var wantsPrimary by mutableStateOf(false)
     /** Die Reihe oder das Raster, in dem die Karte mit dem Fokus zuletzt lag (`CardFocusList`). */
     internal var list: CardFocusList? = null
+    /** Eine Seite mit mehreren Reihen: gibt den Fokus in die Reihe, die an den Platz einer verschwundenen gerueckt ist; false ohne eine. */
+    internal var nextRow: (() -> Boolean)? = null
     /**
      * Gibt der zuletzt fokussierten Karte den Fokus zurueck, sonst dem Hauptknopf; false, wenn es beides (noch) nicht gibt. Lag sie in einer Reihe oder
      * einem Raster (`list`), entscheidet die Liste: sie kennt genau diese Karte, der Titel allein nicht (derselbe Titel steht etwa in "Weiterschauen"
      * und "Als Naechstes"). Ist die Karte fort (gesehen, aus "Weiterschauen" gefallen), bekommt ihn die an ihrem Platz in ihrer Reihe (Apple 115.6);
-     * vorher die erste Karte der Seite, die an den Anfang rollte, bzw. dieselbe Folge in einer anderen Reihe.
+     * vorher die erste Karte der Seite, die an den Anfang rollte, bzw. dieselbe Folge in einer anderen Reihe. War sie die letzte ihrer Reihe, ist auch die
+     * fort: dann `nextRow`.
      */
     fun restore(): Boolean {
-        if (focused != null && list?.refocus() == true) return true
+        val list = list
+        if (focused != null && list != null && (list.refocus() || nextRow?.invoke() == true)) return true
         val card = focused?.let { requesters[it] }
         if (card != null && runCatching { card.requestFocus() }.getOrDefault(false)) return true
         if (primary?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true) return true
@@ -143,7 +146,6 @@ object Motion {
     val Ease = CubicBezierEasing(0.22f, 0.9f, 0.24f, 1f)
 
     const val PRESS_SCALE = 0.94f
-    const val PRESS_SCALE_WIDE = 0.97f
     const val PRESSED_OPACITY = 0.72f
     const val CARD_PRESS_SCALE = 0.95f
     /** Mit dem Fokus (Apple TV: Knoepfe 1,06, Karten 1,07) und der helle Rand darum. */
@@ -166,13 +168,17 @@ fun Modifier.pressFeedback(
     val target = if (pressed) scale else if (focused) Motion.FOCUS_SCALE else 1f
     val s by animateFloatAsState(target, if (pressed) Motion.pressIn() else if (focused) Motion.focus() else Motion.pressOut(), label = "press")
     val a by animateFloatAsState(if (pressed && fade) Motion.PRESSED_OPACITY else 1f, if (pressed) Motion.pressIn() else Motion.pressOut(), label = "pressAlpha")
+    graphicsLayer { scaleX = s; scaleY = s; alpha = a }.then(if (focusShape == null) Modifier else Modifier.focusRing(interaction, focusShape))
+}
+
+/** Der helle Rand des Fokus in `shape`. `pressFeedback` zeichnet ihn um das ganze Element; allein liegt er um einen Teil davon (das runde Bild einer Person). */
+fun Modifier.focusRing(interaction: InteractionSource, shape: Shape): Modifier = composed {
+    val focused by interaction.collectIsFocusedAsState()
     val ring by animateFloatAsState(if (focused) 1f else 0f, Motion.focus(), label = "focusRing")
-    graphicsLayer { scaleX = s; scaleY = s; alpha = a }
-        .then(if (focusShape == null) Modifier else Modifier.drawWithContent {
-            drawContent()
-            if (ring > 0f) drawOutline(focusShape.createOutline(size, layoutDirection, this), Color.White.copy(alpha = ring * 0.95f),
-                style = Stroke(Motion.FOCUS_RING.toPx()))
-        })
+    drawWithContent {
+        drawContent()
+        if (ring > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Color.White.copy(alpha = ring * 0.95f), style = Stroke(Motion.FOCUS_RING.toPx()))
+    }
 }
 
 /**
@@ -301,9 +307,7 @@ fun Modifier.appearRise(index: Int = 0, stepMs: Int = 35, limit: Int = 8, enable
         }
         live.value = true
     }
-    (if (live.value) this else pointerInput(Unit) {
-        awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-    }).graphicsLayer {
+    (if (live.value) this else ignoresTouch()).graphicsLayer {
         val p = progress.value
         alpha = if (p >= 1f) 1f else maxOf(0.001f, p)
         translationY = (1f - p) * lift
@@ -325,10 +329,17 @@ fun Modifier.resultSwap(hidden: Boolean): Modifier = composed {
         if (!hidden) Modifier
         else Modifier
             .clearAndSetSemantics { }
-            .focusProperties { onEnter = { cancelFocusChange() } }
-            .focusGroup()
-            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } },
+            .ignoresFocus()
+            .ignoresTouch(),
     )
+}
+
+/** Nimmt keinen Fokus an (Fernbedienung, Tastatur), auch nicht, wenn etwas darin ihn selbst verlangt: Inhalt, der gerade geht oder verdeckt ist. */
+fun Modifier.ignoresFocus(): Modifier = focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
+
+/** Nimmt kein Tippen an und gibt auch keines weiter: Inhalt, der gerade geht oder noch nicht da ist. */
+fun Modifier.ignoresTouch(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
 /** Heller Streifen, der ueber einen Platzhalter laeuft, solange das Bild noch laedt (nicht bei zurueckgenommener Bewegung). */
@@ -346,6 +357,3 @@ fun Modifier.shimmer(): Modifier = composed {
         )
     }
 }
-
-/** Nur fuer Spring.* im restlichen Code: kritisch gedaempft. */
-const val CriticallyDamped = Spring.DampingRatioNoBouncy

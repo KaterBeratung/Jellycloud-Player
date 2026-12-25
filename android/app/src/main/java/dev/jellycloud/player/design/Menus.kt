@@ -1,11 +1,13 @@
 package dev.jellycloud.player.design
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -20,11 +22,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -129,10 +133,12 @@ fun AppMenuItem(
     val theme = LocalTheme.current
     val error = MaterialTheme.colorScheme.error
     DropdownMenuItem(
-        // Markierung beim Druecken eingerueckt und gerundet wie in der Windows-App
-        modifier = Modifier.padding(horizontal = MENU_INSET).clip(ITEM_SHAPE),
+        // Markierung beim Druecken eingerueckt und gerundet wie in der Windows-App; TalkBack nennt die aktuelle Wahl "ausgewaehlt"
+        modifier = Modifier.padding(horizontal = MENU_INSET).clip(ITEM_SHAPE).then(if (checked) Modifier.semantics { selected = true } else Modifier),
         text = {
-            Column {
+            // Eigener Rand (bei Schrift 100 % bleibt der Eintrag 48 dp hoch): mit grosser Schrift fuellen Titel und Angabe die Mindesthoehe ganz, die
+            // Angabe klebte sonst am naechsten Eintrag
+            Column(Modifier.padding(vertical = 6.dp)) {
                 Text(text)
                 if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = theme.muted, maxLines = 1,
                     overflow = if (detailMiddle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis)
@@ -142,7 +148,8 @@ fun AppMenuItem(
         // Ohne eigene Farbe die des Menues (LocalContentColor); gesperrt blasser, zerstoererisch in Rot
         leadingIcon = when {
             leading != null -> leading
-            icon != null -> { { Icon(icon, null, modifier = Modifier.size(24.dp)) } }
+            // Das Feld so breit wie ein Profilbild (32): im Profilmenue steht der Text aller Zeilen untereinander
+            icon != null -> { { Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { Icon(icon, null, modifier = Modifier.size(24.dp)) } } }
             else -> null
         },
         trailingIcon = when {

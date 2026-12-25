@@ -35,14 +35,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,6 +69,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -98,11 +97,13 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
+import dev.jellycloud.player.design.NoticeDialog
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.floatingGlass
+import dev.jellycloud.player.design.ignoresTouch
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
@@ -349,14 +350,7 @@ private fun rememberHandoffActions(scope: CoroutineScope): HandoffActions {
 
 @Composable
 private fun HandoffFailure(actions: HandoffActions) {
-    actions.failure?.let { (title, text) ->
-        AlertDialog(
-            onDismissRequest = { actions.failure = null },
-            title = { Text(title) },
-            text = { Text(text) },
-            confirmButton = { TextButton({ actions.failure = null }) { Text("OK") } },
-        )
-    }
+    actions.failure?.let { (title, text) -> NoticeDialog(title, text) { actions.failure = null } }
 }
 
 /** Runder Knopf Pause/Abspielen fuer ein anderes Geraet. */
@@ -387,8 +381,12 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     val taking by model.handoff.takingOver.collectAsState()
     val sending by model.handoff.sending.collectAsState()
     model.handoff.expected.collectAsState().value // der erwartete Stand gehoert zum gezeigten
-    val offers = if (prefs.showHandoff) feed.offers else emptyList()
-    val visible = offers.isNotEmpty() && !layout.isTV
+    val current = if (prefs.showHandoff) feed.offers else emptyList()
+    val visible = current.isNotEmpty() && !layout.isTV
+    // Waehrend die Kapsel geht, zeigt sie noch die letzten Angebote (bis 1.2.127 lief sie leer hinaus)
+    val last = remember { arrayOf(current) }
+    if (current.isNotEmpty()) last[0] = current
+    val offers = last[0]
     var open by remember { mutableStateOf(false) }
     // Die Uebernahme lebt so lange wie die Startseite im Stapel (sie gilt weiter, wenn eine Unterseite darueber kommt)
     val actions = rememberHandoffActions(LocalEntry.current?.scope ?: rememberCoroutineScope())
@@ -417,10 +415,11 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
     ) {
         val shape = RoundedCornerShape(28.dp)
         // Ohne Weichzeichner hinter dem Glas (gibt es fuer den Hintergrund nicht): eine dichtere Fuellung, damit Text auf jedem Inhalt lesbar bleibt
-        val shade by androidx.compose.animation.animateColorAsState(Color.Black.copy(alpha = if (open) 0.8f else 0.5f), Motion.fade(), label = "handoffShade")
+        val shade by androidx.compose.animation.animateColorAsState(Color.Black.copy(alpha = if (open) 0.94f else 0.5f), Motion.fade(), label = "handoffShade")
         Column(
             // Buendig mit der Reiterleiste (gleiche Seitenabstaende, gleiche Hoechstbreite), 8 dp darueber
             Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
+                .then(if (visible) Modifier else Modifier.ignoresTouch())
                 .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
                 .background(shade, shape)
                 .floatingGlass(shape).clip(shape)
@@ -447,10 +446,7 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(kindIcon(Handoff.deviceKind(s)), null, tint = theme.muted, modifier = Modifier.size(13.dp))
-                                            Text(s.deviceName ?: stringResource(R.string.other_device), style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
+                                        DeviceLine(s)
                                     }
                                 }
                                 RemoteToggle(model, s, paused, s.id in sending, !taking, actions::remoteFailed)
@@ -469,10 +465,10 @@ fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
                 val takingOver = stringResource(R.string.taking_over)
                 val interaction = remember { MutableInteractionSource() }
                 Row(
-                    Modifier.fillMaxWidth().height(56.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
                         .clickable(interaction, null, enabled = !taking, role = Role.Button, onClickLabel = stringResource(R.string.expand)) { open = true }
                         .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = takingOver }
-                        .padding(start = 10.dp, end = 16.dp),
+                        .padding(start = 10.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Box(Modifier.size(38.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
@@ -603,6 +599,16 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
     HandoffFailure(actions)
 }
 
+/** Geraet eines Streams mit seinem Symbol. */
+@Composable
+private fun DeviceLine(s: Handoff.Session) {
+    val muted = LocalTheme.current.muted
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(kindIcon(Handoff.deviceKind(s)), null, tint = muted, modifier = Modifier.size(13.dp))
+        Text(s.deviceName ?: stringResource(R.string.other_device), style = JcType.caption, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** "Läuft gerade": wer gerade was schaut. Pause/Abspielen nur bei eigenen Streams, die sich steuern lassen; fremde nur ansehen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -630,23 +636,29 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
         }
     }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.now_playing), style = JcType.title2, color = theme.text)
+        // Viele Streams rollen (bis 1.2.127 lagen die letzten unter dem Rand)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(stringResource(R.string.now_playing), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
             if (streams.isEmpty()) Text(stringResource(R.string.nothing_playing), style = JcType.body, color = theme.muted)
             streams.forEach { s ->
                 val mine = model.handoff.controllable(s)
                 val paused = if (mine) model.handoff.pausedOf(s, now) else s.isPaused
                 val (title, episode) = Handoff.itemLines(s)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Je Stream eine Karte wie in der aufgeklappten Kapsel; wer womit schaut, steht oben, das Geraet unten in einer eigenen Zeile (bis 1.2.127
+                // alles in einer, auf dem Handy fehlte vom Geraet das Ende)
+                Column(Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Bild und Angaben oeffnen den Film bzw. die Serie und schliessen das Blatt (Apple 116.3); Stelle und Zeit darunter
                         SessionTitleButton(s, { openTitle(s); dismiss() }, Modifier.weight(1f)) {
-                            StreamThumb(s, 112.dp)
+                            StreamThumb(s, 104.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(listOfNotNull(s.userName, s.client, s.deviceName).joinToString(" · "), style = JcType.caption, color = theme.muted, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
+                                listOfNotNull(s.userName, s.client).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+                                    Text(it, style = JcType.caption, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                                 Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                DeviceLine(s)
                             }
                         }
                         if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = notAccepted(device) }
@@ -656,12 +668,5 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
             }
         }
     }
-    failure?.let { text ->
-        AlertDialog(
-            onDismissRequest = { failure = null },
-            title = { Text(stringResource(R.string.control_failed)) },
-            text = { Text(text) },
-            confirmButton = { TextButton({ failure = null }) { Text("OK") } },
-        )
-    }
+    failure?.let { text -> NoticeDialog(stringResource(R.string.control_failed), text) { failure = null } }
 }

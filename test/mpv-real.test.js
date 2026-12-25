@@ -10,10 +10,12 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const http = require('node:http');
+const https = require('node:https');
 const { spawnSync } = require('node:child_process');
 const { MpvPlayer, OBSERVED, STATS } = require('../src/main/mpv');
 const { buildMpvArgs, probeMpv } = require('../src/main/mpv-args');
 const { DEFAULT_SETTINGS } = require('../src/main/config');
+const { selfSigned } = require('../tools/self-signed');
 
 const EXE = path.join(__dirname, '..', 'vendor', 'mpv', 'mpv.exe');
 const have = fs.existsSync(EXE);
@@ -148,6 +150,19 @@ const startReal = async (t, over, extra = []) => {
   return m;
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Laedt eine Adresse und liefert, ob mpv sie oeffnen konnte. */
+const opens = async (m, o) => {
+  const result = new Promise((ok) => {
+    m.once('file-loaded', () => ok(true));
+    m.once('end-file', () => ok(false));
+  });
+  await m.load(o);
+  const loaded = await result;
+  m.removeAllListeners('file-loaded').removeAllListeners('end-file');
+  await m.command('stop');
+  await wait(100);
+  return loaded;
+};
 
 test('echtes mpv: nach dem Ende eines Titels laeuft der naechste los, die Pause des Nutzers aber bleibt', opts, async (t) => {
   const m = await startReal(t, { hwdec: 'no' });
@@ -213,18 +228,24 @@ test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch
   assert.equal(await Promise.race([shown, wait(4000).then(() => false)]), true, 'erstes Bild nach dem ersten Stueck');
 });
 
-test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, danach springt die Zeitleiste wieder genau', opts, async (t) => {
+/** Ein kleiner Film als HLS (main.m3u8, main0.ts ...), geschnitten an den Schluesselbildern (alle keySec Sekunden) nach mindestens 6 s. */
+const makePieces = (t, sec, keySec) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
-  const made = spawnSync(EXE, ['--no-config', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=18', `--o=${path.join(dir, 'main.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', '--ovcopts=g=144', '--msg-level=all=error'], { encoding: 'utf8', timeout: 20000 });
-  const pieces = fs.readdirSync(dir).filter((f) => f.endsWith('.ts'));
-  assert.equal(pieces.length, 3, `drei Stuecke zu 6 s: ${pieces} ${made.stdout}${made.stderr}`);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const made = spawnSync(EXE, ['--no-config', `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`, `--o=${path.join(dir, 'main.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', `--ovcopts=g=${keySec * 24}`, '--msg-level=all=error'], { encoding: 'utf8', timeout: 30000 });
+  const count = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).length;
+  assert.ok(count > 1, `Stuecke: ${count} ${made.stdout}${made.stderr}`);
+  return { dir, count };
+};
+
+test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, danach springt die Zeitleiste wieder genau', opts, async (t) => {
+  const { dir } = makePieces(t, 18, 6);
   const server = http.createServer((q, res) => fs.createReadStream(path.join(dir, path.basename(q.url))).on('error', () => res.writeHead(404).end()).pipe(res));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const m = await startReal(t, { hwdec: 'no' });
   t.after(() => {
     server.closeAllConnections();
     server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
   });
   await m.setProperty('pause', true);
   const restarted = () => new Promise((ok, no) => {
@@ -252,15 +273,12 @@ test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, d
 
 test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder Sprung trotzdem genau', opts, async (t) => {
   // Wie der Server bei MP4: gleich lange Stuecke in der Liste, geschnitten wird erst am naechsten Schluesselbild (alle 5 s): 0, 10, 15, 20, 25, 30, 40, 45 ...
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
-  const made = spawnSync(EXE, ['--no-config', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=60', `--o=${path.join(dir, 'cut.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', '--ovcopts=g=120', '--msg-level=all=error'], { encoding: 'utf8', timeout: 30000 });
-  const pieces = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).length;
-  assert.ok(pieces >= 8, `Stuecke: ${pieces} ${made.stdout}${made.stderr}`);
-  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n${Array.from({ length: pieces }, (_, i) => `#EXTINF:6.0,\ncut${i}.ts\n`).join('')}#EXT-X-ENDLIST\n`;
+  const { dir, count } = makePieces(t, 60, 5);
+  const list = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n${Array.from({ length: count }, (_, i) => `#EXTINF:6.0,\nmain${i}.ts\n`).join('')}#EXT-X-ENDLIST\n`;
   const asked = []; // Stuecke, zu denen gesprungen wurde
   const server = http.createServer((q, res) => {
     if (q.url === '/main.m3u8') return res.setHeader('content-type', 'application/vnd.apple.mpegurl').end(list);
-    const piece = Number(q.url.match(/cut(\d+)/)?.[1]);
+    const piece = Number(q.url.match(/main(\d+)/)?.[1]);
     if (piece > 5) asked.push(piece);
     const file = fs.readFileSync(path.join(dir, path.basename(q.url)));
     // Eine Leitung wie unterwegs; in der Mitte kommt der Film nur langsam nach: so liegt die Stelle des Sprungs nicht schon im Puffer
@@ -273,7 +291,6 @@ test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder
   t.after(() => {
     server.closeAllConnections();
     server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
   });
   const url = `http://127.0.0.1:${server.address().port}/main.m3u8`;
   /** Laedt den Strom neu (leerer Puffer), springt und liefert, wo mpv nach jedem ersten Bild steht. */
@@ -303,6 +320,160 @@ test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder
   assert.deepEqual(asked[0], 7, 'beginnt das Stueck vor der Stelle, bleibt es bei einem Sprung');
   assert.deepEqual(await landings(6, (m) => m.seekBy(43)), [43], 'vor und zurueck ebenso');
   assert.deepEqual(await landings(6, (m) => (m.seek(31), m.seek(43))), [43], 'ein neuer Sprung loest den laufenden ab');
+});
+
+test('echtes mpv: ist der Server bei einem Sprung weg, meldet es das Ende auf einem anderen Bild; aim nennt weiter das Ziel', opts, async (t) => {
+  const { dir } = makePieces(t, 30, 6);
+  let away = false;
+  const server = http.createServer((q, res) => {
+    if (/main[2-4]/.test(q.url)) return; // daran rechnet der Umwandler noch
+    fs.createReadStream(path.join(dir, path.basename(q.url))).pipe(res);
+  });
+  server.on('connection', (socket) => away && socket.destroy());
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const until = async (done) => {
+    for (let i = 0; i < 100 && !done(); i++) await wait(50);
+  };
+  for (const loosePieces of [0, 6]) {
+    away = false;
+    await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, loosePieces });
+    await until(() => m.aim === null);
+    assert.equal(m.aim, null, 'der Film laeuft');
+    away = true;
+    server.closeAllConnections();
+    m.seek(20).catch(() => {});
+    await until(() => m.prop('eof-reached'));
+    assert.deepEqual([m.prop('eof-reached'), m.aim], [true, 20], `loosePieces ${loosePieces}`);
+    assert.ok(Math.abs(m.prop('time-pos') - 20) > 5, `das Bild steht bei ${m.prop('time-pos')} s`);
+  }
+});
+
+/** Ein kleiner Film als Datei, alle keySec Sekunden ein Schluesselbild; liefert ihren Inhalt. */
+const makeFilm = (t, sec, keySec = 0.5) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-film-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'film.mkv');
+  const made = spawnSync(EXE, ['--no-config', `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`, `--o=${file}`, '--of=matroska', '--ovc=mpeg2video', `--ovcopts=g=${keySec * 24}`, '--msg-level=all=error'], { encoding: 'utf8', timeout: 20000 });
+  assert.ok(fs.existsSync(file), `Testfilm erzeugt: ${made.stdout}${made.stderr}`);
+  return { file, data: fs.readFileSync(file) };
+};
+/** Antwortet wie der Server beim direkten Abspielen: die Datei ab der gefragten Stelle. */
+const sendFrom = (q, res, data) => {
+  const from = Number(/bytes=(\d+)-/.exec(q.headers.range ?? '')?.[1] ?? 0);
+  res.writeHead(q.headers.range ? 206 : 200, { 'accept-ranges': 'bytes', 'content-type': 'video/x-matroska', 'content-length': data.length - from, 'content-range': `bytes ${from}-${data.length - 1}/${data.length}` });
+  return from;
+};
+
+test('echtes mpv: vor und zurueck geht es genau so weit wie verlangt, auch zwischen zwei Schluesselbildern', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' }); // vor dem Film: aufgeraeumt wird in dieser Reihenfolge, und solange mpv ihn offen hat, laesst er sich nicht loeschen
+  const { file } = makeFilm(t, 120, 10);
+  await m.setProperty('pause', true);
+  /** Drueckt so oft und liefert, wo das Bild danach steht. */
+  const press = async (...steps) => {
+    for (const by of steps) m.seekBy(by).catch(() => {});
+    for (let i = 0, still = 0; i < 100 && still < 5; i++) {
+      await wait(50);
+      still = m.prop('seeking') ? 0 : still + 1;
+    }
+    return Math.round(m.prop('time-pos') * 10) / 10;
+  };
+  const shown = new Promise((ok) => m.once('playback-restart', ok));
+  await m.load({ url: file, start: 23 });
+  await shown;
+  assert.equal(await press(10), 33);
+  assert.equal(await press(10, 10, 10, 10, 10), 83, 'fuenf schnelle Drucke zaehlen fuenfmal');
+  assert.equal(await press(-10, -10), 63);
+  assert.equal(await press(-100), 0, 'nicht vor den Anfang');
+  assert.equal(await press(1000), 120, 'in der Pause bleibt hinter dem Schluss das letzte Bild stehen');
+  assert.equal(m.prop('eof-reached'), false);
+  await m.setProperty('pause', false);
+  for (let i = 0; i < 40 && !m.prop('eof-reached'); i++) await wait(50);
+  assert.equal(m.prop('eof-reached'), true, 'zu Ende ist der Film, sobald er weiterlaufen soll');
+});
+
+test('echtes mpv: reisst die Verbindung beim direkten Abspielen ab, liest es an derselben Stelle weiter', opts, async (t) => {
+  const { data } = makeFilm(t, 30);
+  const cut = Math.round(data.length / 3);
+  const asked = [];
+  let away = false;
+  const server = http.createServer((q, res) => {
+    const from = sendFrom(q, res, data);
+    asked.push(from);
+    if (asked.length > 1) return res.end(data.subarray(from));
+    res.write(data.subarray(0, cut), () => {
+      away = true;
+      setTimeout(() => (away = false), 600);
+      res.destroy();
+    });
+  });
+  server.on('connection', (socket) => away && socket.destroy());
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const waits = [];
+  m.on('property', (name, value) => value === true && ['paused-for-cache', 'eof-reached'].includes(name) && waits.push(name));
+  await m.load({ url: `http://127.0.0.1:${server.address().port}/film.mkv`, bridge: true });
+  const cached = () => m.getProperty('demuxer-cache-time').catch(() => 0);
+  for (let i = 0; i < 100 && (await cached()) < 29; i++) await wait(50);
+  assert.ok((await cached()) >= 29, `der Rest des Films kommt an (${await cached()} s)`);
+  assert.ok(asked.length === 2 && asked[1] > 0 && asked[1] <= cut, `weiter ab der Abrissstelle ${cut}: ${asked}`);
+  assert.deepEqual(waits, [], 'das Bild laeuft durch');
+});
+
+test('echtes mpv: leitet der Server das Video an einen anderen Rechner weiter, bekommt der das Token nicht', opts, async (t) => {
+  const { data } = makeFilm(t, 2);
+  const seen = []; // die Anmeldung in jeder Anfrage beim anderen Rechner
+  const other = http.createServer((q, res) => {
+    seen.push(q.headers.authorization ?? null);
+    res.end(data.subarray(sendFrom(q, res, data)));
+  });
+  await new Promise((ok) => other.listen(0, '127.0.0.2', ok));
+  const server = http.createServer((q, res) => res.writeHead(302, { location: `http://127.0.0.2:${other.address().port}/film.mkv` }).end());
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    for (const s of [server, other]) {
+      s.closeAllConnections();
+      s.close();
+    }
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const film = { url: `http://127.0.0.1:${server.address().port}/film.mkv`, headers: ['Authorization: MediaBrowser Token="geheim"'] };
+  const since = Date.now();
+  assert.equal(await opens(m, { ...film, bridge: true }), false, 'FFmpeg folgt der Weiterleitung nicht');
+  assert.ok(Date.now() - since < 2000, `und sagt es gleich (${Date.now() - since} ms)`);
+  assert.deepEqual(seen, []);
+  assert.equal(await opens(m, film), true, 'curl folgt ihr');
+  assert.ok(seen.length > 0 && seen.every((a) => a === null), `ohne das Token: ${seen}`);
+});
+
+test('echtes mpv: https nur mit einem Zertifikat aus unserer Liste und fuer den richtigen Rechner', opts, async (t) => {
+  const { file, data } = makeFilm(t, 2);
+  const { key, cert } = selfSigned();
+  const own = path.join(path.dirname(file), 'Ü certificates.pem');
+  fs.writeFileSync(own, cert);
+  const server = https.createServer({ key, cert }, (q, res) => res.end(data.subarray(sendFrom(q, res, data))));
+  await new Promise((ok) => server.listen(0, '0.0.0.0', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const plays = (m, host, bridge) => opens(m, { url: `https://${host}:${server.address().port}/film.mkv`, bridge });
+  const atOnce = '--stream-lavf-o-append=reconnect_delay_max=0'; // eine Ablehnung gleich melden, statt es noch elf Sekunden lang zu versuchen
+  const trusting = await startReal(t, { hwdec: 'no' }, [`--tls-ca-file=${own}`, atOnce]);
+  const windowsOnly = await startReal(t, { hwdec: 'no' }, [atOnce]);
+  for (const bridge of [false, true]) {
+    assert.equal(await plays(trusting, '127.0.0.1', bridge), true, `mit der Liste (bridge ${bridge})`);
+    assert.equal(await plays(trusting, '127.0.0.2', bridge), false, `anderer Rechner (bridge ${bridge})`);
+    assert.equal(await plays(windowsOnly, '127.0.0.1', bridge), false, `ohne die Liste (bridge ${bridge})`);
+  }
 });
 
 test('echtes mpv: Kanalmodus und Bitstream lassen sich zur Laufzeit umstellen (Rueckfall-Kommandos)', sampleOpts, async (t) => {

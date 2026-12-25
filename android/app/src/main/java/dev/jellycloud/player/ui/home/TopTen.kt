@@ -102,14 +102,14 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
             ) {
                 CardImage(image, posterW, posterH, item.name, Modifier.cardPress(interaction)
                     .shadow(9.dp, RoundedCornerShape(LocalCardRadius.current), clip = false, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))) {
-                    MediaTagRow(MediaTags.cardTags(item), Modifier.align(Alignment.BottomStart).padding(6.dp), limit = 2, short = true)
+                    MediaTagRow(MediaTags.card(item), Modifier.align(Alignment.BottomStart).padding(6.dp), limit = 2, short = true)
                     Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item, ring = true) }
                 }
             }
         }
         Column(Modifier.padding(start = numeralW - overlap).width(posterW).clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.name.orEmpty(), style = JcType.cardTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail.isNotEmpty()) Text(detail, style = JcType.cardDetail, color = theme.muted, maxLines = 1)
+            if (detail.isNotEmpty()) Text(detail, style = JcType.cardDetail, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -216,8 +216,9 @@ private fun Numeral(rank: Int, m: Rankings.Metrics, aura: Rankings.Aura, modifie
     val haloLiftPx = with(density) { m.haloLift.dp.toPx() }
     Box(
         modifier.clearAndSetSemantics { }.drawBehind {
-            // Grosser Lichtschein hinter der ganzen Ziffer
-            val radius = size.width * 0.9f + posterHPx * 0.35f
+            // Grosser Lichtschein hinter der ganzen Ziffer; hoechstens so weit, wie die Reihe ueber und unter dem Plakat Platz laesst (breite Ziffern
+            // wie die 10 reichten darueber hinaus, ihr Schein endete an einer geraden Kante)
+            val radius = minOf(size.width * 0.9f + posterHPx * 0.35f, (posterHPx - haloLiftPx) * 0.5f + 66.dp.toPx())
             val center = Offset(size.width * 0.55f, haloLiftPx + (posterHPx - haloLiftPx) * 0.5f)
             if (aura.glow > 0f) drawCircle(Brush.radialGradient(0f to rgb(aura.haloTone, 0.45f * aura.glow), 0.5f to rgb(aura.haloToneEnd, 0.16f * aura.glow),
                 1f to Color.Transparent, center = center, radius = radius), radius = radius, center = center)

@@ -9,7 +9,7 @@ import { navigate, rewrite } from '../router.js';
 import { seerrState } from '../connection.js';
 import { requestCard, showStatuses } from './request-card.js';
 import { isTv } from '../tv.js';
-import { pageError } from '../trouble.js';
+import { pageError, seerrMessage } from '../trouble.js';
 
 const Search = window.JCSearchStatus; // Hinweis ohne Treffer, Abgleich mit Seerr (src/shared/search-status.js)
 
@@ -121,8 +121,8 @@ export function searchView({ query }) {
   /** Hinweise ueber den Treffern; dieselben Elemente, solange sich ihr Text nicht aendert (sonst rueckten die Gruppen bei jedem Zeichnen neu ein). */
   let notesSig = '';
   let notes = [];
-  function noteNodes() {
-    const libraryError = error && answered === term() ? error : '';
+  function noteNodes(hits) {
+    const libraryError = hits && error && answered === term() ? error : ''; // ohne Treffer steht der Fehler schon gross in der Seite (statusFor)
     const sig = `${libraryError}|${seerrNote?.text ?? ''}`;
     if (sig === notesSig) return notes;
     notesSig = sig;
@@ -154,10 +154,10 @@ export function searchView({ query }) {
     results.classList.toggle('busy', hits && libraryPending && asked !== answered);
     if (!hits) {
       const st = Search.resolve({ term: q, answered, searching: libraryPending || seerrPending, error });
-      arrange(results, [...(q && st.kind !== 'loading' ? noteNodes() : []), statusFor(st)]);
+      arrange(results, [...(q && st.kind !== 'loading' ? noteNodes(false) : []), statusFor(st)]);
       return;
     }
-    arrange(results, [...(q ? noteNodes() : []), ...libraryGroups(), ...(reqs.length ? [seerrGroup(reqs)] : [])]);
+    arrange(results, [...(q ? noteNodes(true) : []), ...libraryGroups(), ...(reqs.length ? [seerrGroup(reqs)] : [])]);
     // Neu gebaute Raster treten zeilenweise auf, untereinander fortlaufend (Apple 117.4); stehende bleiben, wie sie sind, und ein still erneuertes steht gleich da
     const cards = (rise) => freshGrids.filter((g) => g.rise === rise).flatMap((g) => [...g.grid.children]);
     settleCards(cards(false));
@@ -171,7 +171,7 @@ export function searchView({ query }) {
     if (res.e?.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
     if (res.e) {
       seerrList = [];
-      seerrNote = { text: res.e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : t('seerr.error', { msg: res.e.message }), settings: res.e.code === 'SEERR_AUTH' };
+      seerrNote = { text: res.e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : seerrMessage(res.e), settings: res.e.code === 'SEERR_AUTH' };
     } else {
       seerrList = res.list ?? [];
       seerrNote = null;
@@ -245,16 +245,23 @@ export function searchView({ query }) {
   };
   document.addEventListener('connection-state', onConnection);
 
+  /** Am Desktop gleich tippen, auf dem Handy nur nach einem Tastenkuerzel. fresh: die Suche beginnt (neu oder leer), man kommt nicht zu ihren Treffern zurueck. */
+  function typeAtOnce(fresh) {
+    if (focusOnOpen || (fresh && document.documentElement.dataset.compact !== 'on')) input.focus({ preventScroll: true });
+    focusOnOpen = false;
+  }
+
   run();
-  // Am Desktop gleich tippen; auf dem Handy erst mit dem zweiten Tipp auf den Reiter (oder einem Tastenkuerzel)
-  if (focusOnOpen || document.documentElement.dataset.compact !== 'on') requestAnimationFrame(() => !destroyed && input.focus({ preventScroll: true }));
-  focusOnOpen = false;
+  requestAnimationFrame(() => !destroyed && typeAtOnce(true));
 
   return {
     el,
     // Verlassen, bevor die Eingabe ruhte: gesucht wird erst, wenn man zurueck ist (die Suche schreibt ihren Text in die Adresse)
     deactivate: debounced.cancel,
-    activate: () => term() !== asked && run(),
+    activate() {
+      if (term() !== asked) run();
+      typeAtOnce(!term());
+    },
     refreshContent: run,
     seerrChanged: refreshSeerr,
     destroy() {

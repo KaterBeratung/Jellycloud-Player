@@ -23,7 +23,6 @@ import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -106,7 +105,7 @@ class SeerrLibraryButtonTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         until("Seerr verbunden") { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         settle()
         if (seen("Nicht jetzt")) { screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick(); settle() }
@@ -151,11 +150,21 @@ class SeerrLibraryButtonTest {
         until("Menue") { menu().isNotEmpty() }
         val entries = menu()
         assertTrue("Menue $entries", "Weitere Staffeln anfragen" in entries && "Zur Serie" !in entries)
-        screen.onNode(SemanticsMatcher("Weitere Staffeln anfragen") { n -> n.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == "Weitere Staffeln anfragen" } and inMenu and hasClickAction())
-            .performClick()
+        val request = SemanticsMatcher("Weitere Staffeln anfragen") { n -> n.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == "Weitere Staffeln anfragen" } and inMenu and hasClickAction()
+        screen.onNode(request).performClick()
         until("Auswahl aus dem Menue") { seen("1 Staffel anfragen") }
         screen.onNode(hasText("Abbrechen") and hasClickAction()).performClick()
         until("Auswahl zu") { !seen("1 Staffel anfragen") }
+        settle()
+
+        // In der Mediathek fuehrt derselbe Eintrag im Menue der Serie hierher zurueck (seit 1.2.128, wie unter Windows)
+        screen.onNode(hasTestTag("seerrLibrary")).performClick()
+        until("Detailseite der Mediathek") { seen("Abspielen") || seen("Fortsetzen") }
+        settle()
+        screen.onNode(hasContentDescription("Mehr") and hasClickAction()).performClick()
+        until("Eintrag im Menue der Serie") { "Weitere Staffeln anfragen" in menu() }
+        screen.onNode(request).performClick()
+        until("wieder bei Seerr") { hasMoreSeasons() }
         settle()
 
         // "Weitere Staffeln": dieselbe Auswahl; nach der Anfrage von Staffel 2 geht der Knopf, "Zur Serie" bleibt
@@ -170,6 +179,10 @@ class SeerrLibraryButtonTest {
         // "Zur Serie" oeffnet die Detailseite der Mediathek (abgespielt wird dort)
         screen.onNode(hasTestTag("seerrLibrary")).performClick()
         until("Detailseite") { seen("Abspielen") || seen("Fortsetzen") }
+        settle(2000)
+        screen.onNode(hasContentDescription("Mehr") and hasClickAction()).performClick()
+        until("Menue der Serie") { menu().isNotEmpty() }
+        assertFalse("alle Staffeln angefragt: ${menu()}", "Weitere Staffeln anfragen" in menu())
     }
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
@@ -212,5 +225,25 @@ class SeerrLibraryButtonTest {
         settle()
         androidx.test.espresso.Espresso.pressBack()
         until("Zurueck auf Zur Serie") { focusedLabel().contains("Zur Serie") }
+    }
+
+    /** Waehrend der Anfrage behaelt der Knopf den Fokus; mit ihr geht er, und der Fokus liegt auf "Zurück" statt nirgends (seit 1.2.128). */
+    @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
+    fun nachDerAnfrageLiegtDerFokusAufZurueck() {
+        signInWithSeerr()
+        until("Startseite") { seen("Neu in") }
+        settle(1200)
+        repeat(4) { key(Key.DirectionRight) }
+        settle(600)
+        screen.onNode(hasSetTextAction()).performTextInput("Dialog Anfrage")
+        val card = hasText("Dialog Anfrage Film") and hasClickAction() and !hasSetTextAction()
+        until("Treffer") { screen.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        screen.onNode(card).performClick()
+        until("Fokus auf der Anfrage") { focusedLabel().contains("Film anfragen") }
+        settle()
+        key(Key.DirectionCenter)
+        until("Fokus auf Zurueck") { focusedLabel() == "Zurück" }
+        assertFalse("der Knopf ist mit der Anfrage gegangen", screen.onAllNodes(hasText("Film anfragen") and hasClickAction()).fetchSemanticsNodes().isNotEmpty())
     }
 }

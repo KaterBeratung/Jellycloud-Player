@@ -1,11 +1,9 @@
 package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
@@ -18,7 +16,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -39,7 +36,6 @@ import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 // Der Jellyfin-Client der App. Kotlin-Fassung von src/shared/jellyfin.js (Windows) und JellyfinClient.swift (Apple): gleiche Endpunkte, gleiche
@@ -68,12 +64,15 @@ object Http {
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
-/** Ruft auf und wartet, abbrechbar: der Abbruch der Coroutine bricht die Anfrage ab. */
-suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/**
+ * Ruft auf und liest die Antwort mit `read`, beides im Faden der Anfrage: auf dem Hauptthread verweigert Android das Lesen (der Grund, den der Server
+ * nannte, ging so verloren). Abbrechbar bis zum letzten Byte: der Abbruch der Coroutine bricht die Anfrage ab.
+ */
+suspend fun <T> Call.read(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { cancel() } }
     enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) { if (!cont.isCancelled) cont.resumeWithException(e) }
-        override fun onResponse(call: Call, response: Response) { cont.resume(response) }
+        override fun onFailure(call: Call, e: IOException) { cont.resumeWithException(e) }
+        override fun onResponse(call: Call, response: Response) { cont.resumeWith(runCatching { response.use(read) }) }
     })
 }
 
@@ -120,32 +119,36 @@ class JellyfinClient(
     }
 
     /** Eine Anfrage; Text der Antwort oder null (204, kein JSON). Wirft `JellyfinError`. */
-    suspend fun request(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JsonElement? = null, timeoutMs: Long = 20_000): String? {
-        val response = send(method, url(path, query), body, timeoutMs)
-        return response.use { r ->
-            if (!r.isSuccessful) {
-                val text = runCatching { r.body?.string() }.getOrNull()
-                val message = when {
-                    r.code == 401 -> t("Nicht angemeldet", "Not signed in")
-                    r.code in 300..399 -> t("Der Server leitet die Anfrage um. Bitte die endgültige Serveradresse eingeben.",
-                        "The server redirects the request. Enter the final server address.")
-                    else -> "HTTP ${r.code}"
-                }
-                throw JellyfinError(message, r.code, text)
+    suspend fun request(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JsonElement? = null, timeoutMs: Long = 20_000): String? =
+        fetch(method, path, query, body, timeoutMs) { it }
+
+    /** Eine Anfrage, deren Text `parse` gleich zerlegt: auch das neben dem Hauptthread (eine Seite der Mediathek braucht dafuer mehrere Bilder lang). */
+    private suspend fun <T> fetch(method: String, path: String, query: Map<String, String?>, body: JsonElement?, timeoutMs: Long, parse: (String?) -> T): T =
+        send(method, url(path, query), body, timeoutMs) { parse(textOf(it)) }
+
+    private fun textOf(r: Response): String? {
+        if (!r.isSuccessful) {
+            val text = runCatching { r.body?.string() }.getOrNull()
+            val message = when {
+                r.code == 401 -> t("Nicht angemeldet", "Not signed in")
+                r.code in 300..399 -> t("Der Server leitet die Anfrage um. Bitte die endgültige Serveradresse eingeben.",
+                    "The server redirects the request. Enter the final server address.")
+                else -> t("Der Server antwortet mit HTTP ${r.code}", "The server responded with HTTP ${r.code}")
             }
-            if (r.code == 204) return@use null
-            val type = r.header("Content-Type").orEmpty()
-            // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple
-            // 121.1, `ConnectionCheck.NotJellyfin`). Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten "nicht lesbar", Aenderungen galten still als gelungen
-            if (type.contains("text/html", ignoreCase = true)) {
-                throw JellyfinError(t("Statt des Servers antwortet eine Webseite", "A web page answered instead of the server"), code = JellyfinError.Code.NOT_JELLYFIN)
-            }
-            if (!type.contains("json")) return@use null
-            withContext(Dispatchers.IO) { r.body?.string() }
+            throw JellyfinError(message, r.code, text)
         }
+        if (r.code == 204) return null
+        val type = r.header("Content-Type").orEmpty()
+        // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple
+        // 121.1, `ConnectionCheck.NotJellyfin`). Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten "nicht lesbar", Aenderungen galten still als gelungen
+        if (type.contains("text/html", ignoreCase = true)) {
+            throw JellyfinError(t("Statt des Servers antwortet eine Webseite", "A web page answered instead of the server"), code = JellyfinError.Code.NOT_JELLYFIN)
+        }
+        return if (type.contains("json")) r.body?.string() else null
     }
 
-    private suspend fun send(method: String, url: String, body: JsonElement?, timeoutMs: Long): Response {
+    /** Sendet und liest. Reisst die Verbindung mitten in der Antwort ab, ist das derselbe Fehler wie eine, die nie zustande kam. */
+    private suspend fun <T> send(method: String, url: String, body: JsonElement?, timeoutMs: Long, read: (Response) -> T): T {
         val requestBody: RequestBody? = when {
             body != null -> body.toString().toRequestBody(JSON_TYPE)
             method == "POST" || method == "PUT" -> ByteArray(0).toRequestBody(null)
@@ -156,8 +159,8 @@ class JellyfinClient(
         val call = http.newCall(req)
         call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
         return try {
-            call.await()
-        } catch (e: CancellationException) {
+            call.read(read)
+        } catch (e: JellyfinError) {
             throw e
         } catch (e: InterruptedIOException) {
             throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT, cause = e)
@@ -167,16 +170,16 @@ class JellyfinClient(
     }
 
     suspend fun <T> get(path: String, strategy: DeserializationStrategy<T>, query: Map<String, String?> = emptyMap(), timeoutMs: Long = 20_000): T =
-        decode(request("GET", path, query, timeoutMs = timeoutMs), strategy)
+        fetch("GET", path, query, null, timeoutMs) { decode(it, strategy) }
 
     suspend fun json(method: String, path: String, query: Map<String, String?> = emptyMap(), body: JsonElement? = null, timeoutMs: Long = 20_000): JsonElement? =
-        request(method, path, query, body, timeoutMs)?.let { runCatching { JellyJson.parseToJsonElement(it) }.getOrNull() }
+        fetch(method, path, query, body, timeoutMs) { text -> text?.let { runCatching { JellyJson.parseToJsonElement(it) }.getOrNull() } }
 
     /** Probiert mehrere Pfade nacheinander (neue / aeltere Jellyfin-Versionen). */
-    private suspend fun requestFirst(method: String, paths: List<String>, query: Map<String, String?> = emptyMap()): String? {
+    private suspend fun <T> fetchFirst(method: String, paths: List<String>, query: Map<String, String?>, parse: (String?) -> T): T {
         var last: JellyfinError? = null
         for (p in paths) {
-            try { return request(method, p, query) } catch (e: JellyfinError) {
+            try { return fetch(method, p, query, null, 20_000, parse) } catch (e: JellyfinError) {
                 if (e.status != 404 && e.status != 405) throw e
                 last = e
             }
@@ -230,7 +233,7 @@ class JellyfinClient(
     ) + extra
 
     suspend fun getViews(): List<BaseItem> =
-        decode(requestFirst("GET", listOf("/UserViews", "/Users/$userId/Views"), mapOf("userId" to userId)), ItemsResponse.serializer()).items
+        fetchFirst("GET", listOf("/UserViews", "/Users/$userId/Views"), mapOf("userId" to userId)) { decode(it, ItemsResponse.serializer()).items }
 
     suspend fun getItems(extra: Map<String, String?> = emptyMap(), timeoutMs: Long = 20_000): ItemsResponse =
         get("/Items", ItemsResponse.serializer(), listQuery(extra), timeoutMs)
@@ -243,9 +246,10 @@ class JellyfinClient(
         getItems(mapOf("ids" to checkId(id), "fields" to DETAIL_FIELDS, "imageTypeLimit" to "3")).items.firstOrNull()
             ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)
 
-    suspend fun getResume(limit: Int = 16): List<BaseItem> = decode(requestFirst("GET", listOf("/UserItems/Resume", "/Users/$userId/Items/Resume"),
-        mapOf("userId" to userId, "limit" to "$limit", "mediaTypes" to "Video", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1")),
-        ItemsResponse.serializer()).items
+    suspend fun getResume(limit: Int = 16): List<BaseItem> = fetchFirst("GET", listOf("/UserItems/Resume", "/Users/$userId/Items/Resume"),
+        mapOf("userId" to userId, "limit" to "$limit", "mediaTypes" to "Video", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1")) {
+        decode(it, ItemsResponse.serializer()).items
+    }
 
     /** `full`: mit allem, was die Wiedergabe braucht (Mediendateien und Spuren wie `getItem`): die Folge startet ohne zweite Anfrage. */
     suspend fun getNextUp(limit: Int = 16, seriesId: String? = null, full: Boolean = false): List<BaseItem> = get("/Shows/NextUp", ItemsResponse.serializer(), mapOf(
@@ -254,13 +258,11 @@ class JellyfinClient(
     )).items
 
     /** Neuzugaenge einer Bibliothek (mit Logo fuer das Banner). /Items/Latest liefert ein nacktes Array, aeltere Server { Items }. */
-    suspend fun getLatest(parentId: String?, limit: Int = 20, includeItemTypes: String? = null): List<BaseItem> {
-        val text = requestFirst("GET", listOf("/Items/Latest", "/Users/$userId/Items/Latest"), mapOf(
+    suspend fun getLatest(parentId: String?, limit: Int = 20, includeItemTypes: String? = null): List<BaseItem> =
+        fetchFirst("GET", listOf("/Items/Latest", "/Users/$userId/Items/Latest"), mapOf(
             "userId" to userId, "parentId" to parentId, "limit" to "$limit", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES,
             "imageTypeLimit" to "1", "groupItems" to "true", "includeItemTypes" to includeItemTypes,
-        ))
-        return runCatching { decode(text, ListSerializer(BaseItem.serializer())) }.getOrElse { decode(text, ItemsResponse.serializer()).items }
-    }
+        )) { text -> runCatching { decode(text, ListSerializer(BaseItem.serializer())) }.getOrElse { decode(text, ItemsResponse.serializer()).items } }
 
     suspend fun getFavorites(limit: Int = 30): List<BaseItem> = getItems(mapOf(
         "filters" to "IsFavorite", "recursive" to "true", "includeItemTypes" to "Movie,Series", "sortBy" to "SortName", "limit" to "$limit",
@@ -269,11 +271,16 @@ class JellyfinClient(
     suspend fun getSeasons(seriesId: String): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Seasons", ItemsResponse.serializer(), mapOf("userId" to userId, "fields" to LIST_FIELDS, "enableUserData" to "true")).items
 
-    /** `limit`: nur die ersten Folgen; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage). */
-    suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false): List<BaseItem> =
+    /**
+     * `from`: ab dieser Folge; `limit`: nur so viele; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage);
+     * `present`: nur vorhandene Folgen. Der Server nennt sonst auch die fehlenden, wenn das Konto sie sehen will ("Fehlende Episoden anzeigen").
+     */
+    suspend fun getEpisodes(
+        seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false, from: String? = null, present: Boolean = false,
+    ): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Episodes", ItemsResponse.serializer(), mapOf(
             "userId" to userId, "seasonId" to seasonId, "fields" to if (full) DETAIL_FIELDS else LIST_FIELDS, "enableUserData" to "true",
-            "limit" to limit?.toString(),
+            "startItemId" to from, "limit" to limit?.toString(), "isMissing" to if (present) "false" else null,
         )).items
 
     suspend fun getGenres(parentId: String?, includeItemTypes: String?): List<String> =
@@ -282,11 +289,10 @@ class JellyfinClient(
 
     /**
      * Die weiteren Teile eines Films aus mehreren Dateien (nur der erste Teil nennt ihre Zahl, `MovieParts`), mit Laufzeit, Stand und Bildern; leer ohne
-     * weitere Teile oder wenn der Server nicht antwortet (dann gilt der Film als eine Datei).
+     * weitere Teile. Ein Fehler wirft: er hiesse sonst "nur eine Datei", und der Player schloesse nach dem ersten Teil.
      */
-    suspend fun additionalParts(id: String): List<BaseItem> = runCatching {
+    suspend fun additionalParts(id: String): List<BaseItem> =
         get("/Videos/${checkId(id)}/AdditionalParts", ItemsResponse.serializer(), mapOf("userId" to userId)).items
-    }.getOrElse { if (it is CancellationException) throw it; emptyList() }
 
     suspend fun getSimilar(id: String, limit: Int = 12): List<BaseItem> = runCatching {
         get("/Items/${checkId(id)}/Similar", ItemsResponse.serializer(), mapOf("userId" to userId, "limit" to "$limit", "fields" to LIST_FIELDS)).items
@@ -352,11 +358,11 @@ class JellyfinClient(
     )).items
 
     suspend fun setPlayed(id: String, played: Boolean) {
-        requestFirst(if (played) "POST" else "DELETE", listOf("/UserPlayedItems/${checkId(id)}", "/Users/$userId/PlayedItems/$id"), mapOf("userId" to userId))
+        fetchFirst(if (played) "POST" else "DELETE", listOf("/UserPlayedItems/${checkId(id)}", "/Users/$userId/PlayedItems/$id"), mapOf("userId" to userId)) { }
     }
 
     suspend fun setFavorite(id: String, favorite: Boolean) {
-        requestFirst(if (favorite) "POST" else "DELETE", listOf("/UserFavoriteItems/${checkId(id)}", "/Users/$userId/FavoriteItems/$id"), mapOf("userId" to userId))
+        fetchFirst(if (favorite) "POST" else "DELETE", listOf("/UserFavoriteItems/${checkId(id)}", "/Users/$userId/FavoriteItems/$id"), mapOf("userId" to userId)) { }
     }
 
     /** Metadaten und Bilder neu holen (nur Administratoren). */
@@ -466,7 +472,7 @@ class JellyfinClient(
         val call = http.newCall(req)
         call.timeout().timeout(3, TimeUnit.SECONDS)
         return try {
-            call.await().use { r -> r.isSuccessful && decode(withContext(Dispatchers.IO) { r.body?.string() }, PublicInfo.serializer()).id == id }
+            call.read { r -> r.isSuccessful && decode(r.body?.string(), PublicInfo.serializer()).id == id }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
     }
 
@@ -493,8 +499,9 @@ class JellyfinClient(
         val home = Bitrate.isHome(serverView, looksLocal, viaLocalInterface, homeAnswers)
         val settled = endpoint != null || !looksLocal
         if (home) return@coroutineScope Bitrate.summarizeLimits(true, serverView, settled)
+        var denied = false
         val me = async { runCatching { json("GET", "/Users/Me", timeoutMs = 6_000) as? JsonObject }.getOrNull() }
-        val config = async { runCatching { json("GET", "/System/Configuration", timeoutMs = 6_000) as? JsonObject }.getOrNull() }
+        val config = async { runCatching { json("GET", "/System/Configuration", timeoutMs = 6_000) as? JsonObject }.onFailure { denied = (it as? JellyfinError)?.status == 403 }.getOrNull() }
         val m = me.await()
         val c = config.await()
         fun num(o: JsonObject?, vararg path: String): Double? {
@@ -502,17 +509,20 @@ class JellyfinClient(
             for (p in path) e = (e as? JsonObject)?.get(p)
             return (e as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
         }
-        Bitrate.summarizeLimits(false, serverView, settled, num(m, "Policy", "RemoteClientBitrateLimit"), m != null, num(c, "RemoteClientBitrateLimit"), c != null)
+        // Blieb eine Antwort aus, steht die Grenze nicht fest: nicht merken, sonst fehlte sie jedem Start der naechsten zehn Minuten. Eine verweigerte Auskunft
+        // (403, Server-Einstellung nur fuer Administratoren) bleibt verweigert, da hilft keine neue Frage (wie Windows)
+        val limits = Bitrate.summarizeLimits(false, serverView, settled, num(m, "Policy", "RemoteClientBitrateLimit"), m != null, num(c, "RemoteClientBitrateLimit"), c != null)
+        if (limits.limitRead is Bitrate.LimitRead.Value || (m != null && denied)) limits else limits.copy(settled = false)
     }
 
     // ---------- Wiedergabe ----------
 
-    suspend fun getMediaSegments(id: String): List<MediaSegment> = runCatching {
+    /** Abschnitte eines Eintrags; aeltere Server kennen sie nicht und antworten mit 404. */
+    suspend fun getMediaSegments(id: String): List<MediaSegment> {
         val b = url("/MediaSegments/${checkId(id)}").toHttpUrlOrNull()!!.newBuilder()
         for (t in listOf("Intro", "Outro", "Recap", "Preview")) b.addQueryParameter("includeSegmentTypes", t)
-        val r = send("GET", b.build().toString(), null, 20_000)
-        r.use { if (it.isSuccessful) decode(withContext(Dispatchers.IO) { it.body?.string() }, MediaSegmentsResponse.serializer()).items else emptyList() }
-    }.getOrElse { if (it is CancellationException) throw it; emptyList() }
+        return send("GET", b.build().toString(), null, 20_000) { decode(textOf(it), MediaSegmentsResponse.serializer()).items }
+    }
 
     suspend fun getPlaybackInfo(
         id: String, deviceProfile: JsonElement, startTicks: Long = 0, maxBitrate: Long? = null, mediaSourceId: String? = null,
@@ -538,8 +548,12 @@ class JellyfinClient(
     }
 
     companion object {
+        /**
+         * Angaben einer Karte. Breite und Hoehe fuer das Tag "4K" oder "HD" (`MediaTags.card`), nicht die Datenstroeme: jede Tonspur und jeder Untertitel
+         * jedes Titels war bei weitem das Groesste an einer Antwort. Die Spuren einer Datei stehen beim Einzelabruf in MediaSources.
+         */
         const val LIST_FIELDS = "PrimaryImageAspectRatio,ProductionYear,CommunityRating,OfficialRating,RunTimeTicks,ImageBlurHashes,ParentIndexNumber," +
-            "IndexNumber,SeriesName,MediaStreams,Overview,Taglines,Genres,DateCreated"
+            "IndexNumber,SeriesName,Width,Height,Overview,Taglines,Genres,DateCreated"
         const val DETAIL_FIELDS = "$LIST_FIELDS,People,MediaSources,Chapters,Trickplay,Studios,ProviderIds,RemoteTrailers,CriticRating,ParentId,SeasonName," +
             "SeriesId,SeriesPrimaryImageTag,ExternalUrls"
         const val IMAGE_TYPES = "Primary,Backdrop,Thumb,Logo"
@@ -664,9 +678,9 @@ class JellyfinClient(
             val b = best
             if (b != null && b.rank == 3) {
                 throw JellyfinError(t("Unter dieser Adresse antwortet kein Jellyfin-Server (${b.text}). Gehört ein Pfad zur Adresse, zum Beispiel server.de/jellyfin?",
-                    "No Jellyfin server responds at this address (${b.text}). Does the address include a path, for example server.com/jellyfin?"))
+                    "No Jellyfin server responds at this address (${b.text}). Does the address include a path, for example example.com/jellyfin?"))
             }
-            throw JellyfinError(t("Server nicht erreichbar", "Server can’t be reached") + (b?.let { ": ${it.text}" } ?: ""),
+            throw JellyfinError(t("Server nicht erreichbar", "Can’t reach the server") + (b?.let { ": ${it.text}" } ?: ""),
                 code = if (b?.timedOut == true) JellyfinError.Code.TIMEOUT else JellyfinError.Code.OFFLINE)
         }
 
@@ -675,10 +689,10 @@ class JellyfinClient(
             val call = probing.newCall(Request.Builder().url(url).header("Accept", "text/html").build())
             call.timeout().timeout(6, TimeUnit.SECONDS)
             return try {
-                call.await().use { r ->
-                    if (!r.isSuccessful) return null
+                call.read { r ->
+                    if (!r.isSuccessful) return@read null
                     val final = r.request.url
-                    val m = Regex("/web(/|$)", RegexOption.IGNORE_CASE).find(final.encodedPath) ?: return null
+                    val m = Regex("/web(/|$)", RegexOption.IGNORE_CASE).find(final.encodedPath) ?: return@read null
                     val base = final.newBuilder().encodedPath(final.encodedPath.substring(0, m.range.first).ifEmpty { "/" }).query(null).fragment(null).build()
                         .toString().trimEnd('/')
                     base.takeIf { it != url }

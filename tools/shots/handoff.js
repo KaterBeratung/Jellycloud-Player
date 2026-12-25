@@ -181,6 +181,15 @@ module.exports = async (ctx) => {
   check('Aufklappen: Steuerkarte mit Bild, Titel, Geraet, Stelle mit Zeit, Pause und "Hier fortsetzen"', o1?.open && o1.rows.length === 1 && o1.rows[0].title === movieB.Name && /Wohnzimmer Apple TV/.test(o1.rows[0].device) && /^\d+:\d{2} \/ \d+:\d{2}(:\d{2})?$/.test(o1.rows[0].time) && o1.rows[0].toggle === 'Auf „Wohnzimmer Apple TV“ pausieren' && (await ctx.run(`!!document.querySelector('.handoff-row .handoff-here') && !!document.querySelector('.handoff-row .handoff-thumb')`)), JSON.stringify(o1));
   check('...waechst nach oben, unten verankert, ohne Sprung', o1.h > c1.h + 80 && o1.top < c1.top && mid.every((m) => m && Math.abs(m.bottom - c1.bottom) <= 1) && mid.every((m, i) => i === 0 || m.h >= mid[i - 1].h), JSON.stringify(mid.map((m) => m && [m.h, m.bottom])));
   await ctx.capture(path.join(out, 'HO-02-aufgeklappt.png'));
+  // Kommt jetzt ein Hinweis, steht er ueber der Karte; die Seitenpunkte des Banners schauen nicht neben ihr hervor
+  await ctx.run(`import('./js/ui.js').then((m) => { m.toast('Zu Favoriten hinzugefügt', { symbol: 'heart-fill' }); return true; })`);
+  await waitFor(`!!document.querySelector('.notice-cap.in')`, 1500);
+  await ctx.wait(450);
+  const free = await ctx.run(`(() => { const lines = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }; return { hint: lines(document.querySelector('.notice-cap.in')), card: lines(document.querySelector('.handoff')), dots: getComputedStyle(document.querySelector('.hero-dots')).visibility }; })()`);
+  check('Ein Hinweis bei offener Karte steht darueber und verdeckt nichts von ihr; die Seitenpunkte dahinter treten zurueck', free.hint[1] <= free.card[0] - 8 && free.hint[0] > 0 && free.dots === 'hidden', JSON.stringify(free));
+  await ctx.capture(path.join(out, 'HO-02b-hinweis.png'));
+  await ctx.run(`document.querySelector('.notice-cap-btn')?.click()`);
+  await waitFor(`!document.querySelector('.notice-cap')`, 1500);
   const tA = o1.rows[0].time;
   await ctx.wait(2100);
   check('...die Zeit laeuft jede Sekunde weiter', (await capsule())?.rows[0].time !== tA, `${tA} -> ${(await capsule())?.rows[0].time}`);

@@ -2,6 +2,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
 import { connectProblem } from '../trouble.js';
+import { confirmDialog, openMenu } from '../ui.js';
 import { connectBrand, qcHeader, qcDigits, rise } from './connect-parts.js';
 
 const QC_POLL_MS = 2000;
@@ -41,18 +42,21 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   url.value = profile ? window.JCServerAddresses.shown(state.connectedUrl, profile.url, profile.alternateUrl) : saved.at(-1)?.url ?? '';
   user.value = profile?.userName ?? '';
 
-  // Gemerkte Profile: ein Klick wechselt zu ihnen (etwa nachdem die Anmeldung des aktiven abgelaufen ist)
-  const chips = saved.map((s) => {
-    const chip = h('button', { class: 'chip-btn', type: 'button' }, icon('person-circle', 18), h('span', null, `${s.label || s.userName} · ${s.name || s.url}`));
-    chip.addEventListener('click', () =>
-      signIn(chip, async () => {
-        await window.jc.switchServer(s.id);
-        await onDone();
-      })
-    );
-    return chip;
-  });
-  const recent = chips.length ? rise(h('div', { class: 'recent' }, h('span', { class: 'sub' }, t('login.saved')), chips), 6) : null;
+  // Gemerkte Profile (Kennung -> Knopf): ein Klick wechselt zu ihnen (etwa nachdem die Anmeldung des aktiven abgelaufen ist)
+  const profileName = (s) => `${s.label || s.userName} · ${s.name || s.url}`;
+  const chips = new Map(
+    saved.map((s) => {
+      const chip = h('button', { class: 'chip-btn', type: 'button' }, icon('person-circle', 18), h('span', null, profileName(s)));
+      chip.addEventListener('click', () =>
+        signIn(chip, async () => {
+          await window.jc.switchServer(s.id);
+          await onDone();
+        })
+      );
+      return [s.id, chip];
+    })
+  );
+  const recent = chips.size ? rise(h('div', { class: 'recent' }, h('span', { class: 'sub' }, t('login.saved')), [...chips.values()]), 6) : null;
 
   col.append(connectBrand(onCancel ? t('login.subtitleAdd') : t('login.subtitle')), form);
   if (recent) col.append(recent);
@@ -64,7 +68,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   function sync() {
     submit.disabled = !!pressed || !url.value.trim() || !user.value.trim();
     qcBtn.disabled = !!pressed || !url.value.trim();
-    for (const chip of chips) chip.disabled = !!pressed;
+    for (const chip of chips.values()) chip.disabled = !!pressed;
   }
   for (const f of [url, user, pass]) {
     f.addEventListener('input', () => {
@@ -77,15 +81,40 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   user.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), pass.focus()));
 
   /**
-   * Fehler der Anmeldung als Satz: falsches Passwort, Grenze von vier Profilen (der Server hat die neue Sitzung schon wieder abgemeldet), sonst die Meldung.
-   * Der Fokus steht danach in dem Feld, das ihn betrifft: das Passwort (abgelehnt) oder die Adresse (dort antwortet kein Jellyfin-Server), oder auf
-   * "Trotzdem verbinden" (retry: derselbe Versuch noch einmal), wenn nur das Zertifikat nicht gilt.
+   * Alle Plaetze belegt (der Server hat die neue Sitzung schon wieder abgemeldet): die Meldung mit "Profil entfernen", danach derselbe Versuch noch einmal
+   * (retry nimmt, was davor zu tun ist). Entfernen geht sonst nur in den Einstellungen: antwortete der Server der vier nicht mehr (abgeloest, umgezogen),
+   * fuehrte bis 1.2.127 kein Weg mehr in die App.
    */
-  function fail(e, { message = e.message, retry = null } = {}) {
+  function limitProblem(retry) {
+    const room = h('button', { class: 'btn glass', type: 'button', 'data-action': 'make-room', 'aria-haspopup': 'menu' }, h('span', null, t('profile.remove')));
+    const remove = async (id) => {
+      const next = await window.jc.removeProfile(id);
+      Object.assign(state, { servers: next.servers, activeServerId: next.activeServerId });
+      chips.get(id)?.remove();
+      chips.delete(id);
+    };
+    room.addEventListener('click', () =>
+      openMenu(room, state.servers.map((s) => ({ id: s.id, label: profileName(s), icon: 'person-circle' })), {
+        columns: false,
+        onPick: async ({ id, label }) => {
+          const ok = await confirmDialog({ title: t('profile.removeTitle'), text: t('profile.removeOther', { name: label }), confirmLabel: t('profile.removeConfirm'), danger: true });
+          if (ok) retry(() => remove(id));
+        }
+      })
+    );
+    return [h('span', null, t('login.profileLimit')), room];
+  }
+
+  /**
+   * Fehler der Anmeldung als Satz: falsches Passwort, Grenze von vier Profilen, sonst die Meldung. Der Fokus steht danach in dem Feld, das ihn betrifft: das
+   * Passwort (abgelehnt) oder die Adresse (dort antwortet kein Jellyfin-Server), oder auf dem Knopf, der weiterhilft und es dann noch einmal versucht
+   * (retry): "Trotzdem verbinden", wenn nur das Zertifikat nicht gilt, "Profil entfernen" an der Grenze.
+   */
+  function fail(e, { message = e.message, retry }) {
     const rejected = e.status === 401;
     const address = ['ADDRESS', 'OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN'].includes(e.code);
     for (const f of rejected ? [user, pass] : address ? [url] : []) f.setAttribute('aria-invalid', 'true');
-    err.replaceChildren(...connectProblem(e, e.code === 'PROFILE_LIMIT' ? t('login.profileLimit', { n: state.maxProfiles }) : rejected ? t('login.badCredentials') : message, retry));
+    err.replaceChildren(...(e.code === 'PROFILE_LIMIT' ? limitProblem(retry) : connectProblem(e, rejected ? t('login.badCredentials') : message, retry)));
     col.classList.remove('shake');
     void col.offsetWidth;
     col.classList.add('shake');
@@ -95,9 +124,10 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
 
   /**
    * Fuehrt die Anmeldung eines Knopfes aus; gelingt sie, bleibt er beschaeftigt, bis die Oberflaeche die Maske abloest (onDone). Auch eine, die erst nach
-   * "Abbrechen" gelang, gilt: die Rueckseite hat das Profil dann schon gewechselt. Ein Fehler zaehlt nur, solange die Maske steht.
+   * "Abbrechen" gelang, gilt: die Rueckseite hat das Profil dann schon gewechselt. Ein Fehler zaehlt nur, solange die Maske steht. before: was nur bei
+   * diesem Versuch davor zu tun ist.
    */
-  async function signIn(button, work) {
+  async function signIn(button, work, before = null) {
     if (pressed) return;
     pressed = button;
     err.textContent = '';
@@ -105,6 +135,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     sync();
     let problem = null;
     try {
+      await before?.();
       await work();
     } catch (e) {
       problem = e;
@@ -112,7 +143,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     pressed = null;
     button.classList.remove('loading');
     sync();
-    if (problem && alive) fail(problem, { retry: () => signIn(button, work) });
+    if (problem && alive) fail(problem, { retry: (first) => signIn(button, work, first) });
   }
 
   form.addEventListener('submit', (ev) => {
@@ -125,6 +156,12 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   });
 
   // ---------- Quick Connect ----------
+  const startCode = async () => {
+    const qc = await window.jc.quickConnectStart(url.value);
+    if (alive) showCode(qc);
+  };
+  qcBtn.addEventListener('click', () => signIn(qcBtn, startCode));
+
   let code = null; // die Karte mit dem Code, solange sie statt der Maske dasteht
   /** Zurueck zur Maske: der Code und das Warten sind weg, die Eingaben stehen wieder da. */
   function closeCode() {
@@ -172,15 +209,8 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     }
     if (code !== card) return;
     closeCode();
-    fail(problem, problem.status === 404 ? { message: t('login.qcExpired') } : {});
+    fail(problem, { message: problem.status === 404 ? t('login.qcExpired') : problem.message, retry: (first) => signIn(qcBtn, startCode, first) });
   }
-
-  qcBtn.addEventListener('click', () =>
-    signIn(qcBtn, async () => {
-      const qc = await window.jc.quickConnectStart(url.value);
-      if (alive) showCode(qc);
-    })
-  );
 
   // Escape: erst Quick Connect verlassen, sonst (beim Hinzufuegen) abbrechen. Offene Fenster und Menues behandeln Escape selbst vorher.
   const onKey = (e) => {
@@ -192,7 +222,10 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   document.addEventListener('keydown', onKey);
 
   sync();
-  requestAnimationFrame(() => (!url.value ? url : user.value ? pass : user).focus());
+  // Im naechsten Bild, erst dann steht die Seite; wer schneller war und schon etwas gewaehlt hat, bleibt dort
+  requestAnimationFrame(() => {
+    if (!el.contains(document.activeElement)) (!url.value ? url : user.value ? pass : user).focus();
+  });
   return {
     el,
     destroy() {

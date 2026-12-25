@@ -41,8 +41,7 @@ function fakeNet() {
         return json(200, { id: 1 }, { 'set-cookie': `connect.sid=SID-${b.username}; Path=/; HttpOnly` });
       }
       const who = /connect\.sid=SID-(\w+)/.exec(cookie ?? '')?.[1];
-      if (!who) return json(403, { message: 'no' });
-      if (net.expired) return json(401, { message: 'Unauthorized' });
+      if (!who || net.expired) return json(403, { message: 'no' });
       if (u.pathname === '/api/v1/auth/me') return json(200, { id: who.length, displayName: `Seerr ${who}`, jellyfinUserId: who in net.identity ? net.identity[who] : `u-${who}`, permissions: net.perms[who] ?? 32 });
       if (u.pathname === '/api/v1/auth/logout') return json(200, { status: 'ok' });
       if (u.pathname === '/api/v1/search') return json(200, { results: [{ mediaType: 'movie', id: 1, title: `Treffer fuer ${who}` }], totalPages: 1 });

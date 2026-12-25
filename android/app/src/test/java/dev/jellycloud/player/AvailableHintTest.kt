@@ -14,7 +14,6 @@ import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -137,7 +136,7 @@ class AvailableHintTest {
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitText("Weiterschauen")
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         until("Seerr verbunden") { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
         sync() // erster Abgleich: still
         assertTrue(gone("Neu verfügbar"))

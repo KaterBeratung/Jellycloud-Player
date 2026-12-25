@@ -5,6 +5,8 @@
 //    Meldung; eine Webseite statt des Servers (Anmeldeseite eines WLANs) zaehlt als fehlende Verbindung
 //  - wechselt man waehrend des Versuchs die Seite, kommt kein Hinweis; gelingt er, auch nicht
 //  - Gesehen und Favorit scheitern: der Hinweis sagt, was nicht geschah, und kurz den Grund (Apple `noteNotDone`)
+//  - Startseite, beim ersten Laden kommt nur ein Teil: ohne einen einzigen Titel der Fehler statt "Noch nichts da", sonst steht sie da und holt die
+//    fehlenden Reihen von selbst nach
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/connection-trouble.js
 const path = require('node:path');
 const fs = require('node:fs');
@@ -143,6 +145,40 @@ module.exports = async (ctx) => {
   await ctx.run(`[...[...document.querySelectorAll('.menu:not(.closing)')].at(-1).querySelectorAll('.menu-item')].find((b) => b.querySelector('.lbl')?.textContent === 'Zu Favoriten')?.click()`);
   check('Favorit mit Fehler 500: was nicht geschah, dahinter die kurze Meldung des Servers', await waitFor(`[...document.querySelectorAll('.notice-cap.in .notice-cap-text')].some((m) => /^Der Favorit wurde nicht gespeichert\\. .+\\.$/.test(m.textContent) && !/Server antwortet nicht/.test(m.textContent))`, 5000), JSON.stringify(await toasts()));
   state.faults = {};
+
+  // ---------- Startseite: beim ersten Laden kommt nur ein Teil ----------
+  const homeNow = () => ctx.run(`(() => { const s = document.querySelector('.home > .page-status'); return { rows: [...document.querySelectorAll('.home .rows > section.row:not(.skeleton) .row-head h2')].map((x) => x.textContent), kind: s?.dataset.kind ?? '', title: s?.querySelector('h3')?.textContent ?? '', btn: s?.querySelector('.ps-action .btn')?.textContent ?? '' }; })()`);
+  const latestThere = `[...document.querySelectorAll('.home .rows .row-head h2')].some((x) => /^Neu in /.test(x.textContent))`;
+  const freshHome = async () => {
+    await ctx.run(`location.hash = '#/home'`);
+    await waitFor(`!!document.querySelector('.home')`, 6000);
+    await ctx.run(`(() => { document.querySelector('.home').classList.add('old'); document.dispatchEvent(new CustomEvent('relogin')); })()`);
+    await waitFor(`!!document.querySelector('.home:not(.old)') && !document.querySelector('.home .rows .skeleton')`, 15000);
+  };
+  // Nichts zum Weiterschauen, keine Favoriten, und die Neuzugaenge kommen nicht an
+  for (const it of items.values()) if (it.Type === 'Episode') state.played.add(it.Id);
+  state.progress.clear();
+  state.fav.clear();
+  state.faults.latest = { how: '500', left: null };
+  await freshHome();
+  const unknown = await homeNow();
+  check('Startseite, nur leere Antworten und ein Fehler: der Fehler steht da, nicht "nichts zu sehen"', unknown.kind === 'failed' && unknown.btn === 'Erneut versuchen' && !unknown.rows.length, JSON.stringify(unknown));
+  await clearToasts();
+  await ctx.wait(800);
+  await ctx.capture(path.join(out, 'CT-04-startseite-fehler.png'));
+  state.faults = {};
+  await ctx.run(`document.querySelector('.home > .page-status .ps-action .btn')?.click()`);
+  check('..."Erneut versuchen": die Neuzugaenge stehen da', await waitFor(`${latestThere} && !document.querySelector('.home > .page-status')`, 9000), JSON.stringify(await homeNow()));
+  // Weiterschauen kommt, die Neuzugaenge nicht: die Startseite steht, der Rest folgt von selbst (die Wartezeit von 30 s hier verkuerzt)
+  await debug('reset?all=1');
+  await ctx.run(`(() => { const real = window.setTimeout; window.__realTimeout = real; window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 30000 ? 2500 : ms, ...rest); })()`);
+  state.faults.latest = { how: '500', left: null };
+  await freshHome();
+  const partly = await homeNow();
+  state.faults = {};
+  check('Startseite mit einem Teil: "Weiterschauen" steht da, ohne Hinweis', partly.rows.includes('Weiterschauen') && !partly.rows.some((x) => /^Neu in /.test(x)) && !partly.kind, JSON.stringify(partly));
+  check('...die fehlenden Reihen kommen von selbst nach', await waitFor(latestThere, 9000), JSON.stringify(await homeNow()));
+  await ctx.run(`void (window.setTimeout = window.__realTimeout)`);
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.BuildConfig
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
-import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.ThemeName

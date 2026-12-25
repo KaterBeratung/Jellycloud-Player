@@ -4,13 +4,13 @@ import { state } from '../state.js';
 import { tmdbImage } from '../api.js';
 import { attachTilt, confirmDialog, contextSpot, lazyImage, openMenu, pageScroller, pageStatus, posterSkeletons, riseGate, segmented, settleCards, showPageStatus, toast } from '../ui.js';
 import { posterTags } from '../tags.js';
-import { runSeerrCheck, seerrSession, seerrState, seerrUser } from '../connection.js';
+import { revisitSeerr, runSeerrCheck, seerrAccount, seerrState, seerrUser } from '../connection.js';
 import { knownMedia, loadMedia, mediaKey } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { seerrExpired, seerrStatus } from '../seerr-status.js';
 import { chooseSeasons } from './season-chooser.js';
 import { editRequestTarget } from './request-editor.js';
-import { pageError } from '../trouble.js';
+import { pageError, seerrMessage } from '../trouble.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests; // Blaettern, Aktionen, Angabe unter dem Plakat (src/shared/seerr-requests.js)
@@ -39,7 +39,8 @@ export function requestsView() {
   const sentinel = h('div', { class: 'sentinel' });
   el.append(h('header', { class: 'lib-head' }, h('div', { class: 'lib-title' }, h('h1', null, t('nav.requests')), switchHost), controls), note, grid, sentinel);
 
-  const fresh = memo.key !== seerrSession();
+  const account = seerrAccount(); // vom Aufbau: beim Abbau nach einem Profilwechsel gilt schon das neue Profil
+  const fresh = memo.key !== account;
   let scope = fresh ? 'mine' : memo.scope;
   let filter = fresh ? 'open' : memo.filter;
   let reloadAtLeast = fresh ? 0 : memo.received;
@@ -66,7 +67,7 @@ export function requestsView() {
   const shown = () => paging.requests.filter((r) => Requests.matches(r, filter));
   const titleOf = (r) => knownMedia(r)?.title || t(`seerr.${r.mediaType}`);
   const remember = () => {
-    memo = { key: seerrSession(), scope, filter, received: Math.max(paging.received, reloadAtLeast) };
+    memo = { key: account, scope, filter, received: Math.max(paging.received, reloadAtLeast) };
   };
 
   // ---------- Kopfzeile: Ansicht (nur mit Recht) und Anzeige ----------
@@ -228,7 +229,7 @@ export function requestsView() {
 
   const failure = async (e) => {
     if (await seerrExpired(e)) return;
-    toast(e.code === 'SEERR_DENIED' ? t('req.denied') : e.code === 'SEERR_GONE' ? t('req.gone') : e.code === 'SEERR_CHANGED' ? t('req.changed') : t('seerr.error', { msg: e.message }), { type: 'error' });
+    toast(e.code === 'SEERR_DENIED' ? t('req.denied') : e.code === 'SEERR_GONE' ? t('req.gone') : e.code === 'SEERR_CHANGED' ? t('req.changed') : seerrMessage(e), { type: 'error' });
   };
 
   /**
@@ -440,8 +441,9 @@ export function requestsView() {
       setScope('mine'); // Recht entzogen: "Verwalten" schliesst
       return;
     }
-    if (s === shownState && nextUser === userKey) {
-      // Gleicher Stand: nur, wenn sich die Rechte geaendert haben, Kopfzeile und Aktionen neu (sonst bleibt alles stehen, auch der Fokus)
+    if (s === shownState && (nextUser ?? userKey) === userKey) {
+      // Gleicher Stand (ohne Verbindung nennt Seerr keinen Benutzer): nur, wenn sich die Rechte geaendert haben, Kopfzeile und Aktionen neu (sonst bleibt
+      // alles stehen, auch der Fokus)
       if (s === 'connected' && perms() !== shownPerms) {
         shownPerms = perms();
         buildHead();
@@ -468,12 +470,13 @@ export function requestsView() {
   onConnection();
   // Nicht verbunden (nicht erreichbar, abgelaufen, wird geprueft): beim Oeffnen nachsehen; verbunden laedt die Liste selbst und meldet Fehler
   if (state.seerr && seerrState() !== 'connected') runSeerrCheck();
+  const revisit = () => revisitSeerr(load); // eine Funktion fuer alle Anlaesse: der Router ruft sie bei der Rueckkehr nur einmal
 
   return {
     el,
-    activate: load,
-    refreshContent: load,
-    seerrChanged: load,
+    activate: revisit,
+    refreshContent: revisit,
+    seerrChanged: revisit,
     destroy() {
       destroyed = true;
       remember();

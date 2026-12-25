@@ -12,40 +12,40 @@ installMotion(); // Bewegung nur nach der Systemeinstellung "Bewegung reduzieren
 const TEXT = {
   de: {
     minimize: 'Minimieren', maximize: 'Maximieren', restore: 'Verkleinern', closeWindow: 'Fenster schließen',
-    back: 'Zurück', pause: 'Pause', play: 'Abspielen', rew: '10 Sekunden zurück', fwd: '10 Sekunden vor', volume: 'Lautstärke', mute: 'Stumm',
-    tracks: 'Ton und Untertitel', audio: 'Ton', subs: 'Untertitel', off: 'Aus', speed: 'Geschwindigkeit', aspect: 'Bildformat', chapters: 'Kapitel',
+    back: 'Zurück', pause: 'Pause', play: 'Abspielen', rew: '10 Sekunden zurück', fwd: '10 Sekunden vor', volume: 'Lautstärke', mute: 'Stumm schalten', unmute: 'Ton einschalten',
+    tracks: 'Ton und Untertitel', audio: 'Ton', subs: 'Untertitel', off: 'Aus', speed: 'Tempo', aspect: 'Bildformat', chapters: 'Kapitel',
     info: 'Technik-Info', fullscreen: 'Vollbild', exitFullscreen: 'Vollbild verlassen', next: 'Nächste Folge', skipIntro: 'Intro überspringen', close: 'Schließen', loading: 'Wird geladen …',
     skipped: '{name} übersprungen', segIntro: 'Intro', segOutro: 'Abspann', segRecap: 'Rückblick', segPreview: 'Vorschau',
     upnextIn: 'Startet in {n} s', upnextPlay: 'Abspielen', upnextHide: 'Ausblenden', qualityFormat: 'Qualität & Bildformat',
-    buffering: 'Puffert …', error: 'Wiedergabe nicht möglich', forced: 'Erzwungen', external: 'Extern', delay: 'Verzögerung', size: 'Größe', auto: 'Automatisch',
+    error: 'Wiedergabe nicht möglich', forced: 'Erzwungen', external: 'Extern', delay: 'Verzögerung', size: 'Größe', auto: 'Automatisch',
     percent: '{n} %', fit: 'Einpassen', fill: 'Füllen', stretch: 'Dehnen', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Methode', container: 'Container',
     video: 'Video', output: 'Ausgabe', codec: 'Codec', resolution: 'Auflösung', fps: 'Bilder/s', hdr: 'Dynamikbereich', depth: 'Farbtiefe',
     channels: 'Kanäle', hwdec: 'Hardware-Dekodierung', renderer: 'Renderer', dropped: 'Verworfene Bilder', bitrate: 'Bitrate', cache: 'Puffer', mpv: 'mpv',
-    volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Geschwindigkeit {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend',
+    volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Tempo {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend',
     device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu', unchanged: 'Umschalten nicht möglich',
     loadingTranscode: 'Transcodierung wird vorbereitet …', quality: 'Qualität', mbit: '{n} Mbit/s', qualityUpTo: 'bis {n} Mbit/s',
     q1080high: '1080p hoch', qSetting: 'Einstellung',
-    serverLimit: 'Server-Limit (Internet)',
+    serverLimit: 'Grenze des Servers',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
     episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
   },
   en: {
     minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close window',
-    back: 'Back', pause: 'Pause', play: 'Play', rew: 'Back 10 seconds', fwd: 'Forward 10 seconds', volume: 'Volume', mute: 'Mute',
+    back: 'Back', pause: 'Pause', play: 'Play', rew: 'Back 10 seconds', fwd: 'Forward 10 seconds', volume: 'Volume', mute: 'Mute', unmute: 'Unmute',
     tracks: 'Audio and subtitles', audio: 'Audio', subs: 'Subtitles', off: 'Off', speed: 'Speed', aspect: 'Aspect ratio', chapters: 'Chapters',
     info: 'Technical info', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', next: 'Next episode', skipIntro: 'Skip intro', close: 'Close', loading: 'Loading…',
     skipped: '{name} skipped', segIntro: 'Intro', segOutro: 'Credits', segRecap: 'Recap', segPreview: 'Preview',
     upnextIn: 'Starts in {n} s', upnextPlay: 'Play', upnextHide: 'Hide', qualityFormat: 'Quality & aspect ratio',
-    buffering: 'Buffering…', error: 'Unable to play', forced: 'Forced', external: 'External', delay: 'Delay', size: 'Size', auto: 'Automatic',
+    error: 'Unable to play', forced: 'Forced', external: 'External', delay: 'Delay', size: 'Size', auto: 'Automatic',
     percent: '{n}%', fit: 'Fit', fill: 'Fill', stretch: 'Stretch', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Method', container: 'Container',
     video: 'Video', output: 'Output', codec: 'Codec', resolution: 'Resolution', fps: 'Frames/s', hdr: 'Dynamic range', depth: 'Bit depth',
     channels: 'Channels', hwdec: 'Hardware decoding', renderer: 'Renderer', dropped: 'Dropped frames', bitrate: 'Bitrate', cache: 'Buffer', mpv: 'mpv',
     volumeNow: 'Volume {v}%', muted: 'Muted', unmuted: 'Sound on', speedNow: 'Speed {v}×', chapter: 'Chapter {n}', noTracks: 'No tracks', remaining: 'Remaining',
-    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Cannot play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position', unchanged: 'Could not switch',
+    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Can’t play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position', unchanged: 'Couldn’t switch',
     loadingTranscode: 'Preparing transcode…', quality: 'Quality', mbit: '{n} Mbit/s', qualityUpTo: 'up to {n} Mbit/s',
     q1080high: '1080p high', qSetting: 'Setting',
-    serverLimit: 'Server limit (internet)',
+    serverLimit: 'Server limit',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
     episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
@@ -191,6 +191,7 @@ const floaters = h('div', { class: 'floaters' }, skipBtn);
 // diesen Ausschnitt frei: .upnext-hole), am Ende der Folge steht dort das Bild der naechsten Folge. "Abspielen" fuellt sich bis zum Start.
 const upHole = h('div', { class: 'upnext-hole', 'aria-hidden': 'true' });
 const upThumb = h('img', { class: 'upnext-thumb', alt: '', draggable: 'false', hidden: true });
+const upBlank = h('div', { class: 'upnext-thumb', 'aria-hidden': 'true', hidden: true }, icon('tv', 56));
 const upKicker = h('div', { class: 'upnext-k' }, tr('next'));
 const upLabel = h('div', { class: 'upnext-label' });
 const upTitle = h('h2', { class: 'upnext-title' });
@@ -203,6 +204,7 @@ const upnext = h(
   { class: 'upnext', hidden: true, 'aria-label': tr('next') },
   upHole,
   upThumb,
+  upBlank,
   h('div', { class: 'upnext-body' }, upKicker, upLabel, upTitle, upText, h('div', { class: 'upnext-actions' }, upPlay, upHide), upWhen)
 );
 
@@ -379,7 +381,8 @@ function paintPause() {
   const heading = h('h2', { class: 'pause-title' }, p.title);
   if (p.logo) {
     const img = h('img', { class: 'pause-logo', alt: p.title, src: p.logo, decoding: 'async', draggable: 'false' });
-    img.addEventListener('error', () => img.replaceWith(heading), { once: true });
+    img.addEventListener('load', fitPause, { once: true });
+    img.addEventListener('error', () => (img.replaceWith(heading), fitPause()), { once: true });
     kids.push(img);
   } else {
     kids.push(heading);
@@ -417,13 +420,27 @@ function paintPause() {
   kids.forEach((k, i) => k.style.setProperty('--i', String(i))); // gestaffeltes Einblenden
   pauseCard.replaceChildren(...kids);
   paintPauseTimes();
+  fitPause();
+}
+/**
+ * Hat nicht alles Platz (niedriges Fenster, langer Titel ohne Logo), wird der Bildschirm stufenweise enger, statt Zeilen anzuschneiden (player.css).
+ * Gemessen wird die Lage des letzten Teils: scrollHeight (`fit`) zaehlte beim Einblenden den Versatz der Teile mit, und alles wuerde grundlos eng.
+ */
+function fitPause() {
+  const levels = ['compact', 'minimal', 'tight'];
+  const last = pauseCard.lastElementChild;
+  pauseCard.classList.remove(...levels);
+  for (const level of levels) {
+    if (last.offsetTop + last.offsetHeight - pauseCard.offsetTop <= pauseCard.clientHeight + 1) return; // 1 px Rundung
+    pauseCard.classList.add(level);
+  }
 }
 
 function showPause() {
-  paintPause();
   pauseShown = true;
   clearTimeout(hidePause.t);
   pauseLayer.hidden = false;
+  paintPause(); // erst jetzt: verborgen haette der Bildschirm keine Masse zum Einpassen
   pauseLayer.setAttribute('aria-hidden', 'false');
   root.classList.add('pause-on');
   setUi(false);
@@ -505,15 +522,17 @@ function paintPlayState() {
   const paused = !!S.paused;
   playBtn.replaceChildren(icon(paused ? 'play' : 'pause', 26));
   relabel(playBtn, paused ? tr('play') : tr('pause'));
-  root.classList.toggle('busy', closing || S.phase === 'loading' || !!S.buffering);
-  status.textContent = closing ? '' : S.phase === 'loading' ? (S.method === 'Transcode' ? tr('loadingTranscode') : tr('loading')) : S.buffering ? tr('buffering') : '';
+  const waits = S.phase === 'playing' && !!S.buffering; // auf das Bild nach einem Sprung oder auf Daten: nur der Kreisel, wie bei Apple
+  root.classList.toggle('busy', closing || S.phase === 'loading' || waits);
+  root.classList.toggle('waits', waits);
+  status.textContent = !closing && S.phase === 'loading' ? tr(S.method === 'Transcode' ? 'loadingTranscode' : 'loading') : '';
   if (paused && S.phase === 'playing') wake();
 }
 
 function paintVolume() {
   const v = S.mute ? 0 : S.volume ?? 100;
   volBtn.replaceChildren(icon(v === 0 ? 'volume-mute' : v < 50 ? 'volume-low' : 'volume', 24));
-  relabel(volBtn, S.mute ? tr('unmuted') : tr('mute'));
+  relabel(volBtn, tr(S.mute ? 'unmute' : 'mute'));
   volInput.value = S.volume ?? 100;
   volInput.style.setProperty('--fill', `${((S.volume ?? 100) / 130) * 100}%`);
 }
@@ -579,6 +598,7 @@ function paintUpnext() {
   // Am Ende (kein laufendes Bild mehr): das Bild der naechsten Folge an derselben Stelle wie sonst das kleine Video
   const src = !u.inCredits && u.next?.imageTag ? `jellycloud://img/${u.next.id}/Primary?maxWidth=960&quality=85&tag=${encodeURIComponent(u.next.imageTag)}` : '';
   upThumb.hidden = !src;
+  upBlank.hidden = !!src || !!u.inCredits;
   if (src && upThumb.dataset.src !== src) {
     upThumb.dataset.src = src;
     upThumb.src = src;
@@ -601,6 +621,7 @@ function paintError() {
   const close = h('button', { class: 'chip', type: 'button', onclick: requestClose }, tr('close'));
   errCard.replaceChildren(icon('warning', 34), h('h3', { id: 'err-title' }, tr('error')), h('p', null, S.error ?? ''), close);
   closePopup();
+  if (infoOpen) toggleInfo(false); // sie laege ueber der Karte, und ihr Knopf ist mit der Leiste verschwunden
   flash.classList.remove('show'); // ein Hinweis von eben gehoert nicht mehr dazu
   setUi(true);
   close.focus({ preventScroll: true });
@@ -678,7 +699,7 @@ function paintInfo() {
 function fit(el, levels) {
   el.classList.remove(...levels);
   for (const level of levels) {
-    if (el.scrollHeight <= el.clientHeight + 1) return;
+    if (el.scrollHeight <= el.clientHeight) return; // schon ein Pixel zu viel zeigt einen Rollbalken
     el.classList.add(level);
   }
 }
@@ -745,6 +766,7 @@ function togglePopup(kind, btn, { focus = false } = {}) {
   root.classList.add('pop-open');
   requestAnimationFrame(() => el.classList.add('open'));
   if (isShelf(kind)) epsScrollToCurrent();
+  else if (kind === 'chapters') chaptersScrollToCurrent();
   // Mit der Tastatur geoeffnet: gleich auf dem Gewaehlten, die Pfeile gehen dann durch die Zeilen (unten, Tastatur)
   if (focus) (el.querySelector('.opt.sel, .ep-row.cur') ?? el.querySelector('button'))?.focus({ preventScroll: true });
   wake();
@@ -866,6 +888,12 @@ function buildChaptersPopup() {
   return el;
 }
 
+/** Mehr Kapitel, als in das Menue passen: das laufende steht beim Oeffnen in der Mitte (wie die laufende Folge in "Folgen"). */
+function chaptersScrollToCurrent() {
+  const cur = popup?.el.querySelector('.opt.sel');
+  if (cur) popup.el.scrollTop = cur.offsetTop - (popup.el.clientHeight - cur.offsetHeight) / 2;
+}
+
 // ---------- Folgen und Staffeln (wie bei Netflix) ----------
 // Die Liste kommt fertig aus dem Hauptprozess (S.episodes, src/main/episode-list.js); ein Klick auf eine Folge schickt "play-episode", der Hauptprozess wechselt die Folge im laufenden Player.
 let epsSeasonKey; // zuletzt gewaehlte Staffel; undefined = die der laufenden Folge (gilt nur fuer diese Folge, beim Folgenwechsel beginnt es wieder dort)
@@ -892,7 +920,7 @@ function seasonLabel(s) {
 function epsScrollToCurrent() {
   const list = popup?.el.querySelector('.eps-list');
   const cur = list?.querySelector('.ep-row.cur');
-  if (list) list.scrollTop = cur ? Math.max(0, cur.offsetTop - 8) : 0;
+  if (list) list.scrollTop = cur ? Math.max(0, cur.offsetTop - 28) : 0; // unter dem Rand, der oben auslaeuft (player.css)
 }
 
 function paintEpisodes() {
@@ -1025,6 +1053,7 @@ const seekPos = (e) => {
 function paintPreview(e) {
   const { frac, x, width } = seekPos(e);
   const d = S.duration || 0;
+  preview.hidden = !d;
   const t = frac * d;
   const tp = S.trickplay;
   const half = (tp ? tp.width : 180) / 2;
@@ -1061,6 +1090,7 @@ seek.addEventListener('pointermove', (e) => {
   }
 });
 seek.addEventListener('pointerdown', (e) => {
+  if (!S.duration) return; // beim Laden ist die Laenge noch unbekannt: ein Klick meint dann keine Stelle
   dragging = true;
   seek.classList.add('drag');
   seek.setPointerCapture(e.pointerId);
@@ -1097,6 +1127,7 @@ root.addEventListener('click', (e) => {
     return;
   }
   clickToggled = false;
+  if (bar.inert) return; // Fehlerbild: es gibt nichts anzuhalten
   clickTimer = setTimeout(() => {
     clickToggled = true;
     togglePause();
@@ -1123,7 +1154,7 @@ root.addEventListener(
     if (popup && popup.el.contains(e.target)) return;
     e.preventDefault();
     const action = pb().wheelAction;
-    if (action === 'none' || e.ctrlKey) return; // mit Strg: Zoomgeste des Touchpads
+    if (action === 'none' || bar.inert || e.ctrlKey) return; // mit Strg: Zoomgeste des Touchpads
     const step = wheelStep(e);
     if (!step) return;
     if (action === 'seek') seekStep(step * pb().seekSmall);
@@ -1161,6 +1192,9 @@ window.addEventListener('keydown', (e) => {
   if (k === ' ' && !e.repeat && document.activeElement?.matches('button:focus-visible')) return;
   // Eine gehaltene Taste wiederholt nur, was in Schritten geht (Sprung, Lautstaerke, Tempo), und schaltet nichts hin und her
   if (e.repeat && !/^(Arrow\w+|Tab|[jl[\]])$/i.test(k)) return e.preventDefault();
+  // Ist die Leiste gesperrt (Fehlerbild, oder der erste Eintrag ist noch nicht da), sind es ihre Tasten auch: bis 1.2.127 legte "I" die Info ueber die
+  // Fehlerkarte, "A" oeffnete ein Menue ohne Wirkung. Es bleiben das Vollbild und die Wege hinaus.
+  if (bar.inert && !/^(f|Escape|Backspace|BrowserBack)$/i.test(k)) return;
   switch (k) {
     case ' ':
     case 'k':
@@ -1330,11 +1364,9 @@ function apply(patch) {
 // Weiche Zeitanzeige zwischen den (seltenen) Positions-Updates. Gezeichnet wird nur, was gerade zu sehen ist:
 // bei ausgeblendeter Leiste nur noch einmal pro Sekunde fuer "Intro ueberspringen" / "Naechste Folge".
 function frame() {
-  if (S.phase === 'playing' && !S.paused && !S.buffering && !dragging) {
-    const dt = (performance.now() - shown.at) / 1000;
-    const pos = Math.min(S.duration || Infinity, shown.position + dt * (S.speed ?? 1));
-    shown = { position: pos, at: performance.now() };
-  }
+  const now = performance.now();
+  if (S.phase === 'playing' && !S.paused && !S.buffering && !dragging) shown.position = Math.min(S.duration || Infinity, shown.position + ((now - shown.at) / 1000) * (S.speed ?? 1));
+  shown.at = now; // auch im Stand: sonst spraenge die Leiste danach um die Wartezeit voraus
   if (uiVisible) paintBar();
   paintCountdowns();
   const sec = Math.floor(shown.position);
@@ -1352,6 +1384,7 @@ window.addEventListener('resize', () => {
   resizeTimer = setTimeout(() => {
     if (infoOpen) paintInfo();
     if (popup) placePopup();
+    if (pauseShown) fitPause();
   }, 120);
 });
 

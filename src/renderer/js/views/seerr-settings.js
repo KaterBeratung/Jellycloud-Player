@@ -122,8 +122,9 @@ export function seerrPanel(page) {
   quick.addEventListener('click', () => connect('quick'));
 
   /**
-   * Verbinden bzw. erneut anmelden (dann mit der Adresse des eingerichteten Seerr), mit Passwort oder ohne (Quick Connect); ein zweiter Klick
-   * waehrenddessen bleibt ohne Wirkung. Danach fragt die App einmal, ob die Mitteilungen des Systems an sein sollen (offerSystemNotices).
+   * Verbinden bzw. erneut anmelden (dann beim eingerichteten Seerr; unter welcher seiner beiden Adressen es antwortet, weiss die Rueckseite), mit Passwort
+   * oder ohne (Quick Connect); ein zweiter Klick waehrenddessen bleibt ohne Wirkung. Danach fragt die App einmal, ob die Mitteilungen des Systems an sein
+   * sollen (offerSystemNotices).
    */
   async function connect(way = 'password') {
     if (busy || (way === 'password' ? !ready() : !address())) return;

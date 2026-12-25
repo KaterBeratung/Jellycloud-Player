@@ -1,4 +1,4 @@
-import { h, icon, $ } from './dom.js';
+import { h, icon, $, onTabInto } from './dom.js';
 import { t, setLocale } from './i18n.js';
 import { state, refreshState, activeServer } from './state.js';
 import { applyAppearance } from './theme.js';
@@ -26,7 +26,7 @@ import { installNoDrag } from './no-drag.js';
 import { installCompact } from './compact.js';
 import { installTv } from './tv.js';
 import { playSplash, splashReady } from './splash.js';
-import { installMotion } from './motion.js';
+import { installMotion, reducedMotion } from './motion.js';
 import { runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
 import { installNotices, notices, readNotices, takeSystemOpen, setSystemOpener } from './notices.js';
@@ -40,6 +40,8 @@ import { openSeerrTitle } from './seerr-open.js';
 installNoDrag();
 installMotion(); // Bewegung nur nach der Systemeinstellung "Bewegung reduzieren" (data-anim)
 installCompact(); // Handy: <html data-compact="on"> bei schmalem Fenster (im Desktop-Programm ohne Wirkung)
+// Tabulatortaste: was den Fokus bekommt, steht ganz im Bild, eine Kartenreihe samt Ueberschrift (seitlich blaettert sie selbst, pager.js)
+onTabInto(document, (el) => (el.closest('.row') ?? el.closest('.row-body') ?? el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: reducedMotion() ? 'instant' : 'smooth' }));
 installNotices(); // Mitteilungen: Zahl fuer den roten Punkt, Abgleich bei bestaetigter Verbindung und im Takt der offenen App (notices.js)
 document.addEventListener('home-ready', splashReady); // die Startseite steht: die Startanimation laeuft ohne Ladearbeit (splash.js, Vorlauf)
 /**
@@ -68,7 +70,7 @@ route(/^\/requests$/, () => requestsView(), { keep: 'path', nav: 'requests' });
 route(/^\/library\/(?<id>[0-9a-fA-F-]+)$/, (p) => libraryView(p), { keep: 'path' }); // von der Startseite geoeffnet ("Neu in ...")
 route(/^\/item\/(?<id>[0-9a-fA-F-]+)$/, (p) => detailView(p), { keep: 'entry' });
 route(/^\/seerr\/(?<type>movie|tv)\/(?<id>\d{1,9})$/, (p) => seerrTitleView(p), { keep: 'entry' }); // Seite eines Seerr-Titels (seerr-open.js oeffnet sie)
-route(/^\/discover\/(?<type>movie|tv)$/, (p) => discoverView(p), { keep: 'path' }); // ganze Liste "Beliebte Filme/Serien" mit Genre-Wahl (Titel der Reihe auf der Startseite)
+route(/^\/discover\/(?<type>movie|tv)$/, (p) => discoverView(p), { keep: 'entry' }); // ganze Liste "Beliebte Filme/Serien" mit Genre-Wahl (Titel der Reihe auf der Startseite)
 route(/^\/issues$/, () => issuesView(), { keep: 'path', nav: 'requests' }); // Gemeldete Probleme (unter Anfragen)
 route(/^\/issues\/(?<id>\d{1,9})$/, (p) => issueView(p), { keep: 'entry', nav: 'requests' });
 route(/^\/person\/tmdb\/(?<tmdb>\d{1,9})$/, (p) => personView(p), { keep: 'entry' }); // Seite einer Person aus der Besetzung eines Seerr-Titels (Nummer bei TMDB)
@@ -175,7 +177,8 @@ function openProfileMenu(anchor) {
         admin: () => navigate('/admin'),
         settings: () => navigate(updateFound() ? '/settings/about' : '/settings'),
         reload: () => reloadData(),
-        signout: signOut
+        // Solange der Server nicht geantwortet hat, dreht sich am Profil ein Kreisel statt des Symbols
+        signout: () => signOut(anchor, (on) => anchor.firstElementChild.replaceWith(on ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon('person-circle', 26)))
       })[e.id]()
   });
 }
@@ -516,6 +519,12 @@ document.addEventListener('session-expired', () => {
 });
 document.addEventListener('relogin', () => boot());
 document.addEventListener('add-server', () => showLogin({ cancellable: true }));
+// Das aktive Profil hat eine neue Adresse und damit eine neue Kennung: es ist kein anderes (sonst gaelte das naechste Neuladen als Profilwechsel), aber der
+// Stand seiner Verbindung galt der alten
+document.addEventListener('profile-moved', (e) => {
+  if (shownProfile === e.detail.from) shownProfile = e.detail.to;
+  if (shellStands()) runConnectionCheck();
+});
 // Andere Sprache oder alle Einstellungen zurueckgesetzt: nur der Rahmen und seine Seiten entstehen neu, ohne den Server nach der Verbindung zu fragen
 document.addEventListener('relocalize', () => {
   const noticeToken = clearNotices();
@@ -551,6 +560,9 @@ setInterval(() => {
  * bestaetigte die Stelle erst nach dem Schliessen, main.js "reported"); das zweite frischt nur still noch einmal auf.
  */
 window.jc.onPlayerClosed((info) => {
+  // Waehrend der Wiedergabe bleibt es bei der Adresse, mit der sie begann (backend.js): wechselte solange das Netz, gilt es jetzt. Bis 1.2.127 fragte die
+  // App bis zum naechsten Anlass weiter unter der alten
+  if (activeServer()?.alternateUrl && shellStands() && !booting()) runConnectionCheck();
   if (info?.itemId) itemStateChanged(info.itemId, [info.seriesId]).catch(() => {});
 });
 

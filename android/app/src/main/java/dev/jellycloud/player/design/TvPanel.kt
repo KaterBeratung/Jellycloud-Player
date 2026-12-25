@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -238,7 +239,7 @@ internal fun TvMenuCard(
             ) { measurables, constraints ->
                 val gap = MenuGap.toPx()
                 val margin = MenuMargin.toPx()
-                val room = local?.let { TvMenuRule.room(it, screenH, gap, margin) } ?: (screenH - 2 * margin)
+                val room = TvMenuRule.room(screenH, margin)
                 val card = measurables.firstOrNull()?.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = room.roundToInt().coerceAtLeast(0)))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     if (card == null) return@layout
@@ -254,19 +255,21 @@ internal fun TvMenuCard(
  * Eigenes Fenster ueber der Seite (Menuekarte, Dialogkarte): die Seite dahinter dunkelt sich weich ab (Apple 40 % Schwarz; das Fenster selbst dunkelt
  * nicht ab, das ginge sofort und ohne Uebergang), Tippen daneben schliesst (Beruehrung, Maus), Zurueck ebenso, ausser `onBack` nimmt es an (eine
  * Ebene im Fenster zurueck). `content` bekommt den Modifier fuer die Flaeche ueber den ganzen Bildschirm. Das Fokusgedaechtnis der Seite gilt darin
- * nicht: ein Hauptknopf im Fenster ist nicht der der Seite.
+ * nicht: ein Hauptknopf im Fenster ist nicht der der Seite. Ihre Schriftgroesse dagegen gilt weiter (`TvBase`): ein Fenster beginnt mit der des Systems,
+ * und bis 1.2.127 war die Schrift in den Karten 14 % groesser als auf den Seiten.
  */
 @Composable
 private fun TvDimmedWindow(onDismiss: () -> Unit, onBack: () -> Boolean = { false }, content: @Composable (backdrop: Modifier) -> Unit) {
     val back by rememberUpdatedState(onBack)
     val dismiss by rememberUpdatedState(onDismiss)
+    val density = LocalDensity.current
     // Die Flaeche fuellt das ganze Fenster: `onDismissRequest` kommt nur von "Zurueck", der Tipp daneben von der Flaeche selbst
     Dialog(onDismissRequest = { if (!back()) dismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
         val dim = remember { Animatable(0f) }
         LaunchedEffect(Unit) { dim.animateTo(0.4f, Motion.move()) }
-        CompositionLocalProvider(LocalFocusMemory provides null) {
+        CompositionLocalProvider(LocalFocusMemory provides null, LocalDensity provides density) {
             content(Modifier.fillMaxSize()
                 .drawBehind { drawRect(Color.Black.copy(alpha = dim.value)) }
                 .pointerInput(Unit) { detectTapGestures { dismiss() } })
@@ -275,25 +278,26 @@ private fun TvDimmedWindow(onDismiss: () -> Unit, onBack: () -> Boolean = { fals
 }
 
 /**
- * Glas der Menue- und Dialogkarte: dichter als das schwebende Glas (wie die Hinweiskapsel), damit Text der Seite nicht durch die Karte scheint (bis
- * 1.2.78 schwach lesbar). Apple TV legt solche Karten auf den weichgezeichneten Grund des Systems; Android zeichnet dahinter nicht weich.
+ * Glas der Menue- und Dialogkarte: fast dicht, damit Text der Seite nicht durch die Karte scheint (bis 1.2.78 schwach lesbar, bis 1.2.127 zwischen den
+ * Zeilen noch zu ahnen). Apple TV legt solche Karten auf den weichgezeichneten Grund des Systems; Android zeichnet dahinter nicht weich.
  */
-private fun Modifier.cardGlass(shape: Shape): Modifier = background(Color.Black.copy(alpha = 0.5f), shape).floatingGlass(shape)
+private fun Modifier.cardGlass(shape: Shape): Modifier = background(Color.Black.copy(alpha = 0.96f), shape).floatingGlass(shape)
 
 /** Dialogkarte (Apple TV `TVDialogCard`: 720 pt breit, Rand 54 × 50 pt, Abstand 30 pt, Ueberschrift 38 pt fett, Angabe 25 pt, Knoepfe 28 pt auseinander). */
 private val DialogWidth = 360.dp
 private val DialogShape = RoundedCornerShape(28.dp)
-private val DialogTitle = TextStyle(fontSize = JcType.tvPoints(38f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-private val DialogSubtitle = TextStyle(fontSize = JcType.tvPoints(25f), textAlign = TextAlign.Center)
+private val DialogTitle = TextStyle(fontSize = JcType.tvPoints(38f), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center).balanced()
+private val DialogSubtitle = TextStyle(fontSize = JcType.tvPoints(25f), textAlign = TextAlign.Center).balanced()
 
 /** Hinweis oder Fehler in einer Dialogkarte (Apple 24 pt, mittig). */
-val TvDialogNote = TextStyle(fontSize = JcType.tvPoints(24f), textAlign = TextAlign.Center)
+val TvDialogNote = TextStyle(fontSize = JcType.tvPoints(24f), textAlign = TextAlign.Center).balanced()
 
 /**
  * Dialog auf dem Fernseher (Apple TV `TVDialogCard`; "Problem melden", "Staffeln anfragen"; bis 1.2.78 ein Blatt von unten wie auf dem Handy): eine
  * Glaskarte in der Mitte, die Seite dahinter abgedunkelt. Oben mittig `title` und `subtitle` (worum es geht), darunter `content` (Zeilen in
  * `TvDialogRows`, Hinweise mit `TvDialogNote`), unten `actions` nebeneinander und gleich breit (`Modifier.weight(1f)`, die Hauptaktion links). Der Fokus
- * liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten) und bleibt in der Karte; Zurueck oder Tippen daneben ruft `onDismiss`.
+ * liegt beim Oeffnen auf der gewaehlten Zeile (sonst der ersten; ohne Zeilen auf dem Knopf mit `panelFocus`) und bleibt in der Karte; Zurueck oder
+ * Tippen daneben ruft `onDismiss`.
  */
 @Composable
 fun TvDialogCard(
@@ -325,13 +329,25 @@ fun TvDialogCard(
                         Text(title, style = DialogTitle, color = theme.text, modifier = Modifier.semantics { heading() })
                         if (subtitle != null) Text(subtitle, style = DialogSubtitle, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    CompositionLocalProvider(LocalPanelFocus provides focus) { content() }
-                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically, content = actions)
+                    CompositionLocalProvider(LocalPanelFocus provides focus) {
+                        content()
+                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically, content = actions)
+                    }
                 }
             }
         }
     }
+}
+
+/** Der Knopf einer Dialogkarte ohne Zeilen (Rueckfrage, Hinweis), auf dem der Fokus beginnt. */
+@Composable
+internal fun Modifier.panelFocus(): Modifier {
+    val panel = LocalPanelFocus.current ?: return this
+    val token = remember { Any() }
+    SideEffect { panel.offer(token, PanelFocus.PLAIN) }
+    DisposableEffect(panel) { onDispose { panel.release(token) } }
+    return if (panel.owner === token) focusRequester(panel.requester) else this
 }
 
 /**

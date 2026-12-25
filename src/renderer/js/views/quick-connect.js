@@ -17,7 +17,8 @@ import { connectBrand, qcHeader, qcDigits } from './connect-parts.js';
 const QC = window.JCQuickConnect;
 let open = null; // { close } der offenen Maske
 
-const errorText = (reason) => t(`qc.err.${reason.kind}`, { status: reason.status ?? '' });
+// Ohne Antwort des Servers nennt der Fehler selbst den Grund (etwa das Zertifikat); bis 1.2.127 stand dann "(HTTP )" da
+const errorText = (reason) => reason.text || t(`qc.err.${reason.kind}`, { status: reason.status });
 
 /** Schliesst eine offene Maske sofort (Neuaufbau der Oberflaeche, Anmeldung). */
 export function closeQuickConnect() {

@@ -26,7 +26,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'M-00-app-more-menu.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);
-  await moreSub('/^Audio$/');
+  await moreSub('/^Ton$/');
   await ctx.capture(path.join(out, 'M-01-app-audio-menu.png'));
   await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ctx.wait(300);

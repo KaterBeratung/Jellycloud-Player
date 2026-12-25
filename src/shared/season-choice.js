@@ -36,7 +36,7 @@
   /**
    * Was "Abspielen" einer Serie startet (Karten, Banner, Kontextmenue, Seite eines Seerr-Titels; wie JellyfinClient.playTarget der Apple-App): die naechste
    * Folge, sonst die erste Folge der ersten richtigen Staffel (first, nicht die Extras). client: getNextUp(limit, serie, { full }), getSeasons(serie),
-   * getEpisodes(serie, staffel, { limit, full }) von Jellyfin (JellyfinClient). Ergebnis { episode, resume }; resume: an der gemerkten Stelle beginnen
+   * getEpisodes(serie, staffel, { limit, full, present }) von Jellyfin (JellyfinClient). Ergebnis { episode, resume }; resume: an der gemerkten Stelle beginnen
    * (die naechste Folge), episode null, wenn es nichts abzuspielen gibt. Scheitert eine Abfrage, zaehlt sie wie eine leere Antwort, solange eine andere die
    * Folge nennt; fehlt sie danach, ist das der Fehler und nicht "keine Folgen".
    * full (Apple-App 122.2): die Folge kommt gleich mit ihren Mediendateien, der Player fragt sie danach nicht noch einmal ab; gebraucht wird dann nur
@@ -55,7 +55,7 @@
     const next = await ask(() => client.getNextUp(1, seriesId, { full }));
     if (Array.isArray(next) && next[0]) return { episode: next[0], resume: true };
     const season = first(await ask(() => client.getSeasons(seriesId)));
-    const episodes = season ? await ask(() => client.getEpisodes(seriesId, season.Id, full ? { limit: 1, full } : {})) : null;
+    const episodes = season ? await ask(() => client.getEpisodes(seriesId, season.Id, { ...(full ? { limit: 1, full } : {}), present: true })) : null;
     const episode = (Array.isArray(episodes) && episodes[0]) || null;
     if (!episode && failure) throw failure;
     return { episode, resume: false };

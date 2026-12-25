@@ -75,6 +75,16 @@ module.exports = async (ctx) => {
   await ctx.wait(600);
   await ctx.capture(path.join(out, 'SH-my-requests.png'));
 
+  // ---------- Ein Titel in zwei Reihen: "Entdecken" und "Beliebte Filme" teilen sich die Liste, angefragt zeigen es beide Karten ----------
+  const twinIn = (name) => `[...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('.row-head h2')?.textContent === ${JSON.stringify(name)})?.querySelector('.req-card[href="#/seerr/movie/2468"]')`;
+  const twins = () => ctx.run(`[${twinIn('Entdecken')}, ${twinIn('Beliebte Filme')}].map((c) => c && [!!c.querySelector('.card-add'), c.querySelector('.tags .tag')?.textContent.trim() ?? ''])`);
+  const offered = await twins();
+  await ctx.run(`${twinIn('Beliebte Filme')}?.querySelector('.card-add')?.click()`);
+  await waitFor(`${twinIn('Entdecken')}?.querySelector('.tags .tag')?.textContent.trim() === 'Angefragt'`);
+  await ctx.wait(900); // die Reihen gleichen sich nach der Anfrage noch einmal mit Seerr ab
+  const requested = await twins();
+  check('In einer Reihe angefragt: beide Karten des Titels zeigen "Angefragt" und kein "+" mehr', offered.every((c) => c?.[0] && !c[1]) && requested.every((c) => c && !c[0] && c[1] === 'Angefragt'), JSON.stringify({ offered, requested }));
+
   // ---------- Ausgeblendet: keine Abfrage ----------
   SEERR.discoverLog = [];
   await ctx.run(`location.hash = '#/settings/home'`);
@@ -134,6 +144,33 @@ module.exports = async (ctx) => {
   const ids = await ctx.run(`[...document.querySelectorAll('.discover .grid .card .l1')].map((x) => x.textContent)`);
   check('Genre gewaehlt: Abfrage mit genre=28, Liste neu', action?.genre === 28 && action.page === 1 && ids.length > 0, JSON.stringify({ action, n: ids.length }));
   await ctx.capture(path.join(out, 'SH-discover.png'));
+
+  // ---------- Zurueck aus einem Titel steht die Liste, wie sie war; ueber die Startseite geoeffnet laedt sie neu ----------
+  const listState = () => ctx.run(`({ genre: document.querySelector('.discover [data-action="genre"]')?.textContent.trim() ?? '', cards: document.querySelectorAll('.discover .grid .card').length, top: Math.round(document.getElementById('view').scrollTop), failed: !!document.querySelector('.discover .page-status[data-kind="failed"]') })`);
+  const openFromHome = async () => {
+    await ctx.run('history.back()');
+    await waitFor(`location.hash === '#/home' && !!document.querySelector('.rows a.row-title[href="#/discover/movie"]')`);
+    await ctx.run(`document.querySelector('.rows a.row-title[href="#/discover/movie"]').click()`);
+  };
+  await ctx.run(`document.getElementById('view').scrollTo({ top: 300, behavior: 'instant' })`);
+  await ctx.wait(500);
+  const leftAt = await listState();
+  const loaded = SEERR.discoverLog.length;
+  await ctx.run(`document.querySelector('.discover .req-card[href="#/seerr/movie/2468"]').click()`);
+  const inTitle = await waitFor(`location.hash === '#/seerr/movie/2468' && !!document.querySelector('.seerr-page .detail-title')`);
+  await ctx.run('history.back()');
+  await waitFor(`location.hash === '#/discover/movie' && !!document.querySelector('.discover .grid .card')`);
+  await ctx.wait(500);
+  const backAt = await listState();
+  check('Zurueck aus einem Titel: dieselbe Liste mit Genre an derselben Stelle, ohne neue Abfrage', inTitle && leftAt.top === 300 && JSON.stringify(backAt) === JSON.stringify(leftAt) && SEERR.discoverLog.length === loaded, JSON.stringify({ leftAt, backAt, asked: SEERR.discoverLog.length - loaded }));
+  SEERR.discoverError = true;
+  await openFromHome();
+  check('Von der Startseite aus laedt die Liste neu; scheitert das, steht der Fehler da', await waitFor(`!!document.querySelector('.discover .page-status[data-kind="failed"]')`), JSON.stringify(await listState()));
+  SEERR.discoverError = false;
+  await openFromHome();
+  await waitFor(`!!document.querySelector('.discover .grid .card:not(.sk-card)')`);
+  const anew = await listState();
+  check('Noch einmal geoeffnet: alle Genres, die Liste von oben, kein alter Fehler', anew.genre === 'Alle Genres' && anew.cards > 0 && anew.top === 0 && !anew.failed, JSON.stringify(anew));
 
   // ---------- Merken auf der Seite eines Seerr-Titels (seit 1.2.47 im Menue "…", wie SeerrDetailSheet der Apple-App) ----------
   const moreSel = '.seerr-page .detail-actions [data-action="more"]';

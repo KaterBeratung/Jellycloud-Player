@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.AppPrefs
+import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.Rankings
@@ -29,6 +31,7 @@ import dev.jellycloud.player.ui.home.NumeralLayouts
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
@@ -82,7 +85,7 @@ class HomeSeerrTest {
         assert(gone("Top 10 Filme") && gone("Filme im Trend"))
         val measuredBefore = NumeralLayouts.measured
         val glowsBefore = NumeralGlows.rendered
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
         waitText("Im Trend diese Woche")
@@ -147,7 +150,7 @@ class HomeSeerrTest {
         }.build()
         val seerr = SeerrClient(mock, SeerrClient.loginWithJellyfin(mock, "demo", "demo"), http = http)
         val file = File(temp.root, "ablage/top10.json")
-        val prefs = AppPrefs()
+        val prefs = { AppPrefs() }
         fun start() = HomeStore(Rankings.Store(Rankings.FileSlot(file)))
         fun ranked(s: HomeStore) = s.rows.filter { it.id in HomeRows.RANKING_ROWS }
 
@@ -191,11 +194,133 @@ class HomeSeerrTest {
         without.load(c, prefs, "p", null)
         assertTrue(ranked(without).isEmpty())
         val day = start()
-        day.load(c, prefs.copy(rankingWindow = "day"), "p", seerr.origin)
+        day.load(c, { AppPrefs(rankingWindow = "day") }, "p", seerr.origin)
         assertTrue(ranked(day).isEmpty())
         // Seerr getrennt oder Sitzung abgelaufen: die Reihen gehen
         again.loadSeerr(null, c, null, prefs, "p")
         assertTrue(ranked(again).isEmpty())
+    }
+
+    private suspend fun client(): JellyfinClient {
+        val c0 = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "home-seerr-test")
+        val auth = c0.authenticateByName("demo", "demo")
+        return c0.withSession(auth.accessToken, auth.user.id)
+    }
+    private suspend fun seerr() = SeerrClient(mock, SeerrClient.loginWithJellyfin(mock, "demo", "demo"))
+
+    /**
+     * Rueckkehr auf die Startseite: sie ordnet ihre Reihen neu, ohne Anfrage (`arrange`). Die Stelle einer eben beendeten Wiedergabe und "Gesehen" stehen
+     * dann trotzdem in jeder Reihe schon da, auch in den Top 10. Bis 1.2.127 kam bis zur naechsten Antwort des Servers der alte Stand zurueck.
+     */
+    @Test fun neuerStandUeberstehtDasOrdnen() = runBlocking {
+        val c = client()
+        val store = HomeStore()
+        store.load(c, { AppPrefs() }, "p")
+        store.loadSeerr(seerr(), c, null, { AppPrefs() }, "p")
+        fun items(row: String) = store.rows.first { it.id == row }.items
+        val continued = items(HomeRows.CONTINUE).map { it.id }
+        val movie = items(HomeRows.TOP_MOVIES).first { it.id !in continued }
+        fun inTop() = items(HomeRows.TOP_MOVIES).first { it.id == movie.id }
+
+        store.applyLocalStop(movie, 600.0)
+        for (step in listOf("gleich", "nach dem Ordnen")) {
+            assertEquals("$step: vorn in Weiterschauen", listOf(movie.id) + continued, items(HomeRows.CONTINUE).map { it.id })
+            assertEquals("$step: die neue Stelle", listOf(600.0, 600.0), listOf(items(HomeRows.CONTINUE).first(), inTop()).map { it.resumeSeconds })
+            store.arrange(AppPrefs(), "p")
+        }
+
+        c.setPlayed(movie.id, true)
+        try {
+            store.refreshItem(c, movie.id)
+            for (step in listOf("gleich", "nach dem Ordnen")) {
+                assertEquals("$step: gesehen", true, inTop().userData?.played)
+                assertEquals("$step: nicht mehr in Weiterschauen", continued, items(HomeRows.CONTINUE).map { it.id })
+                store.arrange(AppPrefs(), "p")
+            }
+        } finally {
+            c.setPlayed(movie.id, false)
+        }
+    }
+
+    /**
+     * "Startseite anpassen", waehrend noch geladen wird: am Ende gilt die neue Anordnung. Bis 1.2.127 ordnete das Laden nach den Einstellungen von seinem
+     * Beginn, und die eben ausgeblendete Reihe stand wieder da.
+     */
+    @Test fun angepasstWaehrendDesLadens() = runBlocking {
+        val c = client()
+        val seerr = seerr()
+        val store = HomeStore()
+        var prefs = AppPrefs()
+        suspend fun hideDuring(what: String, load: suspend () -> Unit) {
+            prefs = AppPrefs()
+            val running = launch { load() }
+            // Bis zur ersten Anfrage; ihre Antwort kommt erst nach dem Umstellen an die Reihe (ein Faden)
+            yield()
+            prefs = AppPrefs(homeRowsByProfile = mapOf("p" to HomeRowSetup(hidden = listOf(HomeRows.CONTINUE))))
+            running.join()
+            val rows = store.rows.map { it.id }
+            assertTrue("$what: $rows", rows.isNotEmpty() && HomeRows.CONTINUE !in rows)
+        }
+        hideDuring("Startseite") { store.load(c, { prefs }, "p") }
+        hideDuring("Seerr-Reihen") { store.loadSeerr(seerr, c, null, { prefs }, "p") }
+    }
+
+    /**
+     * Eine Anfrage wird erfuellt, waehrend die App offen ist: ihre Karte ("Verfügbar") oeffnet den Titel in der Mediathek, auf der Startseite wie im Reiter
+     * Anfragen. Bis 1.2.127 ging seine Seite bei Seerr auf: der gemerkte Titel kannte nur den Stand von vorher.
+     */
+    @Test fun erfuellteAnfrageOeffnetDieMediathek() {
+        fun debug(path: String) = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/$path").post("".toRequestBody()).build()).execute().use { it.body?.string().orEmpty() }
+        val id = Regex("\"requests\":(\\d+)").find(debug("requests?count=1&open=1"))!!.groupValues[1].toInt()
+        val tmdb = 90_000 + id
+        debug("media?tmdb=$tmdb&status=2&title=Nordlicht&year=2024")
+        debug("provider?title=Aurora+Protocol&tmdb=$tmdb")
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+
+        fun tab(name: String) = screen.onNode(hasContentDescription(name) and hasClickAction()).performClick()
+        val card = hasText("Nordlicht") and hasClickAction()
+        val ready = card and (hasText("Verfügbar", substring = true) or hasContentDescription("Verfügbar", substring = true))
+        fun waitFor(what: androidx.compose.ui.test.SemanticsMatcher) = screen.waitUntil(20_000) { screen.onAllNodes(what).fetchSemanticsNodes().isNotEmpty() }
+        /** Tippt auf die Karte: es geht die Detailseite der Mediathek auf (dort laesst sich der Titel abspielen, bei Seerr nicht). Zurueck. */
+        fun opensLibrary() {
+            screen.onNode(ready).performClick()
+            screen.waitUntil(20_000) { screen.onAllNodes(card).fetchSemanticsNodes().isEmpty() }
+            waitFor(hasText("Aurora Protocol", substring = true))
+            waitFor(hasText("Fortsetzen", substring = true) or hasContentDescription("Fortsetzen", substring = true) or hasText("Abspielen"))
+            screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        }
+
+        try {
+            // Beide Seiten kennen den Titel schon, solange er fehlt
+            waitText("Weiterschauen")
+            tab("Anfragen")
+            waitFor(card)
+            tab("Start")
+            waitText("Weiterschauen")
+            screen.waitUntil(20_000) {
+                runCatching { screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0].performScrollToNode(hasTestTag("homeRow-${HomeRows.MY_REQUESTS}")) }.isSuccess
+            }
+            waitFor(card)
+            assertTrue("noch nicht da", screen.onAllNodes(ready).fetchSemanticsNodes().isEmpty())
+
+            debug("request?id=$id&status=5")
+            debug("media?tmdb=$tmdb&status=5")
+            screen.runOnUiThread { model().refreshAll() }
+            waitFor(ready)
+            opensLibrary()
+
+            tab("Anfragen")
+            waitText("Abgeschlossen")
+            screen.onNode(hasText("Abgeschlossen") and hasClickAction()).performClick()
+            waitFor(ready)
+            opensLibrary()
+        } finally {
+            debug("reset?seerr=1")
+        }
     }
 
     /**
@@ -212,10 +337,10 @@ class HomeSeerrTest {
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitText("Weiterschauen")
         assertFalse(file.exists())
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
-        screen.waitUntil(10_000) { file.isFile }
+        waitInLoop(10_000) { file.isFile }
         val saved = file.readText()
         assertTrue(saved.take(300), "\"Id\"" in saved && mock.substringAfter("://") !in saved && model().account.value!!.userId !in saved)
         screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
@@ -235,7 +360,7 @@ class HomeSeerrTest {
             screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); seen.isCompleted }
             assertTrue("Seerr des Profils bekannt, sobald die Verbindung steht", atClient != null)
             val home = HomeStore(again.rankings)
-            runBlocking { home.load(again.client.value!!, again.prefs.value, again.account.value!!.id, atClient) }
+            onMain { home.load(again.client.value!!, { again.prefs.value }, again.account.value!!.id, atClient) }
             assertEquals(HomeRows.RANKING_ROWS, home.rows.filter { it.id in HomeRows.RANKING_ROWS }.map { it.id })
             assertTrue(home.rows.first { it.id == HomeRows.TOP_MOVIES }.items.isNotEmpty())
         } finally {
@@ -243,7 +368,7 @@ class HomeSeerrTest {
         }
 
         // Seerr antwortet nicht mehr: "Filme im Trend" faellt weg, die Top 10 bleiben stehen
-        runBlocking { model().seerr.check() }
+        checkSeerr(model())
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.UNREACHABLE }
         screen.waitUntil(20_000) { !reachable(HomeRows.TRENDING) }
         assertTrue("Top 10 Filme und Serien bleiben", reachable(HomeRows.TOP_SERIES) && reachable(HomeRows.TOP_MOVIES))
@@ -254,7 +379,7 @@ class HomeSeerrTest {
 
         // Seerr ist wieder da: alle Reihen
         seerrMode("ok")
-        runBlocking { model().seerr.check() }
+        checkSeerr(model())
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
         assertTrue(reachable(HomeRows.TOP_MOVIES))
@@ -264,15 +389,18 @@ class HomeSeerrTest {
         screen.waitUntil(20_000) { !file.exists() && !reachable(HomeRows.TOP_MOVIES) }
 
         // Wieder verbunden wird wieder gemerkt; Abmelden leert die Ablage, und nichts kommt nach
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
-        screen.waitUntil(20_000) { file.isFile }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        waitInLoop(20_000) { file.isFile }
         screen.runOnUiThread { model().signOut() }
-        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
-        screen.waitUntil(10_000) { !file.exists() }
+        waitInLoop(20_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
+        waitInLoop(10_000) { !file.exists() }
         Thread.sleep(1500)
         screen.waitForIdle()
         assertFalse("nach dem Abmelden bleibt nichts liegen", file.exists())
     }
+
+    /** Wartet auf etwas, das weder Fenster noch Bildschirm fragt (eine Datei): die Hauptschleife, in der die Seiten laden, laeuft dabei nur angestossen. */
+    private fun waitInLoop(ms: Long, done: () -> Boolean) = screen.waitUntil(ms) { shadowOf(Looper.getMainLooper()).idle(); done() }
 
     /** Titel der Karten einer Reihe der Startseite, von links (nur die gebauten; Karten sind hoeher als breit, der Reihentitel nicht). */
     private fun rowTitles(row: String): List<String> =
@@ -286,7 +414,7 @@ class HomeSeerrTest {
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitText("Weiterschauen")
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         waitText("Top 10 Filme")
         val list = screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0]

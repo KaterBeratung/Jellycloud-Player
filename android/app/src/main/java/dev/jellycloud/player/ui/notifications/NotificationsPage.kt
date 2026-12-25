@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.jellycloud.player.design.AppMenu
@@ -43,9 +44,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,7 @@ import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.cardFocusList
 import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.contentCard
+import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.pressFeedback
 import dev.jellycloud.player.design.primaryFocus
 import dev.jellycloud.player.design.rowFocusSlot
@@ -187,8 +191,9 @@ fun NotificationsPage() {
             PageStatus(empty, Modifier.weight(1f))
             return@Column
         }
+        val list = rememberLazyListState()
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().fadesUnderHeader(list), list,
             contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 6.dp, bottom = pageContentPadding().calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -293,7 +298,7 @@ private fun NotificationCard(n: AppNotification, now: Long, model: AppModel, mod
 /** Wann die Mitteilung kam, in Worten; auf der hellen Flaeche des Fokus (Fernseher) dunkel. */
 @Composable
 private fun EntryTime(date: Long, now: Long) {
-    Text(Notifications.relativeTime(date, now), style = JcType.caption, color = LocalRowInk.current?.copy(alpha = 0.6f) ?: LocalTheme.current.faint, maxLines = 1)
+    Text(Notifications.relativeTime(date, now), style = JcType.caption, color = LocalRowInk.current?.copy(alpha = 0.6f) ?: LocalTheme.current.muted, maxLines = 1)
 }
 
 /**
@@ -387,8 +392,8 @@ private fun EntryCard(id: String, read: Boolean, headline: String, message: Stri
             ) {
                 art(Modifier.size(width = 54.dp, height = 81.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!read) UnreadDot(JcType.body, unreadLabel)
                         Text(headline, style = JcType.body.copy(fontWeight = if (read) FontWeight.Medium else FontWeight.SemiBold), color = theme.text,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -400,6 +405,15 @@ private fun EntryCard(id: String, read: Boolean, headline: String, message: Stri
             }
             entryMenu()
         }
+    }
+}
+
+/** Punkt "ungelesen" vor der Ueberschrift (`style`): auf der Mitte ihrer ersten Zeile (die leere gibt die Hoehe vor), nicht zwischen zweien. */
+@Composable
+private fun UnreadDot(style: TextStyle, label: String) {
+    Box(contentAlignment = Alignment.Center) {
+        Text("", style = style, modifier = Modifier.clearAndSetSemantics { })
+        Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = label })
     }
 }
 
@@ -421,8 +435,8 @@ private fun TvEntryRow(
             val ink = LocalRowInk.current
             art(Modifier.size(width = 46.dp, height = 69.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!read) Box(Modifier.size(8.dp).background(JcTheme.Badge, CircleShape).semantics { contentDescription = unreadLabel })
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!read) UnreadDot(TvRowTitleStrong, unreadLabel)
                     Text(headline, style = if (read) TvRowTitle else TvRowTitleStrong, color = ink ?: theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Text(message, style = JcType.footnote, color = ink?.copy(alpha = 0.7f) ?: theme.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)

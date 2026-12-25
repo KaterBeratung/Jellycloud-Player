@@ -23,6 +23,7 @@ const Rankings = window.JCRankings; // Top 10 (src/shared/rankings.js)
 const HERO_MS = 9000; // so lange bleibt eine Folie ohne Trailer stehen
 const HERO_AFTER_TRAILER_MS = 1200; // nach dem Ende eines Trailers noch kurz das Bild, dann geht es weiter
 const LATEST_PER_ROW = 30;
+const RETRY_MS = 30 * 1000; // blieb beim ersten Laden eine Antwort aus, kommt ihre Reihe nach dieser Zeit nach
 
 /**
  * Was die Startseite zuletzt von den Top 10 wusste, je Profil, Seerr und Zeitraum: steht es schon fest (oder ist das Laden schon einmal gescheitert),
@@ -429,6 +430,7 @@ export function homeView() {
   let away = false; // sie liegt gerade im Speicher des Routers (nicht im Bild)
   let stale = false; // waehrenddessen hat sich etwas geaendert: bei der Rueckkehr neu laden
   let nothing = false; // die Mediathek hat nichts zu zeigen
+  let retry = null; // Zeitgeber fuer Reihen, die beim ersten Laden fehlten (RETRY_MS)
   const known = new Map(); // was jede Abfrage der Mediathek zuletzt geliefert hat: scheitert sie beim Neuladen, gilt das weiter
   const onPlay = (item) => playItem({ itemId: item.Id, resume: true });
   const onPlaySeries = (item) => playSeries(item);
@@ -554,7 +556,7 @@ export function homeView() {
 
   // ---------- Laden ----------
 
-  /** Setzt das Banner mit diesen Titeln ein (ohne Titel ein Leerraum). Stand schon eines da, geht es mit dessen gezeigtem Titel weiter. */
+  /** Setzt das Banner mit diesen Titeln ein (ohne Titel keines). Stand schon eines da, geht es mit dessen gezeigtem Titel weiter. */
   function placeHero(entries, targets) {
     const shown = hero?.shownId();
     hero?.destroy();
@@ -569,12 +571,15 @@ export function homeView() {
         })
       : null;
     if (away) hero?.pause(); // schon wieder weg, bevor die Daten da waren: nichts starten
-    heroHost.replaceChildren(hero?.el ?? h('div', { class: 'hero-empty' }));
+    heroHost.replaceChildren(...(hero ? [hero.el] : []));
     refreshGlow(); // Ambient Glow: das Banner steht jetzt (Reichweite von unten, oberer Schein erst ohne Banner)
   }
 
   let loads = 0; // juengstes Laden: ein ueberholtes (zwei Aenderungen kurz hintereinander) setzt nichts mehr ein
-  /** Holt den Stand des Servers und setzt ein, was sich geaendert hat. Wirft nur, wenn keine einzige Abfrage der Mediathek durchkam. */
+  /**
+   * Holt den Stand des Servers und setzt ein, was sich geaendert hat. Wirft, wenn keine einzige Abfrage der Mediathek durchkam, und beim ersten Laden auch,
+   * wenn neben einer gescheiterten nur leere Antworten kamen.
+   */
   async function load() {
     const mine = ++loads;
     const cfg = HomeRows.homeConfig(state.settings.home); // Anpassung der Startseite (Einstellungen > Startseite, je Profil)
@@ -597,18 +602,20 @@ export function homeView() {
     if (!fresh.size) throw failure;
     if (remembered?.available && topMemory?.key !== key) topMemory = { key, result: topResult(remembered) };
     for (const [id, answer] of fresh) known.set(id, answer);
+    // Noch nie ein Titel und eine Antwort fehlt: "Noch nichts zu sehen" waere geraten
+    if (failure && !stands && ![...known.values()].some((a) => (a.items ?? a).length)) throw failure;
     const [resume, nextUp, favorites] = ['continue', 'nextUp', 'favorites'].map((id) => known.get(id) ?? []);
     const latest = libs.map((v) => known.get(`latest:${v.Id}`)).filter(Boolean);
 
     // Banner: mit denselben Titeln bleibt es stehen und folgt nur ihrem Stand, sonst zeigt es die neuen (nicht, waehrend der Nutzer es bedient oder ein
     // Trailer laeuft: dann beim naechsten Laden)
-    el.classList.toggle('no-hero', !cfg.hero);
     if (cfg.hero) {
       const entries = bannerEntries(latest, cfg.heroSlides);
       const targets = seriesTargets(nextUp, resume);
       if (hero && (hero.titles === titlesOf(entries) || hero.engaged())) hero.refresh(new Map(latest.flatMap((l) => l.featured).map((i) => [i.Id, i])), targets);
       else placeHero(entries, targets);
     }
+    el.classList.toggle('no-hero', !hero);
 
     // Reihen: die der Mediathek, soweit sie Titel haben; mit Seerr seine Reihen (Top 10 nur mit Titeln der Mediathek, sonst gibt es nichts zu ordnen).
     // Geordnet wird ueber alle, gefiltert danach (Apple HomeStore.arrange): so steht jede dort, wo sie auch unter "Reihen" in den Einstellungen steht
@@ -644,6 +651,7 @@ export function homeView() {
 
     if (!stands) {
       stands = true;
+      if (failure) retry = setTimeout(reload, RETRY_MS);
       // Die Startseite steht (Banner und Reihen; die Reihen von Seerr kommen nach): die Startanimation darf laufen (splash.js, Vorlauf). Nach zwei Bildtakten,
       // damit das erste Zeichnen der Seite nicht in die Animation faellt
       requestAnimationFrame(() => requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('home-ready'))));
@@ -718,6 +726,7 @@ export function homeView() {
     },
     destroy() {
       destroyed = true;
+      clearTimeout(retry);
       hero?.destroy();
       handoff.destroy();
       arrivals.destroy();

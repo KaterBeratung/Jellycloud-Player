@@ -4,6 +4,7 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,8 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -48,7 +51,10 @@ import androidx.compose.ui.unit.dp
 private val WideHeight = 52.dp
 private val ButtonHeight = 48.dp
 
-/** Hauptknopf: gefuellt in der Akzentfarbe, Schrift in der passenden Farbe (dunkel auf hellem Akzent). */
+/**
+ * Hauptknopf: gefuellt in der Akzentfarbe, Schrift in der passenden Farbe (dunkel auf hellem Akzent). `large`: so gross wie "Abspielen" auf der Detailseite
+ * (`PrimaryContentButton`), auch wenn er nur so breit ist wie sein Text.
+ */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -58,6 +64,7 @@ fun PrimaryButton(
     enabled: Boolean = true,
     busy: Boolean = false,
     icon: ImageVector? = null,
+    large: Boolean = fullWidth,
 ) {
     if (LocalLayout.current.isTV) {
         // Waehrend `busy` bleibt der Knopf bedienbar, ein Druck geht verloren (seit 1.2.79): gesperrt verloere er den Fokus, und der naechste Druck
@@ -68,11 +75,11 @@ fun PrimaryButton(
     val interaction = remember { MutableInteractionSource() }
     androidx.compose.material3.Button(
         onClick = onClick,
-        modifier = modifier.primaryFocus(enabled && !busy).buttonFrame(interaction, fullWidth),
+        modifier = modifier.primaryFocus(enabled && !busy).buttonFrame(interaction, fullWidth, large),
         enabled = enabled && !busy,
         interactionSource = interaction,
         contentPadding = ButtonPadding,
-    ) { ButtonContent(text, icon, busy, fullWidth) }
+    ) { ButtonContent(text, icon, busy, large) }
 }
 
 /**
@@ -171,8 +178,9 @@ private fun TvButton(
 ) {
     val theme = LocalTheme.current
     val scheme = MaterialTheme.colorScheme
+    // Waehrend `busy` steht der Knopf voll da, auch wenn die Seite ihn solange sperrt
     TvSurface(
-        onClick, modifier.heightIn(min = TvButtonHeight), enabled, CircleShape, if (primary) TvFocus.PRIMARY else TvFocus.BUTTON,
+        onClick, modifier.heightIn(min = TvButtonHeight), enabled || busy, CircleShape, if (primary) TvFocus.PRIMARY else TvFocus.BUTTON,
         container = when { primary -> Color.White; else -> TvFill }, content = when { primary -> TvInk; danger -> scheme.error; else -> theme.text },
         focusContainer = if (danger) scheme.error else Color.White, focusContent = if (danger) scheme.onError else TvInk,
         lift = primary,
@@ -194,23 +202,24 @@ private fun TvIconButton(icon: ImageVector, contentDescription: String, onClick:
 }
 
 /** Gemeinsamer Rahmen: Fokus-Rueckmeldung, volle Breite, Hoehe. */
-private fun Modifier.buttonFrame(interaction: MutableInteractionSource, fullWidth: Boolean): Modifier =
+private fun Modifier.buttonFrame(interaction: MutableInteractionSource, fullWidth: Boolean, large: Boolean = fullWidth): Modifier =
     pressFeedback(interaction, scale = 1f, fade = false)
         .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-        .heightIn(min = if (fullWidth) WideHeight else ButtonHeight)
+        .heightIn(min = if (large) WideHeight else ButtonHeight)
 
 @Composable
-private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean, wide: Boolean) {
-    if (busy) {
-        CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-        return
-    }
-    val style: TextStyle = if (wide) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge
-    CappedFontScale {
-        Row(horizontalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(if (wide) 20.dp else ButtonDefaults.IconSize))
-            Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun ButtonContent(text: String, icon: ImageVector?, busy: Boolean, large: Boolean) {
+    val style: TextStyle = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge
+    // Waehrend `busy` steht der Kreisel an der Stelle der Beschriftung; sie bleibt unsichtbar stehen: der Knopf behaelt seine Breite und fuer TalkBack
+    // seinen Namen (bis 1.2.127 schrumpfte er auf den Kreisel)
+    Box(contentAlignment = Alignment.Center) {
+        CappedFontScale {
+            Row(Modifier.alpha(if (busy) 0f else 1f), horizontalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing), verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(if (large) 20.dp else ButtonDefaults.IconSize))
+                Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
     }
 }
 
@@ -235,6 +244,16 @@ internal fun Modifier.primaryFocus(enabled: Boolean = true): Modifier {
         }
     }
     return focusRequester(focus)
+}
+
+/**
+ * Fuer Eingabefelder: hat eines den Fokus, wartet der Hauptknopf der Seite nicht mehr auf ihn (`primaryFocus`). Bis 1.2.127 wurde er mit dem ersten
+ * Zeichen waehlbar (Adresse von Seerr) und nahm dem Feld am Fernseher mitten im Wort den Fokus.
+ */
+@Composable
+internal fun Modifier.endsPrimaryWait(): Modifier {
+    val memory = LocalFocusMemory.current ?: return this
+    return onFocusChanged { if (it.hasFocus) memory.wantsPrimary = false }
 }
 
 /**

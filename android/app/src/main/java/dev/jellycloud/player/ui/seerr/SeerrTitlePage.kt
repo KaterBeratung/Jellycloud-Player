@@ -6,7 +6,10 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,16 +39,16 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,9 +56,9 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -71,8 +75,8 @@ import dev.jellycloud.player.design.TvPanelItem
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.BaseItem
@@ -107,6 +111,7 @@ import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.MediaTagRow
 import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
+import dev.jellycloud.player.design.AppSheet
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.PrimaryContentButton
 import dev.jellycloud.player.design.RemoteImage
@@ -122,6 +127,8 @@ import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.ui.detail.CastCard
 import dev.jellycloud.player.ui.detail.ExpandableText
 import dev.jellycloud.player.ui.detail.FittedMetaLine
+import dev.jellycloud.player.ui.detail.headerFrame
+import dev.jellycloud.player.ui.detail.headerPassed
 import dev.jellycloud.player.ui.detail.Information
 import dev.jellycloud.player.ui.detail.TvExpandableText
 import dev.jellycloud.player.ui.detail.TvStarring
@@ -129,6 +136,8 @@ import dev.jellycloud.player.ui.detail.castMetrics
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.TopVeil
+import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -159,9 +168,16 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         private set
     var similar by mutableStateOf(emptyList<SeerrResult>())
         private set
+    /** Eine Anfrage laeuft: vom Tippen, bis die Seite den neuen Stand kennt. Bis 1.2.127 war der Knopf dazwischen kurz wieder bedienbar. */
     var requesting by mutableStateOf(false)
+        private set
     var requestError by mutableStateOf<String?>(null)
-    var loadedKey: String? = null
+        private set
+    private var requestSent = false
+    /** Die Verbindung, ueber die die Anfrage mit `requestError` scheiterte: mit einer anderen (neu angemeldet) ist der Grund ueberholt. */
+    private var failedWith: SeerrClient? = null
+    /** Die Seite steht da und zeigt `requestError`; sonst sagt ihn ein Hinweis. */
+    var shown = false
 
     /**
      * Laedt die Angaben und sucht den Titel in der Mediathek (seerr-title.js, Apple 109.4): zuerst ueber die TMDB-Nummer, gleichzeitig mit den
@@ -172,6 +188,8 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         val seerr = model.seerr.client.value ?: run { error = UiLanguage.text("Seerr ist nicht verbunden.", "Seerr isn’t connected."); return }
         val client = model.client.value
         val movie = mediaType == "movie"
+        error = null
+        if (failedWith !== seerr) requestError = null
         try {
             coroutineScope {
                 val d = async { seerr.details(mediaType, tmdbId) }
@@ -187,7 +205,6 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
                 }
                 libraryItem = hit
                 details = found
-                error = null
                 recommendations = rec.await()
                 similar = sim.await()
                 quota = q.await()?.let { if (found.isMovie) it.first else it.second }
@@ -195,9 +212,10 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired()
+            if (e.status == 401) model.seerr.sessionExpired(seerr)
             if (details == null) error = ConnectionTrouble.pageError(e, "Seerr-Titel")
         }
+        if (requestSent) { requestSent = false; requesting = false }
     }
 
     /** Ein Weg des Abgleichs; ein Fehler des Servers zaehlt als "nicht gefunden", eine abgelaufene Anmeldung meldet sich ab. */
@@ -220,16 +238,18 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         requestError = null
         try {
             seerr.requestMedia(mediaType, tmdbId, seasons)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired()
-            val fresh = runCatching { seerr.details(mediaType, tmdbId) }.getOrNull()
-            if (fresh == null || !SeerrRequests.arrived(seasons, fresh.seasonList, before.status, fresh.status)) requestError = e.message
-        } finally {
-            requesting = false
+            val fresh = try { seerr.details(mediaType, tmdbId) } catch (_: SeerrError) { null }
+            if (fresh == null || !SeerrRequests.arrived(seasons, fresh.seasonList, before.status, fresh.status)) {
+                val reason = ConnectionTrouble.pageError(e, "Anfrage")
+                requestError = reason
+                failedWith = seerr
+                if (!shown) noteSeerrNotDone(model, R.string.request_not_sent, reason)
+            }
+            if (e.status == 401) model.seerr.sessionExpired(seerr)
         }
-        runCatching { details = seerr.details(mediaType, tmdbId) }
+        // Der neue Stand kommt mit dem Neuladen, das `requested` auf jeder Seite mit Seerr ausloest, auch auf dieser (`load`)
+        requestSent = true
         model.seerr.requested()
     }
 }
@@ -241,10 +261,14 @@ private class Offer(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?)
     /** Weitere Staffeln anfragen neben "Zur Serie" bzw. im Menue (die Staffeln sind mit der Seite geladen). */
     val offersMore = SeerrRequests.offersMore(inLibrary, canRequest)
     val moreBeside = !d.isMovie && offersMore
-    val exhausted = SeerrRequests.quotaExhausted(store.quota)
     val requestLabel = SeerrRequests.requestLabel(d.mediaType, d.status, d.seasonList)
-    val requestEnabled = !exhausted && !store.requesting
+    /** Das Kontingent laesst eine Anfrage zu. */
+    val quotaLeft = !SeerrRequests.quotaExhausted(store.quota)
+    val requestEnabled = quotaLeft && !store.requesting
 }
+
+/** Die Knoepfe im Bildkopf auf dem Fernseher, von links nach rechts. */
+private enum class HeadButton { BACK, LIBRARY, REQUEST, MORE, TRAILER }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -259,20 +283,24 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
     val list = retained("seerrTitleList") { LazyListState() }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
-    var choosing by remember { mutableStateOf(false) }
-    LaunchedEffect(seerrClient, tick) {
-        val key = "${seerrClient?.baseUrl}|$tick"
-        if (store.loadedKey != key) { store.loadedKey = key; store.load(model) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val reload = loadInStack("title", listOf(seerrClient?.baseUrl, tick)) { store.load(model) }
+    DisposableEffect(store) {
+        store.shown = true
+        onDispose { store.shown = false }
     }
     val d = store.details
     val offer = d?.let { Offer(it, store, user?.permissions) }
-    val onRequest: () -> Unit = { if (d != null) { if (d.isMovie) scope.launch { store.request(model, null) } else choosing = true } }
+    // Im Bereich der App: eine Anfrage laeuft zu Ende, auch wenn die Seite dabei zugeht (deren eigener Bereich endet dann; bis 1.2.127 brach sie so ab)
+    val request = { seasons: List<Int>? -> model.viewModelScope.launch { store.request(model, seasons) } }
+    // Nennt Seerr keine Staffeln, die ganze Serie: die Auswahl ginge leer auf, und anfragen liesse sich nichts
+    val onRequest: () -> Unit = { if (d != null) { if (d.isMovie || d.seasonList.isEmpty()) request(null) else choosing = true } }
     val onLibrary: () -> Unit = { store.libraryItem?.let { nav.push(Page.Detail(it.id, it.name)) } }
     Box(Modifier.fillMaxSize()) {
         when {
             d == null && store.error != null -> Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
                 Spacer(Modifier.height(56.dp))
-                PageStatus(PageState.Failed(page.title ?: stringResource(R.string.title), store.error.orEmpty()) { store.load(model); store.error }, Modifier.weight(1f))
+                PageStatus(PageState.Failed(page.title ?: stringResource(R.string.title), store.error.orEmpty()) { reload(); store.error }, Modifier.weight(1f))
             }
             d == null || offer == null -> PageStatus(PageState.Loading)
             // Fernseher: der Bildkopf fuellt den ersten Bildschirm, Rollen zum Fokus wie auf der Detailseite (`TvHeaderScroll`)
@@ -302,6 +330,7 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
                 item("end") { BottomBarSpace() }
             } }
         }
+        TopVeil(headerPassed(list))
         // "…" oben rechts, gegenueber dem Zurueck-Knopf (Apple Build 112); auf dem Fernseher stehen die Knoepfe im Kopf
         // "In Seerr oeffnen": ueber die Adresse, die gerade antwortet; erst beim Antippen gefragt, sie kann inzwischen gewechselt haben
         if (d != null && offer != null && !layout.isTV) MoreButton(d, offer, onRequest, { ExternalLinks.seerrPage(model.seerr.client.value?.baseUrl, d.mediaType, d.id) },
@@ -309,19 +338,9 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
     if (choosing && d != null) {
-        val request = { chosen: List<Int> ->
-            choosing = false
-            scope.launch { store.request(model, chosen) }
-            Unit
-        }
         // Fernseher: Dialogkarte in der Mitte (Apple TV `TVDialogCard`, seit 1.2.79), sonst das Blatt von unten
-        if (layout.isTV) TvSeasonChooser(d.title, d.seasonList, onCancel = { choosing = false }, onRequest = request)
-        else {
-            val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            ModalBottomSheet({ choosing = false }, sheetState = sheet) {
-                SeasonChooser(d.seasonList, onCancel = { choosing = false }, onRequest = request)
-            }
-        }
+        if (layout.isTV) TvSeasonChooser(d.title, d.seasonList, onCancel = { choosing = false }, onRequest = { choosing = false; request(it) })
+        else AppSheet({ choosing = false }) { close -> SeasonChooser(d.seasonList, onCancel = close, onRequest = { close(); request(it) }) }
     }
 }
 
@@ -338,28 +357,29 @@ private fun Top(
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
     val tablet = layout.isTablet
-    val h = LocalConfiguration.current.screenHeightDp.toFloat()
-    val height = (if (tablet) (h * 0.44f).coerceIn(520f, 640f) else (h * 0.5f).coerceIn(430f, 560f)).dp
-    val overlap = if (tablet) 240.dp else 170.dp
+    val frame = headerFrame()
+    val (height, overlap, logoHeight) = frame
     val library = store.libraryItem
     // Das Logo des Titels in der Mediathek (Apple `SeerrLogos`); ohne Treffer bzw. Logo der Name
     val logo = remember(library?.id) { library?.let { artwork?.logo(it, 700) } }
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(height)) {
-            RemoteImage(SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath), Modifier.fillMaxSize(), placeholderTitle = d.title)
+            RemoteImage(SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath), Modifier.fillMaxSize(), placeholderTitle = d.title, placeholderText = false)
             Box(Modifier.fillMaxWidth().height(150.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
             Box(Modifier.fillMaxWidth().height(300.dp).align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.62f to theme.bg.copy(alpha = 0.7f), 1f to theme.bg)))
         }
         Column(
-            Modifier.padding(top = height - overlap).padding(horizontal = layout.pad).fillMaxWidth().appearRise(0),
+            Modifier.padding(top = height - overlap).padding(horizontal = layout.pad).fillMaxWidth().appearRise(0).heightIn(min = overlap),
             horizontalAlignment = if (tablet) Alignment.Start else Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
         ) {
             val textAlign = if (tablet) TextAlign.Start else TextAlign.Center
-            LogoTitle(logo?.url, d.title, width = if (tablet) 480.dp else 320.dp, height = if (tablet) 150.dp else 130.dp,
-                alignment = if (tablet) Alignment.CenterStart else Alignment.Center) {
-                Text(d.title, style = JcType.largeTitle, color = theme.text, textAlign = textAlign, modifier = Modifier.semantics { heading() })
+            Box(Modifier.widthIn(max = frame.titleWidth(layout))) {
+                LogoTitle(logo?.url, d.title, width = if (tablet) 480.dp else 320.dp, height = logoHeight,
+                    alignment = if (tablet) Alignment.CenterStart else Alignment.Center) {
+                    Text(d.title, style = JcType.largeTitle, color = theme.text, textAlign = textAlign, modifier = Modifier.semantics { heading() })
+                }
             }
             FittedMetaLine(d.genres, SeerrFacts.metaParts(d), tablet)
             StateTag(d, offer, Modifier.padding(vertical = 4.dp))
@@ -377,9 +397,9 @@ private fun Top(
                         busy = store.requesting, icon = JcIcons.Plus)
                 }
                 offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.padding(top = 4.dp), fullWidth = false, enabled = offer.requestEnabled,
-                    busy = store.requesting, icon = JcIcons.Plus)
+                    busy = store.requesting, icon = JcIcons.Plus, large = true)
             }
-            RequestNotes(d, store, offer, permissions, textAlign)
+            RequestNotes(d, store, permissions, textAlign)
         }
     }
 }
@@ -406,15 +426,14 @@ private fun StateTag(d: SeerrDetails, offer: Offer, modifier: Modifier = Modifie
     }
 }
 
-/** Unter den Knoepfen: Kontingent erschoepft, keine Rechte zum Anfragen, eine gescheiterte Anfrage (Apple `requestNote`). */
+/** Unter den Knoepfen: eine gescheiterte Anfrage, sonst warum sich der Titel nicht anfragen laesst bzw. was vom Kontingent bleibt (Apple `requestNote`). */
 @Composable
-private fun RequestNotes(d: SeerrDetails, store: SeerrTitleStore, offer: Offer, permissions: Long?, textAlign: TextAlign) {
-    val theme = LocalTheme.current
-    if (offer.canRequest && offer.exhausted) Text(stringResource(R.string.seerr_quota_reached), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
-    if (!offer.canRequest && !offer.inLibrary && !SeerrState.canRequest(permissions, d.isMovie) && SeerrState.isRequestable(d.status)) {
-        Text(stringResource(if (d.isMovie) R.string.seerr_no_movie_requests else R.string.seerr_no_show_requests), style = JcType.footnote, color = theme.muted, textAlign = textAlign)
+private fun RequestNotes(d: SeerrDetails, store: SeerrTitleStore, permissions: Long?, textAlign: TextAlign) {
+    val failure = store.requestError
+    if (failure != null) return ErrorText(failure)
+    SeerrRequests.note(d.mediaType, d.status, d.seasonList, permissions, store.quota)?.let {
+        Text(it, style = JcType.footnote, color = LocalTheme.current.muted, textAlign = textAlign)
     }
-    store.requestError?.let { ErrorText(it) }
 }
 
 /** Trailer bei YouTube: in der YouTube-App oder im Browser des Geraets (YouTube verweigert eingebettete Videos in WebViews). */
@@ -448,8 +467,30 @@ private fun TvTop(
     val context = LocalContext.current
     val library = store.libraryItem
     val logo = remember(library?.id) { library?.let { artwork?.logo(it, 700) } }
-    val main = remember { FocusRequester() }
     val trailer = d.trailerKey
+    val shown = listOfNotNull(
+        HeadButton.BACK,
+        HeadButton.LIBRARY.takeIf { offer.inLibrary },
+        HeadButton.REQUEST.takeIf { offer.canRequest && !offer.inLibrary },
+        HeadButton.MORE.takeIf { offer.offersMore },
+        HeadButton.TRAILER.takeIf { trailer != null },
+    )
+    val usable = if (offer.quotaLeft) shown else shown - setOf(HeadButton.REQUEST, HeadButton.MORE)
+    // `main` fuehrt auf den Hauptknopf; gibt es keinen oder ist das Kontingent aufgebraucht, auf "Zurück"
+    val main = remember { FocusRequester() }
+    val mainButton = usable.firstOrNull { it == HeadButton.LIBRARY || it == HeadButton.REQUEST } ?: HeadButton.BACK
+    // Ein Knopf geht, waehrend der Fokus auf ihm liegt (die Anfrage ist gestellt, der Titel ist da): dann bekommt ihn `main`; sonst stuende er nirgends,
+    // und der naechste Druck begaenne wieder oben auf der Seite (wie `cardFocusList` bei einer Karte, die verschwindet)
+    val standing by rememberUpdatedState(shown)
+    val held = remember { arrayOfNulls<HeadButton>(1) }
+    val scope = rememberCoroutineScope()
+    // Nach links aus dem ersten und nach rechts aus dem letzten Knopf geht der Fokus nicht weiter (er sprang sonst schraeg in die Abschnitte darunter)
+    fun Modifier.place(button: HeadButton) = then(if (button == mainButton) Modifier.focusRequester(main) else Modifier)
+        .onFocusChanged { if (it.isFocused) held[0] = button else if (held[0] == button && button in standing) held[0] = null }
+        .focusProperties {
+            if (usable.none { it < button }) left = FocusRequester.Cancel
+            if (usable.none { it > button }) right = FocusRequester.Cancel
+        }
     Box(modifier.fillMaxWidth().testTag("tvSeerrHead")) {
         TvHeaderBackdrop(SeerrClient.imageUrl("w1280", d.backdropPath) ?: SeerrClient.imageUrl("w780", d.posterPath), null, Modifier.matchParentSize())
         // Unten 32 (Apple 64 pt ueber dem sicheren Bereich des Fernsehers)
@@ -458,6 +499,13 @@ private fun TvTop(
                 .focusProperties {
                     onEnter = {
                         if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down) runCatching { main.requestFocus() }
+                    }
+                }
+                .onFocusChanged {
+                    val gone = held[0]
+                    if (!it.hasFocus && gone != null && gone !in standing) {
+                        held[0] = null
+                        scope.launch { runCatching { main.requestFocus() } }
                     }
                 }
                 .focusGroup(),
@@ -473,44 +521,35 @@ private fun TvTop(
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(Format.kindAndGenres(if (d.isMovie) "Movie" else "Series", d.genres), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold),
                             color = theme.text.copy(alpha = 0.9f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        // Von der Handlung nach unten auf den Hauptknopf (solange er waehlbar ist)
+                        // Von der Handlung nach unten auf den Hauptknopf
                         if (d.overview.isNotEmpty()) Box(Modifier.widthIn(max = 430.dp)) {
-                            TvExpandableText(d.overview, JcType.callout, theme.text.copy(alpha = 0.88f), lines = 4,
-                                below = main.takeIf { offer.inLibrary || !offer.canRequest || (offer.requestEnabled && !store.requesting) })
+                            TvExpandableText(d.overview, JcType.callout, theme.text.copy(alpha = 0.88f), lines = 4, below = main)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                             SeerrFacts.metaParts(d).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
-                                Text(it, style = JcType.subheadline, color = theme.muted, maxLines = 1)
+                                Text(it, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false))
                             }
                             StateTag(d, offer)
                         }
                     }
                 }
-                // Abstand 19 (Apple 38 pt): Platz fuer das Anheben mit dem Fokus. Nach links aus "Zurueck" und nach rechts aus dem letzten Knopf geht der
-                // Fokus nicht weiter (er sprang sonst schraeg in die Abschnitte darunter)
+                // Abstand 19 (Apple 38 pt): Platz fuer das Anheben mit dem Fokus
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(19.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val last = when { trailer != null -> 3; offer.offersMore -> 2; offer.inLibrary || offer.canRequest -> 1; else -> 0 }
-                    fun Modifier.edge(at: Int) = focusProperties {
-                        if (at == 0) left = FocusRequester.Cancel
-                        if (at == last) right = FocusRequester.Cancel
-                    }
-                    // Ohne Hauptknopf fuehrt `main` auf "Zurueck"
-                    val hasMain = offer.inLibrary || offer.canRequest
-                    SecondaryButton(stringResource(R.string.back), onBack, Modifier.then(if (hasMain) Modifier else Modifier.focusRequester(main)).edge(0),
-                        icon = JcIcons.ChevronLeft)
+                    SecondaryButton(stringResource(R.string.back), onBack, Modifier.place(HeadButton.BACK), icon = JcIcons.ChevronLeft)
                     when {
                         // Genau ein Hauptknopf (Apple `mainButtons`): "Zur Serie" / "Zum Film" mit dem Startfokus; zurueck aus der Mediathek liegt der
                         // Fokus wieder auf ihm (`focusMemorySlot`; die anderen Knoepfe fuehren auf keine andere Seite)
                         offer.inLibrary -> PrimaryButton(stringResource(if (d.isMovie) R.string.go_to_movie else R.string.go_to_show), onLibrary,
-                            Modifier.focusRequester(main).focusMemorySlot("seerr-library").edge(1), fullWidth = false, icon = JcIcons.Layers)
-                        offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.focusRequester(main).edge(1), fullWidth = false,
+                            Modifier.focusMemorySlot("seerr-library").place(HeadButton.LIBRARY), fullWidth = false, icon = JcIcons.Layers)
+                        offer.canRequest -> PrimaryButton(offer.requestLabel, onRequest, Modifier.place(HeadButton.REQUEST), fullWidth = false,
                             enabled = offer.requestEnabled, busy = store.requesting, icon = JcIcons.Plus)
                     }
-                    if (offer.offersMore) SecondaryButton(offer.requestLabel, onRequest, Modifier.edge(2), enabled = offer.requestEnabled, busy = store.requesting,
-                        icon = JcIcons.Plus)
-                    if (trailer != null) TonalIconButton(JcIcons.PlayRect, "Trailer", { openTrailer(context, trailer) }, Modifier.edge(3))
+                    if (offer.offersMore) SecondaryButton(offer.requestLabel, onRequest, Modifier.place(HeadButton.MORE), enabled = offer.requestEnabled,
+                        busy = store.requesting, icon = JcIcons.Plus)
+                    if (trailer != null) TonalIconButton(JcIcons.PlayRect, "Trailer", { openTrailer(context, trailer) }, Modifier.place(HeadButton.TRAILER))
                 }
-                RequestNotes(d, store, offer, permissions, TextAlign.Start)
+                RequestNotes(d, store, permissions, TextAlign.Start)
             }
             TvStarring(d.cast.map { it.name.trim() }.filter { it.isNotEmpty() }.take(3))
         }
@@ -557,7 +596,7 @@ private fun Seasons(seasons: List<SeerrSeason>) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     if (layout.isTV) return TvSeasons(seasons)
-    Column(Modifier.padding(horizontal = layout.pad, vertical = 12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(start = layout.pad, end = layout.pad, top = 18.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(stringResource(R.string.seasons))
         seasons.forEach { s ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -579,7 +618,7 @@ private fun Seasons(seasons: List<SeerrSeason>) {
 @Composable
 private fun TvSeasons(seasons: List<SeerrSeason>) {
     val layout = LocalLayout.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = layout.pad, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = layout.pad, end = layout.pad, top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(stringResource(R.string.seasons))
         // 12 zwischen den Feldern (Apple 24 Punkte); leere Plaetze der letzten Zeile halten die Spalten gleich breit
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -636,29 +675,25 @@ fun SeerrCastRow(cast: List<PersonRules.CastEntry>, onOpen: (PersonRules.CastEnt
     }
 }
 
-/** Staffelwahl einer Anfrage (season-chooser): offene Staffeln waehlbar, "Alle" oben; da oder angefragt als Angabe mit Stand (`TakenSeasonRow`). */
+/**
+ * Staffelwahl einer Anfrage (season-chooser): offene Staffeln waehlbar, "Alle" oben; da oder angefragt als Angabe mit Stand (`TakenSeasonRow`). Viele
+ * Staffeln rollen zwischen Ueberschrift und Knoepfen (bis 1.2.127 lagen die letzten samt "Anfragen" unter dem Bildschirmrand).
+ */
 @Composable
 fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (List<Int>) -> Unit) {
     val theme = LocalTheme.current
     val open = SeerrRequests.openSeasons(seasons).map { it.number }
-    var chosen by remember { mutableStateOf(open.toSet()) }
+    var chosen by rememberSaveable { mutableStateOf(open.toSet()) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.request_seasons_title), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
-        // Haken in der Schrift auf dem Akzent (`ink`, wie das Haekchen der Karten); bis 1.2.71 `accentFg` (Akzent als Schrift auf dem Grund): beim
-        // silbernen Standardakzent ein weisser Haken auf weissem Kaestchen, gewaehlte Staffeln sahen aus wie leere weisse Flaechen
-        val colors = CheckboxDefaults.colors(checkedColor = theme.accent, checkmarkColor = theme.ink, uncheckedColor = theme.muted)
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { chosen = if (chosen.size == open.size) emptySet() else open.toSet() },
-            verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(chosen.size == open.size && open.isNotEmpty(), null, colors = colors)
-            Text(stringResource(R.string.all_open_seasons), style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text, modifier = Modifier.padding(start = 8.dp))
-        }
-        seasons.forEach { s ->
-            val name = s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }
-            if (s.number !in open) return@forEach TakenSeasonRow(s, name)
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { chosen = if (s.number in chosen) chosen - s.number else chosen + s.number },
-                verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(s.number in chosen, null, colors = colors)
-                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            SeasonCheck(chosen.size == open.size && open.isNotEmpty(), { chosen = if (it) open.toSet() else emptySet() }) {
+                Text(stringResource(R.string.all_open_seasons), style = JcType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.text)
+            }
+            seasons.forEach { s ->
+                val name = s.name.ifEmpty { stringResource(R.string.season_n, s.number.toString()) }
+                if (s.number !in open) return@forEach TakenSeasonRow(s, name)
+                SeasonCheck(s.number in chosen, { chosen = if (it) chosen + s.number else chosen - s.number }) {
                     Text(name, style = JcType.body, color = theme.text)
                     if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
                 }
@@ -667,6 +702,21 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
         Spacer(Modifier.height(8.dp))
         PrimaryButton(pluralStringResource(R.plurals.request_seasons, chosen.size, chosen.size), { onRequest(chosen.sorted()) }, enabled = chosen.isNotEmpty())
         dev.jellycloud.player.design.TextButton(stringResource(R.string.cancel), onCancel, Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+/**
+ * Zeile mit Haken in der Staffelwahl: ganz antippbar, mindestens 48 dp hoch; TalkBack liest sie als Kaestchen mit seinem Stand. Der Haken in der Schrift
+ * auf dem Akzent (`ink`, wie das Haekchen der Karten); bis 1.2.71 `accentFg` (Akzent als Schrift auf dem Grund): beim silbernen Standardakzent ein
+ * weisser Haken auf weissem Kaestchen, gewaehlte Staffeln sahen aus wie leere weisse Flaechen.
+ */
+@Composable
+private fun SeasonCheck(checked: Boolean, onChange: (Boolean) -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val theme = LocalTheme.current
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, null, colors = CheckboxDefaults.colors(checkedColor = theme.accent, checkmarkColor = theme.ink, uncheckedColor = theme.muted))
+        // Eigener Rand oben und unten: mit grosser Schrift fuellen Name und Folgen die Mindesthoehe ganz, die Staffeln klebten sonst aneinander
+        Column(Modifier.weight(1f).padding(start = 8.dp, top = 4.dp, bottom = 4.dp), content = content)
     }
 }
 
@@ -680,7 +730,7 @@ fun SeasonChooser(seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (
 private fun TvSeasonChooser(title: String, seasons: List<SeerrSeason>, onCancel: () -> Unit, onRequest: (List<Int>) -> Unit) {
     val theme = LocalTheme.current
     val open = SeerrRequests.openSeasons(seasons).map { it.number }
-    var chosen by remember { mutableStateOf(open.toSet()) }
+    var chosen by rememberSaveable { mutableStateOf(open.toSet()) }
     val none = chosen.isEmpty()
     TvDialogCard(stringResource(R.string.request_seasons_title), title, onCancel, actions = {
         PrimaryButton(stringResource(R.string.request_confirm), { if (!none) onRequest(chosen.sorted()) },
@@ -712,9 +762,9 @@ private val CHECKBOX_SLOT = 24.dp
 @Composable
 private fun TakenSeasonRow(s: SeerrSeason, name: String) {
     val theme = LocalTheme.current
-    Row(Modifier.fillMaxWidth().testTag("takenSeason").semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("takenSeason").semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(CHECKBOX_SLOT))
-        Column(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp)) {
+        Column(Modifier.weight(1f).padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)) {
             Text(name, style = JcType.body, color = theme.text)
             if (s.episodes > 0) Text(pluralStringResource(R.plurals.episodes, s.episodes, s.episodes), style = JcType.footnote, color = theme.muted)
         }

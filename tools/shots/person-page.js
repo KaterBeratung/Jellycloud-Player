@@ -86,6 +86,8 @@ module.exports = async (ctx) => {
   check('Stand bei Seerr auf der Karte ("Wintersignale" teilweise da)', await ctx.run(`!![...document.querySelectorAll('.person-page .req-card')].find((c) => c.querySelector('.l1').textContent === 'Wintersignale')?.querySelector('.tags .tag')`));
   check('Seerr: nur die Filmografie, die Person selbst nicht (die Mediathek hat Biografie, Tag und Foto)', seerrGets('/person/9202/combined_credits') === 1 && seerrGets('/person/9202') === 0, JSON.stringify(state.log.filter((l) => /person/.test(l.at ?? '')).map((l) => l.at)));
   await ctx.capture(path.join(out, 'P-01-person-mediathek.png'));
+  const gaps = await ctx.run(`['.person-rows .scroller', '.person-bio'].map((sel) => parseFloat(getComputedStyle(document.querySelector('.person-page ' + sel)).paddingBottom))`);
+  check('Unter der Biografie ist so viel Platz wie unter jeder Reihe', gaps[0] > 0 && gaps[1] === gaps[0], JSON.stringify(gaps));
 
   // Anfrage aus der Filmografie: genau eine, danach mit Stand; die Seite liest die Staende neu
   state.log.length = 0;
@@ -120,6 +122,8 @@ module.exports = async (ctx) => {
 
   await openPerson('#/person/tmdb/424242');
   check('Unbekannte Person: "Person nicht geladen", Grund in der Sprache der App, "Erneut versuchen"; kein leerer Kopf', (await page('.page-status h3')) === 'Person nicht geladen' && (await page('.page-status p')) === 'Seerr kennt diese Person nicht.' && !!(await page('.page-status .btn')) && (await ctx.run(`document.querySelector('.person-page .person-head').hidden`)), await page('.page-status'));
+  const lost = await ctx.run(`(() => { const s = document.querySelector('.person-page .page-status'); const n = s.querySelector('.ps-notice').getBoundingClientRect(); return { inline: s.classList.contains('inline'), y: Math.round((n.top + n.bottom) / 2), area: Math.round((document.querySelector('.topbar').getBoundingClientRect().bottom + innerHeight) / 2) }; })()`);
+  check('...in der Mitte wie der Fehler jeder ganzen Seite (es steht sonst nichts da)', !lost.inline && Math.abs(lost.y - lost.area) <= 2, JSON.stringify(lost));
   await ctx.capture(path.join(out, 'P-05-unbekannt.png'));
 
   // ---------- Lebensdaten, Gastrolle, Person ohne Angaben ----------

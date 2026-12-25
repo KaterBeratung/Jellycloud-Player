@@ -61,7 +61,7 @@ test('Der Zwischenspeicher gilt je Server, Profil, Seerr und Zeitraum', () => {
 test('Die Beschriftung nennt Zeitraum, Mediathek und Quelle', () => {
   assert.equal(R.caption('week'), 'Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr');
   assert.equal(R.caption('day'), 'Im Trend heute · aus deiner Mediathek · Quelle Seerr');
-  assert.equal(R.caption('week', 'en'), 'Trending this week · from your library · source Seerr');
+  assert.equal(R.caption('week', 'en'), 'Trending this week · from your library · via Seerr');
 });
 
 test('Die Top-10-Reihen gehoeren zu den Reihen der Startseite und lassen sich ordnen und ausblenden', () => {

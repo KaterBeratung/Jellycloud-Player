@@ -5,7 +5,7 @@ import { state, activeServer } from '../state.js';
 import { toast, confirmDialog, isOverlayOpen, openModal, openMenu, pageStatus, runBusy } from '../ui.js';
 import { ticksToSec } from '../utils.js';
 import { pageError } from '../trouble.js';
-import { group, infoRow, setting } from './settings-parts.js';
+import { group, infoRow, sectionPage, setting } from './settings-parts.js';
 
 /**
  * Verwaltung fuer Jellyfin-Administratoren: Server (Info, Bibliotheken durchsuchen, Neustart, Herunterfahren), Aufgaben, Aktivitaet (Sitzungen und Protokoll), Benutzer.
@@ -13,11 +13,12 @@ import { group, infoRow, setting } from './settings-parts.js';
  * Gefaehrliche Aktionen (Neustart, Herunterfahren, Loeschen) fragen vorher nach.
  */
 
+// Bereiche mit ihrem Symbol, gefuellt wie in den Einstellungen (bis 1.2.127 Umrisse in anderer Groesse)
 const SECTIONS = [
-  ['server', 'server'],
-  ['tasks', 'refresh'],
-  ['sessions', 'monitor'],
-  ['users', 'user']
+  ['server', 'hard-drives-fill'],
+  ['tasks', 'list-checks-fill'],
+  ['sessions', 'monitor-fill'],
+  ['users', 'users-fill']
 ];
 const POLL_MS = 5000;
 const { clock } = window.JCFormat;
@@ -37,16 +38,22 @@ function ago(dateStr, now = Date.now()) {
   return null;
 }
 
-export function adminView({ section = 'server' }) {
-  const el = h('div', { class: 'page settings admin', 'data-glow': 'settings' });
-  const nav = h('nav', { class: 'settings-nav' });
-  const panel = h('div', { class: 'settings-panel' });
-  el.append(h('h1', { class: 'page-title' }, t('admin.title')), h('div', { class: 'settings-layout' }, nav, panel));
+export const adminView = (params) =>
+  sectionPage(
+    {
+      cls: 'admin',
+      title: t('admin.title'),
+      sections: SECTIONS.map(([id, symbol]) => ({ id, symbol, label: t(`admin.sec.${id}`), href: `#/admin/${id}` })),
+      open: ({ section }) => adminSection(SECTIONS.some(([id]) => id === section) ? section : 'server')
+    },
+    params
+  );
 
+/** Ein Bereich der Verwaltung mit seinen Abfragen, bis ein anderer kommt. */
+function adminSection(active) {
+  const panel = h('div', { class: 'settings-panel' });
   let destroyed = false;
   let timer = null;
-  const active = SECTIONS.some(([id]) => id === section) ? section : 'server';
-  SECTIONS.forEach(([id, ic]) => nav.append(h('a', { class: `snav${id === active ? ' on' : ''}`, href: `#/admin/${id}` }, icon(ic, 18), h('span', null, t(`admin.sec.${id}`)))));
 
   // Im Bereich rechts neben der Leiste (im Inhalt): ohne Rechte ein Hinweis, sonst der Fehler mit "Erneut versuchen"
   const failure = (e, retry) =>
@@ -74,6 +81,15 @@ export function adminView({ section = 'server' }) {
   const newest = () => {
     const mine = ++seq;
     return () => !destroyed && mine === seq;
+  };
+  let asking = 0; // laufende Abfragen: solange fragt der Takt nicht noch einmal, sonst ueberholte er jede Antwort (und jeden Fehler), die laenger braucht als er
+  const ask = async (query) => {
+    asking++;
+    try {
+      return await query;
+    } finally {
+      asking--;
+    }
   };
 
   // ---------- Server ----------
@@ -128,7 +144,7 @@ export function adminView({ section = 'server' }) {
     if (first) panel.replaceChildren(note(t('action.loading')));
     let tasks;
     try {
-      tasks = await api.getScheduledTasks();
+      tasks = await ask(api.getScheduledTasks());
     } catch (e) {
       return first && current() ? show(failure(e, () => tasksPanel())) : undefined;
     }
@@ -183,7 +199,7 @@ export function adminView({ section = 'server' }) {
     let sessions;
     let log;
     try {
-      [sessions, log] = await Promise.all([api.getSessions(), api.getActivity(60)]);
+      [sessions, log] = await ask(Promise.all([api.getSessions(), api.getActivity(60)]));
     } catch (e) {
       return first && current() ? show(failure(e, () => sessionsPanel())) : undefined;
     }
@@ -359,14 +375,15 @@ export function adminView({ section = 'server' }) {
     // Aufgaben und Aktivitaet aktualisieren sich von selbst (Fortschritt, wer gerade schaut), solange die Seite offen und im Blick ist
     if (active === 'tasks' || active === 'sessions') {
       timer = setInterval(() => {
-        if (acting || document.hidden || document.documentElement.classList.contains('playing') || isOverlayOpen()) return;
+        if (acting || asking || document.hidden || document.documentElement.classList.contains('playing') || isOverlayOpen()) return;
         (active === 'tasks' ? tasksPanel : sessionsPanel)(false);
       }, POLL_MS);
     }
   }
 
   return {
-    el,
+    id: active,
+    panel,
     destroy() {
       destroyed = true;
       clearInterval(timer);

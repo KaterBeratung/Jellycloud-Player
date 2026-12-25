@@ -220,6 +220,11 @@ const DETAIL_FIELDS = [...LIST_FIELDS, 'People', 'MediaSources', 'Chapters', 'Tr
 
 const notSignedIn = (body = '') => new JellyfinError(say('Nicht angemeldet', 'Not signed in'), { status: 401, body });
 const notFound = () => new JellyfinError(say('Eintrag nicht gefunden', 'Item not found'), { status: 404 });
+/** Kennt der Server den Weg (aeltere Version) oder den Eintrag nicht, gibt es dort nichts zu holen: null. Jeder andere Fehler bleibt einer. */
+const nullIfUnknown = (e) => {
+  if (![404, 405].includes(e.status)) throw e;
+  return null;
+};
 
 class JellyfinClient {
   /**
@@ -276,7 +281,7 @@ class JellyfinClient {
     const type = res.headers.get('content-type') || '';
     // Eine Webseite statt einer Antwort der Schnittstelle: davor steht etwas anderes als der Server, meist die Anmeldeseite eines WLANs (Apple 121.1).
     // Bis 1.2.86 galt sie als leere Antwort; Seiten zeigten nichts, Aenderungen galten still als gelungen
-    if (/text\/html/i.test(type)) throw new JellyfinError(say('Statt des Servers antwortet eine Webseite', 'A web page answers instead of the server'), { code: 'NOT_JELLYFIN' });
+    if (/text\/html/i.test(type)) throw new JellyfinError(say('Statt des Servers antwortet eine Webseite', 'A web page answered instead of the server'), { code: 'NOT_JELLYFIN' });
     if (!text || !type.includes('json')) return null;
     const data = Http.parseJson(text);
     if (data === undefined) throw new JellyfinError(say('Keine gültige Antwort vom Server', 'Invalid response from the server'), { code: 'NOT_JELLYFIN' });
@@ -449,10 +454,14 @@ class JellyfinClient {
     return r.Items ?? [];
   }
 
-  /** limit: nur die ersten Folgen; full wie bei getNextUp (die erste Folge fuer den Start einer Serie ohne naechste Folge). */
-  async getEpisodes(seriesId, seasonId, { limit, full = false } = {}) {
+  /**
+   * limit: nur die ersten Folgen; full wie bei getNextUp (die erste Folge fuer den Start einer Serie ohne naechste Folge); present: nur vorhandene Folgen. Der
+   * Server nennt sonst auch die fehlenden, wenn das Konto sie sehen will ("Fehlende Episoden anzeigen"): ohne Datei, also nichts zum Abspielen.
+   */
+  async getEpisodes(seriesId, seasonId, { limit, full = false, present = false } = {}) {
     const images = full ? { enableImageTypes: 'Primary,Backdrop,Thumb,Logo', imageTypeLimit: 3 } : {};
-    const r = await this.request('GET', `/Shows/${seriesId}/Episodes`, { query: { userId: this.userId, seasonId, limit, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableUserData: true, ...images } });
+    const query = { userId: this.userId, seasonId, limit, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableUserData: true, isMissing: present ? false : undefined, ...images };
+    const r = await this.request('GET', `/Shows/${seriesId}/Episodes`, { query });
     return r.Items ?? [];
   }
 
@@ -462,16 +471,13 @@ class JellyfinClient {
   }
 
   /**
-   * Die weiteren Teile eines Films aus mehreren Dateien in ihrer Reihenfolge (nur der erste Teil nennt ihre Zahl, PartCount); leer, wenn es keine gibt oder
-   * die Anfrage scheitert. Jeder Teil ist beim Server ein eigener Eintrag mit eigener Laufzeit und gemerkter Stelle (movie-parts.js, Apple-App 109.7).
+   * Die weiteren Teile eines Films aus mehreren Dateien in ihrer Reihenfolge (nur der erste Teil nennt ihre Zahl, PartCount); leer, wenn es keine gibt.
+   * Scheitert die Anfrage, wirft sie: als leere Antwort gaelte der Film als einteilig und nach dem ersten Teil als zu Ende gesehen. Jeder Teil ist beim
+   * Server ein eigener Eintrag mit eigener Laufzeit und gemerkter Stelle (movie-parts.js, Apple-App 109.7).
    */
   async getAdditionalParts(id) {
-    try {
-      const r = await this.request('GET', `/Videos/${checkId(id)}/AdditionalParts`, { query: { userId: this.userId } });
-      return Array.isArray(r?.Items) ? r.Items : [];
-    } catch {
-      return [];
-    }
+    const r = await this.request('GET', `/Videos/${checkId(id)}/AdditionalParts`, { query: { userId: this.userId } }).catch(nullIfUnknown);
+    return Array.isArray(r?.Items) ? r.Items : [];
   }
 
   async getSimilar(id, limit = 12) {
@@ -684,7 +690,7 @@ class JellyfinClient {
     if ('Tags' in p) dto.Tags = checkList(p.Tags, 'Tags', 60, 80);
     if ('ProductionYear' in p) {
       const y = p.ProductionYear === null || p.ProductionYear === '' ? null : Math.round(+p.ProductionYear);
-      if (y !== null && !(y >= 1800 && y <= 2200)) throw new JellyfinError(say('Das Jahr ist ungültig', 'The year is not valid'), { status: 400 });
+      if (y !== null && !(y >= 1800 && y <= 2200)) throw new JellyfinError(say('Das Jahr ist ungültig', 'The year isn’t valid'), { status: 400 });
       dto.ProductionYear = y;
     }
     await this.request('POST', `/Items/${id}`, { body: dto });
@@ -789,15 +795,12 @@ class JellyfinClient {
     return Bitrate.summarizeLimits({ home, serverView, settled: settled && read, me, config });
   }
 
+  /** Intro, Abspann, Rueckblick und Vorschau eines Titels; leer, wenn es keine gibt oder der Server sie noch nicht kennt. Scheitert die Anfrage, wirft sie. */
   async getMediaSegments(id) {
-    try {
-      const q = new URLSearchParams();
-      for (const t of ['Intro', 'Outro', 'Recap', 'Preview']) q.append('includeSegmentTypes', t);
-      const r = await this.request('GET', `/MediaSegments/${id}`, { query: q });
-      return r?.Items ?? [];
-    } catch {
-      return [];
-    }
+    const q = new URLSearchParams();
+    for (const t of ['Intro', 'Outro', 'Recap', 'Preview']) q.append('includeSegmentTypes', t);
+    const r = await this.request('GET', `/MediaSegments/${id}`, { query: q }).catch(nullIfUnknown);
+    return r?.Items ?? [];
   }
 
   // ---------- Wiedergabe ----------

@@ -102,7 +102,7 @@ module.exports = async (ctx) => {
     await watcher.ready;
     // "Von vorn": der Testfilm laeuft nur 60 s, die gemerkte Position des Mock-Eintrags liegt dahinter ("Fortsetzen" wuerde sofort enden).
     // Seit 1.2.47 steht "Von vorn" im Menue "…" (Apple Build 112): das Menue geht vor der Messung auf, gemessen wird ab dem Klick auf den Eintrag.
-    const restart = await ctx.run(`(async () => { document.querySelector('.detail [data-action="more"]').click(); await new Promise((r) => setTimeout(r, 400)); return [...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-item .lbl') ?? [])].some((l) => /^(Von vorn|From start)$/.test(l.textContent.trim())); })()`);
+    const restart = await ctx.run(`(async () => { document.querySelector('.detail [data-action="more"]').click(); await new Promise((r) => setTimeout(r, 400)); return [...([...document.querySelectorAll('.menu')].at(-1)?.querySelectorAll('.menu-item .lbl') ?? [])].some((l) => /^(Von vorn|Start over)$/.test(l.textContent.trim())); })()`);
     if (!restart) await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await ctx.wait(300);
     const ref = await brightness();
@@ -112,7 +112,7 @@ module.exports = async (ctx) => {
     const onClosed = () => log.push(`closed@${Date.now() - clickAt}`);
     player.on('active', onActive);
     player.on('closed', onClosed);
-    await ctx.run(restart ? `[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => /^(Von vorn|From start)$/.test(b.querySelector('.lbl')?.textContent.trim())).click()` : `document.querySelector('.detail [data-action="play"]').click()`);
+    await ctx.run(restart ? `[...[...document.querySelectorAll('.menu')].at(-1).querySelectorAll('.menu-item')].find((b) => /^(Von vorn|Start over)$/.test(b.querySelector('.lbl')?.textContent.trim())).click()` : `document.querySelector('.detail [data-action="play"]').click()`);
     const series = [];
     while (Date.now() - clickAt < 1800) {
       const b = await brightness();

@@ -7,17 +7,20 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import dev.jellycloud.player.R
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Bitrate
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.DeviceProfile
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaSegment
+import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.MovieParts
 import dev.jellycloud.player.core.PlaybackPlanner
@@ -33,7 +36,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,22 +48,31 @@ import java.util.function.Consumer
 
 /**
  * Wiedergabe ueber den gemeinsamen Player (android/player; Vorlage: play() in mobile/host-capacitor.js, PlayerModel der Apple-App). Der Player
- * oeffnet sofort mit dem Ladekreis und bittet um den ersten Plan ("start"); diese Huelle plant beim Server (`PlaybackPlanner`), holt daneben naechste
- * Folge und Abschnitte und gibt ihm alles mit `load`. Naechste Folge, andere Spur (HLS), andere Qualitaet und Rueckfall auf Transcode erbittet der
- * Player ebenso, er bleibt dabei offen. Meldungen an den Server, Steuerkanal und Lebenszyklus (Ende nach 20 s im Hintergrund) erledigt der Player selbst.
+ * oeffnet sofort mit dem Ladekreis und bittet um den ersten Plan ("start"); diese Huelle plant beim Server (`PlaybackPlanner`) und gibt ihm den Plan mit
+ * `load`. Abschnitte, naechste Folge und Teile holt sie daneben und reicht sie nach (`loadExtras`). Naechste Folge, andere Spur (HLS), andere Qualitaet
+ * und Rueckfall auf Transcode erbittet der Player ebenso, er bleibt dabei offen; gibt es fuer eine andere Spur, Fassung oder Qualitaet keinen Plan, spielt
+ * er weiter wie bisher. Meldungen an den Server, Steuerkanal und Lebenszyklus (Ende nach 20 s im Hintergrund) erledigt der Player selbst.
  * Nach dem Schliessen: sofort die neue Stelle auf den Karten (`AppModel.playbackStopped`), nach den Meldungen ein stilles Nachlesen
  * (`playbackConfirmed`). Zustand nur auf dem Hauptfaden; eine Antwort zaehlt nur fuer die juengste Bitte.
  */
 object PlaybackHost : PlayerHost {
+    /** Was geplant wird: Eintrag, Fassung, Spuren und Stelle. */
+    private data class Wish(
+        val request: PlaybackPlanner.Request,
+        /** Rueckfall auf Transcode. */
+        val forced: Boolean = false,
+        /** Qualitaet aus dem Menue des Players (Mbit/s, 0 = Automatisch): gilt bis zum Ende dieser Wiedergabe, auch fuer folgende Folgen; null: die Einstellung. */
+        val quality: Int? = null,
+    )
+
     private class Run(
         val app: Context, val model: AppModel, val client: JellyfinClient, val prefs: AppPrefs, val lang: String, val hdr: Boolean,
-        var known: BaseItem, var request: PlaybackPlanner.Request,
+        var known: BaseItem, var wish: Wish,
         /** Film aus mehreren Dateien: der erste Teil, wie ihn die Detailseite nennt (startet dort ein spaeterer, kennt nur der erste die Teile). */
         val partsOf: String?,
     ) {
-        var forced = false
-        /** Qualitaet aus dem Menue des Players (Mbit/s, 0 = Automatisch): gilt bis zum Ende dieser Wiedergabe, auch fuer folgende Folgen; null: die Einstellung. */
-        var quality: Int? = null
+        /** Der Wunsch, dessen Plan der Player geladen hat: er gilt wieder, wenn es fuer einen neuen keinen Plan gibt (`plan`). */
+        var playing: Wish? = null
         var plan: PlaybackPlanner.Plan? = null
         var next: BaseItem? = null
         /** Alle Teile dieser Wiedergabe (Liste "Teile", der naechste am Ende); null bei einem gewoehnlichen Titel. */
@@ -69,10 +80,23 @@ object PlaybackHost : PlayerHost {
         var segments: List<MediaSegment> = emptyList()
         var outputChannels = 2
         var job: Job? = null
+        /** Laedt neben dem Plan, was zum Eintrag gehoert (`loadExtras`). */
+        var extras: Job? = null
         var revision = 0
         val played = linkedSetOf<String>()
         val series = linkedSetOf<String>()
+
+        /** Ein anderer Eintrag beginnt: was zum vorigen gehoert oder noch fuer ihn laedt, gilt nicht mehr. */
+        fun leaveItem() {
+            extras?.cancel()
+            next = null
+            segments = emptyList()
+        }
     }
+
+    /** Neue Ansaetze fuer einen Plan nach einem Netzaussetzer (`prepare`): Pausen (ms) und wie lange nach der Bitte noch einer beginnt. */
+    private val PLAN_PAUSES = listOf(1_000L, 3_000L, 6_000L)
+    private const val PLAN_RETRY_FOR_MS = 20_000L
 
     private val scope = MainScope()
     private val main = Handler(Looper.getMainLooper())
@@ -97,8 +121,8 @@ object PlaybackHost : PlayerHost {
         val item = request.item
         val run = Run(
             activity.applicationContext, model, client, prefs, lang, DeviceInfo.isHdr(activity), item,
-            PlaybackPlanner.Request(item.id, request.mediaSourceId, request.audioIndex, request.subtitleIndex, startMs = request.startTicks?.let { it / 10_000 },
-                resume = !request.fromStart),
+            Wish(PlaybackPlanner.Request(item.id, request.mediaSourceId, request.audioIndex, request.subtitleIndex,
+                startMs = request.startTicks?.let { it / 10_000 }, resume = !request.fromStart)),
             request.partsOf,
         )
         try {
@@ -129,27 +153,25 @@ object PlaybackHost : PlayerHost {
 
     override fun request(kind: String, positionMs: Long, audioIndex: Int, subtitleIndex: Int): Boolean {
         val run = active ?: return false
+        val wish = run.wish
         when (kind) {
             "start" -> Unit
             "next" -> {
                 val next = run.next ?: return false
                 run.known = next
-                run.request = PlaybackPlanner.Request(next.id, resume = false)
-                run.forced = false
-                run.next = null
-                run.segments = emptyList()
+                run.wish = Wish(PlaybackPlanner.Request(next.id, resume = false), quality = wish.quality)
+                run.leaveItem()
             }
-            "switch" -> run.request = run.request.copy(audioIndex = audioIndex, subtitleIndex = subtitleIndex, startMs = maxOf(0L, positionMs))
+            "switch" -> run.wish = wish.copy(request = wish.request.copy(audioIndex = audioIndex, subtitleIndex = subtitleIndex, startMs = maxOf(0L, positionMs)))
             "transcode" -> {
-                if (run.forced) return false
-                run.forced = true
+                if (wish.forced) return false
                 // Ein Fehler vor dem ersten Bild meldet die Stelle 0: dann gilt weiter die des Plans
-                run.request = run.request.keeping(audioIndex, subtitleIndex, if (positionMs > 0) positionMs else run.request.startMs)
+                run.wish = wish.copy(request = wish.request.keeping(audioIndex, subtitleIndex, if (positionMs > 0) positionMs else wish.request.startMs), forced = true)
             }
             else -> return false
         }
         run.model.playbackLog.note("bitte", "$kind bei ${positionMs / 1000} s" + if (kind == "switch") ", Ton $audioIndex, Untertitel $subtitleIndex" else "")
-        plan(run, full = kind == "start" || kind == "next")
+        plan(run, full = kind == "start" || kind == "next", keep = kind == "switch")
         return true
     }
 
@@ -160,7 +182,7 @@ object PlaybackHost : PlayerHost {
      */
     override fun requestItem(kind: String, id: String, positionMs: Long): Boolean {
         val run = active ?: return false
-        val full: Boolean
+        val wish = run.wish
         when (kind) {
             "part", "nextPart" -> {
                 val parts = run.parts ?: return false
@@ -168,24 +190,20 @@ object PlaybackHost : PlayerHost {
                 if (part.id == run.known.id) return false
                 if (kind == "nextPart") run.parts = parts.markPlayed(run.known.id)
                 run.known = part
-                run.request = PlaybackPlanner.Request(part.id, resume = false, startMs = 0L)
-                run.forced = false
-                run.next = null
-                run.segments = emptyList()
-                full = true
+                run.wish = Wish(PlaybackPlanner.Request(part.id, resume = false, startMs = 0L), quality = wish.quality)
+                run.leaveItem()
             }
             "version" -> {
                 val sources = run.plan?.item?.mediaSources.orEmpty()
-                if (sources.none { it.id == id } || id == run.request.mediaSourceId) return false
-                run.request = run.request.copy(mediaSourceId = id, audioIndex = null, subtitleIndex = null, startMs = maxOf(0L, positionMs))
-                run.forced = false
-                full = false
+                if (sources.none { it.id == id } || id == wish.request.mediaSourceId) return false
+                run.wish = wish.copy(request = wish.request.copy(mediaSourceId = id, audioIndex = null, subtitleIndex = null, startMs = maxOf(0L, positionMs)), forced = false)
             }
             else -> return false
         }
+        val version = kind == "version"
         run.model.playbackLog.note("bitte", "$kind bei ${positionMs / 1000} s" +
-            if (kind == "version") "" else ", Teil ${(run.parts?.indexOf(id) ?: -1) + 1} von ${run.parts?.count ?: 0}")
-        plan(run, full)
+            if (version) "" else ", Teil ${(run.parts?.indexOf(id) ?: -1) + 1} von ${run.parts?.count ?: 0}")
+        plan(run, full = !version, keep = version)
         return true
     }
 
@@ -200,10 +218,9 @@ object PlaybackHost : PlayerHost {
         val limit = current.bitrate.serverLimit
         if (mbps !in 0..500 || !current.allowTranscode || Bitrate.exceedsLimit(mbps, limit)) return false
         if (mbps == Bitrate.effectiveQuality(current.qualityMbps, limit)) return false
-        run.quality = mbps
-        run.request = run.request.keeping(audioIndex, subtitleIndex, maxOf(0L, positionMs))
+        run.wish = run.wish.copy(request = run.wish.request.keeping(audioIndex, subtitleIndex, maxOf(0L, positionMs)), quality = mbps)
         run.model.playbackLog.note("bitte", "quality bei ${positionMs / 1000} s, ${if (mbps > 0) "$mbps Mbit/s" else "Automatisch"}")
-        plan(run, full = false)
+        plan(run, full = false, keep = true)
         return true
     }
 
@@ -215,8 +232,12 @@ object PlaybackHost : PlayerHost {
     private fun PlaybackPlanner.Request.keeping(audioIndex: Int, subtitleIndex: Int, startMs: Long?) =
         copy(audioIndex = audioIndex.takeIf { it >= 0 } ?: this.audioIndex, subtitleIndex = subtitleIndex, startMs = startMs)
 
-    /** Plant beim Server (eine neue Bitte bricht die laufende ab) und gibt dem Player den Plan; scheitert es, schliesst er mit der Meldung. */
-    private fun plan(run: Run, full: Boolean) {
+    /**
+     * Plant beim Server (eine neue Bitte bricht die laufende ab) und gibt dem Player den Plan. Scheitert es, schliesst er mit der Meldung. `keep`: der Eintrag
+     * lief schon (andere Spur, Fassung, Qualitaet), dann spielt der Player weiter wie bisher und nennt den Grund (wie unter Windows; bis 1.2.127 schloss er
+     * auch dann). Eine abgelaufene Sitzung beendet ihn immer.
+     */
+    private fun plan(run: Run, full: Boolean, keep: Boolean = false) {
         run.job?.cancel()
         val revision = ++run.revision
         run.job = scope.launch {
@@ -232,49 +253,79 @@ object PlaybackHost : PlayerHost {
             result.fold(onSuccess = { plan ->
                 run.plan = plan
                 // Weitere Bitten (Spur, Rueckfall) behalten Fassung, Spuren und Stelle dieses Plans
-                run.request = run.request.copy(
-                    itemId = plan.item.id, mediaSourceId = plan.resolved.mediaSourceId, audioIndex = plan.audio?.index ?: run.request.audioIndex,
+                val asked = run.wish.request
+                run.wish = run.wish.copy(request = asked.copy(
+                    itemId = plan.item.id, mediaSourceId = plan.resolved.mediaSourceId, audioIndex = plan.audio?.index ?: asked.audioIndex,
                     subtitleIndex = plan.subtitle?.index ?: -1, startMs = plan.startMs,
-                )
+                ))
+                run.playing = run.wish
                 run.played += plan.item.id
                 plan.item.seriesId?.let { run.series += it }
                 val part = run.parts?.indexOf(plan.item.id) ?: -1
                 run.model.playbackLog.note("geladen", "${plan.outlook.label}, ${if (plan.hls) "HLS" else "Datei"}, Start bei ${plan.startMs / 1000} s" +
-                    (if (run.next != null) ", nächste Folge vorhanden" else "") + (if (part >= 0) ", Teil ${part + 1} von ${run.parts?.count}" else "") +
-                    ", ${run.segments.size} Abschnitte")
+                    if (part >= 0) ", Teil ${part + 1} von ${run.parts?.count}" else "")
                 player.load(bundle(run, plan))
             }, onFailure = { e ->
                 run.model.playbackLog.note("fehler", "${e.javaClass.simpleName}: ${e.message.orEmpty()}")
-                if (e is JellyfinError && e.isUnauthorized) run.model.sessionExpired(run.client)
-                showError(player, e)
-                player.closeFromHost()
+                val expired = e is JellyfinError && e.isUnauthorized
+                val playing = run.playing
+                if (!keep || expired || playing == null) {
+                    if (expired) run.model.sessionExpired(run.client)
+                    showError(player, e)
+                    player.closeFromHost()
+                    return@launch
+                }
+                run.wish = playing
+                player.keepPlaying(if (ConnectionTrouble.isConnectionError(e)) ConnectionTrouble.shortReason(e, ConnectionTrouble.current) else message(e))
             })
+            // Nannte der Eintrag beim Start keine Teile (Karte einer Liste ohne diese Angabe), der vollstaendige des Plans aber schon: jetzt holen. Eine neue
+            // Bitte (Spur, Qualitaet) bricht das ab, dann holt sie ihr Plan
+            val item = run.plan?.item ?: return@launch
+            if (run.parts == null && run.known.partCount == null && MovieParts.hasParts(item)) {
+                run.parts = loadParts(run, item)
+                supply(run, item.id)
+            }
         }
     }
 
     /**
      * Die Teile eines Films aus mehreren Dateien (nur der erste nennt ihre Zahl; startet ein spaeterer von der Detailseite, nennt sie den ersten: partsOf).
-     * Gehoert der Eintrag schon zu den bekannten Teilen (Wechsel zwischen ihnen), bleibt die Liste. Ohne Teile, bei einem fremden Eintrag oder einem
-     * Fehler null; ohne Hinweis auf Teile keine Anfrage.
+     * Gehoert der Eintrag schon zu den bekannten Teilen (Wechsel zwischen ihnen), bleibt die Liste. Ohne Teile oder bei einem fremden Eintrag null; ohne
+     * Hinweis auf Teile keine Anfrage. Wirft nur beim Abbruch.
      */
     private suspend fun loadParts(run: Run, item: BaseItem): MovieParts? {
         run.parts?.let { if (it.indexOf(item.id) >= 0) return it }
-        val owner = when {
-            MovieParts.hasParts(item) -> item
-            run.partsOf != null -> try {
-                run.client.getItem(run.partsOf)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                return null
-            }
-            else -> return null
+        return PlaybackPlanner.untilAnswered {
+            val owner = if (MovieParts.hasParts(item)) item else run.partsOf?.let { run.client.getItem(it) }
+            MovieParts.create(owner, owner?.let { run.client.additionalParts(it.id) })?.takeIf { it.indexOf(item.id) >= 0 }
         }
-        return MovieParts.create(owner, run.client.additionalParts(owner.id))?.takeIf { it.indexOf(item.id) >= 0 }
     }
 
-    /** Plan, und beim ersten Plan eines Eintrags daneben naechste Folge, Abschnitte und Teile (ohne sie spielt der Player trotzdem). */
-    private suspend fun prepare(run: Run, full: Boolean): PlaybackPlanner.Plan = coroutineScope {
+    /**
+     * Abschnitte, naechste Folge und Teile des Eintrags, jedes fuer sich: der Film beginnt, sobald der Plan steht, und bekommt sie nachgereicht, nach einem
+     * Aussetzer eben spaeter (`untilAnswered`). Bis 1.2.127 wartete jeder Start auf alle drei, bei einer langen Serie auf ihre ganze Folgenliste.
+     */
+    private fun loadExtras(run: Run, item: BaseItem) {
+        run.extras?.cancel()
+        run.extras = scope.launch {
+            coroutineScope {
+                launch { run.segments = PlaybackPlanner.untilAnswered { PlaybackPlanner.segments(run.client, item.id) }.orEmpty(); supply(run, item.id) }
+                launch { run.next = PlaybackPlanner.untilAnswered { PlaybackPlanner.nextEpisode(run.client, item) }; supply(run, item.id) }
+                launch { run.parts = loadParts(run, item); supply(run, item.id) }
+            }
+            run.model.playbackLog.note("dazu", "${run.segments.size} Abschnitte" + (if (run.next != null) ", nächste Folge vorhanden" else "") +
+                (run.parts?.let { ", ${it.count} Teile" } ?: ""))
+        }
+    }
+
+    /** Reicht dem Player nach, was neben dem Plan kam. Steht der Plan dieses Eintrags noch aus, nimmt `bundle` es mit. */
+    private fun supply(run: Run, itemId: String) {
+        if (run !== active || run.known.id != itemId || run.plan?.item?.id != itemId) return
+        PlayerActivity.current()?.supply(Bundle().apply { putString("itemId", itemId); putExtras(run, itemId) })
+    }
+
+    /** Der Plan; beim ersten eines Eintrags laedt daneben, was zu ihm gehoert (`loadExtras`). */
+    private suspend fun prepare(run: Run, full: Boolean): PlaybackPlanner.Plan {
         // "Abspielen" einer Serie: die naechste Folge an ihrer Stelle, sonst die erste der ersten richtigen Staffel. Sie kommt gleich mit ihren
         // Mediendateien (Apple-App 122.2): der Plan fragt nicht noch einmal nach dem Eintrag
         var fresh: BaseItem? = null
@@ -282,32 +333,29 @@ object PlaybackHost : PlayerHost {
             val target = SeasonChoice.seriesTarget(run.client, run.known.id, full = true)
             val episode = target.episode ?: throw PlaybackProblem(UiLanguage.text("Diese Serie hat noch keine Folgen.", "This TV show doesn’t have any episodes yet."))
             run.known = episode
-            run.request = run.request.copy(itemId = episode.id, mediaSourceId = null, audioIndex = null, subtitleIndex = null, resume = target.resume)
+            run.wish = run.wish.copy(request = run.wish.request.copy(itemId = episode.id, mediaSourceId = null, audioIndex = null, subtitleIndex = null, resume = target.resume))
             fresh = episode
         }
-        val known = run.known
-        val extras = if (full) async {
-            val segments = async { runCatching { PlaybackPlanner.segments(run.client, known.id) }.getOrDefault(emptyList()) }
-            val next = async { PlaybackPlanner.nextEpisode(run.client, known) }
-            val parts = async { loadParts(run, known) }
-            Triple(segments.await(), next.await(), parts.await())
-        } else null
+        if (full) loadExtras(run, run.known)
         val device = device(run.app, run.hdr)
         run.outputChannels = device.outputChannels
-        val plan = PlaybackPlanner.plan(
-            run.client, run.request, run.prefs, device, run.lang,
-            network = { withTimeoutOrNull(8_000) { run.model.homeNetwork.limits(run.client) } },
-            forceTranscode = run.forced,
-            log = { run.model.playbackLog.note("plan", it) },
-            quality = run.quality, known = fresh,
-        )
-        extras?.await()?.let { (segments, next, parts) ->
-            run.segments = segments
-            run.next = next
-            // Nannte der Eintrag beim Start keine Teile (Karte einer Liste ohne diese Angabe), der vollstaendige des Plans aber schon: jetzt holen
-            run.parts = parts ?: if (known.partCount == null && MovieParts.hasParts(plan.item)) loadParts(run, plan.item) else null
+        // Bat der laufende Player darum (naechste Folge, Teil, Spur, Qualitaet …), beendet ein kurzer Netzaussetzer das nicht: er laedt, bis der Plan da ist,
+        // hoechstens etwa 20 s (schon eine Anfrage darf so lange dauern). Der allererste Plan meldet den Fehler gleich
+        val asked = SystemClock.elapsedRealtime()
+        val wish = run.wish
+        return PlaybackPlanner.retrying({ tries, e ->
+            PLAN_PAUSES.getOrNull(tries)
+                ?.takeIf { run.plan != null && ConnectionTrouble.isConnectionError(e) && SystemClock.elapsedRealtime() - asked < PLAN_RETRY_FOR_MS }
+                ?.also { run.model.playbackLog.note("erneut", "in ${it / 1000} s, ${ConnectionTrouble.shortReason(e, ConnectionTrouble.current)}") }
+        }) {
+            PlaybackPlanner.plan(
+                run.client, wish.request, run.prefs, device, run.lang,
+                network = { withTimeoutOrNull(8_000) { run.model.homeNetwork.limits(run.client) } },
+                forceTranscode = wish.forced,
+                log = { run.model.playbackLog.note("plan", it) },
+                quality = wish.quality, known = fresh,
+            )
         }
-        plan
     }
 
     /** Was das Geraet gerade abspielt und ausgibt; die Durchleitung haengt davon ab, was angeschlossen ist, darum je Plan neu. */
@@ -337,23 +385,33 @@ object PlaybackHost : PlayerHost {
         putInt("subtitleIndex", plan.subtitle?.index ?: -1)
         putString("subtitleLang", plan.subtitle?.language.orEmpty())
         putString("subtitles", PlaybackRules.subtitlesJson(r.external, plan.subtitle?.index))
-        putString("segments", PlaybackRules.segmentsJson(run.segments))
         putString("skip", PlaybackRules.skipJson(run.prefs))
-        putString("next", PlaybackRules.nextJson(run.next, run.client.baseUrl, run.prefs.spoilerProtection))
+        putExtras(run, item.id)
         val delivery = MediaTags.delivery(plan.method, r.url, if (run.outputChannels > 2) 8 else 2)
-        putString("tags", PlaybackRules.tagsJson(MediaTags.player(r.source, plan.audio, delivery, run.hdr, null)))
+        fun tags(audio: MediaStream?) = MediaTags.player(r.source, audio, delivery, run.hdr, null)
+        putString("tags", PlaybackRules.tagsJson(tags(plan.audio)))
         putString("subtitleStyle", PlaybackRules.subtitleStyleJson(run.prefs))
-        // Spuren: bei HLS die Liste des Servers (Wechsel = neuer Plan), sonst die Nummern der Spuren der Datei (der Player waehlt und merkt sie selbst)
-        if (r.hls) putString("tracks", PlaybackRules.tracksJson(r.source.streams, plan.audio?.index ?: -1, plan.subtitle?.index ?: -1))
-        else if (r.direct) putString("fileTracks", PlaybackRules.fileTracksJson(r.source.streams))
-        // Film aus mehreren Teilen und Fassungen (Apple-App 112.35/112.37): Liste "Teile", der Teil fuer das Ende und die Fassungen
-        putString("parts", PlaybackRules.partsJson(run.parts, item.id))
-        putString("nextPart", PlaybackRules.nextPartId(run.parts, item.id))
+        // Spuren: bei HLS die Liste des Servers (Wechsel = neuer Plan), sonst die Nummern der Spuren der Datei. Dort waehlt der Player selbst; die Tags je
+        // Tonspur kennt er darum schon
+        if (r.hls) putString("tracks", PlaybackRules.tracksJson(r.source.streams))
+        else if (r.direct) {
+            putString("fileTracks", PlaybackRules.fileTracksJson(r.source.streams))
+            putString("audioTags", PlaybackRules.audioTagsJson(r.source.streams.filter { it.isAudio }.associate { it.index to tags(it) }))
+        }
+        // Fassungen des Titels (Apple-App 112.37)
         putString("versions", PlaybackRules.versionsJson(item, r.mediaSourceId))
         // Abschnitt "Qualitaet" im Menue "Qualitaet & Bildformat": "Automatisch" und die Stufen bis zur Grenze des Servers (Apple-App 122.1)
         putString("quality", PlaybackRules.qualityJson(plan.qualityMbps, run.prefs.maxBitrateMbps, plan.bitrate.serverLimit, plan.allowTranscode))
         // Scheitert der Decoder, darf der Player einmal um Transcode bitten (bleibt dabei offen)
         putBoolean("canTranscode", !plan.forced && plan.allowTranscode)
+    }
+
+    /** Was `loadExtras` holt: Abschnitte, naechste Folge, Liste "Teile" und der Teil fuer das Ende (Film aus mehreren Dateien, Apple-App 112.35). */
+    private fun Bundle.putExtras(run: Run, itemId: String) {
+        putString("segments", PlaybackRules.segmentsJson(run.segments))
+        putString("next", PlaybackRules.nextJson(run.next, run.client.baseUrl, run.prefs.spoilerProtection))
+        putString("parts", PlaybackRules.partsJson(run.parts, itemId))
+        putString("nextPart", PlaybackRules.nextPartId(run.parts, itemId))
     }
 
     /**
@@ -380,6 +438,9 @@ object PlaybackHost : PlayerHost {
         val run = active ?: return
         active = null
         run.job?.cancel()
+        run.extras?.cancel()
+        // Waehrend der Wiedergabe wechselt die Adresse nicht (`AppModel.checkAddress`): wechselte das Netz, gilt es jetzt, auch nach einem Start ohne Plan
+        run.model.checkAddress()
         run.model.playbackLog.note("ende", "bei ${positionMs / 1000} von ${durationMs / 1000} s" + (if (ended) ", Dateiende" else "") +
             (if (!error.isNullOrBlank()) ", Fehler ($errorKind): $error" else ""))
         if (!error.isNullOrBlank()) Toast.makeText(run.app, error, Toast.LENGTH_LONG).show()
@@ -391,12 +452,10 @@ object PlaybackHost : PlayerHost {
         PlayerActivity.afterReports { main.post { run.model.playbackConfirmed(done) } }
     }
 
-    private fun showError(context: Context, e: Throwable) {
-        val text = when (e) {
-            is PlaybackProblem -> e.message
-            is JellyfinError -> e.message
-            else -> null
-        } ?: UiLanguage.text("Wiedergabe fehlgeschlagen. Prüfe die Verbindung zum Server.", "Playback failed. Check the connection to the server.")
-        Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
-    }
+    private fun showError(context: Context, e: Throwable) = Toast.makeText(context.applicationContext, message(e), Toast.LENGTH_LONG).show()
+
+    private fun message(e: Throwable): String = when (e) {
+        is PlaybackProblem, is JellyfinError -> e.message
+        else -> null
+    } ?: UiLanguage.text("Wiedergabe fehlgeschlagen. Prüfe die Verbindung zum Server.", "Playback failed. Check the connection to the server.")
 }

@@ -149,6 +149,17 @@ test('Medien-Badges: 4K, Dolby Vision, Atmos', () => {
   assert.equal(m.audio.channels, '7.1');
 });
 
+test('Beschreibung mit laufender Tonspur (Technik-Info des Players): Codec und Kanaele dieser Spur, sonst die der Standardspur', () => {
+  const audio = (index) => {
+    const a = describeMedia(source({ DefaultAudioStreamIndex: 1 }), index).audio;
+    return `${a.name} ${a.channels}`;
+  };
+  assert.equal(audio(2), 'Dolby Digital 5.1');
+  assert.equal(audio(1), 'Dolby TrueHD 7.1');
+  for (const unknown of [undefined, null, -1, 99]) assert.equal(audio(unknown), 'Dolby TrueHD 7.1', `Spur ${unknown}`);
+  assert.equal(describeMedia(null, 1).audio, null);
+});
+
 test('Medien-Badges: SDR 1080p ohne HDR', () => {
   const m = describeMedia({ MediaStreams: [{ Index: 0, Type: 'Video', Codec: 'h264', Width: 1920, Height: 1080, VideoRangeType: 'SDR' }, { Index: 1, Type: 'Audio', Codec: 'aac', Channels: 2, IsDefault: true }] });
   assert.equal(m.hdr, null);
@@ -200,4 +211,19 @@ test('Spurauswahl: Untertitel-Modi', () => {
   assert.equal(pickStreams(multi(), { audioLanguage: 'de', subtitleMode: 'smart', subtitleLanguage: 'de' }, 'en').subtitleIndex, 6, 'Ton ist schon Deutsch -> nur erzwungene');
   assert.equal(p('always', { subtitleLanguage: 'fr' }).subtitleIndex, -1, 'keine passende Sprache');
   assert.equal(pickStreams(multi(), { subtitleMode: 'always', subtitleLanguage: 'server' }, 'de').subtitleIndex, 5, 'Sprache der App als Vorgabe');
+});
+
+test('Spurauswahl: Hoerfilmfassung, Kommentar und Untertitel fuer Hoergeschaedigte stehen hinten an', () => {
+  const streams = [
+    { Index: 1, Type: 'Audio', Language: 'eng', Channels: 6, IsDefault: true },
+    { Index: 2, Type: 'Audio', Language: 'ger', Channels: 6, Title: 'Hörfilmfassung' },
+    { Index: 3, Type: 'Audio', Language: 'ger', Channels: 6, Title: 'Regiekommentar' },
+    { Index: 4, Type: 'Audio', Language: 'ger', Channels: 2 },
+    { Index: 5, Type: 'Subtitle', Language: 'ger', IsHearingImpaired: true },
+    { Index: 6, Type: 'Subtitle', Language: 'ger', Title: 'Deutsch (SDH)' },
+    { Index: 7, Type: 'Subtitle', Language: 'ger' }
+  ];
+  const pick = (MediaStreams) => pickStreams({ DefaultAudioStreamIndex: 1, MediaStreams }, { audioLanguage: 'de', subtitleMode: 'always' }, 'de');
+  assert.deepEqual(pick(streams), { audioIndex: 4, subtitleIndex: 7 }, 'die Hauptspur, auch mit weniger Kanaelen; volle Untertitel');
+  assert.deepEqual(pick(streams.filter((s) => s.Index !== 4 && s.Index !== 7)), { audioIndex: 2, subtitleIndex: 5 }, 'gibt es nichts anderes in der Sprache, bleibt sie');
 });

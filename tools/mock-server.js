@@ -128,13 +128,13 @@ function serveVideo(req, res) {
   }
 }
 
-// delays: kuenstliche Antwortzeiten in ms (Tests fuer langsame Server): { stopped, playbackInfo, items }; dazu wie beim Apple-Testserver
+// delays: kuenstliche Antwortzeiten in ms (Tests fuer langsame Server): { stopped, playbackInfo, items, logout, tasks }; dazu wie beim Apple-Testserver
 //   lists (alle Listen: /Items, Neu, Weiterschauen, Als Naechstes), images, auth (Anmeldung mit Passwort), gesetzt ueber POST /__debug/delay in Sekunden
 // bytes: gesendete JSON-Antworten (items = Listen von /Items), fuer Leistungsmessungen
 // limits: Verbindungsart und Bitratengrenzen wie bei einem echten Server (bit/s): local = Client liegt im LAN (dann gilt keine Grenze),
 // user/server = Fern-Grenze der Benutzer-Richtlinie bzw. serverweit (die des Kontos zuerst), serverForbidden = /System/Configuration nur fuer
 // Administratoren, endpointMissing = /System/Endpoint fehlt, meMissing = /Users/Me scheitert (Grenze nicht lesbar)
-// faults: gestellte Fehler je Art (lists, images, episodes, favorites, played):{ how: '500'|'invalid'|'empty'|'none'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
+// faults: gestellte Fehler je Art (lists, images, episodes, favorites, played, plan, segments, parts):{ how: '500'|'invalid'|'empty'|'none'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
 // expired: Sitzung abgelaufen, jede angemeldete Anfrage bekommt 401 bis zur naechsten Anmeldung (POST /__debug/expire)
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
@@ -150,7 +150,7 @@ const providerBackup = new Map();
 // resumeReads: Abfragen von "Weiterschauen" seit dem Start (die Startseite liest es bei jedem Laden; Szenario live-refresh)
 // latestParts: "Neueste" nennt die neueste Serie als neue Staffel und die zweite als neue Folge, wie Jellyfin 12.4 (POST /__debug/latest?parts=1)
 // ignoresAudioLimit: PlaybackInfo beachtet eine Grenze fuer den Ton im Geraeteprofil nicht (fremder oder aelterer Server; Szenario playback-remote)
-const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
+const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, logout: 0, tasks: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
 
 /** Toncodecs, die Jellyfin 12.4 in HLS-Stuecken zulaesst (StreamBuilder.cs _supportedHlsAudioCodecsTs, _supportedHlsAudioCodecsMp4). */
 const HLS_AUDIO = { ts: ['aac', 'ac3', 'eac3', 'mp3'], mp4: ['aac', 'ac3', 'eac3', 'mp3', 'alac', 'flac', 'opus', 'dts', 'truehd'] };
@@ -226,7 +226,9 @@ function makeGate() {
 }
 const listGate = makeGate();
 const episodesGate = makeGate(); // nur die Folgen einer Staffel (POST /__debug/delay?episodes=hold|0)
+const favoritesGate = makeGate(); // Favorit setzen (POST /__debug/delay?favorites=hold|0)
 const imageGate = makeGate(); // alle Bilder (POST /__debug/delay?images=hold|<s>): "laedt noch" haengt dann nicht an der Zeit des Tests
+const writeGate = makeGate(); // alles, was etwas aendert (POST /__debug/delay?writes=hold|0): laeuft es zu Ende, wenn die Seite schon zu ist?
 const sleep = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
 /** Naechster gestellter Fehler dieser Art (lists, images) oder null; zaehlt "count" herunter. */
@@ -533,10 +535,15 @@ function wrap(text, max) {
 const esc = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 
 // Logo als PNG (180 x 60, weisser Balken auf Transparenz) fuer Android: Coil dekodiert die SVG-Bilder des Testservers nicht, ohne dieses Logo
-// liesse sich dort nur der Fall "Logo scheitert" pruefen (POST /__debug/logo?png=1 gibt es "Aurora Protocol" mit eigenem Bild-Tag)
+// liesse sich dort nur der Fall "Logo scheitert" pruefen (POST /__debug/logo?png=1 gibt es "Aurora Protocol" mit eigenem Bild-Tag und der Serie
+// "Starfall Station", deren Folgen es wie bei Jellyfin als Logo ueber sich nennen)
 const LOGO_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAALQAAAA8CAYAAADPLpCHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACVSURBVHhe7d0xAQAwDICw+je9/ZVAEw38zAAAAAAAAAAHPQgRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE2KoEkRNCmCJkXQpAiaFEGTImhSBE3K3hYCAAAAAAAAF3wyIxYRKOEx5QAAAABJRU5ErkJggg==', 'base64');
 function setPngLogo(on) {
   items.get(id32('movie:Aurora Protocol')).ImageTags.Logo = on ? 'png00001' : 'logo0001';
+  const show = items.get(id32('series:Starfall Station'));
+  const put = (item, fields) => { for (const [key, value] of Object.entries(fields)) if (on) item[key] = value; else delete item[key]; };
+  put(show.ImageTags, { Logo: 'png00002' });
+  for (const it of items.values()) if (it.Type === 'Episode' && it.SeriesId === show.Id) put(it, { ParentLogoItemId: show.Id, ParentLogoImageTag: 'png00002' });
 }
 
 function imageSvg(item, type) {
@@ -666,7 +673,7 @@ items.get(id32('series:Harbor Lights')).ProviderIds = { Tmdb: '8201' }; // Top 1
 const SEERR = {
   sid: 'mock-seerr-sid',
   apiKey: 'mock-seerr-key',
-  expired: false, // true: jede Anfrage bekommt 401 (Sitzung abgelaufen)
+  expired: false, // true: jede Sitzung ist abgelaufen
   statuses: new Map([['movie:4242', 5], ['movie:5151', 2], ['movie:7004', 6], ['tv:2001', 4], ['tv:5502', 4]]), // bereits bekannte Titel: verfuegbar, angefragt bzw. gesperrt (Seerr 3.5.1: 6 gesperrt, 7 geloescht)
   // Anfragen: { id, status (1 wartet, 2 genehmigt, 3 abgelehnt, 4 gescheitert, 5 abgeschlossen), mediaType, mediaId, seasons, readySeasons,
   // deleted, modifiedBy, requestedBy, createdAt, updatedAt, media }; GET /request liefert sie wie Seerr (neueste zuerst, take/skip/filter/sort)
@@ -918,8 +925,12 @@ function resetSeerr() {
   SEERR.quota = JSON.parse(SEERR_INITIAL.quota);
   for (const k of Object.keys(SEERR.counters)) SEERR.counters[k] = 0;
   seerrGate.release();
+  seerrReadGate.release();
 }
 const seerrGate = makeGate();
+/** Was die Seiten bei Seerr lesen (POST /__debug/delay?seerr=hold|<Pfadanfang>|0): zeigen sie bis zur Antwort das Richtige? */
+const seerrReadGate = makeGate();
+let seerrHeldPath = '';
 
 /** Steuerung der Seerr-Seite (Namen wie beim Apple-Testserver); null, wenn der Pfad keine Seerr-Steuerung ist. */
 function seerrDebug(p, q) {
@@ -1002,6 +1013,7 @@ async function handleSeerr(req, res, p, q, method) {
   if (sub === '/status') return json(200, { version: '2.7.0-mock', commitTag: 'mock', updateAvailable: false });
   if (sub === '/auth/jellyfin' && method === 'POST') {
     const b = await readBody(req);
+    await sleep(state.delays.auth); // Seerr fragt dafuer Jellyfin
     // "demo" (das Konto des Testbenutzers) und "demo2" (ein zweites Jellyfin-Konto, etwa fuer ein anderes Profil), Passwort jeweils "demo"
     if ((b.username === 'demo' || b.username === 'demo2') && b.password === 'demo') {
       const second = b.username === 'demo2';
@@ -1030,16 +1042,18 @@ async function handleSeerr(req, res, p, q, method) {
     const second = SEERR.qc === 'foreign';
     return json(200, seerrMe(second ? 'demo2' : 'demo'), { 'set-cookie': `connect.sid=${SEERR.sid}${second ? '-zwei' : ''}; Path=/; HttpOnly` });
   }
-  if (SEERR.expired) return json(401, { message: 'Unauthorized' });
   const viaKey = req.headers['x-api-key'] === SEERR.apiKey;
-  const authed = viaKey || sessionOk;
-  // Eine Sitzung, die /__debug/mode?set=expired ungueltig gemacht hat, ist abgelaufen (401); ohne jede Anmeldung 403 wie bisher
-  if (!authed) return /connect\.sid=mock-seerr-sid/.test(cookie) ? json(401, { message: 'Unauthorized' }) : json(403, { message: 'You do not have permission to access this endpoint' });
+  // Ohne gueltige Sitzung (keine, abgelaufen) antwortet Seerr genauso wie ohne das Recht dazu: mit 403 (server/middleware/auth.ts)
+  if (SEERR.expired || !(viaKey || sessionOk)) return json(403, { status: 403, error: 'You do not have permission to access this endpoint' });
   if (sub === '/auth/logout' && method === 'POST') {
     SEERR.counters.logouts++;
     return json(200, { status: 'ok' });
   }
   if (sub === '/auth/me') return json(200, viaKey ? { id: 1, displayName: 'Schluessel-Konto', permissions: seerrPermissions() } : seerrMe(sessionUser));
+  if (method === 'GET' && seerrReadGate.held && sub.startsWith(seerrHeldPath)) {
+    await seerrReadGate.wait();
+    if (req.socket.destroyed) return;
+  }
   let um;
   if ((um = /^\/user\/(\d+)\/quota$/.exec(sub)) && method === 'GET') {
     const part = (k) => {
@@ -1187,7 +1201,7 @@ async function handleSeerr(req, res, p, q, method) {
     const rights = issueRights();
     if (!rights.manage && !rights.view && !rights.create) return json(403, { message: 'Forbidden' });
     const want = q.get('filter') === 'resolved' ? 2 : 1;
-    const list = SEERR.issues.filter((x) => (x.status === 2 ? 2 : 1) === want && (rights.manage || rights.view || (x.createdBy ?? 1) === me())).map(issueDto).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    const list = SEERR.issues.filter((x) => !x.deleted && (x.status === 2 ? 2 : 1) === want && (rights.manage || rights.view || (x.createdBy ?? 1) === me())).map(issueDto).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
     const take = Number(q.get('take')) || 20;
     return json(200, { pageInfo: { results: list.length }, results: list.slice(0, take) });
   }
@@ -1377,15 +1391,18 @@ function remoteSessions() {
  * Steuerung der Tests: liefert [Status, Antwort]. Zeiten in Sekunden wie beim Apple-Testserver.
  *   GET  /__debug/state                       Protokoll (letzte 60), Gesehen, Positionen, Stoerungen, Quick Connect, Sitzungen, Seerr-Zaehler
  *   POST /__debug/reset[?all=1][&seerr=1]     Protokoll leeren, Sitzung gueltig, Quick Connect aus; all: Gesehen/Favoriten/Positionen; seerr: Seerr wie beim Start
- *   POST /__debug/delay?lists=<s>|hold&images=<s>|hold&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0
+ *   POST /__debug/delay?lists=<s>|hold&images=<s>|hold&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0&favorites=hold|0&writes=hold|0&seerr=hold|<Pfad>|0
  *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), images: alle Bilder (hold wie bei lists),
  *        plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
- *        auth: Anmeldung mit Passwort (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
+ *        auth: Anmeldung mit Passwort, auch bei Seerr (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
  *        details: Angaben eines Seerr-Titels (hoechstens 30 s),
- *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0)
+ *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0); ebenso favorites (Favorit setzen),
+ *        writes: alles ausser GET festhalten (im Protokoll "held POST <Pfad>") bzw. freigeben (0); was die App bis dahin abbricht, kommt nie an,
+ *        seerr: was die Seiten bei Seerr lesen, festhalten (hold: alles, sonst nur Pfade mit diesem Anfang, etwa /request) bzw. freigeben (0)
  *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|html|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
  *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen; html: eine Webseite statt JSON, die Anmeldeseite eines Netzes);
- *        ebenso played= und favorites= (Gesehen, Favorit setzen)
+ *        ebenso seasons= (Staffeln einer Serie), played= und favorites= (Gesehen, Favorit setzen), plan= (PlaybackInfo), segments= (Intro, Abspann ...)
+ *        und parts= (weitere Teile eines Films)
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
  *   POST /__debug/expire                      Sitzung abgelaufen (401) bis zur naechsten Anmeldung
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
@@ -1400,7 +1417,8 @@ function remoteSessions() {
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
  *   POST /__debug/limits?local=1|0&user=<bit/s>&server=<bit/s>   Server stuft die Verbindung als Heimnetz ein oder nicht, Grenze des Kontos und des
  *                                             Servers fuer Streaming ueber das Internet; ?clear=1: Heimnetz ohne Grenzen (kein Reset nimmt es zurueck)
- *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG
+ *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG; dazu hat
+ *                                             "Starfall Station" eins (sonst keine Serie)
  *   POST /__debug/provider?title=<Name>&tmdb=<n>  TMDB-Nummer eines Films oder einer Serie der Mediathek (jeder Reset: wie vorher)
  *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
@@ -1504,6 +1522,14 @@ function debugControl(p, q) {
         if (q.get('episodes') === 'hold') episodesGate.hold();
         else episodesGate.release();
       }
+      if (q.has('favorites')) {
+        if (q.get('favorites') === 'hold') favoritesGate.hold();
+        else favoritesGate.release();
+      }
+      if (q.has('writes')) {
+        if (q.get('writes') === 'hold') writeGate.hold();
+        else writeGate.release();
+      }
       if (q.has('details')) SEERR.detailsDelay = secs(q.get('details'), 30);
       if (q.has('requests')) {
         if (q.get('requests') === 'hold') seerrGate.hold();
@@ -1511,6 +1537,13 @@ function debugControl(p, q) {
           SEERR.requestDelay = secs(q.get('requests'), 30);
           seerrGate.release();
         }
+      }
+      if (q.has('seerr')) {
+        const path = q.get('seerr');
+        if (path === 'hold' || path.startsWith('/')) {
+          seerrHeldPath = path === 'hold' ? '' : path;
+          seerrReadGate.hold();
+        } else seerrReadGate.release();
       }
     } catch (e) {
       return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests, details: je <Sekunden>, lists, images und requests auch hold` }];
@@ -1524,16 +1557,19 @@ function debugControl(p, q) {
       Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
       listGate.release();
       episodesGate.release();
+      favoritesGate.release();
       imageGate.release();
+      writeGate.release();
+      seerrReadGate.release();
       return [200, { ok: true, faults: {} }];
     }
     const count = /^\d+$/.test(q.get('count') ?? '') ? Number(q.get('count')) : null;
-    for (const kind of ['lists', 'images', 'episodes', 'played', 'favorites']) {
+    for (const kind of ['lists', 'images', 'seasons', 'episodes', 'played', 'favorites', 'plan', 'segments', 'parts']) {
       const how = q.get(kind);
       if (how == null) continue;
       if (how === 'off' || count === 0) delete state.faults[kind];
       else if (['invalid', 'empty', 'none', 'drop', 'html'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
-      else return [400, { error: 'lists/images/episodes/played/favorites: <HTTP-Status 400-599>, invalid, empty, none, drop, html oder off' }];
+      else return [400, { error: 'lists/images/seasons/episodes/played/favorites/plan/segments/parts: <HTTP-Status 400-599>, invalid, empty, none, drop, html oder off' }];
     }
     return [200, { ok: true, faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])) }];
   }
@@ -1783,6 +1819,11 @@ const server = http.createServer(async (req, res) => {
     const [status, body] = debugControl(p, q);
     return send(res, status, body);
   }
+  if (method !== 'GET' && writeGate.held) {
+    state.log.push({ at: `held ${method} ${p}` });
+    await writeGate.wait();
+    if (req.socket.destroyed) return;
+  }
   if (p.startsWith('/api/v1/')) return handleSeerr(req, res, p, q, method);
   // Die App spricht TMDB nie direkt an (Vorgabe: Top 10 und Bilder nur ueber Seerr); jede Anfrage an die TMDB-API wird gezaehlt (tmdbRequests, muss 0 bleiben)
   if (p.startsWith('/3/')) {
@@ -1920,6 +1961,7 @@ const server = http.createServer(async (req, res) => {
   // Abmelden am Server (wie Jellyfin: 204); protokolliert, damit sich "Profil entfernen meldet es am Server ab" pruefen laesst
   if (p === '/Sessions/Logout' && method === 'POST') {
     state.log.push({ at: '/Sessions/Logout' });
+    await sleep(state.delays.logout);
     return send(res, 204, '');
   }
   if (p === '/Users/Me') {
@@ -1952,6 +1994,8 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/Items/Latest') {
     if (await listPrelude(req, res)) return;
+    const how = takeFault('latest'); // allein die Neuzugaenge scheitern: tools/shots/connection-trouble.js setzt state.faults.latest (Startseite mit einem Teil)
+    if (how) return sendFault(how, req, res);
     const parent = q.get('parentId');
     // Ohne parentId wie Jellyfin: das Neueste aller Bibliotheken des Benutzers (die native Android-App fragt so), auf Wunsch nur bestimmte Arten
     const ids = parent ? children.get(parent) ?? [] : [MOVIES_VIEW, SHOWS_VIEW, ...state.extraViews].flatMap((v) => children.get(v.Id) ?? []);
@@ -1977,7 +2021,11 @@ const server = http.createServer(async (req, res) => {
     if (sid) state.log.push({ at: 'NextUp series', seriesId: sid, sources: wantsSources(q) });
     return send(res, 200, { Items: list.map((i) => limitImages(decorate(i, { detail: wantsSources(q) }), q)), TotalRecordCount: list.length });
   }
-  if ((m = /^\/Shows\/([0-9a-f]+)\/Seasons$/.exec(p))) return send(res, 200, { Items: (children.get(m[1]) ?? []).map((i) => decorate(items.get(i))), TotalRecordCount: 1 });
+  if ((m = /^\/Shows\/([0-9a-f]+)\/Seasons$/.exec(p))) {
+    const how = takeFault('seasons');
+    if (how) return sendFault(how, req, res);
+    return send(res, 200, { Items: (children.get(m[1]) ?? []).map((i) => decorate(items.get(i))), TotalRecordCount: 1 });
+  }
   if ((m = /^\/Shows\/([0-9a-f]+)\/Episodes$/.exec(p))) {
     // Folgen einer Staffel eigens festhalten bzw. scheitern lassen (Wechsel der Staffel, "Folgen nicht geladen"; Plan-Apple-B115 N2)
     await episodesGate.wait();
@@ -1986,6 +2034,12 @@ const server = http.createServer(async (req, res) => {
     const seasonId = q.get('seasonId');
     let eps = [...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === m[1]);
     if (seasonId) eps = eps.filter((e) => e.SeasonId === seasonId);
+    // Ab dieser Folge (Jellyfin: SkipWhile); eine unbekannte laesst nichts uebrig
+    const from = q.get('startItemId');
+    if (from) {
+      const i = eps.findIndex((e) => e.Id === from);
+      eps = i < 0 ? [] : eps.slice(i);
+    }
     const total = eps.length;
     if (Number(q.get('limit')) > 0) eps = eps.slice(0, Number(q.get('limit')));
     return send(res, 200, { Items: eps.map((i) => decorate(i, { detail: wantsSources(q) })), TotalRecordCount: total });
@@ -2009,6 +2063,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { Played: method === 'POST' });
   }
   if ((m = /^\/(?:UserFavoriteItems|Users\/[0-9a-f]+\/FavoriteItems)\/([0-9a-f]+)$/.exec(p))) {
+    await favoritesGate.wait();
     const fault = takeFault('favorites');
     if (fault) return sendFault(fault, req, res);
     if (method === 'POST') state.fav.add(m[1]);
@@ -2018,6 +2073,8 @@ const server = http.createServer(async (req, res) => {
   if ((m = /^\/Items\/([0-9a-f]+)\/PlaybackInfo$/.exec(p)) && method === 'POST') {
     const b = await readBody(req);
     if (state.delays.playbackInfo) await new Promise((r) => setTimeout(r, state.delays.playbackInfo));
+    const fault = takeFault('plan');
+    if (fault) return sendFault(fault, req, res);
     const item = items.get(m[1]);
     if (!item?.MediaSources) return send(res, 200, { MediaSources: [], ErrorCode: 'NoCompatibleStream' });
     // Die gewaehlte Fassung kommt mit ihrer Kennung zurueck, wie bei Jellyfin (/__debug/variants)
@@ -2061,6 +2118,8 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { MediaSources: [src], PlaySessionId: 'mock-session' });
   }
   if ((m = /^\/MediaSegments\/([0-9a-f]+)$/.exec(p))) {
+    const fault = takeFault('segments');
+    if (fault) return sendFault(fault, req, res);
     const it = items.get(m[1]);
     // Folgen: Rueckblick 0-12 s, Intro 20-85 s und ein Abspann bis ans Ende (5340-5400 s; der mpv-Simulator spielt 5400 s, FAKE_DURATION)
     const segs =
@@ -2111,7 +2170,10 @@ const server = http.createServer(async (req, res) => {
       log();
       return send(res, 204, '');
     }
-    if (p === '/ScheduledTasks') return send(res, 200, ad.tasks.filter((x) => !x.IsHidden || q.get('isHidden') !== 'false'));
+    if (p === '/ScheduledTasks') {
+      await sleep(state.delays.tasks);
+      return send(res, 200, ad.tasks.filter((x) => !x.IsHidden || q.get('isHidden') !== 'false'));
+    }
     if ((m = /^\/ScheduledTasks\/Running\/([0-9a-f]+)$/.exec(p))) {
       const task = ad.tasks.find((x) => x.Id === m[1]);
       if (!task) return send(res, 404, { Message: 'Task not found' });
@@ -2229,6 +2291,8 @@ const server = http.createServer(async (req, res) => {
   if ((m = /^\/Videos\/([0-9a-f]+)\/AdditionalParts$/.exec(p)) && method === 'GET') {
     const parent = items.get(m[1]);
     state.log.push({ at: 'AdditionalParts', itemId: m[1] });
+    const fault = takeFault('parts');
+    if (fault) return sendFault(fault, req, res);
     if (!(state.variants && parent?.Type === 'Movie' && parent.Name === VARIANT_PARTS && !parent.PartOf)) return send(res, 200, { Items: [], TotalRecordCount: 0 });
     return send(res, 200, { Items: [decorate(secondPart(parent))], TotalRecordCount: 1 });
   }

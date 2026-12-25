@@ -45,6 +45,15 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- Ein langes Protokoll teilen: nur die Dateien im Ordner "share" des Zwischenspeichers, nur an die gewaehlte App und nur zum Lesen -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
+
         <!-- Ergebnis des Installers bei einem Update (nur das System sendet hierher, ueber die PendingIntent der Sitzung) -->
         <receiver android:name=".app.UpdateResultReceiver" android:exported="false" />
     </application>

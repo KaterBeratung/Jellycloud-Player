@@ -230,8 +230,10 @@
   const issues = {
     /** So viele Meldungen holt die Seite in einem Abruf (die zuletzt geaenderten zuerst). */
     PAGE_SIZE: 50,
-    /** Die Seite "Gemeldete Probleme": mit einem der drei Rechte (ohne verwalten oder ansehen zeigt Seerr nur die eigenen). */
-    shows: (perms) => SeerrState.has(perms, P.MANAGE_ISSUES) || SeerrState.has(perms, P.VIEW_ISSUES) || SeerrState.has(perms, P.CREATE_ISSUES),
+    /** Zeigt Seerr diesem Konto alle Meldungen? Ohne das Recht, sie anzusehen oder zu verwalten, nur die eigenen. */
+    seesAll: (perms) => SeerrState.has(perms, P.MANAGE_ISSUES) || SeerrState.has(perms, P.VIEW_ISSUES),
+    /** Die Seite "Gemeldete Probleme": auch fuer Konten, die nur melden duerfen. */
+    shows: (perms) => issues.seesAll(perms) || SeerrState.has(perms, P.CREATE_ISSUES),
     /** "Video · Staffel 2, Folge 5"; ohne Staffel und Folge nur die Art. t: Uebersetzung (issue.type.<Art> wie beim Melden, issues.season, issues.seasonEpisode). */
     subject(issue, t) {
       const kinds = { 1: 'video', 2: 'audio', 3: 'subtitles', 4: 'other' };

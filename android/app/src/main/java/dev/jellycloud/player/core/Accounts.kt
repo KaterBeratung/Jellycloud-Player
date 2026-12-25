@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,7 +12,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.io.IOException
 import java.security.KeyStore
@@ -50,6 +50,8 @@ data class StoredAccount(
     val displayName: String get() = alias?.trim()?.takeIf { it.isNotEmpty() } ?: userName
     /** Adresse ohne Schema, unterscheidet gleichnamige Server. */
     val address: String get() = ServerAddress.display(url)
+    /** "Server · Adresse"; `connected`: worueber die App gerade verbunden ist (Apple 115.9), null fuer ein Profil, das nicht aktiv ist. */
+    fun place(connected: String?): String = "$serverName · ${ServerAddresses.shown(connected, url, alternateUrl)}"
 
     override fun toString() = "StoredAccount(id=$id)"
 }
@@ -111,7 +113,11 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         return try { lenientDecode(AccountsFile.serializer(), plain.toString(Charsets.UTF_8)) ?: AccountsFile() } finally { plain.fill(0) }
     }
 
-    private suspend fun write(next: AccountsFile) {
+    /**
+     * Datei und Stand gehoeren zusammen: geht der Aufrufer waehrend des Schreibens, gilt trotzdem beides. Bis 1.2.127 stand das Neue dann nur in der Datei,
+     * und das naechste Schreiben ueberschrieb es mit dem alten Stand.
+     */
+    private suspend fun write(next: AccountsFile) = withContext(NonCancellable) {
         withContext(Dispatchers.IO) {
             val plain = JellyJson.encodeToString(AccountsFile.serializer(), next).toByteArray(Charsets.UTF_8)
             try {
@@ -148,6 +154,13 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alternateUrl = alternateUrl, serverId = serverId ?: it.serverId) else it }))
     }
 
+    /** Traegt die Kennung des Servers bei einem Profil nach, dem sie fehlt (aus der Capacitor-App uebernommen, `LegacyImport`). */
+    suspend fun setServerId(id: String, serverId: String) = lock.withLock {
+        val cur = state.value
+        if (cur.accounts.none { it.id == id && it.serverId == null }) return@withLock
+        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(serverId = serverId) else it }))
+    }
+
     /** Setzt (oder entfernt, null) die Seerr-Sitzung eines Profils. */
     suspend fun setSeerr(id: String, seerr: SeerrAccount?) = lock.withLock {
         val cur = state.value
@@ -166,9 +179,6 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         write(AccountsFile(cur.accounts.filter { it.id != id }, cur.activeId.takeIf { it != id }))
     }
 
-    /** Abmelden ohne Entfernen: das Profil bleibt nicht gemerkt, wie die Apple-App beim Abmelden. */
-    suspend fun signOut(id: String) = remove(id)
-
     suspend fun rename(id: String, alias: String) = lock.withLock {
         val clean = alias.replace(Regex("[\\u0000-\\u001f]"), "").trim().take(40)
         val cur = state.value
@@ -180,11 +190,6 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
         val cur = state.value
         val list = cur.accounts.map { if (it.id == oldId) updated else it }.distinctBy { it.id }
         write(AccountsFile(list, if (cur.activeId == oldId) updated.id else cur.activeId))
-    }
-
-    suspend fun clear() = lock.withLock {
-        withContext(Dispatchers.IO) { file.delete() }
-        state.value = AccountsFile()
     }
 
     class TooManyProfiles : IllegalStateException(UiLanguage.text("Höchstens $MAX_PROFILES Profile", "Up to $MAX_PROFILES profiles"))

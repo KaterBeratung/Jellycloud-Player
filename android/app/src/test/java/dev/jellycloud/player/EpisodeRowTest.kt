@@ -1,7 +1,9 @@
 package dev.jellycloud.player
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -70,12 +72,16 @@ class EpisodeRowTest {
         screen.waitForText("Episode 1:")
         settle()
 
-        // Fuer die Bedienungshilfen: die Zeile oeffnet die Folge, das Bild spielt; beide kennen das Menue
+        // Fuer die Bedienungshilfen: die Zeile oeffnet die Folge, das Bild spielt; beide sind Knoepfe mit Namen und kennen das Menue
         val line = row().fetchSemanticsNode()
         assertEquals("Folge öffnen", line.config[SemanticsActions.OnClick].label)
         assertEquals("Mehr", line.config[SemanticsActions.OnLongClick].label)
+        assertEquals(Role.Button, line.config.getOrNull(SemanticsProperties.Role))
+        val title = line.config[SemanticsProperties.Text].first().text
         val image = screen.onAllNodes(hasAnyAncestor(hasTestTag("episodeRow")) and hasClickAction())[0].fetchSemanticsNode()
         assertEquals("Abspielen", image.config[SemanticsActions.OnClick].label)
+        assertTrue("das Bild nennt seine Folge: $title", title.startsWith("1. Episode 1:"))
+        assertEquals(listOf("$title abspielen"), image.config.getOrNull(SemanticsProperties.ContentDescription))
         assertNotNull("auch auf dem Bild oeffnet langes Druecken das Menue", image.config.getOrNull(SemanticsActions.OnLongClick))
         assertTrue("das Bild liegt in der Zeile", image.size.width < line.size.width && image.size.height < line.size.height)
 

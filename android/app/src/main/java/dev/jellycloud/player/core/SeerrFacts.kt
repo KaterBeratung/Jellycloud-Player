@@ -13,9 +13,9 @@ object SeerrFacts {
         "Laufzeit je Folge", "Umfang", "Folge", "Folgen", "Status", "Sender", "Studio",
         mapOf("Returning Series" to "Wird fortgesetzt", "Ended" to "Abgeschlossen", "Canceled" to "Abgesetzt", "In Production" to "In Produktion",
             "Post Production" to "In Nachbearbeitung", "Planned" to "Geplant", "Pilot" to "Pilot"))
-    private val EN = Words("General", "Ratings", "Production", "Original title", "Genre", "Released", "First aired", "Runtime", "Runtime per episode",
-        "Extent", "episode", "episodes", "Status", "Network", "Studio",
-        mapOf("Returning Series" to "Returning", "Ended" to "Ended", "Canceled" to "Canceled", "In Production" to "In production",
+    private val EN = Words("General", "Ratings", "Production", "Original title", "Genre", "Released", "First aired", "Runtime", "Episode runtime",
+        "Seasons & episodes", "episode", "episodes", "Status", "Network", "Studio",
+        mapOf("Returning Series" to "Returning series", "Ended" to "Ended", "Canceled" to "Canceled", "In Production" to "In production",
             "Post Production" to "Post production", "Planned" to "Planned", "Pilot" to "Pilot"))
     private fun en(lang: String?) = UiLanguage.english(lang)
     private fun words(lang: String?) = if (en(lang)) EN else DE

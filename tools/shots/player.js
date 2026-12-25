@@ -77,11 +77,20 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await shot('02-info');
   await overlayIssues('Technik-Info offen');
-  const infoText = await ev(`document.querySelector('.info')?.innerText ?? ''`);
-  const flat = infoText.replace(/\s+/g, ' ');
+  const infoText = async () => (await ev(`document.querySelector('.info')?.innerText ?? ''`)).replace(/\s+/g, ' ');
+  const flat = await infoText();
   check('Info zeigt HDR-Ausgabe (PQ)', /PQ/.test(flat), flat);
   check('Info zeigt Codec HEVC und Renderer gpu-next', /HEVC/i.test(flat) && /gpu-next/.test(flat));
   check('Info zeigt Hardware-Dekodierung', /d3d11va/.test(flat));
+  // Standardspur der Datei ist Englisch in Dolby TrueHD 7.1, es laeuft Deutsch in Dolby Digital 5.1
+  const sound = (text) => /TON (.*?) Ausgabe/.exec(text)?.[1] ?? text;
+  check('Info nennt Codec und Kanaele der laufenden Tonspur', sound(flat) === 'Codec Dolby Digital Kanäle 5.1', sound(flat));
+  await ev(`window.player.send({ type: 'audio', id: 1 })`);
+  await ctx.wait(400);
+  const english = sound(await infoText());
+  await ev(`window.player.send({ type: 'audio', id: 2 })`);
+  await ctx.wait(400);
+  check('...auch nach einem Wechsel bei offener Info', english === 'Codec Dolby TrueHD Kanäle 7.1' && sound(await infoText()) === sound(flat), english);
   check('Info passt ohne Scrollen (1280x720)', await fits('.info'));
   const infoClass = await ev(`document.querySelector('.info').className`);
   await key('i');
@@ -142,6 +151,8 @@ module.exports = async (ctx) => {
     await key('s');
     await ctx.wait(600);
     check(`Spur-Panel passt ohne Scrollen (${w}x${h})`, await fits('.pop'), await ev(`document.querySelector('.pop')?.className`));
+    const seen = await ev(`[...document.querySelectorAll('.pop .col')].map((c) => [...c.querySelectorAll('.opt .tx')].map((x) => [...x.children].filter((s) => s.getClientRects().length).map((s) => s.textContent).join(' | ')))`);
+    check(`...und jede Spur ist zu unterscheiden (${w}x${h})`, seen[1]?.length > 3 && seen.every((c) => new Set(c).size === c.length), JSON.stringify(seen));
     await overlayIssues(`Spur-Panel ${w}x${h}`);
     await shot(`05c-tracks-${w}x${h}`);
     await key('Escape');

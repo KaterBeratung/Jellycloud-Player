@@ -349,7 +349,7 @@ object Handoff {
             "notAvailable" -> "This title isn’t available for this profile. Playback on the other device continues."
             "notPlayable" -> "This title can’t be played on this device. Playback on the other device continues."
             "otherItem" -> "Something else is now playing on “$d”."
-            "notStoppable" -> "“$d” isn’t accepting the stop right now. Playback there continues; try again in a moment."
+            "notStoppable" -> "“$d” isn’t accepting the stop command right now. Playback continues there; try again in a moment."
             "stopFailed" -> "“$d” couldn’t be stopped. Playback there continues."
             else -> "The server isn’t responding. Playback on the other device continues."
         } else when (reason) {

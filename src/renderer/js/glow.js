@@ -55,7 +55,7 @@ function layout() {
   const reach = Glow.edgeReach(h, pageReach());
   top.style.height = `${reach}px`;
   let low = reach;
-  const hero = current?.dataset.glow === 'home' ? current.querySelector('.hero:not(.hero-empty)') : null;
+  const hero = current?.dataset.glow === 'home' ? current.querySelector('.hero') : null;
   if (hero) {
     const scroller = current.closest('#view');
     const restBottom = heroBottomNow(hero) + (scroller?.scrollTop ?? 0);
@@ -110,7 +110,7 @@ function watchHero() {
   heroObserver = null;
   layer?.classList.remove('hero-visible');
   if (current?.dataset.glow !== 'home') return;
-  const hero = current.querySelector('.hero:not(.hero-empty)');
+  const hero = current.querySelector('.hero');
   if (!hero) return;
   layer.classList.add('hero-visible');
   heroObserver = new IntersectionObserver((entries) => {

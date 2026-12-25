@@ -171,7 +171,7 @@ test('Informationsblock einer Serie: Ausstrahlung, Status, Sender, Staffeln und 
   // Englisch: dieselben Angaben in den Woertern und Schreibweisen der Sprache
   const en = rowsOf(Facts.informationGroups(d, { lang: 'en', region: 'US' }));
   assert.equal(en['First aired'], 'October 1, 2025');
-  assert.equal(en.Extent, '2 seasons · 16 episodes');
+  assert.equal(en['Seasons & episodes'], '2 seasons · 16 episodes');
   assert.equal(en.Rating, 'TV-MA');
 });
 

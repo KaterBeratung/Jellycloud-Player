@@ -1,6 +1,6 @@
 // Handy-Ansicht (kompakt) auf Abgeschnittenes absuchen: besucht viele Seiten in 360x740, 412x891 (OnePlus 7 Pro: 411x891 dp) und quer (800x411) in der Web-Fassung
-// und meldet Text und Bedienelemente, die aus dem Bild ragen, von einem Rahmen mit overflow:hidden gekappt werden, Beschriftungen der Tab-Leiste, die nur noch mit "..." passen,
-// Seitenenden unter der Tab-Leiste, Menues, die unten herausragen, und waagerechtes Scrollen. Aufnahmen der Seiten bei 412 px in SHOT_DIR.
+// und meldet Text und Bedienelemente, die aus dem Bild ragen, von einem Rahmen mit overflow:hidden gekappt werden, Beschriftungen der Tab-Leiste und von Knoepfen, die nur noch
+// mit "..." passen, Seitenenden unter der Tab-Leiste, Menues, die unten herausragen, und waagerechtes Scrollen. Aufnahmen der Seiten bei 412 px in SHOT_DIR.
 const path = require('node:path');
 const fs = require('node:fs');
 const { BrowserWindow } = require('electron');
@@ -41,6 +41,7 @@ const CHECK = `(() => {
     if (el.scrollWidth > el.clientWidth + 2 && /(hidden|clip)/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && el.children.length === 0) issues.push('Text breiter als sein Behaelter: ' + label(el));
   }
   for (const t of document.querySelectorAll('.tabbar-item > span:last-child')) if (t.scrollWidth > t.clientWidth + 1) issues.push('Tab-Beschriftung nur mit "..." : ' + t.textContent.trim());
+  for (const t of document.querySelectorAll('#view .btn > span')) if (vis(t) && t.scrollWidth > t.clientWidth + 1) issues.push('Knopf nur mit "..." : ' + label(t.parentElement));
   for (const m of document.querySelectorAll('.menu.open')) { const r = m.getBoundingClientRect(); if (r.bottom > H + 1 || r.right > W + 1 || r.left < -1) issues.push('Menue ragt heraus: ' + Math.round(r.left) + '..' + Math.round(r.right) + ' x ' + Math.round(r.bottom) + ' (Fenster ' + W + 'x' + H + '; Klasse ' + m.className + ', top ' + m.style.top + ', Hoehe ' + Math.round(r.height) + ', max-height ' + getComputedStyle(m).maxHeight + ', Eintraege ' + m.querySelectorAll('.menu-item').length + ')'); }
   // Ende der Seite: liegt der letzte Inhalt unter der Tab-Leiste?
   const tab = document.querySelector('.tabbar');

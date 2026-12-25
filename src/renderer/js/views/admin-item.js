@@ -60,6 +60,7 @@ export async function editMetadata(item) {
     } catch (e) {
       err.textContent = e?.message ?? String(e);
       err.hidden = false;
+      err.scrollIntoView({ block: 'nearest' }); // die Felder fuellen das Fenster: ohne Rollen stuende die Meldung unter seinem Rand
     }
   };
   openModal({

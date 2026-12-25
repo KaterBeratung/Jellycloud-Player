@@ -70,11 +70,13 @@ module.exports = async (ctx) => {
   check('Qualitaet erreicht 4K (hd2160)', reached4k, JSON.stringify([...new Set(await ctx.run('window.__qs'))]));
   check('Eingeblendet wird erst bei guter Qualitaet (mindestens hd1080), nicht beim ersten (unscharfen) Bild', await ctx.run(`window.__qs.some((q) => ['hd1080', 'hd1440', 'hd2160', 'highres'].includes(q))`));
   await ctx.wait(1500);
-  // Kein Nebel vor dem Trailer: die Abdunklung ueber dem Bild (Seitenfarbe links, Schleier oben und in der Mitte) ist mit dem laufenden Trailer fast ganz weg
+  // Kein Nebel vor dem Trailer: die Abdunklung ueber dem Bild (Schleier oben und in der Mitte) ist mit dem laufenden Trailer weg
   const fog = (prop) => ctx.run(`getComputedStyle(document.querySelector('.detail-bd-shade')).getPropertyValue('${prop}').trim()`);
-  const fogNow = { l: await fog('--sh-l'), t: await fog('--sh-t'), m: await fog('--sh-m'), e: await fog('--sh-e') };
-  check('Nebel: ueber dem laufenden Trailer ist die Abdunklung kaum noch da (links 26 % statt 82 %, oben und Mitte 0 %, unten erst im letzten Viertel)', fogNow.l === '26%' && fogNow.t === '0%' && fogNow.m === '0%' && fogNow.e === '100%', JSON.stringify(fogNow));
-  check('Nebel: der dunkle Streifen links ist schwaecher als vorher (hoechstens 34 % Schwarz am Rand)', await ctx.run(`(() => { const g = getComputedStyle(document.querySelector('.detail-bd'), '::after').backgroundImage; const m = /rgba\\(0, 0, 0, ([\\d.]+)\\)/.exec(g); return !!m && +m[1] <= 0.34 && getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '1'; })()`));
+  const fogNow = { t: await fog('--sh-t'), m: await fog('--sh-m'), p: await fog('--sh-p'), e: await fog('--sh-e') };
+  check('Nebel: ueber dem laufenden Trailer ist die Abdunklung weg (oben und Mitte 0 %), nur unten laeuft er in die Seite aus (ab 64 % der Hoehe)', fogNow.t === '0%' && fogNow.m === '0%' && fogNow.p === '64%' && fogNow.e === '100%', JSON.stringify(fogNow));
+  const headShade = await ctx.run(`(() => { const c = getComputedStyle(document.querySelector('.detail-bd'), '::after'); return { image: c.backgroundImage, alpha: [...c.backgroundImage.matchAll(/rgba\\(0, 0, 0, ([\\d.]+)\\)/g)].map((m) => +m[1]) }; })()`);
+  check('Nebel: hinter dem Kopf ein weicher Schatten, mittig wie der Kopf, hoechstens 44 % Schwarz und nach aussen immer schwaecher', /^radial-gradient\(.*at 50% /.test(headShade.image) && headShade.alpha[0] <= 0.44 && headShade.alpha.every((a, i, all) => !i || a < all[i - 1]), JSON.stringify(headShade.alpha));
+  check('...darueber stehen die Angaben heller als ueber dem abgedunkelten Bild, auch die gedaempften', await waitFor(`(() => { const a = (s) => +(/[\\d.]+(?=\\)$)/.exec(getComputedStyle(document.querySelector(s)).color)?.[0] ?? 0); return a('.detail-info > .detail-meta') >= 0.89 && a('.detail-info > .detail-meta > :is(.muted, .rating-box)') >= 0.79; })()`, 3000), await ctx.run(`['.detail-info > .detail-meta', '.detail-info > .detail-meta > :is(.muted, .rating-box)'].map((s) => getComputedStyle(document.querySelector(s)).color).join(' | ')`));
   await ctx.capture(path.join(out, 'T-01-trailer-playing.png'));
   // "Trailer ausblenden" steht im Menue "Mehr" (die Leiste soll nicht voll wirken)
   const hideViaMenu = async () => {
@@ -87,15 +89,15 @@ module.exports = async (ctx) => {
   check('Nur ein Ton-Knopf in der Aktionsleiste (gleicher runder Glas-Knopf wie "…"), kein eigener Ausblenden-Knopf', await ctx.run(`(() => { const c = document.querySelector('.trailer-ctl'); return !!c && !c.hidden && c.parentElement.classList.contains('detail-actions') && c.querySelectorAll('button').length === 1 && c.querySelectorAll('button.btn.icon.glass.lg').length === 1; })()`));
   check('Aktionsleiste ist schlank (seit 1.2.47 wie Apple Build 112): Abspielen, Gesehen, "…" und Ton, sonst nichts', await ctx.run(`document.querySelectorAll('.detail-actions > *').length === 4`), String(await ctx.run(`document.querySelectorAll('.detail-actions > *').length`)));
   check('Knoepfe liegen bei den anderen Aktionen, nicht frei im Bild (kein Ueberlappen mit der Kopfzeile)', await ctx.run(`(() => { const c = document.querySelector('.trailer-ctl').getBoundingClientRect(); const row = document.querySelector('.detail-actions').getBoundingClientRect(); const head = document.querySelector('.toolpill').getBoundingClientRect(); return c.top >= row.top - 1 && c.bottom <= row.bottom + 1 && c.top > head.bottom; })()`));
-  check('Bereich links ist abgedunkelt, solange der Trailer laeuft (Lesbarkeit)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '1'`, 3000));
+  check('Der Schatten hinter dem Kopf steht, solange der Trailer laeuft (Lesbarkeit)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '1'`, 3000));
   await ctx.wait(1200);
   const gaps = await ctx.run(`(() => { const r = [...document.querySelectorAll('.detail-actions > *')].map((e) => e.getBoundingClientRect()); const bad = []; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (Math.min(r[i].right, r[j].right) - Math.max(r[i].left, r[j].left) > 1 && Math.min(r[i].bottom, r[j].bottom) - Math.max(r[i].top, r[j].top) > 1) bad.push(i + 'x' + j); return bad; })()`);
   check('Aktionsleiste ohne Ueberlappung', gaps.length === 0, JSON.stringify(gaps));
   const muteTitle = () => ctx.run(`document.querySelector('.trailer-ctl button')?.title ?? ''`);
-  check('Ton-Knopf bietet "Ton an"', (await muteTitle()) === 'Ton an', await muteTitle());
+  check('Ton-Knopf bietet "Ton einschalten"', (await muteTitle()) === 'Ton einschalten', await muteTitle());
   await ctx.run(`document.querySelector('.trailer-ctl button').click()`);
   await ctx.wait(300);
-  check('Nach dem Klick bietet er "Ton aus"', (await muteTitle()) === 'Ton aus', await muteTitle());
+  check('Nach dem Klick bietet er "Stumm schalten"', (await muteTitle()) === 'Stumm schalten', await muteTitle());
 
   // Lautstaerke: Regler neben dem Ton-Knopf, Mausrad, Meldung der Einbettung, gespeicherter Wert
   const slide = (v) => ctx.run(`(() => { const i = document.querySelector('.trailer-ctl input[type=range]'); i.value = '${v}'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -128,10 +130,10 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.trailer-ctl .tr-sound').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))`);
   check('Mausrad nach oben: 45 %', (await waitFor(`window.__vol?.volume === 45`, 6000)) && (await inputVal()) === 45, JSON.stringify(await ctx.run('window.__vol')));
   await slide(0);
-  check('Regler ganz links: stumm (Knopf bietet "Ton an", Einbettung meldet stumm)', (await waitFor(`window.__vol?.muted === true`, 6000)) && (await muteTitle()) === 'Ton an' && (await inputVal()) === 0, JSON.stringify(await ctx.run('window.__vol')));
+  check('Regler ganz links: stumm (Knopf bietet "Ton einschalten", Einbettung meldet stumm)', (await waitFor(`window.__vol?.muted === true`, 6000)) && (await muteTitle()) === 'Ton einschalten' && (await inputVal()) === 0, JSON.stringify(await ctx.run('window.__vol')));
   check('Stumm geschaltet ueber den Regler: der gespeicherte Wert bleibt (45), wird nicht 0', ctx.config.settings.trailer.volume === 45, String(ctx.config.settings.trailer.volume));
   await ctx.run(`document.querySelector('.trailer-ctl button').click()`);
-  check('Knopf "Ton an": wieder 45 % und Ton an', (await waitFor(`window.__vol?.muted === false && window.__vol?.volume === 45`, 6000)) && (await inputVal()) === 45, JSON.stringify(await ctx.run('window.__vol')));
+  check('Knopf "Ton einschalten": wieder 45 % und Ton an', (await waitFor(`window.__vol?.muted === false && window.__vol?.volume === 45`, 6000)) && (await inputVal()) === 45, JSON.stringify(await ctx.run('window.__vol')));
   check('Reglergruppe ueberlappt nichts in der Aktionsleiste', await ctx.run(`(() => { const r = [...document.querySelectorAll('.detail-actions > *')].map((e) => e.getBoundingClientRect()); const c = document.querySelector('.trailer-ctl').getBoundingClientRect(); const head = document.querySelector('.toolpill').getBoundingClientRect(); return r.every((x, i, a) => i === a.length - 1 || x.right <= a[a.length - 1].left + 1 || x.top >= 0) && c.right < innerWidth - 16 && c.top > head.bottom; })()`));
 
   // ---------- 2. Ausblenden und Wegnavigieren ----------
@@ -159,7 +161,7 @@ module.exports = async (ctx) => {
   await configure({ autoplay: true, muted: false, delaySec: 0 });
   await open(movie);
   check('Mit Ton: mute=0', await waitFor(`/mute=0/.test(document.querySelector('.trailer iframe')?.getAttribute('src') ?? '')`, 6000), await frameSrc());
-  check('Ton-Knopf zeigt den Zustand "Ton aus" (Ton ist an)', (await muteTitle()) === 'Ton aus', await muteTitle());
+  check('Ton-Knopf bietet "Stumm schalten" (Ton ist an)', (await muteTitle()) === 'Stumm schalten', await muteTitle());
 
   // ---------- 4b. Hoechststufe: Full HD und 720p begrenzen auch die Einbettung ----------
   for (const [quality, w, h, best, forbidden] of [
@@ -247,8 +249,8 @@ module.exports = async (ctx) => {
   const tpos = await ctx.run(`(() => { const t = document.querySelector('${T}').getBoundingClientRect(); const i = document.querySelector('.tr-info').getBoundingClientRect(); const h = document.querySelector('.detail-head').getBoundingClientRect(); const c = (h.left + h.right) / 2; return { dx: Math.round((t.left + t.right) / 2 - c), dxi: Math.round((i.left + i.right) / 2 - c), gap: Math.round(i.top - t.bottom), bottom: Math.round(i.bottom), floor: Math.round(Math.min(document.querySelector('.detail-info').getBoundingClientRect().bottom, innerHeight - 24)), text: Math.round(document.querySelector('.detail-overview > :not([hidden])').getBoundingClientRect().top) }; })()`);
   check('Fokus: Titel/Logo und Angaben bleiben mittig (+-3 px), die Angaben enden an der Unterkante des Kopfes, wo die Knoepfe standen (+-2 px), ueber der Handlung, das Logo 12 px darueber', Math.abs(tpos.dx) <= 3 && Math.abs(tpos.dxi) <= 3 && Math.abs(tpos.bottom - tpos.floor) <= 2 && tpos.text > tpos.bottom && Math.abs(tpos.gap - 12) <= 3, JSON.stringify(tpos));
   check('Fokus: der ausgeblendete Kopf faengt keine Klicks ab', await ctx.run(`getComputedStyle(document.querySelector('.detail-head')).pointerEvents === 'none'`));
-  check('Fokus: die Abdunklung links ist weg (freier Blick auf den Trailer)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '0'`, 3000));
-  check('Fokus: auch die Seitenfarbe links ist weg, nur der Uebergang unten in die Seite bleibt, wie er ist (ab 64 % der Hoehe: darauf stehen Angaben und Handlung)', (await fog('--sh-l')) === '0%' && (await fog('--sh-t')) === '0%' && (await fog('--sh-p')) === '64%' && (await fog('--sh-e')) === '100%', `${await fog('--sh-l')} ${await fog('--sh-p')}`);
+  check('Fokus: der Schatten hinter dem Kopf ist weg (freier Blick auf den Trailer)', await waitFor(`getComputedStyle(document.querySelector('.detail-bd'), '::after').opacity === '0'`, 3000));
+  check('Fokus: nur der Uebergang unten in die Seite bleibt, wie er ist (ab 64 % der Hoehe: darauf stehen Angaben und Handlung)', (await fog('--sh-t')) === '0%' && (await fog('--sh-m')) === '0%' && (await fog('--sh-p')) === '64%' && (await fog('--sh-e')) === '100%', `${await fog('--sh-m')} ${await fog('--sh-p')}`);
   await ctx.capture(path.join(out, 'T-04-trailer-focus.png'));
   await mouse(300, 300); // erste Position: zaehlt nur als Bezugspunkt
   await mouse(302, 301); // Zittern unter 8 Pixeln: keine Bedienung

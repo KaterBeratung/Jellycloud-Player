@@ -1,11 +1,13 @@
 import { h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { attachTilt, lazyImage, toast } from '../ui.js';
-import { liveViews, navigate } from '../router.js';
+import { liveViews } from '../router.js';
 import { tmdbImage } from '../api.js';
 import { posterTags } from '../tags.js';
 import { openSeerrTitle } from '../seerr-open.js';
 import { seerrUser } from '../connection.js';
+import { sayExpired, seerrExpired } from '../seerr-status.js';
+import { seerrMessage } from '../trouble.js';
 import { chooseSeasons } from './season-chooser.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte bei Seerr (src/shared/seerr-state.js)
@@ -47,10 +49,10 @@ const titleKey = (x) => `${x.mediaType}-${x.id}`;
  */
 export function showStatuses(titles) {
   const now = new Map(titles.map((x) => [titleKey(x), x.status]));
-  for (const { r, paint } of liveCards()) {
-    const status = now.get(titleKey(r));
-    if (status === undefined || status === r.status) continue;
-    r.status = status;
+  // Erst alle betroffenen Karten bestimmen, dann aendern: zwei Reihen der Startseite ("Entdecken" und "Beliebte Filme") teilen sich dasselbe r
+  const due = liveCards().filter(({ r }) => (now.get(titleKey(r)) ?? r.status) !== r.status);
+  for (const { r, paint } of due) {
+    r.status = now.get(titleKey(r));
     paint();
   }
 }
@@ -96,10 +98,10 @@ async function requestTitle(r) {
     if (e.status === 409) {
       show(SeerrState.SEERR_MEDIA.PENDING);
       toast(t('seerr.alreadyRequested'), { symbol: 'info' });
-    } else if (e.code === 'SEERR_AUTH') {
-      toast(t('seerr.signedOut'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });
+    } else if (await seerrExpired(e)) {
+      sayExpired();
     } else {
-      toast(e.status === 403 ? t('seerr.page.denied') : t('seerr.error', { msg: e.message }), { type: 'error' });
+      toast(e.status === 403 ? t('seerr.page.denied') : seerrMessage(e), { type: 'error' });
     }
   }
 }

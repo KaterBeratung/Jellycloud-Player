@@ -1,5 +1,6 @@
 package dev.jellycloud.player
 
+import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.AccountStore
@@ -20,8 +22,11 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.robolectric.Shadows.shadowOf
 
 /** Ersatz fuer den Android Keystore (in Robolectric nicht vorhanden): AES-GCM mit festem Schluessel. */
 class TestSealer : Sealer {
@@ -54,6 +59,24 @@ fun ComposeTestRule.waitForText(text: String, ms: Long = 20_000) {
     }
 }
 
+/**
+ * Fuehrt `work` wie die App auf dem Hauptfaden aus und wartet auf das Ergebnis. Der Hauptfaden ist im Test der Testfaden: `runBlocking` hielte ihn an, und
+ * was dort erst weitergehen muss (etwa ein laufendes Speichern der Profile, auf das `work` wartet), kaeme nie dran. Hier laeuft seine Schleife weiter.
+ */
+internal fun <T> onMain(work: suspend () -> T): T {
+    val task = CoroutineScope(Dispatchers.Main.immediate).async { work() }
+    val until = System.nanoTime() + 30_000_000_000
+    while (!task.isCompleted && System.nanoTime() < until) {
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(10)
+    }
+    assertTrue("Die Arbeit auf dem Hauptfaden kommt zum Ende", task.isCompleted)
+    return runBlocking { task.await() }
+}
+
+/** Prueft die Verbindung zu Seerr wie die App. */
+internal fun checkSeerr(model: AppModel, quiet: Boolean = false) = onMain { model.seerr.check(quiet) }
+
 /** Das App-Modell der Tests: Profile in einer eigenen Datei mit `TestSealer`, Einstellungen wie nach der Installation, kurze Abfragen bei Quick Connect. */
 fun useTestAccounts(dir: File) {
     AppModel.POLL_MS = 200
@@ -66,6 +89,9 @@ fun useTestAccounts(dir: File) {
     AppModel.legacySource = { null }
     // Keine Suche nach Updates im Netz (UpdateTest gibt einen eigenen Server)
     AppModel.updateApi = null
+    // Die Fabrik der Modelle behaelt im Testprozess die `Application` des ersten Tests: nach einem Test am Fernseher hielte sich das Modell auch auf dem
+    // Handy fuer einen (kein Hinweis auf die benutzte Adresse) und umgekehrt
+    ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
     // Ein Kurzbefehl am App-Symbol gehoert dem Prozess (Robolectric behaelt ihn zwischen Tests): keiner aus einem vorigen Test
     dev.jellycloud.player.app.QuickActionInbox.clear()
     // Auch die Einstellungen gehoeren dem Prozess (DataStore): ohne das erbte ein Test ausgeblendete Reihen und Farben eines vorigen, und ob er

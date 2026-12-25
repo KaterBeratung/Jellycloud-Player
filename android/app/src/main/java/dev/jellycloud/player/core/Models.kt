@@ -88,7 +88,6 @@ data class BaseItem(
     @SerialName("Studios") val studios: List<NamedId>? = null,
     @SerialName("Taglines") val taglines: List<String>? = null,
     @SerialName("MediaSources") val mediaSources: List<MediaSource>? = null,
-    @SerialName("MediaStreams") val mediaStreams: List<MediaStream>? = null,
     @SerialName("CollectionType") val collectionType: String? = null,
     @SerialName("ChildCount") val childCount: Int? = null,
     @SerialName("RecursiveItemCount") val recursiveItemCount: Int? = null,
@@ -146,14 +145,14 @@ data class BaseItem(
         val indexNumber: Int?, val parentIndexNumber: Int?, val seriesName: String?, val childCount: Int?, val imageTags: ImageTags?,
         val backdropImageTags: List<String>?, val seriesPrimaryImageTag: String?, val parentBackdropImageTags: List<String>?,
         val parentLogoImageTag: String?, val parentThumbImageTag: String?, val seriesThumbImageTag: String?,
-        /** Tags der Karten (Aufloesung, HDR, Ton) kommen aus den Medien */
-        val mediaSources: List<MediaSource>?, val mediaStreams: List<MediaStream>?,
+        /** Tag der Karte ("4K", "HD") */
+        val width: Int?, val height: Int?,
     )
 
     val face: Face
         get() = Face(name, productionYear, officialRating, communityRating, runTimeTicks, indexNumber, parentIndexNumber, seriesName, childCount, imageTags,
             backdropImageTags, seriesPrimaryImageTag, parentBackdropImageTags, parentLogoImageTag, parentThumbImageTag, seriesThumbImageTag,
-            mediaSources, mediaStreams)
+            width, height)
 
     /** Derselbe Eintrag mit neuem Nutzerstand (nach dem Player, nach "Gesehen", "Favorit"), ohne neue Anfrage. */
     fun withUserData(data: UserData?): BaseItem = copy(userData = data)
@@ -303,9 +302,6 @@ data class PublicInfo(
 )
 
 @Serializable
-data class EndpointInfo(@SerialName("IsInNetwork") val isInNetwork: Boolean? = null, @SerialName("IsLocal") val isLocal: Boolean? = null)
-
-@Serializable
 data class UserPolicy(
     @SerialName("IsAdministrator") val isAdministrator: Boolean? = null,
     @SerialName("EnableContentDeletion") val enableContentDeletion: Boolean? = null,
@@ -315,6 +311,8 @@ data class UserPolicy(
 data class UserDto(
     @SerialName("Id") val id: String,
     @SerialName("Name") val name: String? = null,
+    /** Kennung des Servers, dieselbe wie `PublicInfo.id`. */
+    @SerialName("ServerId") val serverId: String? = null,
     @SerialName("PrimaryImageTag") val primaryImageTag: String? = null,
     @SerialName("Policy") val policy: UserPolicy? = null,
     @SerialName("Configuration") val configuration: UserConfiguration? = null,

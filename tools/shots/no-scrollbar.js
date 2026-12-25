@@ -1,5 +1,6 @@
 // Kein Scrollbalken in der Oberflaeche (Windows-Programm): weder am Fensterrand noch in Menues, Dialogen und Listen, und es bleibt kein Streifen reserviert (der Inhalt nutzt die volle Breite).
 // Gescrollt wird trotzdem: Mausrad und Tastatur (Bild runter) auf Startseite, Film, Einstellungen und Bibliothek. Aufnahme der Startseite nach dem Scrollen in SHOT_DIR.
+// Listen, die in sich rollen, laufen an ihren Kanten weich aus, solange es dort weitergeht: das sagt ohne Balken, dass noch etwas kommt.
 const path = require('node:path');
 const fs = require('node:fs');
 const root = path.join(__dirname, '..', '..');
@@ -100,6 +101,25 @@ module.exports = async (ctx) => {
   }
   const menuInfo = await ctx.run(`(() => { const m = document.querySelector('.menu.open'); if (!m) return null; const cs = getComputedStyle(m); return { sbw: cs.scrollbarWidth, gutter: m.offsetWidth - m.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth), items: m.querySelectorAll('.menu-item').length }; })()`);
   check('Geoeffnetes Auswahlmenue (Sortierung): es ist offen und hat keinen Balken', !!menuInfo && menuInfo.items >= 2 && menuInfo.sbw === 'none' && Math.abs(menuInfo.gutter) < 1, JSON.stringify(menuInfo)); // < 1 px: bei 125 % Skalierung faellt der Rand auf 0,8 px, ein Balken waere mindestens 8 px breit
+
+  // Weiche Kanten: oben und unten je 28 px, wo es weitergeht. Passt nach dem Rollen wieder alles hinein (Eintrag entfernt, Fenster groesser), steht jede Kante ganz
+  const edges = await ctx.run(`(async () => {
+    const box = Object.assign(document.body.appendChild(document.createElement('div')), { className: 'mdl-results' });
+    box.style.cssText = 'position: fixed; left: 0; top: 0; width: 200px; height: 200px; overflow-y: auto';
+    const inner = box.appendChild(document.createElement('div'));
+    inner.style.flex = 'none'; // die Liste ist eine Spalte: ohne das schrumpfte der leere Inhalt auf ihre Hoehe
+    const look = async (height, top) => {
+      inner.style.height = height + 'px';
+      box.scrollTop = top;
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      const s = getComputedStyle(box);
+      return [s.getPropertyValue('--edge-top'), s.getPropertyValue('--edge-bottom')].map((v) => Math.round(parseFloat(v)));
+    };
+    const seen = [await look(1000, 0), await look(1000, 400), await look(1000, 800), await look(100, 0)];
+    box.remove();
+    return seen;
+  })()`);
+  check('Eine rollende Liste laeuft weich aus, wo es weitergeht (Anfang, Mitte, Ende), und steht wieder ganz, sobald alles hineinpasst', JSON.stringify(edges) === '[[0,28],[28,28],[28,0],[0,0]]', JSON.stringify(edges));
 
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);
   server.close();

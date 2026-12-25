@@ -3,6 +3,7 @@ package dev.jellycloud.player.ui.shell
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.BackEventCompat
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,9 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import dev.jellycloud.player.design.ignoresFocus
+import dev.jellycloud.player.design.ignoresTouch
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
@@ -55,21 +58,32 @@ private const val BELOW_SHIFT = 0.25f
 @Composable
 fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (Entry) -> Unit) {
     val holder = rememberSaveableStateHolder()
+    // Was von einer Seite gesichert ist, geht mit ihr (sonst wuechse es mit jeder geoeffneten Seite)
+    DisposableEffect(nav, holder) {
+        nav.onGone = holder::removeState
+        onDispose { nav.onGone = null }
+    }
     val stack = nav.stack()
     val top = stack.last()
     val below = stack.getOrNull(stack.size - 2)
     val reduced = LocalMotionReduced.current
     val scope = rememberCoroutineScope()
 
-    // Oeffnen: Fortschritt der obersten Seite (0 = draussen rechts, 1 = steht)
-    val enter = remember(top.key) { Animatable(if (reduced || stack.size == 1) 1f else 0f) }
-    LaunchedEffect(top.key) { if (enter.value < 1f) enter.animateTo(1f, tween(PUSH_MS, easing = Motion.Ease)) }
+    // Oeffnen: Fortschritt der obersten Seite (0 = draussen rechts, 1 = steht). Nur die eben geoeffnete faehrt herein: bis 1.2.127 tat es auch eine laengst
+    // offene Unterseite nach einem Wechsel des Reiters, dem Drehen und der Zurueck-Geste, und so lange nahm sie nichts an
+    val enter = remember(top.key) { Animatable(if (reduced || nav.entering != top.key) 1f else 0f) }
+    LaunchedEffect(top.key) {
+        nav.entering = null
+        if (enter.value < 1f) enter.animateTo(1f, tween(PUSH_MS, easing = Motion.Ease))
+    }
 
     // Zurueck-Geste: Fortschritt der Vorschau (0 bis 1) und Rand, von dem sie kommt
     var gesture by remember { mutableFloatStateOf(0f) }
     var fromLeft by remember { mutableStateOf(true) }
     val gestureBack = remember { Animatable(0f) }
-    PredictiveBackHandler(enabled = stack.size > 1 && nav.leaving == null) { events ->
+    // Auch waehrend eine Seite noch geht: ein zweites Zurueck schliesst die naechste bzw. tut auf der ersten nichts. Bis 1.2.126 ging es dann an der App
+    // vorbei ans System, und schnelles doppeltes Zurueck verliess die App
+    PredictiveBackHandler(enabled = stack.size > 1 || nav.leaving != null) { events ->
         try {
             events.collect { e ->
                 fromLeft = e.swipeEdge == BackEventCompat.EDGE_LEFT
@@ -86,13 +100,22 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
         }
     }
 
-    // Schliessen: die gehende Seite (von der Stelle, an der die Geste losliess)
+    // Schliessen: die gehende Seite, von der Stelle, an der die Geste losliess (`start`). Fuhr sie noch herein, von dort, wo sie gerade steht (`from`), und
+    // eine Vorschau der Geste gab es dann nicht (bis 1.2.127 sprang sie dafuer erst an ihren Platz)
     val leaving = nav.leaving?.takeIf { nav.leavingTab == nav.tab }
-    val exit = remember(leaving?.key) { Animatable(0f) }
+    val shown = remember { ShownTop() }
+    val from = remember(leaving?.key) { if (leaving != null && leaving.key == shown.key) 1f - (shown.enter?.value ?: 1f) else 0f }
+    val start = if (from > 0f) 0f else nav.leavingByGesture
+    val exit = remember(leaving?.key) { Animatable(from) }
     LaunchedEffect(leaving?.key) {
         val l = leaving ?: return@LaunchedEffect
-        if (!reduced) exit.animateTo(1f, tween((PUSH_MS * (1f - nav.leavingByGesture * 0.5f)).toInt(), easing = Motion.Ease))
+        val way = (1f - start * 0.5f) * (1f - from)
+        if (!reduced) exit.animateTo(1f, tween((PUSH_MS * way).toInt(), easing = Motion.Ease))
         nav.finishLeaving(l)
+    }
+    SideEffect {
+        shown.key = top.key
+        shown.enter = enter
     }
 
     // Fernseher (Fernbedienung): nach dem Oeffnen oder Schliessen einer Seite geht der Fokus in die neue oberste Seite; zurueck auf einer Seite liegt er
@@ -147,7 +170,6 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
             }
         }
         if (leaving != null) {
-            val start = nav.leavingByGesture
             Layer(holder, leaving, content = content, interactive = false, dim = 0f, rounded = start > 0f) {
                 if (start > 0f) {
                     previewTransform(start * (1f - exit.value), fromLeft, width)
@@ -156,6 +178,12 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
             }
         }
     }
+}
+
+/** Die oberste Seite des letzten Bildes und wie weit sie hereingefahren war. */
+private class ShownTop {
+    var key: Long? = null
+    var enter: Animatable<Float, AnimationVector1D>? = null
 }
 
 /**
@@ -185,6 +213,10 @@ private fun androidx.compose.ui.graphics.GraphicsLayerScope.previewTransform(p: 
     clip = p > 0f
 }
 
+/**
+ * Eine Seite des Stapels. `focus`: der Fokus der obersten. Die darunter und die gehende werden fuer ihre Bewegung neu aufgebaut und nehmen keinen an: bis
+ * 1.2.127 verlangte ihn dabei etwa das Feld von Quick Connect noch einmal, und mit der gehenden Seite fiel er in die obere Leiste.
+ */
 @Composable
 private fun Layer(
     holder: SaveableStateHolder,
@@ -192,7 +224,7 @@ private fun Layer(
     interactive: Boolean,
     dim: Float,
     rounded: Boolean = false,
-    focus: Modifier = Modifier,
+    focus: Modifier = Modifier.ignoresFocus(),
     content: @Composable (Entry) -> Unit,
     transform: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit,
 ) {
@@ -204,9 +236,7 @@ private fun Layer(
                 .graphicsLayer(transform)
                 .then(if (rounded) Modifier.clip(RoundedCornerShape(28.dp)) else Modifier)
                 .background(theme.bg)
-                .then(if (interactive) Modifier else Modifier.pointerInput(Unit) {
-                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-                })
+                .then(if (interactive) Modifier else Modifier.ignoresTouch())
                 .drawWithContent {
                     drawContent()
                     if (dim > 0f) drawRect(Color.Black.copy(alpha = dim))

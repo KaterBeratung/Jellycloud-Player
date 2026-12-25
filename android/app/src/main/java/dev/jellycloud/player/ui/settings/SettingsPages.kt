@@ -5,20 +5,13 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.os.Build
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,21 +21,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import dev.jellycloud.player.BuildConfig
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.AppUpdater
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.Accent
@@ -52,21 +45,20 @@ import dev.jellycloud.player.core.ConnectionLog
 import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeerrState
-import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.JcTheme
-import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
-import dev.jellycloud.player.design.TextButton
 import dev.jellycloud.player.design.ThemeName
+import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.ui.shell.Avatar
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.SignOutDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 // Die Seiten der Einstellungen (Vorlage: SettingsView+Account/+Playback/+Appearance.swift, AdminView.swift der Apple-App). Was der Player oder der
 // Planer dieser App (noch) nicht auswertet, steht hier nicht: kein Schalter ohne Wirkung (Sprungweite, Standardgeschwindigkeit, verlustfreier Ton,
@@ -84,17 +76,16 @@ fun AccountSettingsPage() {
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
     val client by model.client.collectAsState()
-    var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     SettingsScaffold(stringResource(R.string.account), SettingsCategory.ACCOUNT.aside(accountLine())) {
         SectionTitle(stringResource(R.string.profiles))
         SettingsGroup(stringResource(R.string.profiles_limit)) {
             saved.forEachIndexed { i, a ->
                 if (i > 0) RowDivider()
-                // Server und Adresse (Apple 115.9: beim aktiven Profil die, ueber die die App gerade verbunden ist), eine lange kuerzt in der Mitte
+                // Eine lange Adresse kuerzt in der Mitte
                 val on = a.id == active?.id
-                val address = if (on) ServerAddresses.shown(client?.baseUrl, a.url, a.alternateUrl) else a.url
-                SettingsRow(a.displayName, subtitle = "${a.serverName} · $address" + (if (on) " · " + stringResource(R.string.active) else ""),
-                    leading = { Avatar(a, 34.dp) }, subtitleMiddle = true) {
+                SettingsRow(a.displayName, subtitle = a.place(client?.baseUrl.takeIf { on }) + (if (on) " · " + stringResource(R.string.active) else ""),
+                    leading = { Avatar(a, 34.dp) }, subtitleMiddle = true, modifier = Modifier.focusMemorySlot("profile-$i")) {
                     nav.push(Page.ProfileEdit(a.id))
                 }
             }
@@ -102,19 +93,14 @@ fun AccountSettingsPage() {
             SettingsRow(stringResource(R.string.profile_add), icon = JcIcons.Plus) { model.beginAddAccount() }
         }
         SettingsGroup {
-            SettingsRow("Quick Connect", subtitle = stringResource(R.string.qc_other_device), icon = JcIcons.QuickConnect) { nav.push(Page.QuickConnectAuthorize) }
+            SettingsRow("Quick Connect", subtitle = stringResource(R.string.qc_other_device), icon = JcIcons.QuickConnect,
+                modifier = Modifier.focusMemorySlot("quickConnect")) { nav.push(Page.QuickConnectAuthorize) }
         }
         SettingsGroup {
             SettingsRow(stringResource(R.string.sign_out), icon = JcIcons.Logout, danger = true) { confirmSignOut = true }
         }
     }
-    if (confirmSignOut) AlertDialog(
-        onDismissRequest = { confirmSignOut = false },
-        title = { Text(stringResource(R.string.sign_out_q)) },
-        text = { Text(stringResource(R.string.sign_out_message, active?.displayName.orEmpty())) },
-        confirmButton = { TextButton(stringResource(R.string.sign_out), { confirmSignOut = false; model.signOut() }, color = JcTheme.Danger) },
-        dismissButton = { TextButton(stringResource(R.string.cancel), { confirmSignOut = false }) },
-    )
+    if (confirmSignOut) SignOutDialog { confirmSignOut = false }
 }
 
 // ---------- Player ----------
@@ -205,17 +191,8 @@ fun AppearanceSettingsPage() {
                 Text(stringResource(R.string.accent_color), style = MaterialTheme.typography.bodyLarge, color = theme.text)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Accent.SWATCHES.forEach { s ->
-                        val selected = prefs.accentHex.equals(s.hex, ignoreCase = true)
-                        val color = Color(android.graphics.Color.parseColor(s.hex))
-                        Box(
-                            Modifier.size(40.dp).background(color, CircleShape)
-                                .then(if (selected) Modifier.border(2.dp, theme.text, CircleShape).padding(3.dp) else Modifier)
-                                .clickable(role = Role.RadioButton) { model.save { it.copy(accentHex = s.hex) } }
-                                .semantics { contentDescription = s.name; this.selected = selected },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val light = android.graphics.Color.luminance(android.graphics.Color.parseColor(s.hex)) > 0.42f
-                            if (selected) Icon(JcIcons.Check, null, tint = if (light) Color(0xff12131a) else Color.White, modifier = Modifier.size(18.dp))
+                        Swatch(listOf(Color(android.graphics.Color.parseColor(s.hex))), s.name, prefs.accentHex.equals(s.hex, ignoreCase = true)) {
+                            model.save { it.copy(accentHex = s.hex) }
                         }
                     }
                 }
@@ -262,39 +239,40 @@ fun InfoSettingsPage() = InfoSettingsContent()
 @Composable
 private fun UpdateSection() {
     val model = LocalAppModel.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by model.updater.state.collectAsState()
     val prefs by model.prefs.collectAsState()
-    val check: () -> Unit = { scope.launch { model.updater.check() } }
+    val check = model::checkForUpdate
+    val line = when (val s = state) {
+        // Darf die App noch keine Apps installieren, fuehrt Android selbst zu der Erlaubnis und dann zur Installation
+        is AppUpdater.State.Available -> UpdateLine(stringResource(R.string.update_install, s.release.version), stringResource(R.string.update_install_detail),
+            JcIcons.Download) { model.installUpdate(s.release) }
+        is AppUpdater.State.Downloading -> UpdateLine("Version ${s.release.version}", stringResource(R.string.update_loading, (s.share * 100).toInt()), JcIcons.Download)
+        is AppUpdater.State.Installing -> UpdateLine("Version ${s.release.version}", stringResource(R.string.update_installing), JcIcons.Download)
+        is AppUpdater.State.Failed -> UpdateLine(stringResource(R.string.update_retry), s.message, JcIcons.Refresh, check)
+        AppUpdater.State.Checking -> UpdateLine(stringResource(R.string.check_updates), stringResource(R.string.update_searching), JcIcons.Refresh)
+        AppUpdater.State.UpToDate -> UpdateLine(stringResource(R.string.check_updates), stringResource(R.string.update_current), JcIcons.Refresh, check)
+        AppUpdater.State.Idle -> UpdateLine(stringResource(R.string.check_updates), null, JcIcons.Refresh, check)
+    }
     SettingsGroup(stringResource(R.string.update_note)) {
-        when (val s = state) {
-            is dev.jellycloud.player.app.AppUpdater.State.Available -> SettingsRow(stringResource(R.string.update_install, s.release.version),
-                subtitle = stringResource(R.string.update_install_detail), icon = JcIcons.Download, onClick = {
-                    scope.launch {
-                        // Darf die App noch keine Apps installieren, fuehrt Android selbst zu der Erlaubnis und dann zur Installation
-                        val file = model.updater.download(s.release) ?: return@launch
-                        model.updater.install(s.release, file)
-                    }
-                })
-            is dev.jellycloud.player.app.AppUpdater.State.Downloading -> InfoRow("Version ${s.release.version}", stringResource(R.string.update_loading, (s.share * 100).toInt()))
-            is dev.jellycloud.player.app.AppUpdater.State.Installing -> InfoRow("Version ${s.release.version}", stringResource(R.string.update_installing))
-            is dev.jellycloud.player.app.AppUpdater.State.Failed -> SettingsRow(stringResource(R.string.update_retry), subtitle = s.message, icon = JcIcons.Refresh,
-                onClick = check)
-            dev.jellycloud.player.app.AppUpdater.State.Checking -> InfoRow(stringResource(R.string.check_updates), stringResource(R.string.update_searching))
-            dev.jellycloud.player.app.AppUpdater.State.UpToDate -> SettingsRow(stringResource(R.string.check_updates), subtitle = stringResource(R.string.update_current),
-                icon = JcIcons.Refresh, onClick = check)
-            dev.jellycloud.player.app.AppUpdater.State.Idle -> SettingsRow(stringResource(R.string.check_updates), icon = JcIcons.Refresh, onClick = check)
-        }
+        // Immer dieselbe Zeile, auch waehrend sie arbeitet (ein Druck tut dann nichts): der Fokus des Fernsehers bleibt auf ihr, der naechste Druck
+        // installiert. Bis 1.2.127 hatte jeder Stand seine eigene, mit der alten verschwand der Fokus aus der Seite
+        SettingsRow(line.title, subtitle = line.subtitle, icon = line.icon, modifier = Modifier.semantics { if (line.action == null) disabled() }) { line.action?.invoke() }
         PlainDivider()
         ToggleRow(stringResource(R.string.auto_check), prefs.autoUpdateCheck, { on -> scope.launch { model.settings.update { it.copy(autoUpdateCheck = on) } } },
             detail = stringResource(R.string.auto_check_detail))
     }
 }
 
+/** Die Zeile der Updates zu einem Stand; ohne `action` arbeitet die App gerade. */
+private class UpdateLine(val title: String, val subtitle: String?, val icon: ImageVector, val action: (() -> Unit)? = null)
+
 /** Datenschutzerklaerung von Jellycloud (dieselbe Adresse wie in der Apple-App); auf dem Fernseher in Kurzform gezeigt. */
 private const val PRIVACY_URL = "https://jellycloud.de/datenschutz/"
 private const val PRIVACY_SHOWN = "jellycloud.de/datenschutz"
+
+/** Bis zu so vielen Zeichen geht ein Protokoll als Text, darueber als Datei (die Uebergabe an eine andere App fasst insgesamt rund 1 MB). */
+private const val SHARED_AS_TEXT = 60_000
 
 @Composable
 private fun InfoSettingsContent() {
@@ -311,18 +289,27 @@ private fun InfoSettingsContent() {
         withContext(Dispatchers.IO) {
             imageBytes = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull()
             model.playbackLog.prune(prefs.logRetentionDays)
+            model.playbackLog.flush()
             hasLog = model.playbackLog.file?.exists() == true
             model.connectionLog.prune(prefs.logRetentionDays)
             model.connectionLog.flush()
             hasConnectionLog = model.connectionLog.file?.exists() == true
         }
     }
-    // Teilt ein Protokoll als Text (Mail, Nachricht); bei Verbindungen auch die vorige Datei, damit ein eben begonnenes nicht allein steht
-    fun share(subject: Int, read: () -> String?) {
+    // Teilt ein Protokoll (Mail, Nachricht); bei Verbindungen auch die vorige Datei, damit ein eben begonnenes nicht allein steht. Ein langes geht als
+    // Datei mit: als Text nimmt Android es nicht an, und bis 1.2.127 tat der Knopf dann nichts
+    fun share(subject: Int, file: String, read: () -> String?) {
         scope.launch {
             val text = withContext(Dispatchers.IO) { runCatching(read).getOrNull() }?.takeIf { it.isNotBlank() } ?: return@launch
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, context.getString(subject)).putExtra(Intent.EXTRA_TEXT, text)
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, context.getString(subject))
+            if (text.length <= SHARED_AS_TEXT) send.putExtra(Intent.EXTRA_TEXT, text)
+            else {
+                val uri = withContext(Dispatchers.IO) { runCatching {
+                    val out = File(context.cacheDir, "share").apply { mkdirs() }.resolve(file).apply { writeText(text) }
+                    FileProvider.getUriForFile(context, context.packageName + ".share", out)
+                }.getOrNull() } ?: return@launch
+                send.putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             runCatching { context.startActivity(Intent.createChooser(send, context.getString(subject))) }
         }
     }
@@ -350,13 +337,13 @@ private fun InfoSettingsContent() {
         SectionTitle(stringResource(R.string.logs))
         SettingsGroup(stringResource(R.string.log_note)) {
             SettingsRow(stringResource(R.string.log_share), subtitle = if (hasLog) stringResource(R.string.log_last) else stringResource(R.string.log_none), icon = JcIcons.External,
-                onClick = if (!hasLog) null else ({ share(R.string.log_share_subject) { model.playbackLog.file?.readText() } }))
+                onClick = if (!hasLog) null else ({ share(R.string.log_share_subject, "jellycloud-wiedergabe.txt") { model.playbackLog.flush(); model.playbackLog.file?.readText() } }))
             PlainDivider()
             // Verbindungsprotokoll (Apple 115.9, E4): jede versuchte Adresse mit Grund und jeder Wechsel der Adresse
             SettingsRow(stringResource(R.string.connection_log_share),
                 subtitle = stringResource(if (hasConnectionLog) R.string.connection_log_some else R.string.connection_log_none), icon = JcIcons.External,
                 onClick = if (!hasConnectionLog) null else ({
-                    share(R.string.connection_log_subject) {
+                    share(R.string.connection_log_subject, "jellycloud-verbindungen.txt") {
                         model.connectionLog.flush()
                         val dir = model.connectionLog.file?.parentFile
                         listOfNotNull(dir?.let { java.io.File(it, ConnectionLog.PREVIOUS) }, model.connectionLog.file)
@@ -451,8 +438,8 @@ private fun rights(perms: Long): String {
         t("Anfragen", "Requests", null).takeIf { SeerrState.canRequest(perms, true) || SeerrState.canRequest(perms, false) },
         t("Anfragen verwalten", "Manage requests", null).takeIf { SeerrState.canManageRequests(perms) },
         t("Alle Anfragen sehen", "View all requests", null).takeIf { SeerrState.canViewAllRequests(perms) && !SeerrState.canManageRequests(perms) },
-        t("Probleme melden", "Report issues", null).takeIf { SeerrState.has(perms, p.CREATE_ISSUES) },
-        t("Probleme verwalten", "Manage issues", null).takeIf { SeerrState.has(perms, p.MANAGE_ISSUES) },
+        t("Probleme melden", "Report problems", null).takeIf { SeerrState.has(perms, p.CREATE_ISSUES) },
+        t("Probleme verwalten", "Manage problems", null).takeIf { SeerrState.has(perms, p.MANAGE_ISSUES) },
     ).joinToString(", ").ifEmpty { t("Keine", "None", null) }
 }
 
@@ -466,14 +453,15 @@ fun AccountHeader(onClick: () -> Unit) {
     val active by model.account.collectAsState()
     val line = accountLine()
     SettingsRow(active?.displayName ?: stringResource(R.string.account), subtitle = line ?: stringResource(R.string.not_signed_in),
-        leading = { Avatar(active, 34.dp) }, subtitleMiddle = true, aside = SettingsCategory.ACCOUNT.aside(line), onClick = onClick)
+        leading = { Avatar(active, 34.dp) }, subtitleMiddle = true, aside = SettingsCategory.ACCOUNT.aside(line),
+        modifier = Modifier.focusMemorySlot("settings-" + SettingsCategory.ACCOUNT.name), onClick = onClick)
 }
 
-/** Server und Adresse des aktiven Profils; die Adresse, ueber die die App gerade verbunden ist (Apple 115.9), eine lange kuerzt in der Mitte. */
+/** Server und Adresse des aktiven Profils; eine lange kuerzt in der Mitte. */
 @Composable
 private fun accountLine(): String? {
     val model = LocalAppModel.current
     val active by model.account.collectAsState()
     val client by model.client.collectAsState()
-    return active?.let { "${it.serverName} · ${ServerAddresses.shown(client?.baseUrl, it.url, it.alternateUrl)}" }
+    return active?.place(client?.baseUrl)
 }

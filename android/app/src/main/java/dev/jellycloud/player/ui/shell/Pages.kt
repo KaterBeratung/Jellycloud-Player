@@ -2,7 +2,12 @@ package dev.jellycloud.player.ui.shell
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.res.stringResource
 import dev.jellycloud.player.R
 import androidx.compose.runtime.mutableStateListOf
@@ -16,12 +21,14 @@ import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Glow
 import dev.jellycloud.player.design.JcIcons
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -107,52 +114,55 @@ fun Page.glowScope(): Glow.Scope? = when (this) {
     is Page.SettingsGlowArea -> Glow.Scope.of(scope) ?: Glow.Scope.SETTINGS
 }
 
-/**
- * Was die Flaeche unter der Statusleiste ueber einer Seite zeigt (`TopVeil`, Handy und Tablet). Der Fernseher hat keine: dort laeuft der Inhalt unter
- * dem Glas der oberen Leiste bis an den Rand (wie Apple TV).
- */
-enum class Veil {
-    /** Seitenfarbe mit dem oberen Ambient Glow der Seite, deckungsgleich mit ihm (Standard). */
-    GLOW,
-    /** Nur die Seitenfarbe: die Startseite, solange ihr Banner darunter liegt (Schein des Banners und Ambient Glow liegen nie uebereinander). */
-    PLAIN,
-}
-
 /** Eine Seite im Stapel samt ihrem Speicher: was sie laedt, bleibt hier, bis sie den Stapel verlaesst. */
 class Entry(val page: Page, val key: Long) {
     internal val store = HashMap<String, Any?>()
     /** Welche Karte der Seite zuletzt den Fokus hatte (Fernbedienung), fuer die Rueckkehr auf die Seite. */
     val focus = dev.jellycloud.player.design.FocusMemory()
-    /** Flaeche unter der oberen Leiste, solange die Seite vorne liegt; die Seite setzt sie, wenn sie etwas anderes braucht als den Glow. */
-    var veil by mutableStateOf(Veil.GLOW)
     /** Arbeit der Seite (Laden), endet, wenn die Seite den Stapel verlaesst. */
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val kept = HashMap<String, Pair<Any?, Job>>()
-    /** Arbeit, die laeuft, solange die Seite im Stapel liegt (`CollectInStack`): eine je `name`, ein anderer `key` ersetzt sie. */
-    internal fun keep(name: String, key: Any?, work: suspend CoroutineScope.() -> Unit) {
-        val old = kept[name]
-        if (old != null && old.first == key && old.second.isActive) return
+    private val works = HashMap<String, Pair<Any?, Job>>()
+    /**
+     * Arbeit, die zur Seite gehoert statt zu ihrem Bild (`CollectInStack`, `loadInStack`): eine je `name`. Mit demselben `key` bleibt sie stehen, auch die
+     * fertige; ein anderer `key` oder `again` bricht sie ab und beginnt neu.
+     */
+    internal fun work(name: String, key: Any?, again: Boolean = false, block: suspend CoroutineScope.() -> Unit): Job {
+        val old = works[name]
+        if (!again && old != null && old.first == key && !old.second.isCancelled) return old.second
         old?.second?.cancel()
-        kept[name] = key to scope.launch(block = work)
+        return scope.launch(block = block).also { works[name] = key to it }
     }
     internal fun dispose() {
         scope.cancel()
-        kept.clear()
+        works.clear()
         store.values.forEach { (it as? AutoCloseable)?.close() }
         store.clear()
     }
 }
 
-/** Die Stapel aller Reiter und der gewaehlte Reiter. */
-class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = MainTab.HOME) {
-    private var next = 1L
-    var tab by mutableStateOf(tab)
+/** Die Stapel, wie sie ein Beenden der App durch das System ueberstehen. Jede Seite mit ihrer Nummer: unter ihr liegt, was `StackHost` von ihr sichert. */
+@Serializable
+data class SavedNav(val tab: MainTab, val stacks: Map<MainTab, List<Kept>>) {
+    @Serializable data class Kept(val page: Page, val key: Long)
+}
+
+/** Die Stapel aller Reiter und der gewaehlte Reiter. `first`: die erste freie Nummer einer Seite (keine kommt in einer Sitzung zweimal vor). */
+class Navigator(saved: SavedNav? = null, first: Long = 1L) {
+    private var next = maxOf(first, (saved?.stacks?.values?.flatten()?.maxOfOrNull { it.key } ?: 0L) + 1)
+    var tab by mutableStateOf(saved?.tab ?: MainTab.HOME)
         private set
     val stacks: Map<MainTab, SnapshotStateList<Entry>> = MainTab.entries.associateWith { t ->
         mutableStateListOf<Entry>().apply {
-            val pages = initial[t].orEmpty().ifEmpty { listOf(Page.Root(t)) }
-            pages.forEach { add(Entry(it, next++)) }
+            saved?.stacks?.get(t)?.forEach { add(Entry(it.page, it.key)) }
+            if (isEmpty()) add(Entry(Page.Root(t), next++))
         }
+    }
+    /** Erfaehrt die Nummer jeder Seite, die den Stapel verlassen hat (`StackHost` wirft weg, was er von ihr gesichert hat). */
+    internal var onGone: ((Long) -> Unit)? = null
+
+    private fun drop(entry: Entry) {
+        entry.dispose()
+        onGone?.invoke(entry.key)
     }
     /** Zaehlt jeden Tipp auf den schon gewaehlten Reiter (Suche: Feld fokussieren, sonst nach oben). */
     var reselect by mutableStateOf(0)
@@ -180,10 +190,17 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
     var moves by mutableStateOf(0)
         private set
 
+    /**
+     * Nummer der eben geoeffneten Seite: nur sie faehrt herein. `StackHost` nimmt sie ab, sobald die Bewegung beginnt; jede andere oberste Seite (anderer
+     * Reiter, Drehen, Zurueck) steht schon.
+     */
+    internal var entering: Long? = null
+
     /** Eine Seite oeffnen. Liegt dieselbe Seite schon obenauf (doppeltes Tippen), passiert nichts. */
     fun push(page: Page) {
         val s = stack()
         if (s.last().page == page) return
+        entering = next
         s.add(Entry(page, next++))
         moves++
     }
@@ -200,7 +217,7 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
     fun pop(gestureProgress: Float = 0f): Boolean {
         val s = stack()
         if (s.size <= 1) return false
-        leaving?.dispose()
+        leaving?.let(::drop)
         leaving = s.removeAt(s.lastIndex)
         leavingTab = tab
         leavingByGesture = gestureProgress
@@ -211,14 +228,14 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
     /** Die Bewegung der gehenden Seite ist zu Ende: ihr Speicher wird frei. */
     fun finishLeaving(entry: Entry) {
         if (leaving === entry) {
-            entry.dispose()
+            drop(entry)
             leaving = null
         }
     }
 
     private fun popTo(size: Int) {
         val s = stack()
-        while (s.size > size + 1) s.removeAt(s.size - 2).dispose()
+        while (s.size > size + 1) drop(s.removeAt(s.size - 2))
         if (s.size > size) pop()
     }
 
@@ -232,7 +249,7 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
             return
         }
         val s = stack(t)
-        while (s.size > 1) s.removeAt(s.lastIndex).dispose()
+        while (s.size > 1) drop(s.removeAt(s.lastIndex))
         select(t)
     }
 
@@ -246,19 +263,34 @@ class Navigator(initial: Map<MainTab, List<Page>> = emptyMap(), tab: MainTab = M
 
     fun requestSearchField() { searchRequest++ }
 
-    /** Neues Profil: alle Stapel zurueck auf ihre erste Seite, deren Speicher geleert. */
-    fun resetAll() {
-        leaving?.dispose()
+    /** Alle Seiten enden (anderes Profil, Ende der App): ihre Arbeit bricht ab, ihr Speicher wird frei. Ergebnis: die naechste freie Nummer. */
+    internal fun close(): Long {
+        leaving?.let(::drop)
         leaving = null
-        for ((t, s) in stacks) {
-            s.forEach { it.dispose() }
-            s.clear()
-            s.add(Entry(Page.Root(t), next++))
-        }
-        tab = MainTab.HOME
+        stacks.values.forEach { it.forEach(::drop) }
+        return next
     }
 
-    fun snapshot(): Map<MainTab, List<Page>> = stacks.mapValues { (_, s) -> s.map { it.page } }
+    fun snapshot() = SavedNav(tab, stacks.mapValues { (_, s) -> s.map { SavedNav.Kept(it.page, it.key) } })
+}
+
+/**
+ * Haelt die Stapel ueber das Bild hinaus: Drehen, eine andere Fenstergroesse und "Profil hinzufuegen" lassen alle Seiten stehen, samt dem, was sie geladen
+ * haben. Bis 1.2.126 begann danach jede Seite neu, und die alten arbeiteten unsichtbar weiter. Ein anderes Profil (`epoch`) beginnt auf den ersten Seiten.
+ */
+class ShellModel : ViewModel() {
+    private var nav: Navigator? = null
+    private var epoch = 0
+
+    /** `saved` gilt nur, wenn das System die App beendet hatte (es gibt noch keine Stapel). */
+    fun navigator(epoch: Int, saved: SavedNav? = null): Navigator {
+        val now = nav
+        if (now != null && epoch == this.epoch) return now
+        this.epoch = epoch
+        return (if (now == null) Navigator(saved) else Navigator(first = now.close())).also { nav = it }
+    }
+
+    override fun onCleared() { nav?.close() }
 }
 
 val LocalNavigator = staticCompositionLocalOf<Navigator> { error("Navigator fehlt") }
@@ -284,7 +316,45 @@ fun <T> retained(key: String, init: () -> T): T {
 @Composable
 fun <T> CollectInStack(name: String, key: Any?, flow: Flow<T>, action: suspend (T) -> Unit) {
     val entry = LocalEntry.current
-    androidx.compose.runtime.LaunchedEffect(entry, key) {
-        if (entry == null) flow.collect { action(it) } else entry.keep(name, key) { flow.collect { action(it) } }
+    LaunchedEffect(entry, key) {
+        if (entry == null) flow.collect { action(it) } else entry.work(name, key) { flow.collect { action(it) } }
     }
+}
+
+/**
+ * Bereich fuer eine Arbeit, die nur fuer die Seite zaehlt (eine andere Staffel laden): sie laeuft weiter, solange die Seite verdeckt ist, ein anderer
+ * Reiter gewaehlt ist oder sich das Geraet dreht, und bricht ab, wenn die Seite zugeht. Was auch dann zu Ende laufen muss (etwas senden oder speichern),
+ * gehoert in `AppModel.viewModelScope`. Keine Bewegungen (dafuer `rememberCoroutineScope`: sie brauchen das Bild).
+ */
+@Composable
+fun rememberPageScope(): CoroutineScope = LocalEntry.current?.scope ?: rememberCoroutineScope()
+
+/**
+ * Der gewaehlte Reiter wurde auf seiner ersten Seite noch einmal angetippt (`Navigator.reselect`): was die Seite dann tut, etwa an ihren Anfang rollen
+ * (wie jede App auf dem iPhone). Nur fuer die Seite vorn.
+ */
+@Composable
+fun OnReselect(action: suspend () -> Unit) {
+    val nav = LocalNavigator.current
+    val entry = LocalEntry.current
+    val current by rememberUpdatedState(action)
+    LaunchedEffect(nav, entry) { snapshotFlow { nav.reselect }.drop(1).collect { if (entry == null || nav.top === entry) current() } }
+}
+
+/**
+ * Laedt den Inhalt einer Seite einmal je `key`, im Bereich der Seite: `load` laeuft weiter, wenn eine andere Seite darueber geht oder ein anderer Reiter
+ * gewaehlt wird, und endet erst mit der Seite. Ein anderer `key` bricht den vorigen Lauf ab. `null`: noch nichts zu laden.
+ * Bis 1.2.126 hing das Laden am Bild der Seite: wer sie waehrenddessen verliess, brach es ab, und weil der Schluessel schon gemerkt war, lud sie bei der
+ * Rueckkehr nie mehr (Wartezeiger ohne Ende).
+ * Ergebnis: laedt noch einmal und wartet auf das Ende ("Erneut versuchen").
+ */
+@Composable
+fun loadInStack(name: String, key: Any?, load: suspend () -> Unit): suspend () -> Unit {
+    val entry = LocalEntry.current
+    val current by rememberUpdatedState(load)
+    LaunchedEffect(entry, name, key) {
+        if (key == null) return@LaunchedEffect
+        if (entry == null) current() else entry.work(name, key) { current() }
+    }
+    return remember(entry, name, key) { suspend { if (entry == null) current() else entry.work(name, key, again = true) { current() }.join() } }
 }

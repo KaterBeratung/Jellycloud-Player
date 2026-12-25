@@ -1,16 +1,20 @@
 // Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App 113.8/113.9/113.11), mit dem Mock-Server auf Port 8958:
+//  - Die interne Adresse geaendert (derselbe Server): das Profil bleibt fuer die Oberflaeche dasselbe, seine Verbindung wird dort neu geprueft
 //  - Profil bearbeiten: Felder als Zeilen der Karte (Name, Interne Adresse, Externe Adresse "Optional"); Fehler der zweiten Adresse (dieselbe Adresse, ein anderer
 //    Server, keine Antwort) markieren das Feld
 //  - Gespeichert: "Verbunden über" beim aktiven Profil; faellt die interne Adresse aus (Wechsel des Netzes), wechselt die App zur externen (127.0.0.1 faellt
 //    am Mock aus, localhost bleibt), die Seiten laden darueber; ist die interne wieder da, geht es still zurueck
+//  - Wechselt das Netz waehrend der Wiedergabe, bleibt die Adresse, bis der Player zu ist
 //  - Entfernt, waehrend sie benutzt wird: zurueck auf die interne
-//  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr
+//  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr;
+//    laeuft dabei die Anmeldung ab, erneuert sie sich dort, wo Seerr gerade antwortet
 //  - "In Seerr oeffnen" (seit 1.2.113) nimmt die Adresse, die gerade antwortet, auch wenn sie bei offener Seite wechselt (kein echter Browser)
+//  - Faellt die interne Adresse aus und gelten die Anmeldungen nicht mehr, sagt es die externe: "Anmeldung abgelaufen" bei Seerr, die Anmeldung am Server
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/second-address.js
 const path = require('node:path');
 const http = require('node:http');
 const { shell } = require('electron');
-const { server } = require('../mock-server');
+const { server, items } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -65,6 +69,7 @@ module.exports = async (ctx) => {
   const type = (sel, value) => ctx.run(`(() => { const f = document.querySelector(${JSON.stringify(sel)}); f.focus(); f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   const click = (sel) => ctx.run(`document.querySelector(${JSON.stringify(sel)})?.click()`);
   const clickText = (sel, re) => ctx.run(`[...document.querySelectorAll(${JSON.stringify(sel)})].find((e) => ${re}.test(e.textContent))?.click()`);
+  const URL_FIELD = '.settings-panel .row-input[inputmode=url]:not([data-field])';
   const ALT_FIELD = '.settings-panel .row-input[data-field=alternate]';
   const SAVE = '.settings-panel .save-row .btn';
   const ERROR = `(document.querySelector('.settings-panel .save-row .form-error')?.textContent ?? '')`;
@@ -76,16 +81,43 @@ module.exports = async (ctx) => {
     await click('.settings-panel a.link-row');
     return waitFor(`/profile=/.test(location.hash) && !!document.querySelector(${JSON.stringify(ALT_FIELD)})`, 4000);
   };
-  const saveAlternate = async (value) => {
-    await type(ALT_FIELD, value);
+  const save = async (field, value) => {
+    await type(field, value);
     await click(SAVE);
     await waitFor(`!document.querySelector(${JSON.stringify(SAVE)}).classList.contains('loading') && (document.querySelector(${JSON.stringify(SAVE)}).textContent === 'Gespeichert' || ${ERROR} !== '')`, 10000);
   };
+  const saveAlternate = (value) => save(ALT_FIELD, value);
 
   // ---------- Anmeldung an der internen Adresse ----------
   await ctx.run(`window.jc.login({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   check('Angemeldet (interne Adresse 127.0.0.1)', await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 12000));
   await ctx.wait(1200);
+
+  // ---------- Interne Adresse geaendert: derselbe Server, dasselbe Profil ----------
+  // Ein altes Profil hat die Kennung seines Servers noch nicht gemerkt: solange die bisherige Adresse nicht antwortet, zeigt die App seine Anmeldung nirgends
+  await openEditor();
+  const firstId = server0().id;
+  server0().serverId = '';
+  await primaryDown(true);
+  await save(URL_FIELD, ALT);
+  check('Andere Adresse, die bisherige antwortet nicht und ihr Server ist nicht gemerkt: nicht gespeichert, der Grund steht da', /bisherige Adresse antwortet gerade nicht/.test(await ctx.run(ERROR)) && server0().url === BASE, await ctx.run(ERROR));
+  await ctx.wait(700); // die Seite blendet ein
+  await ctx.capture(path.join(out, 'SA-00-profil-bisherige-adresse.png'));
+  await primaryDown(false);
+  await save(URL_FIELD, ALT);
+  check('...antwortet sie wieder: gespeichert, das Profil bleibt angemeldet', server0().url === ALT && server0().id !== firstId && (await ctx.run(ERROR)) === '', JSON.stringify({ url: server0().url, err: await ctx.run(ERROR) }));
+  await ctx.run(`location.hash = '#/settings/account'`);
+  const CONNECTION = `[...document.querySelectorAll('.settings-panel .info-row')].find((r) => r.querySelector('.setting-label')?.textContent === 'Verbindung')?.querySelector('.info-value')?.textContent`;
+  check('...unter Konto steht der Stand seiner Verbindung, nicht dauernd "Wird geprüft …"', await waitFor(`${CONNECTION} === 'Verbunden'`, 5000), await ctx.run(CONNECTION));
+  const titlePage = `#/item/${[...items.values()].find((i) => i.Type === 'Movie').Id}`;
+  await ctx.run(`location.hash = ${JSON.stringify(titlePage)}`);
+  await waitFor(`!!document.querySelector('.detail .played-btn')`, 8000);
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))`);
+  check('...und "Alles neu laden" ist kein Profilwechsel: die offene Seite bleibt', (await waitFor(`/Neu geladen/.test(document.querySelector('.notice-cap.in')?.textContent ?? '')`, 10000)) && (await ctx.run('location.hash')) === titlePage, await ctx.run('location.hash'));
+  await openEditor();
+  await save(URL_FIELD, BASE);
+  check('(wieder die erste Adresse)', server0().id === firstId, await ctx.run(ERROR));
+
   // Wechsel der Adresse, wie ihn die Oberflaeche erfaehrt (connection.js: "address-changed")
   await ctx.run(`window.__addr = []; document.addEventListener('address-changed', (e) => window.__addr.push(e.detail))`);
 
@@ -140,6 +172,28 @@ module.exports = async (ctx) => {
   await ctx.run('window.__addr.length = 0');
   netChanged();
   check('Interne Adresse wieder erreichbar: still zurueck (kein Neuaufbau, nur "return")', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000) && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)) && server0().lastUrl === BASE, JSON.stringify({ addr: await ctx.run('window.__addr'), last: server0().lastUrl }));
+
+  // ---------- Das Netz wechselt waehrend der Wiedergabe ----------
+  const player = ctx.player;
+  const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    while (!fn() && Date.now() < end) await ctx.wait(80);
+    return fn();
+  };
+  await ctx.run('window.__addr.length = 0');
+  await ctx.run(`window.jc.play({ itemId: ${JSON.stringify([...items.values()].find((i) => i.Type === 'Movie').Id)}, resume: false })`);
+  const plays = await until(() => player.state.phase === 'playing');
+  await primaryDown(true);
+  netChanged();
+  await ctx.wait(1500);
+  const kept = server0().lastUrl === BASE && (await ctx.run('window.__addr.length')) === 0;
+  await player.overlay.webContents.executeJavaScript(`window.player.send({ type: 'close' })`).catch(() => {});
+  const moved = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover')`, 15000);
+  check('Das Netz wechselt waehrend der Wiedergabe: die Adresse bleibt, und gleich nach dem Schliessen gilt die andere', plays && kept && moved && server0().lastUrl === ALT, JSON.stringify({ plays, kept, moved, last: server0().lastUrl }));
+  await until(() => !player.active);
+  await primaryDown(false);
+  netChanged();
+  await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000);
 
   // ---------- Entfernen, waehrend sie benutzt wird ----------
   await primaryDown(true);
@@ -205,6 +259,14 @@ module.exports = async (ctx) => {
   check('Seerr bleibt verbunden, "Verbunden über" nennt die externe Adresse', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]') && document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`, 8000));
   await ctx.wait(500);
   await ctx.capture(path.join(out, 'SA-08-seerr-ausfall.png'));
+  await post('/__debug/mode?set=expired');
+  await clickText('.settings-panel .link-row', '/Erneut prüfen/');
+  const expired = await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=unauthorized]')`, 8000);
+  await type('.settings-panel input[type=password]', 'demo');
+  await click('.settings-panel [data-action="seerr-password"]');
+  const renewed = await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]')`, 8000);
+  const { url: first, alternateUrl: second, lastUrl: last } = ctx.config.getSeerr() ?? {};
+  check('Die Anmeldung bei Seerr laeuft ab, waehrend nur die externe Adresse antwortet: dort erneuert, beide Adressen bleiben', expired && renewed && first === BASE && second === ALT && last === ALT, JSON.stringify({ expired, renewed, first, second, last }));
   // "In Seerr oeffnen" auf der Seite eines Titels: ueber die externe Adresse; die Seite bleibt offen, bis die interne wieder da ist
   const openedPages = [];
   const realOpen = shell.openExternal;
@@ -232,6 +294,27 @@ module.exports = async (ctx) => {
   const viaBase = await openInSeerr();
   check('...danach auf derselben, noch offenen Seite wieder ueber die interne', (await ctx.run(`location.hash === '#/seerr/movie/603'`)) && JSON.stringify(viaBase) === JSON.stringify([`${BASE}/movie/603`]), JSON.stringify(viaBase));
   shell.openExternal = realOpen;
+
+  // ---------- Unterwegs, und die Anmeldungen gelten nicht mehr ----------
+  await ctx.run(`location.hash = '#/settings/seerr'`);
+  await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]')`, 8000);
+  await post('/__debug/mode?set=expired');
+  await primaryDown(true);
+  await clickText('.settings-panel .link-row', '/Erneut prüfen/');
+  check('Interne Adresse aus und die Sitzung bei Seerr abgelaufen: "abgelaufen" statt "nicht erreichbar", ueber die externe', (await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=unauthorized]')`, 15000)) && ctx.config.getSeerr()?.lastUrl === ALT, await ctx.run(`document.querySelector('.settings-panel .status-row')?.dataset.state`));
+  await post('/__debug/expire');
+  netChanged();
+  const asked = await waitFor(`!!document.querySelector('.login .login-form')`, 15000);
+  const mask = await ctx.run(`[...document.querySelectorAll('.login-fields input')].map((f) => f.value)`);
+  check('Ebenso am Server: die Anmeldung erscheint, mit der Adresse, die antwortet', asked && JSON.stringify(mask) === JSON.stringify([ALT, 'demo', '']), JSON.stringify(mask));
+  await ctx.wait(900); // Einsteigen der Marke und der Felder
+  await ctx.capture(path.join(out, 'SA-09-unterwegs-abgelaufen.png'));
+  const [profile, ...rest] = ctx.config.data.servers.map((s) => s.id);
+  await type('.login-fields input[type=password]', 'demo');
+  await click('.login-form .btn.primary');
+  const inside = await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 15000);
+  const now = ctx.config.getServer();
+  check('...dort angemeldet: dasselbe Profil mit beiden Adressen', inside && now.id === profile && ctx.config.data.servers.length === rest.length + 1 && now.url === BASE && now.alternateUrl === ALT, JSON.stringify({ id: now.id === profile, url: now.url, alternateUrl: now.alternateUrl }));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

@@ -29,6 +29,13 @@ module.exports = async (ctx) => {
   const events = [];
   player.on('closed', () => events.push('closed'));
   player.on('reported', () => events.push('reported'));
+  // Farbe der Fensterknoepfe des Systems, sooft main.js sie setzt
+  const symbols = [];
+  const setTitleBar = ctx.win.setTitleBarOverlay.bind(ctx.win);
+  ctx.win.setTitleBarOverlay = (o) => {
+    symbols.push(o.symbolColor);
+    setTitleBar(o);
+  };
 
   // Beobachter in der Seite: die gezeigte Ansicht bekommt eine Marke (ein Neuaufbau verliert sie), jeder Platzhalter und jedes Einblenden wird gezaehlt
   const watch = () =>
@@ -77,6 +84,8 @@ module.exports = async (ctx) => {
   state.delays.stopped = 0;
   const h = await seen();
   check('Beide Ereignisse kamen ("closed", dann "reported" nach der verspaeteten Bestaetigung)', events.join(',') === 'closed,reported', events.join(','));
+  check('Solange der Player offen ist, sind die Fensterknoepfe des Systems unsichtbar, danach wieder da (keine zwei Gruppen Knoepfe)',
+    symbols.length === 2 && symbols[0] === '#00000000' && /^#[1-9a-f][0-9a-f]{5}$/i.test(symbols[1]), symbols.join(' '));
   check('Die Startseite wurde nicht neu aufgebaut (dieselbe Ansicht, kein Seitenwechsel)', h.same && h.routes === 0, JSON.stringify(h));
   check('Keine Platzhalter und kein Einblenden der Seite', h.sk === 0 && h.enter === 0, `Platzhalter ${h.sk}, Einblenden ${h.enter}`);
   check('Die Scrollposition bleibt', scroll0 > 0 && Math.abs(h.scroll - scroll0) <= 2, `${scroll0} -> ${h.scroll}`);

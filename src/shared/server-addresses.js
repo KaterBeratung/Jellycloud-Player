@@ -29,6 +29,9 @@
   /** Dieselbe Kennung eines Servers oder Kontos, mit oder ohne Bindestriche, gross oder klein; eine leere gleicht keiner. */
   const sameId = (a, b) => !!plain(a) && plain(a) === plain(b);
 
+  /** Ist url eine der beiden Adressen eines Eintrags ({ url, alternateUrl }: ein Profil oder sein Seerr)? */
+  const belongs = (url, s) => same(url, s.url) || (!!s.alternateUrl && same(url, s.alternateUrl));
+
   /** Mit welcher Adresse eine Verbindung beginnt: der zuletzt erreichbaren, wenn sie noch die zweite des Profils ist, sonst der ersten. */
   function start(primary, alternate, last) {
     return alternate && last && same(last, alternate) ? alternate : primary;
@@ -97,5 +100,5 @@
     return !handoff && !playing;
   }
 
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, start, other, bare, shown, notice, breakable, noticeStep, keepsNotice };
+  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, start, other, bare, shown, notice, breakable, noticeStep, keepsNotice };
 });

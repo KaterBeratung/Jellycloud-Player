@@ -4,41 +4,34 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.ServerAddress
+import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.ui.shell.retained
 import dev.jellycloud.player.design.CapsuleField
+import dev.jellycloud.player.design.ConfirmDialog
 import dev.jellycloud.player.design.ErrorText
-import dev.jellycloud.player.design.FieldLabel
 import dev.jellycloud.player.design.JcIcons
-import dev.jellycloud.player.design.JcTheme
-import dev.jellycloud.player.design.JcType
-import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.SecondaryButton
-import dev.jellycloud.player.design.TextButton
-import dev.jellycloud.player.design.contentCard
 import kotlinx.coroutines.launch
 
 /**
@@ -50,59 +43,30 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
     val client by model.client.collectAsState()
-    var id by rememberSaveable { mutableStateOf(accountId) }
-    val account = saved.firstOrNull { it.id == id } ?: return
-    var alias by rememberSaveable(id) { mutableStateOf(account.alias.orEmpty()) }
-    var address by rememberSaveable(id) { mutableStateOf(account.url) }
-    var alternate by rememberSaveable(id) { mutableStateOf(account.alternateUrl.orEmpty()) }
-    var busy by rememberSaveable { mutableStateOf(false) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
-    /** Welches Feld der Fehler betrifft: "address" oder "alternate" (rot umrandet, bis es sich aendert). */
-    var errorField by rememberSaveable { mutableStateOf<String?>(null) }
-    var done by rememberSaveable { mutableStateOf(false) }
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val isActive = active?.id == account.id
-    val changed = alias.trim() != account.alias.orEmpty() || address.trim() != account.url || alternate.trim() != account.alternateUrl.orEmpty()
-    val save: () -> Unit = {
-        if (changed && !busy) scope.launch {
-            busy = true; error = null; errorField = null; done = false
-            var second = false // der Fehler gehoert zur externen Adresse
-            try {
-                model.renameAccount(account, alias)
-                val input = address.trim()
-                if (input.isNotEmpty() && input != account.url) {
-                    val updated = model.changeServerAddress(account, input)
-                    id = updated.id
-                    address = updated.url
-                }
-                // Danach die externe Adresse, wenn sie sich geaendert hat (eigene Pruefung: derselbe Server, das Profil ist dort angemeldet)
-                val now = model.savedAccounts.value.firstOrNull { it.id == id }
-                if (now != null && alternate.trim() != now.alternateUrl.orEmpty()) {
-                    second = true
-                    alternate = model.setAlternateAddress(now, alternate).alternateUrl.orEmpty()
-                }
-                done = true
-            } catch (e: JellyfinError) {
-                error = e.message
-                errorField = if (second) "alternate" else "address"
-            } finally {
-                busy = false
-            }
-        }
+    val form = retained("profileForm") { saved.firstOrNull { it.id == accountId }?.let(::ProfileForm) }
+    if (form == null) {
+        // Das Profil gibt es nicht mehr (die Seite kam nach einem Beenden der App zurueck): nichts zu bearbeiten
+        LaunchedEffect(Unit) { onClose() }
+        return
     }
+    // Eine neue Adresse gibt dem Profil eine neue Kennung, und nach "Entfernen" gleitet die Seite noch hinaus: bis dahin steht der letzte Stand da
+    val account = saved.firstOrNull { it.id == form.account.id } ?: form.account
+    var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    val isActive = active?.id == account.id
+    val changed = form.differs(account)
+    val save: () -> Unit = { if (changed && !form.busy) model.viewModelScope.launch { form.save(model, account) } }
     val uri = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)
     // Wie ein Formular von Android: Felder auf der Seite, darunter der Knopf; Angaben, die sich nicht aendern lassen, als Gruppe
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle(stringResource(R.string.profile))
-        CapsuleField(alias, { alias = it; done = false }, stringResource(R.string.profile_name_hint, account.userName), label = stringResource(R.string.profile_name),
+        CapsuleField(form.alias, { form.alias = it; form.done = false }, stringResource(R.string.profile_name_hint, account.userName), label = stringResource(R.string.profile_name),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next))
-        CapsuleField(address, { address = it; done = false; if (errorField == "address") errorField = null }, stringResource(R.string.server_address), label = stringResource(R.string.internal_address),
-            invalid = errorField == "address", keyboardOptions = uri)
-        CapsuleField(alternate, { alternate = it; done = false; if (errorField == "alternate") errorField = null }, stringResource(R.string.optional), label = stringResource(R.string.external_address),
-            invalid = errorField == "alternate", keyboardOptions = uri.copy(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }))
-        error?.let { ErrorText(it) }
-        PrimaryButton(if (done && !changed) stringResource(R.string.saved) else stringResource(R.string.save), save, enabled = changed && !busy, busy = busy)
+        CapsuleField(form.address, { form.address = it; form.edited(ProfileForm.Field.ADDRESS) }, stringResource(R.string.server_address), label = stringResource(R.string.internal_address),
+            invalid = form.wrong == ProfileForm.Field.ADDRESS, keyboardOptions = uri)
+        CapsuleField(form.alternate, { form.alternate = it; form.edited(ProfileForm.Field.ALTERNATE) }, stringResource(R.string.optional), label = stringResource(R.string.external_address),
+            invalid = form.wrong == ProfileForm.Field.ALTERNATE, keyboardOptions = uri.copy(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() }))
+        form.error?.let { ErrorText(it) }
+        PrimaryButton(if (form.done && !changed) stringResource(R.string.saved) else stringResource(R.string.save), save, enabled = changed && !form.busy, busy = form.busy)
         SectionNote(stringResource(R.string.profile_note))
         SettingsGroup {
             // Mit zweiter Adresse: welche das aktive Profil gerade benutzt
@@ -119,16 +83,69 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
         SecondaryButton(stringResource(R.string.profile_remove), { confirmRemove = true }, fullWidth = true, danger = true, icon = JcIcons.Trash)
         SectionNote(stringResource(R.string.profile_remove_note))
     }
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text(stringResource(R.string.profile_remove_q)) },
-            text = {
-                Text(if (isActive) stringResource(R.string.profile_remove_current)
-                else stringResource(R.string.profile_remove_other, account.displayName))
-            },
-            confirmButton = { TextButton(stringResource(R.string.remove), { confirmRemove = false; model.removeAccount(account); onClose() }, color = JcTheme.Danger) },
-            dismissButton = { TextButton(stringResource(R.string.cancel), { confirmRemove = false }) },
-        )
+    if (confirmRemove) ConfirmDialog(
+        stringResource(R.string.profile_remove_q),
+        if (isActive) stringResource(R.string.profile_remove_current) else stringResource(R.string.profile_remove_other, account.displayName),
+        // Die Seite schliesst erst, wenn das Profil fort ist: sonst laege der Fokus der Fernbedienung in der Liste noch auf seiner Zeile und fiele mit ihr
+        stringResource(R.string.remove), onConfirm = { model.removeAccount(account, onClose) }, onDismiss = { confirmRemove = false }, danger = true,
+    )
+}
+
+/**
+ * Die Eingaben des Editors. Sie leben mit der Seite (`retained`) und gespeichert wird im Bereich der App: Drehen und Verlassen der Seite unterbrechen
+ * nichts. Bis 1.2.127 brach eine neue interne Adresse die Pruefung der externen ab, weil das Profil mit ihr eine neue Kennung bekommt und der Editor neu
+ * begann: die externe stand wieder beim alten Wert, und ein zweiter Tipp entfernte sie.
+ */
+@Stable
+private class ProfileForm(account: StoredAccount) {
+    enum class Field { ADDRESS, ALTERNATE }
+
+    /** Zuletzt gespeicherter Stand des Profils. */
+    var account by mutableStateOf(account)
+        private set
+    var alias by mutableStateOf(account.alias.orEmpty())
+    var address by mutableStateOf(account.url)
+    var alternate by mutableStateOf(account.alternateUrl.orEmpty())
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    /** Welches Feld der Fehler betrifft (rot umrandet, bis es sich aendert). */
+    var wrong by mutableStateOf<Field?>(null)
+        private set
+    var done by mutableStateOf(false)
+
+    fun edited(field: Field) {
+        done = false
+        if (wrong == field) wrong = null
+    }
+
+    fun differs(from: StoredAccount) =
+        alias.trim() != from.alias.orEmpty() || address.trim() != from.url || alternate.trim() != from.alternateUrl.orEmpty()
+
+    suspend fun save(model: AppModel, from: StoredAccount) {
+        busy = true; error = null; wrong = null; done = false
+        account = from
+        var field = Field.ADDRESS
+        try {
+            model.renameAccount(from, alias)
+            val input = address.trim()
+            if (input.isNotEmpty() && input != from.url) {
+                account = model.changeServerAddress(from, input)
+                address = account.url
+            }
+            // Danach die externe Adresse, wenn sie sich geaendert hat (eigene Pruefung: derselbe Server, das Profil ist dort angemeldet)
+            if (alternate.trim() != account.alternateUrl.orEmpty()) {
+                field = Field.ALTERNATE
+                account = model.setAlternateAddress(account, alternate)
+                alternate = account.alternateUrl.orEmpty()
+            }
+            done = true
+        } catch (e: JellyfinError) {
+            error = e.message
+            wrong = field
+        } finally {
+            busy = false
+        }
     }
 }

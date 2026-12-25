@@ -28,6 +28,9 @@ export function showCapsule({ text, symbol, label = text, action = null, open = 
     document.body.append(host);
   }
   current?.();
+  // Auf der Seite einer Meldung steht unten das Antwortfeld: der Hinweis ("nicht gesendet") steht darueber, nicht auf dem getippten Text
+  const reply = document.querySelector('.issue-reply:not([hidden])');
+  host.style.bottom = reply ? `${Math.round(innerHeight - reply.getBoundingClientRect().top) + 10}px` : '';
   let timer = null;
   let gone = false;
   const hide = () => {

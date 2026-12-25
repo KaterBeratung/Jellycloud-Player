@@ -33,6 +33,8 @@ final class JellyfinReporter {
     private final boolean hls;
     private int audioIndex = -1;
     private int subtitleIndex = -1;
+    /** Der Anfang ist gemeldet. */
+    private boolean started;
 
     JellyfinReporter(String base, String auth, String deviceId, String itemId, String mediaSourceId, String playSessionId, String method, boolean hls) {
         this.base = base == null ? "" : base.replaceAll("/+$", "");
@@ -51,6 +53,7 @@ final class JellyfinReporter {
     }
 
     void start(long positionMs) {
+        started = true;
         post("/Sessions/Playing", body(positionMs, false, false));
     }
 
@@ -58,8 +61,12 @@ final class JellyfinReporter {
         post("/Sessions/Playing/Progress", body(positionMs, paused, false));
     }
 
+    /**
+     * Ende dieser Wiedergabe. Ein Ende meldet nur, wer auch angefangen hat: "Von Anfang" und gleich wieder zurueck schickte bis 1.2.127 die Stelle 0 und
+     * loeschte damit die gemerkte. Der Strom des Servers endet immer.
+     */
     void stop(long positionMs, boolean failed) {
-        post("/Sessions/Playing/Stopped", body(positionMs, false, failed));
+        if (started) post("/Sessions/Playing/Stopped", body(positionMs, false, failed));
         if (hls && !playSessionId.isEmpty()) {
             // Den Prozess des Servers beenden (Transcode oder Remux fuer Direct Stream), sonst laeuft er weiter und belegt den Server
             try {
@@ -85,7 +92,7 @@ final class JellyfinReporter {
             o.put("RepeatMode", "RepeatNone");
             o.put("PlaybackOrder", "Default");
             if (audioIndex >= 0) o.put("AudioStreamIndex", audioIndex);
-            if (subtitleIndex >= 0) o.put("SubtitleStreamIndex", subtitleIndex);
+            o.put("SubtitleStreamIndex", subtitleIndex); // -1 = aus: ohne Angabe behielte der Server den Untertitel, den er kennt
             if (failed) o.put("Failed", true);
             return o.toString();
         } catch (Exception e) {

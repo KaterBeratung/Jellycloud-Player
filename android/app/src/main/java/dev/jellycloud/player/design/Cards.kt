@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -79,10 +78,11 @@ fun Modifier.cardChrome(radius: Dp): Modifier {
 
 /** Ein Bild vom Server mit Verlauf nach unten (Lesbarkeit der Tags und des Fortschritts). */
 @Composable
-fun CardImage(image: Artwork.Image?, width: Dp, height: Dp, title: String?, modifier: Modifier = Modifier, overlay: @Composable BoxScope.() -> Unit = {}) {
+fun CardImage(image: Artwork.Image?, width: Dp, height: Dp, title: String?, modifier: Modifier = Modifier, placeholderText: Boolean = true,
+              overlay: @Composable BoxScope.() -> Unit = {}) {
     val radius = LocalCardRadius.current
     Box(modifier.size(width, height).cardChrome(radius)) {
-        RemoteImage(image?.url, Modifier.fillMaxSize(), placeholderTitle = title, blurHash = image?.blurHash)
+        RemoteImage(image?.url, Modifier.fillMaxSize(), placeholderTitle = title, placeholderText = placeholderText, blurHash = image?.blurHash)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.42f))))
         overlay()
     }
@@ -133,7 +133,7 @@ fun PosterCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalL
     PosterCard(
         title = item.cardTitle,
         subtitle = Format.cardDetail(item),
-        image = image, modifier = modifier, width = width, tags = remember(item.id, item.face) { MediaTags.cardTags(item) },
+        image = image, modifier = modifier, width = width, tags = remember(item.id, item.face) { MediaTags.card(item) },
         mark = { PlayedMark(item, ring = true) }, onLongClick = onLongClick, onClick = onClick,
     )
 }
@@ -151,7 +151,7 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
                 val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(percent))
                 ProgressBar((percent / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp).semantics { contentDescription = spoken })
             }
-            MediaTagRow(remember(item.id, item.face) { MediaTags.cardTags(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
+            MediaTagRow(remember(item.id, item.face) { MediaTags.card(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
         }
         CardText(item.cardTitle, Format.cardDetail(item))
@@ -269,7 +269,10 @@ private fun CardRing(fraction: Float, modifier: Modifier = Modifier) {
 private val RingFill = Color(0xff1a1a1a)
 private val RingTrack = Color.White.copy(alpha = 0.35f)
 
-/** Reihentitel: 20 fett, enger Zeichenabstand; mit Pfeil, wenn er zur ganzen Bibliothek fuehrt. Fuer TalkBack eine Ueberschrift. */
+/**
+ * Reihentitel: 20 fett, enger Zeichenabstand; mit Pfeil, wenn er zur ganzen Bibliothek fuehrt. Fuer TalkBack eine Ueberschrift: Zeile und Text sind ein
+ * Element (bis 1.2.127 galt das nur mit Pfeil, sonst trug die leere Zeile die Kennzeichnung).
+ */
 @Composable
 fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean = false, onClick: (() -> Unit)? = null) {
     val theme = LocalTheme.current
@@ -277,7 +280,7 @@ fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean
     Row(
         modifier
             .then(if (onClick != null) Modifier.pressFeedback(interaction).clickable(interaction, null, role = Role.Button, onClick = onClick) else Modifier)
-            .semantics { heading() },
+            .semantics(mergeDescendants = true) { heading() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -285,7 +288,3 @@ fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean
         if (showsChevron) Icon(JcIcons.ChevronRight, null, tint = theme.muted, modifier = Modifier.size(18.dp))
     }
 }
-
-/** Abstand am Ende einer Seite, damit der Inhalt nicht unter der Tab-Leiste endet. */
-@Composable
-fun BottomSpacer(height: Dp = 24.dp) = Spacer(Modifier.height(height))

@@ -79,18 +79,19 @@
     return { name: name, channels: channels, atmos: !!premium && premium.kind === 'atmos', dtsx: !!premium && premium.kind === 'dtsx', lossless: lossless, premium: premium ? premium.text : null };
   }
 
-  /** Kurzbeschreibung einer MediaSource fuer Badges und Info-Panels. */
-  function describeMedia(source) {
+  /** Kurzbeschreibung einer MediaSource fuer Badges und Info-Panels. Ton: die Spur audioIndex (im Player die laufende), ohne Angabe die Standardspur der Datei. */
+  function describeMedia(source, audioIndex) {
     var streams = (source && source.MediaStreams) || [];
     var video = streams.filter(function (s) { return s.Type === 'Video'; })[0];
     var audios = streams.filter(function (s) { return s.Type === 'Audio'; });
-    var defAudio =
+    var track =
+      audios.filter(function (s) { return s.Index === audioIndex; })[0] ||
       audios.filter(function (s) { return s.Index === source.DefaultAudioStreamIndex; })[0] ||
       audios.filter(function (s) { return s.IsDefault; })[0] ||
       audios[0];
     var res = video ? resolutionLabel(video.Width, video.Height) : null;
     var hdr = hdrLabel(video);
-    var audio = audioLabel(defAudio);
+    var audio = audioLabel(track);
     var badges = [];
     if (res === '4K') badges.push({ kind: 'res', text: '4K' });
     else if (res === '1080p') badges.push({ kind: 'res', text: 'HD' });
@@ -184,23 +185,28 @@
     return wanted.indexOf(String((stream && stream.Language) || '').toLowerCase()) >= 0;
   }
 
-  var EXTRA_AUDIO = /comment|kommentar|descri|deskription|audiodesk|karaoke|isolated/i;
+  var EXTRA_AUDIO = /comment|kommentar|descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually|karaoke|isolated/i;
+
+  /** Zusatzspur (Kommentar, Audiodeskription, Karaoke ...): sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
+  function isExtraAudio(a) {
+    return EXTRA_AUDIO.test((a.Title || '') + ' ' + (a.DisplayTitle || ''));
+  }
 
   /** Gleiche Sprache, aber als echte Stereo-Spur (kein Kommentar, keine Audiodeskription); sonst die gegebene Spur. */
   function stereoAlternative(audios, chosen) {
     var lang = chosen && chosen.Language;
     if (!lang || lang === 'und') return chosen;
     var same = audios.filter(function (a) {
-      return a.Language === lang && a.Channels === 2 && !EXTRA_AUDIO.test((a.Title || '') + ' ' + (a.DisplayTitle || ''));
+      return a.Language === lang && a.Channels === 2 && !isExtraAudio(a);
     });
     same.sort(function (a, b) { return (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0); });
     return same.length ? same[0] : chosen;
   }
 
   /**
-   * Wirkt die Untertitelsprache in diesem Modus? Nur bei "Nur erzwungene", "Immer" und "Smart"; bei "Wie auf dem Server" waehlt Jellyfin die Spur nach
+   * Wirkt die Untertitelsprache in diesem Modus? Nur bei "Nur erzwungene", "Immer" und "Intelligent"; bei "Vorgabe des Servers" waehlt Jellyfin die Spur nach
    * den Einstellungen des Kontos, bei "Aus" gibt es keine (wie MediaInfo.subtitleModeNeedsLanguage der Apple-App). Aus dieser Regel folgen die Wahl der
-   * Spur (pickStreams) und die Einstellungen (Zeile ausgeschaltet mit Satz). Ohne Angabe oder unbekannt: wie "Wie auf dem Server".
+   * Spur (pickStreams) und die Einstellungen (Zeile ausgeschaltet mit Satz). Ohne Angabe oder unbekannt: "Vorgabe des Servers".
    */
   function subtitleModeNeedsLanguage(mode) {
     return mode === 'forced' || mode === 'always' || mode === 'smart';
@@ -210,7 +216,8 @@
    * Waehlt Audio- und Untertitelspur nach den Nutzereinstellungen (sonst die Vorgabe des Servers).
    * prefs: { audioLanguage, subtitleMode: server|off|forced|always|smart, subtitleLanguage }
    * outChannels: Kanaele der Tonausgabe (2 = Stereo). Bei Stereo wird, wenn es sie gibt, die Stereo-Spur derselben Sprache
-   * genommen statt einer Surround-Spur, die erst heruntergemischt werden muss.
+   * genommen statt einer Surround-Spur, die erst heruntergemischt werden muss. Zusatzspuren und Untertitel fuer Hoergeschaedigte kommen nur dran, wenn die
+   * Sprache nichts anderes hat.
    * Gibt { audioIndex, subtitleIndex } zurueck (subtitleIndex -1 = keine).
    */
   function pickStreams(source, prefs, uiLang, outChannels) {
@@ -224,7 +231,7 @@
     if (prefs.audioLanguage && prefs.audioLanguage !== 'server') {
       var cand = audios.filter(function (a) { return langMatches(a, prefs.audioLanguage); });
       if (cand.length) {
-        cand.sort(function (a, b) { return (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || (b.Channels || 0) - (a.Channels || 0); });
+        cand.sort(function (a, b) { return isExtraAudio(a) - isExtraAudio(b) || (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || (b.Channels || 0) - (a.Channels || 0); });
         audio = cand[0].Index;
         chosen = cand[0];
       }
@@ -241,7 +248,7 @@
       var lang = prefs.subtitleLanguage && prefs.subtitleLanguage !== 'server' ? prefs.subtitleLanguage : uiLang || 'en';
       var inLang = subs.filter(function (s) { return langMatches(s, lang); });
       var forced = inLang.filter(function (s) { return s.IsForced; });
-      var full = inLang.filter(function (s) { return !s.IsForced; });
+      var full = inLang.filter(function (s) { return !s.IsForced; }).sort(function (a, b) { return (subtitleKind(a) === 'sdh') - (subtitleKind(b) === 'sdh'); });
       var firstFull = full.length ? full[0].Index : forced.length ? forced[0].Index : -1;
       var firstForced = forced.length ? forced[0].Index : -1;
       var audioIsLang = !!chosen && langMatches(chosen, lang);

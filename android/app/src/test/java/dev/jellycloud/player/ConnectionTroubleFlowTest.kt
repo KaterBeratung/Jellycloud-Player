@@ -142,8 +142,8 @@ class ConnectionTroubleFlowTest {
         // Ein anderer Fehler (500): die Seite nennt ihn, die Kapsel kurz dasselbe
         debug("fault?lists=500")
         retryButton().performClick()
-        waitFor { !shown("serverNoAnswer") && has("HTTP 500") }
-        waitFor { capsuleText() == "HTTP 500" }
+        waitFor { !shown("serverNoAnswer") && has("Der Server antwortet mit HTTP 500") }
+        waitFor { capsuleText() == "Der Server antwortet mit HTTP 500" }
 
         // Ohne Netz laut System: "Keine Verbindung"
         val before = ConnectionTrouble.environment
@@ -235,7 +235,7 @@ class ConnectionTroubleFlowTest {
         screen.onNode(hasContentDescription("Mehr") and hasClickAction()).performClick()
         screen.waitForText("Untertitel")
         screen.onNode(hasText("Favorit", substring = true) and hasClickAction()).performClick()
-        waitForToast("Der Favorit wurde nicht gespeichert. HTTP 500.")
+        waitForToast("Der Favorit wurde nicht gespeichert. Der Server antwortet mit HTTP 500.")
     }
 
     /**

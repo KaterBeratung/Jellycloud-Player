@@ -1,4 +1,4 @@
-// Phosphor Icons 2.1.1, MIT (THIRD-PARTY.txt). Originalpfade im 256er-Raster.
+// Phosphor Icons 2.1.1, MIT (THIRD-PARTY.txt). Originalpfade im 256er-Raster. Aus derselben Datei baut die Android-App ihre Symbole (android/app/build.gradle).
 import phosphor from './phosphor.json' with { type: 'json' };
 
 // Linien-Icons im 24x24-Raster (Stil: Feather/Lucide-aehnlich). Alles Konstanten, daher als innerHTML sicher.
@@ -37,14 +37,12 @@ const paths = {
   circle: `<circle ${S} cx="12" cy="12" r="9"/>`,
   // Herz, durchgestrichen (Favorit entfernen, wie heart.slash)
   'heart-off': `<g ${S}><path d="M12 20.2s-7.5-4.6-7.5-10.3A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6c0 5.7-7.5 10.3-7.5 10.3z"/><path d="M4 4.5l16 15"/></g>`,
-  // Person im Kreis (gemerktes Profil)
   // Abspielen im Rechteck (Einstellungen "Wiedergabe", wie play.rectangle der Apple-App), Umriss wie die anderen Symbole der Seitenleiste
   'play-rect': `<g ${S}><rect x="2.8" y="5" width="18.4" height="14" rx="3.2"/><path d="M10.3 9.4v5.2l4.3-2.6z"/></g>`,
-  // Spiel-Controller (Einstellungen "Discord": Rich Presence zeigt die Wiedergabe wie ein Spiel; kein Markenlogo)
-  gamepad: `<g ${S}><path d="M7.6 7.6h8.8a4.4 4.4 0 0 1 4.3 3.5l.85 4.4a2.5 2.5 0 0 1-4.4 2.1l-1.6-1.9H8.45l-1.6 1.9a2.5 2.5 0 0 1-4.4-2.1l.85-4.4a4.4 4.4 0 0 1 4.3-3.5z"/><path d="M8.2 10.4v3M6.7 11.9h3"/><circle cx="15.6" cy="11.1" r=".35"/><circle cx="17.3" cy="12.8" r=".35"/></g>`,
   // Abspielen im Kreis ("Laeuft gerade", wie play.circle der Apple-App), Strich wie das Profilsymbol
   'play-circle': `<g><circle ${S} cx="12" cy="12" r="9"/><path ${F} d="M10.2 8.4v7.2a.6.6 0 0 0 .9.52l5.9-3.6a.6.6 0 0 0 0-1.04l-5.9-3.6a.6.6 0 0 0-.9.52z"/></g>`,
-  'person-circle':`<g ${S}><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.7 18.2c1.1-2 3-3.1 5.3-3.1s4.2 1.1 5.3 3.1"/></g>`,
+  // Person im Kreis (gemerktes Profil)
+  'person-circle': `<g ${S}><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.7 18.2c1.1-2 3-3.1 5.3-3.1s4.2 1.1 5.3 3.1"/></g>`,
   // Telefon mit Funkwellen links und rechts (Quick Connect, wie das Symbol der Apple-App)
   qc: `<g ${S}><rect x="8.5" y="3.5" width="7" height="17" rx="1.8"/><path d="M11 17.5h2M5.6 9a5 5 0 0 0 0 6M3.2 6.8a8.4 8.4 0 0 0 0 10.4M18.4 9a5 5 0 0 1 0 6M20.8 6.8a8.4 8.4 0 0 1 0 10.4"/></g>`,
   // Ablage mit Inhalt (Reiter Anfragen, wie tray.full der Apple-App)
@@ -70,9 +68,9 @@ const paths = {
   fullscreen: `<path ${S} d="M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5"/>`,
   'fullscreen-exit': `<path ${S} d="M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20"/>`,
   info: `<g ${S}><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2M12 7.8h.01"/></g>`,
-  // Warnschild (Dreieck mit Ausrufezeichen): "Problem melden"
   'wifi-off': `<g ${S}><path d="M2.8 9.2a13.5 13.5 0 0 1 18.4 0M5.8 12.4a9 9 0 0 1 12.4 0M8.9 15.6a4.5 4.5 0 0 1 6.2 0M12 19h.01"/><path d="M4 3.5l16 17"/></g>`,
   'cloud-off': `<g ${S}><path d="M7.2 18.5h10.3a4 4 0 0 0 .7-7.94A6.1 6.1 0 0 0 6.6 9.3a4.6 4.6 0 0 0 .6 9.2z"/><path d="M4 3.5l16 17"/></g>`,
+  // Warnschild (Dreieck mit Ausrufezeichen): "Problem melden"
   warning: `<g ${S}><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9.5v4M12 17.2h.01"/></g>`,
   'skip-next': `<g><path ${F} d="M5.5 5.2v13.6a.9.9 0 0 0 1.4.75l9.6-6.8a.9.9 0 0 0 0-1.5L6.9 4.45a.9.9 0 0 0-1.4.75z"/><path ${S} d="M19 5v14"/></g>`,
   back10: `<g ${S}><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4h4"/></g><text x="12" y="15.2" font-size="6.8" font-weight="700" text-anchor="middle" ${F} font-family="Segoe UI,sans-serif">10</text>`,
@@ -85,9 +83,7 @@ const paths = {
   az: `<path ${S} d="M3.5 18 7.5 6l4 12M5 14h5M14 6h6.5L14 18h6.5"/>`, // Buchstabenfilter der Mediatheken
   // Filter und Sortierung (line.3.horizontal.decrease.circle der Apple-App): drei kuerzer werdende Linien im Kreis; Neuerung "Filter und Sortierung merken"
   filter: `<g ${S}><circle cx="12" cy="12" r="9"/><path d="M7.5 9h9M9.5 12h5M11 15h2"/></g>`,
-  server: `<g ${S}><rect x="3" y="4" width="18" height="6.5" rx="2.2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2.2"/><path d="M7 7.25h.01M7 16.75h.01"/></g>`,
   user: `<g ${S}><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.9-3.6 3.9-5.4 7.5-5.4s6.6 1.8 7.5 5.4"/></g>`,
-  palette: `<g ${S}><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-.9 1.5-2-.4-1.2.3-2.2 1.6-2.2H17a3.5 3.5 0 0 0 3.5-3.5C20.5 7 16.8 3.5 12 3.5z"/><circle cx="7.8" cy="11" r="1" fill="currentColor"/><circle cx="10.5" cy="7.6" r="1" fill="currentColor"/><circle cx="15" cy="8" r="1" fill="currentColor"/></g>`,
   monitor: `<g ${S}><rect x="3" y="4" width="18" height="12.5" rx="2.4"/><path d="M8.5 20.5h7M12 16.5v4"/></g>`,
   // Arten von Geraeten fuer "Auf diesem Geraet fortsetzen" (Plan P19)
   phone: `<g ${S}><rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/><path d="M10.5 18.5h3"/></g>`,

@@ -318,9 +318,10 @@ module.exports = async (ctx) => {
   await ctx.wait(600);
 
   // Eine spaete Staffel in der Adresse (so oeffnet auch die naechste Folge ihre Staffel): vom ersten Bild an im Bild, die Seite rollt nicht. Gemessen wird
-  // nach jedem Bild (MessageChannel): requestAnimationFrame laeuft vor dem ResizeObserver desselben Bilds, der den Reiter hereinholt; gemalt wird danach
+  // nach jedem Bild (MessageChannel): requestAnimationFrame laeuft vor dem ResizeObserver desselben Bilds, der den Reiter hereinholt; gemalt wird danach. Es
+  // zaehlt nur eine Zeile, die schon vor dem Bild dastand: eine danach eingesetzte ist noch nicht gemalt
   await go('#/home', `!!document.querySelector('.home .row')`);
-  await ctx.run(`(() => { window.__tabFrames = []; const t0 = performance.now(); const look = () => { const s = document.querySelector('.detail .season-tabs'); const b = s?.querySelector('.tab.on'); if (b && s.clientWidth) { const r = b.getBoundingClientRect(); const p = parseFloat(getComputedStyle(s).paddingLeft); window.__tabFrames.push(r.left >= p - 2 && r.right <= innerWidth - p + 2); } }; const tick = () => { const c = new MessageChannel(); c.port1.onmessage = look; c.port2.postMessage(0); if (performance.now() - t0 < 4000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
+  await ctx.run(`(() => { window.__tabFrames = []; const t0 = performance.now(); const look = (s) => { const b = s?.querySelector('.tab.on'); if (b && s.clientWidth) { const r = b.getBoundingClientRect(); const p = parseFloat(getComputedStyle(s).paddingLeft); window.__tabFrames.push(r.left >= p - 2 && r.right <= innerWidth - p + 2); } }; const tick = () => { const s = document.querySelector('.detail .season-tabs'); const c = new MessageChannel(); c.port1.onmessage = () => look(s); c.port2.postMessage(0); if (performance.now() - t0 < 4000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
   await go(`${LONG}?season=${seasonIds[19]}`, tabsReady);
   c = await chosen();
   const frames = await ctx.run(`({ n: window.__tabFrames.length, out: window.__tabFrames.filter((x) => !x).length })`);

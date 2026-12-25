@@ -121,6 +121,15 @@ test('fault?lists=500&count=1 laesst genau eine Liste scheitern; invalid, empty,
   await debug('fault?clear=1');
 });
 
+test('fault?plan=&segments=&parts= trifft nur die Anfragen rund um die Wiedergabe, je Art fuer sich gezaehlt', async () => {
+  const id = firstMovie().Id;
+  const asks = [() => post(`/Items/${id}/PlaybackInfo`, {}), () => get(`/MediaSegments/${id}`), () => get(`/Videos/${id}/AdditionalParts`)];
+  await debug('fault?plan=503&segments=500&parts=502&count=1');
+  assert.equal((await get('/Items?limit=1')).status, 200, 'Listen antworten weiter');
+  assert.deepEqual(await Promise.all(asks.map(async (ask) => (await ask()).status)), [503, 500, 502]);
+  assert.deepEqual(await Promise.all(asks.map(async (ask) => (await ask()).status)), [200, 200, 200]);
+});
+
 test('expire: Sitzung abgelaufen bis zur naechsten Anmeldung', async () => {
   assert.equal((await get('/Users/Me')).status, 200);
   await debug('expire');
@@ -129,10 +138,13 @@ test('expire: Sitzung abgelaufen bis zur naechsten Anmeldung', async () => {
   assert.equal((await get('/Users/Me')).status, 200);
 });
 
-test('delay?auth=<s> bremst die Anmeldung mit Passwort', async () => {
+test('delay?auth=<s> bremst die Anmeldung mit Passwort, auch bei Seerr', async () => {
   await debug('delay?auth=0.3');
-  const t0 = Date.now();
+  let t0 = Date.now();
   await post('/Users/AuthenticateByName', { Username: 'demo', Pw: 'demo' }, {});
+  assert.ok(Date.now() - t0 >= 280);
+  t0 = Date.now();
+  await seerrLogin();
   assert.ok(Date.now() - t0 >= 280);
   await debug('fault?clear=1');
 });
@@ -307,6 +319,31 @@ test('Seerr: delay?requests=hold haelt die Liste der Anfragen fest; listRequests
   assert.equal(st.seerr.listRequests, 1);
 });
 
+test('Seerr: delay?seerr=hold haelt fest, was die Seiten lesen, mit einem Pfad nur diesen; die Anmeldung laeuft weiter', async () => {
+  await debug('reset?seerr=1');
+  const s = await seerrLogin();
+  const asked = async (path) => {
+    const answer = { done: false };
+    answer.pending = sget(path, s).then((r) => {
+      answer.done = true;
+      return r.status;
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    return answer;
+  };
+  await debug('delay?seerr=/request');
+  const list = await asked('/request');
+  assert.equal(list.done, false);
+  assert.equal((await asked('/genres/movie')).done, true, 'ein anderer Pfad');
+  await debug('delay?seerr=hold');
+  const genres = await asked('/genres/movie');
+  assert.equal(genres.done, false);
+  assert.equal((await asked('/auth/me')).done, true);
+  await debug('delay?seerr=0');
+  assert.deepEqual([await list.pending, await genres.pending], [200, 200]);
+  assert.equal((await asked('/request')).done, true, 'Gegenprobe: ohne hold sofort');
+});
+
 test('Seerr-Kontingent: unbegrenzt, dann begrenzt und erschoepft', async () => {
   await debug('reset?seerr=1');
   const s = await seerrLogin();
@@ -366,7 +403,7 @@ test('Seerr mode: down 503, expired macht alte Sitzungen ungueltig, neue Anmeldu
   await debug('mode?set=ok');
   assert.equal((await sget('/auth/me', s)).status, 200);
   await debug('mode?set=expired');
-  assert.equal((await sget('/auth/me', s)).status, 401);
+  assert.equal((await sget('/auth/me', s)).status, 403, 'wie Seerr: ohne Sitzung derselbe Stand wie ohne Recht');
   const fresh = await seerrLogin();
   assert.notEqual(fresh.cookie, s.cookie);
   assert.equal((await sget('/auth/me', fresh)).status, 200);

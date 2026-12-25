@@ -39,6 +39,14 @@ test('Gleich heisst: ohne Gross- und Kleinschreibung, Leerraum und schliessende 
   assert.ok(!A.same('http://jf.test:8096', 'http://jf.test'));
 });
 
+test('Zu einem Eintrag gehoeren seine erste und seine zweite Adresse, sonst keine', () => {
+  assert.ok(A.belongs(`${home}/`, { url: home }));
+  assert.ok(A.belongs(away.toUpperCase(), { url: home, alternateUrl: away }));
+  assert.ok(!A.belongs(away, { url: home, alternateUrl: '' }));
+  assert.ok(!A.belongs('http://198.51.100.5:8096', { url: home, alternateUrl: away }));
+  assert.ok(!A.belongs('', { url: home, alternateUrl: '' }), 'eine leere Eingabe ist keine zweite Adresse');
+});
+
 // 115.9: Adresse in Gebrauch und Hinweis "Verbunden über" (Faelle aus JellycloudTests/ServerAddressesTests.swift, Build 115)
 test('Ein Profil zeigt mit zweiter Adresse die benutzte, sonst die eigene', () => {
   assert.equal(A.shown(away, home, away), away);

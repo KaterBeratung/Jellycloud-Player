@@ -21,17 +21,16 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,10 +60,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.core.StoredAccount
@@ -75,13 +76,13 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.ConfirmDialog
 import dev.jellycloud.player.design.Motion
-import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.GlowVeil
 import dev.jellycloud.player.design.TvFocus
+import dev.jellycloud.player.design.TvPageHeader
 import dev.jellycloud.player.design.barFill
 import dev.jellycloud.player.design.floatingGlass
-import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
 
 // Kopfzeile, Reiterleiste und Profilmenue (Vorlage: MainTabView, TabBarPlatter, ProfileButton, ProfileMenu der Apple-App; Tab-Leiste der kompakten
@@ -174,16 +175,27 @@ private fun TabItem(tab: MainTab, selected: Boolean, modifier: Modifier, onClick
 /** Kopf der ersten Seite eines Reiters: grosser Titel links, Profil rechts. Fuer TalkBack eine Ueberschrift. */
 @Composable
 fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = { ProfileButton() }) {
-    val theme = LocalTheme.current
     val layout = LocalLayout.current
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
             .padding(start = layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = JcType.largeTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() })
+        HeaderTitle(title, JcType.largeTitle, Modifier.weight(1f))
         trailing()
+    }
+}
+
+/**
+ * Titel einer Kopfzeile, einzeilig. Neben mehreren Werkzeugen (schmales Handy, grosse Schrift) wird er kleiner, statt nach wenigen Buchstaben
+ * abzubrechen ("Koll…"); der Platz bleibt so hoch wie die volle Schrift, er steht weiter auf der Mitte der Knoepfe.
+ */
+@Composable
+internal fun HeaderTitle(title: String, style: TextStyle, modifier: Modifier = Modifier) {
+    Box(modifier.heightIn(min = with(LocalDensity.current) { style.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
+        Text(title, style = style, color = LocalTheme.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = style.fontSize, stepSize = 1.sp),
+            modifier = Modifier.semantics { heading() })
     }
 }
 
@@ -196,20 +208,13 @@ fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifi
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     if (layout.isTV) {
-        // Fernseher (Google TV): kein Zurueck-Pfeil (die Taste der Fernbedienung), der Titel gross am Rand der Seite
-        Row(
-            modifier.fillMaxWidth().padding(top = LocalChromeInsets.current.top).heightIn(min = 56.dp).padding(horizontal = layout.pad),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).semantics { heading() })
-            trailing?.invoke()
-        }
+        // Fernseher: kein Zurueck-Pfeil (die Taste der Fernbedienung), der Titel gross und fett wie auf jeder Seite dort (bis 1.2.127 duenn wie Google TV)
+        TvPageHeader(title, null, modifier.tvPageTop()) { trailing?.invoke() }
         return
     }
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
-            .height(64.dp).padding(horizontal = 4.dp),
+            .height(64.dp).padding(horizontal = 4.dp + layout.side),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BackArrowButton(onBack)
@@ -224,7 +229,8 @@ fun SubpageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifi
 internal fun HeaderCircle(size: Dp, content: @Composable BoxScope.() -> Unit) {
     val theme = LocalTheme.current
     Box(
-        Modifier.size(size).clip(CircleShape)
+        // Der Verlauf ist durchscheinend: der dunkle Grund haelt Buchstabe und Symbol lesbar, auch auf dem weissen Platz des Fokus (Fernseher)
+        Modifier.size(size).clip(CircleShape).background(theme.bg)
             .background(Brush.linearGradient(listOf(theme.accentTint.copy(alpha = 0.75f), theme.accentTint.copy(alpha = 0.3f)))),
         contentAlignment = Alignment.Center,
         content = content,
@@ -310,18 +316,20 @@ fun ProfileButton(inTopBar: Boolean = false) {
     // Offen oder zu gehoert zur Seite, nicht zu dieser Stelle im Aufbau: baut eine Seite ihre Kopfzeile neu auf, bleibt ein eben geoeffnetes Menue
     // offen (bis 1.2.42 schloss es sich, wenn die Startseite fertig lud; ausserhalb einer Seite, obere Leiste des TV: wie remember)
     var open by retained("profileMenu") { mutableStateOf(false) }
+    var leaving by retained("profileMenuSignOut") { mutableStateOf(false) }
     val spoken = stringResource(R.string.profile_a11y, account?.displayName.orEmpty()) +
         if (notices.notice > 0) ", " + pluralStringResource(R.plurals.new_notifications, notices.notice, notices.notice) else ""
     Box {
         // Das Profilbild selbst ist der Knopf
         // Fernseher: rund in der Glaskapsel, so hoch wie die Reiter
         HeaderCircleButton(spoken, { open = true }, if (inTopBar) TV_TAB_HEIGHT.dp else 48.dp, onClickLabel = stringResource(R.string.profile), tv = inTopBar) {
-            Avatar(account, if (inTopBar) 24.dp else 38.dp, profileIcon = true)
-        }
-        if (notices.notice > 0) {
-            // Mit duennem Rand in der Farbe der Seite, damit der Punkt sich vom Profilbild abhebt
-            Box(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp).size(11.dp).background(theme.bg, CircleShape).padding(1.5.dp)
-                .background(JcTheme.Badge, CircleShape))
+            Box {
+                Avatar(account, if (inTopBar) 24.dp else 38.dp, profileIcon = true)
+                // Auf dem Rand des Bildes (Apple `person.crop.circle.badge`; bis 1.2.127 daneben, in der Ecke des Knopfs), mit duennem Rand in der Farbe der
+                // Seite, damit er sich vom Bild abhebt. Fernseher: so gross wie bei Apple TV (`UnreadDot`, 13 und 2 pt)
+                if (notices.notice > 0) Box(Modifier.align(Alignment.TopEnd).padding(top = 0.5.dp, end = 0.5.dp).size(if (inTopBar) 7.dp else 11.dp)
+                    .background(theme.bg, CircleShape).padding(if (inTopBar) 1.dp else 1.5.dp).background(JcTheme.Badge, CircleShape))
+            }
         }
         // Handy: Menue am Profilbild; Fernseher: Glaskarte darunter. Hoechstens 360 dp breit: eine lange Adresse kuerzt dann in der Mitte
         val client by model.client.collectAsState()
@@ -344,22 +352,36 @@ fun ProfileButton(inTopBar: Boolean = false) {
             AppMenuItem("Quick Connect", { open = false; nav.push(Page.QuickConnectAuthorize) }, JcIcons.QuickConnect)
             AppMenuItem(stringResource(R.string.settings), { open = false; nav.push(Page.Settings) }, JcIcons.Settings)
             AppMenuDivider()
-            AppMenuItem(stringResource(R.string.sign_out), { open = false; model.signOut() }, JcIcons.Logout, danger = true)
+            AppMenuItem(stringResource(R.string.sign_out), { open = false; leaving = true }, JcIcons.Logout, danger = true)
         }
     }
+    if (leaving) SignOutDialog { leaving = false }
 }
 
-/** Wie weit die Flaeche oben unter die Statusleiste reicht. */
-private val VEIL_BELOW_STATUS = 18.dp
+/** "Abmelden?" vor dem Abmelden, im Profilmenue wie in den Einstellungen: es nimmt auch die Seerr-Verbindung und die Mitteilungen des Profils mit. */
+@Composable
+internal fun SignOutDialog(onDismiss: () -> Unit) {
+    val model = LocalAppModel.current
+    val account by model.account.collectAsState()
+    ConfirmDialog(stringResource(R.string.sign_out_q), stringResource(R.string.sign_out_message, account?.displayName.orEmpty()), stringResource(R.string.sign_out),
+        onConfirm = model::signOut, onDismiss = onDismiss, danger = true)
+}
+
+/** Wie weit der Verlauf `TopVeil` unter die Statusleiste reicht: ueber die Hoehe des Zurueck-Knopfs und von "…" (Apple 62 pt). */
+internal val TOP_VEIL = 62.dp
 
 /**
- * Flaeche oben unter der Statusleiste (`GlowVeil`): Inhalt, der darunter durchlaeuft, bleibt hinter Uhr und Akku lesbar; der Ambient Glow der Seite
- * vorne (`entry`) kommt trotzdem vom oberen Rand.
+ * Verlauf oben auf einer Seite ohne feste Kopfzeile (Detailseiten, Personen; Apple `TopScrollVeil`), Handy und Tablet: in der Farbe der Seite samt ihrem
+ * oberen Ambient Glow. `shown`, sobald ihr Inhalt dort durchlaeuft: er tritt hinter Uhr, Akku und den Knoepfen zurueck. In Ruhe reicht das Bild bis an den
+ * Rand. Steht zwischen Inhalt und Knoepfen. Bis 1.2.127 lag ein Streifen dieser Art immer ueber jeder Seite, auch ueber ihrem Bild und den Knoepfen.
  */
 @Composable
-fun TopVeil(entry: Entry, modifier: Modifier = Modifier) {
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    GlowVeil(entry.page.glowScope(), entry.veil == Veil.GLOW, modifier.fillMaxWidth().height(top + VEIL_BELOW_STATUS), 0f to 0.92f, 0.6f to 0.55f, 1f to 0f)
+internal fun BoxScope.TopVeil(shown: Boolean) {
+    if (LocalLayout.current.isTV) return
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val strength by animateFloatAsState(if (shown) 1f else 0f, Motion.fade(), label = "topVeil")
+    GlowVeil(LocalEntry.current?.page?.glowScope(), glow = true, Modifier.align(Alignment.TopCenter).fillMaxWidth().height(status + TOP_VEIL)
+        .graphicsLayer { alpha = strength }, 0f to 1f, 0.55f to 0.88f, 1f to 0f)
 }
 
 /** Innenabstand fuer scrollende Seiten: unten Platz fuer die Reiterleiste. */

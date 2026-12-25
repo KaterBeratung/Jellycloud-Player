@@ -50,6 +50,7 @@ final class UpNextView extends FrameLayout {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ImageView thumb;
     private final LinearLayout body;
+    private final LinearLayout actions;
     private final TextView kicker;
     private final TextView label;
     private final TextView title;
@@ -105,25 +106,26 @@ final class UpNextView extends FrameLayout {
         body.addView(title, margins(0, 6, 0, 0));
         body.addView(text, margins(0, 10, 0, 0));
 
-        LinearLayout actions = new LinearLayout(c);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions = new LinearLayout(c);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         play = new CountdownButton(c, true);
         Drawable icon = ContextCompat.getDrawable(c, R.drawable.jc_ic_play);
         if (icon != null) {
-            icon = icon.mutate();
-            icon.setTint(0xFF111111);
             icon.setBounds(0, 0, dp(20), dp(20));
             play.setCompoundDrawablesRelative(icon, null, null, null);
         }
         hide = new CountdownButton(c, false);
         hide.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         actions.addView(play);
-        actions.addView(hide, margins(12, 0, 0, 0));
+        actions.addView(hide);
         body.addView(actions, margins(0, 22, 0, 0));
         when = text(13, Typeface.BOLD, 0x99FFFFFF);
         body.addView(when, margins(0, 12, 0, 0));
         addView(body, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Der Knopf mit dem Fokus waechst: seine Zeile und die Spalte schneiden ihn nicht an ihrem Rand ab
+        setClipChildren(false);
+        body.setClipChildren(false);
+        actions.setClipChildren(false);
     }
 
     private int dp(float v) {
@@ -167,11 +169,8 @@ final class UpNextView extends FrameLayout {
         kicker.setText(t.next);
         kicker.setTextColor(accent);
         label.setText(next == null ? "" : next.optString("label", ""));
-        label.setVisibility(label.length() > 0 ? VISIBLE : GONE);
         title.setText(next == null ? "" : next.optString("title", ""));
-        String overview = next == null ? "" : next.optString("overview", "");
-        text.setText(overview);
-        text.setVisibility(overview.isEmpty() ? GONE : VISIBLE);
+        text.setText(next == null ? "" : next.optString("overview", ""));
         play.setText(t.upnextPlay);
         setInCredits(inCredits, t);
         loadImage(next == null ? "" : next.optString("imageUrl", ""), auth);
@@ -187,8 +186,27 @@ final class UpNextView extends FrameLayout {
         if (!s.contentEquals(when.getText())) when.setText(s);
     }
 
+    /**
+     * "Abspielen" und "Ausblenden" nebeneinander; passen sie nicht (schmales Handy, grosse Schrift), gleich breit untereinander, die Beschreibung gibt dafuer
+     * eine Zeile her. Bis 1.2.127 war "Ausblenden" dann abgeschnitten.
+     */
+    private void arrangeActions(int maxW) {
+        int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+        play.measure(free, free);
+        hide.measure(free, free);
+        int widest = Math.max(play.getMeasuredWidth(), hide.getMeasuredWidth());
+        boolean stacked = play.getMeasuredWidth() + dp(12) + hide.getMeasuredWidth() > maxW;
+        actions.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        text.setMaxLines(stacked ? 2 : 3);
+        LinearLayout.LayoutParams first = margins(0, 0, 0, 0);
+        LinearLayout.LayoutParams second = stacked ? margins(0, 10, 0, 0) : margins(12, 0, 0, 0);
+        if (stacked) first.width = second.width = Math.min(maxW, widest);
+        play.setLayoutParams(first);
+        hide.setLayoutParams(second);
+    }
+
     /** Lage: Loch fuer das kleine Bild (im Abspann) bzw. Platz des Vorschaubildes (am Ende), Text rechts daneben (ab 57 %, bis 6 % vor dem Rand). */
-    void place(Rect miniHole, Rect thumbBox, int width) {
+    void place(Rect miniHole, Rect thumbBox, int width, int height) {
         hole = miniHole;
         LayoutParams tp = (LayoutParams) thumb.getLayoutParams();
         if (thumbBox != null && (tp.width != thumbBox.width() || tp.height != thumbBox.height() || tp.leftMargin != thumbBox.left || tp.topMargin != thumbBox.top)) {
@@ -201,13 +219,28 @@ final class UpNextView extends FrameLayout {
         LayoutParams bp = (LayoutParams) body.getLayoutParams();
         int left = Math.round(width * 0.57f);
         int maxW = Math.min(Math.round(width * 0.37f), dp(560));
+        arrangeActions(maxW);
         if (bp.leftMargin != left || bp.width != maxW) {
             bp.leftMargin = left;
             bp.width = maxW;
             bp.gravity = Gravity.CENTER_VERTICAL | Gravity.START;
             body.setLayoutParams(bp);
         }
+        // Reicht die Hoehe nicht (niedriges Handy, grosse Schrift), geht zuerst die Beschreibung, dann die zweite Zeile des Titels, zuletzt die Nummer der
+        // Folge: Ueberschrift, Titel, Knoepfe und Frist bleiben ganz im Bild
+        text.setVisibility(text.length() > 0 ? VISIBLE : GONE);
+        title.setMaxLines(2);
+        label.setVisibility(label.length() > 0 ? VISIBLE : GONE);
+        if (bodyHeight(maxW) > height - dp(32)) text.setVisibility(GONE);
+        if (bodyHeight(maxW) > height) title.setMaxLines(1);
+        if (bodyHeight(maxW) > height) label.setVisibility(GONE);
         invalidate();
+    }
+
+    /** So hoch waere die Spalte, wenn sie allen Platz haette. */
+    private int bodyHeight(int width) {
+        body.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        return body.getMeasuredHeight();
     }
 
     @Override

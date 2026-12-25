@@ -69,6 +69,7 @@ import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
+import dev.jellycloud.player.design.balanced
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.pressFeedback
 
@@ -142,7 +143,7 @@ fun BoxScope.FilterQuestionCapsule(waiting: Boolean = false) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Die Bedienungshilfen lesen die Frage vor, sobald sie kommt; die beiden Knoepfe sind beschriftet
-            Text(stringResource(R.string.remember_filters_question), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
+            Text(stringResource(R.string.remember_filters_question), style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold).balanced(), color = theme.text,
                 modifier = Modifier.weight(1f).padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite })
             CapsuleButton(JcIcons.Close, stringResource(R.string.remember_filters_no)) { model.libraryFilters.answer(false) }
             CapsuleButton(JcIcons.Check, stringResource(R.string.remember_filters_yes)) { model.libraryFilters.answer(true) }
@@ -406,7 +407,7 @@ private fun NoticeRow(
         Box(Modifier.size(40.dp).background(theme.text.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = theme.text, modifier = Modifier.size(20.dp))
         }
-        Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
+        Text(label, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold).balanced(), color = theme.text,
             modifier = Modifier.weight(1f).clearAndSetSemantics { })
         if (trailing != null) Icon(trailing, null, tint = theme.text.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
     }

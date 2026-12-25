@@ -18,7 +18,6 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.HomeRows
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -137,7 +136,7 @@ class HomeHeaderTest {
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-anker-vorher.png")
 
         // Seerr kommt dazu: die Top 10 schieben sich zwischen die verdeckte Reihe und "Neu in …"
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         screen.waitUntil(20_000) { screen.onAllNodes(hasTestTag("homeRow-" + HomeRows.TOP_SERIES)).fetchSemanticsNodes().isNotEmpty() }
         settle(1200)

@@ -32,11 +32,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -58,7 +59,6 @@ import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PersonRules
 import dev.jellycloud.player.design.ImageBackButton
 import dev.jellycloud.player.design.JcType
-import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
@@ -76,6 +76,8 @@ import dev.jellycloud.player.ui.detail.WithItemActions
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.TopVeil
+import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -107,7 +109,6 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var loadedKey: String? = null
 
     /** Ergaenzt aus Seerr: die Filmografie, und Biografie, Daten und Bild nur, wo sie fehlen. Ohne Seerr oder Nummer geschieht nichts. */
     suspend fun extendFromSeerr(seerr: SeerrClient?, tmdbId: Int?) {
@@ -147,7 +148,8 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
         }
         if (person != null) profile = PersonRules.fillGaps(profile(client, person, imageWidth), profile)
         if (list != null) items = list
-        error = if (person == null && list == null && profile == null) error ?: UiLanguage.text("Die Angaben zu dieser Person ließen sich nicht laden.", "The details for this person couldn’t be loaded.") else null
+        // Fehlen die Titel, sagt die Seite das (bis 1.2.127 stand "gibt es nichts in deiner Bibliothek" da, obwohl nur die Anfrage scheiterte)
+        error = if (list == null && items.isEmpty()) error ?: UiLanguage.text("Die Angaben zu dieser Person ließen sich nicht laden.", "The details for this person couldn’t be loaded.") else null
         loaded = true
         extendFromSeerr(seerr, person?.tmdbId?.toIntOrNull())
         if (person != null && person.overview.isNullOrBlank() && person.premiereDate == null && profile?.biography.isNullOrEmpty() && safe { client.refreshPerson(id) } == true) {
@@ -198,12 +200,9 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     val photoWidth = if (layout.isTablet) 190.dp else 124.dp
     suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
     // Nicht bei jeder Rueckkehr von einer Detailseite; nach einer Wiedergabe und einer Anfrage still neu (Stand der Karten)
-    LaunchedEffect(c, refresh, ended, seerrClient, seerrTick) {
-        val key = "${c.userId}|$refresh|$ended|${seerrClient?.baseUrl}|$seerrTick"
-        if (store.loadedKey != key) { store.loadedKey = key; guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } }
-    }
+    val reload = loadInStack("person", listOf(c.userId, refresh, ended, seerrClient?.baseUrl, seerrTick)) { guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id ->
-        if (store.items.any { it.id == id }) guarded { store.load(c, (photoWidth.value * 3).toInt(), model.seerr.client.value) }
+        if (store.items.any { it.id == id }) reload()
     }
 
     val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: pageName.orEmpty()
@@ -229,9 +228,9 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
                 }
             }
             when {
-                store.error != null && rows.isEmpty() && store.profile == null -> item("error") {
+                store.error != null && rows.isEmpty() -> item("error") {
                     PageStatus(PageState.Failed(stringResource(R.string.person_failed), store.error.orEmpty()) {
-                        guarded { store.load(c, (photoWidth.value * 3).toInt(), model.seerr.client.value) }
+                        reload()
                         store.error
                     },
                         Modifier.fillMaxWidth().height(320.dp))
@@ -256,6 +255,7 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
             }
             item("end") { BottomBarSpace() }
         }
+        TopVeil(list.canScrollBackward)
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
     }
 }
@@ -266,8 +266,9 @@ private fun Header(name: String, store: PersonStore, photoWidth: androidx.compos
     val layout = LocalLayout.current
     val shape = RoundedCornerShape(18.dp)
     Row(modifier.fillMaxWidth().padding(horizontal = layout.pad), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        // Der Name steht daneben: Bildschirmleser ueberspringen Foto und Initialen
         Box(
-            Modifier.size(photoWidth, photoWidth * 1.5f).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
+            Modifier.clearAndSetSemantics { }.size(photoWidth, photoWidth * 1.5f).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
                 .clip(shape).background(theme.surface2).border(BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)), shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -281,9 +282,10 @@ private fun Header(name: String, store: PersonStore, photoWidth: androidx.compos
                 color = theme.text, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             // In der Sprache der Oberflaeche (Deutsch), nicht der des Geraets: sonst stuenden englische Zeilen zwischen deutschen
             PersonRules.facts(store.profile).forEach { Text(it, style = JcType.subheadline, color = theme.muted) }
+            // Feste Rundung (einzeilig eine Kapsel): bricht der Text um, ragte er mit 50 % ueber die Rundung hinaus
             if (store.loaded) PersonRules.libraryBadge(store.items)?.let { badge ->
                 Text(badge, style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.text,
-                    modifier = Modifier.padding(top = 4.dp).background(theme.text.copy(alpha = 0.1f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp))
+                    modifier = Modifier.padding(top = 4.dp).background(theme.text.copy(alpha = 0.1f), RoundedCornerShape(14.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
             }
         }
     }
@@ -298,7 +300,7 @@ private fun Header(name: String, store: PersonStore, photoWidth: androidx.compos
 private fun TvBiography(bio: String, modifier: Modifier) {
     val theme = LocalTheme.current
     val reduced = LocalMotionReduced.current
-    var open by remember(bio) { mutableStateOf(false) }
+    var open by rememberSaveable(bio) { mutableStateOf(false) }
     var long by remember(bio) { mutableStateOf(false) }
     val toggles = long || open
     TvGlassPanel(modifier.fillMaxWidth().testTag("tvBiography"), radius = 18.dp, onClick = { if (toggles) open = !open },

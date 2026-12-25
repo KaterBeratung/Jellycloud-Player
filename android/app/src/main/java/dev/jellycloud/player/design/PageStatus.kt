@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalStandingCapsules
 import dev.jellycloud.player.ui.shell.NOTICE_CAPSULE_ROOM
@@ -132,6 +134,20 @@ fun PageStatus(state: PageState, modifier: Modifier = Modifier, inline: Boolean 
     }
 }
 
+/**
+ * Fuss eines Rasters, das weiterblaettert: der Wartezeiger, nach einem Fehler sein Grund mit "Erneut versuchen" (`retry` gibt den Fehler danach zurueck).
+ * Bis 1.2.126 endete die Liste nach einem Fehler wortlos, als gaebe es nicht mehr Titel.
+ */
+fun LazyGridScope.gridFooter(loading: Boolean, title: String, error: String?, retry: suspend () -> String?) {
+    if (error == null && !loading) return
+    item(key = "gridFooter", span = { GridItemSpan(maxLineSpan) }) {
+        if (error != null) PageStatus(PageState.Failed(title, error, retry), inline = true)
+        else Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp), color = LocalTheme.current.muted, strokeWidth = 2.dp)
+        }
+    }
+}
+
 /** Abstand des Hinweises bzw. seines Knopfs zu dem, was den Bereich unten verdeckt. */
 private val PAGE_STATUS_MARGIN = 8.dp
 
@@ -176,7 +192,7 @@ private fun Notice(icon: ImageVector, title: String, message: String, tag: Strin
     ) {
         Icon(icon, null, tint = theme.muted, modifier = Modifier.size(44.dp).padding(bottom = 4.dp))
         Text(title, style = JcType.title2, color = theme.text, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-        Text(message, style = JcType.subheadline, color = theme.muted, textAlign = TextAlign.Center)
+        Text(message, style = JcType.subheadline.balanced(), color = theme.muted, textAlign = TextAlign.Center)
     }
 }
 

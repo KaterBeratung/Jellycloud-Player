@@ -17,7 +17,7 @@ import org.json.JSONObject;
 /**
  * Tags neben dem Titel im Player (Plan P22, Y10): Reihenfolge, Texte und Farben kommen fertig von der Huelle (src/shared/media-tags.js player und paint),
  * hier wird nur gezeichnet, in der kleinen Groesse wie im Player unter Windows (.tag.compact: 17 hoch, Schrift 9,5, fett). Hervorgehoben: Verlauf als
- * Flaeche und Kontur, Schrift in der Tintenfarbe; gewoehnlich: Weiss 16 % auf dem dunklen Grund. Reicht die Breite nicht, fallen die hinteren weg (fit).
+ * Flaeche und Kontur, Schrift in der Tintenfarbe; gewoehnlich: ein fast dichtes Dunkelgrau. Reicht die Breite nicht, fallen die hinteren weg (fit).
  * Den Schein um hervorgehobene Tags zeichnet Android hier nicht nach.
  */
 final class TagRowView extends ViewGroup {
@@ -62,7 +62,7 @@ final class TagRowView extends ViewGroup {
             v.setTextColor(Color.WHITE);
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(999));
-            bg.setColor(0x29FFFFFF);
+            bg.setColor(0xCC333333); // auf Schwarz wie Weiss 16 %, ueber hellem Bild bleibt die weisse Schrift lesbar
             v.setBackground(bg);
         }
         return v;
@@ -101,6 +101,12 @@ final class TagRowView extends ViewGroup {
     protected void onMeasure(int widthSpec, int heightSpec) {
         int avail = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec);
         int height = dp(17);
+        // Mit grosser Schrift waechst die Zeile mit, sonst waeren die Buchstaben unten abgeschnitten
+        int free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+        for (int i = 0; i < getChildCount(); i++) {
+            getChildAt(i).measure(free, free);
+            height = Math.max(height, getChildAt(i).getMeasuredHeight() + dp(4));
+        }
         int child = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
         int x = 0;
         for (int i = 0; i < getChildCount(); i++) {

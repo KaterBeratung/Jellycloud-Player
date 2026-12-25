@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -67,8 +68,10 @@ object TvFocus {
 
 /**
  * Knopfflaeche auf dem Fernseher. `container`/`content`: Flaeche und Schrift ohne Fokus; mit dem Fokus `focusContainer`/`focusContent`. Gesperrt
- * nimmt der Knopf keinen Fokus an und ist blass. `lift`: ein Schatten darunter, mit dem Fokus tiefer (Hauptknopf, der sich nicht umfaerbt). `body`
- * bekommt die Schriftfarbe (auch als `LocalContentColor`).
+ * nimmt der Knopf keinen Fokus an und ist blass; wird er es, waehrend der Fokus auf ihm liegt (nichts mehr zurueckzusetzen, die Reihe steht oben),
+ * behaelt er ihn ohne Wirkung, bis er weitergeht. Bis 1.2.127 stand der Fokus dann nirgends, und der naechste Druck begann wieder oben auf der Seite.
+ * `lift`: ein Schatten darunter, mit dem Fokus tiefer (Hauptknopf, der sich nicht umfaerbt). `body` bekommt die Schriftfarbe (auch als
+ * `LocalContentColor`).
  */
 @Composable
 internal fun TvSurface(
@@ -88,7 +91,7 @@ internal fun TvSurface(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) TvFocus.PRESS else if (focused) focusScale else 1f, Motion.focus(), label = "tvScale")
+    val scale by animateFloatAsState(if (pressed && enabled) TvFocus.PRESS else if (focused) focusScale else 1f, Motion.focus(), label = "tvScale")
     val fill by animateColorAsState(if (focused) focusContainer else container, Motion.focus(), label = "tvFill")
     val ink by animateColorAsState(if (focused) focusContent else content, Motion.focus(), label = "tvInk")
     // Apple TV: ohne Fokus ein leichter Schatten (8 pt), mit dem Fokus ein tiefer (24 pt)
@@ -106,7 +109,8 @@ internal fun TvSurface(
             }
             .clip(shape)
             .background(fill)
-            .clickable(interaction, indication = null, enabled = enabled, role = role, onClick = onClick),
+            .clickable(interaction, indication = null, enabled = enabled || focused, role = role) { if (enabled) onClick() }
+            .semantics { if (!enabled) disabled() },
         contentAlignment = Alignment.Center,
     ) { CompositionLocalProvider(LocalContentColor provides ink) { body(ink) } }
 }

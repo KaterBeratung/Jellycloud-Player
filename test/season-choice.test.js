@@ -90,7 +90,9 @@ test('"Abspielen" einer Serie holt die Folge gleich mit ihren Mediendateien (ful
     const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     if (u.pathname.endsWith('/Shows/NextUp')) return json({ Items: nextUp });
     if (u.pathname.endsWith('/Seasons')) return json({ Items: [{ Id: 'one', Type: 'Season', IndexNumber: 1 }] });
-    if (u.pathname.endsWith('/Episodes')) return json({ Items: [{ Id: 'erste', Type: 'Episode', MediaSources: [{ Id: 'erste' }] }] });
+    // Fehlende Folgen nennt der Server mit, wenn das Konto sie sehen will: abspielen laesst sich nur eine vorhandene
+    const missing = u.searchParams.get('isMissing') === 'false' ? [] : [{ Id: 'fehlt', Type: 'Episode', LocationType: 'Virtual' }];
+    if (u.pathname.endsWith('/Episodes')) return json({ Items: [...missing, { Id: 'erste', Type: 'Episode', MediaSources: [{ Id: 'erste' }] }] });
     return new Response('', { status: 404 });
   };
   const c = new JellyfinClient({ baseUrl: 'http://staffeln.jellyfin.test', deviceId: 'hier', fetch });
@@ -105,6 +107,7 @@ test('"Abspielen" einer Serie holt die Folge gleich mit ihren Mediendateien (ful
   assert.deepEqual([b.episode.Id, b.resume], ['erste', false]);
   assert.deepEqual(seen.at(-1), { at: 'Episodes', sources: true, limit: '1' }, 'ohne naechste Folge: nur die erste Folge, mit Mediendateien');
   seen.length = 0;
-  await SC.seriesTarget(c, 'serie');
+  assert.equal((await SC.seriesTarget(c, 'serie')).episode.Id, 'erste');
   assert.deepEqual(seen.map((s) => [s.sources, s.limit]), [[false, '1'], [false, null], [false, null]], 'ohne full wie bisher: Listenfelder, alle Folgen der Staffel');
+  assert.deepEqual((await c.getEpisodes('serie', 'one')).map((e) => e.Id), ['fehlt', 'erste'], 'die Folgenliste zeigt sie weiter');
 });

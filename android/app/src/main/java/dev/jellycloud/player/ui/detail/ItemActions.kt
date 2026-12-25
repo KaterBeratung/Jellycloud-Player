@@ -1,5 +1,7 @@
 package dev.jellycloud.player.ui.detail
 
+import android.content.Context
+import android.widget.Toast
 import dev.jellycloud.player.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Box
@@ -8,14 +10,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewModelScope
+import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.design.AppMenu
 import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.JcIcons
@@ -26,13 +33,16 @@ import kotlinx.coroutines.launch
 
 // Aktionen einer Karte ohne Umweg ueber die Detailseite (Vorlage: ItemActions.swift der Apple-App): langes Druecken oeffnet ein Menue mit Abspielen,
 // Von vorn, Aus "Weiterschauen" entfernen, Gesehen, Favorit und (bei Folgen) Zur Serie. Nach einer Aenderung melden die Seiten den neuen Stand
-// (`itemStateChanged`), Haken und Reihen stimmen dann ueberall; scheitert sie, bleibt alles, wie es war.
+// (`itemStateChanged`), Haken und Reihen stimmen dann ueberall; scheitert sie, bleibt alles, wie es war, und ein Hinweis sagt es.
 
-/** Eine Karte mit dem Menue beim langen Druecken. `card` bekommt die Aktion fuer das lange Druecken. */
+/**
+ * Eine Karte mit dem Menue beim langen Druecken. `card` bekommt die Aktion fuer das lange Druecken. `modifier` umgibt Karte und Menue: Abstaende zum Rand
+ * gehoeren hierher, das Menue richtet sich nach diesem Rahmen (bis 1.2.127 stand es bei den Folgen am Rand des Bildschirms statt an der Zeile).
+ */
 @Composable
-fun WithItemActions(item: BaseItem, card: @Composable (onLongClick: () -> Unit) -> Unit) {
+fun WithItemActions(item: BaseItem, modifier: Modifier = Modifier, card: @Composable (onLongClick: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         card { open = true }
         ItemActionsMenu(item, open) { open = false }
     }
@@ -44,15 +54,18 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
     val nav = LocalNavigator.current
     val play = LocalPlayItem.current
     val client by model.client.collectAsState()
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
     val playable = item.isMovie || item.isEpisode || item.type == "Video"
     val played = item.userData?.played == true
     val favorite = item.userData?.isFavorite == true
-    fun change(work: suspend (JellyfinClient) -> Unit) {
+    fun change(isFavorite: Boolean, work: suspend (JellyfinClient) -> Unit) {
         onDismiss()
         val c = client ?: return
-        scope.launch {
-            try { work(c); model.itemStateChanged(item.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        // Im Bereich der App: die Karte kann mit der Aenderung aus ihrer Reihe fallen und die Seite zugehen, gemeldet wird der neue Stand trotzdem
+        model.viewModelScope.launch {
+            try { work(c); model.itemStateChanged(item.id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                noteStateNotSaved(context, model, c, isFavorite, e)
+            }
         }
     }
     AppMenu(expanded, onDismiss, title = item.name) {
@@ -60,16 +73,26 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
         if (playable && item.resumeSeconds != null) {
             Row(stringResource(R.string.start_over), JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
             // Jellyfin kennt kein eigenes "Entfernen": als ungesehen markiert verliert der Eintrag seine Stelle und faellt aus der Reihe
-            Row(stringResource(R.string.remove_from_continue), JcIcons.Close) { change { it.setPlayed(item.id, false) } }
+            Row(stringResource(R.string.remove_from_continue), JcIcons.Close) { change(false) { it.setPlayed(item.id, false) } }
         }
         Row(if (played) stringResource(R.string.mark_unwatched) else stringResource(R.string.mark_watched), if (played) JcIcons.Circle else JcIcons.CheckCircle) {
-            change { it.setPlayed(item.id, !played) }
+            change(false) { it.setPlayed(item.id, !played) }
         }
         Row(if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), if (favorite) JcIcons.HeartOff else JcIcons.Heart) {
-            change { it.setFavorite(item.id, !favorite) }
+            change(true) { it.setFavorite(item.id, !favorite) }
         }
         if (item.isEpisode && item.seriesId != null) Row(stringResource(R.string.go_to_show), JcIcons.Tv) { onDismiss(); nav.push(Page.Detail(item.seriesId, item.seriesName)) }
     }
+}
+
+/**
+ * Der Server hat "Gesehen" bzw. Favorit nicht angenommen: ein Hinweis sagt es, mit kurzem Grund (Apple `noteNotDone`, Build 112, 121.5); ist die Sitzung
+ * abgelaufen, geht es zur Anmeldung. Auf dem Hauptfaden aufzurufen (Toast).
+ */
+internal fun noteStateNotSaved(context: Context, model: AppModel, client: JellyfinClient, isFavorite: Boolean, e: Exception) {
+    if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client)
+    else Toast.makeText(context, ConnectionTrouble.notDone(context.getString(if (isFavorite) R.string.favorite_not_saved else R.string.watched_not_saved), e),
+        Toast.LENGTH_LONG).show()
 }
 
 @Composable

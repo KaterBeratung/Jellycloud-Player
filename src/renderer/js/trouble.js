@@ -34,6 +34,12 @@ export function connectionMessage(detail, page) {
   return t(Trouble.LOOK[SITUATION].text);
 }
 
+/** Was Seerr zu einer Aktion meldet, mit "Seerr:" davor. Nennt die Meldung Seerr schon selbst, ohne (bis 1.2.127 "Seerr: Seerr ist nicht erreichbar"). */
+export function seerrMessage(e) {
+  const msg = String(e?.message ?? '').trim() || t('trouble.unexpected');
+  return /\bSeerr\b/.test(msg) ? msg : t('seerr.error', { msg });
+}
+
 /** Titel und Symbol zu einem Satz, den eine Seite zeigt; null fuer jeden anderen Text. */
 export function lookOf(message) {
   const k = Trouble.fromMessage(message, t);

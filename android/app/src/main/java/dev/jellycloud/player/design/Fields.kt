@@ -15,6 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -24,7 +28,10 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 // Eingabefelder im Stil von Android (Material 3, Plan 8 M1): Formularfelder umrandet mit schwebender Beschriftung, das Suchfeld als gefuellte
@@ -53,19 +60,22 @@ fun CapsuleField(
     contentType: androidx.compose.ui.autofill.ContentType? = null,
 ) {
     val invalidText = stringResource(R.string.invalid_input)
+    val (shown, onShown) = withCaret(value, onValueChange)
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = shown,
+        onValueChange = onShown,
         modifier = modifier
             .fillMaxWidth()
+            .endsPrimaryWait()
             .semantics {
                 if (contentType != null) this.contentType = contentType
                 if (invalid) error(invalidText)
             },
         enabled = enabled,
-        label = { Text(label, maxLines = 1) },
+        // Zu lang fuer eine Zeile (grosse Schrift): mit "…", sonst fehlte das letzte Wort ohne jedes Zeichen
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         placeholder = if (placeholder != label) {
-            { Text(placeholder, maxLines = 1) }
+            { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         } else null,
         leadingIcon = leadingIcon?.let { icon -> { Icon(icon, contentDescription = null) } },
         trailingIcon = trailing,
@@ -91,11 +101,12 @@ fun SearchField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val (shown, onShown) = withCaret(value, onValueChange)
     TextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
-        placeholder = { Text(placeholder, maxLines = 1) },
+        value = shown,
+        onValueChange = onShown,
+        modifier = modifier.fillMaxWidth().endsPrimaryWait().semantics { contentDescription = label },
+        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(JcIcons.Search, contentDescription = null, modifier = Modifier.size(24.dp)) },
         trailingIcon = trailing,
         keyboardOptions = keyboardOptions,
@@ -108,6 +119,27 @@ fun SearchField(
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, disabledIndicatorColor = Color.Transparent,
         ),
     )
+}
+
+/**
+ * Text eines Felds mit der Einfuegemarke am Ende, solange der Nutzer sie nicht selbst versetzt: mit der Fernbedienung, ueber "Weiter" und nach dem Drehen
+ * geht Loeschen und Weiterschreiben gleich los. Als blosser Text begann das Feld vor dem ersten Zeichen, bis 1.2.127 tat Loeschen dort nichts. Gemeldet
+ * wird nur ein anderer Text.
+ */
+@Composable
+private fun withCaret(text: String, onText: (String) -> Unit): Pair<TextFieldValue, (TextFieldValue) -> Unit> {
+    var held by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+    // Zuletzt gemeldet: vor dem naechsten Bild koennen mehrere Eingaben kommen
+    val last = remember(text) { arrayOf(text) }
+    val shown = when {
+        held.text == text -> held
+        held.selection.end == held.text.length -> held.copy(text = text, selection = TextRange(text.length))
+        else -> held.copy(text = text)
+    }
+    return shown to { next ->
+        held = next
+        if (next.text != last[0]) { last[0] = next.text; onText(next.text) }
+    }
 }
 
 /** Ueberschrift ueber einem Feld oder einer Gruppe (Anmeldung, Seerr): klein, in der Akzentschrift wie die Abschnittstitel von Android. */

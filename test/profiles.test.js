@@ -23,7 +23,7 @@ const aborted = (signal) => new Promise((_, reject) => signal?.addEventListener(
 /**
  * Ersatzserver hinter fetch. Hosts: jf.test (Server "srv"), jf2.test (DERSELBE Server unter anderer Adresse), other.test (ein anderer Server).
  * Tokens gelten auf dem Server, der sie ausgegeben hat; wie Jellyfin meldet er bei jeder Anmeldung die aeltere desselben Kontos mit derselben
- * Geraetekennung ab. Schalter: down (Hosts ohne Netz), hangMe (/Users/Me antwortet nie), qc (Quick Connect).
+ * Geraetekennung ab. Schalter: down (Hosts ohne Netz), hangMe (/Users/Me antwortet nie), qc (Quick Connect), tokens (gueltige Anmeldungen je Server).
  */
 function fakeNet() {
   // proxy.test: meldet sich als derselbe Server, ordnet das Token aber einem anderen Benutzer zu (ein falsch eingerichteter Proxy davor)
@@ -33,7 +33,7 @@ function fakeNet() {
   const logins = new Map(); // Server, Konto und Geraet => gueltiges Token
   let count = 0;
   // seerrDenied: dort gilt keine Sitzung (ein anderes Seerr); seerrForeign: dort meldet die Sitzung ein anderes Konto
-  const net = { log: [], down: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set() };
+  const net = { log: [], down: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, tokens, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set() };
   net.fetch = async (url, init = {}) => {
     const u = new URL(url);
     const tok = /Token="([^"]+)"/.exec(init.headers?.Authorization ?? '')?.[1] ?? null;
@@ -75,7 +75,7 @@ function fakeNet() {
     if (u.pathname === '/Users/Me') {
       if (net.hangMe) return aborted(init.signal);
       if (u.hostname === 'proxy.test') return json(200, { Id: 'u-jemand-anderes' });
-      return json(200, { Id: /tok-(\w+)-/.exec(tok)[1].replace(/^/, 'u-'), Policy: { IsAdministrator: net.admin } });
+      return json(200, { Id: /tok-(\w+)-/.exec(tok)[1].replace(/^/, 'u-'), ServerId: sid, Policy: { IsAdministrator: net.admin } });
     }
     if (u.pathname === '/QuickConnect/Authorize') return net.qc.answer(u);
     return json(404, {});
@@ -234,18 +234,33 @@ test('Neue Adresse eines anderen Servers oder ohne gueltige Anmeldung dort: abge
   // Derselbe Server laut Kennung, aber das Token gehoert dort einem anderen Benutzer: abgelehnt
   await assert.rejects(() => backend.updateProfile({ id, url: 'http://proxy.test' }), (e) => e.code === 'OTHER_SERVER');
   assert.equal(mem.store.text, before);
-  // Ein altes Profil ohne gemerkte Server-Kennung: dann entscheidet die Anmeldung dort (der fremde Server kennt das Token nicht)
-  const raw = JSON.parse(mem.store.text);
-  delete raw.servers[0].serverId;
-  const old = memoryConfig(JSON.stringify(raw));
-  const b2 = createBackend({ config: old.config, fetch: net.fetch, appVersion: () => '1', locale: () => 'de' });
-  b2.activateServer(id);
-  await assert.rejects(() => b2.updateProfile({ id, url: 'http://other.test' }), (e) => e.code === 'OTHER_SERVER');
-  assert.equal(old.config.getServer(id).url, 'http://jf.test');
   // Nicht erreichbar: der Fehler der Pruefung, das Profil bleibt
   net.down.add('jf2.test');
   await assert.rejects(() => backend.updateProfile({ id, url: 'http://jf2.test' }), (e) => e.code === 'OFFLINE');
   assert.equal(mem.store.text, before);
+});
+
+test('Ein altes Profil ohne gemerkte Kennung seines Servers: sie wird unter der bisherigen Adresse erfragt, bevor die Anmeldung an eine neue geht; die Verbindungspruefung traegt sie nach', async () => {
+  const { backend, mem, net } = make();
+  await login(backend, 'anna');
+  const id = backend.publicState().activeServerId;
+  const raw = JSON.parse(mem.store.text);
+  delete raw.servers[0].serverId;
+  const { config } = memoryConfig(JSON.stringify(raw));
+  const old = createBackend({ config, fetch: net.fetch, appVersion: () => '1', locale: () => 'de' });
+  old.activateServer(id);
+  await assert.rejects(() => old.updateProfile({ id, url: 'http://other.test' }), (e) => e.code === 'OTHER_SERVER');
+  // Antwortet die bisherige gerade nicht, laesst sich nichts vergleichen
+  net.down.add('jf.test');
+  await assert.rejects(() => old.updateProfile({ id, url: 'http://jf2.test' }), (e) => e.code === 'PRIMARY_DOWN');
+  assert.ok(!net.log.some((l) => ['other.test', 'jf2.test'].includes(l.host) && l.token), 'keine der beiden Adressen hat das Token gesehen');
+  assert.equal(config.getServer(id).url, 'http://jf.test');
+  net.down.clear();
+  assert.equal((await old.checkConnection({ seerr: false })).jellyfin.state, 'connected');
+  assert.equal(config.getServer(id).serverId, 'srv');
+  // Mit gemerkter Kennung geht der Umzug auch, wenn die bisherige Adresse nicht mehr antwortet
+  net.down.add('jf.test');
+  assert.equal((await old.updateProfile({ id, url: 'http://jf2.test' })).state.servers[0].url, 'http://jf2.test');
 });
 
 test('Dasselbe Konto unter der neuen Adresse schon gemerkt: PROFILE_EXISTS statt stillem Zusammenlegen', async () => {
@@ -272,6 +287,33 @@ test('Profil entfernen: ein anderes wird mit SEINER Anmeldung am Server abgemeld
   const out = await backend.removeProfile(bert);
   assert.equal(out.loggedIn, false);
   assert.deepEqual(out.servers, []);
+});
+
+test('Vier Profile und die Anmeldung des aktiven gilt nicht mehr: ein anderes Konto an seinem Server tritt an seine Stelle; sonst bleibt es bei der Grenze', async () => {
+  const { backend, net, config } = make({ checkTimeoutMs: 150 });
+  const names = () => config.data.servers.map((s) => s.userName);
+  const limit = (e) => e.code === 'PROFILE_LIMIT';
+  for (const u of ['a', 'b', 'c', 'd']) await login(backend, u);
+  await backend.seerrConnect({ url: 'http://seerr.test', username: 'd', password: 'pw' });
+  await assert.rejects(() => login(backend, 'e'), limit, 'd ist noch angemeldet');
+  net.hangMe = true;
+  await assert.rejects(() => login(backend, 'e'), limit, 'ohne Antwort bleibt offen, ob d noch angemeldet ist');
+  net.hangMe = false;
+  net.tokens.srv.clear();
+  await assert.rejects(() => login(backend, 'e', 'other.test'), limit, 'an einem anderen Server ersetzt es niemanden');
+  assert.deepEqual([names(), backend.client.userId], [['a', 'b', 'c', 'd'], 'u-d']);
+  net.log.length = 0;
+  const s = await login(backend, 'e');
+  assert.deepEqual([names(), backend.client.userId, s.activeServerId], [['a', 'b', 'c', 'e'], 'u-e', config.getServer().id]);
+  assert.equal(s.seerr, null, 'das Seerr von d geht mit');
+  assert.deepEqual(calls(net, '/api/v1/auth/logout').map((l) => l.cookie), ['connect.sid=SID-d'], 'seine Sitzung ist dort abgemeldet');
+  // Unter der Adresse steht jetzt ein anderer (neu aufgesetzter) Server: dort kann die Anmeldung nicht gelten, und er bekommt sie nicht zu sehen
+  await backend.streamingLimits(); // was nach der Anmeldung von e noch lief
+  net.servers['jf.test'] = 'srv-other';
+  net.log.length = 0;
+  await login(backend, 'f');
+  assert.deepEqual(names(), ['a', 'b', 'c', 'f']);
+  assert.ok(!calls(net, '/Users/Me').some((l) => l.token.startsWith('tok-e-')));
 });
 
 // ---------- Quick Connect fuer andere Geraete (K3) ----------
@@ -408,6 +450,28 @@ test('Ausfall der ersten Adresse: die Pruefung wechselt zur zweiten (Kennung vor
   assert.equal(r.jellyfin.state, 'unreachable');
   assert.equal(backend.client.baseUrl, 'http://jf.test');
   assert.equal(config.getServer(id).alternateUrl, 'http://jf2.test');
+});
+
+test('Ausfall der benutzten Adresse, und die Anmeldung gilt nicht mehr: die andere sagt es (statt "nicht erreichbar"), dort angemeldet bleibt es dasselbe Profil', async () => {
+  const { backend, net, config } = make();
+  await login(backend, 'anna');
+  const id = backend.publicState().activeServerId;
+  await backend.profileAlternate({ id, url: 'http://jf2.test' });
+  net.tokens.srv.clear();
+  net.down.add('jf.test');
+  const { jellyfin } = await backend.checkConnection({ seerr: false });
+  assert.deepEqual(jellyfin, { state: 'unauthorized', switched: 'failover', address: 'http://jf2.test' });
+  assert.equal(backend.publicState().connectedUrl, 'http://jf2.test', 'die Anmeldung beginnt mit der Adresse, die antwortet');
+  await login(backend, 'anna', 'jf2.test');
+  assert.deepEqual(backend.publicState().servers.map((s) => [s.id, s.url, s.alternateUrl]), [[id, 'http://jf.test', 'http://jf2.test']]);
+  assert.equal((await backend.checkConnection({ seerr: false })).jellyfin.state, 'connected');
+  // Auf dem stillen Rueckweg entscheidet nur eine gueltige Anmeldung: die zweite Adresse traegt die Verbindung ja noch
+  net.down.clear();
+  const strict = createBackend({ config, fetch: async (url, init) => (/^http:\/\/jf\.test\/Users\/Me/.test(url) ? json(401, {}) : net.fetch(url, init)), appVersion: () => '1', locale: () => 'de' });
+  strict.activateServer(id);
+  assert.equal(strict.client.baseUrl, 'http://jf2.test');
+  assert.deepEqual((await strict.checkConnection({ seerr: false })).jellyfin, { state: 'connected', isAdmin: false });
+  assert.equal(strict.client.baseUrl, 'http://jf2.test');
 });
 
 test('Zweite Adresse: waehrend einer Wiedergabe kein Wechsel; ein anderer Server dort bekommt das Token nie; eine abgelehnte Anmeldung wechselt nicht', async () => {
@@ -592,4 +656,52 @@ test('Seerr: zweite Adresse nur bei bestaetigter Verbindung und demselben Konto 
   assert.equal(st.seerr.alternateUrl, undefined);
   assert.equal(backend.seerr.baseUrl, 'http://seerr.test');
   assert.ok(!backend.hasAlternate());
+});
+
+test('Abgelaufene Seerr-Anmeldung: sie erneuert sich dort, wo Seerr gerade antwortet; beide Adressen bleiben', async () => {
+  const { backend, mem, net, config } = make();
+  // Die Oberflaeche nennt beim erneuten Anmelden immer die erste Adresse
+  const signIn = (b) => b.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+  const addresses = (c = config) => [c.getSeerr(id).url, c.getSeerr(id).alternateUrl, c.getSeerr(id).lastUrl];
+  await login(backend, 'anna');
+  const id = backend.publicState().activeServerId;
+  await signIn(backend);
+  await backend.seerrSetAlternate({ url: 'http://seerr2.test' });
+  // Unterwegs: es antwortet nur die zweite, und dort laeuft die Sitzung ab
+  net.down.add('seerr.test');
+  assert.equal((await backend.checkConnection()).seerr.switched, 'failover');
+  net.seerr.session = false;
+  assert.equal((await backend.checkConnection()).seerr.state, 'unauthorized');
+  net.seerr.session = true;
+  net.log.length = 0;
+  const st = await signIn(backend);
+  assert.deepEqual([st.seerrConnectedUrl, ...addresses()], ['http://seerr2.test', 'http://seerr.test', 'http://seerr2.test', 'http://seerr2.test']);
+  assert.equal(st.seerrAddress, 'http://seerr.test', 'vorbelegt bleibt die erste');
+  assert.ok(!net.log.some((l) => l.host === 'seerr.test'), 'ohne auf die Adresse zu warten, die nicht antwortet');
+  assert.equal((await backend.checkConnection()).seerr.state, 'connected');
+  // Ohne Sitzung neu gestartet (sie war fremd oder laesst sich nicht mehr lesen): ebenso
+  config.dropSeerrSession(id);
+  const stored = memoryConfig(mem.store.text).config;
+  const next = createBackend({ config: stored, fetch: net.fetch, appVersion: () => '1', locale: () => 'de' });
+  next.activateServer(id);
+  assert.equal(next.seerr, null);
+  await signIn(next);
+  assert.equal(next.seerr.baseUrl, 'http://seerr2.test');
+  // Wieder daheim, bevor eine Pruefung es gemerkt hat: die zuletzt benutzte antwortet nicht, also die andere
+  net.down.clear();
+  net.down.add('seerr2.test');
+  await signIn(next);
+  assert.deepEqual([next.seerr.baseUrl, ...addresses(stored)], ['http://seerr.test', 'http://seerr.test', 'http://seerr2.test', 'http://seerr.test']);
+  // Unterwegs, und die Sitzung lief ab, bevor eine Pruefung den Ausfall bemerkt hat: auch dann sagt es die andere Adresse
+  net.down.clear();
+  net.down.add('seerr.test');
+  net.seerr.session = false;
+  const { seerr } = await next.checkConnection();
+  assert.deepEqual([seerr.state, seerr.switched, next.seerr.baseUrl], ['unauthorized', 'failover', 'http://seerr2.test']);
+  net.seerr.session = true;
+  await signIn(next);
+  assert.deepEqual([next.seerr.baseUrl, ...addresses(stored)], ['http://seerr2.test', 'http://seerr.test', 'http://seerr2.test', 'http://seerr2.test']);
+  // Ein anderes Seerr ist ein neuer Eintrag
+  net.down.clear();
+  assert.equal((await next.seerrConnect({ url: 'http://seerr-neu.test', username: 'anna', password: 'pw' })).seerr.alternateUrl, undefined);
 });

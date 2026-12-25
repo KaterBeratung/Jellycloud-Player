@@ -163,7 +163,10 @@ module.exports = async (ctx) => {
   const v1 = await q(`+document.querySelector('.tr-pop-in input').value`);
   check('Pfeiltaste am Regler: der Wert aendert sich und die Kapsel ist offen', (await isOpen()) && v1 !== v0, `${v0} -> ${v1}`);
   await ctx.wait(2700);
-  check('... und geht danach von selbst wieder zu', !(await isOpen()));
+  check('... und bleibt es, solange der Regler den Fokus hat', await isOpen());
+  key('Tab');
+  await ctx.wait(1300);
+  check('... mit der Tabulatortaste weiter: sie faehrt ein', !(await isOpen()));
   await q(`document.activeElement?.blur()`);
 
   // ---------- Am rechten Rand ----------

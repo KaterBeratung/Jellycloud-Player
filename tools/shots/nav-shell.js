@@ -3,7 +3,9 @@
 //  - Strg+1 bis Strg+5; der gewaehlte Reiter bleibt auf einer Detailseite gewaehlt; ein Klick auf den gewaehlten Reiter fuehrt an den Anfang
 //  - Filme/Serien ueber alle Bibliotheken der Art mit Bibliothekswahl (Kollektionen unter Filme), Ambient Glow je Reiter
 //  - Anfragen ohne Seerr: Hinweis mit "Seerr verbinden"; mit Seerr kein Hinweis zum Verbinden
+//  - Zurueck zum Raster: der Fokus steht wieder auf der Karte, von der man kam
 //  - Profilmenue: Profile mit Haken und "Aktiv · Adresse", Quick Connect, Hinzufuegen, Einstellungen, Abmelden (rot, mit Rueckfrage)
+//  - Profilwechsel und Abmelden, waehrend noch etwas fuer das vorige Profil laeuft
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/nav-shell.js
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -123,6 +125,46 @@ module.exports = async (ctx) => {
   await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes(${JSON.stringify(MOVIES_VIEW.Name)})).click()`);
   await waitFor(`document.querySelector('.library .lib-switch-btn')?.textContent.trim() === ${JSON.stringify(MOVIES_VIEW.Name)} && document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 4`, 6000);
 
+  // ---------- Zurueck zum Raster: der Fokus steht wieder auf der Karte, von der man kam ----------
+  const input = (e) => ctx.win.webContents.sendInputEvent(e);
+  const press = (keyCode) => ['keyDown', 'keyUp'].forEach((type) => input({ type, keyCode }));
+  const CARD = `document.querySelectorAll('.library .grid a.card[data-item-id]')[2]`;
+  const TITLE = `!!document.querySelector('.detail .played-btn')`;
+  const focusAfterBack = async () => {
+    await waitFor(`!!${CARD}`, 4000);
+    await ctx.wait(300);
+    return ctx.run(`(() => { const a = document.activeElement; return { card: a === ${CARD}, ring: a.matches(':focus-visible'), rebuilt: !${CARD}._seen, at: a.id || a.className }; })()`);
+  };
+  await ctx.run(`document.querySelectorAll('.library .grid a.card').forEach((c) => { c._seen = true; })`);
+  await ctx.run(`${CARD}.focus()`);
+  press('Enter');
+  const opened = await waitFor(TITLE, 6000);
+  press('Backspace');
+  let back = await focusAfterBack();
+  check('Zurueck aus einem Titel: der Fokus steht sichtbar auf der Karte, von der man kam', opened && back.card && back.ring && !back.rebuilt, JSON.stringify(back));
+  press('Tab');
+  await ctx.wait(150);
+  check('...und Tab geht von dort weiter (Abspielknopf der Karte)', await ctx.run(`document.activeElement !== ${CARD} && ${CARD}.contains(document.activeElement)`), await ctx.run(`document.activeElement.className`));
+  await ctx.run(`${CARD}.focus()`);
+  press('Enter');
+  await waitFor(TITLE, 6000);
+  const movie = await ctx.run(`location.hash.split('/').pop()`);
+  const wasPlayed = state.played.has(movie);
+  await ctx.run(`document.querySelector('.detail .played-btn').click()`);
+  for (let i = 0; i < 50 && state.played.has(movie) === wasPlayed; i++) await ctx.wait(80);
+  await ctx.wait(500); // auch die Karte des verlassenen Rasters zeigt jetzt den neuen Stand: sie ist neu gebaut
+  press('Backspace');
+  back = await focusAfterBack();
+  check('...auch wenn die Karte inzwischen neu gebaut ist ("Gesehen" auf der Seite des Titels)', back.rebuilt && back.card && back.ring, JSON.stringify(back));
+  const spot = await ctx.run(`(() => { addEventListener('click', () => { window.__ring = ${CARD}.matches(':focus-visible'); }, { capture: true, once: true }); const r = ${CARD}.querySelector('.thumb').getBoundingClientRect(); return { x: Math.round(r.left + 24), y: Math.round(r.top + 24) }; })()`);
+  for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) input({ type, ...spot, button: 'left', clickCount: 1 });
+  await waitFor(TITLE, 6000);
+  input({ type: 'mouseMove', x: 5, y: 500 });
+  await ctx.run('history.back()');
+  back = await focusAfterBack();
+  const ringAtClick = await ctx.run('window.__ring');
+  check('Mit der Maus geoeffnet: derselbe Platz, aber kein Rahmen, den es beim Klick nicht gab', back.card && back.ring === ringAtClick, JSON.stringify({ ...back, ringAtClick }));
+
   // Detailseite: der Reiter Filme bleibt gewaehlt; ein Klick auf ihn fuehrt zurueck zum Raster
   const cardHref = await ctx.run(`document.querySelector('.library .grid a.card, .library .grid .card a')?.getAttribute('href')`);
   await go(cardHref, `!!document.querySelector('.detail')`);
@@ -131,6 +173,19 @@ module.exports = async (ctx) => {
   await go('#/shows', `document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
   const shows = await ctx.run(`(() => ({ title: document.querySelector('.library .lib-title h1')?.textContent, sw: !!document.querySelector('.library .lib-switch-btn'), glow: document.querySelector('#glow')?.dataset.scope, on: document.querySelector('.navpill .nav-link.on')?.textContent }))()`);
   check('Reiter Serien: Titel "Serien", eine Bibliothek, die Wahl trotzdem da (fuer "Entdecken", Apple 116.13), Glow Serien, Serien gewaehlt', shows.title === 'Serien' && shows.sw && shows.glow === 'series' && shows.on === 'Serien', JSON.stringify(shows));
+  // Folgenliste einer Serie: "Gesehen" auf der Seite einer Folge baut auch dort die Zeilen neu
+  const EPISODE = `document.querySelectorAll('.detail a.ep-title')[1]`;
+  await go(await ctx.run(`document.querySelector('.library .grid a.card[data-item-id]').getAttribute('href')`), `!!${EPISODE}`);
+  await ctx.run(`document.querySelector('.detail')._series = ${EPISODE}._seen = true; ${EPISODE}.focus()`);
+  press('Enter');
+  await waitFor(`!document.querySelector('.detail')._series && ${TITLE}`, 6000);
+  await ctx.run(`document.querySelector('.detail .played-btn').click()`);
+  await ctx.wait(1000);
+  press('Backspace');
+  await waitFor(`document.querySelector('.detail')._series`, 4000);
+  const ep = await ctx.run(`(() => { const a = ${EPISODE}; return { title: document.activeElement === a, ring: a.matches(':focus-visible'), rebuilt: !a._seen }; })()`);
+  check('Zurueck von einer Folge zur Serie: der Fokus steht auf ihrem Titel in der neu gebauten Folgenliste', ep.title && ep.ring && ep.rebuilt, JSON.stringify(ep));
+  await go('#/shows', `document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
   // Klick auf den gewaehlten Reiter: an den Anfang der Seite
   await ctx.run(`document.querySelector('#view').scrollTo({ top: 600 })`);
   await ctx.wait(300);
@@ -196,6 +251,55 @@ module.exports = async (ctx) => {
   check('Zwei Profile: das aktive (localhost) mit Haken, das andere mit seiner Adresse', two.length === 2 && two[1].sel && /^Aktiv · http:\/\/localhost/.test(two[1].sub) && !two[0].sel && two[0].sub === 'http://127.0.0.1:8994', JSON.stringify(two));
   await ctx.run(`document.querySelectorAll('.menu .menu-item')[0].click()`);
   check('Ein Tipp auf das andere Profil wechselt zu ihm', await waitFor(`!!document.querySelector('.navpill')`, 6000) && (await (async () => { const end = Date.now() + 6000; while (Date.now() < end) { if (ctx.config.data.servers.find((s) => s.id === ctx.config.data.activeServerId)?.url === 'http://127.0.0.1:8994') return true; await ctx.wait(80); } return false; })()));
+
+  // ---------- Was beim Profilwechsel noch unterwegs ist, gehoert dem vorigen Profil ----------
+  const servers = () => ctx.config.data.servers;
+  const urls = () => servers().map((s) => `${s.id === ctx.config.data.activeServerId ? '*' : ''}${s.url}`).join(' ');
+  const switchTo = async (url) => {
+    await ctx.run(`window.jc.switchServer(${JSON.stringify(servers().find((s) => s.url === url).id)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+    await ctx.wait(1500);
+  };
+  await ctx.wait(1000);
+  await go('#/home', `!!document.querySelector('.home')`);
+  state.delays.items = 1200;
+  await ctx.run(`import('./js/seerr-open.js').then((m) => { m.openSeerrTitle({ mediaType: 'movie', tmdbId: 4242 }); return true; })`);
+  await switchTo(`http://localhost:${PORT}`);
+  await ctx.wait(1500);
+  state.delays.items = 0;
+  check('Wechsel, waehrend ein Titel von Seerr noch in der Mediathek gesucht wird: im anderen Profil geht er nicht auf', (await ctx.run('location.hash')) === '#/home', await ctx.run('location.hash'));
+
+  // ---------- Abmelden gilt dem Profil, fuer das die Rueckfrage kam, und zeigt, dass es laeuft ----------
+  const DIALOG = `document.querySelector('.mdl-scrim:not(.closing) .mdl')`;
+  const askSignOut = async () => {
+    await ctx.run(`document.querySelector('.toolpill .who').click()`);
+    await waitFor(`!!document.querySelector('.menu.open')`, 2000);
+    await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => /Abmelden/.test(b.textContent)).click()`);
+    return waitFor(`!!${DIALOG}`, 800);
+  };
+  const confirmSignOut = () => ctx.run(`[...${DIALOG}.querySelectorAll('.btn')].find((b) => b.textContent === 'Abmelden').click()`);
+  const asked = await askSignOut();
+  await switchTo(`http://127.0.0.1:${PORT}`);
+  await confirmSignOut();
+  await ctx.wait(500);
+  check('Rueckfrage noch offen, inzwischen ist ein anderes Profil aktiv: sie meldet keines ab', asked && servers().length === 2 && !state.log.some((l) => l.at === '/Sessions/Logout'), urls());
+  state.delays.logout = 2500;
+  await askSignOut();
+  await confirmSignOut();
+  const whoBusy = await waitFor(`!!document.querySelector('.toolpill .who .spinner')`, 1200);
+  await ctx.wait(300); // bis die Rueckfrage ausgeblendet ist
+  await ctx.capture(path.join(out, 'NAV-05-abmelden.png'));
+  check('Abmelden bei langsamem Server: am Profil dreht sich der Kreisel, ein zweites Abmelden beginnt nicht', whoBusy && !(await askSignOut()), String(whoBusy));
+  for (let i = 0; i < 60 && servers().length > 1; i++) await ctx.wait(100);
+  check('...danach ist nur dieses Profil weg und das andere aktiv', urls() === `*http://localhost:${PORT}` && (await waitFor(`!!document.querySelector('.navpill') && !document.querySelector('.toolpill .who .spinner')`, 6000)), urls());
+  await ctx.wait(1000);
+  await go('#/settings/account', `!!document.querySelector('.settings-panel .link-row.danger')`);
+  await ctx.run(`document.querySelector('.settings-panel .link-row.danger').click()`);
+  await waitFor(`!!${DIALOG}`, 2000);
+  await confirmSignOut();
+  const rowBusy = await waitFor(`!!document.querySelector('.settings-panel .link-row.danger .spinner')`, 1200);
+  await ctx.capture(path.join(out, 'NAV-06-abmelden-einstellungen.png'));
+  check('Einstellungen > Konto: auch dort zeigt die Zeile den Kreisel, danach kommt die Anmeldung', rowBusy && (await waitFor(`!!document.querySelector('.login')`, 6000)) && servers().length === 0, urls());
+  state.delays.logout = 0;
 
   console.log('Konsolenfehler:', consoleErrors.length ? `\n${consoleErrors.join('\n')}` : 'keine');
   console.log(`\nErgebnis: ${pass} bestanden, ${fail} fehlgeschlagen`);

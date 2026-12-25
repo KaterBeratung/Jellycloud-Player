@@ -12,14 +12,17 @@
     <!-- ui/connect/ConnectScreen.kt -->
     <string name="connect_add_subtitle">Weiteren Server oder weiteres Profil hinzufügen</string>
     <string name="connect_subtitle">Mit deinem Jellyfin-Server verbinden</string>
-    <string name="connect_qc_instructions">Öffne Jellyfin auf einem angemeldeten Gerät (App oder Webseite), wähle Einstellungen › Quick Connect und gib diesen Code ein:</string>
+    <string name="connect_saved">Gemerkte Profile</string>
+    <string name="connect_qc_instructions">Öffne Jellyfin auf einem angemeldeten Gerät (App oder Webseite), wähle Einstellungen\u00A0› Quick Connect und gib diesen Code ein:</string>
     <string name="connect_qc_waiting">Warte auf Bestätigung …</string>
     <string name="back">Zurück</string>
-    <string name="connect_server_hint">Server (z. B. 192.168.1.10:8096)</string>
+    <string name="connect_server_hint">z. B. 192.168.1.10:8096</string>
     <string name="username">Benutzername</string>
     <string name="password">Passwort</string>
     <string name="sign_in">Anmelden</string>
+    <string name="connect_or">oder</string>
     <string name="connect_sign_in_qc">Mit Quick Connect anmelden</string>
+    <string name="connect_qc_note">Ohne Passwort: Du bestätigst einen Code auf einem Gerät, auf dem Jellyfin schon angemeldet ist.</string>
     <string name="connect_code_a11y">Code %1$s</string>
 
     <!-- app/SystemNotifications.kt -->
@@ -45,6 +48,8 @@
     </plurals>
     <string name="notifications">Mitteilungen</string>
     <string name="profile_add">Profil hinzufügen</string>
+    <string name="profiles_full">Höchstens vier Profile</string>
+    <string name="profiles_full_text">Auf diesem Gerät sind höchstens vier Profile möglich. Entferne zuerst ein Profil (Einstellungen\u00A0› Konto), dann kannst du ein weiteres hinzufügen.</string>
     <string name="settings">Einstellungen</string>
     <string name="sign_out">Abmelden</string>
     <string name="count_new">%1$d neue</string>
@@ -83,7 +88,7 @@
 
     <!-- ui/home/HomeRowsEditor.kt -->
     <string name="home_page">Startseite</string>
-    <string name="home_show_banner">Banner zeigen</string>
+    <string name="home_show_banner">Banner anzeigen</string>
     <string name="home_banner_slides">Folien im Banner</string>
     <string name="home_rows">Reihen</string>
     <string name="row_move_up">%1$s nach oben</string>
@@ -199,11 +204,14 @@
 
     <!-- ui/connect/QuickConnectAuthorizeScreen.kt -->
     <string name="qc_checking">Verbindung wird geprüft …</string>
-    <string name="qc_off">Quick Connect ist auf diesem Server ausgeschaltet. Ein Administrator kann es in Jellyfin unter Dashboard › Allgemein einschalten.</string>
+    <string name="qc_off_title">Quick Connect ist ausgeschaltet</string>
+    <string name="qc_off">Quick Connect ist auf diesem Server ausgeschaltet. Es lässt sich im Dashboard von Jellyfin einschalten.</string>
     <string name="qc_check_again">Erneut prüfen</string>
-    <string name="qc_signed_in">Das Gerät ist angemeldet.</string>
+    <string name="qc_signs_in_as">Es wird angemeldet als</string>
+    <string name="qc_done_title">Gerät bestätigt</string>
+    <string name="qc_done_note">Das andere Gerät meldet sich jetzt als %1$s an. Das dauert ein paar Sekunden.</string>
     <string name="done">Fertig</string>
-    <string name="qc_enter_code">Gib den Code ein, den das andere Gerät unter „Mit Quick Connect anmelden“ zeigt.</string>
+    <string name="qc_enter_code">Gib den Code ein, den das andere Gerät unter „Mit Quick Connect anmelden“ anzeigt:</string>
     <string name="qc_other_code">Code des anderen Geräts</string>
     <string name="cancel">Abbrechen</string>
     <string name="confirm">Bestätigen</string>
@@ -211,9 +219,9 @@
     <!-- ui/notifications/NotificationsPage.kt -->
     <string name="notifications_need_seerr">Hier stehen Neuerungen der App und, wenn Seerr verbunden ist, Änderungen an deinen Anfragen.</string>
     <string name="notifications_empty_on">Hier stehen Neuerungen der App und was sich bei deinen Anfragen tut: genehmigt, abgelehnt oder verfügbar.</string>
-    <string name="notifications_empty_off">Mitteilungen sind ausgeschaltet. Einschalten kannst du sie unter Einstellungen › Mitteilungen.</string>
+    <string name="notifications_empty_off">Mitteilungen sind ausgeschaltet. Einschalten kannst du sie unter Einstellungen\u00A0› Mitteilungen.</string>
     <string name="notifications_none">Keine Mitteilungen</string>
-    <string name="notifications_off_note">Mitteilungen sind ausgeschaltet: die App fragt Seerr nicht nach Änderungen. Einschalten kannst du sie unter Einstellungen › Mitteilungen.</string>
+    <string name="notifications_off_note">Mitteilungen sind ausgeschaltet: die App fragt Seerr nicht nach Änderungen. Einschalten kannst du sie unter Einstellungen\u00A0› Mitteilungen.</string>
     <string name="mark_all_read">Alle gelesen</string>
     <string name="mark_all_as_read">Alle als gelesen markieren</string>
     <string name="remove_all">Alle entfernen</string>
@@ -234,7 +242,7 @@
     <string name="connected">Verbunden</string>
     <string name="expired">Abgelaufen</string>
     <string name="unreachable">Nicht erreichbar</string>
-    <string name="checking">Prüft …</string>
+    <string name="checking">Wird geprüft …</string>
     <string name="settings_seerr_detail">Anfragen und Trends</string>
     <string name="settings_notifications_detail">Neuerungen und Anfragen</string>
     <string name="on">An</string>
@@ -268,7 +276,7 @@
     <string name="profiles">Profile</string>
     <string name="active">aktiv</string>
     <string name="profiles_limit">Höchstens vier Profile auf diesem Gerät, über alle Server zusammen.</string>
-    <string name="qc_other_device">Ein anderes Gerät mit diesem Profil anmelden</string>
+    <string name="qc_other_device">Ein anderes Gerät mit deinem Profil anmelden</string>
     <string name="sign_out_q">Abmelden?</string>
     <string name="sign_out_message">„%1$s“ wird auf diesem Gerät abgemeldet. Gemerkte Stellen, Favoriten und Gesehenes bleiben auf dem Server.</string>
     <string name="video_fit">Einpassen</string>
@@ -299,7 +307,7 @@
     <string name="skip_recap">Rückblick</string>
     <string name="skip_preview">Vorschau</string>
     <string name="auto_skip">Automatisch springen</string>
-    <string name="skip_note">Die Abschnitte liefert der Server (z. B. mit dem Plugin „Intro Skipper“). Bei „Automatisch“ springt der Player nach der gewählten Zeit von selbst; der Knopf springt sofort.</string>
+    <string name="skip_note">Die Abschnitte liefert der Server (z.\u00A0B. mit dem Plugin „Intro Skipper“). Bei „Automatisch“ springt der Player nach der gewählten Zeit von selbst; der Knopf springt sofort.</string>
     <string name="skip_note_auto">„Automatisch springen“ gilt nur für Abschnitte auf „Automatisch“.</string>
     <string name="design">Design</string>
     <string name="accent_color">Akzentfarbe</string>
@@ -311,7 +319,7 @@
     <string name="update_install_detail">Lädt die neue Fassung, prüft sie und übergibt sie an Android</string>
     <string name="update_loading">Lädt … %1$d %%</string>
     <string name="update_installing">Android fragt nach der Installation</string>
-    <string name="update_retry">Noch einmal versuchen</string>
+    <string name="update_retry">Erneut versuchen</string>
     <string name="check_updates">Nach Updates suchen</string>
     <string name="update_searching">Sucht …</string>
     <string name="update_current">Du hast die neueste Version.</string>
@@ -335,7 +343,7 @@
     <string name="active_address">Aktiv · %1$s</string>
     <string name="address_internal">Verbunden über %1$s (intern)</string>
     <string name="address_external">Verbunden über %1$s (extern)</string>
-    <string name="notice_dismiss">Hinweis ausblenden</string>
+    <string name="notice_dismiss">Hinweis schließen</string>
     <string name="image_cache">Bildspeicher</string>
     <string name="cache_used">Belegt</string>
     <string name="cache_empty">leer</string>
@@ -361,7 +369,7 @@
     <!-- ui/settings/GlowSettings.kt -->
     <string name="intensity">Intensität</string>
     <string name="percent_spoken">%1$d Prozent</string>
-    <string name="glow_gradient">Verlauf</string>
+    <string name="glow_gradient">Farbverlauf</string>
     <string name="glow_single">Einzelfarbe</string>
     <string name="glow_first_color">Erste Farbe</string>
     <string name="glow_second_color">Zweite Farbe</string>
@@ -380,7 +388,7 @@
     <string name="glow_own_off">Eigene: aus</string>
     <string name="glow_own_value">Eigene: %1$d %%</string>
     <string name="glow_general">Allgemein</string>
-    <string name="glow_areas_note">Jeder Bereich folgt der allgemeinen Einstellung oder hat eine eigene. Kein Lichtschein im Player, auf Detailseiten, in Menüs und Dialogen.</string>
+    <string name="glow_areas_note">Jeder Bereich folgt der allgemeinen Einstellung, bis er eine eigene hat. Im Player, auf Detailseiten, in Menüs und Dialogen gibt es keinen Ambient Glow.</string>
     <string name="glow_reset">Ambient Glow zurücksetzen</string>
     <string name="glow_own_setting">Eigene Einstellung</string>
     <string name="glow_own_detail">Farbe und Intensität gelten nur hier</string>
@@ -388,7 +396,7 @@
 
     <!-- ui/notifications/NotificationSettingsPage.kt -->
     <string name="seerr_connect">Seerr verbinden</string>
-    <string name="notif_need_seerr">Hier erscheinen Neuerungen der App. Mitteilungen zu deinen Anfragen kommen dazu, wenn Seerr verbunden ist (Einstellungen › Seerr).</string>
+    <string name="notif_need_seerr">Hier erscheinen Neuerungen der App. Mitteilungen zu deinen Anfragen kommen dazu, wenn Seerr verbunden ist (Einstellungen\u00A0› Seerr).</string>
     <string name="notif_enabled_detail">Meldet, wenn sich bei deinen Anfragen etwas tut</string>
     <string name="notif_off_note">Ausgeschaltet fragt die App Seerr nicht nach Änderungen, und am Profilsymbol erscheint kein Punkt, auch nicht für Neuerungen der App; bisherige Mitteilungen bleiben in der Übersicht.</string>
     <!-- Neuerungen der App unter Mitteilungen (Apple Build 115.10) -->
@@ -413,7 +421,7 @@
     <string name="avail_less">Weniger anzeigen</string>
     <string name="avail_shows_all">Zeigt alle neuen Titel</string>
     <string name="avail_opens">Öffnet den Titel</string>
-    <string name="notif_scope_note">Gilt für dieses Profil an diesem Seerr-Server; trennst du Seerr, gehen die Mitteilungen und diese Einstellungen mit. Die Übersicht öffnest du über das Profilsymbol.</string>
+    <string name="notif_scope_note">Gilt für dieses Profil. Trennst du Seerr, gehen seine Mitteilungen mit; diese Einstellungen bleiben für die nächste Verbindung. Die Übersicht öffnest du über das Profilsymbol.</string>
     <string name="notif_system">Mitteilungen des Systems</string>
     <string name="notif_system_detail">Auch auf dem Sperrbildschirm und in der Mitteilungsleiste</string>
     <string name="open_system_settings">Systemeinstellungen öffnen</string>
@@ -429,7 +437,7 @@
     <string name="notif_new_requests">Neue Anfragen</string>
     <string name="notif_new_requests_detail">Jemand hat etwas angefragt</string>
     <string name="notif_offer_title">Mitteilungen aktivieren?</string>
-    <string name="notif_offer_text">Jellycloud kann dir als Mitteilung des Systems sagen, wenn sich bei deinen Anfragen etwas tut, solange die App geöffnet ist. Das lässt sich jederzeit unter Einstellungen › Mitteilungen ändern.</string>
+    <string name="notif_offer_text">Jellycloud kann dir als Mitteilung des Systems sagen, wenn sich bei deinen Anfragen etwas tut, solange die App geöffnet ist. Das lässt sich jederzeit unter Einstellungen\u00A0› Mitteilungen ändern.</string>
     <string name="notif_turn_on">Aktivieren</string>
     <string name="not_now">Nicht jetzt</string>
 
@@ -454,7 +462,7 @@
     <string name="seerr_profile_note">Gilt nur für dieses Profil. Ohne Passwort geht es über eine https-Adresse oder im Heimnetz, mit dem Konto dieses Profils. Gespeichert wird nur die Sitzung, nie das Passwort.</string>
     <string name="seerr_profile_only">Gilt nur für dieses Profil.</string>
     <string name="seerr_disconnect_q">Seerr trennen?</string>
-    <string name="seerr_disconnect_text">Für dieses Profil sind Anfragen, Mitteilungen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. Die bisherigen Mitteilungen gehen mit.</string>
+    <string name="seerr_disconnect_text">Für dieses Profil sind Anfragen, Trend-Filme und Top 10 dann nicht mehr verfügbar, bis du Seerr wieder verbindest. Die bisherigen Mitteilungen gehen mit.</string>
     <string name="signed_in_as">Angemeldet als %1$s</string>
     <string name="seerr_unreachable">Seerr ist nicht erreichbar</string>
     <string name="seerr_unreachable_hint">Unter der Adresse antwortet kein Seerr-Server. Prüfe, ob Seerr läuft und ob dein Gerät im selben Netz ist.</string>
@@ -465,9 +473,11 @@
     <string name="issues_title">Gemeldete Probleme</string>
     <string name="issue_open">Offen</string>
     <string name="issue_resolved">Gelöst</string>
-    <string name="issues_none_open">Keine offenen Probleme</string>
-    <string name="issues_none_resolved">Keine gelösten Probleme</string>
-    <string name="issues_empty_note">Gemeldete Probleme mit Bild, Ton oder Untertiteln stehen hier.</string>
+    <string name="issues_none_open">Keine offenen Meldungen</string>
+    <string name="issues_none_resolved">Keine gelösten Meldungen</string>
+    <string name="issues_none_open_note">Gemeldete Probleme erscheinen hier.</string>
+    <string name="issues_none_own_note">Probleme, die du zu einem Titel meldest, erscheinen hier.</string>
+    <string name="issues_none_resolved_note">Gelöste Meldungen erscheinen hier.</string>
     <string name="issue">Problem</string>
     <string name="unknown">Unbekannt</string>
     <string name="issue_reply_hint">Antwort</string>
@@ -476,19 +486,21 @@
     <string name="issue_reopen">Wieder öffnen</string>
     <string name="issue_delete">Meldung löschen</string>
     <string name="issue_delete_q">Meldung löschen?</string>
-    <string name="issue_delete_text">Die Meldung und ihr Verlauf werden bei Seerr entfernt.</string>
+    <string name="issue_delete_text">Die Meldung und ihr Verlauf werden bei Seerr entfernt. Der Titel und seine Dateien bleiben unberührt.</string>
+    <string name="issue_reply_not_sent">Die Antwort wurde nicht gesendet.</string>
+    <string name="issue_not_changed">Die Meldung wurde nicht geändert.</string>
     <string name="delete">Löschen</string>
     <string name="season_episode">Staffel %1$d, Folge %2$d</string>
     <string name="issue_comment_hint">Was ist passiert? (freiwillig)</string>
     <string name="issue_report">Melden</string>
-    <string name="issue_no_tmdb">Zu diesem Titel kennt die Mediathek keine TMDB-Nummer; Seerr kann ihn nicht zuordnen.</string>
+    <string name="issue_no_tmdb">Dieser Titel lässt sich Seerr nicht zuordnen.</string>
     <string name="issue_fallback_comment">Gemeldet über Jellycloud</string>
     <string name="issue_reported">Gemeldet. Danke!</string>
     <string name="issue_report_failed">Melden fehlgeschlagen</string>
 
     <!-- ui/seerr/RequestsPage.kt -->
     <string name="seerr_not_connected">Seerr nicht verbunden</string>
-    <string name="requests_connect_note">Verbinde Seerr, um Filme und Serien anzufragen und den Stand deiner Anfragen zu sehen.</string>
+    <string name="requests_connect_note">Verbinde Seerr, um Filme und Serien anzufragen und deine Anfragen zu verwalten.</string>
     <string name="seerr_expired">Seerr-Anmeldung abgelaufen</string>
     <string name="seerr_expired_note">Melde dich in den Einstellungen neu bei Seerr an.</string>
     <string name="to_settings">Zu den Einstellungen</string>
@@ -508,17 +520,16 @@
     <string name="request_withdraw_q">Anfrage zurückziehen?</string>
     <string name="request_withdraw_text">Deine Anfrage für „%1$s“ wird entfernt.</string>
     <string name="request_remove_q">Anfrage entfernen?</string>
-    <string name="request_remove_text">Die Anfrage für „%1$s“ wird entfernt. Der Titel und seine Dateien bleiben.</string>
+    <string name="request_remove_text">Die Anfrage für „%1$s“ wird aus Seerr entfernt. Der Titel und seine Dateien bleiben unberührt.</string>
     <string name="request_available_q">Als verfügbar markieren?</string>
     <string name="request_available_text">„%1$s“ gilt dann bei Seerr für alle als verfügbar.</string>
+    <string name="request_available_confirm">Markieren</string>
 
     <!-- ui/seerr/SeerrTitlePage.kt -->
     <string name="seerr_more_seasons">Weitere Staffeln</string>
+    <string name="request_more_seasons">Weitere Staffeln anfragen</string>
     <string name="seerr_open">In Seerr öffnen</string>
     <string name="go_to_movie">Zum Film</string>
-    <string name="seerr_quota_reached">Dein Kontingent für Anfragen ist erreicht.</string>
-    <string name="seerr_no_movie_requests">Dein Seerr-Konto darf keine Filme anfragen.</string>
-    <string name="seerr_no_show_requests">Dein Seerr-Konto darf keine Serien anfragen.</string>
     <string name="seasons">Staffeln</string>
     <plurals name="episodes">
         <item quantity="one">%1$d Folge</item>
@@ -527,6 +538,7 @@
     <string name="request_seasons_title">Staffeln anfragen</string>
     <string name="all_open_seasons">Alle offenen Staffeln</string>
     <string name="request_confirm">Anfragen</string>
+    <string name="request_not_sent">Die Anfrage wurde nicht gesendet.</string>
     <string name="request_seasons_note">Schon vorhandene oder angefragte Staffeln werden nicht noch einmal angefragt.</string>
     <plurals name="request_seasons">
         <item quantity="one">%1$d Staffel anfragen</item>

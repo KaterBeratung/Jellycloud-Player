@@ -3,6 +3,7 @@ package dev.jellycloud.player.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -517,32 +518,47 @@ object PlaybackRules {
         external.forEach { s -> addJsonObject { put("index", s.index); put("url", s.url); put("title", s.title); put("lang", s.lang); put("mime", s.mime); put("selected", s.index == selected) } }
     }.toString()
 
-    /** Spuren zur Auswahl bei HLS: Media3 kennt dort nur die Spur im Strom, die Liste kommt vom Server (Wechsel = neu planen). */
-    fun tracksJson(streams: List<MediaStream>, audioIndex: Int, subtitleIndex: Int): String {
-        fun label(s: MediaStream, fallback: String) = s.displayTitle ?: s.title ?: s.language ?: "$fallback ${s.index}"
-        return buildJsonObject {
-            putJsonArray("audio") { streams.filter { it.isAudio }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, UiLanguage.text("Spur", "Track"))); put("selected", s.index == audioIndex) } } }
-            putJsonArray("subtitles") { streams.filter { it.isSubtitle }.forEach { s -> addJsonObject { put("index", s.index); put("label", label(s, UiLanguage.text("Untertitel", "Subtitles"))); put("selected", s.index == subtitleIndex) } } }
-        }.toString()
+    /**
+     * Zeilen der Spuren im Menue des Players, benannt wie auf der Detailseite und unter Windows (`TrackLabel`): die Sprache in der Sprache der Oberflaeche,
+     * darunter Format und Besonderheiten. Der Text des Servers (`displayTitle`) ist immer englisch und wiederholt beides.
+     */
+    private fun trackRows(streams: List<MediaStream>, kind: String): JsonArray = buildJsonArray {
+        streams.forEach { s -> addJsonObject { put("index", s.index); put("label", TrackLabel.name(s, kind, streams)); put("detail", TrackLabel.details(s).joinToString(" · ")) } }
     }
+
+    private fun audioRows(streams: List<MediaStream>) = trackRows(streams.filter { it.isAudio }, UiLanguage.text("Ton", "Audio"))
+    private fun subtitleRows(streams: List<MediaStream>) = trackRows(streams.filter { it.isSubtitle }, UiLanguage.text("Untertitel", "Subtitles"))
+
+    /** Spuren zur Auswahl bei HLS: Media3 kennt dort nur die Spur im Strom, die Liste kommt vom Server (Wechsel = neu planen). */
+    fun tracksJson(streams: List<MediaStream>): String = buildJsonObject {
+        put("audio", audioRows(streams))
+        put("subtitles", subtitleRows(streams))
+    }.toString()
 
     /**
      * Direct Play: die Nummern der Ton- und der Untertitelspuren in der Datei, je in ihrer Reihenfolge (ohne die Untertitel aus Dateien daneben). Der
      * Player ordnet damit die Spuren, die Media3 in der Datei findet, denen des Servers zu (FileTracks im Player-Modul; unter Windows mpvTrackId in
-     * src/main/profile.js): fuer die genaue Spur des Plans und fuer eine Wahl in seinem Menue, die ein neuer Plan behalten soll.
+     * src/main/profile.js): fuer die genaue Spur des Plans und fuer eine Wahl in seinem Menue, die ein neuer Plan behalten soll. Dazu die Namen aller
+     * Spuren fuer dieses Menue.
      */
     fun fileTracksJson(streams: List<MediaStream>): String {
         fun numbers(kind: (MediaStream) -> Boolean) = JsonArray(streams.filter { kind(it) && it.isExternal != true }.map { it.index }.sorted().map(::JsonPrimitive))
         return buildJsonObject {
             put("audio", numbers { it.isAudio })
             put("subtitles", numbers { it.isSubtitle })
+            put("names", JsonArray(audioRows(streams) + subtitleRows(streams)))
         }.toString()
     }
 
     private fun hex(c: Int) = "#%06x".format(c and 0xffffff)
 
     /** Tags neben dem Titel; hervorgehobene mit fertig gerechneten Farben (der Player zeichnet nur). */
-    fun tagsJson(tags: List<MediaTag>): String = buildJsonArray {
+    fun tagsJson(tags: List<MediaTag>): String = tagsArray(tags).toString()
+
+    /** Direct Play: die Tags je Tonspur (Nummer bei Jellyfin), fuer eine Wahl im Menue des Players. */
+    fun audioTagsJson(byIndex: Map<Int, List<MediaTag>>): String = buildJsonObject { byIndex.forEach { (index, tags) -> put("$index", tagsArray(tags)) } }.toString()
+
+    private fun tagsArray(tags: List<MediaTag>): JsonArray = buildJsonArray {
         tags.forEach { t ->
             val p = MediaTags.paint(t.kind)
             addJsonObject {
@@ -555,7 +571,7 @@ object PlaybackRules {
                 }
             }
         }
-    }.toString()
+    }
 
     /** Karte "Naechste Folge"; mit Spoilerschutz ohne Bild und Beschreibung, solange die Folge nicht gesehen ist. */
     fun nextJson(next: BaseItem?, base: String, spoilerProtection: Boolean): String? {
@@ -662,11 +678,9 @@ object PlaybackRules {
         }.toString()
     }
 
-    /** Zeile unter dem Titel: bei Folgen "Serie · S1:E2". */
-    fun subtitleLine(item: BaseItem): String = if (!item.isEpisode) "" else listOfNotNull(
-        item.seriesName?.takeIf { it.isNotEmpty() },
-        if (item.parentIndexNumber != null && item.indexNumber != null) "S${item.parentIndexNumber}:E${item.indexNumber}" else null,
-    ).joinToString(" · ")
+    /** Zeile unter dem Titel: bei Folgen "Serie · S1 · E2". */
+    fun subtitleLine(item: BaseItem): String =
+        if (!item.isEpisode) "" else listOf(item.seriesName.orEmpty(), Format.episodeNumbers(item)).filter { it.isNotEmpty() }.joinToString(" · ")
 
     /** Titel in „Laeuft gerade“ des Systems (Apple: updateNowPlaying): bei einer Folge "S2 · E5 · Name", sonst der Name. */
     fun nowPlayingTitle(item: BaseItem): String = if (item.isEpisode) Format.episodeLabel(item) else item.name.orEmpty()
@@ -768,12 +782,49 @@ object PlaybackPlanner {
     suspend fun segments(client: JellyfinClient, itemId: String): List<MediaSegment> =
         client.getMediaSegments(itemId).filter { it.end > it.start && it.type in PlaybackRules.SEGMENT_TYPES }
 
-    /** Die naechste Folge der Serie: die nach dieser in der Liste des Servers, auch ueber die Staffelgrenze; ohne Liste null. */
+    /**
+     * Die naechste Folge der Serie: die nach dieser in der Liste des Servers, auch ueber die Staffelgrenze (nur diese beiden geholt); null, wenn keine mehr
+     * kommt. Fehlende Folgen zaehlen nicht: sie haben keine Datei, der Countdown fuehrte ins Leere.
+     */
     suspend fun nextEpisode(client: JellyfinClient, item: BaseItem): BaseItem? {
         if (!item.isEpisode) return null
         val series = item.seriesId ?: return null
-        val list = try { client.getEpisodes(series, null) } catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
+        val list = client.getEpisodes(series, null, limit = 2, from = item.id, present = true)
         val i = list.indexOfFirst { it.id == item.id }
         return if (i >= 0) list.getOrNull(i + 1) else null
+    }
+
+    /** Pausen von `untilAnswered` (ms); die letzte gilt fuer jeden weiteren Versuch. */
+    private val ANSWER_PAUSES = listOf(3_000L, 10_000L, 30_000L, 60_000L)
+
+    /**
+     * Fragt, bis der Server geantwortet hat: fuer das, was neben dem laufenden Film kommt (Abschnitte, naechste Folge, Teile). Ein Aussetzer heisst nicht
+     * "gibt es nicht", sonst fehlte es bis zum Ende. Ohne Verbindung und bei einem Fehler des Servers (ab 500) nach 3, 10 und 30 s noch einmal, dann
+     * jede Minute, bis der Aufrufer abbricht (anderer Eintrag, Player zu). Jede andere Ablehnung ist eine Antwort: null (404: ein aelterer Server ohne
+     * Abschnitte). Wirft nur beim Abbruch; daneben faengt niemand einen Fehler, er beendete die App.
+     */
+    suspend fun <T : Any> untilAnswered(ask: suspend () -> T?): T? = try {
+        retrying({ tries, e ->
+            ANSWER_PAUSES.getOrElse(tries) { ANSWER_PAUSES.last() }.takeIf { ConnectionTrouble.isConnectionError(e) || ((e as? JellyfinError)?.status ?: 0) >= 500 }
+        }, ask)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Fragt noch einmal, solange `pause` zu einem Fehler eine Wartezeit (ms) nennt, sonst wirft es ihn; `tries`: gescheiterte Versuche davor. */
+    suspend fun <T> retrying(pause: (tries: Int, e: Exception) -> Long?, ask: suspend () -> T): T {
+        var tries = 0
+        while (true) {
+            val wait = try {
+                return ask()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pause(tries++, e) ?: throw e
+            }
+            delay(wait)
+        }
     }
 }

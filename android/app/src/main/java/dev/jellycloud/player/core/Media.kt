@@ -119,42 +119,22 @@ object Media {
         return stream?.language.orEmpty().lowercase() in wanted
     }
 
+    private val EXTRA_AUDIO = Regex("comment|kommentar|descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually|karaoke|isolated",
+        RegexOption.IGNORE_CASE)
     private val HEARING = Regex("sdh|\\bcc\\b|closed.?caption|hearing|schwerh|hörgesch|hoergesch|hoerges", RegexOption.IGNORE_CASE)
 
-    enum class SubtitleKind { FULL, FORCED, SDH }
+    private fun names(s: MediaStream) = s.title.orEmpty() + " " + s.displayTitle.orEmpty()
 
-    fun subtitleKind(stream: MediaStream?): SubtitleKind {
-        if (stream?.isForced == true) return SubtitleKind.FORCED
-        if (stream != null && (stream.isHearingImpaired == true || HEARING.containsMatchIn(stream.title.orEmpty() + " " + stream.displayTitle.orEmpty())))
-            return SubtitleKind.SDH
-        return SubtitleKind.FULL
-    }
+    /** Zusatzspur (Kommentar, Audiodeskription, Karaoke ...): sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
+    private fun isExtra(a: MediaStream) = EXTRA_AUDIO.containsMatchIn(names(a))
 
-    data class LanguageGroup(val code: String, val tracks: List<MediaStream>)
-    data class Grouped(val shown: List<LanguageGroup>, val more: List<LanguageGroup>)
-
-    /** Spuren nach Sprache: bevorzugte Sprachen (dann die der Spuren in `keep`) oben, alle uebrigen unter "Weitere". */
-    fun groupByLanguage(tracks: List<MediaStream>, preferred: List<String> = emptyList(), keep: List<MediaStream?> = emptyList()): Grouped {
-        val order = mutableListOf<String>()
-        val byCode = linkedMapOf<String, MutableList<IndexedValue<MediaStream>>>()
-        tracks.forEachIndexed { i, t ->
-            val code = langCode(t.language)
-            byCode.getOrPut(code) { order += code; mutableListOf() } += IndexedValue(i, t)
-        }
-        val shownCodes = mutableListOf<String>()
-        fun want(code: String) { if (byCode.containsKey(code) && code !in shownCodes) shownCodes += code }
-        preferred.forEach { want(langCode(it)) }
-        keep.forEach { if (it != null) want(langCode(it.language)) }
-        fun make(code: String) = LanguageGroup(code, byCode.getValue(code).sortedWith(compareBy({ subtitleKind(it.value).ordinal }, { it.index })).map { it.value })
-        return Grouped(shownCodes.map(::make), order.filter { it !in shownCodes }.map(::make))
-    }
-
-    private val EXTRA_AUDIO = Regex("comment|kommentar|descri|deskription|audiodesk|karaoke|isolated", RegexOption.IGNORE_CASE)
+    /** Untertitel fuer Hoergeschaedigte (mit Geraeuschen), wie subtitleKind "sdh" in media.js. */
+    private fun forHearingImpaired(s: MediaStream) = s.isHearingImpaired == true || HEARING.containsMatchIn(names(s))
 
     fun stereoAlternative(audios: List<MediaStream>, chosen: MediaStream?): MediaStream? {
         val lang = chosen?.language
         if (lang.isNullOrEmpty() || lang == "und") return chosen
-        val same = audios.filter { it.language == lang && it.channels == 2 && !EXTRA_AUDIO.containsMatchIn(it.title.orEmpty() + " " + it.displayTitle.orEmpty()) }
+        val same = audios.filter { it.language == lang && it.channels == 2 && !isExtra(it) }
             .sortedByDescending { if (it.isDefault == true) 1 else 0 }
         return same.firstOrNull() ?: chosen
     }
@@ -165,7 +145,10 @@ object Media {
     data class StreamPrefs(val audioLanguage: String? = null, val subtitleMode: String? = null, val subtitleLanguage: String? = null)
     data class StreamChoice(val audioIndex: Int?, val subtitleIndex: Int)
 
-    /** Ton- und Untertitelspur nach den Einstellungen (sonst die Vorgabe des Servers); `outChannels` 2 = Stereo-Ausgabe. */
+    /**
+     * Ton- und Untertitelspur nach den Einstellungen (sonst die Vorgabe des Servers); `outChannels` 2 = Stereo-Ausgabe. Zusatzspuren und Untertitel fuer
+     * Hoergeschaedigte kommen nur dran, wenn die Sprache nichts anderes hat.
+     */
     fun pickStreams(source: MediaSource?, prefs: StreamPrefs, uiLang: String?, outChannels: Int?): StreamChoice {
         val audios = source?.audios.orEmpty()
         val subs = source?.subtitles.orEmpty()
@@ -174,7 +157,7 @@ object Media {
         val wantAudio = prefs.audioLanguage
         if (!wantAudio.isNullOrEmpty() && wantAudio != "server") {
             val cand = audios.filter { langMatches(it, wantAudio) }
-                .sortedWith(compareByDescending<MediaStream> { if (it.isDefault == true) 1 else 0 }.thenByDescending { it.channels ?: 0 })
+                .sortedWith(compareBy<MediaStream> { isExtra(it) }.thenByDescending { it.isDefault == true }.thenByDescending { it.channels ?: 0 })
             if (cand.isNotEmpty()) { audio = cand[0].index; chosen = cand[0] }
         }
         if (outChannels == 2 && chosen != null && (chosen.channels ?: 0) > 2) {
@@ -188,7 +171,7 @@ object Media {
             val lang = prefs.subtitleLanguage?.takeIf { it.isNotEmpty() && it != "server" } ?: uiLang ?: "en"
             val inLang = subs.filter { langMatches(it, lang) }
             val forced = inLang.filter { it.isForced == true }
-            val full = inLang.filter { it.isForced != true }
+            val full = inLang.filter { it.isForced != true }.sortedBy { forHearingImpaired(it) }
             val firstFull = full.firstOrNull()?.index ?: forced.firstOrNull()?.index ?: -1
             val firstForced = forced.firstOrNull()?.index ?: -1
             val audioIsLang = chosen != null && langMatches(chosen, lang)

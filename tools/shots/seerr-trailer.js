@@ -90,9 +90,9 @@ module.exports = async (ctx) => {
   // ---------- 2. Ton und Lautstaerke ----------
   const muteTitle = () => ctx.run(`document.querySelector('.seerr-page .trailer-ctl button')?.title ?? ''`);
   const inputVal = () => ctx.run(`+document.querySelector('.seerr-page .trailer-ctl input[type=range]')?.value`);
-  check('Stumm gestartet: der Knopf bietet "Ton an"', (await muteTitle()) === 'Ton an', await muteTitle());
+  check('Stumm gestartet: der Knopf bietet "Ton einschalten"', (await muteTitle()) === 'Ton einschalten', await muteTitle());
   await ctx.run(`document.querySelector('.seerr-page .trailer-ctl button').click()`);
-  check('Klick: der Ton ist an (die Einbettung meldet es), der Knopf bietet "Ton aus"', (await waitFor(`window.__vol?.muted === false`, 6000)) && (await muteTitle()) === 'Ton aus', `${await muteTitle()} ${JSON.stringify(await ctx.run('window.__vol'))}`);
+  check('Klick: der Ton ist an (die Einbettung meldet es), der Knopf bietet "Stumm schalten"', (await waitFor(`window.__vol?.muted === false`, 6000)) && (await muteTitle()) === 'Stumm schalten', `${await muteTitle()} ${JSON.stringify(await ctx.run('window.__vol'))}`);
   // Hover mit echten Mausereignissen: die Kapsel mit dem Regler waechst rechts aus dem Knopf (Einzelheiten: trailer-volume.js)
   const btn = await ctx.run(`(() => { const r = document.querySelector('.seerr-page .trailer-ctl button').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
   ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: btn.x, y: btn.y });
@@ -120,7 +120,7 @@ module.exports = async (ctx) => {
   check('Die Reihe hat sich dabei neu gezeichnet', log.length >= 1, `${log.length} Aenderungen`);
   check('...der Ton-Knopf stand bei jeder Aenderung da, am Ende der Reihe, ohne neu einzublenden', log.every((x) => x.there && x.last && !x.running), JSON.stringify(log.filter((x) => !x.there || !x.last || x.running).slice(0, 3)));
   check('...es ist derselbe Knopf wie vorher (nicht neu eingehaengt), die Reihe: "…" und Ton', (await ctx.run(`document.querySelector('.seerr-page .trailer-ctl')?.__mark === 1`)) && JSON.stringify(await row()) === JSON.stringify(['more', 'sound']), JSON.stringify(await row()));
-  check('...und er behaelt seinen Stand (Ton an, 45 %)', (await muteTitle()) === 'Ton aus' && (await inputVal()) === 45, `${await muteTitle()} ${await inputVal()}`);
+  check('...und er behaelt seinen Stand (Ton an, 45 %)', (await muteTitle()) === 'Stumm schalten' && (await inputVal()) === 45, `${await muteTitle()} ${await inputVal()}`);
   await ctx.capture(path.join(out, 'SR-03-nach-der-anfrage.png'));
 
   // ---------- 4. "Trailer ausblenden" im Menue "…" ----------

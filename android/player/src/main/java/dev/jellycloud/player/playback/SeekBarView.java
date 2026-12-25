@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -24,6 +25,12 @@ final class SeekBarView extends View {
         void onScrub(long positionMs);
 
         void onScrubEnd(long positionMs, boolean cancelled);
+
+        /** Ein Sprung um 10 s (Fernbedienung, Bedienungshilfen). */
+        void onStep(boolean forward, boolean held);
+
+        /** OK auf der Leiste: Abspielen oder Pause. */
+        void onToggle();
     }
 
     private final float d;
@@ -191,18 +198,28 @@ final class SeekBarView extends View {
         return super.performClick();
     }
 
-    /** Fernbedienung (Fokus auf der Leiste): links/rechts springen 10 s; im Fokus ist die Leiste dicker und der Knopf groesser. */
+    /**
+     * Fernbedienung (Fokus auf der Leiste, dann ist sie dicker und der Knopf groesser): links/rechts springen 10 s wie die Knoepfe daneben, OK haelt an
+     * und spielt weiter. Nicht ueber performClick: das ruft auch das Loslassen nach dem Ziehen.
+     */
     @Override
-    public boolean onKeyDown(int keyCode, android.view.KeyEvent e) {
-        if (isEnabled() && duration > 0 && listener != null && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) {
-            long to = Math.max(0, Math.min(duration, position + (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ? 10_000 : -10_000)));
-            position = to;
-            listener.onScrubStart(to);
-            listener.onScrubEnd(to, false);
-            invalidate();
-            return true;
+    public boolean onKeyDown(int keyCode, KeyEvent e) {
+        if (!isEnabled() || listener == null) return super.onKeyDown(keyCode, e);
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (duration <= 0) return super.onKeyDown(keyCode, e);
+                if (PlayerControls.counts(e)) listener.onStep(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT, e.getRepeatCount() > 0);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_SPACE:
+                if (e.getRepeatCount() == 0) listener.onToggle();
+                return true;
+            default:
+                return super.onKeyDown(keyCode, e);
         }
-        return super.onKeyDown(keyCode, e);
     }
 
     @Override
@@ -237,9 +254,7 @@ final class SeekBarView extends View {
     @Override
     public boolean performAccessibilityAction(int action, Bundle args) {
         if (duration > 0 && listener != null && (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
-            long to = Math.max(0, Math.min(duration, position + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? 10_000 : -10_000)));
-            listener.onScrubStart(to);
-            listener.onScrubEnd(to, false);
+            listener.onStep(action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, false);
             return true;
         }
         return super.performAccessibilityAction(action, args);

@@ -3,6 +3,7 @@ package dev.jellycloud.player
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -16,7 +17,6 @@ import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.app.SystemNotifications
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.SeerrState
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -35,6 +35,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Mitteilungen (K13) gegen den Seerr-Nachbau des Testservers: der erste Abgleich ist still; eine genehmigte Anfrage ergibt genau einen Eintrag mit rotem
@@ -93,11 +95,27 @@ class NotificationsFlowTest {
         screen.waitForIdle()
     }
 
+    /** Der rote Punkt sitzt auf dem Rand des Profilbilds (38 dp), oben rechts (Apple `person.crop.circle.badge`). Bis 1.2.127 schwebte er daneben. */
+    private fun dotOnTheRim() {
+        val image = BitmapFactory.decodeFile("build/outputs/roborazzi/mitteilungen-punkt.png")
+        val button = screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].fetchSemanticsNode().boundsInRoot
+        val red = (button.left.toInt() until button.right.toInt()).flatMap { x -> (button.top.toInt() until button.bottom.toInt()).map { y -> x to y } }.filter { (x, y) ->
+            val p = image.getPixel(x, y)
+            (p shr 16 and 0xff) > 200 && (p shr 8 and 0xff) < 100 && (p and 0xff) < 100
+        }
+        assertTrue("der Punkt ist zu sehen (${red.size})", red.size > 100)
+        val dx = (red.minOf { it.first } + red.maxOf { it.first } + 1) / 2f - button.center.x
+        val dy = (red.minOf { it.second } + red.maxOf { it.second } + 1) / 2f - button.center.y
+        val rim = hypot(dx, dy) / screen.density.density
+        assertTrue("oben rechts ($dx, $dy)", dx > 0 && dy < 0 && abs(dx + dy) < 4)
+        assertEquals("Abstand von der Mitte des Bildes", 19f, rim, 1f)
+    }
+
     @Test fun mitteilungenVonDerAenderungBisZumTitel() {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
 
         // Erster Abgleich: still, nichts aus der Vergangenheit
@@ -116,6 +134,8 @@ class NotificationsFlowTest {
         back()
         // Roter Punkt am Profilsymbol (fuer TalkBack: "1 neue Mitteilung") und "1 neue" im Profilmenue
         screen.waitUntil(5_000) { screen.onAllNodes(hasContentDescription("1 neue Mitteilung", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("mitteilungen-punkt")
+        dotOnTheRim()
         screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
         waitText("1 neue")
         shot("mitteilungen-profilmenue")
@@ -182,7 +202,7 @@ class NotificationsFlowTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         // "Neon Harbor" (2022) liegt in der Mediathek ohne TMDB-Nummer; Seerr fuehrt denselben Film unter 90001
         fun open(state: SeerrState.State) {

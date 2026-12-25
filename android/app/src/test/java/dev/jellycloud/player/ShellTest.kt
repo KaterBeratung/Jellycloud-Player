@@ -1,6 +1,7 @@
 package dev.jellycloud.player
 
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -15,6 +16,8 @@ import dev.jellycloud.player.app.AppModel
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -145,6 +148,132 @@ class ShellTest {
         // Zurueck auf der ersten Seite eines Reiters fuehrt zum Start
         screen.runOnUiThread { dispatcher.onBackPressed() }
         waitText("Start")
+    }
+
+    /** Stellen auf der Seite "Einstellungen" und auf ihrer Unterseite "Erscheinungsbild". */
+    private val inSettings = hasText("Erscheinungsbild") and hasClickAction()
+    private val inAppearance = hasContentDescription("Violett") and hasClickAction()
+    private fun openSettings() {
+        screen.onNode(hasContentDescription("Profil", substring = true) and hasClickAction()).performClick()
+        waitText("Profil hinzufügen")
+        screen.onNode(hasText("Einstellungen") and hasClickAction()).performClick()
+        waitText("Erscheinungsbild")
+        screen.mainClock.advanceTimeBy(1_000)
+        screen.waitForIdle()
+    }
+    private fun frames(n: Int) = repeat(n) { screen.mainClock.advanceTimeByFrame() }
+    private fun x(what: SemanticsMatcher) = screen.onNode(what).fetchSemanticsNode().positionInRoot.x
+
+    /**
+     * Nur eine eben geoeffnete Seite faehrt herein. Eine laengst offene Unterseite steht nach einem Wechsel des Reiters sofort und nimmt gleich etwas an
+     * (bis 1.2.127 schob sie sich noch einmal von rechts herein und war so lange gesperrt).
+     */
+    @Test fun offeneSeiteStehtNachDemReiterwechsel() {
+        fun tab(name: String) = screen.onNode(hasContentDescription(name) and hasClickAction()).performClick()
+        signIn()
+        openSettings()
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val rest = x(inSettings)
+        screen.mainClock.autoAdvance = false
+        tab("Filme")
+        frames(30)
+        tab("Start")
+        frames(3)
+        assertEquals("zurueck im Reiter", rest, x(inSettings), 1f)
+
+        screen.onNode(inSettings).performClick()
+        frames(3)
+        assertTrue("die neue Seite faehrt herein: ${x(inAppearance)} von $width", x(inAppearance) > width / 2)
+        screen.mainClock.advanceTimeBy(1_000)
+        assertTrue("und steht: ${x(inAppearance)}", x(inAppearance) < width / 2)
+    }
+
+    /** Ebenso, wenn das Fenster neu entsteht (Drehen, andere Groesse). */
+    @Test fun offeneSeiteStehtNachDemDrehen() {
+        signIn()
+        openSettings()
+        val rest = x(inSettings)
+        screen.mainClock.autoAdvance = false
+        screen.activityRule.scenario.recreate()
+        frames(3)
+        assertEquals(rest, x(inSettings), 1f)
+    }
+
+    /** Ebenso nach der Zurueck-Geste: die Seite darunter rueckt nur an ihren Platz (bis 1.2.127 sprang sie am Ende ein Stueck nach rechts und glitt zurueck). */
+    @Test fun offeneSeiteStehtNachDerZurueckGeste() {
+        signIn()
+        openSettings()
+        val rest = x(inSettings)
+        screen.onNode(inSettings).performClick()
+        screen.mainClock.advanceTimeBy(1_000)
+        screen.waitForIdle()
+        screen.mainClock.autoAdvance = false
+        val dispatcher = screen.activity.onBackPressedDispatcher
+        screen.runOnUiThread {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 400f, 1f, BackEventCompat.EDGE_LEFT))
+            dispatcher.onBackPressed()
+        }
+        val way = List(40) { frames(1); x(inSettings) }
+        assertTrue("nur von links an ihren Platz ($rest): $way", way.first() < rest - 1f && way.all { it <= rest + 1f })
+        assertEquals("und steht", rest, way.last(), 1f)
+    }
+
+    /**
+     * Zurueck, waehrend die Seite noch hereinfaehrt: sie geht von dort, wo sie steht, wieder nach rechts hinaus (bis 1.2.127 sprang sie erst an ihren Platz
+     * und fuhr dann hinaus). Ebenso mit der Geste, gleich von welchem Rand.
+     */
+    @Test fun zurueckWaehrendDesOeffnens() {
+        signIn()
+        openSettings()
+        val width = screen.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val restBelow = x(inSettings)
+        val dispatcher = screen.activity.onBackPressedDispatcher
+        screen.onNode(inSettings).performClick()
+        screen.mainClock.advanceTimeBy(1_000)
+        screen.waitForIdle()
+        val rest = x(inAppearance)
+        val height = screen.onNode(inAppearance).fetchSemanticsNode().boundsInRoot.height
+        screen.runOnUiThread { dispatcher.onBackPressed() }
+        screen.mainClock.advanceTimeBy(1_000)
+        screen.waitForIdle()
+
+        screen.mainClock.autoAdvance = false
+        for (edge in listOf(null, BackEventCompat.EDGE_LEFT, BackEventCompat.EDGE_RIGHT)) {
+            screen.onNode(inSettings).performClick()
+            frames(4)
+            assertTrue("sie faehrt noch herein: ${x(inAppearance)}, ihr Platz $rest", x(inAppearance) > rest + width / 5)
+            screen.runOnUiThread {
+                if (edge != null) {
+                    dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, edge))
+                    dispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 400f, 0.6f, edge))
+                }
+                dispatcher.onBackPressed()
+            }
+            val way = generateSequence { frames(1); screen.onAllNodes(inAppearance).fetchSemanticsNodes().firstOrNull() }.take(60)
+                .map { it.positionInRoot.x to it.boundsInRoot.height }.toList()
+            val said = "Rand $edge, ihr Platz $rest: $way"
+            assertTrue("von dort hinaus, nicht erst an ihren Platz. $said", way.size in 1..59 && way.all { it.first > rest + width / 10 } && way.last().first > width)
+            assertTrue("in einem Zug nach rechts. $said", way.zipWithNext().all { (a, b) -> b.first >= a.first - 1f })
+            assertTrue("in voller Groesse. $said", way.all { it.second == 0f || it.second > height - 1f }) // 0: ganz aus dem Bild
+            assertEquals("darunter steht die vorige", restBelow, x(inSettings), 1f)
+        }
+    }
+
+    /** Zweimal schnell Zurueck: solange die Seite noch geht, bleibt auch das zweite in der App (bis 1.2.126 ging es ans System und verliess sie). */
+    @Test fun doppeltesZurueckBleibtInDerApp() {
+        signIn()
+        openSettings()
+        val dispatcher = screen.activity.onBackPressedDispatcher
+        screen.mainClock.autoAdvance = false
+        screen.runOnUiThread { dispatcher.onBackPressed() }
+        frames(3)
+        assertTrue("die Seite geht noch", screen.onAllNodes(inSettings).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("das zweite Zurueck gehoert der App", dispatcher.hasEnabledCallbacks())
+        screen.runOnUiThread { dispatcher.onBackPressed() }
+        screen.mainClock.advanceTimeBy(1_000)
+        assertTrue("wieder auf Start", screen.onAllNodes(inSettings).fetchSemanticsNodes().isEmpty())
+        assertFalse("dort geht Zurueck ans System", dispatcher.hasEnabledCallbacks())
     }
 
     /** Tablet quer: dieselbe schwebende Leiste unten (hoechstens 520 dp breit, mittig), die Seiten reichen bis an den Rand. */

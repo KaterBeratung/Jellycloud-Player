@@ -8,7 +8,8 @@ const REVEAL_MAX_MS = 9000; // so lange wartet das Einblenden hoechstens auf ein
 // So lange darf der Trailer verdeckt oder aus dem Blick sein, bevor sein Player ganz abgebaut wird. Der Rahmen ist ein eigener Prozess und kostet im Hintergrund weiter Arbeitsspeicher
 // (angehalten rund 230 MB bei Full HD, bei 4K mehr); nach der Rueckkehr beginnt der Trailer von vorn. Kuerzere Pausen (Fenstertausch, kurz gescrollt) setzen denselben Player fort.
 const REST_RELEASE_MS = 60000;
-// Lautstaerkeleiste neben dem Ton-Knopf: so lange nach dem Wegfahren der Maus bzw. nach der letzten Bedienung (Mausrad, Tasten, Klick) bleibt sie noch stehen, dann blendet sie von selbst aus
+// Lautstaerkeleiste neben dem Ton-Knopf: so lange, nachdem die Maus weg ist oder die Tastatur den Regler verlaesst, bzw. nach Mausrad, Klick oder Tab auf den Knopf bleibt sie noch stehen,
+// dann faehrt sie von selbst ein
 const POP_LEAVE_MS = 700;
 const POP_IDLE_MS = 2200;
 const POP_CLOSE_MS = 300; // so lange faehrt die Kapsel ein (CSS: 260 ms)
@@ -95,20 +96,22 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
   ro.observe(layer);
   fit();
 
-  // Nur ein runder Glas-Knopf wie "Gesehen", "Favorit" und "Mehr" in der Aktionsleiste (mountControls): Ton an/aus. Die Lautstaerke klappt beim Daruebergehen
-  // als kleine Leiste darueber auf (liegt frei ueber dem Bild, nichts springt), auch per Mausrad. "Trailer ausblenden" steht im Menue "Mehr".
+  // Nur ein runder Glas-Knopf wie "Gesehen" und "…" in der Aktionsleiste (mountControls): Ton an/aus. Die Lautstaerke faehrt beim Daruebergehen als kleine
+  // Leiste daneben heraus (liegt frei ueber dem Bild, nichts springt), auch per Mausrad. "Trailer ausblenden" steht im Menue "…".
   const muteBtn = h('button', { class: 'btn icon glass lg', type: 'button', onclick: () => (toggleMute(), openPop(POP_IDLE_MS)) });
   const volInput = h('input', { type: 'range', min: 0, max: 100, step: 5, value: vol, title: t('trailer.volume'), 'aria-label': t('trailer.volume') });
   const pop = h('div', { class: 'tr-pop' }, h('div', { class: 'tr-pop-in slider' }, volInput));
   const sound = h('div', { class: 'tr-sound' }, muteBtn, pop);
-  // Die Leiste faehrt rechts neben dem Knopf heraus (Klasse "open", CSS) und blendet von selbst wieder aus: Solange die Maus auf Knopf oder Leiste steht oder der Regler gezogen wird,
-  // bleibt sie; danach noch POP_LEAVE_MS. Nach Mausrad, Tasten oder einem Klick auf den Knopf schliesst sie nach POP_IDLE_MS ohne weitere Bedienung.
+  // Die Leiste faehrt rechts neben dem Knopf heraus (Klasse "open", CSS) und von selbst wieder ein: Solange die Maus auf Knopf oder Leiste steht, der Regler gezogen wird oder
+  // den Fokus der Tastatur hat, bleibt sie; danach noch POP_LEAVE_MS. Nach Mausrad oder einem Klick auf den Knopf schliesst sie nach POP_IDLE_MS ohne weitere Bedienung.
   let popTimer = null;
   let closingTimer = null;
   let dragging = false;
   const closePop = () => {
     popTimer = null;
-    if (dragging || sound.matches(':hover')) return; // steht noch jemand drauf, bleibt sie (beim Wegfahren schliesst pointerleave)
+    // Steht noch jemand darauf, bleibt sie: beim Wegfahren schliesst pointerleave, beim Weitergehen mit der Tabulatortaste focusout. Bis 1.2.127 ging sie auch
+    // unter der Tastatur zu, und der Regler nahm die Pfeiltasten unsichtbar an
+    if (dragging || sound.matches(':hover') || volInput.matches(':focus-visible')) return;
     if (!sound.classList.contains('open')) return;
     // "closing": die Kapsel faehrt ein, der Knopf bleibt solange durchsichtig, sonst lagen kurz zwei Glasschichten uebereinander
     sound.classList.remove('open');
@@ -152,6 +155,10 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
   // Tastatur: Tab auf den Knopf oder den Regler zeigt die Leiste (nur bei Tastatur-Fokus, ein Mausklick auf den Knopf laesst sie nicht stehen), Pfeiltasten am Regler halten sie offen
   sound.addEventListener('focusin', () => {
     if (sound.querySelector(':focus-visible')) openPop(POP_IDLE_MS);
+  });
+  volInput.addEventListener('focusout', () => {
+    clearTimeout(popTimer);
+    popTimer = setTimeout(closePop, POP_LEAVE_MS);
   });
   volInput.addEventListener('input', () => openPop(POP_IDLE_MS));
   const controls = h('div', { class: 'trailer-ctl', hidden: true }, sound);

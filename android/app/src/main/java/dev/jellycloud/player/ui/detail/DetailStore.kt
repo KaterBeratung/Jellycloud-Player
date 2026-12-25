@@ -17,6 +17,7 @@ import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.core.SeasonChoice
 import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -69,7 +70,6 @@ class DetailStore(val id: String, season: String? = null) {
     var sourceId by mutableStateOf<String?>(null)
     var audioIndex by mutableStateOf<Int?>(null)
     var subtitleIndex by mutableStateOf<Int?>(null)
-    var loadedKey: String? = null
     /** Wie der Server die gewaehlte Fassung liefern wuerde (Zeile "Wiedergabe", Wiedergabe-Tag); null: noch keine Antwort. */
     var outlook by mutableStateOf<PlaybackRules.Outlook?>(null)
         private set
@@ -102,28 +102,31 @@ class DetailStore(val id: String, season: String? = null) {
     suspend fun load(client: JellyfinClient) {
         try {
             val full = client.getItem(id)
-            // Teile vor dem Eintrag setzen: Laufzeit, "Teil" und "Abspielen" stimmen vom ersten Bild an (nach dem Player gilt wieder der Teil zum Weiterspielen)
-            parts = if (MovieParts.hasParts(full)) MovieParts.create(full, client.additionalParts(full.id)) else null
+            // Teile vor dem Eintrag setzen: Laufzeit, "Teil" und "Abspielen" stimmen vom ersten Bild an (nach dem Player gilt wieder der Teil zum Weiterspielen).
+            // Kommen sie beim Neuladen nicht, bleiben die bisherigen
+            if (!MovieParts.hasParts(full)) parts = null
+            else safe { client.additionalParts(full.id) }?.let { parts = MovieParts.create(full, it) }
             partChoice = null
             item = full
             error = null
             coroutineScope {
                 when {
+                    // Kommt beim Neuladen (nach der Wiedergabe) eine einzelne Antwort nicht, bleibt stehen, was da war: bis 1.2.127 verschwanden dann
+                    // Staffeln und Folgen, bis die Seite neu geoeffnet wurde
                     full.isSeries -> {
-                        val seasonsTask = async { safe { client.getSeasons(full.id) }.orEmpty() }
-                        val nextTask = async { safe { client.getNextUp(1, full.id).firstOrNull() } }
-                        val s = seasonsTask.await()
-                        val n = nextTask.await()
+                        val seasonsTask = async { safe { client.getSeasons(full.id) } }
+                        val nextTask = async { safe { client.getNextUp(1, full.id) } }
+                        val s = seasonsTask.await() ?: seasons
+                        nextTask.await()?.let { nextUp = it.firstOrNull() }
                         seasons = s
-                        nextUp = n
-                        val wanted = selectedSeason?.takeIf { sel -> s.any { it.id == sel } } ?: SeasonChoice.initial(s, n)?.id
+                        val wanted = selectedSeason?.takeIf { sel -> s.any { it.id == sel } } ?: SeasonChoice.initial(s, nextUp)?.id
                         selectedSeason = wanted
                         if (wanted != null) loadEpisodes(client)
                     }
-                    full.isCollection -> collection = safe {
+                    full.isCollection -> safe {
                         client.getItems(mapOf("parentId" to full.id, "sortBy" to "ProductionYear,SortName", "sortOrder" to "Ascending")).items
-                    }.orEmpty()
-                    else -> similar = safe { client.getSimilar(full.id, 12) }.orEmpty()
+                    }?.let { collection = it }
+                    else -> safe { client.getSimilar(full.id, 12) }?.let { similar = it }
                 }
             }
         } catch (e: CancellationException) {
@@ -174,14 +177,18 @@ class DetailStore(val id: String, season: String? = null) {
         return true
     }
 
-    /** Ein Eintrag hat seinen Stand geaendert (diese Seite, eine Folge, ein Titel der Kollektion): neu lesen und ersetzen. */
+    /**
+     * Ein Eintrag hat seinen Stand geaendert (diese Seite, eine Folge, ein Titel der Kollektion): neu lesen und ersetzen. Bei einer Serie nennt
+     * "Abspielen" die naechste Folge: sie aendert sich mit jeder ihrer Folgen, und "Gesehen" an der Serie gilt fuer alle Folgen darunter.
+     */
     suspend fun refresh(client: JellyfinClient, changed: String) {
-        if (changed == id) { item = safe { client.getItem(id) } ?: item; if (item?.isSeries == true) nextUp = safe { client.getNextUp(1, id).firstOrNull() } ?: nextUp }
-        if (episodes.any { it.id == changed }) safe { client.getItem(changed) }?.let { fresh -> episodes = episodes.map { if (it.id == changed) fresh else it } }
+        val ownEpisode = episodes.any { it.id == changed }
+        if (changed == id) item = safe { client.getItem(id) } ?: item
+        if (item?.isSeries == true && (changed == id || ownEpisode)) safe { client.getNextUp(1, id) }?.let { nextUp = it.firstOrNull() }
+        if (item?.isSeries == true && changed == id) loadEpisodes(client)
+        else if (ownEpisode) safe { client.getItem(changed) }?.let { fresh -> episodes = episodes.map { if (it.id == changed) fresh else it } }
         if (collection.any { it.id == changed }) safe { client.getItem(changed) }?.let { fresh -> collection = collection.map { if (it.id == changed) fresh else it } }
     }
-
-    fun applyLocal(item: BaseItem) { if (item.id == id) this.item = item }
 
     /** "Empfohlen": Empfehlungen von Seerr zu diesem Film bzw. dieser Serie (Apple `loadRecommended`, Build 113). */
     var recommended by mutableStateOf(emptyList<SeerrResult>())
@@ -205,6 +212,24 @@ class DetailStore(val id: String, season: String? = null) {
             throw e
         } catch (_: Exception) {
             return
+        }
+    }
+
+    /** TMDB-Nummer der Serie, solange sich bei Seerr noch Staffeln anfragen lassen (Menue "…": "Weitere Staffeln anfragen"). */
+    var missingSeasonsAt by mutableStateOf<Int?>(null)
+        private set
+
+    /** Nur fuer Serien und nur mit einem Seerr-Konto, das anfragen darf; ein Fehler laesst den Eintrag weg. */
+    suspend fun loadMissingSeasons(seerr: SeerrClient?, permissions: Long?) {
+        val shown = item ?: return
+        val tmdb = ExternalLinks.providerId(shown, "Tmdb").toIntOrNull()?.takeIf { it > 0 }
+        missingSeasonsAt = if (seerr == null || permissions == null || tmdb == null || !shown.isSeries) null else try {
+            val d = seerr.details("tv", tmdb)
+            tmdb.takeIf { d.seasonList.isNotEmpty() && SeerrRequests.canRequestMore("tv", d.status, d.seasonList, permissions) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 

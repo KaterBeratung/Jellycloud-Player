@@ -34,13 +34,13 @@
     },
     en: {
       day: 'Today', week: 'This week', dayPhrase: 'today', weekPhrase: 'this week',
-      caption: 'Trending {w} · from your library · source Seerr',
-      notConnected: 'Seerr is not connected', loading: 'Seerr · loading …', unreachable: 'Seerr · unreachable',
+      caption: 'Trending {w} · from your library · via Seerr',
+      notConnected: 'Seerr isn’t connected', loading: 'Seerr · loading…', unreachable: 'Seerr · unreachable',
       current: 'Seerr · {w} · {m} {mw}, {s} {sw}', movie: 'movie', movies: 'movies', serie: 'TV show', series: 'TV shows',
-      footer: 'The rows “Top 10 movies” and “Top 10 TV shows” show which titles of your library are trending right now: the ranking comes from Seerr, and only what you have and what your profile may see is shown.',
+      footer: 'The “Top 10 movies” and “Top 10 TV shows” rows show which titles in your library are trending right now: the ranking comes from Seerr, and only titles you have and your profile is allowed to see are shown.',
       footerNoSeerr: ' Without Seerr, the rows stay off.',
       footerDayOnly: ' This Seerr server only provides today’s trends.',
-      footerStats: ' Playback statistics of your own server are not offered: Jellyfin does not provide them without an add-on plugin and administrator rights.'
+      footerStats: ' Playback statistics from your own server aren’t an option: Jellyfin doesn’t provide them without an additional plugin and administrator rights.'
     }
   };
   const words = (lang) => WORDS[String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de'];

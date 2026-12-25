@@ -43,6 +43,28 @@ export function icon(name, size = 20, cls = '') {
 export const tabStops = (root) =>
   [...root.querySelectorAll('a[href], button, input, textarea, select, [tabindex]')].filter((el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length > 0);
 
+let tabbing = false; // die Tabulatortaste versetzt gerade den Fokus (der Browser tut es, gleich nachdem die Taste gemeldet ist)
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key !== 'Tab') return;
+    tabbing = true;
+    setTimeout(() => (tabbing = false));
+  },
+  true
+);
+
+/**
+ * Ruft reveal(element), wenn die Tabulatortaste den Fokus auf ein Element in root bringt. Der Browser rollt dabei nur zu einem, das ganz ausserhalb liegt; ein
+ * angeschnittenes laesst er, wo es ist. Nur bei dieser Taste: nach einem Klick, und wo die App den Fokus selbst zurueckgibt (Zurueck, Menue zu, Liste neu
+ * gezeichnet), bleibt die Seite stehen. Erst im naechsten Bild, nach dem Rollen des Browsers.
+ */
+export function onTabInto(root, reveal) {
+  root.addEventListener('focusin', (e) => {
+    if (tabbing) requestAnimationFrame(() => reveal(e.target));
+  });
+}
+
 /** Setzt die Kinder von host in diese Folge, ohne stehende Elemente herauszunehmen (neu eingesetzt begaennen ihre Karten den Auftritt von vorn). */
 export function arrange(host, nodes) {
   const stay = new Set(nodes);

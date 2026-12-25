@@ -1,7 +1,7 @@
 // Bedienung des Players im Einzelnen, mit dem mpv-Simulator (JC_DEV=1, JC_FAKE_MPV=1) und echten Maus- und Tastenereignissen im Steuerungs-Fenster:
 // Klick neben ein Menue schliesst nur das Menue, Doppelklick auch langsam ohne Pause, gehaltene Tasten, schnelle Lautstaerke, Leertaste auf einem Knopf,
-// Menues mit der Tastatur, abgelehnter Wechsel (der Film laeuft weiter), Fehlerbild mit Abmeldung beim Server, Wachhalten nur waehrend der Wiedergabe,
-// Vollbild beim Start nur einmal, englische Steuerung vom ersten Bild an.
+// Menues mit der Tastatur, abgelehnter Wechsel (der Film laeuft weiter), Fehlerbild mit Abmeldung beim Server und bedienbarem Fenster, Wachhalten nur
+// waehrend der Wiedergabe, Vollbild beim Start nur einmal, englische Steuerung vom ersten Bild an.
 const path = require('node:path');
 const { server, items, state } = require('../mock-server');
 
@@ -80,8 +80,28 @@ module.exports = async (ctx) => {
   check('Der Bildschirm bleibt wach, solange er laeuft', player._sleepId != null);
   await show();
   check('Der Kapitel-Knopf steht da und ist bedienbar', (await button('Kapitel'))?.off === false);
-  await press('Geschwindigkeit');
-  check('Das Menue "Geschwindigkeit" ist offen', await waitFor(menu, 2000));
+  // Das Video liegt hinter dem Fenster der Steuerung, nichts davon laesst sich weichzeichnen: jede Flaeche muss ihre Schrift selbst tragen, auch vor einem weissen Bild
+  const onWhite = await ev(`['.pop', '.info', '.errcard', '.flash', '.skip', '.pv-time', '.cluster', '.winctl', '.round'].map((s) => {
+    const there = document.querySelector(s);
+    const box = there ?? Object.assign(document.querySelector('#ui').appendChild(document.createElement('div')), { className: s.slice(1), hidden: true });
+    const [r, g, b, a = 1] = getComputedStyle(box).backgroundColor.match(/[\\d.]+/g).map(Number);
+    if (!there) box.remove(); // nur zum Messen
+    const lin = (v) => ((v = (v * a + 255 * (1 - a)) / 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const contrast = 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05);
+    return { s, a, contrast: Math.round(contrast * 10) / 10 };
+  })`);
+  check('Vor einem weissen Bild traegt jede Flaeche des Players weisse Schrift (Kontrast mindestens 4,5), durch Menues, Info, Fehlerkarte und Meldung scheint nichts', onWhite.every((x) => x.contrast >= 4.5) && onWhite.slice(0, 4).every((x) => x.a === 1), onWhite.map((x) => `${x.s} ${x.contrast}`).join(', '));
+  // Vorschau ueber der Zeitleiste. Ein Text mit Schatten darf ihn nicht selbst abschneiden: vor hellen Bildern stand er sonst in einem dunklen Kasten
+  const seek = await ev(`(() => { const q = document.querySelector('.seek').getBoundingClientRect(); return { x: q.left, y: q.top + q.height / 2, w: q.width }; })()`);
+  await move(seek.x + seek.w * 0.42, seek.y);
+  await move(seek.x + seek.w * 0.43, seek.y);
+  const shadows = `['.t1', '.t2 .txt', '.pv-chap'].map((s) => { const c = getComputedStyle(document.querySelector(s)); return { s, blur: Math.max(...[...c.textShadow.matchAll(/([\\d.]+)px(?=,|$| rgb)/g)].map((m) => +m[1])), room: c.overflowX === 'visible' ? Infinity : c.overflowX === 'clip' ? parseFloat(c.overflowClipMargin) : 0 }; })`;
+  const hint = await waitFor(async () => (await ev(`getComputedStyle(document.querySelector('.preview')).opacity`)) === '1', 2000);
+  const over = await ev(`({ time: document.querySelector('.pv-time').textContent, chapter: document.querySelector('.pv-chap').textContent, shadows: ${shadows} })`);
+  check('Zeigen auf die Zeitleiste: Zeit und Name des Kapitels stehen darueber', hint && /^\d+:\d\d/.test(over.time) && !!over.chapter, JSON.stringify(over));
+  check('...Titel, zweite Zeile und Kapitelname schneiden ihren Schatten nicht ab', over.shadows.every((x) => x.blur > 0 && x.room >= x.blur), JSON.stringify(over.shadows));
+  await press('Tempo');
+  check('Das Menue "Tempo" ist offen', await waitFor(menu, 2000));
   await ctx.capture(path.join(out, 'PC-01-menue.png'), player.overlay);
   await move(420, 260);
   await click(420, 260);
@@ -148,9 +168,9 @@ module.exports = async (ctx) => {
   // Leertaste auf einem Knopf, den die Tastatur erreicht hat
   await ev(`document.querySelector('.seek').focus()`);
   await key('Tab');
-  for (let i = 0; i < 12 && (await ev(`document.activeElement?.title`)) !== 'Stumm'; i++) await key('Tab');
+  for (let i = 0; i < 12 && (await ev(`document.activeElement?.title`)) !== 'Stumm schalten'; i++) await key('Tab');
   await key('Space', true);
-  check('Leertaste auf dem Knopf "Stumm" drueckt ihn und haelt nicht an', (await waitFor(() => player.state.mute, 2000)) && !paused(), await ev(`document.activeElement?.title`));
+  check('Leertaste auf dem Knopf "Stumm schalten" drueckt ihn und haelt nicht an, er bietet jetzt "Ton einschalten"', (await waitFor(async () => player.state.mute && (await ev(`document.activeElement?.title`)) === 'Ton einschalten', 2000)) && !paused(), await ev(`document.activeElement?.title`));
   await key('M');
   await key('A');
   const inMenu = () => ev(`(() => { const p = document.querySelector('.pop'); const b = document.activeElement; return p?.contains(b) ? [...p.querySelectorAll('button')].filter((x) => x.offsetParent && !x.disabled).indexOf(b) : -1; })()`);
@@ -187,10 +207,30 @@ module.exports = async (ctx) => {
   await key('Enter', true);
   check('Eingabetaste schliesst den Player', await waitFor(() => !player.mpv && !player.overlay, 5000));
   await ctx.wait(500);
+  // Mitten im Intro: mit mpv geht auch der Knopf, das Fenster bleibt bedienbar
+  const episode = [...items.values()].find((i) => i.Type === 'Episode' && i.IndexNumber === 1);
+  await start({ itemId: episode.Id, startTicks: 30 * 1e7 });
+  const skipShown = () => ev(`!document.querySelector('.skip').hidden`);
+  check('Im Intro steht "Intro ueberspringen" da', await waitFor(skipShown, 5000));
+  player.mpv.proc.kill();
+  await waitFor(() => player.state.phase === 'error', 5000);
+  check('mpv stuerzt im Intro ab: das Fehlerbild steht ohne "Intro ueberspringen"', await waitFor(async () => !(await skipShown()), 1500));
+  await key('F');
+  check('"F" schaltet auch im Fehlerbild das Vollbild ein', await waitFor(full, 3000));
+  await ctx.wait(700);
+  await key('Escape');
+  check('...Escape wieder aus, ohne zu schliessen', (await waitFor(() => !full(), 3000)) && !!player.overlay);
+  await ctx.wait(700);
+  const maximize = () => ev(`document.querySelector('.winctl .wbtn:nth-child(2)').click()`);
+  const large = () => player.host.isMaximized();
+  await maximize();
+  check('Die Fensterknoepfe gehen auch: "Maximieren"', await waitFor(large, 3000));
+  await maximize();
+  await waitFor(() => !large(), 3000);
+  await close();
 
   // ---------- 5) Vollbild beim Start: einmal, nicht bei jeder Folge ----------
   await settings({ fullscreenOnPlay: true });
-  const episode = [...items.values()].find((i) => i.Type === 'Episode' && i.IndexNumber === 1);
   await start({ itemId: episode.Id });
   check('Einstellung "Vollbild beim Start": die Wiedergabe beginnt im Vollbild', await waitFor(full, 4000));
   await ctx.wait(700);

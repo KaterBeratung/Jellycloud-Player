@@ -216,7 +216,9 @@ module.exports = async (ctx) => {
   const hb = player.host.getContentBounds();
   // Seit 1.1.2 ragt das Overlay im Vollbild ringsum 2 Einheiten ueber den Bildschirm (coverBounds, gegen den Streifen der Taskleiste)
   const cover = coverBounds(hb);
-  check('Overlay deckt Vollbild ab (ringsum 2 Einheiten Rand)', ['x', 'y', 'width', 'height'].every((k) => Math.abs(ob[k] - cover[k]) <= 1), `${JSON.stringify(ob)} gegen ${JSON.stringify(cover)}`);
+  // Bei gebrochener Skalierung (175 %) meldet Electron das auf ganze Bildpunkte gerundete Fenster bis zu 2 Einheiten groesser; kleiner darf es nicht sein
+  const covers = ['x', 'y'].every((k) => Math.abs(ob[k] - cover[k]) <= 1) && ['width', 'height'].every((k) => ob[k] >= cover[k] - 1 && ob[k] <= cover[k] + 2);
+  check('Overlay deckt Vollbild ab (ringsum 2 Einheiten Rand)', covers, `${JSON.stringify(ob)} gegen ${JSON.stringify(cover)}`);
   const osd = await player.mpv.getProperty('osd-dimensions/w').catch(() => null);
   check('mpv rendert in voller Groesse', osd === null || osd >= hb.width * 0.9, `osd-w=${osd}`);
   grab(path.join(out, 'R-03-real-fullscreen.png'), player.host);

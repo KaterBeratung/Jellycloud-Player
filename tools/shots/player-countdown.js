@@ -67,6 +67,14 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'CD-01-intro-knopf.png'), player.overlay);
   await ctx.wait(1500);
   check('Ohne "Automatisch" springt nichts von selbst', player.state.position < 40 && (await skipShown()) === true, `${player.state.position?.toFixed(1)} s`);
+  // Ein Menue liegt genau dort, wo der Knopf steht: solange es offen ist, tritt der Knopf zurueck (seit 1.2.128, vorher schien seine Schrift hindurch)
+  const floating = () => q('.floaters', `getComputedStyle(e).visibility + ' ' + getComputedStyle(e).opacity`);
+  await ev(`[...document.querySelectorAll('.bar button')].find((b) => /^Tempo/.test(b.title || b.getAttribute('aria-label') || '')).click()`);
+  await ctx.wait(500);
+  const behind = await floating();
+  await ctx.capture(path.join(out, 'CD-01-menue.png'), player.overlay);
+  await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  check('Ist ein Menue offen, tritt "Intro ueberspringen" zurueck; danach steht es wieder da', behind === 'hidden 0' && (await waitFor(async () => (await floating()) === 'visible 1', 2000)), `${behind} -> ${await floating()}`);
   await ev(`document.querySelector('.skip').click()`);
   check('Klick springt hinter das Intro, der Knopf verschwindet', (await waitFor(() => player.state.position >= 84, 2500)) && (await waitFor(async () => (await skipShown()) === false)), `${player.state.position?.toFixed(1)} s`);
   await stop();
@@ -148,6 +156,8 @@ module.exports = async (ctx) => {
   await stop();
 
   // ---------- 7) Anhalten im Abspann blendet den Countdown aus; Escape am Ende schliesst den Player ----------
+  const art = ep2.ImageTags;
+  ep2.ImageTags = {}; // diese Folge hat kein Bild
   check('Wiedergabe kurz vor dem Abspann (Pause-Test)', await play(5344));
   check('Countdown im Abspann (Pause-Test)', await waitFor(upnextShown, 6000));
   await ev(`window.player.send({ type: 'pause' })`);
@@ -157,6 +167,11 @@ module.exports = async (ctx) => {
   await ev(`window.player.send({ type: 'pause' })`);
   await ev(`window.player.send({ type: 'seek', to: 5394 })`);
   check('Am Ende ist er wieder da', await waitFor(upnextShown, 9000));
+  await ctx.wait(600);
+  const blank = await ev(`[...document.querySelectorAll('.upnext-thumb')].filter((e) => !e.hidden).map((e) => { const r = e.getBoundingClientRect(); return { tag: e.tagName, icon: !!e.querySelector('svg'), ratio: +(r.width / r.height).toFixed(2), width: Math.round((r.width / innerWidth) * 100) }; })`);
+  check('...ohne Bild der naechsten Folge steht an seiner Stelle ein Feld mit Symbol, keine leere Haelfte', blank.length === 1 && blank[0].tag === 'DIV' && blank[0].icon && blank[0].ratio === 1.78 && blank[0].width === 46, JSON.stringify(blank));
+  await ctx.capture(path.join(out, 'CD-05-ohne-bild.png'), player.overlay);
+  ep2.ImageTags = art;
   await ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   check('Escape am Ende ("Schliessen"): der Player schliesst', await waitFor(() => !player.mpv && !player.overlay, 6000));
   await ctx.wait(500);

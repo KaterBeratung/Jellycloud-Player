@@ -2,7 +2,7 @@
 // aufbauen, die Anmeldung zeigen), entscheidet app.js (Ereignisse relogin und add-server).
 import { t } from './i18n.js';
 import { state } from './state.js';
-import { confirmDialog, toast } from './ui.js';
+import { confirmDialog, runBusy, toast } from './ui.js';
 
 /** Alle Plaetze belegt (vier Profile je Geraet, wie die Apple-App). */
 export const profilesFull = () => state.servers.length >= state.maxProfiles;
@@ -21,17 +21,26 @@ export async function switchProfile(id) {
 
 /** Ein weiteres Profil. Ist kein Platz mehr, kommt der Hinweis gleich hier, statt erst nach der Anmeldung (die der Server dann wieder abmelden muesste). */
 export function addProfile() {
-  if (profilesFull()) toast(t('login.profileLimit', { n: state.maxProfiles }), { type: 'error' });
+  if (profilesFull()) toast(t('login.profileLimit'), { type: 'error' });
   else document.dispatchEvent(new CustomEvent('add-server'));
 }
 
-/** Meldet das aktive Profil ab, nach einer Rueckfrage. */
-export async function signOut() {
-  if (!(await confirmDialog({ title: t('acct.signOutTitle'), text: t('acct.signOutText'), confirmLabel: t('set.signOut'), danger: true }))) return;
+let signingOut = false; // antwortet der Server nicht, dauert eine Abmeldung einige Sekunden: solange beginnt keine zweite
+
+/**
+ * Meldet das aktive Profil ab, nach einer Rueckfrage. Sie gilt nur dem Profil, fuer das sie kam, auch wenn inzwischen ein anderes aktiv ist. button zeigt
+ * solange, dass er arbeitet (show wie bei runBusy).
+ */
+export async function signOut(button, show) {
+  const id = state.activeServerId;
+  if (signingOut || !(await confirmDialog({ title: t('acct.signOutTitle'), text: t('acct.signOutText'), confirmLabel: t('set.signOut'), danger: true })) || id !== state.activeServerId) return;
+  signingOut = true;
   try {
-    await window.jc.logout();
+    await runBusy(button, () => window.jc.removeProfile(id), show);
     document.dispatchEvent(new CustomEvent('relogin'));
   } catch (e) {
     toast(e.message, { type: 'error' });
+  } finally {
+    signingOut = false;
   }
 }

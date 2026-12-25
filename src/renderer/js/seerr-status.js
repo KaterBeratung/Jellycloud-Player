@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { state } from './state.js';
-import { pageStatus } from './ui.js';
+import { pageStatus, toast } from './ui.js';
+import { navigate } from './router.js';
 import { runSeerrCheck, seerrState } from './connection.js';
 import { connectionMessage } from './trouble.js';
 
@@ -31,3 +32,6 @@ export async function seerrExpired(e) {
   await check;
   return seerrState() === 'unauthorized';
 }
+
+/** Die Anmeldung bei Seerr ist abgelaufen, und die Seite sagt es nicht selbst: ein Hinweis, der zu den Einstellungen fuehrt. */
+export const sayExpired = () => toast(t('seerr.signedOut'), { type: 'error', action: { label: t('toast.openSettings'), run: () => navigate('/settings/seerr') } });

@@ -172,7 +172,7 @@ module.exports = async (ctx) => {
         const veil = getComputedStyle(bar, '::after');
         const alpha = Number((veil.backgroundColor.match(/[\\d.]+/g) || [])[3] ?? 1);
         const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top);
-        return { scrolled: bar.classList.contains('scrolled'), opacity: Number(veil.opacity), alpha, blur: /blur/.test(veil.backdropFilter), bar: Math.round(bar.getBoundingClientRect().bottom), nav: top('.settings-nav'), panel: top('.settings-panel') };
+        return { scrolled: bar.classList.contains('scrolled'), opacity: Number(veil.opacity), alpha, blur: /blur/.test(veil.backdropFilter), bar: Math.round(bar.getBoundingClientRect().bottom), nav: top('.settings-nav .snav'), panel: top('.settings-panel') };
       })()`);
       check('Gerollt deckt die Kopfzeile ueber ihre ganze Hoehe (Glas mit Weichzeichner); die Liste der Bereiche bleibt darunter stehen, die Tafel laeuft darunter durch',
         head.scrolled && head.opacity === 1 && head.alpha >= 0.7 && head.blur && head.nav >= head.bar && head.panel < head.bar, JSON.stringify(head));

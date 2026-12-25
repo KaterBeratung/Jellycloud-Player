@@ -3,18 +3,18 @@
 // mit dem Verlauf als Gespraech (eigene Beitraege rechts), Antwortfeld fest unten, "Als gelöst markieren"/"Wieder öffnen" und "Meldung löschen" im Menue.
 // Rechte wie Seerr (SeerrIssueRules): antworten und den Stand aendern darf, wer Probleme verwaltet, und der Meldende; loeschen der Verwalter, der
 // Meldende nur, solange niemand geantwortet hat. Seerr entscheidet; eine abgelehnte Aktion erscheint als Hinweis.
-// Beide Seiten holen den Stand bei jeder Rueckkehr neu; was schon dasteht, bleibt stehen, bis er da ist.
+// Beide Seiten holen den Stand bei jeder Rueckkehr neu (antwortete Seerr zuletzt nicht, sehen sie erst nach); was schon dasteht, bleibt stehen, bis er da ist.
 import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { tmdbImage } from '../api.js';
 import { backLink, confirmDialog, lazyImage, openMenu, pageStatus, segmented, showPageStatus, toast } from '../ui.js';
 import { mediaTag } from '../tags.js';
 import { redirect } from '../router.js';
-import { seerrState, seerrUser } from '../connection.js';
+import { revisitSeerr, seerrState, seerrUser } from '../connection.js';
 import { knownMedia, loadMedia } from '../seerr-media.js';
 import { openSeerrTitle } from '../seerr-open.js';
-import { seerrExpired, seerrStatus } from '../seerr-status.js';
-import { pageError } from '../trouble.js';
+import { sayExpired, seerrExpired, seerrStatus } from '../seerr-status.js';
+import { pageError, seerrMessage } from '../trouble.js';
 
 const Issues = window.JCSeerrRequests.issues;
 const Tags = window.JCMediaTags;
@@ -109,7 +109,9 @@ export function issuesView() {
         })
       );
       arrange(list, [...rows.values()].map((x) => x.el));
-      showPageStatus(el, rows.size ? null : pageStatus({ symbol: 'check-circle', title: t(open ? 'issues.emptyOpen' : 'issues.emptyResolved'), text: t('issues.emptyText') }));
+      const none = open ? 'issues.emptyOpen' : 'issues.emptyResolved';
+      const own = open && !Issues.seesAll(perms()); // dieses Konto sieht nur, was es selbst gemeldet hat
+      showPageStatus(el, rows.size ? null : pageStatus({ symbol: 'check-circle', title: t(none), text: t(own ? 'issues.emptyOwnText' : `${none}Text`) }));
       foot.textContent = r.total > rows.size ? t('issues.more', { n: rows.size, total: r.total }) : '';
       foot.hidden = !foot.textContent;
     } catch (e) {
@@ -128,10 +130,11 @@ export function issuesView() {
   const onConnection = () => access() !== shownFor && load();
   document.addEventListener('connection-state', onConnection);
   load();
+  const revisit = () => revisitSeerr(load);
   return {
     el,
-    activate: load,
-    refreshContent: load,
+    activate: revisit,
+    refreshContent: revisit,
     destroy() {
       destroyed = true;
       document.removeEventListener('connection-state', onConnection);
@@ -150,6 +153,7 @@ export function issueView({ id }) {
   const composer = h('div', { class: 'issue-reply', hidden: true }, field, send);
   el.append(h('div', { class: 'notices-head' }, h('div', null, backLink('/issues', t('issues.title'))), moreBtn), headHost, thread, composer);
   let issue = null;
+  let me = null; // Konto, mit dem die Meldung geladen wurde: antwortet Seerr danach nicht, gelten seine Rechte weiter fuer das, was dasteht
   let headSig = '';
   let messages = new Map(); // Beitrag -> sein Element: stehende bleiben, sonst laese ein Bildschirmleser den ganzen Verlauf noch einmal vor
   let shownFor = null; // access(), fuer das zuletzt geladen wurde
@@ -157,8 +161,8 @@ export function issueView({ id }) {
   let destroyed = false;
   let generation = 0;
 
-  const mayAnswer = () => Issues.canAnswer(issue, viewer(), perms());
-  const mayDelete = () => Issues.canDelete(issue, viewer(), perms());
+  const mayAnswer = () => Issues.canAnswer(issue, me?.id ?? null, me?.permissions ?? 0);
+  const mayDelete = () => Issues.canDelete(issue, me?.id ?? null, me?.permissions ?? 0);
 
   const paintSend = () => (send.disabled = busy || !Issues.comment(field.value));
   function onInput() {
@@ -225,6 +229,7 @@ export function issueView({ id }) {
       if (stale()) return;
       if (!next) return gone();
       issue = next;
+      me = seerrUser() ?? me;
       showPageStatus(el, null);
       paint();
     } catch (e) {
@@ -234,17 +239,19 @@ export function issueView({ id }) {
     }
   }
 
-  /** Eine Aktion zur Zeit; danach der Stand von Seerr. Liefert, ob sie geklappt hat. */
+  /** Eine Aktion zur Zeit; danach der Stand von Seerr (antwortete es zuletzt nicht, nach einer Pruefung). Liefert, ob sie geklappt hat. */
   async function run(fn, { reload = true } = {}) {
     if (busy) return false;
     busy = true;
     paintSend();
     try {
       await fn();
-      if (reload) await load();
+      if (reload) await revisitSeerr(load);
       return true;
     } catch (e) {
-      if (!(await seerrExpired(e))) toast(e.code === 'SEERR_DENIED' ? t('issues.denied') : e.code === 'SEERR_GONE' ? t('issues.gone') : t('seerr.error', { msg: e.message }), { type: 'error' });
+      // Der Verlauf bleibt auch ohne Anmeldung stehen: dass sie abgelaufen ist, sagt hier deshalb ein Hinweis
+      if (await seerrExpired(e)) sayExpired();
+      else toast(e.code === 'SEERR_DENIED' ? t('issues.denied') : e.code === 'SEERR_GONE' ? t('issues.gone') : seerrMessage(e), { type: 'error' });
       return false;
     } finally {
       busy = false;
@@ -284,10 +291,11 @@ export function issueView({ id }) {
   const onConnection = () => access() !== shownFor && load();
   document.addEventListener('connection-state', onConnection);
   load();
+  const revisit = () => revisitSeerr(load);
   return {
     el,
-    activate: load,
-    refreshContent: load,
+    activate: revisit,
+    refreshContent: revisit,
     destroy() {
       destroyed = true;
       document.removeEventListener('connection-state', onConnection);

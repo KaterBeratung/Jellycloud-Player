@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.design.JellycloudTheme
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.ThemeName
@@ -40,7 +41,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Maske "Quick Connect" fuer ein anderes Geraet (Apple Build 116.2, Plan-Apple-B118 R5): ist die Tastatur zu (Zurueck, Geste), das Feld aber noch
  * gewaehlt, holt ein Tipp auf die Kacheln sie zurueck; die naechste Ziffer kommt ans Ende des Codes, nicht an die Stelle des Tipps im unsichtbaren Text.
- * Die Tastatur ist hier ein Zaehler (Robolectric zeigt keine). Bild: build/outputs/roborazzi/quickconnect-tastatur.png.
+ * Mit der sechsten Ziffer geht sie weg. Die Tastatur ist hier ein Zaehler (Robolectric zeigt keine). Bild: build/outputs/roborazzi/quickconnect-tastatur.png.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -54,8 +55,9 @@ class QuickConnectKeyboardTest {
 
     private class CountingKeyboard : SoftwareKeyboardController {
         var shown = 0
+        var hidden = 0
         override fun show() { shown++ }
-        override fun hide() {}
+        override fun hide() { hidden++ }
     }
 
     private val field = hasContentDescription("Code des anderen Geräts") and hasSetTextAction()
@@ -65,12 +67,13 @@ class QuickConnectKeyboardTest {
 
     @Test fun tippAufDieKachelnHoltDieTastatur() {
         val client = runBlocking { JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "qc-keyboard-test") }
+        val account = StoredAccount(client.baseUrl, "Mock Jellyfin", "0", "demo", "token", deviceId = "qc-keyboard-test")
         val keyboard = CountingKeyboard()
         compose.setContent {
             JellycloudTheme(ThemeName.MIDNIGHT, "#f5f5f7", motionReduced = true) {
                 CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
                     Box(Modifier.fillMaxSize().background(LocalTheme.current.bg), contentAlignment = Alignment.Center) {
-                        QuickConnectAuthorizeScreen(client, {})
+                        QuickConnectAuthorizeScreen(account, client, onSignedOut = {}, onClose = {})
                     }
                 }
             }
@@ -95,5 +98,12 @@ class QuickConnectKeyboardTest {
         assertEquals("123", code())
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/quickconnect-tastatur.png")
+
+        // Mit der sechsten Ziffer geht die Tastatur weg, das Feld bleibt gewaehlt (eine angeschlossene Tastatur bestaetigt und korrigiert weiter)
+        assertEquals("solange Ziffern fehlen, bleibt sie", 0, keyboard.hidden)
+        compose.onNode(field).performTextInput("456")
+        compose.waitUntil(5_000) { code() == "123456" }
+        assertTrue("Tastatur nach der sechsten Ziffer geschlossen", keyboard.hidden > 0)
+        assertTrue("das Feld behaelt den Fokus", focused())
     }
 }

@@ -122,7 +122,7 @@ enum class ConnectionTrouble {
         fun shortReason(e: Throwable?, trouble: ConnectionTrouble): String {
             var c: Throwable? = e
             while (c != null) {
-                if (c is SSLException || c is CertificateException) return UiLanguage.text("Sichere Verbindung fehlgeschlagen", "Secure connection failed")
+                if (c is SSLException || c is CertificateException) return UiLanguage.text("Sichere Verbindung gescheitert", "Secure connection failed")
                 c = c.cause
             }
             return trouble.notice

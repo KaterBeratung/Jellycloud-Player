@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
-import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -114,7 +113,7 @@ class DiscoverTest {
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
     }
     private fun connectSeerr() {
-        runBlocking { model().seerr.connect(mock, "demo", "demo") }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
         until("Seerr verbunden") { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
         settle()
         if (seen("Nicht jetzt")) { screen.onNode(hasText("Nicht jetzt") and hasClickAction()).performClick(); settle() }

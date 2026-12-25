@@ -4,8 +4,9 @@ package dev.jellycloud.player.core
  * Fernseher: wo die Glaskarte eines Menues steht (Apple TV `TVProfileCover` und die Menues des Systems am Knopf, Plan-Apple-B118 TV3; bis 1.2.77 eine
  * Tafel am rechten Rand wie Google TV). Unter dem Knopf mit `gap` Abstand; rechts der Bildmitte an der rechten Kante des Knopfs (Profil, Werkzeuge der
  * Kopfzeile), sonst an der linken (Karten, Staffelwahl, Spuren), dabei `outset` ueber den Knopf hinaus wie bei Apple (18 pt). Nie naeher als `margin`
- * am Rand des Bildes. Passt die Karte unter dem Knopf nicht, steht sie darueber; passt sie nirgends ganz, auf der Seite mit mehr Platz, so hoch wie
- * dort Platz ist (`room`, sie rollt dann in sich). Masse in Pixeln.
+ * am Rand des Bildes. Passt die Karte unter dem Knopf nicht, steht sie darueber; passt sie nirgends ganz, rueckt sie auf der Seite mit mehr Platz so
+ * weit ueber den Knopf, dass alle Zeilen zu sehen sind (bis 1.2.127 fehlten die letzten ohne Hinweis, etwa "Entfernen"). Erst hoeher als das Bild
+ * rollt sie in sich (`room`). Masse in Pixeln.
  */
 object TvMenuRule {
     data class Bounds(val left: Float, val top: Float, val right: Float, val bottom: Float)
@@ -18,9 +19,8 @@ object TvMenuRule {
     private fun spaceBelow(anchor: Bounds, screenHeight: Float, gap: Float, margin: Float) = screenHeight - margin - anchor.bottom - gap
     private fun spaceAbove(anchor: Bounds, gap: Float, margin: Float) = anchor.top - gap - margin
 
-    /** So hoch darf die Karte werden: der groessere Platz unter oder ueber dem Knopf. */
-    fun room(anchor: Bounds, screenHeight: Float, gap: Float, margin: Float): Float =
-        maxOf(spaceBelow(anchor, screenHeight, gap, margin), spaceAbove(anchor, gap, margin), 0f)
+    /** So hoch darf die Karte werden: bis an den Rand oben und unten. */
+    fun room(screenHeight: Float, margin: Float): Float = maxOf(screenHeight - 2 * margin, 0f)
 
     fun place(anchor: Bounds, width: Float, height: Float, screenWidth: Float, screenHeight: Float, gap: Float, margin: Float, outset: Float): Placement {
         val trailing = trailing(anchor, screenWidth)
@@ -29,7 +29,7 @@ object TvMenuRule {
         val below = spaceBelow(anchor, screenHeight, gap, margin)
         val above = spaceAbove(anchor, gap, margin)
         val under = height <= below || below >= above
-        val y = if (under) anchor.bottom + gap else anchor.top - gap - height
+        val y = if (under) minOf(anchor.bottom + gap, screenHeight - margin - height) else anchor.top - gap - height
         return Placement(x, y.coerceAtLeast(margin), under, trailing)
     }
 }

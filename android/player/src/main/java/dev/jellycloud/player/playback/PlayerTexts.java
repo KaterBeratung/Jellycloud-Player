@@ -47,6 +47,7 @@ final class PlayerTexts {
     final String serverRefused;
     private final String playbackFailed;
     private final String startFailed;
+    private final String unchanged;
 
     private PlayerTexts(boolean de) {
         back = de ? "Zurück" : "Back";
@@ -55,9 +56,9 @@ final class PlayerTexts {
         upnextPlay = de ? "Abspielen" : "Play";
         upnextHide = de ? "Ausblenden" : "Hide";
         close = de ? "Schließen" : "Close";
-        picture = de ? "Qualität & Bildformat" : "Quality & Aspect";
+        picture = de ? "Qualität & Bildformat" : "Quality & aspect ratio";
         quality = de ? "Qualität" : "Quality";
-        format = de ? "Bildformat" : "Aspect";
+        format = de ? "Bildformat" : "Aspect ratio";
         auto = de ? "Automatisch" : "Automatic";
         fit = de ? "Einpassen" : "Fit";
         fill = de ? "Füllen" : "Fill";
@@ -88,6 +89,7 @@ final class PlayerTexts {
         serverRefused = de ? "Der Server hat die Wiedergabe abgelehnt" : "The server refused playback";
         playbackFailed = de ? "Die Wiedergabe ist fehlgeschlagen (%s)" : "Playback failed (%s)";
         startFailed = de ? "Der Player konnte nicht starten: %s" : "The player couldn’t start: %s";
+        unchanged = de ? "Umschalten nicht möglich: %s" : "Couldn’t switch: %s";
     }
 
     /** "Die Wiedergabe ist fehlgeschlagen (ERROR_CODE_...)". */
@@ -98,6 +100,11 @@ final class PlayerTexts {
     /** "Der Player konnte nicht starten: IllegalStateException (...)". */
     String startFailed(String what) {
         return String.format(java.util.Locale.ROOT, startFailed, what);
+    }
+
+    /** "Umschalten nicht moeglich: Server antwortet nicht" (andere Spur, Fassung oder Qualitaet). */
+    String unchanged(String reason) {
+        return String.format(java.util.Locale.ROOT, unchanged, reason);
     }
 
     static PlayerTexts of(String lang) {

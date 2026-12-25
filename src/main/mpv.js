@@ -15,6 +15,7 @@ const OBSERVED = [
   'speed',
   'eof-reached',
   'core-idle',
+  'seeking',
   'paused-for-cache',
   'track-list',
   'chapter-list',
@@ -48,6 +49,9 @@ const SEEK_LATE_SEC = 0.5;
 const SEEK_RETRIES = 2;
 const SEEK_EAGER_MS = 400;
 const SEEK_POLL_MS = 10;
+// So lange (s) wartet mpv auf Daten, bevor es sich neu verbindet: eine Datei liegt beim Server bereit, ein Umwandler rechnet womoeglich noch
+const FILE_TIMEOUT_SEC = 10;
+const STREAM_TIMEOUT_SEC = 30;
 
 /**
  * Steuert eine mpv-Instanz ueber die JSON-IPC-Schnittstelle (Named Pipe).
@@ -78,7 +82,15 @@ class MpvPlayer extends EventEmitter {
     this.loosePieces = 0;
     this._jump = null;
     this._watch = null;
-    this.on('seek', () => this._watchLanding());
+    this.aim = null;
+    this._to = null;
+    this._times = 0;
+    this.on('seek', () => {
+      this.aim = this._to ?? this.aim;
+      this._to = this._times = null;
+      this._watchLanding();
+    });
+    this.on('playback-restart', () => (this._times = 0));
   }
 
   /** Schaltet die haeufig wechselnden Statistik-Eigenschaften (Technik-Info) ein oder aus. */
@@ -119,9 +131,9 @@ class MpvPlayer extends EventEmitter {
       const attempt = () => {
         if (this.exited) {
           const why = this.startError ?? (this.stderrTail.trim() || text('es hat sich sofort beendet', 'it quit right away'));
-          return reject(new Error(text(`mpv lässt sich nicht starten: ${why}`, `mpv could not be started: ${why}`)));
+          return reject(new Error(text(`mpv lässt sich nicht starten: ${why}`, `mpv couldn’t be started: ${why}`)));
         }
-        if (Date.now() > deadline) return reject(new Error(text('mpv antwortet nicht (Zeitüberschreitung)', 'mpv does not answer (timed out)')));
+        if (Date.now() > deadline) return reject(new Error(text('mpv antwortet nicht (Zeitüberschreitung)', 'mpv doesn’t answer (timed out)')));
         const sock = net.connect(this.pipe);
         sock.once('connect', () => {
           this.sock = sock;
@@ -168,6 +180,7 @@ class MpvPlayer extends EventEmitter {
     if (!msg.event) return;
     if (msg.event === 'property-change') {
       this.props[msg.name] = msg.data;
+      if (msg.name === 'time-pos' && this._times !== null && ++this._times > 1) this.aim = null;
       this.emit('property', msg.name, msg.data);
     } else if (msg.event === 'end-file') {
       this.emit('end-file', { reason: msg.reason, error: msg.file_error });
@@ -209,6 +222,7 @@ class MpvPlayer extends EventEmitter {
         reject(new Error('mpv nicht verbunden'));
         return;
       }
+      if (options?.async) return; // dauert so lange wie der Server; mpv antwortet immer (auch wenn es aufgibt), und mit mpv enden offene Befehle (_failPending)
       setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
@@ -238,13 +252,21 @@ class MpvPlayer extends EventEmitter {
    * Stelle, bevor es etwas zeigt (bei 6 s Film mit 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
    * wieder genau.
    * loosePieces: Laenge der Stuecke (Sekunden), wenn ihre Anfaenge in der Liste nur ungefaehr stimmen (transcode-rules.js), sonst 0; siehe seek.
+   * bridge: eine Datei direkt vom Server. Dann liest FFmpeg selbst statt des curl in mpv: reisst die Verbindung ab, verbindet es sich mit wachsendem Abstand neu
+   * (mpv-args.js) und liest an derselben Stelle weiter; solange laeuft der Puffer. curl gibt nach fuenf Versuchen in wenigen Millisekunden auf, und das Bild
+   * steht, sobald der Puffer leer ist (gemessen mit diesem mpv). Beim Strom des Umwandlers bleibt curl: FFmpeg ueberspraenge dort nach einem laengeren Ausfall
+   * Stuecke des Films.
    */
-  async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, aid = null, sid = null, externalSubs = [], title = '' }) {
+  async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, bridge = false, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
     this._externalSubs = externalSubs;
     this.loosePieces = loosePieces;
     this._jump = this._watch = null;
+    this.aim = start;
+    this._to = this._times = null;
     await Promise.all([
+      this.setProperty('curl-enabled', !bridge).catch(() => {}), // ein mpv ohne curl kennt das nicht und liest immer mit FFmpeg
+      this.setProperty('network-timeout', bridge ? FILE_TIMEOUT_SEC : STREAM_TIMEOUT_SEC),
       this.setProperty('http-header-fields', headers),
       this.setProperty('start', start > 0 ? String(start) : 'none'),
       this.setProperty('hr-seek', atPiece ? 'no' : 'default'),
@@ -261,8 +283,12 @@ class MpvPlayer extends EventEmitter {
    * Springt genau zu dieser Stelle (Sekunden). Bei loosePieces beginnt das Stueck, das die Liste dafuer nennt, womoeglich erst hinter ihr; mpv zeigte den Film
    * dann von dort an. Wo es beginnt, weiss mpv mit den ersten Daten, lange vor dem ersten Bild: _watchLanding laesst es dann gleich ein Stueck frueher
    * laden (hr-seek-demuxer-offset) und ungesehen bis zur Stelle dekodieren.
+   * aim nennt das Ziel, sobald mpv den Sprung beginnt, und nach dem Laden die Anfangsstelle, bis der Film von dort laeuft; sonst null. Ist der Server gerade
+   * weg, springt mpv von sich aus auf das letzte Bild, das es findet, und meldet das Ende; nur am Ziel ist zu erkennen, dass es keins ist (player.js). Als
+   * laufend gilt der Film mit der zweiten Zeit nach "playback-restart": eine meldet mpv auch fuer das letzte Bild.
    */
   async seek(to) {
+    this._to = Math.max(0, Math.min(to, this.prop('duration') || to));
     if (this.loosePieces) {
       this._jump = { to, back: 0 };
       this._watch = null;
@@ -271,11 +297,12 @@ class MpvPlayer extends EventEmitter {
     return this.command('seek', to, 'absolute');
   }
 
-  /** Springt um so viele Sekunden. mpv landet dabei am naechsten Schluesselbild; bei loosePieces laege das bis zu zehn Sekunden daneben: dann genau. */
-  async seekBy(by) {
-    if (!this.loosePieces) return this.command('seek', by, 'relative');
-    const at = await this.getProperty('time-pos'); // waehrend eines Sprungs schon dessen Ziel
-    return this.seek(Math.max(0, at + by));
+  /**
+   * Springt um so viele Sekunden, ebenso genau; ein zweiter Druck zaehlt vom Ziel des ersten. Bis 1.2.127 lief das ueber den relativen Sprung von mpv, und der
+   * endet am naechsten Schluesselbild: x264 und x265 setzen oft nur alle zehn Sekunden eins, aus zehn Sekunden wurden so bis zu zwanzig.
+   */
+  seekBy(by) {
+    return this.seek(Math.max(0, (this._to ?? this.aim ?? this.prop('time-pos') ?? 0) + by));
   }
 
   /** mpv hat einen Sprung begonnen: beginnt, was es dafuer laedt, hinter der Stelle? Dann noch einmal, ein Stueck frueher. Ein neuer Sprung loest ihn ab. */

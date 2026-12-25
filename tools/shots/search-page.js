@@ -59,6 +59,13 @@ module.exports = async (ctx) => {
   // ---------- Hinweis ohne Treffer ----------
   await openSearch();
   check('Leeres Feld: der Hinweis, was sich finden laesst; am Desktop steht der Fokus gleich im Suchfeld', (await status())?.title === 'Wonach suchst du?' && (await ctx.run(`document.activeElement === document.querySelector('.search-input')`)), JSON.stringify(await status()));
+  await go('#/home', `!!document.querySelector('.home')`);
+  await ctx.run(`(() => { const a = document.querySelector('.nav-link[href="#/search"]'); a.focus(); a.click(); })()`);
+  const again = await waitFor(`document.activeElement === document.querySelector('.search .search-input')`, 2000);
+  await go('#/home', `!!document.querySelector('.home')`);
+  await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))`);
+  const byKeys = await waitFor(`document.activeElement === document.querySelector('.search .search-input')`, 2000);
+  check('...auch wenn man die leere Suche noch einmal oeffnet, mit dem Reiter und mit Strg+K', again && byKeys, `${again} / ${byKeys}`);
   state.log.length = 0;
   await type('a');
   await ctx.wait(60);
@@ -90,13 +97,20 @@ module.exports = async (ctx) => {
   state.delays.items = 0;
   const g1 = await groups();
   check('Zwei Suchen kurz nacheinander: nur die Antwort zum aktuellen Text steht da (die zu "pa" wird verworfen)', JSON.stringify(searches()) === JSON.stringify(['pa', 'aurora']) && g1.length >= 1 && g1.every((x) => !/Paper Moons/.test(x)) && g1.some((x) => /Aurora/.test(x)) && (await ctx.run(`location.hash`)) === '#/search?q=aurora', JSON.stringify(g1));
+  await ctx.run(`(() => { const a = document.querySelector('.search-results a.card[data-item-id]'); a._mark = true; a.focus(); a.click(); })()`);
+  await waitFor(`!!document.querySelector('.detail')`, 6000);
+  await ctx.run('history.back()');
+  await waitFor(`!!document.querySelector('.search')`, 4000);
+  await ctx.wait(300);
+  check('Aus einem Titel zurueck zu den Treffern: der Fokus steht auf seiner Karte, nicht im Suchfeld', await ctx.run(`document.activeElement?._mark === true && document.querySelector('.search-input').value === 'aurora'`), await ctx.run(`document.activeElement?.id || document.activeElement?.className`));
 
   // ---------- Fehler der Mediathek ohne Treffer von Seerr ----------
   state.faults.lists = { how: '500', left: 1 };
   await enter('zzqq');
   await waitFor(`document.querySelector('.search-results .page-status')?.dataset.kind === 'failed'`, 4000);
   const failed = await status();
-  check('Mediathek antwortet nicht (ohne Seerr): Fehler fuer die ganze Seite mit "Erneut versuchen"', failed?.kind === 'failed' && failed.btn === 'Erneut versuchen', JSON.stringify(failed));
+  const notes = await ctx.run(`document.querySelectorAll('.search-results .seerr-note').length`);
+  check('Mediathek antwortet nicht (ohne Seerr): Fehler fuer die ganze Seite mit "Erneut versuchen", nicht noch einmal als kleiner Hinweis darueber', failed?.kind === 'failed' && failed.btn === 'Erneut versuchen' && notes === 0, JSON.stringify({ ...failed, notes }));
   await ctx.run(`document.querySelector('.search-results .page-status .ps-action .btn').click()`);
   check('"Erneut versuchen" sucht noch einmal: jetzt "Keine Ergebnisse"', await waitFor(`/Keine Ergebnisse/.test(document.querySelector('.search-results .page-status h3')?.textContent ?? '')`, 4000));
 
@@ -124,7 +138,7 @@ module.exports = async (ctx) => {
   SEERR.mode = 'down';
   await enter('aurora');
   await waitFor(`!!document.querySelector('.search-results .seerr-note')`, 6000);
-  check('Seerr faellt aus: die Treffer der Mediathek bleiben, darueber ein kleiner Hinweis, keine Fehlerseite', (await groups()).some((x) => /Aurora/.test(x)) && !(await status()) && /Seerr/.test(await ctx.run(`document.querySelector('.search-results .seerr-note').textContent`)), await ctx.run(`document.querySelector('.search-results .seerr-note')?.textContent ?? ''`));
+  check('Seerr faellt aus: die Treffer der Mediathek bleiben, darueber ein kleiner Hinweis, keine Fehlerseite', (await groups()).some((x) => /Aurora/.test(x)) && !(await status()) && /Seerr/.test(await ctx.run(`document.querySelector('.search-results .seerr-note').textContent`)) && !/Seerr: Seerr/.test(await ctx.run(`document.querySelector('.search-results .seerr-note').textContent`)), await ctx.run(`document.querySelector('.search-results .seerr-note')?.textContent ?? ''`));
   SEERR.mode = 'ok';
   state.faults.lists = { how: '500', left: 1 };
   await enter('mock');

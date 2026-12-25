@@ -4,7 +4,7 @@
         <!-- Vollbild-Player (Media3): immer quer, dreht sich mit dem Sensor -->
         <activity
             android:name=".PlayerActivity"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|navigation|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.Jellycloud.Player"
             android:exported="false" />

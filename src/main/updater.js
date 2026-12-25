@@ -89,7 +89,7 @@ function parseManifest(json) {
   try {
     raw = JSON.parse(String(json).replace(/^﻿/, ''));
   } catch {
-    throw new UpdateError(text('latest.json ist kein gültiges JSON', 'latest.json is not valid JSON'));
+    throw new UpdateError(text('latest.json ist kein gültiges JSON', 'latest.json isn’t valid JSON'));
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UpdateError(text('latest.json hat ein unerwartetes Format', 'latest.json has an unexpected format'));
   const version = typeof raw.version === 'string' && parseVersion(raw.version) ? raw.version.trim() : null;
@@ -98,7 +98,7 @@ function parseManifest(json) {
   const sha512 = typeof raw.sha512 === 'string' && /^[0-9a-f]{128}$/i.test(raw.sha512) ? raw.sha512.toLowerCase() : null;
   const bad = [!version && 'version', !file && 'file', !size && 'size', !sha512 && 'sha512'].filter(Boolean);
   if (bad.length) throw new UpdateError(text(`latest.json ist unvollständig oder ungültig (${bad.join(', ')})`, `latest.json is incomplete or invalid (${bad.join(', ')})`));
-  if (file !== `Jellycloud-Player-Setup-${version}.exe`) throw new UpdateError(text('Dateiname und Version in latest.json passen nicht zusammen', 'File name and version in latest.json do not match'));
+  if (file !== `Jellycloud-Player-Setup-${version}.exe`) throw new UpdateError(text('Dateiname und Version in latest.json passen nicht zusammen', 'File name and version in latest.json don’t match'));
   // eslint-disable-next-line no-control-regex
   const notes = typeof raw.notes === 'string' ? raw.notes.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, NOTES_MAX) : '';
   const date = typeof raw.date === 'string' && !Number.isNaN(Date.parse(raw.date)) ? raw.date : '';
@@ -142,10 +142,10 @@ async function verifyFile(file, m) {
 
 function describe(e) {
   if (e instanceof UpdateError) return e.message;
-  if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return text('Zeitüberschreitung: die Update-Quelle antwortet nicht', 'Timed out: the update source does not answer');
+  if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return text('Zeitüberschreitung: die Update-Quelle antwortet nicht', 'Timed out: the update source doesn’t answer');
   // Node meldet ECONNREFUSED & Co. in cause.code, Electrons net.fetch den Fehler als "net::ERR_..." im Text
   const code = e?.cause?.code ?? e?.code ?? /net::(ERR_\w+)/.exec(e?.message ?? '')?.[1] ?? '';
-  if (code === 'ENOENT') return text('Der Ordner oder die Datei der Update-Quelle wurde nicht gefunden', 'The folder or file of the update source was not found');
+  if (code === 'ENOENT') return text('Der Ordner oder die Datei der Update-Quelle wurde nicht gefunden', 'The folder or file of the update source wasn’t found');
   if (code === 'EACCES' || code === 'EPERM') return text('Kein Zugriff auf die Update-Quelle', 'No access to the update source');
   return text('Update-Quelle nicht erreichbar', 'Update source not reachable') + (code ? ` (${code})` : '');
 }
@@ -183,6 +183,7 @@ class Updater extends EventEmitter {
     this.checkedAt = 0;
     this._target = null; // { src, manifest } des zuletzt gefundenen Updates
     this._checkRun = null;
+    this._manual = false; // auf das Ergebnis dieser Suche wartet jemand (Klick auf "Nach Updates suchen")
     this._downloadRun = null;
     this._abort = null;
     this._cancelled = false;
@@ -205,44 +206,57 @@ class Updater extends EventEmitter {
 
   // ---------- Prüfen ----------
 
+  /** Das gefundene Update wird gerade geladen, liegt bereit oder wird installiert: eine Suche ändert daran nichts mehr. */
+  get _settled() {
+    return !!this._downloadRun || ['ready', 'installing'].includes(this.state.status);
+  }
+
   /**
    * Fragt die Quelle nach einer neueren Version. Automatische Prüfungen (manual=false) bleiben stumm, wenn daraus nichts wird (keine Quelle, kein Netz): ein
    * schon gefundenes Update bleibt stehen, und schedule() versucht es bald wieder. Ein heruntergeladenes Update lassen sie in Ruhe.
    */
   check({ manual = false } = {}) {
-    if (this._downloadRun || this.state.status === 'installing') return Promise.resolve(this.state);
-    if (this._checkRun) return this._checkRun;
-    if (this.state.status === 'ready') return Promise.resolve(this.state);
-    this._checkRun = this._check(manual).finally(() => {
+    if (this._settled) return Promise.resolve(this.state);
+    if (this._checkRun) {
+      // Klick, solange eine automatische Suche im Gang ist: sie meldet sich ab jetzt wie die eigene
+      if (manual && !this._manual) {
+        this._manual = true;
+        this._publish({ status: 'checking' });
+      }
+      return this._checkRun;
+    }
+    this._manual = manual;
+    this._checkRun = this._check().finally(() => {
       this._checkRun = null;
     });
     return this._checkRun;
   }
 
-  async _check(manual) {
+  async _check() {
     this.failed = false;
     let src;
     try {
       src = normalizeSource(this.getSource());
     } catch (e) {
-      if (manual) this._publish({ status: 'error', error: e.message });
+      if (this._manual) this._publish({ status: 'error', error: e.message });
       return this.state;
     }
     if (!src) {
-      if (manual) this._publish({ status: 'error', error: text('Es ist noch keine Update-Quelle eingestellt', 'No update source is set yet'), noSource: true });
+      if (this._manual) this._publish({ status: 'error', error: text('Es ist noch keine Update-Quelle eingestellt', 'No update source is set yet'), noSource: true });
       return this.state;
     }
-    if (manual) this._publish({ status: 'checking' });
+    if (this._manual) this._publish({ status: 'checking' });
     try {
       const { chunks } = await this._open(src, MANIFEST_NAME, AbortSignal.timeout(MANIFEST_TIMEOUT_MS));
       let total = 0;
       const parts = [];
       for await (const c of chunks) {
         total += c.length;
-        if (total > MANIFEST_MAX) throw new UpdateError(text('latest.json ist zu groß (das ist keine Manifest-Datei, vermutlich eine falsche Adresse)', 'latest.json is too large (this is not a manifest, probably a wrong address)'));
+        if (total > MANIFEST_MAX) throw new UpdateError(text('latest.json ist zu groß (das ist keine Manifest-Datei, vermutlich eine falsche Adresse)', 'latest.json is too large (this isn’t a manifest, probably a wrong address)'));
         parts.push(Buffer.from(c));
       }
       const manifest = parseManifest(Buffer.concat(parts).toString('utf8'));
+      if (this._settled) return this.state; // "Herunterladen" geklickt, solange die automatische Suche noch lief: ihr Ergebnis nähme den Fortschritt weg
       this.checkedAt = Date.now();
       if (compareVersions(manifest.version, this.current) > 0) {
         this._target = { src, manifest };
@@ -253,7 +267,7 @@ class Updater extends EventEmitter {
       }
     } catch (e) {
       this.failed = true;
-      if (manual) this._publish({ status: 'error', error: describe(e) });
+      if (this._manual) this._publish({ status: 'error', error: describe(e) });
     }
     return this.state;
   }
@@ -352,7 +366,7 @@ class Updater extends EventEmitter {
       await fh.close();
       fh = null;
       if (received !== m.size) throw new UpdateError(text('Der Download ist unvollständig', 'The download is incomplete'));
-      if (hash.digest('hex') !== m.sha512) throw new UpdateError(text('Die Prüfsumme des Downloads stimmt nicht, die Datei wurde verworfen', 'The checksum of the download does not match, the file was discarded'));
+      if (hash.digest('hex') !== m.sha512) throw new UpdateError(text('Die Prüfsumme des Downloads stimmt nicht, die Datei wurde verworfen', 'The checksum of the download doesn’t match, the file was discarded'));
       await fs.promises.rename(part, final);
       this._publish(this._found({ status: 'ready' }));
     } catch (e) {
@@ -397,7 +411,7 @@ class Updater extends EventEmitter {
     }
     await new Promise((r) => setTimeout(r, this.installDelayMs));
     if (failed) {
-      this._publish(this._found({ status: 'error', error: text('Der Installer konnte nicht gestartet werden', 'The installer could not be started') + ` (${failed.code ?? failed.message})` }));
+      this._publish(this._found({ status: 'error', error: text('Der Installer konnte nicht gestartet werden', 'The installer couldn’t be started') + ` (${failed.code ?? failed.message})` }));
       throw new UpdateError(this.state.error);
     }
     this.quit();

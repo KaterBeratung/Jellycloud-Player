@@ -16,15 +16,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
+import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.JcSwitch
 import dev.jellycloud.player.design.LocalTheme
@@ -39,6 +42,7 @@ import dev.jellycloud.player.ui.settings.SettingsScaffold
 import dev.jellycloud.player.ui.settings.ToggleRow
 import dev.jellycloud.player.ui.settings.aside
 import dev.jellycloud.player.ui.settings.settingsBlock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -54,22 +58,36 @@ fun HomeRowsEditor() {
     val client by model.client.collectAsState()
     val scope = rememberCoroutineScope()
     val profile = account?.id ?: return
-    var libraries by androidx.compose.runtime.remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var libraries by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
     LaunchedEffect(client) {
         client?.let { c ->
-            libraries = runCatching { c.getViews() }.getOrDefault(emptyList())
-                .filter { it.collectionType in listOf("movies", "tvshows", "mixed", null) }.map { it.id to (it.name ?: UiLanguage.text("Bibliothek", "Library")) }
+            libraries = HomeRows.rowLibraries(runCatching { c.getViews() }.getOrDefault(emptyList())).map { it.id to (it.name ?: UiLanguage.text("Bibliothek", "Library")) }
         }
     }
     val setup = prefs.homeRows(profile)
     val seerrConnection by model.seerr.connection.collectAsState()
     val connected = seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED
+    // Was die Top 10 gerade zeigen (Apple TopTenSettings): dieselbe Rangfolge wie auf der Startseite, aus dem gemeinsamen Zwischenspeicher
+    val seerr = model.seerr.client.collectAsState().value.takeIf { connected }
+    var ranking by remember { mutableStateOf<Rankings.Result?>(null) }
+    var rankingLoading by remember { mutableStateOf(false) }
+    var rankingFailure by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(client, seerr, prefs.rankingWindow) {
+        val c = client
+        ranking = null; rankingFailure = null
+        if (c == null || seerr == null) return@LaunchedEffect
+        rankingLoading = true
+        try { ranking = Rankings.of(model.rankings, c, seerr, prefs.rankingWindow) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            rankingFailure = e.message ?: e.javaClass.simpleName
+        } finally { rankingLoading = false }
+    }
     // Seerr-Reihen nur mit Seerr; ohne stehen sie nicht in der Liste (ihr Platz und "ausgeblendet" bleiben gespeichert). Die Merkliste fehlt noch.
     val seerrRows = if (!connected) emptyList() else listOf(HomeRows.MY_REQUESTS, HomeRows.TOP_MOVIES, HomeRows.TOP_SERIES, HomeRows.TRENDING) + HomeRows.DISCOVER_ROWS
     val names = listOf(HomeRows.CONTINUE, HomeRows.NEXT_UP, HomeRows.FAVORITES).associateWith { HomeRows.title(it) } +
         libraries.associate { (id, name) -> HomeRows.latest(id) to HomeRows.newIn(name) } + seerrRows.associateWith { HomeRows.title(it) }
-    val present = HomeRows.defaultOrder(libraries.map { it.first }).filter { it in names }
-    val all = HomeRows.arrangeAll(present, setup.order)
+    // Alle Reihen in ihrer Folge, auch was gerade nicht zu sehen ist (Seerr nicht verbunden, Bibliotheken noch nicht geladen); gezeigt werden die mit Namen
+    val order = HomeRows.arrangeAll(HomeRows.defaultOrder(libraries.map { it.first }).let { it + (setup.order - it.toSet()) }, setup.order)
+    val all = order.filter { it in names }
     fun save(next: HomeRowSetup) = scope.launch { model.settings.update { p -> p.copy(homeRowsByProfile = p.homeRowsByProfile + (profile to next)) } }
 
     SettingsScaffold(stringResource(R.string.home_page), SettingsCategory.HOME.aside()) {
@@ -87,29 +105,31 @@ fun HomeRowsEditor() {
         }
         SectionTitle(stringResource(R.string.home_rows))
         SettingsGroup(stringResource(R.string.home_rows_note)) {
-            all.forEachIndexed { i, id ->
+            // Je Reihe ihr eigenes Element: nach dem Verschieben bleiben Fokus und Bewegung des Schalters bei ihr, statt beim Platz
+            all.forEachIndexed { i, id -> androidx.compose.runtime.key(id) {
                 if (i > 0) RowDivider()
                 val visible = id !in setup.hidden
                 Row(Modifier.fillMaxWidth().settingsBlock().heightIn(min = 56.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PlainIconButton(JcIcons.ChevronUp, stringResource(R.string.row_move_up, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, -1))) }, enabled = i > 0)
-                    PlainIconButton(JcIcons.ChevronDown, stringResource(R.string.row_move_down, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(all, id, 1))) }, enabled = i < all.lastIndex)
-                    Text(names[id] ?: id, style = MaterialTheme.typography.bodyLarge, color = if (visible) theme.text else theme.faint, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 12.dp))
-                    JcSwitch(visible, { on -> save(setup.copy(order = all, hidden = if (on) setup.hidden - id else setup.hidden + id)) },
+                    PlainIconButton(JcIcons.ChevronUp, stringResource(R.string.row_move_up, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(order, all, id, -1))) }, enabled = i > 0)
+                    PlainIconButton(JcIcons.ChevronDown, stringResource(R.string.row_move_down, names[id].orEmpty()), { save(setup.copy(order = HomeRows.moveRow(order, all, id, 1))) }, enabled = i < all.lastIndex)
+                    // Zwei Zeilen: neben Pfeilen und Schalter blieb von "Neu in Filme" und "Neu in Serien" sonst dasselbe "Neu in …"
+                    Text(names[id] ?: id, style = MaterialTheme.typography.bodyLarge.copy(hyphens = Hyphens.Auto),
+                        color = if (visible) theme.text else theme.faint, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp))
+                    JcSwitch(visible, { on -> save(setup.copy(hidden = if (on) setup.hidden - id else setup.hidden + id)) },
                         label = stringResource(R.string.row_show, names[id].orEmpty()))
                 }
-            }
+            } }
         }
         SecondaryButton(stringResource(R.string.restore_default), { save(HomeRowSetup()) }, fullWidth = true, enabled = setup != HomeRowSetup())
         // Top 10 (Apple TopTenSettings): Zeitraum der Rangfolge, was die Reihen gerade zeigen, woher sie stammen
         SectionTitle("Top 10")
-        SettingsGroup(dev.jellycloud.player.core.Rankings.footer(connected, null)) {
+        SettingsGroup(Rankings.footer(connected, ranking?.honors)) {
             Column(Modifier.fillMaxWidth().settingsBlock().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.time_period), style = MaterialTheme.typography.bodyLarge, color = theme.text)
-                Segmented(dev.jellycloud.player.core.Rankings.windows(null).map { it to dev.jellycloud.player.core.Rankings.windowTitle(it) },
-                    dev.jellycloud.player.core.Rankings.normWindow(prefs.rankingWindow),
+                Segmented(Rankings.windows(ranking?.honors).map { it to Rankings.windowTitle(it) }, if (ranking?.honors == false) "day" else Rankings.normWindow(prefs.rankingWindow),
                     { w -> scope.launch { model.settings.update { it.copy(rankingWindow = w) } } }, Modifier.fillMaxWidth())
-                Text(dev.jellycloud.player.core.Rankings.currentLine(connected, null, false, null), style = MaterialTheme.typography.bodyMedium, color = theme.muted)
+                Text(Rankings.currentLine(connected, ranking, rankingLoading, rankingFailure), style = MaterialTheme.typography.bodyMedium, color = theme.muted)
             }
         }
     }

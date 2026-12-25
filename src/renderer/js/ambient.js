@@ -1,5 +1,5 @@
-// Hintergrundton wie bei Apple TV: Die Seite nimmt dezent die Farbe des gezeigten Banners oder Titels auf.
-// Die Farbe kommt aus dem Blurhash des Bildes (kein Netzwerkzugriff). Ansichten melden ihre Farbe an ihr eigenes Element;
+// Hintergrundton wie bei Apple TV: eine Detailseite nimmt dezent die Farbe ihres Titels auf (die uebrigen Seiten haben den Ambient Glow, glow.js).
+// Die Farbe kommt aus dem Blurhash des Bildes (kein Netzwerkzugriff). Eine Ansicht meldet ihre Farbe an ihr eigenes Element;
 // bei jedem Routenwechsel gilt die Farbe der gerade sichtbaren Ansicht (Ansichten ohne Farbe blenden den Ton aus).
 // CSS: --tint (Farbe) und --tint-amt (Anteil) sind registrierte Eigenschaften und werden weich uebergeblendet, --page mischt beides in --bg.
 import { blurhashColor } from './blurhash.js';

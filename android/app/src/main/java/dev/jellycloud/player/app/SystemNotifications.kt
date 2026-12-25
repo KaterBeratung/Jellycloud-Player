@@ -16,6 +16,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -46,11 +47,17 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Ist die App gerade zu sehen (irgendeine ihrer Activities gestartet, auch der Player)? Mitteilungen des Systems kommen dann ohne Ton (wer die App offen
  * hat, schaut vielleicht gerade einen Film), und nur solange gleicht die App von selbst ab (Entscheidung A13: kein Abgleich im Hintergrund).
- * `returns` zaehlt jede Rueckkehr in die App (nicht den ersten Start): ein Anlass, Seerr zu pruefen.
+ * `returns` zaehlt jede Rueckkehr in die App (nicht den ersten Start): ein Anlass, Seerr zu pruefen. Wird das Fenster nur neu gebaut (Drehen, Sprache,
+ * Groesse), bleibt die App zu sehen: das ist keine Rueckkehr.
  */
 object AppVisibility : Application.ActivityLifecycleCallbacks {
     private var started = 0
     private var everVisible = false
+    private var rebuilding = false
+    private var hiddenAt = 0L
+    /** Wie lange die App vor der letzten Rueckkehr nicht zu sehen war. */
+    var awayMs = 0L
+        private set
     private val _visible = MutableStateFlow(false)
     val visible: StateFlow<Boolean> = _visible.asStateFlow()
     private val _returns = MutableStateFlow(0)
@@ -62,16 +69,23 @@ object AppVisibility : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStarted(activity: Activity) {
-        if (started++ == 0) {
-            _visible.value = true
-            if (everVisible) _returns.value++
-            everVisible = true
-        }
+        if (started++ > 0) return
+        val rebuilt = rebuilding
+        rebuilding = false
+        if (rebuilt) return
+        awayMs = SystemClock.elapsedRealtime() - hiddenAt
+        _visible.value = true
+        if (everVisible) _returns.value++
+        everVisible = true
     }
 
     override fun onActivityStopped(activity: Activity) {
         started = (started - 1).coerceAtLeast(0)
-        if (started == 0) _visible.value = false
+        if (started > 0) return
+        rebuilding = activity.isChangingConfigurations
+        if (rebuilding) return
+        hiddenAt = SystemClock.elapsedRealtime()
+        _visible.value = false
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
