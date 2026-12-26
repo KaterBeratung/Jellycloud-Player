@@ -341,6 +341,7 @@ module.exports = async (ctx) => {
   const heads = await ev(`[...document.querySelectorAll('.pop h4')].map((e) => e.textContent)`);
   check('Transcode verboten: das Menue "Qualitaet & Bildformat" bietet nur das Bildformat', player.state.quality?.allowed === false && JSON.stringify(heads) === JSON.stringify(['Bildformat']), JSON.stringify(heads));
   await stop();
+  delete player.fake.env.FAKE_LOG; // was jetzt noch startet, schriebe sein "quit" erst beim Beenden der App, also nach dem Aufraeumen
   // Ueber das Internet liegt der Titel ueber der Grenze des Servers: er nennt den Umwandler, obwohl die Anfrage ihn ausschliesst
   Object.assign(state.limits, { local: false, server: 8_000_000 });
   state.log.length = 0;
