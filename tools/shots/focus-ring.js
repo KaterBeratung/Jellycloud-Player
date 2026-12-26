@@ -146,10 +146,13 @@ module.exports = async (ctx) => {
     ringed += r.ringed;
     judge(name, r);
   };
+  /** Sind alle Karten eingeblendet? Ist der Rechner ausgelastet, beginnt das erst nach der Pause; bleibt eine unsichtbar, meldet sie die Pruefung. */
+  const risen = `[...document.querySelectorAll('#view .card')].every((c) => !c.checkVisibility() || c.checkVisibility({ opacityProperty: true }))`;
   const go = async (hash, ready, rest = 700) => {
     await ctx.run(`location.hash = ${JSON.stringify(hash)}`);
     const ok = await waitFor(ready);
     await ctx.wait(rest);
+    await waitFor(risen, 3000);
     return ok;
   };
   const page = async (name, hash, ready) => {

@@ -86,7 +86,8 @@ module.exports = async (ctx) => {
   const t0 = Date.now();
   const reloaded = await reload();
   const seen = reloaded && (await waitFor(CAP, 6000, 30));
-  const shownAt = Date.now() - t0;
+  const shownFrom = Date.now();
+  const shownAt = shownFrom - t0;
   check('Start der App: Hinweis "Verbunden über 127.0.0.1:8956 (intern)"', seen && (await capText()) === `Verbunden über 127.0.0.1:${PORT} (intern)`, await capText());
   await ctx.wait(400); // die Kapsel waechst hinein: gemessen wird danach
   const geo = await ctx.run(`(() => {
@@ -99,9 +100,8 @@ module.exports = async (ctx) => {
   check('...Kapsel wie "Auf diesem Gerät fortsetzen": 460 breit, mittig, 24 ueber dem Rand, 56 hoch (dazu die Kante), Ecken 28, Glas; Symbol im 40er-Kreis', geo.w === 460 && Math.abs(geo.mid) <= 1 && geo.bottom === 24 && geo.h >= 56 && geo.h <= 58 && geo.btn === 56 && geo.radius === '28px' && /blur/.test(geo.blur) && geo.icon?.join() === '40,40' && geo.svg, JSON.stringify(geo));
   check('...der Bildschirmleser bekommt ihn (role=status, aria-live=polite)', geo.status === 'status' && geo.live === 'polite', JSON.stringify(geo));
   await ctx.capture(path.join(out, 'AN-01-start-intern.png'));
-  const shownFor = Date.now();
   const gone = await capGone();
-  const lasted = Date.now() - shownFor + 400;
+  const lasted = Date.now() - shownFrom; // Messen und Aufnahme zaehlen mit
   check('...verschwindet nach rund 4 s von selbst', gone && lasted > 3600 && lasted < 5200, `${lasted} ms sichtbar (Erscheinen nach ${shownAt} ms)`);
 
   // ---------- Klick blendet aus; Neuaufbau desselben Profils nennt nichts ----------
