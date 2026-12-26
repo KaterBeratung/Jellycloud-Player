@@ -22,6 +22,7 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:8097', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(2500);
+  ctx.updater._publish({ status: 'available', version: '9.9.9' }); // auch die Kapsel eines gefundenen Updates steht oben auf jeder Seite
   const wc = ctx.win.webContents;
   const waitFor = async (js, ms = 8000) => {
     const end = Date.now() + ms;

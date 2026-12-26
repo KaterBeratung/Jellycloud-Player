@@ -1,17 +1,21 @@
-import { arrange, h, icon, $ } from '../dom.js';
+import { arrange, h, icon, tabStops, $ } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { state } from '../state.js';
-import { card, pageStatus, riseGrid, settleCards } from '../ui.js';
+import { askCards, card, pageStatus, refreshCards, retryLink, riseGrid, settleCards, showsCards } from '../ui.js';
 import { debounce } from '../utils.js';
 import { playItem } from '../actions.js';
 import { navigate, rewrite } from '../router.js';
-import { seerrState } from '../connection.js';
+import { revisitSeerr, runSeerrCheck, seerrState } from '../connection.js';
 import { requestCard, showStatuses } from './request-card.js';
 import { isTv } from '../tv.js';
 import { pageError, seerrMessage } from '../trouble.js';
 
 const Search = window.JCSearchStatus; // Hinweis ohne Treffer, Abgleich mit Seerr (src/shared/search-status.js)
+
+/** Die Gruppen der Treffer aus der Mediathek, in ihrer Folge auf der Seite: Art -> Ueberschrift. */
+const GROUPS = { Movie: 'search.movies', Series: 'search.series', BoxSet: 'search.collections', Episode: 'search.episodes' };
+const grouped = (list) => Object.keys(GROUPS).flatMap((type) => list.filter((it) => it.Type === type));
 
 /** Das Suchfeld der offenen Suche bekommt den Fokus (Tastatur auf dem Handy); false, wenn die Suche nicht offen ist. Der Suchtext bleibt. */
 export function focusSearchField() {
@@ -37,7 +41,8 @@ export function openSearch() {
  * Suche (wie SearchView der Apple-App): die Treffer der Mediathek zuerst (nach Art), darunter unabhaengig die Treffer von Seerr, die nicht (ganz) in der Mediathek
  * sind ("Nicht in der Bibliothek", Abgleich ueber TMDB-Nummer und Art, nie ueber den Titel; teilweise vorhandene Serien bleiben anfragbar). Gesucht wird, wenn die
  * Eingabe 350 ms ruht (Enter sofort); eine veraltete Antwort wird verworfen. "Keine Ergebnisse" und ein Fehler gelten nur fuer den beantworteten Text
- * (search-status.js); Treffer bleiben stehen, bis die neue Suche antwortet. Ein Ausfall von Seerr ersetzt Treffer der Mediathek nie durch eine Fehlerseite.
+ * (search-status.js); Treffer bleiben stehen, bis die neue Suche antwortet, und auch, wenn ein erneuter Versuch zum selben Text scheitert (Mediathek und Seerr
+ * gleich). Ein Ausfall von Seerr ersetzt Treffer der Mediathek nie durch eine Fehlerseite.
  * Beim Oeffnen bekommt das Suchfeld am Desktop den Fokus; auf dem Handy (kompakt) erst mit einem zweiten Tipp auf den Reiter (app.js), sonst stuende sofort
  * die Tastatur da.
  */
@@ -55,7 +60,7 @@ export function searchView({ query }) {
   let libraryPending = false;
   let seerrPending = false;
   let error = null; // Fehler der Mediathek zum beantworteten Text
-  let items = []; // Treffer der Mediathek
+  let items = []; // Treffer der Mediathek, nach Gruppen
   let seerrList = []; // Treffer von Seerr vor dem Abgleich
   let seerrNote = null; // Seerr antwortet nicht: { text, settings }
   const onPlay = (item) => playItem({ itemId: item.Id, resume: true });
@@ -75,13 +80,7 @@ export function searchView({ query }) {
   function libraryGroups() {
     if (libraryShown === items) return libraryNodes;
     libraryShown = items;
-    const groups = [
-      ['Movie', t('search.movies')],
-      ['Series', t('search.series')],
-      ['BoxSet', t('search.collections')],
-      ['Episode', t('search.episodes')]
-    ];
-    libraryNodes = groups
+    libraryNodes = Object.entries(GROUPS)
       .map(([type, label]) => {
         const list = items.filter((i) => i.Type === type);
         if (!list.length) return null;
@@ -90,7 +89,7 @@ export function searchView({ query }) {
         const grid = h('div', { class: `grid${wide ? ' wide' : ''}` });
         list.forEach((it, i) => grid.append(card(it, { index: i, onPlay, variant: wide ? 'landscape' : 'poster' })));
         freshGrids.push({ grid, rise: libraryFor !== asked });
-        return h('section', { class: 'search-group' }, h('div', { class: 'row-head' }, h('h2', null, label), h('span', { class: 'sub' }, String(list.length))), grid);
+        return h('section', { class: 'search-group' }, h('div', { class: 'row-head' }, h('h2', null, t(label)), h('span', { class: 'sub' }, String(list.length))), grid);
       })
       .filter(Boolean);
     libraryFor = asked;
@@ -128,8 +127,8 @@ export function searchView({ query }) {
     notesSig = sig;
     notes = [];
     // Fehler der Mediathek, waehrend Treffer von Seerr dastehen: klein darueber, mit "Erneut versuchen"
-    if (libraryError) notes.push(h('p', { class: 'seerr-note' }, t('search.libraryFailed', { msg: libraryError }), ' ', h('button', { class: 'link-btn', type: 'button', onclick: () => run() }, t('action.retry'))));
-    if (seerrNote) notes.push(h('p', { class: 'seerr-note' }, seerrNote.text, seerrNote.settings ? h('a', { class: 'link-btn', href: '#/settings/seerr' }, ` ${t('toast.openSettings')}`) : null));
+    if (libraryError) notes.push(h('p', { class: 'seerr-note' }, t('search.libraryFailed', { msg: libraryError }), ' ', retryLink(run)));
+    if (seerrNote) notes.push(h('p', { class: 'seerr-note' }, seerrNote.text, ' ', seerrNote.settings ? h('a', { class: 'link-btn', href: '#/settings/seerr' }, t('req.signInAgain')) : retryLink(() => revisitSeerr(refreshSeerr))));
     return notes;
   }
 
@@ -147,6 +146,11 @@ export function searchView({ query }) {
 
   function paint() {
     if (destroyed) return;
+    const held = notes.some((n) => n.contains(document.activeElement));
+    draw();
+    if (held && !results.contains(document.activeElement)) tabStops(results)[0]?.focus({ preventScroll: true }); // "Erneut versuchen" half: der Hinweis ging
+  }
+  function draw() {
     const q = term();
     const reqs = q ? Search.requestable(seerrList, items) : [];
     const hits = !!q && (items.length > 0 || reqs.length > 0);
@@ -167,11 +171,13 @@ export function searchView({ query }) {
 
   // ---------- Suchen ----------
   const seerrSearch = (q) => (state.seerr ? window.jc.seerrSearch(q).then((list) => ({ list }), (e) => ({ e })) : Promise.resolve({ list: [] }));
-  function takeSeerr(res) {
+  function takeSeerr(res, q) {
     if (res.e?.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
     if (res.e) {
-      seerrList = [];
-      seerrNote = { text: res.e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : seerrMessage(res.e), settings: res.e.code === 'SEERR_AUTH' };
+      if (q !== answered) seerrList = []; // wie bei der Mediathek: zum selben Text bleiben die Treffer
+      const expired = res.e.code === 'SEERR_AUTH';
+      if (expired) runSeerrCheck({ quiet: true }); // gilt die Anmeldung unter der zweiten Adresse noch, kommen die Treffer mit "seerr-changed"
+      seerrNote = { text: expired ? t('seerr.authExpired') : seerrMessage(res.e), settings: expired };
     } else {
       seerrList = res.list ?? [];
       seerrNote = null;
@@ -196,9 +202,9 @@ export function searchView({ query }) {
     paint();
     const seerr = seerrSearch(q); // unabhaengig von der Mediathek, haelt sie nicht auf
     try {
-      const found = await api.search(q, 60);
+      const found = grouped(await askCards(() => api.search(q, 60)));
       if (my !== gen || destroyed) return;
-      if (JSON.stringify(found) !== JSON.stringify(items)) items = found; // dieselben Treffer: ihre Karten bleiben stehen
+      if (!found.length || !showsCards(results, found)) items = found; // stehen sie schon so da, bleiben ihre Karten
       error = null;
     } catch (e) {
       if (my !== gen || destroyed) return;
@@ -209,7 +215,7 @@ export function searchView({ query }) {
     paint(); // die Treffer der Mediathek sofort, Seerr folgt darunter
     const res = await seerr;
     if (my !== gen || destroyed) return;
-    takeSeerr(res);
+    takeSeerr(res, q);
     seerrPending = false;
     answered = q; // erst jetzt gelten "Keine Ergebnisse" und ein Fehler fuer diesen Text
     paint();
@@ -222,7 +228,7 @@ export function searchView({ query }) {
     const my = gen;
     const res = await seerrSearch(q);
     if (my !== gen || destroyed || term() !== q) return;
-    takeSeerr(res);
+    takeSeerr(res, q);
     paint();
   }
 
@@ -263,6 +269,8 @@ export function searchView({ query }) {
       typeAtOnce(!term());
     },
     refreshContent: run,
+    /** Auch die Karten der Kollektionen: sie zaehlen ihre ungesehenen Titel, und welche den Eintrag enthaelt, weiss nur der Server. */
+    itemChanged: (ids) => refreshCards([el], [...ids, ...items.filter((it) => it.Type === 'BoxSet').map((it) => it.Id)]),
     seerrChanged: refreshSeerr,
     destroy() {
       destroyed = true;

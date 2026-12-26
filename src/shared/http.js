@@ -65,13 +65,15 @@
   /**
    * Fragt base + path ab (Adresspruefung) und folgt Weiterleitungen selbst: url ist die Adresse, unter der der Dienst wirklich antwortet. Leitete eine
    * http-Adresse auf https um, blieb bis 1.2.126 die alte gemerkt, und jede Anmeldung dort scheiterte ("HTTP 405": nach 301 und 302 wird aus POST ein GET).
-   * Fuehrt eine Weiterleitung nicht wieder zu path (etwa auf eine Anmeldeseite), gilt ihre Antwort als die des Dienstes (3xx, also kein Treffer).
+   * Fuehrt eine Weiterleitung nicht wieder zu path (etwa auf eine Anmeldeseite) oder von https zurueck auf http (das Kennwort ginge dann unverschluesselt
+   * hinaus), gilt ihre Antwort als die des Dienstes (3xx, also kein Treffer).
+   * Gefragt wird am Zwischenspeicher vorbei: eine Weiterleitung mit 301 merkt sich Chromium fuer immer, auch wenn der Server sie laengst aufgehoben hat.
    * Gilt das Zertifikat nicht, hat der Fehler den Code CERTIFICATE: dort antwortet ein Server, und ob es der eigene ist, weiss nur der Nutzer.
    * @returns {Promise<{url: string, res: Response, text: string}>}
    */
   async function locate(fetchImpl, base, path, init, timeoutMs) {
     const ask = (url, more) =>
-      fetchText(fetchImpl, url + path, { ...init, ...more }, timeoutMs).catch((e) => {
+      fetchText(fetchImpl, url + path, { cache: 'no-store', ...init, ...more }, timeoutMs).catch((e) => {
         throw untrusted(e.cause) ? Object.assign(e, { code: 'CERTIFICATE' }) : e;
       });
     let url = base;
@@ -81,7 +83,8 @@
       if (answer.res.type === 'opaqueredirect') return { url, ...(await ask(url)) };
       const to = answer.res.status >= 300 && answer.res.status < 400 ? answer.res.headers.get('location') : null;
       const target = to ? new URL(to, url + path) : null;
-      if (!target?.pathname.endsWith(path) || hop >= MAX_HOPS) return { url, ...answer };
+      const unsafe = url.startsWith('https:') && target?.protocol !== 'https:';
+      if (!target?.pathname.endsWith(path) || unsafe || hop >= MAX_HOPS) return { url, ...answer };
       url = `${target.origin}${target.pathname.slice(0, -path.length)}`;
     }
   }

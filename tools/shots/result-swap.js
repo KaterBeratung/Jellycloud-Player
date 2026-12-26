@@ -166,7 +166,7 @@ module.exports = async (ctx) => {
   await ctx.wait(400);
   await debug('fault?episodes=500&count=1');
   const calls0 = state.log.length;
-  await ctx.run(`import('./js/actions.js').then((m) => m.itemStateChanged(${JSON.stringify(harbor.Id)}))`);
+  await ctx.run(`import('./js/actions.js').then((m) => m.itemStateChanged({ Id: ${JSON.stringify(harbor.Id)} }))`);
   await waitFor(`false`, 1200);
   const faultHit = state.log.slice(calls0).some((l) => /^fault 500 \/Shows\//.test(l.at ?? ''));
   check('Stilles Neuladen der gezeigten Staffel scheitert: ihre Folgen bleiben stehen', faultHit && JSON.stringify(await shownEps()) === JSON.stringify(epIds(harbor, 4)) && !(await ctx.run(`!!document.querySelector('.detail .episodes .page-status')`)), JSON.stringify({ faultHit, eps: (await shownEps()).length }));
@@ -201,7 +201,7 @@ module.exports = async (ctx) => {
   // Ein Film mehr unter den Favoriten (der neueste: er steht vorn in der Reihe)
   const newest = [...items.values()].filter((i) => i.Type === 'Movie' && !state.fav.has(i.Id)).sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1))[0];
   state.fav.add(newest.Id);
-  await ctx.run(`import('./js/actions.js').then((m) => m.itemStateChanged(${JSON.stringify(newest.Id)}))`);
+  await ctx.run(`import('./js/actions.js').then((m) => m.itemStateChanged({ Id: ${JSON.stringify(newest.Id)} }))`);
   const rebuilt = await waitFor(`(() => { const r = document.querySelector('.home .rows > [data-row="favorites"]'); return !!r && !r.__old && r.querySelector('.card')?.dataset.itemId === ${JSON.stringify(newest.Id)}; })()`, 8000);
   await ctx.wait(80);
   const home = await ctx.run(`(() => {

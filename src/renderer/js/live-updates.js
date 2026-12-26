@@ -1,32 +1,20 @@
-import { state } from './state.js';
-import { contentChanged, lastContentReload } from './actions.js';
-import { syncNotices } from './notices.js';
+import { contentChanged, forgetMissedContent, lastContentReload } from './actions.js';
 
 /**
  * Live-Aktualisierung (Apple 116.12, AppModel.followServerChanges): solange die Hauptansicht steht und das Fenster zu sehen ist, haelt der Hauptprozess
  * eine Verbindung zum Jellyfin-Server offen (src/main/main.js, ohne Steuerung) und meldet Aenderungen der Mediathek und des Spielstands. Die offenen Seiten
- * laden dann still nach wie im Takt bei offener App (actions.js contentChanged), frueh genug und nie zu oft (src/shared/live-refresh.js), nie unter dem
- * Player und nie mit verdecktem Fenster. Kam etwas dazu, gleichen auch die Mitteilungen ab: Neues in der Mediathek kann eine Anfrage erfuellt haben
- * (Seerr gleicht selbst erst nach seinem naechsten Lauf ab).
+ * laden dann still nach wie im Takt bei offener App (actions.js contentChanged: nie unter dem Player und nie mit verdecktem Fenster, sondern danach), frueh
+ * genug und nie zu oft (src/shared/live-refresh.js).
  * @returns {{ stop(): void }} beim Abbau der Huelle (Abmeldung, Profilwechsel): Verbindung zu, Geplantes verworfen
  */
 export function followServerChanges() {
   const Live = window.JCLiveRefresh;
   if (!window.jc.liveFollow || !Live) return { stop() {} };
-  const planner = Live.createPlanner({
-    lastReload: lastContentReload,
-    onDue: ({ added }) => {
-      const html = document.documentElement;
-      const playerOpen = html.classList.contains('playing') || html.classList.contains('is-starting');
-      // Unter dem Player und mit verdecktem Fenster nicht: das Schliessen des Players laedt ohnehin neu
-      if (!state.loggedIn || !Live.reloads({ playerOpen, active: document.visibilityState === 'visible' })) return;
-      contentChanged();
-      if (added) syncNotices();
-    }
-  });
+  const planner = Live.createPlanner({ lastReload: lastContentReload, onDue: contentChanged });
   const follow = () => {
     const visible = document.visibilityState === 'visible';
-    if (!visible) planner.cancel();
+    const planned = visible ? null : planner.cancel();
+    if (planned) contentChanged(planned); // gemerkt bis zur Rueckkehr
     window.jc.liveFollow(visible).catch(() => {});
   };
   const off = window.jc.onServerChange((c) => planner.note(c));
@@ -35,6 +23,7 @@ export function followServerChanges() {
   return {
     stop() {
       planner.cancel();
+      forgetMissedContent();
       off?.();
       document.removeEventListener('visibilitychange', follow);
       window.jc.liveFollow(false).catch(() => {});

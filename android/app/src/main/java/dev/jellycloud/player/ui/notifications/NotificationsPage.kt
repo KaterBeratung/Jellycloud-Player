@@ -116,8 +116,8 @@ internal class NewsLook(@StringRes val title: Int, @StringRes val text: Int, val
 
 internal fun newsLook(id: String): NewsLook? = when (id) {
     "news-115-zwei-adressen" -> NewsLook(R.string.news_two_addresses_title, R.string.news_two_addresses_text, JcIcons.Globe)
-    "news-115-buchstaben" -> NewsLook(R.string.news_letters_title, R.string.news_letters_text, JcIcons.Az)
-    "news-115-filter-merken" -> NewsLook(R.string.news_remember_filters_title, R.string.news_remember_filters_text, JcIcons.FilterCircle)
+    "news-115-buchstaben" -> NewsLook(R.string.news_letters_title, R.string.news_letters_text, JcIcons.TextFormat)
+    "news-115-filter-merken" -> NewsLook(R.string.news_remember_filters_title, R.string.news_remember_filters_text, JcIcons.Filter)
     AppNews.SHORTCUTS -> NewsLook(R.string.news_shortcuts_title, R.string.news_shortcuts_text, JcIcons.HandTap)
     else -> null
 }

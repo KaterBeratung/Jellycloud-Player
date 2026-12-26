@@ -91,7 +91,7 @@ class GlowTest {
         p = Glow.setColor(p, Scope.HOME, "red")
         p = Glow.setAreaOwn(p, Scope.SEARCH, true)
         p = Glow.setIntensity(p, null, 30)
-        p = Glow.resetArea(p, Scope.HOME)
+        p = Glow.setAreaOwn(p, Scope.HOME, false)
         assertTrue("home" !in p.glowAreas && "search" in p.glowAreas)
         assertFalse(Glow.isStandard(p))
         assertTrue(Glow.isStandard(Glow.reset(p)))

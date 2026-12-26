@@ -47,6 +47,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +64,7 @@ import dev.jellycloud.player.design.TvPageHeaderGap
 import dev.jellycloud.player.ui.shell.TvGridPage
 import dev.jellycloud.player.ui.shell.tvPageTop
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.BottomCapsule
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Libraries
 import dev.jellycloud.player.core.LibraryFilter
@@ -84,19 +87,20 @@ import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
-import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.LocalStandingCapsules
 import dev.jellycloud.player.ui.shell.HeaderTitle
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ProfileButton
 import dev.jellycloud.player.ui.shell.loadInStack
+import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import dev.jellycloud.player.ui.shell.title
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 // Reiter "Filme" und "Serien" und eine Bibliothek, die von der Startseite aus geoeffnet wird (Vorlage: LibraryTab, LibraryGridView der Apple-App):
@@ -116,7 +120,7 @@ fun LibraryTabPage(tab: MainTab) {
     val selected = retained("selected") { mutableStateOf<String?>(null) }
     suspend fun load() {
         try { views.value = c.getViews(); failed.value = null } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.sessionExpired(c) else failed.value = ConnectionTrouble.pageError(e, title)
+            model.refused(c, e)?.let { failed.value = ConnectionTrouble.pageError(it, title) }
         }
     }
     LaunchedEffect(c) { if (views.value == null) load() }
@@ -186,7 +190,9 @@ private fun LibraryGrid(
     val refresh by model.refresh.collectAsState()
     val c = client ?: return
     // Oeffnet mit der gemerkten Auswahl, wenn das Profil merkt ("Filter und Sortierung merken", Apple Build 115.4)
-    val store = retained("lib-$libraryId") { LibraryStore(model.libraryFilters.opening(libraryId, Libraries.Query(libraryId, Libraries.includeTypes(kind)))) }
+    val store = retained("lib-$libraryId") {
+        LibraryStore(model.libraryFilters.opening(libraryId, Libraries.Query(libraryId, Libraries.includeTypes(kind))), model::refused)
+    }
     val grid = retained("grid-$libraryId") { LazyGridState() }
     // Fernseher: das Raster merkt sich die Karte mit dem Fokus (aus der oberen Leiste oder dem Kopf hinein: diese Karte, Apple `cardFocusMemory`)
     val cards = if (layout.isTV) retained("cards-$libraryId") { CardFocusList() } else null
@@ -195,14 +201,11 @@ private fun LibraryGrid(
     OnReselect { if (still) grid.scrollToItem(0) else grid.animateScrollToItem(0) }
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }
-    suspend fun guarded(work: suspend () -> Unit) {
-        try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
-    }
     val capsule = LocalRetryCapsule.current
     // Je Bibliothek: der Reiter wechselt sie auf derselben Seite. Bis 1.2.126 kam ein Haken in der zweiten nie an, sie hoerte weiter fuer die erste
     val reload = loadInStack("items-$libraryId", listOf(c.userId, refresh, store.query)) {
         val pulled = pulling
-        guarded { store.load(c, refresh)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
+        store.load(c, refresh)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
         pulling = false
     }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged-$libraryId", c, model.itemChanged) { id -> store.refreshItem(c, id) }
@@ -225,16 +228,27 @@ private fun LibraryGrid(
         model.libraryFilters.resetHandled(libraryId)
         store.change(LibraryFilter.clearing(store.query))
     }
-    // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist)
+    // Nach einer Wiedergabe nur die gespielten Titel und ihre Serien neu lesen (das Raster bleibt, wo es ist): alles, was lief, seit die Seite zuletzt nachlas.
+    // Bis 1.2.128 war es nur das Letzte; ein Titel davor, waehrend ein anderer Reiter vorn war, blieb ungesehen
     val ended by model.playbackEndedTick.collectAsState()
-    val since = retained("endedSince-$libraryId") { ended }
-    loadInStack("played-$libraryId", ended.takeIf { it != since }) {
-        model.lastPlayback?.let { done -> (done.itemIds + done.seriesIds).forEach { store.refreshItem(c, it) } }
+    val seen = retained("playbacksSeen-$libraryId") { intArrayOf(model.playbacks.size) }
+    loadInStack("played-$libraryId", ended.takeIf { model.playbacks.size > seen[0] }) {
+        val all = model.playbacks
+        store.refreshItem(c, *all.drop(seen[0]).flatMap { it.itemIds + it.seriesIds }.distinct().toTypedArray())
+        seen[0] = all.size
     }
-    // Nachladen, wenn das Ende des Rasters naht (20 Titel vorher)
+    // Nachladen, wenn das Ende des Rasters naht (20 Titel vorher), nach jedem Ladevorgang neu gefragt. Ohne auf die Antwort zu warten: haengt eine Seite der
+    // vorigen Auswahl, blaettert die neue trotzdem weiter. Mit der Verbindung, die dann gilt: bis 1.2.128 blieb es bei der ersten, auch nach einem Wechsel
+    // der Adresse. Und zu Ende, wenn man inzwischen anderswo ist (wie "Anfragen"): bis 1.2.128 brach sie ab und begann bei der Rueckkehr noch einmal
+    val pageScope = rememberPageScope()
     LaunchedEffect(grid, store) {
-        snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= store.items.size - 20 && store.canLoadMore && !store.isLoading }
-            .distinctUntilChanged().collect { if (it) guarded { store.loadMore(c) } }
+        snapshotFlow {
+            val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            store.loads to (last >= store.items.size - 20 && store.canLoadMore && !store.isLoading)
+        }.collect { (_, wanted) ->
+            val now = model.client.value
+            if (wanted && now != null) pageScope.launch { store.loadMore(now) }
+        }
     }
     val cells = layout.grid()
     // Kommt das Ergebnis einer anderen Abfrage, beginnt das Raster oben (Apple 115.5; nicht beim ersten Ergebnis und nicht beim Aktualisieren). Vor dem
@@ -251,7 +265,7 @@ private fun LibraryGrid(
         switcher?.invoke()
         // Nach dem Schliessen von "Sortieren" oder "Filter": die Frage "Filter und Sortierung merken?" (Handy und Tablet, bis das Profil antwortet)
         val asked = { model.libraryFilters.menuClosed(libraryId, layout.isTV) }
-        MenuButton(JcIcons.List, stringResource(R.string.sort), onClose = asked) { close ->
+        MenuButton(JcIcons.Sort, stringResource(R.string.sort), onClose = asked) { close ->
             // Jede Sortierung mit ihrem Symbol, der Haken an der gewaehlten; dieselbe noch einmal kehrt die Richtung um (Apple 121.10)
             Libraries.SORTS.forEach { s ->
                 MenuItem(s.name + if (store.query.sortBy == s.key) (if (store.query.descending) " ↓" else " ↑") else "", store.query.sortBy == s.key,
@@ -263,17 +277,19 @@ private fun LibraryGrid(
             }
         }
         val sub = remember { SubmenuState<FilterSub>() }
-        MenuButton(JcIcons.Sliders, "Filter", active = LibraryFilter.isFiltering(store.query), submenu = sub, onOpen = {
+        val filters = store.query.let { q -> listOfNotNull(q.filter.takeIf { it != Libraries.Filter.ALL }?.title, q.genre, q.letter) }.joinToString(", ")
+        MenuButton(JcIcons.Filter, "Filter", Modifier.semantics { if (filters.isNotEmpty()) stateDescription = filters },
+            active = LibraryFilter.isFiltering(store.query), submenu = sub, onOpen = {
             sub.reset()
-            scope.launch { guarded { store.loadGenres(c) } }
-            scope.launch { guarded { store.loadLetters(c) } }
+            scope.launch { store.loadGenres(c) }
+            scope.launch { store.loadLetters(c) }
         }, onClose = asked) { close ->
             FilterMenu(store, sub, close)
         }
     }
     val insets = LocalChromeInsets.current
-    // Steht "Filter und Sortierung merken?" oder "Filter zurücksetzen" ueber der Reiterleiste, endet die letzte Zeile darueber (Apple 116.1, 145.19)
-    val capsuleSpace = standingCapsuleSpace(front = entry != null && nav.top.key == entry.key)
+    // Steht eine Kapsel ueber der Reiterleiste, endet die letzte Zeile darueber (Apple 116.1, 145.19)
+    val capsuleSpace = standingCapsuleSpace()
     // Eine andere Abfrage ist gescheitert: der Grund fuer die ganze Seite (das alte Ergebnis bleibt ausgeblendet), wie ohne Ergebnis
     val failed = store.error != null && (store.items.isEmpty() || swapping)
     val waiting = !store.hasLoaded || (store.items.isEmpty() && swapping)
@@ -309,7 +325,7 @@ private fun LibraryGrid(
                                         onClick = { nav.push(Page.Detail.of(item)) })
                                 }
                             }
-                            gridFooter(store.canLoadMore, title, store.error) { guarded { store.retry(c) }; store.error }
+                            gridFooter(store.canLoadMore, title, store.error) { store.retry(c); store.error }
                         }
                     }
                     // Bis das andere Ergebnis da ist: der Ladehinweis der Seite an Stelle des ausgeblendeten Rasters; er blendet ein und aus wie das Raster
@@ -388,11 +404,11 @@ private val HEADER_ROW = 48.dp
 private enum class FilterSub { GENRE, LETTERS }
 
 /**
- * Menue "Filter": Ansicht (Alle, Ungesehen, Gesehen, Favoriten), darunter "Genre" und "A–Z" als Untermenue mit der aktuellen Wahl; auf dem Fernseher
- * "Filter zurücksetzen", sobald etwas gefiltert ist (die Sortierung bleibt; Handy und Tablet haben dafuer seit Apple 116.1 die Kapsel ueber der
- * Reiterleiste, `FilterResetCapsule`; bis 1.2.72 stand es auf allen Geraeten hier). Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur solche mit Titeln
- * (passend zu den uebrigen Filtern); das Untermenue steht von Anfang an da und zeigt bis dahin "Wird geladen …". Ein gewaehlter Buchstabe bleibt darin,
- * auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue. Zurueck aus einem
+ * Menue "Filter": Ansicht (Alle, Ungesehen, Gesehen, Favoriten), darunter "Genre" und "A–Z" als Untermenue mit der aktuellen Wahl; "Filter zurücksetzen",
+ * sobald etwas gefiltert ist (die Sortierung bleibt), auf dem Fernseher und solange "Läuft auf …" ueber der Reiterleiste steht: sonst haben Handy und Tablet
+ * dafuer die Kapsel (Apple 116.1, `BottomCapsules`), die hinter ihr wartet. Die Buchstaben kommen aus dem Katalog der Abfrage ohne Buchstaben, also nur
+ * solche mit Titeln (passend zu den uebrigen Filtern); das Untermenue steht von Anfang an da und zeigt bis dahin "Wird geladen …". Ein gewaehlter Buchstabe
+ * bleibt darin, auch wenn ein weiterer Filter ihm gerade alle Titel nimmt; gibt es ohne Wahl gar keinen Buchstaben, fehlt das Untermenue. Zurueck aus einem
  * Untermenue steht der Fokus des Fernsehers wieder auf seinem Eintrag (`SubmenuState.from`).
  */
 @Composable
@@ -400,6 +416,10 @@ private fun FilterMenu(store: LibraryStore, sub: SubmenuState<FilterSub>, close:
     val q = store.query
     val letters = store.letterMenu?.takeIf { it.base == q.withoutLetter }
     val allLetters = stringResource(R.string.letters_all)
+    // Wie beim Oeffnen: endet die Wiedergabe dort, waehrend das Menue offen ist, verschwindet kein Eintrag unter dem Finger
+    val tv = LocalLayout.current.isTV
+    val standing = LocalStandingCapsules.current
+    val resets = remember { tv || standing.capsule == BottomCapsule.HANDOFF }
     when (sub.sub) {
         null -> {
             Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f, FilterMenuSymbol.filter(f)) { close(); store.change(q.copy(filter = f)) } }
@@ -410,7 +430,7 @@ private fun FilterMenu(store: LibraryStore, sub: SubmenuState<FilterSub>, close:
                 next = true, startFocus = sub.from == FilterSub.GENRE)
             if (hasLetters) AppMenuItem(stringResource(R.string.letters), { sub.open(FilterSub.LETTERS) }, FilterMenuSymbol.letter, detail = q.letter ?: allLetters,
                 next = true, startFocus = sub.from == FilterSub.LETTERS)
-            if (LibraryFilter.isFiltering(q) && LocalLayout.current.isTV) {
+            if (resets && LibraryFilter.isFiltering(q)) {
                 AppMenuDivider()
                 AppMenuItem(stringResource(R.string.reset_filters), { close(); store.change(LibraryFilter.clearing(q)) }, FilterMenuSymbol.reset)
             }

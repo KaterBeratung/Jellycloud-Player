@@ -1,12 +1,14 @@
 package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,7 +38,10 @@ object Rankings {
 
     data class Entry(val tmdbId: Int, val kind: Kind, val title: String)
     data class Page(val titles: List<Entry>, val honored: Boolean?, val more: Boolean)
-    data class Result(val window: String, val movies: List<BaseItem>, val series: List<BaseItem>, val honors: Boolean, val loadedAt: Long = 0)
+    /** complete: false, wenn eine spaetere Seite der Trends ausblieb; die Liste ist dann kuerzer, als sie sein koennte. */
+    data class Result(
+        val window: String, val movies: List<BaseItem>, val series: List<BaseItem>, val honors: Boolean, val loadedAt: Long = 0, val complete: Boolean = true,
+    )
 
     fun normWindow(w: String?): String = if (w == "day") "day" else "week"
     fun windows(honors: Boolean?): List<String> = if (honors == false) listOf("day") else listOf("day", "week")
@@ -77,12 +82,13 @@ object Rankings {
     /**
      * Laedt beide Reihen nebeneinander: je Art die erste Seite der Trends und das Verzeichnis der Mediathek zugleich, weitere Seiten nur, solange keine zehn
      * Treffer da sind. Befolgt Seerr Art und Zeitraum nicht (aelteres Seerr), sind es die Trends von heute. Scheitert die erste Seite oder das
-     * Verzeichnis, scheitert das Laden (kein Ersatz).
+     * Verzeichnis, scheitert das Laden (kein Ersatz); nach einer spaeteren bleibt es bei den Treffern davor (`Result.complete`).
      */
     suspend fun load(
         index: suspend (Kind) -> Map<Int, String>, rankingPage: suspend (Kind, String, Int) -> Page, items: suspend (List<String>) -> List<BaseItem>, window: String,
     ): Result = coroutineScope {
         val w = normWindow(window)
+        var complete = true
         suspend fun list(kind: Kind): Pair<List<BaseItem>, Boolean?> = coroutineScope {
             val indexRun = async { index(kind) }
             val first = rankingPage(kind, w, 1)
@@ -92,7 +98,7 @@ object Rankings {
             if (idx.isEmpty()) return@coroutineScope emptyList<BaseItem>() to first.honored
             var page = 2
             while (match(ranking, kind, idx).size < LIMIT && page <= MAX_PAGES && more) {
-                val next = try { rankingPage(kind, w, page) } catch (e: CancellationException) { throw e } catch (_: Exception) { break }
+                val next = try { rankingPage(kind, w, page) } catch (e: CancellationException) { throw e } catch (_: Exception) { complete = false; break }
                 if (next.titles.isEmpty()) break
                 ranking = ranking + next.titles
                 more = next.more
@@ -105,7 +111,7 @@ object Rankings {
         val (movies, mh) = m.await()
         val (series, sh) = s.await()
         val honors = mh != false && sh != false
-        Result(if (honors) w else "day", movies, series, honors)
+        Result(if (honors) w else "day", movies, series, honors, complete = complete)
     }
 
     // ---------- Die zuletzt geladene Rangfolge in der Ablage (Apple 145.22; wie createStore mit `io` unter Windows) ----------
@@ -202,7 +208,8 @@ object Rankings {
     /**
      * Zwischenspeicher der Rangfolge: je Server, Profil, Seerr und Zeitraum (`cacheKey`). Ein anderer Schluessel verwirft das Vorige sofort, eine spaeter
      * eintreffende Antwort fuer den alten zaehlt nicht. Innerhalb von LIFETIME_MS kommt die Rangfolge aus dem Speicher, die Eintraege selbst werden frisch
-     * geholt; scheitert ein Laden, bleibt eine schon geladene Liste stehen. Gleichzeitige Wuensche teilen sich ein Laden.
+     * geholt; scheitert ein Laden, bleibt eine schon geladene Liste stehen. Eine unvollstaendige (`Result.complete`) ersetzt keine vollstaendige, gilt nicht
+     * als frisch und kommt nicht in die Ablage. Gleichzeitige Wuensche teilen sich ein Laden.
      *
      * Mit `io` ueberdauert die zuletzt geladene Rangfolge das Ende der App (ein Platz): nach dem Start steht sie sofort da (`remembered`) und gilt wie jede
      * gemerkte. Einer fuer die ganze App (`AppModel.rankings`, wie im Backend der Windows-App): so leert Abmelden Speicher und Ablage zugleich, und eine
@@ -247,38 +254,46 @@ object Rankings {
         }
 
         /** null-Schluessel: keine Quelle (ohne Seerr), der Stand im Speicher ist vergessen; Ergebnis null. */
-        // supervisorScope: ein gescheitertes Laden bricht nicht durch, die schon geladene Liste bleibt stehen
-        suspend fun get(k: String?, force: Boolean = false, full: suspend () -> Result, items: suspend (List<String>) -> List<BaseItem>): Result? = supervisorScope {
+        suspend fun get(k: String?, force: Boolean = false, full: suspend () -> Result, items: suspend (List<String>) -> List<BaseItem>): Result? {
             val (run, mine) = lock.withLock {
                 switchTo(k)
-                if (k == null) return@supervisorScope null
+                if (k == null) return null
                 running?.takeIf { it.isActive }?.let { return@withLock it to epoch }
                 // Eine Rangfolge aus der Zukunft (Uhr verstellt) gilt nicht als frisch
-                val cached = entry?.takeIf { !force && now() - it.loadedAt in 0 until LIFETIME_MS }
+                val cached = entry?.takeIf { !force && it.complete && now() - it.loadedAt in 0 until LIFETIME_MS }
                 val mine = epoch
-                async {
-                    if (cached != null) cached.copy(movies = items(cached.movies.map { it.id }), series = items(cached.series.map { it.id }))
-                    else full().copy(loadedAt = now())
+                // Das Laden gehoert keinem Aufrufer und traegt sein Ergebnis selbst ein. Bis 1.2.128 gehoerte es dem ersten: ging der ("Startseite anpassen"
+                // gleich wieder verlassen), brach es fuer alle ab, die mit ihm warteten
+                CoroutineScope(currentCoroutineContext().minusKey(Job)).async {
+                    try {
+                        val loaded = if (cached != null) cached.copy(movies = items(cached.movies.map { it.id }), series = items(cached.series.map { it.id }))
+                        else full().copy(loadedAt = now())
+                        settle(k, mine, loaded)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lock.withLock { if (mine == epoch) failure = e.message ?: e.javaClass.simpleName }
+                        throw e
+                    }
                 }.also { running = it } to mine
             }
-            val result = try {
+            return try {
                 run.await()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                lock.withLock {
-                    if (mine != epoch) throw Stale()
-                    failure = e.message ?: e.javaClass.simpleName
-                    return@supervisorScope entry ?: throw e
-                }
+                lock.withLock { if (mine != epoch) throw Stale() else entry ?: throw e }
             }
-            lock.withLock {
-                if (mine != epoch) throw Stale()
-                entry = result
-                failure = null
-                result?.let { save(k!!, it) }
-                result
-            }
+        }
+
+        /** Traegt eine geladene Rangfolge ein; Ergebnis: die, die jetzt gilt. */
+        private suspend fun settle(k: String, mine: Int, loaded: Result): Result = lock.withLock {
+            if (mine != epoch) throw Stale()
+            val result = if (loaded.complete) loaded else entry?.takeIf { it.complete } ?: loaded
+            entry = result
+            failure = null
+            if (loaded.complete) save(k, result)
+            result
         }
 
         val current: Result? get() = entry
@@ -318,7 +333,6 @@ object Rankings {
     data class Metrics(val posterW: Int, val posterH: Int, val size: Int, val overlap: Int) {
         fun numeralWidth(rank: Int) = (size * (if (rank >= 10) 0.74 else 0.43)).roundToInt()
         fun cardWidth(rank: Int) = numeralWidth(rank) - overlap + posterW
-        fun tracking(rank: Int) = if (rank >= 10) -size * 0.02 else 0.0
         val rim: Double get() = size * 0.01
         val glowRadius: Double get() = size * 0.022
         val bloomRadius: Double get() = size * 0.06

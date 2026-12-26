@@ -10,12 +10,15 @@ const TEXTS = {
   'trouble.noNetwork.title': 'Keine Verbindung',
   'trouble.noNetwork.text': 'Du bist gerade offline. Prüf deine Verbindung und versuch es noch einmal.',
   'trouble.noNetwork.notice': 'Keine Verbindung',
+  'trouble.otherServer.title': 'Hier antwortet ein anderer Server',
+  'trouble.otherServer.text': 'Vermutlich bist du in einem fremden Netz. Versuch es in deinem eigenen noch einmal. Hast du deinen Server neu eingerichtet, melde dich neu an.',
+  'trouble.otherServer.notice': 'Ein anderer Server antwortet',
   'trouble.unexpected': 'Unerwarteter Fehler'
 };
 const t = (k) => TEXTS[k] ?? k;
 
 test('Verbindungsfehler: kein Netz, Frist, Zwischenrechner ohne Server, Anmeldeseite eines Netzes; jede andere Antwort nicht', () => {
-  for (const code of ['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN']) assert.equal(Trouble.isConnectionError({ code, status: 0 }), true, code);
+  for (const code of ['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']) assert.equal(Trouble.isConnectionError({ code, status: 0 }), true, code);
   for (const status of [502, 503, 504, 520, 521, 522, 524, 530]) assert.equal(Trouble.isConnectionError({ status }), true, String(status));
   for (const status of [400, 401, 403, 404, 500, 501, 505, 519, 531]) assert.equal(Trouble.isConnectionError({ status }), false, String(status));
   assert.equal(Trouble.isConnectionError(new Error('Programmfehler')), false);
@@ -23,11 +26,11 @@ test('Verbindungsfehler: kein Netz, Frist, Zwischenrechner ohne Server, Anmeldes
   assert.equal(Trouble.isConnectionError(null), false);
 });
 
-test('Lage: kein Netz oder keine Antwort; der Satz einer Seite nennt seine Lage, jeder andere Text keine', () => {
-  assert.equal(Trouble.situation(true), 'noNetwork');
-  assert.equal(Trouble.situation(false), 'noAnswer');
-  assert.equal(Trouble.fromMessage(TEXTS['trouble.noAnswer.text'], t), 'noAnswer');
-  assert.equal(Trouble.fromMessage(TEXTS['trouble.noNetwork.text'], t), 'noNetwork');
+test('Lage: kein Netz, keine Antwort oder ein anderer Server; der Satz einer Seite nennt seine Lage, jeder andere Text keine', () => {
+  assert.equal(Trouble.situation({ code: 'OFFLINE' }, true), 'noNetwork');
+  for (const e of [{ code: 'OFFLINE' }, { code: 'NOT_JELLYFIN' }, { status: 503 }, null]) assert.equal(Trouble.situation(e), 'noAnswer');
+  assert.equal(Trouble.situation({ code: 'OTHER_SERVER' }), 'otherServer');
+  for (const k of Object.keys(Trouble.LOOK)) assert.equal(Trouble.fromMessage(TEXTS[`trouble.${k}.text`], t), k);
   assert.equal(Trouble.fromMessage('HTTP 500', t), null);
   assert.equal(Trouble.fromMessage('', t), null);
 });
@@ -35,6 +38,7 @@ test('Lage: kein Netz oder keine Antwort; der Satz einer Seite nennt seine Lage,
 test('Rueckmeldung nach vergeblichem Versuch: Lage kurz, sonst der erste Satz, lang oder mehrzeilig „Unerwarteter Fehler“', () => {
   assert.deepEqual(Trouble.retryNotice(TEXTS['trouble.noAnswer.text'], t), { text: 'Server antwortet nicht', symbol: 'cloud-off', shortened: false });
   assert.deepEqual(Trouble.retryNotice(TEXTS['trouble.noNetwork.text'], t), { text: 'Keine Verbindung', symbol: 'wifi-off', shortened: false });
+  assert.deepEqual(Trouble.retryNotice(TEXTS['trouble.otherServer.text'], t), { text: 'Ein anderer Server antwortet', symbol: 'cloud-off', shortened: false });
   assert.deepEqual(Trouble.retryNotice('HTTP 500', t), { text: 'HTTP 500', symbol: 'warning', shortened: false });
   assert.deepEqual(Trouble.retryNotice('Dieses Problem gibt es nicht mehr. Lade die Liste neu.', t), { text: 'Dieses Problem gibt es nicht mehr', symbol: 'warning', shortened: true });
   assert.equal(Trouble.retryNotice('x'.repeat(61), t).text, 'Unerwarteter Fehler');

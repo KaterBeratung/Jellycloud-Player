@@ -44,6 +44,13 @@ export function openOrReturn(path) {
   else navigate(path);
 }
 
+/** Klick auf einen Link, dessen Seite openOrReturn oeffnet. Mit Strg, Umschalt oder Alt gehoert er dem Browser (neuer Tab), wie die mittlere Taste. */
+export const onOpenOrReturn = (path) => (e) => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  openOrReturn(path);
+};
+
 /** Diese Adresse fuehrt woanders hin (Staffel -> Serie): ihr Schritt im Verlauf wird ersetzt, die Seite selbst bleibt nicht stehen. */
 export function redirect(path) {
   if (current) current.keep = null;

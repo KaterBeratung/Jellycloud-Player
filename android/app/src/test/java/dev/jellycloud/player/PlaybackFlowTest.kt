@@ -21,7 +21,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -118,9 +117,7 @@ class PlaybackFlowTest {
         player.get().closeFromHost()
         screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); model().playbackEndedTick.value == before + 1 }
         assertFalse(PlaybackHost.isActive)
-        val done = model().lastPlayback
-        assertNotNull(done)
-        assertTrue(done!!.itemIds.isNotEmpty())
+        assertTrue(model().playbacks.single().itemIds.isNotEmpty())
         player.pause().stop().destroy()
         screen.waitForIdle()
         // Genau einmal

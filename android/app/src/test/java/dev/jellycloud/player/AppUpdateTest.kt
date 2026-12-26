@@ -131,6 +131,56 @@ class AppUpdateTest {
         assertNull(u.download(s.release))
         assertTrue(u.state.value is AppUpdater.State.Failed)
     }
+
+    /** Eine Suche ohne Antwort nimmt ein gefundenes Update nicht zurueck, erst eine, die keines mehr findet (danach richtet sich die Kapsel oben rechts). */
+    @Test fun gefundenesBleibtOhneAntwort() = runBlocking {
+        serve(ByteArray(5_000) { 7 }, manifestApk = ByteArray(5_000) { 8 })
+        val u = updater("1.2.37")
+        val release = u.check().release
+        assertEquals("1.2.38", release?.version)
+        u.download(release!!)
+        assertEquals("nach dem gescheiterten Laden", release, u.state.value.release)
+        fun answer(response: MockResponse) { server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = response } }
+        answer(MockResponse().setResponseCode(503))
+        assertTrue("${u.check()}", u.state.value is AppUpdater.State.Failed)
+        assertEquals("nach einer Suche ohne Antwort", release, u.state.value.release)
+        answer(MockResponse().setBody("[]"))
+        assertNull("nicht mehr in der Liste", u.check().release)
+    }
+}
+
+/**
+ * Stellt Version 999.0.0 als Quelle der Updates (nur die Liste, ihre Dateien gibt es nicht). `answer` haelt die Liste fest, bis der Test sie freigibt.
+ * Nach `useTestAccounts`, das die Suche ausschaltet.
+ */
+internal class UpdateSource : ExternalResource() {
+    val answer = CountDownLatch(1)
+    private val server = MockWebServer()
+
+    override fun before() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path != "/releases") return MockResponse().setResponseCode(404)
+                answer.await(30, TimeUnit.SECONDS)
+                val base = server.url("/").toString().trimEnd('/')
+                return MockResponse().setBody("""
+                    [ { "tag_name": "android-v999.0.0", "draft": false, "prerelease": true,
+                        "assets": [ { "name": "Jellycloud-Android-999.0.0.apk", "size": 5, "browser_download_url": "$base/apk" },
+                                    { "name": "android-latest.json", "size": 5, "browser_download_url": "$base/manifest" } ] } ]
+                """.trimIndent())
+            }
+        }
+        server.start()
+        AppModel.updateApi = server.url("/releases").toString()
+        AppModel.updateTrusted = { it.startsWith(server.url("/").toString()) }
+    }
+
+    override fun after() {
+        AppModel.updateApi = null
+        AppModel.updateTrusted = AppUpdate::trusted
+        answer.countDown()
+        server.shutdown()
+    }
 }
 
 /**
@@ -144,36 +194,11 @@ class AppUpdateTest {
 @Config(sdk = [34], qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
 class AppUpdateRowTest {
     private val temp = TemporaryFolder()
-    private val server = MockWebServer()
-    /** Haelt die Liste der Versionen fest, bis der Test sie freigibt. */
-    private val answer = CountDownLatch(1)
+    private val source = UpdateSource()
     private val screen = createAndroidComposeRule<MainActivity>()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
-        override fun before() {
-            useTestAccounts(temp.root)
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.path != "/releases") return MockResponse().setResponseCode(404)
-                    answer.await(30, TimeUnit.SECONDS)
-                    val base = server.url("/").toString().trimEnd('/')
-                    return MockResponse().setBody("""
-                        [ { "tag_name": "android-v999.0.0", "draft": false, "prerelease": true,
-                            "assets": [ { "name": "Jellycloud-Android-999.0.0.apk", "size": 5, "browser_download_url": "$base/apk" },
-                                        { "name": "android-latest.json", "size": 5, "browser_download_url": "$base/manifest" } ] } ]
-                    """.trimIndent())
-                }
-            }
-            server.start()
-            AppModel.updateApi = server.url("/releases").toString()
-            AppModel.updateTrusted = { it.startsWith(server.url("/").toString()) }
-        }
-        override fun after() {
-            AppModel.updateApi = null
-            AppModel.updateTrusted = AppUpdate::trusted
-            answer.countDown()
-            server.shutdown()
-        }
-    }).around(screen)
+        override fun before() = useTestAccounts(temp.root)
+    }).around(source).around(screen)
 
     private val mock = System.getProperty("jc.mock").orEmpty().trimEnd('/')
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
@@ -221,8 +246,8 @@ class AppUpdateRowTest {
         waitFocus("Nach Updates suchen", "Sucht …")
         // Waehrend sie arbeitet, tut ein Druck nichts
         select()
-        assertEquals(AppUpdater.State.Checking, model().updater.state.value)
-        answer.countDown()
+        assertEquals(AppUpdater.State.Checking(), model().updater.state.value)
+        source.answer.countDown()
         waitFocus("Version 999.0.0 installieren", "Lädt die neue Fassung, prüft sie und übergibt sie an Android")
         settle(400)
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-update-zeile.png")

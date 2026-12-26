@@ -45,8 +45,8 @@ object Notifications {
      */
     const val INTERVAL_MS = 60 * 1000L
     const val CONTENT_EVERY = 15
-    /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
-    fun reloadsContent(pass: Int, playerOpen: Boolean, active: Boolean): Boolean = pass > 0 && pass % CONTENT_EVERY == 0 && !playerOpen && active
+    /** Sind die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) mit dem stillen Nachladen an der Reihe? Ob sie es gleich duerfen: `LiveRefresh.reloads`. */
+    fun contentDue(pass: Int): Boolean = pass > 0 && pass % CONTENT_EVERY == 0
     /** Der Abgleich liest die neuesten Anfragen jeder Liste. */
     const val TAKE = 50
 

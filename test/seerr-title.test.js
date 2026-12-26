@@ -237,6 +237,15 @@ test('Kontingent lesen: Grenze, frei, Tage, gesperrt; erschoepft heisst gesperrt
   assert.ok(!Requests.quotaExhausted(null));
 });
 
+test('Kontingent bei Serien: so viele Staffeln gehen noch; ohne Angabe oder Grenze null (sperrt nie)', () => {
+  assert.equal(Requests.seasonsLeft({ limit: 10, remaining: 3, days: 7, restricted: false }), 3);
+  assert.equal(Requests.seasonsLeft({ limit: 10, remaining: 0, days: 7, restricted: true }), 0);
+  assert.equal(Requests.seasonsLeft({ limit: null, remaining: null, days: 7, restricted: false }), null);
+  assert.equal(Requests.seasonsLeft({ limit: 10, remaining: null, days: 7, restricted: false }), null);
+  assert.equal(Requests.seasonsLeft({ limit: null, remaining: 3, days: 7, restricted: false }), null);
+  for (const nothing of [null, undefined, {}]) assert.equal(Requests.seasonsLeft(nothing), null);
+});
+
 // ---------- Gegen den Test-Seerr (Faelle 5 bis 8 und 11) ----------
 
 let base;
@@ -273,6 +282,11 @@ test('Fall 5: Kontingent erschoepft: die Seite liest es vorher (gesperrt); Seerr
   await assert.rejects(() => b.seerrRequest({ mediaType: 'movie', mediaId: 603 }), (e) => e.status === 403);
   SEERR.quota.movie = { limit: 2, days: 7, used: 1 };
   assert.equal((await b.seerrQuota()).movie.remaining, 1, 'noch eine frei');
+  // Serien nach Staffeln: eine frei, zwei verlangt
+  SEERR.quota.tv = { limit: 3, days: 7, used: 2 };
+  assert.equal(Requests.seasonsLeft((await b.seerrQuota()).tv), 1);
+  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [2, 3] }), (e) => e.code === 'SEERR_QUOTA' && e.status === 403);
+  assert.equal(SEERR.requests.length, 0);
 });
 
 test('Fall 6: doppelte Anfrage: danach ist der Titel angefragt (kein Knopf mehr), eine zweite lehnt Seerr mit 409 ab', async () => {
@@ -285,7 +299,7 @@ test('Fall 6: doppelte Anfrage: danach ist der Titel angefragt (kein Knopf mehr)
   await assert.rejects(() => b.seerrRequest({ mediaType: 'movie', mediaId: 603 }), (e) => e.status === 409);
 });
 
-test('Fall 7: Staffelanfrage: nur offene Staffeln waehlbar; danach als angefragt markiert; dieselbe Staffel noch einmal lehnt Seerr ab', async () => {
+test('Fall 7: Staffelanfrage: nur offene Staffeln waehlbar; danach als angefragt markiert; dieselbe Staffel noch einmal legt nichts an', async () => {
   const b = await signedIn();
   let d = await b.seerrDetails({ mediaType: 'tv', mediaId: 2001 });
   assert.deepEqual(d.seasonList.map((s) => [s.number, s.status]), [[1, 5], [2, 0], [3, 0]]);
@@ -295,7 +309,8 @@ test('Fall 7: Staffelanfrage: nur offene Staffeln waehlbar; danach als angefragt
   d = await b.seerrDetails({ mediaType: 'tv', mediaId: 2001 });
   assert.deepEqual(d.seasonList.map((s) => [s.number, s.status]), [[1, 5], [2, 2], [3, 0]], 'Staffel 2 steht jetzt als angefragt da');
   assert.deepEqual(Requests.openSeasons(d.seasonList).map((s) => s.number), [3]);
-  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [2] }), (e) => e.status === 409);
+  await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [2] }), (e) => e.code === 'SEERR_NO_SEASONS'); // Seerr antwortet mit 202 und einem Satz
+  assert.equal(SEERR.requests.length, 1);
   await assert.rejects(() => b.seerrRequest({ mediaType: 'tv', mediaId: 2001, seasons: [] }), /Keine Staffel gewählt/);
 });
 

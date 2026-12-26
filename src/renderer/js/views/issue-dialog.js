@@ -2,12 +2,13 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { state } from '../state.js';
+import { sayExpired, seerrExpired } from '../seerr-status.js';
 import { pageError } from '../trouble.js';
-import { openModal, toast, titleOf } from '../ui.js';
+import { openModal, toast, toastError, titleOf } from '../ui.js';
 
 // Arten eines Problems (Zahlen wie bei Seerr: IssueType) mit Symbol und Textschluessel
 const TYPES = [
-  { id: 1, key: 'video', icon: 'monitor' },
+  { id: 1, key: 'video', icon: 'tv' },
   { id: 2, key: 'audio', icon: 'audio' },
   { id: 3, key: 'subtitles', icon: 'subtitles' },
   { id: 4, key: 'other', icon: 'info' }
@@ -54,14 +55,15 @@ function describe(item, target) {
 /**
  * Fenster "Problem melden": Art des Problems waehlen (Video, Ton, Untertitel, Sonstiges), optional einen Kommentar schreiben, an Seerr senden.
  * Gesendet: das Fenster schliesst, "Gemeldet. Danke!" mit Haken als Hinweis (Apple 119.10). Fehler (kein Recht, Titel Seerr unbekannt, Seerr nicht
- * erreichbar) stehen oben im Fenster (Apple 119.10), es bleibt offen und der Text geht nicht verloren.
+ * erreichbar) stehen oben im Fenster (Apple 119.10), es bleibt offen und der Text geht nicht verloren. Ist die Anmeldung bei Seerr abgelaufen, steht der Weg
+ * dorthin daneben; von selbst fuehrt nichts hin.
  */
 export async function openIssueDialog(item) {
   let target;
   try {
     target = await issueTarget(item);
   } catch (e) {
-    return toast(pageError(e, 'Problem melden'), { type: 'error' });
+    return toastError(e, pageError(e, 'Problem melden'));
   }
   if (!target.tmdbId) return toast(t('issue.noTmdb'), { type: 'error' });
 
@@ -117,12 +119,15 @@ export async function openIssueDialog(item) {
             close();
             toast(t('issue.sent'));
           } catch (e) {
-            const message = e.code === 'SEERR_AUTH' ? t('seerr.authExpired') : pageError(e, 'Problem melden');
+            const expired = await seerrExpired(e);
+            const message = expired ? t('seerr.signedOut') : pageError(e, 'Problem melden');
             // Hat man das Fenster inzwischen geschlossen, wuerde der Fehler im unsichtbaren Fenster stehen: dann als Hinweis zeigen
-            if (gone) return toast(message, { type: 'error' });
-            err.textContent = message;
+            if (gone) return expired ? sayExpired() : toast(message, { type: 'error' });
+            const way = expired && h('a', { class: 'link-btn', href: '#/settings/seerr' }, t('req.signInAgain')); // das Fenster schliesst mit der Seite
+            err.replaceChildren(...(way ? [h('span', null, message), way] : [message]));
             err.hidden = false;
             send.disabled = false;
+            if (way) way.focus();
           }
         }
       }

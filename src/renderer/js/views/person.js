@@ -2,9 +2,10 @@ import { arrange, h } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { state } from '../state.js';
 import { api, imgUrl, tmdbImage } from '../api.js';
-import { initialsOf, lazyImage, moreButton, pageStatus, row, skeletonRow, succeedRow } from '../ui.js';
+import { askCards, initialsOf, lazyImage, moreButton, pageStatus, row, showsCards, skeletonRow, succeedRow } from '../ui.js';
 import { playItem } from '../actions.js';
-import { runSeerrCheck, seerrState } from '../connection.js';
+import { seerrState } from '../connection.js';
+import { seerrExpired, seerrStatus } from '../seerr-status.js';
 import { requestCard, showStatuses } from './request-card.js';
 import { roleText, takeKnownPerson } from './cast-row.js';
 import { pageError } from '../trouble.js';
@@ -84,7 +85,7 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
 
   // ---------- Reihen ----------
   /** Je Reihe ihr Element und was sie zeigt: aendert sich daran nichts, bleibt sie stehen (sonst ruckelte beim Nachladen der Filmografie die ganze Seite). */
-  let rowEls = new Map(); // Reihe -> { sig, el, done }
+  let rowEls = new Map(); // Reihe -> { sig, el, done }; sig: die Titel einer Reihe von Seerr
   let statusEl = null;
   let statusSig = '';
   const skeleton = skeletonRow('poster', 8);
@@ -96,8 +97,8 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     const library = r.kind === 'library';
     const id = `${r.kind}:${r.key}`;
     const have = rowEls.get(id);
-    const sig = library ? JSON.stringify(r.items) : r.credits.map((c) => `${c.mediaType}-${c.id}`).join(); // der Stand eines Titels bei Seerr aendert nur seine Karte
-    if (have?.sig === sig) return [id, have];
+    const sig = library ? '' : r.credits.map((c) => `${c.mediaType}-${c.id}`).join(); // der Stand eines Titels bei Seerr aendert nur seine Karte
+    if (have && (library ? showsCards(have.el, r.items) : have.sig === sig)) return [id, have];
     const title = t(`person.row.${r.key}`);
     const el = library
       ? row(title, r.items, { variant: r.thumbs ? 'landscape' : 'poster', onPlay: (it) => playItem({ itemId: it.Id, resume: true }) })
@@ -113,10 +114,14 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
     // Nichts da, oder die Titel der Mediathek fehlen (dann steht der Grund ueber dem, was Seerr kennt)
     if (loadError || !list.length) {
       const inline = !!name() || list.length > 0; // steht sonst nichts da (unbekannte Person), gilt der Fehler der ganzen Seite: in ihrer Mitte
-      const sig = loadError ? `error:${inline}:${loadError}` : `${filmography ? 'all' : 'lib'}:${name()}`;
+      // Ohne Seerr oder mit abgelaufener Anmeldung hilft kein neuer Versuch: der Hinweis fuehrt in die Einstellungen, danach laedt die Seite selbst
+      const off = loadError && route.seerr && ['none', 'unauthorized'].includes(seerrState()) ? seerrState() : '';
+      const sig = loadError ? `error:${inline}:${off}:${loadError}` : `${filmography ? 'all' : 'lib'}:${name()}`;
       if (sig !== statusSig || !statusEl) {
         statusSig = sig;
-        statusEl = loadError
+        statusEl = off
+          ? seerrStatus('Person', { inline })
+          : loadError
           ? pageStatus({ kind: 'failed', title: t('person.failed'), text: loadError, retry: load, inline })
           : h('p', { class: 'person-empty' }, t(filmography ? 'person.emptyAll' : 'person.emptyLibrary', { name: name() }));
       }
@@ -147,7 +152,8 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   // ---------- Laden ----------
   /** Person der Mediathek: Angaben und Titel von Jellyfin; dazu, mit Seerr und einer TMDB-Nummer der Person, die uebrige Filmografie und was der Mediathek fehlt. */
   async function loadFromLibrary(stale) {
-    const [p, list] = await Promise.all([api.getPerson(route.library).catch((error) => ({ error })), api.getPersonItems(route.library).catch((error) => ({ error }))]);
+    const titles = askCards(() => api.getPersonItems(route.library)).catch((error) => ({ error }));
+    const [p, list] = await Promise.all([api.getPerson(route.library).catch((error) => ({ error })), titles]);
     if (stale()) return;
     const person = p?.error ? null : p;
     if (person) profile = Person.fillGaps(Person.fromLibrary(person, libraryImage(person)), profile);
@@ -192,23 +198,23 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
   /** Person eines Seerr-Titels: Angaben und Filmografie von Seerr; dazu, wenn die Mediathek dieselbe Person kennt (TMDB-Nummer), ihre Titel dort. */
   async function loadFromSeerr(stale) {
     if (!state.seerr) {
-      loadError = t('person.noSeerr');
+      loadError = t('req.noSeerrTitle');
       loaded = true;
       return paint();
     }
     const [sp, credits] = await Promise.all([window.jc.seerrPerson(route.seerr).catch((error) => ({ error })), window.jc.seerrFilmography(route.seerr).catch(() => null)]);
+    if (stale() || sp?.error?.code === 'SEERR_STALE') return; // Profil gewechselt: die Seite baut ohnehin neu
+    if (sp?.error) await seerrExpired(sp.error); // ist die Anmeldung abgelaufen, weiss es die Seite dann (paintRows)
     if (stale()) return;
-    if (sp?.error?.code === 'SEERR_STALE') return; // Profil gewechselt: die Seite baut ohnehin neu
     if (!sp?.error) profile = Person.fromSeerr(sp, tmdbImage('w500', sp.profilePath));
     if (credits) filmography = credits;
     // Bei einem kurzen Netzfehler bleibt stehen, was schon da ist
     loadError = sp?.error && !profile ? (sp.error.code === 'SEERR_AUTH' ? t('seerr.authExpired') : sp.error.status === 404 ? t('person.notFound') : pageError(sp.error, 'Person')) : null;
-    if (sp?.error?.code === 'SEERR_AUTH') runSeerrCheck({ quiet: true });
     loaded = true;
     paint();
     const lp = await api.personByTmdb(route.seerr, name()).catch(() => null);
     if (stale() || !lp?.Id) return;
-    const list = await api.getPersonItems(lp.Id).catch(() => null);
+    const list = await askCards(() => api.getPersonItems(lp.Id)).catch(() => null);
     if (stale() || !list) return;
     items = list;
     paint();
@@ -233,7 +239,8 @@ export function personView({ id = null, tmdb: tmdbParam = null }) {
 
   // Seerr erst jetzt bestaetigt (Pruefung beim Start, erneute Anmeldung): was dazu fehlte, nachholen
   const onConnection = () => {
-    if (destroyed || !loaded || seerrState() !== 'connected') return;
+    if (destroyed || !loaded) return;
+    if (seerrState() !== 'connected') return void (route.seerr && loadError && paintRows()); // der Hinweis haengt am Stand
     if (route.seerr && loadError) load();
     else if (route.library && !filmography && personTmdb) {
       const gen = generation;

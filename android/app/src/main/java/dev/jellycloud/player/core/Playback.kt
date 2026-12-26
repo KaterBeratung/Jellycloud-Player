@@ -6,6 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -211,7 +212,7 @@ object PlaybackRules {
     }
 
     fun subtitleMime(url: String): String = when {
-        Regex("\\.vtt(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url) -> "text/vtt"
+        Regex("\\.(web)?vtt(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url) -> "text/vtt"
         Regex("\\.(ass|ssa)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url) -> "text/x-ssa"
         else -> "application/x-subrip"
     }
@@ -528,25 +529,27 @@ object PlaybackRules {
 
     private fun audioRows(streams: List<MediaStream>) = trackRows(streams.filter { it.isAudio }, UiLanguage.text("Ton", "Audio"))
     private fun subtitleRows(streams: List<MediaStream>) = trackRows(streams.filter { it.isSubtitle }, UiLanguage.text("Untertitel", "Subtitles"))
-
-    /** Spuren zur Auswahl bei HLS: Media3 kennt dort nur die Spur im Strom, die Liste kommt vom Server (Wechsel = neu planen). */
-    fun tracksJson(streams: List<MediaStream>): String = buildJsonObject {
+    private fun rows(streams: List<MediaStream>) = buildJsonObject {
         put("audio", audioRows(streams))
         put("subtitles", subtitleRows(streams))
-    }.toString()
+    }
+
+    /** Spuren zur Auswahl bei HLS: Media3 kennt dort nur die Spur im Strom, die Liste kommt vom Server (Wechsel = neu planen). */
+    fun tracksJson(streams: List<MediaStream>): String = rows(streams).toString()
 
     /**
      * Direct Play: die Nummern der Ton- und der Untertitelspuren in der Datei, je in ihrer Reihenfolge (ohne die Untertitel aus Dateien daneben). Der
      * Player ordnet damit die Spuren, die Media3 in der Datei findet, denen des Servers zu (FileTracks im Player-Modul; unter Windows mpvTrackId in
      * src/main/profile.js): fuer die genaue Spur des Plans und fuer eine Wahl in seinem Menue, die ein neuer Plan behalten soll. Dazu die Namen aller
-     * Spuren fuer dieses Menue.
+     * Spuren fuer dieses Menue. Blendet eine Bibliothek eingebettete Untertitel aus, nennt der Server sie nicht, zaehlt sie aber mit: null haelt ihre Stelle.
      */
     fun fileTracksJson(streams: List<MediaStream>): String {
-        fun numbers(kind: (MediaStream) -> Boolean) = JsonArray(streams.filter { kind(it) && it.isExternal != true }.map { it.index }.sorted().map(::JsonPrimitive))
+        val inFile = streams.filter { it.isExternal != true }.sortedBy { it.index }
+        val hidden = if (inFile.isEmpty()) emptyList() else (inFile.first().index..inFile.last().index) - streams.map { it.index }.toSet()
         return buildJsonObject {
-            put("audio", numbers { it.isAudio })
-            put("subtitles", numbers { it.isSubtitle })
-            put("names", JsonArray(audioRows(streams) + subtitleRows(streams)))
+            put("audio", JsonArray(inFile.filter { it.isAudio }.map { JsonPrimitive(it.index) }))
+            put("subtitles", JsonArray((inFile.filter { it.isSubtitle }.map { it.index } + hidden).sorted().map { if (it in hidden) JsonNull else JsonPrimitive(it) }))
+            put("names", rows(streams))
         }.toString()
     }
 
@@ -654,29 +657,25 @@ object PlaybackRules {
      * Abschnitt "Qualitaet" im Menue "Qualitaet & Bildformat" des Players (Apple-App 122.1; unter Windows buildQualityPopup in src/player/player.js):
      * "Automatisch" (ueber das Internet mit der Grenze des Servers: "bis 11 Mbit/s") und darunter die Stufen bis zu ihr (`Bitrate.qualityChoices`).
      * `current` ist die geltende Wahl (`qualityMbps`: die im Player, sonst die Einstellung; ueber der Grenze gilt sie als "Automatisch"). Die Zeile
-     * der Einstellung (`settingMbps`) bleibt, auch wenn im Player etwas anderes gewaehlt ist. null, wenn der Server nicht umwandeln darf: dann gibt
-     * es nichts zu waehlen.
+     * der Einstellung (`settingMbps`) bleibt, auch wenn im Player etwas anderes gewaehlt ist.
      */
-    fun qualityJson(qualityMbps: Int, settingMbps: Int, serverLimit: Long?, allowTranscode: Boolean): String? {
-        if (!allowTranscode) return null
-        return buildJsonObject {
-            put("current", Bitrate.effectiveQuality(qualityMbps, serverLimit))
-            putJsonArray("choices") {
-                Bitrate.qualityChoices(maxOf(0, settingMbps), serverLimit).forEach { c ->
-                    addJsonObject {
-                        put("mbps", c.mbps)
-                        put("label", qualityName(c.name, c.mbps))
-                        put("detail", when (c.name) {
-                            // eine Grenze unter 50 kbit/s rundet sich auf 0: dann wie unter Windows ohne Angabe
-                            "auto" -> c.detailMbps?.takeIf { it > 0 }?.let { UiLanguage.text("bis ${rate(it)}", "up to ${rate(it)}") }.orEmpty()
-                            "setting" -> UiLanguage.text("Einstellung", "Setting")
-                            else -> rate(c.detailMbps ?: c.mbps.toDouble())
-                        })
-                    }
+    fun qualityJson(qualityMbps: Int, settingMbps: Int, serverLimit: Long?): String = buildJsonObject {
+        put("current", Bitrate.effectiveQuality(qualityMbps, serverLimit))
+        putJsonArray("choices") {
+            Bitrate.qualityChoices(maxOf(0, settingMbps), serverLimit).forEach { c ->
+                addJsonObject {
+                    put("mbps", c.mbps)
+                    put("label", qualityName(c.name, c.mbps))
+                    put("detail", when (c.name) {
+                        // eine Grenze unter 50 kbit/s rundet sich auf 0: dann wie unter Windows ohne Angabe
+                        "auto" -> c.detailMbps?.takeIf { it > 0 }?.let { UiLanguage.text("bis ${rate(it)}", "up to ${rate(it)}") }.orEmpty()
+                        "setting" -> UiLanguage.text("Einstellung", "Setting")
+                        else -> rate(c.detailMbps ?: c.mbps.toDouble())
+                    })
                 }
             }
-        }.toString()
-    }
+        }
+    }.toString()
 
     /** Zeile unter dem Titel: bei Folgen "Serie · S1 · E2". */
     fun subtitleLine(item: BaseItem): String =
@@ -693,18 +692,30 @@ object PlaybackRules {
 }
 
 object PlaybackPlanner {
-    /** Was gespielt werden soll. startMs: feste Stelle (Spurwechsel, Rueckfall); sonst nach resume die gemerkte Stelle oder der Anfang. */
+    /**
+     * Was gespielt werden soll. choice: die verlangten Spuren und Fassung, mit dem Wunsch aus dem Titel davor (`TrackWish`). versionName: ohne verlangte Fassung
+     * die mit diesem Namen, sonst die erste. playing: was in dieser Fassung schon laeuft und weiterlaufen soll (andere Qualitaet, Rueckfall); verlangt hat es
+     * damit niemand. startMs: feste Stelle (Spurwechsel, Rueckfall); sonst nach resume die gemerkte Stelle oder der Anfang.
+     */
     data class Request(
-        val itemId: String, val mediaSourceId: String? = null, val audioIndex: Int? = null, val subtitleIndex: Int? = null,
+        val itemId: String, val choice: TrackWish.Choice = TrackWish.Choice(), val versionName: String? = null, val playing: Media.StreamChoice? = null,
         val startMs: Long? = null, val resume: Boolean = true,
     )
 
     /** Das Geraet beim Planen: Decoder, Kanaele der Tonausgabe, HDR des Bildschirms. */
     data class Device(val caps: DeviceProfile.Caps? = null, val outputChannels: Int = 2, val hdr: Boolean = false)
 
+    /** Womit `TrackWish` waehlt: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe. */
+    fun how(prefs: AppPrefs, lang: String, outputChannels: Int) = TrackWish.How(prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, outputChannels))
+
     data class Plan(
         val item: BaseItem, val resolved: PlaybackRules.Resolved, val outlook: PlaybackRules.Outlook, val audio: MediaStream?, val subtitle: MediaStream?,
-        val startMs: Long, val bitrate: Bitrate.Plan, val home: Boolean, val forced: Boolean, val allowTranscode: Boolean, val limits: PlaybackRules.Limits?,
+        val startMs: Long, val bitrate: Bitrate.Plan, val home: Boolean, val forced: Boolean, val limits: PlaybackRules.Limits?,
+        /**
+         * Die gespielte Fassung, wie sie am Eintrag steht: dort nennt der Server seine eigene Vorgabe, in der Antwort auf die Anfrage die verlangten Spuren.
+         * Darf das Konto nicht umwandeln lassen, ohne die Spuren, die es nur umgewandelt gibt.
+         */
+        val source: MediaSource,
         /** Die Wahl der Qualitaet, mit der geplant wurde (Mbit/s, 0 = Automatisch): die Einstellung oder die aus dem Menue des Players. */
         val qualityMbps: Int = 0,
     ) {
@@ -730,25 +741,37 @@ object PlaybackPlanner {
         val net = netTask.await()
         val sources = item.mediaSources.orEmpty()
         if (sources.isEmpty()) throw PlaybackProblem(UiLanguage.text("Für diesen Eintrag gibt es keine Mediendatei.", "There’s no media file for this item."))
-        val chosen = sources.firstOrNull { it.id == request.mediaSourceId } ?: sources.first()
-        // Tonspur: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe
-        val pre = Media.pickStreams(chosen, prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, device.outputChannels))
-        val audioIndex = request.audioIndex ?: pre.audioIndex
-        val subtitleIndex = request.subtitleIndex ?: pre.subtitleIndex
+        val chosen = sources.firstOrNull { it.id == request.choice.mediaSourceId }
+            ?: request.versionName?.let { name -> sources.firstOrNull { it.name == name } } ?: sources.first()
+        val runs = request.playing?.let { request.choice.copy(audioIndex = it.audioIndex ?: request.choice.audioIndex, subtitleIndex = it.subtitleIndex) }
+        val how = how(prefs, lang, device.outputChannels)
+        var source = chosen
+        var tracks = TrackWish.tracks(source, runs ?: request.choice, how)
         val wish = maxOf(0, quality ?: prefs.maxBitrateMbps)
-        val allow = prefs.allowTranscode
-        val bitrate = Bitrate.planBitrate(wish.toDouble(), allow, net, chosen.bitrate?.toLong())
+        val bitrate = Bitrate.planBitrate(wish.toDouble(), net, chosen.bitrate?.toLong())
         val channels = Bitrate.outputChannelLimit(device.outputChannels)
         suspend fun ask(limits: PlaybackRules.Limits?) = client.getPlaybackInfo(
             item.id, DeviceProfile.build(bitrate.ceiling, channels, device.caps, Bitrate.UNLIMITED_FLOOR, forceTranscode, limits),
-            startTicks = 0, maxBitrate = bitrate.ceiling, mediaSourceId = chosen.id, audioIndex = audioIndex, subtitleIndex = subtitleIndex,
-            enableTranscoding = allow, forceTranscode = forceTranscode,
+            startTicks = 0, maxBitrate = bitrate.ceiling, mediaSourceId = chosen.id, audioIndex = tracks.audioIndex, subtitleIndex = tracks.subtitleIndex,
+            forceTranscode = forceTranscode,
         )
         fun answer(from: PlaybackInfoResponse) = from.mediaSources.firstOrNull { it.id == chosen.id } ?: from.mediaSources.firstOrNull()
         // Kodierte der Server das Bild wegen der Datenrate neu: nach weniger Ton fragen, notfalls in Stereo, wenn das Bild dafuer bleibt, sonst nach einer
         // Aufloesung, die dazu passt (4K60 bei 8 Mbit/s schafft kaum ein Server in Echtzeit): meist gleich mit der ersten Anfrage, sonst nach ihrer Antwort
-        val asked = if (forceTranscode) null else PlaybackRules.foreseen(chosen, bitrate.ceiling, channels, DeviceProfile.streamedAudio(device.caps), audioIndex)
+        val asked = if (forceTranscode) null else PlaybackRules.foreseen(chosen, bitrate.ceiling, channels, DeviceProfile.streamedAudio(device.caps), tracks.audioIndex)
         var info = ask(asked)
+        val refused = answer(info)?.let { it.supportsDirectPlay != true && it.supportsDirectStream != true && it.transcodingUrl.isNullOrBlank() } == true
+        if (refused && request.playing == null) {
+            // Das Konto darf nicht umwandeln lassen. Lag es nur an einer Spur, die es bloss umgewandelt gibt, laeuft der Titel mit denen, die in der Datei stecken;
+            // laeuft er schon (request.playing), bleibt es bei dem, was laeuft
+            val direct = TrackWish.playable(chosen)
+            val inFile = TrackWish.tracks(direct, request.choice, how)
+            if (inFile != tracks) {
+                source = direct
+                tracks = inFile
+                info = ask(asked)
+            }
+        }
         val first = answer(info)?.takeIf { it.supportsDirectPlay != true || forceTranscode }
         var limits = asked.takeIf { first != null }
         for (next in first?.let { PlaybackRules.followUps(asked, it, keepPicture = !forceTranscode) }.orEmpty()) {
@@ -763,8 +786,8 @@ object PlaybackPlanner {
             if (it.hls) it.copy(url = PlaybackRules.withPieceLength(it.url, it.source, item.runtimeSeconds, startMs / 1000.0)) else it
         }
         val streams = resolved.source.streams
-        val audio = streams.firstOrNull { it.isAudio && it.index == (audioIndex ?: resolved.source.defaultAudioStreamIndex) }
-        val subtitle = if (subtitleIndex >= 0) streams.firstOrNull { it.isSubtitle && it.index == subtitleIndex } else null
+        val audio = streams.firstOrNull { it.isAudio && it.index == (tracks.audioIndex ?: resolved.source.defaultAudioStreamIndex) }
+        val subtitle = if (tracks.subtitleIndex >= 0) streams.firstOrNull { it.isSubtitle && it.index == tracks.subtitleIndex } else null
         // Im Strom des Servers (HLS) stehen keine Untertitel: einer, der nicht als eigene Datei kommt, steht im Bild
         val outlook = PlaybackRules.outlook(resolved, subtitleBurnedIn = subtitle != null && resolved.external.none { it.index == subtitle.index })
         val home = net?.home ?: false
@@ -775,7 +798,7 @@ object PlaybackPlanner {
                 (limits?.let { ", ${it.label}" } ?: "") +
                 ", ${outlook.label}" + (if (forceTranscode) ", Rückfall" else ""),
         )
-        Plan(item, resolved, outlook, audio, subtitle, startMs, bitrate, home, forceTranscode, allow, limits, wish)
+        Plan(item, resolved, outlook, audio, subtitle, startMs, bitrate, home, forceTranscode, limits, source, wish)
     }
 
     /** Abschnitte des Servers (Intro, Abspann, Rueckblick, Vorschau); welche wirken, entscheiden im Player die Einstellungen. */
@@ -784,14 +807,14 @@ object PlaybackPlanner {
 
     /**
      * Die naechste Folge der Serie: die nach dieser in der Liste des Servers, auch ueber die Staffelgrenze (nur diese beiden geholt); null, wenn keine mehr
-     * kommt. Fehlende Folgen zaehlen nicht: sie haben keine Datei, der Countdown fuehrte ins Leere.
+     * kommt. Fehlende Folgen zaehlen nicht: sie haben keine Datei, der Countdown fuehrte ins Leere. Die Liste beginnt mit der laufenden, auch wenn sie dort
+     * anders heisst: laeuft eine Nebenfassung (ab Jellyfin 12 mit eigener Kennung), steht da ihre Folge.
      */
     suspend fun nextEpisode(client: JellyfinClient, item: BaseItem): BaseItem? {
         if (!item.isEpisode) return null
         val series = item.seriesId ?: return null
-        val list = client.getEpisodes(series, null, limit = 2, from = item.id, present = true)
-        val i = list.indexOfFirst { it.id == item.id }
-        return if (i >= 0) list.getOrNull(i + 1) else null
+        val list = client.getEpisodes(series, null, limit = 2, from = item.id)
+        return list.getOrNull(maxOf(0, list.indexOfFirst { it.id == item.id }) + 1)
     }
 
     /** Pausen von `untilAnswered` (ms); die letzte gilt fuer jeden weiteren Versuch. */

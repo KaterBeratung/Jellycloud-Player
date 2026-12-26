@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -23,9 +23,12 @@ import dev.jellycloud.player.core.PersonRules
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.SeerrState
+import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.RowTitle
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.ui.shell.Navigator
 import dev.jellycloud.player.ui.shell.Page
 import kotlinx.coroutines.CancellationException
@@ -42,15 +45,19 @@ fun SeerrPosterCard(result: SeerrResult, modifier: Modifier = Modifier, width: D
     PosterCard(result.title, detail ?: result.year?.toString(), image, modifier, width, tags, busy = busy, onLongClick = onLongClick, onClick = onClick)
 }
 
-/** Eine waagerechte Reihe von Seerr-Titeln mit Ueberschrift. */
+/** Eine waagerechte Reihe von Seerr-Titeln mit Ueberschrift. `cards` (Fernseher): ihr Fokusgedaechtnis, wo derselbe Titel in mehreren Reihen stehen kann. */
 @Composable
-fun SeerrRow(title: String, results: List<SeerrResult>, modifier: Modifier = Modifier, detail: (SeerrResult) -> String? = { null }, onOpen: (SeerrResult) -> Unit) {
+fun SeerrRow(
+    title: String, results: List<SeerrResult>, modifier: Modifier = Modifier, detail: (SeerrResult) -> String? = { null }, cards: CardFocusList? = null,
+    onOpen: (SeerrResult) -> Unit,
+) {
     val layout = LocalLayout.current
     Column(modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, Modifier.padding(horizontal = layout.pad))
         dev.jellycloud.player.design.TvRowScroll {
-            LazyRow(contentPadding = PaddingValues(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-                items(results, key = { it.key }) { r -> SeerrPosterCard(r, detail = detail(r)) { onOpen(r) } }
+            LazyRow(Modifier.cardFocusList(cards, results.map { it.key }), contentPadding = PaddingValues(horizontal = layout.pad),
+                horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+                itemsIndexed(results, key = { _, r -> r.key }) { i, r -> SeerrPosterCard(r, Modifier.cardFocusSlot(cards, r.key, i), detail = detail(r)) { onOpen(r) } }
             }
         }
     }

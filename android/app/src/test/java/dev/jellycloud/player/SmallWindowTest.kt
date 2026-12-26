@@ -71,7 +71,11 @@ class SmallWindowTest {
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
         debug("/__debug/reset?seerr=1&all=1")
     }
-    @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/reset?seerr=1&all=1") }
+    @After fun aufraeumen() {
+        if (mock.isEmpty()) return
+        debug("/__debug/reset?seerr=1&all=1")
+        debug("/__debug/session?clear=1")
+    }
 
     private fun model() = ViewModelProvider(screen.activity)[AppModel::class.java]
     private val main get() = shadowOf(Looper.getMainLooper())
@@ -103,12 +107,12 @@ class SmallWindowTest {
 
     /**
      * Die Leisten des Systems wie auf einem Geraet (ohne sie haelt die Testumgebung keinen Platz frei). `bottom`: 24 dp mit Gesten, 48 mit den drei Tasten;
-     * `bar`: so weit ueber dem Rand beginnt dann die Reiterleiste.
+     * `bar`: so weit ueber dem Rand beginnt dann die Reiterleiste; `top`: die Statusleiste, 0 in der unteren Haelfte eines geteilten Bildschirms.
      */
-    private fun systemBars(bottom: Int, bar: Int) {
+    private fun systemBars(bottom: Int, bar: Int, top: Int = 24) {
         val dp = screen.density.density
         val bars = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (24 * dp).toInt(), 0, 0))
+            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (top * dp).toInt(), 0, 0))
             .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (bottom * dp).toInt())).build()
         screen.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(screen.activity.window.decorView, bars) }
         settle()
@@ -155,12 +159,24 @@ class SmallWindowTest {
     @Test @Config(qualifiers = "de-rDE-w360dp-h800dp-port-night-xhdpi")
     fun ersteReiheUeberDerLeiste() {
         signIn()
-        for ((image, bottom, bar) in listOf(Triple("gesten-startseite", 24, 88), Triple("tasten-startseite", 48, 120))) {
-            systemBars(bottom, bar)
-            shot(image)
-            val title = bounds(hasText("Weiterschauen") and isHeading())
-            assertTrue("$image: Ueberschrift $title ueber der Reiterleiste (ab ${barTop()})", title.height > 0f && title.bottom <= barTop())
-        }
+        systemBars(24, 88)
+        firstRowAboveBar("gesten-startseite")
+        systemBars(48, 120)
+        firstRowAboveBar("tasten-startseite")
+    }
+
+    /** Die untere Haelfte hat keine Statusleiste; bis 1.2.128 lag die Ueberschrift dort halb hinter der Reiterleiste. */
+    @Test @Config(qualifiers = "de-rDE-w360dp-h390dp-port-night-xhdpi")
+    fun ersteReiheImGeteiltenBildschirm() {
+        signIn()
+        systemBars(24, 88, top = 0)
+        firstRowAboveBar("geteilt-startseite")
+    }
+
+    private fun firstRowAboveBar(image: String) {
+        shot(image)
+        val title = bounds(hasText("Weiterschauen") and isHeading())
+        assertTrue("$image: Ueberschrift $title ueber der Reiterleiste (ab ${barTop()})", title.height > 0f && title.bottom <= barTop())
     }
 
     private fun standsBetweenButtons(title: Rect) {
@@ -234,6 +250,20 @@ class SmallWindowTest {
         settle()
         assertEquals("erste Karte", firstCard, bounds(card).top, 1f)
         swipeUp()
+
+        // Steht "Läuft auf …" ueber der Leiste, endet er darueber (1.2.129: ihr Platz kommt aus `standingCapsuleSpace`)
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&at=600")
+        val capsule = hasContentDescription("Läuft auf Wohnzimmer Apple TV", substring = true) and hasClickAction()
+        until("Kapsel") { nodes(capsule).isNotEmpty() }
+        settle()
+        val hint = bounds(hasTestTag("availableHint"))
+        repeat(3) {
+            screen.onRoot().performTouchInput { swipe(Offset(centerX, hint.bottom - 20f), Offset(centerX, hint.top + 20f), 300) }
+            settle()
+        }
+        shot("quer-stapel-kapsel")
+        val above = bounds(closeAll)
+        assertTrue("Alle schließen $above ueber der Kapsel (ab ${bounds(capsule).top})", above.height > 0f && above.bottom <= bounds(capsule).top)
         screen.onNode(closeAll).performClick()
         settle()
         assertTrue("Hinweis zu", nodes(hasTestTag("availableHint")).isEmpty())

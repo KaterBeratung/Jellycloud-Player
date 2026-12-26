@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Knopf "Pause" in der Mitte des Players (PlayerControls.java). Form: Material Icon "pause" (Apache-2.0) -->
+<!-- Knopf "Pause" in der Mitte des Players (PlayerControls.java). Phosphor Icons 2.1.1 (MIT): "pause" aus phosphor.json, mit Rand -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M6,19h4V5H6v14zM14,5v14h4V5h-4z" />
+    android:viewportWidth="344"
+    android:viewportHeight="344">
+    <group android:translateX="44" android:translateY="44">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M216,48V208a16,16,0,0,1-16,16H160a16,16,0,0,1-16-16V48a16,16,0,0,1,16-16h40A16,16,0,0,1,216,48ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Z" />
+    </group>
 </vector>

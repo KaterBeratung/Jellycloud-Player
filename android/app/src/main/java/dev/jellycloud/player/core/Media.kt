@@ -119,17 +119,27 @@ object Media {
         return stream?.language.orEmpty().lowercase() in wanted
     }
 
-    private val EXTRA_AUDIO = Regex("comment|kommentar|descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually|karaoke|isolated",
-        RegexOption.IGNORE_CASE)
+    /** Arten von Zusatzspuren: Kommentar, Audiodeskription, ohne Gesang. */
+    private val EXTRA_KINDS = listOf(
+        "comment|kommentar",
+        "descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually",
+        "karaoke|isolated",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
     private val HEARING = Regex("sdh|\\bcc\\b|closed.?caption|hearing|schwerh|hörgesch|hoergesch|hoerges", RegexOption.IGNORE_CASE)
 
     private fun names(s: MediaStream) = s.title.orEmpty() + " " + s.displayTitle.orEmpty()
 
-    /** Zusatzspur (Kommentar, Audiodeskription, Karaoke ...): sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
-    private fun isExtra(a: MediaStream) = EXTRA_AUDIO.containsMatchIn(names(a))
+    /** Welche dieser Arten eine Spur ist (je Art wahr oder falsch). */
+    fun extraKinds(s: MediaStream): List<Boolean> = names(s).let { names -> EXTRA_KINDS.map { it.containsMatchIn(names) } }
 
-    /** Untertitel fuer Hoergeschaedigte (mit Geraeuschen), wie subtitleKind "sdh" in media.js. */
-    private fun forHearingImpaired(s: MediaStream) = s.isHearingImpaired == true || HEARING.containsMatchIn(names(s))
+    /** Zusatzspur: sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
+    private fun isExtra(a: MediaStream) = extraKinds(a).any { it }
+
+    /** Eine Spur fuer Hoergeschaedigte (Untertitel mit Geraeuschen), wie in media.js. */
+    fun forHearingImpaired(s: MediaStream): Boolean = s.isHearingImpaired == true || HEARING.containsMatchIn(names(s))
+
+    /** Gibt es die Spur nur in einem Strom, den der Server umwandelt? Ton und Bilduntertitel aus einer Datei neben dem Film; Text liefert er als eigene Datei. */
+    fun onlyConverted(s: MediaStream): Boolean = s.isExternal == true && (s.isAudio || s.isTextSubtitleStream == false)
 
     fun stereoAlternative(audios: List<MediaStream>, chosen: MediaStream?): MediaStream? {
         val lang = chosen?.language
@@ -142,29 +152,38 @@ object Media {
     /** Wirkt die Untertitelsprache in diesem Modus? Nur bei "forced", "always", "smart". */
     fun subtitleModeNeedsLanguage(mode: String?): Boolean = mode == "forced" || mode == "always" || mode == "smart"
 
-    data class StreamPrefs(val audioLanguage: String? = null, val subtitleMode: String? = null, val subtitleLanguage: String? = null)
+    data class StreamPrefs(val audioLanguage: String? = null, val subtitleMode: String? = null, val subtitleLanguage: String? = null) {
+        /** Ueberlassen die Einstellungen die Wahl des Tons dem Server ("Vorgabe des Servers")? */
+        val audioByServer: Boolean get() = audioLanguage.isNullOrEmpty() || audioLanguage == "server"
+        /** Dasselbe fuer die Untertitel. */
+        val subtitleByServer: Boolean get() = subtitleMode != "off" && !subtitleModeNeedsLanguage(subtitleMode)
+    }
     data class StreamChoice(val audioIndex: Int?, val subtitleIndex: Int)
 
     /**
      * Ton- und Untertitelspur nach den Einstellungen (sonst die Vorgabe des Servers); `outChannels` 2 = Stereo-Ausgabe. Zusatzspuren und Untertitel fuer
      * Hoergeschaedigte kommen nur dran, wenn die Sprache nichts anderes hat.
+     * Fuer TrackWish: `playing` = diese Tonspur spielt, gesucht sind nur die Untertitel dazu; `ownDefaults` = statt der Vorgabe des Servers die der Datei: ihr
+     * Ton, erzwungene Untertitel in dessen Sprache, sonst keine.
      */
-    fun pickStreams(source: MediaSource?, prefs: StreamPrefs, uiLang: String?, outChannels: Int?): StreamChoice {
+    fun pickStreams(source: MediaSource?, prefs: StreamPrefs, uiLang: String?, outChannels: Int?, playing: Int? = null, ownDefaults: Boolean = false): StreamChoice {
         val audios = source?.audios.orEmpty()
         val subs = source?.subtitles.orEmpty()
-        var audio: Int? = source?.defaultAudioStreamIndex ?: audios.firstOrNull()?.index
+        val preset = if (ownDefaults) audios.firstOrNull { it.isDefault == true }?.index else source?.defaultAudioStreamIndex
+        var audio: Int? = playing ?: preset ?: audios.firstOrNull()?.index
         var chosen = audios.firstOrNull { it.index == audio }
         val wantAudio = prefs.audioLanguage
-        if (!wantAudio.isNullOrEmpty() && wantAudio != "server") {
+        if (playing == null && wantAudio != null && !prefs.audioByServer) {
             val cand = audios.filter { langMatches(it, wantAudio) }
                 .sortedWith(compareBy<MediaStream> { isExtra(it) }.thenByDescending { it.isDefault == true }.thenByDescending { it.channels ?: 0 })
             if (cand.isNotEmpty()) { audio = cand[0].index; chosen = cand[0] }
         }
-        if (outChannels == 2 && chosen != null && (chosen.channels ?: 0) > 2) {
+        if (playing == null && outChannels == 2 && chosen != null && (chosen.channels ?: 0) > 2) {
             chosen = stereoAlternative(audios, chosen)
             audio = chosen?.index
         }
-        var sub = source?.defaultSubtitleStreamIndex ?: -1
+        val spoken = langCode(chosen?.language)
+        var sub = (if (ownDefaults) subs.firstOrNull { it.isForced == true && spoken != "und" && langCode(it.language) == spoken }?.index else source?.defaultSubtitleStreamIndex) ?: -1
         val mode = prefs.subtitleMode ?: "server"
         if (mode == "off") sub = -1
         else if (subtitleModeNeedsLanguage(mode)) {

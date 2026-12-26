@@ -43,9 +43,8 @@ val LocalAppModel = staticCompositionLocalOf<AppModel> { error("AppModel fehlt")
  */
 data class PlayRequest(
     val item: dev.jellycloud.player.core.BaseItem,
-    val mediaSourceId: String? = null,
-    val audioIndex: Int? = null,
-    val subtitleIndex: Int? = null,
+    /** Nur, was jemand verlangt hat: es gilt auch fuer das, was danach kommt (`TrackWish`). */
+    val choice: dev.jellycloud.player.core.TrackWish.Choice = dev.jellycloud.player.core.TrackWish.Choice(),
     val fromStart: Boolean = false,
     /** Feste Stelle ("Auf diesem Geraet fortsetzen": wo das andere Geraet anhielt); sonst die gemerkte Stelle oder der Anfang. */
     val startTicks: Long? = null,
@@ -55,9 +54,6 @@ data class PlayRequest(
      */
     val partsOf: String? = null,
 )
-
-/** Startet die Wiedergabe. */
-val LocalPlayItem = staticCompositionLocalOf<(PlayRequest) -> Unit> { {} }
 
 /** Die Startanimation steht noch ueber der Oberflaeche: ein Hinweis unten ("Verbunden über …") wartet, bis sie geht (Apple 115.9). */
 val LocalStartAnimation = compositionLocalOf { false }

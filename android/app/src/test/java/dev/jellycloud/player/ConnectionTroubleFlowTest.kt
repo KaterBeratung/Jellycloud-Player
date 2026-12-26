@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
@@ -13,9 +14,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.ConnectionTrouble
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.ShellModel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -236,6 +241,75 @@ class ConnectionTroubleFlowTest {
         screen.waitForText("Untertitel")
         screen.onNode(hasText("Favorit", substring = true) and hasClickAction()).performClick()
         waitForToast("Der Favorit wurde nicht gespeichert. Der Server antwortet mit HTTP 500.")
+
+        // 401, und die Anmeldung gilt trotzdem: der Nutzer bleibt, wo er ist, und erfaehrt es (bis 1.2.128 stand er vor der Anmeldung)
+        debug("fault?played=401&count=1")
+        screen.onNode(watched).performClick()
+        waitForToast("„Gesehen“ wurde nicht gespeichert. Dein Jellyfin-Konto hat dafür keine Berechtigung.")
+        waitFor { screen.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(AppModel.Phase.SIGNED_IN, model().phase.value)
+    }
+
+    /** Die Seite nennt die fehlende Berechtigung, die Anmeldung bleibt. */
+    private fun refused() {
+        waitFor { has("Dein Jellyfin-Konto hat dafür keine Berechtigung.") }
+        assertEquals(AppModel.Phase.SIGNED_IN, model().phase.value)
+        assertFalse(has("Nicht angemeldet"))
+    }
+
+    /** Ein 401, obwohl die Anmeldung gilt: das Raster der Mediathek und die Suche. */
+    @Test fun abgelehntInMediathekUndSuche() {
+        signIn()
+        screen.waitForText("Weiterschauen")
+        debug("fault?lists=401")
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        refused()
+        debug("fault?clear=1")
+        retryButton().performClick()
+        screen.waitForText(" Titel")
+
+        screen.onNode(hasContentDescription("Suche") and hasClickAction()).performClick()
+        debug("fault?lists=401")
+        screen.onNode(hasSetTextAction()).performTextInput("glass")
+        refused()
+        debug("fault?clear=1")
+        retryButton().performClick()
+        waitFor { has("The Glass Garden") }
+    }
+
+    /**
+     * Eine einzelne Anfrage lehnt der Server mit 401 ab, die Anmeldung aber nimmt er an (`/Users/Me`): die Seite sagt es und bietet einen neuen Versuch.
+     * Bis 1.2.128 galt jedes 401 als abgelaufene Sitzung, und der Nutzer stand ohne Grund vor der Anmeldung.
+     */
+    @Test fun abgelehntObwohlDieAnmeldungGilt() {
+        debug("fault?lists=401")
+        signIn()
+        refused()
+        capture("verbindung-keine-berechtigung.png")
+        debug("fault?clear=1")
+        retryButton().performClick()
+        screen.waitForText("Weiterschauen")
+
+        // Die Folgen einer Serie: der Hinweis steht an ihrer Stelle, statt dass der Kreisel ohne Ende dreht
+        screen.onNode(hasContentDescription("Serien")).performClick()
+        screen.waitForText(" Titel")
+        debug("fault?episodes=401")
+        screen.onNode(hasText("Starfall Station") and hasClickAction()).performClick()
+        refused()
+        debug("fault?clear=1")
+        retryButton().performClick()
+        waitFor { has("Arrival") }
+
+        // Die Titel einer Person
+        val person = runBlocking { model().client.value!!.personByTmdb(9202, "Mara Ellison")!!.id }
+        debug("fault?lists=401")
+        screen.runOnUiThread {
+            androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value).push(Page.Person(person, "Mara Ellison"))
+        }
+        refused()
+        debug("fault?clear=1")
+        retryButton().performClick()
+        waitFor { has("in deiner Bibliothek") }
     }
 
     /**

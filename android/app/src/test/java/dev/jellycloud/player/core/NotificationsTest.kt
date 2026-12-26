@@ -397,6 +397,15 @@ class NotificationsTest {
         s.center.activate(null, null)
         s.center.activate("neu|anna", "https://melden.seerr.test")
         assertEquals("auch aus der Ablage", listOf("seerr-1-available"), s.ids())
+        // Ebenso, wenn Seerr des Profils eine neue Adresse bekommt; der Bestand an einem anderen Seerr geht das nichts an
+        s.center.moveSeerr("neu|anna", "https://fremd.seerr.test", "https://neu.seerr.test")
+        s.center.moveSeerr("neu|anna", "https://melden.seerr.test", "https://neu.seerr.test")
+        assertEquals("https://neu.seerr.test", s.center.seerrUrl)
+        s.center.activate("neu|anna", "https://melden.seerr.test")
+        assertEquals("unter der alten ist nichts mehr", emptyList<String>(), s.ids())
+        s.center.activate("neu|anna", "https://neu.seerr.test")
+        assertEquals("aus der Ablage unter der neuen", listOf("seerr-1-available"), s.ids())
+        s.center.moveSeerr("neu|anna", "https://neu.seerr.test", "https://melden.seerr.test")
         s.center.activate("neu|anna", "https://anderer.seerr.test")
         s.center.setPreferences(s.center.preferences.copy(system = true))
         s.center.forget("neu|anna", "https://melden.seerr.test")
@@ -438,18 +447,12 @@ class NotificationsTest {
         assertTrue(s.io.names().none { it.endsWith("-prefs") })
     }
 
-    /** Apple 116.10 und 119.9: jede Minute, die Inhalte jede Viertelstunde, nie unter dem Player, nie im Hintergrund. */
+    /** Apple 116.10 und 119.9: jede Minute, die Inhalte jede Viertelstunde (unter dem Player erst danach: LiveRefreshFlowTest). */
     @Test fun abgleichBeiOffenerApp() {
         assertEquals(60 * 1000L, Notifications.INTERVAL_MS)
         assertEquals(15 * 60 * 1000L, Notifications.INTERVAL_MS * Notifications.CONTENT_EVERY)
-        assertFalse(Notifications.reloadsContent(1, playerOpen = false, active = true))
-        assertFalse("bis 1.2.96 lud der dritte Takt nach", Notifications.reloadsContent(3, playerOpen = false, active = true))
-        assertFalse(Notifications.reloadsContent(14, playerOpen = false, active = true))
-        assertTrue(Notifications.reloadsContent(15, playerOpen = false, active = true))
-        assertTrue(Notifications.reloadsContent(30, playerOpen = false, active = true))
-        assertFalse(Notifications.reloadsContent(15, playerOpen = true, active = true))
-        assertFalse(Notifications.reloadsContent(30, playerOpen = false, active = false))
-        assertFalse(Notifications.reloadsContent(0, playerOpen = false, active = true))
+        // Bis 1.2.96 lud der dritte Takt nach
+        assertEquals(listOf(15, 30), (0..44).filter { Notifications.contentDue(it) })
     }
 
     /** Apple 119.9: ohne ausdruecklichen Wunsch fruehestens 30 s nach dem letzten Abgleich; der Takt der offenen App (jede Minute) kommt durch. */

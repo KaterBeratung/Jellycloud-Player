@@ -108,11 +108,4 @@ object LibraryMatch {
             is Step.Title -> list.filter { titleMatches(it, step.title, step.year) && tmdbAgrees(it, tmdbId) }.singleOrNull() // mehrere gleichnamige: kein sicherer Treffer
         }
     }
-
-    /** Kurz fuer das Protokoll. */
-    fun logText(step: Step): String = when (step) {
-        is Step.JellyfinId -> "Kennung von Seerr"
-        is Step.Provider -> "${step.name.uppercase()}-Nummer"
-        is Step.Title -> "Name und Jahr"
-    }
 }

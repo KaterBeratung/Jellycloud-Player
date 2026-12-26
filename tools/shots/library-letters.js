@@ -185,6 +185,26 @@ module.exports = async (ctx) => {
   const arrived = await waitFor(`[...document.querySelectorAll('.menu:not(.closing) .menu-item')].length === ${dramaLetters.length + 1}`, 6000);
   check('...danach stehen die Buchstaben (nur die mit Drama-Titeln) im offenen Menue', arrived && JSON.stringify((await menu()).map((e) => e.l)) === JSON.stringify(['Alle', ...dramaLetters]), JSON.stringify(await menu()));
   await esc();
+  // Ein Menue, dessen Eintraege nachkommen, steht danach wie eines, das sie gleich hat (die Liste der Ausgabegeraete: lange Namen, Knopf weit rechts)
+  const filled = await ctx.run(`import('./js/ui.js').then(async (ui) => {
+    const button = document.createElement('button');
+    button.style.cssText = 'position:fixed;top:120px;right:100px;width:220px;height:36px';
+    document.body.append(button);
+    const names = ['Automatisch', 'Lautsprecher (Realtek High Definition Audio, digitaler Ausgang)'];
+    const boxOf = async (load) => {
+      const el = ui.openLoadingMenu(button, { load, entries: (list) => list.map((label) => ({ label, selected: false })), failed: '' }, { align: 'right' });
+      await new Promise((r) => setTimeout(r, 600));
+      const { left, right, height } = el.getBoundingClientRect();
+      ui.closeMenu();
+      return [left, right, height].map(Math.round);
+    };
+    const atOnce = await boxOf(() => names);
+    const later = await boxOf(() => new Promise((r) => setTimeout(() => r(names), 200)));
+    const edge = Math.round(button.getBoundingClientRect().right);
+    button.remove();
+    return { atOnce, later, edge };
+  })`);
+  check('Eintraege, die nachkommen: das Menue steht buendig an seinem Knopf und ist so breit und hoch wie mit Eintraegen von Anfang an', filled.later[1] === filled.edge && JSON.stringify(filled.later) === JSON.stringify(filled.atOnce), JSON.stringify(filled));
   state.delays.items = 0;
   await ctx.run(`document.querySelector('.library .lib-reset').click()`);
   await waitFor(`/Alle Genres/.test(document.querySelector('.library .lib-genre')?.textContent ?? '')`);

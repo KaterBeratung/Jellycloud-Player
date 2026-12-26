@@ -188,6 +188,13 @@ class PlaybackRulesTest {
         assertEquals("Untertitel im Bild", PlaybackRules.outlook(r, subtitleBurnedIn = true).reason)
     }
 
+    /** Jellyfin benennt die Datei nach dem Codec: WebVTT heisst dort webvtt. Als SRT gelesen erschien davon nichts. */
+    @Test fun artDerUntertiteldateiNachIhrerEndung() {
+        val names = listOf("Stream.vtt", "Stream.webvtt", "Stream.WebVTT?ApiKey=x", "Stream.ass", "Stream.ssa", "Stream.srt", "Stream.subrip")
+        assertEquals(listOf("text/vtt", "text/vtt", "text/vtt", "text/x-ssa", "text/x-ssa", "application/x-subrip", "application/x-subrip"),
+            names.map { PlaybackRules.subtitleMime("https://demo.invalid/Videos/f/s/Subtitles/3/0/$it") })
+    }
+
     @Test fun ohneQuelleDerGrundDesServers() {
         val e = assertThrows(PlaybackProblem::class.java) { PlaybackRules.resolve(info("""{"MediaSources":[],"ErrorCode":"NotAllowed"}"""), "https://d.invalid", "f", null, "d", false) }
         assertEquals("Für diesen Titel fehlt die Wiedergabeberechtigung.", e.message)
@@ -544,43 +551,41 @@ class PlaybackRulesTest {
 
     /** Abschnitt "Qualitaet" im Menue des Players (Apple-App 122.1): "Automatisch" nennt die Grenze des Servers, darunter nur Stufen bis zu ihr. */
     @Test fun qualitaetFuerDenPlayer() {
-        fun rows(json: String?) = JellyJson.parseToJsonElement(json!!).jsonObject["choices"]!!.jsonArray.map { it.jsonObject }
-        fun current(json: String?) = JellyJson.parseToJsonElement(json!!).jsonObject.s("current")
+        fun rows(json: String) = JellyJson.parseToJsonElement(json).jsonObject["choices"]!!.jsonArray.map { it.jsonObject }
+        fun current(json: String) = JellyJson.parseToJsonElement(json).jsonObject.s("current")
         try {
-            val open = PlaybackRules.qualityJson(0, 0, null, allowTranscode = true)
+            val open = PlaybackRules.qualityJson(0, 0, null)
             assertEquals("0", current(open))
             assertEquals(listOf("Automatisch", "4K", "1080p hoch", "1080p", "720p", "480p"), rows(open).map { it.s("label") })
             assertEquals(listOf("", "40 Mbit/s", "20 Mbit/s", "8 Mbit/s", "4 Mbit/s", "2 Mbit/s"), rows(open).map { it.s("detail") })
             assertEquals(listOf("0", "40", "20", "8", "4", "2"), rows(open).map { it.s("mbps") })
 
-            val limited = PlaybackRules.qualityJson(0, 0, 11_500_000, allowTranscode = true)
+            val limited = PlaybackRules.qualityJson(0, 0, 11_500_000)
             assertEquals(listOf("Automatisch", "1080p", "720p", "480p"), rows(limited).map { it.s("label") })
             assertEquals("bis 11,5 Mbit/s", rows(limited)[0].s("detail"))
-            assertEquals("bis 15 Mbit/s", rows(PlaybackRules.qualityJson(0, 0, 15_000_000, allowTranscode = true))[0].s("detail"))
-            assertEquals("eine Grenze, die sich auf 0 rundet, wird nicht genannt", "", rows(PlaybackRules.qualityJson(0, 0, 40_000, allowTranscode = true))[0].s("detail"))
+            assertEquals("bis 15 Mbit/s", rows(PlaybackRules.qualityJson(0, 0, 15_000_000))[0].s("detail"))
+            assertEquals("eine Grenze, die sich auf 0 rundet, wird nicht genannt", "", rows(PlaybackRules.qualityJson(0, 0, 40_000))[0].s("detail"))
 
             // Eine Einstellung ausserhalb der Stufen steht als eigene Zeile da; ueber der Grenze gilt sie als "Automatisch"
-            val setting = PlaybackRules.qualityJson(10, 10, 15_000_000, allowTranscode = true)
+            val setting = PlaybackRules.qualityJson(10, 10, 15_000_000)
             assertEquals("10", current(setting))
             assertEquals("10 Mbit/s" to "Einstellung", rows(setting)[1].let { it.s("label") to it.s("detail") })
-            val above = PlaybackRules.qualityJson(40, 40, 15_000_000, allowTranscode = true)
+            val above = PlaybackRules.qualityJson(40, 40, 15_000_000)
             assertEquals("0", current(above))
             assertEquals(listOf("0", "8", "4", "2"), rows(above).map { it.s("mbps") })
 
             // Im Player etwas anderes gewaehlt: die Zeile der Einstellung bleibt, der Weg zurueck fuehrt ueber sie
-            val picked = PlaybackRules.qualityJson(4, 10, 15_000_000, allowTranscode = true)
+            val picked = PlaybackRules.qualityJson(4, 10, 15_000_000)
             assertEquals("4", current(picked))
             assertEquals(listOf("0", "10", "8", "4", "2"), rows(picked).map { it.s("mbps") })
             assertEquals("Einstellung", rows(picked)[1].s("detail"))
-            assertEquals("eine negative Einstellung gilt als Automatisch", listOf("0", "8", "4", "2"), rows(PlaybackRules.qualityJson(0, -1, 15_000_000, allowTranscode = true)).map { it.s("mbps") })
-
-            assertNull("der Server darf nicht umwandeln: nichts zu waehlen", PlaybackRules.qualityJson(0, 0, 15_000_000, allowTranscode = false))
+            assertEquals("eine negative Einstellung gilt als Automatisch", listOf("0", "8", "4", "2"), rows(PlaybackRules.qualityJson(0, -1, 15_000_000)).map { it.s("mbps") })
 
             UiLanguage.code = "en"
-            val en = rows(PlaybackRules.qualityJson(10, 10, 11_500_000, allowTranscode = true))
+            val en = rows(PlaybackRules.qualityJson(10, 10, 11_500_000))
             assertEquals(listOf("Automatic", "10 Mbit/s", "1080p", "720p", "480p"), en.map { it.s("label") })
             assertEquals(listOf("up to 11.5 Mbit/s", "Setting", "8 Mbit/s", "4 Mbit/s", "2 Mbit/s"), en.map { it.s("detail") })
-            assertEquals("1080p high", rows(PlaybackRules.qualityJson(0, 0, null, allowTranscode = true))[2].s("label"))
+            assertEquals("1080p high", rows(PlaybackRules.qualityJson(0, 0, null))[2].s("label"))
         } finally {
             UiLanguage.code = "de"
         }
@@ -599,9 +604,20 @@ class PlaybackRulesTest {
         val file = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams)).jsonObject
         assertEquals("[2,3]", file["audio"].toString())
         assertEquals("[4,5]", file["subtitles"].toString())
-        assertEquals("""{"audio":[],"subtitles":[],"names":[]}""", PlaybackRules.fileTracksJson(emptyList()))
+        assertEquals("""{"audio":[],"subtitles":[],"names":{"audio":[],"subtitles":[]}}""", PlaybackRules.fileTracksJson(emptyList()))
         // Namen aller Spuren fuer das Menue, auch der Untertitel aus Dateien daneben
-        assertEquals(listOf("3", "2", "0", "4", "5"), file["names"]!!.jsonArray.map { it.jsonObject["index"].toString() })
+        assertEquals(listOf("audio" to listOf("3", "2"), "subtitles" to listOf("0", "4", "5")),
+            file["names"]!!.jsonObject.map { (kind, rows) -> kind to rows.jsonArray.map { it.jsonObject["index"].toString() } })
+    }
+
+    /** Blendet die Bibliothek eingebettete Untertitel aus, fehlt ihre Nummer: ein Platzhalter haelt ihre Stelle, sonst passte keine Spur mehr zu ihrer Nummer. */
+    @Test fun platzhalterFuerAusgeblendeteUntertitel() {
+        fun numbers(vararg streams: MediaStream) = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams.toList())).jsonObject["subtitles"].toString()
+        fun sub(index: Int, external: Boolean = false) = MediaStream(index = index, type = "Subtitle", isExternal = external)
+        val film = arrayOf(MediaStream(index = 1, type = "Video"), MediaStream(index = 2, type = "Audio"))
+        assertEquals("[3,null,5]", numbers(*film, sub(3), sub(5)))
+        assertEquals("[null,4]", numbers(*film, sub(4)))
+        assertEquals("eine Datei daneben ist keine Luecke, vor und nach dem Film", "[3,4]", numbers(sub(0, external = true), *film, sub(3), sub(4), sub(6, external = true)))
     }
 
     /** Die Zeilen im Menue heissen wie auf der Detailseite: die Sprache der Oberflaeche, darunter Format und Besonderheiten, nie der englische Text des Servers. */
@@ -614,9 +630,9 @@ class PlaybackRulesTest {
         val server = JellyJson.parseToJsonElement(PlaybackRules.tracksJson(streams)).jsonObject
         fun rows(list: String) = server[list]!!.jsonArray.map { r -> r.jsonObject.let { "${it["index"]}: ${it.s("label")} / ${it.s("detail")}" } }
         assertEquals(listOf("1: Deutsch / Dolby Digital Plus · 5.1 · Standard", "2: Ton 2 / AAC · Stereo"), rows("audio"))
-        assertEquals(listOf("3: Englisch / SRT · Forced"), rows("subtitles"))
-        val names = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams)).jsonObject["names"]!!.jsonArray
-        assertEquals("Direct Play zeigt dieselben Zeilen", server["audio"]!!.jsonArray + server["subtitles"]!!.jsonArray, names.toList())
+        assertEquals(listOf("3: Englisch / SRT · Erzwungen"), rows("subtitles"))
+        val names = JellyJson.parseToJsonElement(PlaybackRules.fileTracksJson(streams)).jsonObject["names"]
+        assertEquals("Direct Play zeigt dieselben Zeilen", server, names)
     }
 
     @Test fun protokollOhneAdressenUndZugangsdaten() {

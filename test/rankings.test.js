@@ -296,6 +296,40 @@ test('Die zuletzt geladene Rangfolge ueberdauert das Beenden: nach dem Start ste
   assert.equal(JSON.parse(slot.text).loadedAt, clock, 'und neu gemerkt');
 });
 
+test('Eine spaetere Seite der Trends scheitert: gezeigt wird, was da ist, ohne als frisch zu gelten oder in die Ablage zu kommen; eine vollstaendige bleibt stehen', async () => {
+  let clock = 1000;
+  const slot = memorySlot();
+  const jf = fakeJellyfin({ movies: { 1: M1, 30: M2 } });
+  let broken = true;
+  let loads = 0;
+  const trends = fakeSeerr({ movies: Array.from({ length: 40 }, (_, i) => i + 1) });
+  const seerr = { rankingPage: (kind, w, page) => (broken && page > 1 ? Promise.reject(new Error('Zeitueberschreitung')) : trends.rankingPage(kind, w, page)) };
+  const opts = { full: () => (loads++, R.load({ jellyfin: jf, seerr, window: 'week' })), items: (ids) => jf.itemsInOrder(ids) };
+  const store = R.createStore({ now: () => clock, io: slot.io });
+  const movies = async (o) => (await store.get('k', { ...opts, ...o })).movies.map((i) => i.Id);
+  assert.deepEqual(await movies(), [M1], 'gezeigt wird, was da ist');
+  assert.equal(slot.text, null, 'nicht in der Ablage');
+  broken = false;
+  assert.deepEqual(await movies(), [M1, M2]);
+  assert.equal(loads, 2, 'nicht frisch: das naechste Laden fragt Seerr wieder');
+  const whole = slot.text;
+  assert.deepEqual(idsOf(JSON.parse(whole))[0], [M1, M2]);
+  await movies();
+  assert.equal(loads, 2, 'die vollstaendige gilt eine halbe Stunde');
+
+  // Bis 1.2.128 ersetzte eine unvollstaendige die vollstaendige, und die Reihe schrumpfte
+  broken = true;
+  for (const [o, minutes] of [[{ force: true }, 0], [{}, 31]]) {
+    clock += minutes * 60 * 1000;
+    assert.deepEqual(await movies(o), [M1, M2], `${minutes} Minuten spaeter`);
+    assert.deepEqual(store.remembered('k').movies.map((i) => i.Id), [M1, M2]);
+    assert.equal(slot.text, whole);
+  }
+  assert.equal(loads, 4);
+  await movies();
+  assert.equal(loads, 5, 'zu alt bleibt zu alt: das naechste Laden fragt wieder');
+});
+
 test('Die Ablage gilt nur fuer ihren Schluessel und nennt ihn nicht; Fremdes, Unlesbares und eine Rangfolge aus der Zukunft zaehlen nicht', async () => {
   let clock = 5000;
   const slot = memorySlot();

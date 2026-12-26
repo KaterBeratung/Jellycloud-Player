@@ -3,18 +3,28 @@
 
 /**
  * Simulierter mpv-Prozess fuer Tests: spricht das JSON-IPC-Protokoll ueber eine Named Pipe,
- * simuliert Laden, Zeitfortschritt, Seek, Spuren und Ende. Kein Video, kein Fenster.
+ * simuliert Laden, Zeitfortschritt, Seek, Spuren und Ende. Kein Video, kein Fenster. Wie mpv nummeriert er, was er laedt (playlist_entry_id in der Antwort auf
+ * "loadfile" und bei "end-file"): ein neues Laden beendet das alte mit "stop", und ohne Datei beendet "stop" nichts.
  * Aufruf wie mpv: node fake-mpv.js --input-ipc-server=<pipe> [weitere mpv-Optionen]
  * Steuerung per Umgebung: FAKE_DURATION (Sekunden, Standard 5400), FAKE_LOG (Datei fuer empfangene Befehle),
- * FAKE_NO_AO=1 (Tonausgabe laesst sich nicht oeffnen, bis ao-reload mit Stereo kommt), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
+ * FAKE_NO_AO=1 (die Tonausgabe laesst sich nur mit Stereo ohne Bitstream oeffnen; wie in mpv ist die Tonspur nach einem Fehlschlag abgewaehlt, und erst wer
+ * sie neu waehlt, versucht es noch einmal; "surround": nur mit der Vorgabe oder Stereo), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
  * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen; "ffmpeg": nur solange curl ausgeschaltet ist; "silent": mit
  * curl kommt dann nie eine Antwort),
  * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten),
  * FAKE_STALL_AT=s (bei s Sekunden kommt nichts mehr an: das Bild der ersten geladenen Datei steht, mpv wartet auf Daten),
  * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam),
+ * FAKE_SUB_FAIL=n (die ersten n Versuche, einen externen Untertitel zu laden, scheitern),
  * FAKE_LOAD_MS=n (eine Datei braucht n ms bis file-loaded, Standard 250; wie mpv lehnt der Prozess Spruenge bis dahin ab),
  * FAKE_SEEK_MS=n (nach einem Sprung steht das Bild erst nach n ms, Standard 0; die Stelle nennt mpv sofort),
- * FAKE_LOST_SEEK=1 (beim ersten Sprung in der ersten geladenen Datei ist der Server weg: mpv landet auf dem letzten Bild und meldet das Ende).
+ * FAKE_LOST_SEEK=1 (beim ersten Sprung in der ersten geladenen Datei ist der Server weg: mpv landet auf dem letzten Bild und meldet das Ende),
+ * FAKE_SUBS=n (haengt an jede Datei n Untertitel an, fuer lange Listen),
+ * FAKE_TRACKS (JSON: Kennung der Fassung -> Spuren, wie fileTracks() des Testservers): was in der Datei steckt, die "mediaSourceId=" in der Adresse nennt. Ohne
+ * die Angabe, fuer andere Dateien und im Strom des Umwandlers gilt die feste Liste.
+ * FAKE_NO_DECODER (Kennungen von mpv, mit Komma: "ac3", "hevc" ist das Bild): diese Spuren kann der Prozess in den Dateien selbst nicht lesen. Wie mpv sagt er es
+ * im Protokoll und waehlt sie ab; FAKE_DECODER_EARLY=1: die Zeile kommt vor file-loaded.
+ * "aid" und "sid" gelten wie in mpv je Datei: als Option von "loadfile" nur fuer sie; gibt es dort die Nummer nicht oder hat eine Datei mit anderen Spuren den
+ * Vorrang des Nutzers geerbt (carriedOver), waehlt er selbst, die erste.
  */
 
 const net = require('node:net');
@@ -37,19 +47,24 @@ log({ args: argv });
 
 const props = {
   pause: false, volume: 100, mute: false, speed: 1, 'eof-reached': false, 'core-idle': true, seeking: false, 'paused-for-cache': false, seekable: true,
-  'time-pos': null, duration: null, 'track-list': [], 'chapter-list': [], chapter: null, aid: 'auto', sid: 'no', start: 'none',
+  'time-pos': null, duration: null, 'track-list': [], 'chapter-list': [], chapter: null, vid: 1, aid: 'auto', sid: 'auto', start: 'none',
   'video-params': null, 'hwdec-current': 'no', 'current-vo': 'gpu-next', 'audio-codec-name': null, 'video-codec': null, 'file-format': null,
   'container-fps': null, 'frame-drop-count': 0, 'decoder-frame-drop-count': 0, 'demuxer-cache-time': 0, 'sub-delay': 0, 'audio-delay': 0, 'sub-scale': 1,
   'video-aspect-override': '-1', panscan: 0, 'sub-pos': 100,
   'audio-channels': 'auto-safe', 'audio-spdif': '', 'audio-exclusive': 'no', 'current-ao': null, 'audio-out-params': null
 };
 const observers = new Map(); // name -> id
-let noAo = process.env.FAKE_NO_AO === '1';
 let sockets = [];
 let loaded = false;
 let loading = null; // Laden im Gang
+let entry = 0; // Nummer des letzten Eintrags
+let active = false; // er laedt oder laeuft
 let landing = null; // Sprung im Gang
 let extraSubs = []; // Adressen der angehaengten Untertitel
+let file = null; // Spuren der geladenen Datei (FAKE_TRACKS), null: die feste Liste
+let covered = {}; // aid und sid, die Optionen von "loadfile" bis zum Ende der Datei verdecken
+let chosenIn = null; // die Spuren der Datei, in der zuletzt jemand gewaehlt hat
+let subFails = Number(process.env.FAKE_SUB_FAIL ?? 0);
 let waiting = null; // Befehle, die auf einen Untertitel ohne "async" warten
 
 const send = (sock, obj) => sock.writable && sock.write(`${JSON.stringify(obj)}\n`);
@@ -59,27 +74,63 @@ function setProp(name, value) {
   if (observers.has(name)) broadcast({ event: 'property-change', id: observers.get(name), name, data: value });
 }
 
+const FIXED = [
+  { type: 'audio', codec: 'truehd', lang: 'eng', title: 'English - Dolby TrueHD Atmos - 7.1', 'demux-channel-count': 8, default: true },
+  { type: 'audio', codec: 'ac3', lang: 'ger', title: 'Deutsch - Dolby Digital - 5.1', 'demux-channel-count': 6 },
+  { type: 'sub', codec: 'subrip', lang: 'eng', title: 'English - SubRip' },
+  { type: 'sub', codec: 'hdmv_pgs_subtitle', lang: 'ger', title: 'Deutsch - PGSSUB' },
+  { type: 'sub', codec: 'subrip', lang: 'ger', title: 'Deutsch - Erzwungen', forced: true }
+];
+const FILE_TRACKS = JSON.parse(process.env.FAKE_TRACKS ?? '{}');
+
+/** Je Art ab 1 gezaehlt, angehaengte Untertitel hinter denen der Datei. */
 function tracks() {
-  const aid = props.aid === 'auto' ? 1 : Number(props.aid);
-  const sid = props.sid === 'no' ? 0 : Number(props.sid);
-  const list = [
-    { id: 1, type: 'video', codec: 'hevc', selected: true },
-    { id: 1, type: 'audio', codec: 'truehd', lang: 'eng', title: 'English - Dolby TrueHD Atmos - 7.1', 'demux-channel-count': 8, selected: aid === 1, default: true },
-    { id: 2, type: 'audio', codec: 'ac3', lang: 'ger', title: 'Deutsch - Dolby Digital - 5.1', 'demux-channel-count': 6, selected: aid === 2 },
-    { id: 1, type: 'sub', codec: 'subrip', lang: 'eng', title: 'English - SubRip', selected: sid === 1 },
-    { id: 2, type: 'sub', codec: 'hdmv_pgs_subtitle', lang: 'ger', title: 'Deutsch - PGSSUB', selected: sid === 2 },
-    { id: 3, type: 'sub', codec: 'subrip', lang: 'ger', title: 'Deutsch - Erzwungen', forced: true, selected: sid === 3 }
-  ];
-  // FAKE_SUBS=n: n zusaetzliche Untertitelspuren (fuer Layout-Tests mit langen Listen)
+  const count = { audio: 0, sub: 0 };
+  const list = [{ id: 1, type: 'video', codec: 'hevc' }, ...(file ?? FIXED).map((t) => ({ id: ++count[t.type], ...t }))];
   const langs = ['eng', 'fra', 'spa', 'ita', 'por', 'pol', 'rus', 'tur', 'jpn', 'kor', 'nld', 'swe'];
-  for (let i = 0; i < Number(process.env.FAKE_SUBS ?? 0); i++) list.push({ id: 100 + i, type: 'sub', codec: 'subrip', lang: langs[i % langs.length], title: `Zusatz ${i + 1}`, selected: sid === 100 + i });
-  extraSubs.forEach((url, i) => list.push({ id: 4 + i, type: 'sub', codec: 'subrip', lang: 'ger', title: 'Extern', external: true, 'external-filename': url, selected: sid === 4 + i }));
-  return list;
+  for (let i = 0; i < Number(process.env.FAKE_SUBS ?? 0); i++) list.push({ id: 100 + i, type: 'sub', codec: 'subrip', lang: langs[i % langs.length], title: `Zusatz ${i + 1}` });
+  for (const url of extraSubs) list.push({ id: ++count.sub, type: 'sub', codec: 'subrip', lang: 'ger', title: 'Extern', external: true, 'external-filename': url });
+  const on = { video: props.vid, audio: props.aid, sub: props.sid };
+  return list.map((t) => ({ ...t, selected: t.id === on[t.type] }));
+}
+const idsOf = (name) => tracks().filter((t) => t.type === (name === 'aid' ? 'audio' : 'sub')).map((t) => t.id);
+const layout = () => JSON.stringify([idsOf('aid'), idsOf('sid')]);
+
+/** Welche Spur zu Beginn der Datei gilt (select_default_track und check_previous_track_selection in mpv, nachgemessen in test/mpv-real.test.js). */
+function selectOnLoad() {
+  const carriedOver = chosenIn !== null && chosenIn !== layout();
+  for (const name of ['aid', 'sid']) {
+    const wanted = props[name];
+    if (wanted === 'no' || (idsOf(name).includes(wanted) && !carriedOver)) continue;
+    props[name] = idsOf(name)[0] ?? 'no';
+  }
+  if (carriedOver) chosenIn = null;
+}
+/** Die Datei ist zu Ende: ihre Optionen gelten nicht mehr. */
+function dropFileOptions() {
+  Object.assign(props, covered);
+  covered = {};
 }
 
-/** Tonausgabe nach Einstellung oeffnen (oder nicht, solange FAKE_NO_AO gilt). */
+const NO_DECODER = (process.env.FAKE_NO_DECODER ?? '').split(',').filter(Boolean);
+let direct = false; // die Datei selbst, nicht der Strom des Umwandlers
+/** Wie mpv (nachgemessen): ohne Decoder ist die Spur gleich wieder abgewaehlt, und im Protokoll steht, warum. */
+function decode(name, type, prefix) {
+  const track = tracks().find((t) => t.type === type && t.id === props[name]);
+  if (!direct || !NO_DECODER.includes(track?.codec)) return;
+  props[name] = 'no';
+  broadcast({ event: 'log-message', prefix, level: 'error', text: "Failed to initialize a decoder for codec ''.\n" });
+}
+
+const aoOpens = () => {
+  const plain = !props['audio-spdif'] && props['audio-channels'] === 'stereo';
+  return !process.env.FAKE_NO_AO || plain || (process.env.FAKE_NO_AO === 'surround' && props['audio-channels'] === 'auto-safe');
+};
+/** Tonausgabe nach Einstellung oeffnen. */
 function updateAo() {
-  if (!loaded || noAo) {
+  const wanted = loaded && props.aid !== 'no';
+  if (wanted && !aoOpens()) props.aid = 'no';
+  if (!wanted || props.aid === 'no') {
     setProp('current-ao', null);
     setProp('audio-out-params', null);
     return;
@@ -90,12 +141,25 @@ function updateAo() {
   setProp('audio-out-params', { format: props['audio-spdif'] ? 'spdif-ac3' : 'floatp', samplerate: 48000, channels: layout, 'channel-count': ch, 'hr-channels': layout });
 }
 
+/** Wie mpv: der Eintrag ist vorbei. */
+function endEntry(reason, extra) {
+  if (active) broadcast({ event: 'end-file', reason, playlist_entry_id: entry, ...extra });
+  active = false;
+}
+
 function finishLoad() {
   loaded = true;
-  updateAo();
   const start = props.start === 'none' ? 0 : Number(props.start) || 0;
   loads += 1;
   eofAt = streamEnd(start);
+  selectOnLoad();
+  props.vid = 1;
+  const read = () => {
+    decode('aid', 'audio', 'ad');
+    decode('vid', 'video', 'vd');
+    updateAo();
+  };
+  if (process.env.FAKE_DECODER_EARLY) read();
   setProp('duration', DURATION);
   setProp('time-pos', start);
   setProp('track-list', tracks());
@@ -109,6 +173,8 @@ function finishLoad() {
   setProp('core-idle', false);
   setProp('eof-reached', false);
   broadcast({ event: 'file-loaded' });
+  if (!process.env.FAKE_DECODER_EARLY) read();
+  setProp('track-list', tracks()); // mpv nennt die gewaehlten Spuren erst danach
   pictureAfter(60);
 }
 
@@ -157,12 +223,14 @@ setInterval(() => {
 
 /** Untertitel laden: dauert FAKE_SUB_MS; wird inzwischen eine andere Datei geladen, scheitert er wie in mpv. */
 function addSub(sock, msg, [url, flag]) {
-  const file = loads;
+  const load = loads;
   const add = () => {
-    const ok = loaded && file === loads;
+    const failing = subFails > 0;
+    if (failing) subFails -= 1;
+    const ok = loaded && load === loads && !failing;
     if (ok) {
       extraSubs.push(url);
-      if (flag === 'select') setProp('sid', 3 + extraSubs.length);
+      if (flag === 'select') setProp('sid', idsOf('sid').at(-1));
       setProp('track-list', tracks());
     }
     send(sock, { error: ok ? 'success' : 'error running command', data: null, request_id: msg.request_id });
@@ -199,30 +267,48 @@ function handle(sock, msg) {
       return ok();
     case 'set_property':
       setProp(a[0], a[1]);
-      if (a[0] === 'aid' || a[0] === 'sid') setProp('track-list', tracks());
-      if (a[0] === 'audio-channels' || a[0] === 'audio-spdif') updateAo();
-      return ok();
-    case 'ao-reload':
-      // Ein gescheiterter Start mit Bitstream/Surround klappt erst mit der sicheren Einstellung (PCM-Stereo)
-      if (props['audio-channels'] === 'stereo' && !props['audio-spdif']) noAo = false;
-      updateAo();
+      if (loaded && (a[0] === 'aid' || a[0] === 'sid')) {
+        if (a[1] !== 'auto' && !idsOf(a[0]).includes(a[1])) props[a[0]] = 'no'; // wie mpv: kennt die laufende Datei die Nummer nicht, ist die Spur aus
+        chosenIn = layout();
+        if (a[0] === 'aid') {
+          decode('aid', 'audio', 'ad');
+          updateAo();
+        }
+        setProp('track-list', tracks());
+      }
+      if (a[0] === 'audio-channels' || a[0] === 'audio-spdif') {
+        const { aid } = props;
+        updateAo();
+        if (props.aid !== aid) setProp('track-list', tracks()); // mpv meldet nur, was sich geaendert hat
+      }
       return ok();
     case 'get_property':
       return ok(props[a[0]] ?? null);
     case 'loadfile':
-      broadcast({ event: 'start-file' });
+      ok({ playlist_entry_id: entry + 1 });
+      endEntry('stop');
+      entry += 1;
+      active = true;
+      broadcast({ event: 'start-file', playlist_entry_id: entry });
       clearTimeout(loading);
       clearTimeout(landing);
       loaded = false;
       extraSubs = [];
+      dropFileOptions();
+      for (const [name, value] of Object.entries(a[3] ?? {})) {
+        covered[name] = props[name];
+        props[name] = Number(value) || value;
+      }
+      direct = /\/stream\?/.test(a[0]);
+      file = FILE_TRACKS[/\/stream\?.*\bmediaSourceId=([^&]+)/.exec(a[0])?.[1]] ?? null;
+      setProp('track-list', []);
       setProp('eof-reached', false);
       setProp('seeking', true);
       setProp('paused-for-cache', false);
       updateAo();
-      ok();
       if (process.env.FAKE_FAIL_DIRECT && /\/Videos\/[^/]+\/stream/.test(String(a[0]))) {
         if (process.env.FAKE_FAIL_DIRECT === '1' || props['curl-enabled'] === false) {
-          loading = setTimeout(() => broadcast({ event: 'end-file', reason: 'error', file_error: 'loading failed' }), 150);
+          loading = setTimeout(() => endEntry('error', { file_error: 'loading failed' }), 150);
           return;
         }
         if (process.env.FAKE_FAIL_DIRECT === 'silent') return;
@@ -234,11 +320,12 @@ function handle(sock, msg) {
       clearTimeout(landing);
       loaded = false;
       extraSubs = [];
+      dropFileOptions();
       for (const name of ['seeking', 'paused-for-cache']) setProp(name, false);
       for (const name of ['time-pos', 'duration']) setProp(name, null);
       setProp('track-list', []);
-      broadcast({ event: 'end-file', reason: 'stop' });
-      return ok();
+      ok();
+      return endEntry('stop');
     case 'seek': {
       if (!loaded) return send(sock, { error: 'error running command', data: null, request_id: msg.request_id });
       broadcast({ event: 'seek' }); // wie mpv: erst das Ereignis, dann die neue Stelle

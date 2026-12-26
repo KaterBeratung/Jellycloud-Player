@@ -116,7 +116,6 @@ class PlayerJumpTest {
         val c = controls(controller.get())
         val forward = step(c, "10 Sekunden vor")
         val back = step(c, "10 Sekunden zurück")
-        assertEquals("der Pfeil fuer vor ist gespiegelt", -1f, forward.arrow.scaleX, 0f)
         val seen = frames(forward)
         forward.button.performClick()
         idle(1000)

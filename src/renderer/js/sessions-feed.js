@@ -5,10 +5,10 @@ import { openModal } from './ui.js';
 
 /**
  * Stand der letzten Abfrage der Sitzungen (Build 98 der Apple-App, Regel 18: eine Abfrage fuer "Auf diesem Geraet fortsetzen" und "Laeuft gerade") und die
- * Fernbedienung (Regeln 13 bis 16). Die Startseite fragt ab (handoff.js) und legt das Ergebnis hier ab; die Kapsel und "Laeuft gerade" (now-playing.js)
- * lesen es und zeichnen sich bei jeder Aenderung neu.
+ * Fernbedienung (Regeln 13 bis 16). Die Kapsel fragt ab (handoff.js) und legt das Ergebnis hier ab; sie und "Laeuft gerade" (now-playing.js) lesen es
+ * und zeichnen sich bei jeder Aenderung neu.
  * - streams: was gerade laeuft (src/shared/handoff.js streams), offers: was sich uebernehmen und steuern laesst (eigenes Konto, anderes Geraet, steuerbar,
- *   frisch). Ruht die Abfrage (Startseite hinten, Wiedergabe hier, App im Hintergrund), sind beide leer: nichts Veraltetes bleibt stehen.
+ *   frisch). Ruht die Abfrage (Suche oder Unterseite vorne, Wiedergabe hier, App im Hintergrund), sind beide leer: nichts Veraltetes bleibt stehen.
  * - Fernbedienung: Pause oder Abspielen je nach gezeigtem Stand (nie PlayPause); waehrend ein Befehl unterwegs ist, nimmt der Knopf keinen zweiten an; nach
  *   Erfolg gilt der erwartete Stand hoechstens 12 s gegen die Abfrage (der Empfaenger meldet ihn erst mit seiner naechsten Fortschrittsmeldung).
  */

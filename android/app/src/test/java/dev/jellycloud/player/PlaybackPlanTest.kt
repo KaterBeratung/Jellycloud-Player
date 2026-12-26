@@ -6,9 +6,12 @@ import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.PlaybackPlanner
+import dev.jellycloud.player.core.PlaybackProblem
 import dev.jellycloud.player.core.PlaybackRules
 import dev.jellycloud.player.core.SeasonChoice
+import dev.jellycloud.player.core.TrackWish
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -26,6 +29,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -92,9 +96,9 @@ class PlaybackPlanTest {
     }
 
     @Test fun rueckfallBehaeltStelleUndSpur() {
-        item("""[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[]}]""")
+        item("""[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":[{"Index":1,"Type":"Audio"},{"Index":2,"Type":"Audio"}]}]""")
         respond("""{"PlaySessionId":"report-2","MediaSources":[{"Id":"source1","SupportsDirectPlay":false,"TranscodingUrl":"/Videos/$id/master.m3u8?api_key=demo","MediaStreams":[]}]}""")
-        val p = plan(PlaybackPlanner.Request(id, mediaSourceId = "source1", audioIndex = 2, subtitleIndex = -1, startMs = 37_000), force = true)
+        val p = plan(PlaybackPlanner.Request(id, TrackWish.Choice("source1"), playing = Media.StreamChoice(2, -1), startMs = 37_000), force = true)
         assertEquals("Transcode", p.method)
         assertTrue(p.hls)
         assertEquals(37_000L, p.startMs)
@@ -107,6 +111,31 @@ class PlaybackPlanTest {
         val hls = body["DeviceProfile"]!!.jsonObject["TranscodingProfiles"]!!.jsonArray[0].jsonObject
         assertEquals("h264", hls["VideoCodec"]!!.jsonPrimitive.content)
         assertEquals("aac", hls["AudioCodec"]!!.jsonPrimitive.content)
+    }
+
+    /**
+     * Das Konto darf nicht umwandeln lassen, dann nennt der Server fuer die Tondatei neben dem Film nichts zum Abspielen: noch einmal mit den Spuren der Datei
+     * fragen. Bis 1.2.128 startete der Titel nicht. Waehlt jemand die Tondatei, waehrend er laeuft, gilt die Antwort (`PlaybackHost.plan` bleibt beim Alten).
+     */
+    @Test fun ohneRechtZumUmwandelnLaufenDieSpurenDerDatei() {
+        val streams = """[{"Index":0,"Type":"Audio","Language":"spa","IsExternal":true},{"Index":2,"Type":"Audio","Language":"eng"},{"Index":3,"Type":"Audio","Language":"ger","IsDefault":true}]"""
+        fun film() = item("""[{"Id":"source1","DefaultAudioStreamIndex":2,"MediaStreams":$streams}]""")
+        fun answer(direct: Boolean) = respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":$direct,"SupportsDirectStream":$direct,"MediaStreams":$streams}]}""")
+        fun askedAudio(n: Int) = playbackInfoBodies(n).map { it["AudioStreamIndex"]!!.jsonPrimitive.content.toInt() }
+        film()
+        answer(direct = false)
+        answer(direct = true)
+        val p = plan(PlaybackPlanner.Request(id), prefs = AppPrefs(audioLanguage = "es"))
+        assertEquals("DirectPlay", p.method)
+        assertEquals(2, p.audio?.index)
+        assertEquals("im naechsten Titel stand Spanisch hier nicht zur Wahl", listOf(2, 3), p.source.audios.map { it.index })
+        assertEquals(listOf(0, 2), askedAudio(2))
+
+        film()
+        answer(direct = false)
+        val switched = PlaybackPlanner.Request(id, TrackWish.Choice("source1", audioIndex = 0), playing = Media.StreamChoice(0, -1), startMs = 5_000)
+        assertThrows(PlaybackProblem::class.java) { plan(switched) }
+        assertEquals(listOf(0), askedAudio(1))
     }
 
     @Test fun grenzeDesServersUeberDasInternet() {
@@ -252,10 +281,17 @@ class PlaybackPlanTest {
         val asked = server.takeRequest().requestUrl!!
         assertEquals("/jellyfin/Shows/$series/Episodes", asked.encodedPath)
         assertEquals(listOf(id, "2", "false"), listOf("startItemId", "limit", "isMissing").map(asked::queryParameter))
-        // Die Folgenliste der Detailseite zeigt sie weiter
-        respond("""{"Items":[]}""")
-        runBlocking { client.getEpisodes(series, null) }
-        assertNull(server.takeRequest().requestUrl!!.queryParameter("isMissing"))
+        // Die Detailseite, die Suche und die Seite einer Person nennen sie auch nicht: sie liessen sich dort antippen
+        // (Person: zwei Abfragen, Filme und Serien getrennt von den Folgen)
+        for ((count, ask) in listOf<Pair<Int, suspend () -> Any>>(1 to { client.getEpisodes(series, null) }, 1 to { client.getSeasons(series) },
+            1 to { client.search("Folge") }, 2 to { client.getPersonItems(series) })) {
+            repeat(count) { respond("""{"Items":[]}""") }
+            runBlocking { ask() }
+            repeat(count) {
+                val url = server.takeRequest().requestUrl!!
+                assertEquals(url.encodedPath, "false", url.queryParameter("isMissing"))
+            }
+        }
         // Nach der letzten Folge kommt keine
         respond("""{"Items":[{"Id":"$id","Type":"Episode"}]}""")
         assertNull(runBlocking { PlaybackPlanner.nextEpisode(client, episode) })
@@ -268,6 +304,15 @@ class PlaybackPlanTest {
         repeat(2) { server.takeRequest() }
         val first = server.takeRequest().requestUrl!!
         assertEquals(listOf(next, "1", "false"), listOf("seasonId", "limit", "isMissing").map(first::queryParameter))
+    }
+
+    /** Jellyfin 12: es laeuft die Nebenfassung einer Folge (eigene Kennung), die Liste beginnt mit ihrer Folge. Danach kommt die naechste, nicht dieselbe. */
+    @Test fun naechsteFolgeEinerNebenfassung() {
+        val next = "b".repeat(32)
+        respond("""{"Items":[{"Id":"${"c".repeat(32)}","Type":"Episode"},{"Id":"$next","Type":"Episode"}]}""")
+        assertEquals(next, runBlocking { PlaybackPlanner.nextEpisode(client, episode) }?.id)
+        respond("""{"Items":[]}""")
+        assertNull("aeltere Server kennen sie nicht", runBlocking { PlaybackPlanner.nextEpisode(client, episode) })
     }
 
     /** Ein Fehler des Servers ist keine leere Antwort: bis 1.2.127 fehlte danach bis zum Ende des Titels, was gerade nicht kam. */

@@ -149,11 +149,11 @@ object Bitrate {
     /** `serverLimit`: die Grenze des Servers (bit/s), nur ueber das Internet; sie ist zugleich, was "Automatisch" dort bedeutet. */
     data class Plan(val ceiling: Long, val chosenMbps: Double, val serverLimit: Long?)
 
-    /** Obergrenze einer Anfrage aus Wahl und Netz. `allowTranscode` false: keine eigene Grenze der App, die des Servers gilt trotzdem. */
-    fun planBitrate(quality: Double = 0.0, allowTranscode: Boolean = true, network: Network? = null, sourceBitrate: Long? = null): Plan {
+    /** Obergrenze einer Anfrage aus Wahl und Netz. */
+    fun planBitrate(quality: Double = 0.0, network: Network? = null, sourceBitrate: Long? = null): Plan {
         val remote = network != null && !network.home
         val serverLimit = if (remote && network!!.limitBps > 0) network.limitBps else null
-        val chosen = if (!allowTranscode) 0.0 else positive(quality)
+        val chosen = positive(quality)
         return Plan(bitrateCeiling(chosen, serverLimit, sourceBitrate), chosen, serverLimit)
     }
 

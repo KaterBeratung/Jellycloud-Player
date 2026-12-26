@@ -230,6 +230,48 @@ class TvFocusTest {
         waitFocus("im Raster") { it.isNotEmpty() && !it.startsWith("Filter") }
     }
 
+    /**
+     * "Favorit entfernen" im Menue einer Karte der gefilterten Mediathek: die Karte faellt heraus (bis 1.2.128 blieb sie stehen), der Fokus geht auf die an
+     * ihrem Platz. Mit der letzten geht das Raster: der Fokus liegt trotzdem auf etwas.
+     */
+    @Test fun karteFaelltAusDemGefiltertenRaster() {
+        val c = client()
+        runBlocking {
+            val movies = c.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "sortBy" to "SortName", "sortOrder" to "Ascending")).items
+            movies.filter { it.userData?.isFavorite == true }.forEach { c.setFavorite(it.id, false) }
+            movies.take(3).forEach { c.setFavorite(it.id, true) }
+        }
+        signIn()
+        toMovies()
+        val filter = hasContentDescription("Filter") and hasClickAction()
+        screen.onNode(filter).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitUntil(10_000) { screen.onAllNodes(hasText("Favoriten") and inPanel).fetchSemanticsNodes().isNotEmpty() }
+        settle(400)
+        screen.onNode(hasText("Favoriten") and hasClickAction() and inPanel).performSemanticsAction(SemanticsActions.OnClick)
+        screen.waitUntil(20_000) { settle(100); cardsIn("libraryGrid").size == 3 }
+        val names = cardsIn("libraryGrid").map { label(it) }
+        fun remove(name: String) {
+            val card = hasAnyAncestor(hasTestTag("libraryGrid")) and hasClickAction() and SemanticsMatcher(name) { label(it) == name }
+            screen.onNode(card).performSemanticsAction(SemanticsActions.RequestFocus)
+            waitFocus("Karte $name") { it == name }
+            cardMenu(card, "Favorit entfernen")
+        }
+        remove(names[1])
+        screen.waitUntil(20_000) { settle(100); cardsIn("libraryGrid").size == 2 }
+        waitFocus("Karte am Platz der entfernten") { it == names[2] }
+        settle(800)
+        assertEquals("und bleibt dort", names[2], focusedLabel())
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-raster-gefiltert.png")
+        remove(names[2])
+        screen.waitUntil(20_000) { settle(100); cardsIn("libraryGrid").size == 1 }
+        waitFocus("Karte vor der entfernten letzten") { it == names[0] }
+        remove(names[0])
+        screen.waitUntil(20_000) { settle(100); screen.onAllNodesWithText("Nichts gefunden").fetchSemanticsNodes().isNotEmpty() }
+        settle(1_200)
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-raster-leer.png")
+        assertTrue("Fokus ohne Raster: '${focusedLabel()}'", focusedLabel().isNotEmpty())
+    }
+
     private fun back() {
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
         settle(600)
@@ -452,6 +494,30 @@ class TvFocusTest {
         assertTrue("der Fokus ist gewandert: $seen", seen.distinct().size > 1)
     }
 
+    /** Beim stillen Nachladen der Suche geht der Treffer mit dem Fokus (ein Titel von Seerr ist jetzt in der Mediathek): die Karte an seinem Platz hat ihn. */
+    @Test fun sucheOhneDenTrefferMitDemFokus() {
+        debug("reset?seerr=1")
+        debug("provider?title=The%20Glass%20Garden&tmdb=1")
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        settle(800)
+        val later = hasText("Nicht jetzt") and hasClickAction()
+        if (screen.onAllNodes(later).fetchSemanticsNodes().isNotEmpty()) screen.onNode(later).performSemanticsAction(SemanticsActions.OnClick)
+        settle(800)
+        repeat(4) { key(Key.DirectionRight) }
+        settle(600)
+        screen.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("glass")
+        val hits = hasClickAction() and hasText("The Glass Garden")
+        screen.waitUntil(20_000) { screen.onAllNodes(hits).fetchSemanticsNodes().size == 2 }
+        settle(800)
+        screen.onAllNodes(hits)[1].performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFocus("Treffer von Seerr") { screen.onAllNodes(hits)[1].fetchSemanticsNode().config.getOrElse(SemanticsProperties.Focused) { false } }
+        debug("provider?title=The%20Glass%20Garden&tmdb=5501")
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(20_000) { settle(100); screen.onAllNodes(hits).fetchSemanticsNodes().size == 1 }
+        waitFocus("Karte an seinem Platz") { it.contains("The Glass Garden: Die Serie") }
+    }
+
     /**
      * Apple 115.8: kamen die Folgen nicht, geht "hoch" von "Erneut versuchen" auf die Staffelwahl neben "Folgen" (nicht auf die Knoepfe oben), runter
      * wieder zum Knopf. Kommen die Folgen nach "Erneut versuchen", hat die erste den Fokus, er geht nicht mit dem Knopf verloren (TV2c).
@@ -574,5 +640,67 @@ class TvFocusTest {
         waitLine("nach dem Zuruecksetzen", "Einstellungen")
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-fokus-einstellungen.png")
         backTo("Erscheinungsbild")
+    }
+
+    /**
+     * "Gesehen" im Bildkopf an einer Serie: "Abspielen" nennt sofort ihre erste Folge statt der angefangenen, auch waehrend der Server noch speichert, und der
+     * Fokus bleibt auf dem Knopf. Scheitert es, steht alles wieder wie vorher da.
+     */
+    @Test fun gesehenImBildkopfGiltSofort() {
+        signIn()
+        key(Key.DirectionDown)
+        repeat(12) {
+            if (heroPlay().contains("S1 E4")) return@repeat
+            screen.onNode(hasContentDescription("Nächster Titel") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+            settle(900)
+        }
+        assertTrue("angefangene Folge: '${heroPlay()}'", heroPlay().contains("S1 E4 Fortsetzen"))
+        val watch = hasContentDescription("Als gesehen markieren") and hasClickAction() and hasAnyAncestor(hasTestTag("tvHero"))
+        screen.onNode(watch).performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFocus("Gesehen") { it.contains("Als gesehen markieren") }
+        debug("fault?played=503&count=1")
+        key(Key.DirectionCenter)
+        settle(1_500)
+        assertTrue("nicht angenommen: '${heroPlay()}', '${focusedLabel()}'", heroPlay().contains("S1 E4 Fortsetzen") && focusedLabel().contains("Als gesehen markieren"))
+        debug("delay?writes=hold")
+        key(Key.DirectionCenter)
+        settle(1_200)
+        assertTrue("waehrend des Speicherns: '${heroPlay()}'", heroPlay().contains("S1 E1 Abspielen"))
+        assertTrue("Fokus: '${focusedLabel()}'", focusedLabel().contains("Als ungesehen markieren"))
+        debug("delay?writes=0")
+        screen.waitUntil(20_000) { settle(100); screen.onAllNodes(hasTestTag("homeRow-nextUp")).fetchSemanticsNodes().isNotEmpty() }
+        settle(1_500)
+        assertTrue("danach: '${heroPlay()}'", heroPlay().contains("S1 E1 Abspielen"))
+        assertTrue("Fokus danach: '${focusedLabel()}'", focusedLabel().contains("Als ungesehen markieren"))
+    }
+    private fun heroPlay(): String = screen.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("tvHero")) and (hasText("bspielen", substring = true) or hasText("ortsetzen", substring = true)))
+        .fetchSemanticsNodes().joinToString { label(it) }
+
+    /** Die Seerr-Reihen kommen einzeln dazu, auch ueber der Reihe mit dem Fokus: er bleibt auf seiner Karte, und sie bleibt an ihrer Stelle auf dem Bildschirm. */
+    @Test fun reihenKommenEinzelnDazu() {
+        debug("reset?seerr=1")
+        debug("requests?count=2&open=1")
+        signIn()
+        val latest = homeRows().first { it.startsWith("homeRow-latest") }.removePrefix("homeRow-")
+        toRow(latest)
+        settle(800)
+        val focused = focusedLabel()
+        fun top() = screen.onAllNodes(isFocused()).fetchSemanticsNodes().first().boundsInRoot.top
+        val at = top()
+        val before = homeRows()
+        fun stays(what: String) {
+            settle(900)
+            assertEquals("$what: Fokus", focused, focusedLabel())
+            assertEquals("$what: Platz", at, top(), 2f)
+        }
+        debug("delay?requests=hold")
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { settle(100); homeRows().containsAll(listOf("homeRow-top10Movies", "homeRow-seerrDiscover")) }
+        assertTrue("darueber eingefuegt: ${homeRows()}, vorher $before", homeRows().indexOf("homeRow-top10Movies") < homeRows().indexOf("homeRow-$latest"))
+        stays("Top 10")
+        debug("delay?requests=0")
+        screen.waitUntil(20_000) { settle(100); "homeRow-myRequests" in homeRows() }
+        stays("Meine Anfragen")
+        debug("reset?seerr=1")
     }
 }

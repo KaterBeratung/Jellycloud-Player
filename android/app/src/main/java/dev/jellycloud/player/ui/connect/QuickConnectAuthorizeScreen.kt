@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.QuickConnect
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.design.JcIcons
@@ -70,18 +71,19 @@ import kotlinx.coroutines.launch
 /**
  * Maske "Quick Connect" (Vorlage: QuickConnectAuthorizeView der Apple-App): das Profil `account` meldet ein anderes Geraet an, das einen sechsstelligen
  * Code zeigt. Gestaltet wie die Karte der Anmeldung, aber ohne deren Kopf: "Quick Connect" steht schon als Titel darueber. Der Code lebt nur hier und in
- * der einen Anfrage. Er gehoert zur Seite: Drehen laesst ihn und eine laufende Bestaetigung stehen, mit der Seite ist er weg. `onSignedOut`: der Server
- * nimmt die Anmeldung des Profils nicht mehr an.
+ * der einen Anfrage. Er gehoert zur Seite: Drehen laesst ihn und eine laufende Bestaetigung stehen, mit der Seite ist er weg. `refused` wie
+ * `AppModel.refused`.
  */
 @Composable
-fun QuickConnectAuthorizeScreen(account: StoredAccount, client: JellyfinClient, onSignedOut: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun QuickConnectAuthorizeScreen(account: StoredAccount, client: JellyfinClient, refused: suspend (JellyfinError) -> JellyfinError?, onClose: () -> Unit,
+                                modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val tv = LocalLayout.current.isTV
     val scope = rememberPageScope()
     val authorizer = retained("quickConnect ${client.baseUrl}") {
         QuickConnect.Authorizer({ client.quickConnectEnabled(strict = true) }, { code ->
-            if (!client.quickConnectAuthorize(code)) throw dev.jellycloud.player.core.JellyfinError("HTTP 500", 500)
-        })
+            if (!client.quickConnectAuthorize(code)) throw JellyfinError("HTTP 500", 500)
+        }, refused)
     }
     val view by authorizer.view.collectAsState()
     var focused by remember { mutableStateOf(false) }
@@ -97,7 +99,6 @@ fun QuickConnectAuthorizeScreen(account: StoredAccount, client: JellyfinClient, 
         val next = if (view.phase == QuickConnect.Phase.READY && !QuickConnect.isComplete(view.code)) input else action
         runCatching { next.requestFocus() }
     }
-    LaunchedEffect(view.error) { if (view.error?.kind == QuickConnect.Kind.SIGNED_OUT) onSignedOut() }
     Column(
         modifier.widthIn(max = 480.dp).fillMaxWidth().background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

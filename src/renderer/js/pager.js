@@ -59,7 +59,7 @@ export function pager(scroller, { names, glyph = 22, onSize }) {
     onSize();
     update();
   }).observe(scroller);
-  return { el: h('div', { class: 'row-body' }, left, scroller, right), edges, ahead, cover, moveTo };
+  return { el: h('div', { class: 'row-body' }, left, scroller, right), edges, ahead, cover, moveTo, update };
 }
 
 /**
@@ -67,7 +67,7 @@ export function pager(scroller, { names, glyph = 22, onSize }) {
  * gewaehlte Reiter (.on) steht immer ganz im Bild und frei von den Pfeilen: gleich beim Oeffnen und nach einer neuen Breite ohne Bewegung, nach einer Wahl
  * gleitet er herein (reveal()). Von Hand weitergeblaettert bleibt die Zeile, wo sie ist.
  * @param {{ back: string, forward: string }} names Beschriftung der Pfeile
- * @returns {{ el: HTMLElement, reveal: () => void }}
+ * @returns {{ el: HTMLElement, reveal: () => void, update: () => void }} update(): es sind andere Reiter (die Pfeile folgen)
  */
 export function tabRow(tabs, names) {
   const show = (still) => {
@@ -79,5 +79,5 @@ export function tabRow(tabs, names) {
   };
   const body = pager(tabs, { names, glyph: 18, onSize: () => show(true) });
   body.el.classList.add('tabs-body');
-  return { el: body.el, reveal: () => show(false) };
+  return { el: body.el, reveal: () => show(false), update: body.update };
 }

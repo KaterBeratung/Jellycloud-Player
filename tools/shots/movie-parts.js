@@ -1,9 +1,9 @@
 // Filme aus mehreren Teilen und Fassungen (Plan-Apple-B114 P4; Apple-App 109.7, 112.32, 112.35, 112.37; JC_DEV=1, JC_FAKE_MPV=1). Der Testserver schaltet
 // sie mit state.variants ein: "Paper Moons" besteht aus zwei Dateien, "Iron Meridian" hat die Fassungen "4K" und "1080p".
 // Detailseite: Laufzeit aller Teile, "Teile" im Informationsblock, "Teil" im Menue "…" (die Wahl aendert "Abspielen" und "Endet um", Version/Ton/Untertitel
-// gelten nur fuer den ersten Teil), "Von vorn" bei einem angefangenen spaeteren Teil. Player: Knopf "Teile" mit Liste, Wechsel per Klick, am Ende eines Teils
+// zeigen nur die des ersten Teils), "Von vorn" bei einem angefangenen spaeteren Teil. Player: Knopf "Teile" mit Liste, Wechsel per Klick, am Ende eines Teils
 // startet der naechste von selbst; "Version" als erster Abschnitt in "Qualitaet & Bildformat", der Wechsel plant neu an derselben Stelle. Kommen die Teile
-// wegen einer kurzen Stoerung nicht, holen Player und Seite sie nach.
+// wegen einer kurzen Stoerung nicht, holen Player und Seite sie nach. "Gesehen" (Detailseite und Kartenmenue) gilt fuer alle Teile (1.2.129).
 const path = require('node:path');
 const { server, items, state } = require('../mock-server');
 const Format = require('../../src/shared/format');
@@ -146,8 +146,8 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.detail [data-action="play"]').click()`);
   check('Abspielen startet Teil 2', (await playing()) && player.cur?.item?.Id === part2?.Id, player.cur?.item?.Id);
   const info2 = state.log.find((l) => l.at === 'PlaybackInfo');
-  // Paper Moons hat eine Tonspur (Index 1): die waehlt der Player selbst nach den Einstellungen; die Fassung der Seite (Teil 1) geht nicht mit
-  check('...ohne die Fassung der Seite (die gehoert zu Teil 1), Ton nach den Einstellungen', info2?.itemId === part2?.Id && info2?.mediaSourceId == null && info2?.audioIndex === 1, JSON.stringify({ item: info2?.itemId, source: info2?.mediaSourceId, audio: info2?.audioIndex }));
+  // Teil 1 beginnt mit Englisch (Spur 1), Teil 2 mit Deutsch: ein Teil, der noch nie lief, klingt wie der erste (Englisch ist dort Spur 2)
+  check('...mit seiner eigenen Fassung und in der Sprache des ersten Teils', info2?.itemId === part2?.Id && info2?.mediaSourceId === part2?.Id && info2?.audioIndex === 2, JSON.stringify({ item: info2?.itemId, source: info2?.mediaSourceId, audio: info2?.audioIndex }));
   check('Knopf "Teile" im Player', await waitFor(partsShown, 5000));
   check('Der Zustand nennt beide Teile', player.state.parts?.length === 2 && player.state.parts[0].id === paper.Id && player.state.parts[1].id === part2?.Id, JSON.stringify(player.state.parts?.map((p) => p.index)));
   await ev(`document.querySelector('${PARTS}').click()`);
@@ -155,6 +155,8 @@ module.exports = async (ctx) => {
   await ctx.wait(700);
   const rows = await qa('.ep-row', `({ cur: e.classList.contains('cur'), t: e.querySelector('.ep-t').textContent, m: e.querySelector('.ep-m').textContent })`);
   check('Liste: Teil 1 und Teil 2, Teil 2 laeuft', rows.length === 2 && rows[0].t === 'Teil 1' && rows[1].t === 'Teil 2' && rows[1].cur && /Läuft/.test(rows[1].m) && !rows[0].cur, JSON.stringify(rows));
+  const said = await qa('.ep-row', `e.getAttribute('aria-label')`);
+  check('...in Worten ohne doppelte Nummer: "Teil 1" mit Laufzeit, "Teil 2, Läuft"', said[0] === `Teil 1, ${rows[0].m}` && /^Teil 2, Läuft(, \d+ Prozent gesehen)?$/.test(said[1]), JSON.stringify(said));
   check('Ueberschrift der Liste ist der Filmtitel', (await q('.pop.eps h4', 'e.textContent')) === 'Paper Moons', await q('.pop.eps h4', 'e.textContent'));
   const geo = await ev(`(() => { const p = document.querySelector('.pop.eps').getBoundingClientRect(); const c = document.querySelector('.bar .ctrls').getBoundingClientRect(); return { l: Math.round(p.left), r: Math.round(p.right), b: Math.round(p.bottom), W: innerWidth, ctrlsTop: Math.round(c.top) }; })()`);
   check('Die Liste liegt im Fenster ueber der Steuerleiste', geo.l >= 0 && geo.r <= geo.W && geo.b <= geo.ctrlsTop + 1, JSON.stringify(geo));
@@ -237,11 +239,9 @@ module.exports = async (ctx) => {
   check('...mit der Kennung von 1080p (PlaybackInfo)', !!v2 && infoV?.mediaSourceId === v2 && player.state.versions?.current === v2, JSON.stringify({ sent: infoV?.mediaSourceId, v2, current: player.state.versions?.current }));
   await ev(`window.player.send({ type: 'seek', to: 1200 })`);
   await waitFor(() => Math.abs((player.state.position ?? 0) - 1200) < 5, 4000);
-  // Eine andere Tonspur als die nach den Einstellungen waehlen (Iron Meridian: 1 Englisch, 2 Deutsch; mpv zaehlt die Tonspuren in derselben Folge)
-  const prefAudio = infoV?.audioIndex;
-  const otherAudio = prefAudio === 2 ? 1 : 2;
-  await ev(`window.player.send({ type: 'audio', id: ${otherAudio} })`);
-  check('Andere Tonspur gewaehlt', await waitFor(() => player.cur?.audioIdx === otherAudio, 3000), `${prefAudio} -> ${player.cur?.audioIdx}`);
+  // Iron Meridian: in 4K ist Englisch Spur 1 und Deutsch Spur 2, in 1080p umgekehrt. Der Film beginnt mit Englisch, dann waehlt man Deutsch
+  await ev(`window.player.send({ type: 'audio', id: 1 })`);
+  check('Andere Tonspur gewaehlt', infoV?.audioIndex === 2 && (await waitFor(() => player.cur?.audioIdx === 1, 3000)), `${infoV?.audioIndex} -> ${player.cur?.audioIdx}`);
   await ev(`document.querySelector('${QUALITY}').click()`);
   await waitFor(() => q('.pop', `e.classList.contains('open')`), 2000);
   await ctx.wait(600);
@@ -259,7 +259,7 @@ module.exports = async (ctx) => {
   check('Wechsel zu 4K plant neu mit der ersten Fassung', switched && infoV1?.mediaSourceId === iron.MediaSources[0].Id, JSON.stringify({ sent: infoV1?.mediaSourceId, current: player.state.versions?.current }));
   await ctx.wait(800);
   check('...an derselben Stelle (um 20 Min.)', Math.abs((player.state.position ?? 0) - 1200) < 15, `${player.state.position?.toFixed(1)} s`);
-  check('...die Tonspur waehlt der Player fuer die neue Datei neu (nach den Einstellungen, nicht die Nummer der alten)', infoV1?.audioIndex === prefAudio && prefAudio !== otherAudio, `${otherAudio} -> ${infoV1?.audioIndex}, Einstellung ${prefAudio}`);
+  check('...in derselben Sprache (Deutsch, dort Spur 2)', infoV1?.audioIndex === 2, `1 -> ${infoV1?.audioIndex}`);
   check('Bei einem Film aus einer Datei kein Knopf "Teile"', !(await partsShown()));
   await stop();
 
@@ -277,6 +277,61 @@ module.exports = async (ctx) => {
   check('...fragt aber noch einmal, und der Knopf kommt nach', (await waitFor(partsShown, 9000)) && player.state.parts?.length === 2);
   await stop();
   check('Zurueck auf der Seite sind auch dort beide Teile da', await waitFor(async () => (await infoRow('Teile')) === '2' && (await infoRow('Laufzeit')) === total, 8000), `${await infoRow('Laufzeit')} / ${await infoRow('Teile')}`);
+
+  // =============== 4. "Gesehen" gilt fuer alle Teile ===============
+  const both = () => [paper.Id, part2.Id].map((id) => state.played.has(id)).join();
+  const pill = () => ctx.run(`document.querySelector('.detail [data-action="played"]').classList.contains('on')`);
+  const clickPlayed = () => ctx.run(`document.querySelector('.detail [data-action="played"]').click()`);
+  const plays = [];
+  const realPlay = player.play;
+  player.play = async (req) => void plays.push(req);
+  state.played.clear();
+  state.progress.delete(paper.Id);
+  state.played.add(paper.Id);
+  state.progress.set(part2.Id, 600 * 1e7);
+  await openItem(paper.Id);
+  check('Nur Teil 1 gesehen: der Film gilt nicht als gesehen, weiter geht es in Teil 2', !(await pill()) && /^Fortsetzen ab 10:00/.test(await playAria()), `${await pill()} / ${await playAria()}`);
+  await fetch('http://127.0.0.1:8097/__debug/delay?writes=hold', { method: 'POST' });
+  await clickPlayed();
+  await ctx.wait(200);
+  check('Als gesehen markiert: sofort "Gesehen", und "Abspielen" beginnt wieder beim ersten Teil', (await pill()) && /^Abspielen/.test(await playAria()), `${await pill()} / ${await playAria()}`);
+  await ctx.run(`document.querySelector('.detail [data-action="play"]').click()`);
+  await waitFor(() => plays.length, 3000);
+  check('...waehrend des Speicherns gestartet: Teil 1 von vorn', plays[0]?.itemId === paper.Id && plays[0]?.startTicks === 0, JSON.stringify(plays));
+  await fetch('http://127.0.0.1:8097/__debug/delay?writes=0', { method: 'POST' });
+  check('...beim Server sind beide Teile gesehen, die Stelle in Teil 2 ist fort', (await waitFor(() => both() === 'true,true', 4000)) && !state.progress.has(part2.Id), both());
+  await ctx.wait(800);
+  check('...und so bleibt es nach dem Nachladen', (await pill()) && /^Abspielen/.test(await playAria()), `${await pill()} / ${await playAria()}`);
+  await ctx.capture(path.join(out, 'MP-07-gesehen.png'));
+  // Teil 2 nimmt der Server nicht an: der Film ist weiter gesehen, mit Hinweis
+  state.faults.played = { how: '500', left: 1 };
+  await clickPlayed();
+  const told = await waitPage(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /nicht gespeichert/.test(t.textContent))`, 4000);
+  await ctx.wait(600);
+  check('Ein Teil wird nicht gespeichert: Hinweis, der Film steht wieder als gesehen da', told && (await pill()) && both() === 'true,true', `${told} / ${await pill()} / ${both()}`);
+  await clickPlayed();
+  check('Als ungesehen markiert: beide Teile', (await waitFor(() => both() === 'false,false', 4000)) && !(await pill()), both());
+
+  // Kartenmenue: dieselbe Regel
+  const cardMenu = async (id, label) => {
+    await ctx.run(`location.hash = '#/home'`);
+    await waitPage(`!!document.querySelector('.home .card[data-item-id="${id}"] .thumb')`, 9000);
+    await ctx.wait(600);
+    await ctx.run(`document.querySelector('.home .card[data-item-id="${id}"] .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await waitPage(`!!document.querySelector('.menu.open:not(.closing)')`, 2000);
+    return pick(label);
+  };
+  state.progress.set(paper.Id, 300 * 1e7);
+  await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
+  await ctx.wait(1500);
+  check('Kartenmenue "Als gesehen markieren": beide Teile', (await cardMenu(paper.Id, 'Als gesehen markieren')) && (await waitFor(() => both() === 'true,true', 4000)), both());
+  state.played.clear();
+  state.progress.set(paper.Id, 300 * 1e7);
+  state.progress.set(part2.Id, 600 * 1e7);
+  await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
+  await ctx.wait(1500);
+  check('Aus "Weiterschauen" entfernt: keine Stelle mehr, in keinem Teil', (await cardMenu(paper.Id, 'Aus „Weiterschauen“ entfernen')) && (await waitFor(() => !state.progress.has(paper.Id) && !state.progress.has(part2.Id), 4000)), `${state.progress.has(paper.Id)} / ${state.progress.has(part2.Id)}`);
+  player.play = realPlay;
 
   // ---------- ohne Teile und Fassungen: wie bisher ----------
   state.variants = false;

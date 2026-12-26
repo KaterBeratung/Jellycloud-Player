@@ -2,7 +2,7 @@
 //  - Kennzeichen: Punkt am Profil im Rot von iOS, in jedem Design und jeder Akzentfarbe gleich; am Reiter "Anfragen" steht nie eine Zahl (seit 1.2.126)
 //  - Mitteilungen: je Mitteilung eine Karte (Rundung 22, Abstand 8, Plakat 46 x 69), Ungelesenes halbfett mit Punkt 8
 //  - kurze Hinweise: eine Kapsel (Masse, Symbol, Lage), immer nur eine zugleich, geht nach vier Sekunden, Aktion als Knopf rechts, bleibt unter der Maus
-//  - Update: dieselbe Kapsel, einmal je Version, wartet auf einen anderen Hinweis; danach nur Punkt am Profil und Zeile im Profilmenue
+//  - Update: steht seit 1.2.129 oben rechts (update.js) und laesst Hinweise, Punkt am Profil und Profilmenue in Ruhe
 //  - "Seerr verbinden" unten rechts verdeckt die Seitenpunkte des Banners nicht
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/messages.js
 const path = require('node:path');
@@ -164,32 +164,22 @@ module.exports = async (ctx) => {
   await ctx.wait(400);
   check('Ein langer Satz bricht in der Kapsel um, nichts ragt heraus', await ctx.run(`(() => { const c = document.querySelector('.notice-cap.in').getBoundingClientRect(); const x = document.querySelector('.notice-cap-text'); const r = document.createRange(); r.selectNodeContents(x); const t = r.getBoundingClientRect(); return t.left > c.left && t.right <= c.right - 14 && t.top > c.top && t.bottom < c.bottom && t.height > 30 && Math.round(innerHeight - c.bottom) === 24; })()`));
 
-  // ---------- Update: dieselbe Kapsel, wartet auf den Hinweis davor ----------
-  const publish = (version, extra = {}) => ctx.updater._publish({ status: 'available', version, size: 128e6, notes: 'Neu: einheitliche Meldungen', date: '2026-12-24T10:00:00Z', ...extra });
-  publish('9.0.1');
-  await ctx.wait(600);
-  check('Ein gefundenes Update wartet, solange ein anderer Hinweis steht', !(await hints()).some((x) => /9\.0\.1/.test(x)) && (await hints()).length === 1, JSON.stringify(await hints()));
-  const came = await waitFor(`document.querySelector('.notice-cap.in .notice-cap-btn')?.getAttribute('aria-label') === 'Version 9.0.1 ist verfügbar'`, 7000);
+  // ---------- Update: steht oben rechts (update.js), hier unten und am Profil aendert es nichts ----------
+  const before = await hints();
+  ctx.updater._publish({ status: 'available', version: '9.0.1', size: 128e6, notes: 'Neu: einheitliche Meldungen', date: '2026-12-24T10:00:00Z' });
+  const up = await waitFor(`/9\\.0\\.1/.test(document.querySelector('.upd-cap:not([hidden])')?.textContent ?? '')`, 2000);
   await ctx.wait(500);
-  const l3 = await look();
-  check('...und kommt danach in derselben Kapsel, mit dem Knopf "Anzeigen"', came && l3?.w === 460 && l3.h <= 58 && l3.knopf?.text === 'Anzeigen', JSON.stringify(l3));
+  check('Ein gefundenes Update steht oben rechts; der Hinweis unten bleibt, was er war', up && before.length === 1 && JSON.stringify(await hints()) === JSON.stringify(before), JSON.stringify({ up, vorher: before, jetzt: await hints() }));
   await shot('08-update');
-  const green = await ctx.run(`(() => { const b = document.querySelector('.tool.who'); const s = getComputedStyle(b, '::after'); return { an: b.classList.contains('has-update'), bg: s.backgroundColor, w: s.width }; })()`);
-  check('Daneben nur ein kleiner Punkt am Profil, kein zweiter Hinweis unter der Leiste', green.an && green.w === '9px' && (await ctx.run(`document.querySelectorAll('.topbar .navpill a, .topbar .toolpill > *').length === document.querySelectorAll('.topbar .nav-link').length + document.querySelectorAll('.topbar .tool').length`)), JSON.stringify(green));
   await gone();
-  publish('9.0.1', { status: 'downloading', received: 10 });
-  publish('9.0.1');
   await ctx.wait(700);
-  check('Einmal je Version: derselbe Fund meldet sich nicht wieder', (await hints()).length === 0, JSON.stringify(await hints()));
+  check('...und danach kommt dort nichts nach', (await hints()).length === 0, JSON.stringify(await hints()));
   const menu2 = await openMenu();
-  check('Im Profilmenue steht das Update bei "Einstellungen", kein eigener Eintrag', menu2.Einstellungen === 'Update 9.0.1 verfügbar' && JSON.stringify(Object.keys(menu2)) === JSON.stringify(Object.keys(menu)), JSON.stringify(menu2));
+  check('Das Profilmenue bleibt, wie es war: das Update steht nur oben rechts', JSON.stringify(Object.keys(menu2)) === JSON.stringify(Object.keys(menu)) && menu2.Einstellungen === '', JSON.stringify(menu2));
   await shot('09-profilmenue-update');
-  await pick('Einstellungen');
-  check('...und fuehrt gleich zur Info-Seite mit dem Update', await waitFor(`location.hash === '#/settings/about' && /9\\.0\\.1/.test(document.querySelector('.settings-panel')?.textContent ?? '')`, 5000), await ctx.run('location.hash'));
+  input({ type: 'keyDown', keyCode: 'Escape' });
+  await waitFor(`!document.querySelector('.menu')`, 1500);
   ctx.updater._publish({ status: 'none' });
-  await ctx.run(`location.hash = '#/home'`);
-  await waitFor(`!!document.querySelector('.hero-slide.active')`);
-  check('Ohne Update kein Punkt', await ctx.run(`!document.querySelector('.has-update')`));
 
   // ---------- Punkt in jedem Design und bei jeder Akzentfarbe gleich ----------
   const seen = [];

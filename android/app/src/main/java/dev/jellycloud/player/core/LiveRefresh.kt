@@ -14,8 +14,8 @@ sealed interface ServerChange {
  * - Nie sofort: ein Scan des Servers meldet in Schueben, und ein Titel ist erst nach seinen Metadaten vollstaendig ([SETTLE_MS]).
  * - Nie dauernd: zwischen zwei Nachladen liegt ein Mindestabstand. Spielt ein anderes Geraet, meldet Jellyfin den Spielstand alle paar Sekunden; die
  *   Startseite laedt dann hoechstens einmal je [USER_DATA_GAP_MS] neu.
- * - Nie unter dem Player und nie im Hintergrund: nach dem Schliessen des Players und bei der Rueckkehr laedt die App ohnehin neu.
- * Der Takt jede Viertelstunde (`Notifications.reloadsContent`) bleibt als Rueckfall: fuer Server, deren Proxy keine WebSockets durchreicht, und fuer
+ * - Nie unter dem Player und nie im Hintergrund: was dann faellig war, holt die App nach dem Schliessen des Players bzw. bei der Rueckkehr einmal nach.
+ * Der Takt jede Viertelstunde (`Notifications.contentDue`) bleibt als Rueckfall: fuer Server, deren Proxy keine WebSockets durchreicht, und fuer
  * Seerr, das keine solche Verbindung hat.
  */
 object LiveRefresh {
@@ -36,6 +36,6 @@ object LiveRefresh {
         return maxOf(SETTLE_MS, gap - maxOf(0L, sinceLastMs))
     }
 
-    /** Wird beim Ablauf der Wartezeit wirklich nachgeladen? */
+    /** Darf jetzt nachgeladen werden? Sonst wird es nachgeholt (`AppModel.catchUpReload`). */
     fun reloads(playerOpen: Boolean, active: Boolean): Boolean = !playerOpen && active
 }

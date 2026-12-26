@@ -384,6 +384,14 @@ test('Neue Kennung des Profils (andere Adresse des Servers): der Bestand zieht m
   center.activate(null);
   center.activate({ profile: 'neu|anna', seerr: 'https://melden.seerr.test' });
   assert.deepEqual(ids(center), ['seerr-1-available'], 'auch aus der Ablage');
+  // Die Adresse des Seerr leitet inzwischen um: auch dann zieht der Bestand mit, ohne neu zu laden
+  center.moveSeerr('neu|anna', 'https://melden.seerr.test', 'https://neu.seerr.test');
+  center.activate({ profile: 'neu|anna', seerr: 'https://neu.seerr.test' });
+  assert.deepEqual(ids(center), ['seerr-1-available']);
+  center.activate(null);
+  center.moveSeerr('neu|anna', 'https://neu.seerr.test', 'https://melden.seerr.test');
+  center.activate({ profile: 'neu|anna', seerr: 'https://melden.seerr.test' });
+  assert.deepEqual(ids(center), ['seerr-1-available'], 'auch in der Ablage eines anderen Profils');
   center.activate({ profile: 'neu|anna', seerr: 'https://anderer.seerr.test' });
   center.setPreferences({ system: true }); // legt den zweiten Bestand an
   center.forget('neu|anna', 'https://melden.seerr.test');
@@ -447,7 +455,7 @@ test('Windows: die Einstellungen je Profil liegen als "<Profil>-prefs" im Dateno
   }
 });
 
-test('Abgleich bei offener App (Apple 116.10, 119.9): jede Minute, die Inhalte jede Viertelstunde, nie unter dem Player und nie im Hintergrund', () => {
+test('Abgleich bei offener App (Apple 116.10, 119.9): jede Minute, die Inhalte jede Viertelstunde', () => {
   assert.equal(N.INTERVAL_MS, 60 * 1000);
   assert.equal(N.INTERVAL_MS * N.CONTENT_EVERY, 15 * 60 * 1000);
   assert.equal(N.reloadsContent(1), false);
@@ -455,8 +463,6 @@ test('Abgleich bei offener App (Apple 116.10, 119.9): jede Minute, die Inhalte j
   assert.equal(N.reloadsContent(14), false);
   assert.equal(N.reloadsContent(15), true);
   assert.equal(N.reloadsContent(30), true);
-  assert.equal(N.reloadsContent(15, { playerOpen: true }), false);
-  assert.equal(N.reloadsContent(30, { active: false }), false);
   assert.equal(N.reloadsContent(0), false);
 });
 

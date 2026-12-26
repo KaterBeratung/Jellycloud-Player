@@ -5,7 +5,7 @@ import { t } from './i18n.js';
  * Der kurze Hinweis der App (Apple `NoticeCapsule`, seit 1.2.123 fuer alle): eine Glas-Kapsel unten in der Mitte, in Form, Breite und Platz wie "Auf
  * diesem Gerät fortsetzen" (handoff.js). Links das Symbol im Kreis, daneben der Hinweis halbfett, eine Aktion als Knopf rechts. Sie waechst aus ihrer
  * Unterkante, schiebt nichts und geht nach vier Sekunden von selbst; ein Klick blendet sie sofort aus.
- * Es steht immer nur eine da: eine neue ersetzt die alte an ihrem Platz. Was warten kann ("Verbunden über …", "Neu: …", ein Update), reiht
+ * Es steht immer nur eine da: eine neue ersetzt die alte an ihrem Platz. Was warten kann ("Verbunden über …", "Neu: …"), reiht
  * notice-capsule.js ein; alles andere (ui.js `toast`) kommt sofort.
  */
 const SHOW_MS = 4000;
@@ -16,6 +16,9 @@ let current = null; // Ausblenden der sichtbaren Kapsel
 
 /** Ob der Platz belegt ist, auch noch von einer Kapsel, die gerade geht. */
 export const capsuleShown = () => !!host?.firstElementChild;
+
+/** Blendet den sichtbaren Hinweis aus, gleich welchen. */
+export const hideCapsule = () => current?.();
 
 /**
  * Zeigt einen Hinweis. label: der Text fuers Bild, wenn er sich vom angesagten unterscheidet (Umbruchstellen einer Adresse); action ({ label, run }): der

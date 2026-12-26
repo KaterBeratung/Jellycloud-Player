@@ -134,7 +134,6 @@ object LegacyImport {
             pl.str("subtitleLanguage")?.let { out = out.copy(subtitleLanguage = it.take(12)) }
             pl.str("subtitleMode")?.takeIf { it in setOf("server", "off", "forced", "always", "smart") }?.let { out = out.copy(subtitleMode = it) }
             pl.int("maxBitrateMbps")?.takeIf { it in 0..1000 }?.let { out = out.copy(maxBitrateMbps = it) }
-            pl.bool("allowTranscode")?.let { out = out.copy(allowTranscode = it) }
             pl.bool("autoplayNext")?.let { out = out.copy(autoPlayNext = it) }
             pl.bool("keepSurround")?.let { out = out.copy(keepSurround = it) }
             pl.bool("showHandoff")?.let { out = out.copy(showHandoff = it) }

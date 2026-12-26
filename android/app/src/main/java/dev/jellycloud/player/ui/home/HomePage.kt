@@ -83,7 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
 import dev.jellycloud.player.core.HomeRows
@@ -103,6 +103,7 @@ import dev.jellycloud.player.design.PageState
 import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.PrimaryButton
+import dev.jellycloud.player.design.RatingText
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.ThumbCard
@@ -118,14 +119,13 @@ import dev.jellycloud.player.ui.detail.wrappingLine
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
-import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.OnReselect
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.PageHeader
-import dev.jellycloud.player.ui.shell.TAB_BAR_HEIGHT
 import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -152,7 +152,6 @@ fun HomePage() {
     val profile = account?.id
     val c = client ?: return
 
-    suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
     // Geladen wird beim ersten Erscheinen, bei einem anderen Profil, beim Aktualisieren und wenn der Server das Ende einer Wiedergabe bestaetigt
     // hat (still: die Reihen bleiben stehen, bis die neuen da sind), nicht bei jeder Rueckkehr von einer Unterseite
     val pulling = retained("pulling") { androidx.compose.runtime.mutableStateOf(false) }
@@ -167,7 +166,9 @@ fun HomePage() {
     val capsule = LocalRetryCapsule.current
     val reload = loadInStack("home", listOf(c.baseUrl, c.userId, refresh, ended)) {
         val pulled = pulling.value
-        guarded { store.load(c, { model.prefs.value }, profile, model.seerr.rememberedAddress) }
+        try {
+            store.load(c, { model.prefs.value }, profile, model.seerr.rememberedAddress)
+        } catch (e: JellyfinError) { model.refused(c, e)?.let(store::fail) }
         // Heruntergezogen, und es kam nichts: der Grund kurz in der Kapsel wie in der Mediathek (die leere Seite nennt ihn selbst). Bis 1.2.127 verschwand
         // nur der Kreisel. Stilles Nachladen bleibt still
         if (pulled && !store.isEmptyPage) store.loadError?.let { capsule?.invoke(it) }
@@ -183,7 +184,7 @@ fun HomePage() {
     val seerrUser by model.seerr.user.collectAsState()
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
-    // Seerr prueft noch (Start der App) oder antwortet gerade nicht: die Top 10 von vorhin bleiben stehen, die uebrigen Seerr-Reihen fallen weg
+    // Seerr prueft noch (Start der App) oder antwortet gerade nicht: seine Reihen bleiben stehen
     val seerrWaits = seerrConnection.keepsRemembered
     // Eine ausgeblendete Reihe laedt nicht mit; wieder eingeblendet, holt die Startseite sie nach
     val seerrHidden = prefs.homeRows(profile).hidden.filter { it in HomeRows.SEERR_ROWS }.sorted()
@@ -191,15 +192,13 @@ fun HomePage() {
         // Ziehen zum Aktualisieren laedt auch die Rangfolge neu; sonst gilt sie 30 Minuten. Bis 1.2.126 lud sie auch jede stille Aktualisierung neu
         val asked = rankingAsked.value
         rankingAsked.value = false
-        guarded { store.loadSeerr(seerr, c, seerrUser?.id, { model.prefs.value }, profile, force = asked, keepRanking = seerrWaits) }
+        try {
+            store.loadSeerr(seerr, c, seerrUser?.id, { model.prefs.value }, profile, force = asked, keep = model.seerr.rememberedAddress)
+        } catch (_: JellyfinError) { model.sessionExpired(c) }
     }
 
     // Steht die Startseite (oder ist sie gescheitert), darf die Startanimation loslaufen
     LaunchedEffect(store.hasLoaded, store.loadError) { if (store.hasLoaded || store.loadError != null) model.markStartReady() }
-    // Sitzungen auf anderen Geraeten: abgefragt nur, solange die Startseite vorne ist (erste Seite des Reiters Start). Fernseher: die Huelle fragt ab,
-    // solange die obere Leiste mit "Hier fortsetzen" steht (`MainShell`)
-    if (!LocalLayout.current.isTV) HandoffPolling(front = nav.tab == MainTab.HOME && nav.stack(MainTab.HOME).size == 1)
-    var handoffShown by remember { androidx.compose.runtime.mutableStateOf(false) }
 
     val list = retained("homeList") { androidx.compose.foundation.lazy.LazyListState() }
     val still = LocalMotionReduced.current
@@ -211,10 +210,9 @@ fun HomePage() {
     val layout = LocalLayout.current
     val pageHeight = (LocalPageHeight.current ?: layout.height).value
     // Das Banner endet so weit ueber der Reiterleiste, dass die Ueberschrift der ersten Reihe zu sehen ist. Bis 1.2.127 war es bis Android 14 um die Leisten
-    // des Systems zu niedrig, und ueber den drei Tasten lag die Ueberschrift hinter der Reiterleiste. Fernseher: es fuellt den Bildschirm wie ein Tablet (die
-    // Leiste steht oben ueber ihm, unten schaut die erste Reihe hervor)
-    val barRoom = if (layout.isTV) TAB_BAR_HEIGHT + 24f else LocalChromeInsets.current.bottom.value
-    val bannerHeight = HomeStore.bannerHeight(pageHeight - statusTop.value - barRoom, layout.isTablet || layout.isTV).dp
+    // des Systems zu niedrig, und ueber den drei Tasten lag die Ueberschrift hinter der Reiterleiste. Der Platz fuer sie rechnet mit einer Statusleiste: ohne
+    // (untere Haelfte des geteilten Bildschirms) gilt deren uebliche Hoehe, sonst laege die Ueberschrift dort halb hinter der Reiterleiste
+    val bannerHeight = HomeStore.bannerHeight(pageHeight - maxOf(statusTop.value, 24f) - LocalChromeInsets.current.bottom.value, layout.isTablet).dp
     // Flaeche oben (`GlowVeil`, wie homeBar in HomeView+iOS.swift): laeuft Inhalt unter die feste Kopfzeile, liegt hinter ihr und der Uhr die Flaeche der
     // Seite; in Ruhe ueber dem Banner bleibt sie weg. Der obere Glow, der der Seite wie der in dieser Flaeche, erst, wenn das Banner ganz hinaus ist, mit
     // 120 dp Vorlauf: beim Zurueckscrollen ist er weg, bevor die Unterkante des Banners erscheint. Fernseher: keine Flaeche, unter seiner Leiste laeuft
@@ -270,6 +268,8 @@ fun HomePage() {
             lastRows[0] = rows
         }
     }
+    // Steht "Läuft auf …" ueber der Reiterleiste, endet die letzte Reihe darueber
+    val capsuleSpace = standingCapsuleSpace()
     // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
     Box(Modifier.fillMaxSize()) {
@@ -287,7 +287,7 @@ fun HomePage() {
                     store.loadError != null && store.isEmptyPage ->
                         PageStatus(PageState.Failed(stringResource(R.string.home_failed), store.loadError.orEmpty()) { reload(); store.loadError }, Modifier.fillMaxSize())
                     store.isEmptyPage -> PageStatus(
-                        if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Home, stringResource(R.string.home_all_hidden_message),
+                        if (store.emptyByChoice) PageState.Action(stringResource(R.string.home_all_hidden), JcIcons.Settings, stringResource(R.string.home_all_hidden_message),
                             stringResource(R.string.home_customize)) { nav.push(Page.HomeRowsEditor) }
                         else PageState.Empty(stringResource(R.string.home_empty), JcIcons.Film, stringResource(R.string.home_empty_message)),
                         Modifier.fillMaxSize(),
@@ -305,8 +305,7 @@ fun HomePage() {
                             }
                             item("footer") {
                                 BottomBarSpace()
-                                // Solange die Kapsel "Auf diesem Geraet fortsetzen" zu sehen ist, bekommt das Ende der Seite ihren Platz
-                                if (handoffShown) Spacer(Modifier.height(HANDOFF_SPACE))
+                                Spacer(Modifier.height(capsuleSpace))
                             }
                         }
                     }
@@ -330,7 +329,7 @@ fun HomePage() {
             // Kopfzeile "Start" mit Profil; auf dem Fernseher steht beides in der oberen Leiste, die Seite laesst nur ihren Platz frei
             header = {
                 if (layout.isTV) Spacer(Modifier.height(LocalChromeInsets.current.top))
-                else PageHeader(stringResource(R.string.tab_home), trailing = { HomeHeaderTrailing() })
+                else stringResource(R.string.tab_home).let { title -> PageHeader(title, trailing = { HomeHeaderTrailing(title) }) }
             },
             // "Neu verfügbar" (Apple 116.11) haengt unter der Kopfzeile, ueber dem Inhalt; der Fernseher zeigt ihn nicht
             hint = {
@@ -340,9 +339,8 @@ fun HomePage() {
                 }
             },
             // Er endet ueber der Reiterleiste bzw. ueber der Kapsel zum Fortsetzen; was nicht hineinpasst, rollt
-            hintBottom = LocalChromeInsets.current.bottom + 8.dp + if (handoffShown) HANDOFF_SPACE else 0.dp,
+            hintBottom = LocalChromeInsets.current.bottom + 8.dp + capsuleSpace,
         )
-        HandoffCapsule { handoffShown = it }
     }
 }
 
@@ -534,7 +532,7 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
     val artwork = LocalArtwork.current
     val layout = LocalLayout.current
     val nav = LocalNavigator.current
-    val play = LocalPlayItem.current
+    val model = LocalAppModel.current
     val reduced = LocalMotionReduced.current
     val item = slide.item
     // Bild und Logo folgen dem, was der Server zeigt (Apple 118.1: getauscht, erscheint nach dem Nachladen); der Zoom bleibt beim Titel und laeuft weiter
@@ -578,13 +576,13 @@ private fun HeroSlideView(slide: HomeStore.Slide, isCurrent: Boolean, seriesTarg
                     textAlign = TextAlign.Center).balanced(), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             }
             // Grosse Schrift: die Angaben brechen nach einem Punkt um, statt mitten in der Laufzeit zu enden (wie die Angabenzeile der Detailseite)
-            Text(wrappingLine(heroMeta(item).split(" · ")),
+            RatingText(wrappingLine(heroMeta(item).split(" · ")),
                 style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, shadow = shadow, textAlign = TextAlign.Center),
                 color = Color.White.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (item.isMovie || item.isSeries) {
                     // Tablet: der Hauptknopf ist breiter (Apple: mindestens 200 pt auf dem iPad)
-                    PrimaryButton(if (target?.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), { play(dev.jellycloud.player.app.PlayRequest(target ?: item)) },
+                    PrimaryButton(if (target?.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), { model.play(PlayRequest(target ?: item)) },
                         Modifier.then(if (layout.isTablet) Modifier.widthIn(min = 200.dp) else Modifier), fullWidth = false, enabled = !gone, icon = JcIcons.Play)
                 }
                 if (item.isMovie || item.isSeries) HeroFavoriteButton(item, enabled = !gone)
@@ -628,12 +626,12 @@ private fun HeroFavoriteButton(item: BaseItem, enabled: Boolean = true) {
             scope.launch {
                 try {
                     c.setFavorite(item.id, next)
-                    model.itemStateChanged(item.id)
+                    model.itemStateChanged(item)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     favorite = !next
-                    dev.jellycloud.player.ui.detail.noteStateNotSaved(context, model, c, isFavorite = true, e)
+                    dev.jellycloud.player.ui.detail.noteStateNotSaved(context, model, c, item, isFavorite = true, e)
                 } finally {
                     saving = false
                 }
@@ -642,11 +640,13 @@ private fun HeroFavoriteButton(item: BaseItem, enabled: Boolean = true) {
     }, Modifier.testTag("heroFavorite"), enabled = enabled, selected = favorite)
 }
 
-/** Jahr · Freigabe · Laufzeit · Staffeln · Bewertung (Banner, Kopfbereich auf dem Fernseher). */
+/**
+ * Jahr · Freigabe · Laufzeit · Bewertung im Banner. Ohne die Zahl der Staffeln: an einer Serie aus "Neueste" zaehlt der Server als `childCount` ihre neuen
+ * Folgen.
+ */
 internal fun heroMeta(item: BaseItem): String = buildList {
     item.productionYear?.let { add(it.toString()) }
     item.officialRating?.let { add(it) }
     Format.runtime(item.runtimeSeconds)?.let { add(it) }
-    if (item.isSeries) item.childCount?.let { n -> Format.seasonCount(n).takeIf { it.isNotEmpty() }?.let { add(it) } }
     item.communityRating?.let { r -> Format.rating(r).takeIf { it.isNotEmpty() }?.let { add(it) } }
 }.joinToString(" · ")

@@ -3,6 +3,8 @@
 //    "Weiterschauen" entfernen, Gesehen, Favorit; danach zeigen alle Seiten den Stand des Servers, ohne Neuaufbau (Startseite: Reihen an ihrer Stelle,
 //    Banner bleibt; Mediathek: die Karte an ihrem Platz; Detailseite: Folgen und "Abspielen"); Top 10: am Plakat, nicht an der Ziffer
 //  - Detailseite: "S1 E4 Fortsetzen ab 12:40", Staffel beim Oeffnen (nicht die Extras), Knopfreihe Abspielen, Gesehen, "…" (kein Gesehen-Tag), Informationsblock
+//  - Serie (1.2.129): fehlende Folgen und Staffeln stehen nicht da; "Gesehen" gilt sofort fuer Folgen und "Abspielen" und kommt nach einem Fehler zurueck;
+//    neue und verschwundene Staffeln folgen dem Server; die Seite einer Folge folgt "Gesehen" ihrer Serie
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/item-menu.js
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -215,7 +217,7 @@ module.exports = async (ctx) => {
   const d2ok = await waitFor(`document.querySelector('.detail [data-action="played"]').classList.contains('on')`, 4000);
   await ctx.wait(500); // die Kapsel ist aufgegangen
   const d2 = await ctx.run(`(() => { const p = document.querySelector('.detail [data-action="played"]'); const l = p.querySelector('.played-label'); return { play: document.querySelector('.detail [data-action="play"]').textContent.trim(), label: p.getAttribute('aria-label'), pressed: p.getAttribute('aria-pressed'), word: l?.textContent, wordShown: !!l && +getComputedStyle(l).opacity === 1 && l.getBoundingClientRect().width > 20, tags: [...document.querySelectorAll('.detail .detail-tags .tag')].map((t) => t.textContent), same: document.querySelector('.detail-head').__mark === 1 }; })()`);
-  check('Gesehen auf der Detailseite (Apple Build 112): der Knopf wird zur Kapsel "Gesehen", bietet das Gegenteil an, "Abspielen" von vorn; kein Gesehen-Tag; die Seite baut sich nicht neu auf', d2ok && d2.word === 'Gesehen' && d2.wordShown && d2.pressed === 'true' && d2.label === 'Als ungesehen markieren' && d2.play === 'Abspielen' && !d2.tags.includes('Gesehen') && d2.same && state.played.has(neon.Id), JSON.stringify(d2));
+  check('Gesehen auf der Detailseite (Apple Build 112): der Knopf wird zur Kapsel "Gesehen", bietet das Gegenteil an, "Abspielen" von vorn; kein Gesehen-Tag; die Seite baut sich nicht neu auf', d2ok && d2.word === 'Gesehen' && d2.wordShown && d2.pressed === null && d2.label === 'Als ungesehen markieren' && d2.play === 'Abspielen' && !d2.tags.includes('Gesehen') && d2.same && state.played.has(neon.Id), JSON.stringify(d2));
   const dm2 = await (async () => { await ctx.run(`document.querySelector('.detail [data-action="more"]').click()`); await waitFor(`!!document.querySelector('.menu.open')`, 2000); const l = (await menu())?.labels ?? []; input({ type: 'keyDown', keyCode: 'Escape' }); await noMenu(); return l; })();
   check('...und im Menue "…" kein "Von vorn" mehr', dm2.length > 0 && !dm2.includes('Von vorn'), JSON.stringify(dm2));
   await ctx.capture(path.join(out, 'M-02-detail-film.png'));
@@ -267,6 +269,101 @@ module.exports = async (ctx) => {
   items.delete(extras.Id);
   items.delete(extraEp.Id);
   children.delete(extras.Id);
+
+  // ---------- 4b. Serie mit Extras und fehlenden Folgen; "Gesehen" der ganzen Serie; Staffeln folgen dem Server ----------
+  const debug = (q) => fetch(`${BASE}/__debug/${q}`, { method: 'POST' });
+  const until = async (fn, ms = 6000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !fn()) await ctx.wait(60);
+    return !!fn();
+  };
+  await debug('seasons?extras=1&missing=1');
+  const harbor = byName('Series', 'Harbor Lights');
+  const harborEps = () => [...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === harbor.Id && !i.Missing);
+  const first = episodeOf(harbor, 1, 1);
+  state.progress.set(first.Id, 600 * 1e7);
+  await go(`#/item/${harbor.Id}`, `document.querySelector('.detail .detail-title, .detail .detail-logo') && ${PLAY_NAME('.detail')}.startsWith('S1 E1')`);
+  const seriesNow = () => ctx.run(`(() => { const rows = [...document.querySelectorAll('.detail .episodes .ep')]; const b = document.querySelector('.detail [data-action="play"]'); return { tabs: [...document.querySelectorAll('.detail .season-tabs .tab')].map((t) => t.textContent), on: document.querySelector('.detail .season-tabs .tab.on')?.textContent,
+    meta: document.querySelector('.detail .detail-meta').textContent, eps: rows.length, ticks: rows.filter((r) => r.querySelector('.corner.played')).length, bars: rows.filter((r) => r.querySelector('.progress')).length, play: ${PLAY_NAME('.detail')}, off: b.disabled, pill: document.querySelector('.detail [data-action="played"]').classList.contains('on') }; })()`);
+  const h1 = await seriesNow();
+  check('Fehlende Folgen: die Staffel, von der keine da ist, hat keinen Reiter, die ohne eigenen Ordner schon', JSON.stringify(h1.tabs) === JSON.stringify(['Extras', 'Staffel 1', 'Staffel 2', 'Staffel 3', 'Staffel 4']), JSON.stringify(h1.tabs));
+  check('...die Folgenliste nennt nur, was da ist, die Angabenzeile zaehlt vier Staffeln (ohne Extras)', h1.eps === 5 && /4 Staffeln/.test(h1.meta), JSON.stringify(h1));
+
+  // Der Server nimmt "Gesehen" gerade erst an: Folgen, Knopf und "Abspielen" zeigen es schon; wer jetzt startet, beginnt vorn
+  const plays = [];
+  const realPlay = ctx.player.play;
+  ctx.player.play = async (req) => void plays.push(req);
+  await ctx.run(`document.querySelector('.detail-head').__mark = 1`);
+  await debug('delay?writes=hold');
+  await ctx.run(`document.querySelector('.detail [data-action="played"]').click()`);
+  await ctx.wait(150);
+  const h2 = await seriesNow();
+  check('Serie als gesehen markiert: sofort Haken an jeder Folge und "Abspielen" mit der ersten Folge der Staffel, ohne Stelle', h1.play.startsWith('S1 E1 Fortsetzen ab') && h1.bars === 1 && h2.pill && h2.ticks === h2.eps && h2.bars === 0 && h2.play.startsWith('S1 E1 Abspielen') && !h2.off, JSON.stringify({ h1, h2 }));
+  await ctx.capture(path.join(out, 'M-05-serie-gesehen.png'));
+  await ctx.run(`document.querySelector('.detail [data-action="play"]').click()`);
+  await until(() => plays.length);
+  check('...waehrend des Speicherns gestartet: die Folge beginnt vorn', plays[0]?.itemId === first.Id && plays[0]?.startTicks === 0, JSON.stringify(plays));
+  await ctx.run(`document.querySelector('.detail .episodes .ep[data-id="${first.Id}"] .ep-thumb').click()`);
+  await until(() => plays.length > 1);
+  check('...ebenso aus der Folgenliste', plays[1]?.itemId === first.Id && plays[1]?.startTicks === 0, JSON.stringify(plays[1]));
+  // Eine andere Staffel, noch waehrend des Speicherns: auch ihre Folgen tragen den Haken
+  await ctx.run(`[...document.querySelectorAll('.detail .season-tabs .tab')].find((t) => t.textContent === 'Staffel 2').click()`);
+  await waitFor(`${PLAY_NAME('.detail')}.startsWith('S2 E1')`, 4000);
+  const h3 = await seriesNow();
+  check('...eine Staffel, die erst jetzt laedt: ebenfalls gesehen, "Abspielen" nimmt ihre erste Folge', h3.on === 'Staffel 2' && h3.ticks === h3.eps && h3.eps > 0 && h3.play.startsWith('S2 E1 Abspielen'), JSON.stringify(h3));
+  // Gespeichert, aber die Folgen kommen auf sich warten: nichts springt zurueck, der Knopf bleibt bedienbar
+  await debug('delay?episodes=hold');
+  await ctx.run(`(() => { window.__seen = []; const look = () => { const b = document.querySelector('.detail [data-action="play"]'); const s = b.disabled + '|' + (b.getAttribute('aria-label') ?? b.textContent.trim()) + '|' + document.querySelectorAll('.detail .episodes .ep .corner.played').length; if (window.__seen.at(-1) !== s) window.__seen.push(s); if (window.__watch) requestAnimationFrame(look); }; window.__watch = true; look(); })()`);
+  await debug('delay?writes=0');
+  const allSeen = await until(() => harborEps().every((e) => state.played.has(e.Id)));
+  await ctx.wait(700);
+  await debug('delay?episodes=0');
+  await ctx.wait(700);
+  const steps = await ctx.run(`(window.__watch = false, window.__seen)`);
+  check('...gespeichert: der Knopf wird dabei nie gesperrt, kein Haken und keine Beschriftung springt zurueck', allSeen && steps.length === 1 && steps[0].startsWith('false|S2 E1 Abspielen'), JSON.stringify(steps));
+  check('...die Seite baut sich nicht neu auf', await ctx.run(`document.querySelector('.detail-head').__mark === 1`));
+
+  // Der Server nimmt es nicht an: alles wie vorher, mit Hinweis
+  const before4 = await seriesNow();
+  state.faults.played = { how: '500', left: 1 };
+  await ctx.run(`document.querySelector('.detail [data-action="played"]').click()`);
+  check('Nicht gespeichert: Hinweis, Folgen und "Abspielen" stehen wieder wie vorher', (await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /nicht gespeichert/.test(t.textContent))`, 4000)) && (await ctx.wait(500), JSON.stringify(await seriesNow()) === JSON.stringify(before4)), JSON.stringify({ before4, now: await seriesNow() }));
+
+  // Die Seite einer Folge im Speicher folgt "Gesehen" ihrer Serie
+  const second = episodeOf(harbor, 1, 2);
+  await go(`#/item/${second.Id}`, `document.querySelector('.detail .detail-title.episode')?.textContent === ${JSON.stringify(second.Name)}`);
+  const epPill = () => ctx.run(`document.querySelector('.detail [data-action="played"]')?.classList.contains('on')`);
+  const pillBefore = await epPill();
+  await go(`#/item/${harbor.Id}`, `!!document.querySelector('.detail .season-tabs .tab')`);
+  await ctx.run(`document.querySelector('.detail [data-action="played"]').click()`);
+  await until(() => !state.played.has(second.Id));
+  await ctx.wait(500);
+  await ctx.run('history.back()');
+  await waitFor(`location.hash === '#/item/${second.Id}' && !!document.querySelector('.detail .detail-title.episode')`);
+  await ctx.wait(300);
+  check('Serie als ungesehen markiert: die Seite ihrer Folge (im Speicher) zeigt es auch', pillBefore === true && (await epPill()) === false, JSON.stringify({ pillBefore, now: await epPill() }));
+
+  // Eine neue Staffel kommt dazu und geht wieder: ihr Reiter folgt, die uebrigen bleiben stehen, der Fokus geht nicht verloren
+  await go(`#/item/${harbor.Id}`, `!!document.querySelector('.detail .season-tabs .tab')`);
+  await ctx.run(`(() => { document.querySelector('.detail-head').__mark = 1; const t = [...document.querySelectorAll('.detail .season-tabs .tab')].find((x) => x.textContent === 'Staffel 1'); t.__mark = 1; t.focus(); })()`);
+  const contentChanged = () => ctx.run(`import('./js/actions.js').then((m) => m.contentChanged())`);
+  const s6 = add({ Id: id32('season:harbor:6'), Name: 'Staffel 6', Type: 'Season', IndexNumber: 6, SeriesId: harbor.Id, SeriesName: harbor.Name, ImageTags: {}, ParentId: harbor.Id }, null);
+  children.get(harbor.Id).push(s6.Id);
+  const e6 = add({ ...first, Id: id32('ep:harbor:6:1'), Name: 'Nachzuegler', IndexNumber: 1, ParentIndexNumber: 6, SeasonId: s6.Id, SeasonName: 'Staffel 6' }, s6.Id);
+  await contentChanged();
+  const came = await waitFor(`[...document.querySelectorAll('.detail .season-tabs .tab')].at(-1).textContent === 'Staffel 6' && /5 Staffeln/.test(document.querySelector('.detail .detail-meta').textContent)`, 5000);
+  check('Neue Staffel beim Server: ihr Reiter und die Zahl der Staffeln kommen dazu, der Rest bleibt stehen (auch der Fokus)', came && (await ctx.run(`document.querySelector('.detail-head').__mark === 1 && document.activeElement.__mark === 1 && document.activeElement.textContent === 'Staffel 1'`)), JSON.stringify(await seriesNow()));
+  await ctx.run(`(() => { const t = [...document.querySelectorAll('.detail .season-tabs .tab')].at(-1); t.click(); t.focus(); })()`);
+  await waitFor(`document.querySelector('.detail .season-tabs .tab.on').textContent === 'Staffel 6' && document.querySelectorAll('.detail .episodes .ep').length === 1`, 4000);
+  children.get(harbor.Id).pop();
+  for (const x of [s6, e6]) items.delete(x.Id);
+  children.delete(s6.Id);
+  await contentChanged();
+  const went = await waitFor(`document.querySelector('.detail .season-tabs .tab.on')?.textContent === 'Staffel 1' && document.querySelectorAll('.detail .episodes .ep').length === 5`, 5000);
+  check('Die gezeigte Staffel verschwindet: die Seite zeigt wieder Staffel 1, der Fokus steht auf ihrem Reiter', went && (await ctx.run(`document.activeElement.textContent === 'Staffel 1' && document.querySelectorAll('.detail .season-tabs .tab').length === 5`)), JSON.stringify(await seriesNow()));
+  ctx.player.play = realPlay;
+  state.progress.delete(first.Id);
+  await debug('seasons');
 
   // ---------- 5. Top 10 (mit Seerr): das Menue haengt am Plakat, nicht an der Ziffer; Seite eines Seerr-Titels wie die Detailseite ----------
   await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' })`);

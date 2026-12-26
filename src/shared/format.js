@@ -10,8 +10,8 @@
 
   const WORDS = {
     // season/seasons: vor Nummern ("Staffel 3", "Season 3"); one/many: nach einer Anzahl ("1 Staffel", "3 seasons")
-    de: { h: 'Std.', min: 'Min.', season: 'Staffel', seasons: 'Staffeln', one: 'Staffel', many: 'Staffeln', kinds: { Movie: 'Film', Series: 'Serie', Episode: 'Folge', Season: 'Staffel', BoxSet: 'Kollektion' }, play: 'Abspielen', resumeAt: 'Fortsetzen ab', playOf: 'Abspielen: ', resumeOf: 'Fortsetzen: ', left: (t) => `noch ${t}`, playEpisode: (e) => `${e} Abspielen`, resumeEpisode: (e, at) => `${e} Fortsetzen ab ${at}` },
-    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', kinds: { Movie: 'Movie', Series: 'TV show', Episode: 'Episode', Season: 'Season', BoxSet: 'Collection' }, play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ', left: (t) => `${t} left`, playEpisode: (e) => `Play ${e}`, resumeEpisode: (e, at) => `Resume ${e} from ${at}` }
+    de: { h: 'Std.', min: 'Min.', season: 'Staffel', seasons: 'Staffeln', one: 'Staffel', many: 'Staffeln', play: 'Abspielen', resumeAt: 'Fortsetzen ab', playOf: 'Abspielen: ', resumeOf: 'Fortsetzen: ', left: (t) => `noch ${t}`, playEpisode: (e) => `${e} Abspielen`, resumeEpisode: (e, at) => `${e} Fortsetzen ab ${at}` },
+    en: { h: 'h', min: 'min', season: 'Season', seasons: 'Seasons', one: 'season', many: 'seasons', play: 'Play', resumeAt: 'Resume from', playOf: 'Play: ', resumeOf: 'Resume: ', left: (t) => `${t} left`, playEpisode: (e) => `Play ${e}`, resumeEpisode: (e, at) => `Resume ${e} from ${at}` }
   };
   const words = (lang) => WORDS[String(lang || '').slice(0, 2).toLowerCase() === 'en' ? 'en' : 'de'];
   const int = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
@@ -39,7 +39,7 @@
     return rest ? `${Math.floor(minutes / 60)} ${w.h} ${rest} ${w.min}` : `${Math.floor(minutes / 60)} ${w.h}`;
   }
 
-  /** "1 Staffel" bzw. "3 Staffeln" (Angabenzeilen von Banner, Detailseite und Seerr-Fenster). */
+  /** "1 Staffel" bzw. "3 Staffeln" (Angabenzeilen von Detailseite und Seerr-Titel). */
   function seasonCount(n, lang) {
     const c = int(n);
     if (c === null || c < 1) return '';
@@ -96,12 +96,6 @@
     return [episodeNumbers(item), (item && typeof item.Name === 'string' && item.Name) || ''].filter(Boolean).join(' · ');
   }
 
-  /** Art des Eintrags in einem Wort, fuer Zeilen wie "Film · Animation · Abenteuer" (unbekannt: Film). */
-  function kindName(type, lang) {
-    const k = words(lang).kinds;
-    return k[type] || k.Movie;
-  }
-
   /** Die gemerkte Stelle eines Eintrags in Sekunden (UserData.PlaybackPositionTicks von Jellyfin), null, wenn er nicht angefangen ist. */
   function resumeSeconds(item) {
     const ticks = Number(item && item.UserData && item.UserData.PlaybackPositionTicks);
@@ -149,5 +143,5 @@
     };
   }
 
-  return { clock, runtime, seasonCount, seasonList, score, rating, episodeNumbers, episodeLabel, kindName, resumeSeconds, playLabel, playContent };
+  return { clock, runtime, seasonCount, seasonList, score, rating, episodeNumbers, episodeLabel, resumeSeconds, playLabel, playContent };
 });

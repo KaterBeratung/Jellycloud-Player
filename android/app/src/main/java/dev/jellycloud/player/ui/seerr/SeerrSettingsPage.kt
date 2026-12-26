@@ -125,7 +125,8 @@ fun SeerrSettingsPage() {
 
     /**
      * Nach dem Verbinden: beim ersten Mal eine schon eingetragene externe Adresse uebernehmen. Wieder angemeldet, sind beide noch gemerkt, auch wenn es
-     * ueber die zweite ging. `profile`: fuer wen verbunden wurde; ist es nicht mehr aktiv, gehoerte die Adresse zum falschen.
+     * ueber die zweite ging. `profile`: fuer wen verbunden wurde; ist es nicht mehr aktiv, gehoerte die Adresse zum falschen. Nicht aufrufen, wenn
+     * waehrend der Anmeldung getrennt wurde: dann ist nichts nachzufragen und nichts zu merken.
      */
     suspend fun afterConnect(address: String, profile: String?) {
         model.lastSeerrUrl = saved?.url ?: address.trim()
@@ -140,8 +141,7 @@ fun SeerrSettingsPage() {
         val profile = model.seerr.profileId
         scope.launch {
             try {
-                model.seerr.connect(address, userName, password)
-                afterConnect(address, profile)
+                if (model.seerr.connect(address, userName, password)) afterConnect(address, profile)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 form.error = e.message ?: connectFailed
             } finally {
@@ -157,8 +157,7 @@ fun SeerrSettingsPage() {
         val profile = model.seerr.profileId
         scope.launch {
             try {
-                model.seerr.connectQuick(address)
-                afterConnect(address, profile)
+                if (model.seerr.connectQuick(address)) afterConnect(address, profile)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 form.quickError = e.message ?: connectFailed
             } finally { form.busy = null }

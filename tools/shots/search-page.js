@@ -156,6 +156,97 @@ module.exports = async (ctx) => {
   await ctx.wait(800);
   check('Anfrage aus der Suche: danach nur die Treffer von Seerr neu (Stand), die Mediathek nicht noch einmal', state.log.filter((l) => l.at === 'seerr:GET /search').length === 1 && searches().length === 0, JSON.stringify(state.log.map((l) => l.at)));
 
+  // ---------- Seerr scheitert zum selben Text: seine Treffer bleiben ----------
+  const seerrNote = () => ctx.run(`(() => { const n = document.querySelector('.search-results .seerr-note'); return n ? { text: n.firstChild.textContent, retry: n.querySelector('button.link-btn')?.textContent ?? '', settings: n.querySelector('a.link-btn')?.textContent ?? '' } : null; })()`);
+  const beside = async () => (await groups()).at(-1) ?? '';
+  const had = await beside();
+  SEERR.searchError = true;
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await waitFor(`!!document.querySelector('.search-results .seerr-note')`, 5000);
+  const broken = await seerrNote();
+  check('Seerr scheitert beim Nachladen: seine Treffer bleiben, darueber der Grund mit "Erneut versuchen"', /Mock Thrones/.test(had) && (await beside()) === had && broken?.text === 'Seerr: Unable to retrieve search results.' && broken.retry === 'Erneut versuchen', JSON.stringify([broken, await beside()]));
+  await ctx.capture(path.join(out, 'SP-04-seerr-ausfall.png'));
+  await ctx.run(`(() => { const b = document.querySelector('.search-results .seerr-note button.link-btn'); b?.focus(); b?.click(); })()`);
+  await ctx.wait(500);
+  check('...scheitert auch der neue Versuch, bleibt alles stehen, auch der Fokus auf dem Knopf', (await beside()) === had && (await ctx.run(`!!document.activeElement.closest('.seerr-note')`)), await ctx.run(`document.activeElement.className`));
+  SEERR.searchError = false;
+  await ctx.run(`document.querySelector('.search-results .seerr-note button.link-btn')?.click()`);
+  const mended = await waitFor(`!document.querySelector('.search-results .seerr-note')`, 5000);
+  check('...gelingt er, geht der Hinweis, und der Fokus bleibt bei den Treffern', mended && (await beside()) === had && (await ctx.run(`!!document.activeElement.closest('.search-results')`)), await ctx.run(`document.activeElement.className`));
+  SEERR.searchError = true;
+  await enter('thrones');
+  await waitFor(`!!document.querySelector('.search-results .seerr-note')`, 5000);
+  check('Zu einem anderen Text bleiben die Treffer des vorigen nicht stehen', !(await ctx.run(`!!document.querySelector('.seerr-group')`)), JSON.stringify(await groups()));
+  SEERR.searchError = false;
+  SEERR.expired = true;
+  await enter('mock');
+  await waitFor(`/abgelaufen/.test(document.querySelector('.search-results .seerr-note')?.textContent ?? '')`, 5000);
+  const expired = await seerrNote();
+  check('Anmeldung bei Seerr abgelaufen: "Erneut anmelden" (in die Einstellungen), kein "Erneut versuchen"', expired?.settings === 'Erneut anmelden' && !expired.retry, JSON.stringify(expired));
+  SEERR.expired = false;
+  SEERR.catalog.push({ id: 19913, mediaType: 'movie', title: '(500) Days of Mock!', releaseDate: '2009-07-17' });
+  await enter('(500) Days of Mock!');
+  await waitFor(`!!document.querySelector('.seerr-group') || !!document.querySelector('.search-results .seerr-note')`, 5000);
+  check('Klammern und Ausrufezeichen im Suchtext: Seerr findet den Titel', (await beside()) === 'Nicht in der Bibliothek: (500) Days of Mock!', JSON.stringify([await seerrNote(), await groups()]));
+  SEERR.catalog.pop();
+
+  // ---------- "+" einer Serie: das Kontingent ----------
+  const addTo = (title) => ctx.run(`[...document.querySelectorAll('.seerr-group .req-card')].find((c) => c.querySelector('.l1').textContent === ${JSON.stringify(title)}).querySelector('.card-add').click()`);
+  const says = (text, ms = 5000) => waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((n) => n.innerText.includes(${JSON.stringify(text)}))`, ms);
+  const picked = async () => {
+    await waitFor(`!!document.querySelector('.mdl-scrim:not(.closing) .season-chooser')`, 5000);
+    await ctx.wait(400);
+    return ctx.run(`[...document.querySelectorAll('.mdl-scrim:not(.closing) .season-pick')].filter((r) => r.querySelector('.switch.on')).map((r) => r.querySelector('.setting-label').textContent)`);
+  };
+  const press = async (label) => {
+    await ctx.run(`[...document.querySelectorAll('.mdl-scrim:not(.closing) .mdl-actions .btn')].find((b) => b.textContent === ${JSON.stringify(label)})?.click()`);
+    await ctx.wait(300);
+  };
+  const plus = `!!document.querySelector('.seerr-group .req-card .card-add:not(.loading)')`;
+  // Eine Serie, von der Seerr noch nichts kennt (sonst traegt ihre Karte kein "+")
+  SEERR.media.set('tv:2001', 1);
+  SEERR.seasonStates.set('tv:2001', {});
+  await enter('winter');
+  await waitFor(`/Wintersignale/.test(document.querySelector('.seerr-group')?.textContent ?? '') && ${plus}`, 5000);
+  SEERR.quota.tv = { limit: 3, days: 7, used: 2 };
+  await addTo('Wintersignale');
+  const one = await picked();
+  check('"+" einer Serie: nur so viele Staffeln vorgewaehlt, wie das Kontingent hergibt', JSON.stringify(one) === '["Staffel 1"]', JSON.stringify(one));
+  await press('Abbrechen');
+  SEERR.quota.tv = { limit: 3, days: 7, used: 1 };
+  await waitFor(plus, 3000);
+  await addTo('Wintersignale');
+  const two = await picked();
+  SEERR.quota.tv.used = 2;
+  await press('Anfragen');
+  check('...reicht es beim Absenden nicht mehr, sagt es der Hinweis, und das "+" bleibt', two.length === 2 && (await says('Das Kontingent reicht dafür nicht.')) && (await waitFor(plus, 3000)), JSON.stringify(two));
+  SEERR.quota.tv.used = 3;
+  await addTo('Wintersignale');
+  check('...ist es erschoepft, sagt es der Hinweis gleich, ohne Auswahl', (await says('Dein Kontingent ist erschöpft.')) && !(await ctx.run(`!!document.querySelector('.mdl-scrim')`)));
+  await press('Abbrechen');
+  SEERR.quota.tv = { limit: 0, days: 7, used: 0 };
+  // Die Sitzung bei Seerr wechselt, waehrend die Staffeln geholt werden (Profilwechsel, neu angemeldet)
+  await waitFor(`!document.querySelector('.notice-cap.in') && ${plus}`, 8000);
+  await fetch(`${BASE}/__debug/delay?seerr=/tv`, { method: 'POST' });
+  await addTo('Wintersignale');
+  await ctx.wait(300);
+  await ctx.run(`window.jc.seerrConnect({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => {})`);
+  await fetch(`${BASE}/__debug/delay?seerr=0`, { method: 'POST' });
+  const over = await waitFor(plus, 5000);
+  await ctx.wait(500);
+  const after = await ctx.run(`({ notice: document.querySelector('.notice-cap.in')?.innerText ?? '', sheet: !!document.querySelector('.mdl-scrim') })`);
+  check('Wechselt die Sitzung bei Seerr, waehrend das "+" die Staffeln holt, faellt die Anfrage still weg: sie gehoerte zur vorigen', over && after.notice === '' && !after.sheet, JSON.stringify(after));
+  await addTo('Wintersignale');
+  await picked();
+  SEERR.media.set('tv:2001', 5); // jetzt ist sie ganz da
+  await press('Anfragen');
+  check('Seerr legt nichts an (202): der Hinweis sagt es, statt "wurde angefragt" zu melden', await says('Seerr nennt dazu keine Staffel, die sich anfragen lässt.'));
+  SEERR.media.delete('tv:2001');
+  SEERR.seasonStates.set('tv:2001', { 1: 5 });
+  await enter('mock');
+  await waitFor(`!!document.querySelector('.seerr-group')`, 5000);
+  await waitFor(settled, 4000);
+
   // ---------- Reiter und Tastenkuerzel ----------
   await ctx.run(`document.activeElement?.blur()`);
   await ctx.run(`document.querySelector('.nav-link[href="#/search"]').click()`);

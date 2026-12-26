@@ -75,6 +75,13 @@ export const store = {
       /* z.B. Speicher gesperrt */
     }
   },
+  /** Der Wert zieht unter einen anderen Schluessel um; ohne Wert bleibt alles, wie es ist. */
+  move(from, to) {
+    const value = store.get(from, null);
+    if (value === null) return;
+    store.set(to, value);
+    store.remove(from);
+  },
   /** Alle Schluessel mit diesem Anfang (ohne "jc:"). */
   keys(prefix) {
     try {

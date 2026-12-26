@@ -40,13 +40,13 @@ export function libraryMemory(sorts) {
   return LF.readMemory(store.get(key(state.activeServerId), null), sorts);
 }
 
-/** Merkt die Auswahl einer Bibliothek im aktiven Profil, falls es merkt. */
-export function rememberSelection(libraryId, f) {
+/** Merkt die Auswahl einer Bibliothek im aktiven Profil, falls es merkt (defaults: ihre Grundeinstellung). */
+export function rememberSelection(libraryId, f, defaults) {
   const profile = state.activeServerId;
   if (!profile) return;
   const memory = libraryMemory();
   if (memory.remember !== true) return;
-  store.set(key(profile), LF.memorize(memory, libraryId, f));
+  store.set(key(profile), LF.memorize(memory, libraryId, f, defaults));
 }
 
 /** Schalter "Filter und Sortierung merken" des aktiven Profils; aus verwirft die gemerkte Auswahl. */
@@ -56,11 +56,5 @@ export function setRemembering(on) {
   store.set(key(profile), LF.switched(libraryMemory(), on));
 }
 
-/** Neue Serveradresse: die Kennung des Profils ist neu, Antwort und Auswahl ziehen mit (wie die Apple-App). */
-export function moveLibraryMemory(from, to) {
-  if (!from || !to || from === to) return;
-  const memory = store.get(key(from), null);
-  if (memory == null) return;
-  store.set(key(to), memory);
-  store.remove(key(from));
-}
+// Neue Serveradresse: die Kennung des Profils ist neu, Antwort und Auswahl ziehen mit (wie die Apple-App)
+document.addEventListener('profile-moved', ({ detail }) => store.move(key(detail.from), key(detail.to)));

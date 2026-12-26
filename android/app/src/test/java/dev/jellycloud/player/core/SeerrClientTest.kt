@@ -4,6 +4,10 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -42,6 +46,26 @@ class SeerrClientTest {
         assertTrue("$anonymous", anonymous is SeerrError)
     }
 
+    /**
+     * Leitet die Adresse um (http auf https, umgezogen), gilt die, zu der sie fuehrt: angemeldete Anfragen folgen keiner Umleitung. Bis 1.2.128 hiess es
+     * "Server antwortet mit 301". Fuehrt sie woandershin (Anmeldeseite eines Netzes), ist dort kein Seerr.
+     */
+    @Test fun pruefungFolgtDerUmleitung() = runBlocking {
+        MockWebServer().use { front ->
+            fun leadsTo(target: (String) -> String) {
+                front.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(301).addHeader("Location", target(request.path!!))
+                }
+            }
+            front.start()
+            leadsTo { mock + it }
+            assertEquals(mock, SeerrClient.probe(front.url("/").toString()))
+            leadsTo { "$mock/__log?weiter=$it" }
+            val e = runCatching { SeerrClient.probe(front.url("/").toString()) }.exceptionOrNull()
+            assertTrue("$e", e is SeerrError && "Das ist kein Seerr-Server" in e.message!!)
+        }
+    }
+
     @Test fun sucheUndAbgleich() = runBlocking {
         val c = signedIn()
         val found = c.search("glass")
@@ -53,6 +77,8 @@ class SeerrClientTest {
         assertEquals(listOf("The Glass Garden: Die Serie"), SearchStatus.requestable(found, lib).map { it.title })
         assertNotNull(jf.itemByTmdb(5501, movie = true))
         assertEquals(null, jf.itemByTmdb(5501, movie = false))
+        // Seerr lehnt eine Abfrage mit unkodierten Sonderzeichen ab (400)
+        for (title in listOf("M*A*S*H", "Thunderbolts*", "(500) Days", "Mamma Mia!", "Romeo + Juliet")) assertEquals(title, emptyList<SeerrResult>(), c.search(title))
     }
 
     /** Seite eines Seerr-Titels (P3, Apple 109.4): den Titel in der Mediathek finden, ueber die TMDB-Nummer und ueber Name und Jahr; Informationen. */
@@ -97,6 +123,27 @@ class SeerrClientTest {
         assertEquals(listOf(open.first()), mine.seasons)
         c.requestAction(mine.id, "remove")
         assertTrue(c.requestPage(null).requests.none { it.id == mine.id })
+    }
+
+    /** Reicht das Kontingent nicht, sagt Seerr es mit demselben Stand (403) wie bei fehlendem Recht; legt es nichts an, antwortet es mit 202. */
+    @Test fun kontingentUndNichtsAngefragt() = runBlocking {
+        val c = signedIn()
+        suspend fun failure(type: String, id: Int, seasons: List<Int>? = null) = runCatching { c.requestMedia(type, id, seasons) }.exceptionOrNull() as? SeerrError
+        fun asks() = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/state").build()).execute().use { it.body!!.string() }.split("seerr:GET /auth/me").size - 1
+        debug("quota?type=tv&limit=1&used=0&days=7")
+        debug("quota?type=movie&limit=1&used=1&days=7")
+        val before = asks()
+        for (e in listOf(failure("tv", 2001, listOf(2, 3)), failure("movie", 2468))) {
+            assertEquals("Das Kontingent reicht dafür nicht.", e?.message)
+            assertEquals("QUOTA", e?.code)
+            assertEquals(403, e?.status)
+        }
+        assertEquals("der Grund steht in der Antwort, keine Nachfrage", before, asks())
+        val nothing = failure("tv", 2001, listOf(1)) // schon da
+        assertEquals("Seerr nennt dazu keine Staffel, die sich anfragen lässt.", nothing?.message)
+        assertEquals("NOTHING_REQUESTED", nothing?.code)
+        assertTrue("angelegt ist nichts", c.requestPage(null).requests.isEmpty())
+        assertEquals("eine Staffel geht noch", null, failure("tv", 2001, listOf(2)))
     }
 
     @Test fun problemMeldenMitEigenerNummer() = runBlocking {

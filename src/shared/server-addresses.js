@@ -32,6 +32,15 @@
   /** Ist url eine der beiden Adressen eines Eintrags ({ url, alternateUrl }: ein Profil oder sein Seerr)? */
   const belongs = (url, s) => same(url, s.url) || (!!s.alternateUrl && same(url, s.alternateUrl));
 
+  /**
+   * Die Adressen eines Eintrags, nachdem asked auf found umleitete (der Server hat inzwischen auf https umgestellt): das Ziel tritt an ihre Stelle, statt eine
+   * weitere zu werden. Fallen beide zusammen, bleibt eine.
+   */
+  function redirected({ url, alternateUrl = '' }, asked, found) {
+    const now = (address) => (address && same(address, asked) ? found : address);
+    return { url: now(url), alternateUrl: same(now(url), now(alternateUrl)) ? '' : now(alternateUrl) };
+  }
+
   /** Mit welcher Adresse eine Verbindung beginnt: der zuletzt erreichbaren, wenn sie noch die zweite des Profils ist, sonst der ersten. */
   function start(primary, alternate, last) {
     return alternate && last && same(last, alternate) ? alternate : primary;
@@ -85,20 +94,15 @@
   }
 
   /**
-   * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung;
-   * steht "Auf diesem Gerät fortsetzen" oder spielt der Player, entfaellt er (er wartet nicht darauf, dass beides geht); waehrend der
-   * Startanimation und solange ein anderer Hinweis steht, wartet er.
+   * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung; spielt der
+   * Player, entfaellt er (er wartet nicht darauf, dass er geht); waehrend der Startanimation und solange ein anderer Hinweis steht, wartet er. Steht "Auf
+   * diesem Gerät fortsetzen", kommt er trotzdem: bis 1.2.128 entfiel er dann, und die App wechselte die Adresse, ohne es zu sagen.
    * @returns {'wait'|'show'|'drop'}
    */
-  function noticeStep({ splash = false, otherNotice = false, handoff = false, playing = false } = {}) {
-    if (handoff || playing) return 'drop';
+  function noticeStep({ splash = false, otherNotice = false, playing = false } = {}) {
+    if (playing) return 'drop';
     return splash || otherNotice ? 'wait' : 'show';
   }
 
-  /** Ein schon sichtbarer Hinweis "Verbunden über …" weicht, sobald "Auf diesem Gerät fortsetzen" erscheint oder der Player aufgeht (Apple keepsAddressNotice). */
-  function keepsNotice({ handoff = false, playing = false } = {}) {
-    return !handoff && !playing;
-  }
-
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, start, other, bare, shown, notice, breakable, noticeStep, keepsNotice };
+  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, redirected, start, other, bare, shown, notice, breakable, noticeStep };
 });

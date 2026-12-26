@@ -83,6 +83,92 @@ module.exports = async (ctx) => {
   await waitFor(`/Staffeln 1–2|Staffeln 1, 2/.test((${cardSel('Anfrage 90001')})?.querySelector('.l2').textContent ?? '')`, 6000);
   check('Plakat zeigt danach beide Staffeln', await ctx.run(`/Staffeln 1–2|Staffeln 1, 2/.test((${cardSel('Anfrage 90001')}).querySelector('.l2').textContent)`));
 
+  // Seerr lehnt die dritte Staffel wegen des Kontingents ab: das ist kein fehlendes Recht
+  const says = (text, ms = 5000) => waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((n) => n.innerText.includes(${JSON.stringify(text)}))`, ms);
+  SEERR.quota.tv = { limit: 2, days: 7, used: 2 };
+  await openMenuOf('Anfrage 90001');
+  await pick('Staffeln ändern');
+  await waitFor(`!!document.querySelector('.mdl-scrim .season-chooser')`, 6000);
+  await ctx.run(`document.querySelectorAll('.mdl-scrim .season-pick .switch')[2].click()`);
+  await ctx.wait(150);
+  check('Beim Aendern sperrt das Kontingent nicht vorab', !(await ctx.run(`document.querySelector('.mdl-scrim .mdl-actions button:last-child').disabled`)));
+  await ctx.run(`document.querySelector('.mdl-scrim .mdl-actions button:last-child').click()`);
+  check('...lehnt Seerr deswegen ab, nennt der Hinweis das Kontingent', await says('Das Kontingent reicht dafür nicht.'), await ctx.run(`[...document.querySelectorAll('.notice-cap.in')].map((n) => n.innerText).join(' | ')`));
+  SEERR.quota.tv = { limit: 0, days: 7, used: 0 };
+
+  // ---------- Anfrage aendern: Profile, Ordner oder Benutzer lassen sich nicht laden ----------
+  Object.assign(SEERR.requests[1], { serverId: 0, profileId: 6, rootFolder: '/serien-alt' });
+  await debug('requests?count=1&open=1&by=3'); // ein wartender Film ohne eigenes Ziel
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await waitFor(`!!(${cardSel('Anfrage 90004')})`, 6000);
+  const sheet = () =>
+    ctx.run(`(() => { const m = document.querySelector('.mdl-scrim:not(.closing) .request-editor'); if (!m) return null; const foot = [...m.querySelectorAll('.group-foot')].filter((p) => p.textContent && getComputedStyle(p).visibility !== 'hidden'); return { rows: [...m.querySelectorAll('.setting')].map((r) => { const b = r.querySelector('.select'); return r.querySelector('.setting-label').textContent + ': ' + b.textContent + (b.disabled ? ' (gesperrt)' : ''); }), foot: foot.map((p) => p.firstChild.textContent).join(' | '), retry: foot.some((p) => p.querySelector('button.link-btn')?.textContent === 'Erneut versuchen'), inside: !!document.activeElement.closest('.request-editor') }; })()`);
+  const openEditor = async (title) => {
+    await waitFor(`!document.querySelector('.mdl-scrim') && !document.querySelector('.menu')`, 3000);
+    await openMenuOf(title);
+    await pick('Anfrage ändern');
+    await waitFor(`!!document.querySelector('.mdl-scrim:not(.closing) .request-editor')`, 6000);
+    await waitFor(`![...document.querySelectorAll('.request-editor .select')].some((b) => b.textContent === '…')`, 5000);
+    await ctx.wait(400);
+  };
+  const retry = async () => {
+    await ctx.run(`(() => { const b = document.querySelector('.request-editor button.link-btn'); b?.focus(); b?.click(); })()`);
+    await ctx.wait(700);
+  };
+  const cancel = async () => {
+    await ctx.run(`document.querySelector('.mdl-scrim:not(.closing) .mdl-actions button')?.click()`);
+    await ctx.wait(400);
+  };
+  const NOTE = 'Zur Wahl steht, was Seerr anbietet. Tags und Sprachprofil bleiben, wie sie sind.';
+  const FAILED = 'Seerr: [Sonarr] Failed to retrieve profiles: connect ECONNREFUSED 127.0.0.1:8989';
+  SEERR.serviceError = SEERR.usersError = true;
+  await openEditor('Anfrage 90002');
+  const down = await sheet();
+  check('Sonarr und die Benutzer antworten nicht: das Blatt zeigt, was feststeht (Ordner, Name, beim Profil "–"), nicht "Standard"', JSON.stringify(down?.rows) === JSON.stringify(['Zielserver: Sonarr (Standard)', 'Qualitätsprofil: – (gesperrt)', 'Stammordner: /serien-alt (gesperrt)', 'Anfragen als: ben (gesperrt)']), JSON.stringify(down?.rows));
+  check('...an Stelle des Fusssatzes der Grund mit "Erneut versuchen"', down?.foot === FAILED && down.retry, JSON.stringify(down));
+  await ctx.capture(path.join(out, 'RM-edit-ausfall.png'));
+  await retry();
+  const still = await sheet();
+  check('...scheitert auch der neue Versuch, bleibt der Grund stehen und der Fokus im Blatt', still?.foot === FAILED && still.retry && still.inside, JSON.stringify(still));
+  SEERR.serviceError = false;
+  await retry();
+  const half = await sheet();
+  check('...Sonarr antwortet wieder: Profil und Ordner lassen sich waehlen, es fehlen noch die Benutzer', half?.rows[1] === 'Qualitätsprofil: Ultra-HD' && half.rows[2] === 'Stammordner: /serien-alt' && half.rows[3] === 'Anfragen als: ben (gesperrt)' && half.foot === 'Seerr: Mock: Benutzer nicht verfuegbar' && half.retry, JSON.stringify(half));
+  SEERR.usersError = false;
+  await retry();
+  const whole = await sheet();
+  check('...auch die Benutzer: alles waehlbar, der Fusssatz ist wieder da, der Fokus bleibt im Blatt', whole?.rows[3] === 'Anfragen als: ben' && whole.foot === NOTE && !whole.retry && whole.inside, JSON.stringify(whole));
+  await cancel();
+  SEERR.serviceError = true;
+  await openEditor('Anfrage 90004');
+  const plain = await sheet();
+  check('Eine Anfrage ohne eigenes Ziel heisst auch dann "Standard"', plain?.rows[1] === 'Qualitätsprofil: Standard (gesperrt)' && plain.rows[2] === 'Stammordner: Standard (gesperrt)' && plain.retry, JSON.stringify(plain));
+  SEERR.serviceError = false;
+  await ctx.run(`document.querySelectorAll('.request-editor .select')[0].click()`);
+  await waitFor(`!!document.querySelector('.menu.open')`, 3000);
+  await pick('Radarr Kinder');
+  await ctx.wait(700);
+  const moved = await sheet();
+  check('Der Zielserver bleibt waehlbar; ein anderer raeumt den Satz weg und bringt sein Profil und seinen Ordner mit', moved?.rows[1] === 'Qualitätsprofil: Ultra-HD' && moved.rows[2] === 'Stammordner: /kinder' && moved.foot === NOTE, JSON.stringify(moved));
+  await cancel();
+  // Seerr nennt auch die Server nicht: das ist keine leere Liste, und "Erneut versuchen" holt sie samt Profil und Ordner
+  await debug('service?list=1');
+  await openEditor('Anfrage 90002');
+  const none = await sheet();
+  check('Die Liste der Server kommt nicht: der Grund mit "Erneut versuchen", nicht "kein Zielserver"', none?.rows[0] === 'Zielserver: – (gesperrt)' && none.rows[1] === 'Qualitätsprofil: – (gesperrt)' && /^Seerr: Mock/.test(none.foot) && none.retry, JSON.stringify(none));
+  await ctx.capture(path.join(out, 'RM-edit-ohne-server.png'));
+  await retry();
+  const again = await sheet();
+  check('...scheitert auch der neue Versuch, bleibt der Grund stehen und der Fokus im Blatt', again?.foot === none?.foot && again?.retry && again.inside, JSON.stringify(again));
+  await debug('service?list=0');
+  await retry();
+  const back = await sheet();
+  check('...danach steht alles da, der Fusssatz auch, der Fokus bleibt im Blatt', back?.rows[0] === 'Zielserver: Sonarr (Standard)' && back.rows[1] === 'Qualitätsprofil: Ultra-HD' && back.foot === NOTE && !back.retry && back.inside, JSON.stringify(back));
+  await cancel();
+  Object.assign(SEERR.requests[1], { serverId: null, profileId: null, rootFolder: null });
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await ctx.wait(800);
+
   // ---------- Anfrage aendern ----------
   await openMenuOf('Anfrage 90002');
   await pick('Anfrage ändern');

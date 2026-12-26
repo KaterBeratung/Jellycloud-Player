@@ -67,6 +67,8 @@ test('Die Antworten von Jellyfin werden zu den passenden Meldungen', () => {
   // ebenso Cloudflare ohne Server dahinter (520 bis 530) und die Anmeldeseite eines WLANs statt des Servers (Apple 121.1)
   assert.deepEqual(kind(http(522)), { kind: 'unreachable' });
   assert.deepEqual(kind({ status: 0, code: 'NOT_JELLYFIN', message: 'Statt des Servers antwortet eine Webseite' }), { kind: 'unreachable' });
+  assert.deepEqual(kind({ status: 0, code: 'OTHER_SERVER', message: 'Ein anderer Server antwortet' }), { kind: 'unreachable' });
+  assert.deepEqual(kind(new Error('Programmfehler')), { kind: 'failed', text: 'Programmfehler' });
   assert.deepEqual(kind(http(531)), { kind: 'failed', status: 531 });
   assert.ok(!QC.concernsCode(kind(http(400))));
   assert.ok(!QC.concernsCode(kind(http(403))));

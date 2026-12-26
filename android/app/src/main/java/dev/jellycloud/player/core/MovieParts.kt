@@ -47,9 +47,13 @@ class MovieParts private constructor(val parts: List<BaseItem>) {
     }
 
     /** Dieselben Teile, einer zu Ende gesehen: am Ende eines Teils, bevor der Server es mit der Meldung bestaetigt. */
-    fun markPlayed(id: String): MovieParts = MovieParts(parts.map { p ->
-        if (p.id != id) p else p.withUserData((p.userData ?: UserData()).copy(played = true, playbackPositionTicks = 0, playedPercentage = null))
-    })
+    fun markPlayed(id: String): MovieParts = MovieParts(parts.map { if (it.id == id) it.markedPlayed(true) else it })
+
+    /** Dieselben Teile, alle als gesehen bzw. nicht gesehen markiert ("Gesehen" gilt dem ganzen Film). */
+    fun markedPlayed(played: Boolean): MovieParts = MovieParts(parts.map { it.markedPlayed(played) })
+
+    /** Gesehen ist der Film, wenn es alle seine Teile sind: der Server fuehrt den Stand je Teil. */
+    val allPlayed: Boolean get() = parts.all { it.userData?.played == true }
 
     companion object {
         private fun seconds(ticks: Long?): Double? = ticks?.takeIf { it > 0 }?.let { it.toDouble() / Ticks.PER_SECOND }

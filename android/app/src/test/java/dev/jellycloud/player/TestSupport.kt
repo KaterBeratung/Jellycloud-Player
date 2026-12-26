@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.AccountStore
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Sealer
@@ -94,6 +95,8 @@ fun useTestAccounts(dir: File) {
     ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
     // Ein Kurzbefehl am App-Symbol gehoert dem Prozess (Robolectric behaelt ihn zwischen Tests): keiner aus einem vorigen Test
     dev.jellycloud.player.app.QuickActionInbox.clear()
+    // Ebenso eine Wiedergabe: liess ein voriger Test sie offen, begaenne der naechste keine eigene, und ihr Ende ginge an das alte Modell
+    if (PlaybackHost.isActive) PlaybackHost.finished(0L, 0L, false, null, null)
     // Auch die Einstellungen gehoeren dem Prozess (DataStore): ohne das erbte ein Test ausgeblendete Reihen und Farben eines vorigen, und ob er
     // bestand, hing an der Reihenfolge der Klassen
     val scope = CoroutineScope(Job() + Dispatchers.Default)

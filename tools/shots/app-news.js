@@ -3,8 +3,8 @@
 //  - ein Profil von vor dem Update (Stand 1.2.62) bekommt sie: Kapsel "Neu: <erste> · +2" (einmal, nach der Startanimation), roter Punkt, "3 neu"
 //  - Liste: Symbol statt Plakat, kein Tag, Hinweis "Öffnet die Stelle in der App"; Klick merkt gelesen und fuehrt an die Stelle (Filme, Profil,
 //    Einstellungen › Mediatheken); "Alle gelesen", "Alle entfernen", entfernte kommen nicht wieder
-//  - Regeln der Kapsel: wartet auf "Verbunden über …", "Auf diesem Gerät fortsetzen", den Player und einen Toast und entfaellt nie davor; eine
-//    sichtbare weicht "Auf diesem Gerät fortsetzen"; nicht auf dem Fernseher; ein Profilwechsel zeigt sie erst, wenn die Oberflaeche fuer das Profil steht
+//  - Regeln der Kapsel: wartet auf "Verbunden über …", den Player und einen Toast und entfaellt nie davor; steht "Auf diesem Gerät fortsetzen", kommt sie
+//    darueber; nicht auf dem Fernseher; ein Profilwechsel zeigt sie erst, wenn die Oberflaeche fuer das Profil steht
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/app-news.js
 const fs = require('node:fs');
 const path = require('node:path');
@@ -105,6 +105,8 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'NW-01-leer-ohne-seerr.png'));
 
   // ---------- Profil B anmelden, A ist ein Profil von vor dem Update ----------
+  // Unter localhost antwortet ein anderer Server: an demselben bliebe es seit 1.2.129 Profil A
+  await fetch(`${BASE}/__debug/server?host=localhost:${PORT}&id=${'b'.repeat(32)}`, { method: 'POST' });
   await ctx.run(`window.jc.login({ url: ${JSON.stringify(ALT)}, username: 'demo', password: 'demo' })`);
   await relogin();
   const B = ctx.config.data.activeServerId;
@@ -200,14 +202,16 @@ module.exports = async (ctx) => {
   const lists = [[IDS[1]], [IDS[2]], [IDS[1], IDS[2]], [IDS[0], IDS[2]], [IDS[0], IDS[1]]];
   await ctx.run(`location.hash = '#/home'`);
   await ctx.wait(600);
-  await ctx.run(`document.documentElement.setAttribute('data-handoff', '')`);
+  await fetch(`${BASE}/__debug/session?device=Wohnzimmer&at=120`, { method: 'POST' });
+  const offered = await waitFor(`!!document.querySelector('.handoff.in')`, 9000);
   await offer(lists[0]);
-  check('Steht "Auf diesem Gerät fortsetzen": die Kapsel wartet', !(await waitFor(CAP, 1200)));
-  await ctx.run(`document.documentElement.removeAttribute('data-handoff')`);
-  check('...und kommt danach (sie entfaellt nicht)', await waitFor(CAP, 2000, 20) && (await capText()) === 'Neu: Nach Buchstaben filtern', await capText());
-  await ctx.run(`document.documentElement.setAttribute('data-handoff', '')`);
-  check('Eine sichtbare Kapsel weicht "Auf diesem Gerät fortsetzen"', await waitFor(`!document.querySelector('.notice-cap.in')`, 1500, 20));
-  await ctx.run(`document.documentElement.removeAttribute('data-handoff')`);
+  const beside = await waitFor(CAP, 2000, 20);
+  const said = await capText();
+  await ctx.wait(450);
+  const gap = await ctx.run(`(() => { const n = ${CAP}?.getBoundingClientRect(); const c = document.querySelector('.handoff.in')?.getBoundingClientRect(); return n && c ? Math.round(c.top - n.bottom) : null; })()`);
+  check('Steht "Auf diesem Gerät fortsetzen": die Kapsel "Neu: …" kommt darueber', offered && beside && said === 'Neu: Nach Buchstaben filtern' && gap >= 8, JSON.stringify({ offered, beside, said, gap }));
+  await fetch(`${BASE}/__debug/session?clear=1`, { method: 'POST' });
+  await waitFor(`!document.querySelector('.handoff.in')`, 9000);
   await capGone();
   await ctx.run(`document.documentElement.classList.add('playing')`);
   await offer(lists[1]);

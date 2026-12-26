@@ -98,7 +98,7 @@ enum class SettingsCategory(val icon: ImageVector, val tint: Color, @StringRes v
     APPEARANCE(JcIcons.PaletteFill, Color(0xffbf5af2), R.string.settings_appearance_detail),
     HOME(JcIcons.Home, Color(0xffff9f0a), R.string.settings_home_detail),
     LIBRARIES(JcIcons.LayersFill, Color(0xff30d158), R.string.settings_libraries_detail),
-    SEERR(JcIcons.Tray, Color(0xff30b0c7), R.string.settings_seerr_detail),
+    SEERR(JcIcons.TrayFill, Color(0xff30b0c7), R.string.settings_seerr_detail),
     NOTIFICATIONS(JcIcons.BellFill, Color(0xffff453a), R.string.settings_notifications_detail),
     ADMIN(JcIcons.ShieldFill, Color(0xff5e5ce6), R.string.settings_admin_detail),
     INFO(JcIcons.InfoFill, Color(0xff8e8e93), R.string.settings_info_detail),

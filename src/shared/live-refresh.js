@@ -4,7 +4,8 @@
    - Nie sofort: ein Scan des Servers meldet in Schueben, und ein Titel ist erst nach seinen Metadaten vollstaendig (SETTLE_MS).
    - Nie dauernd: zwischen zwei Nachladen liegt ein Mindestabstand. Spielt ein anderes Geraet, meldet Jellyfin den Spielstand alle paar Sekunden; die
      Seiten laden dann hoechstens einmal je USER_DATA_GAP_MS nach.
-   - Nie unter dem Player und nie im Hintergrund: nach dem Schliessen des Players und bei der Rueckkehr laedt die App ohnehin neu.
+   - Nie unter dem Player und nie im Hintergrund: der Anlass wird gemerkt und danach einmal nachgeholt (Windows: actions.js contentChanged). Bis 1.2.128
+     ging er verloren: nach dem Player frischt nur der gespielte Eintrag auf, nach einer Pause unter 20 s gar nichts.
    Der Takt jede Viertelstunde (notifications.js reloadsContent) bleibt als Rueckfall: fuer Server, deren Proxy keine WebSockets durchreicht, und fuer
    Seerr, das keine solche Verbindung hat. Android: core/LiveRefresh.kt. */
 (function (root, factory) {
@@ -46,10 +47,12 @@
     let due = null;
     let added = false;
     const cancel = () => {
+      const planned = timer != null ? { added } : null;
       clearTimer(timer);
       timer = null;
       due = null;
       added = false;
+      return planned;
     };
     return {
       /** Eine Meldung des Servers (parse: { change, added }). */
@@ -63,14 +66,10 @@
         clearTimer(timer);
         due = next;
         timer = setTimer(() => {
-          const info = { added };
-          timer = null;
-          due = null;
-          added = false;
-          onDue(info);
+          onDue(cancel());
         }, next - at);
       },
-      /** Geplantes verwerfen (Verbindung zu, Abmeldung). */
+      /** Geplantes verwerfen (Verbindung zu, Abmeldung); liefert, was geplant war (wie onDue), sonst null. */
       cancel,
       /** Ist ein Nachladen geplant? */
       get pending() {

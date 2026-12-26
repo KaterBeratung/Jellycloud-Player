@@ -1,8 +1,10 @@
 package dev.jellycloud.player.core
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,6 +67,124 @@ class JellyfinClientTest {
         assertFalse(c.getStreamingLimits(viaLocalInterface = false).home)
     }
 
+    /**
+     * Seite einer Person: eine Serie mit Hunderten Folgen (alle neuer) verdraengt weder ihre Filme noch ihre Serien. Der Server im Test sortiert und
+     * begrenzt wie Jellyfin. Bis 1.2.128 war es eine Abfrage mit hoechstens 300 Titeln: es kamen nur Folgen, der Film fehlte.
+     */
+    @Test fun folgenVerdraengenKeinenFilmDerPerson() = runBlocking {
+        val library = (1..400).map { """{"Id":"e$it","Name":"Folge $it","Type":"Episode","SeriesId":"s1"}""" to "Episode" } +
+            ("""{"Id":"m1","Name":"Der Film","Type":"Movie"}""" to "Movie") + ("""{"Id":"s1","Name":"Die Serie","Type":"Series"}""" to "Series")
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                val types = url.queryParameter("includeItemTypes").orEmpty().split(',')
+                val found = library.filter { it.second in types }.take(url.queryParameter("limit")?.toInt() ?: Int.MAX_VALUE)
+                return MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Items":[${found.joinToString(",") { it.first }}]}""")
+            }
+        }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef0123456789abcdef", deviceId = "d")
+        val items = c.getPersonItems("a".repeat(32))
+        assertEquals("Film und Serie", setOf("m1", "s1"), items.filter { it.type != "Episode" }.map { it.id }.toSet())
+        assertEquals("die Folgen bleiben begrenzt", 300, items.count { it.isEpisode })
+    }
+
+    /** Viele Kennungen in Bloecken (eine Adresse ueber 8 KB lehnt der Server ab): alle Eintraege kommen, in ihrer Folge. Bis 1.2.128 waren es hoechstens 50. */
+    @Test fun eintraegeZuVielenKennungen() = runBlocking {
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val ids = request.requestUrl!!.queryParameter("ids")!!.split(',').sorted()
+                return MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Items":[${ids.joinToString(",") { """{"Id":"$it"}""" }}]}""")
+            }
+        }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef0123456789abcdef", deviceId = "d")
+        val ids = (130 downTo 1).map { "%032x".format(it) }
+        assertEquals(ids, c.itemsInOrder(ids).map { it.id })
+        assertTrue(c.itemsInOrder(emptyList()).isEmpty())
+        assertEquals(3, web.requestCount)
+    }
+
+    /** Die Kollektionen eines Titels und ihre Titel: hoechstens so viele wie gefragt, in der Folge der Seite einer Kollektion; ein aelterer Server antwortet 404. */
+    @Test fun kollektionenEinesTitels() = runBlocking {
+        val movie = "a".repeat(32)
+        val set = "b".repeat(32)
+        var known = true
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = if (!known) MockResponse().setResponseCode(404) else
+                MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Items":[{"Id":"c1"},{"Id":"c2"},{"Id":"c3"}]}""")
+        }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef0123456789abcdef", deviceId = "d")
+        assertEquals(listOf("c1", "c2", "c3"), c.getCollections(movie, 3).map { it.id })
+        val sets = web.takeRequest().requestUrl!!
+        assertEquals("/Items/$movie/Collections", sets.encodedPath)
+        assertEquals("0123456789abcdef0123456789abcdef", sets.queryParameter("userId"))
+        assertEquals("3", sets.queryParameter("limit"))
+        c.getCollectionItems(set, 21)
+        c.getCollectionItems(set)
+        val (row, page) = List(2) { web.takeRequest().requestUrl!! }
+        for (url in listOf(row, page)) {
+            assertEquals(set, url.queryParameter("parentId"))
+            assertEquals("ProductionYear,PremiereDate,SortName", url.queryParameter("sortBy"))
+            assertEquals("Ascending", url.queryParameter("sortOrder"))
+        }
+        assertEquals("21", row.queryParameter("limit"))
+        assertNull("die Seite der Kollektion zeigt alle", page.queryParameter("limit"))
+        known = false
+        assertEquals(404, (runCatching { c.getCollections(movie, 3) }.exceptionOrNull() as JellyfinError).status)
+    }
+
+    /**
+     * Ab Jellyfin 12 ist jede Fassung ein eigener Eintrag: `?ids=` kennt die Kennung einer Nebenfassung nicht, und steht vorn eine andere Fassung als der
+     * gefragte Eintrag (sie lief zuletzt), stehen ihre Stelle und ihre Spuren nur an ihrem eigenen.
+     */
+    @Test fun eintragDerFassungDieLief() = runBlocking {
+        val main = "a".repeat(32)
+        val second = "b".repeat(32)
+        var original = ""","IsOriginal":false"""
+        var missing = false
+        val asked = mutableListOf<String>()
+        fun source(id: String, audio: Int, subtitle: Int) = """{"Id":"$id","DefaultAudioStreamIndex":$audio,"DefaultSubtitleStreamIndex":$subtitle,
+            "MediaStreams":[{"Index":0,"Type":"Video"$original},{"Index":1,"Type":"Audio"$original},{"Index":2,"Type":"Audio"$original}]}"""
+        fun item(id: String, seconds: Int, sources: String) = """{"Id":"$id","Type":"Movie","UserData":{"PlaybackPositionTicks":${seconds}0000000,
+            "PlayedPercentage":$seconds,"IsFavorite":${id == main}},"MediaSources":[$sources]}"""
+        web.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                asked += url.encodedPath
+                val json = when {
+                    url.queryParameter("ids") == main -> """{"Items":[${item(main, 0, source(second, 1, 9) + "," + source(main, 1, 7))}]}"""
+                    url.queryParameter("ids") != null -> """{"Items":[]}"""
+                    url.encodedPath == "/Users/${"c".repeat(32)}/Items/$second" && !missing -> item(second, 40, source(second, 2, -1) + "," + source(main, 1, 7))
+                    else -> return MockResponse().setResponseCode(404)
+                }
+                return MockResponse().setHeader("Content-Type", "application/json").setBody(json)
+            }
+        }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "c".repeat(32), deviceId = "d")
+        fun BaseItem.known() = listOf(id, resumeSeconds, userData?.playedPercentage) + mediaSources!!.map { "${it.id!!.first()} ${it.defaultAudioStreamIndex}/${it.defaultSubtitleStreamIndex}" }
+
+        assertEquals("die Nebenfassung selbst", listOf(second, 40.0, 40.0, "b 2/-1", "a 1/7"), c.getItem(second).known())
+        assertEquals("der Titel mit dem Stand der Fassung, die lief", listOf(main, 40.0, 40.0, "b 2/-1", "a 1/7"), c.getItem(main).known())
+        assertEquals("sonst bleibt er, wie er ist", true, c.getItem(main).userData?.isFavorite)
+        assertEquals(JellyfinClient.HandoffItem(400_000_000, true), c.handoffItem(main))
+        assertEquals(JellyfinClient.HandoffItem(400_000_000, true), c.handoffItem(second))
+
+        // Kommt die zweite Antwort nicht, bleibt es bei der ersten; ein Eintrag, den es nicht gibt, ist weiter keiner
+        missing = true
+        assertEquals(listOf(main, null, 0.0, "b 1/9", "a 1/7"), c.getItem(main).known())
+        val gone = runCatching { c.getItem(second) }.exceptionOrNull() as JellyfinError
+        assertEquals(404 to "Eintrag nicht gefunden", gone.status to gone.message)
+
+        // Aeltere Server: jede Fassung hat denselben Stand, keine zweite Anfrage
+        original = ""
+        asked.clear()
+        c.getItem(main)
+        assertEquals(listOf("/Items"), asked)
+    }
+
     @Test fun quickConnectGegenDenTestserver() = runBlocking {
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
         val anon = JellyfinClient(JellyfinClient.probe(mock).url, deviceId = "qc-device")
@@ -125,6 +245,17 @@ class JellyfinClientTest {
         val second = web.takeRequest()
         assertEquals("/jf/Users/0123456789abcdef/Views?userId=0123456789abcdef", second.path)
         assertTrue(second.getHeader("Authorization")!!.contains("Token=\"t\""))
+    }
+
+    /** "Romeo + Juliet", "LGBTQ+": ein "+" kommt als "+" an, nicht als Leerzeichen (Apple Build 149). */
+    @Test fun pluszeichenInSucheUndGenre() = runBlocking {
+        repeat(2) { web.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Items":[]}""")) }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef", deviceId = "d")
+        c.search("Romeo + Juliet")
+        c.getItems(mapOf("genres" to "LGBTQ+"))
+        assertEquals("Romeo + Juliet", web.takeRequest().requestUrl!!.queryParameter("searchTerm"))
+        assertEquals("LGBTQ+", web.takeRequest().requestUrl!!.queryParameter("genres"))
     }
 
     @Test fun fristUndNetz() = runBlocking {
@@ -228,6 +359,26 @@ class JellyfinClientTest {
         assertTrue(bad.message, bad.message!!.startsWith("Unter dieser Adresse antwortet kein Jellyfin-Server ("))
         assertTrue(lines.toString(), lines.any { it.startsWith("Adressprüfung: https://127.0.0.1:${web.port} – ") } && lines.any { it.contains("(Code 500)") })
         assertFalse(lines.toString(), lines.any { it.contains("geheim") })
+    }
+
+    /**
+     * Leitet die Adresse schon die Frage nach dem Server um (http auf https, umgezogen, auch unter einen Pfad), gilt die, zu der sie fuehrt. Bis 1.2.128 half
+     * nur eine Umleitung der Startseite auf /web. Ohne Anmeldung gefragt: der andere sieht kein Token.
+     */
+    @Test fun pruefungFolgtDerUmleitung() = runBlocking {
+        MockWebServer().use { moved ->
+            moved.start()
+            web.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) =
+                    if (request.path == "/") MockResponse().setResponseCode(401)
+                    else MockResponse().setResponseCode(308).addHeader("Location", moved.url("/jf${request.path}"))
+            }
+            web.start()
+            repeat(2) { moved.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Id":"srv","ServerName":"Heim"}""")) }
+            val found = JellyfinClient.probe(web.url("/").toString())
+            assertEquals(listOf(moved.url("/jf").toString(), "srv"), listOf(found.url, found.id))
+            assertTrue(List(moved.requestCount) { moved.takeRequest() }.none { it.headers.toMultimap().toString().contains("Token") })
+        }
     }
 
     @Test fun kopfNurAscii() {

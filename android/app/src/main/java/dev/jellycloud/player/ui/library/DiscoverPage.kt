@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -23,6 +24,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +33,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.R
@@ -63,8 +67,11 @@ import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.design.resultSwap
+import dev.jellycloud.player.ui.seerr.SeerrExpired
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrPosterCard
+import dev.jellycloud.player.ui.seerr.retryResult
+import dev.jellycloud.player.ui.shell.CollectInStack
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.OnReselect
@@ -73,8 +80,8 @@ import dev.jellycloud.player.ui.shell.TvGridPage
 import dev.jellycloud.player.ui.shell.TvTopOnBar
 import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 // "Entdecken" unter Filme und Serien (Apple 116.13: SeerrBrowseView(embedded:) in LibraryView, SeerrDiscover.swift; Windows: views/discover.js): die
@@ -104,14 +111,23 @@ class DiscoverStore(private val movies: Boolean) {
         private set
     var genresFailed by mutableStateOf(false)
         private set
-    private var profile: String? = null
+    /** Zaehlt die abgeschlossenen Ladevorgaenge: das Nachladen bemerkt so auch eine Seite, von der nichts zu sehen ist ("Nur Fehlende"). */
+    var loads by mutableIntStateOf(0)
+        private set
+    /** Wessen Titel dastehen: Profil und Seerr (unter seiner ersten Adresse). */
+    var owner: String? = null
+        private set
     private var page = 0
     private var generation = 0
+    /** Die Verbindung, ueber die gerade eine erste Seite laedt. */
+    private var reloading: SeerrClient? = null
     private var loadingGenres = false
 
     val hasLoaded: Boolean get() = shownQuery != null
     val swapping: Boolean get() = ResultSwapRule.hidesOld(shownQuery, query)
     val canLoadMore: Boolean get() = hasLoaded && error == null && !swapping && hasMore
+    /** Das Ergebnis der gewaehlten Abfrage steht da. */
+    val stands: Boolean get() = shownQuery == query && error == null
     private val mediaType: String get() = if (movies) "movie" else "tv"
 
     /** Eine andere Liste oder ein anderes Genre: gilt sofort, eine laufende aeltere Antwort wird verworfen; die bisherigen Titel bleiben bis zur neuen. */
@@ -120,16 +136,25 @@ class DiscoverStore(private val movies: Boolean) {
         query = next
         generation++
         error = null
+        // Zurueckgenommen, bevor etwas anderes kam: das Ergebnis steht noch da und blaettert weiter
+        if (stands) { reloading = null; isLoading = false; loads++ }
     }
 
-    /** Ein anderes Profil sieht nichts vom vorigen (Staende und Seerr-Konto gehoeren zum Profil). */
-    fun forProfile(id: String?) {
-        if (id == profile) return
-        profile = id
+    /**
+     * Ein anderes Profil oder ein anderes Seerr sieht nichts vom vorigen. null (Seerr getrennt): nichts zu zeigen, nichts zu vergessen. Der Benutzer bei
+     * Seerr gehoert nicht dazu: der Stand eines Titels gilt dort fuer alle, und beim Start ist er noch nicht bekannt (die Seite luede doppelt).
+     */
+    fun forOwner(id: String?) {
+        if (id == null || id == owner) return
+        owner = id
         generation++
-        titles = emptyList(); shownQuery = null; hasMore = false; isLoading = false; error = null; page = 0
+        titles = emptyList(); shownQuery = null; hasMore = false; isLoading = false; reloading = null; error = null; page = 0
         genres = null; genresFailed = false
     }
+
+    /** Ueber `seerr` von vorn laden? Ja, wenn die erste Seite noch ueber eine fruehere Verbindung laedt oder nichts Brauchbares dasteht. */
+    fun startsOver(seerr: SeerrClient): Boolean =
+        if (isLoading) reloading.let { it != null && it !== seerr } else !hasLoaded || error != null && (titles.isEmpty() || swapping)
 
     /**
      * Erste Seite der gewaehlten Abfrage. `expired`: die Anmeldung bei Seerr ist abgelaufen (401). Ergebnis: warum es nicht ging, sonst null.
@@ -138,6 +163,7 @@ class DiscoverStore(private val movies: Boolean) {
     suspend fun reload(seerr: SeerrClient, expired: (SeerrClient) -> Unit): String? {
         val mine = ++generation
         val q = query
+        reloading = seerr
         isLoading = true
         error = null
         try {
@@ -157,7 +183,7 @@ class DiscoverStore(private val movies: Boolean) {
             if (titles.isEmpty() || shownQuery != q) error = reason
             return reason
         } finally {
-            if (mine == generation) isLoading = false
+            if (mine == generation) { reloading = null; isLoading = false; loads++ }
         }
     }
 
@@ -179,7 +205,7 @@ class DiscoverStore(private val movies: Boolean) {
         } catch (e: Exception) {
             if (mine == generation) error = failed(e, seerr, expired)
         } finally {
-            if (mine == generation) isLoading = false
+            if (mine == generation) { isLoading = false; loads++ }
         }
     }
 
@@ -190,16 +216,26 @@ class DiscoverStore(private val movies: Boolean) {
         loadMore(seerr, expired)
     }
 
+    /** Ein Titel wurde angefragt oder seine Anfrage geaendert: nur sein Stand kommt neu (die Liste neu zu laden, liesse sie auf ihre erste Seite fallen). */
+    suspend fun refreshTitle(seerr: SeerrClient, type: String, id: Int) {
+        if (type != mediaType || titles.none { it.id == id }) return
+        val asked = owner
+        val fresh = try { seerr.media(type, id) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return
+        if (owner == asked) titles = titles.map { if (it.id == id) it.copy(status = fresh.status) else it }
+    }
+
     suspend fun loadGenres(seerr: SeerrClient) {
         if (genres != null || loadingGenres) return
         loadingGenres = true
         genresFailed = false
+        val asked = owner
         try {
-            genres = seerr.genres(mediaType)
+            val found = seerr.genres(mediaType)
+            if (owner == asked) genres = found
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            genresFailed = true
+            if (owner == asked) genresFailed = true
         } finally {
             loadingGenres = false
         }
@@ -243,35 +279,56 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val connected = account?.seerr != null
     // Geladen wird nur, solange die Anmeldung gilt (oder eben geprueft wird); abgelaufen oder nicht erreichbar steht der Hinweis da
     val live = connected && (connection.status == SeerrHub.Status.CONNECTED || connection.status == SeerrHub.Status.CHECKING)
+    val signInAgain = connection.status == SeerrHub.Status.UNAUTHORIZED
+    // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
+    val trouble = if (connection.status != SeerrHub.Status.UNREACHABLE) null
+        else remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
 
     val capsule = LocalRetryCapsule.current
-    val origin = seerr?.takeIf { live }?.baseUrl
-    val reload = loadInStack("discover", origin?.let { listOf(it, account?.id, store.query) }) {
-        store.forProfile(account?.id)
+    // Was beim letzten Bild dastand, auch von einem anderen Seerr (darum vor `forOwner`)
+    val before = remember { object { var owner = store.owner; var shown = store.shownQuery } }
+    // Das Seerr unter seiner ersten Adresse, nicht unter der gerade benutzten: wechselt sie still, bleibt die Liste stehen
+    val owner = seerr?.let { "${account?.id}|${it.origin}" }
+    remember(store, owner) { owner.also(store::forOwner) } // schon beim Aufbau: kein Bild mit den Titeln des vorigen
+    val reload = loadInStack("discover", owner?.takeIf { live }?.let { listOf(it, store.query) }) {
         val pulled = pulling
-        model.seerr.client.value?.let { c -> store.reload(c, expired)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
+        if (pulled || !store.stands) model.seerr.client.value?.let { c ->
+            store.reload(c, expired)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
+        }
         pulling = false
     }
-    // Nach einem Fehler (auch einer abgelaufenen Anmeldung, die inzwischen erneuert ist) laedt die Seite von selbst neu, sobald Seerr wieder antwortet
-    LaunchedEffect(live) { if (live && store.error != null && (store.titles.isEmpty() || store.swapping)) reload() }
+    // Seerr antwortet wieder, die Anmeldung ist erneuert oder die Adresse eine andere: was scheiterte oder ueber die alte Verbindung haengt, laedt von selbst
+    LaunchedEffect(seerr, live) {
+        val c = model.seerr.client.value
+        if (!live || c == null) return@LaunchedEffect
+        if (store.startsOver(c)) reload() else if (store.error != null) store.retry(c, expired)
+    }
+    CollectInStack("titleChanged", store, model.seerr.titleChanged) { (type, id) -> model.seerr.client.value?.let { store.refreshTitle(it, type, id) } }
     val visible = remember(store.titles, onlyMissing) { SeerrBrowse.visible(store.titles, onlyMissing) }
-    // Nachladen, wenn das Ende naht oder zu wenig zu sehen ist (auch wenn "Nur Fehlende" eine ganze Seite ausblendet)
+    // Nachladen, wenn das Ende naht oder zu wenig zu sehen ist. `loads` gehoert dazu: blendet "Nur Fehlende" eine Seite ganz aus, ist sonst alles wie vor ihr,
+    // und `snapshotFlow` meldet Gleiches nicht noch einmal (bis 1.2.128 blieb dann der Wartezeiger stehen). Eine Seite laedt neben dem Beobachten: haengt
+    // eine der vorigen Liste, blaettert die neue trotzdem weiter
     LaunchedEffect(grid, store, seerr, live) {
         val c = seerr ?: return@LaunchedEffect
         if (!live) return@LaunchedEffect
         snapshotFlow {
             val count = SeerrBrowse.visible(store.titles, prefsState.value.discoverOnlyMissing).size
-            Triple(grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, count, store.canLoadMore && !store.isLoading)
-        }.distinctUntilChanged().collect { (last, count, can) ->
-            if (can && (last >= count - 12 || count < DISCOVER_FILL)) store.loadMore(c, expired)
-        }
+            val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            store.loads to (store.canLoadMore && !store.isLoading && (last >= count - 12 || count < DISCOVER_FILL))
+        }.collect { (_, wanted) -> if (wanted) launch { store.loadMore(c, expired) } }
     }
-    // Eine andere Liste oder ein anderes Genre beginnt oben (Apple 115.5, wie die Mediathek)
-    val lastShown = remember { arrayOf(store.shownQuery) }
-    val toTop = ResultSwapRule.scrollsToTop(lastShown[0], store.shownQuery)
+    // Eine andere Liste, ein anderes Genre oder ein anderes Seerr beginnt oben (Apple 115.5, wie die Mediathek)
+    val toTop = before.owner != store.owner || ResultSwapRule.scrollsToTop(before.shown, store.shownQuery)
     SideEffect {
         if (toTop) { grid.requestScrollToItem(0); cards?.forgetPlace() }
-        lastShown[0] = store.shownQuery
+        before.owner = store.owner
+        before.shown = store.shownQuery
+    }
+    /** "Erneut versuchen", ueber der ganzen Seite oder am Ende der Titel: antwortet Seerr nicht, zuerst danach sehen (dann laedt die Seite von selbst). */
+    suspend fun again(): String? {
+        if (trouble != null) { model.seerr.check(); return model.seerr.retryFailure }
+        seerr?.let { store.retry(it, expired) }
+        return model.seerr.retryResult(store.error, layout.isTV)
     }
 
     val q = store.query
@@ -280,7 +337,9 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val tools: @Composable () -> Unit = {
         switcher()
         val sub = remember { SubmenuState<DiscoverSub>() }
-        MenuButton(JcIcons.Sliders, stringResource(R.string.discover_options), active = q.genre != null || onlyMissing, enabled = connected, submenu = sub, onOpen = {
+        val filters = listOfNotNull(q.genre?.name, if (onlyMissing) stringResource(R.string.discover_only_missing) else null).joinToString(", ")
+        MenuButton(JcIcons.Filter, stringResource(R.string.discover_options), Modifier.semantics { if (filters.isNotEmpty()) stateDescription = filters },
+            active = q.genre != null || onlyMissing, enabled = connected, submenu = sub, onOpen = {
             sub.reset()
             seerr?.let { c -> scope.launch { store.loadGenres(c) } }
         }) { close ->
@@ -291,13 +350,15 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     }
 
     val insets = LocalChromeInsets.current
+    val capsuleSpace = standingCapsuleSpace()
     val cells = layout.grid()
     val title = stringResource(R.string.discover)
-    val hidden = store.titles.isEmpty() || store.swapping
+    // Kein Titel zu sehen, und es kaeme noch etwas: ohne gueltige Verbindung gilt ihr Hinweis der ganzen Seite
+    val hidden = store.titles.isEmpty() || store.swapping || (visible.isEmpty() && (store.canLoadMore || store.error != null))
     val failed = store.error != null && (visible.isEmpty() || store.swapping)
     val waiting = !store.hasLoaded || (store.titles.isEmpty() && store.swapping) || (visible.isEmpty() && (store.canLoadMore || store.isLoading))
     val showsGrid = connected && !failed && !waiting && visible.isNotEmpty() &&
-        !(hidden && (connection.status == SeerrHub.Status.UNAUTHORIZED || connection.status == SeerrHub.Status.UNREACHABLE))
+        !(hidden && (signInAgain || trouble != null))
     // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         val status = Modifier.padding(top = top)
@@ -305,17 +366,9 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
             when {
                 !connected -> PageStatus(PageState.Action(stringResource(R.string.seerr_not_connected), JcIcons.Sparkle,
                     stringResource(R.string.discover_no_seerr_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
-                hidden && connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
-                    stringResource(R.string.seerr_expired_note), stringResource(R.string.discover_sign_in_again)) { nav.push(Page.SeerrSettings) }, status)
-                hidden && connection.status == SeerrHub.Status.UNREACHABLE -> {
-                    // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
-                    val trouble = remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
-                    PageStatus(PageState.Failed(trouble.title, trouble.message) { model.seerr.check(); model.seerr.retryFailure }, status)
-                }
-                failed -> PageStatus(PageState.Failed(stringResource(R.string.discover), store.error.orEmpty()) {
-                    seerr?.let { store.retry(it, expired) }
-                    store.error
-                }, status)
+                hidden && signInAgain -> SeerrExpired(status)
+                hidden && trouble != null -> PageStatus(PageState.Failed(trouble.title, trouble.message, ::again), status)
+                failed -> PageStatus(PageState.Failed(title, store.error.orEmpty(), ::again), status)
                 waiting -> PageStatus(PageState.Loading, status)
                 visible.isEmpty() -> PageStatus(
                     if (store.titles.isNotEmpty()) PageState.Empty(stringResource(R.string.discover_all_there), JcIcons.CheckCircle, stringResource(R.string.discover_all_there_note))
@@ -330,13 +383,17 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
                             GridCells.Fixed(cells.columns), state = grid,
                             modifier = Modifier.fillMaxSize().then(if (layout.isTV) Modifier else Modifier.fadesUnderHeader(grid)).resultSwap(store.swapping)
                                 .cardFocusList(cards, visible.map { it.key }).testTag("discoverGrid"),
-                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
+                            contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (layout.isTV) top + TvPageHeaderGap else 8.dp,
+                                bottom = insets.bottom + 16.dp + capsuleSpace),
                             horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(visible, key = { _, r -> r.key }) { i, r ->
                                 SeerrPosterCard(r, Modifier.gridRise(rise, i).cardFocusSlot(cards, r.key, i), width = cells.cell) { opening.open(r, model, nav) }
                             }
-                            gridFooter(store.canLoadMore, title, store.error) { seerr?.let { store.retry(it, expired) }; store.error }
+                            // Ohne gueltige Verbindung laedt am Ende nichts: dort steht der Grund mit seinem Weg statt eines Wartezeigers
+                            val open = store.canLoadMore || store.error != null
+                            if (open && signInAgain) item(key = "gridFooter", span = { GridItemSpan(maxLineSpan) }) { SeerrExpired(inline = true) }
+                            else gridFooter(open, title, trouble?.message?.takeIf { open } ?: store.error, ::again)
                         }
                     }
                     AnimatedVisibility(store.swapping, Modifier.fillMaxSize(), enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {

@@ -28,9 +28,13 @@ import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.ui.home.HomeStore
 import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -177,7 +181,7 @@ class HomeSeerrTest {
         val content = ranked(again).map { it.content }
 
         // Seerr prueft noch oder antwortet gerade nicht: die Reihen von vorhin bleiben, andere Seerr-Reihen gibt es noch nicht
-        again.loadSeerr(null, c, null, prefs, "p", keepRanking = true)
+        again.loadSeerr(null, c, null, prefs, "p", keep = seerr.origin)
         assertEquals(shown.map { it.entryIds }, ranked(again).map { it.entryIds })
         assertTrue(again.rows.none { it.style == HomeStore.Style.SEERR })
 
@@ -367,11 +371,13 @@ class HomeSeerrTest {
             owner.clear()
         }
 
-        // Seerr antwortet nicht mehr: "Filme im Trend" faellt weg, die Top 10 bleiben stehen
+        // Seerr antwortet nicht mehr: seine Reihen bleiben stehen wie unter Windows (bis 1.2.128 nur die Top 10)
         checkSeerr(model())
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.UNREACHABLE }
-        screen.waitUntil(20_000) { !reachable(HomeRows.TRENDING) }
+        screen.mainClock.advanceTimeBy(800)
+        screen.waitForIdle()
         assertTrue("Top 10 Filme und Serien bleiben", reachable(HomeRows.TOP_SERIES) && reachable(HomeRows.TOP_MOVIES))
+        assertTrue("Filme im Trend und Entdecken auch", reachable(HomeRows.TRENDING) && reachable(HomeRows.DISCOVER_MIXED))
         assertTrue(file.isFile)
         screen.mainClock.advanceTimeBy(800)
         screen.waitForIdle()
@@ -386,7 +392,7 @@ class HomeSeerrTest {
 
         // Seerr getrennt: Reihen und Datei gehen
         screen.runOnUiThread { model().seerr.disconnect() }
-        screen.waitUntil(20_000) { !file.exists() && !reachable(HomeRows.TOP_MOVIES) }
+        screen.waitUntil(20_000) { !file.exists() && !reachable(HomeRows.TOP_MOVIES) && !reachable(HomeRows.TRENDING) }
 
         // Wieder verbunden wird wieder gemerkt; Abmelden leert die Ablage, und nichts kommt nach
         onMain { model().seerr.connect(mock, "demo", "demo") }
@@ -436,5 +442,91 @@ class HomeSeerrTest {
         val popular = Regex("\"path\":\"/discover/movies\",\"page\":1").findAll(log).count()
         val upcoming = Regex("\"path\":\"/discover/movies/upcoming\",\"page\":1").findAll(log).count()
         assertTrue(log, popular >= 1 && popular == upcoming)
+    }
+
+    private fun debug(path: String) = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/$path").post("".toRequestBody()).build()).execute().close()
+
+    /**
+     * Jede Seerr-Reihe steht da, sobald ihre Antwort da ist: haengt "Meine Anfragen" (Seerr wartet dabei auf Radarr und Sonarr), sind die uebrigen schon zu
+     * sehen. "Entdecken" wartet auf beide beliebten Listen und kommt einmal. Bis 1.2.128 hielt die langsamste Antwort alle auf.
+     */
+    @Test fun jedeReiheKommtFuerSich() = runBlocking {
+        debug("requests?count=2&open=1")
+        val c = client()
+        val seerr = seerr()
+        val user = seerr.me().id
+        val store = HomeStore()
+        store.load(c, { AppPrefs() }, "p")
+        fun rows() = store.rows.map { it.id }
+        try {
+            suspend fun until(what: String, ok: () -> Boolean) {
+                runCatching { withTimeout(15_000) { while (!ok()) delay(20) } }.onFailure { throw AssertionError("$what: ${rows()}", it) }
+            }
+            debug("delay?requests=hold")
+            val first = launch { store.loadSeerr(seerr, c, user, { AppPrefs() }, "p") }
+            until("ohne die Anfragen") { rows().containsAll(listOf(HomeRows.TRENDING, HomeRows.DISCOVER_MIXED, HomeRows.TOP_MOVIES)) }
+            assertFalse(HomeRows.MY_REQUESTS in rows())
+            debug("delay?requests=0")
+            first.join()
+            assertTrue(HomeRows.MY_REQUESTS in rows())
+            assertEquals("nur einmal aufgetreten", 0, store.rows.first { it.id == HomeRows.DISCOVER_MIXED }.content)
+
+            // Von den beiden beliebten Listen fehlt noch eine: "Entdecken" ist noch nicht da, statt halb
+            val again = HomeStore()
+            again.load(c, { AppPrefs() }, "p")
+            debug("delay?seerr=/discover/tv")
+            val second = launch { again.loadSeerr(seerr, c, user, { AppPrefs() }, "p") }
+            until("Trend vor Entdecken") { again.rows.any { it.id == HomeRows.TRENDING } }
+            delay(500)
+            assertTrue(again.rows.none { it.id == HomeRows.DISCOVER_MIXED })
+            debug("delay?seerr=0")
+            second.join()
+            val mixed = again.rows.first { it.id == HomeRows.DISCOVER_MIXED }
+            assertEquals(listOf(0, true, true), listOf(mixed.content, mixed.seerr.any { it.isMovie }, mixed.seerr.any { !it.isMovie }))
+        } finally {
+            debug("delay?requests=0&seerr=0")
+            debug("reset?seerr=1")
+        }
+    }
+
+    /**
+     * Was von Seerr dasteht, gehoert zu Profil, Adresse und Konto dort: antwortet es nur gerade nicht, bleibt es stehen; ein anderes Konto, eine andere Adresse
+     * oder ein anderes Profil sieht nichts davon, auch nicht bis zur ersten Antwort.
+     */
+    @Test fun reihenGehoerenIhremKonto() = runBlocking {
+        debug("requests?count=2&open=1")
+        try {
+            val c = client()
+            val seerr = seerr()
+            val user = seerr.me().id
+            val prefs = { AppPrefs() }
+            suspend fun filled() = HomeStore().also {
+                it.load(c, prefs, "p")
+                it.loadSeerr(seerr, c, user, prefs, "p")
+            }
+            fun HomeStore.fromSeerr() = rows.map { it.id }.filter { it in HomeRows.SEERR_ROWS }.toSet()
+            val store = filled()
+            val all = store.fromSeerr()
+            assertTrue("$all", all.containsAll(listOf(HomeRows.TRENDING, HomeRows.DISCOVER_MIXED, HomeRows.MY_REQUESTS, HomeRows.TOP_MOVIES)))
+            store.loadSeerr(null, c, user, prefs, "p", keep = seerr.origin)
+            assertEquals("antwortet gerade nicht", all, store.fromSeerr())
+            store.loadSeerr(null, c, null, prefs, "p", keep = seerr.origin)
+            assertEquals("Konto noch nicht bekannt", all, store.fromSeerr())
+            store.loadSeerr(null, c, user + 1, prefs, "p", keep = seerr.origin)
+            assertEquals("anderes Konto", emptySet<String>(), store.fromSeerr())
+            val moved = filled()
+            moved.loadSeerr(null, c, user, prefs, "p", keep = "https://anderes.example")
+            assertEquals("andere Adresse", emptySet<String>(), moved.fromSeerr())
+            val switched = filled()
+            switched.loadSeerr(null, c, null, prefs, "q", keep = seerr.origin)
+            assertEquals("anderes Profil", emptySet<String>(), switched.fromSeerr())
+            // Neu verbunden mit einem anderen Konto, seine Antworten stehen noch aus
+            val again = filled()
+            val loading = launch(start = CoroutineStart.UNDISPATCHED) { again.loadSeerr(seerr, c, user + 1, prefs, "p") }
+            assertEquals("vor der ersten Antwort", emptySet<String>(), again.fromSeerr())
+            loading.cancelAndJoin()
+        } finally {
+            debug("reset?seerr=1")
+        }
     }
 }

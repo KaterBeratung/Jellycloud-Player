@@ -205,8 +205,6 @@ object Glow {
         return if (own) p.copy(glowAreas = p.glowAreas + (scope.id to areaJson(general(p).copy(own = true)))) else p.copy(glowAreas = p.glowAreas - scope.id)
     }
 
-    fun resetArea(p: AppPrefs, scope: Scope): AppPrefs = p.copy(glowAreas = p.glowAreas - scope.id)
-
     /** Alles auf den Standard. */
     fun reset(p: AppPrefs): AppPrefs = AppPrefs().let { d ->
         p.copy(glowIntensity = d.glowIntensity, glowGradient = d.glowGradient, glowFirstHex = d.glowFirstHex, glowSecondHex = d.glowSecondHex,

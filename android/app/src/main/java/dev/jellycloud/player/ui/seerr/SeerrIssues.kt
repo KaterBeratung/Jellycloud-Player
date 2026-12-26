@@ -8,6 +8,7 @@ import dev.jellycloud.player.R
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,8 +30,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.collectAsState
@@ -55,7 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.MediaTag
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrError
@@ -63,6 +69,7 @@ import dev.jellycloud.player.core.SeerrIssue
 import dev.jellycloud.player.core.SeerrRequests
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.core.TagSurface
+import dev.jellycloud.player.design.AppSheet
 import dev.jellycloud.player.design.CapsuleField
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.ErrorText
@@ -99,7 +106,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import java.util.UUID
 
 // Gemeldete Probleme (Vorlage: IssuesView.swift der Apple-App, seerr-requests.js issues): Liste der offenen bzw. geloesten Meldungen, eine Meldung mit
 // Verlauf, Antworten, Stand aendern und Loeschen nach den Rechten; "Problem melden" von der Detailseite (Art, bei Folgen Staffel und Folge,
@@ -115,16 +121,23 @@ class IssuesStore {
     val loaded: Boolean get() = shown == open
     var error by mutableStateOf<String?>(null)
         private set
+    /** So viele Meldungen gibt es bei Seerr; die Liste zeigt davon hoechstens `PAGE_SIZE`. */
+    var total by mutableStateOf(0)
+        private set
     val titles = mutableStateMapOf<String, SeerrResult>()
+    private var owner: String? = null
 
-    suspend fun load(model: AppModel) {
+    /** Laedt die Meldungen, die `who` sieht (`issueOwner`); was jemand anderes sah, geht sofort. */
+    suspend fun load(model: AppModel, who: String) {
         val seerr = model.seerr.client.value ?: return
         val wanted = open
+        if (owner != who) { owner = who; issues = emptyList(); shown = null }
         // Der alte Fehler geht mit dem neuen Versuch (`RequestsStore.reload`)
         if (error != null) { error = null; if (issues.isEmpty()) shown = null }
         try {
-            val list = seerr.issues(wanted, SeerrRequests.Issues.PAGE_SIZE).first
+            val (list, all) = seerr.issues(wanted, SeerrRequests.Issues.PAGE_SIZE)
             issues = list
+            total = all
             shown = wanted
             // Die Liste steht schon da; ihre Titel kommen nach, hoechstens sechs Abrufe zugleich (bis 1.2.127 einer nach dem anderen)
             val gate = Semaphore(6)
@@ -142,6 +155,14 @@ class IssuesStore {
     }
 }
 
+/** Wessen Meldungen das sind: Seerr (seine erste Adresse, sie bleibt beim stillen Wechsel auf die zweite) und Konto; null: gerade niemandes, nichts laden. */
+@Composable
+private fun issueOwner(model: AppModel): String? {
+    val seerr by model.seerr.client.collectAsState()
+    val user by model.seerr.user.collectAsState()
+    return seerr?.let { s -> user?.let { u -> "${s.origin}|${u.id}" } }
+}
+
 @Composable
 fun SeerrIssuesPage() {
     val model = LocalAppModel.current
@@ -155,7 +176,12 @@ fun SeerrIssuesPage() {
     val store = retained("issues") { IssuesStore() }
     // Fernseher: zurueck von einer Meldung liegt der Fokus wieder auf ihr; ist sie inzwischen geloest oder geloescht, auf der an ihrem Platz
     val rows = if (layout.isTV) retained("issueRows") { CardFocusList() } else null
-    val reload = loadInStack("issues", listOf(store.open, tick)) { store.load(model) }
+    val who = issueOwner(model)
+    val reload = loadInStack("issues", who?.let { listOf(it, store.open, tick) }) { who?.let { store.load(model, it) } }
+    // Ohne Seerr steht der Hinweis an der Stelle der Liste; bis 1.2.128 blieb sie stehen, und die andere Anzeige lud ohne Ende
+    val hint = seerrHint()
+    val hinted by rememberUpdatedState(hint != null)
+    val action = remember { FocusRequester() }
     val choice = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) } // die Fernbedienung ist unter der Wahl, in der Liste
     // Handy und Tablet: dieselbe Spalte wie Mitteilungen und Einstellungen; auf dem Tablet quer liefen Wahl und Karten sonst ueber die ganze Breite
@@ -169,10 +195,14 @@ fun SeerrIssuesPage() {
             val left = focused && !it.hasFocus
             focused = it.hasFocus
             // Fernseher: mit der letzten Meldung (hier geloest oder geloescht) ging die Liste und mit ihr das Gedaechtnis, das den Fokus sonst weitergibt. Er
-            // geht auf die Wahl darueber; Android setzte ihn auf den Reiter der Leiste
-            if (layout.isTV && left && store.issues.isEmpty() && (entry == null || nav.top === entry)) scope.launch { runCatching { choice.requestFocus() } }
+            // geht auf die Wahl darueber, mit dem Hinweis auf dessen Knopf; Android setzte ihn auf den Reiter der Leiste
+            if (layout.isTV && left && (hinted || store.issues.isEmpty()) && (entry == null || nav.top === entry)) scope.launch {
+                withFrameNanos { }
+                if (!hinted || !runCatching { action.requestFocus() }.getOrDefault(false)) runCatching { choice.requestFocus() }
+            }
         }) {
             when {
+                hint != null -> PageStatus(hint, Modifier.weight(1f).focusRequester(action).focusGroup())
                 !store.loaded -> PageStatus(PageState.Loading, Modifier.weight(1f))
                 store.error != null && store.issues.isEmpty() -> PageStatus(PageState.Failed(stringResource(R.string.issues_title), store.error.orEmpty()) { reload(); store.error }, Modifier.weight(1f))
                 store.issues.isEmpty() -> PageStatus(PageState.Empty(stringResource(if (store.open) R.string.issues_none_open else R.string.issues_none_resolved), JcIcons.CheckCircle,
@@ -200,6 +230,10 @@ fun SeerrIssuesPage() {
                                 i.comments.firstOrNull()?.message?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             }
                         }
+                        if (store.total > SeerrRequests.Issues.PAGE_SIZE) item("total") {
+                            Text(stringResource(R.string.issues_of_total, store.issues.size, store.total), style = JcType.footnote, color = theme.muted,
+                                modifier = column.fillMaxWidth().padding(horizontal = 14.dp))
+                        }
                         item { BottomBarSpace() }
                     }
                 }
@@ -213,8 +247,8 @@ fun SeerrIssuesPage() {
 private fun stateTag(i: SeerrIssue) = if (i.open) MediaTag(MediaTag.Kind.SEERR_PROCESSING, stringResource(R.string.issue_open)) else MediaTag(MediaTag.Kind.SEERR_AVAILABLE, stringResource(R.string.issue_resolved))
 
 /**
- * Eine Meldung und die Antwort im Feld. Lebt mit der Seite (`retained`): Drehen und ein anderer Reiter lassen beides stehen. Antworten, der neue Stand und
- * Loeschen laufen im Bereich der App zu Ende: bis 1.2.127 brach ab, was noch unterwegs war, wenn die Seite zuging.
+ * Eine Meldung und die Antwort im Feld. Lebt mit der Seite (`retained`): Drehen, ein anderer Reiter und eine neue Anmeldung desselben Kontos lassen beides
+ * stehen. Antworten, der neue Stand und Loeschen laufen im Bereich der App zu Ende: bis 1.2.127 brach ab, was noch unterwegs war, wenn die Seite zuging.
  */
 @Stable
 private class IssueStore(private val id: Int) {
@@ -231,8 +265,16 @@ private class IssueStore(private val id: Int) {
         private set
     /** Die Seite steht da und zeigt `error`; sonst sagt ihn ein Hinweis. */
     var shown = false
+    private var owner: String? = null
 
-    suspend fun load(model: AppModel) {
+    /** Laedt die Meldung fuer `who` (`issueOwner`); was jemand anderes sah und schrieb, geht sofort. */
+    suspend fun load(model: AppModel, who: String) {
+        if (owner != null && owner != who) { issue = null; title = null; comment = "" }
+        owner = who
+        load(model)
+    }
+
+    private suspend fun load(model: AppModel) {
         val seerr = model.seerr.client.value ?: return
         error = null
         try {
@@ -271,10 +313,8 @@ private class IssueStore(private val id: Int) {
                 model.seerr.requested()
                 if (!deleted) load(model)
             } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
-                val expired = e.status == 401
-                if (expired) model.seerr.sessionExpired(seerr)
-                val reason = if (expired) model.getApplication<Application>().run { "${getString(R.string.seerr_expired)}. ${getString(R.string.seerr_expired_note)}" }
-                    else SeerrRequests.refusal(e, issue = true)
+                if (e.status == 401) model.seerr.sessionExpired(seerr)
+                val reason = SeerrRequests.refusal(e, issue = true)
                 error = reason
                 if (!shown) noteSeerrNotDone(model, failed, reason)
             } finally { busy = false }
@@ -301,8 +341,10 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     val user by model.seerr.user.collectAsState()
     val seerr by model.seerr.client.collectAsState()
     val store = retained("issue") { IssueStore(page.id) }
-    // Je Verbindung: neu angemeldet, ist auch der Satz zur abgelaufenen Anmeldung erledigt
-    val reload = loadInStack("issue", listOf(page.id, seerr)) { store.load(model) }
+    val connection by model.seerr.connection.collectAsState()
+    // Je Verbindung: neu angemeldet, ist auch der Grund der Aktion erledigt, die an der abgelaufenen Anmeldung scheiterte
+    val who = issueOwner(model)
+    val reload = loadInStack("issue", who?.let { listOf(it, page.id, seerr) }) { who?.let { store.load(model, it) } }
     DisposableEffect(store) {
         store.shown = true
         onDispose { store.shown = false }
@@ -312,16 +354,29 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     LaunchedEffect(store.deleted) { if (store.deleted && (entry == null || nav.top === entry)) nav.pop() }
     val i = store.issue
     val error = store.error
+    // Abgelaufen, waehrend die Meldung dasteht: sie bleibt zu lesen, an der Stelle der Aktionen steht der Weg zur neuen Anmeldung
+    val hint = seerrHint().takeIf { i == null || connection.status == SeerrHub.Status.NONE }
+    val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
+    // Fernseher: mit den Aktionen ginge der Fokus, der auf ihnen lag; er wechselt auf den Knopf an ihrer Stelle und zurueck
+    val action = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val held = remember(expired) { focused }
+    if (layout.isTV) LaunchedEffect(expired) {
+        if (!held || entry != null && nav.top !== entry) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { action.requestFocus() }
+    }
     // Dieselbe Spalte wie die Liste der Meldungen (Tablet quer: Feld und Knoepfe liefen sonst ueber die ganze Breite)
     val column = if (layout.isTV) Modifier else Modifier.widthIn(max = layout.readable)
     val list = rememberLazyListState()
     Column(Modifier.fillMaxSize()) {
         SubpageHeader(store.title ?: stringResource(R.string.issue), { nav.pop() })
         when {
+            hint != null -> PageStatus(hint, Modifier.weight(1f))
             i == null && error != null -> PageStatus(PageState.Failed(stringResource(R.string.issue), error) { reload(); store.error }, Modifier.weight(1f))
             i == null -> PageStatus(PageState.Loading, Modifier.weight(1f))
             // Mit offener Tastatur endet die Liste ueber ihr: das Antwortfeld und "Antworten" bleiben erreichbar (Apple 147.21)
-            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding().fadesUnderHeader(list), list,
+            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().imePadding().fadesUnderHeader(list).onFocusChanged { focused = it.hasFocus }, list,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = layout.pad, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = if (layout.isTV) Alignment.Start else Alignment.CenterHorizontally) {
                 item {
@@ -338,17 +393,19 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
                 }
                 val viewer = user?.id
                 val perms = user?.permissions
+                if (expired) item { SeerrExpiredLine({ nav.push(Page.SeerrSettings) }, column.padding(top = 6.dp), Modifier.focusRequester(action)) }
                 if (SeerrRequests.Issues.canAnswer(i, viewer, perms)) item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = column.padding(top = 6.dp)) {
                         CapsuleField(store.comment, { store.comment = it.take(SeerrRequests.Issues.MAX_COMMENT) }, stringResource(R.string.issue_reply_hint), singleLine = false)
                         SecondaryButton(stringResource(R.string.issue_reply), { store.answer(model) }, fullWidth = true, enabled = !store.busy && store.comment.isNotBlank())
-                        SecondaryButton(if (i.open) stringResource(R.string.issue_mark_resolved) else stringResource(R.string.issue_reopen), { store.setResolved(model, i.open) }, fullWidth = true, enabled = !store.busy)
+                        SecondaryButton(if (i.open) stringResource(R.string.issue_mark_resolved) else stringResource(R.string.issue_reopen), { store.setResolved(model, i.open) },
+                            Modifier.focusRequester(action), fullWidth = true, enabled = !store.busy)
                     }
                 }
                 if (SeerrRequests.Issues.canDelete(i, viewer, perms)) item {
                     SecondaryButton(stringResource(R.string.issue_delete), { confirmDelete = true }, column, fullWidth = true, danger = true, enabled = !store.busy)
                 }
-                error?.let { e -> item { ErrorText(e, column) } }
+                if (!expired) error?.let { e -> item { ErrorText(e, column) } }
                 item { BottomBarSpace() }
             }
         }
@@ -358,26 +415,69 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
 }
 
 /**
- * "Problem melden" fuer einen Titel der Mediathek (Vorlage: Melden auf der Detailseite der Apple-App): Art, bei Serien und Folgen Staffel und Folge,
- * freiwilliger Kommentar. Seerr will seine eigene Nummer des Titels; bei Folgen gilt die TMDB-Nummer der Serie. Gesendet schliesst das Blatt, der
- * Hinweis sagt "Gemeldet. Danke!"; ein Fehler steht oben, unten verdeckte ihn die Tastatur (Apple 119.10).
+ * Das offene Blatt "Problem melden" einer Seite; null: keines. Es gehoert der Seite (`retained`): Drehen und eine Seite darueber lassen Art, Text und ein
+ * laufendes Senden stehen. Beendet das System die App, bleiben Art und Text.
  */
 @Composable
-fun ReportIssueSheet(item: BaseItem, onClose: () -> Unit) {
+fun rememberIssueReport(item: BaseItem): MutableState<IssueReport?> {
+    val model = LocalAppModel.current
+    val saved = rememberSaveable { mutableStateOf<Pair<Int, String>?>(null) }
+    val open = retained("issueReport") { mutableStateOf(saved.value?.let { (type, comment) -> IssueReport(model, item, type, comment) }) }
+    val now = open.value?.let { it.type to it.comment }
+    SideEffect { saved.value = now }
+    return open
+}
+
+/**
+ * "Problem melden" fuer einen Titel der Mediathek (Vorlage: Melden auf der Detailseite der Apple-App): auf dem Fernseher eine Dialogkarte in der Mitte
+ * (Apple TV `TVDialogCard`, seit 1.2.79), sonst ein Blatt von unten. Gesendet schliesst es sich, der Hinweis sagt "Gemeldet. Danke!".
+ *
+ * Ist die Anmeldung bei Seerr abgelaufen, fuehrt "Erneut anmelden" in die Einstellungen, und zurueck auf der Seite steht das Blatt wieder da, wie es war.
+ * Bis 1.2.128 stand nur der Grund da, ohne Weg, und der Text war verloren.
+ */
+@Composable
+fun ReportIssue(report: IssueReport, onClose: () -> Unit) {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val entry = LocalEntry.current
+    val connection by model.seerr.connection.collectAsState()
+    val expired = connection.status == SeerrHub.Status.UNAUTHORIZED
+    // Nur ueber seiner Seite, und erst, wenn sie steht: es laege sonst ueber den Einstellungen
+    val front = entry == null || nav.top === entry && nav.leaving == null
+    if (!front) {
+        LaunchedEffect(report.sent) { if (report.sent) onClose() }
+        return
+    }
+    DisposableEffect(report) {
+        report.shown = true
+        onDispose { report.shown = false }
+    }
+    val signIn = { nav.push(Page.SeerrSettings) }
+    if (LocalLayout.current.isTV) TvReportIssue(report, expired, signIn, onClose)
+    else {
+        var signingIn by remember { mutableStateOf(false) }
+        AppSheet({ if (signingIn) signIn() else onClose() }) { close -> ReportIssueSheet(report, expired, { signingIn = true; close() }, close) }
+    }
+}
+
+/**
+ * Das Blatt: Art, bei Serien und Folgen Staffel und Folge, freiwilliger Kommentar. Ein Fehler steht oben, unten verdeckte ihn die Tastatur (Apple 119.10).
+ */
+@Composable
+private fun ReportIssueSheet(report: IssueReport, expired: Boolean, onSignIn: () -> Unit, onClose: () -> Unit) {
     val theme = LocalTheme.current
-    var type by rememberSaveable { mutableStateOf(1) }
-    var comment by rememberSaveable { mutableStateOf("") }
-    val report = rememberIssueReport(item, onClose)
+    LaunchedEffect(report.sent) { if (report.sent) onClose() }
     // Rollt, wenn der Platz nicht reicht (Tastatur offen, grosse Schrift, Querformat)
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp).widthIn(max = 640.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.report_problem), style = JcType.title2, color = theme.text, modifier = Modifier.semantics { heading() })
-        Text(issueSubject(item), style = JcType.subheadline, color = theme.muted)
-        report.error?.let { ErrorText(it, Modifier.testTag("reportIssueError")) }
-        Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, type, { type = it }, Modifier.fillMaxWidth())
-        CapsuleField(comment, { comment = it.take(SeerrRequests.Issues.MAX_COMMENT) }, stringResource(R.string.issue_comment_hint), singleLine = false)
+        Text(issueSubject(report.item), style = JcType.subheadline, color = theme.muted)
+        if (expired) SeerrExpiredLine(onSignIn, Modifier.testTag("reportIssueError"))
+        else report.error?.let { ErrorText(it, Modifier.testTag("reportIssueError")) }
+        Segmented(SeerrClient.issueTypes().entries.map { it.key to it.value }, report.type, { report.type = it }, Modifier.fillMaxWidth())
+        CapsuleField(report.comment, { report.comment = it.take(SeerrRequests.Issues.MAX_COMMENT) }, stringResource(R.string.issue_comment_hint), singleLine = false)
         Spacer(Modifier.height(4.dp))
-        PrimaryButton(stringResource(R.string.issue_report), { report.send(type, comment) }, enabled = !report.busy, busy = report.busy)
+        PrimaryButton(stringResource(R.string.issue_report), report::send, enabled = !report.busy && !expired, busy = report.busy)
         TextButton(stringResource(R.string.cancel), onClose, Modifier.align(Alignment.CenterHorizontally))
     }
 }
@@ -386,29 +486,31 @@ fun ReportIssueSheet(item: BaseItem, onClose: () -> Unit) {
 private val TV_ISSUE_KINDS = listOf(1, 2, 3)
 
 /**
- * "Problem melden" auf dem Fernseher (Apple TV `ReportIssueSheet.tvBody`): Dialogkarte in der Mitte statt Blatt von unten. Video, Ton oder Untertitel
- * als Zeilen mit Haken an der gewaehlten; nach der Wahl geht der Fokus gleich auf "Melden". Kein Kommentarfeld (Tippen mit der Fernbedienung). Waehrend
- * des Sendens bleibt "Melden" bedienbar (ein zweiter Druck geht verloren, `PrimaryButton`): ein gesperrter Knopf verloere den Fokus.
+ * Die Dialogkarte auf dem Fernseher (Apple TV `ReportIssueSheet.tvBody`): Video, Ton oder Untertitel als Zeilen mit Haken an der gewaehlten; nach der Wahl
+ * geht der Fokus gleich auf "Melden". Kein Kommentarfeld (Tippen mit der Fernbedienung). Waehrend des Sendens bleibt "Melden" bedienbar (ein zweiter Druck
+ * geht verloren, `PrimaryButton`): ein gesperrter Knopf verloere den Fokus. Derselbe Knopf heisst "Erneut anmelden", wenn die Anmeldung abgelaufen ist.
  */
 @Composable
-fun TvReportIssue(item: BaseItem, onClose: () -> Unit) {
-    var type by rememberSaveable { mutableStateOf(1) }
-    val report = rememberIssueReport(item, onClose)
+private fun TvReportIssue(report: IssueReport, expired: Boolean, onSignIn: () -> Unit, onClose: () -> Unit) {
+    LaunchedEffect(report.sent) { if (report.sent) onClose() }
     val send = remember { FocusRequester() }
     val kinds = SeerrClient.issueTypes()
-    TvDialogCard(stringResource(R.string.report_problem), issueSubject(item), onClose, actions = {
-        PrimaryButton(stringResource(R.string.issue_report), { report.send(type, "") }, Modifier.weight(1f).focusRequester(send), busy = report.busy)
+    TvDialogCard(stringResource(R.string.report_problem), issueSubject(report.item), onClose, actions = {
+        PrimaryButton(stringResource(if (expired) R.string.sign_in_again else R.string.issue_report), { if (expired) onSignIn() else report.send() },
+            Modifier.weight(1f).focusRequester(send), busy = report.busy)
         SecondaryButton(stringResource(R.string.cancel), onClose, Modifier.weight(1f), fullWidth = true)
     }) {
         TvDialogRows {
             TV_ISSUE_KINDS.forEach { kind ->
                 TvPanelItem(kinds[kind].orEmpty(), {
-                    type = kind
+                    report.type = kind
                     runCatching { send.requestFocus() }
-                }, checked = type == kind, role = Role.RadioButton)
+                }, checked = report.type == kind, role = Role.RadioButton)
             }
         }
-        report.error?.let { Text(it, style = TvDialogNote, color = JcTheme.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        (if (expired) seerrExpiredText() else report.error)?.let {
+            Text(it, style = TvDialogNote, color = JcTheme.Danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
     }
 }
 
@@ -418,23 +520,26 @@ private fun issueSubject(item: BaseItem): String = listOfNotNull(if (item.isEpis
     if (item.isEpisode) stringResource(R.string.season_episode, item.parentIndexNumber ?: 0, item.indexNumber ?: 0) else null).joinToString(" · ")
 
 /**
- * Senden einer Meldung, gemeinsam fuer Blatt und Dialogkarte: `busy` waehrenddessen (ein zweites `send` geht verloren), `sent` danach, `error` beim
- * Scheitern. Seerr will seine eigene Nummer des Titels (`reportIssue` sucht sie ueber die TMDB-Nummer); bei Folgen gilt die der Serie, dazu Staffel und
- * Folge. Ohne Kommentar ein Ersatztext. Gesendet wird im Bereich der App, er setzt auf dem Hauptfaden fort (Hinweis) und endet nicht mit der Seite: bis
- * 1.2.127 ging eine Meldung verloren, wenn man waehrenddessen zurueckging.
+ * Eine Meldung im Entstehen, gemeinsam fuer Blatt und Dialogkarte: Art, Text und das Senden (`busy` waehrenddessen, ein zweites `send` geht verloren;
+ * `sent` danach, `error` beim Scheitern). Jedes Blatt hat seine eigene. Seerr will seine eigene Nummer des Titels (`reportIssue` sucht sie ueber die
+ * TMDB-Nummer); bei Folgen gilt die der Serie, dazu Staffel und Folge. Ohne Kommentar ein Ersatztext. Gesendet wird im Bereich der App, er setzt auf dem
+ * Hauptfaden fort (Hinweis) und endet nicht mit der Seite: bis 1.2.127 ging eine Meldung verloren, wenn man waehrenddessen zurueckging.
  */
 @Stable
-private class IssueReport(private val model: AppModel, private val item: BaseItem) {
+class IssueReport(private val model: AppModel, val item: BaseItem, type: Int = 1, comment: String = "") {
+    var type by mutableStateOf(type)
+    var comment by mutableStateOf(comment)
     var busy by mutableStateOf(false)
         private set
+    /** Nicht die abgelaufene Anmeldung bei Seerr: die sagt `ReportIssue`, bis neu angemeldet ist. */
     var error by mutableStateOf<String?>(null)
         private set
     var sent by mutableStateOf(false)
         private set
-    /** Blatt bzw. Dialogkarte steht da und zeigt `error`; sonst sagt ihn ein Hinweis. */
+    /** Blatt bzw. Dialogkarte steht da und zeigt den Grund; sonst sagt ihn ein Hinweis. */
     var shown = false
 
-    fun send(type: Int, comment: String) {
+    fun send() {
         val seerr = model.seerr.client.value ?: return
         val client = model.client.value ?: return
         if (busy) return
@@ -454,24 +559,10 @@ private class IssueReport(private val model: AppModel, private val item: BaseIte
                 Toast.makeText(app, R.string.issue_reported, Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (e is SeerrError && e.status == 401) model.seerr.sessionExpired(seerr)
-                error = ConnectionTrouble.pageError(e, "Problem melden")
-                if (!shown) Toast.makeText(app, ConnectionTrouble.notDone(ConnectionTrouble.sentence(app.getString(R.string.issue_report_failed)), e), Toast.LENGTH_LONG).show()
+                val reason = if (e is JellyfinError) model.refused(client, e) ?: return@launch else e
+                error = ConnectionTrouble.pageError(reason, "Problem melden").takeUnless { model.seerr.connection.value.status == SeerrHub.Status.UNAUTHORIZED }
+                if (!shown) Toast.makeText(app, ConnectionTrouble.notDone(ConnectionTrouble.sentence(app.getString(R.string.issue_report_failed)), reason), Toast.LENGTH_LONG).show()
             } finally { busy = false }
         }
     }
-}
-
-/** Das Senden zu einem geoeffneten Blatt: Drehen unterbricht es nicht, das naechste Blatt hat sein eigenes. Gesendet schliesst es sich (`onClose`). */
-@Composable
-private fun rememberIssueReport(item: BaseItem, onClose: () -> Unit): IssueReport {
-    val model = LocalAppModel.current
-    val sheet = rememberSaveable { UUID.randomUUID().toString() }
-    val report = retained("issueReport-$sheet") { IssueReport(model, item) }
-    val close by rememberUpdatedState(onClose)
-    LaunchedEffect(report.sent) { if (report.sent) close() }
-    DisposableEffect(report) {
-        report.shown = true
-        onDispose { report.shown = false }
-    }
-    return report
 }

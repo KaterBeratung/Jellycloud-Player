@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.jellycloud.player.core.Accent
 import dev.jellycloud.player.core.BaseItem
-import dev.jellycloud.player.core.CardCorner
 import dev.jellycloud.player.core.MediaTags
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.design.CardImage
@@ -54,6 +53,7 @@ import dev.jellycloud.player.design.MediaTagRow
 import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.cardClick
 import dev.jellycloud.player.design.cardPress
+import dev.jellycloud.player.design.cornerText
 import kotlin.math.roundToInt
 
 // Top 10 (Vorlage: TopTenRow.swift und TopTenAura.swift der Apple-App): die Rangziffer traegt das Bild. Sie steht gross hinter dem Plakat, das sie
@@ -83,9 +83,8 @@ fun TopTenCard(rank: Int, item: BaseItem, aura: Rankings.Aura, modifier: Modifie
     val posterH = m.posterH.dp
     val overlap = m.overlap.dp
     val detail = Rankings.detailLine(item)
-    // Der Fortschritt eines angefangenen Films (Ring in der Ecke, Apple 119.22) steht am Ende der Beschriftung
-    val progress = (CardCorner.of(item, ring = true) as? CardCorner.Progress)?.let { stringResource(R.string.watched_percent, CardCorner.spokenPercent(it.percent)) }
-    val label = stringResource(R.string.top10_rank_a11y, rank, item.name.orEmpty()) + (if (detail.isNotEmpty()) ", $detail" else "") + (progress?.let { ", $it" } ?: "")
+    // Was in der Ecke gezeichnet ist (Haken, Zahl, Ring; Apple 119.22), steht am Ende der Beschriftung
+    val label = listOfNotNull(stringResource(R.string.top10_rank_a11y, rank, item.name.orEmpty()), detail.ifEmpty { null }, cornerText(item, ring = true)).joinToString(", ")
     Column(modifier.width(m.cardWidth(rank).dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Ziffer und Plakat uebereinander (Apple: ZStack): das Plakat beginnt `overlap` vor dem Ende des Ziffernfelds und hat seine volle Breite. Bis 1.2.57
         // standen beide in einer Zeile und das Plakat war um `overlap` nach links verschoben: die Zeile liess ihm nur die Breite ohne `overlap`, es wurde

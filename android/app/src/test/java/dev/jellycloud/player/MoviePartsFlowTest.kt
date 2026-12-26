@@ -11,10 +11,12 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.media3.common.Player
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -66,6 +68,7 @@ import java.time.Duration
  * in der anderen Fassung weiter. Bildaufnahmen detail-teile*.png. Dazu das dritte Menue des Players, das um einen neuen Plan bittet: die Qualitaet
  * (Plan-Apple-B132 S5) gegen /__debug/limits, und Netzaussetzer rund um einen Wechsel (/__debug/fault): Teile, Abschnitte und naechste Folge kommen
  * spaeter nach, der naechste Plan setzt neu an, die Detailseite behaelt die Teile. Lehnt der Server einen Wechsel ab, laeuft weiter, was lief.
+ * Das Ende, das den Server nicht erreichte, kommt nach (`StopReports`), solange es noch gilt, auch mit der naechsten Anmeldung.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -183,7 +186,7 @@ class MoviePartsFlowTest {
 
     /** "Abspielen" auf der Detailseite; qualifiers: nur der Player in einer anderen Lage (Querformat), die Seite dahinter bleibt, wie sie ist. */
     private fun openPlayer(qualifiers: String? = null): ActivityController<PlayerActivity> {
-        val play = screen.onAllNodes(hasClickAction() and (hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true)))
+        val play = screen.onAllNodes(hasClickAction() and (hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true) or hasContentDescription("S1 E1 Abspielen")))
         play[0].performClick()
         val intent: Intent = shadowOf(screen.activity).nextStartedActivity
         assertEquals(PlayerActivity::class.java.name, intent.component?.className)
@@ -328,7 +331,7 @@ class MoviePartsFlowTest {
             capturePlayer(a, "player-version-liste")
             invoke(a, "dismissDialog")
 
-            // 1080p: neu geplant mit dieser Fassung, an derselben Stelle, Ton und Untertitel nach den Einstellungen
+            // 1080p: neu geplant mit dieser Fassung, an derselben Stelle (die Spuren: TrackWishFlowTest)
             val fhd = list.getJSONObject(1).getString("id")
             debug("reset") // leert das Protokoll des Testservers: was danach dort steht, ist der neue Plan
             pick(a, "version", fhd)
@@ -382,8 +385,8 @@ class MoviePartsFlowTest {
             waitLoaded(a, "Automatisch") { quality().getInt("current") == 0 }
             assertEquals(24_500_000L, asked())
 
-            // Direct Play: der Player kennt die Nummern der Spuren der Datei bei Jellyfin. Wer in seinem Menue einen Untertitel waehlt (noteStream; die
-            // Huelle erfaehrt davon nichts), behaelt ihn bei einer anderen Qualitaet, hier mit Umwandlung auf dem Server (8 unter 12 Mbit/s)
+            // Direct Play: der Player kennt die Nummern der Spuren der Datei bei Jellyfin. Wer in seinem Menue einen Untertitel waehlt (noteStream), behaelt
+            // ihn bei einer anderen Qualitaet, hier mit Umwandlung auf dem Server (8 unter 12 Mbit/s)
             assertNotNull("Direct Play: die Nummern der Spuren der Datei", field(a, "fileMap"))
             val audio = field(a, "audioIndex") as Int
             assertTrue("Untertitel 3 (English) ist nicht schon die Wahl des Plans", field(a, "subtitleIndex") != 3)
@@ -542,12 +545,149 @@ class MoviePartsFlowTest {
         }
     }
 
+    // ---------- Das Ende kommt nach (StopReports) ----------
+
+    /** Media3 spielt den Strom des Testservers nicht: der Player meldet den Anfang, als liefe er, und steht dann an dieser Stelle. */
+    private fun started(a: PlayerActivity, atMs: Long) {
+        (field(a, "listener") as Player.Listener).onPlaybackStateChanged(Player.STATE_READY)
+        (field(a, "player") as Player).seekTo(atMs)
+    }
+
+    /** Die gemerkte Stelle auf dem Testserver (ms). */
+    private fun saved(id: String) = http.newCall(Request.Builder().url("$mock/__debug/state").build()).execute().use {
+        JellyJson.parseToJsonElement(it.body!!.string()).jsonObject
+    }["progress"]!!.jsonObject[id]?.jsonPrimitive?.long?.div(10_000)
+
+    private fun stops(id: String) = serverLog().filter { it["at"]?.jsonPrimitive?.content == "/Sessions/Playing/Stopped" && it["ItemId"]?.jsonPrimitive?.content == id }
+
+    /** Spielt `item` bis `atMs`; das Ende erreicht den Server `count`-mal nicht. Danach haben die Seiten schon einmal nachgelesen. */
+    private fun lostEnd(item: BaseItem, atMs: Long, count: Int = 1) {
+        debug("reset?all=1")
+        debug("fault?reports=503&count=$count")
+        val before = model().playbackEndedTick.value
+        playing(item) { a ->
+            waitStill(a, "${item.name}") { true }
+            started(a, atMs)
+        }
+        screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); model().playbackEndedTick.value == before + 1 }
+        assertEquals("der erste Versuch", 1, stops(item.id).size)
+        assertTrue("nicht gemerkt", saved(item.id) != atMs)
+    }
+
+    private fun letPass(ms: Long) = repeat((ms / 100).toInt()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); Thread.sleep(2) }
+
+    /** Der Server startet gerade neu: nach 3 und 10 s noch einmal, dann stimmt die Stelle, und die Seiten lesen sie nach. Bis 1.2.128 war sie verloren. */
+    @Test fun dasEndeKommtNachEinemAussetzerNach() {
+        signIn()
+        val film = movie("A Quiet Orbit")
+        lostEnd(film, 1_234_000, count = 2)
+        val tick = model().playbackEndedTick.value
+        screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)); saved(film.id) == 1_234_000L }
+        assertEquals(3, stops(film.id).size)
+        screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); model().playbackEndedTick.value == tick + 1 }
+        assertEquals(setOf(film.id), model().playbacks.last().itemIds)
+        letPass(130_000)
+        assertEquals("angekommen: kein weiterer", 3, stops(film.id).size)
+        debug("reset?all=1")
+    }
+
+    /** Laeuft der Titel wieder, gilt seine neue Stelle; die alte kaeme sonst danach an und ueberschriebe sie. */
+    @Test fun einNeuerStartNimmtDasAlteEndeZurueck() {
+        signIn()
+        val film = movie("A Quiet Orbit")
+        lostEnd(film, 1_234_000, count = 9)
+        playing(film) { a ->
+            waitStill(a, "noch einmal") { true }
+            debug("fault?clear=1")
+            letPass(60_000)
+            assertEquals("kein weiterer Versuch", 1, stops(film.id).size)
+        }
+    }
+
+    /** "Gesehen" an Folge, Staffel oder Serie gilt auch fuer das Ende, das noch aussteht; ein Favorit aendert daran nichts. */
+    @Test fun gesehenNimmtDasAlteEndeZurueck() {
+        signIn()
+        val client = model().client.value!!
+        val (last, _) = seasonEnd()
+        for (marked in listOf(last.id, last.seasonId!!, last.seriesId!!)) {
+            lostEnd(last, 600_000)
+            onMain { client.setPlayed(marked, true) }
+            letPass(60_000)
+            assertEquals("kein weiterer Versuch", 1, stops(last.id).size)
+        }
+        lostEnd(last, 600_000)
+        onMain { client.setFavorite(last.id, true) }
+        letPass(60_000)
+        assertEquals("nach einem Favoriten schon", 2, stops(last.id).size)
+        debug("reset?all=1")
+    }
+
+    /**
+     * Die Anmeldung endet waehrend des Films (Passwort anderswo geaendert), er laeuft weiter, und der Server lehnt das Ende ab. Die App hebt es auf: nach der
+     * Anmeldung kommt es genau einmal an, die Seiten lesen es nach, und "Fortsetzen" beginnt dort. Bis 1.2.128 war die Stelle verloren.
+     */
+    @Test fun dasEndeKommtMitDerNaechstenAnmeldung() {
+        signIn()
+        val film = movie("A Quiet Orbit")
+        debug("reset?all=1")
+        try {
+            playing(film) { a ->
+                waitStill(a, "A Quiet Orbit") { true }
+                started(a, 1_234_000)
+                debug("expire")
+            }
+            waitText("Die Sitzung ist abgelaufen")
+            letPass(150_000) // laenger, als ein Ende nach einem Aussetzer noch zaehlt
+            val tick = model().playbackEndedTick.value
+            signIn()
+            screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); saved(film.id) == 1_234_000L } // gleich, die Uhr steht
+            screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); model().playbackEndedTick.value == tick + 1 }
+            assertEquals(setOf(film.id), model().playbacks.last().itemIds)
+            letPass(130_000)
+            assertEquals("genau einmal", 1, stops(film.id).size)
+            playing(film) { a ->
+                waitStill(a, "Fortsetzen") { true }
+                assertEquals(1_234_000L, field(a, "lastPos"))
+            }
+        } finally {
+            debug("reset?all=1")
+        }
+    }
+
+    // ---------- Pause vom anderen Geraet beim Laden ----------
+
+    /** Ueber den echten Steuerkanal, waehrend der Server noch plant: "Pause" gilt der naechsten Folge, "Fortsetzen" dem angehaltenen Film, der neu laedt. */
+    @Test fun dasAndereGeraetHaeltAuchBeimPlanenAn() {
+        signIn()
+        val (last, next) = seasonEnd()
+        playing(last) { a ->
+            waitStill(a, "letzte Folge der Staffel") { last.id in it }
+            later(a, "naechste Folge") { field(a, "next") != null }
+            screen.waitUntil(20_000) { serverLog().any { it["at"]?.jsonPrimitive?.content == "/Sessions/Capabilities/Full" && it["SupportsMediaControl"]?.jsonPrimitive?.content == "true" } }
+            screen.waitUntil(20_000) { serverLog().count { it["at"]?.jsonPrimitive?.content == "socket:upgrade" } >= 2 }
+            val player = field(a, "player") as Player
+            debug("delay?plan=1")
+            invoke(a, "playNext")
+            debug("socket?command=Pause")
+            later(a, "angehalten") { !player.playWhenReady }
+            assertEquals("noch ohne Plan", true, field(a, "loading"))
+            waitLoaded(a, "naechste Folge") { next.id in it }
+            assertFalse("sie wartet am Anfang", player.playWhenReady)
+
+            player.stop()
+            chooseQuality(a, 8)
+            debug("socket?command=Unpause")
+            waitLoaded(a, "andere Qualitaet") { (field(a, "quality") as JSONObject).getInt("current") == 8 }
+            assertTrue("laeuft weiter", player.playWhenReady)
+        }
+    }
+
     // ---------- Abgelehntes Umschalten ----------
 
     /** Der Server lehnt den naechsten Plan ab: der Player spielt weiter, was lief, und nennt den Grund. `switch` waehlt etwas anderes. */
-    private fun refused(a: PlayerActivity, what: String, switch: () -> Unit) {
+    private fun refused(a: PlayerActivity, what: String, status: Int = 500, reason: String = "Der Server antwortet mit HTTP $status", switch: () -> Unit) {
         val before = loadedUri(a)
-        debug("fault?plan=500&count=1")
+        debug("fault?plan=$status&count=1")
         switch()
         assertEquals("$what: wartet auf den Plan", true, field(a, "loading"))
         later(a, "$what abgelehnt") { field(a, "loading") == false }
@@ -558,7 +698,7 @@ class MoviePartsFlowTest {
         assertEquals(what, before, loadedUri(a))
         val notice = field(a, "notice") as android.widget.TextView
         assertEquals(View.VISIBLE, notice.visibility)
-        assertEquals("Umschalten nicht möglich: Der Server antwortet mit HTTP 500", notice.text.toString())
+        assertEquals("Umschalten nicht möglich: $reason", notice.text.toString())
     }
 
     /** Eine Fassung, eine Qualitaet und eine Spur, fuer die der Server keinen Plan hat. Danach geht derselbe Wechsel. Bis 1.2.127 schloss der Player. */
@@ -577,6 +717,9 @@ class MoviePartsFlowTest {
             val bar = controls.javaClass.getDeclaredField("top").apply { isAccessible = true }.get(controls) as View
             val notice = field(a, "notice") as View
             assertTrue("die Meldung steht unter der Leiste oben (${notice.y}, Leiste bis ${bar.bottom})", bar.height > 0 && notice.y >= bar.bottom)
+            // 401, und die Anmeldung gilt trotzdem: auch das schliesst den Player nicht
+            refused(a, "Fassung ohne Recht", 401, "Dein Jellyfin-Konto hat dafür keine Berechtigung.") { pick(a, "version", other) }
+            assertEquals(first, version())
             pick(a, "version", other)
             waitStill(a, "dieselbe Fassung noch einmal") { version() == other }
 
@@ -597,7 +740,7 @@ class MoviePartsFlowTest {
             assertEquals("der abgelehnte Untertitel gilt nicht", subtitle, field(a, "subtitleIndex"))
         }
         val log = playbackLog()
-        assertEquals(log, 3, Regex(" fehler ").findAll(log).count())
+        assertEquals(log, 4, Regex(" fehler ").findAll(log).count())
     }
 
     /** Fehlt die Verbindung, wartet der Player erst auf sie; bleibt sie weg, versucht er es mit dem, was lief, und nennt den kurzen Grund. */
@@ -643,5 +786,125 @@ class MoviePartsFlowTest {
             assertEquals(1, faults("/PlaybackInfo"))
         }
         assertFalse(playbackLog(), " erneut " in playbackLog())
+    }
+
+    /** Der Testserver merkt sich `seconds` als Stelle von `id`, wie nach einer Wiedergabe. */
+    private fun stopAt(id: String, seconds: Long) = http.newCall(Request.Builder().url("$mock/Sessions/Playing/Stopped")
+        .header("Authorization", model().client.value!!.authHeader)
+        .post("""{"ItemId":"$id","PositionTicks":${seconds * 10_000_000}}""".toRequestBody()).build()).execute().close()
+    private fun shown(what: androidx.compose.ui.test.SemanticsMatcher) = screen.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+    private fun playedAt(vararg ids: String) = JSONObject(http.newCall(Request.Builder().url("$mock/__debug/state").build()).execute().use { it.body!!.string() })
+        .getJSONArray("played").let { a -> (0 until a.length()).map(a::getString) }.let { played -> ids.map { it in played } }
+
+    /** Startet "Abspielen", waehrend der Server "Gesehen" noch nicht angenommen hat: es beginnt mit `id` ganz vorn. */
+    private fun startsWhileSaving(id: String) {
+        val player = openPlayer()
+        try {
+            // Erst fragt der Plan nach dem Eintrag (dessen alte Stelle der Server dann noch nennt), danach geht alles weiter
+            screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); serverLog().any { it["at"]?.jsonPrimitive?.content.orEmpty().endsWith("/PlaybackInfo") } }
+            debug("delay?writes=0")
+            waitStill(player.get(), "von vorn") { id in it }
+            val start = field(player.get(), "lastPos") as Long
+            assertTrue("beginnt bei $start ms", start < 5_000)
+            close(player)
+        } catch (e: Throwable) {
+            debug("delay?writes=0")
+            if (!player.get().isFinishing) player.get().closeFromHost()
+            throw e
+        }
+    }
+
+    /**
+     * "Gesehen" an einem Film aus zwei Dateien gilt fuer beide: "Abspielen" beginnt wieder mit Teil 1, schon waehrend des Speicherns, und der Server bekommt
+     * beide Teile. Bis 1.2.128 ging nur Teil 1 an ihn, und "Abspielen" begann mitten in Teil 2.
+     */
+    @Test fun gesehenGiltFuerAlleTeile() {
+        debug("reset?all=1")
+        debug("variants?on=1")
+        signIn()
+        val first = movie("Paper Moons")
+        val second = runBlocking { model().client.value!!.additionalParts(first.id) }.single()
+        runBlocking { model().client.value!!.setPlayed(first.id, true) }
+        stopAt(second.id, 600)
+        openDetail("Paper Moons")
+        assertTrue("weiter in Teil 2", shown(hasContentDescription("Fortsetzen ab 10:00") and hasClickAction()))
+        assertTrue("erst Teil 1 gesehen: der Film nicht", shown(hasContentDescription("Als gesehen markieren")))
+        debug("reset")
+        debug("variants?on=1")
+        debug("delay?writes=hold")
+        screen.onNode(hasContentDescription("Als gesehen markieren")).performClick()
+        settle()
+        assertTrue("von vorn, sofort", shown(hasContentDescription("Abspielen") and hasClickAction()))
+        assertTrue(shown(hasContentDescription("Als ungesehen markieren")))
+        startsWhileSaving(first.id)
+        screen.waitUntil(20_000) { screen.waitForIdle(); playedAt(first.id, second.id) == listOf(true, true) }
+
+        // Zurueckgenommen: ebenso beide
+        settle()
+        screen.onNode(hasContentDescription("Als ungesehen markieren")).performClick()
+        screen.waitUntil(20_000) { screen.waitForIdle(); playedAt(first.id, second.id) == listOf(false, false) }
+    }
+
+    /** Dasselbe aus dem Menue der Karte. */
+    @Test fun gesehenImKartenmenueGiltFuerAlleTeile() {
+        debug("reset?all=1")
+        debug("variants?on=1")
+        signIn()
+        val first = movie("Paper Moons")
+        val second = runBlocking { model().client.value!!.additionalParts(first.id) }.single()
+        openDetail("Paper Moons")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        val card = hasText("Paper Moons") and hasClickAction()
+        screen.waitUntil(20_000) { screen.waitForIdle(); shown(card) && !shown(hasContentDescription("Mehr") and hasClickAction()) }
+        settle()
+        screen.onNode(card).performTouchInput { longClick() }
+        val entry = hasText("Als gesehen markieren") and hasClickAction()
+        screen.waitUntil(20_000) { shown(entry) }
+        settle()
+        screen.onNode(entry).performClick()
+        screen.waitUntil(20_000) { screen.waitForIdle(); playedAt(first.id, second.id) == listOf(true, true) }
+    }
+
+    /** "Aus Weiterschauen entfernen" ebenso: bis 1.2.128 behielt der zweite Teil seine Stelle, und "Abspielen" begann danach mitten in ihm. */
+    @Test fun ausWeiterschauenGehtDerGanzeFilm() {
+        debug("reset?all=1")
+        debug("variants?on=1")
+        signIn()
+        val first = movie("Paper Moons")
+        val second = runBlocking { model().client.value!!.additionalParts(first.id) }.single()
+        stopAt(second.id, 600)
+        stopAt(first.id, 300)
+        openDetail("Paper Moons")
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        val card = hasText("Paper Moons") and hasClickAction()
+        screen.waitUntil(20_000) { screen.waitForIdle(); shown(card) && !shown(hasContentDescription("Mehr") and hasClickAction()) }
+        settle()
+        screen.onNode(card).performTouchInput { longClick() }
+        val entry = hasText("Aus „Weiterschauen“ entfernen") and hasClickAction()
+        screen.waitUntil(20_000) { shown(entry) }
+        settle()
+        screen.onNode(entry).performClick()
+        fun positions() = runBlocking { listOf(first, second).map { model().client.value!!.getItem(it.id).userData?.playbackPositionTicks ?: 0L } }
+        screen.waitUntil(20_000) { screen.waitForIdle(); positions() == listOf(0L, 0L) }
+    }
+
+    /** Eine Serie, waehrend "Gesehen" noch gespeichert wird: die erste Folge von vorn, nicht die angefangene an ihrer Stelle. */
+    @Test fun serieBeginntVornWaehrendGespeichertWird() {
+        debug("reset?all=1")
+        signIn()
+        val series = title("Starfall Station", "Series")
+        val first = runBlocking { model().client.value!!.getEpisodes(series.id, null) }.first()
+        stopAt(first.id, 300)
+        screen.onNode(hasContentDescription("Serien")).performClick()
+        waitText("Starfall Station")
+        screen.onNode(hasText("Starfall Station") and hasClickAction()).performClick()
+        waitText("Episode 1:")
+        settle()
+        debug("delay?writes=hold")
+        screen.onNode(hasContentDescription("Als gesehen markieren")).performClick()
+        settle()
+        val player = hasContentDescription("S1 E1 Abspielen", substring = true) and hasClickAction()
+        assertTrue("S1 E1 von vorn", shown(player))
+        startsWhileSaving(first.id)
     }
 }

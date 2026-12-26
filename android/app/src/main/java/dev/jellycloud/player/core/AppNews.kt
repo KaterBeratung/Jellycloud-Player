@@ -197,9 +197,9 @@ object AppNews {
     /**
      * Was mit der Kapsel "Neu: …" geschieht (Apple BottomCapsule.newsNotice). Sie erscheint einmal je Profil und Update und entfaellt nicht, bevor sie
      * erschienen ist (eine Neuerung gilt nicht nur dem Moment): sie wartet auf das Ende der Startanimation, auf einen anderen Hinweis, auf "Verbunden
-     * über …" (der zuerst kommt), auf "Auf diesem Gerät fortsetzen" und auf den geschlossenen Player. Kommt eines der beiden letzten, waehrend sie steht,
-     * weicht sie (`ServerAddresses.keepsNotice`); die Neuerungen bleiben ungelesen mit Punkt.
+     * über …" (der zuerst kommt), auf die aufgeklappte Karte "Auf diesem Gerät fortsetzen" (`cardOpen`; der zugeklappten Kapsel geht sie vor) und auf den
+     * geschlossenen Player. Geht er auf, waehrend sie steht, weicht sie; die Neuerungen bleiben ungelesen mit Punkt.
      */
-    fun capsuleStep(splash: Boolean, otherNotice: Boolean, addressPending: Boolean, handoff: Boolean, playing: Boolean): Step =
-        if (splash || otherNotice || addressPending || handoff || playing) Step.WAIT else Step.SHOW
+    fun capsuleStep(splash: Boolean, otherNotice: Boolean, addressPending: Boolean, cardOpen: Boolean, playing: Boolean): Step =
+        if (splash || otherNotice || addressPending || cardOpen || playing) Step.WAIT else Step.SHOW
 }

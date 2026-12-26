@@ -85,20 +85,20 @@ async function reach(init, run) {
 const fetchSeerr = (fetchImpl, url, init, timeoutMs) => reach(init, (o) => Http.fetchText(fetchImpl, url, o, timeoutMs));
 
 /**
- * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich); leitet eine Adresse um, gilt die, unter der Seerr antwortet. Im Fehlerfall
- * zaehlt, was am meisten sagt: eine Antwort (auch eine mit einem Zertifikat, das nicht gilt) vor einer abgelaufenen Frist vor gar keiner Verbindung (wie
- * probeServer in jellyfin.js).
+ * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich); leitet eine Adresse um, gilt die, unter der Seerr antwortet (asked ist die
+ * gefragte). Im Fehlerfall zaehlt, was am meisten sagt: eine Antwort (auch eine mit einem Zertifikat, das nicht gilt) vor einer abgelaufenen Frist vor gar
+ * keiner Verbindung (wie probeServer in jellyfin.js). signal: bricht die Suche ab.
  */
-async function probeSeerr(input, fetchImpl = globalThis.fetch) {
+async function probeSeerr(input, fetchImpl = globalThis.fetch, signal = undefined) {
   const rank = (e) => ({ OFFLINE: 0, TIMEOUT: 1 })[e.code] ?? 2;
   let best = null;
   for (const candidate of candidateSeerrUrls(input)) {
     try {
-      const { url, res, text } = await reach({ headers: { Accept: 'application/json' } }, (o) => Http.locate(fetchImpl, candidate, '/api/v1/status', o, 6000));
+      const { url, res, text } = await reach({ headers: { Accept: 'application/json' }, signal }, (o) => Http.locate(fetchImpl, candidate, '/api/v1/status', o, 6000));
       if (!res.ok) throw new SeerrError(say(`Unter dieser Adresse antwortet kein Seerr (HTTP ${res.status})`, `No Seerr server responds at this address (HTTP ${res.status})`), { status: res.status });
       const version = Http.parseJson(text)?.version;
       if (typeof version !== 'string') throw new SeerrError(say('Das ist kein Seerr-Server', 'This isn’t a Seerr server'));
-      return { url, version };
+      return { url, asked: candidate, version };
     } catch (e) {
       if (!best || rank(e) > rank(best)) best = e;
     }
@@ -614,6 +614,12 @@ function normalizeUser(d) {
   };
 }
 
+/**
+ * Teil einer Abfrage, ganz kodiert: Seerr prueft sie roh und lehnt auch die Sonderzeichen ab, die encodeURIComponent stehen laesst ("(500) Days", "M*A*S*H",
+ * "Mamma Mia!" ergaben 400). Nicht ueber URLSearchParams bauen: das schriebe Leerzeichen als "+", auch das lehnt Seerr ab.
+ */
+const encode = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
 /** Was ein Stand der Antwort heisst, wenn Seerr es nicht besser sagt. */
 const statusText = (status) =>
   ({
@@ -624,6 +630,16 @@ const statusText = (status) =>
   })[status] ?? Http.statusMessage(status);
 const noSeason = () => new SeerrError(say('Keine Staffel gewählt', 'No season selected'));
 const strangeAnswer = () => new SeerrError(say('Unerwartete Antwort von Seerr', 'Unexpected response from Seerr'));
+
+/**
+ * Nummer der Anfrage, die Seerr angelegt oder geaendert hat. Nennt es trotz Erfolg keine, ist nichts geschehen: bei einer Serie blieb keine Staffel uebrig
+ * (202 "No seasons available to request": da, anderweitig angefragt oder ihm unbekannt).
+ */
+function requestId(r, mediaType) {
+  const id = intOf(r?.id);
+  if (id !== null) return id;
+  throw mediaType === 'tv' ? new SeerrError(say('Seerr nennt dazu keine Staffel, die sich anfragen lässt.', 'Seerr doesn’t list a season you can request.'), { code: 'SEERR_NO_SEASONS' }) : strangeAnswer();
+}
 
 class SeerrClient {
   /** Nur mit der Sitzung des Jellyfin-Kontos (Cookie connect.sid); einen API-Schluessel gibt es seit Version 10 nicht mehr (Entscheidung E12).
@@ -648,14 +664,17 @@ class SeerrClient {
       const lang = seerrLanguage(typeof this.language === 'function' ? this.language() : this.language);
       if (lang) query = { ...query, language: lang };
     }
-    const q = query ? `?${Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}` : '';
+    const q = query ? `?${Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&')}` : '';
     const init = { method, headers: this.headers(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(signal ? { signal } : {}) };
     if (body !== undefined) init.body = JSON.stringify(body);
     const { res, text: answer } = await fetchSeerr(this.fetch, `${this.baseUrl}/api/v1${path}${q}`, init, timeout);
     if (!res.ok) {
+      const said = Http.parseJson(answer)?.message;
+      // Reicht das Kontingent nicht, antwortet Seerr wie ohne das Recht (403), nur der Satz nennt den Grund ("Series Quota exceeded.")
+      if (res.status === 403 && /quota exceeded/i.test(said)) throw new SeerrError(say('Das Kontingent reicht dafür nicht.', 'That’s more than the request limit allows.'), { status: 403, body: answer, code: 'SEERR_QUOTA' });
       const refused = res.status === 401 || res.status === 403;
       const status = refused ? await this.refusal(path, signal) : res.status;
-      const own = refused || status === 409 ? '' : Http.parseJson(answer)?.message;
+      const own = refused || status === 409 ? '' : said;
       throw new SeerrError(own || statusText(status), { status, body: answer });
     }
     if (!answer) return null;
@@ -739,7 +758,7 @@ class SeerrClient {
    * deshalb ersetzt ein leerer Kommentar durch `fallbackMessage` (die Oberflaeche liefert ihn in ihrer Sprache).
    * Bei Serien gelten Staffel und Folge (0 = alle).
    * @param {{mediaType:'movie'|'tv', tmdbId:number, issueType:number, message?:string, fallbackMessage?:string, season?:number, episode?:number}} o
-   * @returns {Promise<{ id: number|null }>}
+   * @returns {Promise<{ id: number }>}
    */
   async reportIssue({ mediaType, tmdbId, issueType, message = '', fallbackMessage = '', season = 0, episode = 0 } = {}) {
     if (mediaType !== 'movie' && mediaType !== 'tv') throw new SeerrError('Unbekannter Medientyp');
@@ -769,7 +788,9 @@ class SeerrClient {
       if (e.status === 403) throw new SeerrError(say('Dein Seerr-Konto darf keine Probleme melden.', 'Your Seerr account isn’t allowed to report problems.'), { status: 403, body: e.body });
       throw e;
     }
-    return { id: Number.isFinite(+r?.id) ? +r.id : null };
+    const id = intOf(r?.id);
+    if (id === null) throw strangeAnswer();
+    return { id };
   }
 
   /** Einzelheiten zu einem Titel (Beschreibung, Besetzung, Bewertung ...), siehe normalizeDetails. */
@@ -873,7 +894,7 @@ class SeerrClient {
   /**
    * Stellt eine Anfrage: einen Film oder bei Serien die gewaehlten Staffeln (seasons: Nummern; ohne: alle). Immer eine allgemeine Anfrage, nie eine 4K-Anfrage
    * (wie die Apple-App, auch mit dem Recht dazu). Seerr prueft Rechte, Kontingent und doppelte Anfragen selbst.
-   * @returns {Promise<{id:number|null, requestStatus:number|null, mediaStatus:number|null}>}
+   * @returns {Promise<{id:number, requestStatus:number|null, mediaStatus:number|null}>}
    *   requestStatus: 1 wartet auf Freigabe, 2 freigegeben, 3 abgelehnt. mediaStatus: siehe MEDIA_STATUS.
    */
   async requestMedia({ mediaType, mediaId, seasons = null }) {
@@ -886,7 +907,7 @@ class SeerrClient {
     }
     const body = { mediaType, mediaId: Number(mediaId), is4k: false, ...(mediaType === 'tv' ? { seasons: chosen } : {}) };
     const r = await this.request('POST', '/request', { body });
-    return { id: r?.id ?? null, requestStatus: Number(r?.status) || null, mediaStatus: Number(r?.media?.status) || null };
+    return { id: requestId(r, mediaType), requestStatus: Number(r.status) || null, mediaStatus: Number(r.media?.status) || null };
   }
 
   // ---------- Anfragen verwalten (Apple-App Build 94/95; server/routes/request.ts, media.ts, service.ts, user von Seerr) ----------
@@ -896,7 +917,7 @@ class SeerrClient {
     if (!Number.isInteger(+id) || +id <= 0) throw new SeerrError('Ungueltige Anfrage');
     if (!body || (body.mediaType !== 'movie' && body.mediaType !== 'tv')) throw new SeerrError('Unbekannter Medientyp');
     if (body.mediaType === 'tv' && (!Array.isArray(body.seasons) || !body.seasons.length)) throw noSeason();
-    await this.request('PUT', `/request/${Number(id)}`, { body });
+    requestId(await this.request('PUT', `/request/${Number(id)}`, { body }), body.mediaType);
   }
 
   /** Zielserver fuer Filme (Radarr) bzw. Serien (Sonarr): GET /service/radarr|sonarr. */

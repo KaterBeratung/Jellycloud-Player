@@ -9,17 +9,20 @@ import javax.net.ssl.SSLException
  * Die eine Stelle fuer Titel, Satz, Symbol und die kurze Rueckmeldung nach einem vergeblichen "Erneut versuchen"; die Seiten bekommen den Satz ueber
  * `pageError`, `PageStatus` setzt Titel und Symbol danach (`fromMessage`). Der technische Grund steht im Verbindungsprotokoll.
  *
- * Zwei Lagen: das System meldet kein Netz (`NO_NETWORK`), oder es gibt Netz und der Server antwortet nicht (`NO_ANSWER`). Seerr allein nicht
- * erreichbar oder mit einem Fehler bei der Pruefung: derselbe Text. Android kennt das Netz auf allen Geraeten (auch auf dem Fernseher, anders als
+ * Drei Lagen: das System meldet kein Netz (`NO_NETWORK`), es gibt Netz und der Server antwortet nicht (`NO_ANSWER`), oder unter seiner Adresse antwortet
+ * ein anderer Jellyfin (`OTHER_SERVER`: dieselbe interne Adresse in einem fremden Netz; bis 1.2.128 stand man dann abgemeldet da). Seerr allein nicht
+ * erreichbar oder mit einem Fehler bei der Pruefung: der Text ohne Antwort. Android kennt das Netz auf allen Geraeten (auch auf dem Fernseher, anders als
  * Apple TV); die Texte kommen aus dem Kern in der Sprache der App (`UiLanguage`), damit Seite und `PageStatus` denselben Satz vergleichen.
  */
 enum class ConnectionTrouble {
     NO_NETWORK,
-    NO_ANSWER;
+    NO_ANSWER,
+    OTHER_SERVER;
 
     val title: String get() = when (this) {
         NO_NETWORK -> UiLanguage.text("Keine Verbindung", "No connection")
         NO_ANSWER -> UiLanguage.text("Über den Wolken ist gerade niemand", "Nobody’s up in the clouds right now")
+        OTHER_SERVER -> UiLanguage.text("Hier antwortet ein anderer Server", "A different server is responding here")
     }
 
     val message: String get() = when (this) {
@@ -27,18 +30,23 @@ enum class ConnectionTrouble {
             "You’re offline right now. Check your connection and try again.")
         NO_ANSWER -> UiLanguage.text("Dein Server antwortet nicht. Prüf deine Verbindung oder versuch es gleich noch einmal.",
             "Your server isn’t responding. Check your connection or try again in a moment.")
+        OTHER_SERVER -> UiLanguage.text(
+            "Vermutlich bist du in einem fremden Netz. Versuch es in deinem eigenen noch einmal. Hast du deinen Server neu eingerichtet, melde dich neu an.",
+            "You’re probably on a different network. Try again when you’re back on yours. If you’ve set up your server again, sign in again.")
     }
 
     /** Kurz und sachlich: die Rueckmeldung nach einem vergeblichen "Erneut versuchen". */
     val notice: String get() = when (this) {
         NO_NETWORK -> UiLanguage.text("Keine Verbindung", "No connection")
         NO_ANSWER -> UiLanguage.text("Server antwortet nicht", "Server isn’t responding")
+        OTHER_SERVER -> UiLanguage.text("Ein anderer Server antwortet", "A different server is responding")
     }
 
     /** Kennung des Zustands fuer die Bedienungshilfen und die Tests (unabhaengig von Sprache und Wortlaut). */
     val tag: String get() = when (this) {
         NO_NETWORK -> "connectionMissing"
         NO_ANSWER -> "serverNoAnswer"
+        OTHER_SERVER -> "otherServer"
     }
 
     /** Rueckmeldung nach "Erneut versuchen": der Text und die Lage dazu (null: ein anderer Fehler, Symbol Warnung). */
@@ -58,27 +66,30 @@ enum class ConnectionTrouble {
         /** Die Lage jetzt: meldet das System kein Netz, "Keine Verbindung", sonst "Server antwortet nicht". */
         val current: ConnectionTrouble get() = of(environment.networkMissing())
 
+        /** Die Lage zu einem Fehler: antwortete ein anderer Server, das, sonst die jetzt (`current`). */
+        fun of(e: Throwable?): ConnectionTrouble = if (e is JellyfinError && e.code == JellyfinError.Code.OTHER_SERVER) OTHER_SERVER else current
+
         /**
          * Der Satz, den eine Seite zu einem Fehler zeigt (Apple `AppModel.pageError`): fehlt die Verbindung, der gemeinsame (Grund ins Protokoll), sonst
          * die Meldung des Fehlers. `page`: Name der Seite fuer das Protokoll.
          */
         fun pageError(e: Throwable, page: String): String {
-            val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-            return if (isConnectionError(e)) connectionMessage(detail, page) else detail
+            val detail = detail(e)
+            return if (isConnectionError(e)) of(e).also { noteTrouble(it, "$page: $detail") }.message else detail
         }
 
-        /** Wie `pageError` fuer einen schon erkannten Ausfall (Seerr nicht erreichbar). */
-        fun connectionMessage(detail: String, page: String): String {
-            val trouble = current
-            noteTrouble(trouble, "$page: $detail")
-            return trouble.message
-        }
+        /** Lehnt der Server nur diese Anfrage mit 401 ab (die Anmeldung gilt, `AppModel.refused`), fehlt die Berechtigung dafuer. */
+        private fun detail(e: Throwable): String =
+            if (e is JellyfinError && e.isUnauthorized) UiLanguage.text("Dein Jellyfin-Konto hat dafür keine Berechtigung.",
+                "Your Jellyfin account doesn’t have permission for this.")
+            else e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
         private val noted = HashMap<String, Long>()
 
         /** Schreibt den Grund ins Protokoll; dieselbe Zeile hoechstens einmal je Minute (sonst eine Zeile je Seite und je Versuch ohne Server). */
         fun noteTrouble(trouble: ConnectionTrouble, detail: String, now: Long = System.currentTimeMillis()) {
-            val line = "Keine Verbindung (${if (trouble == NO_NETWORK) "kein Netz" else "keine Antwort"}): $detail"
+            val what = when (trouble) { NO_NETWORK -> "kein Netz"; NO_ANSWER -> "keine Antwort"; OTHER_SERVER -> "anderer Server" }
+            val line = "Keine Verbindung ($what): $detail"
             synchronized(noted) {
                 val last = noted[line]
                 if (last != null && now - last in 0 until 60_000) return
@@ -108,18 +119,19 @@ enum class ConnectionTrouble {
         /**
          * Sagt der Fehler, dass die Verbindung fehlt (kein Netz, keine Antwort, Frist, Zwischenrechner ohne Server dahinter, Anmeldeseite eines Netzes)?
          * Falsch fuer jede andere Antwort des Servers (auch 500, 404) und fuer die abgelaufene Anmeldung. Eine Weiterleitung zaehlt mit: die App folgt
-         * angemeldet keiner (das Token geht nur an den eigenen Server), und ein Server, der schon antwortete, leitet nicht um; meist ist es die
-         * Anmeldeseite eines WLANs, die sich davorstellt (Apple folgt ihr und erkennt die Seite, `ConnectionCheck.NotJellyfin`).
+         * angemeldet keiner (das Token geht nur an den eigenen Server). Entweder stellt sich die Anmeldeseite eines WLANs davor (Apple folgt ihr und
+         * erkennt die Seite, `ConnectionCheck.NotJellyfin`), oder der Server ist umgezogen, etwa auf https: dann fuehrt die Pruefung der Adresse das
+         * Profil dorthin (`AppModel.checkAddress`), und die Seiten laden neu.
          */
         fun isConnectionError(e: Throwable): Boolean = when (e) {
-            is JellyfinError -> e.isNetworkProblem || isGatewayStatus(e.status) || e.status in 300..399
+            is JellyfinError -> e.isNetworkProblem || isGatewayStatus(e.status) || e.isRedirect
             is SeerrError -> e.isNetworkProblem
             is IOException -> true
             else -> false
         }
 
         /** Kurzer Grund: die Lage; scheiterte die sichere Verbindung (Zertifikat), das (der aussagekraeftigste Grund). */
-        fun shortReason(e: Throwable?, trouble: ConnectionTrouble): String {
+        fun shortReason(e: Throwable?, trouble: ConnectionTrouble = of(e)): String {
             var c: Throwable? = e
             while (c != null) {
                 if (c is SSLException || c is CertificateException) return UiLanguage.text("Sichere Verbindung gescheitert", "Secure connection failed")
@@ -138,14 +150,14 @@ enum class ConnectionTrouble {
          */
         fun notDone(what: String, e: Throwable?): String {
             val reason = notDoneReason(e)
-            val detail = e?.message?.takeIf { it.isNotBlank() } ?: e?.javaClass?.simpleName
+            val detail = e?.let(::detail)
             if (detail != null && detail != reason) environment.note("$what ${detail.replace('\n', ' ')}")
             return "$what ${sentence(reason)}"
         }
 
         /** Der kurze Grund zu `notDone`: die eigene Meldung eines Fehlers, der keine fehlende Verbindung ist (gekuerzt), sonst die Lage. */
         fun notDoneReason(e: Throwable?): String =
-            if (e != null && !isConnectionError(e)) brief(e.message.orEmpty()) else shortReason(e, current)
+            if (e != null && !isConnectionError(e)) brief(detail(e)) else shortReason(e)
 
         /** Nach einem vergeblichen Versuch: zum gemeinsamen Satz die Lage, zu jedem anderen Fehler (etwa HTTP 500) dessen eigene kurze Meldung. */
         fun retryNotice(message: String): Notice = fromMessage(message)?.let { Notice(it.notice, it) } ?: Notice(brief(message), null)

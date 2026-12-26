@@ -86,11 +86,12 @@ test('Planer: mehrere Meldungen ergeben ein Nachladen; eine frühere Frist zieht
   planner.note({ change: 'library' }); // faellig bei 3000 + 10000 = 13000 (zieht vor)
   advance(60000);
   assert.deepEqual(due.slice(1), [{ at: 13000, added: false }], 'nur einmal, zur frueheren Frist');
-  // Verworfen (Fenster verdeckt, Abmeldung): nichts mehr
+  // Verworfen (Fenster verdeckt, Abmeldung): nichts mehr; was geplant war, erfaehrt der Rufer (nach dem Verdecken holt die App es nach)
   planner.note({ change: 'library', added: true });
-  planner.cancel();
+  assert.deepEqual(planner.cancel(), { added: true });
   advance(60000);
   assert.equal(due.length, 2);
+  assert.equal(planner.cancel(), null, 'nichts geplant');
   planner.note({ change: 'irgendwas' });
   assert.equal(planner.pending, false, 'Unbekanntes plant nichts');
 });

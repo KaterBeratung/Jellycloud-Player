@@ -1,10 +1,12 @@
 // "Auf diesem Geraet fortsetzen" (P19, nach HandoffOffer, RemoteControlChannel und den zwoelf Regeln der Apple-App), Mock-Server mit WebSocket auf Port 8983:
 //  Quelle: waehrend der Wiedergabe Steuerung angemeldet und Kanal offen (Token nur im Kopf, Lebenszeichen), Pause/Fortsetzen/Wechsel von aussen, Unlesbares
 //          uebergangen, Stopp von einem anderen Geraet schliesst wie der eigene Knopf (genaue Stelle), danach Kanal zu und Steuerung abgemeldet
-//  Ziel:   Kapsel auf der Startseite ("Laeuft auf <Geraet>", Titel), Abfrage alle 5 s nur auf der Startseite, fremde Konten nie; seit 1.2.32 (Build 98 der
-//          Apple-App): Aufklappen zur Steuerkarte ohne Sprung, Fernbedienung Pause/Abspielen (nie PlayPause, erwarteter Stand sofort), Escape und Klick daneben
-//          klappen zu, "Laeuft gerade" oben mit Blatt (Administrator: fremde Streams nur ansehen); "Hier fortsetzen" haelt dort an und spielt hier an der
-//          gemeldeten Stelle weiter; mehrere Geraete in der Karte; anderer Titel oder nicht steuerbar: Meldung, nichts startet; Einstellung aus: keine Kapsel
+//  Ziel:   Kapsel auf Start, Filme, Serien und Anfragen ("Laeuft auf <Geraet>", Titel), eine Abfrage alle 5 s fuer alle vier, fremde Konten nie; beim Wechsel
+//          zwischen ihnen steht sie, ohne aus- und wieder einzublenden, verdeckt keinen letzten Eintrag und keinen Hinweis (Wechsel der Adresse); nicht in der
+//          Suche und nicht auf Unterseiten; seit 1.2.32 (Build 98 der Apple-App): Aufklappen zur Steuerkarte ohne Sprung, Fernbedienung Pause/Abspielen (nie
+//          PlayPause, erwarteter Stand sofort), Escape und Klick daneben klappen zu, "Laeuft gerade" oben mit Blatt (Administrator: fremde Streams nur
+//          ansehen); "Hier fortsetzen" haelt dort an und spielt hier an der gemeldeten Stelle weiter; mehrere Geraete in der Karte; anderer Titel oder nicht
+//          steuerbar: Meldung, nichts startet; Einstellung aus: keine Kapsel
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/handoff.js
 const path = require('node:path');
 const { server, state, items, TOKEN, USER } = require('../mock-server');
@@ -56,7 +58,7 @@ module.exports = async (ctx) => {
   };
   const debug = (q) => fetch(`${BASE}/__debug/${q}`, { method: 'POST' }).then((r) => r.json());
   const logAt = (at) => state.log.filter((l) => l.at === at);
-  // Die Startseite fragt seit 1.2.32 einmal fuer beides (Angebote und "Laeuft gerade", ohne ControllableByUserId); die Uebernahme liest frisch mit
+  // Die App fragt seit 1.2.32 einmal fuer beides (Angebote und "Laeuft gerade", ohne ControllableByUserId); die Uebernahme liest frisch mit
   const polls = () => logAt('GET /Sessions overview').length;
   const movies = [...items.values()].filter((i) => i.Type === 'Movie' && i.MediaSources?.length);
   const [movieA, movieB] = movies;
@@ -104,10 +106,11 @@ module.exports = async (ctx) => {
   check('...und die Sitzung ist nicht mehr steuerbar (kein Kanal, nichts angeboten)', !(await sessionsNow()).some((s) => s.DeviceId === up?.deviceId));
 
   // ================= Ziel: ein anderes Geraet spielt, dieses uebernimmt =================
+  const HOME = `!!document.querySelector('.home .rows .row')`;
   await debug('session?clear=1');
-  await go('#/home', `!!document.querySelector('.home .rows .row')`);
+  await go('#/home', HOME);
   await ctx.wait(500);
-  const capsule = () => ctx.run(`(() => { const e = document.querySelector('.handoff'); if (!e || e.hidden || !e.classList.contains('in')) return null; const r = e.getBoundingClientRect(); return { title: e.querySelector('.handoff-title')?.textContent, detail: e.querySelector('.handoff-detail')?.textContent, label: e.querySelector('.handoff-btn')?.getAttribute('aria-label'), open: e.classList.contains('open'), rows: [...e.querySelectorAll('.handoff-row')].map((x) => ({ title: x.querySelector('.handoff-row-title')?.textContent, device: x.querySelector('.handoff-row-device')?.textContent, time: x.querySelector('.handoff-row-time')?.textContent, toggle: x.querySelector('.handoff-toggle')?.getAttribute('aria-label') })), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(innerHeight - r.bottom), cx: Math.round(r.left + r.width / 2 - innerWidth / 2), pad: document.querySelector('.home').classList.contains('has-handoff') }; })()`);
+  const capsule = () => ctx.run(`(() => { const e = document.querySelector('.handoff'); if (!e || e.hidden || !e.classList.contains('in')) return null; const r = e.getBoundingClientRect(); return { title: e.querySelector('.handoff-title')?.textContent, detail: e.querySelector('.handoff-detail')?.textContent, label: e.querySelector('.handoff-btn')?.getAttribute('aria-label'), open: e.classList.contains('open'), rows: [...e.querySelectorAll('.handoff-row')].map((x) => ({ title: x.querySelector('.handoff-row-title')?.textContent, device: x.querySelector('.handoff-row-device')?.textContent, time: x.querySelector('.handoff-row-time')?.textContent, toggle: x.querySelector('.handoff-toggle')?.getAttribute('aria-label') })), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(innerHeight - r.bottom), cx: Math.round(r.left + r.width / 2 - innerWidth / 2), pad: parseFloat(getComputedStyle(document.querySelector('#view > .page')).paddingBottom) }; })()`);
   /** Aufklappen und "Hier fortsetzen" des ersten Geraets (der Weg der Uebernahme seit 1.2.32) */
   const hereFirst = async () => {
     await ctx.run(`document.querySelector('.handoff-btn')?.click()`);
@@ -126,7 +129,7 @@ module.exports = async (ctx) => {
   const c1 = await capsule();
   check('Spielt ein anderes Geraet des Kontos: Kapsel "Laeuft auf <Geraet>" mit dem Titel (Build 98)', shown && c1.title === 'Läuft auf Wohnzimmer Apple TV' && c1.detail === movieB.Name && !c1.open, JSON.stringify(c1));
   check('...das fremde Konto erscheint nicht', !/Fremdes/.test(JSON.stringify(c1)) && c1.rows.length === 1);
-  check('...unten mittig, hoechstens 460 breit; die Startseite bekommt am Ende Platz', c1 && c1.w <= 460 && c1.w >= 300 && Math.abs(c1.cx) <= 2 && c1.bottom >= 16 && c1.pad, JSON.stringify(c1));
+  check('...unten mittig, hoechstens 460 breit; die Startseite bekommt am Ende Platz', c1 && c1.w <= 460 && c1.w >= 300 && Math.abs(c1.cx) <= 2 && c1.bottom >= 16 && c1.pad === 140, JSON.stringify(c1));
   check('...fuer Bildschirmleser benannt', /^Läuft auf Wohnzimmer Apple TV: .+\. Aufklappen$/.test(c1?.label ?? ''), c1?.label);
   const np1 = await npButton();
   check('"Laeuft gerade" oben links neben dem Profil, benannt mit der Zahl der Streams (ohne Zahl im Symbol)', np1?.leftOfProfile === true && np1.label === 'Läuft gerade, 1 Stream', JSON.stringify(np1));
@@ -168,6 +171,54 @@ module.exports = async (ctx) => {
   await ctx.wait(11000);
   const n11 = polls() - t0;
   check('Abfrage alle 5 s, solange die Startseite vorne ist (eine fuer Angebote und "Laeuft gerade")', n11 >= 2 && n11 <= 3 && p0 < polls() && logAt('GET /Sessions overview').every((l) => l.active === '960'), `${n11} Abfragen in 11 s`);
+
+  // Filme, Serien, Anfragen (seit 1.2.129): dieselbe Kapsel und dieselbe Abfrage. Aufgezeichnet wird jede Aenderung an ihr und wie deckend sie in jedem Bild ist
+  const cSteady = await capsule();
+  await ctx.run(`(() => {
+    const e = document.querySelector('.handoff');
+    window.__steady = { changes: [], faintest: 1, on: true };
+    const note = (list) => list.forEach((m) => window.__steady.changes.push(m.attributeName));
+    new MutationObserver(note).observe(e, { attributes: true, attributeFilter: ['class', 'hidden', 'inert'] });
+    new MutationObserver(note).observe(document.documentElement, { attributes: true, attributeFilter: ['data-handoff'] });
+    const frame = () => { if (!window.__steady.on) return; window.__steady.faintest = Math.min(window.__steady.faintest, Number(getComputedStyle(e).opacity)); requestAnimationFrame(frame); };
+    frame();
+  })()`);
+  const TABS = [['#/movies', `!!document.querySelector('.library .grid .card')`], ['#/shows', `!!document.querySelector('.library .grid .card')`], ['#/requests', `!!document.querySelector('#view > .requests')`], ['#/home', HOME]];
+  const t1 = polls();
+  const since = Date.now();
+  const spots = [];
+  for (const [hash, ready] of TABS) {
+    await go(hash, ready);
+    spots.push({ hash, now: await capsule(), np: !!(await npButton()) });
+  }
+  check('Filme, Serien, Anfragen und zurueck zu Start: dieselbe Kapsel an derselben Stelle, jede Seite haelt am Ende Platz; "Laeuft gerade" bleibt oben', spots.every(({ now, np }) => np && now && now.title === cSteady.title && now.detail === cSteady.detail && now.bottom === cSteady.bottom && now.h === cSteady.h && now.pad === 140), JSON.stringify(spots.map(({ hash, now, np }) => [hash, now?.title, now?.bottom, now?.pad, np])));
+  const steady = await ctx.run(`(() => { window.__steady.on = false; const { changes, faintest } = window.__steady; return { changes, faintest }; })()`);
+  check('...beim Wechsel blendet sie nicht aus und wieder ein', steady.changes.length === 0 && steady.faintest === 1, JSON.stringify(steady));
+  await ctx.wait(Math.max(0, 11000 - (Date.now() - since)));
+  const n4 = polls() - t1;
+  check('...und es bleibt bei einer Abfrage alle 5 s, auch wenn alle vier Seiten offen sind', n4 >= 2 && n4 <= 3, `${n4} Abfragen in ${Date.now() - since} ms`);
+  const ends = [];
+  for (const [hash, ready] of TABS.filter(([h]) => h !== '#/requests')) {
+    await go(hash, ready);
+    // Ans Ende, bis nichts mehr nachkommt
+    for (let i = 0, before = -1; i < 40; i++) {
+      const height = await ctx.run(`(() => { const v = document.querySelector('#view'); v.scrollTop = v.scrollHeight; return v.scrollHeight; })()`);
+      if (height === before) break;
+      before = height;
+      await ctx.wait(200);
+    }
+    ends.push([hash, await ctx.run(`(() => { const lowest = Math.max(...[...document.querySelectorAll('#view > .page .card')].map((c) => c.getBoundingClientRect().bottom)); return Math.round(document.querySelector('.handoff').getBoundingClientRect().top - lowest); })()`)]);
+    if (hash === '#/movies') await ctx.capture(path.join(out, 'HO-07-filme-ende.png'));
+  }
+  check('Ganz unten auf der Seite liegt kein Eintrag unter der Kapsel', ends.every(([, gap]) => gap >= 0), JSON.stringify(ends));
+  // Wechselt die App die Adresse des Servers, waehrend die Kapsel steht: der Hinweis dazu steht darueber (bis 1.2.128 entfiel er)
+  await ctx.run(`import('./js/notice-capsule.js').then((m) => m.announceAddress({ used: 'http://localhost:${PORT}', primary: '${BASE}', alternate: 'http://localhost:${PORT}' }))`);
+  const told = await waitFor(`!!document.querySelector('.notice-cap.in')`, 1500);
+  await ctx.wait(450);
+  const beside = await ctx.run(`(() => { const n = document.querySelector('.notice-cap.in'); return { text: n?.querySelector('.notice-cap-btn').getAttribute('aria-label'), gap: n ? Math.round(document.querySelector('.handoff').getBoundingClientRect().top - n.getBoundingClientRect().bottom) : null }; })()`);
+  check('Wechsel der Adresse, waehrend die Kapsel steht: der Hinweis erscheint darueber', told && beside.text === `Verbunden über localhost:${PORT} (extern)` && beside.gap >= 8 && !!(await capsule()), JSON.stringify(beside));
+  await ctx.capture(path.join(out, 'HO-08-adresse.png'));
+  check('...geht nach rund 4 s, die Kapsel steht weiter', (await waitFor(`!document.querySelector('.notice-cap')`, 6000)) && (await capsule())?.title === cSteady.title);
 
   // Aufklappen: dieselbe Flaeche waechst nach oben, unten bleibt sie stehen (kein Sprung)
   await ctx.run(`document.querySelector('.handoff-btn').click()`);
@@ -305,12 +356,22 @@ module.exports = async (ctx) => {
   await ctx.run(`[...document.querySelectorAll('.mdl-actions .btn')].find((b) => b.textContent === 'OK')?.click()`);
   await waitFor(`!document.querySelector('.mdl')`, 3000);
 
-  // Eine andere Seite vorne: kein Abfragen, kein Angebot
-  await go('#/movies', `!!document.querySelector('.library')`);
-  await ctx.wait(400);
-  const away0 = polls();
-  await ctx.wait(6000);
-  check('Andere Seite vorne: keine Abfrage und keine Kapsel', polls() === away0 && (await capsule()) === null, `${polls() - away0} Abfragen`);
+  // Suche und Unterseiten: kein Abfragen, kein Angebot. Lag der Fokus auf der Kapsel, geht er an den Inhalt
+  await go('#/movies', TABS[0][1]);
+  await until(async () => !!(await capsule()), 8000);
+  await ctx.run(`document.querySelector('.handoff-btn').focus()`);
+  for (const [name, hash, ready] of [['Detailseite', `#/item/${movieA.Id}`, `!!document.querySelector('#view > .detail')`], ['Suche', '#/search', `!!document.querySelector('#view > .search')`]]) {
+    await go(hash, ready);
+    if (hash.startsWith('#/item')) check('Die Kapsel geht mit dem Fokus darauf: ihn bekommt der Inhalt', await ctx.run(`document.activeElement === document.querySelector('#view')`), await ctx.run(`document.activeElement?.tagName + '#' + document.activeElement?.id`));
+    await ctx.wait(400);
+    const away0 = polls();
+    await ctx.wait(5500);
+    check(`${name} vorne: keine Abfrage, keine Kapsel, kein "Laeuft gerade", kein Platz am Ende`, polls() === away0 && (await capsule()) === null && (await npButton()) === null && !(await ctx.run(`document.documentElement.hasAttribute('data-handoff')`)), `${polls() - away0} Abfragen`);
+    if (hash.startsWith('#/item')) {
+      await ctx.run('history.back()');
+      check('...zurueck auf Filme ist sie wieder da', await until(async () => !!(await capsule()), 3000));
+    }
+  }
 
   // Einstellung aus: keine Abfrage
   await go('#/settings/behavior', `!!document.querySelector('.settings-panel')`);

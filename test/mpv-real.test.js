@@ -16,6 +16,7 @@ const { MpvPlayer, OBSERVED, STATS } = require('../src/main/mpv');
 const { buildMpvArgs, probeMpv } = require('../src/main/mpv-args');
 const { DEFAULT_SETTINGS } = require('../src/main/config');
 const { selfSigned } = require('../tools/self-signed');
+const tinyMkv = require('./tiny-mkv');
 
 const EXE = path.join(__dirname, '..', 'vendor', 'mpv', 'mpv.exe');
 const have = fs.existsSync(EXE);
@@ -109,6 +110,22 @@ test('echtes mpv: Controller spielt einen echten Videostrom (lavfi) ab', opts, a
   await m.setProperty('video-aspect-override', '16:9');
   await m.setProperty('volume', 70);
   assert.equal(await m.getProperty('volume'), 70);
+
+  // Der Player erkennt an der Nummer, ob ein "stop" von ihm selbst kommt (neues Laden) oder den laufenden Titel meint (Taste "Stopp")
+  const ends = [];
+  m.on('end-file', (e) => ends.push([e.reason, e.entry]));
+  const film = async (sec) => {
+    const starts = new Promise((r) => m.once('start-file', r));
+    const entry = await m.load({ url: `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}` });
+    await starts;
+    return entry;
+  };
+  const second = await film(30);
+  assert.ok(Number.isInteger(second), 'loadfile nennt die Nummer');
+  const third = await film(31); // laedt die zweite noch, endet auch sie mit "stop"
+  await m.command('stop');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(ends, [['stop', second - 1], ['stop', second], ['stop', third]]);
   await m.quit();
   assert.equal(m.exited, true);
 });
@@ -203,6 +220,32 @@ test('echtes mpv: ein langsamer Untertitel haelt die Pause nicht auf und gilt, s
   await attached;
   const track = (await m.getProperty('track-list')).find((x) => x.type === 'sub');
   assert.deepEqual([track.external, track['external-filename'], track.selected], [true, url, true]);
+});
+
+test('echtes mpv: antwortet der Server auf den Untertitel erst mit 504, kommt er mit dem naechsten Versuch, und der Film laeuft solange weiter', opts, async (t) => {
+  let asked = 0;
+  const server = http.createServer((q, res) => {
+    asked += 1;
+    if (asked === 1) return res.writeHead(504).end();
+    res.setHeader('content-type', 'text/plain').end('1\n00:00:00,000 --> 00:00:05,000\nHallo\n');
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const loaded = new Promise((ok) => m.once('file-loaded', ok));
+  const url = `http://127.0.0.1:${server.address().port}/7.srt`;
+  await m.load({ url: 'av://lavfi:testsrc2=size=320x180:rate=24:duration=60', externalSubs: [{ index: 7, url, title: 'Deutsch', lang: 'ger' }] });
+  await loaded;
+  const before = await m.getProperty('time-pos');
+  const since = Date.now();
+  await m.attachExternalSubs(() => 7);
+  const played = (await m.getProperty('time-pos')) - before;
+  const track = (await m.getProperty('track-list')).find((x) => x.type === 'sub');
+  assert.deepEqual([asked, track?.selected], [2, true]);
+  assert.ok(Math.abs(played - (Date.now() - since) / 1000) < 1, `gespielt ${played} s in ${Date.now() - since} ms`);
 });
 
 test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch wenn der Umwandler am zweiten noch arbeitet', opts, async (t) => {
@@ -369,6 +412,40 @@ const sendFrom = (q, res, data) => {
   return from;
 };
 
+test('echtes mpv: Ton und Untertitel gelten in jeder Datei, auch nach einer mit weniger Spuren und nach einer Wahl des Nutzers', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-spuren-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = (audios, subs) => {
+    const url = path.join(dir, `${audios}-${subs}.mkv`);
+    fs.writeFileSync(url, tinyMkv(audios, subs));
+    return url;
+  };
+  const [small, large] = [file(2, 1), file(4, 3)];
+  const plays = async (o) => {
+    const loaded = new Promise((ok) => m.once('file-loaded', () => ok(true)));
+    await m.load(o);
+    if (!(await Promise.race([loaded, wait(3000)]))) return 'nicht geladen';
+    await m.selectTracks(() => o);
+    await wait(200);
+    return Promise.all(['aid', 'sid'].map((name) => m.getProperty(name)));
+  };
+  assert.deepEqual(await plays({ url: small, aid: 2, sid: 1 }), [2, 1]);
+  assert.deepEqual(await plays({ url: large, aid: 4, sid: 3 }), [4, 3], 'die laufende Datei kennt die Nummern nicht');
+  await m.setProperty('aid', 3);
+  await m.setProperty('sid', 2);
+  assert.deepEqual(await plays({ url: small, aid: 2, sid: null }), [2, false], 'nach einer Wahl, in einer Datei mit anderen Spuren');
+  await m.setProperty('sid', 1);
+  await m.command('stop');
+  assert.deepEqual(await plays({ url: large, aid: 2, sid: 3 }), [2, 3], 'ebenso, nachdem der Player angehalten hat');
+  assert.deepEqual(await plays({ url: small }), [1, false], 'ohne Angabe die erste Tonspur, kein Untertitel');
+  const missing = 'Nummern, die es dort nicht gibt: der Ton, den mpv selbst waehlt, und kein Untertitel';
+  assert.deepEqual(await plays({ url: small, aid: 5, sid: 4 }), [1, false], missing);
+  assert.deepEqual(await plays({ url: large, aid: 4, sid: 3 }), [4, 3]);
+  await m.setProperty('aid', 3);
+  assert.deepEqual(await plays({ url: small, aid: 5, sid: 4 }), [1, false], `${missing}, auch nach einer Wahl`);
+});
+
 test('echtes mpv: vor und zurueck geht es genau so weit wie verlangt, auch zwischen zwei Schluesselbildern', opts, async (t) => {
   const m = await startReal(t, { hwdec: 'no' }); // vor dem Film: aufgeraeumt wird in dieser Reihenfolge, und solange mpv ihn offen hat, laesst er sich nicht loeschen
   const { file } = makeFilm(t, 120, 10);
@@ -492,14 +569,66 @@ test('echtes mpv: Kanalmodus und Bitstream lassen sich zur Laufzeit umstellen (R
   await wait(800);
   assert.equal(m.prop('audio-out-params')?.['channel-count'], 6, '5.1 wirkt sofort');
 
-  // Genau die Befehle, mit denen der Player bei fehlender Tonausgabe auf die sichere Einstellung zurueckfaellt
+  // Die Einstellungen, mit denen der Player bei fehlender Tonausgabe weitermacht
   await m.setProperty('audio-spdif', '');
   await m.setProperty('audio-exclusive', 'no');
   await m.setProperty('audio-channels', 'stereo');
-  await m.command('ao-reload');
   await wait(800);
   assert.equal(m.prop('audio-out-params')?.['channel-count'], 2);
   assert.ok((await m.getProperty('time-pos')) > 0.5, 'Wiedergabe laeuft weiter');
+});
+
+test('echtes mpv: nach einer gescheiterten Tonausgabe kommt der Ton erst wieder, wenn die Tonspur neu gewaehlt wird', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' }, ['--ao=wasapi', '--audio-device=wasapi/{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}']);
+  const url = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jc-ton-')), 'ton.mkv');
+  t.after(() => fs.rmSync(path.dirname(url), { recursive: true, force: true }));
+  fs.writeFileSync(url, tinyMkv(2, 0, { video: 'V_UNCOMPRESSED' }));
+  const loaded = new Promise((res) => m.once('file-loaded', res));
+  await m.load({ url, aid: 2 });
+  await loaded;
+  const now = async () => {
+    await wait(400);
+    return [await m.getProperty('aid'), !!m.prop('audio-out-params')];
+  };
+  assert.deepEqual(await now(), [false, false], 'mpv waehlt sie ab');
+  // Ab hier ginge die Ausgabe
+  await m.setProperty('audio-device', 'auto');
+  await m.setProperty('ao', 'null');
+  await m.setProperty('audio-channels', 'stereo');
+  await m.command('ao-reload');
+  assert.deepEqual(await now(), [false, false], 'ao-reload hilft nicht');
+  await m.setProperty('aid', 'auto');
+  assert.deepEqual(await now(), [false, false], '"auto" auch nicht');
+  await m.setProperty('aid', 2);
+  for (let i = 0; i < 30 && !m.prop('audio-out-params'); i++) await wait(100);
+  assert.deepEqual(await now(), [2, true]);
+});
+
+test('echtes mpv: fehlt der Decoder, steht es so im Protokoll, wie der Player es sucht, und die Spur ist abgewaehlt', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-decoder-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lost = [];
+  m.on('log-message', (l) => /Failed to initialize a decoder for codec/.test(l.text) && lost.push([l.prefix, m.entry]));
+  const plays = async (name, audios, video, aid) => {
+    const url = path.join(dir, `${name}.mkv`);
+    fs.writeFileSync(url, tinyMkv(audios, 0, { video }));
+    const loaded = new Promise((res) => m.once('file-loaded', res));
+    const entry = await m.load({ url, aid });
+    await loaded;
+    await wait(400);
+    return [entry, lost.splice(0), await m.getProperty('aid'), await m.getProperty('vid')];
+  };
+  const PCM = 'A_PCM/INT/LIT';
+  assert.deepEqual(await plays('ton', ['A_AC4', PCM], 'V_UNCOMPRESSED', 1), [1, [['ad', 1]], false, 1]);
+  await m.setProperty('aid', 2);
+  await wait(300);
+  assert.deepEqual([await m.getProperty('aid'), lost.length, !!m.prop('audio-out-params')], [2, 0, true], 'die andere Spur laeuft');
+  await m.setProperty('aid', 1);
+  await wait(300);
+  assert.deepEqual([await m.getProperty('aid'), lost.splice(0)], [false, [['ad', 1]]], 'im Lauf gewaehlt: ebenso');
+  assert.deepEqual(await plays('bild', [PCM], 'V_UNBEKANNT', 1), [2, [['vd', 2]], 1, false]);
+  assert.deepEqual(await plays('beide', [PCM], 'V_UNCOMPRESSED', 1), [3, [], 1, 1]);
 });
 
 test('echtes mpv: eine gescheiterte Tonausgabe ist an fehlenden audio-out-params erkennbar (Grundlage des Rueckfalls)', sampleOpts, async (t) => {

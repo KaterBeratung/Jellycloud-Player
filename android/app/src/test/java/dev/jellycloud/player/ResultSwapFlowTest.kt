@@ -1,12 +1,15 @@
 package dev.jellycloud.player
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.core.BaseItem
@@ -205,5 +208,42 @@ class ResultSwapFlowTest {
         screen.waitForText("Keine Folgen in dieser Staffel.")
         screen.waitUntil(5_000) { !loading() }
         capture("swap-staffel-leer.png")
+    }
+
+    /**
+     * Haengt eine Seite der vorigen Auswahl noch, blaettert die neue trotzdem weiter. Bis 1.2.128 wartete das Raster auf die alte Antwort und blieb bei
+     * seiner ersten Seite stehen (Kreisel am Ende).
+     */
+    @Test fun haengendeSeiteHaeltDasNeueRasterNichtAuf() {
+        debug("movies?count=150")
+        try {
+            val c = client()
+            val order = runBlocking {
+                c.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "sortBy" to "SortName", "sortOrder" to "Ascending", "limit" to "1000"))
+            }.items.map { it.name!! }
+            signIn()
+            screen.onNode(hasContentDescription("Filme")).performClick()
+            screen.waitForText(" Titel")
+            screen.waitUntil(10_000) { shows(order.first()) }
+            fun toEnd() {
+                screen.onNode(hasTestTag("libraryGrid")).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000_000f) }
+                screen.mainClock.advanceTimeBy(300)
+                screen.waitForIdle()
+            }
+            // Die zweite Seite bekommt erst nach 60 s eine Antwort, alles danach gleich
+            debug("delay?lists=60")
+            toEnd()
+            Thread.sleep(1_000)
+            screen.waitForIdle()
+            debug("delay?lists=0")
+            // "Name" noch einmal: absteigend
+            screen.onNode(hasContentDescription("Sortieren")).performClick()
+            screen.waitForText("Hinzugefügt")
+            screen.onNode(hasText("Name ↑") and hasClickAction()).performClick()
+            screen.waitUntil(10_000) { shows(order.last()) && !shows(order.first()) }
+            screen.waitUntil(15_000) { toEnd(); shows(order.first()) }
+        } finally {
+            debug("movies?count=0")
+        }
     }
 }

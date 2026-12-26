@@ -3,9 +3,9 @@
 const { net, session } = require('electron');
 
 /** Wohin eine Adresse umleitet, als Antwort 3xx mit Location. */
-const redirectOf = (url, network) =>
+const redirectOf = (url, cache, network) =>
   new Promise((resolve, reject) => {
-    const req = net.request({ url, redirect: 'manual', session: network });
+    const req = net.request({ url, redirect: 'manual', cache, session: network });
     req.on('redirect', (status, _method, location) => {
       resolve(new Response(null, { status, headers: { location } }));
       req.abort();
@@ -27,7 +27,7 @@ async function netFetch(url, init, network = session.defaultSession) {
     return await network.fetch(url, init);
   } catch (e) {
     if (init?.redirect !== 'manual' || !/redirect was cancelled/i.test(e?.message ?? '')) throw e;
-    return redirectOf(url, network);
+    return redirectOf(url, init.cache, network);
   }
 }
 

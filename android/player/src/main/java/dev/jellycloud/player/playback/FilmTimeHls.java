@@ -21,8 +21,6 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist;
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist;
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory;
 import androidx.media3.exoplayer.source.MediaSource;
-import androidx.media3.exoplayer.source.MergingMediaSource;
-import androidx.media3.exoplayer.source.SubtitleFiles;
 import androidx.media3.exoplayer.upstream.ParsingLoadable;
 import androidx.media3.extractor.ExtractorInput;
 import androidx.media3.extractor.text.SubtitleParser;
@@ -93,17 +91,12 @@ final class FilmTimeHls {
         if (positionMs < fromMs) back = true;
     }
 
-    /** Die Quelle fuer diesen Eintrag, wie DefaultMediaSourceFactory sie baut: der Strom, dazu die Untertitel, die als eigene Dateien kommen. */
+    /** Der Strom; Untertitel, die als eigene Dateien kommen, legt SubtitleFiles daneben. */
     MediaSource source(MediaItem item) {
-        MediaSource film = new HlsMediaSource.Factory(type -> type == C.DATA_TYPE_MEDIA ? new PieceSource() : http.createDataSource())
+        return new HlsMediaSource.Factory(type -> type == C.DATA_TYPE_MEDIA ? new PieceSource() : http.createDataSource())
             .setPlaylistParserFactory(new Lists())
             .setExtractorFactory(new FilmTimes())
             .createMediaSource(item);
-        if (item.localConfiguration == null || item.localConfiguration.subtitleConfigurations.isEmpty()) return film;
-        List<MediaSource> all = new ArrayList<>();
-        all.add(film);
-        for (MediaItem.SubtitleConfiguration s : item.localConfiguration.subtitleConfigurations) all.add(SubtitleFiles.source(http, s));
-        return new MergingMediaSource(all.toArray(new MediaSource[0]));
     }
 
     /**

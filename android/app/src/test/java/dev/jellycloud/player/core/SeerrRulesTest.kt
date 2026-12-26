@@ -265,6 +265,11 @@ class SeerrRulesTest {
         assertTrue(SeerrRequests.quotaExhausted(SeerrQuota(3, 2, 7, true)))
         assertFalse(SeerrRequests.quotaExhausted(SeerrQuota(null, null, null, false)))
         assertFalse(SeerrRequests.quotaExhausted(null))
+        assertEquals(2, SeerrRequests.seasonsLeft(SeerrQuota(3, 2, 7, false)))
+        assertEquals(0, SeerrRequests.seasonsLeft(SeerrQuota(3, 0, 7, true)))
+        assertNull("ohne Grenze", SeerrRequests.seasonsLeft(SeerrQuota(null, 2, 7, false)))
+        assertNull("Rest nicht bekannt", SeerrRequests.seasonsLeft(SeerrQuota(3, null, 7, false)))
+        assertNull(SeerrRequests.seasonsLeft(null))
         assertTrue(SeerrRequests.arrived(listOf(2), listOf(season(2, 2)), 4, 4))
         assertFalse(SeerrRequests.arrived(listOf(2), listOf(season(2, 0)), 4, 4))
         assertTrue(SeerrRequests.arrived(null, null, 0, 2))
@@ -286,6 +291,10 @@ class SeerrRulesTest {
         assertEquals("Dein Seerr-Konto darf keine Filme anfragen.", note(null, permissions = 0))
         assertNull("Rechte noch nicht bekannt: kein Wort darueber", note(null, permissions = null))
         assertNull("schon da: nichts anzufragen", note(SeerrQuota(10, 3, 7, false), status = SeerrState.Media.AVAILABLE))
+        // Bei Serien zaehlt Seerr Staffeln, nicht Anfragen
+        fun series(lang: String) = SeerrRequests.note("tv", open, null, request, SeerrQuota(10, 3, 7, false), lang)
+        assertEquals("Noch 3 von 10 Staffeln in 7 Tagen.", series("de"))
+        assertEquals("3 of 10 seasons left in 7 days.", series("en"))
     }
 
     /** Eine verweigerte Aktion (403) ist keine abgelaufene Anmeldung (401): der Client trennt beides. */

@@ -47,7 +47,7 @@ object SeerrFacts {
             general.add(w.runtimeEp, runtime)
         }
         val ratings = mutableListOf<DetailFacts.Row>()
-        ratings.add("TMDB", Format.rating(d.rating))
+        ratings.add("TMDB", Format.score(d.rating))
         val production = mutableListOf<DetailFacts.Row>()
         if (!d.isMovie) production.add(w.status, statusLabel(d.seriesStatus, lang))
         production.add(w.networks, d.networks.joinToString(", "))

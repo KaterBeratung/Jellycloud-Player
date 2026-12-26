@@ -193,6 +193,36 @@ class FilterMenuAndReportTest {
         until("Hinweis") { ShadowToast.getTextOfLatestToast() == "Gemeldet. Danke!" }
     }
 
+    /**
+     * Die Anmeldung bei Seerr ist abgelaufen: der Satz im Blatt mit dem Weg zur neuen Anmeldung daneben. Art und Text gehen dabei nicht verloren: zurueck
+     * aus den Einstellungen steht das Blatt noch da. Bis 1.2.128 stand nur der Grund da, ohne Weg.
+     */
+    @Test fun meldenMitAbgelaufenerAnmeldung() {
+        openReport()
+        val inSheet = hasAnyAncestor(isDialog())
+        screen.onNode(inSheet and hasClickAction() and hasText("Ton")).performClick()
+        screen.onNode(inSheet and hasSetTextAction()).performTextInput("Ab Minute 12 stumm")
+        debug("/__debug/mode?set=expired")
+        screen.onNode(send).performClick()
+        until("Satz im Blatt") { screen.onAllNodes(hasTestTag("reportIssueError")).fetchSemanticsNodes().isNotEmpty() }
+        settle(400)
+        assertTrue("der gemeinsame Satz", seen("Seerr-Anmeldung abgelaufen. Melde dich in den Einstellungen neu bei Seerr an."))
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/melden-abgelaufen.png")
+        screen.onNode(inSheet and hasText("Erneut anmelden") and hasClickAction()).performClick()
+        until("Einstellungen von Seerr") { seen("Mit Passwort anmelden") }
+        assertFalse("die Einstellungen liegen nicht unter dem Blatt", sheetOpen())
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        until("Blatt wieder da") { sheetOpen() }
+        settle()
+        assertFalse("neu angemeldet, ist der Satz erledigt", seen("Seerr-Anmeldung abgelaufen"))
+        screen.onNode(inSheet and hasClickAction() and hasText("Ton")).assertIsSelected()
+        assertTrue("der Text steht noch da", seen("Ab Minute 12 stumm"))
+        screen.onNode(send).performClick()
+        until("Blatt zu") { !sheetOpen() }
+        assertEquals("eine Meldung bei Seerr: ${issues()}", 1, issues().length())
+    }
+
     /** "Melden" gedrueckt, und waehrend die Meldung unterwegs ist, das Blatt zu und zurueck in die Mediathek. */
     private fun sendAndLeave() {
         openReport()

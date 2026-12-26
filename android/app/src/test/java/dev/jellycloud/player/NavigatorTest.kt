@@ -41,6 +41,17 @@ class NavigatorTest {
         assertFalse(nav.pop()) // erste Seite bleibt
     }
 
+    /** Titel und Kollektion im Kreis: liegt das Ziel direkt darunter, geht es zurueck, auch wenn die Seite dort anders benannt ist. */
+    @Test fun zurueckStattStapeln() {
+        val nav = Navigator()
+        nav.openOrReturn(Page.Detail("film"))
+        nav.openOrReturn(Page.Detail("kollektion", "Meridian-Reihe"))
+        nav.openOrReturn(Page.Detail("kollektion", "Meridian-Reihe")) // doppeltes Tippen
+        nav.push(Page.Detail("zweiter"))
+        nav.openOrReturn(Page.Detail("kollektion"))
+        assertEquals(listOf(Page.Root(MainTab.HOME), Page.Detail("film"), Page.Detail("kollektion", "Meridian-Reihe")), nav.stack().map { it.page })
+    }
+
     @Test fun erneutesTippen() {
         val nav = Navigator()
         nav.push(Page.Detail("a1"))

@@ -55,6 +55,16 @@ module.exports = async (ctx) => {
   const wide = await ctx.run(`(() => { const c = document.querySelector('.card.landscape[data-item-id="${started.Id}"]'); const p = c?.querySelector('.progress'); return c && { label: p?.getAttribute('aria-label'), role: p?.getAttribute('role'), ring: !!c.querySelector('.corner.ring'), tags: !!c.querySelector('.tags') }; })()`);
   check('Weiterschauen: breite Karte mit Balken, kein Ring', !!wide && !wide.ring && wide.role === 'img', JSON.stringify(wide));
   check(`Balken nennt "${spoken(started)}"`, wide?.label === spoken(started), wide?.label);
+  // Die Beschriftung der Karte ersetzt fuer Bildschirmleser alles, was in ihr steht: sie nennt, was gezeichnet ist, je einmal (bis 1.2.128 fehlte bei
+  // einer angefangenen Folge der Fortschritt)
+  const watching = all.find((e) => e.Type === 'Episode' && state.progress.has(e.Id) && !state.played.has(e.Id));
+  const said = (el) => ctx.run(`[...document.querySelectorAll('${el}')].map((c) => c.getAttribute('aria-label'))[0] ?? null`);
+  const once = (label, text) => label?.endsWith(`, ${text}`) && label.split('gesehen').length === 2;
+  const film = await said(`.card.landscape[data-item-id="${started.Id}"]`);
+  const part = await said(`.card.landscape[data-item-id="${watching.Id}"]`);
+  check('Weiterschauen: Film und Folge nennen ihren Fortschritt einmal, am Ende', once(film, spoken(started)) && once(part, spoken(watching)), JSON.stringify([film, part]));
+  const direct = await ctx.run(`import('./js/ui.js').then(({ card }) => [{ Played: true, PlayedPercentage: 40 }, { PlayedPercentage: 99.9 }, { PlayedPercentage: 0.2 }, {}].map((UserData) => card({ Id: 'x', Type: 'Episode', Name: 'Probe', SeriesName: 'Serie', ParentIndexNumber: 1, IndexNumber: 2, UserData }, { variant: 'landscape' }).getAttribute('aria-label')))`);
+  check('...gesehen und noch einmal angefangen heisst nur "Gesehen", nie mehr als 99 und nie weniger als 1 Prozent, ohne Stand nichts', JSON.stringify(direct.map((x) => x.split('Probe')[1])) === JSON.stringify([', Gesehen', ', 99 Prozent gesehen', ', 1 Prozent gesehen', '']), JSON.stringify(direct));
 
   // ---------- Plakate der Mediathek ----------
   await go('#/movies', `!!document.querySelector('.grid .card.poster[data-item-id="${started.Id}"]')`);
@@ -86,6 +96,8 @@ module.exports = async (ctx) => {
   // Ueberall in der Mediathek: kein Plakat mit Balken, kein Ring an einem gesehenen Titel, hoechstens eine Ecke
   const grid = await ctx.run(`(() => [...document.querySelectorAll('.grid .card.poster')].map((c) => ({ bar: !!c.querySelector('.progress'), corners: c.querySelectorAll('.corner').length })))()`);
   check('Mediathek: kein Plakat mit Balken, nie zwei Ecken', grid.length > 3 && grid.every((c) => !c.bar && c.corners <= 1), `${grid.length} Plakate`);
+  const posters = [await said(`.grid .card.poster[data-item-id="${started.Id}"]`), await said(`.grid .card.poster[data-item-id="${both.Id}"]`)];
+  check('Plakate in Worten: der Ring als Prozent, der Haken als "Gesehen", je einmal', once(posters[0], spoken(started)) && /, Gesehen$/.test(posters[1]) && !/Prozent/.test(posters[1]), JSON.stringify(posters));
   const tags = await ctx.run(`[...document.querySelectorAll('.grid .card .tags .tag')].filter((t) => !t.hidden).map((t) => t.textContent)`);
   check('Karten-Tags nur die Aufloesung: 4K oder HD, je Karte eines', tags.length > 0 && tags.every((x) => x === '4K' || x === 'HD') && (await ctx.run(`[...document.querySelectorAll('.grid .card .tags')].every((r) => r.querySelectorAll('.tag:not([hidden])').length === 1)`)), [...new Set(tags)].join(','));
 
@@ -98,6 +110,14 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.grid .card.poster[data-item-id="${done.Id}"]')?.scrollIntoView({ block: 'center' })`);
   await ctx.wait(500);
   await ctx.capture(path.join(out, 'CC-02-serien.png'));
+
+  // ---------- Folgenliste: Haken und Balken in Worten, die gemeinte Folge als solche ----------
+  await go(`#/item/${watching.Id}`, `!!document.querySelector('.detail .ep[data-id="${watching.Id}"]')`);
+  const rows = await ctx.run(`[...document.querySelectorAll('.detail .ep')].map((e) => ({ id: e.dataset.id, label: e.getAttribute('aria-label'), tick: !!e.querySelector('.corner.played'), bar: e.querySelector('.progress i')?.style.width ?? null, marked: e.classList.contains('current'), current: e.getAttribute('aria-current') }))`);
+  const row = rows.find((r) => r.id === watching.Id);
+  check(`Angefangene Folge: die Zeile nennt, was der Balken zeigt ("${spoken(watching)}"), einmal`, !!row?.bar && !row.tick && once(row.label, spoken(watching)), JSON.stringify(row));
+  check('Gesehene Folgen: "Gesehen", einmal; ungesehene sagen nichts dazu', rows.some((r) => r.tick) && rows.filter((r) => r.tick).every((r) => /, Gesehen$/.test(r.label)) && rows.filter((r) => !r.tick && !r.bar).every((r) => !/gesehen/i.test(r.label)), JSON.stringify(rows.map((r) => r.label)));
+  check('Die hervorgehobene Folge ist auch fuer Bildschirmleser die aktuelle, nur sie', rows.filter((r) => r.marked).length === 1 && rows.every((r) => (r.current === 'true') === r.marked), JSON.stringify(rows.map((r) => [r.marked, r.current])));
 
   // ---------- Englisch ----------
   const en = await ctx.run(`Promise.all([import('./js/i18n.js'), import('./js/ui.js')]).then(([i18n, ui]) => { i18n.setLocale('en'); const s = [ui.progressText(37.6), ui.progressText(0.3)]; i18n.setLocale('de'); return s; })`);

@@ -69,6 +69,20 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   assert.equal(m.exited, true);
 });
 
+test('mpv-Controller: load nennt die Nummer des Eintrags, und "end-file" sagt, wem es gilt', async (t) => {
+  const m = make();
+  await m.start();
+  t.after(() => m.quit());
+  const first = await m.load({ url: 'http://x/a' });
+  const replaced = once(m, 'end-file');
+  const second = await m.load({ url: 'http://x/b' });
+  assert.notEqual(first, second);
+  assert.deepEqual(await replaced, { reason: 'stop', error: undefined, entry: first });
+  const stopped = once(m, 'end-file');
+  await m.command('stop');
+  assert.equal((await stopped).entry, second);
+});
+
 test('mpv-Controller: ein langsamer Untertitel haelt die Bedienung nicht auf, der gewaehlte kommt zuerst, eine neue Datei bekommt keinen', async (t) => {
   const m = make({ FAKE_SUB_MS: '500' });
   await m.start();
@@ -97,6 +111,83 @@ test('mpv-Controller: ein langsamer Untertitel haelt die Bedienung nicht auf, de
   await late;
   const added = (await waitProp(m, 'track-list', (v) => v?.some((x) => x.external))).find((x) => x.external);
   assert.equal(added.selected, false);
+});
+
+test('mpv-Controller: ein gescheiterter Untertitel kommt mit einem spaeteren Versuch, nur er und nur, wenn er noch gewuenscht ist', async (t) => {
+  const log = path.join(os.tmpdir(), `jc-fake-sub-${process.pid}.log`);
+  const m = make({ FAKE_SUB_FAIL: '1', FAKE_LOG: log });
+  await m.start();
+  t.after(async () => {
+    await m.quit();
+    fs.rmSync(log, { force: true });
+  });
+  const sub = (index) => ({ index, url: `http://x/${index}.srt`, title: `S${index}`, lang: 'ger' });
+  await m.load({ url: 'http://x/a', externalSubs: [sub(7), sub(8)] });
+  await once(m, 'file-loaded');
+  const externals = () => m.prop('track-list').filter((x) => x.external);
+  const attached = m.attachExternalSubs(() => 8);
+  await waitProp(m, 'track-list', (v) => v?.some((x) => x.external));
+  assert.deepEqual(externals().map((x) => [x['external-filename'], x.selected]), [['http://x/7.srt', false]], 'die uebrigen warten nicht auf den gescheiterten');
+  await attached;
+  assert.deepEqual(externals().map((x) => [x['external-filename'], x.selected]), [['http://x/7.srt', false], ['http://x/8.srt', true]]);
+  const asked = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.cmd === 'sub-add').map((c) => c.args[0]);
+  assert.deepEqual(asked, ['http://x/8.srt', 'http://x/7.srt', 'http://x/8.srt'], 'noch einmal nur der gescheiterte');
+});
+
+test('mpv-Controller: waehlt der Nutzer waehrend der Pause "Aus", bleibt der spaete Untertitel aus; ein neuer Film bekommt keinen Versuch mehr', async (t) => {
+  const m = make({ FAKE_SUB_FAIL: '1' });
+  await m.start();
+  t.after(() => m.quit());
+  const externalSubs = [{ index: 7, url: 'http://x/7.srt', title: 'S7', lang: 'ger' }];
+  await m.load({ url: 'http://x/a', externalSubs });
+  await once(m, 'file-loaded');
+  let choice = 7;
+  const attached = m.attachExternalSubs(() => choice);
+  await new Promise((r) => setTimeout(r, 300));
+  choice = -1;
+  await attached;
+  const [track] = (await waitProp(m, 'track-list', (v) => v?.some((x) => x.external))).filter((x) => x.external);
+  assert.equal(track.selected, false);
+
+  const next = new MpvPlayer({ exe: '', args: [], pipe: '' });
+  const sent = [];
+  next.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  next._externalSubs = externalSubs;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stopped = next.attachExternalSubs(() => 7);
+  next._onData(`${JSON.stringify({ request_id: sent[0].request_id, error: 'error running command' })}\n`);
+  await new Promise((r) => setImmediate(r));
+  next._externalSubs = [];
+  t.mock.timers.tick(3000);
+  await stopped;
+  assert.equal(sent.length, 1);
+});
+
+test('mpv-Controller: kommt ein Untertitel nie, hoert das Fragen auf, ohne dass ein Fehler nach aussen dringt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const m = new MpvPlayer({ exe: '', args: [], pipe: '' });
+  const sent = [];
+  m.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  m._externalSubs = [{ index: 7, url: 'http://x/7.srt', title: 'S7', lang: 'ger' }];
+  let over = false;
+  const attached = m.attachExternalSubs(() => 7).then(() => (over = true));
+  const fail = async () => {
+    m._onData(`${JSON.stringify({ request_id: sent.at(-1).request_id, error: 'error running command' })}\n`);
+    await new Promise((r) => setImmediate(r));
+  };
+  for (const [i, wait] of [3000, 10000, 30000, 60000, 60000].entries()) {
+    await fail();
+    t.mock.timers.tick(wait - 1);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sent.length, i + 1, `vor Ablauf der Pause ${wait}`);
+    t.mock.timers.tick(1);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sent.length, i + 2, `nach der Pause ${wait}`);
+    assert.equal(over, false);
+  }
+  await fail();
+  await attached;
+  assert.equal(sent.length, 6);
 });
 
 test('mpv-Controller: ein Untertitel darf so lange laden, wie der Server braucht; jeder andere Befehl hat eine Frist', async (t) => {

@@ -12,15 +12,15 @@ import dev.jellycloud.player.design.JcIcons
  */
 internal object FilterMenuSymbol {
     val genre: ImageVector get() = JcIcons.Masks
-    val letter: ImageVector get() = JcIcons.Az
-    val reset: ImageVector get() = JcIcons.FilterCircle
+    val letter: ImageVector get() = JcIcons.TextFormat
+    val reset: ImageVector get() = JcIcons.Filter
     val missing: ImageVector get() = JcIcons.CircleDashed
     val discover: ImageVector get() = JcIcons.Sparkle
 
     fun sort(key: String): ImageVector = when (key) {
         "DateCreated" -> JcIcons.CalendarPlus
         "ProductionYear" -> JcIcons.Calendar
-        "CommunityRating" -> JcIcons.Star
+        "CommunityRating" -> JcIcons.StarLine
         else -> JcIcons.TextFormat
     }
 

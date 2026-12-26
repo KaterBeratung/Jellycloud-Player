@@ -177,7 +177,6 @@ test('Version 9: die Update-Quelle ist fest eingebaut und steht in keiner Einste
   assert.equal(fresh.data.version, 10);
   assert.ok(!('updateSource' in fresh.settings.general) && !('updateCustom' in fresh.settings.general), 'keine Einstellung fuer die Quelle');
   assert.equal(typeof fresh.effectiveUpdateSource, 'undefined', 'die Konfiguration kennt die Quelle nicht mehr');
-  assert.equal(fresh.settings.general.updateSeen, '');
   assert.equal(fresh.settings.general.autoUpdate, true);
 
   // Altwerte der Versionen 7 und 8 werden entfernt, auch eine fremde Adresse

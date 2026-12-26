@@ -2,7 +2,7 @@ import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
 import { api } from '../api.js';
 import { state, activeServer } from '../state.js';
-import { toast, confirmDialog, isOverlayOpen, openModal, openMenu, pageStatus, runBusy } from '../ui.js';
+import { toast, toastError, confirmDialog, isOverlayOpen, openModal, openMenu, pageStatus, runBusy } from '../ui.js';
 import { ticksToSec } from '../utils.js';
 import { pageError } from '../trouble.js';
 import { group, infoRow, sectionPage, setting } from './settings-parts.js';
@@ -17,7 +17,7 @@ import { group, infoRow, sectionPage, setting } from './settings-parts.js';
 const SECTIONS = [
   ['server', 'hard-drives-fill'],
   ['tasks', 'list-checks-fill'],
-  ['sessions', 'monitor-fill'],
+  ['sessions', 'tv-fill'],
   ['users', 'users-fill']
 ];
 const POLL_MS = 5000;
@@ -66,7 +66,7 @@ function adminSection(active) {
     try {
       return await fn();
     } catch (e) {
-      toast(e?.status === 403 ? t('admin.onlyText') : `${what}: ${e?.message ?? e}`, { type: 'error' });
+      toastError(e, e?.status === 403 ? t('admin.onlyText') : `${what}: ${e?.message ?? e}`);
       return undefined;
     } finally {
       acting--;

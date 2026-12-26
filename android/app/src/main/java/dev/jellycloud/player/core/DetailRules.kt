@@ -8,8 +8,11 @@ import java.util.Locale
 // src/shared/detail-facts.js (Vorlage: DetailView+Information.swift, TrackLabel).
 
 object SeasonChoice {
-    /** Die erste richtige Staffel (Nummer ueber 0; ohne Nummer gilt sie als richtig), nicht die Extras; nur Extras: diese; keine: null. */
-    fun first(seasons: List<BaseItem>?): BaseItem? = seasons.orEmpty().let { list -> list.firstOrNull { (it.indexNumber ?: 1) > 0 } ?: list.firstOrNull() }
+    /** Eine richtige Staffel (Nummer ueber 0; ohne Nummer gilt sie als richtig), nicht die Extras. */
+    fun regular(season: BaseItem): Boolean = (season.indexNumber ?: 1) > 0
+
+    /** Die erste richtige Staffel; nur Extras: diese; keine: null. */
+    fun first(seasons: List<BaseItem>?): BaseItem? = seasons.orEmpty().let { list -> list.firstOrNull(::regular) ?: list.firstOrNull() }
 
     /** Die Staffel beim Oeffnen der Serie: die der naechsten Folge (nach Id, sonst Nummer), sonst `first`. */
     fun initial(seasons: List<BaseItem>?, nextUp: BaseItem?): BaseItem? {
@@ -41,12 +44,17 @@ object SeasonChoice {
     /** `full`: die Folge kommt mit ihren Mediendateien (Apple-App 122.2): "Abspielen" plant damit ohne eine zweite Anfrage nach dem Eintrag. */
     suspend fun seriesTarget(client: JellyfinClient, seriesId: String, full: Boolean = false): Target = seriesTarget(
         { client.getNextUp(1, seriesId, full) }, { client.getSeasons(seriesId) },
-        { client.getEpisodes(seriesId, it, limit = if (full) 1 else null, full = full, present = true) },
+        { client.getEpisodes(seriesId, it, limit = if (full) 1 else null, full = full) },
     )
 
-    /** Die Folge fuer die Beschriftung von "Abspielen": laesst sie sich gerade nicht ermitteln, bleibt es bei der Beschriftung ohne Folge. */
-    suspend fun previewEpisode(client: JellyfinClient, seriesId: String): BaseItem? =
-        try { seriesTarget(client, seriesId).episode } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+    /**
+     * Die Folge fuer die Beschriftung von "Abspielen": laesst sie sich gerade nicht ermitteln, bleibt es bei der Beschriftung ohne Folge. `fromStart`: die
+     * Serie wird gerade als (nicht) gesehen gespeichert, die naechste Folge des Servers zaehlt nicht mehr.
+     */
+    suspend fun previewEpisode(client: JellyfinClient, seriesId: String, fromStart: Boolean = false): BaseItem? = try {
+        if (fromStart) seriesTarget({ emptyList() }, { client.getSeasons(seriesId) }, { client.getEpisodes(seriesId, it) }).episode
+        else seriesTarget(client, seriesId).episode
+    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
 }
 
 object DetailFacts {

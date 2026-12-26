@@ -1,13 +1,12 @@
 // Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5, `AppModel.pageError`; Regeln: src/shared/connection-trouble.js). Die Seiten geben den Satz
 // aus `pageError` an pageStatus (ui.js), der Titel und Symbol danach setzt; der technische Grund steht im Verbindungsprotokoll (src/main/connection-log.js).
-// Windows zeigt wie der Mac immer "keine Antwort": ob das Netz fehlt, meldet das Fenster nicht verlaesslich (navigator.onLine sagt nur, ob ein Adapter
-// verbunden ist).
+// Windows nennt wie der Mac nie "kein Netz", sondern "keine Antwort": ob es fehlt, meldet das Fenster nicht verlaesslich (navigator.onLine sagt nur, ob ein
+// Adapter verbunden ist).
 import { h } from './dom.js';
 import { t } from './i18n.js';
 import { state, updateSettings } from './state.js';
 
 const Trouble = window.JCConnectionTrouble;
-const SITUATION = 'noAnswer';
 /** Zuletzt geschriebene Zeilen: dieselbe hoechstens einmal je Minute (sonst eine Zeile je Seite und je Versuch ohne Server). */
 const noted = new Map();
 const NOTE_GAP_MS = 60_000;
@@ -25,19 +24,23 @@ function note(line) {
 export function pageError(e, page) {
   const detail = String(e?.message ?? e ?? '').trim();
   if (!Trouble.isConnectionError(e)) return detail || t('trouble.unexpected');
-  return connectionMessage(detail, page);
+  return connectionMessage(detail, page, e);
 }
 
-/** Wie pageError fuer einen schon erkannten Ausfall (Seerr nicht erreichbar, die Startseite ohne eine einzige Reihe). */
-export function connectionMessage(detail, page) {
-  note(`Keine Verbindung (keine Antwort): ${page}: ${String(detail ?? '').replace(/\s+/g, ' ')}`);
-  return t(Trouble.LOOK[SITUATION].text);
+/** Wie pageError fuer einen schon erkannten Ausfall (Seerr nicht erreichbar, der Start der App). e: der Fehler, wenn es ihn noch gibt. */
+export function connectionMessage(detail, page, e = null) {
+  const situation = Trouble.situation(e);
+  note(`Keine Verbindung (${situation === 'otherServer' ? 'anderer Server' : 'keine Antwort'}): ${page}: ${String(detail ?? '').replace(/\s+/g, ' ')}`);
+  return t(Trouble.LOOK[situation].text);
 }
 
-/** Was Seerr zu einer Aktion meldet, mit "Seerr:" davor. Nennt die Meldung Seerr schon selbst, ohne (bis 1.2.127 "Seerr: Seerr ist nicht erreichbar"). */
+/**
+ * Was Seerr zu einer Aktion meldet, mit "Seerr:" davor. Nennt die Meldung Seerr schon selbst, ohne (bis 1.2.127 "Seerr: Seerr ist nicht erreichbar"); ebenso der
+ * eigene Satz zum Kontingent.
+ */
 export function seerrMessage(e) {
   const msg = String(e?.message ?? '').trim() || t('trouble.unexpected');
-  return /\bSeerr\b/.test(msg) ? msg : t('seerr.error', { msg });
+  return e?.code === 'SEERR_QUOTA' || /\bSeerr\b/.test(msg) ? msg : t('seerr.error', { msg });
 }
 
 /** Titel und Symbol zu einem Satz, den eine Seite zeigt; null fuer jeden anderen Text. */
@@ -66,11 +69,11 @@ export function connectProblem(e, message, retry) {
  * „Unerwarteter Fehler“). Der volle Grund steht im Protokoll, wenn der kurze ihn nicht schon sagt. Liefert { text, symbol } (ui.js `toastNotDone`).
  */
 export function notDone(what, e) {
-  const connection = !e || Trouble.isConnectionError(e);
+  const look = !e || Trouble.isConnectionError(e) ? Trouble.LOOK[Trouble.situation(e)] : null;
   const detail = String(e?.message ?? '').trim();
-  const reason = connection ? t(Trouble.LOOK[SITUATION].notice) : (Trouble.brief(detail) ?? t('trouble.unexpected'));
+  const reason = look ? t(look.notice) : (Trouble.brief(detail) ?? t('trouble.unexpected'));
   if (detail && detail !== reason) note(`${what} ${detail.replace(/\s+/g, ' ')}`);
-  return { text: `${what} ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`, symbol: connection ? Trouble.LOOK[SITUATION].symbol : 'warning' };
+  return { text: `${what} ${/[.!?]$/.test(reason) ? reason : `${reason}.`}`, symbol: look?.symbol ?? 'warning' };
 }
 
 /** Kurz und sachlich nach einem vergeblichen "Erneut versuchen" ({ text, symbol }); wurde gekuerzt, steht der volle Text im Protokoll. */

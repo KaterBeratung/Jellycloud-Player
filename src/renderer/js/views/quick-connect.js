@@ -30,7 +30,7 @@ export function closeQuickConnect() {
  * @param {{ onSignedOut?: () => void }} [o] onSignedOut: die Anmeldung des Profils ist abgelaufen (die App zeigt dann die Anmeldung)
  */
 export function openQuickConnect({ onSignedOut } = {}) {
-  const account = state.servers.find((s) => s.id === state.activeServerId);
+  let account = state.servers.find((s) => s.id === state.activeServerId);
   const root = $('#app');
   if (!account || !root || open) return;
   closeMenu();
@@ -172,6 +172,9 @@ export function openQuickConnect({ onSignedOut } = {}) {
     }
   };
   document.addEventListener('keydown', onKey, true);
+  // Das Profil hat inzwischen eine neue Adresse und damit eine neue Kennung: es bleibt dasselbe Konto
+  const onMoved = ({ detail }) => detail.from === account.id && (account = state.servers.find((s) => s.id === detail.to) ?? account);
+  document.addEventListener('profile-moved', onMoved);
 
   let closed = false;
   function close({ instant = false } = {}) {
@@ -179,6 +182,7 @@ export function openQuickConnect({ onSignedOut } = {}) {
     closed = true;
     auth.cancel(); // ein spaetes Ergebnis aendert nichts mehr; was die Maske zeigt, bleibt stehen, bis sie aus dem Bild ist
     document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('profile-moved', onMoved);
     if (open?.el === el) open = null;
     const finish = () => {
       auth.close(); // der Code ist weg

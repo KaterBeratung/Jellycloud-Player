@@ -2,7 +2,8 @@
 //  Verbindung:  nach der Anmeldung eine Verbindung zum Server ohne Steuerung (keine Anmeldung der Steuerung, fuer andere Geraete nicht steuerbar)
 //  Nachladen:   Meldung der Mediathek -> die Startseite laedt still nach (nicht sofort, nach etwa 3 s, genau einmal, Banner und Reihen bleiben stehen);
 //               mehrere Meldungen -> ein Nachladen im Mindestabstand; leere Meldung -> nichts; Spielstand wartet seinen Abstand ab, eine Meldung der
-//               Mediathek zieht vor; unter dem Player nichts; verdecktes Fenster: Verbindung zu, nichts kommt an; wieder sichtbar: wieder offen
+//               Mediathek zieht vor; unter dem Player nichts, nach dem Schliessen einmal nachgeholt; verdecktes Fenster: Verbindung zu, nichts kommt an; wieder
+//               sichtbar: wieder offen, und ein Nachladen, das beim Verdecken schon geplant war, wird nachgeholt (1.2.129)
 //  Bilder:      getauschte Bilder (Apple 118.1) erscheinen im Banner (sanft ueberblendet), auf den Karten und im Kopf der offenen Detailseite, ohne dass die
 //               Seite neu aufgebaut wird
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/live-refresh.js
@@ -104,24 +105,49 @@ module.exports = async (ctx) => {
   await ctx.wait(1500);
   check('...eine Meldung der Mediathek zieht das Nachladen vor (nach 3 s, einmal fuer beide)', pulled !== null && pulled < 5000 && reads() === r0 + 1, `${pulled} ms, ${reads() - r0} mal`);
 
-  // ================= Unter dem Player nichts =================
-  await ctx.run(`document.documentElement.classList.add('playing')`);
+  // ================= Unter dem Player nichts, danach einmal =================
+  const player = (event, info) => ctx.win.webContents.send(`player:${event}`, info); // wie main.js: erst "active" aus, "closed", sobald der Server die Stelle hat
+  player('active', true);
   r0 = reads();
   await debug('push?type=library');
-  await ctx.wait(12000);
+  await ctx.wait(11000);
+  await debug('push?type=updated');
+  await ctx.wait(4000);
   const underPlayer = reads() - r0;
-  await ctx.run(`document.documentElement.classList.remove('playing')`);
+  player('active', false);
+  await ctx.wait(400);
+  const early2 = reads() - r0;
+  player('closed', { itemId: null });
+  await until(() => reads() > r0, 2000);
+  await ctx.wait(1500);
+  check('Waehrend der Player offen ist: kein Nachladen', underPlayer === 0 && early2 === 0, `${underPlayer} mal`);
+  check('...nach dem Schliessen wird es nachgeholt, einmal fuer beide Meldungen', reads() === r0 + 1, `${reads() - r0} mal`);
+  r0 = reads();
+  player('closed', { itemId: null });
   await ctx.wait(1000);
-  check('Waehrend der Player offen ist: kein Nachladen (das Schliessen laedt ohnehin neu), auch danach nicht nachgeholt', underPlayer === 0 && reads() === r0, `${underPlayer} mal`);
+  check('...danach ist nichts mehr offen: das naechste Schliessen laedt nicht noch einmal', reads() === r0, `${reads() - r0} mal`);
 
   // ================= Verdecktes Fenster =================
+  const hide = () => ctx.run(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
+  const show = () => ctx.run(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
+  await debug('push?type=library');
+  await ctx.wait(500);
+  r0 = reads();
+  await hide();
+  await ctx.wait(4500);
+  const whileHidden = reads() - r0;
+  await show();
+  await until(() => reads() > r0, 2000);
+  await ctx.wait(1500);
+  check('Beim Verdecken war ein Nachladen geplant, kurze Pause: solange nichts, bei der Rueckkehr gleich nachgeholt, einmal', whileHidden === 0 && reads() === r0 + 1, `${whileHidden} / ${reads() - r0} mal`);
+  await until(() => logAt('socket:upgrade').length > logAt('socket:close').length, 5000);
   const closes = logAt('socket:close').length;
-  await ctx.run(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
+  await hide();
   const closed = await until(() => logAt('socket:close').length > closes, 4000);
   await ctx.wait(300);
   check('Fenster verdeckt: Verbindung zu, Meldungen erreichen die App nicht', closed && (await debug('push?type=library')).sent === 0);
   const ups = logAt('socket:upgrade').length;
-  await ctx.run(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
+  await show();
   check('Wieder sichtbar: Verbindung wieder offen', await until(() => logAt('socket:upgrade').length > ups, 5000));
   await ctx.wait(500);
 

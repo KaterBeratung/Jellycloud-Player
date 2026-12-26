@@ -4,6 +4,7 @@
 //  - mit "Anfragen verwalten": "Verwalten" mit fremden Anfragen ("von ben"), Genehmigen, Ablehnen und Entfernen (mit Rueckfrage); entzogenes Recht
 //    schliesst "Verwalten"
 //  - Blaettern zu je 50: die offenen liegen hinter 120 abgeschlossenen, der Reiter blaettert von selbst weiter; Neuladen holt so viel, wie da war
+//  - Gescheitertes Neuladen (1.2.129): hoechstens ein Hinweis, nie Platzhalter, unter denen nichts laedt; das naechste Weiterblaettern holt die Liste von vorn
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/requests-tab.js
 const path = require('node:path');
 const { server, state, SEERR } = require('../mock-server');
@@ -189,6 +190,58 @@ module.exports = async (ctx) => {
   const moreOpacity = (compact) => ctx.run(`(() => { const html = document.documentElement; const b = document.querySelector('.requests .rq-item .rq-more'); b.style.setProperty('transition', 'none'); const was = html.dataset.compact; if (${compact}) html.dataset.compact = 'on'; else delete html.dataset.compact; const o = getComputedStyle(b).opacity; if (was) html.dataset.compact = was; else delete html.dataset.compact; b.style.removeProperty('transition'); return o; })()`);
   const op = [await moreOpacity(false), await moreOpacity(true)];
   check('Aktionsknopf: am Desktop erst beim Zeigen, in der Kompaktansicht immer sichtbar', op[0] === '0' && op[1] === '1', JSON.stringify(op));
+
+  // ---------- Neuladen gescheitert, Seerr antwortet sonst (1.2.129) ----------
+  await go('#/home');
+  await debug('reset?seerr=1');
+  SEERR.permissions = 32;
+  await debug('requests?count=1&open=1&by=1');
+  await go('#/requests', `document.querySelectorAll('.requests .rq-item').length === 1`);
+  await pickFilter('Abgeschlossen');
+  await waitFor(`document.querySelector('.requests .page-status')?.dataset.kind === 'empty'`, 4000);
+  const reload = () => ctx.run(`import('./js/actions.js').then((m) => { m.contentChanged(); return true; })`);
+  const count = () => ctx.run(`document.querySelectorAll('.requests .rq-item').length`);
+  const hints = () => ctx.run(`[...document.querySelectorAll('.requests .seerr-note:not([hidden]), .requests .page-status')].map((x) => x.classList.contains('seerr-note') ? 'oben' : x.dataset.kind + ': ' + (x.querySelector('.btn')?.textContent.trim() ?? ''))`);
+  await debug('requests?count=120&open=2&by=1');
+  await reload();
+  await waitFor(`document.querySelectorAll('.requests .rq-item').length === 50`, 6000);
+  await ctx.wait(500);
+  check('Erste Seite: 50 abgeschlossene, die offenen liegen dahinter', (await count()) === 50 && (await hints()).length === 0, `${await count()} ${JSON.stringify(await hints())}`);
+  await debug('fault?requests=500');
+  await reload();
+  await waitFor(`!document.querySelector('.requests .seerr-note').hidden`, 4000);
+  const kept = await hints();
+  await ctx.run(`(() => { const v = document.querySelector('#view'); v.scrollTop = v.scrollHeight; })()`);
+  await waitFor(`!!document.querySelector('.requests .page-status')`, 4000);
+  await ctx.wait(400);
+  const both = await hints();
+  check('Neuladen gescheitert: die Liste bleibt, der Grund steht darueber; scheitert dann das Weiterblaettern, steht nur noch der Hinweis am Ende', JSON.stringify(kept) === '["oben"]' && JSON.stringify(both) === '["failed: Erneut versuchen"]' && (await count()) === 50, `${JSON.stringify(kept)} ${JSON.stringify(both)}`);
+  await ctx.capture(path.join(out, 'RQ-05-ein-hinweis.png'));
+  await debug('fault?requests=off');
+  await debug('requests?count=1&open=0&by=1'); // inzwischen eine neue, ganz vorn: jede Stelle der alten Liste ist um eins verschoben
+  state.log.length = 0;
+  await ctx.run(`document.querySelector('.requests .page-status .btn').click()`);
+  await waitFor(`document.querySelectorAll('.requests .rq-item').length > 60`, 6000);
+  await waitFor(`[...document.querySelectorAll('.requests .rq-item .l1')].every((l) => l.textContent)`, 6000);
+  const again = (await cards()).map((c) => c.title);
+  const wanted = Array.from({ length: again.length }, (_, i) => `Anfrage ${90122 - i}`);
+  check('„Erneut versuchen“ holt die Liste von vorn samt der naechsten Seite: die neue steht vorn, keine fehlt, keine doppelt', again.length === 100 && JSON.stringify(again) === JSON.stringify(wanted) && (await hints()).length === 0, `${again.length}: ${again.slice(0, 3)} … ${again.slice(48, 53)}`);
+  // Anzeige ohne Treffer unter den geladenen, das Neuladen haengt und scheitert: kein Platzhalter, unter dem nichts laedt
+  await ctx.run(`document.querySelector('#view').scrollTop = 0`);
+  await debug('delay?requests=hold');
+  await reload();
+  await ctx.wait(300);
+  await pickFilter('Offen');
+  await ctx.wait(400);
+  await debug('fault?requests=500');
+  await debug('delay?requests=0');
+  await waitFor(`!!document.querySelector('.requests .page-status')`, 3000);
+  await ctx.wait(400);
+  const stuck = { hints: await hints(), sk: await ctx.run(`document.querySelectorAll('.requests .sk-card').length`) };
+  check('Offen: unter den geladenen keine, das Neuladen scheitert: ein Hinweis mit „Erneut versuchen“ statt ewiger Platzhalter', JSON.stringify(stuck.hints) === '["failed: Erneut versuchen"]' && stuck.sk === 0, JSON.stringify(stuck));
+  await debug('fault?requests=off');
+  await ctx.run(`document.querySelector('.requests .page-status .btn')?.click()`);
+  check('...danach blaettert der Reiter von selbst bis zu den offenen', await waitFor(`document.querySelectorAll('.requests .rq-item').length === 3 && !document.querySelector('.requests .page-status') && document.querySelector('.requests .seerr-note').hidden`, 6000), `${await count()} ${JSON.stringify(await hints())}`);
 
   // ---------- Fehler beim Laden ----------
   SEERR.mode = 'down';

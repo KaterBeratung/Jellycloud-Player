@@ -18,17 +18,21 @@ class TvBarRuleTest {
     }
 
     @Test fun kapselMittigOderNebenDemAngebot() {
-        // Ohne Angebot mittig
-        assertEquals(200, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 0))
-        // Ein Angebot, das links neben die mittige Kapsel passt: sie bleibt mittig
-        assertEquals(200, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 150))
-        assertEquals(200, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 200))
-        // Breiter: die Kapsel rueckt so weit nach rechts wie noetig
-        assertEquals(320, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 320))
-        // Hoechstens bis an den rechten Rand
-        assertEquals(400, TvBarRule.capsuleX(width = 1000, capsule = 600, reserved = 500))
+        fun x(left: Int, right: Int, width: Int = 1000) = TvBarRule.capsuleX(width, capsule = 600, left = left, right = right)
+        // Allein mittig
+        assertEquals(200, x(0, 0))
+        // Was links oder rechts neben die mittige Kapsel passt, laesst sie dort
+        assertEquals(200, x(150, 0))
+        assertEquals(200, x(200, 200))
+        // Breiter: sie rueckt so weit zur Seite wie noetig
+        assertEquals(320, x(320, 0))
+        assertEquals(170, x(0, 230))
+        assertEquals(320, x(320, 60))
+        // Hoechstens bis an den Rand
+        assertEquals(400, x(500, 0))
+        assertEquals(0, x(0, 500))
         // Breiter als die Reihe: am linken Rand
-        assertEquals(0, TvBarRule.capsuleX(width = 500, capsule = 600, reserved = 0))
+        assertEquals(0, x(0, 0, width = 500))
     }
 
     /** Seit 1.2.106: mit welchen Tasten der Nutzer den Fokus in der Leiste selbst fuehrt (eine Seite, die noch laedt, holt ihn dann nicht mehr). */

@@ -68,6 +68,5 @@ class ExternalLinksTest {
         assertNull("Jahr weiter weg", pick(byName.copy(year = 2014), listOf(got)))
         assertTrue("Akzente; ohne Jahr nur der Name", LibraryMatch.titleMatches(BaseItem(id = "a", name = "Amélie"), "amelie", null))
         assertFalse("Jahr bei Seerr, keins am Eintrag", LibraryMatch.titleMatches(BaseItem(id = "a", name = "Amélie"), "amelie", 2001))
-        assertEquals("TVDB-Nummer", LibraryMatch.logText(LibraryMatch.Step.Provider("tvdb", "1")))
     }
 }

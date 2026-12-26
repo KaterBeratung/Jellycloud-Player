@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
@@ -325,6 +326,34 @@ class SeerrFlowTest {
         waitText("Mitteilungen aktivieren?")
     }
 
+    /**
+     * "Trennen", waehrend die neue Anmeldung bei Seerr noch laeuft: getrennt bleibt getrennt. Ihre Sitzung meldet die App bei Seerr wieder ab, gespeichert
+     * wird nichts, und nach den Mitteilungen fragt niemand. Bis 1.2.128 war Seerr danach wieder verbunden.
+     */
+    @Test fun trennenWaehrendDerAnmeldung() {
+        openSettings()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        debug("/__debug/mode?set=expired")
+        checkSeerr(model(), quiet = true)
+        waitText("Mit Passwort anmelden")
+        val logouts = seerrState().getInt("logouts")
+        debug("/__debug/delay?auth=2")
+        try {
+            fields()[1].performTextInput("demo")
+            screen.onNode(hasText("Mit Passwort anmelden") and hasClickAction()).performClick()
+            waitServer { "seerr:POST /auth/jellyfin\"" in state() }
+            screen.runOnUiThread { model().seerr.disconnect() }
+            waitText("Mit Passwort verbinden")
+            // Die eben ausgestellte Sitzung (die alte galt schon nicht mehr)
+            waitServer { seerrState().getInt("logouts") == logouts + 1 }
+        } finally {
+            debug("/__debug/delay?auth=0")
+        }
+        settle()
+        assertEquals(SeerrHub.Status.NONE to null, model().seerr.connection.value.status to model().account.value?.seerr)
+        assertEquals(0, count(hasText("Mitteilungen aktivieren?")))
+    }
+
     /** Fernbedienung: den Fokus auf den Knopf und Auswaehlen druecken. */
     @OptIn(ExperimentalTestApi::class)
     private fun press(button: SemanticsMatcher) {
@@ -395,12 +424,208 @@ class SeerrFlowTest {
         screen.onNode(hasText("Ohne Passwort verbinden") and hasClickAction()).assertIsEnabled()
     }
 
+    private fun season(n: Int) = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasText("Staffel $n")
+    private val moreSeasons = hasText("Weitere Staffeln anfragen") and hasClickAction()
+    /** "2 Staffeln anfragen": der Knopf unter der Staffelwahl. */
+    private fun ask(n: Int) = hasText(if (n == 1) "1 Staffel anfragen" else "$n Staffeln anfragen") and hasClickAction()
+    private fun push(page: Page) {
+        val navigator = androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value)
+        screen.runOnUiThread { navigator.push(page) }
+    }
+
+    /**
+     * Seerr zaehlt Staffeln: vorgewaehlt sind nur so viele, wie das Kontingent noch hergibt; mit mehr sagt ein Satz, warum "Anfragen" gesperrt ist, und nichts
+     * rueckt dabei (bis 1.2.128 waren alle vorgewaehlt, und Seerr lehnte ab).
+     */
+    @Test fun kontingentInDerStaffelwahl() {
+        debug("/__debug/quota?type=tv&limit=3&used=2&days=7")
+        connected()
+        search("Wintersignale", "Wintersignale")
+        waitText("Noch 1 von 3 Staffeln in 7 Tagen.")
+        tap(moreSeasons)
+        screen.waitUntil(20_000) { count(ask(1)) == 1 }
+        screen.onNode(season(2)).assertIsOn()
+        screen.onNode(season(3)).assertIsOff()
+        settle()
+        val short = hasText("Dein Kontingent reicht nur noch für eine Staffel.")
+        assertEquals(0, count(short))
+        val top = { m: SemanticsMatcher -> screen.onNode(m).fetchSemanticsNode().boundsInRoot.top }
+        val place = top(ask(1))
+        tap(season(3))
+        screen.waitUntil(5_000) { count(short) == 1 }
+        screen.onNode(ask(2)).assertIsNotEnabled()
+        assertEquals("nichts rueckt", place, top(ask(2)), 0.5f)
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/staffelwahl-kontingent.png")
+        tap(season(2))
+        screen.waitUntil(5_000) { count(short) == 0 }
+        tap(ask(1))
+        waitText("Dein Kontingent ist erschöpft (3 in 7 Tagen).")
+        assertEquals(1, seerrState().getJSONArray("requests").length())
+    }
+
+    /** Kommt das Kontingent erst nach dem Oeffnen, gelten Satz und Sperre; was gewaehlt ist, bleibt gewaehlt. */
+    @Test fun kontingentKommtNachDemOeffnen() {
+        debug("/__debug/quota?type=tv&limit=1&used=0&days=7")
+        connected()
+        debug("/__debug/delay?seerr=/user/")
+        search("Wintersignale", "Wintersignale")
+        tap(moreSeasons)
+        screen.waitUntil(20_000) { count(ask(2)) == 1 }
+        screen.onNode(ask(2)).assertIsEnabled()
+        debug("/__debug/delay?seerr=0")
+        waitText("Dein Kontingent reicht nur noch für eine Staffel.")
+        screen.onNode(ask(2)).assertIsNotEnabled()
+        screen.onNode(season(2)).assertIsOn()
+        screen.onNode(season(3)).assertIsOn()
+    }
+
+    /** Geoeffnet, bevor der Benutzer von Seerr bekannt ist (Kaltstart ueber eine Mitteilung): das Kontingent kommt nach (bis 1.2.128 fehlte es). */
+    @Test fun kontingentNachDemKaltstart() {
+        debug("/__debug/quota?type=movie&limit=5&used=2&days=7")
+        connected()
+        // Der Stand, in dem die Pruefung noch laeuft: die Sitzung ist da, der Benutzer nicht
+        @Suppress("UNCHECKED_CAST")
+        val user = SeerrHub::class.java.getDeclaredField("_user").apply { isAccessible = true }.get(model().seerr) as kotlinx.coroutines.flow.MutableStateFlow<Any?>
+        screen.runOnUiThread { user.value = null }
+        push(Page.SeerrTitle("movie", 2468))
+        waitText("Wird im Detailfenster angefragt.")
+        settle()
+        checkSeerr(model(), quiet = true)
+        waitText("Film anfragen")
+        waitText("Noch 3 von 5 Anfragen in 7 Tagen.")
+    }
+
+    /**
+     * Kennt die Seite das Kontingent nicht mehr richtig, lehnt Seerr ab: sie nennt den Grund, und die naechste Auswahl rechnet damit. Legt Seerr nichts an
+     * (202), ist das keine Anfrage (bis 1.2.128 galt es wortlos als angefragt).
+     */
+    @Test fun abgelehntUndNichtsAngefragt() {
+        connected()
+        search("Wintersignale", "Wintersignale")
+        tap(moreSeasons)
+        debug("/__debug/quota?type=tv&limit=1&used=0&days=7")
+        tap(ask(2))
+        waitText("Das Kontingent reicht dafür nicht.")
+        shot("seerr-titel-kontingent")
+        tap(moreSeasons)
+        screen.waitUntil(20_000) { count(ask(1)) == 1 }
+
+        // Bei Seerr steht die Serie inzwischen als vorhanden da, kurz darauf wieder nicht
+        debug("/__debug/delay?writes=hold")
+        tap(ask(1))
+        waitServer { "held POST /api/v1/request" in state() }
+        debug("/__debug/media?type=tv&tmdb=2001&status=5")
+        debug("/__debug/delay?details=3")
+        debug("/__debug/delay?writes=0")
+        waitServer { state().substringAfterLast("seerr:request-body").contains("seerr:GET /tv/2001") }
+        debug("/__debug/media?type=tv&tmdb=2001")
+        waitText("Seerr nennt dazu keine Staffel, die sich anfragen lässt.")
+        debug("/__debug/delay?details=0")
+        assertEquals(0, seerrState().getJSONArray("requests").length())
+    }
+
+    /**
+     * Die offenen Anfragen sind die aeltesten von 120: es wird geblaettert, bis sie da sind (bis 1.2.128 blieb nach der zweiten Seite der Wartezeiger). Titel
+     * holt die Seite nur fuer die gezeigten; beim Wechsel der Anzeige kommen die uebrigen.
+     */
+    @Test fun blaettertBisZuDenOffenen() {
+        debug("/__debug/requests?count=120&open=2")
+        connected()
+        tap(hasContentDescription("Anfragen") and hasClickAction())
+        screen.waitUntil(30_000) { count(hasText("Anfrage 90001", substring = true)) == 1 && count(hasText("Anfrage 90002", substring = true)) == 1 }
+        settle()
+        val titles = Regex("seerr:GET /movie/(9\\d{4})")
+        assertTrue("nur die gezeigten", titles.findAll(state()).all { it.groupValues[1] in setOf("90001", "90002") })
+        tap(hasText("Abgeschlossen") and hasClickAction())
+        waitText("Anfrage 90120")
+    }
+
+    /**
+     * Scheitert ein stilles Neuladen, holt das naechste Weiterblaettern alles von vorn samt der naechsten Seite: bis 1.2.128 blieben die Anfragen aus, die
+     * inzwischen dazukamen. Scheitert auch das, steht der Grund am Ende.
+     */
+    @Test fun gescheitertesNeuladenWirdNachgeholt() {
+        debug("/__debug/requests?count=120&open=120")
+        connected()
+        screen.waitUntil(20_000) { model().seerr.user.value != null }
+        val store = dev.jellycloud.player.ui.seerr.RequestsStore()
+        fun shown() = store.requests.map { it.tmdbId }
+        onMain { store.load(model(), "demo") }
+        assertEquals((90120 downTo 90071).toList(), shown())
+        debug("/__debug/requests?count=3&open=3")
+        debug("/__debug/mode?set=down")
+        assertNotNull(onMain { store.load(model(), "demo") })
+        assertNull("die Liste steht, kein Hinweis", store.error)
+        onMain { store.loadMore(model()) }
+        assertNotNull("der Grund am Ende", store.error)
+        assertEquals(50, shown().size)
+        debug("/__debug/mode?set=ok")
+        onMain { store.retry(model()) }
+        assertNull(store.error)
+        assertEquals("von vorn samt der naechsten Seite", (90123 downTo 90024).toList(), shown())
+        onMain { store.loadMore(model()) }
+        assertEquals("keine fehlt", (90123 downTo 90001).toList(), shown())
+    }
+
+    /** Das Weiterblaettern der eigenen Anfragen haengt noch: "Alle" blaettert trotzdem weiter (bis 1.2.128 wartete es darauf, bis zu 20 s). */
+    @Test fun haengendesWeiterblaettern() {
+        debug("/__debug/permissions?set=1072") // alle Anfragen sehen
+        debug("/__debug/requests?count=120&open=120")
+        connected()
+        tap(hasContentDescription("Anfragen") and hasClickAction())
+        waitText("Anfrage 90120")
+        settle()
+        fun lists() = seerrState().getInt("listRequests")
+        debug("/__debug/delay?requests=18")
+        val before = lists()
+        tap(hasText("Abgeschlossen") and hasClickAction()) // keine: blaettert von selbst weiter
+        waitServer { lists() > before }
+        debug("/__debug/delay?requests=0")
+        tap(hasText("Alle") and hasClickAction())
+        screen.waitUntil(8_000) { count(hasText("Keine abgeschlossenen", substring = true)) == 1 }
+    }
+
+    /**
+     * Die naechste Seite laedt noch, und eine andere Seite geht auf: darunter laedt sie zu Ende. Bis 1.2.128 brach sie ab, und ihren Karten fehlten nach dem
+     * Zurueck Titel und Bild, bis neu geladen wurde.
+     */
+    @Test fun blaettertAuchUnterEinerAnderenSeite() {
+        debug("/__debug/requests?count=60&open=60")
+        connected()
+        tap(hasContentDescription("Anfragen") and hasClickAction())
+        waitServer { "seerr:GET /movie/90011" in state() } // die letzte der ersten Seite
+        settle()
+        fun toEnd() = screen.onNode(hasTestTag("requestsGrid")).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000_000f) }
+        debug("/__debug/delay?seerr=/movie/")
+        waitServer { toEnd(); "seerr:GET /movie/90010" in state() }
+        push(Page.SeerrIssues)
+        settle()
+        debug("/__debug/delay?seerr=0")
+        settle()
+        goBack()
+        waitServer { toEnd(); count(hasText("Anfrage 90001", substring = true)) == 1 }
+    }
+
+    /** Mehr Meldungen, als die Liste zeigt: ihre letzte Zeile sagt es (bis 1.2.128 fehlten die uebrigen ohne ein Wort). */
+    @Test fun gesamtzahlDerMeldungen() {
+        debug("/__debug/permissions?set=${1072 + 1048576}") // Recht "Probleme verwalten" dazu
+        connected()
+        screen.waitUntil(20_000) { model().seerr.user.value != null }
+        runBlocking { repeat(51) { model().seerr.client.value!!.reportIssue("movie", 4242, 1, "Meldung ${it + 1}", "-") } }
+        tap(hasContentDescription("Anfragen") and hasClickAction())
+        tap(hasContentDescription("Gemeldete Probleme") and hasClickAction())
+        waitText("Meldung 1")
+        settle()
+        screen.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Meldung", substring = true)))
+            .performScrollToNode(hasText("Die 50 zuletzt geänderten von 51 Meldungen."))
+        shot("meldungen-gesamtzahl")
+    }
+
     /** Drehen laesst die offene Staffelwahl samt Haken stehen (bis 1.2.127 war sie zu). */
     @Test fun staffelwahlUeberstehtDasDrehen() {
         connected()
         search("Wintersignale", "Wintersignale")
-        tap(hasText("Weitere Staffeln anfragen") and hasClickAction())
-        val season = { n: Int -> SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasText("Staffel $n") }
+        tap(moreSeasons)
         tap(season(3))
         screen.activityRule.scenario.recreate()
         screen.waitUntil(20_000) { count(season(3)) == 1 }
@@ -546,10 +771,7 @@ class SeerrFlowTest {
         signInAgain(hasText("Als gelöst markieren") and hasClickAction())
 
         val ask = hasText("Film anfragen") and hasClickAction()
-        whileExpired {
-            val navigator = androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value)
-            screen.runOnUiThread { navigator.push(Page.SeerrTitle("movie", 2468)) }
-        }
+        whileExpired { push(Page.SeerrTitle("movie", 2468)) }
         signInAgain(ask)
         // Ebenso, warum eine Anfrage scheiterte
         whileExpired { tap(ask) }
@@ -557,6 +779,115 @@ class SeerrFlowTest {
         assertTrue("der Grund bleibt, bis die Anmeldung wieder gilt", count(expired) > 0)
         signInAgain(ask)
         screen.onNode(ask).assertIsEnabled()
+    }
+
+    /** Steht jetzt die Seite mit dem gemeinsamen Hinweis da, einmal, mit seinem Weg und ohne ein "Erneut versuchen", das nie helfen kann? */
+    private fun assertExpired(where: String) {
+        val button = hasText("Erneut anmelden") and hasClickAction()
+        try { screen.waitUntil(10_000) { count(button) == 1 && count(expired) == 1 } } catch (e: ComposeTimeoutException) {
+            throw AssertionError("$where: ${count(expired)}-mal der Hinweis, ${count(button)}-mal sein Knopf; " + screen.onRoot().printToString(maxDepth = 60).lines()
+                .filter { "Text" in it }.joinToString("\n"), e)
+        }
+        settle()
+        assertEquals("$where: Erneut versuchen", 0, count(hasText("Erneut versuchen")))
+        assertEquals("$where: die Anfrage", 0, count(hasText("Film anfragen")))
+    }
+    private fun goBack() {
+        screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+    }
+
+    /**
+     * Die Anmeldung bei Seerr ist abgelaufen: Titelseite, Meldungen und Person sagen dasselbe und fuehren in die Einstellungen von Seerr. Bis 1.2.128 bot die
+     * Person "Erneut versuchen" an, und auf der Titelseite stand nur "Seerr nicht erreichbar" oder nichts.
+     */
+    @Test fun abgelaufenSagtJedeSeiteDasselbe() {
+        debug("/__debug/permissions?set=${1072 + 1048576}") // Recht "Probleme verwalten" dazu
+        connected()
+        runBlocking { model().seerr.client.value!!.reportIssue("movie", 4242, 1, "Das Bild ruckelt", "-") }
+        fun expire() { debug("/__debug/mode?set=expired"); checkSeerr(model(), quiet = true) }
+        val ask = hasText("Film anfragen") and hasClickAction()
+
+        // Mit Angaben: der Titel bleibt stehen, unter ihm der Hinweis mit seinem Knopf statt der Anfrage
+        push(Page.SeerrTitle("movie", 2468))
+        screen.waitUntil(20_000) { count(ask) == 1 }
+        expire()
+        assertExpired("Titelseite mit Angaben")
+        shot("seerr-titel-abgelaufen")
+        screen.onNode(hasText("Erneut anmelden") and hasClickAction()).performClick()
+        waitText("Mit Passwort anmelden")
+        goBack()
+        assertExpired("zurueck aus den Einstellungen")
+        signInAgain(ask)
+        goBack()
+
+        // Ohne Angaben, und eine Person, die nur Seerr kennt
+        debug("/__debug/mode?set=expired")
+        push(Page.SeerrTitle("movie", 2468))
+        assertExpired("Titelseite ohne Angaben")
+        signInAgain(ask)
+        goBack()
+        debug("/__debug/mode?set=expired")
+        push(Page.SeerrPerson(9101, "Mock Actor Eins"))
+        assertExpired("Person")
+        signInAgain(hasText("Mock Matrix Resurrection") and hasClickAction())
+        goBack()
+
+        // Gemeldete Probleme: die Liste und eine offene Meldung samt dem, was in ihrem Feld steht
+        push(Page.SeerrIssues)
+        val issue = hasText("Das Bild ruckelt") and hasClickAction()
+        screen.waitUntil(20_000) { count(issue) == 1 }
+        expire()
+        assertExpired("Liste der Meldungen")
+        signInAgain(issue)
+        tap(issue)
+        screen.waitUntil(20_000) { count(hasText("Als gelöst markieren")) == 1 }
+        screen.onNode(hasSetTextAction()).performTextInput("Neue Datei")
+        expire()
+        assertExpired("Meldung")
+        signInAgain(hasSetTextAction() and hasText("Neue Datei"))
+    }
+
+    /** Eine Person der Mediathek holt ihre Filmografie von Seerr: lehnt es dabei die Sitzung ab, erfaehrt es die App (bis 1.2.128 verschwieg die Seite es). */
+    @Test fun personMeldetDieAbgelaufeneAnmeldung() {
+        connected()
+        val person = runBlocking { model().client.value!!.personByTmdb(9202, "Mara Ellison")!!.id }
+        debug("/__debug/mode?set=expired")
+        push(Page.Person(person, "Mara Ellison"))
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.UNAUTHORIZED }
+        waitText("in deiner Bibliothek")
+    }
+
+    /**
+     * "Gemeldete Probleme" nach dem Trennen von Seerr und unter einem anderen Konto: nichts vom vorigen bleibt stehen. Bis 1.2.128 blieb die Liste, und
+     * "Gelöst" drehte ohne Ende.
+     */
+    @Test fun gemeldeteProblemeNachTrennenUndWechsel() {
+        debug("/__debug/permissions?set=${1072 + 1048576}") // Recht "Probleme verwalten" dazu
+        connected()
+        runBlocking { model().seerr.client.value!!.reportIssue("movie", 4242, 1, "Das Bild ruckelt", "-") }
+        val issue = hasText("Das Bild ruckelt") and hasClickAction()
+        push(Page.SeerrIssues)
+        screen.waitUntil(20_000) { count(issue) == 1 }
+
+        // Ein anderes Konto: bis seine Antwort da ist, steht nichts vom vorigen da
+        debug("/__debug/delay?seerr=/issue")
+        onMain { model().seerr.connect(mock, "demo2", "demo") }
+        settle()
+        assertEquals("nichts vom vorigen Konto", 0, count(issue))
+        debug("/__debug/delay?seerr=0")
+        screen.waitUntil(20_000) { count(issue) == 1 }
+
+        screen.runOnUiThread { model().seerr.disconnect() }
+        waitText("Seerr nicht verbunden")
+        assertEquals(0, count(issue))
+        tap(hasText("Gelöst") and hasClickAction())
+        settle()
+        screen.onNode(hasText("Seerr verbinden") and hasClickAction()).assertExists()
+        shot("probleme-ohne-seerr")
+
+        push(Page.SeerrIssue(1))
+        screen.waitUntil(10_000) { count(hasText("Seerr verbinden") and hasClickAction()) == 1 }
     }
 
     /** Ebenso nach einem Ausfall: antwortet Seerr wieder, steht gleich die Liste da (bis 1.2.127 erst noch einmal der alte Fehler). */

@@ -1,14 +1,13 @@
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { posterOf, itemHref } from '../api.js';
-import { lazyImage, row, titleOf, cardCorner, progressText } from '../ui.js';
+import { lazyImage, row, titleOf, cardCorner, cornerText } from '../ui.js';
 import { itemTags, posterTags } from '../tags.js';
 import { state } from '../state.js';
 import { markSharedElement } from '../router.js';
 import { attachItemMenu } from '../actions.js';
 
 const Rankings = window.JCRankings; // Masse und Texte der Top 10 (src/shared/rankings.js)
-const Corner = window.JCCardCorner; // Ecke des Plakats (src/shared/card-corner.js)
 const Glow = window.JCGlow; // Farben von Rand und Schein (src/shared/glow.js: numeralAura)
 const SVG = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -157,9 +156,8 @@ function paintHalo(el, rank, m, aura) {
 function card(item, rank, { m, aura, index, onPlay }) {
   const placeholder = !item;
   const detail = item ? Rankings.detailLine(item) : '';
-  // Der Fortschritt eines angefangenen Films (Ring in der Ecke, Apple 119.22) steht am Ende der Beschriftung
-  const ring = item ? Corner.of(item, true) : null;
-  const label = item ? t('top10.cardLabel', { rank, title: titleOf(item) }) + (detail ? `, ${detail}` : '') + (ring.kind === 'progress' ? `, ${progressText(ring.percent)}` : '') : '';
+  // Was in der Ecke gezeichnet ist (Haken, Zahl, Ring; Apple 119.22), steht am Ende der Beschriftung
+  const label = item ? [t('top10.cardLabel', { rank, title: titleOf(item) }), detail, cornerText(item, { ring: true })].filter(Boolean).join(', ') : '';
   const el = h(placeholder ? 'div' : 'a', placeholder ? { class: 'card t10-card ph', 'aria-hidden': 'true' } : { class: 'card t10-card', href: itemHref(item), draggable: 'false', title: titleOf(item), 'aria-label': label });
   el.style.setProperty('--i', Math.min(index, 10));
   el.style.setProperty('width', `${m.cardWidth(rank)}px`);

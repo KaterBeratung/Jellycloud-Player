@@ -35,6 +35,8 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.playback.PlayerActivity
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.ShellModel
 import dev.jellycloud.player.ui.shell.TvBarConcealed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -413,6 +415,9 @@ class TvTest {
         // Nach unten in die Titel der Person
         key(Key.DirectionDown)
         assertTrue("Nach unten aus der Biografie: '${focusedLabel()}'", screen.onAllNodes(isFocused() and hasTestTag("tvBiography")).fetchSemanticsNodes().isEmpty())
+        // Bis 1.2.128 lag er danach auf der Karte der Reihe darunter, die ihn vor der Besetzung hatte
+        goBack()
+        awaitFocus("Zurueck", "Mara Ellison")
     }
 
     /**
@@ -588,6 +593,48 @@ class TvTest {
         settle(800)
         assertTrue("Karte zu", screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isEmpty())
         assertTrue("Wieder auf der Anfrage: '${focusedLabel()}'", focusedLabel().contains("Weitere Staffeln anfragen"))
+    }
+
+    /**
+     * Reicht das Kontingent nicht fuer alle offenen Staffeln, ist nur die erste vorgewaehlt. Mit mehr sagt ein Satz an Stelle des Hinweises, warum "Anfragen"
+     * nichts tut; der Knopf behaelt den Fokus, die Karte ihre Hoehe. Bild tv-staffelwahl-kontingent.
+     */
+    @Test fun staffelwahlMitKontingent() {
+        debug("/__debug/reset?seerr=1")
+        try {
+            debug("/__debug/quota?type=tv&limit=1&used=0&days=7")
+            signIn()
+            connectSeerr()
+            val navigator = androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value)
+            screen.runOnUiThread { navigator.push(Page.SeerrTitle("tv", 2001)) }
+            awaitFocus("Auf der Seite", "Weitere Staffeln anfragen")
+            waitText("Noch 1 von 1 Staffeln in 7 Tagen.")
+            key(Key.DirectionCenter)
+            screen.waitUntil(10_000) { panelFocus().startsWith("Staffel 2") }
+            settle(900)
+            val on = { n: Int -> screen.onNode(hasText("Staffel $n") and hasClickAction() and hasAnyAncestor(hasTestTag("tvDialog"))).fetchSemanticsNode()
+                .config[SemanticsProperties.ToggleableState] == androidx.compose.ui.state.ToggleableState.On }
+            assertEquals("Nur so viele, wie noch gehen", listOf(true, false), listOf(on(2), on(3)))
+            val card = bounds("tvDialog")
+            val short = "Dein Kontingent reicht nur noch für eine Staffel."
+            assertTrue(!texts("tvDialog").contains(short))
+
+            dialogKey(Key.DirectionDown)
+            dialogKey(Key.DirectionCenter)
+            assertTrue("Der Grund: '${texts("tvDialog")}'", texts("tvDialog").let { it.contains(short) && !it.contains("nicht noch einmal angefragt") })
+            assertEquals("Die Karte behaelt ihre Hoehe", card, bounds("tvDialog"))
+            val confirm = hasText("Anfragen") and hasClickAction() and hasAnyAncestor(hasTestTag("tvDialog"))
+            screen.onNode(confirm).performSemanticsAction(SemanticsActions.RequestFocus)
+            settle(300)
+            dialogKey(Key.DirectionCenter)
+            settle(600)
+            assertEquals("Anfragen ohne Wirkung behaelt den Fokus", "Anfragen", panelFocus())
+            assertTrue("fuer TalkBack gesperrt", SemanticsProperties.Disabled in screen.onNode(confirm).fetchSemanticsNode().config)
+            captureScreenRoboImage("build/outputs/roborazzi/tv-staffelwahl-kontingent.png")
+            assertTrue("nichts gesendet", "seerr:request-body" !in log())
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
     }
 
     /**
@@ -1130,6 +1177,119 @@ class TvTest {
         }
     }
 
+    private fun expireSeerr() { debug("/__debug/mode?set=expired"); checkSeerr(model(), quiet = true) }
+    private fun shown(text: String) = screen.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().size
+    private val expiredLine = "Seerr-Anmeldung abgelaufen. Melde dich in den Einstellungen neu bei Seerr an."
+
+    /**
+     * Die Anmeldung bei Seerr laeuft ab, waehrend der Fokus auf der Anfrage liegt: an ihrer Stelle steht "Erneut anmelden" und behaelt ihn, auch bei der
+     * Rueckkehr aus den Einstellungen; neu angemeldet steht wieder die Anfrage da. Bis 1.2.128 verschwand der Knopf ohne ein Wort. Bild
+     * tv-seerr-titel-abgelaufen.
+     */
+    @Test fun abgelaufeneAnmeldungAufDerTitelseite() {
+        debug("/__debug/reset?seerr=1")
+        try {
+            signIn()
+            connectSeerr()
+            val navigator = androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value)
+            screen.runOnUiThread { navigator.push(Page.SeerrTitle("tv", 2001)) }
+            awaitFocus("Auf der Seite", "Weitere Staffeln anfragen")
+            expireSeerr()
+            awaitFocus("Abgelaufen", "Erneut anmelden")
+            settle(600)
+            assertEquals("ein Satz", 1, shown(expiredLine))
+            assertEquals(0, shown("Erneut versuchen"))
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-seerr-titel-abgelaufen.png")
+            key(Key.DirectionCenter)
+            waitText("Mit Passwort anmelden")
+            settle(600)
+            goBack()
+            awaitFocus("Zurueck aus den Einstellungen", "Erneut anmelden")
+            onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+            awaitFocus("Neu angemeldet", "Weitere Staffeln anfragen")
+            assertEquals(0, shown("Seerr-Anmeldung abgelaufen"))
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /** Ebenso auf einer Meldung und in ihrer Liste: der Fokus liegt danach im Inhalt, nicht auf dem Reiter der Leiste. */
+    @Test fun abgelaufeneAnmeldungInDenMeldungen() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=1049648") // anfragen, verwalten, 4K und Probleme verwalten
+        try {
+            openIssues(listOf("Einzige Meldung"))
+            screen.onNode(hasText("Einzige Meldung") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+            settle(400)
+            openIssue()
+            screen.onNode(resolve).performSemanticsAction(SemanticsActions.RequestFocus)
+            settle(400)
+            expireSeerr()
+            awaitFocus("Auf der Meldung", "Erneut anmelden")
+            assertEquals("ein Satz", 1, shown(expiredLine))
+            assertEquals("die Meldung bleibt zu lesen", 1, shown("Einzige Meldung"))
+            onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+            waitPumped { screen.onAllNodes(resolve).fetchSemanticsNodes().isNotEmpty() }
+            settle(600)
+            assertTrue("Fokus im Inhalt: '${focusedLabel()}'", focusedLabel().isNotEmpty() && !focusInBar())
+            goBack()
+            awaitFocus("In der Liste", "Einzige Meldung")
+            expireSeerr()
+            waitPumped { screen.onAllNodes(hasText("Erneut anmelden") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+            settle(600)
+            assertTrue("Fokus im Inhalt: '${focusedLabel()}'", focusedLabel().isNotEmpty() && !focusInBar())
+            assertEquals(0, shown("Erneut versuchen"))
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
+    /**
+     * "Problem melden", und die Anmeldung bei Seerr ist abgelaufen: aus "Melden" wird "Erneut anmelden", der Fokus bleibt auf dem Knopf. Zurueck aus den
+     * Einstellungen steht die Karte mit der gewaehlten Art noch da. Bild tv-problem-abgelaufen.
+     */
+    @Test fun abgelaufeneAnmeldungBeimMelden() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/permissions?set=${1072 + 4194304}") // Recht "Probleme melden" dazu
+        try {
+            signIn()
+            connectSeerr()
+            val film = runBlocking { model().client.value!!.itemByTmdb(4242, true)!! }
+            val navigator = androidx.lifecycle.ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value)
+            screen.runOnUiThread { navigator.push(Page.Detail(film.id, film.name)) }
+            val report = hasContentDescription("Problem melden") and hasClickAction()
+            waitPumped { screen.onAllNodes(report).fetchSemanticsNodes().isNotEmpty() }
+            settle(800)
+            fun open() = screen.onAllNodes(hasTestTag("tvDialog")).fetchSemanticsNodes().isNotEmpty()
+            screen.onNode(report).performSemanticsAction(SemanticsActions.OnClick)
+            screen.waitUntil(10_000) { open() }
+            settle(900)
+            dialogKey(Key.DirectionDown)
+            dialogKey(Key.DirectionCenter)
+            settle(500)
+            assertEquals("Melden", panelFocus())
+            debug("/__debug/mode?set=expired")
+            dialogKey(Key.DirectionCenter)
+            runCatching { waitPumped(10_000) { panelFocus() == "Erneut anmelden" } }
+                .onFailure { throw AssertionError("Fokus '${panelFocus()}', Karte '${texts("tvDialog")}'", it) }
+            assertTrue("Der Satz: '${texts("tvDialog")}'", texts("tvDialog").contains(expiredLine))
+            settle(400)
+            captureScreenRoboImage("build/outputs/roborazzi/tv-problem-abgelaufen.png")
+            dialogKey(Key.DirectionCenter)
+            waitText("Mit Passwort anmelden")
+            assertTrue("die Karte liegt nicht ueber den Einstellungen", !open())
+            onMain { model().seerr.connect(mock.trimEnd('/'), "demo", "demo") }
+            settle(600)
+            goBack()
+            screen.waitUntil(10_000) { open() }
+            settle(900)
+            assertTrue("Neu angemeldet: '${texts("tvDialog")}'", texts("tvDialog").let { it.contains("Melden") && !it.contains("abgelaufen") })
+            assertTrue("Ton bleibt gewaehlt", screen.onNode(hasText("Ton") and hasAnyAncestor(hasTestTag("tvDialog"))).fetchSemanticsNode().config[SemanticsProperties.Selected])
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
+    }
+
     /** War die geloeste die letzte offene, geht die Liste mit ihr: der Fokus liegt auf der Wahl darueber (bis 1.2.127 auf dem Reiter der Leiste). */
     @Test fun letzteMeldungGeloest() {
         debug("/__debug/reset?seerr=1")
@@ -1321,6 +1481,60 @@ class TvTest {
         waitText(" Titel")
         settle(600)
         assertTrue("Fokus wieder auf dem Umschalter: '${focusedLabel()}'", focusedLabel().contains(switcher) && focusIn("tvPageHeader"))
+    }
+
+    /**
+     * "Erneut versuchen" unter den Titeln von "Entdecken", und die Anmeldung bei Seerr ist inzwischen abgelaufen: an seiner Stelle steht "Erneut anmelden"
+     * und hat den Fokus. Ebenso, wenn der Hinweis die ganze Seite fuellt (kein Titel der gewaehlten Liste). Bild tv-entdecken-abgelaufen.
+     */
+    @Test fun neuAnmeldenHatDenFokus() {
+        debug("/__debug/reset?seerr=1")
+        debug("/__debug/discover?extra=200")
+        signIn()
+        connectSeerr()
+        try {
+            key(Key.DirectionRight)
+            waitText(" Titel")
+            settle(800)
+            toHeaderButton("Bibliothek wechseln")
+            openHeaderMenu()
+            pickInMenu("Entdecken")
+            waitPumped { "\"path\":\"/discover/movies\",\"page\":2" in debug("/__debug/discover") }
+            settle(800)
+            fun signInInstead(what: String) {
+                debug("/__debug/mode?set=expired")
+                key(Key.DirectionCenter)
+                runCatching { waitPumped(10_000) { focusedLabel().contains("Erneut anmelden") } }
+                    .onFailure { throw AssertionError("$what: Fokus auf '${focusedLabel()}' statt auf 'Erneut anmelden'", it) }
+                assertEquals("$what: nur ein Hinweis", 0, screen.onAllNodes(hasText("Erneut versuchen")).fetchSemanticsNodes().size)
+            }
+            debug("/__debug/discover?error=1")
+            repeat(20) { if (!focusedLabel().contains("Erneut versuchen")) key(Key.DirectionDown) }
+            assertTrue("am Ende der Titel: '${focusedLabel()}'", focusedLabel().contains("Erneut versuchen"))
+            debug("/__debug/discover?error=0")
+            key(Key.DirectionCenter)
+            waitPumped { Regex("\"path\":\"/discover/movies\",\"page\":3").findAll(debug("/__debug/discover")).count() > 1 }
+            settle(800)
+            assertTrue("nach dem gelungenen Versuch auf einer Karte: '${focusedLabel()}'", focusIn("discoverGrid"))
+            debug("/__debug/discover?error=1")
+            repeat(30) { if (!focusedLabel().contains("Erneut versuchen")) key(Key.DirectionDown) }
+            signInInstead("unter den Titeln")
+            settle(800)
+            screen.onRoot().captureRoboImage("build/outputs/roborazzi/tv-entdecken-abgelaufen.png")
+
+            connectSeerr()
+            repeat(20) { if (!focusIn("tvPageHeader")) key(Key.DirectionUp) }
+            toHeaderButton("Liste und Filter")
+            openHeaderMenu()
+            pickInMenu("Demnächst")
+            waitText("Erneut versuchen")
+            settle(800)
+            key(Key.DirectionDown)
+            assertTrue("auf der ganzen Seite: '${focusedLabel()}'", focusedLabel().contains("Erneut versuchen"))
+            signInInstead("auf der ganzen Seite")
+        } finally {
+            debug("/__debug/reset?seerr=1")
+        }
     }
 
     /** Seerr verbinden wie ein Nutzer mit dem Testkonto; die Frage nach den Mitteilungen des Systems beantwortet "Nicht jetzt". */
@@ -1724,6 +1938,37 @@ class TvTest {
             player.get().closeFromHost()
             waitPumped { !PlaybackHost.isActive }
             player.pause().stop().destroy()
+        } finally {
+            debug("/__debug/session?clear=1")
+            debug("/__debug/reset?all=1")
+        }
+    }
+
+    /** Nach einem Profilwechsel gehoeren "Hier fortsetzen" und Pause/Abspielen zum neuen Profil: beide tun, was sie sagen. */
+    @Test fun hierFortsetzenNachProfilwechsel() {
+        debug("/__debug/reset")
+        debug("/__debug/session?clear=1")
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&at=600")
+        try {
+            signIn()
+            val offer = hasContentDescription("Auf diesem Gerät fortsetzen", substring = true) and hasClickAction()
+            waitPumped { screen.onAllNodes(offer).fetchSemanticsNodes().isNotEmpty() }
+            // Ein zweites Profil: derselbe Testserver unter seinem anderen Namen
+            val first = model().account.value!!
+            val other = first.copy(url = first.url.replace("127.0.0.1", "localhost"))
+            onMain {
+                model().accounts.add(other)
+                model().accounts.activate(first.id)
+            }
+            screen.runOnUiThread { model().switchAccount(other) }
+            waitPumped { model().account.value?.id == other.id }
+            settle(900)
+            val pause = hasContentDescription("Auf „Wohnzimmer Apple TV“ pausieren") and hasClickAction()
+            waitPumped { screen.onAllNodes(pause).fetchSemanticsNodes().isNotEmpty() }
+            screen.onNode(pause).performClick()
+            waitPumped { log().contains("\"Command\":\"Pause\"") }
+            screen.onNode(offer).performClick()
+            waitPumped { log().contains("\"RemoteStop\"") }
         } finally {
             debug("/__debug/session?clear=1")
             debug("/__debug/reset?all=1")

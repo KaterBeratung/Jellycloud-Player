@@ -103,6 +103,11 @@ module.exports = async (ctx) => {
   await press('Tempo');
   check('Das Menue "Tempo" ist offen', await waitFor(menu, 2000));
   await ctx.capture(path.join(out, 'PC-01-menue.png'), player.overlay);
+  // Der Haken ist nur gezeichnet: jede Zeile eines Menues sagt Bildschirmlesern, ob sie gewaehlt ist
+  const marks = (attr) => ev(`[...document.querySelectorAll('.pop .opt')].map((b) => ({ t: b.querySelector('.lb').textContent, sel: b.classList.contains('sel'), said: b.getAttribute('${attr}') }))`);
+  const agree = (list) => list.filter((x) => x.sel).length === 1 && list.every((x) => x.said === String(x.sel));
+  const speeds = await marks('aria-pressed');
+  check('"Tempo": genau die gewaehlte Zeile (1×) ist auch fuer Bildschirmleser gewaehlt', agree(speeds) && speeds.find((x) => x.sel).t === '1×', JSON.stringify(speeds));
   await move(420, 260);
   await click(420, 260);
   await ctx.wait(500);
@@ -180,6 +185,13 @@ module.exports = async (ctx) => {
   check('"A" oeffnet "Ton und Untertitel" mit dem Fokus darin, Pfeil runter geht zur naechsten Zeile statt leiser zu stellen', first >= 0 && second === first + 1 && volume() === loud, `${first} -> ${second}`);
   await key('Escape');
   check('Escape schliesst das Menue, der Player bleibt', (await waitFor(async () => !(await menu()), 1500)) && !!player.mpv && player.state.phase === 'playing');
+  await show();
+  await press('Kapitel');
+  await waitFor(menu, 2000);
+  const chapters = await marks('aria-current');
+  check('"Kapitel": das laufende ist auch fuer Bildschirmleser das aktuelle, kein Schalter', agree(chapters) && (await marks('aria-pressed')).every((x) => x.said === null), JSON.stringify(chapters));
+  await key('Escape');
+  await waitFor(async () => !(await menu()), 1500);
 
   // ---------- 3) Der Server lehnt einen Wechsel ab: der Film laeuft weiter ----------
   const host = new URL(BASE).host;
@@ -227,6 +239,28 @@ module.exports = async (ctx) => {
   check('Die Fensterknoepfe gehen auch: "Maximieren"', await waitFor(large, 3000));
   await maximize();
   await waitFor(() => !large(), 3000);
+  await close();
+
+  // Waehrend die naechste Folge kommt, zeigen die Menues noch die alte: was man dort waehlt, gilt fuer die, die kommt (bis 1.2.128 nur die Qualitaet)
+  await start({ itemId: episode.Id });
+  await waitFor(() => player.state.next, 5000);
+  const flash = () => ev(`(() => { const f = document.querySelector('.flash'); return f.classList.contains('show') ? f.textContent : ''; })()`);
+  /** Oeffnet das Menue dieses Knopfs und waehlt die Zeile; liefert die Einblendung danach. */
+  const choose = async (title, row) => {
+    await ev(`[...document.querySelectorAll('.bar button')].find((b) => b.title.startsWith(${JSON.stringify(title)})).click()`);
+    const found = await ev(`(() => { const r = [...document.querySelectorAll('.pop .opt')].find((b) => b.querySelector('.lb')?.textContent.startsWith(${JSON.stringify(row)})); r?.click(); return !!r; })()`);
+    await ctx.wait(150);
+    return found ? flash() : 'keine Zeile';
+  };
+  state.delays.playbackInfo = 2500;
+  await key('N');
+  await waitFor(() => player.busy, 2000);
+  const accepted = [await choose('Ton', 'Aus'), await choose('Qualität', '720p')];
+  check('Beim Wechsel der Folge bestaetigt der Player "Untertitel: Aus" und die Qualitaet', JSON.stringify(accepted) === JSON.stringify(['Untertitel: Aus', 'Qualität: 720p']), JSON.stringify(accepted));
+  state.delays.playbackInfo = 0;
+  check('...und die Folge kommt so', (await waitFor(() => player.cur?.item.Id !== episode.Id && player.state.phase === 'playing', 8000)) && player.state.quality.mbps > 0 && player.cur.res.isHls && player.cur.subIdx === -1, `${player.state.quality?.mbps} Mbit/s`);
+  await ctx.wait(1500); // die Einblendung ist vorbei
+  check('Laeuft sie, gilt die Wahl in ihr', (await choose('Ton', 'Aus')) === 'Untertitel: Aus');
   await close();
 
   // ---------- 5) Vollbild beim Start: einmal, nicht bei jeder Folge ----------

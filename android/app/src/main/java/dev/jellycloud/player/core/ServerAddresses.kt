@@ -1,5 +1,7 @@
 package dev.jellycloud.player.core
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * Zwei Adressen eines Dienstes (Jellyfin-Server eines Profils, Seerr eines Profils), etwa zu Hause und unterwegs (Tailscale, VPN). Vorlage:
  * ServerAddresses.swift der Apple-App (Build 113, 113.8 und 113.9), wie src/shared/server-addresses.js der Windows-App. Hier stehen nur die Regeln;
@@ -8,6 +10,8 @@ package dev.jellycloud.player.core
  * - Die erste Adresse (die interne) hat Vorrang: antwortet sie, gilt sie.
  * - Antwortet die benutzte Adresse nicht, gilt die andere, wenn dort derselbe Dienst antwortet (Kennung des Servers bzw. dasselbe Seerr-Konto).
  * - Die naechste Verbindung beginnt mit der Adresse, die zuletzt antwortete (kein Warten auf eine Adresse, die hier nicht geht).
+ * - Ein Profil gehoert zu Server (Kennung) und Benutzer, nicht zu einer Adresse: unter einer neuen angemeldet, bekommt es sie als zweite (`profile`).
+ * - Leitet eine gemerkte Adresse um (http auf https, umgezogen), tritt die neue an ihre Stelle (`replaced`), nie eine mit http an die mit https.
  */
 object ServerAddresses {
     /** Frist der Verbindungspruefung mit zweiter Adresse (statt 25/30 s): antwortet die benutzte nicht, kommt gleich die andere an die Reihe. */
@@ -36,6 +40,45 @@ object ServerAddresses {
     }
 
     private fun key(url: String): String = url.trim().lowercase().trimEnd('/')
+
+    // ---------- Profile wiedererkennen, Umleitungen ----------
+
+    /** Ist das eine der beiden Adressen? */
+    fun belongs(url: String, primary: String, alternate: String?): Boolean = same(url, primary) || alternate != null && same(url, alternate)
+
+    /** Derselbe Rechner, gleich mit welchem Schema und Port. */
+    fun sameHost(a: String, b: String): Boolean = a.toHttpUrlOrNull()?.host.let { it != null && it == b.toHttpUrlOrNull()?.host }
+
+    /**
+     * Das gemerkte Profil einer Anmeldung: eines dieses Benutzers an DIESER Adresse (erste oder zweite), sonst eines am selben Server (seine Kennung). Kommen
+     * mehrere in Frage (doppelt gemerkt), zuerst `preferred`.
+     */
+    fun profile(saved: List<StoredAccount>, url: String, serverId: String?, userId: String, preferred: String? = null): StoredAccount? {
+        val mine = saved.filter { sameId(it.userId, userId) }.sortedByDescending { it.id == preferred }
+        return mine.firstOrNull { belongs(url, it.url, it.alternateUrl) } ?: mine.firstOrNull { sameId(it.serverId, serverId) }
+    }
+
+    /**
+     * Unter welcher Adresse eine Abfrage ohne Anmeldung beantwortet wurde, die Umleitungen folgt. `hops`: die gefragte Adresse samt `path` und jede, zu der es
+     * weiterging. null, wenn es woandershin ging (Anmeldeseite eines Netzes) oder unterwegs von https auf http: dorthin geht nie eine Anmeldung.
+     */
+    fun answered(hops: List<String>, path: String): String? {
+        if (downgraded(hops)) return null
+        val end = hops.last().substringBefore('?').substringBefore('#').trimEnd('/')
+        return if (end.endsWith(path, ignoreCase = true)) end.dropLast(path.length).trimEnd('/') else null
+    }
+
+    /** Fuehrt der Weg irgendwo von https auf http? */
+    fun downgraded(hops: List<String>): Boolean = hops.zipWithNext().any { (from, to) -> secure(from) && !secure(to) }
+
+    private fun secure(url: String) = url.startsWith("https:", ignoreCase = true)
+
+    /** Die beiden Adressen, nachdem `asked` zu `found` umleitet: `found` tritt an ihre Stelle; fallen dadurch beide zusammen, bleibt eine. */
+    fun replaced(primary: String, alternate: String?, asked: String, found: String): Pair<String, String?> {
+        fun next(url: String) = if (same(url, asked) && !same(url, found)) found else url
+        val first = next(primary)
+        return first to alternate?.let(::next)?.takeUnless { same(it, first) }
+    }
 
     // ---------- Apple Build 115.9: welche Adresse gerade gilt ----------
 
@@ -83,16 +126,13 @@ object ServerAddresses {
     enum class Step { WAIT, SHOW, DROP }
 
     /**
-     * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung; steht
-     * "Auf diesem Gerät fortsetzen" oder spielt der Player, entfaellt er (er wartet nicht darauf, dass beides geht); waehrend der Startanimation und
-     * solange ein anderer Hinweis steht, wartet er.
+     * Was mit dem bereitgestellten Hinweis "Verbunden über …" geschieht (Apple BottomCapsule.addressNotice): er gilt dem Moment der Verbindung; spielt der
+     * Player, entfaellt er. Waehrend der Startanimation, solange ein anderer Hinweis steht und an der aufgeklappten Karte "Auf diesem Gerät fortsetzen"
+     * (`cardOpen`) wartet er; der zugeklappten Kapsel geht er vor (bis 1.2.128 entfiel er, solange sie stand).
      */
-    fun noticeStep(splash: Boolean, otherNotice: Boolean, handoff: Boolean, playing: Boolean): Step = when {
-        handoff || playing -> Step.DROP
-        splash || otherNotice -> Step.WAIT
+    fun noticeStep(splash: Boolean, otherNotice: Boolean, cardOpen: Boolean, playing: Boolean): Step = when {
+        playing -> Step.DROP
+        splash || otherNotice || cardOpen -> Step.WAIT
         else -> Step.SHOW
     }
-
-    /** Ein schon sichtbarer Hinweis weicht, sobald "Auf diesem Gerät fortsetzen" erscheint oder der Player aufgeht (Apple keepsAddressNotice). */
-    fun keepsNotice(handoff: Boolean, playing: Boolean): Boolean = !handoff && !playing
 }

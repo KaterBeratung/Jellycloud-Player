@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -421,11 +422,12 @@ internal fun TvPanelItem(
         danger -> error
         else -> theme.text
     }
-    // Auswahl aus festen Werten (RadioButton) bzw. Ein/Aus einer von mehreren (Checkbox): TalkBack sagt "ausgewaehlt" bzw. "angekreuzt"
+    // Auswahl aus festen Werten (RadioButton) bzw. Ein/Aus einer von mehreren (Checkbox): TalkBack sagt "ausgewaehlt" bzw. "angekreuzt"; in einem Menue
+    // traegt nur die gewaehlte Zeile ihren Stand (wie `AppMenuItem` auf dem Handy)
     val action = when (role) {
         Role.RadioButton -> Modifier.selectable(checked, interaction, null, enabled, role, onClick)
         Role.Checkbox -> Modifier.toggleable(checked, interaction, null, enabled, role) { onClick() }
-        else -> Modifier.clickable(interaction, null, enabled = enabled, role = role, onClick = onClick)
+        else -> Modifier.clickable(interaction, null, enabled = enabled, role = role, onClick = onClick).then(if (checked) Modifier.semantics { selected = true } else Modifier)
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp)

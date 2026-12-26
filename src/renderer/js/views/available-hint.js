@@ -46,14 +46,21 @@ function stackLayout(heights, button, open) {
   return { cards, buttonY, height: Math.max(0, height) };
 }
 
-/** Eintraege der Mediathek zu den Titeln (je Profil und Titel einmal gesucht; null: nicht gefunden). */
+/**
+ * Eintraege der Mediathek zu den Titeln, je Profil und Titel einmal gesucht. Ohne Treffer (null) sucht der naechste Aufbau der Karte noch einmal: auch ein
+ * Aussetzer des Servers sieht so aus, und bis 1.2.128 blieb es danach bis zum Neustart beim Plakat von Seerr.
+ */
 const found = new Map();
 function libraryItem(note) {
   const k = `${state.activeServerId}|${keyOf(note)}`;
   if (!found.has(k)) {
     if (found.size > 60) found.clear();
     const movie = note.mediaType === 'movie';
-    found.set(k, findInLibrary(Match.quick({ tmdbId: note.tmdbId }), { movie, tmdbId: note.tmdbId }).then((r) => r?.found ?? null, () => null));
+    const search = findInLibrary(Match.quick({ tmdbId: note.tmdbId }), { movie, tmdbId: note.tmdbId }).then((r) => r?.found ?? null, () => null);
+    found.set(k, search);
+    search.then((item) => {
+      if (!item && found.get(k) === search) found.delete(k);
+    });
   }
   return found.get(k);
 }

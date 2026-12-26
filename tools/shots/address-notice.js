@@ -1,6 +1,6 @@
 // Adresse in Gebrauch (Plan-Apple-B115 N3, Apple Build 115.9), Mock-Server auf Port 8956 (127.0.0.1 = intern, localhost = extern):
 //  - Hinweis "Verbunden über <Adresse> (intern|extern)" unten in der Kapsel (Form und Platz von "Auf diesem Gerät fortsetzen"): nach dem Start und nach
-//    eigenem Wechsel der Adresse, 4 s oder Klick; wartet auf die Startanimation und einen Toast; entfaellt neben "Auf diesem Gerät fortsetzen" und im
+//    eigenem Wechsel der Adresse, 4 s oder Klick; wartet auf die Startanimation und einen Toast; steht ueber "Auf diesem Gerät fortsetzen"; entfaellt im
 //    Player; nicht beim Neuaufbau desselben Profils (Sprache); ohne zweite Adresse keiner
 //  - lange Adresse: bricht nach Punkten um, nie mitten im Port, ohne Trennstrich; der Bildschirmleser bekommt den Text ohne Umbruchzeichen
 //  - Profilmenue und Einstellungen nennen beim aktiven Profil die benutzte Adresse; eine lange kuerzt einzeilig in der Mitte (Ende bleibt ganz)
@@ -133,7 +133,7 @@ module.exports = async (ctx) => {
   netChanged();
   const failover = await waitFor(`${CAP} && document.querySelector('.notice-cap-btn').getAttribute('aria-label').includes('(extern)')`, 15000, 40);
   check('Interne Adresse faellt aus: die App wechselt und nennt "Verbunden über localhost:8956 (extern)"', failover && (await capText()) === `Verbunden über localhost:${PORT} (extern)`, await capText());
-  check('...mit dem Globus statt des Hauses', await ctx.run(`document.querySelector('.notice-cap-icon svg circle') !== null`));
+  check('...mit dem Globus statt des Hauses', (await ctx.run(`document.querySelector('.notice-cap-icon svg path').getAttribute('d')`)) === require('../../src/renderer/js/phosphor.json').globe);
   await ctx.wait(350);
   await ctx.capture(path.join(out, 'AN-02-wechsel-extern.png'));
   // Profilmenue: die benutzte Adresse
@@ -166,19 +166,30 @@ module.exports = async (ctx) => {
   await ctx.run(`document.querySelector('.notice-cap-btn')?.click()`);
   await capGone();
 
-  // ---------- Vorrang: "Auf diesem Gerät fortsetzen", Player, Toast ----------
-  const announce = (used) => ctx.run(`import('./js/notice-capsule.js').then((m) => m.announceAddress({ used: ${JSON.stringify(used)}, primary: ${JSON.stringify(BASE)}, alternate: ${JSON.stringify(ALT)} }))`);
-  await ctx.run(`document.documentElement.setAttribute('data-handoff', '')`);
-  await announce(BASE);
-  check('Steht "Auf diesem Gerät fortsetzen": der Hinweis entfaellt', !(await waitFor(CAP, 1200)));
-  await ctx.run(`document.documentElement.removeAttribute('data-handoff')`);
-  check('...und kommt auch danach nicht (er galt dem Moment der Verbindung)', !(await waitFor(CAP, 1200)));
-  await announce(BASE);
-  await waitFor(CAP, 2000, 20);
-  await ctx.run(`document.documentElement.setAttribute('data-handoff', '')`);
-  check('Ein sichtbarer Hinweis weicht, sobald "Auf diesem Gerät fortsetzen" erscheint', await waitFor(`!document.querySelector('.notice-cap.in')`, 1500, 20));
-  await ctx.run(`document.documentElement.removeAttribute('data-handoff')`);
+  // ---------- Ein anderes Geraet spielt: der Hinweis steht ueber "Auf diesem Gerät fortsetzen" (bis 1.2.128 entfiel er) ----------
+  await post('/__debug/session?device=Wohnzimmer&at=120');
+  await ctx.run(`location.hash = '#/movies'`);
+  const offered = await waitFor(`!!document.querySelector('.handoff.in')`, 9000);
+  await primaryDown(true);
+  netChanged();
+  const above = `(() => { const n = ${CAP}?.getBoundingClientRect(); const c = document.querySelector('.handoff.in')?.getBoundingClientRect(); return n && c ? Math.round(c.top - n.bottom) : null; })()`;
+  const changed = offered && (await waitFor(`${CAP} && document.querySelector('.notice-cap-btn').getAttribute('aria-label').includes('(extern)')`, 15000, 40));
+  await ctx.wait(450);
+  const over = await ctx.run(above);
+  check('Die Adresse faellt aus, waehrend "Auf diesem Gerät fortsetzen" steht: der Hinweis "(extern)" erscheint darueber', changed && over >= 8, JSON.stringify({ offered, changed, over }));
+  await ctx.capture(path.join(out, 'AN-06-ueber-der-kapsel.png'));
+  check('...und geht, die Kapsel bleibt', (await capGone()) && (await ctx.run(`!!document.querySelector('.handoff.in')`)));
+  await primaryDown(false);
+  netChanged();
+  check('...ebenso auf dem Weg zurueck', (await waitFor(`${CAP} && document.querySelector('.notice-cap-btn').getAttribute('aria-label').includes('(intern)')`, 12000, 40)) && (await ctx.run(above)) >= 8);
+  await post('/__debug/session?clear=1');
+  check('Hoert das andere Geraet auf, geht nur die Kapsel', (await waitFor(`!document.querySelector('.handoff.in')`, 9000)));
   await capGone();
+  await ctx.run(`location.hash = '#/settings/account'`);
+  await waitFor(`!!document.querySelector('.settings-panel a.link-row.on')`, 5000);
+
+  // ---------- Vorrang: Player, Toast ----------
+  const announce = (used) => ctx.run(`import('./js/notice-capsule.js').then((m) => m.announceAddress({ used: ${JSON.stringify(used)}, primary: ${JSON.stringify(BASE)}, alternate: ${JSON.stringify(ALT)} }))`);
   await ctx.run(`document.documentElement.classList.add('playing')`);
   await announce(ALT);
   check('Im Player: der Hinweis entfaellt', !(await waitFor(CAP, 1200)));
@@ -237,7 +248,7 @@ module.exports = async (ctx) => {
   const lines = log.trim().split('\n');
   check('Protokoll: die Pruefung bei der Anmeldung ("Jellyfin unter http://127.0.0.1:8956")', lines.some((l) => l.endsWith(`Adressprüfung: Jellyfin unter ${BASE}`)), lines.slice(0, 3).join(' | '));
   check('Protokoll: jeder gescheiterte Versuch mit Adresse, Grund und Code', lines.some((l) => l.endsWith(`Adressprüfung: https://127.0.0.1:${PORT + 300} – Verbindung abgelehnt (Code ERR_CONNECTION_REFUSED)`)) && lines.some((l) => l.endsWith(`Adressprüfung: http://127.0.0.1:${PORT + 300} – Verbindung abgelehnt (Code ERR_CONNECTION_REFUSED)`)), lines.filter((l) => l.includes(String(PORT + 300))).join(' | '));
-  check('Protokoll: die Wechsel der Adresse mit Grund', lines.some((l) => l.endsWith(`Jellyfin: Adresse gewechselt auf ${ALT} (die bisherige antwortet nicht)`)) && lines.some((l) => l.endsWith(`Jellyfin: Adresse gewechselt auf ${BASE} (Adresse des Profils wieder erreichbar)`)), lines.filter((l) => l.includes('gewechselt')).join(' | '));
+  check('Protokoll: die Wechsel der Adresse mit Grund', lines.some((l) => l.endsWith(`Jellyfin: Adresse gewechselt auf ${ALT} (unter der bisherigen antwortet der Server nicht)`)) && lines.some((l) => l.endsWith(`Jellyfin: Adresse gewechselt auf ${BASE} (Adresse des Profils wieder erreichbar)`)), lines.filter((l) => l.includes('gewechselt')).join(' | '));
   check('Protokoll: nie Benutzer, Kennwort oder Schluessel aus der Adresse; jede Zeile mit Zeitstempel', !/geheim|ich:|api_key|abc/.test(log) && lines.every((l) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /.test(l)), lines.filter((l) => /geheim|api_key/.test(l)).join(' | '));
   console.log(log);
 

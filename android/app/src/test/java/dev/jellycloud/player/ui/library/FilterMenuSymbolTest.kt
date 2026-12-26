@@ -15,6 +15,7 @@ class FilterMenuSymbolTest {
 
     @Test fun sortierenFilterUndEntdeckenOhneDoppelte() {
         assertDistinct("Sortieren", Libraries.SORTS.map { FilterMenuSymbol.sort(it.key).name })
+        assertEquals("Umriss wie die anderen und wie in Windows", JcIcons.StarLine, FilterMenuSymbol.sort("CommunityRating"))
         assertDistinct("Filter", Libraries.Filter.entries.map { FilterMenuSymbol.filter(it).name } +
             listOf(FilterMenuSymbol.genre, FilterMenuSymbol.letter, FilterMenuSymbol.reset).map { it.name })
         assertDistinct("Liste und Filter", SeerrBrowse.Source.entries.map { FilterMenuSymbol.list(it).name } +

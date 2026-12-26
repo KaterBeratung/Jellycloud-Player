@@ -21,6 +21,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.design.JcType
 import dev.jellycloud.player.design.JellycloudTheme
 import dev.jellycloud.player.design.LocalTheme
+import dev.jellycloud.player.design.RowTitle
 import dev.jellycloud.player.design.Segmented
 import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.ui.shell.HeaderTitle
@@ -75,5 +76,25 @@ class FittingTextTest {
         val full = { text: String -> measurer.measure(text, JcType.largeTitle, softWrap = false, maxLines = 1).size.width }
         assertTrue("\"Entdecken\" passt nicht in voller Groesse, sonst prueft der Test nichts", full("Entdecken") > with(density) { 110.dp.toPx() })
         assertEquals("mit Platz in voller Groesse", full("Filme").toFloat(), layout("Filme").size.width.toFloat(), 1f)
+    }
+
+    /** Ein langer Name einer Kollektion ueber ihrer Reihe: er bricht um und bleibt ganz zu lesen, der Pfeil steht daneben; andere Reihentitel bleiben eine Zeile. */
+    @Test fun langerNameEinerKollektion() {
+        val name = "Die gesammelten Abenteuer der Iron Meridian"
+        compose.setContent {
+            JellycloudTheme(ThemeName.MIDNIGHT, "#f5f5f7", motionReduced = true) {
+                Column(Modifier.background(LocalTheme.current.bg).width(320.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    RowTitle(name, showsChevron = true, maxLines = 2, onClick = {})
+                    RowTitle("$name.")
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/titel-kollektion-langer-name.png")
+        layout(name).let {
+            assertEquals(2, it.lineCount)
+            assertFalse("ganz zu lesen", it.hasVisualOverflow || it.isLineEllipsized(1))
+        }
+        assertEquals(1, layout("$name.").lineCount)
     }
 }

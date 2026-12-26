@@ -27,7 +27,7 @@
    */
   const ITEMS = Object.freeze([
     Object.freeze({ id: 'news-115-zwei-adressen', since: FIRST, symbol: 'globe', key: 'twoAddresses', target: 'profileEditor' }),
-    Object.freeze({ id: 'news-115-buchstaben', since: FIRST, symbol: 'az', key: 'letters', target: 'movies' }),
+    Object.freeze({ id: 'news-115-buchstaben', since: FIRST, symbol: 'textformat', key: 'letters', target: 'movies' }),
     Object.freeze({ id: 'news-115-filter-merken', since: FIRST, symbol: 'filter', key: 'rememberFilters', target: 'librariesSettings' })
   ]);
 
@@ -174,11 +174,11 @@
   /**
    * Was mit der Kapsel "Neu: …" geschieht (Apple BottomCapsule.newsNotice): 'show' oder 'wait'. Sie erscheint einmal je Profil und Update und entfaellt
    * nicht, bevor sie erschienen ist (eine Neuerung gilt nicht nur dem Moment): sie wartet auf das Ende der Startanimation, auf einen anderen Hinweis, auf
-   * "Verbunden über …" (der zuerst kommt), auf "Auf diesem Gerät fortsetzen" und auf den geschlossenen Player. Kommt eines der beiden letzten, waehrend
-   * sie steht, weicht sie (ServerAddresses.keepsNotice); die Neuerungen bleiben ungelesen mit Punkt.
+   * "Verbunden über …" (der zuerst kommt) und auf den geschlossenen Player. Beginnt eine Wiedergabe, waehrend sie steht, weicht sie; die Neuerungen
+   * bleiben ungelesen mit Punkt.
    */
-  const capsuleStep = ({ splash = false, otherNotice = false, addressPending: address = false, handoff = false, playing = false } = {}) =>
-    splash || otherNotice || address || handoff || playing ? 'wait' : 'show';
+  const capsuleStep = ({ splash = false, otherNotice = false, addressPending: address = false, playing = false } = {}) =>
+    splash || otherNotice || address || playing ? 'wait' : 'show';
 
   return { versionCode, FIRST, ITEMS, REMOVED_LIMIT, isNews, due, createStore, pendingAnnouncement, byId, addressPending, capsuleStep };
 });

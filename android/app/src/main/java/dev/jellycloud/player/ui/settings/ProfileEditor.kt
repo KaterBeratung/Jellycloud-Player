@@ -43,14 +43,16 @@ fun ProfileEditor(model: AppModel, accountId: String, onClose: () -> Unit, modif
     val saved by model.savedAccounts.collectAsState()
     val active by model.account.collectAsState()
     val client by model.client.collectAsState()
-    val form = retained("profileForm") { saved.firstOrNull { it.id == accountId }?.let(::ProfileForm) }
+    val form = retained("profileForm") { model.accounts.find(accountId)?.let(::ProfileForm) }
     if (form == null) {
         // Das Profil gibt es nicht mehr (die Seite kam nach einem Beenden der App zurueck): nichts zu bearbeiten
         LaunchedEffect(Unit) { onClose() }
         return
     }
     // Eine neue Adresse gibt dem Profil eine neue Kennung, und nach "Entfernen" gleitet die Seite noch hinaus: bis dahin steht der letzte Stand da
-    val account = saved.firstOrNull { it.id == form.account.id } ?: form.account
+    val account = model.accounts.currentId(form.account.id).let { now -> saved.firstOrNull { it.id == now } } ?: form.account
+    // Leitete seine Adresse um, waehrend die Seite offen ist, steht im Feld die neue
+    LaunchedEffect(account, form.busy) { form.follow(account) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     val isActive = active?.id == account.id
     val changed = form.differs(account)
@@ -122,6 +124,14 @@ private class ProfileForm(account: StoredAccount) {
 
     fun differs(from: StoredAccount) =
         alias.trim() != from.alias.orEmpty() || address.trim() != from.url || alternate.trim() != from.alternateUrl.orEmpty()
+
+    /** Das Profil hat von selbst andere Adressen bekommen (`AppModel.followRedirect`): Felder, die noch den alten Stand zeigen, gehen mit, Eingaben bleiben. */
+    fun follow(now: StoredAccount) {
+        if (busy) return
+        if (address.trim() == account.url) address = now.url
+        if (alternate.trim() == account.alternateUrl.orEmpty()) alternate = now.alternateUrl.orEmpty()
+        account = now
+    }
 
     suspend fun save(model: AppModel, from: StoredAccount) {
         busy = true; error = null; wrong = null; done = false

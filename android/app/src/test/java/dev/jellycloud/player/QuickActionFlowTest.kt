@@ -165,6 +165,22 @@ class QuickActionFlowTest {
         waitFor { manager.dynamicShortcuts.isEmpty() }
     }
 
+    /** Angetippt und das Handy gleich quer genommen: der Titel wird weiter geholt, und der Player geht in dem Fenster auf, das dann da ist. */
+    @Test fun weiterschauenBeimDrehen() {
+        waitFor(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        waitFor { ids().firstOrNull() == QuickActions.Action.RESUME.id }
+        debug("/__debug/delay?lists=hold")
+        tap(QuickActions.Action.RESUME.id)
+        waitFor { QuickActionInbox.pending.value == null }
+        screen.activityRule.scenario.recreate()
+        repeat(5) { pumped { true } }
+        assertFalse("der Titel kommt noch", PlaybackHost.isActive)
+        debug("/__debug/delay?lists=0")
+        waitFor { PlaybackHost.isActive }
+        assertEquals("im neuen Fenster", PlayerActivity::class.java.name, shadowOf(screen.activity).nextStartedActivity?.component?.className)
+    }
+
     /** Die drei Symbole am App-Symbol (adaptiv: der Starter gibt ihnen seine Form, hier die Maske des Systems), als Bild zum Ansehen. */
     @Test fun symbole() {
         val size = 192
@@ -183,6 +199,7 @@ class QuickActionFlowTest {
 
     @After fun aufraeumen() {
         if (mock.isEmpty()) return
+        debug("/__debug/delay?lists=0")
         debug("/__debug/reset?all=1")
     }
 }

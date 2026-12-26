@@ -92,9 +92,6 @@
     return out;
   }
 
-  /** Aktionen, die erst nach einer Rueckfrage laufen, ohne destruktiv zu sein (Als verfuegbar markieren aendert den Stand des Titels fuer alle). */
-  const CONFIRMED = Object.freeze(['available']);
-
   /**
    * Einzelheiten einer Anfrage (wie SeerrRequestDetails der Apple-App, Build 94): wer sie wann gestellt hat und, wenn jemand anderes als der Anfragende
    * entschieden hat, wer sie genehmigt oder abgelehnt hat. Eigene heissen "von dir".
@@ -216,6 +213,9 @@
   /** Kontingent der Art erschoepft (Seerr meldet restricted, oder nichts mehr frei)? Ohne Angabe nie. */
   const quotaExhausted = (q) => !!q && (q.restricted === true || (q.remaining !== null && q.remaining !== undefined && q.remaining <= 0));
 
+  /** So viele Staffeln gibt das Kontingent fuer Serien noch her (Seerr zaehlt dort Staffeln, nicht Anfragen); null ohne Grenze oder Angabe, das sperrt nie. */
+  const seasonsLeft = (q) => (q?.limit && Number.isInteger(q.remaining) ? q.remaining : null);
+
   /**
    * Ist eine Anfrage, deren Antwort ausblieb, doch angekommen? Bei Staffeln an den gewaehlten Staffeln (der Stand einer schon angefragten Serie aendert sich
    * nicht), beim Film am Stand. Erst danach weiss die Seite, ob sie den Fehler zeigen muss; erneut gesendet wird nie.
@@ -264,5 +264,5 @@
     }
   };
 
-  return { issues, PAGE_SIZE, FILL, DESTRUCTIVE, CONFIRMED, createPaging, matches, actionsFor, detailLine, detailLines, seasonEditSelectable, seasonEditCanSave, editBody, canChangeRequester, serversFor, openSeasons, canRequestMore, requestKind, SEASONS_WAIT_MS, offersMore, offersBesideLibrary, holdsRowForSeasons, quotaExhausted, arrived };
+  return { issues, PAGE_SIZE, FILL, DESTRUCTIVE, createPaging, matches, actionsFor, detailLine, detailLines, seasonEditSelectable, seasonEditCanSave, editBody, canChangeRequester, serversFor, openSeasons, canRequestMore, requestKind, SEASONS_WAIT_MS, offersMore, offersBesideLibrary, holdsRowForSeasons, quotaExhausted, seasonsLeft, arrived };
 });

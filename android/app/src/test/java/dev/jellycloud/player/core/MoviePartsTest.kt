@@ -73,6 +73,18 @@ class MoviePartsTest {
         assertEquals("nach Teil 2 geht es in Teil 3 weiter", 2, q.markPlayed("b").resumeIndex)
     }
 
+    /** "Gesehen" gilt dem ganzen Film: er ist es, wenn es alle Teile sind, und beginnt danach (auch zurueckgenommen) beim ersten, ohne gemerkte Stelle. */
+    @Test fun gesehenGiltAllenTeilen() {
+        val p = MovieParts.create(part("a", played = true), listOf(part("b", resume = 600), part("c")))!!
+        assertFalse(p.allPlayed)
+        for (on in listOf(true, false)) {
+            val all = p.markedPlayed(on)
+            assertEquals(on, all.allPlayed)
+            assertEquals(0, all.resumeIndex)
+            assertEquals(listOf(on, on, on), all.parts.map { it.userData?.played })
+            assertTrue(all.parts.all { it.resumeSeconds == null })
+        }
+    }
     @Test fun informationMitTeilen() {
         val p = MovieParts.create(part("a", 94), listOf(part("b", 57)))!!
         val rows = DetailFacts.informationGroups(BaseItem(id = "a", type = "Movie", runTimeTicks = 94L * 60 * Ticks.PER_SECOND, partCount = 2), parts = p)

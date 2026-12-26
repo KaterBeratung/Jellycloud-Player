@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,11 +47,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.app.LocalAppModel
+import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.FreshAnswers
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.core.SearchStatus
+import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.PlainIconButton
 import dev.jellycloud.player.design.SearchField
 import dev.jellycloud.player.design.JcIcons
@@ -62,6 +66,8 @@ import dev.jellycloud.player.design.PageStatus
 import dev.jellycloud.player.design.PosterCard
 import dev.jellycloud.player.design.LocalArtwork
 import dev.jellycloud.player.design.RiseRule
+import dev.jellycloud.player.design.cardFocusList
+import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
@@ -78,19 +84,22 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import androidx.compose.ui.semantics.heading
 import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrResult
+import dev.jellycloud.player.ui.seerr.SeerrExpired
 import dev.jellycloud.player.ui.seerr.SeerrPosterCard
+import dev.jellycloud.player.ui.seerr.retryResult
 
 // Suche (Vorlage: SearchView.swift der Apple-App, search-status.js der Windows-App): das Suchfeld ist die Kopfzeile; gesucht wird, wenn die Eingabe
 // 350 ms ruht; die Treffer der Mediathek stehen als Raster wie die Bibliothek und bleiben stehen, bis die neue Suche antwortet (kein Flackern).
 // Ohne Treffer der Hinweis der ganzen Seite nach `SearchStatus.resolve`. Die Titel, die es noch nicht gibt (Seerr, "Nicht in der Bibliothek"),
-// kommen mit K11 unter die Treffer (`SearchStatus.requestable`).
+// stehen unter den Treffern (`SearchStatus.requestable`).
 
 class SearchStore {
     var text by mutableStateOf("")
     var results by mutableStateOf(emptyList<BaseItem>())
         private set
-    /** Treffer von Seerr (leer ohne Seerr oder wenn Seerr nicht antwortet). */
+    /** Treffer von Seerr (leer ohne Seerr oder wenn es zu diesem Text nie antwortete). */
     var seerrResults by mutableStateOf(emptyList<SeerrResult>())
         private set
     /**
@@ -108,57 +117,87 @@ class SearchStore {
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    /** Woran die Frage an Seerr scheiterte (null: beantwortet oder nicht gefragt). */
+    var seerrError by mutableStateOf<SeerrError?>(null)
+        private set
     /** Der Text der letzten abgeschlossenen Suche: nur fuer ihn gelten "Keine Ergebnisse" und ein Fehler. */
     var answered by mutableStateOf<String?>(null)
         private set
-    /** Wofuer zuletzt gesucht wurde (Profil, Text, Stand nach einer Wiedergabe): keine neue Suche bei jeder Rueckkehr von einer Detailseite. */
-    var doneKey: String? = null
+    /**
+     * Wofuer die Treffer stehen (Profil, Text, Seerr, Stand nach einer Wiedergabe): keine neue Suche bei jeder Rueckkehr von einer Detailseite. null, solange
+     * eine Suche laeuft: bricht sie ab, ist wieder zu suchen.
+     */
+    var doneKey by mutableStateOf<String?>(null)
         private set
+    /** Bis zu welchem Aktualisieren der App (`AppModel.refresh`) die Treffer gelten. */
+    var refreshed by mutableIntStateOf(0)
+        private set
+    /** Nur die juengste Suche zaehlt: "Erneut versuchen" laeuft neben einer neuen Eingabe weiter. */
+    private var run = 0
+    private val answers = FreshAnswers()
 
     val term: String get() = text.trim()
     val status: SearchStatus.Status get() = SearchStatus.resolve(term, answered, searching, error)
 
-    /** Sucht nach einer kurzen Ruhe der Eingabe; eine neue Eingabe bricht ab (die Treffer bleiben bis zur Antwort). Wirft nur bei 401. */
-    suspend fun search(client: JellyfinClient, key: String, quiet: Boolean = true, seerr: SeerrClient? = null) {
+    /**
+     * Sucht nach einer kurzen Ruhe der Eingabe; eine neue Eingabe bricht ab (die Treffer bleiben bis zur Antwort, und zum selben Text auch nach einem Fehler).
+     * `seerr` null: nicht fragen; `hasSeerr`: eingerichtet, aber gerade nicht zu fragen. `expired`: Seerr nimmt die Anmeldung nicht mehr an (401). `refused`:
+     * wartet nach einem 401 der Mediathek ab, ob die Anmeldung noch gilt (`AppModel.refused`): der Grund, den die Seite nennt, oder null, wenn sie abgelaufen
+     * ist. Zur selben Suche (`key`) mit einem neueren `refresh` laedt sie still nach: kein Laden, und was dabei nicht kommt, aendert nichts (beim naechsten
+     * Mal wieder).
+     */
+    suspend fun search(
+        client: JellyfinClient, key: String, quiet: Boolean = true, seerr: SeerrClient? = null, hasSeerr: Boolean = seerr != null, expired: (SeerrClient) -> Unit = {},
+        refused: suspend (JellyfinError) -> JellyfinError? = { it }, refresh: Int = refreshed,
+    ) {
+        val mine = ++run
         val term = term
+        val silent = doneKey == key && refresh != refreshed
         if (term.isEmpty()) {
-            results = emptyList(); seerrResults = emptyList(); error = null; answered = term; doneKey = key
-            resultsTerm = term; seerrTerm = term
+            results = emptyList(); seerrResults = emptyList(); error = null; seerrError = null; answered = term; doneKey = key; refreshed = refresh
+            resultsTerm = term; seerrTerm = term; searching = false
             return
         }
-        if (quiet) delay(SearchStatus.QUIET_MS)
-        searching = true
-        error = null
         try {
+            if (quiet) delay(SearchStatus.QUIET_MS)
+            if (!silent) { searching = true; doneKey = null }
             coroutineScope {
-                // Seerr daneben; scheitert es, fehlen nur seine Treffer
-                val fromSeerr = async { seerr?.let { s -> try { s.search(term) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } } }
-                try {
-                    results = client.search(term, 60)
-                } catch (e: JellyfinError) {
-                    if (e.isUnauthorized) throw e
-                    error = ConnectionTrouble.pageError(e, "Suche")
-                    results = emptyList()
+                val fromSeerr = seerr?.let { s ->
+                    async { try { s.search(term) to null } catch (e: SeerrError) { null to e } }
                 }
-                resultsTerm = term
-                seerrResults = fromSeerr.await().orEmpty()
-                seerrTerm = term
+                val found = try { answers.current { client.search(term, 60) } to null } catch (e: JellyfinError) { null to (refused(e) ?: return@coroutineScope) }
+                if (mine == run && !(silent && found.second != null)) {
+                    results = found.first ?: if (resultsTerm == term) results else emptyList()
+                    error = found.second?.let { ConnectionTrouble.pageError(it, "Suche") }
+                    resultsTerm = term
+                }
+                val (hits, failure) = fromSeerr?.await() ?: (null to null)
+                if (seerr != null && failure?.status == 401) expired(seerr)
+                if (failure?.isNetworkProblem == true) ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Suche: Seerr: ${failure.message}")
+                if (mine == run && !(silent && failure != null)) {
+                    seerrResults = hits ?: if (hasSeerr && seerrTerm == term) seerrResults else emptyList()
+                    seerrError = failure
+                    seerrTerm = term
+                    // Erst jetzt gilt fuer diesen Text "keine Treffer" oder der Fehler; eine abgebrochene Suche beantwortet nichts
+                    answered = term
+                    doneKey = key
+                    if (!silent || found.second == null) refreshed = refresh
+                }
             }
-        } catch (e: CancellationException) {
-            throw e
         } finally {
-            searching = false
+            if (mine == run) searching = false
         }
-        // Erst jetzt gilt fuer diesen Text "keine Treffer" oder der Fehler; eine abgebrochene Suche beantwortet nichts
-        answered = term
-        doneKey = key
     }
 
-    /** Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit): einzeln ersetzen. */
+    /**
+     * Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit): seine Karte zeigt ihn, bei einer Serie auch die Karten ihrer Folgen. Dazu die der
+     * Kollektionen: sie zaehlen ihre ungesehenen Titel, und welche den Eintrag enthaelt, weiss nur der Server.
+     */
     suspend fun refreshItem(client: JellyfinClient, id: String) {
-        if (results.none { it.id == id }) return
-        val fresh = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
-        results = results.map { if (it.id == id) fresh else it }
+        answers.changed()
+        val shown = results.filter { it.id == id || it.seriesId == id || it.isCollection }.map { it.id }
+        val fresh = try { client.itemsInOrder(shown) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        results = results.map { old -> fresh.firstOrNull { it.id == old.id } ?: old }
     }
 }
 
@@ -173,23 +212,48 @@ fun SearchPage() {
     val c = client ?: return
     val store = retained("search") { SearchStore() }
     val grid = retained("searchGrid") { LazyGridState() }
+    // Fernseher: geht beim stillen Nachladen der Treffer mit dem Fokus (jetzt in der Mediathek), bekommt ihn die Karte an seinem Platz (Apple 115.6)
+    val cards = if (layout.isTV) retained("searchCards") { CardFocusList() } else null
     dev.jellycloud.player.ui.shell.TvTopOnBar(grid)
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
     // Neu suchen, wenn sich der Text aendert, nach einer Wiedergabe (Stelle, Gesehen) und wenn Seerr (wieder) verbunden ist; nicht bei jeder
-    // Rueckkehr von einer Detailseite
-    val seerrConnection by model.seerr.connection.collectAsState()
+    // Rueckkehr von einer Detailseite. Nur eine Eingabe wartet auf ihre Ruhe
+    val seerrStatus = model.seerr.connection.collectAsState().value.status
     val seerrTick by model.seerr.requestsTick.collectAsState()
-    val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
-    fun searchKey() = "${c.userId}|${seerr?.baseUrl}|$seerrTick|${store.term}|$ended"
-    suspend fun search(quiet: Boolean) {
-        try { store.search(c, searchKey(), quiet, seerr) } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) }
+    val refresh by model.refresh.collectAsState()
+    val seerr = model.seerr.client.collectAsState().value.takeIf { seerrStatus == SeerrHub.Status.CONNECTED }
+    val hasSeerr = seerrStatus != SeerrHub.Status.NONE
+    val searchKey = "${c.userId}|${seerr?.baseUrl ?: hasSeerr}|$seerrTick|${store.term}|$ended"
+    suspend fun search(quiet: Boolean) = store.search(c, searchKey, quiet, seerr, hasSeerr, model.seerr::sessionExpired, { model.refused(c, it) }, refresh)
+    LaunchedEffect(c, searchKey) { if (store.doneKey != searchKey) search(quiet = store.answered != store.term) }
+    // Neues beim Server, Rueckkehr in die App: die offene Suche laedt still nach wie jede Seite, sobald die uebrige Suche fertig ist
+    val done = store.doneKey == searchKey
+    LaunchedEffect(c, done, refresh) { if (done && store.refreshed != refresh) search(quiet = false) }
+    // Warum die Treffer von Seerr fehlen oder nicht neu sind (bis 1.2.128 stand davon nichts da); null: nichts zu sagen
+    val unreachable = stringResource(R.string.seerr_unreachable)
+    val expired = stringResource(R.string.seerr_expired)
+    fun seerrTrouble(status: SeerrHub.Status): String? = when (status) {
+        SeerrHub.Status.UNREACHABLE -> unreachable
+        SeerrHub.Status.UNAUTHORIZED -> expired
+        SeerrHub.Status.CONNECTED -> store.seerrError?.let { e ->
+            val message = e.message.orEmpty()
+            if (e.isNetworkProblem) unreachable else if ("Seerr" in message) message else "Seerr: $message"
+        }
+        SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> null
     }
-    LaunchedEffect(c, store.text, ended, seerr, seerrTick) {
-        val key = searchKey()
-        if (store.doneKey != key) search(quiet = store.doneKey?.substringBeforeLast('|') != key.substringBeforeLast('|'))
+    val trouble = seerrTrouble(seerrStatus)
+    val signInAgain = seerrStatus == SeerrHub.Status.UNAUTHORIZED
+    /** "Erneut versuchen": antwortet Seerr nicht, zuerst danach sehen. Ist es wieder da, sucht die Seite von selbst neu (`searchKey`). */
+    suspend fun again(): String? {
+        if (seerrStatus == SeerrHub.Status.UNREACHABLE) {
+            model.seerr.check()
+            if (model.seerr.isConnected) return null
+        }
+        if (seerr != null || store.error != null) search(quiet = false)
+        return model.seerr.retryResult(store.error ?: seerrTrouble(model.seerr.connection.value.status), layout.isTV)
     }
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id -> store.refreshItem(c, id) }
     // Reiter Suche erneut gewaehlt (auf seiner ersten Seite): das Suchfeld bekommt den Fokus
@@ -239,7 +303,7 @@ fun SearchPage() {
         val lastTerm = remember { arrayOf(store.resultsTerm) }
         val toTop = ResultSwapRule.scrollsToTop(lastTerm[0], store.resultsTerm)
         SideEffect {
-            if (toTop) grid.requestScrollToItem(0)
+            if (toTop) { grid.requestScrollToItem(0); cards?.forgetPlace() }
             lastTerm[0] = store.resultsTerm
         }
         val shownTerm = store.resultsTerm
@@ -254,7 +318,8 @@ fun SearchPage() {
                 val seerrRise = rememberGridRise(grid, cells, seerrTerm, requestable.size) { i -> requestable.getOrNull(i)?.let { SeerrClient.imageUrl("w342", it.posterPath) } }
                 val seerrFirstRow = if (results.isEmpty()) 0 else RiseRule.gridRow(results.size - 1, cells.columns) + 2
                 LazyVerticalGrid(
-                    GridCells.Fixed(cells.columns), state = grid, modifier = Modifier.fillMaxSize().fadesUnderHeader(grid),
+                    GridCells.Fixed(cells.columns), state = grid,
+                    modifier = Modifier.fillMaxSize().fadesUnderHeader(grid).cardFocusList(cards, results.map { it.id } + requestable.map { it.key }),
                     contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = 8.dp, bottom = insets.bottom + 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -262,7 +327,7 @@ fun SearchPage() {
                     // uebrigen aufsteigen (Apple 115.5)
                     itemsIndexed(store.results, key = { _, it -> "$shownTerm|${it.id}" }) { i, item ->
                         WithItemActions(item) { long ->
-                            PosterCard(item, Modifier.gridRise(libraryRise, i), width = cells.cell, onLongClick = long,
+                            PosterCard(item, Modifier.gridRise(libraryRise, i).cardFocusSlot(cards, item.id, i), width = cells.cell, onLongClick = long,
                                 onClick = { nav.push(Page.Detail.of(item)) })
                         }
                     }
@@ -275,22 +340,30 @@ fun SearchPage() {
                             }
                         }
                         itemsIndexed(requestable, key = { _, r -> "seerr-$seerrTerm|${r.key}" }) { i, r ->
-                            SeerrPosterCard(r, Modifier.gridRise(seerrRise, i, seerrFirstRow), width = cells.cell) {
+                            SeerrPosterCard(r, Modifier.gridRise(seerrRise, i, seerrFirstRow).cardFocusSlot(cards, r.key, results.size + i), width = cells.cell) {
                                 nav.push(Page.SeerrTitle(r.mediaType, r.id, r.title))
                             }
                         }
                     }
                     // Ein Fehler, waehrend Treffer dastehen, steht klein darunter
-                    store.error?.let { e ->
+                    for (e in listOfNotNull(store.error, trouble.takeUnless { signInAgain })) {
                         item(span = { GridItemSpan(maxLineSpan) }) { Text(e, style = JcType.footnote, color = theme.muted) }
                     }
+                    if (signInAgain) item(span = { GridItemSpan(maxLineSpan) }, key = "seerrExpired") { SeerrExpired(inline = true) }
                 }
             } else {
-                when (val s = store.status) {
+                // Solange Seerr prueft oder die Suche dazu noch aussteht, hiesse es sonst schon "Keine Ergebnisse"
+                val pending = store.term.isNotEmpty() && (seerrStatus == SeerrHub.Status.CHECKING || store.doneKey != searchKey)
+                when (val s = if (pending) SearchStatus.Status.Loading else store.status) {
                     SearchStatus.Status.Prompt -> PageStatus(PageState.Empty(stringResource(R.string.tab_search), JcIcons.Search, stringResource(R.string.search_prompt)))
                     SearchStatus.Status.Loading -> PageStatus(PageState.Loading)
-                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message) { search(quiet = false); store.error })
-                    is SearchStatus.Status.NoResults -> PageStatus(PageState.NoResults(s.term))
+                    is SearchStatus.Status.Failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_search), s.message, ::again))
+                    // "Prüfe die Schreibweise" gilt nur, wenn auch Seerr geantwortet hat
+                    is SearchStatus.Status.NoResults -> when {
+                        trouble == null -> PageStatus(PageState.NoResults(s.term))
+                        signInAgain -> SeerrExpired()
+                        else -> PageStatus(PageState.Failed(stringResource(R.string.no_results), trouble, ::again))
+                    }
                 }
             }
         }

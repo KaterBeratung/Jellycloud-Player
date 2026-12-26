@@ -139,6 +139,9 @@ class ConnectFlowTest {
         waitText("Die Sitzung ist abgelaufen")
         screen.waitForIdle()
         assertEquals("Adresse, Name und leeres Passwort", listOf(mock, "demo", ""), (0..2).map(::typed))
+        // Kein "Mit deinem Jellyfin-Server verbinden": verbunden war er schon
+        screen.onNodeWithText("Erneut anmelden").assertExists()
+        screen.onNodeWithText("Mit deinem Jellyfin-Server verbinden").assertDoesNotExist()
         screen.onNodeWithText("Gemerkte Profile").assertExists()
         screen.onNode(hasText("Alex · Ferienhaus") and hasClickAction()).assertExists()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/anmelden-abgelaufen.png")
@@ -162,13 +165,29 @@ class ConnectFlowTest {
         fields()[0].performTextReplacement("https://anderswo.test")
         fields()[1].performTextReplacement("Gast")
         val expired = "Die Sitzung ist abgelaufen"
+        debug("/__debug/expire")
         screen.runOnUiThread { modelOf().sessionExpired(modelOf().client.value!!) }
+        screen.waitUntil(10_000) { modelOf().phase.value == AppModel.Phase.SIGNED_OUT }
         screen.waitForIdle()
         assertEquals("Eingetragenes bleibt", listOf("https://anderswo.test", "Gast"), (0..1).map(::typed))
         screen.onNodeWithText(expired, substring = true).assertDoesNotExist()
         screen.runOnUiThread { modelOf().cancelAddAccount() }
         waitText(expired)
         assertEquals("Adresse, Name und leeres Passwort", listOf(mock, "demo", ""), (0..2).map(::typed))
+        screen.onNodeWithText("Erneut anmelden").assertExists()
+    }
+
+    /** Dieselbe Seite auf Englisch: Unterzeile und Grund. */
+    @Config(qualifiers = "en-rUS-w393dp-h851dp-port-night-xxhdpi")
+    @Test fun abgelaufeneSitzungAufEnglisch() {
+        screen.waitUntil(15_000) { fields().fetchSemanticsNodes().size == 3 }
+        signInWithSecondProfile()
+        debug("/__debug/expire")
+        screen.runOnUiThread { modelOf().refreshAll() }
+        waitText("The session has expired. Please sign in again.")
+        screen.onNodeWithText("Sign in again").assertExists()
+        screen.onNodeWithText("Connect to your Jellyfin server").assertDoesNotExist()
+        shot("anmelden-abgelaufen-en")
     }
 
     /** Quick Connect fuer ein anderes Geraet: Drehen (die Aktivitaet beginnt neu) laesst die getippten Ziffern stehen. */
@@ -359,6 +378,21 @@ class ConnectFlowTest {
         assertEquals("Nur das gewaehlte ist fort", before.filter { it.userName != "Gast 3" }.map { it.id } + now.id, savedIds())
     }
 
+    /** Wer die Anmeldeseite verlaesst, waehrend das gewaehlte Profil noch weicht, wird danach nicht doch noch angemeldet (bis 1.2.128 schon). */
+    @Test fun verlassenBeimPlatzmachen() {
+        screen.waitUntil(15_000) { fields().fetchSemanticsNodes().size == 3 }
+        val profile = signInWithSecondProfile()
+        val other = modelOf().savedAccounts.value.first { it.id != profile.id }
+        var again = false
+        screen.runOnUiThread {
+            modelOf().makeRoom(other) { again = true }
+            modelOf().cancelSignIn()
+        }
+        screen.waitUntil(10_000) { savedIds() == listOf(profile.id) }
+        screen.waitForIdle()
+        assertFalse(again)
+    }
+
     /**
      * Angemeldet, und das Fenster entsteht neu, solange die Anmeldeseite noch ausblendet (gedreht, oder die App lag seit dem Tipp im Hintergrund): ihr
      * Passwort bleibt nicht fuer die naechste Maske liegen.
@@ -539,6 +573,7 @@ class ConnectFlowTest {
         useRemote()
         fields()[2].assertIsFocused()
         assertAllOnScreen("Abgelaufen")
+        screen.onNodeWithText("Erneut anmelden").assertExists()
         screen.onRoot().captureRoboImage("build/outputs/roborazzi/anmelden-tv-abgelaufen.png")
         val other = hasText("Alex · Ferienhaus") and hasClickAction()
         screen.onNode(quickConnect).performSemanticsAction(SemanticsActions.RequestFocus)

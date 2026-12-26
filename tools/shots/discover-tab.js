@@ -6,7 +6,9 @@
 //  - "Im Trend" fragt die Trendliste mit mediaType, "Demnächst" die kommenden; das Genre faellt dabei weg
 //  - zurueck zur Bibliothek steht sie gleich wieder da; der Reiter oeffnet immer mit der Bibliothek
 //  - Serien (eine Bibliothek): Wahl mit "Entdecken"; teilweise vorhandene Serien bleiben bei "Nur Fehlende"
-//  - Anmeldung abgelaufen: "Seerr-Anmeldung abgelaufen" mit "Erneut anmelden"
+//  - Aendert sich bei Seerr etwas (Anfrage zurueckgezogen, Titel jetzt da), zeigen die Karten den neuen Stand, ohne dass die Liste neu laedt (1.2.129)
+//  - Anmeldung abgelaufen: "Seerr-Anmeldung abgelaufen" mit "Erneut anmelden", auch auf der Seite "Beliebte Filme" und am Ende beim Weiterblaettern; nach
+//    neuer Anmeldung geht es von selbst weiter
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/discover-tab.js
 const path = require('node:path');
 const { server, SEERR } = require('../mock-server');
@@ -133,6 +135,11 @@ module.exports = async (ctx) => {
   await waitFor(`document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)').length > 0 && !document.querySelector('.discover-embedded .grid.swapping')`, 6000);
   check('Genre Action: Wahl "Beliebt · Action", Abfrage mit genre=28, "Liste und Filter" hervorgehoben', SEERR.discoverLog[n]?.genre === 28 && (await ctx.run(`document.querySelector('.discover-embedded [data-action="options"]').classList.contains('on')`)), JSON.stringify(SEERR.discoverLog.slice(n)));
 
+  // Hervorgehoben ist nur gezeichnet: fuer Bildschirmleser nennt der Knopf, was gefiltert ist
+  const filters = () => ctx.run(`document.querySelector('.discover-embedded [data-action="options"]').getAttribute('aria-label')`);
+  const spokenGenre = await filters();
+  check('..."Liste und Filter" nennt das Genre', spokenGenre === 'Liste und Filter: Action', String(spokenGenre));
+
   // ---------- Im Trend ----------
   const trendBefore = SEERR.counters.trendRequests;
   await openOptions();
@@ -146,6 +153,7 @@ module.exports = async (ctx) => {
   check('...im Menue kein Genre (das kennt nur "Beliebt")', JSON.stringify(opts2) === JSON.stringify(['Beliebt', '*Im Trend', 'Demnächst', '|', 'Nur Fehlende']), JSON.stringify(opts2));
 
   // ---------- Nur Fehlende ----------
+  check('Ohne Filter heisst der Knopf wie seine Aufschrift', (await filters()) === null, String(await filters()));
   const shownBefore = (await cards()).length;
   n = SEERR.discoverLog.length;
   const trendN = SEERR.counters.trendRequests;
@@ -153,6 +161,7 @@ module.exports = async (ctx) => {
   await waitFor(`![...document.querySelectorAll('.discover-embedded .grid .card .l1')].some((x) => x.textContent === 'Mock Arrival')`, 3000);
   const missing = await cards();
   check('Nur Fehlende: das Vorhandene (Mock Arrival) faellt weg, Angefragtes bleibt; nichts neu geladen', !missing.some((c) => c.t === 'Mock Arrival') && missing.length === shownBefore - 1 && missing.some((c) => c.t === 'Mock Pending Story') && SEERR.counters.trendRequests === trendN, JSON.stringify(missing.map((c) => c.t)));
+  check('..."Liste und Filter" nennt "Nur Fehlende"', (await filters()) === 'Liste und Filter: Nur Fehlende', String(await filters()));
   const lit = await ctx.run(`(() => { const b = document.querySelector('.discover-embedded [data-action="options"]'); const on = getComputedStyle(b).backgroundImage; b.classList.remove('on'); const off = getComputedStyle(b).backgroundImage; b.classList.add('on'); return { on: b.classList.contains('on'), differs: on !== off }; })()`);
   check('...gemerkt, "Liste und Filter" hervorgehoben wie andere eingeschaltete Knoepfe', (await ctx.run(`localStorage.getItem('jc:discover:onlyMissing')`)) === 'true' && lit.on && lit.differs, JSON.stringify(lit));
   await ctx.capture(path.join(out, 'DT-05-nur-fehlende.png'));
@@ -195,9 +204,58 @@ module.exports = async (ctx) => {
   const allThere = await waitFor(`document.querySelector('.discover-embedded .page-status h3')?.textContent === 'Alles schon da'`, 6000);
   check('Alles vorhanden und "Nur Fehlende": "Alles schon da"', allThere, JSON.stringify(await status()));
   await ctx.capture(path.join(out, 'DT-07-alles-da.png'));
+  // Alles der ersten Seite ist da, die zweite scheitert: nur der Fehler, daneben kein Ladehinweis; "Erneut versuchen" laedt sichtbar weiter
+  await openOptions();
+  await pick('Im Trend');
+  await ctx.wait(600);
+  Object.assign(SEERR, { discoverHave: 20, discoverExtra: 40 });
+  Object.defineProperty(SEERR, 'discoverError', { get: () => SEERR.discoverLog.at(-1)?.page > 1, configurable: true });
+  await openOptions();
+  await pick('Beliebt');
+  await waitFor(`[...document.querySelectorAll('.discover-embedded .page-status .btn')].some((b) => b.textContent === 'Erneut versuchen')`, 6000);
+  await ctx.wait(300);
+  const alone = await ctx.run(`[...document.querySelectorAll('.discover-embedded .page-status')].map((s) => s.querySelector('h3').textContent)`);
+  check('Alles Geladene ist da, die naechste Seite scheitert: nur der Fehler, kein Ladehinweis daneben', alone.length === 1 && alone[0] !== 'Wird geladen …', JSON.stringify(alone));
+  Object.defineProperty(SEERR, 'discoverError', { value: null, writable: true, configurable: true });
+  await ctx.run(`[...document.querySelectorAll('.discover-embedded .page-status .btn')].find((b) => b.textContent === 'Erneut versuchen').click()`);
+  check('..."Erneut versuchen" laedt weiter', await waitFor(`document.querySelectorAll('.discover-embedded .req-card').length > 0 && !document.querySelector('.discover-embedded .page-status')`, 6000), JSON.stringify(await status()));
+  Object.assign(SEERR, { discoverHave: 0, discoverExtra: 0 });
   SEERR.media.clear();
 
+  // ---------- Der Stand aendert sich anderswo ----------
+  await go('#/movies', `!document.querySelector('.discover-embedded') && document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0`);
+  await openSwitch();
+  await pick('Entdecken');
+  await waitFor(`document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)').length > 0`, 9000);
+  await ctx.wait(700);
+  const PENDING = `[...document.querySelectorAll('.discover-embedded .req-card')].find((c) => c.querySelector('.l1').textContent === 'Mock Pending Story')`;
+  const pending = () => ctx.run(`(() => { const c = ${PENDING}; return c ? { tag: c.querySelector('.tags .tag')?.textContent ?? '', add: !!c.querySelector('.card-add'), same: !!c.__mark } : null; })()`);
+  const asked = await pending();
+  await ctx.run(`[...document.querySelectorAll('.discover-embedded .req-card')].forEach((c) => { c.__mark = true; })`);
+  await go('#/requests', `!!document.querySelector('.requests')`);
+  const statusWas = SEERR.statuses.get('movie:5151');
+  SEERR.statuses.delete('movie:5151'); // zurueckgezogen
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await ctx.run('history.back()');
+  await waitFor(`location.hash === '#/movies' && !!${PENDING}?.querySelector('.card-add')`, 5000);
+  const free = await pending();
+  check('Anfrage anderswo zurueckgezogen: "Angefragt" geht, das "+" ist wieder da, dieselbe Karte', asked?.tag === 'Angefragt' && !asked.add && free?.tag === '' && free.add && free.same, JSON.stringify({ asked, free }));
+  // Inzwischen in der Mediathek, "Nur Fehlende" ist an: die Karte geht, der Fokus an die naechste, die uebrigen bleiben stehen
+  const around = await ctx.run(`(() => { const all = [...document.querySelectorAll('.discover-embedded .req-card')]; const i = all.indexOf(${PENDING}); all[i].focus({ preventScroll: true }); return { n: all.length, next: all[i + 1]?.querySelector('.l1').textContent ?? all[i - 1]?.querySelector('.l1').textContent }; })()`);
+  SEERR.statuses.set('movie:5151', 5);
+  await ctx.run(`import('./js/actions.js').then((m) => { m.contentChanged(); return true; })`);
+  await waitFor(`!${PENDING}`, 5000);
+  const left = await ctx.run(`({ n: document.querySelectorAll('.discover-embedded .req-card').length, same: [...document.querySelectorAll('.discover-embedded .req-card')].every((c) => c.__mark), focus: document.activeElement?.querySelector?.('.l1')?.textContent ?? null })`);
+  check('Titel inzwischen da, "Nur Fehlende": er geht nach dem stillen Nachladen, die anderen Karten bleiben, der Fokus geht an die naechste', left.n === around.n - 1 && left.same && left.focus === around.next, JSON.stringify({ around, left }));
+  SEERR.statuses.set('movie:5151', statusWas);
+
   // ---------- Anmeldung abgelaufen ----------
+  await go('#/shows', `!!document.querySelector('.library')`);
+  await openSwitch();
+  if (await ctx.run(`!!document.querySelector('.discover-embedded')`)) await ctx.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  else await pick('Entdecken');
+  await waitFor(`document.querySelectorAll('.discover-embedded .grid .card:not(.sk-card)').length > 0`, 9000);
+  await ctx.wait(400);
   SEERR.sid = `mock-seerr-sid-${Date.now().toString(36)}`; // alle bisherigen Sitzungen ungueltig
   await openOptions();
   await pick('Demnächst');
@@ -205,6 +263,33 @@ module.exports = async (ctx) => {
   const ex = await status();
   check('Anmeldung abgelaufen: "Seerr-Anmeldung abgelaufen" mit "Erneut anmelden" (fuehrt in die Einstellungen)', expired && ex.btn === 'Erneut anmelden' && ex.href === '#/settings/seerr', JSON.stringify(ex));
   await ctx.capture(path.join(out, 'DT-08-abgelaufen.png'));
+
+  // Seite hinter "Beliebte Filme": derselbe Hinweis; nach neuer Anmeldung kommt die Liste von selbst
+  const PAGE = `document.querySelector('.page.discover')`;
+  const pageHints = () => ctx.run(`[...${PAGE}.querySelectorAll('.page-status')].map((s) => [s.querySelector('h3').textContent, s.querySelector('.ps-action .btn')?.textContent ?? '', s.querySelector('.ps-action .btn')?.getAttribute('href') ?? '', s.classList.contains('inline')])`);
+  const pageCards = `${PAGE}?.querySelectorAll('.req-card').length`;
+  const signIn = () => ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }).then(() => import('./js/connection.js')).then((m) => m.runSeerrCheck({ quiet: true })).then(() => true)`);
+  const AGAIN = ['Seerr-Anmeldung abgelaufen', 'Erneut anmelden', '#/settings/seerr'];
+  await go('#/discover/movie', `!!${PAGE}?.querySelector('.page-status h3')`);
+  await ctx.wait(400);
+  const own = await pageHints();
+  check('Seite "Beliebte Filme" mit abgelaufener Anmeldung: derselbe Hinweis mit "Erneut anmelden", kein "Erneut versuchen"', JSON.stringify(own) === JSON.stringify([[...AGAIN, false]]), JSON.stringify(own));
+  SEERR.discoverExtra = 60;
+  await signIn();
+  check('...nach neuer Anmeldung kommt die Liste von selbst', await waitFor(`${pageCards} > 8 && !${PAGE}.querySelector('.page-status')`, 6000), JSON.stringify(await pageHints()));
+  await ctx.wait(700);
+  // Laeuft sie beim Weiterblaettern ab: die Liste bleibt, der Hinweis steht an ihrem Ende
+  const pageSize = await ctx.run(pageCards);
+  SEERR.sid = `mock-seerr-sid-${Date.now().toString(36)}`;
+  await ctx.run(`document.querySelector('#view').scrollTop = document.querySelector('#view').scrollHeight`);
+  await waitFor(`!!${PAGE}.querySelector('.page-status')`, 6000);
+  await ctx.wait(400);
+  const tail = await pageHints();
+  check('Beim Weiterblaettern abgelaufen: die Liste bleibt, am Ende genau ein Hinweis mit "Erneut anmelden"', JSON.stringify(tail) === JSON.stringify([[...AGAIN, true]]) && (await ctx.run(pageCards)) >= pageSize, `${JSON.stringify(tail)}, ${pageSize} -> ${await ctx.run(pageCards)}`);
+  await ctx.capture(path.join(out, 'DT-09-abgelaufen-am-ende.png'));
+  const had = await ctx.run(pageCards);
+  await signIn();
+  check('...nach neuer Anmeldung geht der Hinweis und die Liste weiter', await waitFor(`!${PAGE}.querySelector('.page-status') && ${pageCards} > ${had}`, 6000), `${had} -> ${await ctx.run(pageCards)}, ${JSON.stringify(await pageHints())}`);
 
   check('Keine Fehler in der Konsole', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

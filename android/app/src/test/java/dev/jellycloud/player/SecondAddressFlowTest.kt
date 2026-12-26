@@ -1,5 +1,7 @@
 package dev.jellycloud.player
 
+import android.net.ConnectivityManager
+import android.os.Looper
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -7,22 +9,42 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.Player
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.SeerrHub
+import dev.jellycloud.player.core.HomeRowSetup
+import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.LibraryFilterMemory
+import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.StoredAccount
+import dev.jellycloud.player.playback.PlayerActivity
 import dev.jellycloud.player.ui.shell.ADDRESS_NOTICE_MS
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.ShellModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -30,9 +52,12 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -43,9 +68,12 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 /**
  * Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App Build 113) gegen den Testserver: die interne Adresse ist 127.0.0.1, die
@@ -74,7 +102,7 @@ class SecondAddressFlowTest {
         debug("/__debug/reset?seerr=1")
     }
 
-    @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/down?clear=1") }
+    @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/reset") } // samt Ausfaellen und Umleitungen
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private fun waitText(text: String, ms: Long = 20_000) = screen.waitForText(text, ms)
@@ -97,7 +125,7 @@ class SecondAddressFlowTest {
         val end = System.currentTimeMillis() + ms
         while (!ok()) {
             if (System.currentTimeMillis() > end) throw AssertionError("$what: Kapsel ${notice()}, bereit ${model().addressNotice.value}, " +
-                "faellig ${model().addressNoticeDue.value}, Fortsetzen ${model().handoff.capsuleShown.value}, Player ${PlaybackHost.open.value}, Adresse ${used()}")
+                "faellig ${model().addressNoticeDue.value}, Fortsetzen ${model().handoff.feed.value.offers.size}, Player ${PlaybackHost.open.value}, Adresse ${used()}")
             screen.mainClock.advanceTimeByFrame()
             Thread.sleep(5)
         }
@@ -216,6 +244,431 @@ class SecondAddressFlowTest {
         screen.waitUntil(20_000) { used() == alt }
     }
 
+    /**
+     * Abgemeldet, waehrend die Adresse dieses Profils noch geprueft wird (sein Server antwortet nicht): das naechste Profil bekommt eine eigene Pruefung und
+     * geht zur externen. Bis 1.2.128 zaehlte die laufende fuer es mit, und es blieb an der internen, die niemand erreicht.
+     */
+    @Test fun abgemeldetWaehrendDerPruefung() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        MockWebServer().use { silent ->
+            silent.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
+            silent.start()
+            val other = StoredAccount(silent.address, "Ferienhaus", "Gast", "Alex", "token-2", deviceId = "geraet-2", serverId = "ferienhaus")
+            onMain {
+                model().accounts.add(other)
+                model().accounts.activate(account.id)
+            }
+            screen.runOnUiThread { model().switchAccount(other) }
+            screen.waitUntil(10_000) { used() == silent.address }
+            debug("/__debug/down?host=$host")
+            screen.runOnUiThread { model().checkAddress() }
+            settled()
+            screen.runOnUiThread { model().signOut() }
+            screen.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); used() == alt }
+        }
+    }
+
+    /**
+     * Still zurueck auf der internen Adresse (die Seiten bleiben stehen): die Mediathek blaettert ueber sie weiter. Bis 1.2.128 fragte sie die externe,
+     * mit der sie aufgegangen war, und zeigte einen Fehler, wenn die nicht mehr antwortete.
+     */
+    @Test fun mediathekBlaettertUeberDieAktuelleAdresse() {
+        debug("/__debug/movies?count=150")
+        try {
+            screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+            screen.runOnUiThread { model().login(mock, "demo", "demo") }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+            onMain { model().setAlternateAddress(model().account.value!!, alt) }
+            debug("/__debug/down?host=$host")
+            screen.runOnUiThread { model().checkAddress() }
+            screen.waitUntil(20_000) { used() == alt }
+            val last = runBlocking {
+                model().client.value!!.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "sortBy" to "SortName",
+                    "sortOrder" to "Descending", "limit" to "1"))
+            }.items.single().name!!
+            screen.waitForIdle()
+            screen.onNode(hasContentDescription("Filme")).performClick()
+            waitText(" Titel")
+
+            debug("/__debug/down?host=$host&on=0")
+            screen.runOnUiThread { model().checkAddress() }
+            screen.waitUntil(20_000) { used() == mock }
+            debug("/__debug/down?host=${alt.removePrefix("http://")}")
+            screen.waitUntil(20_000) {
+                screen.onNode(hasTestTag("libraryGrid")).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1_000_000f) }
+                screen.mainClock.advanceTimeBy(300)
+                screen.waitForIdle()
+                assertFalse("Fehler am Ende", has("Erneut versuchen"))
+                has(last)
+            }
+        } finally {
+            debug("/__debug/movies?count=0")
+        }
+    }
+
+    // ---------- Ein 401 heisst nicht immer, dass die Sitzung abgelaufen ist ----------
+
+    /** Unter der Adresse des Profils antwortet jetzt ein anderer Jellyfin: er kennt die Anmeldung des Profils nicht. */
+    private fun foreign(address: String) = debug("/__debug/server?host=${address.removePrefix("http://")}&id=fremd")
+    private fun asked(path: String): Int = state().getJSONArray("log").let { log -> (0 until log.length()).count { log.getJSONObject(it).optString("at") == path } }
+    private fun state() = OkHttpClient().newCall(Request.Builder().url("$alt/__debug/state").build()).execute().use { org.json.JSONObject(it.body!!.string()) }
+    /** Laesst zu Ende kommen, was am Server noch gefragt wird. */
+    private fun settled() = repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(50) }
+    private fun film() = runBlocking { model().client.value!!.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.single() }
+    private fun open(page: Page) = screen.runOnUiThread { ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value).push(page) }
+
+    /**
+     * Im fremden WLAN antwortet unter der internen Adresse ein anderer Jellyfin und lehnt die Anmeldung ab: die App geht zur externen, das Profil bleibt
+     * angemeldet. Bis 1.2.128 hiess das "Die Sitzung ist abgelaufen". Hilft die andere auch nicht, sagt die Seite, wer da antwortet, und im eigenen Netz geht
+     * es weiter.
+     */
+    @Test fun andererServerUnterDerInternenAdresse() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        foreign(mock)
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(20_000) { used() != mock }
+        assertEquals(alt to AppModel.Phase.SIGNED_IN, used() to model().phase.value)
+        assertEquals(account.copy(alternateUrl = alt), model().account.value)
+        assertNull(model().expiredAccount)
+
+        foreign(alt)
+        screen.onNode(hasContentDescription("Filme")).performClick()
+        waitText("Hier antwortet ein anderer Server")
+        assertEquals(alt to AppModel.Phase.SIGNED_IN, used() to model().phase.value)
+        assertEquals(account.copy(alternateUrl = alt), model().account.value)
+        shot("adresse-anderer-server")
+
+        debug("/__debug/server?clear=1")
+        screen.onNode(hasText("Erneut versuchen") and hasClickAction()).performClick()
+        waitText(" Titel")
+    }
+
+    /** Mehrere Ablehnungen zugleich (jede Reihe der Startseite) teilen sich eine Nachfrage, und die Kennung wird ohne Anmeldung erfragt. */
+    @Test fun gleichzeitigeAblehnungenTeilenSichEinePruefung() {
+        signIn()
+        waitText("Weiterschauen")
+        val before = asked("/Users/Me")
+        screen.runOnUiThread { repeat(5) { model().sessionExpired(model().client.value!!) } }
+        screen.waitUntil(10_000) { asked("/Users/Me") > before }
+        settled()
+        assertEquals(before + 1, asked("/Users/Me"))
+        assertEquals("/Users/Me nahm sie an: sie gilt weiter", AppModel.Phase.SIGNED_IN, model().phase.value)
+    }
+
+    /**
+     * Ein Zugang vor dem Server (Anmeldeseite eines Proxys) lehnt alles mit 401 ab: das ist kein Jellyfin, der Server ist nicht erreichbar. Das Profil bleibt
+     * angemeldet, sein Token bekommt der Zugang nach der Ablehnung nicht noch einmal zu sehen; mit zweiter Adresse geht es dort weiter.
+     */
+    @Test fun zugangVorDemServerLehntAb() {
+        var closed = false
+        val http = OkHttpClient()
+        MockWebServer().use { gate ->
+            gate.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (closed) return MockResponse().setResponseCode(401).setHeader("Content-Type", "text/html").setBody("<html><body>Bitte anmelden</body></html>")
+                    if (request.path!!.startsWith("/socket")) return MockResponse().setResponseCode(404)
+                    val type = request.getHeader("Content-Type")?.toMediaTypeOrNull()
+                    val body = if (request.method == "POST") request.body.readByteArray().toRequestBody(type) else null
+                    return http.newCall(Request.Builder().url(mock + request.path).method(request.method!!, body)
+                        .header("Authorization", request.getHeader("Authorization").orEmpty()).build()).execute().use {
+                        MockResponse().setResponseCode(it.code).setHeader("Content-Type", it.header("Content-Type").orEmpty()).setBody(Buffer().write(it.body!!.bytes()))
+                    }
+                }
+            }
+            gate.start()
+            screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+            screen.runOnUiThread { model().login(gate.address, "demo", "demo") }
+            screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN && model().seerr.profileId != null }
+            waitText("Weiterschauen")
+            val account = model().account.value!!
+            val film = film()
+
+            closed = true
+            open(Page.Detail(film.id, film.name))
+            waitText("Dein Server antwortet nicht")
+            assertEquals(gate.address to AppModel.Phase.SIGNED_IN, used() to model().phase.value)
+
+            onMain { model().accounts.setAlternate(account.id, mock, account.serverId) }
+            screen.runOnUiThread { model().sessionExpired(model().client.value!!) }
+            screen.waitUntil(20_000) { used() == mock }
+            assertEquals(account.id to AppModel.Phase.SIGNED_IN, model().account.value?.id to model().phase.value)
+        }
+    }
+
+    /** Waehrend der Wiedergabe wechselt nichts, und niemand wird abgemeldet, weil dort ein anderer Jellyfin antwortet; danach gilt die andere Adresse. */
+    @Test fun andererServerWaehrendDerWiedergabe() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        PlaybackHost.start(screen.activity, model(), PlayRequest(film()))
+        try {
+            assertTrue(PlaybackHost.isActive)
+            foreign(mock)
+            assertFalse(onMain { model().checkAddressNow() })
+            screen.runOnUiThread { model().sessionExpired(model().client.value!!) }
+            settled()
+            assertEquals(mock to AppModel.Phase.SIGNED_IN, used() to model().phase.value)
+        } finally {
+            PlaybackHost.finished(0L, 0L, false, null, null)
+        }
+        screen.waitUntil(20_000) { used() == alt }
+        assertEquals(AppModel.Phase.SIGNED_IN, model().phase.value)
+    }
+
+    /**
+     * Zu Hause losgegangen, die Seite sagt "Server antwortet nicht": "Erneut versuchen" sucht auch die externe Adresse. Bis 1.2.128 fragte es immer nur die
+     * eine, die niemand mehr erreicht, bis zum naechsten Wechsel des Netzes oder zur Rueckkehr in die App.
+     */
+    private fun retryFindsTheOtherAddress() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        val film = film()
+        debug("/__debug/down?host=$host")
+        open(Page.Detail(film.id, film.name))
+        val again = hasText("Erneut versuchen") and hasClickAction()
+        screen.waitUntil(20_000) { screen.onAllNodes(again).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("von selbst wechselt nichts", mock, used())
+        screen.onNode(again).performClick()
+        screen.waitUntil(20_000) { used() == alt }
+        waitText("Weiterschauen")
+        assertFalse(has("Erneut versuchen"))
+    }
+
+    @Test fun erneutVersuchenFindetDieAndereAdresse() {
+        retryFindsTheOtherAddress()
+        screen.mainClock.advanceTimeBy(900)
+        screen.waitForIdle()
+        assertTrue("keine Kapsel, die den alten Fehler nennt", screen.onAllNodes(hasTestTag("retryNotice")).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
+    fun fernseherErneutVersuchenFindetDieAndereAdresse() {
+        retryFindsTheOtherAddress()
+        screen.waitUntil(10_000) { screen.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Meldet sich ein Profil neu an und bekommt dabei eine andere Geraetekennung, endet die alte Anmeldung am Server: bis 1.2.128 blieb sie dort als zweites
+     * Geraet stehen, samt gueltigem Token. Bei gleicher Kennung meldet Jellyfin die alte selbst ab; ein Abmelden traefe die neue.
+     */
+    @Test fun abgeloesteAnmeldungEndetAmServer() {
+        val account = signIn()
+        fun logouts() = state().getJSONArray("log").let { log -> (0 until log.length()).map { log.getJSONObject(it) } }
+            .filter { it.optString("at") == "/Sessions/Logout" }.map { it.optString("deviceId") }
+        fun signInAgain() {
+            val epoch = model().accountEpoch.value
+            screen.runOnUiThread { model().login(mock, "demo", "demo") }
+            screen.waitUntil(20_000) { model().accountEpoch.value > epoch }
+        }
+        signInAgain()
+        assertEquals(account.deviceId, model().account.value?.deviceId)
+
+        // Ein Profil an einem anderen Server traegt dieselbe Kennung (aus der Capacitor-App): die neue Anmeldung bekommt eine eigene
+        onMain {
+            model().accounts.add(StoredAccount("http://192.168.1.20:8096", "Ferienhaus", "Gast", "Alex", "token-2", deviceId = account.deviceId, serverId = "ferienhaus"))
+            model().accounts.activate(account.id)
+        }
+        signInAgain()
+        assertNotEquals(account.deviceId, model().account.value?.deviceId)
+        screen.waitUntil(10_000) { logouts().isNotEmpty() }
+        assertEquals("genau die abgeloeste, nicht die gleiche Kennung davor", listOf(account.deviceId), logouts())
+    }
+
+    // ---------- Eine gemerkte Adresse leitet um (der Server antwortet nur noch ueber https, oder er ist umgezogen) ----------
+
+    /** Leitet ab jetzt alles unter `from` um, wie ein Proxy vor dem Server; die Steuerung des Testservers antwortet weiter. */
+    private fun redirect(from: String, to: String) = debug("/__debug/redirect?host=${from.removePrefix("http://")}&to=$to")
+
+    /** Ein eigener Rechner, der alles nach `to` umleitet: eine dritte Adresse desselben Servers. */
+    private fun gateway(to: String) = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(301).setHeader("Location", to + request.path)
+        }
+        start()
+    }
+    private val MockWebServer.address get() = "http://127.0.0.1:$port"
+
+    /** Wartet auf ein Modell, das keine Oberflaeche zeigt: dabei laeuft der Hauptthread nicht von selbst weiter. */
+    private fun idling(ok: () -> Boolean) = screen.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); ok() }
+
+    /** Wie ein Neustart der App: ein neues Modell, das seine Profile aus derselben Ablage liest. */
+    private fun restarted(check: (AppModel) -> Unit) {
+        val models = ViewModelStore()
+        try {
+            lateinit var next: AppModel
+            screen.runOnUiThread { next = ViewModelProvider(models, ViewModelProvider.AndroidViewModelFactory(screen.activity.application))[AppModel::class.java] }
+            idling { next.phase.value != AppModel.Phase.LAUNCHING }
+            check(next)
+        } finally {
+            screen.runOnUiThread { models.clear() }
+        }
+    }
+
+    /**
+     * Leitet die Adresse des Profils um, tritt die neue an ihre Stelle, ohne neue Anmeldung und ohne dass etwas verloren geht: eigener Name, Reihen, Filter,
+     * Seerr, Mitteilungen. Bis 1.2.128 scheiterte jede Seite, bis man die Adresse von Hand aenderte.
+     */
+    @Test fun umgeleiteteAdresseWirdErsetzt() {
+        val before = signIn()
+        onMain {
+            model().accounts.rename(before.id, "Wohnzimmer")
+            model().settings.update {
+                it.copy(homeRowsByProfile = mapOf(before.id to HomeRowSetup(hidden = listOf("latest"))),
+                    libraryFiltersByProfile = mapOf(before.id to LibraryFilterMemory(remember = true)))
+            }
+            model().seerr.connect(mock, "demo", "demo")
+        }
+        screen.waitUntil(10_000) { model().notifications.active }
+        screen.runOnUiThread { model().notifications.markOffered() }
+        val seerr = model().account.value!!.seerr!!
+        val epoch = model().accountEpoch.value
+        val states = mutableListOf<SeerrHub.Status>()
+        val watching = CoroutineScope(Dispatchers.Main.immediate).launch { model().seerr.connection.collect { states += it.status } }
+
+        redirect(mock, alt)
+        screen.runOnUiThread { model().checkAddress() }
+        screen.waitUntil(20_000) { used() == alt }
+        val now = model().account.value!!
+        assertEquals("dasselbe Profil unter der neuen Adresse", listOf(before.copy(url = alt, alias = "Wohnzimmer", seerr = seerr)), model().savedAccounts.value)
+        assertEquals("die Seiten bleiben stehen", epoch, model().accountEpoch.value)
+        val prefs = onMain { model().settings.current() }
+        assertEquals(mapOf(now.id to HomeRowSetup(hidden = listOf("latest"))), prefs.homeRowsByProfile)
+        assertEquals(mapOf(now.id to LibraryFilterMemory(remember = true)), prefs.libraryFiltersByProfile)
+        assertEquals("Mitteilungen", listOf(now.id, seerr.url), model().notifications.run { listOf(profile, seerrUrl) })
+        assertEquals("ihre Oberflaeche", now.id to true, model().notifications.state.value.run { profile to offered })
+        assertEquals("Seerr gehoert zum selben Profil", now.id, model().seerr.profileId)
+
+        // Seerr steht hinter derselben Umleitung
+        checkSeerr(model(), quiet = true)
+        screen.waitUntil(5_000) { model().account.value?.seerr?.url == alt }
+        assertEquals(seerr.copy(url = alt), model().account.value?.seerr)
+        assertEquals(listOf(alt, alt), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
+        assertEquals(alt to true, model().notifications.run { seerrUrl to state.value.offered })
+        assertEquals("Seerr blieb die ganze Zeit verbunden", listOf(SeerrHub.Status.CONNECTED), states.distinct())
+        watching.cancel()
+        restarted { assertEquals("Der naechste Start beginnt dort", alt, it.client.value?.baseUrl) }
+    }
+
+    /** Dabei ist sein Editor offen: das Feld zeigt die neue Adresse, der eben eingegebene Name bleibt und laesst sich speichern. */
+    @Test fun editorGehtMitDerNeuenAdresse() {
+        signIn()
+        openProfileEditor()
+        screen.onAllNodes(hasSetTextAction())[0].performTextReplacement("Wohnzimmer")
+        redirect(mock, alt)
+        screen.runOnUiThread { model().checkAddress() }
+        screen.waitUntil(20_000) { used() == alt }
+        screen.waitForIdle()
+        assertEquals(listOf("Wohnzimmer", alt, ""), (0..2).map { screen.onAllNodes(hasSetTextAction())[it].fetchSemanticsNode().config[SemanticsProperties.EditableText].text })
+        screen.onNode(hasText("Speichern") and hasClickAction()).performClick()
+        screen.waitUntil(15_000) { model().account.value?.alias == "Wohnzimmer" }
+        assertEquals(listOf(alt), model().savedAccounts.value.map { it.url })
+    }
+
+    /** Dasselbe Konto ist unter der neuen Adresse schon als eigenes Profil gemerkt: beide bleiben, nur die Verbindung geht dorthin, und sie bleibt dort. */
+    @Test fun doppeltGemerktBleibtBeimUmleiten() {
+        val account = signIn()
+        // Eine zweite Adresse, die auch antwortet: sie reicht die Anfragen an den Server weiter
+        val http = OkHttpClient()
+        MockWebServer().use { second ->
+            second.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = http.newCall(Request.Builder().url(alt + request.path)
+                    .header("Authorization", request.getHeader("Authorization").orEmpty()).build()).execute()
+                    .use { MockResponse().setResponseCode(it.code).setHeader("Content-Type", "application/json").setBody(it.body!!.string()) }
+            }
+            second.start()
+            onMain {
+                model().accounts.add(account.copy(url = alt))
+                model().accounts.setAlternate(account.id, second.address, null)
+                model().accounts.activate(account.id)
+            }
+            val saved = model().savedAccounts.value
+            redirect(mock, alt)
+            onMain { model().checkAddressNow() }
+            assertEquals(alt, used())
+            assertFalse("die naechste Pruefung wechselt nicht", onMain { model().checkAddressNow() })
+            assertEquals(alt to account.id, used() to model().account.value?.id)
+            assertEquals(saved, model().savedAccounts.value)
+        }
+    }
+
+    /** Waehrend der Wiedergabe zieht nichts um, ihr Strom haengt an der alten Adresse; danach schon. */
+    @Test fun umleitungWartetAufDasEndeDerWiedergabe() {
+        val account = signIn()
+        val film = runBlocking { model().client.value!!.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.single() }
+        PlaybackHost.start(screen.activity, model(), PlayRequest(film))
+        try {
+            assertTrue(PlaybackHost.isActive)
+            redirect(mock, alt)
+            assertFalse(onMain { model().checkAddressNow() })
+            assertEquals(mock to account.id, used() to model().account.value?.id)
+        } finally {
+            PlaybackHost.finished(0L, 0L, false, null, null)
+        }
+        screen.waitUntil(20_000) { used() == alt }
+        assertEquals(alt to null, model().account.value?.let { it.url to it.alternateUrl })
+    }
+
+    /** Leitet die zweite Adresse um, wird sie ersetzt; die erste und das Profil bleiben. */
+    @Test fun umgeleiteteZweiteAdresseWirdErsetzt() {
+        val account = signIn()
+        gateway(alt).use { front ->
+            onMain { model().accounts.setAlternate(account.id, front.address, account.serverId) }
+            debug("/__debug/down?host=$host")
+            screen.runOnUiThread { model().checkAddress() }
+            screen.waitUntil(20_000) { used() == alt }
+        }
+        assertEquals(listOf(account.id to alt), model().savedAccounts.value.map { it.id to it.alternateUrl })
+        assertEquals(alt, model().rememberedAddress(account.id))
+    }
+
+    /**
+     * Fuehrt die Umleitung nicht zum Server des Profils (Anmeldeseite eines WLANs, ein anderer Jellyfin), bleibt das Profil, wie es ist, und dort kommt
+     * keine Anmeldung an.
+     */
+    @Test fun umleitungWoandershinZaehltNicht() {
+        val account = signIn()
+        val page = MockResponse().setHeader("Content-Type", "text/html").setBody("<html><body>Willkommen im Hotel</body></html>")
+        val foreign = MockResponse().setHeader("Content-Type", "application/json")
+            .setBody("""{"Id":"fremd","ServerName":"Fremd","Version":"10.11.0","ProductName":"Jellyfin Server"}""")
+        for (answer in listOf(page, foreign)) MockWebServer().use { other ->
+            other.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = answer }
+            other.start()
+            redirect(mock, other.address)
+            assertFalse(onMain { model().checkAddressNow() })
+            assertEquals(listOf(account), model().savedAccounts.value)
+            assertEquals(mock, used())
+            val asked = List(other.requestCount) { other.takeRequest().run { "$path ${headers.toMultimap()}" } }
+            assertTrue("$asked", asked.none { account.token in it })
+        }
+    }
+
+    /** Das Ende erreicht die interne Adresse nicht mehr (WLAN verlassen): es kommt ueber die externe nach, sobald die App dorthin gewechselt hat. */
+    @Test fun dasEndeKommtUeberDieErreichbareAdresseNach() {
+        val account = signIn()
+        onMain { model().setAlternateAddress(account, alt) }
+        val film = runBlocking { model().client.value!!.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.single() }
+        PlaybackHost.start(screen.activity, model(), PlayRequest(film))
+        val player = Robolectric.buildActivity(PlayerActivity::class.java, shadowOf(screen.activity).nextStartedActivity).setup()
+        fun field(name: String): Any? = PlayerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(player.get())
+        try {
+            screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); field("loading") == false }
+            (field("player") as Player).stop()
+            (field("listener") as Player.Listener).onPlaybackStateChanged(Player.STATE_READY)
+            (field("player") as Player).seekTo(1_234_000)
+            debug("/__debug/down?host=$host")
+        } finally {
+            player.get().closeFromHost()
+            player.pause().stop().destroy()
+        }
+        fun saved() = OkHttpClient().newCall(Request.Builder().url("$alt/__debug/state").build()).execute().use {
+            JellyJson.parseToJsonElement(it.body!!.string()).jsonObject
+        }["progress"]!!.jsonObject[film.id]?.jsonPrimitive?.long
+        screen.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)); saved() == 12_340_000_000L }
+        assertEquals(alt, used())
+        debug("/__debug/reset?all=1")
+    }
+
     @Test fun zweiteAdresseVonSeerr() {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
@@ -278,6 +731,49 @@ class SecondAddressFlowTest {
         waitText("Anfragen")
         assertEquals(listOf(account.id to alt), model().savedAccounts.value.map { it.id to it.alternateUrl })
         assertEquals(alt, used())
+    }
+
+    /**
+     * Dasselbe Konto am selben Server, angemeldet unter einer Adresse, die das Profil noch nicht hatte: sie wird seine zweite und die zuletzt benutzte, auch
+     * wenn alle vier Plaetze belegt sind. Bis 1.2.128 entstand ein zweites Profil, oder die Grenze von vier stand im Weg.
+     */
+    @Test fun unterNeuerAdresseAngemeldetIstDasselbeProfil() {
+        val account = signIn()
+        onMain {
+            model().accounts.rename(account.id, "Wohnzimmer")
+            for (n in 2..4) model().accounts.add(StoredAccount("http://192.168.1.2$n:8096", "Server $n", "Gast", "Gast $n", "token-$n", deviceId = "geraet-$n",
+                serverId = "anderer-$n"))
+            model().accounts.activate(account.id)
+        }
+        val before = model().savedAccounts.value.map { it.id }.toSet()
+        screen.runOnUiThread { model().login(alt, "demo", "demo") }
+        screen.waitUntil(20_000) { !model().isBusy.value }
+        assertNull(model().errorMessage.value)
+        assertEquals(before, model().savedAccounts.value.map { it.id }.toSet())
+        assertEquals(account.copy(alias = "Wohnzimmer", alternateUrl = alt), model().account.value)
+        assertEquals(alt to alt, used() to model().rememberedAddress(account.id))
+        debug("/__debug/down?host=$host")
+        restarted { assertEquals("Der naechste Start beginnt dort", alt, it.client.value?.baseUrl) }
+    }
+
+    /** Leitet die erste Adresse selbst zur neuen um, tritt die an ihre Stelle: kein Paar, dessen eine Haelfte nur auf die andere zeigt. */
+    @Test fun ersteAdresseLeitetZurNeuenUm() {
+        val account = signIn()
+        redirect(mock, alt)
+        screen.runOnUiThread { model().login(alt, "demo", "demo") }
+        screen.waitUntil(20_000) { model().account.value?.url == alt }
+        assertEquals(listOf(account.copy(url = alt)), model().savedAccounts.value)
+        assertEquals(listOf(alt, alt), model().client.value.let { listOf(it?.origin, it?.baseUrl) })
+    }
+
+    /** Ohne die Kennung des Servers (aus der Capacitor-App) erkennt die App ein Profil unter einer neuen Adresse nicht: sie traegt sie beim Start nach. */
+    @Test fun kennungDesServersWirdNachgetragen() {
+        val account = signIn()
+        onMain {
+            model().accounts.replace(account.id, account.copy(serverId = null))
+            model().accounts.add(StoredAccount("http://192.168.1.20:8096", "Ferienhaus", "Gast", "Alex", "token-2", deviceId = "geraet-2", serverId = "ferienhaus"))
+        }
+        restarted { next -> idling { next.accounts.accounts.value.accounts.first { it.id == account.id }.serverId == account.serverId } }
     }
 
     /**
@@ -385,6 +881,65 @@ class SecondAddressFlowTest {
         checkSeerr(model())
         assertEquals(listOf(mock, mock), addresses())
         assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+    }
+
+    /**
+     * Die Sitzung bei Seerr gilt nicht mehr (abgelaufen, verworfen), und die App wurde seitdem neu gestartet: "Neu anmelden" fragt die interne Adresse und,
+     * weil sie unterwegs schweigt, die externe. Bis 1.2.128 hiess es "Seerr nicht erreichbar".
+     */
+    @Test fun neuBeiSeerrAnmeldenFindetDieAndereAdresse() {
+        signIn()
+        onMain {
+            model().seerr.connect(mock, "demo", "demo")
+            model().seerr.setAlternate(alt)
+        }
+        val saved = model().account.value!!
+        screen.runOnUiThread { model().seerr.activate(saved.copy(seerr = saved.seerr!!.copy(cookie = ""))) }
+        debug("/__debug/down?host=$host")
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+        assertEquals(listOf(mock, alt), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
+        assertEquals("beide bleiben", mock to alt, model().account.value?.seerr?.let { it.url to it.alternateUrl })
+    }
+
+    /** Leitet die zweite Adresse von Seerr um, wird sie ersetzt; Sitzung und erste Adresse bleiben. */
+    @Test fun umgeleiteteZweiteAdresseVonSeerr() {
+        val account = signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        gateway(alt).use { front ->
+            val seerr = model().account.value!!.seerr!!.copy(alternateUrl = front.address)
+            onMain { model().accounts.setSeerr(account.id, seerr) }
+            screen.runOnUiThread { model().seerr.activate(account.copy(seerr = seerr)) }
+            debug("/__debug/down?host=$host")
+            checkSeerr(model(), quiet = true)
+            assertEquals(listOf(mock, alt), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
+            assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+            screen.waitUntil(5_000) { model().account.value?.seerr == seerr.copy(alternateUrl = alt) }
+        }
+    }
+
+    /**
+     * Antwortete Seerr nicht, findet die App es von selbst wieder: mit dem naechsten Netz (bis 1.2.128 nur mit zweiter Adresse) und sonst nach einer Minute
+     * (bis 1.2.128 erst nach einer Rueckkehr in die App).
+     */
+    @Test fun seerrMeldetSichVonSelbstWieder() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        fun outage() {
+            debug("/__debug/mode?set=down")
+            checkSeerr(model(), quiet = true)
+            assertEquals(SeerrHub.Status.UNREACHABLE, model().seerr.connection.value.status)
+            debug("/__debug/mode?set=ok")
+        }
+        outage()
+        val cm = screen.activity.getSystemService(ConnectivityManager::class.java)
+        val network = cm.activeNetwork!!
+        shadowOf(cm).setActiveNetworkInfo(null)
+        screen.runOnUiThread { shadowOf(cm).networkCallbacks.forEach { it.onLost(network) } }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+        outage()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
     }
 
     /** Wieder zu Hause geht Seerr still zurueck an die interne Adresse: die Liste der Anfragen bleibt dabei stehen (bis 1.2.127 verschwand sie und lud neu). */

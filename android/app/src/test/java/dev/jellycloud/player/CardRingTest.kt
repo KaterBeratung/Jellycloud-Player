@@ -63,6 +63,12 @@ class CardRingTest {
         assertEquals(listOf("37 Prozent gesehen"), spoken())
     }
 
+    /** Gesehen und noch einmal angefangen: Haken und Balken stehen da, gesagt wird es einmal, wie in der Windows-App. */
+    @Test fun breiteKarteGesehenUndAngefangen() {
+        show { ThumbCard(started.copy(userData = UserData(playedPercentage = 37.4, played = true)), onClick = {}) }
+        assertEquals(listOf("Gesehen"), spoken())
+    }
+
     @Test fun gesehenSchlaegtDenRingSerienUndFolgenOhne() {
         show {
             Column {
@@ -74,12 +80,22 @@ class CardRingTest {
         assertEquals(listOf("Gesehen", "4 ungesehen"), spoken())
     }
 
-    @Test fun topZehnMitRingUndFortschrittInDerBeschriftung() {
-        show { TopTenCard(2, started, Rankings.aura(0x7c5cff), onClick = {}) }
-        val label = compose.onAllNodes(hasContentDescription("Aurora Protocol", substring = true)).fetchSemanticsNodes()
+    @Test fun topZehnNenntDieEckeInDerBeschriftung() {
+        show {
+            Column {
+                TopTenCard(2, started, Rankings.aura(0x7c5cff), onClick = {})
+                TopTenCard(3, started.copy(id = "m2", userData = UserData(playedPercentage = 37.4, played = true)), Rankings.aura(0x7c5cff), onClick = {})
+                TopTenCard(4, BaseItem(id = "s1", name = "Nordlicht", type = "Series", userData = UserData(unplayedItemCount = 4)), Rankings.aura(0x7c5cff), onClick = {})
+                TopTenCard(5, BaseItem(id = "s2", name = "Hafen", type = "Series"), Rankings.aura(0x7c5cff), onClick = {})
+            }
+        }
+        val labels = compose.onAllNodes(hasContentDescription("Platz", substring = true)).fetchSemanticsNodes()
             .flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-        // Die Karte spricht als ein Ganzes (clearAndSetSemantics): der Ring steht nur in ihrer Beschriftung
-        assertTrue("Fortschritt am Ende der Beschriftung: $label", label.any { it.startsWith("Platz 2: Aurora Protocol") && it.endsWith(", 37 Prozent gesehen") })
+        // Die Karte spricht als ein Ganzes (clearAndSetSemantics): Ring, Haken und Zahl stehen nur in ihrer Beschriftung (bis 1.2.128 nur der Ring)
+        val ends = listOf("Platz 2: Aurora Protocol" to ", 37 Prozent gesehen", "Platz 3: Aurora Protocol" to ", Gesehen", "Platz 4: Nordlicht" to ", 4 ungesehen")
+        assertEquals("$labels", 4, labels.size)
+        ends.forEachIndexed { i, (start, end) -> assertTrue("'${labels[i]}' von '$start' bis '$end'", labels[i].startsWith(start) && labels[i].endsWith(end)) }
+        assertEquals("ohne Ecke nichts dazu", "Platz 5: Hafen", labels[3])
     }
 
     @Test @Config(qualifiers = "en-rUS-w393dp-h851dp-port-night-xxhdpi")

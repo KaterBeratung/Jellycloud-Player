@@ -111,7 +111,7 @@ const DEFAULT_SETTINGS = {
     // Bitratengrenze (Plan P21, src/shared/bitrate.js): 0 = Automatisch (keine eigene Grenze: im Heimnetz keine, ueber das Internet die des Servers),
     // sonst Mbit/s; ueber das Internet gilt die Grenze des Servers immer zuerst
     maxBitrateMbps: 0,
-    allowTranscode: true, // false: nur Direct Play / Direct Stream
+    allowTranscode: true, // false: nur Direct Play
     bufferMb: 256,
     readaheadSec: 40,
     allowSelfSigned: false // selbstsignierte HTTPS-Zertifikate des eigenen Servers erlauben
@@ -133,8 +133,7 @@ const DEFAULT_SETTINGS = {
     rememberWindow: true, // Fensterposition und -groesse merken
     spoilerProtection: false, // Bilder und Beschreibung ungesehener Folgen ausblenden
     autoUpdate: true, // beim Start und danach alle paar Stunden nach einer neuen Version suchen (laden und installieren nur nach Bestaetigung)
-    logRetentionDays: 7, // Protokolle so viele Tage aufbewahren: 1, 7, 14 oder 30 (seit 1.2.45, wie die Apple-App; src/main/playback-log.js)
-    updateSeen: '' // Version, fuer die der Hinweis "Update verfuegbar" schon gezeigt wurde (nur einmal je Version, danach bleibt der Punkt am Zahnrad)
+    logRetentionDays: 7 // Protokolle so viele Tage aufbewahren: 1, 7, 14 oder 30 (seit 1.2.45, wie die Apple-App; src/main/playback-log.js)
   }
 };
 
@@ -259,6 +258,7 @@ class ConfigCore {
       }
       delete gen.updateSource;
       delete gen.updateCustom;
+      delete gen.updateSeen; // seit 1.2.129 steht ein gefundenes Update oben rechts, solange es eines gibt: es gibt nichts mehr zu merken
       // Tags (4K, HDR, Atmos ...) haben keinen Schalter mehr (wie in der Apple-App, Entscheidung E7): ein gespeicherter Wert faellt weg
       delete look.showBadges;
       // Version 10 (Angleichung an die Apple-App): nur dunkle Designs (das helle "daylight" wird Midnight Blue), keine Animationsstufe (Bewegung nimmt
@@ -477,23 +477,31 @@ class ConfigCore {
   }
 
   /**
-   * Das gemerkte Profil eines Kontos an einer Adresse: der ersten des Profils, sonst seiner zweiten (dasselbe Konto am selben Server, nur auf dem anderen
-   * Weg erreicht; bis 1.2.126 entstand daraus ein zweites Profil); null: noch keines.
+   * Das gemerkte Profil eines Kontos: das an dieser Adresse (seiner ersten, sonst seiner zweiten), sonst das an der gefragten (asked), die hierher umleitete,
+   * sonst das am selben Server (serverId; bis 1.2.128 entstand unter einer neuen Adresse ein zweites Profil); null: noch keines.
    */
-  profileAt(url, userId) {
+  profileAt(url, userId, { asked = url, serverId = '' } = {}) {
     const id = this.profileId(url, userId);
-    const { servers } = this.data;
-    return servers.find((s) => s.id === id) ?? servers.find((s) => s.alternateUrl && Addresses.same(s.alternateUrl, url) && Addresses.sameId(s.userId, userId)) ?? null;
+    const own = this.data.servers.filter((s) => Addresses.sameId(s.userId, userId));
+    return (
+      this.data.servers.find((s) => s.id === id) ??
+      own.find((s) => Addresses.belongs(url, s)) ??
+      own.find((s) => Addresses.belongs(asked, s)) ??
+      own.find((s) => Addresses.sameId(s.serverId, serverId)) ??
+      null
+    );
   }
 
   /**
    * Die Geraetekennung fuer eine Anmeldung unter einer Adresse (wie die Apple-App, deviceIdForLogin). Jellyfin haelt je Konto und Geraet nur EINE
    * Anmeldung: mit derselben Kennung meldete ein zweites Profil desselben Kontos (derselbe Server unter einer anderen Adresse) das erste ab. Es gilt also
-   * die der Profile an dieser Adresse oder die des Geraets, solange kein Profil an einer anderen Adresse sie benutzt, sonst eine neue.
+   * die der Profile an dieser Adresse, ohne solche die der Profile desselben Servers (dort erneuert die Anmeldung ihr Profil, saveServer), oder die des
+   * Geraets, solange kein anderes Profil sie benutzt, sonst eine neue.
    */
-  deviceIdForLogin(url) {
+  deviceIdForLogin(url, serverId = '') {
     const { servers, deviceId } = this.data;
-    const here = servers.filter((s) => Addresses.belongs(url, s));
+    const at = servers.filter((s) => Addresses.belongs(url, s));
+    const here = at.length ? at : servers.filter((s) => Addresses.sameId(s.serverId, serverId));
     const taken = new Set(servers.filter((s) => !here.includes(s)).map((s) => s.deviceId || deviceId));
     return [...here.map((s) => s.deviceId || deviceId), deviceId].find((id) => !taken.has(id)) ?? this.env.uuid();
   }
@@ -513,13 +521,16 @@ class ConfigCore {
   }
 
   // ---------- Seerr je Profil (seit Version 10; nur mit dem Jellyfin-Konto, kein API-Schluessel) ----------
-  /** Seerr des aktiven Profils. url: wo die Anmeldung geschah; secret = Sitzungs-Cookie, verschluesselt wie die Jellyfin-Token. */
-  saveSeerr({ url, userName, jellyfinUserId = '', secret }) {
+  /**
+   * Seerr des aktiven Profils. url: wo die Anmeldung geschah; asked: die gefragte Adresse, falls sie dorthin umleitete; secret = Sitzungs-Cookie,
+   * verschluesselt wie die Jellyfin-Token.
+   */
+  saveSeerr({ url, asked = url, userName, jellyfinUserId = '', secret }) {
     const s = this.data.servers.find((x) => x.id === this.data.activeServerId);
     if (!s) throw Object.assign(new Error('Kein Profil angemeldet'), { code: 'NO_PROFILE' });
-    // Erneut angemeldet beim selben Seerr, unter der ersten oder der zweiten Adresse: beide bleiben (wie die des Profils, saveServer), die naechste Verbindung
-    // beginnt dort
-    const keep = s.seerr && Addresses.belongs(url, s.seerr) ? s.seerr : null;
+    // Erneut angemeldet beim selben Seerr, unter der ersten oder der zweiten Adresse: beide bleiben (wie die des Profils, saveServer), eine umgeleitete
+    // weicht ihrem Ziel, und die naechste Verbindung beginnt dort
+    const keep = s.seerr && (Addresses.belongs(url, s.seerr) || Addresses.belongs(asked, s.seerr)) ? Addresses.redirected(s.seerr, asked, url) : null;
     const first = keep?.url ?? url;
     s.seerr = withAddresses(
       { url: first, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) },
@@ -552,6 +563,17 @@ class ConfigCore {
     withAddresses(z, { alternateUrl, lastUrl: alternateUrl ? z.lastUrl : '' });
     this._save();
     return true;
+  }
+
+  /** Eine Adresse (asked) des Seerr des aktiven Profils leitet inzwischen auf found um: das Ziel tritt an ihre Stelle, die Sitzung bleibt. */
+  redirectSeerr(asked, found) {
+    const z = this.data.servers.find((x) => x.id === this.data.activeServerId)?.seerr;
+    if (!z) return;
+    const { url, alternateUrl } = Addresses.redirected(z, asked, found);
+    z.url = url;
+    withAddresses(z, { alternateUrl, lastUrl: found });
+    this.data.seerrAddress = url.slice(0, 300);
+    this._save();
   }
 
   /** Unter welcher Adresse das Seerr eines Profils zuletzt antwortete (damit beginnt seine naechste Verbindung); nur bei zweiter Adresse. */
@@ -628,12 +650,12 @@ class ConfigCore {
   }
 
   /**
-   * Legt ein Profil (Server und Benutzer) an oder aktualisiert es und macht es aktiv; eigener Name, Seerr und beide Adressen bleiben (wie die Apple-App,
-   * adopt), die naechste Verbindung beginnt an der Adresse der Anmeldung. serverId: Kennung des Servers (/System/Info/Public), damit eine neue Adresse
-   * spaeter als derselbe Server erkannt wird; deviceId: die Kennung, unter der die Anmeldung geschah. Ueber der Grenze: Fehler PROFILE_LIMIT.
+   * Legt ein Profil (Server und Benutzer) an oder aktualisiert es und macht es aktiv; eigener Name, Seerr und erste Adresse bleiben (wie die Apple-App,
+   * adopt), die naechste Verbindung beginnt an der Adresse der Anmeldung: eine neue wird die zweite (eine andere zweite weicht). serverId: Kennung des Servers
+   * (/System/Info/Public), an der sie als derselbe Server erkannt wird; deviceId: die Kennung, unter der die Anmeldung geschah. Ueber der Grenze: Fehler PROFILE_LIMIT.
    */
   saveServer({ url, name, serverId = '', userId, userName, token, deviceId = '' }) {
-    const prev = this.profileAt(url, userId);
+    const prev = this.profileAt(url, userId, { serverId });
     const id = prev?.id ?? this.profileId(url, userId);
     if (!this.mayAddProfile(id)) throw Object.assign(new Error(`Höchstens ${MAX_PROFILES} Profile`), { code: 'PROFILE_LIMIT' });
     const sid = typeof serverId === 'string' && serverId ? serverId : typeof prev?.serverId === 'string' ? prev.serverId : '';
@@ -650,7 +672,7 @@ class ConfigCore {
         label: prev?.label || '',
         ...(prev?.seerr ? { seerr: prev.seerr } : {})
       },
-      { alternateUrl: prev?.alternateUrl, lastUrl: url }
+      { alternateUrl: prev && !Addresses.belongs(url, prev) ? url : prev?.alternateUrl, lastUrl: url }
     );
     if (prev) this.data.servers[this.data.servers.indexOf(prev)] = entry;
     else this.data.servers.push(entry);
@@ -658,6 +680,20 @@ class ConfigCore {
     this._adoptHomeRows(); // das erste Profil nach einem Start ohne Profil bekommt die Reihen des Geraets
     this._save();
     return id;
+  }
+
+  /**
+   * Eine neue Anmeldung unter einer Geraetekennung loest am Server die bisherige desselben Kontos ab. Ist diese gemerkt, bekommt ihr Profil das neue Token;
+   * sonst aendert sich nichts, auch nicht, welches Profil aktiv ist. Gibt die Kennung des Profils zurueck, sonst null.
+   */
+  renewToken({ url, serverId, userId, deviceId, token }) {
+    const s = this.data.servers.find(
+      (x) => Addresses.sameId(x.userId, userId) && (x.deviceId || this.data.deviceId) === deviceId && (Addresses.belongs(url, x) || Addresses.sameId(x.serverId, serverId))
+    );
+    if (!s) return null;
+    s.token = this._encode(token);
+    this._save();
+    return s.id;
   }
 
   setActive(id) {

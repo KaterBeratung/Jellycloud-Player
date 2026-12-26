@@ -28,7 +28,10 @@ import kotlin.math.roundToInt
 // Sitzung, nie das Passwort. Die Sitzung geht nur an den Seerr-Server (keine Weiterleitungen, kein Cookie-Speicher). Alles, was Seerr liefert,
 // bekommt einen festen Typ und eine Obergrenze; Unbekanntes faellt weg.
 
-/** `code`: "OFFLINE" (keine Antwort, Netz) oder "TIMEOUT" (Frist), wenn Seerr gar nicht erreicht wurde; "QC_…" fuer Quick Connect. */
+/**
+ * `code`: "OFFLINE" (keine Antwort, Netz) oder "TIMEOUT" (Frist), wenn Seerr gar nicht erreicht wurde; "QUOTA": das Kontingent reicht fuer die Anfrage
+ * nicht; "NOTHING_REQUESTED": Seerr hat nichts angelegt; "QC_…" fuer Quick Connect.
+ */
 class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
     /** Seerr wurde nicht erreicht: kein Netz, verweigert, Frist oder ein Zwischenrechner ohne Seerr dahinter (Apple 121.5, `SeerrError.network`). */
     val isNetworkProblem: Boolean get() = code == OFFLINE || code == TIMEOUT || ConnectionTrouble.isGatewayStatus(status)
@@ -36,6 +39,8 @@ class SeerrError(message: String, val status: Int = 0, val code: String = "") : 
     companion object {
         const val OFFLINE = "OFFLINE"
         const val TIMEOUT = "TIMEOUT"
+        const val QUOTA = "QUOTA"
+        const val NOTHING_REQUESTED = "NOTHING_REQUESTED"
     }
 }
 
@@ -83,7 +88,6 @@ data class SeerrDetails(
     val library: LibraryMatch.Ids = LibraryMatch.Ids(),
 ) {
     val isMovie: Boolean get() = mediaType == "movie"
-    fun asResult() = SeerrResult(mediaType, id, title, year, overview, posterPath, status, rating, backdropPath)
 }
 
 data class SeerrPerson(
@@ -167,17 +171,27 @@ class SeerrClient(
             }
         }
 
-        /** Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich). */
-        suspend fun probe(input: String, http: OkHttpClient = SHARED): String {
+        /** Nur fuer `probe`: die oeffentliche Frage ohne Sitzung folgt Umleitungen (http auf https, umgezogen), alles Angemeldete keiner. */
+        private val PROBING: OkHttpClient by lazy { SHARED.newBuilder().followRedirects(true).followSslRedirects(true).build() }
+        private const val STATUS_PATH = "/api/v1/status"
+
+        /**
+         * Findet einen erreichbaren Seerr-Server (GET /api/v1/status ist oeffentlich) und liefert die Adresse, unter der er geantwortet hat: leitet die
+         * eingegebene um, die, zu der sie fuehrt.
+         */
+        suspend fun probe(input: String, http: OkHttpClient = PROBING): String {
             var last: Exception? = null
             for (url in candidateUrls(input)) {
                 try {
-                    call(http, Request.Builder().url("$url/api/v1/status").header("Accept", "application/json").build(), 6_000) { r ->
+                    return call(http, Request.Builder().url(url + STATUS_PATH).header("Accept", "application/json").build(), 6_000) { r ->
                         if (!r.isSuccessful) throw SeerrError(t("Server antwortet mit ${r.code}", "Server responds with ${r.code}"), r.code)
                         val info = runCatching { JellyJson.parseToJsonElement(r.body?.string().orEmpty()) }.getOrNull() as? JsonObject
-                        if ((info?.get("version") as? JsonPrimitive)?.isString != true) throw SeerrError(t("Das ist kein Seerr-Server", "This isn’t a Seerr server"))
+                        val found = if (r.priorResponse == null) url else ServerAddresses.answered(r.hops(), STATUS_PATH)
+                        if (found == null || (info?.get("version") as? JsonPrimitive)?.isString != true) {
+                            throw SeerrError(t("Das ist kein Seerr-Server", "This isn’t a Seerr server"))
+                        }
+                        found
                     }
-                    return url
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -467,6 +481,8 @@ class SeerrClient(
         if (method == "GET" && CONTENT_PATHS.any { path.startsWith(it) } && q["language"] == null) lang(language()).takeIf { it.isNotEmpty() }?.let { q["language"] = it }
         val url = ("$baseUrl/api/v1$path").toHttpUrlOrNull()?.newBuilder()?.apply {
             for ((k, v) in q) if (v != null && v.toString().isNotEmpty()) addQueryParameter(k, v.toString())
+            // Seerr nimmt Sonderzeichen nur kodiert an (sonst 400); OkHttp laesst allein den Stern stehen ("M*A*S*H")
+            build().encodedQuery?.let { encodedQuery(it.replace("*", "%2A")) }
         }?.build() ?: throw SeerrError(t("Ungültige Seerr-Adresse", "Invalid Seerr address"))
         val rb = Request.Builder().url(url).header("Accept", "application/json")
         cookie?.takeIf { it.isNotEmpty() }?.let { rb.header("Cookie", "connect.sid=$it") }
@@ -480,6 +496,9 @@ class SeerrClient(
                 val text = r.body?.string().orEmpty()
                 if (!r.isSuccessful) {
                     val message = runCatching { (JellyJson.parseToJsonElement(text) as? JsonObject)?.str("message") }.getOrNull().orEmpty()
+                    // "Series Quota exceeded." bzw. "Movie Quota exceeded.": derselbe Stand wie ohne das Recht dazu, nur der Satz nennt den Grund
+                    if (r.code == 403 && message.contains("Quota exceeded", ignoreCase = true))
+                        throw SeerrError(t("Das Kontingent reicht dafür nicht.", "That’s more than the request limit allows."), 403, SeerrError.QUOTA)
                     throw SeerrError(if (r.code == 409) t("Bereits angefragt", "Already requested")
                         else message.ifEmpty { if (r.code == 404) t("Nicht gefunden", "Not found") else unexpected(r.code) }, r.code)
                 }
@@ -487,7 +506,7 @@ class SeerrClient(
                 runCatching { JellyJson.parseToJsonElement(text) }.getOrElse { throw SeerrError(t("Unerwartete Antwort von Seerr", "Unexpected response from Seerr")) }
             }
         } catch (e: SeerrError) {
-            throw if (e.status == 401 || e.status == 403) refusal(path) else e
+            throw if ((e.status == 401 || e.status == 403) && e.code != SeerrError.QUOTA) refusal(path) else e
         }
     }
 
@@ -532,16 +551,19 @@ class SeerrClient(
         if (id <= 0) throw SeerrError(t("Ungültige Titel-ID", "Invalid title ID"))
     }
 
-    /** Eine Anfrage: ein Film oder die gewaehlten Staffeln (ohne: alle). Immer eine allgemeine Anfrage, nie 4K. */
-    suspend fun requestMedia(mediaType: String, id: Int, seasons: List<Int>? = null): Pair<Int?, Int?> {
+    /**
+     * Eine Anfrage: ein Film oder die gewaehlten Staffeln (ohne: alle). Immer eine allgemeine Anfrage, nie 4K. Bleibt von den Staffeln keine uebrig, antwortet
+     * Seerr mit Erfolg (202), legt aber nichts an.
+     */
+    suspend fun requestMedia(mediaType: String, id: Int, seasons: List<Int>? = null) {
         check(mediaType, id)
         val chosen = if (mediaType == "tv" && seasons != null) seasons.filter { it in 1..999 }.distinct().sorted().also { if (it.isEmpty()) throw SeerrError(t("Keine Staffel gewählt", "No season selected")) } else null
         val body = buildJsonObject {
             put("mediaType", mediaType); put("mediaId", id); put("is4k", false)
             if (mediaType == "tv") { if (chosen == null) put("seasons", "all") else putJsonArray("seasons") { chosen.forEach { add(JsonPrimitive(it)) } } }
         }
-        val r = obj("POST", "/request", body = body)
-        return r?.int("status") to r?.obj("media")?.int("status")
+        if (obj("POST", "/request", body = body)?.int("id") == null) throw SeerrError(
+            t("Seerr nennt dazu keine Staffel, die sich anfragen lässt.", "Seerr doesn’t list a season you can request."), code = SeerrError.NOTHING_REQUESTED)
     }
 
     suspend fun requestPage(userId: Int? = null, skip: Int = 0, take: Int = 50): SeerrRequestPage {

@@ -329,16 +329,27 @@ class NotificationCenter(
         val from = prefixOf(oldProfile)
         val to = prefixOf(newProfile)
         if (from == to) return
-        for (n in runCatching { io.names() }.getOrDefault(emptyList())) {
-            if (!n.startsWith(from)) continue
-            val text = runCatching { io.read(n) }.getOrNull()
-            val target = to + n.removePrefix(from)
-            runCatching { io.remove(target) }
-            if (text != null) runCatching { io.write(target, text) }
-            runCatching { io.remove(n) }
-        }
+        for (n in runCatching { io.names() }.getOrDefault(emptyList())) if (n.startsWith(from)) moveStore(n, to + n.removePrefix(from))
         key?.takeIf { it.profile == oldProfile }?.let { key = Key(newProfile, it.seerr, nameOf(newProfile, it.seerr)) }
-        if (newsProfile == oldProfile) newsProfile = newProfile // die Neuerungen zogen mit ("<Profil>-news")
+        if (newsProfile == oldProfile) {
+            newsProfile = newProfile // die Neuerungen zogen mit ("<Profil>-news")
+            publish() // die Oberflaeche vergleicht, wem der Stand gehoert
+        }
+    }
+
+    /** Seerr eines Profils hat eine neue erste Adresse bekommen (die alte leitet um): der Bestand dazu zieht mit. */
+    fun moveSeerr(profile: String, from: String, to: String) {
+        val target = nameOf(profile, to)
+        moveStore(nameOf(profile, from), target)
+        key?.takeIf { it.profile == profile && it.seerr == from }?.let { key = Key(profile, to, target) }
+    }
+
+    private fun moveStore(from: String, to: String) {
+        if (from == to) return
+        val text = runCatching { io.read(from) }.getOrNull()
+        runCatching { io.remove(to) }
+        if (text != null) runCatching { io.write(to, text) }
+        runCatching { io.remove(from) }
     }
 
     /** Die Anfrage aendert der Nutzer gleich selbst in der App (genehmigen, ablehnen, erneut versuchen, zurueckziehen): ihr neuer Stand wird nicht gemeldet. */

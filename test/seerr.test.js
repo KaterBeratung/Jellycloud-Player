@@ -57,6 +57,22 @@ test('Suche: nur Filme und Serien (Personen fallen weg), Status aus mediaInfo, J
   assert.ok(sent.length >= 2);
 });
 
+test('Suche mit Sonderzeichen: ! \' ( ) * gehen kodiert hinaus, sonst lehnt Seerr die Abfrage mit 400 ab', async () => {
+  const urls = [];
+  const spy = (url, init) => {
+    urls.push(url.split('/search?')[1]); // wie der Client sie baut, bevor fetch sie liest (das kodiert nur den Apostroph)
+    return globalThis.fetch(url, init);
+  };
+  const c = new SeerrClient({ baseUrl: base, cookie: (await cookieClient()).cookie, fetch: spy });
+  SEERR.catalog.push({ id: 19913, mediaType: 'movie', title: "(500) Days: It's M*A*S*H!", releaseDate: '2009-07-17' });
+  try {
+    assert.deepEqual((await c.search("(500) Days: It's M*A*S*H!")).map((r) => r.id), [19913]);
+  } finally {
+    SEERR.catalog.pop();
+  }
+  assert.deepEqual(urls, ['query=%28500%29%20Days%3A%20It%27s%20M%2AA%2AS%2AH%21&page=1']);
+});
+
 test('Trend: nur Filme (keine Serien, Personen, Doppelten, gesperrten Titel), ueber mehrere Seiten, mit Stand', async () => {
   const c = await cookieClient();
   const list = await c.trending();
@@ -246,13 +262,28 @@ test('Anfragen: Film ohne Staffeln, Serie ohne Wahl komplett; nie 4K; Antwort mi
 test('Anfragen: Fehler werden verstaendlich (409 schon angefragt, 403 Kontingent, 401 Sitzung abgelaufen, ungueltige Eingaben)', async () => {
   const c = await cookieClient();
   await assert.rejects(() => c.requestMedia({ mediaType: 'movie', mediaId: 5151 }), (e) => e.status === 409 && /Bereits angefragt/.test(e.message));
-  await assert.rejects(() => c.requestMedia({ mediaType: 'movie', mediaId: 9999 }), (e) => e.status === 403 && /Kontingent/.test(e.message));
+  await assert.rejects(() => c.requestMedia({ mediaType: 'movie', mediaId: 9999 }), (e) => e.status === 403 && e.code === 'SEERR_QUOTA' && e.message === 'Das Kontingent reicht dafür nicht.');
+  assert.equal(state.log.filter((l) => l.at === 'seerr:GET /auth/me').length, 0, 'der Grund steht in der Antwort: keine Nachfrage nach der Sitzung');
   await assert.rejects(() => c.requestMedia({ mediaType: 'person', mediaId: 1 }), /Unbekannter Medientyp/);
   await assert.rejects(() => c.requestMedia({ mediaType: 'movie', mediaId: -3 }), /Ungueltige/);
   await assert.rejects(() => c.requestMedia({ mediaType: 'movie', mediaId: 'abc' }), /Ungueltige/);
   assert.equal(state.log.filter((l) => l.at === 'seerr:request-body').length, 2, 'ungueltige Eingaben erreichen den Server nicht');
   SEERR.expired = true;
   await assert.rejects(() => c.search('mock'), (e) => e.status === 401 && /abgelaufen/.test(e.message));
+});
+
+test('Erfolg ohne Nummer: bei einer Serie ist nichts angefragt (202), sonst ist die Antwort unverstaendlich; auch beim Aendern und beim Melden', async () => {
+  const answering = (status, body) =>
+    new SeerrClient({ baseUrl: 'http://seerr.test:5055', cookie: 'abc', fetch: async (url) => new Response(JSON.stringify(/(movie|tv).\d+$/.test(url) ? { id: 1, mediaInfo: { id: 7 } } : body), { status }) });
+  const none = { message: 'No seasons available to request' };
+  const nothing = (e) => e instanceof SeerrError && e.code === 'SEERR_NO_SEASONS' && e.message === 'Seerr nennt dazu keine Staffel, die sich anfragen lässt.';
+  await assert.rejects(() => answering(202, none).requestMedia({ mediaType: 'tv', mediaId: 2001, seasons: [2] }), nothing);
+  await assert.rejects(() => answering(202, none).updateRequest(3, { mediaType: 'tv', seasons: [2] }), nothing);
+  const strange = (e) => e instanceof SeerrError && !e.code && /Unerwartete Antwort/.test(e.message);
+  await assert.rejects(() => answering(200, {}).requestMedia({ mediaType: 'movie', mediaId: 603 }), strange);
+  await assert.rejects(() => answering(200, {}).updateRequest(3, { mediaType: 'movie' }), strange);
+  await assert.rejects(() => answering(200, {}).reportIssue({ mediaType: 'movie', tmdbId: 603, issueType: 1 }), strange, 'eine Meldung ohne Nummer gibt es nicht');
+  await answering(200, { id: 3 }).updateRequest(3, { mediaType: 'tv', seasons: [2] });
 });
 
 test('Kein Cookie-Speicher des Browser-Stacks: alle Anfragen gehen mit credentials "omit" raus', async () => {

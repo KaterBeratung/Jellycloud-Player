@@ -2,7 +2,12 @@ import { t } from './i18n.js';
 import { contextSpot, openMenu, refreshCards, toast, toastNotDone } from './ui.js';
 import { api } from './api.js';
 import { navigate, liveViews, tellViews } from './router.js';
+import { state } from './state.js';
+import { syncNotices } from './notices.js';
 import { isTv } from './tv.js';
+
+const Live = window.JCLiveRefresh; // wann die offenen Seiten nachladen (src/shared/live-refresh.js)
+const MovieParts = window.JCMovieParts; // Filme aus mehreren Dateien (src/shared/movie-parts.js)
 
 let starts = 0; // Nummer des juengsten Starts: ein aelterer, der noch auf den Server wartet, gibt auf
 let pending = null; // was gerade startet: { id, opening }; opening: der Player oeffnet schon, bis dahin gilt ein anderer Klick
@@ -33,19 +38,40 @@ async function startPlayback(id, find) {
     if (mine === starts) {
       pending = null;
       document.documentElement.classList.remove('is-starting');
+      catchUpContent(); // spielt jetzt etwas, erst nach dem Player (app.js onPlayerClosed)
     }
   }
 }
 
+/**
+ * Eintraege, deren "Gesehen" gerade gespeichert wird: der Server kennt solange noch die alte Stelle, wer jetzt startet, beginnt deshalb vorn. fromTop
+ * ergaenzt dafuer den Start eines Eintrags, der zu einem von ihnen gehoert (eine Folge zu Staffel und Serie, ein Teil zu seinem Film).
+ */
+const marking = new Set();
+export const fromTop = (...ids) => (ids.some((id) => marking.has(id)) ? { startTicks: 0 } : {});
+
 /** Startet einen Eintrag (req wie jc.play: itemId, resume, startTicks, Fassung und Spuren). */
-export const playItem = (req) => startPlayback(req.itemId, () => req);
+export const playItem = (req) => startPlayback(req.itemId, () => ({ ...req, ...fromTop(req.itemId) }));
+
+/** Startet einen Film oder eine Folge dort, wo es weitergeht. */
+export const resumeItem = (item) => playItem({ itemId: item.Id, resume: true, ...fromTop(item.SeasonId, item.SeriesId) });
+
+/** Speichert "Gesehen", bei einem Film aus mehreren Dateien fuer jeden Teil (parts: die Teile, wenn sie bekannt sind). Wirft, wenn der Server es nicht annimmt. */
+export async function savePlayed(item, played, parts) {
+  marking.add(item.Id);
+  try {
+    await MovieParts.setPlayed(api, item, played, parts);
+  } finally {
+    marking.delete(item.Id);
+  }
+}
 
 /** Gesehen umschalten. true, wenn der Server es uebernommen hat (dann steht der neue Stand in item.UserData). */
 async function toggleWatched(item) {
   const next = !item.UserData?.Played;
   try {
-    await api.setPlayed(item.Id, next);
-    item.UserData = { ...(item.UserData ?? {}), Played: next, PlaybackPositionTicks: 0, PlayedPercentage: 0 };
+    await savePlayed(item, next);
+    item.UserData = MovieParts.marked(item, next).UserData;
     toast(next ? t('toast.markedWatched') : t('toast.markedUnwatched'));
     return true;
   } catch (e) {
@@ -75,10 +101,11 @@ async function toggleFavorite(item) {
  */
 export function playSeries(item) {
   if (item.Type !== 'Series') return playItem({ itemId: item.Id, resume: true });
+  const start = fromTop(item.Id);
   return startPlayback(item.Id, async () => {
     const { episode, resume } = await window.jc.seriesTarget(item.Id);
     if (!episode) toast(t('toast.noEpisodes'), { type: 'error' });
-    return episode && { itemId: episode.Id, resume };
+    return episode && { itemId: episode.Id, resume, ...start };
   });
 }
 
@@ -86,29 +113,53 @@ export function playSeries(item) {
 
 /**
  * Nach einer Aenderung am Stand eines Eintrags (Gesehen, Favorit, aus "Weiterschauen" entfernt; wie AppModel.itemStateChanged der Apple-App): jede
- * lebende Ansicht, die sichtbare und die im Speicher des Routers, zeigt danach den Stand des Servers. Eine Ansicht mit itemChanged(id) laedt selbst nach
+ * lebende Ansicht, die sichtbare und die im Speicher des Routers, zeigt danach den Stand des Servers. Eine Ansicht mit itemChanged(ids) laedt selbst nach
  * (die Startseite ihre Reihen, die Detailseite Folgen und "Abspielen"); in allen anderen werden die Karten dieses Eintrags an ihrem Platz neu gebaut.
  * Die Seiten bleiben stehen, wo sie sind (keine Platzhalter, kein Sprung an den Anfang).
- * related: Eintraege, deren Stand sich mit geaendert hat (nach einer Folge die Serie: Fortschritt, ungesehene Folgen, "Fortsetzen" ihrer Seite).
+ * item: { Id, Type, SeriesId }. Mit einer Folge oder Staffel aendert sich der Stand ihrer Serie (Fortschritt, ungesehene Folgen, "Fortsetzen" ihrer Seite).
+ * "Gesehen" an einer Kollektion gilt fuer alle ihre Titel, und die koennen auf jeder Seite stehen: alle laden still nach.
+ * played: die Titel, die bis eben im Player liefen (die Detailseite nimmt dann ihre Wahl von Ton und Untertiteln zurueck).
  */
-export function itemStateChanged(id, related = []) {
+export async function itemStateChanged(item, played = []) {
+  if (item.Type === 'BoxSet') return contentChanged();
   reloadedAt = Date.now();
-  const others = related.filter((r) => r && r !== id);
+  const ids = [...new Set([item.Id, item.SeriesId, ...played])].filter(Boolean);
   const plain = [];
   for (const view of liveViews()) {
-    if (typeof view.itemChanged === 'function') view.itemChanged(id, others);
+    if (typeof view.itemChanged === 'function') view.itemChanged(ids, played);
     else if (view.el) plain.push(view.el);
   }
-  return Promise.all([id, ...others].map((x) => refreshCards(x, plain)));
+  return refreshCards(plain, ids);
 }
 
+/** Ein Anlass zum Nachladen, der unter dem Player oder mit verdecktem Fenster kam: { added }; sonst null. */
+let missed = null;
+
 /**
- * Die offenen Seiten laden still nach (Apple 116.10, bei offener App jede Viertelstunde; app.js): jede mit refreshContent() fuer sich, an ihrem Platz (kein
- * Sprung an den Anfang, keine Platzhalter); eine verlassene erst, wenn man zu ihr zurueckkehrt.
+ * Die offenen Seiten laden still nach (Apple 116.10, bei offener App jede Viertelstunde, app.js; Meldungen des Servers, live-updates.js): jede mit
+ * refreshContent() fuer sich, an ihrem Platz (kein Sprung an den Anfang, keine Platzhalter); eine verlassene erst, wenn man zu ihr zurueckkehrt. Unter dem
+ * Player (oder dem Vorhang seines Starts) und mit verdecktem Fenster nicht: dann danach, einmal fuer alle Anlaesse (catchUpContent). added: in der
+ * Mediathek kam etwas dazu; das kann eine Anfrage erfuellt haben (Seerr gleicht selbst erst spaeter ab), also gleichen auch die Mitteilungen ab.
  */
-export function contentChanged() {
+export function contentChanged({ added = false } = {}) {
+  missed = { added: added || !!missed?.added };
+  catchUpContent();
+}
+
+/** Der Player ist zu, sein Start gescheitert oder das Fenster wieder zu sehen: was solange liegen blieb, laedt jetzt nach. */
+export function catchUpContent() {
+  const playerOpen = ['playing', 'is-starting'].some((c) => document.documentElement.classList.contains(c));
+  if (!missed || !state.loggedIn || !Live.reloads({ playerOpen, active: document.visibilityState === 'visible' })) return;
+  const { added } = missed;
+  missed = null;
   reloadedAt = Date.now();
   tellViews('refreshContent');
+  if (added) syncNotices();
+}
+
+/** Der Rahmen geht (Abmeldung, Profilwechsel): die naechsten Seiten entstehen neu, nachzuholen ist nichts mehr. */
+export function forgetMissedContent() {
+  missed = null;
 }
 
 let reloadedAt = null;
@@ -147,7 +198,7 @@ function itemMenuEntries(item) {
 const busyItems = new Set(); // Eintraege, deren Aenderung gerade laeuft: ein zweiter Klick zaehlt nicht
 
 async function runItemAction(item, action) {
-  if (action === 'play') return item.Type === 'Series' ? playSeries(item) : playItem({ itemId: item.Id, resume: true });
+  if (action === 'play') return item.Type === 'Series' ? playSeries(item) : resumeItem(item);
   if (action === 'restart') return playItem({ itemId: item.Id, resume: false, startTicks: 0 });
   if (action === 'details') return navigate(`/item/${item.Id}`);
   if (busyItems.has(item.Id)) return;
@@ -158,7 +209,7 @@ async function runItemAction(item, action) {
     else if (action === 'favorite') ok = await toggleFavorite(item);
     else if (action === 'removeContinue') {
       try {
-        await api.setPlayed(item.Id, false);
+        await savePlayed(item, false);
         toast(t('toast.removedContinue'));
         ok = true;
       } catch (e) {
@@ -166,7 +217,7 @@ async function runItemAction(item, action) {
       }
     }
     // Scheitert die Aenderung (kein Netz), bleibt alles, wie es war
-    if (ok) await itemStateChanged(item.Id, [item.SeriesId]);
+    if (ok) await itemStateChanged(item);
   } finally {
     busyItems.delete(item.Id);
   }

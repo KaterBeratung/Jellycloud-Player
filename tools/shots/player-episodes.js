@@ -55,6 +55,11 @@ module.exports = async (ctx) => {
   const ep11 = eps.find((e) => e.ParentIndexNumber === 1 && e.IndexNumber === 1);
   const ep23 = eps.find((e) => e.ParentIndexNumber === 2 && e.IndexNumber === 3);
 
+  // Neben der laufenden: Folge 2 gesehen, Folge 3 bis auf ein paar Sekunden
+  const [, ep12, ep13] = eps.filter((e) => e.ParentIndexNumber === 1);
+  state.played.add(ep12.Id);
+  state.progress.set(ep13.Id, ep13.RunTimeTicks - 5e7);
+
   // ---------- Film: kein Knopf ----------
   state.log.length = 0;
   check('Film startet', await play(movie, 60));
@@ -76,6 +81,10 @@ module.exports = async (ctx) => {
   check('Staffel 1: alle Folgen der Staffel in der Liste', rows.length === perSeason, `${rows.length} von ${perSeason}`);
   check('Die laufende Folge ist hervorgehoben und als "Laeuft" gekennzeichnet', rows.filter((r) => r.cur).length === 1 && rows[0].cur && /Läuft|Playing/.test(rows[0].m), JSON.stringify(rows[0]));
   check('Die Folgen tragen Nummer, Titel und Laenge', rows.every((r) => r.n && r.t) && rows.slice(1).every((r) => /Min|min|Std|h/.test(r.m)), JSON.stringify(rows[1]));
+  // In Worten (die Beschriftung ersetzt fuer Bildschirmleser den Inhalt der Zeile): Nummer und Name, "Laeuft" oder die Laufzeit, dann Haken oder Balken
+  const said = await qa('.ep-row', `({ label: e.getAttribute('aria-label'), n: e.querySelector('.ep-n').textContent, t: e.querySelector('.ep-t').textContent, m: e.querySelector('.ep-m').textContent, tick: !!e.querySelector('.ep-done'), bar: e.querySelector('.ep-prog i')?.style.width ?? null })`);
+  const words = (r) => [`${r.n} ${r.t}`, r.m, r.tick ? 'Gesehen' : r.bar ? `${Math.max(1, Math.floor(parseFloat(r.bar)))} Prozent gesehen` : ''].filter(Boolean).join(', ');
+  check('Die Zeilen nennen, was gezeichnet ist: "Laeuft" an der laufenden, "Gesehen", "NN Prozent gesehen" (hoechstens 99), je einmal', /, Läuft\b/.test(said[0].label) && said[1].tick && said[2].bar === '99%' && said.every((r) => r.label === words(r)), JSON.stringify(said.map((r) => r.label)));
   const imgs = await qa('.ep-th img', 'e.getAttribute("src")');
   check('Jede Folge hat ein Vorschaubild ueber das jellycloud-Protokoll', imgs.length === perSeason && imgs.every((s) => /^jellycloud:\/\/img\/[0-9a-f]+\/Primary\?/.test(s)), imgs[0] ?? '');
   await ctx.wait(700);

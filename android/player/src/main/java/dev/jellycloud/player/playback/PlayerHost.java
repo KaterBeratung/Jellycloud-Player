@@ -6,8 +6,9 @@ package dev.jellycloud.player.playback;
  */
 public interface PlayerHost {
     /**
-     * Der Player braucht einen Plan und wartet mit dem Ladekreis: "start" (ohne Plan geoeffnet), "next" (naechste Folge), "switch" (andere Spur bei HLS)
-     * oder "transcode" (Rueckfall). Die Antwort kommt spaeter mit PlayerActivity.load; ohne Plan mit keepPlaying (es laeuft weiter, was lief) oder closeFromHost.
+     * Der Player braucht einen Plan und wartet mit dem Ladekreis: "start" (ohne Plan geoeffnet), "next" (naechste Folge), "switch" (andere Spur: bei
+     * HLS jede, sonst eine, die nur der Server liefern kann) oder "transcode" (Rueckfall). Die Antwort kommt spaeter mit PlayerActivity.load; ohne Plan mit
+     * keepPlaying (es laeuft weiter, was lief) oder closeFromHost.
      *
      * @return false, wenn die Huelle gerade keinen Plan liefern kann; der Player schliesst dann.
      */
@@ -15,8 +16,8 @@ public interface PlayerHost {
 
     /**
      * Ein anderer Eintrag bzw. eine andere Datei derselben Wiedergabe (Film aus mehreren Teilen und Fassungen, Apple-App 112.35/112.37): "part" (gewaehlter
-     * Teil, von Anfang an), "nextPart" (Ende eines Teils: der naechste, der alte gilt als gesehen) oder "version" (andere Fassung an derselben Stelle, Ton
-     * und Untertitel nach den Einstellungen). Antwort wie bei request.
+     * Teil, von Anfang an), "nextPart" (Ende eines Teils: der naechste, der alte gilt als gesehen) oder "version" (andere Fassung an derselben Stelle, mit
+     * denselben Spuren, soweit ihre Datei sie hat). Antwort wie bei request.
      *
      * @return false, wenn die Huelle das nicht kann (so die Capacitor-App, sie schickt weder Teile noch Fassungen); der Player schliesst dann.
      */
@@ -36,12 +37,28 @@ public interface PlayerHost {
     }
 
     /**
+     * Im Menue gewaehlt, ohne dass der Player dafuer einen Plan braucht: eine Spur der Datei (Direct Play), Untertitel aus oder die Spur, die ohnehin laeuft.
+     * Die Wahl gilt ab jetzt auch fuer die naechste Folge, den naechsten Teil und eine andere Fassung.
+     *
+     * @param streamIndex Nummer der Spur bei Jellyfin, -1 = Untertitel aus
+     */
+    default void picked(boolean audio, int streamIndex) {}
+
+    /**
      * Bild fuer „Laeuft gerade“ des Systems zu diesem Eintrag (Apple: NowPlayingArtwork, Build 105): das Logo mittig auf einem schwarzen Quadrat, ohne
      * Logo das Plakat. Die Antwort kommt spaeter auf dem Hauptfaden, mit null, wenn es keins gibt; der Player nimmt sie nur fuer den Eintrag, der dann noch
      * spielt. Ohne diese Methode (Capacitor-App) zeigt das System nur Titel und Stelle.
      */
     default void artwork(String itemId, java.util.function.Consumer<android.graphics.Bitmap> done) {
         done.accept(null);
+    }
+
+    /**
+     * Gleich geht die letzte Meldung zu diesem Eintrag (report: Koerper fuer /Sessions/Playing/Stopped) an den Server. Wer sie nachholen will, wenn sie nicht
+     * ankommt, gibt einen Empfaenger fuer den Status der Antwort zurueck (0: keine); er kommt spaeter auf dem Hauptfaden, auch wenn der Player schon zu ist.
+     */
+    default java.util.function.IntConsumer stopReport(String itemId, String report) {
+        return null;
     }
 
     /** Der Player ist zu (Fehlertext und errorKind nur nach einem Fehler, sonst null). */

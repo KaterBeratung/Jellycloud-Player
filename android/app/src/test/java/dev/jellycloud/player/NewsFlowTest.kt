@@ -93,7 +93,7 @@ class NewsFlowTest {
             if (System.currentTimeMillis() > end) {
                 val s = model().notifications.state.value
                 throw AssertionError("$what: Kapsel ${capsule()}, Profil ${s.profile == model().account.value?.id}, neu ${s.notice}, Kapsel aus ${s.announce}, " +
-                    "Adresse ${model().addressNotice.value}/${model().addressNoticeDue.value}, Fortsetzen ${model().handoff.capsuleShown.value}, " +
+                    "Adresse ${model().addressNotice.value}/${model().addressNoticeDue.value}, Fortsetzen ${model().handoff.feed.value.offers.size}, " +
                     "Player ${dev.jellycloud.player.app.PlaybackHost.open.value}, da ${s.available}, Eintraege ${s.entries.size}, " +
                     "Profil ${model().account.value?.id}, Ablage " +
                     java.io.File(temp.root, "notifications").listFiles()?.joinToString { it.name + "=" + it.readText() })

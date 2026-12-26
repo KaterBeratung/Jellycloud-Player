@@ -22,13 +22,14 @@ const TEXT = {
     video: 'Video', output: 'Ausgabe', codec: 'Codec', resolution: 'Auflösung', fps: 'Bilder/s', hdr: 'Dynamikbereich', depth: 'Farbtiefe',
     channels: 'Kanäle', hwdec: 'Hardware-Dekodierung', renderer: 'Renderer', dropped: 'Verworfene Bilder', bitrate: 'Bitrate', cache: 'Puffer', mpv: 'mpv',
     volumeNow: 'Lautstärke {v} %', muted: 'Stumm', unmuted: 'Ton an', speedNow: 'Tempo {v}×', chapter: 'Kapitel {n}', noTracks: 'Keine Spuren', remaining: 'Verbleibend',
-    device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu', unchanged: 'Umschalten nicht möglich',
+    device: 'Gerät', noAudioOut: 'keine Tonausgabe', bitstream: 'Bitstream', audioFallback: 'Ton-Ausgabe zurückgesetzt auf Stereo', transcodeFallback: 'Direkt nicht abspielbar, der Server transcodiert',
+    unplayable: 'Bild oder Ton lässt sich auf diesem Gerät nicht abspielen.', streamResume: 'Verbindung abgerissen, lädt an dieser Stelle neu', unchanged: 'Umschalten nicht möglich',
     loadingTranscode: 'Transcodierung wird vorbereitet …', quality: 'Qualität', mbit: '{n} Mbit/s', qualityUpTo: 'bis {n} Mbit/s',
     q1080high: '1080p hoch', qSetting: 'Einstellung',
     serverLimit: 'Grenze des Servers',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
-    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
+    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', watched: 'Gesehen', watchedPercent: '{n} Prozent gesehen', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
   },
   en: {
     minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close window',
@@ -42,13 +43,14 @@ const TEXT = {
     video: 'Video', output: 'Output', codec: 'Codec', resolution: 'Resolution', fps: 'Frames/s', hdr: 'Dynamic range', depth: 'Bit depth',
     channels: 'Channels', hwdec: 'Hardware decoding', renderer: 'Renderer', dropped: 'Dropped frames', bitrate: 'Bitrate', cache: 'Buffer', mpv: 'mpv',
     volumeNow: 'Volume {v}%', muted: 'Muted', unmuted: 'Sound on', speedNow: 'Speed {v}×', chapter: 'Chapter {n}', noTracks: 'No tracks', remaining: 'Remaining',
-    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Can’t play directly, the server is transcoding', streamResume: 'Connection lost, reloading at this position', unchanged: 'Couldn’t switch',
+    device: 'Device', noAudioOut: 'no audio output', bitstream: 'Bitstream', audioFallback: 'Audio output reset to stereo', transcodeFallback: 'Can’t play directly, the server is transcoding',
+    unplayable: 'Video or audio can’t be played on this device.', streamResume: 'Connection lost, reloading at this position', unchanged: 'Couldn’t switch',
     loadingTranscode: 'Preparing transcode…', quality: 'Quality', mbit: '{n} Mbit/s', qualityUpTo: 'up to {n} Mbit/s',
     q1080high: '1080p high', qSetting: 'Setting',
     serverLimit: 'Server limit',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
-    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
+    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', watched: 'Watched', watchedPercent: '{n} percent watched', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
   }
 };
 // Die Sprache steht in der Adresse des Fensters (src/main/player.js): so stimmen schon beim Aufbau alle Beschriftungen
@@ -76,6 +78,11 @@ let remainingMode = false;
 let lastSentUi = null;
 
 const send = (cmd) => window.player.send(cmd);
+/** Eine Wahl aus einem Menue. Bestaetigt wird sie nur, wenn sie gilt: beim Wechsel des Titels gehoert die Version noch zum alten. */
+async function pick(cmd, text) {
+  closePopup();
+  if (await window.player.pick(cmd)) showFlash(text);
+}
 
 // Die eigene Wahl (Pause, Lautstaerke, Ton, Tempo, Stelle) gilt sofort. Was der Hauptprozess kurz danach meldet, war womoeglich schon vorher unterwegs und
 // naehme sie fuer einen Augenblick zurueck: der Regler spraenge, ein zweiter Tastendruck rechnete mit dem alten Wert. Es zaehlt erst nach HOLD_MS wieder, dann
@@ -142,12 +149,12 @@ function goBack() {
   requestClose();
 }
 
-const backBtn = h('button', { class: 'round', type: 'button', 'aria-label': tr('back'), onclick: requestClose }, icon('back', 22));
+const backBtn = h('button', { class: 'round', type: 'button', 'aria-label': tr('back'), onclick: requestClose }, icon('chevron-left', 22));
 const t1 = h('div', { class: 't1' });
 const t2 = h('div', { class: 't2' }, h('span', { class: 'txt' }), h('span', { class: 'badges' }));
 const winBtn = (name, label, action, cls = '') => h('button', { class: `wbtn ${cls}`.trim(), type: 'button', title: label, 'aria-label': label, onclick: () => send({ type: 'window', action }) }, icon(name, 18));
 const maxBtn = winBtn('win-max', tr('maximize'), 'maximize');
-const winctl = h('div', { class: 'winctl' }, winBtn('win-min', tr('minimize'), 'minimize'), maxBtn, winBtn('x', tr('closeWindow'), 'close', 'close'));
+const winctl = h('div', { class: 'winctl' }, winBtn('win-min', tr('minimize'), 'minimize'), maxBtn, winBtn('win-close', tr('closeWindow'), 'close', 'close'));
 /** Beschriftung eines Knopfs, der nur ein Symbol zeigt: Kurzhinweis und Name fuer die Bedienungshilfen. */
 function relabel(btn, label) {
   btn.title = label;
@@ -796,8 +803,9 @@ document.addEventListener(
   true
 );
 
-const optRow = ({ label, sub, selected, right, onclick }) =>
-  h('button', { class: `opt${selected ? ' sel' : ''}`, type: 'button', onclick }, h('span', { class: 'ck' }, selected ? icon('check', 16) : null), h('span', { class: 'tx' }, h('span', { class: 'lb' }, label), sub ? h('span', { class: 'sb' }, sub) : null), right ? h('span', { class: 'rt' }, right) : null);
+/** Eine Zeile der Menues: der Haken steht an der gewaehlten. Fuer Bildschirmleser ist sie gedrueckt, bei Kapiteln (`state`) die aktuelle. */
+const optRow = ({ label, sub, selected, right, state = 'aria-pressed', onclick }) =>
+  h('button', { class: `opt${selected ? ' sel' : ''}`, type: 'button', [state]: String(!!selected), onclick }, h('span', { class: 'ck' }, selected ? icon('check', 16) : null), h('span', { class: 'tx' }, h('span', { class: 'lb' }, label), sub ? h('span', { class: 'sb' }, sub) : null), right ? h('span', { class: 'rt' }, right) : null);
 
 function stepper(label, value, fmt, onMinus, onPlus) {
   const out = h('output', null, fmt(value));
@@ -814,7 +822,7 @@ function buildTracksPopup() {
   const aCol = h('div', { class: 'col' }, h('h4', null, tr('audio')));
   if (!audio.length) aCol.append(h('div', { class: 'opt' }, h('span', { class: 'ck' }), h('span', { class: 'tx' }, h('span', { class: 'sb' }, tr('noTracks')))));
   for (const a of audio) {
-    aCol.append(optRow({ label: a.label, sub: a.detail, selected: a.selected, onclick: () => { send({ type: 'audio', id: a.id }); closePopup(); showFlash(`${tr('audio')}: ${a.label}`); } }));
+    aCol.append(optRow({ label: a.label, sub: a.detail, selected: a.selected, onclick: () => pick({ type: 'audio', id: a.id }, `${tr('audio')}: ${a.label}`) }));
   }
   let ad = S.audioDelay ?? 0;
   aCol.append(stepper(tr('delay'), ad, signedSeconds, () => (send({ type: 'audio-delay', value: (ad = +(ad - 0.1).toFixed(1)) }), ad), () => (send({ type: 'audio-delay', value: (ad = +(ad + 0.1).toFixed(1)) }), ad)));
@@ -825,8 +833,8 @@ function buildTracksPopup() {
   aCol.append(stepper(tr('channels'), cm, (v) => (v === 'auto' ? tr('auto') : v === 'stereo' ? 'Stereo' : v), () => pickMode(-1), () => pickMode(1)));
 
   const sCol = h('div', { class: 'col' }, h('h4', null, tr('subs')));
-  sCol.append(optRow({ label: tr('off'), selected: !subs.some((s) => s.selected), onclick: () => { send({ type: 'sub', id: null }); closePopup(); showFlash(`${tr('subs')}: ${tr('off')}`); } }));
-  const pickSub = (s, label) => () => { send({ type: 'sub', id: s.id }); closePopup(); showFlash(`${tr('subs')}: ${label}`); };
+  sCol.append(optRow({ label: tr('off'), selected: !subs.some((s) => s.selected), onclick: () => pick({ type: 'sub', id: null }, `${tr('subs')}: ${tr('off')}`) }));
+  const pickSub = (s, label) => () => pick({ type: 'sub', id: s.id }, `${tr('subs')}: ${label}`);
   if (subs.length <= MANY_SUBS || !window.JCMedia) {
     for (const s of subs) {
       sCol.append(optRow({ label: s.label, sub: s.detail, selected: s.selected, onclick: pickSub(s, s.label) }));
@@ -883,7 +891,7 @@ function buildChaptersPopup() {
   list.forEach((c, i) => {
     const next = list[i + 1];
     const active = shown.position >= c.time && (!next || shown.position < next.time);
-    el.append(optRow({ label: c.title || tr('chapter', { n: i + 1 }), selected: active, right: clock(c.time), onclick: () => { seekTo(c.time); closePopup(); } }));
+    el.append(optRow({ label: c.title || tr('chapter', { n: i + 1 }), selected: active, right: clock(c.time), state: 'aria-current', onclick: () => { seekTo(c.time); closePopup(); } }));
   });
   return el;
 }
@@ -932,25 +940,29 @@ function paintEpisodes() {
 
 /**
  * Eine Zeile der Listen "Folgen" und "Teile": Nummer, Bild mit Haken bzw. Fortschritt, Name, darunter "Laeuft" oder die Laufzeit. Ein Klick auf einen anderen
- * Eintrag schickt `command` mit seiner Kennung; der Hauptprozess wechselt im laufenden Player.
+ * Eintrag schickt `command` mit seiner Kennung; der Hauptprozess wechselt im laufenden Player. Haken und Balken sind nur gezeichnet: die Beschriftung nennt sie
+ * in Worten (`spoken`: der Name mit seiner Nummer). current: die Kennung des laufenden Eintrags in dieser Liste.
  */
-function shelfRow(e, { name, image, fallback, command }) {
-  const isCur = e.id === S.itemId;
+function shelfRow(e, { current, name, spoken = name, image, fallback, command }) {
+  const isCur = e.id === current;
+  const meta = isCur ? tr('playingNow') : e.runSec ? formatSpan(e.runSec, lang) : '';
+  const percent = !e.played && e.runSec > 0 && e.posSec > 0 ? Math.min(99, (e.posSec / e.runSec) * 100) : null;
+  const seen = e.played ? tr('watched') : percent !== null ? tr('watchedPercent', { n: window.JCCardCorner.spokenPercent(percent) }) : '';
   const th = h('div', { class: `ep-th${e.spoiler && !isCur ? ' spoiler' : ''}` });
   if (e.tag) th.append(h('img', { src: `jellycloud://img/${e.id}/${image}?maxWidth=320&quality=80&tag=${encodeURIComponent(e.tag)}`, alt: '', draggable: 'false' }));
   else th.append(icon(fallback, 22));
   if (e.played) th.append(h('span', { class: 'ep-done' }, icon('check', 12)));
-  else if (e.runSec > 0 && e.posSec > 0) {
+  else if (percent !== null) {
     const fill = h('i');
-    fill.style.width = `${Math.min(99, (e.posSec / e.runSec) * 100)}%`;
+    fill.style.width = `${percent}%`;
     th.append(h('div', { class: 'ep-prog' }, fill));
   }
   return h(
     'button',
-    { class: `ep-row${isCur ? ' cur' : ''}`, type: 'button', 'aria-current': isCur ? 'true' : null, onclick: () => (closePopup(), isCur ? null : send({ type: command, id: e.id })) },
+    { class: `ep-row${isCur ? ' cur' : ''}`, type: 'button', 'aria-current': isCur ? 'true' : null, 'aria-label': [spoken, meta, seen].filter(Boolean).join(', '), onclick: () => (closePopup(), isCur ? null : send({ type: command, id: e.id })) },
     h('span', { class: 'ep-n' }, e.index != null ? String(e.index) : ''),
     th,
-    h('span', { class: 'ep-tx' }, h('span', { class: 'ep-t' }, name), h('span', { class: 'ep-m' }, isCur ? tr('playingNow') : e.runSec ? formatSpan(e.runSec, lang) : ''))
+    h('span', { class: 'ep-tx' }, h('span', { class: 'ep-t' }, name), h('span', { class: 'ep-m' }, meta))
   );
 }
 
@@ -963,19 +975,19 @@ function paintParts() {
 }
 
 function buildPartsPopup() {
-  const list = h('div', { class: 'eps-list' }, ...(S.parts ?? []).map((p) => shelfRow(p, { name: tr('partN', { n: p.index }), image: 'Backdrop', fallback: 'film', command: 'play-part' })));
+  const list = h('div', { class: 'eps-list' }, ...(S.parts ?? []).map((p) => shelfRow(p, { current: S.itemId, name: tr('partN', { n: p.index }), image: 'Backdrop', fallback: 'film', command: 'play-part' })));
   return h('div', { class: 'pop eps' }, h('h4', null, S.pauseInfo?.title || tr('parts')), list);
 }
 
 function buildEpisodesPopup() {
   const seasons = epsSeasons();
-  const current = (S.episodes ?? []).find((e) => e.id === S.itemId);
+  const current = (S.episodes ?? []).find((e) => e.id === S.episodeId);
   let active = seasons.find((s) => s.key === epsSeasonKey) ?? seasons.find((s) => s.key === (current ? current.season ?? -1 : NaN)) ?? seasons[0];
   const el = h('div', { class: 'pop eps' }, h('h4', null, S.pauseInfo?.title || tr('episodes')));
   const tabs = h('div', { class: 'eps-tabs', role: 'tablist' });
   const list = h('div', { class: 'eps-list' });
 
-  const row = (e) => shelfRow(e, { name: e.name || tr('episodeN', { n: e.index ?? '' }), image: 'Primary', fallback: 'tv', command: 'play-episode' });
+  const row = (e) => shelfRow(e, { current: S.episodeId, name: e.name || tr('episodeN', { n: e.index ?? '' }), spoken: e.name && e.index != null ? `${e.index} ${e.name}` : undefined, image: 'Primary', fallback: 'tv', command: 'play-episode' });
   const paint = () => {
     for (const b of tabs.children) {
       const on = b.dataset.key === String(active.key);
@@ -1018,8 +1030,7 @@ function buildQualityPopup() {
   if (S.versions?.list?.length > 1) {
     el.append(h('h4', null, tr('version')));
     for (const v of S.versions.list) {
-      const selected = v.id === S.versions.current;
-      el.append(optRow({ label: v.name, sub: v.detail, selected, onclick: () => { closePopup(); if (!selected) { send({ type: 'version', id: v.id }); showFlash(`${tr('version')}: ${v.name}`); } } }));
+      el.append(optRow({ label: v.name, sub: v.detail, selected: v.id === S.versions.current, onclick: () => pick({ type: 'version', id: v.id }, `${tr('version')}: ${v.name}`) }));
     }
   }
   if (q.allowed !== false && q.choices?.length) {
@@ -1030,7 +1041,7 @@ function buildQualityPopup() {
       c.name === 'auto' ? (c.detailMbps ? tr('qualityUpTo', { n: num(c.detailMbps) }) : '') : c.name === 'setting' ? tr('qSetting') : tr('mbit', { n: num(c.detailMbps) });
     for (const c of q.choices) {
       const name = label(c);
-      el.append(optRow({ label: name, sub: sub(c), selected: Math.abs(cur - c.mbps) < 0.01, onclick: () => { send({ type: 'quality', mbps: c.mbps }); closePopup(); showFlash(`${tr('quality')}: ${name}`); } }));
+      el.append(optRow({ label: name, sub: sub(c), selected: Math.abs(cur - c.mbps) < 0.01, onclick: () => pick({ type: 'quality', mbps: c.mbps }, `${tr('quality')}: ${name}`) }));
     }
   }
   el.append(h('h4', null, tr('aspect')));

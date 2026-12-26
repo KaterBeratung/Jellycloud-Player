@@ -82,7 +82,23 @@ test('Adresspruefung folgt Weiterleitungen und merkt sich die Adresse, unter der
   assert.equal(net.seen.length, 6);
   // Seerr genauso
   net = redirects({ 'http://seerr.test/api/v1/status': 'https://seerr.test/api/v1/status' }, JSON.stringify({ version: '3.5.1' }));
-  assert.deepEqual(await probeSeerr('http://seerr.test', net.fetch), { url: 'https://seerr.test', version: '3.5.1' });
+  assert.deepEqual(await probeSeerr('http://seerr.test', net.fetch), { url: 'https://seerr.test', asked: 'http://seerr.test', version: '3.5.1' });
+});
+
+test('Nie von https zurueck auf http: das Kennwort ginge sonst unverschluesselt hinaus; ohne Schema kommt http danach selbst an die Reihe', async () => {
+  const info = '/System/Info/Public';
+  const status = '/api/v1/status';
+  let net = redirects({ [`https://jf.test${info}`]: `http://jf.test${info}` }, JELLYFIN);
+  await assert.rejects(() => probeServer('https://jf.test', net.fetch), (e) => e.code === 'ADDRESS' && /HTTP 301/.test(e.message));
+  assert.deepEqual(net.seen, [`https://jf.test${info}`]);
+  assert.equal((await probeServer('jf.test', net.fetch)).url, 'http://jf.test');
+  // Auch ueber einen Umweg
+  net = redirects({ [`http://a.test${info}`]: `https://b.test${info}`, [`https://b.test${info}`]: `http://c.test${info}` }, JELLYFIN);
+  await assert.rejects(() => probeServer('http://a.test', net.fetch), (e) => e.code === 'ADDRESS');
+  assert.ok(!net.seen.includes(`http://c.test${info}`));
+  net = redirects({ [`https://seerr.test${status}`]: `http://seerr.test${status}` }, JSON.stringify({ version: '3.5.1' }));
+  await assert.rejects(() => probeSeerr('https://seerr.test', net.fetch), (e) => e.status === 301);
+  assert.equal((await probeSeerr('seerr.test', net.fetch)).url, 'http://seerr.test');
 });
 
 test('Gilt das Zertifikat nicht, sagt es die Adresspruefung (Code CERTIFICATE), auch vor einer abgelaufenen Frist unter http; Jellyfin und Seerr gleich', async () => {

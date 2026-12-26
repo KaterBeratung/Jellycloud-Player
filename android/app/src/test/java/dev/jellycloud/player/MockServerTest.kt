@@ -5,6 +5,7 @@ import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.SeasonChoice
+import dev.jellycloud.player.core.TrackWish
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,7 +65,7 @@ class MockServerTest {
         assertTrue(plan.resolved.mediaSourceId.orEmpty().isNotEmpty())
         // Mit Transcode-Rueckfall: ein HLS-Strom des Servers, ebenfalls ohne Token in der Adresse. Nichts spricht gegen die Datei (H.264 und AAC stehen im
         // Profil), der Server nennt keinen Grund und kopiert das Bild: so heisst es auch in der App (PlaybackRules.outlook)
-        val fallback = plan(PlaybackPlanner.Request(movie.id, plan.resolved.mediaSourceId, startMs = 60_000L), true)
+        val fallback = plan(PlaybackPlanner.Request(movie.id, TrackWish.Choice(plan.resolved.mediaSourceId), startMs = 60_000L), true)
         assertTrue(fallback.hls)
         assertTrue(fallback.resolved.url, "VideoCodec=h264" in fallback.resolved.url && "TranscodeReasons" !in fallback.resolved.url)
         assertEquals("DirectStream", fallback.method)

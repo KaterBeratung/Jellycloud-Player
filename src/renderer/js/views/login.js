@@ -13,10 +13,10 @@ const QC_WAIT_MS = 5 * 60 * 1000;
  * Anmeldung (Server, Benutzer und Passwort, oder Quick Connect), gestaltet wie die Apple-App (Features/Connect/ConnectView.swift): Marke oben, darunter
  * drei Kapselfelder, "Anmelden" und als zweiter Knopf "Mit Quick Connect anmelden". Quick Connect ersetzt die Maske ganz: dann stehen nur Marke und
  * Karte mit dem Code in Ziffernkacheln da; "Zurueck" bringt die Maske mit allen Eingaben wieder. Beim Hinzufuegen steht "Abbrechen" oben links.
- * @param {{onDone:()=>Promise<any>, onCancel?:(()=>void)|null, profile?:object|null}} o onDone: angemeldet; das Versprechen endet, wenn die Oberflaeche steht.
- *   profile: ein gemerktes Profil, das sich neu anmelden muss: Adresse und Benutzer stehen schon da
+ * @param {{onDone:()=>Promise<any>, onCancel?:(()=>void)|null, profile?:object|null, reason?:string}} o onDone: angemeldet; das Versprechen endet, wenn die Oberflaeche steht.
+ *   profile: ein gemerktes Profil, das sich neu anmelden muss: Adresse und Benutzer stehen schon da. reason: warum; es steht in der Maske, bis man es versucht
  */
-export function loginView({ onDone, onCancel = null, profile = null }) {
+export function loginView({ onDone, onCancel = null, profile = null, reason = '' }) {
   // Hintergrund: der Ambient Glow des Bereichs Anmeldung (glow.js)
   const el = h('div', { class: 'login page-enter', 'data-glow': 'signIn' });
   const col = h('div', { class: 'connect-col' });
@@ -49,8 +49,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
       const chip = h('button', { class: 'chip-btn', type: 'button' }, icon('person-circle', 18), h('span', null, profileName(s)));
       chip.addEventListener('click', () =>
         signIn(chip, async () => {
-          await window.jc.switchServer(s.id);
-          await onDone();
+          await finish(await window.jc.switchServer(s.id));
         })
       );
       return [s.id, chip];
@@ -58,11 +57,13 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   );
   const recent = chips.size ? rise(h('div', { class: 'recent' }, h('span', { class: 'sub' }, t('login.saved')), [...chips.values()]), 6) : null;
 
-  col.append(connectBrand(onCancel ? t('login.subtitleAdd') : t('login.subtitle')), form);
+  col.append(connectBrand(t(onCancel ? 'login.subtitleAdd' : profile ? 'login.subtitleAgain' : 'login.subtitle')), form);
   if (recent) col.append(recent);
-  if (onCancel) el.append(h('button', { class: 'btn glass connect-cancel', type: 'button', onclick: onCancel }, icon('chevron-left', 18), h('span', null, t('action.cancel'))));
+  const cancel = onCancel && h('button', { class: 'btn glass connect-cancel', type: 'button', onclick: onCancel }, icon('chevron-left', 18), h('span', null, t('action.cancel')));
+  if (cancel) el.append(cancel);
 
   let alive = true; // die Maske steht noch
+  let done = false; // die Anmeldung gilt (finish)
   let pressed = null; // der Knopf, dessen Anmeldung laeuft: er zeigt es, und solange nimmt die Maske keine zweite an
   /** "Anmelden" erst mit Adresse und Benutzer, Quick Connect erst mit Adresse (wie die Apple-App); waehrend einer Anmeldung keines von beiden. */
   function sync() {
@@ -123,9 +124,21 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   }
 
   /**
-   * Fuehrt die Anmeldung eines Knopfes aus; gelingt sie, bleibt er beschaeftigt, bis die Oberflaeche die Maske abloest (onDone). Auch eine, die erst nach
-   * "Abbrechen" gelang, gilt: die Rueckseite hat das Profil dann schon gewechselt. Ein Fehler zaehlt nur, solange die Maske steht. before: was nur bei
-   * diesem Versuch davor zu tun ist.
+   * Angemeldet: das Profil ist gewechselt, abzubrechen gibt es nichts mehr, und die Maske wartet nur noch auf die Oberflaeche. moved: seine Adresse leitete
+   * um und ist ersetzt; was sich die Oberflaeche zu ihm merkt, zieht mit (wie in connection.js).
+   */
+  async function finish({ moved }) {
+    if (moved) document.dispatchEvent(new CustomEvent('profile-moved', { detail: moved }));
+    if (!alive) return;
+    done = true;
+    if (cancel) cancel.disabled = true;
+    await onDone();
+  }
+
+  /**
+   * Fuehrt die Anmeldung eines Knopfes aus; gelingt sie, bleibt er beschaeftigt, bis die Oberflaeche die Maske abloest (finish). Eine, die erst nach
+   * "Abbrechen" gelaenge, verwirft die Rueckseite (cancelSignIn beim Abbau). Ein Fehler zaehlt nur, solange die Maske steht. before: was nur bei diesem
+   * Versuch davor zu tun ist.
    */
   async function signIn(button, work, before = null) {
     if (pressed) return;
@@ -136,7 +149,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     let problem = null;
     try {
       await before?.();
-      await work();
+      if (alive) await work();
     } catch (e) {
       problem = e;
     }
@@ -150,8 +163,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     ev.preventDefault();
     if (submit.disabled) return; // Eingabetaste ohne Adresse oder Benutzer oder waehrend einer laufenden Anmeldung
     signIn(submit, async () => {
-      await window.jc.login({ url: url.value, username: user.value, password: pass.value });
-      await onDone();
+      await finish(await window.jc.login({ url: url.value, username: user.value, password: pass.value }));
     });
   });
 
@@ -165,6 +177,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   let code = null; // die Karte mit dem Code, solange sie statt der Maske dasteht
   /** Zurueck zur Maske: der Code und das Warten sind weg, die Eingaben stehen wieder da. */
   function closeCode() {
+    window.jc.cancelSignIn(); // eben bestaetigt und noch unterwegs: gilt nicht mehr
     code.remove();
     code = null;
     form.hidden = false;
@@ -197,10 +210,11 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
       if (code !== card) return;
       try {
         const r = await window.jc.quickConnectPoll(qc);
+        if (code !== card) return;
         if (r.done) {
           status.textContent = t('action.loading');
           back.disabled = true;
-          return void (await onDone());
+          return void (await finish(r.state));
         }
       } catch (e) {
         if (!window.JCConnectionTrouble.isConnectionError(e)) problem = e;
@@ -214,7 +228,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
 
   // Escape: erst Quick Connect verlassen, sonst (beim Hinzufuegen) abbrechen. Offene Fenster und Menues behandeln Escape selbst vorher.
   const onKey = (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || (!code && !onCancel)) return;
+    if (e.key !== 'Escape' || e.defaultPrevented || done || (!code && !onCancel)) return;
     e.preventDefault();
     if (code) closeCode();
     else onCancel();
@@ -222,8 +236,9 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
   document.addEventListener('keydown', onKey);
 
   sync();
-  // Im naechsten Bild, erst dann steht die Seite; wer schneller war und schon etwas gewaehlt hat, bleibt dort
+  // Im naechsten Bild, erst dann steht die Seite; wer schneller war und schon etwas gewaehlt oder versucht hat, bleibt dort und liest, was dabei herauskam
   requestAnimationFrame(() => {
+    if (!pressed && !err.hasChildNodes()) err.textContent = reason; // nicht frueher: nur was sich in der stehenden Seite aendert, sagt der Bildschirmleser an
     if (!el.contains(document.activeElement)) (!url.value ? url : user.value ? pass : user).focus();
   });
   return {
@@ -231,6 +246,7 @@ export function loginView({ onDone, onCancel = null, profile = null }) {
     destroy() {
       alive = false;
       code = null;
+      window.jc.cancelSignIn();
       document.removeEventListener('keydown', onKey);
     }
   };

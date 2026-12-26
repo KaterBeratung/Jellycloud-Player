@@ -5,6 +5,7 @@
 
     <!-- ui/connect/ConnectScreen.kt -->
     <string name="connect_add_subtitle">Add another server or profile</string>
+    <string name="connect_again_subtitle">Sign in again</string>
     <string name="connect_subtitle">Connect to your Jellyfin server</string>
     <string name="connect_saved">Saved profiles</string>
     <string name="connect_qc_instructions">Open Jellyfin on a signed-in device (app or website), choose Settings\u00A0› Quick Connect, and enter this code:</string>
@@ -176,7 +177,6 @@
     <string name="discover_upcoming">Coming soon</string>
     <string name="discover_only_missing">Missing only</string>
     <string name="discover_no_seerr_note">Connect Seerr to discover and request new movies and shows.</string>
-    <string name="discover_sign_in_again">Sign in again</string>
     <string name="discover_all_there">Already in your library</string>
     <string name="discover_all_there_note">Every title in this list is already in your library.</string>
     <string name="discover_empty">No titles</string>
@@ -295,7 +295,8 @@
     <string name="autoplay_next">Autoplay next episode</string>
     <string name="other_devices">Other devices</string>
     <string name="show_handoff">Show “Resume on this device”</string>
-    <string name="handoff_note">If something is playing on another device of your account, Home offers to continue here at the same position, and playback pauses there. Jellyfin syncs resume positions either way.</string>
+    <string name="handoff_note">When something is playing on another device of your account, a capsule appears on Home, Movies, TV shows, and Requests: pause and resume it there or continue here at the same position. Jellyfin syncs saved positions either way.</string>
+    <string name="handoff_note_tv">When something is playing on another device of your account, “Resume here” appears on the left of the top bar: pause and resume it there or continue here at the same position. Jellyfin syncs saved positions either way.</string>
     <string name="skip">Skip</string>
     <string name="skip_credits">Credits</string>
     <string name="skip_recap">Recap</string>
@@ -314,6 +315,9 @@
     <string name="update_loading">Downloading… %1$d%%</string>
     <string name="update_installing">Android asks to install it</string>
     <string name="update_retry">Try again</string>
+    <string name="update_capsule_available">Update available</string>
+    <string name="update_capsule_loading">Downloading update</string>
+    <string name="update_capsule_ready">Update ready</string>
     <string name="check_updates">Check for updates</string>
     <string name="update_searching">Checking…</string>
     <string name="update_current">You have the latest version.</string>
@@ -472,6 +476,7 @@
     <string name="issues_none_open_note">Reported problems appear here.</string>
     <string name="issues_none_own_note">Problems you report for a title appear here.</string>
     <string name="issues_none_resolved_note">Resolved reports appear here.</string>
+    <string name="issues_of_total">The %1$d most recently changed of %2$d reports.</string>
     <string name="issue">Problem</string>
     <string name="unknown">Unknown</string>
     <string name="issue_reply_hint">Reply</string>
@@ -497,7 +502,7 @@
     <string name="requests_connect_note">Connect Seerr to request movies and TV shows and to manage your requests.</string>
     <string name="seerr_expired">Seerr sign-in expired</string>
     <string name="seerr_expired_note">Sign in to Seerr again in Settings.</string>
-    <string name="to_settings">Go to Settings</string>
+    <string name="sign_in_again">Sign in again</string>
     <string name="requests_mine">Mine</string>
     <string name="requests_all">All</string>
     <string name="requests_scope_mine">My requests</string>
@@ -534,6 +539,11 @@
     <string name="request_confirm">Request</string>
     <string name="request_not_sent">The request wasn’t sent.</string>
     <string name="request_seasons_note">Seasons that are already available or requested won’t be requested again.</string>
+    <plurals name="quota_seasons_left">
+        <item quantity="one">You can request only one more season.</item>
+        <item quantity="other">You can request only %1$d more seasons.</item>
+    </plurals>
+    <string name="quota_used_up">You’ve reached your request limit.</string>
     <plurals name="request_seasons">
         <item quantity="one">Request %1$d season</item>
         <item quantity="other">Request %1$d seasons</item>

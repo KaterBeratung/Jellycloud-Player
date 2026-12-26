@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -151,7 +152,7 @@ fun FieldLabel(text: String, modifier: Modifier = Modifier) {
 
 /** Fehlertext unter einem Formular, fuer TalkBack angesagt. */
 @Composable
-fun ErrorText(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+fun ErrorText(text: String, modifier: Modifier = Modifier, textAlign: TextAlign? = null) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, textAlign = textAlign,
         modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite })
 }

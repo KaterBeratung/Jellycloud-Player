@@ -120,7 +120,8 @@ function tracedUrl(url) {
  * Findet einen erreichbaren Jellyfin-Server und liefert die oeffentlichen Infos. Ohne Schema der Reihe nach https, http, http mit Port 8096. Im
  * Fehlerfall nennt die Meldung den Grund, der am meisten sagt (probeReason; gleich viel: der zuerst gefundene, https vor http), nicht den letzten:
  * Apple 115.9, eine Adresse ohne Schema, deren Server nur http spricht, meldete sonst die abgelehnte Verbindung von https. Jeder Versuch steht mit
- * Adresse und Grund im Protokoll (log), ohne Zugangsdaten. Leitet eine Adresse um, gilt die, unter der der Server antwortet (http.js locate).
+ * Adresse und Grund im Protokoll (log), ohne Zugangsdaten. Leitet eine Adresse um, gilt die, unter der der Server antwortet (http.js locate);
+ * asked ist die gefragte.
  * @param {(line:string)=>void} [log]
  */
 async function probeServer(input, fetchImpl = globalThis.fetch, { log = null } = {}) {
@@ -136,7 +137,7 @@ async function probeServer(input, fetchImpl = globalThis.fetch, { log = null } =
       const info = Http.parseJson(text);
       if (!info?.Id) throw answered('Das ist kein Jellyfin-Server', 'This isn’t a Jellyfin server');
       log?.(`Adressprüfung: Jellyfin unter ${tracedUrl(url)}`);
-      return { url, info };
+      return { url, asked: candidate, info };
     } catch (e) {
       const reason = probeReason(e);
       log?.(`Adressprüfung: ${tracedUrl(candidate)} – ${reason.text}${reason.code ? ` (Code ${reason.code})` : ''}`);
@@ -171,7 +172,7 @@ function checkId(id) {
   return s;
 }
 
-/** Angaben, die der Server prueft, auf Englisch (Genres, Tags, Name und Slogan heissen gleich). */
+/** Angaben, die der Server prueft, auf Englisch (Genres, Tags und Name heissen gleich). */
 const FIELD_EN = { Passwort: 'Password', Titel: 'Title', Originaltitel: 'Original title', Beschreibung: 'Description', Altersfreigabe: 'Age rating', Slogan: 'Tagline' };
 const fieldEn = (what) => FIELD_EN[what] ?? what;
 
@@ -263,8 +264,9 @@ class JellyfinClient {
     return `${this.baseUrl}${path}${toQuery(query)}`;
   }
 
-  async request(method, path, { query, body, signal, timeout = 20000 } = {}) {
-    const init = { method, headers: { Authorization: this.authHeader(), Accept: 'application/json' }, signal };
+  async request(method, path, { query, body, signal, timeout = 20000, redirect } = {}) {
+    // no-store: der Server gibt nichts zum Aufheben mit; gemerkt haette sich Chromium nur eine Weiterleitung, auch eine laengst aufgehobene (http.js locate)
+    const init = { method, headers: { Authorization: this.authHeader(), Accept: 'application/json' }, cache: 'no-store', signal, redirect };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -405,8 +407,7 @@ class JellyfinClient {
   /** Eintrag fuer die Uebernahme: gemerkte Stelle und ob es etwas zum Abspielen gibt (MediaSources), mit eigener Zeitgrenze. */
   async handoffItem(id, timeout = 8000) {
     const r = await this.request('GET', '/Items', { query: { userId: this.userId, ids: id, fields: ['MediaSources'], enableUserData: true, enableImages: false }, timeout });
-    const item = r?.Items?.[0];
-    if (!item) throw notFound();
+    const item = await this._ofVersion(id, r?.Items?.[0], timeout);
     const ticks = item.UserData?.PlaybackPositionTicks;
     return { positionTicks: Number.isFinite(ticks) ? ticks : null, playable: Array.isArray(item.MediaSources) && item.MediaSources.length > 0 };
   }
@@ -423,9 +424,30 @@ class JellyfinClient {
 
   async getItem(id) {
     const r = await this.getItems({ ids: id, fields: DETAIL_FIELDS, imageTypeLimit: 3 });
-    const item = r.Items?.[0];
-    if (!item) throw notFound();
-    return item;
+    return this._ofVersion(id, r.Items?.[0]);
+  }
+
+  /**
+   * Vervollstaendigt die Antwort auf `ids` (item). Ab Jellyfin 12 ist jede weitere Fassung ein eigener Eintrag mit eigener Stelle und eigenen Spuren:
+   * - In dieser Antwort fehlt sie (item leer): dann wird sie einzeln geholt.
+   * - Lief von einem Titel zuletzt eine weitere Fassung, steht sie in MediaSources vorn, Stelle und Spurnummern aber sind die der Hauptfassung. Die richtigen
+   *   nennt ihr eigener Eintrag; scheitert diese Frage, bleibt es bei den Angaben des Titels.
+   * Einen solchen Server erkennt man an IsOriginal in den Spuren; ein aelterer bekommt die zweite Frage nicht.
+   */
+  async _ofVersion(id, item, timeout) {
+    if (!item) {
+      const single = await this._editableItem(id, timeout).catch(nullIfUnknown);
+      if (!single) throw notFound();
+      return single;
+    }
+    const [first, ...others] = item.MediaSources ?? [];
+    if (!first || first.Id === item.Id || !first.MediaStreams?.some((s) => 'IsOriginal' in s)) return item;
+    const own = await this._editableItem(first.Id, timeout).catch(() => null);
+    const source = own?.MediaSources?.find((s) => s.Id === first.Id);
+    if (!source) return item;
+    const { DefaultAudioStreamIndex, DefaultSubtitleStreamIndex } = source;
+    const { PlaybackPositionTicks, PlayedPercentage } = own.UserData ?? {};
+    return { ...item, MediaSources: [{ ...first, DefaultAudioStreamIndex, DefaultSubtitleStreamIndex }, ...others], UserData: { ...item.UserData, PlaybackPositionTicks, PlayedPercentage } };
   }
 
   async getResume(limit = 16) {
@@ -449,18 +471,20 @@ class JellyfinClient {
     return Array.isArray(r) ? r : r?.Items ?? [];
   }
 
+  /**
+   * Die Staffeln einer Serie, ohne die, von denen keine Folge da ist: der Server nennt sie sonst mit, wenn das Konto sie sehen will ("Fehlende Episoden
+   * anzeigen"; ebenso die Folgen, Suche und Personen unten). Was fehlt, weiss nur er: "Virtual" (LocationType) steht auch an einer Staffel ohne eigenen
+   * Ordner, deren Folgen da sind.
+   */
   async getSeasons(seriesId) {
-    const r = await this.request('GET', `/Shows/${seriesId}/Seasons`, { query: { userId: this.userId, fields: LIST_FIELDS, enableUserData: true } });
+    const r = await this.request('GET', `/Shows/${seriesId}/Seasons`, { query: { userId: this.userId, fields: LIST_FIELDS, enableUserData: true, isMissing: false } });
     return r.Items ?? [];
   }
 
-  /**
-   * limit: nur die ersten Folgen; full wie bei getNextUp (die erste Folge fuer den Start einer Serie ohne naechste Folge); present: nur vorhandene Folgen. Der
-   * Server nennt sonst auch die fehlenden, wenn das Konto sie sehen will ("Fehlende Episoden anzeigen"): ohne Datei, also nichts zum Abspielen.
-   */
-  async getEpisodes(seriesId, seasonId, { limit, full = false, present = false } = {}) {
+  /** limit: nur die ersten Folgen; full wie bei getNextUp (die erste Folge fuer den Start einer Serie ohne naechste Folge). */
+  async getEpisodes(seriesId, seasonId, { limit, full = false } = {}) {
     const images = full ? { enableImageTypes: 'Primary,Backdrop,Thumb,Logo', imageTypeLimit: 3 } : {};
-    const query = { userId: this.userId, seasonId, limit, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableUserData: true, isMissing: present ? false : undefined, ...images };
+    const query = { userId: this.userId, seasonId, limit, fields: full ? DETAIL_FIELDS : LIST_FIELDS, enableUserData: true, isMissing: false, ...images };
     const r = await this.request('GET', `/Shows/${seriesId}/Episodes`, { query });
     return r.Items ?? [];
   }
@@ -478,6 +502,15 @@ class JellyfinClient {
   async getAdditionalParts(id) {
     const r = await this.request('GET', `/Videos/${checkId(id)}/AdditionalParts`, { query: { userId: this.userId } }).catch(nullIfUnknown);
     return Array.isArray(r?.Items) ? r.Items : [];
+  }
+
+  /**
+   * Die Kollektionen, in denen ein Film oder eine Serie steht, ohne ihre Titel, in der Folge des Servers. Den Weg gibt es ab Jellyfin 12, ein aelterer Server
+   * antwortet 404: dann sind es keine (gefragt wird trotzdem jedes Mal, denn 404 heisst auch, dass das Konto den Titel nicht sehen darf).
+   */
+  async getCollections(id, limit = 3) {
+    const r = await this.request('GET', `/Items/${checkId(id)}/Collections`, { query: { userId: this.userId, limit } }).catch(nullIfUnknown);
+    return r?.Items ?? [];
   }
 
   async getSimilar(id, limit = 12) {
@@ -533,10 +566,15 @@ class JellyfinClient {
     return person;
   }
 
-  /** Was es von einer Person in der Mediathek gibt: Filme, Serien und Folgen (Gastrollen), das Neueste zuerst; mit den TMDB-Nummern fuer den Abgleich mit Seerr. */
+  /**
+   * Was es von einer Person in der Mediathek gibt: Filme, Serien und Folgen (Gastrollen), je Art das Neueste zuerst; mit den TMDB-Nummern fuer den Abgleich mit
+   * Seerr. Filme und Serien kommen immer alle, nur die Folgen sind begrenzt, darum getrennt gefragt: hinter Hunderten Folgen fehlten sie sonst.
+   */
   async getPersonItems(id) {
-    const r = await this.getItems({ personIds: checkId(id), recursive: true, includeItemTypes: 'Movie,Series,Episode', sortBy: 'ProductionYear,PremiereDate,SortName', sortOrder: 'Descending', limit: 300, fields: [...LIST_FIELDS, 'ProviderIds'] });
-    return r.Items ?? [];
+    const sort = { sortBy: 'ProductionYear,PremiereDate,SortName', sortOrder: 'Descending' };
+    const ask = (more) => this.getItems({ personIds: checkId(id), recursive: true, ...sort, isMissing: false, fields: [...LIST_FIELDS, 'ProviderIds'], ...more });
+    const lists = await Promise.all([ask({ includeItemTypes: 'Movie,Series' }), ask({ includeItemTypes: 'Episode', limit: 300 })]);
+    return lists.flatMap((r) => r.Items ?? []);
   }
 
   /**
@@ -567,7 +605,7 @@ class JellyfinClient {
 
   /** Suche in der Mediathek; mit den TMDB-Nummern (ProviderIds), damit die Suche Treffer von Seerr ueber Nummer und Art abgleichen kann, nie ueber den Titel. */
   async search(term, limit = 40) {
-    const r = await this.getItems({ searchTerm: term, includeItemTypes: 'Movie,Series,Episode,BoxSet', recursive: true, limit, fields: [...LIST_FIELDS, 'ProviderIds'] });
+    const r = await this.getItems({ searchTerm: term, includeItemTypes: 'Movie,Series,Episode,BoxSet', recursive: true, isMissing: false, limit, fields: [...LIST_FIELDS, 'ProviderIds'] });
     return r.Items ?? [];
   }
 
@@ -662,9 +700,9 @@ class JellyfinClient {
     return id;
   }
 
-  /** Der vollstaendige Eintrag, wie der Server ihn zum Bearbeiten liefert (neue Server: /Items/{id}, aeltere: /Users/{id}/Items/{id}). */
-  _editableItem(id) {
-    return this.requestFirst('GET', [`/Items/${id}`, `/Users/${this.userId}/Items/${id}`], { query: { userId: this.userId } });
+  /** Der vollstaendige Eintrag einzeln, auch zum Bearbeiten (neue Server: /Items/{id}, aeltere: /Users/{id}/Items/{id}). */
+  _editableItem(id, timeout) {
+    return this.requestFirst('GET', [`/Items/${id}`, `/Users/${this.userId}/Items/${id}`], { query: { userId: this.userId }, timeout });
   }
 
   /** Die bearbeitbaren Felder eines Eintrags fuer das Bearbeiten-Fenster. */
@@ -825,7 +863,8 @@ class JellyfinClient {
     });
   }
 
-  // Meldungen laufen im Hintergrund und duerfen die Bedienung nie aufhalten: kurze Zeitgrenze, Fehler werden verschluckt.
+  // Meldungen laufen im Hintergrund und duerfen die Bedienung nie aufhalten: kurze Zeitgrenze, Fehler werden verschluckt. Nur das Ende meldet seinen Fehler:
+  // danach kommt keine Meldung mehr, die ihn heilt (der Player versucht es noch einmal).
   reportStart(p) {
     return this.request('POST', '/Sessions/Playing', { body: p, timeout: 8000 }).catch(() => null);
   }
@@ -835,7 +874,7 @@ class JellyfinClient {
   }
 
   reportStopped(p) {
-    return this.request('POST', '/Sessions/Playing/Stopped', { body: p, timeout: 8000 }).catch(() => null);
+    return this.request('POST', '/Sessions/Playing/Stopped', { body: p, timeout: 8000 });
   }
 
   /** Beendet einen serverseitigen Transcode (HLS), falls einer lief. */
@@ -849,7 +888,8 @@ class JellyfinClient {
  * Die Verwaltung ist fuer Administratoren gedacht (die Oberflaeche zeigt sie nur ihnen, der Server prueft es ohnehin und antwortet sonst mit 403).
  */
 const CALLABLE_METHODS = [
-  'getViews', 'getItems', 'getItem', 'getResume', 'getNextUp', 'getLatest', 'getSeasons', 'getEpisodes', 'getAdditionalParts', 'getSimilar', 'getGenres', 'search', 'setPlayed', 'setFavorite', 'refreshItem', 'getMe',
+  'getViews', 'getItems', 'getItem', 'getResume', 'getNextUp', 'getLatest', 'getSeasons', 'getEpisodes', 'getAdditionalParts', 'getCollections', 'getSimilar', 'getGenres', 'search', 'setPlayed',
+  'setFavorite', 'refreshItem', 'getMe',
   'getPerson', 'getPersonItems', 'personByTmdb', 'refreshPerson',
   'getSystemInfo', 'refreshLibrary', 'getScheduledTasks', 'startTask', 'stopTask', 'getSessions', 'getActivity', 'getUsers', 'createUser', 'setUserDisabled', 'resetUserPassword', 'setUserPassword', 'deleteUser',
   'getItemForEdit', 'updateItem', 'deleteItem', 'searchRemote', 'applyRemoteMatch', 'restartServer', 'shutdownServer'

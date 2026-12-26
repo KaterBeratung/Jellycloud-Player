@@ -195,6 +195,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
   overscroll-behavior: contain;
   scroll-padding: var(--topbar-h) 0 24px; /* was unter der Kopfleiste oder am unteren Rand liegt, gilt als nicht zu sehen (Tabulatortaste, Bild auf und ab) */
 }
+html[data-handoff] #view { scroll-padding-bottom: 100px; } /* ...und was unter "Auf diesem Gerät fortsetzen" liegt */
 /* Kein Scrollbalken in der ganzen Oberflaeche (Fensterrand, Menues, Dialoge, Listen): wie bei Netflix und Apple TV. Gescrollt wird mit Mausrad, Touchpad, Fingern und Tastatur
    (Bild hoch/runter, Pos1/Ende, Leertaste); #view ist dafuer fokussierbar. Es bleibt auch kein 12-px-Streifen reserviert, der Inhalt nutzt die volle Breite.
    Elemente, die ihre Breite selbst festlegen, muessen "scrollbar-width: none" ebenfalls setzen (Klassenregeln schlagen diese Regel). */
@@ -249,7 +250,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .topbar > * { position: relative; z-index: 1; }
 /* Nur der freie Bereich zwischen den Elementen ist Ziehflaeche. Eine ganze Leiste als Ziehflaeche zu markieren und Knoepfe auszunehmen
    verschluckt unter Windows die Klicks (die Flaeche zaehlt als Fensterrahmen), deshalb bleibt die Leiste selbst klickbar. */
-.navrow > .grow { -webkit-app-region: drag; align-self: stretch; }
+.navrow .grow { -webkit-app-region: drag; align-self: stretch; }
 .nav { position: relative; display: flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
 .nav-link { position: relative; z-index: 1; flex: none; padding: 6px 16px; border-radius: 999px; color: var(--muted); font-weight: 600; white-space: nowrap; transition: color var(--t-fast); }
@@ -298,16 +299,17 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 /* Druecken wie in der Apple-App (PressFeedback): eine Reaktion fuer jeden Knopf, sofort etwas kleiner und blasser, weich zurueck (Uebergang --press-tr am Knopf).
    Eigene Eigenschaft "scale", damit sie sich nicht mit der Hebung beim Zeigen oder dem Einblenden (transform) ins Gehege kommt. Waehrend des Drueckens waechst der
    unsichtbare Streifen auf allen Seiten so weit, wie der Knopf schrumpft: ein Klick ganz am Rand geht nicht verloren (die Maus bleibt ueber dem Knopf, bis sie loslaesst). */
-:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .card-add, .rq-more, .menu-item):not(:disabled):active {
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .card-add, .rq-more, .menu-item, .upd-cap):not(:disabled):active {
   scale: var(--press-scale); opacity: var(--press-opacity);
   transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out;
 }
-:is(.btn.block, .menu-item):not(:disabled):active { scale: var(--press-scale-wide); } /* breit: derselbe sichtbare Weg wie bei kleinen Knoepfen */
-:is(.tool, .swatch, .arrow, .play-fab, .menu-item)::before { content: ''; position: absolute; inset: 0; }
-:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
+:is(.btn.block, .menu-item, .upd-cap):not(:disabled):active { scale: var(--press-scale-wide); } /* breit: derselbe sichtbare Weg wie bei kleinen Knoepfen */
+:is(.tool, .swatch, .arrow, .play-fab, .menu-item, .upd-cap)::before { content: ''; position: absolute; inset: 0; }
+:is(.btn, .tool, .tab, .chip-btn, .issue-type, .theme-tile, .swatch, .arrow, .play-fab, .menu-item, .upd-cap):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
 .link-btn { background: none; border: 0; padding: 4px 0; color: var(--accent-fg, var(--accent)); font-weight: 600; cursor: pointer; }
 .link-btn.center { display: block; margin: 8px auto 0; }
 .link-btn:hover { text-decoration: underline; }
+.link-btn[aria-busy='true'] { opacity: 0.45; text-decoration: none; cursor: default; }
 /* Eingabefeld (capsuleField der Apple-App): Kapsel so hoch wie die Knoepfe, 20 seitlich; mehrzeilige Felder behalten ihre Form. Fehlerhafte Eingabe (.invalid oder
    aria-invalid): Kontur 1,5 in der Fehlerfarbe, ohne dass sich der Inhalt verschiebt; gesperrt 50 %. */
 .field {
@@ -426,7 +428,8 @@ textarea.field { height: auto; padding: 12px 16px; border-radius: 16px; }
 .row-head .more:hover svg { transform: translateX(3px); }
 :root[data-anim='reduced'] .row-head .more:hover svg { transform: none; }
 .row-body { position: relative; }
-.scroller { display: flex; overflow-x: auto; overflow-y: hidden; padding: 0 var(--pad); scroll-snap-type: x proximity; scroll-padding-left: var(--pad); scrollbar-width: none; }
+/* isolation: in welcher Folge die Karten uebereinander liegen (z-index der Top 10), gilt nur in ihrer Reihe; sonst laegen sie auch ueber den Pfeilen */
+.scroller { display: flex; overflow-x: auto; overflow-y: hidden; padding: 0 var(--pad); scroll-snap-type: x proximity; scroll-padding-left: var(--pad); scrollbar-width: none; isolation: isolate; }
 .scroller::-webkit-scrollbar { display: none; }
 .arrow { position: absolute; z-index: 5; border-radius: 50%; border: 1px solid var(--line2); display: grid; place-items: center; cursor: pointer; opacity: 0; transform: scale(0.85); transition: opacity var(--t-med), transform var(--t-med) var(--ease), background var(--t-fast), var(--press-tr); }
 .row-body:hover .arrow:not(.off) { opacity: 1; transform: scale(1); }
@@ -813,7 +816,7 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .keys dt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .keys dd { margin: 0; color: var(--muted); align-self: center; }
 
-/* Updates (Einstellungen > Info): Stand links, Knoepfe rechts wie in jeder Zeile; darunter ueber die ganze Breite Fortschrittsbalken und Neuigkeiten. Dazu der Punkt am Profil */
+/* Updates (Einstellungen > Info): Stand links, Knoepfe rechts wie in jeder Zeile; darunter ueber die ganze Breite Fortschrittsbalken und Neuigkeiten */
 .upd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; padding: 18px 22px; }
 .upd-text { flex: 1 1 280px; margin: 0; max-width: 68ch; font-size: 14px; color: var(--text); }
 .upd-text.bad { color: var(--danger-fg); font-weight: 600; }
@@ -823,10 +826,8 @@ a.person:hover .avatar.noimg, a.person:hover .avatar.failed { box-shadow: 0 0 0 
 .upd-notes-text { margin-top: 4px; font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .upd-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .upd-buttons:empty { display: none; }
-/* Gruen: in Ordnung, und der Punkt am Profil bei einem gefundenen Update; unabhaengig von der Akzentfarbe */
+/* Gruen: in Ordnung; unabhaengig von der Akzentfarbe */
 :root { --ok: #34d399; --ok-text: #86efbf; }
-.tool.has-update { position: relative; }
-.tool.has-update::after { content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1.5px var(--page); pointer-events: none; } /* wie .notice-dot */
 kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: var(--surface2); border: 1px solid var(--line2); border-bottom-width: 2px; font: 700 12px Consolas, monospace; }
 
 /* ---------- Login ---------- */
@@ -1068,7 +1069,14 @@ html.is-starting #play-curtain { cursor: progress; }
 .brand-mark.lg { width: 72px; height: 72px; }
 .brand-mark :is(.ico, svg) { display: block; width: 100%; height: 100%; }
 
-/* Gemeinsame Kapsel fuer Reiter und Profil (TVTopBar). */
+/* Gemeinsame Kapsel fuer Reiter und Profil (TVTopBar); im selben Glas daneben die eines gefundenen Updates (.upd-cap) */
+.navpill, .upd-cap {
+  border-radius: 999px;
+  background: var(--lg-grad), var(--lg-fill);
+  backdrop-filter: blur(30px) saturate(1.45);
+  border: 1px solid var(--lg-edge);
+  box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
+}
 .navpill {
   --bar-item: 36px;
   --bar-gap: 8px;
@@ -1077,23 +1085,34 @@ html.is-starting #play-curtain { cursor: progress; }
   gap: var(--bar-gap);
   padding: 4px 6px;
   min-width: 0;
-  border-radius: 999px;
-  background: var(--lg-grad), var(--lg-fill);
-  backdrop-filter: blur(30px) saturate(1.45);
-  border: 1px solid var(--lg-edge);
-  box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
 }
 .navpill .nav { height: var(--bar-item); padding: 0; gap: var(--bar-gap); border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none; }
 .navpill .nav-link { gap: 6px; height: var(--bar-item); display: inline-flex; align-items: center; padding: 0 15px; }
 .navpill .nav-link:not(.on, :hover, :focus) { color: color-mix(in srgb, var(--text) 80%, transparent); }
 /* Der Scrollbereich der Reiter wuerde einen aussen liegenden Tastaturfokus abschneiden. */
-html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+html[data-platform='desktop'] .topbar :is(.nav-link, .tool, .upd-cap):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .navpill .nav-indicator { top: 0; bottom: 0; }
 
 .toolpill { flex: none; gap: var(--bar-gap); position: relative; }
 .toolpill .tool { width: var(--bar-item); height: var(--bar-item); color: var(--text); background: transparent; border: 0; box-shadow: none; }
 .toolpill .tool:hover, .toolpill .who[aria-expanded='true'], .toolpill .who.on { background: color-mix(in srgb, var(--text) 16%, transparent); }
-.toolpill .who.has-update:has(.notice-dot:not([hidden]))::after { top: auto; bottom: 2px; }
+
+/* Gefundenes Update (update-capsule.js): in der rechten Ecke der Leiste, innen so hoch wie die Kapsel in der Mitte (36 + 2 x 4 px), der Rand kommt bei beiden
+   dazu. Wird es neben ihr eng, bleibt nur das Symbol: .navend misst, was frei ist, mit dem laengsten Text sind es 185 px. "Laeuft gerade" nimmt davon einen
+   Platz weg (44 px, siehe unten) */
+.navend { flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; container: navend / inline-size; }
+.upd-cap { position: relative; box-sizing: content-box; flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 17px 0 13px; color: var(--text); text-align: left; white-space: nowrap; transition: background var(--t-fast), var(--press-tr); animation: tip-in var(--t-med) var(--ease); }
+.upd-cap:hover { background: var(--lg-grad), color-mix(in srgb, var(--lg-fill) 60%, rgb(255 255 255 / 0.3)); }
+.upd-cap-text { display: grid; font-size: 13px; font-weight: 600; line-height: 16px; }
+.upd-cap-text > :last-child { font-size: 12px; font-weight: 500; line-height: 15px; color: color-mix(in srgb, var(--text) 80%, transparent); }
+@container navend (max-width: 190px) {
+  .upd-cap { width: 44px; padding: 0; }
+  .upd-cap-text { display: none; }
+}
+@container navend (max-width: 234px) {
+  .navpill:has(.now-playing) + .navend > .upd-cap { width: 44px; padding: 0; }
+  .navpill:has(.now-playing) + .navend .upd-cap-text { display: none; }
+}
 
 /* Icons in Glas-Knoepfen: dezente Tiefe wie bei Apple */
 .btn .ico svg, .tool .ico svg, .arrow .ico svg, .menu-item .ico svg, .snav .ico svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.28)); }
@@ -1105,7 +1124,7 @@ html[data-platform='desktop'] .navpill :is(.nav-link, .tool):focus-visible { out
 
 /* Die freien Flaechen beidseits der Leiste bleiben Ziehflaechen. */
 .navrow { justify-content: center; }
-.navrow > .grow { flex: 1 1 0; min-width: 0; }
+.navrow .grow { flex: 1 1 0; min-width: 0; }
 /* "Laeuft gerade" kommt und geht (nur auf der Startseite): die Kapsel waechst nach rechts, die Reiter bleiben unter der Maus stehen */
 html:not([data-compact='on']) .navpill:has(.now-playing) { margin-right: calc(-1 * (var(--bar-item) + var(--bar-gap))); }
 
@@ -1333,17 +1352,18 @@ html:not([data-compact='on']) .navpill:has(.now-playing) { margin-right: calc(-1
 .seerr-season:last-child { border-bottom: 0; }
 .seerr-season-name { font-weight: 650; }
 .seerr-season-sub { color: var(--muted); font-size: 13px; }
-/* Seite einer Person (views/person.js, wie PersonView der Apple-App): Foto (oder Initialen wie in der Besetzung) und Name unten buendig, darunter die
-   Biografie und die Reihen; Hintergrund wie die Mediatheken (data-glow="movies") */
+/* Seite einer Person (views/person.js, wie PersonView der Apple-App): Foto (oder Initialen wie in der Besetzung) und Name oben buendig, darunter die
+   Biografie und die Reihen; Hintergrund wie die Mediatheken (data-glow="movies"). Der Name steht sofort da, Lebensdaten und Zahl der Titel kommen nach:
+   bis 1.2.128 (unten buendig) schob jede Zeile ihn ein Stueck hoch */
 .person-page { padding-top: calc(var(--topbar-h) + 20px); }
-.person-head { display: flex; align-items: flex-end; gap: clamp(18px, 2.2vw, 28px); padding: 0 var(--pad); animation: rise calc(600ms * var(--dur)) var(--ease) backwards; }
+.person-head { display: flex; align-items: flex-start; gap: clamp(18px, 2.2vw, 28px); padding: 0 var(--pad); animation: rise calc(600ms * var(--dur)) var(--ease) backwards; }
 .person-photo { position: relative; flex: none; width: clamp(124px, 12vw, 190px); aspect-ratio: 2 / 3; border-radius: 18px; overflow: hidden; background: var(--surface2); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 18px 36px -14px rgb(0 0 0 / 0.6); }
 .person-photo-img { position: absolute; inset: 0; }
 .person-photo-img + .person-photo-img { background: transparent; } /* das schaerfere Bild legt sich ohne Flaeche ueber das erste, bis es geladen ist */
 .person-photo-img .initial { position: absolute; inset: 0; display: none; place-items: center; font: 800 clamp(36px, 3.6vw, 54px) var(--font-display); letter-spacing: 0.02em; color: var(--text); text-shadow: 0 1px 2px rgb(0 0 0 / 0.35); }
 .person-photo-img.noimg .initial, .person-photo-img.failed .initial { display: grid; }
 .person-photo-img.noimg, .person-photo-img.failed { background: linear-gradient(150deg, rgb(255 255 255 / 0.16), transparent 55%), linear-gradient(145deg, rgb(var(--accent-rgb) / 0.55), rgb(var(--accent-rgb) / 0.2)), var(--surface2); }
-.person-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-bottom: 6px; }
+.person-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .person-name { font: 800 clamp(30px, 3.2vw, 44px)/1.08 var(--font-display); letter-spacing: -0.03em; overflow-wrap: anywhere; }
 .person-fact { color: var(--muted); font-size: 15px; }
 .person-badge { margin-top: 4px; padding: 5px 10px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); font-size: 13px; font-weight: 650; }
@@ -1365,6 +1385,10 @@ html[data-compact='on'] .person-page { padding-top: calc(var(--topbar-h) + 12px)
 .season-chooser { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .season-chooser-sub { color: var(--muted); }
 .season-chooser .settings-group { max-height: min(52vh, 460px); overflow-y: auto; }
+/* Fusssatz und Hinweis liegen uebereinander (season-chooser.js footNote): der Hinweis tritt an seine Stelle, ohne dass das Fenster kleiner wird */
+.foot-swap { display: grid; grid-template-columns: minmax(0, 1fr); }
+.foot-swap > * { grid-area: 1 / 1; overflow-wrap: anywhere; }
+.foot-swap > .away { visibility: hidden; }
 /* Eine Rollflaeche statt zwei: die Liste gibt nach, damit Serienname und Hinweis im Dialog ganz dastehen */
 .mdl-body:has(> .season-chooser) { display: flex; flex-direction: column; }
 /* Anfrage aendern (request-editor.js): Beschriftung links, Auswahl rechts wie in den Einstellungen; lange Namen kuerzen sich im Knopf */
@@ -1453,6 +1477,7 @@ html[data-compact='on'] :is(.t10-aura, .t10-glow, .t10-halo) { opacity: 1; }
 .mdl-field textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; font-family: inherit; }
 .mdl-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 .mdl-error { color: var(--danger-fg); font-size: 13px; font-weight: 600; }
+.mdl-error:not([hidden]):has(.link-btn) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 16px; } /* "Erneut anmelden" (issue-dialog.js) */
 .mdl-hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .mdl-search { display: flex; gap: 10px; align-items: center; }
 .mdl-search .field { flex: 1; min-width: 0; }
@@ -1621,7 +1646,7 @@ a.notice-card { color: inherit; text-decoration: none; }
 
 /* ---------- Auf diesem Geraet fortsetzen (Plan P19, wie HandoffOffer der Apple-App; handoff.js) ----------
    Ein Bedienelement ueber dem Inhalt, kein Teil der Seite: Glas-Kapsel unten mittig (hoechstens 460 breit, mindestens 56 hoch), schiebt nichts; solange sie
-   zu sehen ist, bekommt das Ende der Startseite 76 px Platz. Links das Symbol des Geraets im Kreis (40), zwei Zeilen, rechts Abspielen im Akzentkreis (36),
+   zu sehen ist, bekommt das Ende der Seite 76 px Platz. Links das Symbol des Geraets im Kreis (40), zwei Zeilen, rechts Abspielen im Akzentkreis (36),
    waehrend der Uebernahme der Kreisel an dessen Stelle. Das Glas liegt auf dem Rahmen, der sich nie bewegt; gedrueckt gibt nur der Knopf darin nach (Streifen
    am Rand gibt es so nicht, siehe Glas-Knoepfe). */
 /* Seit 1.2.32 (Build 98 der Apple-App): die Kapsel klappt zur Steuerkarte auf. Die Karte steht ueber der Zeile der Kapsel und waechst ueber ihre Zeilenhoehe
@@ -1764,7 +1789,7 @@ html[data-platform='desktop'] .home:has(.avail-hint.open) .hero-dots { right: ca
 .handoff-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .handoff-title { font-size: 12.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .handoff-detail { font-size: 14.5px; line-height: 1.3; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.page.has-handoff { padding-bottom: calc(64px + 76px); }
+html[data-handoff] .page { padding-bottom: calc(64px + 76px); }
 /* Kurzer Hinweis (capsule.js, Apple NoticeCapsule): die Kapsel aller Hinweise, in Form, Breite und Platz wie "Auf diesem Gerät fortsetzen", dasselbe Glas;
    links das Symbol im Kreis (40 px), daneben der Hinweis halbfett, eine Aktion als Knopf rechts. Eine Adresse bricht an ihren Teilen um (Umbruchstellen aus
    dem Skript), ein einzelner ueberlanger Teil notfalls irgendwo. Sie waechst aus ihrer Unterkante, "Bewegung reduzieren": nur Einblenden. Der Rahmen liegt
@@ -1807,7 +1832,7 @@ html[data-compact='on'] {
 
 /* Kopfleiste: Profil oben rechts, die fuenf Reiter unten in der Tab-Leiste */
 html[data-compact='on'] .navrow { gap: 0; }
-html[data-compact='on'] .navrow > .grow:last-child, html[data-compact='on'] .navpill .nav { display: none; }
+html[data-compact='on'] .navend, html[data-compact='on'] .navpill .nav { display: none; }
 html[data-compact='on'] .navpill { --bar-item: 42px; padding: 3px; }
 
 /* Tab-Leiste unten (app.js, buildTabbar) */
@@ -1825,7 +1850,8 @@ html[data-compact='on'] .handoff { bottom: calc(var(--tabbar-h) + 10px); width: 
 html[data-compact='on'] .notice-cap-host { bottom: calc(var(--tabbar-h) + 10px); }
 html[data-compact='on'][data-handoff] .notice-cap-host { bottom: min(calc(var(--tabbar-h) + 10px + var(--handoff-h, 56px) + 20px), calc(100vh - var(--title-h) - 64px)); }
 html[data-compact='on'] .notice-cap { width: 100%; }
-html[data-compact='on'] .page.has-handoff { padding-bottom: calc(28px + var(--tabbar-h) + 76px); }
+html[data-compact='on'][data-handoff] #view { scroll-padding-bottom: calc(100px + var(--tabbar-h)); }
+html[data-compact='on'][data-handoff] .page { padding-bottom: calc(28px + var(--tabbar-h) + 76px); }
 
 /* Startseite */
 /* Banner wie beim iPhone seit Build 98 der Apple-App (82 statt 70 % der Hoehe ohne Leisten, hoechstens 800 statt 720 pt): hier 84 statt 78 % der Fensterhoehe,
@@ -1931,7 +1957,7 @@ html[data-compact='on'] .settings .page-title { padding-top: 0; }
 @keyframes fade-in { from { opacity: 0; } }
 :root[data-anim='reduced'] :is(.card, .hero-slide.active .hero-content > *, .detail-info > *, .ep, .person, .rise, .person-head, .person-bio, .notice-card) { animation: none; }
 :root[data-anim='reduced'] :is(.sk, .hero-slide.active .hero-bg img, .connect-col.shake) { animation: none; }
-:root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl) { animation-name: fade-in; }
+:root[data-anim='reduced'] :is(.page-enter, .settings-panel, .detail-bd-img, .connect-card, .qc-outcome, .trailer-ctl, .mdl, .upd-cap) { animation-name: fade-in; }
 :root[data-anim='reduced'] :is(.menu, .menu.open, .menu.closing) { transform: none; }
 :root[data-anim='reduced'] :is(.card .thumb, .card:hover .thumb, .card:focus-visible .thumb) { transform: none; }
 /* Zeigen und Zustand ohne Weg (seit 1.2.103, Durchsicht motion-reduced.js): die Pfeile der Reihen und der Abspielknopf der Karte blenden nur ein, das

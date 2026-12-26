@@ -195,6 +195,38 @@ class NotificationsFlowTest {
     }
 
     /**
+     * Im selben Profil meldet sich an derselben Adresse ein anderes Seerr-Konto an: die Mitteilungen des frueheren gehen, auch die des Systems, und der erste
+     * Abgleich des neuen bleibt still. Bis 1.2.128 las der Naechste, was sein Vorgaenger angefragt hatte. Dasselbe Konto neu angemeldet: alles bleibt.
+     */
+    @Test fun anderesSeerrKontoSiehtDieMitteilungenNicht() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        fun connect(user: String) {
+            onMain { model().seerr.connect(mock, user, "demo") }
+            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
+            onMain { model().syncNotifications(force = true) }
+        }
+        fun items() = model().notifications.state.value.items.map { it.id }
+        connect("demo")
+        shadowOf(screen.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        screen.runOnUiThread { model().notifications.setPreferences(model().notifications.preferences.copy(system = true)) }
+        debug("/__debug/request?id=1&status=2")
+        onMain { model().syncNotifications(force = true) }
+        val nm = screen.activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        screen.waitUntil(10_000) { items().size == 1 && shadowOf(nm).allNotifications.size == 1 }
+
+        connect("demo")
+        assertEquals("dasselbe Konto behaelt seine", 1 to 1, items().size to shadowOf(nm).allNotifications.size)
+
+        debug("/__debug/requests?count=2&open=2&by=2") // was das andere Konto schon angefragt hat, ist nicht neu
+        connect("demo2")
+        assertEquals("nichts vom vorigen Konto", emptyList<String>(), items())
+        screen.waitUntil(5_000) { shadowOf(nm).allNotifications.isEmpty() }
+        assertTrue("die Einstellung bleibt", model().notifications.preferences.system)
+    }
+
+    /**
      * Apple 116.7: "verfügbar" fuehrt zum Titel der Mediathek, auch wenn ihn die TMDB-Nummer dort nicht findet (der Film der Mediathek hat keine): dann
      * ueber die Angaben von Seerr (hier Name und Jahr). Nennt Seerr den Titel nicht vorhanden, bleibt es bei seiner Seite bei Seerr.
      */

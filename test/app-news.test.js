@@ -123,7 +123,7 @@ test('Kapsel: einmal je Lieferung, in der Rangfolge der Liste, nur Ungelesene', 
 
 test('Kapsel "Neu: …" wartet auf alles mit Vorrang und entfaellt nie, bevor sie erschien (Apple BottomCapsule.newsNotice)', () => {
   assert.equal(News.capsuleStep({}), 'show');
-  for (const k of ['splash', 'otherNotice', 'addressPending', 'handoff', 'playing']) assert.equal(News.capsuleStep({ [k]: true }), 'wait', k);
+  for (const k of ['splash', 'otherNotice', 'addressPending', 'playing']) assert.equal(News.capsuleStep({ [k]: true }), 'wait', k);
   // "Verbunden über …" kommt zuerst: bereitgestellt, oder die Pruefung laeuft noch fuer ein Profil mit zweiter Adresse
   assert.equal(News.addressPending({ notice: true }), true);
   assert.equal(News.addressPending({ checkRunning: true, alternate: true }), true);

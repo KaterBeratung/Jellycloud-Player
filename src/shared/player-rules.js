@@ -20,8 +20,6 @@
   const COUNTDOWN_S = 5;
   /** Countdown, wenn er schon mit dem Abspann beginnt und der Abspann auf "Knopf zeigen" steht. */
   const CREDITS_COUNTDOWN_S = 10;
-  /** So lange steht die Meldung "... uebersprungen". */
-  const NOTICE_MS = 3000;
   /** Abschnitte, die der Server liefert (Medien-Segmente), und die Einstellung je Art. */
   const SEGMENT_TYPES = ['Intro', 'Outro', 'Recap', 'Preview'];
   const SETTING_KEYS = { Intro: 'skipIntro', Outro: 'skipOutro', Recap: 'skipRecap', Preview: 'skipPreview' };
@@ -278,7 +276,6 @@
     DEFAULT_SKIP_DELAY,
     COUNTDOWN_S,
     CREDITS_COUNTDOWN_S,
-    NOTICE_MS,
     SEGMENT_TYPES,
     SETTING_KEYS,
     SKIP_MODES,

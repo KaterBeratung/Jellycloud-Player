@@ -52,14 +52,14 @@ module.exports = async (ctx) => {
     wc.sendInputEvent({ type: 'keyUp', keyCode });
     await ctx.wait(60);
   };
-  // Die zwei Knoepfe: 0 = zurueck, 1 = vor. Winkel aus der berechneten Drehung, Lage der Pfeilspitze (zweiter Pfad) und der Zahl im Fenster.
+  // Die zwei Knoepfe: 0 = zurueck, 1 = vor. Winkel aus der berechneten Drehung, Lage eines Punkts auf dem Pfeilkreis und der Zahl im Fenster.
   const probe = (i) =>
     ev(`(() => {
       const b = document.querySelectorAll('.ibtn.jump')[${i}];
       const g = b.querySelector('svg > g');
       const r = (e) => { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map((v) => Math.round(v * 10) / 10); };
       const cs = getComputedStyle(g);
-      return { angle: cs.rotate === 'none' ? 0 : parseFloat(cs.rotate), style: g.style.rotate, opacity: parseFloat(cs.opacity), head: r(g.children[1]), text: r(b.querySelector('text')), number: b.querySelector('text').textContent, title: b.title, anims: g.getAnimations().length };
+      return { angle: cs.rotate === 'none' ? 0 : parseFloat(cs.rotate), style: g.style.rotate, opacity: parseFloat(cs.opacity), ring: ((p) => { const q = p.getPointAtLength(0).matrixTransform(p.getScreenCTM()); return [q.x, q.y].map((v) => Math.round(v * 10) / 10); })(g.firstChild), text: r(b.querySelector('text')), number: b.querySelector('text').textContent, title: b.title, anims: g.getAnimations().length };
     })()`);
   const centre = (i) => ev(`(() => { const q = document.querySelectorAll('.ibtn.jump')[${i}].getBoundingClientRect(); return { x: q.left + q.width / 2, y: q.top + q.height / 2 }; })()`);
   const same = (a, b, tol = 0.6) => a.every((v, k) => Math.abs(v - b[k]) <= tol);
@@ -97,7 +97,7 @@ module.exports = async (ctx) => {
   check('Der Pfeilkreis dreht einmal gegen den Uhrzeigersinn (0 bis -360 Grad, mit Zwischenwerten)', run1.angles.at(-1) === -360 && mid1.length >= 2 && run1.angles.every((a, k) => k === 0 || a <= run1.angles[k - 1] + 0.01), JSON.stringify(run1.angles.map((a) => Math.round(a))));
   check('Die Zahl bleibt dabei stehen', run1.texts.every((t) => same(t, rest[0].text)), JSON.stringify([rest[0].text, run1.texts[2]]));
   const end1 = await probe(0);
-  check('Danach steht die Pfeilspitze wieder, wo sie war', same(end1.head, rest[0].head), JSON.stringify([rest[0].head, end1.head]));
+  check('Danach steht der Pfeilkreis wieder, wie er stand', same(end1.ring, rest[0].ring), JSON.stringify([rest[0].ring, end1.ring]));
   check('Der andere Knopf dreht nicht mit', (await probe(1)).angle === 0);
 
   // ---------- 2) Die Drehung ist im Bild zu sehen (Pfeilspitze liegt mittendrin woanders) ----------
@@ -105,7 +105,7 @@ module.exports = async (ctx) => {
   await ctx.wait(110);
   const during = await probe(0);
   await ctx.capture(path.join(out, 'J-02-mitten-in-der-drehung.png'), player.overlay);
-  check('Mitten in der Drehung liegt die Pfeilspitze woanders', during.angle < -365 && during.angle > -715 && !same(during.head, rest[0].head, 1), JSON.stringify({ angle: Math.round(during.angle), head: during.head }));
+  check('Mitten in der Drehung liegt sein Punkt woanders', during.angle < -365 && during.angle > -715 && !same(during.ring, rest[0].ring, 1), JSON.stringify({ angle: Math.round(during.angle), ring: during.ring }));
   await follow(0);
 
   // ---------- 3) Zwei Klicks kurz nacheinander: die zweite Drehung haengt an ----------

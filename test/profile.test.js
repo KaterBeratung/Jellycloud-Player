@@ -1,7 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildDeviceProfile, resolvePlayback, mpvTrackId, streamIndexFromMpvId, describeMedia, PlaybackError, pickStreams } = require('../src/main/profile');
+const { buildDeviceProfile, resolvePlayback, mpvTrackId, describeMedia, PlaybackError, pickStreams } = require('../src/main/profile');
+const AppLanguage = require('../src/shared/app-language');
+const { brief } = require('../src/shared/connection-trouble');
 
 const BASE = 'http://srv:8096';
 
@@ -11,8 +13,9 @@ test('Geraeteprofil: alles ist Direct Play, Text- und Bild-Untertitel werden akz
   assert.equal(p.MaxStreamingBitrate, 400_000_000, 'ohne Angabe "keine Grenze" als Zahl (Plan P21; ohne Zahl naehme Jellyfin 8 Mbit/s)');
   assert.ok(p.MaxStaticBitrate >= 1_000_000_000);
   const formats = (method) => p.SubtitleProfiles.filter((s) => s.Method === method).map((s) => s.Format);
-  for (const f of ['srt', 'ass', 'ssa', 'vtt']) assert.ok(formats('External').includes(f) && formats('Embed').includes(f), f);
-  for (const f of ['pgssub', 'dvdsub', 'dvbsub']) assert.ok(formats('Embed').includes(f), f);
+  // Als Datei nur, was der Server so schreiben kann; srt vorn: in das erste Format wandelt er alles andere um (SAMI, MicroDVD)
+  assert.deepEqual(formats('External'), ['srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt']);
+  for (const f of [...formats('External'), 'sami', 'microdvd', 'pgssub', 'dvdsub', 'dvbsub']) assert.ok(formats('Embed').includes(f), f);
   assert.ok(p.TranscodingProfiles.some((t) => t.Protocol === 'hls' && /hevc/.test(t.VideoCodec)));
 });
 
@@ -92,6 +95,15 @@ test('Externe Untertitel werden mit absoluter URL geliefert', () => {
   assert.equal(r.externalSubtitles[0].index, 4);
 });
 
+test('Externe Untertitel unter fremdem Ursprung bleiben weg: mpv schickt das Token an jede Adresse', () => {
+  const urls = (base, ...delivery) => {
+    const MediaStreams = delivery.map((DeliveryUrl, i) => ({ Index: i + 1, Type: 'Subtitle', Codec: 'srt', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl }));
+    return resolvePlayback({ info: { MediaSources: [source({ MediaStreams })], PlaySessionId: 'p' }, base, itemId: 'i', deviceId: 'd' }).externalSubtitles.map((s) => s.url);
+  };
+  assert.deepEqual(urls(BASE, 'http://cdn.example/film.srt', 'http://srv:9000/film.srt', 'https://srv:8096/film.srt', '//cdn.example/film.srt', 'http://', '/Videos/i/abc/Subtitles/6/0/Stream.srt'), [`${BASE}//cdn.example/film.srt`, `${BASE}/Videos/i/abc/Subtitles/6/0/Stream.srt`]);
+  assert.deepEqual(urls('https://Heim.example/jellyfin', 'https://heim.example:443/jellyfin/film.srt'), ['https://heim.example:443/jellyfin/film.srt'], 'derselbe Server, anders geschrieben');
+});
+
 test('Transcode: eingebettete Textuntertitel kommen als Datei vom Server, im Direct Play liest mpv sie selbst', () => {
   const streams = [
     { Index: 3, Type: 'Subtitle', Codec: 'subrip', Language: 'eng', DeliveryMethod: 'External', DeliveryUrl: '/Videos/x/abc/Subtitles/3/0/Stream.srt' },
@@ -112,6 +124,30 @@ test('Rueckfall auf Transcode: forceTranscode ignoriert Direct Play, sofern der 
   assert.equal(forced.method, 'Transcode');
   assert.equal(forced.url, `${BASE}/videos/i/master.m3u8?a=1`);
   assert.throws(() => resolvePlayback({ info: { MediaSources: [source({ SupportsDirectStream: false })], PlaySessionId: 'p' }, base: BASE, itemId: 'i', deviceId: 'd', forceTranscode: true }), PlaybackError);
+});
+
+test('Umwandeln verboten: den Umwandler, den der Server trotzdem nennt, nimmt die App nicht, und die Meldung nennt die Einstellung', () => {
+  const resolve = (over) => resolvePlayback({ info: { MediaSources: [source({ TranscodingUrl: '/videos/i/master.m3u8', ...over })], PlaySessionId: 'p' }, base: BASE, itemId: 'i', deviceId: 'd', allowTranscode: false });
+  assert.equal(resolve().method, 'DirectPlay');
+  const refused = () => resolve({ SupportsDirectPlay: false, SupportsDirectStream: false });
+  assert.throws(refused, (e) => e instanceof PlaybackError && e.code === 'OnlyTranscoded' && /Einschalten kannst du es unter Einstellungen\u00A0› Netzwerk\.$/.test(e.message));
+});
+
+test('Jeder Grund passt in den kurzen Hinweis der Seite, sonst steht dort "Unerwarteter Fehler"', (t) => {
+  t.after(() => AppLanguage.set('de'));
+  const why = (info, more) => {
+    try {
+      resolvePlayback({ info, base: BASE, itemId: 'i', deviceId: 'd', ...more });
+    } catch (e) {
+      return brief(e.message);
+    }
+  };
+  for (const lang of ['de', 'en']) {
+    AppLanguage.set(lang);
+    for (const ErrorCode of ['NotAllowed', 'NoCompatibleStream', 'RateLimitExceeded']) assert.ok(why({ MediaSources: [], ErrorCode }), `${lang}: ${ErrorCode}`);
+    const converted = { MediaSources: [source({ SupportsDirectPlay: false, SupportsDirectStream: false, TranscodingUrl: '/videos/i/master.m3u8' })] };
+    assert.ok(why(converted, { allowTranscode: false }), `${lang}: OnlyTranscoded`);
+  }
 });
 
 test('Geraeteprofil: Transcode liefert hoechstens so viele Kanaele, wie die Ausgabe nutzt (Stereo -> 2)', () => {
@@ -135,8 +171,20 @@ test('mpv-Spur-IDs: Zaehlung je Typ ab 1, externe Untertitel zaehlen nicht', () 
   assert.equal(mpvTrackId(s, 'Subtitle', 5), 2); // Index 4 ist extern
   assert.equal(mpvTrackId(s, 'Subtitle', 4), null);
   assert.equal(mpvTrackId(s, 'Subtitle', -1), null);
-  assert.equal(streamIndexFromMpvId(s, 'Subtitle', 2), 5);
-  assert.equal(streamIndexFromMpvId(s, 'Audio', 0), -1);
+  for (const none of [null, undefined]) assert.equal(mpvTrackId(s, 'Audio', none), null);
+});
+
+test('mpv-Spur-IDs: Untertitel, die der Server ausblendet, zaehlen mit; Dateien neben dem Film nicht, wo auch immer er sie nummeriert', () => {
+  const track = (Type, Index, more) => ({ Type, Index, ...more });
+  const beside = { IsExternal: true };
+  // 0 Bild, 1 Ton, 2 Deutsch, 3 ausgeblendet, 4 Englisch, 5 ausgeblendet, 6 daneben
+  const s = [track('Video', 0), track('Audio', 1), track('Subtitle', 2), track('Subtitle', 4), track('Subtitle', 6, beside)];
+  assert.deepEqual([2, 3, 4, 6].map((i) => mpvTrackId(s, 'Subtitle', i)), [1, null, 3, null]);
+  assert.deepEqual([undefined, null, -1].map((i) => mpvTrackId(s, 'Subtitle', i)), [null, null, null]);
+  assert.equal(mpvTrackId(s, 'Audio', 1), 1);
+  // Dateien daneben zuerst: 0 Tondatei, 1 Bild, 2 ausgeblendet, 3 Untertitel, 4 Ton
+  const first = [track('Audio', 0, beside), track('Video', 1), track('Subtitle', 3), track('Audio', 4)];
+  assert.deepEqual([mpvTrackId(first, 'Audio', 0), mpvTrackId(first, 'Audio', 4), mpvTrackId(first, 'Subtitle', 3)], [null, 1, 2]);
 });
 
 test('Medien-Badges: 4K, Dolby Vision, Atmos', () => {

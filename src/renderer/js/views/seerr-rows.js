@@ -13,27 +13,28 @@ const Tags = window.JCMediaTags;
 
 /**
  * Was die Reihen geladen haben, je Sitzung bei Seerr und hoechstens TTL_MS alt (die Startseite laedt oft neu, etwa nach jedem Film). Gemerkt wird das laufende
- * Versprechen: fragt die Startseite waehrenddessen noch einmal, gilt dieselbe Antwort; ein Fehlschlag wird nicht gemerkt. Nach einer Anfrage, einem Merken oder
- * einem Wechsel von Seerr ist alles weg ('seerr-changed').
+ * Versprechen: fragt die Startseite waehrenddessen noch einmal, gilt dieselbe Antwort; ein Fehlschlag wird nicht gemerkt, auch keine Liste, der etwas fehlt
+ * (whole). Nach einer Anfrage, einem Merken oder einem Wechsel von Seerr ist alles weg ('seerr-changed').
  */
 const TTL_MS = 5 * 60 * 1000;
 const memo = new Map(); // Kennung -> { key, at, list: Promise }
 document.addEventListener('seerr-changed', () => memo.clear());
-function remembered(id, load) {
+function remembered(id, load, whole = () => true) {
   const key = seerrSession();
   const m = memo.get(id);
   if (m && m.key === key && Date.now() - m.at < TTL_MS) return m.list;
   const entry = { key, at: Date.now(), list: load() };
   memo.set(id, entry);
-  entry.list.catch(() => memo.get(id) === entry && memo.delete(id));
+  const forget = () => memo.get(id) === entry && memo.delete(id);
+  entry.list.then((list) => whole(list) || forget(), forget);
   return entry.list;
 }
 
-/** Die juengsten eigenen Anfragen mit Titel und Plakat; ein Titel, der sich nicht laden laesst, bleibt ohne Bild. */
+/** Die juengsten eigenen Anfragen mit Titel und Plakat; ein Titel, den Seerr nicht mehr kennt (null) oder der gerade nicht kam (undefined), bleibt ohne Bild. */
 async function loadMyRequests() {
   const page = await window.jc.seerrRequests({ scope: 'mine', skip: 0, take: HomeRows.MY_REQUESTS_LIMIT });
   const list = (page?.requests ?? []).slice(0, HomeRows.MY_REQUESTS_LIMIT);
-  return Promise.all(list.map(async (req) => ({ req, media: await loadMedia(req).catch(() => null) })));
+  return Promise.all(list.map(async (req) => ({ req, media: await loadMedia(req).catch(() => undefined) })));
 }
 
 /** Plakat einer eigenen Anfrage: der Stand als Tag (wie im Reiter Anfragen), Titel und Jahr. */
@@ -54,19 +55,35 @@ function requestPoster({ req, media }, index) {
 /** Erste Seite einer Entdecken-Liste (HomeRows.DISCOVER). */
 const loadDiscover = (id) => window.jc.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, HomeRows.DISCOVER_LIMIT));
 
+const halves = new Map(); // Kennung -> { key, list }: was "Entdecken" von einer Liste zuletzt bekam
+/** Eine Haelfte von "Entdecken"; antwortet Seerr nicht, die von vorhin, solange die Sitzung dieselbe ist. */
+async function loadHalf(id) {
+  const key = seerrSession();
+  try {
+    const list = await remembered(id, () => loadDiscover(id));
+    halves.set(id, { key, list });
+    return list;
+  } catch (e) {
+    const last = halves.get(id);
+    if (last?.key !== key) throw e;
+    return last.list;
+  }
+}
+
 /**
  * "Entdecken" (Apple 116.14): beliebte Filme und Serien im Wechsel, aus denselben gemerkten Listen wie ihre Reihen (stehen die auch da, fragt die Seite
- * Seerr je Liste nur einmal). Fehlt eine Liste, steht die Reihe mit der anderen; fehlen beide, gibt es keine Reihe.
+ * Seerr je Liste nur einmal; die Mischung selbst wird nicht gemerkt, sonst fehlte eine ausgebliebene Haelfte so lange wie sie). Fehlt eine Liste, steht die
+ * Reihe mit der anderen; fehlen beide, gibt es keine Reihe.
  */
 async function loadMixed() {
-  const [movies, series] = await Promise.allSettled(['seerrPopularMovies', 'seerrPopularSeries'].map((id) => remembered(id, () => loadDiscover(id))));
+  const [movies, series] = await Promise.allSettled(['seerrPopularMovies', 'seerrPopularSeries'].map(loadHalf));
   if (movies.status === 'rejected' && series.status === 'rejected') throw movies.reason;
   return HomeRows.interleave(movies.value ?? [], series.value ?? []);
 }
 
-/** Titel, Laden und Karten je Reihe. */
+/** Titel, Laden (whole: ist die Liste vollstaendig?) und Karten je Reihe. */
 const ROWS = {
-  [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, render: requestPoster, href: '#/requests' },
+  [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, whole: (list) => list.every((r) => r.media !== undefined), render: requestPoster, href: '#/requests' },
   [HomeRows.WATCHLIST]: { title: () => t('home.seerrWatchlist'), load: () => window.jc.seerrWatchlist() },
   trending: { title: () => t('home.trending'), sub: () => t('home.trendingSub'), load: () => window.jc.seerrTrending(), cls: 'trend-row' },
   [HomeRows.DISCOVER_MIXED]: { title: () => t('home.seerrDiscover'), load: loadMixed },
@@ -77,8 +94,8 @@ const ROWS = {
 
 export const SEERR_HOME_ROWS = Object.keys(ROWS);
 
-/** Was eine Reihe zeigt, fuer TTL_MS gemerkt. */
-export const loadSeerrRow = (id) => remembered(id, ROWS[id].load);
+/** Was eine Reihe zeigt, fuer TTL_MS gemerkt ("Entdecken": seine Listen, loadMixed). */
+export const loadSeerrRow = (id) => (id === HomeRows.DISCOVER_MIXED ? loadMixed() : remembered(id, ROWS[id].load, ROWS[id].whole));
 
 /** Die Reihe zu diesen Titeln. */
 export function buildSeerrRow(id, list) {

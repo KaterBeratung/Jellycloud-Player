@@ -11,6 +11,7 @@
 
     <!-- ui/connect/ConnectScreen.kt -->
     <string name="connect_add_subtitle">Weiteren Server oder weiteres Profil hinzufügen</string>
+    <string name="connect_again_subtitle">Erneut anmelden</string>
     <string name="connect_subtitle">Mit deinem Jellyfin-Server verbinden</string>
     <string name="connect_saved">Gemerkte Profile</string>
     <string name="connect_qc_instructions">Öffne Jellyfin auf einem angemeldeten Gerät (App oder Webseite), wähle Einstellungen\u00A0› Quick Connect und gib diesen Code ein:</string>
@@ -182,7 +183,6 @@
     <string name="discover_upcoming">Demnächst</string>
     <string name="discover_only_missing">Nur Fehlende</string>
     <string name="discover_no_seerr_note">Verbinde Seerr, um neue Filme und Serien zu entdecken und anzufragen.</string>
-    <string name="discover_sign_in_again">Erneut anmelden</string>
     <string name="discover_all_there">Alles schon da</string>
     <string name="discover_all_there_note">Alle Titel dieser Liste sind in deiner Mediathek.</string>
     <string name="discover_empty">Keine Titel</string>
@@ -301,7 +301,8 @@
     <string name="autoplay_next">Nächste Folge automatisch</string>
     <string name="other_devices">Andere Geräte</string>
     <string name="show_handoff">„Auf diesem Gerät fortsetzen“ anzeigen</string>
-    <string name="handoff_note">Läuft auf einem anderen Gerät deines Kontos etwas, bietet die Startseite an, hier an derselben Stelle weiterzuschauen; dort hält die Wiedergabe an. Gemerkte Stellen gleicht Jellyfin unabhängig davon ab.</string>
+    <string name="handoff_note">Läuft auf einem anderen Gerät deines Kontos etwas, erscheint auf Start, Filme, Serien und Anfragen eine Kapsel: dort anhalten und fortsetzen oder hier an derselben Stelle weiterschauen. Gemerkte Stellen gleicht Jellyfin unabhängig davon ab.</string>
+    <string name="handoff_note_tv">Läuft auf einem anderen Gerät deines Kontos etwas, steht links in der oberen Leiste „Hier fortsetzen“: dort anhalten und fortsetzen oder hier an derselben Stelle weiterschauen. Gemerkte Stellen gleicht Jellyfin unabhängig davon ab.</string>
     <string name="skip">Überspringen</string>
     <string name="skip_credits">Abspann</string>
     <string name="skip_recap">Rückblick</string>
@@ -320,6 +321,9 @@
     <string name="update_loading">Lädt … %1$d %%</string>
     <string name="update_installing">Android fragt nach der Installation</string>
     <string name="update_retry">Erneut versuchen</string>
+    <string name="update_capsule_available">Update verfügbar</string>
+    <string name="update_capsule_loading">Update wird geladen</string>
+    <string name="update_capsule_ready">Update bereit</string>
     <string name="check_updates">Nach Updates suchen</string>
     <string name="update_searching">Sucht …</string>
     <string name="update_current">Du hast die neueste Version.</string>
@@ -478,6 +482,7 @@
     <string name="issues_none_open_note">Gemeldete Probleme erscheinen hier.</string>
     <string name="issues_none_own_note">Probleme, die du zu einem Titel meldest, erscheinen hier.</string>
     <string name="issues_none_resolved_note">Gelöste Meldungen erscheinen hier.</string>
+    <string name="issues_of_total">Die %1$d zuletzt geänderten von %2$d Meldungen.</string>
     <string name="issue">Problem</string>
     <string name="unknown">Unbekannt</string>
     <string name="issue_reply_hint">Antwort</string>
@@ -503,7 +508,7 @@
     <string name="requests_connect_note">Verbinde Seerr, um Filme und Serien anzufragen und deine Anfragen zu verwalten.</string>
     <string name="seerr_expired">Seerr-Anmeldung abgelaufen</string>
     <string name="seerr_expired_note">Melde dich in den Einstellungen neu bei Seerr an.</string>
-    <string name="to_settings">Zu den Einstellungen</string>
+    <string name="sign_in_again">Erneut anmelden</string>
     <string name="requests_mine">Meine</string>
     <string name="requests_all">Alle</string>
     <string name="requests_scope_mine">Meine Anfragen</string>
@@ -540,6 +545,11 @@
     <string name="request_confirm">Anfragen</string>
     <string name="request_not_sent">Die Anfrage wurde nicht gesendet.</string>
     <string name="request_seasons_note">Schon vorhandene oder angefragte Staffeln werden nicht noch einmal angefragt.</string>
+    <plurals name="quota_seasons_left">
+        <item quantity="one">Dein Kontingent reicht nur noch für eine Staffel.</item>
+        <item quantity="other">Dein Kontingent reicht nur noch für %1$d Staffeln.</item>
+    </plurals>
+    <string name="quota_used_up">Dein Kontingent ist erschöpft.</string>
     <plurals name="request_seasons">
         <item quantity="one">%1$d Staffel anfragen</item>
         <item quantity="other">%1$d Staffeln anfragen</item>

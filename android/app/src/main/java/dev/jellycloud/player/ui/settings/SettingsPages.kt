@@ -50,6 +50,7 @@ import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.ThemeName
 import dev.jellycloud.player.design.focusMemorySlot
+import dev.jellycloud.player.design.primaryFocus
 import dev.jellycloud.player.ui.shell.Avatar
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
@@ -151,7 +152,8 @@ fun PlayerSettingsPage() {
         }
 
         SectionTitle(stringResource(R.string.other_devices))
-        SettingsGroup(stringResource(R.string.handoff_note)) {
+        // Der Fernseher hat keine Kapsel ueber einer Reiterleiste, sondern den Knopf in der oberen Leiste (`TvHandoffOffer`)
+        SettingsGroup(stringResource(if (LocalLayout.current.isTV) R.string.handoff_note_tv else R.string.handoff_note)) {
             ToggleRow(stringResource(R.string.show_handoff), prefs.showHandoff, { on -> model.save { it.copy(showHandoff = on) } })
         }
 
@@ -250,14 +252,17 @@ private fun UpdateSection() {
         is AppUpdater.State.Downloading -> UpdateLine("Version ${s.release.version}", stringResource(R.string.update_loading, (s.share * 100).toInt()), JcIcons.Download)
         is AppUpdater.State.Installing -> UpdateLine("Version ${s.release.version}", stringResource(R.string.update_installing), JcIcons.Download)
         is AppUpdater.State.Failed -> UpdateLine(stringResource(R.string.update_retry), s.message, JcIcons.Refresh, check)
-        AppUpdater.State.Checking -> UpdateLine(stringResource(R.string.check_updates), stringResource(R.string.update_searching), JcIcons.Refresh)
+        is AppUpdater.State.Checking -> UpdateLine(stringResource(R.string.check_updates), stringResource(R.string.update_searching), JcIcons.Refresh)
         AppUpdater.State.UpToDate -> UpdateLine(stringResource(R.string.check_updates), stringResource(R.string.update_current), JcIcons.Refresh, check)
         AppUpdater.State.Idle -> UpdateLine(stringResource(R.string.check_updates), null, JcIcons.Refresh, check)
     }
+    // Gab es beim Oeffnen schon ein Update (Kapsel oben rechts), beginnt der Fokus der Fernbedienung auf seiner Zeile
+    val found = remember { state.release != null }
     SettingsGroup(stringResource(R.string.update_note)) {
         // Immer dieselbe Zeile, auch waehrend sie arbeitet (ein Druck tut dann nichts): der Fokus des Fernsehers bleibt auf ihr, der naechste Druck
         // installiert. Bis 1.2.127 hatte jeder Stand seine eigene, mit der alten verschwand der Fokus aus der Seite
-        SettingsRow(line.title, subtitle = line.subtitle, icon = line.icon, modifier = Modifier.semantics { if (line.action == null) disabled() }) { line.action?.invoke() }
+        SettingsRow(line.title, subtitle = line.subtitle, icon = line.icon,
+            modifier = (if (found) Modifier.primaryFocus() else Modifier).semantics { if (line.action == null) disabled() }) { line.action?.invoke() }
         PlainDivider()
         ToggleRow(stringResource(R.string.auto_check), prefs.autoUpdateCheck, { on -> scope.launch { model.settings.update { it.copy(autoUpdateCheck = on) } } },
             detail = stringResource(R.string.auto_check_detail))

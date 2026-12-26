@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import dev.jellycloud.player.R
-import dev.jellycloud.player.app.LocalPlayItem
+import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Format
@@ -68,6 +68,7 @@ import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PlayedMark
 import dev.jellycloud.player.design.ProgressBar
+import dev.jellycloud.player.design.RatingText
 import dev.jellycloud.player.design.TvChoiceButton
 import dev.jellycloud.player.design.TvHeaderBackdrop
 import dev.jellycloud.player.design.TvRatingBadge
@@ -90,8 +91,7 @@ import dev.jellycloud.player.ui.shell.Page
  */
 @Composable
 internal fun TvDetailTop(
-    shown: BaseItem, store: DetailStore, sources: List<MediaSource>, source: MediaSource?, audio: MediaStream?, audioIndex: Int?, subtitleIndex: Int,
-    onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier,
+    shown: BaseItem, store: DetailStore, tracks: PageTracks, onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier,
 ) {
     val layout = LocalLayout.current
     val artwork = LocalArtwork.current
@@ -100,7 +100,7 @@ internal fun TvDetailTop(
     val backdrop = remember(backdropItem.id, backdropItem.face) { artwork?.backdrop(backdropItem, 1920) }
     // Bei einer Folge das Logo ihrer Serie (`Artwork.logo` nimmt das des Eintrags, der es traegt)
     val logo = remember(shown.id, shown.face) { artwork?.logo(shown, 700) }
-    val target = rememberPlayTarget(shown, store)
+    val target = playTarget(shown, store)
     val play = remember { FocusRequester() }
     Box(modifier.fillMaxWidth().testTag("tvDetailHead")) {
         TvHeaderBackdrop(backdrop?.url, backdrop?.blurHash, Modifier.matchParentSize())
@@ -119,8 +119,8 @@ internal fun TvDetailTop(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 // Von der Handlung nach unten auf "Abspielen", nicht auf den runden Knopf, der zufaellig unter ihrer Mitte steht (ein Umschalter);
                 // solange "Abspielen" nicht waehlbar ist, wie sonst
-                TvTitleBlock(shown, store, source, audio, logo?.url, play.takeIf { !hasTvPlay(shown) || target != null })
-                TvActions(shown, target, store, sources, source, audioIndex, subtitleIndex, onToggle, play)
+                TvTitleBlock(shown, store, tracks.source, tracks.audio, logo?.url, play.takeIf { !hasTvPlay(shown) || target != null })
+                TvActions(shown, target, store, tracks, onToggle, play)
             }
             TvStarring(starringNames(shown.people))
         }
@@ -164,8 +164,8 @@ private fun TvTitleBlock(shown: BaseItem, store: DetailStore, source: MediaSourc
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                val meta = tvMetaLine(shown, if (store.detailsReady && shown.isCollection) store.collection.size else null, store.parts?.totalSeconds)
-                if (meta.isNotEmpty()) Text(meta, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                val meta = tvMetaLine(shown, store.metaCount, store.parts?.totalSeconds)
+                if (meta.isNotEmpty()) RatingText(meta, style = JcType.subheadline, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 DetailTags(shown, store, source, audio)
             }
@@ -286,13 +286,14 @@ internal class EpisodeRetryFocus {
 /**
  * Eine Folge in der Liste unter "Folgen" (Apple TV `EpisodeRow`): links das Standbild (Auswaehlen spielt sie; Fortschritt, gesehen), rechts Titel,
  * Laufzeit und zwei Zeilen Handlung mit einem Pfeil (Auswaehlen oeffnet ihre Seite). Zwei Ziele fuer den Fokus nebeneinander: das Bild waechst wie
- * eine Karte, der Text bekommt den hellen Platz; langes Druecken oeffnet bei beiden das Menue der Folge. `retryFocus` nur an der ersten Folge.
+ * eine Karte, der Text bekommt den hellen Platz; langes Druecken oeffnet bei beiden das Menue der Folge. `retryFocus` nur an der ersten Folge;
+ * `fromStart`: von vorn (`DetailStore.savingPlayed`).
  */
 @Composable
-internal fun TvEpisodeRow(e: BaseItem, modifier: Modifier = Modifier, retryFocus: EpisodeRetryFocus? = null) {
+internal fun TvEpisodeRow(e: BaseItem, fromStart: Boolean, modifier: Modifier = Modifier, retryFocus: EpisodeRetryFocus? = null) {
     val theme = LocalTheme.current
     val artwork = LocalArtwork.current
-    val play = LocalPlayItem.current
+    val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val image = remember(e.id, e.face, artwork) { artwork?.thumb(e, 400) }
     val thumb = remember { MutableInteractionSource() }
@@ -308,11 +309,10 @@ internal fun TvEpisodeRow(e: BaseItem, modifier: Modifier = Modifier, retryFocus
     WithItemActions(e, modifier) { onLong ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(17.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.then(if (retryFocus != null) Modifier.focusRequester(retryFocus.first) else Modifier)
-                .cardClick(thumb, playLabel, { play(PlayRequest(e)) }, onLong).semantics { contentDescription = playLabel }) {
+                .cardClick(thumb, playLabel, { model.play(PlayRequest(e, fromStart = fromStart)) }, onLong).semantics { contentDescription = playLabel }) {
                 CardImage(image, THUMB_WIDTH, THUMB_HEIGHT, e.name, Modifier.cardPress(thumb), placeholderText = false) {
                     Icon(JcIcons.PlayCircle, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.Center).size(26.dp))
-                    val p = e.userData?.playedPercentage
-                    if (p != null && p > 0 && p < 100) ProgressBar((p / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp))
+                    ProgressBar(e, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp))
                     Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { PlayedMark(e) }
                 }
             }

@@ -423,15 +423,20 @@ function registerIpc() {
   ipcMain.handle('auth:login', wrap((p) => backend.login(p)));
   ipcMain.handle('auth:qc-start', wrap((url) => backend.quickConnectStart(url)));
   ipcMain.handle('auth:qc-poll', wrap((p) => backend.quickConnectPoll(p)));
+  ipcMain.handle('auth:cancel', wrap(() => backend.cancelSignIn()));
   ipcMain.handle('auth:switch', wrap((id) => backend.switchServer(id)));
   // Profile (eigener Name, Adresse, entfernen), Verbindungspruefung und Quick Connect fuer andere Geraete (der Code wird nirgends protokolliert)
   ipcMain.handle('profile:update', wrap((p) => backend.updateProfile(p)));
   ipcMain.handle('profile:alternate', wrap((p) => backend.profileAlternate(p)));
   ipcMain.handle('profile:remove', wrap((id) => backend.removeProfile(id)));
   ipcMain.handle('conn:check', wrap((o) => backend.checkConnection({ seerr: o?.seerr !== false })));
+  ipcMain.handle('conn:settle', wrap((service) => backend.settleConnection(service)));
   ipcMain.handle('qc:available', wrap((id) => backend.quickConnectAvailable(id)));
   ipcMain.handle('qc:authorize', wrap((p) => backend.quickConnectAuthorize(p)));
-  ipcMain.handle('jf:call', wrap((method, args) => backend.api(method, args)));
+  ipcMain.handle('jf:call', wrap((method, args) => {
+    if (method === 'setPlayed') player.dropStopReports(args?.[0]);
+    return backend.api(method, args);
+  }));
 
   // ---------- Seerr (Anfragen) ----------
   ipcMain.handle('seerr:connect', wrap((p) => backend.seerrConnect(p)));
@@ -656,8 +661,11 @@ async function startUp() {
     resolveHost: (host) => dns.lookup(host, { all: true }).then((list) => list.map((a) => a.address)),
     // Zweite Adresse: waehrend einer Wiedergabe wechselt die Verbindung nicht (der Stream haengt an der Adresse, mit der er begann)
     isPlaying: () => !!player?.active,
-    // Live-Aktualisierung: neue Verbindung (Profil, Adresse, Abmeldung), neu verbinden
-    onClient: () => syncLive()
+    // Neue Verbindung (Anmeldung, Profil, Adresse, Abmeldung): Live-Aktualisierung neu verbinden, aufgehobene Meldungen des Players nachreichen
+    onClient: () => {
+      syncLive();
+      player?.connectionChanged();
+    }
   });
   backend.buildSeerr();
   watchNetwork();

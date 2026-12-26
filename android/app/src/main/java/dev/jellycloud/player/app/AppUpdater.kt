@@ -36,14 +36,17 @@ class AppUpdater(
     private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
 ) {
     sealed interface State {
+        /** Das Update, um das es geht; waehrend einer Suche und nach einer ohne Antwort das zuletzt gefundene. */
+        val release: AppUpdate.Release? get() = null
+
         data object Idle : State
-        data object Checking : State
+        data class Checking(override val release: AppUpdate.Release? = null) : State
         data object UpToDate : State
-        data class Available(val release: AppUpdate.Release) : State
-        data class Downloading(val release: AppUpdate.Release, val share: Float) : State
+        data class Available(override val release: AppUpdate.Release) : State
+        data class Downloading(override val release: AppUpdate.Release, val share: Float) : State
         /** Geladen und geprueft; der Installer des Systems ist dran (oder wartet auf die Erlaubnis, Apps zu installieren). */
-        data class Installing(val release: AppUpdate.Release) : State
-        data class Failed(val message: String, val release: AppUpdate.Release? = null) : State
+        data class Installing(override val release: AppUpdate.Release) : State
+        data class Failed(val message: String, override val release: AppUpdate.Release? = null) : State
     }
 
     private val _state = MutableStateFlow<State>(State.Idle)
@@ -58,22 +61,22 @@ class AppUpdater(
 
     /** Sucht eine neuere Fassung. Ohne Netz: Fehler mit Hinweis, sonst Stand. */
     suspend fun check(): State {
-        val busy = _state.value
-        if (busy is State.Checking || busy is State.Downloading || busy is State.Installing) return busy
-        _state.value = State.Checking
+        val before = _state.value
+        if (before is State.Checking || before is State.Downloading || before is State.Installing) return before
+        _state.value = State.Checking(before.release)
         val next = try {
             val body = withContext(Dispatchers.IO) { get(api).use { r -> if (r.isSuccessful) r.body?.string() else null } }
             val release = body?.let { AppUpdate.latest(it, trusted) }
             when {
-                body == null -> State.Failed(t("Die Liste der Versionen ist gerade nicht abrufbar.", "The list of versions can’t be loaded right now."))
+                body == null -> State.Failed(t("Die Liste der Versionen ist gerade nicht abrufbar.", "The list of versions can’t be loaded right now."), before.release)
                 release != null && AppUpdate.newer(release.version, currentVersion) -> State.Available(release)
                 else -> State.UpToDate
             }
         } catch (e: CancellationException) {
-            _state.value = State.Idle
+            _state.value = before
             throw e
         } catch (_: Exception) {
-            State.Failed(t("Keine Verbindung zu GitHub.", "Can’t connect to GitHub."))
+            State.Failed(t("Keine Verbindung zu GitHub.", "Can’t connect to GitHub."), before.release)
         }
         _state.value = next
         return next

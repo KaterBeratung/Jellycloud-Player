@@ -157,6 +157,9 @@ object SeerrRequests {
 
     fun quotaExhausted(q: SeerrQuota?): Boolean = q != null && (q.restricted || (q.remaining != null && q.remaining <= 0))
 
+    /** Wie viele Staffeln sich noch anfragen lassen (Seerr zaehlt bei Serien Staffeln, nicht Anfragen); null: ohne Grenze oder nicht bekannt, sperrt nie. */
+    fun seasonsLeft(q: SeerrQuota?): Int? = q?.remaining?.takeIf { q.limit != null }
+
     /**
      * Ein Satz unter den Knoepfen eines Titels (Apple `requestNote`, seerr-title.js): gesperrt, kein Recht, Kontingent; null: nichts zu sagen. `permissions`
      * null: noch nicht bekannt, dann kein Wort ueber Rechte. Bis 1.2.127 fehlten der gesperrte Titel, das verbleibende Kontingent und der Grund bei offenen
@@ -177,7 +180,8 @@ object SeerrRequests {
             quotaExhausted(quota) && quota.limit == null -> t("Dein Kontingent ist erschöpft.", "You’ve reached your request limit.")
             quotaExhausted(quota) -> t("Dein Kontingent ist erschöpft (${quota.limit}$days).", "You’ve reached your request limit (${quota.limit}$days).")
             quota.limit != null && quota.remaining != null ->
-                t("Noch ${quota.remaining} von ${quota.limit} Anfragen$days.", "${quota.remaining} of ${quota.limit} requests left$days.")
+                if (movie) t("Noch ${quota.remaining} von ${quota.limit} Anfragen$days.", "${quota.remaining} of ${quota.limit} requests left$days.")
+                else t("Noch ${quota.remaining} von ${quota.limit} Staffeln$days.", "${quota.remaining} of ${quota.limit} seasons left$days.")
             else -> null
         }
     }

@@ -11,14 +11,11 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -43,7 +40,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -80,9 +76,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.AppVisibility
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
+import dev.jellycloud.player.core.BottomCapsule
 import dev.jellycloud.player.core.Handoff
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.JellyfinError
@@ -103,37 +99,43 @@ import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PrimaryButton
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.floatingGlass
-import dev.jellycloud.player.design.ignoresTouch
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
-import dev.jellycloud.player.ui.shell.LocalChromeInsets
-import dev.jellycloud.player.ui.shell.TAB_BAR_MAX_WIDTH
+import dev.jellycloud.player.ui.shell.BottomCapsuleState
+import dev.jellycloud.player.ui.shell.CAPSULE_HEIGHT
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Navigator
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.HeaderCircle
 import dev.jellycloud.player.ui.shell.HeaderCircleButton
 import dev.jellycloud.player.ui.shell.ProfileButton
+import dev.jellycloud.player.ui.shell.rememberPageScope
+import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.standsAs
 import android.widget.Toast
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.rememberTextMeasurer
+import dev.jellycloud.player.ui.shell.UpdateCapsule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// "Auf diesem Geraet fortsetzen" und "Laeuft gerade" auf der Startseite (Vorlage: HandoffOffer.swift, NowPlayingSheet.swift der Apple-App,
-// handoff.js und now-playing.js der Windows-App, Regeln 13 bis 21). Laeuft auf einem anderen Geraet desselben Kontos ein Film oder eine Folge, steht
-// unten eine Glaskapsel, so breit wie die Reiterleiste und buendig ueber ihr: Geraet, "Läuft auf …"/"Pausiert auf …", Titel. Ein Druck laesst sie zur
-// Steuerkarte wachsen: je Geraet (hoechstens drei) Bild, Titel, Folge, Geraet, Stelle; Pause/Abspielen steuert das andere Geraet, "Hier fortsetzen"
-// holt die Wiedergabe hierher. Bild und Angaben sind in Karte und Blatt ein Knopf zum Film bzw. zur Serie (Apple 116.3), das Bild ist die
-// Miniaturansicht des Titels (Apple 116.4). Ein Bedienelement ueber dem Inhalt: es schiebt nichts, solange es zu sehen ist bekommt das Ende der Seite Platz.
-// "Laeuft gerade": Knopf links neben dem Profil, nur solange etwas laeuft; ein Blatt mit allen Streams (einem Administrator nennt der Server alle Konten).
+// "Auf diesem Geraet fortsetzen" und "Laeuft gerade" (Vorlage: HandoffOffer.swift, NowPlayingSheet.swift der Apple-App, handoff.js und now-playing.js der
+// Windows-App, Regeln 13 bis 21). Laeuft auf einem anderen Geraet desselben Kontos ein Film oder eine Folge, steht auf der ersten Seite von Start, Filme,
+// Serien und Anfragen (bis 1.2.128 nur auf Start) unten eine Glaskapsel, so breit wie die Reiterleiste und buendig ueber ihr: Geraet,
+// "Läuft auf …"/"Pausiert auf …", Titel. Ein Druck laesst sie zur Steuerkarte wachsen: je Geraet (hoechstens drei) Bild, Titel, Folge, Geraet, Stelle;
+// Pause/Abspielen steuert das andere Geraet, "Hier fortsetzen" holt die Wiedergabe hierher. Bild und Angaben sind in Karte und Blatt ein Knopf zum Film bzw.
+// zur Serie (Apple 116.3), das Bild ist die Miniaturansicht des Titels (Apple 116.4). Es gibt sie einmal je Fenster (`MainShell`, `BottomCapsules`): beim
+// Wechsel zwischen den vier Seiten bleibt sie stehen. Ein Bedienelement ueber dem Inhalt: es schiebt nichts, das Ende der Seiten haelt ihr Platz.
+// "Laeuft gerade": Knopf auf Start links neben dem Profil, nur solange etwas laeuft; ein Blatt mit allen Streams (einem Administrator nennt der Server alle
+// Konten).
 // Fernseher: "Hier fortsetzen" und Pause/Abspielen links an der oberen Leiste (`TvHandoffOffer`, Apple TV), auf der ersten Seite jedes Reiters.
 
 private const val MAX_ROWS = 3
-/** Hoehe der Kapsel samt Abstand: so viel Platz bekommt das Ende der Startseite, solange sie zu sehen ist. */
-val HANDOFF_SPACE = 72.dp
 
 private fun kindIcon(kind: Handoff.DeviceKind): ImageVector = when (kind) {
     Handoff.DeviceKind.PHONE -> JcIcons.Phone
@@ -143,8 +145,8 @@ private fun kindIcon(kind: Handoff.DeviceKind): ImageVector = when (kind) {
 }
 
 /**
- * Fragt die Sitzungen alle 5 s ab, solange die Startseite vorne ist (`front`), die App zu sehen ist und hier nichts spielt; sonst ruht die Abfrage, und was
- * angeboten war, verfaellt (es erschiene sonst bei der Rueckkehr noch einmal kurz).
+ * Fragt die Sitzungen alle 5 s ab, solange eine Seite vorne ist, die sie zeigt (`front`), die App zu sehen ist und hier nichts spielt; sonst ruht die
+ * Abfrage, und was angeboten war, verfaellt (es erschiene sonst bei der Rueckkehr noch einmal kurz). Einmal je Fenster (`MainShell`).
  */
 @Composable
 fun HandoffPolling(front: Boolean) {
@@ -170,10 +172,41 @@ fun HandoffPolling(front: Boolean) {
     }
 }
 
-/** Kopf der Startseite rechts: "Läuft gerade" (nur solange etwas laeuft) und das Profil. */
+/**
+ * Handy und Tablet: was die Kapsel "Läuft auf …" gerade anbietet (leer: sie steht nicht da), samt der Abfrage. Auf der ersten Seite jedes Reiters ausser der
+ * Suche, mit eingeschalteter Einstellung und solange hier nichts spielt. Dazu, wann die offene Karte zuklappt: mit Zurueck, auf jeder Seite, beim Wechsel
+ * der Seite, mit dem Beginn einer Uebernahme und wenn es nichts mehr anzubieten gibt.
+ */
 @Composable
-fun HomeHeaderTrailing() {
+fun rememberHandoffOffers(state: BottomCapsuleState): List<Handoff.Session> {
+    val model = LocalAppModel.current
+    val nav = LocalNavigator.current
+    val feed by model.handoff.feed.collectAsState()
+    val prefs by model.prefs.collectAsState()
+    val taking by model.handoff.takingOver.collectAsState()
+    val playing by PlaybackHost.open.collectAsState()
+    val page = nav.top.page is Page.Root && nav.tab != MainTab.SEARCH
+    // Auf Start auch ohne die Kapsel: "Läuft gerade" im Kopf lebt von derselben Abfrage
+    HandoffPolling(front = page && (prefs.showHandoff || nav.tab == MainTab.HOME))
+    val offers = if (page && prefs.showHandoff && !playing) feed.offers else emptyList()
+    LaunchedEffect(offers.isEmpty(), taking, nav.tab, nav.moves, nav.reselect) { state.cardOpen = false }
+    // Erst mit der Karte angemeldet: so kommt es vor dem Zurueck der Seiten und Reiter dran
+    if (state.cardOpen) BackHandler { state.cardOpen = false }
+    return offers
+}
+
+/**
+ * Kopf der Startseite rechts: ein gefundenes Update, "Läuft gerade" (nur solange etwas laeuft) und das Profil. `title` steht links daneben und behaelt
+ * seine volle Groesse: die Kapsel des Updates zeigt ihren Text nur, wenn danach noch Platz dafuer ist.
+ */
+@Composable
+fun HomeHeaderTrailing(title: String) {
+    val beside = rememberTextMeasurer().measure(title, JcType.largeTitle, maxLines = 1).size.width
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        UpdateCapsule(Modifier.weight(1f, fill = false).layout { measurable, constraints ->
+            val capsule = measurable.measure(constraints.copy(maxWidth = (constraints.maxWidth - beside - 8.dp.roundToPx()).coerceAtLeast(0)))
+            layout(capsule.width, capsule.height) { capsule.place(0, 0) }
+        })
         NowPlayingButton()
         ProfileButton()
     }
@@ -184,7 +217,7 @@ private fun NowPlayingButton() {
     val model = LocalAppModel.current
     val feed by model.handoff.feed.collectAsState()
     // Gehoert zur Seite wie das Profilmenue (`ProfileButton`): die Kopfzeile wird beim Wechsel vom Laden zum Inhalt neu aufgebaut
-    var open by dev.jellycloud.player.ui.shell.retained("nowPlaying") { mutableStateOf(false) }
+    var open by retained("nowPlaying") { mutableStateOf(false) }
     val n = feed.streams.size
     if (n > 0 && !LocalLayout.current.isTV) {
         // Wie das Profilbild daneben (W5, 1.2.59; Apple: play.circle.fill in der Groesse des Profilsymbols): derselbe Kreis in derselben Groesse, darin
@@ -260,7 +293,8 @@ private class SessionTitleOpening(private val scope: CoroutineScope) {
         job = scope.launch {
             val item = try { client.getItem(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (stale()) return@launch
-                if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client) else failed(e)
+                val reason = if (e is JellyfinError) model.refused(client, e) else e
+                if (reason != null && !stale()) failed(reason)
                 return@launch
             }
             if (!stale()) nav.push(Page.Detail(item.id, item.cardTitle))
@@ -297,10 +331,10 @@ private fun PositionLine(s: Handoff.Session, paused: Boolean, now: Long, prefix:
 
 /**
  * "Hier fortsetzen", Pause/Abspielen und die Meldungen dazu, gemeinsam fuer die Kapsel (Handy, Tablet) und die obere Leiste (Fernseher). Die Uebernahme
- * laeuft in `scope`: sie ueberdauert das Zuklappen der Karte, nicht die Seite bzw. Huelle, der `scope` gehoert.
+ * laeuft in `scope`: sie ueberdauert das Zuklappen der Karte und den Wechsel der Seite, nicht den des Profils.
  */
 @Stable
-private class HandoffActions(private val model: AppModel, private val scope: CoroutineScope, private val play: (PlayRequest) -> Unit) {
+private class HandoffActions(private val model: AppModel, private val scope: CoroutineScope) {
     /** Titel und Text einer Meldung (gescheiterte Uebernahme, nicht angenommener Befehl). */
     var failure by mutableStateOf<Pair<String, String>?>(null)
 
@@ -308,7 +342,9 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
     fun takeOver(s: Handoff.Session) {
         if (model.handoff.takingOver.value) return
         scope.launch {
-            val wanted = { AppVisibility.visible.value && !PlaybackHost.isActive }
+            // Die Anmeldung, nicht die Kennung des Profils: die aendert sich mit der Adresse (`AppModel.followRedirect`)
+            val token = model.client.value?.token
+            val wanted = { AppVisibility.visible.value && !PlaybackHost.isActive && model.client.value?.token == token }
             when (val r = model.handoff.takeOver(s, wanted)) {
                 is Handoff.Result.Play -> {
                     // Der normale Weg der Wiedergabe: dieses Geraet plant nach seinen eigenen Regeln (Spuren, Qualitaet) und wird selbst steuerbar
@@ -318,7 +354,7 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
                         failure = resumeFailed() to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
                         return@launch
                     }
-                    if (wanted()) play(PlayRequest(item, startTicks = r.startTicks))
+                    if (wanted()) model.play(PlayRequest(item, startTicks = r.startTicks))
                 }
                 is Handoff.Result.Fail -> failure = resumeFailed() to Handoff.failText(r.reason, r.device)
                 Handoff.Result.Abort -> Unit
@@ -341,11 +377,12 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
 /** Meldung, wenn das andere Geraet Pause oder Abspielen nicht annimmt (Text in der Sprache der Oberflaeche). */
 private fun notAccepted(device: String) = UiLanguage.text("„$device“ hat den Befehl nicht angenommen.", "“$device” didn’t accept the command.")
 
+/** In der ersten Seite von Start gehalten (`LocalEntry`, `MainShell`): sie bleibt bis zum Wechsel des Profils im Stapel, auch beim Drehen. */
 @Composable
-private fun rememberHandoffActions(scope: CoroutineScope): HandoffActions {
+private fun rememberHandoffActions(): HandoffActions {
     val model = LocalAppModel.current
-    val play by rememberUpdatedState(LocalPlayItem.current)
-    return remember(model, scope) { HandoffActions(model, scope) { play(it) } }
+    val scope = rememberPageScope()
+    return retained("handoffActions") { HandoffActions(model, scope) }
 }
 
 @Composable
@@ -353,152 +390,121 @@ private fun HandoffFailure(actions: HandoffActions) {
     actions.failure?.let { (title, text) -> NoticeDialog(title, text) { actions.failure = null } }
 }
 
+/** Die Meldung einer gescheiterten Uebernahme oder eines abgelehnten Befehls: auch wenn die Kapsel oder die Seite, auf der sie stand, inzwischen fort ist. */
+@Composable
+fun HandoffFailure() = HandoffFailure(rememberHandoffActions())
+
 /** Runder Knopf Pause/Abspielen fuer ein anderes Geraet. */
 @Composable
-private fun RemoteToggle(model: AppModel, s: Handoff.Session, paused: Boolean, busy: Boolean, enabled: Boolean, onError: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
+private fun RemoteToggle(s: Handoff.Session, paused: Boolean, busy: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val device = s.deviceName ?: stringResource(R.string.other_device)
     Box(contentAlignment = Alignment.Center) {
         TonalIconButton(if (paused) JcIcons.Play else JcIcons.Pause, stringResource(if (paused) R.string.play_on_device else R.string.pause_on_device, device),
-            { scope.launch { model.handoff.togglePause(s, onError) } }, size = 44.dp, iconSize = 18.dp, enabled = enabled && !busy)
+            onToggle, size = 44.dp, iconSize = 18.dp, enabled = enabled && !busy)
         if (busy) CircularProgressIndicator(Modifier.size(44.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
     }
 }
 
 /**
- * Die Kapsel unten auf der Startseite (nur mit eingeschalteter Einstellung). `onVisible` meldet, ob sie zu sehen ist (die Seite gibt ihrem Ende dann
- * Platz).
+ * Die Kapsel "Läuft auf …" ueber der Reiterleiste (`BottomCapsules`): zu ein Streifen, der aufklappt, offen (`state.cardOpen`) die Steuerkarte. `shown`
+ * falsch: sie blendet aus, zeigt dabei ihre letzten Angebote in ihrer letzten Form und nimmt nichts mehr an.
  */
 @Composable
-fun BoxScope.HandoffCapsule(onVisible: (Boolean) -> Unit) {
+fun HandoffCapsule(state: BottomCapsuleState, offers: List<Handoff.Session>, shown: Boolean, modifier: Modifier) {
     val model = LocalAppModel.current
     val theme = LocalTheme.current
-    val layout = LocalLayout.current
-    val insets = LocalChromeInsets.current
     val reduced = LocalMotionReduced.current
-    val feed by model.handoff.feed.collectAsState()
-    val prefs by model.prefs.collectAsState()
     val taking by model.handoff.takingOver.collectAsState()
     val sending by model.handoff.sending.collectAsState()
     model.handoff.expected.collectAsState().value // der erwartete Stand gehoert zum gezeigten
-    val current = if (prefs.showHandoff) feed.offers else emptyList()
-    val visible = current.isNotEmpty() && !layout.isTV
-    // Waehrend die Kapsel geht, zeigt sie noch die letzten Angebote (bis 1.2.127 lief sie leer hinaus)
-    val last = remember { arrayOf(current) }
-    if (current.isNotEmpty()) last[0] = current
-    val offers = last[0]
-    var open by remember { mutableStateOf(false) }
-    // Die Uebernahme lebt so lange wie die Startseite im Stapel (sie gilt weiter, wenn eine Unterseite darueber kommt)
-    val actions = rememberHandoffActions(LocalEntry.current?.scope ?: rememberCoroutineScope())
+    val last = remember { object { var offers = offers; var open = false } }
+    if (shown) { last.offers = offers; last.open = state.cardOpen }
+    val open = last.open
+    val actions = rememberHandoffActions()
     val openTitle = rememberSessionTitleOpener()
-    LaunchedEffect(visible) { onVisible(visible); if (!visible) open = false }
-    // Fuer die Kapsel "Verbunden über …" (AddressNoticeCapsule): auch wenn die Startseite geht, steht diese Kapsel nicht mehr
-    LaunchedEffect(visible) { model.handoff.capsuleShown.value = visible }
-    DisposableEffect(Unit) { onDispose { model.handoff.capsuleShown.value = false } }
-    LaunchedEffect(taking) { if (taking) open = false }
-    BackHandler(open) { open = false }
     val now = rememberTicker(open)
 
-    fun takeOver(s: Handoff.Session) {
-        if (taking) return
-        open = false
-        actions.takeOver(s)
-    }
-
-    // Klick daneben klappt zu: die Flaeche gibt es nur, solange die Karte offen ist
-    if (open) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { open = false })
-
-    AnimatedVisibility(
-        visible, Modifier.align(Alignment.BottomCenter),
-        enter = if (reduced) fadeIn() else fadeIn(Motion.fade()) + slideInVertically(Motion.move()) { it / 3 },
-        exit = if (reduced) fadeOut() else fadeOut(Motion.fade()) + slideOutVertically(Motion.move()) { it / 3 },
+    val shape = RoundedCornerShape(28.dp)
+    // Ohne Weichzeichner hinter dem Glas (gibt es fuer den Hintergrund nicht): eine dichtere Fuellung, damit Text auf jedem Inhalt lesbar bleibt
+    val shade by androidx.compose.animation.animateColorAsState(Color.Black.copy(alpha = if (open) 0.94f else 0.5f), Motion.fade(), label = "handoffShade")
+    Column(
+        modifier.background(shade, shape)
+            .floatingGlass(shape).clip(shape)
+            .then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move())),
     ) {
-        val shape = RoundedCornerShape(28.dp)
-        // Ohne Weichzeichner hinter dem Glas (gibt es fuer den Hintergrund nicht): eine dichtere Fuellung, damit Text auf jedem Inhalt lesbar bleibt
-        val shade by androidx.compose.animation.animateColorAsState(Color.Black.copy(alpha = if (open) 0.94f else 0.5f), Motion.fade(), label = "handoffShade")
-        Column(
-            // Buendig mit der Reiterleiste (gleiche Seitenabstaende, gleiche Hoechstbreite), 8 dp darueber
-            Modifier.padding(start = insets.side, end = insets.side, bottom = insets.bottom + 8.dp)
-                .then(if (visible) Modifier else Modifier.ignoresTouch())
-                .widthIn(max = TAB_BAR_MAX_WIDTH.dp).fillMaxWidth()
-                .background(shade, shape)
-                .floatingGlass(shape).clip(shape)
-                .then(if (reduced) Modifier else Modifier.animateContentSize(Motion.move())),
-        ) {
-            val first = offers.firstOrNull() ?: return@Column
-            if (open) {
-                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
-                        Text(stringResource(R.string.continue_on_device), style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted,
-                            modifier = Modifier.weight(1f))
-                        TonalIconButton(JcIcons.ChevronDown, stringResource(R.string.collapse), { open = false }, size = 38.dp, iconSize = 18.dp)
-                    }
-                    offers.take(MAX_ROWS).forEach { s ->
-                        val paused = model.handoff.pausedOf(s, now)
-                        val (title, episode) = Handoff.itemLines(s)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(10.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                // Bild und Angaben oeffnen den Film bzw. die Serie (Apple 116.3); die Karte klappt dabei zu
-                                SessionTitleButton(s, { open = false; openTitle(s) }, Modifier.weight(1f)) {
-                                    StreamThumb(s, 96.dp)
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                        DeviceLine(s)
-                                    }
+        val first = last.offers.firstOrNull() ?: return@Column
+        if (open) {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
+                    Text(stringResource(R.string.continue_on_device), style = JcType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.muted,
+                        modifier = Modifier.weight(1f))
+                    TonalIconButton(JcIcons.ChevronDown, stringResource(R.string.collapse), { state.cardOpen = false }, size = 38.dp, iconSize = 18.dp)
+                }
+                last.offers.take(MAX_ROWS).forEach { s ->
+                    val paused = model.handoff.pausedOf(s, now)
+                    val (title, episode) = Handoff.itemLines(s)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(18.dp)).padding(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // Bild und Angaben oeffnen den Film bzw. die Serie (Apple 116.3); die Karte klappt dabei zu
+                            SessionTitleButton(s, { state.cardOpen = false; openTitle(s) }, Modifier.weight(1f)) {
+                                StreamThumb(s, 96.dp)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(title, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    episode?.let { Text(it, style = JcType.footnote, color = theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                    DeviceLine(s)
                                 }
-                                RemoteToggle(model, s, paused, s.id in sending, !taking, actions::remoteFailed)
                             }
-                            PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
-                            PrimaryButton(stringResource(R.string.resume_here), { takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
+                            RemoteToggle(s, paused, s.id in sending, !taking) { if (shown) actions.toggle(s) }
                         }
+                        PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
+                        PrimaryButton(stringResource(R.string.resume_here), { if (shown) actions.takeOver(s) }, enabled = !taking, icon = JcIcons.Play)
                     }
                 }
-            } else {
-                // Zu: Geraet, wo es laeuft (und ob dort angehalten), Titel; der ganze Streifen klappt auf
-                val device = first.deviceName ?: stringResource(R.string.another_device)
-                val head = if (offers.size > 1) stringResource(R.string.playing_on_devices, offers.size)
-                    else stringResource(if (model.handoff.pausedOf(first, now)) R.string.paused_on else R.string.playing_on, device)
-                val title = Handoff.titleLine(first)
-                val takingOver = stringResource(R.string.taking_over)
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
-                        .clickable(interaction, null, enabled = !taking, role = Role.Button, onClickLabel = stringResource(R.string.expand)) { open = true }
-                        .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = takingOver }
-                        .padding(start = 10.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(Modifier.size(38.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(kindIcon(Handoff.deviceKind(first)), null, tint = theme.text, modifier = Modifier.size(19.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(head, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(title, style = JcType.footnote, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (taking) CircularProgressIndicator(Modifier.size(20.dp), color = theme.text, strokeWidth = 2.dp)
-                    else Icon(JcIcons.ChevronUp, null, tint = theme.muted, modifier = Modifier.size(18.dp))
+            }
+        } else {
+            // Zu: Geraet, wo es laeuft (und ob dort angehalten), Titel; der ganze Streifen klappt auf
+            val device = first.deviceName ?: stringResource(R.string.another_device)
+            val head = if (last.offers.size > 1) stringResource(R.string.playing_on_devices, last.offers.size)
+                else stringResource(if (model.handoff.pausedOf(first, now)) R.string.paused_on else R.string.playing_on, device)
+            val title = Handoff.titleLine(first)
+            val takingOver = stringResource(R.string.taking_over)
+            val interaction = remember { MutableInteractionSource() }
+            Row(
+                Modifier.standsAs(BottomCapsule.HANDOFF).fillMaxWidth().heightIn(min = CAPSULE_HEIGHT)
+                    .pressFeedback(interaction, 0.98f, focusShape = RoundedCornerShape(16.dp))
+                    .clickable(interaction, null, enabled = shown && !taking, role = Role.Button, onClickLabel = stringResource(R.string.expand)) { state.cardOpen = true }
+                    .semantics { contentDescription = "$head: $title"; if (taking) stateDescription = takingOver }
+                    .padding(start = 10.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.size(38.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(kindIcon(Handoff.deviceKind(first)), null, tint = theme.text, modifier = Modifier.size(19.dp))
                 }
+                Column(Modifier.weight(1f)) {
+                    Text(head, style = JcType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = JcType.footnote, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (taking) CircularProgressIndicator(Modifier.size(20.dp), color = theme.text, strokeWidth = 2.dp)
+                else Icon(JcIcons.ChevronUp, null, tint = theme.muted, modifier = Modifier.size(18.dp))
             }
         }
     }
-
-    HandoffFailure(actions)
 }
 
 /**
  * Fernseher (Apple TV Build 98 und 100.5): links neben der Glaskapsel der oberen Leiste "Hier fortsetzen" (Geraet, Titel), daneben Pause/Abspielen, wenn
  * genau ein Geraet angeboten wird (bei mehreren waere unklar, welches gemeint ist; "Hier fortsetzen" fragt dann in der Tafel nach). Steht am linken Rand
- * der Leiste (`TvTopBar.leading`); reicht der Platz neben der mittigen Kapsel nicht, rueckt sie nach rechts und liegt nie darueber. Von "Start" ist es
- * ein Schritt nach links; rechts laege es hinter allen Reitern, und der Weg dorthin wechselte sie der Reihe nach.
+ * der Leiste (`TvTopBar.leading`); reicht der Platz neben der mittigen Kapsel nicht, rueckt sie nach rechts und liegt nie darueber; reicht auch das nicht,
+ * kuerzt sich der Titel. Von "Start" ist es ein Schritt nach links; rechts laege es hinter allen Reitern, und der Weg dorthin wechselte sie der Reihe
+ * nach.
  * Die Knoepfe werden nie gesperrt (ein gesperrter Knopf verloere den Fokus); ein zweiter Druck waehrend einer Uebernahme oder eines Befehls bewirkt
  * nichts. Geht das Angebot, waehrend der Fokus darauf liegt, wandert er auf den gewaehlten Reiter (`fallback`); beim Ausblenden nimmt es nichts mehr an.
- * `scope`: die Uebernahme ueberdauert den Wechsel auf eine Unterseite (die Leiste ist dort verborgen).
+ * Die Uebernahme ueberdauert den Wechsel auf eine Unterseite (die Leiste ist dort verborgen).
  */
 @Composable
-fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
+fun TvHandoffOffer(fallback: FocusRequester) {
     val model = LocalAppModel.current
     val theme = LocalTheme.current
     val reduced = LocalMotionReduced.current
@@ -513,7 +519,7 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
     // Beim Ausblenden bleibt das letzte Angebot stehen, bis es fort ist: die Reiter ruecken gleichmaessig zurueck
     var last by remember { mutableStateOf(offers) }
     LaunchedEffect(offers) { if (offers.isNotEmpty()) last = offers }
-    val actions = rememberHandoffActions(scope)
+    val actions = rememberHandoffActions()
     var choosing by remember { mutableStateOf(false) }
     var focusInside by remember { mutableStateOf(false) }
     var enterable by remember { mutableStateOf(visible) }
@@ -547,7 +553,7 @@ fun TvHandoffOffer(scope: CoroutineScope, fallback: FocusRequester) {
             Modifier.testTag("tvHandoffOffer").onFocusChanged { focusInside = it.hasFocus },
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
+            Box(Modifier.weight(1f, fill = false)) {
                 TvSurface(
                     { if (active) { if (remote) actions.takeOver(first) else choosing = true } },
                     focusable.heightIn(min = 40.dp).semantics {
@@ -661,7 +667,9 @@ private fun NowPlayingSheet(onClose: () -> Unit) {
                                 DeviceLine(s)
                             }
                         }
-                        if (mine) RemoteToggle(model, s, paused, s.id in sending, true) { device -> failure = notAccepted(device) }
+                        if (mine) RemoteToggle(s, paused, s.id in sending, true) {
+                            sheetScope.launch { model.handoff.togglePause(s) { device -> failure = notAccepted(device) } }
+                        }
                     }
                     PositionLine(s, paused, now, if (paused) stringResource(R.string.paused) else null)
                 }

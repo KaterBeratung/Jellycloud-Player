@@ -133,13 +133,21 @@
     return v;
   }
 
+  function trackNames(stream) {
+    return (stream.Title || '') + ' ' + (stream.DisplayTitle || '');
+  }
+
   var HEARING = /sdh|\bcc\b|closed.?caption|hearing|schwerh|hörgesch|hoergesch|hoerges/i;
+
+  /** Eine Spur fuer Hoergeschaedigte (Untertitel mit Geraeuschen). */
+  function forHearingImpaired(stream) {
+    return !!stream.IsHearingImpaired || HEARING.test(trackNames(stream));
+  }
 
   /** Art einer Untertitelspur: 'full' (normal), 'forced' (nur fremdsprachige Stellen) oder 'sdh' (fuer Hoergeschaedigte, mit Geraeuschen). */
   function subtitleKind(stream) {
     if (stream && stream.IsForced) return 'forced';
-    if (stream && (stream.IsHearingImpaired || HEARING.test(String(stream.Title || '') + ' ' + String(stream.DisplayTitle || '')))) return 'sdh';
-    return 'full';
+    return stream && forHearingImpaired(stream) ? 'sdh' : 'full';
   }
 
   /**
@@ -185,11 +193,32 @@
     return wanted.indexOf(String((stream && stream.Language) || '').toLowerCase()) >= 0;
   }
 
-  var EXTRA_AUDIO = /comment|kommentar|descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually|karaoke|isolated/i;
+  // Arten von Zusatzspuren: Kommentar, Audiodeskription, ohne Gesang
+  var EXTRA_KINDS = [
+    /comment|kommentar/i,
+    /descri|deskription|audiodesk|hörfilm|hoerfilm|sehbehind|f(ü|ue)r blinde|for the blind|visually/i,
+    /karaoke|isolated/i
+  ];
 
-  /** Zusatzspur (Kommentar, Audiodeskription, Karaoke ...): sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
+  /** Welche dieser Arten eine Spur ist (je Art wahr oder falsch). */
+  function extraKinds(stream) {
+    var names = trackNames(stream);
+    return EXTRA_KINDS.map(function (pattern) { return pattern.test(names); });
+  }
+
+  /** Zusatzspur: sie traegt dieselbe Sprache wie die Hauptspur, ist aber nicht gemeint, wenn nur die Sprache feststeht. */
   function isExtraAudio(a) {
-    return EXTRA_AUDIO.test((a.Title || '') + ' ' + (a.DisplayTitle || ''));
+    return extraKinds(a).indexOf(true) >= 0;
+  }
+
+  /**
+   * Der Eintrag zu diesem Titel in einer Liste des Servers (Folgen einer Serie): er selbst, sonst der seiner Hauptfassung. Ab Jellyfin 12 ist jede weitere
+   * Fassung ein eigener Eintrag, der in keiner Liste steht; ihre Kennungen nennt der Titel in MediaSources.
+   */
+  function entryOf(list, item) {
+    var versions = ((item && item.MediaSources) || []).map(function (s) { return s.Id; });
+    var others = list.filter(function (e) { return e && versions.indexOf(e.Id) >= 0; });
+    return list.filter(function (e) { return e && item && e.Id === item.Id; })[0] || others[0] || null;
   }
 
   /** Gleiche Sprache, aber als echte Stereo-Spur (kein Kommentar, keine Audiodeskription); sonst die gegebene Spur. */
@@ -212,23 +241,38 @@
     return mode === 'forced' || mode === 'always' || mode === 'smart';
   }
 
+  /** Ueberlassen die Einstellungen die Wahl von Ton und Untertiteln dem Server ("Vorgabe des Servers")? */
+  function leavesToServer(prefs) {
+    prefs = prefs || {};
+    return { audio: !prefs.audioLanguage || prefs.audioLanguage === 'server', subtitle: prefs.subtitleMode !== 'off' && !subtitleModeNeedsLanguage(prefs.subtitleMode) };
+  }
+
+  /** Gibt es die Spur nur in einem Strom, den der Server umwandelt? Ton und Bilduntertitel aus einer Datei neben dem Film; Text liefert er als eigene Datei. */
+  function onlyConverted(track) {
+    return !!track.IsExternal && (track.Type === 'Audio' || track.IsTextSubtitleStream === false);
+  }
+
   /**
    * Waehlt Audio- und Untertitelspur nach den Nutzereinstellungen (sonst die Vorgabe des Servers).
    * prefs: { audioLanguage, subtitleMode: server|off|forced|always|smart, subtitleLanguage }
    * outChannels: Kanaele der Tonausgabe (2 = Stereo). Bei Stereo wird, wenn es sie gibt, die Stereo-Spur derselben Sprache
    * genommen statt einer Surround-Spur, die erst heruntergemischt werden muss. Zusatzspuren und Untertitel fuer Hoergeschaedigte kommen nur dran, wenn die
    * Sprache nichts anderes hat.
+   * more (track-wish.js): audio = diese Tonspur spielt, gesucht sind nur die Untertitel dazu; ownDefaults = statt der Vorgabe des Servers die der Datei: ihr
+   * Ton, erzwungene Untertitel in dessen Sprache, sonst keine.
    * Gibt { audioIndex, subtitleIndex } zurueck (subtitleIndex -1 = keine).
    */
-  function pickStreams(source, prefs, uiLang, outChannels) {
+  function pickStreams(source, prefs, uiLang, outChannels, more) {
     prefs = prefs || {};
+    more = more || {};
     var streams = (source && source.MediaStreams) || [];
     var audios = streams.filter(function (s) { return s.Type === 'Audio'; });
     var subs = streams.filter(function (s) { return s.Type === 'Subtitle'; });
-    var serverAudio = source && source.DefaultAudioStreamIndex;
-    var audio = serverAudio !== undefined && serverAudio !== null ? serverAudio : audios.length ? audios[0].Index : null;
+    var given = more.audio !== undefined && more.audio !== null;
+    var preset = more.ownDefaults ? (audios.filter(function (a) { return a.IsDefault; })[0] || {}).Index : source && source.DefaultAudioStreamIndex;
+    var audio = given ? more.audio : preset !== undefined && preset !== null ? preset : audios.length ? audios[0].Index : null;
     var chosen = audios.filter(function (a) { return a.Index === audio; })[0];
-    if (prefs.audioLanguage && prefs.audioLanguage !== 'server') {
+    if (!given && !leavesToServer(prefs).audio) {
       var cand = audios.filter(function (a) { return langMatches(a, prefs.audioLanguage); });
       if (cand.length) {
         cand.sort(function (a, b) { return isExtraAudio(a) - isExtraAudio(b) || (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || (b.Channels || 0) - (a.Channels || 0); });
@@ -236,12 +280,16 @@
         chosen = cand[0];
       }
     }
-    if (outChannels === 2 && chosen && chosen.Channels > 2) {
+    if (!given && outChannels === 2 && chosen && chosen.Channels > 2) {
       chosen = stereoAlternative(audios, chosen);
       audio = chosen.Index;
     }
-    var serverSub = source && source.DefaultSubtitleStreamIndex;
-    var sub = serverSub === undefined || serverSub === null ? -1 : serverSub;
+    var presetSub = source && source.DefaultSubtitleStreamIndex;
+    if (more.ownDefaults) {
+      var spoken = langCode(chosen && chosen.Language);
+      presetSub = (subs.filter(function (s) { return s.IsForced && spoken !== 'und' && langCode(s.Language) === spoken; })[0] || {}).Index;
+    }
+    var sub = presetSub === undefined || presetSub === null ? -1 : presetSub;
     var mode = prefs.subtitleMode || 'server';
     if (mode === 'off') sub = -1;
     else if (subtitleModeNeedsLanguage(mode)) {
@@ -383,7 +431,7 @@
   };
 
   /** Was Karten, Banner und Koepfe von einem Eintrag zeigen und der Server aendern kann, ohne dass Id oder Nutzerstand sich aendern (Apple 118.1, BaseItem.Face). */
-  var FACE_FIELDS = ['Name', 'ProductionYear', 'OfficialRating', 'CommunityRating', 'RunTimeTicks', 'IndexNumber', 'ParentIndexNumber', 'SeriesName', 'ChildCount', 'ImageTags', 'BackdropImageTags', 'SeriesPrimaryImageTag', 'ParentBackdropImageTags', 'ParentLogoImageTag', 'ParentThumbImageTag', 'SeriesThumbImageTag'];
+  var FACE_FIELDS = ['Name', 'ProductionYear', 'OfficialRating', 'CommunityRating', 'RunTimeTicks', 'IndexNumber', 'ParentIndexNumber', 'SeriesName', 'ImageTags', 'BackdropImageTags', 'SeriesPrimaryImageTag', 'ParentBackdropImageTags', 'ParentLogoImageTag', 'ParentThumbImageTag', 'SeriesThumbImageTag'];
 
   /**
    * Schluessel des Gezeigten (Apple 118.1): gleich, solange ein Eintrag gleich aussieht. Die Bild-Tags stehen in den Adressen der Bilder: ein neues Tag ist
@@ -394,5 +442,5 @@
     return JSON.stringify(FACE_FIELDS.map(function (k) { return item[k] === undefined ? null : item[k]; }));
   }
 
-  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, trackLabel: trackLabel, faceKey: faceKey, FACE_FIELDS: FACE_FIELDS, LANG_ALIASES: LANG_ALIASES };
+  return { resolutionLabel: resolutionLabel, hdrLabel: hdrLabel, premiumAudio: premiumAudio, audioLabel: audioLabel, describeMedia: describeMedia, langMatches: langMatches, langCode: langCode, subtitleKind: subtitleKind, forHearingImpaired: forHearingImpaired, extraKinds: extraKinds, stereoAlternative: stereoAlternative, entryOf: entryOf, groupByLanguage: groupByLanguage, subtitleModeNeedsLanguage: subtitleModeNeedsLanguage, leavesToServer: leavesToServer, onlyConverted: onlyConverted, pickStreams: pickStreams, youtubeId: youtubeId, trailerVideoId: trailerVideoId, trackLabel: trackLabel, faceKey: faceKey, FACE_FIELDS: FACE_FIELDS, LANG_ALIASES: LANG_ALIASES };
 });

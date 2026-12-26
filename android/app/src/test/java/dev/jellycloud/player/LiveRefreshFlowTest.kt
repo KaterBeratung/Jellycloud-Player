@@ -4,6 +4,9 @@ import android.os.Looper
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.Lifecycle
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.app.PlayRequest
+import dev.jellycloud.player.app.PlaybackHost
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -26,7 +29,8 @@ import java.time.Duration
 /**
  * Live-Aktualisierung (R11, Apple 116.12) gegen den Testserver: nach der Anmeldung eine Verbindung ohne Steuerung; eine Meldung der Mediathek laedt die
  * offenen Seiten nach 3 s still nach (nicht sofort, einmal); eine leere Meldung nichts; der Spielstand wartet seinen Abstand ab, eine Meldung der
- * Mediathek zieht vor und beide ergeben ein Nachladen; im Hintergrund ist die Verbindung zu, zurueck wieder offen. Die Uhr ist die von Robolectric.
+ * Mediathek zieht vor und beide ergeben ein Nachladen; im Hintergrund ist die Verbindung zu, zurueck wieder offen. Was unter dem Player oder im
+ * Hintergrund faellig war, kommt danach einmal. Die Uhr ist die von Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
@@ -120,17 +124,85 @@ class LiveRefreshFlowTest {
         assertEquals("nur einmal fuer beide", r0 + 2, refreshes())
         assertFalse(model().liveReloadPending)
 
-        // Hintergrund: Verbindung zu, eine geplante Meldung verfaellt; zurueck: wieder offen
+        // Hintergrund: Verbindung zu, das geplante Nachladen ruht; zurueck, auch nach kurzer Zeit: wieder offen, und es kommt einmal (bis 1.2.128 nie)
         assertEquals(1, sent("library"))
         waitFor { model().liveReloadPending }
         screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         waitFor { sockets() == 0 }
-        assertFalse("verworfen", model().liveReloadPending)
+        assertFalse("ruht", model().liveReloadPending)
         assertEquals("im Hintergrund kommt nichts an", 0, sent("library"))
         idle(15_000)
         assertEquals(r0 + 2, refreshes())
         screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         waitFor { sockets() == 1 }
-        assertTrue(true)
+        idle(5_000)
+        assertEquals("nachgeholt", r0 + 3, refreshes())
+        idle(70_000)
+        assertEquals("einmal", r0 + 3, refreshes())
+
+        // War die App so lange weg, dass die Seiten ohnehin neu laden, bleibt es bei einem
+        assertEquals(1, sent("library"))
+        waitFor { model().liveReloadPending }
+        screen.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        idle(30_000)
+        screen.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor { sockets() == 1 }
+        idle(70_000)
+        assertEquals("nach langer Pause auch nur einmal", r0 + 4, refreshes())
+    }
+
+    /**
+     * Was waehrend der Wiedergabe faellig wird (Meldungen des Servers, die Viertelstunde, eine lange Pause der App), laedt nicht unter dem Player, sondern
+     * einmal nach seinem Schliessen. Bis 1.2.128 fiel es weg: Neues stand erst eine Viertelstunde spaeter da.
+     */
+    @Test fun unterDemPlayerFaelligesKommtDanach() {
+        signIn()
+        val movie = runBlocking { model().client.value!!.getItems(mapOf("recursive" to "true", "includeItemTypes" to "Movie", "limit" to "1")).items.first() }
+        val r0 = refreshes()
+        fun play() {
+            screen.runOnUiThread { PlaybackHost.start(screen.activity, model(), PlayRequest(movie)) }
+            assertTrue("Player offen", PlaybackHost.isActive)
+        }
+        fun close() {
+            screen.runOnUiThread { PlaybackHost.finished(0, 0, false, null, null) }
+            assertFalse(PlaybackHost.isActive)
+        }
+        try {
+            // Zwei Meldungen nacheinander und zwei Viertelstunden
+            play()
+            repeat(2) {
+                assertEquals(1, sent("library"))
+                waitFor { model().liveReloadPending }
+                waitFor { !model().liveReloadPending }
+            }
+            idle(31 * 60_000L)
+            assertEquals("unter dem Player nichts", r0, refreshes())
+            // Erst wenn die Meldungen des Players beim Server sind: sonst kaeme noch einmal die alte Stelle
+            close()
+            idle(2_000)
+            assertEquals("vor der Bestaetigung noch nicht", r0, refreshes())
+            screen.runOnUiThread { model().playbackConfirmed(AppModel.PlaybackDone(setOf(movie.id), emptySet())) }
+            idle(100)
+            assertEquals("nach dem Schliessen, einmal", r0 + 1, refreshes())
+            idle(60_000)
+            assertEquals(r0 + 1, refreshes())
+
+            // Nur die Viertelstunde, und der Player ging zu, ohne dass etwas spielte
+            play()
+            idle(16 * 60_000L)
+            assertEquals(r0 + 1, refreshes())
+            close()
+            idle(6_000)
+            assertEquals("die Viertelstunde nachgeholt", r0 + 2, refreshes())
+
+            // War nichts faellig, laedt das Schliessen nichts
+            play()
+            idle(30_000)
+            close()
+            idle(30_000)
+            assertEquals("nichts faellig", r0 + 2, refreshes())
+        } finally {
+            if (PlaybackHost.isActive) close()
+        }
     }
 }

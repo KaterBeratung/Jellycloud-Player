@@ -122,6 +122,8 @@ object Format {
         val type = shown?.type
         if (type == "BoxSet") return (if (resume != null) w.resumeOf else w.playOf) + target.name.orEmpty()
         if (type != "Series") return if (resume != null) "${w.resumeAt} ${clock(resume)}" else w.play
+        // Welche Folge startet, steht noch nicht fest (`playTarget`)
+        if (target.isSeries) return w.play
         // Ein ganzer Satz je Fall (Apple Build 104.1): "S1 E1 Abspielen" heisst "Play S1 E1", nicht "S1 E1 Play"
         val episode = "S${target.parentIndexNumber ?: 1} E${target.indexNumber ?: 1}"
         return if (resume != null) w.resumeEpisode.format(episode, clock(resume)) else w.playEpisode.format(episode)
@@ -149,7 +151,7 @@ object Format {
     data class PlayContent(val episode: String, val progress: Double?, val time: String, val value: String)
 
     fun playContent(target: BaseItem?, shown: BaseItem?, lang: String? = null): PlayContent? {
-        if (target == null || shown?.type == "BoxSet") return null
+        if (target == null || target.isSeries || shown?.type == "BoxSet") return null
         val total = target.runtimeSeconds?.takeIf { it.isFinite() && it > 0 } ?: return null
         val resume = target.resumeSeconds?.takeIf { it < total }
         val series = shown?.type == "Series"
@@ -230,7 +232,7 @@ object TrackLabel {
             if (t.audioSpatialFormat.orEmpty().contains("atmos", ignoreCase = true)) out += "Atmos"
         } else {
             codecName(t.codec)?.let { out += it }
-            if (t.isForced == true) out += "Forced"
+            if (t.isForced == true) out += UiLanguage.text("Erzwungen", "Forced")
             if (t.isHearingImpaired == true) out += "SDH"
             if (t.isExternal == true) out += UiLanguage.text("Extern", "External")
             if (t.deliveryMethod == "Encode" || t.isTextSubtitleStream == false) out += UiLanguage.text("Bild", "Image")

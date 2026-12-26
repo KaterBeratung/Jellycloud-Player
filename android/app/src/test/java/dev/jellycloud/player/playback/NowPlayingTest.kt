@@ -8,9 +8,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.Looper
+import android.view.KeyEvent
 import dev.jellycloud.player.R
 import dev.jellycloud.player.app.NowPlayingArtwork
 import org.junit.After
@@ -28,7 +31,21 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 import java.util.function.Consumer
+
+/**
+ * Eine Taste an die Mediensitzung, wie das System sie bringt (Kopfhoerer; die Fernbedienung, solange die Steuerung des Players aus ist): gedrueckt, auf
+ * Wunsch gehalten, losgelassen. Danach vergeht eine Sekunde, denn Android wartet bei "Play/Pause" selbst einen Doppeltipp ab.
+ */
+internal fun pressMediaKey(np: NowPlaying, code: Int, repeats: Int = 0) {
+    val session = NowPlaying::class.java.getDeclaredField("session").apply { isAccessible = true }.get(np) as MediaSession
+    val send = MediaSession::class.java.getDeclaredMethod("dispatchMediaButton", MediaSessionManager.RemoteUserInfo::class.java, Intent::class.java).apply { isAccessible = true }
+    val downs = (0..repeats).map { KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, it) }
+    for (e in downs + KeyEvent(KeyEvent.ACTION_UP, code))
+        send.invoke(session, MediaSessionManager.RemoteUserInfo("android", 1, 1000), Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, e))
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+}
 
 /**
  * „Laeuft gerade“ des Systems (Apple 105.3, Plan-Apple-B114 P7): Mediensitzung mit Titel, Stelle und Bild, Mitteilung im Stil „Medien“ (nicht auf dem
@@ -140,6 +157,35 @@ class NowPlayingTest {
         assertTrue(controller.state()!!.actions and PlaybackState.ACTION_PLAY != 0L)
         np.release()
         assertFalse(controller.active())
+    }
+
+    /**
+     * Eine Taste fuer beides (Fernbedienung, Knopf am Kabel) entscheidet nach dem, was der Film will. Android fragt dafuer die Sitzung, und die meldet beim
+     * Laden nicht "laeuft": bis 1.2.128 kam die Pause dann als Abspielen an.
+     */
+    @Test fun eineTasteFuerBeides() {
+        val (np, _, commands) = session()
+        np.setItem("a", "Brightwater", "Jellycloud", 600_000L)
+        fun press(code: Int, repeats: Int = 0): List<String> {
+            commands.log.clear()
+            pressMediaKey(np, code, repeats)
+            return commands.log.toList()
+        }
+        for (key in listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)) {
+            np.setPlayback(true, false, 0L, 600_000L, 1f)
+            assertEquals("laedt", listOf("pause"), press(key))
+            np.setPlayback(true, true, 0L, 600_000L, 1f)
+            assertEquals("laeuft, gehalten", listOf("pause"), press(key, repeats = 3))
+            np.setPlayback(false, false, 0L, 600_000L, 1f)
+            assertEquals("angehalten", listOf("play"), press(key))
+            np.setVisible(false)
+            assertEquals("nicht zu sehen", emptyList<String>(), press(key))
+            np.setVisible(true)
+        }
+        np.setPlayback(true, false, 0L, 600_000L, 1f)
+        assertEquals("ausdruecklich Abspielen haelt nie an", listOf("play"), press(KeyEvent.KEYCODE_MEDIA_PLAY))
+        assertEquals(listOf("pause"), press(KeyEvent.KEYCODE_MEDIA_PAUSE))
+        np.release()
     }
 
     @Test fun knoepfeDerMitteilung() {

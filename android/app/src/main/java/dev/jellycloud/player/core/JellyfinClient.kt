@@ -2,6 +2,7 @@ package dev.jellycloud.player.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.DeserializationStrategy
@@ -15,7 +16,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -44,11 +44,16 @@ import kotlin.coroutines.resumeWithException
 
 /** `cause`: der Fehler des Netzes dahinter (fuer den Grund in der Adresspruefung, `JellyfinClient.probeReason`). */
 class JellyfinError(message: String, val status: Int = 0, val body: String? = null, val code: Code? = null, cause: Throwable? = null) : IOException(message, cause) {
-    /** OFFLINE: kein Netz oder verweigert; TIMEOUT: Frist; NOT_JELLYFIN: statt des Servers antwortet eine Webseite (Anmeldeseite eines Netzes, Apple 121.1). */
-    enum class Code { OFFLINE, TIMEOUT, NOT_JELLYFIN }
+    /**
+     * OFFLINE: kein Netz oder verweigert; TIMEOUT: Frist; NOT_JELLYFIN: statt des Servers antwortet eine Webseite (Anmeldeseite eines Netzes, Apple 121.1);
+     * OTHER_SERVER: ein Jellyfin, aber nicht der des Profils (dieselbe interne Adresse in einem fremden Netz).
+     */
+    enum class Code { OFFLINE, TIMEOUT, NOT_JELLYFIN, OTHER_SERVER }
 
     val isUnauthorized: Boolean get() = status == 401
-    /** Der Server wurde gar nicht erreicht (kein Netz, verweigert, Frist, eine Anmeldeseite des Netzes statt seiner). */
+    /** Die Adresse leitet um: umgezogen (etwa auf https) oder die Anmeldeseite eines WLANs davor. */
+    val isRedirect: Boolean get() = status in 300..399
+    /** Der Server wurde gar nicht erreicht (kein Netz, verweigert, Frist, eine Anmeldeseite des Netzes oder ein anderer Server statt seiner). */
     val isNetworkProblem: Boolean get() = code != null
 }
 
@@ -75,6 +80,9 @@ suspend fun <T> Call.read(read: (Response) -> T): T = suspendCancellableCoroutin
         override fun onResponse(call: Call, response: Response) { cont.resumeWith(runCatching { response.use(read) }) }
     })
 }
+
+/** Der Weg einer Antwort: die gefragte Adresse und jede, zu der es weiterging (`ServerAddresses.answered`). */
+fun Response.hops(): List<String> = generateSequence(this) { it.priorResponse }.map { it.request.url.toString() }.toList().asReversed()
 
 class JellyfinClient(
     baseUrl: String,
@@ -176,10 +184,10 @@ class JellyfinClient(
         fetch(method, path, query, body, timeoutMs) { text -> text?.let { runCatching { JellyJson.parseToJsonElement(it) }.getOrNull() } }
 
     /** Probiert mehrere Pfade nacheinander (neue / aeltere Jellyfin-Versionen). */
-    private suspend fun <T> fetchFirst(method: String, paths: List<String>, query: Map<String, String?>, parse: (String?) -> T): T {
+    private suspend fun <T> fetchFirst(method: String, paths: List<String>, query: Map<String, String?>, timeoutMs: Long = 20_000, parse: (String?) -> T): T {
         var last: JellyfinError? = null
         for (p in paths) {
-            try { return fetch(method, p, query, null, 20_000, parse) } catch (e: JellyfinError) {
+            try { return fetch(method, p, query, null, timeoutMs, parse) } catch (e: JellyfinError) {
                 if (e.status != 404 && e.status != 405) throw e
                 last = e
             }
@@ -213,7 +221,7 @@ class JellyfinClient(
     suspend fun logout() { runCatching { request("POST", "/Sessions/Logout", timeoutMs = 4_000) } }
 
     suspend fun getMe(): UserDto = get("/Users/Me", UserDto.serializer())
-    suspend fun getPublicInfo(): PublicInfo = get("/System/Info/Public", PublicInfo.serializer(), timeoutMs = 6_000)
+    suspend fun getPublicInfo(): PublicInfo = get(INFO_PATH, PublicInfo.serializer(), timeoutMs = 6_000)
 
     suspend fun postCapabilities(mediaControl: Boolean = false) {
         runCatching {
@@ -242,9 +250,35 @@ class JellyfinClient(
     suspend fun getSortNames(query: Map<String, String?>): List<SortNameItem> =
         get("/Items", SortNamePage.serializer(), mapOf("userId" to userId) + query, timeoutMs = 60_000).items
 
-    suspend fun getItem(id: String): BaseItem =
-        getItems(mapOf("ids" to checkId(id), "fields" to DETAIL_FIELDS, "imageTypeLimit" to "3")).items.firstOrNull()
-            ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)
+    suspend fun getItem(id: String): BaseItem = itemAsItRan(id, mapOf("fields" to DETAIL_FIELDS, "imageTypeLimit" to "3"))
+
+    /**
+     * Ein Eintrag mit dem Stand der Fassung, die zuletzt lief. Ab Jellyfin 12 ist jede Fassung ein eigener Eintrag mit eigener Stelle und eigenen Spuren: er
+     * stellt die zuletzt gespielte nach vorn, nennt beides aber nur an ihrem eigenen Eintrag. Dann holt die App es dort; gelingt das nicht, bleibt der Eintrag,
+     * wie er ist. Aeltere Server (ohne `isOriginal`) fuehren einen Stand fuer alle Fassungen, dort bleibt es bei der einen Anfrage.
+     */
+    private suspend fun itemAsItRan(id: String, query: Map<String, String?>, timeoutMs: Long = 20_000): BaseItem {
+        val item = oneItem(id, query, timeoutMs)
+        val front = item.mediaSources?.firstOrNull() ?: return item
+        val frontId = front.id?.takeIf { it != item.id && front.streams.any { s -> s.isOriginal != null } } ?: return item
+        val ran = try { oneItem(frontId, query, timeoutMs) } catch (e: CancellationException) { throw e } catch (_: Exception) { return item }
+        val own = ran.mediaSources?.firstOrNull { it.id == frontId } ?: return item
+        return item.copy(
+            mediaSources = listOf(front.copy(defaultAudioStreamIndex = own.defaultAudioStreamIndex, defaultSubtitleStreamIndex = own.defaultSubtitleStreamIndex)) +
+                item.mediaSources.drop(1),
+            userData = (item.userData ?: UserData()).copy(playbackPositionTicks = ran.userData?.playbackPositionTicks, playedPercentage = ran.userData?.playedPercentage),
+        )
+    }
+
+    /** Die Abfrage nach Kennungen kennt ab Jellyfin 12 keine Nebenfassung (so heisst sie in "Weiterschauen"), die nach einem einzelnen Eintrag schon. */
+    private suspend fun oneItem(id: String, query: Map<String, String?>, timeoutMs: Long): BaseItem {
+        getItems(mapOf("ids" to checkId(id)) + query, timeoutMs).items.firstOrNull()?.let { return it }
+        return try {
+            fetchFirst("GET", listOf("/Items/$id", "/Users/$userId/Items/$id"), mapOf("userId" to userId), timeoutMs) { decode(it, BaseItem.serializer()) }
+        } catch (e: JellyfinError) {
+            throw if (e.status == 404) JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404) else e
+        }
+    }
 
     suspend fun getResume(limit: Int = 16): List<BaseItem> = fetchFirst("GET", listOf("/UserItems/Resume", "/Users/$userId/Items/Resume"),
         mapOf("userId" to userId, "limit" to "$limit", "mediaTypes" to "Video", "fields" to LIST_FIELDS, "enableImageTypes" to IMAGE_TYPES, "imageTypeLimit" to "1")) {
@@ -268,19 +302,21 @@ class JellyfinClient(
         "filters" to "IsFavorite", "recursive" to "true", "includeItemTypes" to "Movie,Series", "sortBy" to "SortName", "limit" to "$limit",
     )).items
 
-    suspend fun getSeasons(seriesId: String): List<BaseItem> =
-        get("/Shows/${checkId(seriesId)}/Seasons", ItemsResponse.serializer(), mapOf("userId" to userId, "fields" to LIST_FIELDS, "enableUserData" to "true")).items
-
     /**
-     * `from`: ab dieser Folge; `limit`: nur so viele; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage);
-     * `present`: nur vorhandene Folgen. Der Server nennt sonst auch die fehlenden, wenn das Konto sie sehen will ("Fehlende Episoden anzeigen").
+     * Nur vorhandene Staffeln und Folgen, hier wie bei `getEpisodes`, `search` und `getPersonItems` (`isMissing`): der Server nennt sonst auch fehlende, die
+     * keine Datei haben, bei Staffeln und Folgen, wenn das Konto sie sehen will ("Fehlende Episoden anzeigen"), ueber /Items jedem Konto. Ob eine Staffel
+     * fehlt, weiss nur er: eine ohne eigenen Ordner nennt er ebenso "Virtual", obwohl ihre Folgen da sind.
      */
-    suspend fun getEpisodes(
-        seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false, from: String? = null, present: Boolean = false,
-    ): List<BaseItem> =
+    suspend fun getSeasons(seriesId: String): List<BaseItem> =
+        get("/Shows/${checkId(seriesId)}/Seasons", ItemsResponse.serializer(), mapOf(
+            "userId" to userId, "fields" to LIST_FIELDS, "enableUserData" to "true", "isMissing" to "false",
+        )).items
+
+    /** `from`: ab dieser Folge; `limit`: nur so viele; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage). */
+    suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false, from: String? = null): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Episodes", ItemsResponse.serializer(), mapOf(
             "userId" to userId, "seasonId" to seasonId, "fields" to if (full) DETAIL_FIELDS else LIST_FIELDS, "enableUserData" to "true",
-            "startItemId" to from, "limit" to limit?.toString(), "isMissing" to if (present) "false" else null,
+            "startItemId" to from, "limit" to limit?.toString(), "isMissing" to "false",
         )).items
 
     suspend fun getGenres(parentId: String?, includeItemTypes: String?): List<String> =
@@ -294,9 +330,20 @@ class JellyfinClient(
     suspend fun additionalParts(id: String): List<BaseItem> =
         get("/Videos/${checkId(id)}/AdditionalParts", ItemsResponse.serializer(), mapOf("userId" to userId)).items
 
-    suspend fun getSimilar(id: String, limit: Int = 12): List<BaseItem> = runCatching {
+    suspend fun getSimilar(id: String, limit: Int = 12): List<BaseItem> =
         get("/Items/${checkId(id)}/Similar", ItemsResponse.serializer(), mapOf("userId" to userId, "limit" to "$limit", "fields" to LIST_FIELDS)).items
-    }.getOrElse { if (it is CancellationException) throw it; emptyList() }
+
+    /**
+     * Die Kollektionen, in denen ein Titel liegt, nach Name; hoechstens `limit`. Die Abfrage gibt es erst ab Jellyfin 12: aeltere Server antworten 404, wie bei
+     * einem Titel, den das Konto nicht sehen darf.
+     */
+    suspend fun getCollections(id: String, limit: Int): List<BaseItem> =
+        get("/Items/${checkId(id)}/Collections", ItemsResponse.serializer(), mapOf("userId" to userId, "limit" to "$limit")).items
+
+    /** Die Titel einer Kollektion in ihrer Folge (Jahr, Datum, Name): auf ihrer Seite alle, in der Reihe auf der Seite eines Titels die ersten `limit`. */
+    suspend fun getCollectionItems(id: String, limit: Int? = null): List<BaseItem> = getItems(mapOf(
+        "parentId" to id, "sortBy" to "ProductionYear,PremiereDate,SortName", "sortOrder" to "Ascending", "limit" to limit?.toString(),
+    )).items
 
     /** TMDB-Nummer -> Eintrag fuer alle Filme oder Serien des Profils (schlank, seitenweise); der erste Eintrag je Nummer gilt. */
     suspend fun tmdbIndex(itemType: String, pageSize: Int = 2000, maxItems: Int = 60_000): Map<Int, String> {
@@ -344,25 +391,42 @@ class JellyfinClient(
         return null
     }
 
-    /** Die Eintraege zu diesen Kennungen in deren Reihenfolge; was fehlt (nicht sichtbar, geloescht), faellt weg. */
+    /**
+     * Die Eintraege zu diesen Kennungen in deren Reihenfolge; was fehlt (nicht sichtbar, geloescht), faellt weg. In Bloecken: eine Adresse ueber 8 KB lehnt
+     * der Server ab.
+     */
     suspend fun itemsInOrder(ids: List<String>): List<BaseItem> {
-        val list = ids.filter { ID.matches(it) }.take(50)
-        if (list.isEmpty()) return emptyList()
-        val byId = getItems(mapOf("ids" to list.joinToString(","), "fields" to "$LIST_FIELDS,ProviderIds")).items.associateBy { it.id }
-        return list.mapNotNull { byId[it] }
+        val byId = ids.filter { ID.matches(it) }.chunked(IDS_PER_REQUEST)
+            .flatMap { getItems(mapOf("ids" to it.joinToString(","), "fields" to "$LIST_FIELDS,ProviderIds")).items }.associateBy { it.id }
+        return ids.mapNotNull { byId[it] }
     }
 
     suspend fun search(term: String, limit: Int = 40): List<BaseItem> = getItems(mapOf(
         "searchTerm" to term, "includeItemTypes" to "Movie,Series,Episode,BoxSet", "recursive" to "true", "limit" to "$limit",
-        "fields" to "$LIST_FIELDS,ProviderIds",
+        "fields" to "$LIST_FIELDS,ProviderIds", "isMissing" to "false",
     )).items
+
+    /**
+     * "Gesehen" bzw. "Nicht gesehen" fuer den ganzen Titel, wie es Detailseite, Kartenmenue und Bildkopf des Fernsehers setzen: bei einem Film aus mehreren
+     * Dateien fuer jeden Teil. Jellyfin gibt es an die Folgen einer Serie und die Titel einer Kollektion weiter, an weitere Teile nicht.
+     */
+    suspend fun setPlayed(item: BaseItem, played: Boolean) {
+        val more = if (MovieParts.hasParts(item)) additionalParts(item.id) else emptyList()
+        for (id in listOf(item.id) + more.map { it.id }) setPlayed(id, played)
+    }
 
     suspend fun setPlayed(id: String, played: Boolean) {
         fetchFirst(if (played) "POST" else "DELETE", listOf("/UserPlayedItems/${checkId(id)}", "/Users/$userId/PlayedItems/$id"), mapOf("userId" to userId)) { }
+        StopReports.marked(userId, id)
     }
 
     suspend fun setFavorite(id: String, favorite: Boolean) {
         fetchFirst(if (favorite) "POST" else "DELETE", listOf("/UserFavoriteItems/${checkId(id)}", "/Users/$userId/FavoriteItems/$id"), mapOf("userId" to userId)) { }
+    }
+
+    /** Das Ende einer Wiedergabe noch einmal, so wie der Player es gemeldet hat (StopReports). */
+    suspend fun reportStopped(report: String) {
+        request("POST", "/Sessions/Playing/Stopped", body = JellyJson.parseToJsonElement(report))
     }
 
     /** Metadaten und Bilder neu holen (nur Administratoren). */
@@ -379,10 +443,20 @@ class JellyfinClient(
         return person
     }
 
-    suspend fun getPersonItems(id: String): List<BaseItem> = getItems(mapOf(
-        "personIds" to checkId(id), "recursive" to "true", "includeItemTypes" to "Movie,Series,Episode", "sortBy" to "ProductionYear,PremiereDate,SortName",
-        "sortOrder" to "Descending", "limit" to "300", "fields" to "$LIST_FIELDS,ProviderIds",
-    )).items
+    /**
+     * Die Titel einer Person, neueste zuerst: Filme und Serien, danach die Folgen (hoechstens 300). Zwei Abfragen: in einer gemeinsamen verdraengte bis
+     * 1.2.128 eine Serie mit Hunderten Folgen aeltere Filme und Serien.
+     */
+    suspend fun getPersonItems(id: String): List<BaseItem> = coroutineScope {
+        val person = checkId(id)
+        val (titles, episodes) = listOf("Movie,Series" to null, "Episode" to "300").map { (types, limit) ->
+            async {
+                getItems(mapOf("personIds" to person, "recursive" to "true", "includeItemTypes" to types, "sortBy" to "ProductionYear,PremiereDate,SortName",
+                    "sortOrder" to "Descending", "limit" to limit, "fields" to "$LIST_FIELDS,ProviderIds", "isMissing" to "false")).items
+            }
+        }.awaitAll()
+        titles + episodes
+    }
 
     /** Die Person der Mediathek mit dieser TMDB-Nummer; zugeordnet allein ueber die Nummer. */
     suspend fun personByTmdb(tmdbId: Int, name: String): BaseItem? {
@@ -422,27 +496,9 @@ class JellyfinClient(
     data class HandoffItem(val positionTicks: Long?, val playable: Boolean)
 
     suspend fun handoffItem(id: String, timeoutMs: Long = 8_000): HandoffItem {
-        val r = json("GET", "/Items", mapOf("userId" to userId, "ids" to checkId(id), "fields" to "MediaSources", "enableUserData" to "true",
-            "enableImages" to "false"), timeoutMs = timeoutMs) as? JsonObject
-        val item = (r?.get("Items") as? JsonArray)?.firstOrNull() as? JsonObject ?: throw JellyfinError(t("Eintrag nicht gefunden", "Item not found"), 404)
-        val ticks = ((item["UserData"] as? JsonObject)?.get("PlaybackPositionTicks") as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()
-        return HandoffItem(ticks, (item["MediaSources"] as? JsonArray)?.isNotEmpty() == true)
+        val item = itemAsItRan(id, mapOf("fields" to "MediaSources", "enableImages" to "false"), timeoutMs)
+        return HandoffItem(item.userData?.playbackPositionTicks, !item.mediaSources.isNullOrEmpty())
     }
-
-    // ---------- Verwaltung (nur Administratoren; der Server prueft es selbst) ----------
-
-    suspend fun getSystemInfo(): JsonElement? = json("GET", "/System/Info")
-    suspend fun refreshLibrary() { request("POST", "/Library/Refresh") }
-    suspend fun getScheduledTasks(): JsonArray = (json("GET", "/ScheduledTasks", mapOf("isHidden" to "false")) as? JsonArray) ?: JsonArray(emptyList())
-    suspend fun startTask(taskId: String) { request("POST", "/ScheduledTasks/Running/${checkId(taskId)}") }
-    suspend fun stopTask(taskId: String) { request("DELETE", "/ScheduledTasks/Running/${checkId(taskId)}") }
-    suspend fun getSessions(): JsonArray = (json("GET", "/Sessions", mapOf("activeWithinSeconds" to "960")) as? JsonArray) ?: JsonArray(emptyList())
-    suspend fun getActivity(limit: Int = 60): JsonArray =
-        (json("GET", "/System/ActivityLog/Entries", mapOf("limit" to "${limit.coerceIn(1, 200)}", "startIndex" to "0"))?.jsonObject?.get("Items") as? JsonArray) ?: JsonArray(emptyList())
-    suspend fun getUsers(): JsonArray = (json("GET", "/Users") as? JsonArray) ?: JsonArray(emptyList())
-    suspend fun deleteItem(itemId: String) { request("DELETE", "/Items/${checkId(itemId)}") }
-    suspend fun restartServer() { request("POST", "/System/Restart") }
-    suspend fun shutdownServer() { request("POST", "/System/Shutdown") }
 
     // ---------- Heimnetz und Grenzen ----------
 
@@ -526,7 +582,7 @@ class JellyfinClient(
 
     suspend fun getPlaybackInfo(
         id: String, deviceProfile: JsonElement, startTicks: Long = 0, maxBitrate: Long? = null, mediaSourceId: String? = null,
-        audioIndex: Int? = null, subtitleIndex: Int? = null, enableTranscoding: Boolean = true, forceTranscode: Boolean = false,
+        audioIndex: Int? = null, subtitleIndex: Int? = null, forceTranscode: Boolean = false,
     ): PlaybackInfoResponse = decode(request("POST", "/Items/${checkId(id)}/PlaybackInfo", body = buildJsonObject {
         put("UserId", userId)
         put("StartTimeTicks", startTicks)
@@ -537,15 +593,11 @@ class JellyfinClient(
         put("AutoOpenLiveStream", true)
         put("EnableDirectPlay", !forceTranscode)
         put("EnableDirectStream", !forceTranscode)
-        put("EnableTranscoding", enableTranscoding || forceTranscode)
+        put("EnableTranscoding", true)
         put("AllowVideoStreamCopy", true)
         put("AllowAudioStreamCopy", true)
         put("DeviceProfile", deviceProfile)
     }), PlaybackInfoResponse.serializer())
-
-    suspend fun stopEncoding(playSessionId: String?) {
-        runCatching { request("DELETE", "/Videos/ActiveEncodings", mapOf("deviceId" to deviceId, "playSessionId" to playSessionId), timeoutMs = 8_000) }
-    }
 
     companion object {
         /**
@@ -557,7 +609,10 @@ class JellyfinClient(
         const val DETAIL_FIELDS = "$LIST_FIELDS,People,MediaSources,Chapters,Trickplay,Studios,ProviderIds,RemoteTrailers,CriticRating,ParentId,SeasonName," +
             "SeriesId,SeriesPrimaryImageTag,ExternalUrls"
         const val IMAGE_TYPES = "Primary,Backdrop,Thumb,Logo"
+        /** Name und Kennung des Servers, ohne Anmeldung: daran erkennt die App ihn unter jeder Adresse. */
+        private const val INFO_PATH = "/System/Info/Public"
         private val ID = Regex("^[0-9a-fA-F-]{8,40}$")
+        private const val IDS_PER_REQUEST = 60
         /** Der Pfad der Web-Oberflaeche gehoert nicht zur Adresse des Servers. */
         val ADDRESS_REST = Regex("/web(/.*)?$", RegexOption.IGNORE_CASE)
 
@@ -646,10 +701,11 @@ class JellyfinClient(
         }
 
         /**
-         * Findet einen erreichbaren Jellyfin-Server. Leitet eine Adresse auf eine Web-Oberflaeche unter einem Pfad um (demo.jellyfin.org/stable,
-         * Reverse-Proxy /jellyfin), geht es dort weiter. Im Fehlerfall nennt die Meldung den Grund, der am meisten sagt (`probeReason`; gleich viel: der
-         * zuerst gefundene, https vor http), nicht den letzten: Apple 115.9, eine Adresse ohne Schema, deren Server nur http spricht, meldete sonst die
-         * abgelehnte Verbindung von https. Jeder Versuch steht mit Adresse und Grund im Verbindungsprotokoll (`log`), ohne Zugangsdaten.
+         * Findet einen erreichbaren Jellyfin-Server. Leitet eine Adresse um (http auf https, umgezogen) oder auf eine Web-Oberflaeche unter einem Pfad
+         * (demo.jellyfin.org/stable, Reverse-Proxy /jellyfin), geht es dort weiter, nie von https auf http. Im Fehlerfall nennt die Meldung den Grund, der
+         * am meisten sagt (`probeReason`; gleich viel: der zuerst gefundene, https vor http), nicht den letzten: Apple 115.9, eine Adresse ohne Schema,
+         * deren Server nur http spricht, meldete sonst die abgelehnte Verbindung von https. Jeder Versuch steht mit Adresse und Grund im
+         * Verbindungsprotokoll (`log`), ohne Zugangsdaten.
          */
         suspend fun probe(input: String, http: OkHttpClient = Http.shared, probing: OkHttpClient = Http.probing, log: ((String) -> Unit)? = null): ProbedServer {
             // Das Protokoll ist Beiwerk: ein Fehler dort aendert an der Pruefung nichts
@@ -662,7 +718,7 @@ class JellyfinClient(
                 if (!tried.add(url)) continue
                 val client = JellyfinClient(url, deviceId = "probe", http = http)
                 try {
-                    val info = client.get("/System/Info/Public", PublicInfo.serializer(), timeoutMs = 6_000)
+                    val info = client.getPublicInfo()
                     val id = info.id ?: throw JellyfinError(t("Das ist kein Jellyfin-Server", "This isn’t a Jellyfin server"))
                     note("Adressprüfung: Jellyfin unter ${traced(url)}")
                     return ProbedServer(url, info.serverName ?: url.toHttpUrlOrNull()?.host ?: "Jellyfin", info.version, id)
@@ -672,7 +728,9 @@ class JellyfinClient(
                     val reason = probeReason(e)
                     note("Adressprüfung: ${traced(url)} – ${reason.de}${if (reason.code.isEmpty()) "" else " (Code ${reason.code})"}")
                     if (best == null || reason.rank > best.rank) best = reason
-                    if (!e.isNetworkProblem) webBase(url, probing)?.let { if (it !in tried) queue.addFirst(it) }
+                    // Umgeleitet: wohin genau diese Frage fuehrt; sonst (Seite unter einem Pfad), wohin die Startseite fuehrt
+                    val moved = if (e.isRedirect) follow(url + INFO_PATH, "application/json", probing) { ServerAddresses.answered(it.hops(), INFO_PATH) } else null
+                    if (!e.isNetworkProblem) (moved ?: webBase(url, probing))?.let { if (it !in tried) queue.addFirst(it) }
                 }
             }
             val b = best
@@ -685,18 +743,21 @@ class JellyfinClient(
         }
 
         /** Folgt der Weiterleitung und liefert die Adresse der Web-Oberflaeche ohne "/web...": https://demo.jellyfin.org -> .../stable. */
-        private suspend fun webBase(url: String, probing: OkHttpClient): String? {
-            val call = probing.newCall(Request.Builder().url(url).header("Accept", "text/html").build())
+        private suspend fun webBase(url: String, probing: OkHttpClient): String? = follow(url, "text/html", probing) { r ->
+            val final = r.request.url
+            val m = Regex("/web(/|$)", RegexOption.IGNORE_CASE).find(final.encodedPath)?.takeUnless { ServerAddresses.downgraded(r.hops()) }
+            m?.let {
+                final.newBuilder().encodedPath(final.encodedPath.substring(0, it.range.first).ifEmpty { "/" }).query(null).fragment(null).build()
+                    .toString().trimEnd('/')
+            }?.takeIf { it != url }
+        }
+
+        /** Fragt ohne Anmeldung, folgt Umleitungen und liest eine gelungene Antwort; null, wenn es scheitert. */
+        private suspend fun follow(url: String, accept: String, probing: OkHttpClient, read: (Response) -> String?): String? {
+            val call = probing.newCall(Request.Builder().url(url).header("Accept", accept).build())
             call.timeout().timeout(6, TimeUnit.SECONDS)
             return try {
-                call.read { r ->
-                    if (!r.isSuccessful) return@read null
-                    val final = r.request.url
-                    val m = Regex("/web(/|$)", RegexOption.IGNORE_CASE).find(final.encodedPath) ?: return@read null
-                    val base = final.newBuilder().encodedPath(final.encodedPath.substring(0, m.range.first).ifEmpty { "/" }).query(null).fragment(null).build()
-                        .toString().trimEnd('/')
-                    base.takeIf { it != url }
-                }
+                call.read { r -> if (r.isSuccessful) read(r) else null }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
         }
     }

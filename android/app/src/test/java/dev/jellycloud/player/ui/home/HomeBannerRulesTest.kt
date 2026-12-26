@@ -132,4 +132,10 @@ class HomeBannerRulesTest {
         assertNull(ratingBadge(bare))
         assertEquals(Format.kindName("Series"), kindLine(bare))
     }
+
+    /** ChildCount einer Serie aus "Neueste" ist bei Jellyfin 10.10 und 10.11 die Zahl ihrer neuen Folgen: das Banner nannte sie bis 1.2.128 "5 Staffeln". */
+    @Test fun angabenOhneStaffeln() {
+        val series = BaseItem(id = "s", name = "Serie", type = "Series", productionYear = 2023, officialRating = "FSK 12", childCount = 5, communityRating = 8.1)
+        assertEquals("2023 · FSK 12 · ★ 8.1", heroMeta(series))
+    }
 }

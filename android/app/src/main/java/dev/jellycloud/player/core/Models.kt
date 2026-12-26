@@ -157,6 +157,14 @@ data class BaseItem(
     /** Derselbe Eintrag mit neuem Nutzerstand (nach dem Player, nach "Gesehen", "Favorit"), ohne neue Anfrage. */
     fun withUserData(data: UserData?): BaseItem = copy(userData = data)
 
+    /**
+     * Derselbe Eintrag, als gesehen bzw. nicht gesehen markiert, bevor der Server es bestaetigt. Beides loescht wie bei ihm die gemerkte Stelle: "Abspielen"
+     * beginnt vorn. Wie viele Folgen danach offen sind, steht nur bei "gesehen" fest (keine).
+     */
+    fun markedPlayed(played: Boolean): BaseItem = copy(userData = (userData ?: UserData()).copy(
+        played = played, playbackPositionTicks = 0, playedPercentage = null, unplayedItemCount = if (played) 0 else null,
+    ))
+
     /** Derselbe Eintrag mit einer neuen gemerkten Stelle (Sekunden), bevor der Server seinen Stand geliefert hat. */
     fun resuming(atSeconds: Double): BaseItem {
         val data = userData ?: UserData()
@@ -193,6 +201,8 @@ data class MediaStream(
     @SerialName("IsForced") val isForced: Boolean? = null,
     @SerialName("IsHearingImpaired") val isHearingImpaired: Boolean? = null,
     @SerialName("IsExternal") val isExternal: Boolean? = null,
+    /** Erst ab Jellyfin 12 ueberhaupt genannt (`JellyfinClient.getItem`). */
+    @SerialName("IsOriginal") val isOriginal: Boolean? = null,
     @SerialName("IsTextSubtitleStream") val isTextSubtitleStream: Boolean? = null,
     @SerialName("Width") val width: Int? = null,
     @SerialName("Height") val height: Int? = null,

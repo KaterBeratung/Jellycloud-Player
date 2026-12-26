@@ -17,7 +17,9 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -74,6 +76,18 @@ final class NowPlaying {
 
     /** Befehle des Systems (Schnelleinstellungen, Sperrbildschirm, Kopfhoerer, Uhr); kommen auf dem Hauptfaden. */
     private final MediaSession.Callback callback = new MediaSession.Callback() {
+        /**
+         * Eine Taste fuer beides (Fernbedienung, Knopf am Kabel) wie der Knopf der Mitteilung. Android selbst fragt dafuer den Stand der Sitzung, und der
+         * heisst beim Laden nicht "laeuft": die Pause kaeme als Abspielen an.
+         */
+        @Override
+        public boolean onMediaButtonEvent(Intent intent) {
+            KeyEvent e = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+            if (e == null || (e.getKeyCode() != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && e.getKeyCode() != KeyEvent.KEYCODE_HEADSETHOOK)) return super.onMediaButtonEvent(intent);
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) toggle();
+            return true;
+        }
+
         @Override
         public void onPlay() {
             if (visible) commands.play();
@@ -131,14 +145,16 @@ final class NowPlaying {
                     String cmd = i.getStringExtra("cmd");
                     if (REWIND.equals(cmd)) commands.seekBy(-STEP_MS);
                     else if (FORWARD.equals(cmd)) commands.seekBy(STEP_MS);
-                    else if (TOGGLE.equals(cmd)) {
-                        if (wantsPlay) commands.pause();
-                        else if (visible) commands.play();
-                    }
+                    else if (TOGGLE.equals(cmd)) toggle();
                 }
             };
             ContextCompat.registerReceiver(activity, receiver, new IntentFilter(broadcast), ContextCompat.RECEIVER_NOT_EXPORTED);
         }
+    }
+
+    private void toggle() {
+        if (wantsPlay) commands.pause();
+        else if (visible) commands.play();
     }
 
     @SuppressWarnings("deprecation")

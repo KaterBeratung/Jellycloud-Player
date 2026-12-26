@@ -63,7 +63,7 @@ object QuickConnect {
         if (status == 0) {
             return when (e?.code) {
                 JellyfinError.Code.TIMEOUT -> Reason(Kind.TIMED_OUT)
-                JellyfinError.Code.OFFLINE, JellyfinError.Code.NOT_JELLYFIN -> Reason(Kind.UNREACHABLE)
+                JellyfinError.Code.OFFLINE, JellyfinError.Code.NOT_JELLYFIN, JellyfinError.Code.OTHER_SERVER -> Reason(Kind.UNREACHABLE)
                 null -> Reason(Kind.FAILED, text = error?.message.orEmpty())
             }
         }
@@ -88,8 +88,12 @@ object QuickConnect {
         val canSubmit: Boolean get() = phase == Phase.READY && isComplete(code)
     }
 
-    /** Zustand der Maske: eine Bestaetigung zur Zeit, nichts mehr nach dem Schliessen, der Code bleibt nirgends stehen. */
-    class Authorizer(private val isEnabled: suspend () -> Boolean, private val authorize: suspend (String) -> Unit) : AutoCloseable {
+    /**
+     * Zustand der Maske: eine Bestaetigung zur Zeit, nichts mehr nach dem Schliessen, der Code bleibt nirgends stehen. `refused` prueft nach einem 401, ob
+     * die Anmeldung des Profils noch gilt (`AppModel.refused`); null: sie ist abgelaufen.
+     */
+    class Authorizer(private val isEnabled: suspend () -> Boolean, private val authorize: suspend (String) -> Unit,
+                     private val refused: suspend (JellyfinError) -> JellyfinError? = { null }) : AutoCloseable {
         private val state = MutableStateFlow(View(Phase.CHECKING, "", null))
         val view: StateFlow<View> = state.asStateFlow()
         private var epoch = 0
@@ -139,8 +143,12 @@ object QuickConnect {
                     }
                     if (mine != epoch) return
                 }
-                reason = reason ?: classify(e)
-                if (reason.kind == Kind.DISABLED) set(Phase.DISABLED, "", null) else set(Phase.READY, error = reason)
+                var shown = reason ?: classify(e)
+                if (shown.kind == Kind.SIGNED_OUT) {
+                    refused(e as JellyfinError)?.let { shown = Reason(if (it.isUnauthorized) Kind.FORBIDDEN else Kind.UNREACHABLE) }
+                    if (mine != epoch) return
+                }
+                if (shown.kind == Kind.DISABLED) set(Phase.DISABLED, "", null) else set(Phase.READY, error = shown)
             }
         }
 

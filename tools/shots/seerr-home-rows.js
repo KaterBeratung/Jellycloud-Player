@@ -1,6 +1,8 @@
 // Neue Seerr-Reihen der Startseite (Apple-App Build 94/95), mit dem Mock-Server auf eigenem Port:
 //  - "Meine Anfragen" (mit Stand als Tag), "Merkliste", "Entdecken", "Beliebte Filme/Serien", "Demnächst: Filme/Serien" in der Standardreihenfolge der Apple-App
 //  - "Entdecken" (116.14): beliebte Filme und Serien im Wechsel, ohne eigene Abfrage, auch wenn deren Reihen ausgeblendet sind
+//  - was beim ersten Laden nicht kam (die Serien in "Entdecken", ein Titel in "Meine Anfragen"), kommt beim naechsten nach; eine spaeter ausgebliebene
+//    Haelfte von "Entdecken" bleibt stehen (1.2.129)
 //  - eine ausgeblendete Reihe fragt Seerr nicht ab; ohne Seerr keine dieser Reihen
 //  - Titel "Beliebte Filme" -> ganze Liste mit Genre-Wahl (Genre schraenkt ein, Nachladen beim Scrollen)
 //  - Seite eines Seerr-Titels, Menue "…": "Merken"/"Gemerkt" (Merkliste bei Seerr), ohne Feld von Seerr kein Eintrag; "Zum Film" als Hauptknopf bei vorhandenen Titeln
@@ -46,12 +48,36 @@ module.exports = async (ctx) => {
   SEERR.watchlist = [{ tmdbId: 1399, mediaType: 'tv', title: 'Mock Thrones' }];
   await ctx.run(`window.jc.login({url:'${BASE}', username:'demo', password:'demo'}).then(() => window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }))`);
   await ctx.run(`window.jc.setSettings({ trailer: { autoplay: false, home: false } })`);
+  SEERR.discoverError = 'tv'; // die beliebten Serien und ein Titel der eigenen Anfragen kommen beim ersten Laden nicht
+  SEERR.detailsError = 90002;
   await relogin();
 
   const ROWS = ['Meine Anfragen', 'Merkliste', 'Entdecken', 'Beliebte Filme', 'Beliebte Serien', 'Demnächst: Filme', 'Demnächst: Serien'];
   const rowCards = (name) => ctx.run(`(() => { const s = [...document.querySelectorAll('.rows > section.row')].find((x) => x.querySelector('.row-head h2')?.textContent === ${JSON.stringify(name)}); return s ? [...s.querySelectorAll('.card .l1')].map((c) => c.textContent) : null; })()`);
   const titles = () => ctx.run(`[...document.querySelectorAll('.rows > section.row')].map((s) => s.querySelector('.row-head h2')?.textContent)`);
+  await waitFor(`['Entdecken', 'Meine Anfragen', 'Beliebte Filme'].every((n) => [...document.querySelectorAll('.rows .row-head h2')].some((h) => h.textContent === n))`, 12000);
+  await ctx.wait(500);
+  const [half, poor] = [await rowCards('Entdecken'), await rowCards('Meine Anfragen')];
+  SEERR.discoverError = false;
+  SEERR.detailsError = null;
+  const contentChanged = () => ctx.run(`import('./js/actions.js').then((m) => m.contentChanged())`);
+  await contentChanged();
   await waitFor(`${JSON.stringify(ROWS)}.every((n) => [...document.querySelectorAll('.rows .row-head h2')].some((h) => h.textContent === n))`, 12000);
+  await ctx.wait(500);
+  const [full, rich] = [await rowCards('Entdecken'), await rowCards('Meine Anfragen')];
+  check('Die Serien blieben beim ersten Laden aus: "Entdecken" steht mit den Filmen, beim naechsten Laden sind sie dabei', half?.length > 1 && full.length > half.length && full[0] === half[0] && full[1] !== half[1], JSON.stringify({ half, full: full.slice(0, 4) }));
+  check('Ein Titel in "Meine Anfragen" kam nicht: beim naechsten Laden hat er seinen Namen', poor?.includes('Film') && rich.includes('Anfrage 90002') && !rich.includes('Film'), JSON.stringify({ poor, rich }));
+  // Jetzt bleiben sie wieder aus, nachdem sie schon dastanden (nach einer Anfrage fragt die Startseite alles neu)
+  SEERR.discoverError = 'tv';
+  SEERR.discoverLog = [];
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await (async () => { const end = Date.now() + 6000; while (Date.now() < end && !SEERR.discoverLog.some((d) => d.path === '/discover/tv')) await ctx.wait(60); })();
+  await ctx.wait(900);
+  check('Bleiben sie spaeter aus: "Entdecken" behaelt die Serien von vorhin', JSON.stringify(await rowCards('Entdecken')) === JSON.stringify(full), JSON.stringify((await rowCards('Entdecken'))?.slice(0, 4)));
+  SEERR.discoverError = false;
+  await ctx.run(`document.dispatchEvent(new CustomEvent('seerr-changed'))`);
+  await ctx.wait(900);
+
   const shown = await titles();
   check('Alle neuen Reihen da', ROWS.every((n) => shown.includes(n)), JSON.stringify(shown));
   const at = (n) => shown.indexOf(n);
@@ -233,6 +259,9 @@ module.exports = async (ctx) => {
   await ctx.wait(1200);
   const without = await titles();
   check('Ohne Seerr keine dieser Reihen', !ROWS.some((n) => without.includes(n)), JSON.stringify(without));
+  await ctx.run(`location.hash = '#/discover/movie'`);
+  const off = await waitFor(`!!document.querySelector('.discover .page-status[data-kind="action"]')`);
+  check('...die Seite "Beliebte Filme" fuehrt zur Einrichtung, das Genre ist gesperrt', off && (await ctx.run(`document.querySelector('.discover [data-action="genre"]').disabled`)));
 
   check('Keine Fehler in der Konsole', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`\nErgebnis: ${pass}/${pass + fail} Pruefungen bestanden`);

@@ -85,11 +85,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrPerson
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrRow
 import dev.jellycloud.player.ui.seerr.creditDetail
+import dev.jellycloud.player.ui.seerr.seerrHint
 
 // Seite einer Person (Vorlage: PersonView.swift der Apple-App, person.js der Windows-App): Foto, Name, Lebensdaten, wie viel von ihr in der eigenen
 // Bibliothek liegt, Biografie, und ihre Titel der Mediathek als Reihen (Filme, Serien, Folgen mit Gastrollen). Fehlen Biografie und Daten, bittet die
@@ -97,7 +99,7 @@ import dev.jellycloud.player.ui.seerr.creditDetail
 // Filmografie und fehlende Angaben dazu (`PersonRules.rows`, `fillGaps`).
 
 /** Eine Seite fuer beide Wege: `id` (Kennung der Mediathek) oder `seerrId` (TMDB-Nummer einer Person eines Seerr-Titels). */
-class PersonStore(val id: String?, val seerrId: Int? = null) {
+class PersonStore(val id: String?, val seerrId: Int? = null, private val seerrExpired: (SeerrClient) -> Unit = {}) {
     var profile by mutableStateOf<PersonRules.Profile?>(null)
         private set
     var items by mutableStateOf(emptyList<BaseItem>())
@@ -114,8 +116,8 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
     suspend fun extendFromSeerr(seerr: SeerrClient?, tmdbId: Int?) {
         if (seerr == null || tmdbId == null || tmdbId <= 0) return
         coroutineScope {
-            val credits = async { runCatching { seerr.filmography(tmdbId) }.getOrNull() }
-            val person = if (PersonRules.hasGaps(profile)) runCatching { seerr.person(tmdbId) }.getOrNull() else null
+            val credits = async { quiet(seerr) { filmography(tmdbId) } }
+            val person = if (PersonRules.hasGaps(profile)) quiet(seerr) { person(tmdbId) } else null
             credits.await()?.let { filmography = it }
             if (person != null) profile = PersonRules.fillGaps(profile, seerrProfile(person))
         }
@@ -123,13 +125,17 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
 
     private fun seerrProfile(p: SeerrPerson) = PersonRules.fromSeerr(p.name, p.biography, p.birthday, p.deathday, p.placeOfBirth, SeerrClient.imageUrl("h632", p.profilePath))
 
+    private var asked: SeerrClient? = null
+
     /** Person eines Seerr-Titels: Angaben und Filmografie von Seerr; dazu ihre Titel der Mediathek, wenn die Mediathek dieselbe Person kennt (TMDB-Nummer). */
     suspend fun loadFromSeerr(seerr: SeerrClient?, client: JellyfinClient) {
         val tmdb = seerrId ?: return
-        if (seerr == null) { error = UiLanguage.text("Seerr ist nicht verbunden.", "Seerr isn’t connected."); loaded = true; return }
+        if (seerr == null) return // das sagt die Seite (`seerrHint`)
+        // Neu angemeldet: der Grund der vorigen Anmeldung gilt nicht mehr
+        if (asked !== seerr) { asked = seerr; if (profile == null) { error = null; loaded = false } }
         coroutineScope {
-            val credits = async { runCatching { seerr.filmography(tmdb) }.getOrNull() }
-            val person = try { seerr.person(tmdb) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = ConnectionTrouble.pageError(e, "Person"); null }
+            val credits = async { quiet(seerr) { filmography(tmdb) } }
+            val person = quiet(seerr, { error = ConnectionTrouble.pageError(it, "Person") }) { person(tmdb) }
             if (person != null) { profile = seerrProfile(person); error = null }
             credits.await()?.let { filmography = it }
             loaded = true
@@ -165,6 +171,20 @@ class PersonStore(val id: String?, val seerrId: Int? = null) {
         }
     }
 
+    /** Das Laden brach mit 401 ab, und die Anmeldung gilt doch (`AppModel.refused`). */
+    fun fail(e: JellyfinError) {
+        error = ConnectionTrouble.pageError(e, "Person")
+        loaded = true
+    }
+
+    /** Eine Frage an Seerr; ohne Antwort null. Nimmt es die Anmeldung nicht mehr an, erfaehrt es die App (bis 1.2.128 blieb es still). */
+    private suspend fun <T> quiet(seerr: SeerrClient, failed: (Exception) -> Unit = {}, ask: suspend SeerrClient.() -> T): T? =
+        try { seerr.ask() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            if ((e as? SeerrError)?.status == 401) seerrExpired(seerr)
+            failed(e)
+            null
+        }
+
     private fun profile(client: JellyfinClient, p: BaseItem, width: Int) =
         PersonRules.fromLibrary(p, p.imageTags?.primary?.let { client.artwork.url(p.id, tag = it, maxWidth = width) })
 
@@ -193,22 +213,24 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     val seerrClient by model.seerr.client.collectAsState()
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val c = client ?: return
-    val store = retained("person") { PersonStore(libraryId, seerrId) }
+    val store = retained("person") { PersonStore(libraryId, seerrId, model.seerr::sessionExpired) }
     val list = retained("personList") { LazyListState() }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     val photoWidth = if (layout.isTablet) 190.dp else 124.dp
-    suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { if (e.isUnauthorized) model.sessionExpired(c) } }
+    suspend fun guarded(work: suspend () -> Unit) { try { work() } catch (e: JellyfinError) { model.refused(c, e)?.let(store::fail) } }
     // Nicht bei jeder Rueckkehr von einer Detailseite; nach einer Wiedergabe und einer Anfrage still neu (Stand der Karten)
     val reload = loadInStack("person", listOf(c.userId, refresh, ended, seerrClient?.baseUrl, seerrTick)) { guarded { store.load(c, (photoWidth.value * 3).toInt(), seerrClient) } }
+    // Steht noch nichts da, koennte die erste Antwort noch den Stand von davor nennen
     dev.jellycloud.player.ui.shell.CollectInStack("itemChanged", c, model.itemChanged) { id ->
-        if (store.items.any { it.id == id }) reload()
+        if (!store.loaded || store.items.any { it.id == id || it.seriesId == id }) reload()
     }
 
     val name = store.profile?.name?.takeIf { it.isNotEmpty() } ?: pageName.orEmpty()
     val rows = remember(store.items, store.filmography) { PersonRules.rows(store.items, store.filmography) }
     // Kopf, Biografie und Reihen treten nur auf, bis die Seite rollt (Apple `RiseGate`): zurueckgerollt stehen sie sofort da
     val gate = dev.jellycloud.player.design.rememberRiseGate(list)
+    val hint = seerrHint().takeIf { seerrId != null && store.profile == null }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 0.dp)) {
             // Platz fuer den Zurueck-Knopf; auf dem Fernseher (ohne ihn) nur der Sicherheitsrand
@@ -228,6 +250,7 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
                 }
             }
             when {
+                hint != null -> item("seerr") { PageStatus(hint, Modifier.fillMaxWidth().height(320.dp)) }
                 store.error != null && rows.isEmpty() -> item("error") {
                     PageStatus(PageState.Failed(stringResource(R.string.person_failed), store.error.orEmpty()) {
                         reload()
@@ -260,12 +283,13 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     }
 }
 
+/** Name oben neben dem Foto: er steht sofort da, Lebensdaten und Zahl der Titel kommen nach (bis 1.2.128, unten buendig, schob jede Zeile ihn hoch). */
 @Composable
 private fun Header(name: String, store: PersonStore, photoWidth: androidx.compose.ui.unit.Dp, modifier: Modifier) {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     val shape = RoundedCornerShape(18.dp)
-    Row(modifier.fillMaxWidth().padding(horizontal = layout.pad), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+    Row(modifier.fillMaxWidth().padding(horizontal = layout.pad), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
         // Der Name steht daneben: Bildschirmleser ueberspringen Foto und Initialen
         Box(
             Modifier.clearAndSetSemantics { }.size(photoWidth, photoWidth * 1.5f).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.4f), spotColor = Color.Black.copy(alpha = 0.4f))
@@ -277,7 +301,7 @@ private fun Header(name: String, store: PersonStore, photoWidth: androidx.compos
                 fontSize = (photoWidth.value * 0.3f).sp, fontWeight = FontWeight.SemiBold)
             store.profile?.image?.let { RemoteImage(it, Modifier.fillMaxSize(), bare = true) }
         }
-        Column(Modifier.weight(1f).padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(name, style = JcType.largeTitle.copy(fontSize = if (layout.isTablet) 40.sp else 30.sp, lineHeight = if (layout.isTablet) 44.sp else 34.sp),
                 color = theme.text, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             // In der Sprache der Oberflaeche (Deutsch), nicht der des Geraets: sonst stuenden englische Zeilen zwischen deutschen

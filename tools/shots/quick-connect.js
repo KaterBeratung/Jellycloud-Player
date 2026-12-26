@@ -278,7 +278,8 @@ module.exports = async (ctx) => {
   await waitFor(`!!document.querySelector('.settings-panel .info-row')`, 4000);
   check('Zurueck in der Uebersicht: das Profil heisst "Wohnzimmer", Adresse wieder 127.0.0.1', await ctx.run(`/Wohnzimmer/.test(document.querySelector('.settings-panel a.link-row')?.textContent ?? '') && [...document.querySelectorAll('.settings-panel .info-row')].some((r) => r.textContent.includes('127.0.0.1:${PORT}'))`));
 
-  // Ein zweites Profil (dieselbe Anmeldung unter der Adresse localhost) und es wieder entfernen
+  // Ein zweites Profil (unter der Adresse localhost, dort antwortet jetzt ein anderer Server) und es wieder entfernen
+  await post(`/__debug/server?host=localhost:${PORT}&id=${'b'.repeat(32)}`);
   await ctx.run(`window.jc.login({ url: 'http://localhost:${PORT}', username: 'demo', password: 'demo' })`);
   await ctx.run(`window.jc.switchServer(${JSON.stringify(ctx.config.data.servers[0].id)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`document.querySelectorAll('.settings-panel a.link-row').length === 2`, 8000);
@@ -291,6 +292,30 @@ module.exports = async (ctx) => {
   check('Entfernen fragt nach und nennt das Profil', await waitFor(`/„demo“ wird von diesem Gerät entfernt/.test(document.querySelector('.mdl')?.textContent ?? '')`, 3000));
   await clickText('.mdl .btn', '/^Entfernen$/');
   check('Entfernt: abgemeldet am Server, nur das aktive Profil bleibt, Uebersicht', await waitFor(`!/profile=/.test(location.hash) && document.querySelectorAll('.settings-panel a.link-row').length === 1`, 5000) && ctx.config.data.servers.length === 1 && state.log.some((l) => l.at === '/Sessions/Logout'), JSON.stringify(state.log.slice(-6)));
+
+  // ---------- "Abbrechen", waehrend der Server die Anmeldung noch bearbeitet: sie gilt nicht mehr ----------
+  const profiles = () => JSON.stringify([ctx.config.data.activeServerId, ctx.config.data.servers.map((s) => s.id)]);
+  const stored = profiles();
+  await post('/__debug/delay?auth=3');
+  state.log.length = 0;
+  await ctx.run(`document.dispatchEvent(new CustomEvent('add-server'))`);
+  await waitFor(`!!document.querySelector('.login .connect-cancel')`);
+  await type('.login-fields input[type=text]', `http://localhost:${PORT}`);
+  await type('.login-fields input[autocomplete=username]', 'demo');
+  await type('.login-fields input[type=password]', 'demo');
+  await click('.login-form .btn.primary');
+  const signingIn = await waitFor(`document.querySelector('.login-form .btn.primary').classList.contains('loading')`, 2000);
+  await ctx.wait(1000); // die Anmeldung liegt beim Server
+  await click('.login .connect-cancel');
+  const returned = await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 2500);
+  await ctx.wait(3500); // so spaet gelingt sie dort noch
+  const signedOut = state.log.filter((l) => l.at === '/Sessions/Logout').length;
+  const shown = await ctx.run(`window.jc.getState().then((s) => s.activeServerId)`);
+  check('"Abbrechen" waehrend der Anmeldung: zurueck beim bisherigen Profil, das neue kommt auch spaeter nicht dazu, seine Sitzung ist am Server abgemeldet', signingIn && returned && signedOut === 1 && profiles() === stored && shown === ctx.config.data.servers[0].id && !(await ctx.run(`!!document.querySelector('.login')`)), JSON.stringify({ signingIn, returned, signedOut, before: stored, now: profiles() }));
+  await post('/__debug/delay?auth=0');
+  await post('/__debug/server?clear=1');
+  await ctx.run(`location.hash = '#/settings/account'`);
+  await waitFor(`!!document.querySelector('.settings-panel .info-row')`, 6000);
 
   // ---------- Rueckkehr in die App und Start ohne Server ----------
   const meBefore = state.log.filter((l) => l.at === '/Users/Me').length;
@@ -320,7 +345,7 @@ module.exports = async (ctx) => {
   await ctx.run(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
   await ctx.wait(200);
   await ctx.run(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
-  check('Abgelaufene Anmeldung bei der Rueckkehr: die Anmeldung erscheint', await waitFor(`!!document.querySelector('.login .login-form')`, 8000));
+  check('Abgelaufene Anmeldung bei der Rueckkehr: die Anmeldung erscheint als "Erneut anmelden"', (await waitFor(`!!document.querySelector('.login .login-form')`, 8000)) && (await ctx.run(`document.querySelector('.login .connect-sub').textContent === 'Erneut anmelden'`)));
 
   // ---------- Alle Plaetze belegt, und den Server der vier gibt es nicht mehr ----------
   for (const s of [...ctx.config.data.servers]) ctx.config.removeServer(s.id);

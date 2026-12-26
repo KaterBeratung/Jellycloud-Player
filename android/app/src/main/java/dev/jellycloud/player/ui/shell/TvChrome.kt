@@ -28,6 +28,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -61,9 +65,11 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.design.Backdrop
 import dev.jellycloud.player.design.CardFocusList
 import dev.jellycloud.player.design.TvPageHeaderHeight
@@ -89,8 +95,8 @@ import kotlinx.coroutines.launch
 // sie, dann erscheint sie. Zurueck bleibt die Taste der Fernbedienung und schliesst die Unterseite.
 // Bis 1.2.67 war die Leiste wie Google TV gebaut (Plan 8 T1): ohne Glas, links die Suche als Symbol, das Profil rechts aussen, gewaehlt mit einer
 // Linie in der Akzentfarbe, darunter ein Schleier, auf Unterseiten gar keine Leiste.
-// Links neben der Kapsel steht, was `leading` bringt ("Hier fortsetzen", Apple Build 98/100.5); reicht der Platz neben der mittigen Kapsel nicht,
-// rueckt sie so weit nach rechts wie noetig und liegt nie darueber.
+// Links neben der Kapsel steht, was `leading` bringt ("Hier fortsetzen", Apple Build 98/100.5), rechts ein gefundenes Update (`UpdateCapsule`, Wunsch des
+// Nutzers vom 25.12.2026); reicht der Platz neben der mittigen Kapsel nicht, rueckt sie so weit zur Seite wie noetig, und nie liegt etwas darueber.
 
 /** Abstand der Leiste zum oberen Rand (Sicherheitsrand des Fernsehers, Overscan) und Hoehe der Kapsel. */
 const val TV_BAR_TOP = 24
@@ -102,8 +108,8 @@ private const val TV_BAR_VERTICAL = 4.5f
 const val TV_BAR_HEIGHT = TV_TAB_HEIGHT + 2 * TV_BAR_VERTICAL
 /** Abstand zwischen den Knoepfen der Kapsel (der Knopf mit dem Fokus waechst und stiesse sonst an die Nachbarn). */
 private const val TV_BAR_GAP = 8
-/** Mindestabstand zwischen "Hier fortsetzen" und der Kapsel. */
-private const val TV_OFFER_GAP = 16
+/** Mindestabstand der Kapsel zu "Hier fortsetzen" links und zum Update rechts. */
+private const val TV_SIDE_GAP = 16
 /** So weit rollt die Kopfzeile einer Hauptseite, bis ihre Schrift die Leiste erreicht: bis dahin ist sie ausgeblendet (`TvGridPage`). */
 private val HEADER_FADE = 30.dp
 /** Wie lange der Fokus auf einem Reiter liegen muss, bis er gewechselt wird. */
@@ -130,10 +136,11 @@ internal object TvBarRule {
     fun leads(key: Key): Boolean = key == Key.DirectionLeft || key == Key.DirectionRight || key == Key.DirectionCenter || key == Key.Enter
 
     /**
-     * Linke Kante der Kapsel in einer Reihe der Breite `width`: mittig; braucht, was links neben ihr steht (`reserved`, samt Abstand), mehr Platz,
-     * so weit nach rechts wie noetig, hoechstens bis an den rechten Rand (Apple `TVTopBar.barShift`).
+     * Linke Kante der Kapsel in einer Reihe der Breite `width`: mittig; braucht, was neben ihr steht (`left`, `right`, je samt Abstand), mehr Platz, so
+     * weit zur Seite wie noetig, nie ueber den Rand hinaus (Apple `TVTopBar.barShift`). Passt nicht beides, geht das Linke vor.
      */
-    fun capsuleX(width: Int, capsule: Int, reserved: Int): Int = maxOf((width - capsule) / 2, reserved).coerceAtMost(width - capsule).coerceAtLeast(0)
+    fun capsuleX(width: Int, capsule: Int, left: Int, right: Int): Int =
+        maxOf(minOf((width - capsule) / 2, width - capsule - right), left).coerceAtMost(width - capsule).coerceAtLeast(0)
 }
 
 /**
@@ -253,6 +260,10 @@ fun TvTopBar(
     val shown = shownTab(focusedTab, nav.tab)
     val concealed = TvBarRule.concealed(atRoot = nav.top.page is Page.Root, barHasFocus = barHasFocus)
     val visibility by animateFloatAsState(if (concealed) 0f else 1f, Motion.fade(), label = "tvBarVisibility")
+    // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
+    val glass = if (visibility > 0f) Modifier.tvBarGlass(backdrop) else Modifier
+    val update = LocalAppModel.current.updater.state.collectAsState()
+    val found by remember(update) { derivedStateOf { update.value.release != null } }
     TvBarRow(
         modifier.fillMaxWidth()
             .padding(start = layout.pad, end = layout.pad, top = TV_BAR_TOP.dp)
@@ -276,11 +287,11 @@ fun TvTopBar(
             .focusRestorer(first)
             .focusGroup(),
         leading = leading,
+        trailing = { UpdateCapsule(glass = glass) },
+        trailingLeast = if (found) TV_BAR_HEIGHT.dp else 0.dp,
     ) {
         Row(
-            // Ganz verborgen ohne Glas: kein Weichzeichnen fuer eine Flaeche, die niemand sieht
-            (if (visibility > 0f) Modifier.tvBarGlass(backdrop) else Modifier)
-                .height(TV_BAR_HEIGHT.dp)
+            glass.height(TV_BAR_HEIGHT.dp)
                 .testTag("tvBarCapsule")
                 .padding(horizontal = TV_BAR_SIDE.dp, vertical = TV_BAR_VERTICAL.dp),
             horizontalArrangement = Arrangement.spacedBy(TV_BAR_GAP.dp),
@@ -297,20 +308,30 @@ fun TvTopBar(
     }
 }
 
-/** Reihe der Leiste: `leading` am linken Rand, die Kapsel mittig oder, wenn `leading` den Platz braucht, rechts daneben (`TvBarRule.capsuleX`). */
+/**
+ * Reihe der Leiste: `leading` am linken Rand, `trailing` am rechten, die Kapsel mittig oder, wenn eines davon den Platz braucht, daneben
+ * (`TvBarRule.capsuleX`). Was die Kapsel uebrig laesst, bekommt zuerst `leading`, bis auf die `trailingLeast`, mit denen `trailing` auskommt.
+ */
 @Composable
-private fun TvBarRow(modifier: Modifier, leading: @Composable () -> Unit, capsule: @Composable () -> Unit) {
-    Layout(contents = listOf(leading, capsule), modifier = modifier) { (lead, bar), constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val offer = lead.map { it.measure(loose) }
-        val glass = bar.map { it.measure(loose) }
-        val offerWidth = offer.maxOfOrNull { it.width } ?: 0
-        val height = maxOf(offer.maxOfOrNull { it.height } ?: 0, glass.maxOfOrNull { it.height } ?: 0)
+private fun TvBarRow(
+    modifier: Modifier, leading: @Composable () -> Unit, trailing: @Composable () -> Unit, trailingLeast: Dp, capsule: @Composable () -> Unit,
+) {
+    Layout(contents = listOf(leading, capsule, trailing), modifier = modifier) { (lead, bar, trail), constraints ->
         val width = constraints.maxWidth
-        val x = TvBarRule.capsuleX(width, glass.maxOfOrNull { it.width } ?: 0, if (offerWidth > 0) offerWidth + TV_OFFER_GAP.dp.roundToPx() else 0)
+        val gap = TV_SIDE_GAP.dp.roundToPx()
+        fun List<Measurable>.within(room: Int) = map { it.measure(Constraints(maxWidth = room.coerceAtLeast(0), maxHeight = constraints.maxHeight)) }
+        fun List<Placeable>.width() = maxOfOrNull { it.width } ?: 0
+        fun List<Placeable>.beside() = width().let { if (it > 0) it + gap else 0 }
+        val glass = bar.within(width)
+        val free = width - glass.width()
+        val offer = lead.within(free - gap - if (trailingLeast > 0.dp) trailingLeast.roundToPx() + gap else 0)
+        val note = trail.within(free - gap - offer.beside())
+        val height = (offer + glass + note).maxOfOrNull { it.height } ?: 0
+        val x = TvBarRule.capsuleX(width, glass.width(), offer.beside(), note.beside())
         layout(width, height) {
             offer.forEach { it.place(0, (height - it.height) / 2) }
             glass.forEach { it.place(x, (height - it.height) / 2) }
+            note.forEach { it.place(width - it.width, (height - it.height) / 2) }
         }
     }
 }

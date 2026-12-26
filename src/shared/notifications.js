@@ -23,13 +23,13 @@
   const CLOCK_MARGIN_MS = 2 * 60 * 1000;
   /**
    * Abgleich, solange die App offen ist (Apple 116.10, `OpenAppRefresh`): die Mitteilungen jede Minute (Apple 119.9; die Oberflaeche
-   * stellt den Takt; bis 1.2.96 alle fuenf Minuten, bis 1.2.69 alle 15), die Inhalte der offenen Seiten weiter jede Viertelstunde (jeden 15. Takt), nie
-   * unter einem laufenden Player und nie im Hintergrund. Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart.
+   * stellt den Takt; bis 1.2.96 alle fuenf Minuten, bis 1.2.69 alle 15), die Inhalte der offenen Seiten weiter jede Viertelstunde (jeden 15. Takt; nie
+   * unter einem laufenden Player und nie im Hintergrund: live-refresh.js). Bis 1.2.69 kam Neues der Mediathek bei offener App erst nach einem Neustart.
    */
   const INTERVAL_MS = 60 * 1000;
   const CONTENT_EVERY = 15;
   /** Laden die offenen Seiten in diesem Takt (pass: 1, 2, 3 …) still nach? */
-  const reloadsContent = (pass, { playerOpen = false, active = true } = {}) => Number.isInteger(pass) && pass > 0 && pass % CONTENT_EVERY === 0 && !playerOpen && !!active;
+  const reloadsContent = (pass) => Number.isInteger(pass) && pass > 0 && pass % CONTENT_EVERY === 0;
   /** Der Abgleich liest die neuesten Anfragen jeder Liste. */
   const TAKE = 50;
 
@@ -660,21 +660,31 @@
       if (changed) publish();
     }
 
+    /** Legt gespeichertes unter einen anderen Namen; was dort lag, weicht. */
+    const rename = (from, to) => {
+      const text = safe(() => io.read(from), null);
+      if (text === null) return;
+      safe(() => io.write(to, text));
+      safe(() => io.remove(from));
+    };
+
     /** Das Profil hat eine neue Kennung bekommen (Adresse des Servers geaendert): sein Bestand zieht mit, fuer jeden Seerr-Server. */
     function move(oldProfile, newProfile) {
       const from = prefixOf(oldProfile);
       const to = prefixOf(newProfile);
       if (from === to) return;
-      for (const n of safe(() => io.names(), [])) {
-        if (!n.startsWith(from)) continue;
-        const text = safe(() => io.read(n), null);
-        const target = to + n.slice(from.length);
-        safe(() => io.remove(target));
-        if (text !== null) safe(() => io.write(target, text));
-        safe(() => io.remove(n));
-      }
+      for (const n of safe(() => io.names(), [])) if (n.startsWith(from)) rename(n, to + n.slice(from.length));
       if (key && key.profile === String(oldProfile)) key = { profile: String(newProfile), seerr: key.seerr, name: nameOf(newProfile, key.seerr) };
       if (newsProfile === String(oldProfile)) newsProfile = String(newProfile); // die Neuerungen zogen mit ("<Profil>-news")
+    }
+
+    /** Das Seerr eines Profils hat eine neue erste Adresse bekommen (die alte leitet dorthin um): der Bestand zieht mit. */
+    function moveSeerr(profile, oldSeerr, newSeerr) {
+      const from = nameOf(profile, oldSeerr);
+      const to = nameOf(profile, newSeerr);
+      if (from === to) return;
+      rename(from, to);
+      if (key && key.name === from) key = { profile: key.profile, seerr: String(newSeerr), name: to };
     }
 
     /** Die Anfrage aendert der Nutzer gleich selbst in der App (genehmigen, ablehnen, erneut versuchen, zurueckziehen): ihr neuer Stand wird nicht gemeldet. */
@@ -774,6 +784,7 @@
       activate,
       forget,
       move,
+      moveSeerr,
       willChange,
       sync,
       summary,

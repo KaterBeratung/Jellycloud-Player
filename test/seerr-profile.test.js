@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createBackend, acceptsSeerrUser } = require('../src/shared/backend');
 const { ConfigCore } = require('../src/shared/config-core');
+const { memoryIo, profileKey } = require('../src/shared/notifications');
 const { SeerrClient, normalizeUser, seerrLanguage, CONTENT_PATHS } = require('../src/shared/seerr');
 
 function memoryConfig(initial = null, codec = null) {
@@ -62,11 +63,12 @@ function fakeNet() {
   return net;
 }
 
-function make({ codec, language, checkTimeoutMs } = {}) {
+function make({ codec, language, checkTimeoutMs, systemNotify } = {}) {
   const mem = memoryConfig(null, codec);
   const net = fakeNet();
-  const backend = createBackend({ config: mem.config, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
-  return { backend, net, config: mem.config, mem };
+  const io = memoryIo();
+  const backend = createBackend({ config: mem.config, notifyIo: io, systemNotify, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
+  return { backend, net, config: mem.config, mem, io };
 }
 const login = (b, user) => b.login({ url: 'http://jf.test', username: user, password: 'pw' });
 const connect = (b, user, password = 'pw') => b.seerrConnect({ url: 'http://seerr.test', username: user, password });
@@ -183,6 +185,25 @@ test('Erneut anmelden ersetzt die Sitzung des Profils und meldet die alte bei Se
   await new Promise((r) => setImmediate(r));
   assert.equal(config.getSeerr().secret, 'SID-gast');
   assert.deepEqual(seerrCalls(net, '/api/v1/auth/logout').map((l) => l.cookie), ['connect.sid=SID-anna']);
+});
+
+test('Ein anderes Konto im selben Profil an derselben Adresse: die Mitteilungen des frueheren gehen, auch im System; dasselbe Konto behaelt sie', async () => {
+  const withdrawn = [];
+  const { backend, config, io } = make({ systemNotify: { withdrawProfile: (key) => withdrawn.push(key) } });
+  await login(backend, 'anna');
+  const id = config.data.activeServerId;
+  await connect(backend, 'anna');
+  const name = [id, 'http://seerr.test'].map((x) => config.env.hashId(x)).join('-');
+  io.write(name, '{"stand":"anna"}');
+  await connect(backend, 'anna');
+  assert.deepEqual([io.read(name), withdrawn], ['{"stand":"anna"}', []]);
+  await connect(backend, 'gast');
+  assert.deepEqual([io.read(name), withdrawn], [null, [profileKey(id, config.env.hashId)]]);
+  // Ein Eintrag aus der Zeit, als das Konto noch nicht dabeistand, gehoert dem des Profils
+  config.data.servers[0].seerr.jellyfinUserId = '';
+  io.write(name, '{"stand":"anna"}');
+  await connect(backend, 'anna');
+  assert.equal(io.read(name), '{"stand":"anna"}');
 });
 
 // ---------- Fremde Sitzung (S2) ----------

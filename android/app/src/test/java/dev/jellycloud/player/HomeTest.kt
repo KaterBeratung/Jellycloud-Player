@@ -29,10 +29,17 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -49,6 +56,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Startseite (K5) gegen den Testserver: Reihen in der Standardfolge, Banner, Anordnung je Profil ohne Neuladen, ein geaenderter Eintrag wird
@@ -344,5 +353,107 @@ class HomeTest {
         c.setFavorite(movie.id, false)
         store.refreshItem(c, movie.id)
         assertTrue(store.rows.firstOrNull { it.id == HomeRows.FAVORITES }?.items.orEmpty().none { it.id == movie.id })
+    }
+
+    /**
+     * Eine Serie ist als gesehen markiert: sie verlaesst "Als Nächstes" und "Weiterschauen" sofort, und "Abspielen" im Banner startet nicht mehr ihre alte Folge.
+     * Bis 1.2.128 blieb beides bis zum naechsten Nachladen stehen. Kommen die beiden Reihen nicht, bleiben die bisherigen.
+     */
+    @Test fun gesehenAnDerSerieAendertDieReihen() = runBlocking {
+        debug("reset?all=1")
+        try {
+            val c = client()
+            val store = HomeStore()
+            store.load(c, { AppPrefs() }, "p")
+            val series = store.rows.first { it.id == HomeRows.NEXT_UP }.items.first { it.seriesName == "Starfall Station" }.seriesId!!
+            fun of(row: String) = store.rows.firstOrNull { it.id == row }?.items.orEmpty().count { it.seriesId == series }
+            assertEquals(listOf(1, 1), listOf(of(HomeRows.NEXT_UP), of(HomeRows.CONTINUE)))
+            assertTrue(series in store.seriesTargets)
+            val rest = store.rows.first { it.id == HomeRows.NEXT_UP }.items.map { it.id }.drop(1)
+
+            c.setPlayed(series, true)
+            debug("fault?lists=503")
+            store.refreshItem(c, series)
+            assertEquals("ohne Antwort bleiben sie", listOf(1, 1), listOf(of(HomeRows.NEXT_UP), of(HomeRows.CONTINUE)))
+            debug("fault?clear=1")
+            store.refreshItem(c, series)
+            assertEquals(listOf(0, 0), listOf(of(HomeRows.NEXT_UP), of(HomeRows.CONTINUE)))
+            assertEquals("die uebrigen bleiben", rest, store.rows.first { it.id == HomeRows.NEXT_UP }.items.map { it.id }.take(rest.size))
+            assertTrue("kein altes Ziel", series !in store.seriesTargets)
+
+            // Wieder ungesehen: sie kommt zurueck, mit der ersten Folge
+            c.setPlayed(series, false)
+            store.refreshItem(c, series)
+            assertEquals(listOf(1, 1), store.seriesTargets[series].let { listOf(it?.parentIndexNumber, it?.indexNumber) })
+        } finally {
+            debug("fault?clear=1")
+            debug("reset?all=1")
+        }
+    }
+
+    /**
+     * Was sich aendert, waehrend die Startseite neu laedt, gilt auch danach: ein Film als gesehen markiert, ein anderer angehalten. "Weiterschauen" hatte der
+     * Server schon vorher genannt; bis 1.2.128 stand am Ende wieder dieser Stand da, und der Kurzbefehl am App-Symbol zeigte auf den gesehenen Film.
+     */
+    @Test fun aenderungWaehrendDesLadensBleibt() = runBlocking {
+        debug("reset?all=1")
+        val resumeRead = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        // Reicht an den Testserver weiter; was er zu den Neuzugaengen sagt, kommt erst, wenn der Test es freigibt
+        val slow = MockWebServer()
+        slow.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val ask = Request.Builder().url(mock.trimEnd('/') + request.path).header("Authorization", request.getHeader("Authorization").orEmpty()).build()
+                val answer = http.newCall(ask).execute().use { MockResponse().setHeader("Content-Type", "application/json").setBody(it.body!!.string()) }
+                if ("/Items/Latest" in request.path!!) go.await(20, TimeUnit.SECONDS)
+                if ("/UserItems/Resume" in request.path!!) resumeRead.countDown()
+                return answer
+            }
+        }
+        try {
+            val c = client()
+            val store = HomeStore()
+            var quickAction: String? = null
+            store.onResume = { item, _ -> quickAction = item?.id }
+            fun continued() = store.rows.first { it.id == HomeRows.CONTINUE }.items.map { it.id }
+            store.load(c, { AppPrefs() }, "p")
+            val before = continued()
+            assertEquals(before.first(), quickAction)
+            val stopped = store.rows.first { it.id.startsWith("latest:") }.items.first { it.isMovie && it.id !in before }
+
+            val loading = launch { store.load(JellyfinClient("http://127.0.0.1:${slow.port}", c.token, c.userId, c.deviceId), { AppPrefs() }, "p") }
+            assertTrue(withContext(Dispatchers.IO) { resumeRead.await(20, TimeUnit.SECONDS) })
+            c.setPlayed(before.first(), true)
+            store.refreshItem(c, before.first())
+            store.applyLocalStop(stopped, 120.0)
+            val after = listOf(stopped.id) + before.drop(1)
+            assertEquals("sofort", after to true, continued() to store.isLoading)
+            go.countDown()
+            loading.join()
+            assertEquals("auch danach", after, continued())
+            assertEquals("Kurzbefehl", stopped.id, quickAction)
+        } finally {
+            go.countDown()
+            slow.shutdown()
+            debug("reset?all=1")
+        }
+    }
+
+    /** Neu geladen, und nur die Serien hinter neuen Staffeln und Folgen kommen nicht: sie bleiben im Banner (bis 1.2.128 baute es sich ohne sie neu auf). */
+    @Test fun bannerBehaeltSeineSerien() = runBlocking {
+        debug("latest?parts=1")
+        try {
+            val c = client()
+            val store = HomeStore()
+            store.load(c, { AppPrefs() }, "p")
+            val slides = store.slides.map { it.id }
+            assertTrue(store.slides.count { it.item.isSeries } >= 2)
+            debug("fault?items=503")
+            store.load(c, { AppPrefs() }, "p")
+            assertEquals(slides, store.slides.map { it.id })
+        } finally {
+            debug("fault?clear=1")
+            debug("latest?parts=0")
+        }
     }
 }

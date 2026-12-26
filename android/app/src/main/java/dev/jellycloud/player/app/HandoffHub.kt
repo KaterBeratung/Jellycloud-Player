@@ -10,8 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Stand der letzten Abfrage der Sitzungen und die Fernbedienung (Vorlage: AppModel+Handoff.swift der Apple-App, sessions-feed.js der Windows-App,
- * Regeln 13 bis 18): eine Abfrage fuer "Auf diesem Geraet fortsetzen" und "Laeuft gerade". Die Startseite fragt ab, solange sie vorne ist; ruht die
- * Abfrage, ist alles leer (nichts Veraltetes bleibt stehen). Gesteuert und angehalten werden nur Sitzungen des eigenen Kontos aus der letzten Abfrage.
+ * Regeln 13 bis 18): eine Abfrage fuer "Auf diesem Geraet fortsetzen" und "Laeuft gerade". Die Hauptansicht fragt ab, solange beides zu sehen sein kann
+ * (`HandoffPolling`); ruht die Abfrage, ist alles leer (nichts Veraltetes bleibt stehen). Gesteuert und angehalten werden nur Sitzungen des eigenen Kontos
+ * aus der letzten Abfrage.
  * Nur vom Hauptthread benutzen.
  */
 class HandoffHub(private val client: () -> JellyfinClient?) {
@@ -29,12 +30,13 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
     /** Eine Uebernahme laeuft (die Kapsel zeigt den Kreisel, nimmt nichts an). */
     private val _takingOver = MutableStateFlow(false)
     val takingOver: StateFlow<Boolean> = _takingOver.asStateFlow()
-    /** Die Kapsel "Auf diesem Gerät fortsetzen" steht gerade im Bild (`HandoffCapsule`): der Hinweis "Verbunden über …" entfaellt bzw. weicht. */
-    val capsuleShown = MutableStateFlow(false)
 
     /** Zaehlt Wechsel (Profil, Ende der Abfrage): eine aeltere Antwort zaehlt nicht mehr. */
     private var generation = 0
     private var takeSeq = 0
+
+    /** Gilt die Anmeldung noch, mit der ein Befehl begann? Nur ihre Adresse darf inzwischen eine andere sein (`AppModel.checkAddress`). */
+    private fun same(c: JellyfinClient) = client()?.token == c.token
 
     private fun publish(next: Feed) {
         _feed.value = next
@@ -43,7 +45,7 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
         if (_expected.value.keys.any { it !in ids }) _expected.value = _expected.value.filterKeys { it in ids }
     }
 
-    /** Eine Abfrage (alle 5 s, solange die Startseite vorne ist). Scheitert sie, bleibt nur, was selbst noch frisch ist. */
+    /** Eine Abfrage (alle 5 s, `HandoffPolling`). Scheitert sie, bleibt nur, was selbst noch frisch ist. */
     suspend fun poll() {
         val c = client() ?: return clear()
         val mine = generation
@@ -64,7 +66,7 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
         }
     }
 
-    /** Die Abfrage ruht (Startseite hinten, App im Hintergrund, Wiedergabe hier, anderes Profil). Eine laufende Uebernahme behaelt ihr Angebot. */
+    /** Die Abfrage ruht (Suche oder Unterseite vorn, App im Hintergrund, Wiedergabe hier, anderes Profil). Eine laufende Uebernahme behaelt ihr Angebot. */
     fun clear() {
         generation++
         val f = _feed.value
@@ -95,12 +97,12 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
         _sending.value = _sending.value + s.id
         try {
             c.sendPlaystate(s.id, Handoff.toggleCommand(paused))
-            if (client() === c) _expected.value = _expected.value + (s.id to Handoff.Expected(s.id, !paused, System.currentTimeMillis()))
+            if (same(c)) _expected.value = _expected.value + (s.id to Handoff.Expected(s.id, !paused, System.currentTimeMillis()))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Nach einem Profilwechsel waehrend des Sendens wird nichts mehr angezeigt
-            if (client() === c) onError(s.deviceName ?: UiLanguage.text("Das andere Gerät", "The other device"))
+            if (same(c)) onError(s.deviceName ?: UiLanguage.text("Das andere Gerät", "The other device"))
         } finally {
             _sending.value = _sending.value - s.id
         }
@@ -116,7 +118,7 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
         if (_takingOver.value) return Handoff.Result.Abort
         val mine = ++takeSeq
         _takingOver.value = true
-        val wanted = { mine == takeSeq && client() === c && stillWanted() }
+        val wanted = { mine == takeSeq && same(c) && stillWanted() }
         val result = try {
             Handoff.takeOver(
                 s, own,

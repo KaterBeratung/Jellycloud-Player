@@ -25,6 +25,7 @@ module.exports = async (ctx) => {
   // Ein angefangener Film unter den Top 10: sein Plakat zeigt den Ring (Apple 119.22)
   const meridian = [...items.values()].find((i) => i.Type === 'Movie' && i.Name === 'Iron Meridian');
   state.progress.set(meridian.Id, Math.floor(meridian.RunTimeTicks * 0.6));
+  state.played.add([...items.values()].find((i) => i.Type === 'Movie' && i.Name === 'Hollow Crown').Id);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(PORT, '127.0.0.1', resolve);
@@ -117,6 +118,8 @@ module.exports = async (ctx) => {
   const iron = corners['Iron Meridian'];
   check('Top 10: angefangener Film mit Ring, der Fortschritt am Ende der Beschriftung; andere Filme ohne Ecke', iron?.corner === 'corner ring' && iron.label.endsWith(`, ${Math.max(1, Math.floor((state.progress.get(meridian.Id) / meridian.RunTimeTicks) * 100))} Prozent gesehen`) && corners['Velocity']?.corner === '', JSON.stringify({ iron, velocity: corners['Velocity'] }));
   check('Top 10: Serie mit ungesehenen Folgen zeigt ihre Zahl, nie einen Ring (wie Apple; bis 1.2.89 ohne Zeichen)', corners['Starfall Station']?.corner === 'corner count' && Number(corners['Starfall Station'].text) > 0 && !/Prozent/.test(corners['Starfall Station'].label), JSON.stringify(corners['Starfall Station']));
+  const crown = corners['Hollow Crown'];
+  check('Top 10 in Worten: Haken "Gesehen", Zahl "n ungesehen", ohne Ecke nichts (bis 1.2.128 nannte die Beschriftung nur den Ring)', crown?.corner === 'corner played' && crown.label.endsWith(', Gesehen') && corners['Starfall Station']?.label.endsWith(`, ${corners['Starfall Station'].text} ungesehen`) && !/gesehen/i.test(corners['Velocity']?.label), JSON.stringify([crown?.label, corners['Starfall Station']?.label, corners['Velocity']?.label]));
   const titles1 = await rowTitles();
   check('Reihenfolge wie die Apple-App: Top 10 nach "Als Naechstes", vor den Neuzugaengen; "Filme im Trend" vor den Entdecken-Reihen (seit 1.2.25; "Entdecken" seit 1.2.85) ganz unten', titles1.indexOf('Top 10 Filme') === titles1.indexOf('Als Nächstes') + 1 && titles1.indexOf('Top 10 Serien') === titles1.indexOf('Top 10 Filme') + 1 && titles1.indexOf('Filme im Trend') === titles1.indexOf('Entdecken') - 1 && titles1.indexOf('Entdecken') === titles1.indexOf('Beliebte Filme') - 1 && titles1.at(-1) === 'Demnächst: Serien', JSON.stringify(titles1));
   check('Unter dem Titel: Zeitraum, Mediathek, Quelle', (await ctx.run(`document.querySelector('.home .top10-row[data-kind=movies] .row-head .sub').textContent`)) === 'Im Trend diese Woche · aus deiner Mediathek · Quelle Seerr');
@@ -168,6 +171,39 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   const after = await ctx.run(parts);
   check('Druecken: Plakat und Schattenflaeche federn zusammen ein (0,95), Ziffer und Titel bleiben stehen; danach zurueck', down.thumbScale === '0.95' && down.shadeScale === '0.95' && down.numeral === before.numeral && down.meta === before.meta && (after.thumbScale === 'none' || after.thumbScale === '1') && (after.shadeScale === 'none' || after.shadeScale === '1') && (await ctx.run(`location.hash`)) === '#/home', JSON.stringify({ down, after }));
+
+  // ---------- Pfeile zum Blaettern: sie liegen ueber den Karten (bis 1.2.128 dahinter, weil fruehere Karten ueber spaeteren liegen) ----------
+  const arrows = () => ctx.run(`(() => {
+    const row = document.querySelector('.home .top10-row[data-kind=movies]');
+    const s = row.querySelector('.scroller');
+    const arrow = (side) => {
+      const a = row.querySelector('.arrow.' + side);
+      const r = a.getBoundingClientRect();
+      const free = [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]].every(([x, y]) => a.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)));
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, opacity: +getComputedStyle(a).opacity, free };
+    };
+    return { offset: Math.round(s.scrollLeft), more: s.scrollWidth - s.clientWidth, bottom: s.getBoundingClientRect().bottom, left: arrow('left'), right: arrow('right') };
+  })()`);
+  const pressArrow = async (a) => {
+    wc.sendInputEvent({ type: 'mouseMove', x: Math.round(a.x), y: Math.round(a.y) });
+    await ctx.wait(300);
+    wc.sendInputEvent({ type: 'mouseDown', x: Math.round(a.x), y: Math.round(a.y), button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: Math.round(a.x), y: Math.round(a.y), button: 'left', clickCount: 1 });
+    await ctx.wait(1200);
+  };
+  const start = await arrows();
+  wc.sendInputEvent({ type: 'mouseMove', x: 640, y: Math.round(start.bottom - 8) });
+  await ctx.wait(450);
+  const first = await arrows();
+  check('Top 10 breiter als das Fenster: mit dem Zeiger auf der Reihe steht der Pfeil nach rechts ganz ueber den Karten', first.more > 100 && first.right.opacity === 1 && first.right.free && first.left.opacity === 0, JSON.stringify(first));
+  await ctx.capture(path.join(out, 'TT-04-pfeil.png'));
+  await pressArrow(first.right);
+  const paged = await arrows();
+  check('...ein Klick blaettert (keine Karte geht auf), und der Pfeil nach links steht ebenso frei', paged.offset > 100 && paged.left.opacity === 1 && paged.left.free && (await ctx.run(`location.hash`)) === '#/home', JSON.stringify(paged));
+  await ctx.capture(path.join(out, 'TT-05-geblaettert.png'));
+  await ctx.run(`document.querySelector('.home .top10-row[data-kind=movies] .scroller').scrollTo({ left: 0, behavior: 'instant' })`);
+  wc.sendInputEvent({ type: 'mouseMove', x: 6, y: 600 });
+  await ctx.wait(400);
 
   // ---------- Zweiter Aufbau: keine Platzhalter, aus dem Speicher ----------
   state.log.length = 0;

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JellyfinClient, JellyfinError, normalizeServerUrl, candidateUrls, probeServer } = require('../src/main/jellyfin');
-const { server, TOKEN, state } = require('../tools/mock-server');
+const { server, TOKEN, state, items, secondVersionId } = require('../tools/mock-server');
 const { buildDeviceProfile, resolvePlayback } = require('../src/main/profile');
 
 let base;
@@ -87,8 +87,8 @@ test('Quick Connect: Code, Abfrage, Anmeldung', async () => {
   assert.equal((await c.authenticateWithQuickConnect(qc.Secret)).token, TOKEN);
 });
 
-async function login() {
-  const c = new JellyfinClient({ baseUrl: base, deviceId: 'dev-test' });
+async function login(fetch) {
+  const c = new JellyfinClient({ baseUrl: base, deviceId: 'dev-test', fetch });
   await c.authenticateByName('demo', 'demo');
   return c;
 }
@@ -155,6 +155,85 @@ test('Bibliothek, Detail, Serien, Suche, Weiterschauen', async () => {
   assert.ok((await c.getGenres()).includes('Drama'));
 });
 
+test('Suche und Genre: ein "+" kommt als "+" an, nicht als Leerzeichen', async () => {
+  const asked = [];
+  const fetch = async (url) => (asked.push(new URL(url).searchParams), Response.json({ Items: [] }));
+  const c = new JellyfinClient({ baseUrl: 'http://srv', token: 't', userId: 'u', deviceId: 'd', fetch });
+  await c.search('Romeo + Juliet');
+  await c.getItems({ genres: 'LGBTQ+' });
+  assert.deepEqual([asked[0].get('searchTerm'), asked[1].get('genres')], ['Romeo + Juliet', 'LGBTQ+']);
+});
+
+test('Fehlende Folgen und Staffeln ("Fehlende Episoden anzeigen" im Konto): Staffeln, Folgen, Suche und die Seite einer Person nennen nur, was da ist', async () => {
+  const debug = (q) => fetch(`${base}/__debug/${q}`, { method: 'POST' });
+  const c = await login();
+  const show = (await c.getItems({ includeItemTypes: 'Series', recursive: true })).Items.find((i) => i.Name === 'Harbor Lights');
+  await debug('seasons?missing=1');
+  try {
+    const seasons = await c.getSeasons(show.Id);
+    // Staffel 4 steht als "Virtual" da (kein eigener Ordner), ihre Folgen gibt es: die Staffel bleibt
+    assert.deepEqual(seasons.map((s) => [s.IndexNumber, s.LocationType ?? null]), [[1, null], [2, null], [3, null], [4, 'Virtual']]);
+    assert.deepEqual((await c.getEpisodes(show.Id, seasons[0].Id)).map((e) => e.IndexNumber), [1, 2, 3, 4, 5]);
+    assert.ok((await c.getEpisodes(show.Id, seasons[3].Id)).length > 0);
+  } finally {
+    await debug('seasons');
+  }
+  const asked = [];
+  const spy = new JellyfinClient({
+    baseUrl: base,
+    deviceId: 'dev-test',
+    token: TOKEN,
+    userId: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    fetch: (url, init) => {
+      asked.push(new URL(url).searchParams.get('isMissing'));
+      return fetch(url, init);
+    }
+  });
+  await spy.search('harbor');
+  await spy.getPersonItems(show.Id);
+  assert.deepEqual([...new Set(asked)], ['false'], 'Suche und Person fragen nur nach Vorhandenem');
+});
+
+test('Mehrere Fassungen: ab Jellyfin 12 gelten Stelle und Spuren der Fassung, die zuletzt lief; eine Nebenfassung kommt einzeln, ein aelterer Server wird nie zweimal gefragt', async (t) => {
+  const debug = (q) => fetch(`${base}/__debug/${q}`, { method: 'POST' });
+  t.after(() => debug('reset?all=1'));
+  const main = [...items.values()].find((i) => i.Name === 'Iron Meridian').Id;
+  const second = secondVersionId(main);
+  let broken = false;
+  const asked = [];
+  const c = await login((url, init) => {
+    asked.push(new URL(url).pathname);
+    return broken && url.includes(`/Items/${second}`) ? Promise.resolve(new Response('', { status: 500 })) : fetch(url, init);
+  });
+  /** Welche Fassung vorn steht, ihre Vorgabe fuer Ton und Untertitel, die Stelle in Sekunden, wie viele Fragen es waren. */
+  const read = async (id) => {
+    asked.length = 0;
+    const { MediaSources: [first, ...others], UserData } = await c.getItem(id);
+    return [first.Id, first.DefaultAudioStreamIndex, first.DefaultSubtitleStreamIndex, UserData.PlaybackPositionTicks / 1e7, others.length, asked.length];
+  };
+  const ran = (id, audio, subtitle, sec) => {
+    state.tracks.set(id, { audio, subtitle });
+    state.progress.set(id, sec * 1e7);
+    state.lastPlayed.set(id, new Date().toISOString());
+  };
+  await debug('variants?on=1');
+  ran(main, 2, 3, 600);
+  assert.deepEqual(await read(main), [main, 2, 3, 600, 1, 1], 'Jellyfin 10: eine Frage');
+
+  await debug('variants?on=1&jellyfin=12');
+  assert.deepEqual(await read(main), [main, 2, 3, 600, 1, 1], 'die Hauptfassung lief: ebenso');
+  await new Promise((r) => setTimeout(r, 5));
+  ran(second, 1, 4, 1200);
+  assert.deepEqual(await read(main), [second, 1, 4, 1200, 1, 2], 'die andere lief: ihre Spuren und ihre Stelle');
+  assert.deepEqual((await c.getItem(main)).MediaSources[1].Id, main);
+  assert.deepEqual((await c.handoffItem(main)), { positionTicks: 1200e7, playable: true });
+  assert.deepEqual(await read(second), [second, 1, 4, 1200, 1, 2], 'nach ihrer Kennung gefragt');
+  assert.deepEqual((await c.handoffItem(second)), { positionTicks: 1200e7, playable: true });
+  broken = true;
+  assert.deepEqual(await read(main), [second, 2, 3, 600, 1, 2], 'scheitert die zweite Frage, bleibt es bei den Angaben des Titels');
+  await assert.rejects(() => c.getItem('0'.repeat(32)), (e) => e.status === 404);
+});
+
 test('Gesehen / Favorit', async () => {
   const c = await login();
   const id = (await c.getItems({ includeItemTypes: 'Movie', recursive: true, limit: 1, sortBy: 'SortName', sortOrder: 'Descending' })).Items[0].Id;
@@ -214,6 +293,25 @@ test('Teile und Segmente: kennt der Server sie nicht, gibt es keine; eine Stoeru
     for (const status of [401, 500, 503]) await assert.rejects(() => answering(status), (e) => e.status === status, `${name} ${status}`);
     await assert.rejects(() => client(() => Promise.reject(new TypeError('fetch failed')))[name](id), (e) => e.code === 'OFFLINE', `${name} ohne Netz`);
   }
+});
+
+test('Kollektionen eines Titels: die ersten drei in der Folge des Servers; ein Server ohne die Abfrage hat keine, gefragt wird jedes Mal', async () => {
+  await fetch(`${base}/__debug/collections?on=1`, { method: 'POST' });
+  const c = await login();
+  const named = (name) => [...items.values()].find((i) => i.Name === name).Id;
+  assert.deepEqual((await c.getCollections(named('Harbor Lights'))).map((s) => [s.Name, s.Type]), [['Abenteuer auf See', 'BoxSet'], ['Northlight-Klassiker', 'BoxSet']]);
+  assert.deepEqual((await c.getCollections(named('Iron Meridian'))).map((s) => s.Name), ['Abenteuer auf See', 'Meridian-Reihe', 'Nachtfahrten']);
+  assert.deepEqual(await c.getCollections([...items.values()].find((i) => i.Type === 'Episode').Id), []);
+  await fetch(`${base}/__debug/collections?on=0`, { method: 'POST' });
+
+  const urls = [];
+  const client = (status) => new JellyfinClient({ baseUrl: 'http://srv.test', token: 't', userId: 'u', deviceId: 'd', fetch: async (url) => (urls.push(String(url)), new Response('', { status })) });
+  const id = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const old = client(404);
+  assert.deepEqual([await old.getCollections(id), await old.getCollections(id)], [[], []]);
+  assert.deepEqual(urls, Array(2).fill(`http://srv.test/Items/${id}/Collections?userId=u&limit=3`));
+  for (const status of [400, 401, 500]) await assert.rejects(() => client(status).getCollections(id), (e) => e.status === status);
+  await assert.rejects(() => old.getCollections('../Users'), (e) => e.status === 400);
 });
 
 test('Abmelden: ein nicht erreichbarer Server haelt das Abmelden nur kurz auf (eigene kurze Zeitgrenze, kein Fehler)', async () => {

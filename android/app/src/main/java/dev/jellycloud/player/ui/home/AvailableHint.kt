@@ -97,6 +97,7 @@ import dev.jellycloud.player.design.softEdges
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.settings.largeText
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.shell.retained
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -341,13 +342,12 @@ internal enum class ArtKind { LOGO, THUMB, POSTER }
 internal fun artKind(hasLogo: Boolean, hasThumb: Boolean, hasPoster: Boolean): ArtKind? =
     if (hasLogo) ArtKind.LOGO else if (hasThumb) ArtKind.THUMB else if (hasPoster) ArtKind.POSTER else null
 
-/** Gefundene Eintraege der Mediathek je "<Server>|<Art>-<Nummer>" (die Karte sucht ihren Titel nicht bei jedem Aufklappen neu). */
-private val found = HashMap<String, BaseItem?>()
-
 /**
  * Das Bild eines Titels (Apple `AvailableArtwork`): das Logo aus der Mediathek (eingepasst in 120 x 40, auf dem Handy 84 x 36), sonst ihr Miniaturbild
  * (78 x 44), sonst das Poster (30 x 44; aus der Mediathek, zuletzt das von Seerr aus der Mitteilung). Bis der Eintrag der Mediathek gefunden ist, steht
  * nichts da (kein Platzhalter, der danach die Form wechselt). Schmuck fuer die Bedienungshilfen: der Name steht daneben.
+ * Was die Suche ergab, merkt sich die Seite (nicht bei jedem Aufbau der Karte neu). Ohne Treffer zeigt sie das Poster und fragt beim naechsten Aufbau
+ * noch einmal: auch ein Aussetzer des Servers sieht so aus, und bis 1.2.128 blieb es danach bis zum Beenden der App beim Poster.
  */
 @Composable
 private fun AvailableArtwork(note: AppNotification) {
@@ -356,18 +356,21 @@ private fun AvailableArtwork(note: AppNotification) {
     val client by model.client.collectAsState()
     val compact = !LocalLayout.current.isTablet
     val c = client
-    val cacheKey = "${c?.baseUrl}|${c?.userId}|${keyOf(note)}"
-    var searched by remember(cacheKey) { mutableStateOf(found.containsKey(cacheKey)) }
-    var item by remember(cacheKey) { mutableStateOf(found[cacheKey]) }
-    LaunchedEffect(cacheKey) {
-        if (searched || c == null) { searched = true; return@LaunchedEffect }
-        item = try {
-            c.itemByTmdb(note.tmdbId, note.mediaType == "movie")
-        } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
-            if (e.isUnauthorized) model.sessionExpired(c)
-            null
-        } catch (_: Exception) { null }
-        found[cacheKey] = item
+    // Je Titel; die Seite gehoert einem Profil, ein anderes beginnt mit einer neuen
+    val found = retained("availableFound") { HashMap<String, BaseItem?>() }
+    val key = keyOf(note)
+    var searched by remember(key) { mutableStateOf(found.containsKey(key)) }
+    var item by remember(key) { mutableStateOf(found[key]) }
+    LaunchedEffect(key, c?.baseUrl) {
+        if (item == null && c != null) {
+            item = try {
+                c.itemByTmdb(note.tmdbId, note.mediaType == "movie")
+            } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
+                if (e.isUnauthorized) model.sessionExpired(c)
+                null
+            } catch (_: Exception) { null }
+            found[key] = item
+        }
         searched = true
     }
     if (!searched) return

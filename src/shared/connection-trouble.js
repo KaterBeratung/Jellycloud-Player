@@ -1,9 +1,12 @@
 /* Gemeinsames Modul: fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5, App/ConnectionTrouble.swift; Wunsch des Nutzers vom 8.12.2026:
-   „bei anfragen steht bei der fehlermeldung auch was anderes das vereinheitlichen“, „seerr soll die gleiche meldung haben“). Eine Stelle fuer die Lage
-   (kein Netz oder keine Antwort), den Satz einer Seite, Titel und Symbol des Hinweises und die kurze Rueckmeldung nach einem vergeblichen „Erneut versuchen“.
+   „bei anfragen steht bei der fehlermeldung auch was anderes das vereinheitlichen“, „seerr soll die gleiche meldung haben“). Eine Stelle fuer die Lage (kein
+   Netz, keine Antwort, ein anderer Server), den Satz einer Seite, Titel und Symbol des Hinweises und die kurze Rueckmeldung nach einem vergeblichen „Erneut
+   versuchen“.
    Die Texte selbst stehen in der Oberflaeche (Windows: i18n.js `trouble.*`); hier stehen ihre Schluessel und die Regeln.
    - Verbindungsfehler: kein Netz, keine Antwort, Frist, ein Zwischenrechner ohne Server dahinter (502, 503, 504 und 520 bis 530 von Cloudflare) und die
      Anmeldeseite eines Netzes (Antwort auf /Users/Me ohne Kennung, Apple 121.1). Jede andere Antwort des Servers (500, 404) ist keiner, ebenso 401.
+   - Lehnt unter der Adresse ein anderer Jellyfin die Anmeldung ab (dieselbe Adresse in einem fremden Netz), gilt sie weiter: ein Verbindungsfehler mit
+     eigenem Satz. Er nennt auch den anderen Grund, einen neu eingerichteten Server: dort hilft kein neuer Versuch, nur eine neue Anmeldung.
    - Windows zeigt wie der Mac immer „keine Antwort“: ob das Netz fehlt, sagt erst das Betriebssystem (Android: core/ConnectionTrouble.kt).
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCConnectionTrouble). */
 (function (root, factory) {
@@ -19,7 +22,7 @@
   const isGatewayStatus = (status) => [502, 503, 504].includes(status) || (status >= 520 && status <= 530);
 
   /** Fehlercodes, die sagen, dass der Server gar nicht erreicht wurde (src/shared/jellyfin.js, seerr.js, backend.js). */
-  const NETWORK_CODES = new Set(['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN']);
+  const NETWORK_CODES = new Set(['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']);
 
   /**
    * Sagt der Fehler, dass die Verbindung fehlt? Falsch fuer jede Antwort des Servers (auch 500, 404) und fuer die abgelaufene Anmeldung (401, 403).
@@ -32,13 +35,14 @@
     return NETWORK_CODES.has(e.code);
   }
 
-  /** Die Lage: kein Netz (`noNetwork`) oder keine Antwort (`noAnswer`). */
-  const situation = (networkMissing) => (networkMissing ? 'noNetwork' : 'noAnswer');
+  /** Die Lage zu einem Verbindungsfehler: kein Netz (`noNetwork`), ein anderer Server (`otherServer`), sonst keine Antwort (`noAnswer`). */
+  const situation = (e, networkMissing = false) => (networkMissing ? 'noNetwork' : e?.code === 'OTHER_SERVER' ? 'otherServer' : 'noAnswer');
 
   /** Schluessel der Texte und das Symbol je Lage (Titel, Satz der Seite, kurze Rueckmeldung). */
   const LOOK = {
     noNetwork: { title: 'trouble.noNetwork.title', text: 'trouble.noNetwork.text', notice: 'trouble.noNetwork.notice', symbol: 'wifi-off' },
-    noAnswer: { title: 'trouble.noAnswer.title', text: 'trouble.noAnswer.text', notice: 'trouble.noAnswer.notice', symbol: 'cloud-off' }
+    noAnswer: { title: 'trouble.noAnswer.title', text: 'trouble.noAnswer.text', notice: 'trouble.noAnswer.notice', symbol: 'cloud-off' },
+    otherServer: { title: 'trouble.otherServer.title', text: 'trouble.otherServer.text', notice: 'trouble.otherServer.notice', symbol: 'cloud-off' }
   };
 
   /**

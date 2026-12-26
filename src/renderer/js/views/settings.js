@@ -24,7 +24,7 @@ const SECTIONS = [
   ['behavior', 'play-circle-fill'],
   ['subtitles', 'subtitles-fill'],
   ['network', 'globe-fill'],
-  ['video', 'monitor-fill'],
+  ['video', 'tv-fill'],
   ['audio', 'speaker-high-fill'],
   ['appearance', 'palette-fill'],
   ['home', 'home-fill'],

@@ -77,6 +77,17 @@ module.exports = async (ctx) => {
   check('Der alte Transcode wird gemeldet und beendet', await waitFor(() => state.log.some((l) => l.at === '/Sessions/Playing/Stopped')), state.log.map((l) => l.at).join(' > '));
   check('Spurliste zeigt die neue Tonspur', player.state.tracks.audio.find((a) => a.selected)?.id === 2);
 
+  /** Ein Klick auf das schon Gewaehlte: der Strom laeuft weiter, und der Server wird nicht gefragt. */
+  const keeps = async (command) => {
+    await waitFor(() => player.state.phase === 'playing' && !player.busy);
+    const { cur } = player;
+    state.log.length = 0;
+    await cmd(command);
+    await ctx.wait(700);
+    return player.cur === cur && player.state.phase === 'playing' && infos().length === 0;
+  };
+  check('Klick auf die laufende Tonspur laedt nicht neu', await keeps({ type: 'audio', id: 2 }), `${infos().length} Anfragen`);
+
   // Textuntertitel im Transcode: kommt als Datei vom Server (sub-add)
   state.log.length = 0;
   await cmd({ type: 'sub', id: 3 });
@@ -86,9 +97,11 @@ module.exports = async (ctx) => {
   const subAdds = fakeLog().filter((l) => l.cmd === 'sub-add');
   check('...ohne Token in seiner Adresse', subAdds.length > 0 && subAdds.every((l) => !JSON.stringify(l.args).includes(TOKEN) && !/api_?key/i.test(JSON.stringify(l.args))), JSON.stringify(subAdds.map((l) => l.args[0])));
   check('Tonspur bleibt beim Untertitelwechsel erhalten', player.cur?.audioIdx === 2 && infos().at(-1)?.audioIndex === 2, `audio=${player.cur?.audioIdx}`);
+  check('Klick auf den angehaengten Untertitel laedt nicht neu', await keeps({ type: 'sub', id: 3 }), `${infos().length} Anfragen`);
   await cmd({ type: 'sub', id: null });
   check('Untertitel aus: neue Anfrage mit -1', await waitFor(() => infos().some((l) => l.subtitleIndex === -1)), JSON.stringify(infos().map((l) => l.subtitleIndex)));
   await waitFor(() => player.state.phase === 'playing');
+  check('Klick auf "Aus", wenn schon keiner laeuft, laedt nicht neu', await keeps({ type: 'sub', id: null }), `${infos().length} Anfragen`);
 
   // Solange der Server den neuen Strom plant, laeuft der bisherige weiter und nimmt Spruenge an: der neue beginnt, wo er dann steht
   state.delays.playbackInfo = 1200;
@@ -114,6 +127,21 @@ module.exports = async (ctx) => {
   const ahead = seeks[0]?.args[0] - before; // etwas mehr als 40: der Film laeuft weiter, bis der Sprung abgeht
   check('Mehrere schnelle Spruenge im Transcode = ein Seek um alle zusammen', seeks.length === 1 && ahead >= 40 && ahead < 42, `${before} -> ${JSON.stringify(seeks.map((s) => s.args))}`);
   await stop();
+
+  // Der Untertitel scheitert (etwa 504 eines Proxys, solange der Server ihn noch herauszieht): er kommt von selbst nach, ein Klick auf ihn laedt neu
+  const attached = () => (player.mpv?.prop('track-list') ?? []).some((t) => t.type === 'sub' && t.external && t.selected);
+  const subAdded = () => fakeLog().filter((l) => l.cmd === 'sub-add').length;
+  player.fake.env.FAKE_SUB_FAIL = '1';
+  check('Start mit einem Untertitel, der zuerst scheitert', (await start({ subtitleIndex: 3 })) && (await waitFor(subAdded, 3000)) && !attached());
+  const patient = player.cur;
+  check('...nach einigen Sekunden ist er da und gewaehlt, ohne dass der Film neu laedt', (await waitFor(attached, 6000)) && player.cur === patient && infos().length === 1 && subAdded() === 2, `${infos().length} Anfragen, ${subAdded()} Versuche`);
+  await stop();
+  await start({ subtitleIndex: 3 });
+  await waitFor(subAdded, 3000);
+  await cmd({ type: 'sub', id: 3 });
+  check('Fehlt er noch, laedt ein Klick auf ihn neu', (await waitFor(attached, 2500)) && infos().length === 2 && infos()[1].subtitleIndex === 3, JSON.stringify(infos().map((l) => l.subtitleIndex)));
+  await stop();
+  delete player.fake.env.FAKE_SUB_FAIL;
 
   // Spruenge, solange der Strom noch laedt: mpv lehnt sie bis dahin ab (bis 1.2.126 gingen sie verloren)
   player.fake.env.FAKE_LOAD_MS = '1500';
@@ -242,7 +270,7 @@ module.exports = async (ctx) => {
   const healed = await waitFor(() => player.state.notice?.kind === 'audioFallback' && player.state.audioOut?.active, 12000);
   check('Nach wenigen Sekunden schaltet der Player selbst auf PCM-Stereo um', healed, JSON.stringify({ notice: player.state.notice, out: player.state.audioOut }));
   const cmds = fakeLog().filter((l) => l.cmd);
-  check('Rueckfall-Befehle: kein Bitstream, nicht exklusiv, Stereo, Ausgabe neu oeffnen', ['audio-spdif', 'audio-exclusive', 'audio-channels'].every((p) => cmds.some((c) => c.cmd === 'set_property' && c.args[0] === p)) && cmds.some((c) => c.cmd === 'ao-reload'));
+  check('Rueckfall-Befehle: kein Bitstream, nicht exklusiv, Stereo, dann die Tonspur neu gewaehlt', ['audio-spdif', 'audio-exclusive', 'audio-channels'].every((p) => cmds.some((c) => c.cmd === 'set_property' && c.args[0] === p)) && cmds.slice(cmds.findLastIndex((c) => c.args[0] === 'audio-channels')).some((c) => c.cmd === 'set_property' && c.args[0] === 'aid' && Number.isInteger(c.args[1])));
   check('Anzeige zeigt Stereo', player.state.audioCfg?.mode === 'stereo' && player.state.audioOut?.channels === 2);
   await stop();
   delete player.fake.env.FAKE_NO_AO;
@@ -313,6 +341,15 @@ module.exports = async (ctx) => {
   const heads = await ev(`[...document.querySelectorAll('.pop h4')].map((e) => e.textContent)`);
   check('Transcode verboten: das Menue "Qualitaet & Bildformat" bietet nur das Bildformat', player.state.quality?.allowed === false && JSON.stringify(heads) === JSON.stringify(['Bildformat']), JSON.stringify(heads));
   await stop();
+  // Ueber das Internet liegt der Titel ueber der Grenze des Servers: er nennt den Umwandler, obwohl die Anfrage ihn ausschliesst
+  Object.assign(state.limits, { local: false, server: 8_000_000 });
+  state.log.length = 0;
+  await ctx.run(`import('./js/actions.js').then((m) => m.playItem({ itemId: '${movie.Id}', resume: false }))`);
+  const message = () => ctx.run(`document.querySelector('.notice-cap.in')?.innerText.replace(/\\s*\\n\\s*/g, ' | ') ?? ''`);
+  check('Transcode verboten: laeuft der Titel nur umgewandelt, startet er nicht, und die Meldung nennt die Einstellung', (await waitFor(async () => /Der Titel braucht Transcoding, das aber ausgeschaltet ist\./.test(await message()), 4000)) && !player.overlay && infos().length === 1, await message());
+  await ctx.wait(500);
+  await ctx.capture(path.join(out, 'TA-nur-umgewandelt.png'));
+  Object.assign(state.limits, { local: true, server: 0 });
   await settings({ allowTranscode: true });
 
   const pass = results.filter(Boolean).length;

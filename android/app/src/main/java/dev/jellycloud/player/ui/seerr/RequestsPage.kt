@@ -2,6 +2,7 @@ package dev.jellycloud.player.ui.seerr
 
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.R
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,11 +85,11 @@ import dev.jellycloud.player.ui.shell.ProfileButton
 import dev.jellycloud.player.ui.shell.loadInStack
 import dev.jellycloud.player.ui.shell.rememberPageScope
 import dev.jellycloud.player.ui.shell.retained
+import dev.jellycloud.player.ui.shell.standingCapsuleSpace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -130,9 +132,14 @@ class RequestsStore {
     val canLoadMore: Boolean get() = hasLoaded && !loading && error == null && paging.hasMore
     /** Der Nutzer hat eben selbst eine Anfrage geaendert: die Mitteilungen merken sich den neuen Stand beim naechsten Laden sofort. */
     var afterAction = false
+    /** Zaehlt die abgeschlossenen Ladevorgaenge: das Weiterblaettern bemerkt so auch eine Seite, die der Anzeige nichts bringt. */
+    var loads by mutableIntStateOf(0)
+        private set
     /** Anfragen, an denen gerade eine Aktion laeuft: ein zweites Tippen zaehlt nicht. */
     val busy = HashSet<Int>()
     private var generation = 0
+    /** Das letzte stille Neuladen kam nicht an: das naechste Weiterblaettern holt die Liste von vorn samt der naechsten Seite. */
+    private var outdated = false
 
     fun shown(): List<SeerrRequest> = requests.filter { SeerrRequests.matches(it, filter) }
 
@@ -168,9 +175,10 @@ class RequestsStore {
             paging.start(page)
             requests = paging.requests
             hasLoaded = true
+            outdated = false
             resolveMedia(seerr)
-            // Die eigenen Anfragen sind gerade geladen: die Mitteilungen gleichen damit ab (kein zweiter Abruf, Titel schon da); nach einer eigenen
-            // Aktion sofort, sonst mit Mindestabstand
+            // Die eigenen Anfragen sind gerade geladen: die Mitteilungen gleichen damit ab (kein zweiter Abruf; Titel, die hier fehlen, holen sie selbst); nach
+            // einer eigenen Aktion sofort, sonst mit Mindestabstand
             if (!all && mine == generation) {
                 val force = afterAction
                 afterAction = false
@@ -183,11 +191,11 @@ class RequestsStore {
             if (e.status == 401) model.seerr.sessionExpired(seerr)
             if (mine != generation) return null
             val reason = ConnectionTrouble.pageError(e, "Anfragen")
-            if (requests.isEmpty()) error = reason
+            if (requests.isEmpty()) error = reason else outdated = true
             hasLoaded = true
             return reason
         } finally {
-            if (mine == generation) loading = false
+            if (mine == generation) { loading = false; loads++ }
         }
     }
 
@@ -198,9 +206,12 @@ class RequestsStore {
         loading = true
         try {
             val userId = if (all) null else model.seerr.user.value?.id
-            val page = seerr.requestPage(userId, paging.received, SeerrRequests.PAGE_SIZE)
+            // Nach einem gescheiterten Neuladen stimmt der Versatz nicht mehr (Neues kam oben dazu, Entferntes ist fort)
+            val page = if (outdated) seerr.requestPage(userId, 0, paging.received + SeerrRequests.PAGE_SIZE)
+                else seerr.requestPage(userId, paging.received, SeerrRequests.PAGE_SIZE)
             if (mine != generation) return
-            paging.append(page)
+            if (outdated) paging.start(page) else paging.append(page)
+            outdated = false
             requests = paging.requests
             resolveMedia(seerr)
         } catch (e: CancellationException) {
@@ -209,14 +220,17 @@ class RequestsStore {
             if (e.status == 401) model.seerr.sessionExpired(seerr)
             if (mine == generation) error = ConnectionTrouble.pageError(e, "Anfragen")
         } finally {
-            if (mine == generation) loading = false
+            if (mine == generation) { loading = false; loads++ }
         }
     }
 
-    /** Titel, Jahr und Bild der Anfragen, hoechstens sechs Abrufe zugleich; schon bekannte nicht noch einmal. */
-    private suspend fun resolveMedia(seerr: SeerrClient) {
+    /**
+     * Titel, Jahr und Bild der gezeigten Anfragen, hoechstens sechs Abrufe zugleich; schon bekannte nicht noch einmal. Die der anderen Anzeige kommen mit ihr
+     * (bis 1.2.128 holte jede Seite alle: weit zu blaettern dauerte).
+     */
+    suspend fun resolveMedia(seerr: SeerrClient) {
         val gate = Semaphore(6)
-        val missing = requests.map { it.mediaType to it.tmdbId }.distinct().filter { (t, id) -> "$t-$id" !in media }
+        val missing = shown().map { it.mediaType to it.tmdbId }.distinct().filter { (t, id) -> "$t-$id" !in media }
         coroutineScope {
             missing.map { (t, id) ->
                 async { gate.withPermit { runCatching { seerr.media(t, id) }.getOrNull()?.let { media["$t-$id"] = it } } }
@@ -224,7 +238,7 @@ class RequestsStore {
         }
     }
 
-    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; actionError = null; generation++ }
+    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; actionError = null; outdated = false; generation++ }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -266,11 +280,17 @@ fun RequestsPage() {
         who?.let { w -> store.load(model, w)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
         pulling = false
     }
-    // Weiterblaettern, wenn das Ende naht oder die gewaehlte Anzeige den Bildschirm nicht fuellt. Dazu gehoert, ob gerade etwas zu laden ist: brachte eine
-    // Seite nichts fuer die Anzeige, aenderte sich bis 1.2.126 sonst nichts, und "Offen" drehte ohne Ende
+    loadInStack("requestTitles", store.filter) { model.seerr.client.value?.let { store.resolveMedia(it) } }
+    // Weiterblaettern, wenn das Ende naht oder die gewaehlte Anzeige den Bildschirm nicht fuellt. `loads` gehoert dazu wie in "Entdecken": bringt eine Seite
+    // der Anzeige nichts, ist sonst alles wie vor ihr, und "Offen" drehte bis 1.2.128 nach der zweiten Seite ohne Ende. Eine Seite laedt neben dem Beobachten:
+    // haengt eine der vorigen Ansicht, blaettert die neue trotzdem weiter. Und sie laedt zu Ende, wenn man inzwischen anderswo ist: abgebrochen fehlten ihren
+    // Karten Titel und Bild, bis neu geladen wurde
     LaunchedEffect(grid, store) {
-        snapshotFlow { Triple(grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, store.shown().size, store.canLoadMore) }.distinctUntilChanged()
-            .collect { (last, count, can) -> if (can && (last >= count - 12 || count < SeerrRequests.FILL)) store.loadMore(model) }
+        snapshotFlow {
+            val count = store.shown().size
+            val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            store.loads to (store.canLoadMore && (last >= count - 12 || count < SeerrRequests.FILL))
+        }.collect { (_, wanted) -> if (wanted) pageScope.launch { store.loadMore(model) } }
     }
     // Eine andere Ansicht oder Anzeige beginnt oben
     val view = store.filter to store.all
@@ -302,7 +322,7 @@ fun RequestsPage() {
         } finally { store.busy.remove(r.id) }
         // Auch nach einem Fehler neu laden: dann ist der Stand oft ein anderer als gezeigt
         store.afterAction = true
-        model.seerr.requested()
+        model.seerr.requested(r.mediaType, r.tmdbId)
     }
 
     val tv = layout.isTV
@@ -314,6 +334,7 @@ fun RequestsPage() {
         connection.status != SeerrHub.Status.UNREACHABLE && user != null
     val shown = store.shown()
     val tabTitle = stringResource(R.string.tab_requests)
+    val capsuleSpace = standingCapsuleSpace()
     val failed = store.error != null && store.requests.isEmpty()
     val nothing = shown.isEmpty() && !store.paging.hasMore
     // `top`: Platz der Kopfzeile auf dem Fernseher (sie liegt dort ueber dem Raster, `TvGridPage`), sonst 0
@@ -322,8 +343,7 @@ fun RequestsPage() {
         when {
             model.account.value?.seerr == null -> PageStatus(PageState.Action(stringResource(R.string.seerr_not_connected), JcIcons.Tray,
                 stringResource(R.string.requests_connect_note), stringResource(R.string.seerr_connect)) { nav.push(Page.SeerrSettings) }, status)
-            connection.status == SeerrHub.Status.UNAUTHORIZED -> PageStatus(PageState.Action(stringResource(R.string.seerr_expired), JcIcons.KeyOff,
-                stringResource(R.string.seerr_expired_note), stringResource(R.string.to_settings)) { nav.push(Page.SeerrSettings) }, status)
+            connection.status == SeerrHub.Status.UNAUTHORIZED -> SeerrExpired(status)
             connection.status == SeerrHub.Status.UNREACHABLE -> {
                 // Seerr antwortet nicht: derselbe Satz wie jede Seite ohne Verbindung (Apple 121.5, Entscheidung 2)
                 val trouble = remember(connection) { ConnectionTrouble.current } // fragt das System nach dem Netz: einmal je Stand, nicht je Bild
@@ -354,7 +374,7 @@ fun RequestsPage() {
                 Box(Modifier.weight(1f)) {
                     when {
                         !store.hasLoaded -> PageStatus(PageState.Loading, inner)
-                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { reload(); store.error }, inner)
+                        failed -> PageStatus(PageState.Failed(stringResource(R.string.tab_requests), store.error.orEmpty()) { reload(); model.seerr.retryResult(store.error, tv) }, inner)
                         nothing -> PageStatus(PageState.Empty(
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_none_open) else stringResource(R.string.requests_none_done), JcIcons.Tray,
                             if (store.filter == SeerrRequests.Filter.OPEN) stringResource(R.string.requests_open_note) else stringResource(R.string.requests_done_note)), inner)
@@ -363,8 +383,10 @@ fun RequestsPage() {
                                 shown.getOrNull(i)?.let { r -> store.media["${r.mediaType}-${r.tmdbId}"]?.posterPath?.let { SeerrClient.imageUrl("w342", it) } }
                             }
                             LazyVerticalGrid(GridCells.Fixed(cells.columns), state = grid,
-                                modifier = Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.fadesUnderHeader(grid)).cardFocusList(cards, shown.map { it.id }),
-                                contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (tv) top + TvPageHeaderGap else 8.dp, bottom = insets.bottom + 16.dp),
+                                modifier = Modifier.fillMaxSize().then(if (tv) Modifier else Modifier.fadesUnderHeader(grid)).cardFocusList(cards, shown.map { it.id })
+                                    .testTag("requestsGrid"),
+                                contentPadding = PaddingValues(start = layout.pad, end = layout.pad, top = if (tv) top + TvPageHeaderGap else 8.dp,
+                                    bottom = insets.bottom + 16.dp + capsuleSpace),
                                 horizontalArrangement = Arrangement.spacedBy(layout.gap), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 itemsIndexed(shown, key = { _, r -> r.id }) { i, r ->
                                     val m = store.media["${r.mediaType}-${r.tmdbId}"]
@@ -390,7 +412,7 @@ fun RequestsPage() {
                                         }
                                     }
                                 }
-                                gridFooter(store.paging.hasMore, tabTitle, store.error) { store.retry(model); store.error }
+                                gridFooter(store.paging.hasMore, tabTitle, store.error) { store.retry(model); model.seerr.retryResult(store.error, tv) }
                             }
                         }
                     }
@@ -459,7 +481,7 @@ private fun RequestsTvHeader(
                     }
                 }
                 if (ready) {
-                    MenuButton(JcIcons.FilterCircle, stringResource(R.string.requests_show), Modifier.semantics { stateDescription = filterTitle },
+                    MenuButton(JcIcons.Filter, stringResource(R.string.requests_show), Modifier.semantics { stateDescription = filterTitle },
                         active = store.filter == SeerrRequests.Filter.CLOSED) { close ->
                         SeerrRequests.Filter.entries.forEach { f ->
                             MenuItem(f.title, store.filter == f, if (f == SeerrRequests.Filter.OPEN) JcIcons.Clock else JcIcons.CheckCircle) { close(); store.filter = f }

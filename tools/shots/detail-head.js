@@ -183,7 +183,7 @@ module.exports = async (ctx) => {
   check('Abspielen ohne Stand: nur "Abspielen"', play1.text === 'Abspielen' && play1.aria === null, JSON.stringify(play1));
   const played = () => ctx.run(`(() => { const b = document.querySelector('.detail .played-btn'); const l = b.querySelector('.played-label'); return { on: b.classList.contains('on'), pressed: b.getAttribute('aria-pressed'), aria: b.getAttribute('aria-label'), w: Math.round(b.getBoundingClientRect().width), label: +getComputedStyle(l).opacity, labelW: Math.round(l.getBoundingClientRect().width) }; })()`);
   const p0 = await played();
-  check('Gesehen: aus ist der Knopf rund (Beschriftung unsichtbar), "Als gesehen markieren"', !p0.on && p0.pressed === 'false' && p0.aria === 'Als gesehen markieren' && p0.label === 0 && p0.labelW === 0, JSON.stringify(p0));
+  check('Gesehen: aus ist der Knopf rund (Beschriftung unsichtbar), "Als gesehen markieren"', !p0.on && p0.pressed === null && p0.aria === 'Als gesehen markieren' && p0.label === 0 && p0.labelW === 0, JSON.stringify(p0));
   // Klick und danach Bild fuer Bild die Breite des Knopfes
   const clickPlayed = (times = 1) =>
     ctx.run(`new Promise((resolve) => {
@@ -208,7 +208,7 @@ module.exports = async (ctx) => {
   check('...der Knopf faehrt zur Kapsel aus: breiter, mit Zwischenbildern, ohne Ruckeln zurueck', end1 > s1.w0 + 40 && between.size >= 3 && monotone, `${s1.w0} -> ${end1}, ${between.size} Zwischenbilder, ${monotone ? 'stetig' : 'springt'}`);
   check('...beim Server gesetzt', await waitServer(true));
   const p1 = await played();
-  check('...Beschriftung "Gesehen" sichtbar, aria-pressed, "Als ungesehen markieren"', p1.on && p1.pressed === 'true' && p1.aria === 'Als ungesehen markieren' && p1.label === 1 && (await ctx.run(`document.querySelector('.detail .played-label').textContent`)) === 'Gesehen', JSON.stringify(p1));
+  check('...Beschriftung "Gesehen" sichtbar; fuer Bildschirmleser nur die Aktion "Als ungesehen markieren", nicht zusaetzlich "gedrueckt"', p1.on && p1.pressed === null && p1.aria === 'Als ungesehen markieren' && p1.label === 1 && (await ctx.run(`document.querySelector('.detail .played-label').textContent`)) === 'Gesehen', JSON.stringify(p1));
   check('...die Knoepfe bleiben mittig', near(await centerOf('.detail .detail-actions'), c1, 2));
   await ctx.capture(path.join(out, 'DH-02-gesehen.png'));
   await clickPlayed();
@@ -227,7 +227,7 @@ module.exports = async (ctx) => {
   const s3 = await clickPlayed();
   check('Fehler des Servers: erst sofort an ...', s3.at0);
   check('...dann der Hinweis "„Gesehen“ wurde nicht gespeichert …"', await toastWith('wurde nicht gespeichert'));
-  check('...und wieder aus, beim Server unveraendert', (await waitFor(`!document.querySelector('.detail .played-btn').classList.contains('on') && document.querySelector('.detail .played-btn').getAttribute('aria-pressed') === 'false'`, 2000)) && !state.played.has(paper.Id));
+  check('...und wieder aus, beim Server unveraendert', (await waitFor(`!document.querySelector('.detail .played-btn').classList.contains('on') && document.querySelector('.detail .played-btn').getAttribute('aria-label') === 'Als gesehen markieren'`, 2000)) && !state.played.has(paper.Id));
   delete state.faults.played;
   await ctx.wait(500);
 

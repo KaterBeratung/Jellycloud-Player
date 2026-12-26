@@ -1,6 +1,8 @@
 package dev.jellycloud.player.ui.shell
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
@@ -13,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -28,7 +29,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.LocalStartAnimation
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
@@ -36,10 +36,9 @@ import dev.jellycloud.player.app.QuickActionInbox
 import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.QuickActions
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import dev.jellycloud.player.design.LocalPageHeight
 import dev.jellycloud.player.design.LocalRetryCapsule
+import dev.jellycloud.player.design.LocalRetryConnection
 import dev.jellycloud.player.design.LocalRetryFeedback
 import dev.jellycloud.player.design.LocalRetryStillThere
 import dev.jellycloud.player.design.RetryFeedback
@@ -55,6 +54,7 @@ import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
 import dev.jellycloud.player.ui.home.HandoffPolling
 import dev.jellycloud.player.ui.home.TvHandoffOffer
+import dev.jellycloud.player.ui.home.rememberHandoffOffers
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 
 // Die Hauptansicht nach der Anmeldung (Vorlage: MainTabView.swift): fuenf Reiter mit je eigenem Seitenstapel, Reiterleiste unten, auf Tablets
@@ -113,30 +113,35 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
     // dem sie gehoert
     val pendingNote by model.pendingNotification.collectAsState()
     val account by model.account.collectAsState()
-    val scope = rememberCoroutineScope()
-    val opening = remember(nav) { SeerrOpening(scope) }
+    // Was zur ganzen Hauptansicht gehoert und auf den Server wartet (Mitteilung oeffnen, Kurzbefehl, "Hier fortsetzen"), laeuft in der ersten Seite von
+    // Start: sie bleibt im Stapel, auch beim Drehen, bis das Profil wechselt
+    val home = nav.stack(MainTab.HOME).first()
+    val opening = remember(home) { SeerrOpening(home.scope) }
     LaunchedEffect(pendingNote, account?.id) {
         if (pendingNote == null || account == null) return@LaunchedEffect
         model.acceptNotification()?.let { opening.open(Notifications.knownTitle(it), model, nav) }
     }
     // Rueckmeldung eines vergeblichen "Erneut versuchen" (Apple 121.5/121.7): Handy und Tablet in der Kapsel ueber der Reiterleiste, der Fernseher in
     // einer Zeile unter dem Knopf (ein Platz fuer die ganze Hauptansicht; eine Richtungstaste heisst, der Nutzer fuehrt den Fokus selbst)
-    val bottomNotice = remember { BottomNotice() }
+    val bottom = remember { BottomCapsuleState() }
     val retryLine = remember(epoch) { if (tv) RetryFeedback() else null }
-    // Gemerkt: die drei gehen in statische Werte der Komposition, ein neuer Wert baute alles darunter neu auf
-    val retryCapsule: ((String) -> Unit)? = remember(bottomNotice, tv) {
+    // Gemerkt: sie gehen in statische Werte der Komposition, ein neuer Wert baute alles darunter neu auf
+    val retryCapsule: ((String) -> Unit)? = remember(bottom, tv) {
         if (tv) null else { failure: String ->
             ConnectionTrouble.logRetryFailure(failure)
-            bottomNotice.showRetry(ConnectionTrouble.retryNotice(failure))
+            bottom.showRetry(ConnectionTrouble.retryNotice(failure))
         }
     }
+    val twoAddresses = account?.alternateUrl != null
+    val retryConnection: (suspend () -> Boolean)? = remember(model, twoAddresses) { if (twoAddresses) model::retryConnection else null }
     val stillThere: (RetryPlace) -> Boolean = remember(nav) { { place -> place.page == null || nav.top.key == place.page } }
     // Die stehende Kapsel ueber der Reiterleiste meldet ihre Hoehe, Listen halten danach Platz (Apple 145.19)
     val standing = remember { StandingCapsules() }
-    QuickActionIntake(nav)
+    QuickActionIntake(nav, home)
     CompositionLocalProvider(
         LocalNavigator provides nav, LocalChromeInsets provides insets, LocalTvBar provides if (tv) bar else null,
         LocalRetryFeedback provides retryLine, LocalRetryCapsule provides retryCapsule, LocalRetryStillThere provides stillThere,
+        LocalRetryConnection provides retryConnection,
         LocalStandingCapsules provides standing,
     ) {
         // Die Seiten fuellen die ganze Flaeche; ihre Hoehe brauchen Banner und Bildkoepfe, und die Flaechen hinter Leisten fuer die Reichweite des Scheins
@@ -156,17 +161,14 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 // Glaskapsel wie Apple TV: auf der ersten Seite eines Reiters immer da, auf Unterseiten verborgen, bis der Fokus in sie geht
                 // ("nach oben"); Zurueck ist die Taste der Fernbedienung
                 TvTopBar(nav, bar, pageFocus, backdrop, Modifier.align(Alignment.TopCenter),
-                    leading = { TvHandoffOffer(scope, bar.first) })
+                    leading = { CompositionLocalProvider(LocalEntry provides home) { TvHandoffOffer(bar.first) } })
             } else {
+                val offers = rememberHandoffOffers(bottom)
+                // Ein Tipp neben die offene Steuerkarte klappt sie zu, statt die Seite zu treffen; die Reiterleiste liegt darueber und bleibt bedienbar
+                if (bottom.cardOpen) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { bottom.cardOpen = false })
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter))
-                // "Filter und Sortierung merken?" ueber der Leiste (Handy und Tablet; der Fernseher hat nur den Schalter); "Verbunden über …" und
-                // "Neu: …" an derselben Stelle (Apple 115.9/115.10; der Fernseher bekommt keine), die Frage wartet hinter ihnen; "Filter zurücksetzen"
-                // (116.1; der Fernseher behaelt den Eintrag im Menue) wartet hinter allen
-                FilterQuestionCapsule(waiting = bottomNotice.busy)
-                FilterResetCapsule(waiting = bottomNotice.busy)
-                AddressNoticeCapsule(bottomNotice)
-                NewsNoticeCapsule(bottomNotice)
-                RetryNoticeCapsule(bottomNotice)
+                // Handy und Tablet; der Fernseher hat "Hier fortsetzen" in der Leiste, "Filter zurücksetzen" im Menue und keine Hinweise
+                CompositionLocalProvider(LocalEntry provides home) { BottomCapsules(bottom, offers) }
             }
         } }
     }
@@ -178,18 +180,15 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
  * vorn steht. Nichts, solange der Player laeuft; "Weiterschauen" nur im Profil seines Titels.
  * Suche und Anfragen: der Reiter auf seiner ersten Seite (eine offene Unterseite schliesst), wie ein Tipp auf den Reiter; die Suche mit dem Fokus im
  * Feld und der Tastatur. Weiterschauen: die Wiedergabe beginnt, sobald der Server den Titel geliefert hat; tut der Nutzer bis dahin etwas anderes
- * (anderer Reiter, Seite geoeffnet oder geschlossen, anderes Profil, eine andere Wiedergabe), verfaellt sie.
+ * (anderer Reiter, Seite geoeffnet oder geschlossen, anderes Profil, eine andere Wiedergabe, die App verlassen), verfaellt sie.
  */
 @Composable
-private fun QuickActionIntake(nav: Navigator) {
+private fun QuickActionIntake(nav: Navigator, home: Entry) {
     val model = LocalAppModel.current
     val account by model.account.collectAsState()
     val waiting by QuickActionInbox.pending.collectAsState()
     val splash = LocalStartAnimation.current
     val front = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
-    val play = LocalPlayItem.current
-    val scope = rememberCoroutineScope()
-    val resuming = remember { arrayOfNulls<Job>(1) }
     LaunchedEffect(waiting, splash, front, account?.id) {
         val profile = account?.id
         if (waiting == null || splash || !front || profile == null) return@LaunchedEffect
@@ -204,11 +203,10 @@ private fun QuickActionIntake(nav: Navigator) {
             QuickActions.Action.RESUME -> {
                 val id = target.itemId ?: return@LaunchedEffect
                 val moved = nav.tab to nav.moves
-                resuming[0]?.cancel()
                 // Nicht in diesem Effekt: er endet, sobald der Kurzbefehl abgenommen ist
-                resuming[0] = scope.launch {
-                    val item = model.quickResumeItem(id) ?: return@launch
-                    if ((nav.tab to nav.moves) == moved && model.account.value?.id == profile && !PlaybackHost.isActive) play(PlayRequest(item))
+                home.work("quickResume", id, again = true) {
+                    val item = model.quickResumeItem(id) ?: return@work
+                    if ((nav.tab to nav.moves) == moved && model.account.value?.id == profile) model.play(PlayRequest(item))
                 }
             }
         }

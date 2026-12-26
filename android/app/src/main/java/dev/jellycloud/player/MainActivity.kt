@@ -13,15 +13,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
-import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.app.RootView
 import dev.jellycloud.player.app.SystemNotifications
@@ -61,12 +61,11 @@ import dev.jellycloud.player.ui.shell.MainShell
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.glowScope
+import kotlinx.coroutines.launch
 
 /** Die eine Activity der Oberflaeche (dazu die PlayerActivity aus dem Modul android/player). Kanten bis zum Rand, Systemleisten durchsichtig. */
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
-    /** Abspielen fuer die ganze Hauptansicht: die Seiten und die obere Leiste des Fernsehers ("Hier fortsetzen" steht dort, nicht in einer Seite). */
-    private val play: (PlayRequest) -> Unit = { request -> PlaybackHost.start(this, model, request) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
@@ -77,10 +76,10 @@ class MainActivity : ComponentActivity() {
         model.publishShortcuts()
         // Start durch das Antippen einer Mitteilung: das Ziel wartet, bis die Hauptansicht steht (nach dem Drehen nicht noch einmal)
         if (savedInstanceState == null) model.openNotification(SystemNotifications.takeTarget(intent))
+        // Den Player oeffnet immer das Fenster, das zu sehen ist (`AppModel.play`)
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.plays.collect { PlaybackHost.start(this@MainActivity, model, it) } } }
         setContent {
-            RootView(model) {
-                CompositionLocalProvider(LocalPlayItem provides play) { MainShell { entry -> AppPage(entry) } }
-            }
+            RootView(model) { MainShell { entry -> AppPage(entry) } }
         }
     }
 
@@ -118,7 +117,7 @@ private fun AppPage(entry: Entry) {
             val account by model.account.collectAsState()
             Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
                 val profile = account
-                client?.let { c -> if (profile != null) QuickConnectAuthorizeScreen(profile, c, onSignedOut = { model.sessionExpired(c) }, onClose = { nav.pop() }) }
+                client?.let { c -> if (profile != null) QuickConnectAuthorizeScreen(profile, c, refused = { model.refused(c, it) }, onClose = { nav.pop() }) }
             }
         }
         Page.HomeRowsEditor -> HomeRowsEditor()

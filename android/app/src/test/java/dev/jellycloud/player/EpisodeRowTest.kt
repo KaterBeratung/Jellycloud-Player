@@ -9,6 +9,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
@@ -16,9 +17,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.ViewModelProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
+import dev.jellycloud.player.ui.shell.Page
+import dev.jellycloud.player.ui.shell.ShellModel
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -33,6 +41,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.security.MessageDigest
 
 /**
  * Zeile einer Folge auf der Seite einer Serie (Apple 145.1, Plan-Apple-B147 U5): langes Druecken oeffnet das Menue ueberall auf der Zeile, auch am
@@ -58,14 +67,18 @@ class EpisodeRowTest {
         screen.mainClock.advanceTimeBy(ms)
         screen.waitForIdle()
     }
+    private fun signIn() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+    }
+    private fun debug(path: String) = OkHttpClient().newCall(Request.Builder().url(mock.trimEnd('/') + path).post("".toRequestBody()).build()).execute().close()
     private fun dp(value: Int) = value * screen.density.density
     private fun row() = screen.onAllNodes(hasTestTag("episodeRow"))[0]
     private fun menu() = screen.onAllNodes(isPopup()).fetchSemanticsNodes().isNotEmpty()
 
     @Test fun zeileIstEinZiel() {
-        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
-        screen.runOnUiThread { model().login(mock, "demo", "demo") }
-        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        signIn()
         screen.onNode(hasContentDescription("Serien")).performClick()
         screen.waitForText("The Winter Archive")
         screen.onNode(hasText("The Winter Archive") and hasClickAction()).performClick()
@@ -113,5 +126,36 @@ class EpisodeRowTest {
         // Ein Tipp am Rand oeffnet die Folge
         row().performTouchInput { click(Offset(3f, centerY)) }
         screen.waitForText("S1 · E1")
+    }
+
+    /** Ein Fortschritt nur als Balken war fuer TalkBack bis 1.2.128 nicht da; jetzt nennt ihn der Balken selbst, einmal, wie der Haken "Gesehen". */
+    @Test fun fortschrittWirdGenannt() = spokenProgress()
+
+    @Test @Config(qualifiers = "de-rDE-w960dp-h540dp-land-television-night-xhdpi")
+    fun fortschrittWirdGenanntFernseher() = spokenProgress()
+
+    private fun spokenProgress() {
+        debug("/__debug/reset?all=1")
+        signIn()
+        val series = MessageDigest.getInstance("MD5").digest("series:Starfall Station".toByteArray()).joinToString("") { "%02x".format(it) }
+        screen.runOnUiThread { ViewModelProvider(screen.activity)[ShellModel::class.java].navigator(model().accountEpoch.value).push(Page.Detail(series)) }
+        // Vorbelegt: Folge 1 bis 3 gesehen, Folge 4 zur Haelfte
+        assertEquals(listOf("3. Episode 3: Silent Signal abspielen", "Gesehen"), spokenAtImage("3. Episode 3: Silent Signal"))
+        assertEquals(listOf("4. Episode 4: The Return abspielen", "50 Prozent gesehen"), spokenAtImage("4. Episode 4: The Return"))
+        assertEquals(listOf("5. Episode 5: Undertow abspielen"), spokenAtImage("5. Episode 5: Undertow"))
+    }
+
+    /** Alles, was TalkBack am Bild der Folge vorliest; die Liste rollt hin (unter der Seite liegt noch die Startseite mit ihren Listen). */
+    private fun spokenAtImage(title: String): List<String> {
+        val image = hasContentDescription("$title abspielen") and hasClickAction()
+        fun found() = screen.onAllNodes(image).fetchSemanticsNodes().firstOrNull()
+        screen.waitUntil(20_000) {
+            settle(100)
+            val lists = screen.onAllNodes(hasScrollToIndexAction())
+            for (i in lists.fetchSemanticsNodes().indices) if (found() == null) runCatching { lists[i].performScrollToNode(image) }
+            found() != null
+        }
+        settle()
+        return found()!!.config[SemanticsProperties.ContentDescription]
     }
 }

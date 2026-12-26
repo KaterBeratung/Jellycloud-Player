@@ -1,5 +1,5 @@
-// Updater (JC_DEV=1, JC_FAKE_MPV=1): Die Update-Quelle ist fest eingebaut, weder zu sehen noch zu aendern (auch nicht ueber die Schnittstelle). Pruefen, Hinweis (Toast, Punkt am Profil), Herunterladen mit Fortschritt,
-// Abbrechen, Installieren (Installer und Beenden sind ersetzt), automatische Pruefung. Echter Weg durch Electron: net.fetch gegen einen lokalen Webserver.
+// Updater (JC_DEV=1, JC_FAKE_MPV=1): Die Update-Quelle ist fest eingebaut, weder zu sehen noch zu aendern (auch nicht ueber die Schnittstelle). Pruefen, Glaskapsel oben rechts (seit 1.2.129 die einzige
+// Meldung), Herunterladen mit Fortschritt, Abbrechen, Installieren (Installer und Beenden sind ersetzt), automatische Pruefung. Echter Weg durch Electron: net.fetch gegen einen lokalen Webserver.
 //   Mit zusaetzlichem Startargument --updated prueft es auch den Hinweis "Aktualisiert auf Version ...".
 const path = require('node:path');
 const fs = require('node:fs');
@@ -74,6 +74,7 @@ module.exports = async (ctx) => {
   updater._publish({}); // so sieht die Oberflaeche den ersetzten Stand
 
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  ctx.win.setContentSize(1280, 800);
   await ctx.wait(500);
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:${server.address().port}', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(2500);
@@ -81,8 +82,10 @@ module.exports = async (ctx) => {
   const toasts = () => page(`[...document.querySelectorAll('.notice-cap.in')].map((t) => t.textContent.trim())`);
   const upd = () => page(`document.querySelector('.upd-text')?.textContent ?? ''`);
   const btns = () => page(`[...document.querySelectorAll('.upd-buttons button')].map((b) => b.textContent.trim() + (b.disabled ? ' (aus)' : ''))`);
-  const dot = () => page(`(() => { const a = document.querySelector('.tool.has-update'); return a ? a.title : ''; })()`);
-  const clickBtn = (label) => page(`[...document.querySelectorAll('.upd-buttons button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})?.click()`);
+  // Was oben rechts steht: "Zeile 1 / Zeile 2", leer ohne Kapsel
+  const cap = () => page(`[...document.querySelectorAll('.topbar .upd-cap:not([hidden]) .upd-cap-text > *')].map((s) => s.textContent).join(' / ')`);
+  const capIs = (text, ms = 3000) => waitFor(async () => (await cap()) === text, ms);
+  const clickBtn =(label) => page(`[...document.querySelectorAll('.upd-buttons button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})?.click()`);
 
   // ---------- Hinweis nach einem Update (Start durch den Installer mit --updated) ----------
   const flagged = process.argv.includes('--updated');
@@ -116,7 +119,7 @@ module.exports = async (ctx) => {
   await clickBtn('Nach Updates suchen');
   await waitFor(async () => /nicht erreichbar/.test(await upd()), 8000);
   check('Quelle nicht erreichbar: Fehlertext, als Fehler gekennzeichnet, nur der Knopf zum erneuten Suchen (kein "Quelle einstellen")', /nicht erreichbar/.test(await upd()) && (await page(`document.querySelector('.upd-text').classList.contains('bad')`)) && (await btns()).join() === 'Nach Updates suchen', `${await upd()} / ${(await btns()).join()}`);
-  check('Kein Punkt am Profil ohne Update', (await dot()) === '');
+  check('Ohne Update steht oben rechts nichts', (await cap()) === '', await cap());
 
   // ---------- Update im Hintergrund gefunden (nicht auf der Info-Seite) ----------
   updater.getSource = () => SRC;
@@ -124,31 +127,44 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   await updater.check({ manual: false });
   await ctx.capture(path.join(out, 'U-01-general-source.png'));
-  // ---------- Hinweis (Kapsel) und Punkt am Profil; im Profilmenue steht die Version bei "Einstellungen" ----------
-  await waitFor(async () => (await toasts()).some((t) => /Version 0\.0\.99 ist verfügbar/.test(t)), 3000);
-  const t1 = await toasts();
-  check('Hinweis "Version 0.0.99 ist verfuegbar" mit Knopf "Anzeigen"', t1.some((t) => /Version 0\.0\.99 ist verfügbar.*Anzeigen/.test(t)), t1.join(' | '));
-  check('Punkt am Profil mit Tooltip "Update 0.0.99 verfuegbar"', /Update 0\.0\.99 verfügbar/.test(await dot()), await dot());
-  // Gruen, in Groesse und Lage wie der rote Punkt der Mitteilungen (.notice-dot)
-  const dotGeo = await page(`(() => { const b = document.querySelector('.tool.has-update'); const a = getComputedStyle(b, '::after'); const n = getComputedStyle(b.querySelector('.notice-dot')); const c = a.backgroundColor.match(/\\d+/g).map(Number);
-    return { groesse: [a.width, a.height], lage: [a.top, a.right], wie: [n.width, n.height, n.top, n.right], green: c[1] > c[0] + 60 && c[1] > c[2] }; })()`);
-  check('Punkt am Profil: gruen, Groesse und Lage wie der rote Punkt der Mitteilungen', dotGeo.green && [...dotGeo.groesse, ...dotGeo.lage].join() === dotGeo.wie.join(), JSON.stringify(dotGeo));
-  check('Die Version gilt danach als angekuendigt (dauerhaft in den Einstellungen gemerkt)', (await waitFor(() => ctx.config.settings.general.updateSeen === '0.0.99', 3000)) && ctx.config.settings.general.updateSeen === '0.0.99', ctx.config.settings.general.updateSeen);
-  await page(`document.querySelector('.notice-cap.in .notice-cap-action')?.click()`);
-  await waitFor(() => page(`location.hash === '#/settings/about'`));
-  check('"Anzeigen" fuehrt zu Einstellungen > Info', (await page(`location.hash`)) === '#/settings/about');
-  check('...der Hinweis ist weg, der Punkt bleibt', (await waitFor(async () => (await toasts()).length === 0, 1500)) && /0\.0\.99/.test(await dot()));
-  // Zeile "Einstellungen" im Profilmenue: die Unterzeile nennt das Update
+  // ---------- Die Kapsel oben rechts: im Glas der Leiste, sonst meldet nichts das Update ----------
+  check('Oben rechts steht "Update verfügbar", darunter die Version', await capIs('Update verfügbar / Version 0.0.99'), await cap());
+  const still = () => waitFor(() => page(`!document.querySelector('.upd-cap').getAnimations().length`), 3000); // eingeblendet
+  await still();
+  const LOOK = `(() => { const [c, p] = ['.upd-cap', '.navpill'].map((s) => document.querySelector(s)); if (!c || c.hidden) return null; const [a, b, x] = [c, p, c.querySelector('.upd-cap-text')].map((e) => e.getBoundingClientRect());
+    const [s, g] = [c, p].map((e) => getComputedStyle(e)); const reiter = p.querySelector('.nav').getBoundingClientRect(); const wer = p.querySelector('.who').getBoundingClientRect();
+    return { anders: ['backgroundImage', 'backgroundColor', 'backdropFilter', 'borderTopColor', 'borderTopWidth', 'borderTopLeftRadius', 'boxShadow'].filter((k) => s[k] !== g[k]), oben: +(a.top - b.top).toFixed(1), hoehe: [a.height, b.height].map((x) => +x.toFixed(1)), breite: +a.width.toFixed(1),
+      rechts: Math.round(innerWidth - a.right - parseFloat(getComputedStyle(p.parentNode).paddingRight)), frei: Math.round(a.left - b.right), text: Math.round(x.width), ragt: x.width > 0 && (x.left < a.left + 8 || x.right > a.right - 8), name: c.getAttribute('aria-label'), titel: c.title }; })()`;
+  const l1 = await page(LOOK);
+  check('...im selben Glas, gleich hoch und auf einer Hoehe mit der Leiste in der Mitte, rechts am Rand der Seite', !!l1 && !l1.anders.length && l1.oben === 0 && l1.hoehe[0] === l1.hoehe[1] && l1.rechts === 0 && l1.frei >= 18 && l1.text > 60 && !l1.ragt, JSON.stringify(l1));
+  await ctx.capture(path.join(out, 'U-01b-kapsel.png'));
   const inMenu = async () => {
     await page(`document.querySelector('.tool.who').click()`);
     await waitFor(() => page(`!!document.querySelector('.menu.open:not(.closing)')`), 2000);
-    const sub = await page(`[...document.querySelectorAll('.menu.open:not(.closing) .menu-item')].find((b) => b.querySelector('.lbl').textContent === 'Einstellungen')?.querySelector('.sub')?.textContent ?? ''`);
+    const text = await page(`document.querySelector('.menu.open:not(.closing)').innerText`);
     await page(`document.querySelector('.tool.who').click()`);
     await waitFor(() => page(`!document.querySelector('.menu')`), 2000);
-    return sub;
+    return text;
   };
   const m1 = await inMenu();
-  check('Im Profilmenue steht bei "Einstellungen" "Update 0.0.99 verfuegbar"', m1 === 'Update 0.0.99 verfügbar', m1);
+  check('Ein Ereignis, eine Meldung: kein Hinweis unten, kein Punkt am Profil, nichts davon im Profilmenue, und gemerkt wird auch nichts', (await toasts()).length === 0 && !/0\.0\.99|Update/.test(m1) && !(await page(`/0\\.0\\.99/.test(document.querySelector('.tool.who').title) || getComputedStyle(document.querySelector('.tool.who'), '::after').content !== 'none'`)) && !('updateSeen' in ctx.config.settings.general), JSON.stringify({ unten: await toasts(), m1 }));
+  // Ein echter Klick ganz am Rand: die ganze Kapsel ist der Knopf
+  const edge = await page(`(() => { const r = document.querySelector('.upd-cap').getBoundingClientRect(); return { x: Math.round(r.left + 3), y: Math.round(r.top + r.height / 2) }; })()`);
+  for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) ctx.win.webContents.sendInputEvent({ type, ...edge, button: 'left', clickCount: 1 });
+  check('Ein Klick darauf, auch am Rand, fuehrt zu Einstellungen > Info', await waitFor(() => page(`location.hash === '#/settings/about'`), 3000), await page('location.hash'));
+  ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 640, y: 700 });
+  check('...und die Kapsel bleibt stehen', (await cap()) === 'Update verfügbar / Version 0.0.99', await cap());
+  // Dasselbe mit der Tastatur: gleich nach dem Profil, mit sichtbarem Fokus
+  await page(`location.hash = '#/settings/general'`);
+  await waitFor(() => page(`!!${autoSwitch}`));
+  await page(`document.querySelector('.tool.who').focus()`);
+  for (const type of ['keyDown', 'keyUp']) ctx.win.webContents.sendInputEvent({ type, keyCode: 'Tab' });
+  const byKey = await waitFor(() => page(`document.activeElement === document.querySelector('.upd-cap')`), 2000);
+  const ring = await page(`(() => { const s = getComputedStyle(document.querySelector('.upd-cap')); return s.outlineStyle + ' ' + s.outlineWidth; })()`);
+  ctx.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+  ctx.win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); // erst das Zeichen loest bei einem Knopf den Klick aus
+  ctx.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+  check('Mit der Tastatur folgt sie auf das Profil, zeigt den Fokus, und Enter fuehrt ebenfalls dorthin', byKey && /^solid [12]/.test(ring) && (await waitFor(() => page(`location.hash === '#/settings/about'`), 3000)), JSON.stringify({ byKey, ring, hash: await page('location.hash') }));
 
   // ---------- Info: verfuegbar ----------
   await waitFor(async () => /ist verfügbar/.test(await upd()));
@@ -157,6 +173,17 @@ module.exports = async (ctx) => {
   check('Info: Knoepfe "Herunterladen" und "Nach Updates suchen"', (await btns()).join() === 'Herunterladen,Nach Updates suchen', (await btns()).join());
   await ctx.capture(path.join(out, 'U-02-about-available.png'));
 
+  // ---------- Noch einmal von Hand suchen: das gefundene Update bleibt oben stehen, bis eine Suche keines mehr findet ----------
+  await page(`window.__capGone = 0; new MutationObserver(() => { if (document.querySelector('.upd-cap').hidden) window.__capGone++; }).observe(document.querySelector('.upd-cap'), { attributes: true })`);
+  updater.getSource = () => 'http://127.0.0.1:9/';
+  await clickBtn('Nach Updates suchen');
+  await waitFor(async () => /nicht erreichbar/.test(await upd()), 8000);
+  const failed = await cap();
+  updater.getSource = () => SRC;
+  await clickBtn('Nach Updates suchen');
+  await waitFor(async () => /ist verfügbar/.test(await upd()));
+  check('Eine neue Suche von Hand (gescheitert, dann erfolgreich) nimmt die Kapsel nicht weg, auch nicht fuer einen Moment', failed === 'Update verfügbar / Version 0.0.99' && (await cap()) === failed && (await page('window.__capGone')) === 0, JSON.stringify({ failed, danach: await cap(), weg: await page('window.__capGone') }));
+
   // ---------- Herunterladen mit Fortschritt, dann Abbrechen ----------
   await clickBtn('Herunterladen');
   await waitFor(() => page(`!document.querySelector('.upd-bar').hidden && parseInt(document.querySelector('.upd-bar i').style.width) >= 8`), 6000);
@@ -164,6 +191,7 @@ module.exports = async (ctx) => {
   const w1 = await page(`parseInt(document.querySelector('.upd-bar i').style.width)`);
   check('Fortschrittsbalken sichtbar, Text nennt Version und Prozent', (await page(`!document.querySelector('.upd-bar').hidden`)) && /Lade Version 0\.0\.99 … \d+ %/.test(await upd()), `${w1} % / ${await upd()}`);
   check('Waehrend des Ladens nur der Knopf "Abbrechen"', (await btns()).join() === 'Abbrechen', (await btns()).join());
+  check('Oben rechts steht dabei "Update wird geladen"', (await cap()) === 'Update wird geladen / Version 0.0.99', await cap());
   await ctx.capture(path.join(out, 'U-03-about-downloading.png'));
   await waitFor(() => page(`parseInt(document.querySelector('.upd-bar i').style.width) > ${w1}`), 4000);
   const w2 = await page(`parseInt(document.querySelector('.upd-bar i').style.width)`);
@@ -171,7 +199,7 @@ module.exports = async (ctx) => {
   check('Der Knopf bleibt derselbe Knoten (Fokus geht beim Fortschritt nicht verloren)', await page(`document.querySelector('.upd-buttons button') === window.__cancelBtn`));
   await clickBtn('Abbrechen');
   await waitFor(async () => /ist verfügbar/.test(await upd()), 4000);
-  check('Abbrechen: zurueck auf "verfuegbar", Balken weg, kein Fehler', /Version 0\.0\.99 ist verfügbar/.test(await upd()) && (await page(`document.querySelector('.upd-bar').hidden`)) && !(await page(`document.querySelector('.upd-text').classList.contains('bad')`)), await upd());
+  check('Abbrechen: zurueck auf "verfuegbar", Balken weg, kein Fehler', /Version 0\.0\.99 ist verfügbar/.test(await upd()) && (await page(`document.querySelector('.upd-bar').hidden`)) && !(await page(`document.querySelector('.upd-text').classList.contains('bad')`)) && (await cap()) === 'Update verfügbar / Version 0.0.99', `${await upd()} / ${await cap()}`);
   check('...keine halbe Datei im Download-Ordner', !fs.existsSync(updater.dir) || fs.readdirSync(updater.dir).length === 0, JSON.stringify(fs.existsSync(updater.dir) ? fs.readdirSync(updater.dir) : []));
 
   // ---------- Herunterladen bis zum Ende ----------
@@ -179,6 +207,7 @@ module.exports = async (ctx) => {
   await clickBtn('Herunterladen');
   await waitFor(async () => /heruntergeladen und geprüft/.test(await upd()), 15000);
   check('Fertig: "heruntergeladen und geprueft", Knopf "Installieren und neu starten"', /Version 0\.0\.99 ist heruntergeladen und geprüft/.test(await upd()) && (await btns()).join() === 'Installieren und neu starten', `${await upd()} / ${(await btns()).join()}`);
+  check('Oben rechts steht dann "Update bereit"', (await cap()) === 'Update bereit / Version 0.0.99', await cap());
   const done = path.join(updater.dir, file);
   check('Installer liegt vollstaendig und unveraendert im Download-Ordner', fs.existsSync(done) && fs.statSync(done).size === 6 * 1024 * 1024 && fs.readdirSync(updater.dir).length === 1, JSON.stringify(fs.readdirSync(updater.dir)));
   await ctx.capture(path.join(out, 'U-04-about-ready.png'));
@@ -195,57 +224,52 @@ module.exports = async (ctx) => {
   check('Installieren: Installer mit --updated /S --force-run gestartet, danach beendet sich die App', launched.length === 1 && quits === 1 && launched[0].f === done && launched[0].args.join(' ') === '--updated /S --force-run', JSON.stringify({ launched, quits }));
   check('...Anzeige "Installiere ..." ohne Knoepfe', /Installiere/.test(await upd()) && (await btns()).length === 0, await upd());
 
-  // ---------- Automatische Pruefung: neue Version, Hinweis genau einmal ----------
-  updater._publish({ status: 'idle' }); // der Test-Installer hat die App nicht beendet: Zustand zuruecksetzen
+  // ---------- Automatische Pruefung: neue Version ----------
+  updater._publish({ status: 'none' }); // der Test-Installer hat die App nicht beendet: Zustand zuruecksetzen
+  check('Findet eine Suche kein Update mehr, ist die Kapsel weg', await capIs(''), await cap());
   fs.rmSync(done, { force: true });
   ({ file } = publish('0.1.00', 'Neu: noch mehr'));
   await page(`location.hash = '#/home'`);
-  await ctx.wait(800);
-  const before = (await toasts()).filter((t) => /0\.1\.00/.test(t)).length;
+  await waitFor(() => page(`!!document.querySelector('.hero-slide.active')`));
   await updater.check({ manual: false });
-  await waitFor(async () => (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), 3000);
-  check('Automatische Pruefung: Hinweis auf die neue Version 0.1.00', before === 0 && (await toasts()).some((t) => /Version 0\.1\.00 ist verfügbar/.test(t)), (await toasts()).join(' | '));
-  check('...Punkt am Profil nennt 0.1.00', /0\.1\.00/.test(await dot()), await dot());
-  await updater.check({ manual: false });
+  check('Automatische Pruefung: die Kapsel nennt die neue Version 0.1.00, auf der Startseite wie ueberall', await capIs('Update verfügbar / Version 0.1.00'), await cap());
   await ctx.wait(500);
-  check('...zweite Pruefung zeigt keinen weiteren Hinweis fuer dieselbe Version', (await toasts()).filter((t) => /0\.1\.00/.test(t)).length === 1, (await toasts()).join(' | '));
-  await ctx.capture(path.join(out, 'U-05-home-dot.png'));
-  // Laden und bereit: Punkt und Zeile im Profilmenue bleiben; ohne Update verschwinden beide
-  updater._publish(updater._found({ status: 'downloading', received: 100 }));
-  await ctx.wait(200);
-  const m3 = await inMenu();
-  updater._publish(updater._found({ status: 'ready' }));
-  await ctx.wait(200);
-  const m4 = await inMenu();
-  updater._publish({ status: 'none' });
-  await ctx.wait(200);
-  const m5 = await inMenu();
-  check('Beim Laden und danach nennt das Profilmenue das Update weiter, ohne Update sind Zeile und Punkt weg', [m3, m4].every((m) => m === 'Update 0.1.00 verfügbar') && m5 === '' && (await dot()) === '', JSON.stringify({ m3, m4, m5 }));
-  await updater.check({ manual: false }); // zurueck auf "verfuegbar" (derselbe Hinweis kommt nicht noch einmal)
-  await waitFor(async () => /0\.1\.00/.test(await dot()), 3000);
-  check('...die Version ist als angekuendigt gemerkt', ctx.config.settings.general.updateSeen === '0.1.00', ctx.config.settings.general.updateSeen);
-  // Neustart der Oberflaeche (so wie ein App-Neustart mit demselben gefundenen Update): derselbe Hinweis kommt NICHT noch einmal
-  await page(`document.dispatchEvent(new CustomEvent('relogin'))`);
-  await ctx.wait(4000);
-  check('Nach einem Neustart der Oberflaeche kommt der Hinweis fuer dieselbe Version nicht noch einmal (nur der Punkt bleibt)', !(await toasts()).some((t) => /0\.1\.00/.test(t)) && /0\.1\.00/.test(await dot()), `${(await toasts()).join(' | ')} / dot=${await dot()}`);
+  await ctx.capture(path.join(out, 'U-05-home.png'));
+  // Neu aufgebaute Oberflaeche (erneute Anmeldung, Sprachwahl, "Neu laden")
+  await page(`document.querySelector('.topbar').dataset.old = '1'; document.dispatchEvent(new CustomEvent('relogin'))`);
+  await waitFor(() => page(`!!document.querySelector('.topbar:not([data-old])') && !!document.querySelector('.hero-slide.active')`));
+  check('Auch die neu aufgebaute Oberflaeche zeigt sie, und unten kommt kein Hinweis dazu', (await cap()) === 'Update verfügbar / Version 0.1.00' && !(await toasts()).some((t) => /0\.1\.00/.test(t)), `${await cap()} / ${(await toasts()).join(' | ')}`);
 
-  // ---------- Nicht stoeren: waehrend der Wiedergabe kein Hinweis, er kommt danach ----------
-  await page(`document.documentElement.classList.add('playing')`);
-  ({ file } = publish('0.1.01', 'Neu: Feinschliff'));
-  await updater.check({ manual: false });
-  await ctx.wait(1000);
-  check('Waehrend der Wiedergabe (Klasse "playing") kein Hinweis, der Punkt ist trotzdem da', !(await toasts()).some((t) => /0\.1\.01/.test(t)) && /0\.1\.01/.test(await dot()) && ctx.config.settings.general.updateSeen === '0.1.00', `${(await toasts()).join(' | ')} / dot=${await dot()} / seen=${ctx.config.settings.general.updateSeen}`);
-  await page(`document.documentElement.classList.remove('playing'); document.dispatchEvent(new Event('visibilitychange'))`);
-  check('Nach der Wiedergabe meldet sich der Hinweis (einmal)', await waitFor(async () => (await toasts()).some((t) => /Version 0\.1\.01 ist verfügbar/.test(t)), 4000) && ctx.config.settings.general.updateSeen === '0.1.01');
-  // Fenster nicht sichtbar (minimiert): der Hinweis wartet, bis man es wieder sieht. Das Minimieren selbst ist in der VM unzuverlaessig, deshalb meldet die Seite
-  // hier "hidden" ueber document.visibilityState (das liest der Hinweis) und danach wieder "visible" mit dem Ereignis visibilitychange.
-  ({ file } = publish('0.1.02', 'Neu: noch ein Stueck'));
-  await page(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
-  await updater.check({ manual: false });
-  await ctx.wait(1200);
-  check('Bei nicht sichtbarem Fenster kommt kein Hinweis (er waere unsichtbar und verbraucht)', !(await toasts()).some((t) => /0\.1\.02/.test(t)) && ctx.config.settings.general.updateSeen === '0.1.01' && /0\.1\.02/.test(await dot()), `seen=${ctx.config.settings.general.updateSeen} / dot=${await dot()}`);
-  await page(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
-  check('...er kommt, sobald das Fenster wieder sichtbar ist', await waitFor(async () => (await toasts()).some((t) => /Version 0\.1\.02 ist verfügbar/.test(t)), 5000) && ctx.config.settings.general.updateSeen === '0.1.02');
+  // ---------- Jede Breite, beide Sprachen, mit und ohne "Laeuft gerade": nie ueber der Leiste in der Mitte, kein Text ragt heraus ----------
+  const bad = [];
+  const shown = {};
+  for (const language of ['de', 'en']) {
+    await page(`import('./js/state.js').then((m) => m.updateSettings({ language: '${language}' })).then(() => { document.querySelector('.topbar').dataset.old = '1'; document.dispatchEvent(new CustomEvent('relocalize')); })`);
+    await waitFor(() => page(`!!document.querySelector('.topbar:not([data-old]) .upd-cap:not([hidden])')`));
+    await still();
+    for (const width of [920, 1000, 1060, 1100, 1140, 1200, 1280, 1600, 1920]) {
+      ctx.win.setContentSize(width, 800);
+      await waitFor(() => page(`innerWidth === ${width}`), 2000);
+      for (const status of ['available', 'downloading', 'ready']) {
+        updater._publish(updater._found({ status, received: 100 }));
+        await ctx.wait(60);
+        for (const playing of [false, true]) {
+          const l = await page(`(() => { const p = document.querySelector('.toolpill'); p.querySelector('.now-playing')?.remove(); if (${playing}) p.prepend(Object.assign(document.createElement('button'), { className: 'tool now-playing' })); return ${LOOK}; })()`);
+          if (!l || l.frei < 18 || l.ragt || l.rechts !== 0 || l.oben !== 0 || l.hoehe[0] !== l.hoehe[1] || (l.text ? l.breite < l.text : l.breite !== l.hoehe[0]) || !/0\.1\.00/.test(l.titel)) bad.push({ language, width, status, playing, l });
+          if (status === 'downloading') shown[`${language} ${width}${playing ? ' laeuft' : ''}`] = l?.text ?? null;
+        }
+      }
+      if (width === 920 || width === 1100) {
+        await page(`document.querySelector('.toolpill .now-playing')?.remove()`);
+        await ctx.wait(150); // sonst zeigt die Aufnahme noch das Bild davor
+        await ctx.capture(path.join(out, `U-06-${language}-${width}.png`));
+      }
+    }
+  }
+  check('In jeder Breite frei neben der Leiste, der Text ganz oder gar nicht (dann ein runder Knopf mit Tooltip)', !bad.length, JSON.stringify(bad.slice(0, 3)));
+  check('...ab 1200 immer mit Text, ohne "Laeuft gerade" schon ab 1140, bei 920 nur das Symbol', ['de', 'en'].every((x) => shown[`${x} 1140`] > 60 && shown[`${x} 1200 laeuft`] > 60 && shown[`${x} 920`] === 0), JSON.stringify(shown));
+  await page(`import('./js/state.js').then((m) => m.updateSettings({ language: 'de' })).then(() => void document.dispatchEvent(new CustomEvent('relocalize')))`);
+  ctx.win.setContentSize(1280, 800);
   // ---------- Automatische Suche ausschalten ----------
   await page(`location.hash = '#/settings/general'`);
   await waitFor(() => page(`!!${autoSwitch}`));

@@ -1,5 +1,6 @@
 package dev.jellycloud.player
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -7,20 +8,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
+import dev.jellycloud.player.design.AppMenuItem
 import dev.jellycloud.player.design.JcLayout
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.SecondaryButton
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -73,5 +79,19 @@ class TvButtonTest {
         screen.onNodeWithText("Daneben").assertIsFocused()
         press("Daneben", Key.DirectionLeft)
         screen.onNodeWithText("Daneben").assertIsFocused()
+    }
+
+    /** Zeilen einer Auswahl (Staffel, Sortieren, Filter): TalkBack nennt die gewaehlte "ausgewaehlt" (bis 1.2.128 war der Haken nur gezeichnet). */
+    @Test fun gewaehlteZeileEinesMenues() {
+        screen.setContent {
+            CompositionLocalProvider(LocalLayout provides JcLayout(isTablet = false, isTV = true, width = 960.dp, height = 540.dp)) {
+                Column {
+                    AppMenuItem("Staffel 1", {})
+                    AppMenuItem("Staffel 2", {}, checked = true)
+                }
+            }
+        }
+        screen.onNodeWithText("Staffel 2").assertIsSelected()
+        assertNull("die uebrigen Zeilen sind keine Schalter", screen.onNodeWithText("Staffel 1").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
     }
 }

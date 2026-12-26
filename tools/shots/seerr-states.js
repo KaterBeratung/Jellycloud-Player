@@ -4,6 +4,7 @@
 //  - fremde Sitzung: meldet Seerr ein anderes Konto, wird die Sitzung abgemeldet und verworfen, "Erneut anmelden"
 //  - zwei Profile, zwei Seerr-Benutzer (eines mit einem anderen Jellyfin-Konto): der Wechsel stellt jeweils die eigene Sitzung her, und die gewaehlte
 //    Ansicht der Anfragen gilt nur fuer das Profil, das sie gewaehlt hat (in jeder Sprache)
+//  - "Trennen", waehrend eine neue Anmeldung noch laeuft: es bleibt getrennt
 //  - Sprache der Seerr-Texte (language=de an Suche und Trends, nicht an Anmeldung und Rechte)
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/seerr-states.js
 const path = require('node:path');
@@ -24,7 +25,7 @@ module.exports = async (ctx) => {
     if (e.level === 'error' || e.level >= 3) consoleErrors.push(`${e.message} (${e.sourceId}:${e.lineNumber})`);
   });
   const PORT = 8993;
-  const PORT2 = 8992; // derselbe Testserver unter einer zweiten Adresse: ein zweites Profil
+  const PORT2 = 8992; // derselbe Testserver unter einer zweiten Adresse, dort mit eigener Kennung: ein zweites Profil
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(PORT, '127.0.0.1', resolve);
@@ -154,6 +155,7 @@ module.exports = async (ctx) => {
   check('Abbrechen laesst Seerr verbunden', ctx.config.getSeerr()?.secret === SEERR.sid && (await stateOf()) === 'connected');
 
   // ---------- Zweites Profil mit einem anderen Jellyfin-Konto bei Seerr ----------
+  await fetch(`http://127.0.0.1:${PORT}/__debug/server?host=127.0.0.1:${PORT2}&id=${'b'.repeat(32)}`, { method: 'POST' });
   await ctx.run(`window.jc.login({url:'http://127.0.0.1:${PORT2}', username:'demo', password:'demo'}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`!!document.querySelector('.home')`, 8000);
   await ctx.wait(1200);
@@ -218,6 +220,23 @@ module.exports = async (ctx) => {
   await switchTo(PORT, anew);
   const entered = await requestsHead();
   check('Profilwechsel im Reiter Anfragen: das andere Profil beginnt mit "Meine Anfragen" und "Offen"', chosen.join() === 'Verwalten,Abgeschlossen' && entered.join() === 'Meine Anfragen,Offen', JSON.stringify({ chosen, entered }));
+
+  // ---------- "Trennen", waehrend die neue Anmeldung noch laeuft ----------
+  SEERR.sid = `mock-seerr-sid-${Date.now().toString(36)}`;
+  await go('#/settings/seerr', `document.querySelector('.settings-panel .status-row')?.dataset.state === 'unauthorized'`);
+  await type('.settings-panel input[type=password]', 'demo');
+  state.delays.auth = 2500;
+  await clickText('.settings-panel [data-action="seerr-password"]', 'Mit Passwort anmelden');
+  const signingIn = await waitFor(`document.querySelector('.settings-panel [data-action="seerr-password"]')?.classList.contains('loading')`, 1500);
+  await clickText('.settings-panel .link-row.danger', 'Trennen');
+  await waitFor(`!!document.querySelector('.mdl')`, 1500);
+  await clickText('.mdl .btn', 'Trennen');
+  const cut = await waitFor(`!document.querySelector('.settings-panel .status-row')`, 1500);
+  const loggedOut = SEERR.counters.logouts;
+  await ctx.wait(3200); // so spaet gelingt sie bei Seerr noch
+  state.delays.auth = 0;
+  const late = await ctx.run(`({ row: !!document.querySelector('.settings-panel .status-row'), errors: [...document.querySelectorAll('.settings-panel .form-error')].map((e) => e.textContent).join(''), busy: !!document.querySelector('.settings-panel .btn.loading') })`);
+  check('Getrennt, waehrend die neue Anmeldung lief: es bleibt getrennt, ohne Fehlermeldung, die spaete Sitzung ist bei Seerr abgemeldet', signingIn && cut && !late.row && !late.errors && !late.busy && !ctx.config.getSeerr() && SEERR.counters.logouts === loggedOut + 1, JSON.stringify({ signingIn, cut, late, seerr: !!ctx.config.getSeerr(), logouts: SEERR.counters.logouts - loggedOut }));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

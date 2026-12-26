@@ -73,7 +73,7 @@ class QuickConnectKeyboardTest {
             JellycloudTheme(ThemeName.MIDNIGHT, "#f5f5f7", motionReduced = true) {
                 CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
                     Box(Modifier.fillMaxSize().background(LocalTheme.current.bg), contentAlignment = Alignment.Center) {
-                        QuickConnectAuthorizeScreen(account, client, onSignedOut = {}, onClose = {})
+                        QuickConnectAuthorizeScreen(account, client, refused = { null }, onClose = {})
                     }
                 }
             }

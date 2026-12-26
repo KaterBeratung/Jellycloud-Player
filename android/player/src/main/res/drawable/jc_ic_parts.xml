@@ -1,15 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Knopf "Teile" im Player (Film aus mehreren Dateien). Form wie "parts" der App (src/renderer/js/icons.js): Rahmen mit zwei Trennlinien -->
+<!-- Knopf "Teile" im Player (Film aus mehreren Dateien). Phosphor Icons 2.1.1 (MIT): "parts" aus phosphor.json -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="256"
+    android:viewportHeight="256">
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M5.4,6h13.2a2.4,2.4 0,0 1,2.4 2.4v7.2a2.4,2.4 0,0 1,-2.4 2.4h-13.2a2.4,2.4 0,0 1,-2.4 -2.4v-7.2a2.4,2.4 0,0 1,2.4 -2.4zM9,6v12M15,6v12" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40ZM56,56h64V200H56ZM200,200H136V56h64V200Z" />
 </vector>

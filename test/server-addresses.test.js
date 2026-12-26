@@ -47,6 +47,16 @@ test('Zu einem Eintrag gehoeren seine erste und seine zweite Adresse, sonst kein
   assert.ok(!A.belongs('', { url: home, alternateUrl: '' }), 'eine leere Eingabe ist keine zweite Adresse');
 });
 
+test('Leitet eine Adresse eines Eintrags um, tritt das Ziel an ihre Stelle; fallen beide zusammen, bleibt eine', () => {
+  const both = { url: 'http://jf.test', alternateUrl: 'http://weg.test' };
+  assert.deepEqual(A.redirected(both, 'http://JF.test/', 'https://jf.test'), { url: 'https://jf.test', alternateUrl: 'http://weg.test' });
+  assert.deepEqual(A.redirected(both, 'http://weg.test', 'https://weg.test'), { url: 'http://jf.test', alternateUrl: 'https://weg.test' });
+  assert.deepEqual(A.redirected({ url: home }, home, away), { url: away, alternateUrl: '' });
+  assert.deepEqual(A.redirected({ url: home, alternateUrl: away }, home, away), { url: away, alternateUrl: '' });
+  assert.deepEqual(A.redirected({ url: home, alternateUrl: away }, away, home), { url: home, alternateUrl: '' });
+  assert.deepEqual(A.redirected(both, 'http://fremd.test', 'https://fremd.test'), both, 'eine fremde Adresse aendert nichts');
+});
+
 // 115.9: Adresse in Gebrauch und Hinweis "Verbunden über" (Faelle aus JellycloudTests/ServerAddressesTests.swift, Build 115)
 test('Ein Profil zeigt mit zweiter Adresse die benutzte, sonst die eigene', () => {
   assert.equal(A.shown(away, home, away), away);
@@ -74,16 +84,12 @@ test('Eine lange Adresse bricht nach Punkt und Schraegstrich und vor dem Port um
   assert.equal(A.breakable('jellyfin.int:80').replaceAll(zw, ''), 'jellyfin.int:80');
 });
 
-test('Der Hinweis wartet auf die Startanimation und einen anderen Hinweis; neben "Auf diesem Gerät fortsetzen" und im Player entfaellt er', () => {
+test('Der Hinweis wartet auf die Startanimation und einen anderen Hinweis; im Player entfaellt er', () => {
   assert.equal(A.noticeStep({ splash: true }), 'wait');
   assert.equal(A.noticeStep({ otherNotice: true }), 'wait');
   assert.equal(A.noticeStep({}), 'show');
-  assert.equal(A.noticeStep({ splash: true, handoff: true }), 'drop');
+  assert.equal(A.noticeStep({ splash: true, playing: true }), 'drop');
   assert.equal(A.noticeStep({ otherNotice: true, playing: true }), 'drop');
-  // Schon sichtbar: er weicht "Auf diesem Gerät fortsetzen" und dem Player
-  assert.ok(A.keepsNotice({}));
-  assert.ok(!A.keepsNotice({ handoff: true }));
-  assert.ok(!A.keepsNotice({ playing: true }));
 });
 
 test('Fristen wie die Apple-App: Pruefung 8 s, Versuch nach Ausfall 8 s, stiller Weg zurueck 4 s', () => {

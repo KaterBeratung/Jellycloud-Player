@@ -133,6 +133,14 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
 
     val active: StoredAccount? get() = state.value.let { f -> f.accounts.firstOrNull { it.id == f.activeId } }
 
+    /** Profile, die in diesem Lauf umgezogen sind: ihre fruehere Kennung und die jetzige (`move`). */
+    private val moved = HashMap<String, String>()
+
+    /** Die jetzige Kennung eines Profils: wer noch die von vor einem Umzug haelt (offene Seiten, laufende Arbeit), meint dasselbe. */
+    fun currentId(id: String): String = if (state.value.accounts.any { it.id == id }) id else moved[id] ?: id
+
+    fun find(id: String): StoredAccount? = currentId(id).let { now -> state.value.accounts.firstOrNull { it.id == now } }
+
     /**
      * Merkt ein angemeldetes Profil und macht es aktiv. Dasselbe Profil (Server und Benutzer) wird ersetzt; ein fuenftes neues ist nicht erlaubt
      * (`TooManyProfiles`), das entscheidet die Oberflaeche vorher.
@@ -148,45 +156,54 @@ class AccountStore(private val file: File, private val sealer: Sealer) {
     }
 
     /** Setzt (oder entfernt, null) die zweite Adresse eines Profils samt der Kennung des Servers, unter der sie geprueft wurde. */
-    suspend fun setAlternate(id: String, alternateUrl: String?, serverId: String?) = lock.withLock {
-        val cur = state.value
-        if (cur.accounts.none { it.id == id }) return@withLock
-        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alternateUrl = alternateUrl, serverId = serverId ?: it.serverId) else it }))
-    }
+    suspend fun setAlternate(id: String, alternateUrl: String?, serverId: String?) =
+        change(id) { it.copy(alternateUrl = alternateUrl, serverId = serverId ?: it.serverId) }
 
     /** Traegt die Kennung des Servers bei einem Profil nach, dem sie fehlt (aus der Capacitor-App uebernommen, `LegacyImport`). */
-    suspend fun setServerId(id: String, serverId: String) = lock.withLock {
-        val cur = state.value
-        if (cur.accounts.none { it.id == id && it.serverId == null }) return@withLock
-        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(serverId = serverId) else it }))
-    }
+    suspend fun setServerId(id: String, serverId: String) = change(id) { it.copy(serverId = it.serverId ?: serverId) }
 
     /** Setzt (oder entfernt, null) die Seerr-Sitzung eines Profils. */
-    suspend fun setSeerr(id: String, seerr: SeerrAccount?) = lock.withLock {
-        val cur = state.value
-        if (cur.accounts.none { it.id == id }) return@withLock
-        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(seerr = seerr) else it }))
+    suspend fun setSeerr(id: String, seerr: SeerrAccount?) = change(id) { it.copy(seerr = seerr) }
+
+    suspend fun rename(id: String, alias: String) =
+        change(id) { it.copy(alias = alias.replace(Regex("[\\u0000-\\u001f]"), "").trim().take(40).ifEmpty { null }) }
+
+    /**
+     * Dasselbe Profil unter anderen Adressen (samt Name und Kennung des Servers dort). Mit einer neuen ersten Adresse bekommt es eine neue Kennung; mit der
+     * alten findet man es weiter (`currentId`).
+     */
+    suspend fun move(id: String, to: StoredAccount) =
+        change(id) { it.copy(url = to.url, alternateUrl = to.alternateUrl, serverName = to.serverName, serverId = to.serverId) }
+
+    /** Aendert ein Profil, wenn es (noch) gemerkt ist und sich etwas aendert; war es aktiv, bleibt es das. */
+    private suspend fun change(id: String, work: (StoredAccount) -> StoredAccount) = lock.withLock {
+        val before = find(id) ?: return@withLock
+        val after = work(before)
+        if (after == before) return@withLock
+        if (after.id != before.id) {
+            // Vor dem Schreiben: wer den neuen Stand gemeldet bekommt, fragt schon danach
+            moved.entries.forEach { if (it.value == before.id) it.setValue(after.id) }
+            moved[before.id] = after.id
+        }
+        swap(before.id, after)
     }
 
     suspend fun activate(id: String) = lock.withLock {
-        val cur = state.value
-        if (cur.accounts.any { it.id == id } && cur.activeId != id) write(cur.copy(activeId = id))
+        val now = find(id)?.id ?: return@withLock
+        if (state.value.activeId != now) write(state.value.copy(activeId = now))
     }
 
     /** Entfernt ein Profil; war es aktiv, ist danach keines aktiv (die Oberflaeche zeigt die Auswahl). */
     suspend fun remove(id: String) = lock.withLock {
         val cur = state.value
-        write(AccountsFile(cur.accounts.filter { it.id != id }, cur.activeId.takeIf { it != id }))
+        val now = currentId(id)
+        write(AccountsFile(cur.accounts.filter { it.id != now }, cur.activeId.takeIf { it != now }))
     }
 
-    suspend fun rename(id: String, alias: String) = lock.withLock {
-        val clean = alias.replace(Regex("[\\u0000-\\u001f]"), "").trim().take(40)
-        val cur = state.value
-        write(cur.copy(accounts = cur.accounts.map { if (it.id == id) it.copy(alias = clean.ifEmpty { null }) else it }))
-    }
+    /** Ersetzt ein Profil durch ein anderes; war es aktiv, ist es jetzt dieses. */
+    suspend fun replace(oldId: String, updated: StoredAccount) = lock.withLock { swap(oldId, updated) }
 
-    /** Ersetzt ein Profil (neue Serveradresse: neue Kennung); war es aktiv, bleibt es das. */
-    suspend fun replace(oldId: String, updated: StoredAccount) = lock.withLock {
+    private suspend fun swap(oldId: String, updated: StoredAccount) {
         val cur = state.value
         val list = cur.accounts.map { if (it.id == oldId) updated else it }.distinctBy { it.id }
         write(AccountsFile(list, if (cur.activeId == oldId) updated.id else cur.activeId))

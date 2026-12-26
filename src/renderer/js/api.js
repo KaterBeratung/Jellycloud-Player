@@ -1,13 +1,34 @@
-// Duenne Schicht ueber window.jc: alle Jellyfin-Aufrufe laufen im Hauptprozess (Token verlaesst ihn nie).
+import { connectionInUse, explainRefusal } from './connection.js';
+
+/**
+ * Duenne Schicht ueber window.jc: alle Jellyfin-Aufrufe laufen im Hauptprozess (Token verlaesst ihn nie). Lehnt Jellyfin ab (401), sieht sie nach, was es heisst,
+ * bevor der Fehler die Seite erreicht: ist die Anmeldung abgelaufen, steht dann schon die Anmeldeseite, und keine Seite meldet es selbst.
+ */
 export const api = new Proxy(
   {},
   {
     get:
       (_t, method) =>
-      (...args) =>
-        window.jc.api(String(method), ...args)
+      async (...args) => {
+        const via = connectionInUse();
+        try {
+          return await window.jc.api(String(method), ...args);
+        } catch (e) {
+          throw await explainRefusal(e, via);
+        }
+      }
   }
 );
+
+const IDS_PER_REQUEST = 60;
+/** Die Eintraege zu diesen Kennungen, in deren Reihenfolge; was es nicht mehr gibt, fehlt. In Bloecken: eine Adresse ueber 8 KB lehnt der Server ab. */
+export async function itemsById(ids) {
+  const blocks = [];
+  for (let i = 0; i < ids.length; i += IDS_PER_REQUEST) blocks.push(ids.slice(i, i + IDS_PER_REQUEST));
+  const answers = await Promise.all(blocks.map((b) => api.getItems({ ids: b.join(',') })));
+  const found = new Map(answers.flatMap((r) => r.Items ?? []).map((item) => [item.Id, item]));
+  return ids.map((id) => found.get(id)).filter(Boolean);
+}
 
 /**
  * Bilder werden als jellycloud://-Adressen genannt. Im Desktop-Programm holt sie ein Protokoll im Hauptprozess (mit Zugangsdaten und Bildspeicher),

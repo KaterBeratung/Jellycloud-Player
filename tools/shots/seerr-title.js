@@ -108,11 +108,103 @@ module.exports = async (ctx) => {
   // ---------- Kontingent und Rechte ----------
   SEERR.quota.tv = { limit: 3, days: 7, used: 1 };
   await openPage('tv', 2001);
-  check('Kontingent vorher: "Noch 2 von 3 Anfragen in 7 Tagen."', await waitFor(`document.querySelector('.seerr-page .seerr-page-note')?.textContent === 'Noch 2 von 3 Anfragen in 7 Tagen.'`, 4000), await page('.seerr-page-note'));
+  const noteIs = (text, ms = 5000) => waitFor(`document.querySelector('.seerr-page .seerr-page-note')?.textContent === ${JSON.stringify(text)}`, ms);
+  check('Kontingent vorher, bei einer Serie in Staffeln: "Noch 2 von 3 Staffeln in 7 Tagen."', await noteIs('Noch 2 von 3 Staffeln in 7 Tagen.'), await page('.seerr-page-note'));
   SEERR.quota.tv = { limit: 3, days: 7, used: 3 };
   await openPage('tv', 2001);
   check('Kontingent erschoepft: Hinweis, der Knopf ist gesperrt', (await waitFor(`/Kontingent ist erschöpft \\(3 in 7 Tagen\\)/.test(document.querySelector('.seerr-page .seerr-page-note')?.textContent ?? '')`, 4000)) && (await ctx.run(`document.querySelector('.seerr-page .seerr-request')?.disabled === true`)), await page('.seerr-page-note'));
+
+  // Die Auswahl kennt das Kontingent: vorgewaehlt ist nur, was noch geht; mehr sperrt "Anfragen", und an Stelle des Fusssatzes steht, wie viele noch gehen
+  const sheet = () =>
+    ctx.run(`(() => { const m = document.querySelector('.mdl-scrim:not(.closing) .mdl'); if (!m) return null; const foot = [...m.querySelectorAll('.season-chooser .group-foot')].filter((p) => p.textContent && getComputedStyle(p).visibility !== 'hidden'); return { on: [...m.querySelectorAll('.season-pick')].filter((r) => r.querySelector('.switch.on')).map((r) => r.querySelector('.setting-label').textContent), free: !m.querySelector('.mdl-actions .btn:last-child').disabled, foot: foot.map((p) => p.textContent).join(' | '), h: Math.round(m.getBoundingClientRect().height) }; })()`);
+  const flip = async (name) => {
+    await ctx.run(`[...document.querySelectorAll('.mdl .season-pick')].find((r) => r.querySelector('.setting-label').textContent === ${JSON.stringify(name)}).querySelector('.switch').click()`);
+    await ctx.wait(200);
+  };
+  const press = (label) => ctx.run(`[...document.querySelectorAll('.mdl-scrim:not(.closing) .mdl-actions .btn')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+  const sheetOpen = async (ms = 3000) => {
+    const ok = await waitFor(`!!document.querySelector('.mdl-scrim:not(.closing) .mdl')`, ms);
+    await ctx.wait(500);
+    return ok;
+  };
+  const choose = async () => {
+    await ctx.run(`(() => { const b = document.querySelector('.seerr-page .seerr-request'); b.focus(); b.click(); })()`); // die Maus gibt dem Knopf auch den Fokus
+    return sheetOpen();
+  };
+  const FOOT = 'Schon vorhandene oder angefragte Staffeln werden nicht noch einmal angefragt.';
+  SEERR.requests.length = 0; // Staffel 2 und 3 sind wieder offen
+  SEERR.quota.tv = { limit: 3, days: 7, used: 2 };
+  await openPage('tv', 2001);
+  await noteIs('Noch 1 von 3 Staffeln in 7 Tagen.');
+  await choose();
+  const within = await sheet();
+  check('Kontingent fuer eine Staffel: nur die erste offene ist vorgewaehlt, "Anfragen" ist frei', JSON.stringify(within?.on) === '["Staffel 2"]' && within.free && within.foot === FOOT, JSON.stringify(within));
+  await flip('Staffel 3');
+  const over = await sheet();
+  check('...mit der zweiten ist "Anfragen" gesperrt und der Satz sagt, warum, ohne dass sich das Fenster ruehrt', over?.on.length === 2 && !over.free && over.foot === 'Dein Kontingent reicht nur noch für eine Staffel.' && over.h === within.h, JSON.stringify(over));
+  await ctx.capture(path.join(out, 'ST-02b-kontingent.png'));
+  await flip('Staffel 2');
+  const swapped = await sheet();
+  check('...eine andere statt der ersten geht, der Fusssatz ist wieder da', JSON.stringify(swapped?.on) === '["Staffel 3"]' && swapped.free && swapped.foot === FOOT && swapped.h === within.h, JSON.stringify(swapped));
+  state.log.length = 0;
+  await press('Anfragen');
+  check('...und kommt an; danach ist das Kontingent erschoepft', (await noteIs('Dein Kontingent ist erschöpft (3 in 7 Tagen).')) && JSON.stringify(bodies()) === JSON.stringify([{ mediaType: 'tv', mediaId: 2001, is4k: false, seasons: [3] }]), JSON.stringify([bodies(), await page('.seerr-page-note')]));
+  await ctx.wait(400);
+  check('...der Knopf ist jetzt gesperrt, und der Fokus steht auf dem naechsten der Reihe, statt verloren zu sein', (await ctx.run(`document.querySelector('.seerr-page .seerr-request')?.disabled === true`)) && (await ctx.run(`document.activeElement?.dataset.action`)) === 'more', await ctx.run(`document.activeElement?.outerHTML.slice(0, 120)`));
+  // Seit die Seite es las, hat jemand das Kontingent verbraucht: Seerr lehnt ab, und die Seite liest es neu
+  SEERR.requests.length = 0;
+  SEERR.quota.tv = { limit: 3, days: 7, used: 1 };
+  await openPage('tv', 2001);
+  await noteIs('Noch 2 von 3 Staffeln in 7 Tagen.');
+  await choose();
+  SEERR.quota.tv.used = 2;
+  await press('Anfragen');
+  check('Seerr lehnt wegen des Kontingents ab: der Satz nennt es', await noteIs('Das Kontingent reicht dafür nicht.'), await page('.seerr-page-note'));
+  await ctx.wait(400);
+  await choose();
+  const reread = await sheet();
+  check('...und die naechste Auswahl rechnet mit dem neuen Stand', JSON.stringify(reread?.on) === '["Staffel 2"]', JSON.stringify(reread));
+  await press('Abbrechen');
+  // Das Kontingent ist beim Klick noch unterwegs: die Auswahl wartet kurz darauf, hoechstens rund eine Sekunde, und geht nur einmal auf
+  const hold = (what) => fetch(`${BASE}/__debug/delay?seerr=${what}`, { method: 'POST' });
+  await go('#/home', `!!document.querySelector('.home')`);
+  await hold('/user/');
+  await openPage('tv', 2001);
+  await ctx.run(`(() => { const b = document.querySelector('.seerr-page .seerr-request'); b.click(); b.click(); })()`);
+  await ctx.wait(300);
+  const early = await sheet();
+  await hold('0');
+  await sheetOpen();
+  const late = await sheet();
+  check('Kontingent noch unterwegs: die Auswahl kommt erst mit ihm und nur einmal', early === null && JSON.stringify(late?.on) === '["Staffel 2"]' && (await ctx.run(`document.querySelectorAll('.mdl-scrim').length`)) === 1, JSON.stringify([early, late]));
+  await press('Abbrechen');
+  await go('#/home', `!!document.querySelector('.home')`);
+  await hold('/user/');
+  await openPage('tv', 2001);
+  const waitStart = Date.now();
+  await ctx.run(`document.querySelector('.seerr-page .seerr-request').click()`);
+  await waitFor(`!!document.querySelector('.mdl')`, 5000);
+  const waited = Date.now() - waitStart;
+  const unknown = await sheet();
+  check('...antwortet Seerr darauf nicht, geht sie nach rund einer Sekunde ohne Sperre auf', waited >= 700 && waited < 2000 && unknown?.on.length === 2 && unknown.free, JSON.stringify([waited, unknown]));
+  await ctx.wait(300);
+  await press('Abbrechen');
+  await hold('0');
+  // Erfolg ohne Anfrage (202): Seerr kennt keine Staffel mehr, die sich anfragen laesst. Hat sie eben jemand anderes angefragt, sagt die Seite das
   SEERR.quota.tv = { limit: 0, days: 7, used: 0 };
+  await openPage('tv', 2001);
+  await choose();
+  SEERR.media.set('tv:2001', 5);
+  await press('Anfragen');
+  check('Seerr legt nichts an: die Seite sagt es', await noteIs('Seerr nennt dazu keine Staffel, die sich anfragen lässt.'), await page('.seerr-page-note'));
+  SEERR.media.delete('tv:2001');
+  await openPage('tv', 2001);
+  await choose();
+  SEERR.seasonStates.set('tv:2001', { 1: 5, 2: 2, 3: 2 });
+  await press('Anfragen');
+  check('...war jemand schneller, heisst es "schon angefragt"', await noteIs('Dieser Titel ist schon angefragt.'), await page('.seerr-page-note'));
+  SEERR.seasonStates.set('tv:2001', { 1: 5 });
+
   SEERR.permissions = 262144; // darf nur Filme anfragen
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
   await waitFor(`!!document.querySelector('.topbar')`, 6000);
@@ -172,6 +264,18 @@ module.exports = async (ctx) => {
   await pickMore('Gemerkt');
   check('"Gemerkt" nimmt ihn wieder von der Merkliste', (await waitFor(`[...document.querySelectorAll('.notice-cap.in')].some((t) => /Von der Merkliste genommen/.test(t.innerText))`, 4000)) && !SEERR.watchlist.some((w) => w.tmdbId === 603), JSON.stringify(SEERR.watchlist));
   await ctx.capture(path.join(out, 'ST-05-kopf-neu.png'));
+  SEERR.expired = true;
+  await pickMore('Merken');
+  const outdated = await waitFor(`/Seerr-Anmeldung abgelaufen/.test(document.querySelector('.notice-cap.in .notice-cap-text')?.textContent ?? '')`, 4000);
+  const way = await ctx.run(`[...document.querySelectorAll('.notice-cap.in button')].at(-1)?.textContent ?? ''`);
+  check('"Merken" bei abgelaufener Seerr-Anmeldung: derselbe Hinweis wie ueberall, mit "Erneut anmelden"', outdated && way === 'Erneut anmelden' && !SEERR.watchlist.length, JSON.stringify([way, await ctx.run(`document.querySelector('.notice-cap.in')?.textContent`)]));
+  await ctx.capture(path.join(out, 'ST-06-merken-abgelaufen.png'));
+  await ctx.run(`[...document.querySelectorAll('.notice-cap.in button')].at(-1)?.click()`);
+  check('...der Knopf fuehrt in die Seerr-Einstellungen', await waitFor(`location.hash === '#/settings/seerr'`, 3000), await ctx.run('location.hash'));
+  SEERR.expired = false;
+  await ctx.run(`import('./js/connection.js').then((m) => m.runSeerrCheck())`); // wie nach dem erneuten Anmelden
+  await openPage('movie', 603);
+  check('...danach steht dort wieder "Merken"', (await moreLabels()).includes('Merken'));
 
   // ---------- "In Seerr oeffnen" ----------
   const opened = [];

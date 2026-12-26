@@ -8,7 +8,7 @@ import { openSeerrTitle } from '../seerr-open.js';
 import { seerrUser } from '../connection.js';
 import { sayExpired, seerrExpired } from '../seerr-status.js';
 import { seerrMessage } from '../trouble.js';
-import { chooseSeasons } from './season-chooser.js';
+import { chooseSeasons, quotaSoon } from './season-chooser.js';
 
 const SeerrState = window.JCSeerrState; // Staende und Rechte bei Seerr (src/shared/seerr-state.js)
 const Requests = window.JCSeerrRequests;
@@ -71,8 +71,8 @@ document.addEventListener('connection-state', () => {
 });
 
 /**
- * Stellt die Anfrage zu einem Titel und meldet das Ergebnis per Hinweis. Bei Serien erst die Staffelauswahl (vorhandene und angefragte Staffeln nicht waehlbar);
- * abgebrochen fragt nichts an. Nie 4K.
+ * Stellt die Anfrage zu einem Titel und meldet das Ergebnis per Hinweis. Bei Serien erst die Staffelauswahl (vorhandene und angefragte Staffeln nicht waehlbar,
+ * hoechstens so viele, wie das Kontingent hergibt); abgebrochen fragt nichts an. Nie 4K.
  */
 async function requestTitle(r) {
   const where = location.hash;
@@ -80,13 +80,16 @@ async function requestTitle(r) {
   let seasons = null;
   try {
     if (r.mediaType === 'tv') {
+      const quotaRun = window.jc.seerrQuota().catch(() => null);
       const d = await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id });
       show(d.status);
+      const quota = (await quotaSoon(quotaRun))?.tv;
       if (location.hash !== where) return; // inzwischen auf einer anderen Seite: dort fragt niemand nach Staffeln
       if (!SeerrState.isRequestable(d.status) && !Requests.openSeasons(d.seasonList).length) return void toast(t('seerr.alreadyRequested'), { symbol: 'info' });
+      if (Requests.quotaExhausted(quota)) return void toast(t('seerr.page.quotaGoneShort'), { type: 'error' });
       // Nennt Seerr keine Staffeln, die ganze Serie (sonst ginge die Auswahl leer auf)
       if (d.seasonList.length) {
-        seasons = await chooseSeasons({ title: r.title, seasons: d.seasonList });
+        seasons = await chooseSeasons({ title: r.title, seasons: d.seasonList, left: Requests.seasonsLeft(quota) });
         if (!seasons) return;
       }
     }
@@ -95,13 +98,20 @@ async function requestTitle(r) {
     toast(t('seerr.requested', { title: r.title }));
     document.dispatchEvent(new CustomEvent('seerr-changed'));
   } catch (e) {
-    if (e.status === 409) {
-      show(SeerrState.SEERR_MEDIA.PENDING);
+    if (e.code === 'SEERR_STALE') return; // noch nichts angefragt, und die Staffeln gehoerten zur vorigen Sitzung (Profilwechsel, neu angemeldet)
+    // Seerr hat nichts angelegt: die Staffeln hat eben jemand anderes angefragt, oder es kennt sie nicht. Der Stand sagt es
+    const now = e.code === 'SEERR_NO_SEASONS' ? await window.jc.seerrDetails({ mediaType: 'tv', mediaId: r.id }).catch(() => null) : null;
+    const taken = !!now && Requests.arrived({ seasons, seasonList: now.seasonList, before: r.status, status: now.status });
+    if (now) show(now.status);
+    if (e.status === 409 || taken) {
+      if (!now) show(SeerrState.SEERR_MEDIA.PENDING);
       toast(t('seerr.alreadyRequested'), { symbol: 'info' });
     } else if (await seerrExpired(e)) {
       sayExpired();
     } else {
-      toast(e.status === 403 ? t('seerr.page.denied') : seerrMessage(e), { type: 'error' });
+      const quota = e.code === 'SEERR_QUOTA';
+      toast(e.status === 403 && !quota ? t('seerr.page.denied') : seerrMessage(e), { type: 'error' });
+      if (quota) document.dispatchEvent(new CustomEvent('seerr-changed')); // wo das Kontingent dasteht, kommt es neu
     }
   }
 }

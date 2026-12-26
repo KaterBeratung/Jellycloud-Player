@@ -9,15 +9,6 @@ object PersonRules {
     private val ID = Regex("^[0-9a-fA-F-]{8,40}$")
     private fun en(lang: String?) = UiLanguage.english(lang)
 
-    // ---------- Ziel ----------
-
-    /** Schluessel einer Person: Mediathek und Seerr sind verschiedene Ziele, auch bei gleicher Zahl; ohne gueltige Kennung null. */
-    fun routeKey(libraryId: String? = null, seerrId: Int? = null): String? = when {
-        libraryId != null -> if (ID.matches(libraryId)) "lib-$libraryId" else null
-        seerrId != null && seerrId > 0 -> "tmdb-$seerrId"
-        else -> null
-    }
-
     // ---------- Lebensdaten ----------
 
     /** Seerr nennt den Tag ohne Uhrzeit ("1980-04-07"): so bleibt er, in jeder Zeitzone derselbe Tag. Unlesbares ergibt null. */

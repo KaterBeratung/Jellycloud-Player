@@ -83,6 +83,10 @@ const persons = new Map(
   ].map(([Name, extra]) => [id32(Name), { Id: id32(Name), Name, Type: 'Person', ServerId: SERVER_ID, ImageTags: {}, ProviderIds: {}, ...extra }])
 );
 
+/** Ein Untertitel als Bild; Jellyfin sagt es mit IsTextSubtitleStream (MediaStream.IsTextFormat). */
+const isPicture = (track) => /pgs/i.test(track.Codec);
+const subTrack = (track) => ({ Type: 'Subtitle', IsTextSubtitleStream: !isPicture(track), ...track });
+
 function streamsFor(kind) {
   const uhd = kind.startsWith('4k');
   const video = uhd
@@ -95,19 +99,30 @@ function streamsFor(kind) {
       ]
     : [{ Index: 1, Type: 'Audio', Codec: 'aac', Language: 'eng', Channels: 2, ChannelLayout: 'stereo', BitRate: 192_000, SampleRate: 48000, DisplayTitle: 'English - AAC - Stereo', IsDefault: true }];
   const subs = [
-    { Index: 3, Type: 'Subtitle', Codec: 'subrip', Language: 'eng', DisplayTitle: 'English - SubRip', IsDefault: false },
-    { Index: 4, Type: 'Subtitle', Codec: 'pgssub', Language: 'ger', DisplayTitle: 'Deutsch - PGSSUB', IsDefault: false },
-    { Index: 5, Type: 'Subtitle', Codec: 'subrip', Language: 'ger', IsForced: true, DisplayTitle: 'Deutsch - Erzwungen - SubRip' }
+    subTrack({ Index: 3, Codec: 'subrip', Language: 'eng', DisplayTitle: 'English - SubRip', IsDefault: false }),
+    subTrack({ Index: 4, Codec: 'pgssub', Language: 'ger', DisplayTitle: 'Deutsch - PGSSUB', IsDefault: false }),
+    subTrack({ Index: 5, Codec: 'subrip', Language: 'ger', IsForced: true, DisplayTitle: 'Deutsch - Erzwungen - SubRip' })
   ];
   return [video, ...audio, ...subs];
 }
 
 /** Externer deutscher SRT-Untertitel (Index 6), wie ihn Jellyfin mit DeliveryUrl ausliefert. */
-const extSub = (id) => ({ Index: 6, Type: 'Subtitle', Codec: 'srt', Language: 'ger', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${id}/${id}/Subtitles/6/0/Stream.srt`, DisplayTitle: 'Deutsch - Extern - SRT' });
+const extSub = (id) => subTrack({ Index: 6, Codec: 'srt', Language: 'ger', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${id}/${id}/Subtitles/6/0/Stream.srt`, DisplayTitle: 'Deutsch - Extern - SRT' });
 
 function srt() {
   const t = (s) => `00:${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')},000`;
   return Array.from({ length: 12 }, (_, i) => `${i + 1}\n${t(i * 5)} --> ${t(i * 5 + 4)}\nExterner Untertitel ${i + 1}: Jellycloud Player\n`).join('\n');
+}
+
+/** Derselbe Untertitel als WebVTT: Kopfzeile, Zeiten mit Punkt. */
+const vtt = () => `WEBVTT\n\n${srt().replace(/(\d\d),(\d{3})/g, '$1.$2')}`;
+/**
+ * Format, in dem Jellyfin eine Untertitelspur als Datei liefert (StreamBuilder.GetSubtitleProfile): hat das Geraeteprofil den Codec der Spur mit "External",
+ * genau diesen, sonst das erste Textformat, das es so nennt. Die Endung der Adresse ist das Format aus dem Profil (auch "webvtt" oder "subrip").
+ */
+function subtitleFormat(codec, profile) {
+  const formats = (profile?.SubtitleProfiles ?? []).filter((p) => p.Method === 'External' && !/pgs|dvd|dvb|vobsub/i.test(p.Format)).map((p) => p.Format.toLowerCase());
+  return formats.includes(codec) ? codec : formats[0] ?? 'srt';
 }
 
 function serveVideo(req, res) {
@@ -129,28 +144,44 @@ function serveVideo(req, res) {
 }
 
 // delays: kuenstliche Antwortzeiten in ms (Tests fuer langsame Server): { stopped, playbackInfo, items, logout, tasks }; dazu wie beim Apple-Testserver
-//   lists (alle Listen: /Items, Neu, Weiterschauen, Als Naechstes), images, auth (Anmeldung mit Passwort), gesetzt ueber POST /__debug/delay in Sekunden
+//   lists (alle Listen: /Items, Neu, Weiterschauen, Als Naechstes), images, auth (Anmeldung mit Passwort), subtitles (Dateien mit Untertiteln), gesetzt
+//   ueber POST /__debug/delay in Sekunden
 // bytes: gesendete JSON-Antworten (items = Listen von /Items), fuer Leistungsmessungen
 // limits: Verbindungsart und Bitratengrenzen wie bei einem echten Server (bit/s): local = Client liegt im LAN (dann gilt keine Grenze),
 // user/server = Fern-Grenze der Benutzer-Richtlinie bzw. serverweit (die des Kontos zuerst), serverForbidden = /System/Configuration nur fuer
 // Administratoren, endpointMissing = /System/Endpoint fehlt, meMissing = /Users/Me scheitert (Grenze nicht lesbar)
-// faults: gestellte Fehler je Art (lists, images, episodes, favorites, played, plan, segments, parts):{ how: '500'|'invalid'|'empty'|'none'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
-// expired: Sitzung abgelaufen, jede angemeldete Anfrage bekommt 401 bis zur naechsten Anmeldung (POST /__debug/expire)
+// faults: gestellte Fehler je Art (FAULT_KINDS): { how: '500'|'invalid'|'empty'|'none'|'drop', left: Zahl oder null = bis abgeschaltet } (POST /__debug/fault)
 // qc: Quick Connect wie beim Apple-Testserver (POST /__debug/quickconnect): hold = Bestaetigung zurueckhalten, gone = Code abgelaufen (404),
 //   disabled = am Server aus, authorized = von einem anderen Geraet bestaetigt (POST /QuickConnect/Authorize), started = Zeit von Initiate
 // remote: gestellte Wiedergaben anderer Geraete (POST /__debug/session), fuer "Auf diesem Geraet fortsetzen"
 // lastPlayed: Zeit der letzten gemeldeten Stelle je Eintrag (UserData.LastPlayedDate wie bei Jellyfin)
-// variants: Film aus zwei Teilen und Fassungen wie beim Apple-Testserver (POST /__debug/variants?on=1, MOCK_VARIANTS=1; Plan-Apple-B114 P4)
+// variants: Film aus zwei Teilen und Fassungen wie beim Apple-Testserver (POST /__debug/variants?on=1, MOCK_VARIANTS=1; Plan-Apple-B114 P4), dazu Spuren wie in
+//   echten Dateien (FILES). Nur dann merkt sich der Server auch, welche Spuren liefen (tracks: Kennung -> { audio, subtitle }). perVersion: Stelle und Spuren
+//   merkt er sich je Fassung wie Jellyfin ab 12 (&jellyfin=12), sonst je Titel wie bis 10.11
 // downHosts: ausgefallene Adressen (Host-Kopf "Name:Port", POST /__debug/down); mockSockets: offene Verbindungen, damit ein Ausfall auch sie trennt
 const downHosts = new Set();
 const mockSockets = new Set();
+// redirects: Adressen, die umleiten wie ein Proxy davor (Host-Kopf -> { to, status }, POST /__debug/redirect), etwa von http auf https; beim Server kommt die
+//   Anfrage dann nicht an. serverIds: Adressen, unter denen ein anderer Jellyfin antwortet (Host-Kopf -> Kennung, POST /__debug/server), sonst SERVER_ID
+const redirects = new Map();
+const serverIds = new Map();
+const hostOf = (req) => String(req.headers.host ?? '').toLowerCase();
+const serverIdOf = (req) => serverIds.get(hostOf(req)) ?? SERVER_ID;
+// tokens: gueltige Anmeldungen je Server (Kennung -> Token). Wie bei Jellyfin kennt ein anderer Server (serverIds) die des ersten nicht (401), und nach
+//   POST /__debug/expire gilt keine mehr: die naechste Anmeldung bekommt ein neues Token, das alte bleibt ungueltig (bis reset, danach gilt TOKEN wieder)
+const tokens = new Map([[SERVER_ID, new Set([TOKEN])]]);
+let logins = 0;
+const tokensOf = (req) => tokens.get(serverIdOf(req)) ?? tokens.set(serverIdOf(req), new Set()).get(serverIdOf(req));
+const tokenOf = (req) => /Token="([^"]*)"/.exec(req.headers.authorization ?? '')?.[1] ?? req.headers['x-emby-token'];
+const deviceOf = (req) => /DeviceId="([^"]*)"/.exec(req.headers.authorization ?? '')?.[1] ?? null;
 // providerBackup: urspruengliche ProviderIds der Titel, denen POST /__debug/provider eine TMDB-Nummer gegeben hat; jeder Reset stellt sie wieder her
 const providerBackup = new Map();
 // imageRev: Stand der Bilder (POST /__debug/images, Apple 118.1); 0 = wie gebaut, sonst hat jedes Bild ein neues Tag und andere Farben
 // resumeReads: Abfragen von "Weiterschauen" seit dem Start (die Startseite liest es bei jedem Laden; Szenario live-refresh)
 // latestParts: "Neueste" nennt die neueste Serie als neue Staffel und die zweite als neue Folge, wie Jellyfin 12.4 (POST /__debug/latest?parts=1)
+// extraViews: weitere Bibliotheken hinter den beiden festen, von Szenarien oder setCollections gesetzt
 // ignoresAudioLimit: PlaybackInfo beachtet eine Grenze fuer den Ton im Geraeteprofil nicht (fremder oder aelterer Server; Szenario playback-remote)
-const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, logout: 0, tasks: 0, lists: 0, images: 0, auth: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, expired: false, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
+const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, perVersion: false, tracks: new Map(), log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, logout: 0, tasks: 0, lists: 0, images: 0, auth: 0, subtitles: 0, collections: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, convert: true, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
 
 /** Toncodecs, die Jellyfin 12.4 in HLS-Stuecken zulaesst (StreamBuilder.cs _supportedHlsAudioCodecsTs, _supportedHlsAudioCodecsMp4). */
 const HLS_AUDIO = { ts: ['aac', 'ac3', 'eac3', 'mp3'], mp4: ['aac', 'ac3', 'eac3', 'mp3', 'alac', 'flac', 'opus', 'dts', 'truehd'] };
@@ -163,7 +194,7 @@ const audioCap = (total) => AUDIO_CAPS.find(([upTo]) => total <= upTo)?.[1] ?? 7
  * Adresse des Umwandlers wie bei Jellyfin 12.4 (StreamBuilder.cs BuildStreamVideoItem, GetAudioBitrate; StreamInfo.cs ToUrl): Die Obergrenze wird aufgeteilt,
  * zuerst der Ton (ist ihr Codec erlaubt, die eigene Datenrate der Spur, auch wenn sie heruntergemischt wird; sonst die Vorgabe des Zielcodecs; hoechstens die
  * Stufe der Gesamtrate und eine Bedingung "VideoAudio" des Geraeteprofils), das Bild bekommt den Rest. Dazu die Grenzen fuer das Bild, ein Untertitel, der
- * ins Bild kommt, und die Gruende in der Reihenfolge des Servers. over: die Datei liegt ueber der Obergrenze.
+ * ins Bild kommt, und die Gruende in der Reihenfolge des Servers. b: die Anfrage mit den Spurnummern, die gelten; over: die Datei liegt ueber der Obergrenze.
  */
 function transcodingUrl(item, src, b, ceiling, over) {
   const profile = (b.DeviceProfile?.TranscodingProfiles ?? []).find((t) => t.Type === 'Video') ?? {};
@@ -180,8 +211,10 @@ function transcodingUrl(item, src, b, ceiling, over) {
   const wanted = allowed && audio.BitRate ? audio.BitRate : defaultAudioBitrate(audioCodecs[0], Math.min(audio?.Channels ?? 0, maxChannels));
   const audioLimits = state.ignoresAudioLimit ? [] : limitsOf('VideoAudio', 'AudioBitrate');
   const audioBitrate = Math.min(wanted, audioCap(ceiling), ...audioLimits);
-  const burnedIn = src.MediaStreams.find((s) => s.Type === 'Subtitle' && s.Index === b.SubtitleStreamIndex && /pgs/i.test(s.Codec));
+  const burnedIn = src.MediaStreams.find((s) => s.Type === 'Subtitle' && s.Index === b.SubtitleStreamIndex && isPicture(s));
   const reasons = [
+    audio?.IsExternal && 'AudioIsExternal',
+    burnedIn?.IsExternal && 'SubtitleCodecNotSupported',
     video && videoCodecs.length && !videoCodecs.includes(video.Codec) && 'VideoCodecNotSupported',
     audio && audioCodecs.length && !allowed && 'AudioCodecNotSupported',
     allowed && mixedDown && 'AudioChannelsNotSupported',
@@ -229,9 +262,17 @@ const episodesGate = makeGate(); // nur die Folgen einer Staffel (POST /__debug/
 const favoritesGate = makeGate(); // Favorit setzen (POST /__debug/delay?favorites=hold|0)
 const imageGate = makeGate(); // alle Bilder (POST /__debug/delay?images=hold|<s>): "laedt noch" haengt dann nicht an der Zeit des Tests
 const writeGate = makeGate(); // alles, was etwas aendert (POST /__debug/delay?writes=hold|0): laeuft es zu Ende, wenn die Seite schon zu ist?
+const quickConnectGate = makeGate(); // "schon bestaetigt?" (POST /__debug/delay?quickconnect=hold|0): was gilt, wenn die Antwort nach dem Abbrechen kommt?
+const subtitleGate = makeGate(); // Dateien mit Untertiteln (POST /__debug/delay?subtitles=hold|<s>): laeuft der Film ohne sie weiter?
+const collectionsGate = makeGate(); // die Kollektionen eines Titels (POST /__debug/delay?collections=hold|<s>): die Seite wartet nicht auf sie
+/** Was /__debug/delay festhaelt und freigibt: die ersten kennen auch eine Antwortzeit (state.delays), die uebrigen nur hold und 0. */
+const TIMED_GATES = { lists: listGate, images: imageGate, subtitles: subtitleGate, collections: collectionsGate };
+const HOLD_GATES = { episodes: episodesGate, favorites: favoritesGate, writes: writeGate, quickconnect: quickConnectGate };
 const sleep = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
-/** Naechster gestellter Fehler dieser Art (lists, images) oder null; zaehlt "count" herunter. */
+/** Was sich mit /__debug/fault stoeren laesst (dort erklaert). */
+const FAULT_KINDS = ['lists', 'latest', 'items', 'images', 'seasons', 'episodes', 'played', 'favorites', 'plan', 'segments', 'parts', 'collections', 'subtitles', 'reports', 'requests'];
+/** Naechster gestellter Fehler dieser Art oder null; zaehlt "count" herunter. */
 function takeFault(kind) {
   const f = state.faults[kind];
   if (!f) return null;
@@ -347,11 +388,14 @@ function baseDto(name, year, genres, kind) {
   };
 }
 
+/** Groesse und Datenrate einer Filmdatei. */
+const weight = (quality) => (quality === 'hd' ? { Size: 8_500_000_000, Bitrate: 12_000_000 } : { Size: 62_000_000_000, Bitrate: 52_000_000 });
+
 function addMovie([name, year, genres, quality], i) {
   const m = baseDto(name, year, genres, 'movie');
   Object.assign(m, { Type: 'Movie', MediaType: 'Video', RunTimeTicks: (5400 + (hue(name) % 5400)) * TICKS, Container: 'mkv', DateCreated: new Date(Date.now() - i * 864e5).toISOString(), ParentId: MOVIES_VIEW.Id });
   m.MediaStreams = [...streamsFor(quality), extSub(m.Id)];
-  m.MediaSources = [{ Id: m.Id, Name: `${name} - ${quality === 'hd' ? '1080p' : '2160p'}`, Container: 'mkv', Size: quality === 'hd' ? 8_500_000_000 : 62_000_000_000, Bitrate: quality === 'hd' ? 12_000_000 : 52_000_000, SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true, ETag: m.Id.slice(0, 12), RunTimeTicks: m.RunTimeTicks, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: m.MediaStreams }];
+  m.MediaSources = [{ Id: m.Id, Name: `${name} - ${quality === 'hd' ? '1080p' : '2160p'}`, Container: 'mkv', ...weight(quality), SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true, ETag: m.Id.slice(0, 12), RunTimeTicks: m.RunTimeTicks, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: m.MediaStreams }];
   if (i === 0) m.ImageTags.Logo = 'logo0001';
   m.Chapters = Array.from({ length: 8 }, (_, c) => ({ StartPositionTicks: c * 700 * TICKS, Name: `Kapitel ${c + 1}` }));
   add(m, MOVIES_VIEW.Id);
@@ -379,28 +423,60 @@ function setExtraMovies(n) {
   addMovies(n);
 }
 
+const seasonId = (show, n) => id32(`season:${show.Name}:${n}`);
+const episodeId = (show, sn, e) => id32(`ep:${show.Name}:${sn}:${e}`);
+const addSeason = (show, n, name = `Staffel ${n}`) => add({ Id: seasonId(show, n), Name: name, Type: 'Season', IndexNumber: n, SeriesId: show.Id, SeriesName: show.Name, ImageTags: {}, ParentId: show.Id }, show.Id);
+function addEpisode(show, season, e, quality = 'hd') {
+  const sn = season.IndexNumber;
+  const ep = baseDto(`${show.Name} Episode ${e}`, show.ProductionYear, show.Genres, 'ep');
+  Object.assign(ep, { Id: episodeId(show, sn, e), Name: `Episode ${e}: ${['Arrival', 'Fault Lines', 'Silent Signal', 'The Return', 'Undertow', 'Breaking Point', 'Homecoming', 'Afterglow', 'Zero Hour', 'Finale'][(e - 1) % 10]}`, Type: 'Episode', MediaType: 'Video', IndexNumber: e, ParentIndexNumber: sn, SeriesId: show.Id, SeriesName: show.Name, SeasonId: season.Id, SeasonName: season.Name, RunTimeTicks: (2400 + (hue(`${sn}${e}`) % 1200)) * TICKS, Container: 'mkv' });
+  ep.ImageTags = { Primary: ep.Id.slice(0, 8) };
+  ep.BackdropImageTags = [];
+  ep.ParentBackdropItemId = show.Id;
+  ep.ParentBackdropImageTags = [show.BackdropImageTags[0]];
+  ep.SeriesPrimaryImageTag = show.ImageTags.Primary;
+  ep.MediaStreams = [...streamsFor(quality), extSub(ep.Id)];
+  ep.MediaSources = [{ Id: ep.Id, Name: ep.Name, Container: 'mkv', Size: 3_000_000_000, Bitrate: 9_000_000, SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true, ETag: ep.Id.slice(0, 12), RunTimeTicks: ep.RunTimeTicks, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: ep.MediaStreams }];
+  return add(ep, season.Id);
+}
 SERIES_DATA.forEach(([name, year, genres, seasons, eps], si) => {
   const s = baseDto(name, year, genres, 'series');
   Object.assign(s, { Type: 'Series', Status: si % 2 ? 'Ended' : 'Continuing', DateCreated: new Date(Date.now() - si * 2 * 864e5).toISOString(), ParentId: SHOWS_VIEW.Id, RunTimeTicks: 2700 * TICKS });
   add(s, SHOWS_VIEW.Id);
   for (let sn = 1; sn <= seasons; sn++) {
-    const season = { Id: id32(`season:${name}:${sn}`), Name: `Staffel ${sn}`, Type: 'Season', IndexNumber: sn, SeriesId: s.Id, SeriesName: name, ImageTags: {}, ParentId: s.Id };
-    add(season, s.Id);
-    for (let e = 1; e <= eps; e++) {
-      const ep = baseDto(`${name} Episode ${e}`, year, genres, 'ep');
-      Object.assign(ep, { Id: id32(`ep:${name}:${sn}:${e}`), Name: `Episode ${e}: ${['Arrival', 'Fault Lines', 'Silent Signal', 'The Return', 'Undertow', 'Breaking Point', 'Homecoming', 'Afterglow', 'Zero Hour', 'Finale'][(e - 1) % 10]}`, Type: 'Episode', MediaType: 'Video', IndexNumber: e, ParentIndexNumber: sn, SeriesId: s.Id, SeriesName: name, SeasonId: season.Id, SeasonName: season.Name, RunTimeTicks: (2400 + (hue(`${sn}${e}`) % 1200)) * TICKS, Container: 'mkv' });
-      ep.ImageTags = { Primary: ep.Id.slice(0, 8) };
-      ep.BackdropImageTags = [];
-      ep.ParentBackdropItemId = s.Id;
-      ep.ParentBackdropImageTags = [s.BackdropImageTags[0]];
-      ep.SeriesPrimaryImageTag = s.ImageTags.Primary;
-      ep.MediaStreams = [...streamsFor(si === 0 ? '4k-hdr' : 'hd'), extSub(ep.Id)];
-      if (name === 'Starfall Station' && sn === 1 && e === 2) ep.People = [...ep.People, { Id: id32('Nadia Gast'), Name: 'Nadia Gast', Type: 'GuestStar', Role: 'Botschafterin' }]; // Gastrolle: nur diese Folge
-      ep.MediaSources = [{ Id: ep.Id, Name: ep.Name, Container: 'mkv', Size: 3_000_000_000, Bitrate: 9_000_000, SupportsDirectPlay: true, SupportsDirectStream: true, SupportsTranscoding: true, ETag: ep.Id.slice(0, 12), RunTimeTicks: ep.RunTimeTicks, DefaultAudioStreamIndex: 1, DefaultSubtitleStreamIndex: -1, MediaStreams: ep.MediaStreams }];
-      add(ep, season.Id);
-    }
+    const season = addSeason(s, sn);
+    for (let e = 1; e <= eps; e++) addEpisode(s, season, e, si === 0 ? '4k-hdr' : 'hd');
   }
 });
+items.get(id32('ep:Starfall Station:1:2')).People.push({ Id: id32('Nadia Gast'), Name: 'Nadia Gast', Type: 'GuestStar', Role: 'Botschafterin' }); // Gastrolle: nur diese Folge
+
+/**
+ * Kollektionen (POST /__debug/collections; ohne sie gibt es keine): "Iron Meridian" liegt in vier, "Brightwater" allein in seiner, "Northlight-Klassiker" hat
+ * mehr als zwanzig Titel, auch Serien. view: ob das Konto die Ansicht "Sammlungen" sieht (/UserViews); die Kollektionen eines Titels nennt Jellyfin auch ohne sie.
+ */
+const COLLECTIONS_VIEW = { Id: id32('view-boxsets'), Name: 'Sammlungen', Type: 'CollectionFolder', CollectionType: 'boxsets', ImageTags: {} };
+const COLLECTION_DATA = [
+  ['Abenteuer auf See', ['Iron Meridian', 'Crimson Tide Rising', 'Harbor Lights']],
+  ['Brightwater', ['Brightwater']],
+  ['Meridian-Reihe', ['Solar Winds', 'Iron Meridian', 'Echoes of Tomorrow']],
+  ['Nachtfahrten', ['Last Train to Elysium', 'Iron Meridian']],
+  ['Northlight-Klassiker', [...MOVIE_DATA, ...SERIES_DATA].map(([name]) => name).filter((name) => name !== 'Brightwater')]
+];
+function setCollections(on, view = true) {
+  for (const id of [COLLECTIONS_VIEW.Id, ...COLLECTION_DATA.map(([name]) => id32(`collection:${name}`))]) {
+    items.delete(id);
+    children.delete(id);
+  }
+  state.extraViews = state.extraViews.filter((v) => v !== COLLECTIONS_VIEW);
+  if (!on) return;
+  add(COLLECTIONS_VIEW);
+  if (view) state.extraViews.push(COLLECTIONS_VIEW);
+  for (const [name, titles] of COLLECTION_DATA) {
+    const { Id, ServerId, Overview, ImageTags, BackdropImageTags } = baseDto(name, 2020, [], 'collection');
+    add({ Id, Name: name, ServerId, Overview, ImageTags, BackdropImageTags, Type: 'BoxSet', ParentId: COLLECTIONS_VIEW.Id, ChildCount: titles.length }, COLLECTIONS_VIEW.Id);
+    children.set(Id, titles.map((title) => [`movie:${title}`, `series:${title}`].map(id32).find((id) => items.has(id))));
+  }
+}
 
 // Blurhashes wie bei einem echten Server (ImageBlurHashes). Eine einzige Komponente (6 Zeichen) genuegt: Der Client nimmt daraus die
 // Durchschnittsfarbe fuer den Hintergrundton. Die Farbe passt zu den erzeugten Bildern (Verlauf aus hue(...) und hue(...)+50).
@@ -443,45 +519,251 @@ showAEps.slice(0, 3).forEach((e) => state.played.add(e.Id));
 state.progress.set(showAEps[3].Id, Math.floor(showAEps[3].RunTimeTicks * 0.5));
 state.fav.add(children.get(MOVIES_VIEW.Id)[1]);
 
-// Fassungen und Teile (Apple-Testserver Build 109/112, /__debug/variants): "Paper Moons" besteht aus zwei Dateien (PartCount nur am ersten Teil, den
-// zweiten nennt /Videos/<Id>/AdditionalParts; er ist ein eigener Eintrag ausserhalb der Listen), "Iron Meridian" und die erste Folge von "Harbor Lights"
-// haben zwei Fassungen ("4K" und "1080p"; die zweite ist wirklich eine andere Datei: 1080p, SDR, H.264, so aendern sich Tags und Planung beim Wechsel)
-const VARIANT_PARTS = 'Paper Moons';
-const VARIANT_VERSIONS = 'Iron Meridian';
-const hasVersions = (it) => state.variants && ((it.Type === 'Movie' && it.Name === VARIANT_VERSIONS) || (it.Type === 'Episode' && it.SeriesName === 'Harbor Lights' && it.ParentIndexNumber === 1 && it.IndexNumber === 1));
-const secondVersionId = (it) => id32(`version2:${it.Id}`);
-function versionsOf(it) {
-  const first = { ...it.MediaSources[0], Name: '4K' };
-  const fhd = streamsFor('hd')[0];
-  const streams = it.MediaStreams.map((s) => (s.Type === 'Video' ? fhd : s));
-  return [first, { ...it.MediaSources[0], Id: secondVersionId(it), Name: '1080p', Size: 8_500_000_000, Bitrate: 12_000_000, ETag: secondVersionId(it).slice(0, 12), MediaStreams: streams }];
+// Fassungen, Teile und Spuren (Apple-Testserver Build 109/112, /__debug/variants): "Paper Moons" besteht aus zwei Dateien (PartCount nur am ersten Teil, den
+// zweiten nennt /Videos/<Id>/AdditionalParts; er ist ein eigener Eintrag ausserhalb der Listen). "Iron Meridian" und die ersten beiden Folgen von "Harbor
+// Lights" haben zwei Fassungen ("4K" und "1080p"; wirklich zwei Dateien: Bild, Datenrate und Spuren sind andere). Dieselbe Spur hat in jeder Datei eine andere
+// Nummer, wie in echten Mediatheken; Folge 2 hat kein Englisch, Folge 3 wieder. "Neon Harbor" hat Dateien daneben: Untertitel als Text und als Bild, Spanisch
+// als Tondatei. Bei "The Last Lighthouse" blendet die Bibliothek eingebettete Bilduntertitel aus.
+const LAYOUTS = { 2: 'stereo', 6: '5.1', 8: '7.1' };
+const AUDIO_BITRATES = { truehd: 4_500_000, ac3: 640_000, aac: 192_000 };
+const titled = (track) => ({ ...track, DisplayTitle: [track.Title, track.Language, track.Codec, track.IsForced && 'Forced'].filter(Boolean).join(' - ') });
+const voice = (Language, Codec, Channels, more) =>
+  titled({ Type: 'Audio', Language, Codec, Channels, ChannelLayout: LAYOUTS[Channels], BitRate: AUDIO_BITRATES[Codec], SampleRate: 48000, ...more });
+const text = (Language, Codec, more) => titled(subTrack({ Language, Codec, ...more }));
+const MAIN = { IsDefault: true };
+const FORCED = { IsForced: true };
+const BESIDE = { IsExternal: true }; // eine eigene Datei neben dem Film
+const HIDDEN = { hidden: true }; // steckt in der Datei, der Server nennt sie nicht
+
+/** Kennung -> Dateien des Titels, die Hauptfassung zuerst. Ohne tracks wie gebaut (more: dazu diese Spuren mit ihrer Nummer). */
+const FILES = new Map([
+  [id32('movie:Iron Meridian'), [
+    { name: '4K' },
+    {
+      name: '1080p', quality: 'hd',
+      tracks: [voice('ger', 'ac3', 6, MAIN), voice('eng', 'aac', 2), text('ger', 'subrip', FORCED), text('eng', 'subrip'), text('ger', 'pgssub')]
+    }
+  ]],
+  [id32('ep:Harbor Lights:1:1'), [
+    {
+      name: '4K', quality: '4k-hdr',
+      tracks: [voice('ger', 'ac3', 6, MAIN), voice('eng', 'ac3', 6), text('ger', 'subrip', FORCED), text('eng', 'subrip'), text('ger', 'subrip')]
+    },
+    {
+      name: '1080p', quality: 'hd',
+      tracks: [voice('eng', 'aac', 2, MAIN), voice('ger', 'aac', 2), text('eng', 'subrip'), text('ger', 'subrip'), text('ger', 'subrip', FORCED)]
+    }
+  ]],
+  [id32('ep:Harbor Lights:1:2'), [
+    {
+      name: '4K', quality: '4k-hdr',
+      tracks: [voice('ger', 'aac', 2, { Title: 'Kommentar' }), voice('ger', 'ac3', 6, MAIN), text('ger', 'subrip', FORCED), text('ger', 'subrip')]
+    },
+    { name: '1080p', quality: 'hd', tracks: [voice('ger', 'aac', 2, MAIN), text('ger', 'subrip'), text('ger', 'subrip', FORCED)] }
+  ]],
+  [id32('ep:Harbor Lights:1:3'), [{
+    quality: 'hd',
+    tracks: [
+      voice('ger', 'ac3', 6, MAIN), voice('eng', 'aac', 2, { Title: 'Commentary' }), voice('eng', 'ac3', 6),
+      text('ger', 'subrip', FORCED), text('eng', 'subrip', { Title: 'SDH', IsHearingImpaired: true }), text('eng', 'subrip'), text('ger', 'subrip')
+    ]
+  }]],
+  [id32('movie:Paper Moons'), [{ more: [{ ...voice('ger', 'ac3', 6), Index: 2 }] }]],
+  [id32('movie:Neon Harbor'), [{
+    quality: '4k-hdr',
+    tracks: [
+      text('ger', 'subrip', BESIDE), text('ger', 'pgssub', BESIDE), voice('spa', 'ac3', 6, BESIDE),
+      voice('eng', 'truehd', 8, MAIN), voice('ger', 'ac3', 6), text('eng', 'subrip'), text('ger', 'subrip', FORCED)
+    ]
+  }]],
+  [id32('movie:The Last Lighthouse'), [{
+    quality: '4k-hdr',
+    tracks: [
+      voice('eng', 'truehd', 8, MAIN), voice('ger', 'ac3', 6),
+      text('ger', 'subrip'), text('ger', 'pgssub', HIDDEN), text('eng', 'subrip'), text('eng', 'pgssub', HIDDEN)
+    ]
+  }]]
+]);
+/** Teil 2 von "Paper Moons": dieselben Sprachen in anderer Reihenfolge. */
+const PART_2 = {
+  quality: 'hd',
+  tracks: [voice('ger', 'ac3', 6, MAIN), voice('eng', 'aac', 2), text('ger', 'subrip', FORCED), text('eng', 'subrip'), text('ger', 'pgssub')]
+};
+
+/** Alle Spuren einer Datei, gezaehlt wie bei Jellyfin (FFProbeVideoInfo): Dateien daneben zuerst, dann die der Datei. Ausgeblendetes behaelt seine Nummer. */
+const numbered = ({ quality, tracks }) =>
+  [...tracks.filter((t) => t.IsExternal), streamsFor(quality)[0], ...tracks.filter((t) => !t.IsExternal)].map((t, Index) => ({ ...t, Index }));
+
+function mediaSource(item, file, id) {
+  const built = item.MediaSources[0];
+  const MediaStreams = file.tracks ? numbered(file).filter((t) => !t.hidden) : [...built.MediaStreams, ...(file.more ?? [])].sort((a, b) => a.Index - b.Index);
+  const DefaultAudioStreamIndex = MediaStreams.find((t) => t.Type === 'Audio' && t.IsDefault).Index;
+  return { ...built, ...(file.tracks && weight(file.quality)), Id: id, Name: file.name ?? built.Name, ETag: id.slice(0, 12), DefaultAudioStreamIndex, MediaStreams };
 }
+
+const secondVersionId = (id) => id32(`version2:${id}`);
+/** Kennungen aller Fassungen eines Titels, die Hauptfassung zuerst. */
+const versionIds = (main) => (FILES.get(main) ?? [{}]).map((_, i) => (i ? secondVersionId(main) : main));
+/** Kennung einer Nebenfassung -> die ihres Titels. */
+const MAIN_OF = new Map([...FILES.keys()].flatMap((main) => versionIds(main).slice(1).map((id) => [id, main])));
+/** Ein Eintrag nach seiner Kennung. Bei Jellyfin ist jede Nebenfassung einer fuer sich, der in keiner Liste steht; ihre Kennung ist auch die ihrer MediaSource. */
+function entry(id) {
+  const main = state.variants && MAIN_OF.get(id);
+  return main ? { ...items.get(main), Id: id, VersionOf: main } : items.get(id);
+}
+/** Die zuletzt gespielte dieser Fassungen, fuer die ok gilt (VersionPlaybackSelector); sonst undefined. */
+const lastPlayedOf = (ids, ok) => ids.filter(ok).sort((a, b) => (state.lastPlayed.get(b) ?? '').localeCompare(state.lastPlayed.get(a) ?? ''))[0];
+const inProgress = (id) => state.progress.get(id) > 0;
+
+/**
+ * Die Mediendateien eines Eintrags mit der Vorgabe des Servers (MediaSourceManager): die Spurnummern, die er sich zu diesem Eintrag gemerkt hat, nennt er in jeder
+ * Fassung, die irgendeine Spur dieser Art mit der Nummer hat. Ab Jellyfin 12 steht vorn die zuletzt begonnene Fassung, bei einer Nebenfassung sie selbst, und
+ * die Spuren tragen IsOriginal.
+ */
+function sourcesOf(item) {
+  if (!state.variants || !item.MediaSources) return item.MediaSources;
+  const main = item.VersionOf ?? item.Id;
+  const ids = versionIds(main);
+  let list = (FILES.get(main) ?? [{}]).map((file, i) => mediaSource(item, file, ids[i]));
+  const first = state.perVersion && (item.VersionOf ? item.Id : lastPlayedOf(ids, inProgress));
+  if (first) list = [...list.filter((s) => s.Id === first), ...list.filter((s) => s.Id !== first)];
+  const { audio, subtitle } = state.tracks.get(item.Id) ?? {};
+  const has = (s, type, index) => s.MediaStreams.some((t) => t.Type === type && t.Index === index);
+  return list.map((s) => ({
+    ...s,
+    ...(has(s, 'Audio', audio) && { DefaultAudioStreamIndex: audio }),
+    ...((subtitle === -1 || has(s, 'Subtitle', subtitle)) && { DefaultSubtitleStreamIndex: subtitle }),
+    ...(state.perVersion && { MediaStreams: s.MediaStreams.map((t) => ({ ...t, IsOriginal: false })) })
+  }));
+}
+
+/** Was in den Dateien steckt, wie mpv es nennt (track-list, ohne Bild): Kennung der Fassung -> Spuren. Ohne Dateien daneben, mit dem, was der Server ausblendet. */
+function fileTracks() {
+  const named = (t) => ({
+    type: t.Type === 'Audio' ? 'audio' : 'sub', codec: isPicture(t) ? 'hdmv_pgs_subtitle' : t.Codec, lang: t.Language, title: t.Title,
+    'demux-channel-count': t.Channels, default: !!t.IsDefault, forced: !!t.IsForced
+  });
+  const inFile = (file) => numbered(file).filter((t) => t.Type !== 'Video' && !t.IsExternal).map(named);
+  const all = [...FILES].flatMap(([main, files]) => files.map((file, i) => [versionIds(main)[i], file]));
+  return Object.fromEntries(all.filter(([, file]) => file.tracks).map(([id, file]) => [id, inFile(file)]));
+}
+
+/** Zeit einer Meldung; zwei im selben Augenblick bleiben in ihrer Reihenfolge. */
+let lastStamp = 0;
+const stamp = () => new Date((lastStamp = Math.max(Date.now(), lastStamp + 1))).toISOString();
+
+/**
+ * Was der Server sich aus einer Meldung der Wiedergabe merkt (SessionManager): beim Start den Zeitpunkt, unterwegs die Spuren und die Stelle, am Ende die Stelle.
+ * Bis 10.11 am gemeldeten Eintrag, ab 12 an der gespielten Fassung; dort gilt ein Titel ab 90 % als gesehen, in allen Fassungen, und unter 5 % als nicht
+ * angefangen (UserDataManager.UpdatePlayState).
+ */
+function remember(path, { ItemId, MediaSourceId, PositionTicks, AudioStreamIndex, SubtitleStreamIndex }) {
+  const main = MAIN_OF.get(ItemId) ?? ItemId;
+  const id = state.perVersion && versionIds(main).includes(MediaSourceId) ? MediaSourceId : ItemId;
+  if (path === '/Sessions/Playing') return void state.lastPlayed.set(id, stamp());
+  if (path === '/Sessions/Playing/Progress') {
+    const ran = state.tracks.get(id) ?? {};
+    state.tracks.set(id, { audio: AudioStreamIndex ?? ran.audio, subtitle: SubtitleStreamIndex ?? ran.subtitle });
+  }
+  if (!PositionTicks) return;
+  const share = PositionTicks / (items.get(main)?.RunTimeTicks ?? Infinity);
+  if (state.perVersion && share < 0.05) return void state.progress.delete(id);
+  if (state.perVersion && share > 0.9) markPlayed(main, true);
+  else state.progress.set(id, PositionTicks);
+  state.lastPlayed.set(id, stamp());
+}
+
+/** Gesehen oder nicht; ab Jellyfin 12 gilt es fuer alle Fassungen des Titels (Video.PropagatePlayedState). */
+function markPlayed(id, played) {
+  for (const one of state.perVersion ? versionIds(MAIN_OF.get(id) ?? id) : [id]) {
+    if (played) state.played.add(one);
+    else state.played.delete(one);
+    state.progress.delete(one);
+  }
+}
+
+/** "Als Naechstes" ab Jellyfin 12 (TVSeriesManager.GetPreferredVersion): lief die letzte gesehene Folge in einer Nebenfassung, bleibt es bei der gleichen Namens. */
+function inSameVersion(next) {
+  if (!state.perVersion) return next;
+  const watched = [...items.values()].filter((e) => e.Type === 'Episode' && e.SeriesId === next.SeriesId && state.played.has(e.Id)).at(-1);
+  const ran = watched && lastPlayedOf(versionIds(watched.Id), (id) => state.lastPlayed.has(id));
+  if (!ran || ran === watched.Id) return next;
+  const { Name } = sourcesOf(watched).find((s) => s.Id === ran);
+  return entry(sourcesOf(next).find((s) => s.Name === Name)?.Id ?? next.Id);
+}
+
 /** Der zweite Teil von "Paper Moons": ein eigener Eintrag (eigene Kennung, Laufzeit, Stelle), angelegt bei der ersten Frage danach. */
+const VARIANT_PARTS = 'Paper Moons';
 function secondPart(parent) {
   const pid = id32(`part2:${parent.Id}`);
   if (!items.has(pid)) {
     const run = Math.round((parent.RunTimeTicks * 0.6) / TICKS) * TICKS;
-    const streams = parent.MediaStreams.map((s) => (s.IsExternal ? extSub(pid) : s));
-    items.set(pid, { ...parent, Id: pid, PartOf: parent.Id, RunTimeTicks: run, MediaStreams: streams, MediaSources: [{ ...parent.MediaSources[0], Id: pid, ETag: pid.slice(0, 12), RunTimeTicks: run, MediaStreams: streams }] });
+    const source = { ...mediaSource(parent, PART_2, pid), RunTimeTicks: run };
+    items.set(pid, { ...parent, Id: pid, PartOf: parent.Id, RunTimeTicks: run, MediaStreams: source.MediaStreams, MediaSources: [source] });
   }
   return items.get(pid);
 }
+
+/**
+ * Staffeln, wie viele Serien sie haben (POST /__debug/seasons), an "Harbor Lights". extras: Staffel 0 "Extras" mit einer Folge, vorn wie bei Jellyfin.
+ * missing: fehlende Folgen, wie Jellyfin sie einem Konto mit "Fehlende Episoden anzeigen" nennt (LocationType "Virtual", keine Datei; Missing gibt es nur
+ * hier im Testserver): S1E6 und die ganze Staffel 5. "Virtual" steht bei Jellyfin auch an einer Staffel ohne eigenen Ordner, deren Folgen da sind (hier
+ * Staffel 4): isMissing=false laesst sie stehen.
+ */
+function setOddSeasons({ extras = false, missing = false } = {}) {
+  const show = items.get(id32('series:Harbor Lights'));
+  const gone = (item) => {
+    for (const k of ['MediaSources', 'MediaStreams', 'Container']) delete item[k];
+    return Object.assign(item, { LocationType: 'Virtual', Missing: true });
+  };
+  for (const id of [seasonId(show, 0), episodeId(show, 0, 1), episodeId(show, 1, 6), seasonId(show, 5), episodeId(show, 5, 1)]) {
+    items.delete(id);
+    children.delete(id);
+  }
+  for (const id of [show.Id, seasonId(show, 1)]) children.set(id, children.get(id).filter((c) => items.has(c)));
+  delete items.get(seasonId(show, 4)).LocationType;
+  if (extras) {
+    addEpisode(show, addSeason(show, 0, 'Extras'), 1);
+    children.get(show.Id).sort((a, b) => items.get(a).IndexNumber - items.get(b).IndexNumber);
+  }
+  if (missing) {
+    gone(addEpisode(show, items.get(seasonId(show, 1)), 6));
+    gone(addEpisode(show, gone(addSeason(show, 5)), 1));
+    items.get(seasonId(show, 4)).LocationType = 'Virtual';
+  }
+}
+/** isMissing=false: nur, was wirklich da ist. */
+const withoutMissing = (list, q) => (q.get('isMissing') === 'false' ? list.filter((i) => !i.Missing) : list);
+
+/** Was unter einer Serie, Staffel oder Kollektion liegt, ohne fehlende Folgen; ein Titel ohne Kinder ist er selbst. */
+function leavesOf(id) {
+  const kids = (children.get(id) ?? []).filter((c) => !items.get(c)?.Missing);
+  return kids.length ? kids.flatMap(leavesOf) : [id];
+}
+/** Gesehen wie bei Jellyfin: eine Serie, Staffel oder Kollektion ist es, wenn alles darin gesehen ist. */
+const isPlayed = (item) => leavesOf(item.Id).every((id) => state.played.has(id));
 
 /** Nennt die Anfrage die Mediendateien in ihren Feldern (fields=...,MediaSources,...)? Dann kommen die Eintraege vollstaendig wie beim Einzelabruf. */
 const wantsSources = (q) => (q.get('fields') ?? '').split(',').includes('MediaSources');
 
 function decorate(item, { detail = false } = {}) {
   const out = { ...item };
-  const played = state.played.has(item.Id);
+  const played = isPlayed(item);
   const pos = state.progress.get(item.Id) ?? 0;
   out.UserData = { Played: played, IsFavorite: state.fav.has(item.Id), PlaybackPositionTicks: pos, PlayedPercentage: item.RunTimeTicks && pos ? (pos / item.RunTimeTicks) * 100 : 0, PlayCount: played ? 1 : 0 };
-  if (state.lastPlayed.has(item.Id)) out.UserData.LastPlayedDate = state.lastPlayed.get(item.Id);
-  if (item.Type === 'Series') out.UserData.UnplayedItemCount = [...items.values()].filter((e) => e.Type === 'Episode' && e.SeriesId === item.Id && !state.played.has(e.Id)).length;
+  // Ab Jellyfin 12 nennt der Titel auch den Zeitpunkt einer Nebenfassung, die lief (VersionResumeData); ihre Stelle bleibt bei ihr
+  const others = state.perVersion && !item.VersionOf ? versionIds(item.Id).slice(1).filter((id) => inProgress(id) || state.played.has(id)) : [];
+  const ran = lastPlayedOf([item.Id, ...others], (id) => state.lastPlayed.has(id));
+  if (ran) out.UserData.LastPlayedDate = state.lastPlayed.get(ran);
+  if (['Series', 'Season', 'BoxSet'].includes(item.Type)) out.UserData.UnplayedItemCount = leavesOf(item.Id).filter((id) => ['Movie', 'Episode'].includes(items.get(id)?.Type) && !state.played.has(id)).length;
   if (state.variants && item.Type === 'Movie' && item.Name === VARIANT_PARTS && !item.PartOf) out.PartCount = 2;
-  if (detail && item.MediaSources && hasVersions(item)) out.MediaSources = versionsOf(item);
-  delete out.PartOf;
+  if (detail && state.variants && item.MediaSources) {
+    out.MediaSources = sourcesOf(item);
+    out.MediaStreams = out.MediaSources[0].MediaStreams;
+  }
+  for (const key of ['PartOf', 'VersionOf', 'Missing']) delete out[key];
   // Wie Jellyfin: Breite und Hoehe stehen am Eintrag, die Spuren nur beim Einzelabruf (in Listen verlangt die App sie nicht)
-  const video = item.MediaStreams?.find((s) => s.Type === 'Video');
+  const video = out.MediaStreams?.find((s) => s.Type === 'Video');
   if (video) Object.assign(out, { Width: video.Width, Height: video.Height });
   if (!detail) {
     delete out.MediaStreams;
@@ -603,14 +885,12 @@ const readBody = (req) =>
     });
   });
 
-function authed(req) {
-  if (state.expired) return false; // POST /__debug/expire: Sitzung abgelaufen bis zur naechsten Anmeldung
-  const h = req.headers.authorization ?? '';
-  return h.includes(`Token="${TOKEN}"`) || req.headers['x-emby-token'] === TOKEN;
-}
+const authed = (req) => tokensOf(req).has(tokenOf(req));
 
-function authResult() {
-  return { User: { Id: USER.Id, Name: USER.Name, ServerId: SERVER_ID }, AccessToken: TOKEN, ServerId: SERVER_ID };
+function authResult(req) {
+  const valid = tokensOf(req);
+  if (!valid.size) valid.add(`${TOKEN}-${++logins}`);
+  return { User: { Id: USER.Id, Name: USER.Name, ServerId: serverIdOf(req) }, AccessToken: valid.has(TOKEN) ? TOKEN : [...valid].at(-1), ServerId: serverIdOf(req) };
 }
 
 /**
@@ -622,10 +902,10 @@ const withSortName = (out, q) => ((q.get('fields') ?? '').split(',').includes('S
 
 function listItems(q) {
   // Weitere Teile eines Films stehen wie bei Jellyfin in keiner Liste, nur der erste
-  let list = [...items.values()].filter((i) => !['CollectionFolder'].includes(i.Type) && !i.PartOf);
+  let list = withoutMissing([...items.values()].filter((i) => !['CollectionFolder'].includes(i.Type) && !i.PartOf), q);
   if (q.get('ids')) {
     const ids = q.get('ids').split(',');
-    list = ids.map((i) => items.get(i) ?? persons.get(i)).filter(Boolean);
+    list = ids.map((i) => (state.perVersion ? items.get(i) : entry(i)) ?? persons.get(i)).filter(Boolean); // ab Jellyfin 12 ohne die Nebenfassungen
     return { Items: list.map((i) => withSortName(decorate(i, { detail: true }), q)), TotalRecordCount: list.length };
   }
   const parentId = q.get('parentId');
@@ -647,16 +927,18 @@ function listItems(q) {
   if (term) list = list.filter((i) => i.Name.toLowerCase().includes(term) || (i.SeriesName ?? '').toLowerCase().includes(term));
   const filters = q.get('filters')?.split(',') ?? [];
   if (filters.includes('IsFavorite')) list = list.filter((i) => state.fav.has(i.Id));
-  if (filters.includes('IsUnplayed')) list = list.filter((i) => !state.played.has(i.Id));
+  if (filters.includes('IsUnplayed')) list = list.filter((i) => !isPlayed(i));
   const genres = q.get('genres')?.split('|');
   if (genres) list = list.filter((i) => genres.some((g) => (i.Genres ?? []).includes(g)));
   const sortBy = (q.get('sortBy') ?? 'SortName').split(',')[0];
   const dir = q.get('sortOrder') === 'Descending' ? -1 : 1;
-  const key = { SortName: (i) => i.Name, DateCreated: (i) => i.DateCreated ?? '', PremiereDate: (i) => i.PremiereDate ?? '', CommunityRating: (i) => i.CommunityRating ?? 0, Runtime: (i) => i.RunTimeTicks ?? 0, Random: () => Math.random() }[sortBy] ?? ((i) => i.Name);
+  // Nach dem Jahr (Jahr und Datum) nur in einer Kollektion, sonst bleibt es hier beim Namen, damit sich die Reihenfolge der uebrigen Szenarien nicht aendert
+  const byYear = items.get(parentId)?.Type === 'BoxSet' && { ProductionYear: (i) => i.PremiereDate };
+  const key = { ...byYear, SortName: (i) => i.Name, DateCreated: (i) => i.DateCreated ?? '', PremiereDate: (i) => i.PremiereDate ?? '', CommunityRating: (i) => i.CommunityRating ?? 0, Runtime: (i) => i.RunTimeTicks ?? 0, Random: () => Math.random() }[sortBy] ?? ((i) => i.Name);
   list.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * dir);
   const total = list.length;
   const start = Number(q.get('startIndex') ?? 0);
-  const limit = Number(q.get('limit') ?? 100);
+  const limit = Number(q.get('limit') ?? 0); // ohne Grenze alles, wie Jellyfin (Katalog der Buchstaben und des Zufalls)
   list = list.slice(start, limit ? start + limit : undefined);
   return { Items: list.map((i) => withSortName(decorate(i), q)), TotalRecordCount: total, StartIndex: start };
 }
@@ -687,6 +969,7 @@ const SEERR = {
   named: new Map(), // gestellter Name, Jahr und Plakat eines Titels der Anfragen ("movie:<tmdb>" -> { title, year, posterPath }; POST /__debug/media?...&title=&year=&poster=)
   requestDelay: 0, // ms, Antwortzeit der Liste der Anfragen (POST /__debug/delay?requests=<s>|hold)
   detailsDelay: 0, // ms, Antwortzeit der Angaben eines Titels, GET /movie|tv/<nummer> (POST /__debug/delay?details=<s>; Knopfreihe der Seerr-Seite, Apple 121.6)
+  detailsError: null, // TMDB-Nummer eines Titels, dessen Angaben gerade scheitern (500), solange sie hier steht (Reihe "Meine Anfragen")
   quota: { movie: { limit: 0, days: 7, used: 0 }, tv: { limit: 0, days: 7, used: 0 } }, // Kontingent (limit 0 = unbegrenzt), GET /user/<id>/quota
   counters: { apiRequests: 0, listRequests: 0, tmdbRequests: 0, sessionRequests: 0, logouts: 0, trendRequests: 0 },
   // Probleme melden (POST /issue): Seerr kennt Titel unter einer eigenen Nummer (mediaInfo.id der Detailabfrage); nur diese Titel lassen sich melden (sonst 404 wie bei Seerr).
@@ -844,6 +1127,24 @@ function seerrMediaStatus(type, id) {
   if (!live.length || (base >= 4 && base !== 7)) return base; // ein geloeschter Titel (7) ist nach einer neuen Anfrage wieder "angefragt"
   return { 1: 2, 2: 3, 4: 3, 5: 5 }[live[live.length - 1].status] ?? base;
 }
+/** Staffeln einer Serie, die der Testserver bei Seerr kennt, ohne die Extras; leer, wenn er keine Liste hat. */
+const knownSeasons = (id) => (SEERR.details[`tv:${id}`]?.seasons ?? []).map((s) => s.seasonNumber).filter((n) => n > 0);
+/**
+ * Staffeln, die Seerr 3.5.1 aus einer Anfrage streicht (server/entity/MediaRequest.ts, server/routes/request.ts): schon da (jeder Stand ausser unbekannt
+ * und geloescht; ist die ganze Serie da, alle) oder in einer anderen Anfrage, die nicht abgelehnt ist (die Staffeln einer erledigten sind da). `except`: die
+ * Anfrage, die gerade geaendert wird.
+ */
+function takenSeasons(id, except = null) {
+  const here = Object.entries(SEERR.seasonStates.get(`tv:${id}`) ?? {}).filter(([, s]) => s >= 2 && s !== 7).map(([n]) => Number(n));
+  const asked = SEERR.requests.filter((r) => r !== except && r.mediaType === 'tv' && r.mediaId === id && !r.deleted && r.status !== 3).flatMap((r) => (Array.isArray(r.seasons) ? r.seasons : knownSeasons(id)));
+  return new Set([...(seerrMediaStatus('tv', id) === 5 ? knownSeasons(id) : []), ...here, ...asked]);
+}
+/** Was das Kontingent noch hergibt (Filme, Serien nach Staffeln); ohne Grenze unendlich. */
+const quotaLeft = (type) => (SEERR.quota[type].limit ? Math.max(0, SEERR.quota[type].limit - SEERR.quota[type].used) : Infinity);
+/** Abgewiesen, weil das Kontingent nicht reicht: bei Seerr derselbe Stand (403) wie ohne Recht, nur der Satz nennt den Grund. */
+const quotaExceeded = (type) => ({ message: `${type === 'movie' ? 'Movie' : 'Series'} Quota exceeded.` });
+const NO_SEASONS = { message: 'No seasons available to request' }; // dazu 202: angelegt oder geaendert ist nichts
+
 const withMediaInfo = (r) => {
   const st = seerrMediaStatus(r.mediaType, r.id);
   return st ? { ...r, mediaInfo: { status: st } } : { ...r };
@@ -905,6 +1206,7 @@ function resetSeerr() {
   SEERR.requests.length = 0;
   SEERR.issues.length = 0;
   SEERR.detailsDelay = 0;
+  SEERR.detailsError = null;
   SEERR.statuses = new Map(SEERR_INITIAL.statuses);
   SEERR.media.clear();
   SEERR.named.clear();
@@ -914,6 +1216,11 @@ function resetSeerr() {
   SEERR.discoverLog = [];
   SEERR.discoverError = false;
   SEERR.discoverExtra = 0;
+  SEERR.discoverHave = 0;
+  SEERR.searchError = false;
+  SEERR.serviceError = false;
+  SEERR.serversError = false;
+  SEERR.usersError = false;
   SEERR.lastRequestEdit = null;
   SEERR.markedAvailable = [];
   SEERR.lastAvailable = null;
@@ -941,11 +1248,31 @@ function seerrDebug(p, q) {
     SEERR.mode = want === 'down' ? 'down' : 'ok';
     return [200, { mode: SEERR.mode }];
   }
-  // Entdecken: weitere Titel je Liste (extra=n, "Entdeckt 1…n"), Fehler 500 (error=1); antwortet mit den bisherigen Abfragen (path, page, genre)
+  // Entdecken: weitere Titel je Liste (extra=n, "Entdeckt 1…n"), die ersten n jeder Liste schon da (have=n), Fehler 500 (error=1, mit list=movies|tv|
+  // movies/upcoming|tv/upcoming nur diese Liste); antwortet mit den bisherigen Abfragen (path, page, genre)
   if (p === '/__debug/discover') {
     if (q.has('extra')) SEERR.discoverExtra = int('extra') ?? 0;
-    if (q.has('error')) SEERR.discoverError = q.get('error') === '1';
-    return [200, { extra: SEERR.discoverExtra, error: SEERR.discoverError, log: SEERR.discoverLog ?? [] }];
+    if (q.has('have')) SEERR.discoverHave = int('have') ?? 0;
+    if (q.has('error')) SEERR.discoverError = q.get('error') === '1' && (q.get('list') || true);
+    return [200, { extra: SEERR.discoverExtra, have: SEERR.discoverHave, error: SEERR.discoverError, log: SEERR.discoverLog ?? [] }];
+  }
+  if (p === '/__debug/search') {
+    SEERR.searchError = q.get('error') === '1';
+    return [200, { error: SEERR.searchError }];
+  }
+  // Kein Kontakt zu Radarr und Sonarr: ihre Liste kommt (die kennt Seerr selbst), Profile und Ordner eines Servers nicht (error=1); list=1: auch die Liste
+  // nicht (Seerr selbst setzt aus); users=1: die Benutzer nicht
+  if (p === '/__debug/service') {
+    if (q.has('error')) SEERR.serviceError = q.get('error') === '1';
+    if (q.has('list')) SEERR.serversError = q.get('list') === '1';
+    if (q.has('users')) SEERR.usersError = q.get('users') === '1';
+    return [200, { error: SEERR.serviceError, list: SEERR.serversError, users: SEERR.usersError }];
+  }
+  if (p === '/__debug/quota') {
+    const quota = SEERR.quota[q.get('type')];
+    if (!quota) return [400, { message: 'type: movie oder tv' }];
+    for (const k of ['limit', 'days', 'used']) if (int(k) != null) quota[k] = int(k);
+    return [200, quota];
   }
   if (p === '/__debug/qc') {
     SEERR.qc = ['ok', 'unsupported', 'denied', 'foreign'].includes(q.get('set')) ? q.get('set') : 'ok';
@@ -1010,6 +1337,13 @@ async function handleSeerr(req, res, p, q, method) {
   const sessionOk = !!sessionUser;
   if (sessionOk && sub !== '/auth/logout') SEERR.counters.sessionRequests++;
   if (SEERR.mode === 'down') return json(503, { message: 'Service Unavailable' });
+  // Seerr prueft jede Abfrage gegen seine API-Beschreibung (express-openapi-validator), noch vor der Anmeldung: Sonderzeichen der Adresse muessen kodiert sein
+  for (const pair of (req.url.split('?')[1] ?? '').split('&')) {
+    const at = pair.indexOf('=');
+    if (at < 0 || !/[:/?#[\]@!$&'()*+,;=]/.test(pair.slice(at + 1))) continue;
+    const message = `Parameter '${pair.slice(0, at)}' must be url encoded. Its value may not contain reserved characters.`;
+    return json(400, { message, errors: [{ path: `/query/${pair.slice(0, at)}`, message }] });
+  }
   if (sub === '/status') return json(200, { version: '2.7.0-mock', commitTag: 'mock', updateAvailable: false });
   if (sub === '/auth/jellyfin' && method === 'POST') {
     const b = await readBody(req);
@@ -1047,6 +1381,7 @@ async function handleSeerr(req, res, p, q, method) {
   if (SEERR.expired || !(viaKey || sessionOk)) return json(403, { status: 403, error: 'You do not have permission to access this endpoint' });
   if (sub === '/auth/logout' && method === 'POST') {
     SEERR.counters.logouts++;
+    if (seerrReadGate.held && seerrHeldPath === sub) await seerrReadGate.wait();
     return json(200, { status: 'ok' });
   }
   if (sub === '/auth/me') return json(200, viaKey ? { id: 1, displayName: 'Schluessel-Konto', permissions: seerrPermissions() } : seerrMe(sessionUser));
@@ -1057,12 +1392,13 @@ async function handleSeerr(req, res, p, q, method) {
   let um;
   if ((um = /^\/user\/(\d+)\/quota$/.exec(sub)) && method === 'GET') {
     const part = (k) => {
-      const qq = SEERR.quota[k];
-      return { days: qq.days, limit: qq.limit, used: qq.used, remaining: qq.limit ? Math.max(0, qq.limit - qq.used) : undefined, restricted: !!qq.limit && qq.used >= qq.limit };
+      const qq = SEERR.quota[k]; // gezaehlt wird immer, genannt wie bei Seerr nur mit einer Grenze
+      return { days: qq.days, limit: qq.limit, used: qq.limit ? qq.used : 0, remaining: qq.limit ? Math.max(0, qq.limit - qq.used) : undefined, restricted: !!qq.limit && qq.used >= qq.limit };
     };
     return json(200, { movie: part('movie'), tv: part('tv') });
   }
   if (sub === '/search') {
+    if (SEERR.searchError) return json(500, { message: 'Unable to retrieve search results.' });
     const term = (q.get('query') ?? '').toLowerCase();
     const results = SEERR.catalog.filter((r) => (r.title ?? r.name ?? '').toLowerCase().includes(term)).map(withMediaInfo);
     return json(200, { page: 1, totalPages: 1, totalResults: results.length, results });
@@ -1091,12 +1427,12 @@ async function handleSeerr(req, res, p, q, method) {
     const page = Math.max(1, Number(q.get('page')) || 1);
     const genre = Number(q.get('genre')) || null;
     (SEERR.discoverLog ??= []).push({ path: sub, page, genre });
-    if (SEERR.discoverError) return json(500, { message: 'Mock: Entdecken nicht verfuegbar' });
+    if (SEERR.discoverError === true || SEERR.discoverError === sub.slice('/discover/'.length)) return json(500, { message: 'Mock: Entdecken nicht verfuegbar' });
     let full = [...SEERR.catalog, ...SEERR.trending].filter((r, i, all) => r.mediaType === type && all.findIndex((x) => x.mediaType === r.mediaType && x.id === r.id) === i);
     for (let n = 1; n <= (SEERR.discoverExtra ?? 0); n++) full.push({ id: 70000 + n, mediaType: type, [type === 'movie' ? 'title' : 'name']: `Entdeckt ${n}`, [type === 'movie' ? 'releaseDate' : 'firstAirDate']: '2024-01-01', posterPath: null });
     if (disc[2]) full = full.reverse();
     if (genre && !disc[2]) full = full.filter((r) => r.id % 2 === (genre === 28 ? 0 : 1));
-    const results = full.slice((page - 1) * 20, page * 20).map(withMediaInfo);
+    const results = full.map((r, i) => (i < (SEERR.discoverHave ?? 0) ? { ...r, mediaInfo: { status: 5 } } : withMediaInfo(r))).slice((page - 1) * 20, page * 20);
     return json(200, { page, totalPages: Math.max(1, Math.ceil(full.length / 20)), totalResults: full.length, results });
   }
   const gm = /^\/genres\/(movie|tv)$/.exec(sub);
@@ -1130,6 +1466,7 @@ async function handleSeerr(req, res, p, q, method) {
   const dm = /^\/(movie|tv)\/(\d+)$/.exec(sub);
   if (dm && method === 'GET') {
     if (SEERR.detailsDelay) await sleep(SEERR.detailsDelay);
+    if (SEERR.detailsError === Number(dm[2])) return json(500, { message: 'Mock: Details nicht verfuegbar' });
     // Titel der Anfragen, die /__debug/requests anlegt (TMDB 90001 und folgende): ein erfundener Eintrag mit Namen und Jahr
     const named = SEERR.named.get(`${dm[1]}:${dm[2]}`);
     const made = Number(dm[2]) >= 90001 && Number(dm[2]) <= 99999 ? { id: Number(dm[2]), mediaType: dm[1], [dm[1] === 'movie' ? 'title' : 'name']: named?.title ?? `Anfrage ${dm[2]}`, [dm[1] === 'movie' ? 'releaseDate' : 'firstAirDate']: `${named?.year ?? 2025}-05-01`, overview: 'Ein Titel aus den gestellten Anfragen.', ...(named?.posterPath ? { posterPath: named.posterPath } : {}), ...(dm[1] === 'tv' ? { seasons: [1, 2, 3].map((n) => ({ seasonNumber: n, name: `Staffel ${n}`, episodeCount: 8 })) } : {}) } : null;
@@ -1237,22 +1574,25 @@ async function handleSeerr(req, res, p, q, method) {
     const b = await readBody(req);
     state.log.push({ at: 'seerr:request-body', ...b });
     if (!['movie', 'tv'].includes(b.mediaType) || !Number.isFinite(b.mediaId)) return json(400, { message: 'Invalid request body' });
-    if (b.mediaId === 9999) return json(403, { message: 'Quota exceeded' });
+    // In der Reihenfolge von Seerr 3.5.1 (MediaRequest.request): erst das Kontingent, dann gesperrte Titel (6)
+    if (b.mediaId === 9999 || !quotaLeft(b.mediaType)) return json(403, quotaExceeded(b.mediaType));
     const st = seerrMediaStatus(b.mediaType, b.mediaId);
-    // Wie Seerr: gesperrte Titel (6) nicht anfragbar; wartende, bearbeitete und vorhandene schon angefragt (409); geloeschte (7) wieder anfragbar
     if (st === 6) return json(403, { message: 'This media is blocklisted.' });
-    if ([2, 3, 5].includes(st)) return json(409, { message: 'Request for this media already exists' });
-    // Serien mit Staffeln: "all" heisst alle noch offenen; eine schon vorhandene oder angefragte Staffel noch einmal anfragen lehnt Seerr ab
-    let seasons = b.mediaType === 'tv' ? (Array.isArray(b.seasons) ? b.seasons : b.seasons === 'all' ? 'all' : null) : null;
-    const listed = (SEERR.details[`tv:${b.mediaId}`]?.seasons ?? []).map((s) => s.seasonNumber).filter((n) => n > 0);
-    if (b.mediaType === 'tv' && listed.length) {
-      const taken = new Set([...Object.entries(SEERR.seasonStates.get(`tv:${b.mediaId}`) ?? {}).filter(([, s]) => s >= 2).map(([n]) => Number(n)), ...SEERR.requests.filter((r) => r.mediaType === 'tv' && r.mediaId === b.mediaId && !r.deleted && r.status !== 3).flatMap((r) => (Array.isArray(r.seasons) ? r.seasons : []))]);
-      if (seasons === 'all') seasons = listed.filter((n) => !taken.has(n));
-      if (!Array.isArray(seasons) || !seasons.length || seasons.some((n) => taken.has(n))) return json(409, { message: 'Request for this media already exists' });
+    let seasons = null;
+    if (b.mediaType === 'movie') {
+      // wartende, bearbeitete und vorhandene Filme sind schon angefragt; geloeschte (7) wieder anfragbar
+      if ([2, 3, 5].includes(st)) return json(409, { message: 'Request for this media already exists' });
+    } else {
+      // Bei Serien streicht Seerr, was schon da oder angefragt ist, und fragt den Rest an ("all": alle Staffeln ausser den Extras); bleibt nichts, legt es
+      // nichts an. Hat der Testserver keine Liste der Staffeln (Mock Thrones), entscheidet der Stand der ganzen Serie
+      const taken = takenSeasons(b.mediaId);
+      const known = knownSeasons(b.mediaId);
+      if (b.seasons === 'all' && !known.length) seasons = [2, 3, 5].includes(st) ? [] : 'all';
+      else seasons = (b.seasons === 'all' ? known : b.seasons ?? []).filter((n) => st !== 5 && !taken.has(n));
+      if (!seasons.length) return json(202, NO_SEASONS);
+      if (Array.isArray(seasons) && seasons.length > quotaLeft('tv')) return json(403, quotaExceeded('tv'));
     }
-    const kindQuota = SEERR.quota[b.mediaType];
-    if (kindQuota.limit && kindQuota.used >= kindQuota.limit) return json(403, { message: 'Quota exceeded' });
-    if (kindQuota.limit) kindQuota.used++;
+    SEERR.quota[b.mediaType].used += Array.isArray(seasons) ? seasons.length : 1;
     const created = addSeerrRequest({ mediaType: b.mediaType, mediaId: b.mediaId, seasons, requestedBy: seerrUserId(sessionUser) });
     return json(201, seerrRequestDto(created));
   }
@@ -1260,6 +1600,8 @@ async function handleSeerr(req, res, p, q, method) {
     SEERR.counters.listRequests++;
     await seerrGate.wait(); // festgehalten bis zur Freigabe (POST /__debug/delay?requests=<s> oder /__debug/reset?seerr=1)
     await sleep(SEERR.requestDelay);
+    const how = takeFault('requests');
+    if (how) return sendFault(how, req, res);
     const filter = REQUEST_FILTERS[q.get('filter') ?? 'all'] ?? REQUEST_FILTERS.all;
     // Ohne das Recht, alle zu sehen, liefert Seerr nur die eigenen, gleich was verlangt ist
     const by = seesAllRequests() ? Number(q.get('requestedBy')) || null : seerrUserId(sessionUser);
@@ -1285,6 +1627,8 @@ async function handleSeerr(req, res, p, q, method) {
     }
     if (!um[2]) return json(404, { message: 'Unknown action.' });
     if (!manage) return json(403, { message: 'You do not have permission to do this.' });
+    if (um[2] === 'retry' && r.status !== 4) return json(409, { message: 'Only failed requests can be retried.' });
+    if (um[2] !== 'retry' && r.status !== 1) return json(409, { message: 'Only pending requests can be approved or declined.' });
     r.status = { approve: 2, decline: 3, retry: 2 }[um[2]];
     touchSeerrRequest(r);
     // Wer entschieden hat (modifiedBy): der Benutzer der Sitzung (1) oder, im Test, ein anderer Verwalter aus der Kopfzeile X-Mock-Actor
@@ -1304,9 +1648,18 @@ async function handleSeerr(req, res, p, q, method) {
     if (r.status !== 1) return json(409, { message: 'Only pending requests can be modified.' });
     if (r.mediaType === 'tv' && (!Array.isArray(b.seasons) || !b.seasons.length)) return json(400, { message: 'Seasons required.' });
     SEERR.lastRequestEdit = { id: r.id, body: b };
-    if (Array.isArray(b.seasons)) r.seasons = b.seasons.map(Number);
+    const moved = Number.isInteger(b.userId) && b.userId !== r.requestedBy; // auf das Kontingent eines anderen
+    if (r.mediaType === 'tv') {
+      const taken = takenSeasons(r.mediaId, r);
+      const seasons = b.seasons.map(Number).filter((n) => !taken.has(n));
+      if (!seasons.length) return json(202, NO_SEASONS);
+      const more = seasons.length - (moved || !Array.isArray(r.seasons) ? 0 : r.seasons.length);
+      if (more > quotaLeft('tv')) return json(403, quotaExceeded('tv'));
+      SEERR.quota.tv.used = Math.max(0, SEERR.quota.tv.used + more);
+      r.seasons = seasons;
+    } else if (moved && !quotaLeft('movie')) return json(403, quotaExceeded('movie'));
     for (const k of ['serverId', 'profileId', 'rootFolder']) if (k in b) r[k] = b[k];
-    if (Number.isInteger(b.userId)) r.requestedBy = b.userId;
+    if (moved) r.requestedBy = b.userId;
     touchSeerrRequest(r);
     return json(200, seerrRequestDto(r));
   }
@@ -1315,13 +1668,16 @@ async function handleSeerr(req, res, p, q, method) {
     const list = um[1] === 'radarr'
       ? [{ id: 0, name: 'Radarr', is4k: false, isDefault: true, activeProfileId: 4, activeDirectory: '/filme' }, { id: 1, name: 'Radarr Kinder', is4k: false, isDefault: false, activeProfileId: 6, activeDirectory: '/kinder' }, { id: 2, name: 'Radarr 4K', is4k: true, isDefault: true, activeProfileId: 4, activeDirectory: '/uhd' }]
       : [{ id: 0, name: 'Sonarr', is4k: false, isDefault: true, activeProfileId: 4, activeDirectory: '/serien' }];
+    if (SEERR.serversError) return json(500, { message: 'Mock: Server nicht verfuegbar' });
     if (um[2] === undefined) return json(200, list);
+    if (SEERR.serviceError) return json(500, { message: um[1] === 'radarr' ? '[Radarr] Failed to retrieve profiles: connect ECONNREFUSED 127.0.0.1:7878' : '[Sonarr] Failed to retrieve profiles: connect ECONNREFUSED 127.0.0.1:8989' });
     const s = list.find((x) => x.id === Number(um[2]));
     if (!s) return json(404, { message: 'Not found' });
     return json(200, { server: s, profiles: [{ id: 4, name: 'HD-1080p' }, { id: 6, name: 'Ultra-HD' }], rootFolders: [{ id: 1, path: s.activeDirectory }, { id: 2, path: `${s.activeDirectory}-alt` }] });
   }
   if (sub === '/user' && method === 'GET') {
     if ((seerrPermissions() & (2 | 8)) === 0) return json(403, { message: 'Forbidden' });
+    if (SEERR.usersError) return json(500, { message: 'Mock: Benutzer nicht verfuegbar' });
     return json(200, { pageInfo: { results: 3 }, results: [{ id: 1, displayName: 'Demo' }, { id: 2, displayName: 'Demo Zwei' }, { id: 3, displayName: 'ben' }] });
   }
   // Als verfuegbar markieren (server/routes/media.ts, POST /media/<Seerr-Nummer>/available; Recht "Anfragen verwalten"); SEERR.lastAvailable: der Koerper
@@ -1367,7 +1723,7 @@ function setThumbs(on) {
 /** Gestellte Sitzungen anderer Geraete in der Form von GET /Sessions. */
 function remoteSessions() {
   return state.remote.map((r) => {
-    const it = items.get(r.item) ?? {};
+    const it = entry(r.item) ?? {};
     const playing = Object.fromEntries(NOW_PLAYING_FIELDS.filter((k) => k in it).map((k) => [k, it[k]]));
     // Ein Titel, den das Konto nicht sehen darf (fremder Stream aus einer gesperrten Bibliothek): Kennungen, die der Server dem Konto nicht nennt
     if (r.hidden) for (const k of ['Id', 'SeriesId']) if (playing[k]) playing[k] = `ffff${playing[k].slice(4)}`;
@@ -1391,39 +1747,57 @@ function remoteSessions() {
  * Steuerung der Tests: liefert [Status, Antwort]. Zeiten in Sekunden wie beim Apple-Testserver.
  *   GET  /__debug/state                       Protokoll (letzte 60), Gesehen, Positionen, Stoerungen, Quick Connect, Sitzungen, Seerr-Zaehler
  *   POST /__debug/reset[?all=1][&seerr=1]     Protokoll leeren, Sitzung gueltig, Quick Connect aus; all: Gesehen/Favoriten/Positionen; seerr: Seerr wie beim Start
- *   POST /__debug/delay?lists=<s>|hold&images=<s>|hold&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>&episodes=hold|0&favorites=hold|0&writes=hold|0&seerr=hold|<Pfad>|0
- *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), images: alle Bilder (hold wie bei lists),
+ *   POST /__debug/delay?lists=<s>|hold&images=<s>|hold&subtitles=<s>|hold&plan=<s>&reports=<s>&auth=<s>&requests=<s>|hold&details=<s>
+ *                      &episodes=hold|0&favorites=hold|0&writes=hold|0&quickconnect=hold|0&seerr=hold|<Pfad>|0
+ *                      &collections=<s>|hold
+ *        lists: alle Listen (hold: festhalten bis zur Freigabe, hoechstens 120 s), images: alle Bilder, subtitles: Dateien mit Untertiteln, collections: die
+ *        Kollektionen eines Titels (hold wie bei lists),
  *        plan: PlaybackInfo, reports: Ende der Wiedergabe (/Stopped),
  *        auth: Anmeldung mit Passwort, auch bei Seerr (hoechstens 30 s), requests: Liste der Seerr-Anfragen (hoechstens 30 s; hold wie bei lists),
  *        details: Angaben eines Seerr-Titels (hoechstens 30 s),
  *        episodes: die Folgen einer Staffel festhalten (hold) bzw. freigeben (0); ebenso favorites (Favorit setzen),
  *        writes: alles ausser GET festhalten (im Protokoll "held POST <Pfad>") bzw. freigeben (0); was die App bis dahin abbricht, kommt nie an,
- *        seerr: was die Seiten bei Seerr lesen, festhalten (hold: alles, sonst nur Pfade mit diesem Anfang, etwa /request) bzw. freigeben (0)
+ *        quickconnect: die Abfrage, ob der Code schon bestaetigt ist (/QuickConnect/Connect),
+ *        seerr: was die Seiten bei Seerr lesen, festhalten (hold: alles, sonst nur Pfade mit diesem Anfang, etwa /request) bzw. freigeben (0);
+ *        /auth/logout haelt das Abmelden bei Seerr fest
  *   POST /__debug/fault?lists=<400-599|invalid|empty|none|drop|html|off>&images=<...>&episodes=<...>&count=<n>   naechste n Antworten (ohne count alle) scheitern
  *        (none: keine Stoerung, sondern eine gueltige leere Liste, etwa eine Staffel ohne Folgen; html: eine Webseite statt JSON, die Anmeldeseite eines Netzes);
- *        ebenso seasons= (Staffeln einer Serie), played= und favorites= (Gesehen, Favorit setzen), plan= (PlaybackInfo), segments= (Intro, Abspann ...)
- *        und parts= (weitere Teile eines Films)
+ *        ebenso latest= (allein die Neuzugaenge), items= (Eintraege nach Kennung, /Items?ids=), seasons= (Staffeln einer Serie), played= und favorites=
+ *        (Gesehen, Favorit setzen), plan= (PlaybackInfo), segments= (Intro, Abspann ...), parts= (weitere Teile eines Films), collections= (die
+ *        Kollektionen eines Titels; 404 wie ein Server, der die Abfrage nicht kennt), subtitles= (Dateien mit Untertiteln), reports= (Ende der Wiedergabe:
+ *        die Meldung steht im Protokoll, die Stelle ist nicht gemerkt) und requests= (die Liste der Anfragen bei Seerr, das sonst antwortet)
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
- *   POST /__debug/expire                      Sitzung abgelaufen (401) bis zur naechsten Anmeldung
+ *   POST /__debug/expire                      alle Anmeldungen abgelaufen (401), auch die anderer Profile; die naechste bekommt ein neues Token
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
  *   POST /__debug/session?device=&item=|title=|series=&at=<s>&user=other&control=0&idle=<s>&client=&hidden=1   bzw. ?clear=1 (title: Film mit dem Namen,
  *                                             series: deren Folge S1E1; hidden: Titel, den das Konto nicht sehen darf)
  *   POST /__debug/thumbs?on=1|0               Miniaturbilder (Thumb) an Filmen und Serien, Folgen mit dem der Serie (reset?all=1: aus)
+ *   POST /__debug/seasons?extras=1&missing=1  "Harbor Lights" mit Staffel 0 "Extras" bzw. mit fehlenden Folgen (S1E6, Staffel 5 ganz); ohne Angabe wie
+ *                                             gebaut (auch reset?all=1)
  *   POST /__debug/movies?count=<n>            n weitere Filme "Testfilm …" (0 nimmt sie weg, auch reset?all=1)
+ *   POST /__debug/collections?on=1|0[&view=0] fuenf Kollektionen (setCollections); view=0: das Konto sieht ihre Ansicht nicht (reset?all=1: aus)
  *   POST /__debug/socket?send=<Text>&command=<Befehl>&keepalive=<s>&drop=1&refuse=1|0   Steuerkanal der App (Plan P19)
  *   POST /__debug/push?type=library|updated|empty|userdata   Meldung an die offenen Verbindungen wie Jellyfin (Live-Aktualisierung, Apple 116.12)
  *   POST /__debug/latest?parts=1|0            "Neueste" mit einer neuen Staffel und einer neuen Folge statt ihrer Serien (reset: aus)
  *   POST /__debug/images?rev=<n>              alle Bilder getauscht (neue Tags, andere Farben) mit Meldung ItemsUpdated; 0 (und jeder Reset) stellt zurueck
  *   POST /__debug/admin?on=1|0                Verwaltungsrechte des Testbenutzers (wie setAdmin)
- *   POST /__debug/limits?local=1|0&user=<bit/s>&server=<bit/s>   Server stuft die Verbindung als Heimnetz ein oder nicht, Grenze des Kontos und des
- *                                             Servers fuer Streaming ueber das Internet; ?clear=1: Heimnetz ohne Grenzen (kein Reset nimmt es zurueck)
+ *   POST /__debug/limits?local=1|0&user=<bit/s>&server=<bit/s>&convert=0   Server stuft die Verbindung als Heimnetz ein oder nicht, Grenze des Kontos und
+ *                                             des Servers fuer Streaming ueber das Internet, das Konto darf nicht umwandeln lassen; ?clear=1: Heimnetz ohne
+ *                                             Grenzen (kein Reset nimmt es zurueck)
  *   POST /__debug/logo?png=1|0                Logo von "Aurora Protocol" als PNG (neues Bild-Tag) statt als SVG: Android dekodiert kein SVG; dazu hat
  *                                             "Starfall Station" eins (sonst keine Serie)
  *   POST /__debug/provider?title=<Name>&tmdb=<n>  TMDB-Nummer eines Films oder einer Serie der Mediathek (jeder Reset: wie vorher)
- *   POST /__debug/variants?on=1|0             "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1 mit zwei Fassungen (reset?all=1: aus)
+ *   POST /__debug/variants?on=1|0[&jellyfin=12]   "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1/E2 mit zwei Fassungen, Spuren in jeder
+ *                                             Datei anders gezaehlt (FILES), der Server merkt sich, welche liefen; jellyfin=12: Stelle und Spuren je Fassung,
+ *                                             jede Nebenfassung ein eigener Eintrag (reset?all=1: aus)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
+ *   POST /__debug/redirect?host=<Name:Port>&to=<Adresse>[&status=302] bzw. ?clear=1   Adresse leitet alles um (Vorgabe 301, Pfad und Abfrage bleiben)
+ *   POST /__debug/server?host=<Name:Port>&id=<Kennung> bzw. ?clear=1   unter dieser Adresse antwortet ein anderer Jellyfin, der nur eigene Anmeldungen kennt
+ *                                             (beides nimmt jeder Reset zurueck)
  *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
- *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv][&title=&year=]
+ *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv][&title=&year=],
+ *          /__debug/quota?type=movie|tv&limit=&used=&days= (limit 0: ohne Grenze), /__debug/search?error=1|0, /__debug/service?error=1|0&list=1|0&users=1|0,
+ *          /__debug/discover?extra=&have=&error=1|0[&list=]
  */
 function debugControl(p, q) {
   const seerr = seerrDebug(p, q);
@@ -1439,7 +1813,8 @@ function debugControl(p, q) {
       played: [...state.played],
       fav: [...state.fav],
       progress: Object.fromEntries(state.progress),
-      expired: state.expired,
+      tracks: Object.fromEntries(state.tracks),
+      expired: ![...tokens.values()].some((s) => s.size),
       qc: { ...state.qc },
       faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])),
       delays: { ...state.delays },
@@ -1456,10 +1831,12 @@ function debugControl(p, q) {
   }
   if (p === '/__debug/reset') {
     state.log.length = 0;
-    state.expired = false;
+    tokens.get(SERVER_ID).add(TOKEN);
     state.imageRev = 0;
     state.latestParts = false;
     downHosts.clear();
+    redirects.clear();
+    serverIds.clear();
     for (const [id, ids] of providerBackup) if (items.has(id)) items.get(id).ProviderIds = ids;
     providerBackup.clear();
     Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
@@ -1468,10 +1845,13 @@ function debugControl(p, q) {
       state.fav = new Set(INITIAL.fav);
       state.progress = new Map(INITIAL.progress);
       state.lastPlayed.clear();
-      state.variants = !!process.env.MOCK_VARIANTS;
+      state.tracks.clear();
+      Object.assign(state, { variants: !!process.env.MOCK_VARIANTS, perVersion: false });
       state.remote.length = 0;
       setPngLogo(false);
       setExtraMovies(0);
+      setOddSeasons();
+      setCollections(false);
       if (state.thumbs) setThumbs(false);
     }
     if (q.get('seerr')) resetSeerr();
@@ -1490,6 +1870,15 @@ function debugControl(p, q) {
     setThumbs(!['0', '', 'off'].includes(q.get('on') ?? '1'));
     return [200, { thumbs: state.thumbs }];
   }
+  if (p === '/__debug/seasons') {
+    const want = { extras: q.get('extras') === '1', missing: q.get('missing') === '1' };
+    setOddSeasons(want);
+    return [200, { ok: true, ...want }];
+  }
+  if (p === '/__debug/collections') {
+    setCollections(!['0', '', 'off'].includes(q.get('on') ?? '1'), q.get('view') !== '0');
+    return [200, { collections: COLLECTION_DATA.map(([name]) => name).filter((name) => items.has(id32(`collection:${name}`))) }];
+  }
   if (p === '/__debug/latest') {
     state.latestParts = q.get('parts') === '1';
     return [200, { latestParts: state.latestParts }];
@@ -1503,32 +1892,14 @@ function debugControl(p, q) {
     try {
       if (q.has('reports')) state.delays.stopped = secs(q.get('reports'));
       if (q.has('plan')) state.delays.playbackInfo = secs(q.get('plan'));
-      if (q.has('images')) {
-        if (q.get('images') === 'hold') imageGate.hold();
-        else {
-          state.delays.images = secs(q.get('images'));
-          imageGate.release();
-        }
-      }
       if (q.has('auth')) state.delays.auth = secs(q.get('auth'), 30);
-      if (q.has('lists')) {
-        if (q.get('lists') === 'hold') listGate.hold();
+      for (const [key, gate] of Object.entries({ ...TIMED_GATES, ...HOLD_GATES })) {
+        if (!q.has(key)) continue;
+        if (q.get(key) === 'hold') gate.hold();
         else {
-          state.delays.lists = secs(q.get('lists'));
-          listGate.release();
+          if (key in TIMED_GATES) state.delays[key] = secs(q.get(key));
+          gate.release();
         }
-      }
-      if (q.has('episodes')) {
-        if (q.get('episodes') === 'hold') episodesGate.hold();
-        else episodesGate.release();
-      }
-      if (q.has('favorites')) {
-        if (q.get('favorites') === 'hold') favoritesGate.hold();
-        else favoritesGate.release();
-      }
-      if (q.has('writes')) {
-        if (q.get('writes') === 'hold') writeGate.hold();
-        else writeGate.release();
       }
       if (q.has('details')) SEERR.detailsDelay = secs(q.get('details'), 30);
       if (q.has('requests')) {
@@ -1546,35 +1917,30 @@ function debugControl(p, q) {
         } else seerrReadGate.release();
       }
     } catch (e) {
-      return [400, { error: `${e.message}; lists, images, plan, reports, auth, requests, details: je <Sekunden>, lists, images und requests auch hold` }];
+      return [400, { error: `${e.message}; lists, images, subtitles, collections, plan, reports, auth, requests, details: je <Sekunden>, lists, images, subtitles, collections und requests auch hold` }];
     }
     return [200, { ok: true, delays: { ...state.delays }, listsHeld: listGate.held, imagesHeld: imageGate.held, requests: SEERR.requestDelay, requestsHeld: seerrGate.held, details: SEERR.detailsDelay }];
   }
   if (p === '/__debug/fault') {
     if (q.get('clear')) {
       state.faults = {};
-      Object.assign(state.delays, { lists: 0, images: 0, auth: 0 });
+      Object.assign(state.delays, { lists: 0, images: 0, auth: 0, subtitles: 0, collections: 0 });
       Object.assign(state.qc, { hold: false, gone: false, disabled: false, authorized: false });
-      listGate.release();
-      episodesGate.release();
-      favoritesGate.release();
-      imageGate.release();
-      writeGate.release();
-      seerrReadGate.release();
+      for (const gate of [...Object.values(TIMED_GATES), ...Object.values(HOLD_GATES), seerrReadGate]) gate.release();
       return [200, { ok: true, faults: {} }];
     }
     const count = /^\d+$/.test(q.get('count') ?? '') ? Number(q.get('count')) : null;
-    for (const kind of ['lists', 'images', 'seasons', 'episodes', 'played', 'favorites', 'plan', 'segments', 'parts']) {
+    for (const kind of FAULT_KINDS) {
       const how = q.get(kind);
       if (how == null) continue;
       if (how === 'off' || count === 0) delete state.faults[kind];
       else if (['invalid', 'empty', 'none', 'drop', 'html'].includes(how) || (/^\d{3}$/.test(how) && Number(how) >= 400 && Number(how) <= 599)) state.faults[kind] = { how, left: count };
-      else return [400, { error: 'lists/images/seasons/episodes/played/favorites/plan/segments/parts: <HTTP-Status 400-599>, invalid, empty, none, drop, html oder off' }];
+      else return [400, { error: `${FAULT_KINDS.join('/')}: <HTTP-Status 400-599>, invalid, empty, none, drop, html oder off` }];
     }
     return [200, { ok: true, faults: Object.fromEntries(Object.entries(state.faults).map(([k, v]) => [k, v.how])) }];
   }
   if (p === '/__debug/expire') {
-    state.expired = true;
+    for (const valid of tokens.values()) valid.clear();
     return [200, { ok: true }];
   }
   if (p === '/__debug/quickconnect') {
@@ -1610,22 +1976,36 @@ function debugControl(p, q) {
     for (const s of mockSockets) if (downHosts.has(s.jcHost)) s.destroy(); // offene (keep-alive) Verbindungen der ausgefallenen Adresse auch
     return [200, { ok: true, down: [...downHosts] }];
   }
-  // Film aus zwei Teilen ("Paper Moons") und Fassungen ("Iron Meridian", erste Folge von "Harbor Lights") an oder aus, wie beim Apple-Testserver
+  // Umleitung wie von einem Proxy vor dem Server (nginx: return 301 https://$host$request_uri) und ein anderer Jellyfin unter einer Adresse; die Steuerung
+  // selbst antwortet immer
+  if (p === '/__debug/redirect' || p === '/__debug/server') {
+    const host = String(q.get('host') ?? '').toLowerCase();
+    const [map, value] = p === '/__debug/server' ? [serverIds, q.get('id')] : [redirects, q.get('to') && { to: q.get('to').replace(/\/+$/, ''), status: Number(q.get('status')) || 301 }];
+    if (q.get('clear')) map.clear();
+    else if (host && value) map.set(host, value);
+    else return [400, { error: p === '/__debug/server' ? 'host und id angeben' : 'host und to angeben' }];
+    return [200, { ok: true, hosts: Object.fromEntries(map) }];
+  }
+  // Film aus zwei Teilen, Fassungen und verschieden gezaehlte Spuren (FILES) an oder aus, wie beim Apple-Testserver
   if (p === '/__debug/variants') {
     state.variants = !['0', '', 'off'].includes(q.get('on') ?? '1');
-    return [200, { ok: true, variants: state.variants }];
+    state.perVersion = state.variants && Number(q.get('jellyfin')) >= 12;
+    if (!state.variants) state.tracks.clear();
+    return [200, { ok: true, variants: state.variants, perVersion: state.perVersion }];
   }
   if (p === '/__debug/admin') {
     setAdmin(q.get('on') === '1');
     return [200, { admin: state.admin }];
   }
-  // Heimnetz oder Internet und die Grenzen fuer Streaming ueber das Internet (bit/s), fuer Tests in einem eigenen Prozess (Android:
-  // MoviePartsFlowTest.qualitaetImPlayer); die Szenarien der Windows-App setzen state.limits selbst
+  // Heimnetz oder Internet, die Grenzen fuer Streaming ueber das Internet (bit/s) und das Recht umzuwandeln, fuer Tests in einem eigenen Prozess (Android:
+  // MoviePartsFlowTest.qualitaetImPlayer, TrackWishFlowTest); die Szenarien der Windows-App setzen state.limits selbst
   if (p === '/__debug/limits') {
     const bps = (k) => Math.max(0, Math.round(Number(q.get(k)) || 0));
-    if (q.get('clear')) Object.assign(state.limits, { local: true, user: 0, server: 0 });
-    else Object.assign(state.limits, { local: !['0', 'off'].includes(q.get('local') ?? '1'), user: bps('user'), server: bps('server') });
-    return [200, { limits: { local: state.limits.local, user: state.limits.user, server: state.limits.server } }];
+    const off = (k) => ['0', 'off'].includes(q.get(k));
+    if (q.get('clear')) Object.assign(state.limits, { local: true, user: 0, server: 0, convert: true });
+    else Object.assign(state.limits, { local: !off('local'), user: bps('user'), server: bps('server'), convert: !off('convert') });
+    const { local, user, server: whole, convert } = state.limits;
+    return [200, { limits: { local, user, server: whole, convert } }];
   }
   if (p === '/__debug/session') {
     if (q.get('clear')) {
@@ -1636,7 +2016,7 @@ function debugControl(p, q) {
     const byName = q.get('title') && [...items.values()].find((i) => i.Type === 'Movie' && i.Name === q.get('title'))?.Id;
     const bySeries = q.get('series') && [...items.values()].find((i) => i.Type === 'Episode' && i.SeriesName === q.get('series') && i.ParentIndexNumber === 1 && i.IndexNumber === 1)?.Id;
     const item = q.get('item') || byName || bySeries || [...items.values()].find((i) => i.Type === 'Movie')?.Id;
-    if (!items.has(item)) return [400, { error: 'item: Id eines Eintrags' }];
+    if (!entry(item)) return [400, { error: 'item: Id eines Eintrags' }];
     state.remote.push({ id: `remote${state.remote.length + 1}`, device: q.get('device') || 'Wohnzimmer Apple TV', item, at: Number(q.get('at')) || 600, since: Date.now(), user: q.get('user') === 'other' ? 'someone-else' : USER.Id, control: q.get('control') !== '0', idle: Number(q.get('idle')) || 0, client: q.get('client') || 'Jellycloud', paused: q.get('paused') === '1', hidden: q.get('hidden') === '1' });
     return [200, { ok: true, sessions: state.remote.length, item }];
   }
@@ -1678,7 +2058,7 @@ function selfSessions({ controllable = false } = {}) {
   const byDevice = new Map();
   for (const e of sockets) if (!byDevice.has(e.deviceId)) byDevice.set(e.deviceId, e);
   return [...byDevice.values()].map((e) => {
-    const it = state.selfPlay ? items.get(state.selfPlay.itemId) : null;
+    const it = state.selfPlay ? entry(state.selfPlay.itemId) : null;
     return {
       Id: e.id,
       UserId: USER.Id,
@@ -1698,11 +2078,13 @@ function selfSessions({ controllable = false } = {}) {
 function onUpgrade(req, socket) {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const auth = req.headers.authorization ?? '';
+  // Die App bricht einen abgelehnten Aufbau oft selbst ab (ECONNRESET): ohne Zuhoerer beendete das den Testserver, im Szenario mit ihm den
+  // Hauptprozess der App (Fehlerfenster von Electron, der Lauf blieb stehen: quick-connect, abgelaufene Anmeldung bei der Rueckkehr)
+  socket.on('error', () => {});
+  const away = redirects.get(hostOf(req));
+  if (away) return socket.end(`HTTP/1.1 ${away.status} Moved\r\nLocation: ${away.to}${req.url}\r\nContent-Length: 0\r\n\r\n`);
   state.log.push({ at: 'socket:upgrade', path: url.pathname, deviceId: url.searchParams.get('deviceId'), tokenInUrl: /api_key|token/i.test(url.search), authHeader: /Token="/.test(auth) });
   if (url.pathname !== '/socket' || !authed(req) || state.socketRefuse || !req.headers['sec-websocket-key']) {
-    // Die App bricht einen abgelehnten Aufbau oft selbst ab (ECONNRESET): ohne Zuhoerer beendete das den Testserver, im Szenario mit ihm den
-    // Hauptprozess der App (Fehlerfenster von Electron, der Lauf blieb stehen: quick-connect, abgelaufene Anmeldung bei der Rueckkehr)
-    socket.on('error', () => {});
     socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
     return;
   }
@@ -1800,10 +2182,15 @@ const server = http.createServer(async (req, res) => {
   const method = req.method;
   let m;
   // Ausgefallene Adresse (POST /__debug/down): keine Antwort, die Verbindung bricht ab (wie ein Server, der unter dieser Adresse nicht erreichbar ist)
-  const host = String(req.headers.host ?? '').toLowerCase();
+  const host = hostOf(req);
   const control = p.startsWith('/__debug/');
   if (!control) req.socket.jcHost = host; // Verbindungen der Steuerung trennt ein Ausfall nicht (sonst verloere sie ihre eigene Antwort)
   if (downHosts.has(host) && !control) return req.socket.destroy();
+  const away = control ? null : redirects.get(host);
+  if (away) {
+    res.writeHead(away.status, { location: away.to + req.url });
+    return res.end();
+  }
 
   // CORS wie ein echter Jellyfin-Server (Standard: alle Quellen erlaubt): die Web-/Handy-Fassung ruft den Server direkt aus der Seite auf (tools/shots/web-mode.js)
   res.setHeader('access-control-allow-origin', '*');
@@ -1832,7 +2219,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Oeffentlich
-  if (p === '/System/Info/Public') return send(res, 200, { ServerName: 'Mock Jellyfin', Version: '10.10.3', Id: SERVER_ID, ProductName: 'Jellyfin Server' });
+  if (p === '/System/Info/Public') return send(res, 200, { ServerName: 'Mock Jellyfin', Version: '10.10.3', Id: serverIdOf(req), ProductName: 'Jellyfin Server' });
   if (p === '/QuickConnect/Enabled') return send(res, 200, !state.qc.disabled);
   if (p === '/QuickConnect/Initiate' && method === 'POST') {
     if (state.qc.disabled) return send(res, 401, 'Quick connect is disabled');
@@ -1842,22 +2229,17 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { Secret: 'mock-secret', Code: '482913', Authenticated: false });
   }
   if (p === '/QuickConnect/Connect') {
+    await quickConnectGate.wait();
     if (state.qc.gone) return send(res, 404, { title: 'Not Found' });
     // bestaetigt von einem anderen Geraet (Authorize) oder, ohne hold, von selbst bei der zweiten Abfrage
     const polls = ++state.qcPolls;
     return send(res, 200, { Authenticated: state.qc.authorized || (!state.qc.hold && polls >= 2), Secret: 'mock-secret' });
   }
-  if (p === '/Users/AuthenticateWithQuickConnect' && method === 'POST') {
-    state.expired = false;
-    return send(res, 200, authResult());
-  }
+  if (p === '/Users/AuthenticateWithQuickConnect' && method === 'POST') return send(res, 200, authResult(req));
   if (p === '/Users/AuthenticateByName' && method === 'POST') {
     const b = await readBody(req);
     await sleep(state.delays.auth);
-    if (b.Username === 'demo' && b.Pw === 'demo') {
-      state.expired = false;
-      return send(res, 200, authResult());
-    }
+    if (b.Username === 'demo' && b.Pw === 'demo') return send(res, 200, authResult(req));
     return send(res, 401, { Message: 'Invalid username or password' });
   }
   // Bilder sind bei Jellyfin ohne Anmeldung abrufbar
@@ -1866,7 +2248,7 @@ const server = http.createServer(async (req, res) => {
     await sleep(state.delays.images);
     const how = takeFault('images');
     if (how) return sendFault(how, req, res);
-    const item = items.get(m[1]) ?? persons.get(m[1]);
+    const item = entry(m[1]) ?? persons.get(m[1]);
     if (!item) return send(res, 404, '');
     if (m[2] === 'Logo' && (q.get('tag') ?? '').startsWith('png')) return send(res, 200, LOGO_PNG, 'image/png');
     return send(res, 200, imageSvg(item, m[2]), 'image/svg+xml');
@@ -1958,18 +2340,17 @@ const server = http.createServer(async (req, res) => {
     if (state.limits.serverForbidden) return send(res, 403, { Message: 'Forbidden' });
     return send(res, 200, { ServerName: 'Mock Jellyfin', RemoteClientBitrateLimit: state.limits.server });
   }
-  // Abmelden am Server (wie Jellyfin: 204); protokolliert, damit sich "Profil entfernen meldet es am Server ab" pruefen laesst
+  // Abmelden am Server (wie Jellyfin: 204); protokolliert mit Geraetekennung und Token, damit sich pruefen laesst, welche Anmeldung endet
   if (p === '/Sessions/Logout' && method === 'POST') {
-    state.log.push({ at: '/Sessions/Logout' });
+    state.log.push({ at: '/Sessions/Logout', deviceId: deviceOf(req), token: tokenOf(req) });
     await sleep(state.delays.logout);
     return send(res, 204, '');
   }
   if (p === '/Users/Me') {
     state.log.push({ at: '/Users/Me' });
     if (state.limits.meMissing) return send(res, 500, { Message: 'gestellter Fehler' });
-    return send(res, 200, { ...USER, ServerId: SERVER_ID, Policy: { IsAdministrator: !!state.admin, RemoteClientBitrateLimit: state.limits.user }, Configuration: { AudioLanguagePreference: 'ger', SubtitleMode: 'Default' } });
+    return send(res, 200, { ...USER, ServerId: serverIdOf(req), Policy: { IsAdministrator: !!state.admin, RemoteClientBitrateLimit: state.limits.user }, Configuration: { AudioLanguagePreference: 'ger', SubtitleMode: 'Default' } });
   }
-  // weitere Bibliotheken (state.extraViews, von Szenarien gesetzt: zweite Film-Bibliothek, Kollektionen), hinter den beiden festen
   if (p === '/UserViews' || /^\/Users\/[0-9a-f]+\/Views$/.test(p)) return send(res, 200, { Items: [MOVIES_VIEW, SHOWS_VIEW, ...state.extraViews], TotalRecordCount: 2 + state.extraViews.length });
   if (p === '/Items' && method === 'GET') {
     // Suchen der Mediathek mitschreiben (Ruhe vor der Suche, verworfene Antworten, ProviderIds fuer den Abgleich mit Seerr)
@@ -1979,6 +2360,8 @@ const server = http.createServer(async (req, res) => {
       const pick = ['parentId', 'ids', 'fields', 'sortBy', 'sortOrder', 'filters', 'genres', 'startIndex', 'limit', 'enableImages', 'enableUserData', 'enableTotalRecordCount'];
       state.log.push({ at: '/Items list', ...Object.fromEntries(pick.filter((k) => q.has(k)).map((k) => [k, q.get(k)])), t: Date.now() });
     } else if (q.get('ids')) state.log.push({ at: '/Items one', id: q.get('ids') }); // Einzelabruf (getItem): der Serienstart kommt ohne ihn aus
+    const how = q.get('ids') ? takeFault('items') : null;
+    if (how) return sendFault(how, req, res);
     if (await listPrelude(req, res)) return;
     if (state.delays.items) await new Promise((r) => setTimeout(r, state.delays.items));
     const body = JSON.stringify(listItems(q), withImageRev);
@@ -1994,7 +2377,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === '/Items/Latest') {
     if (await listPrelude(req, res)) return;
-    const how = takeFault('latest'); // allein die Neuzugaenge scheitern: tools/shots/connection-trouble.js setzt state.faults.latest (Startseite mit einem Teil)
+    const how = takeFault('latest'); // allein die Neuzugaenge scheitern (Startseite mit einem Teil)
     if (how) return sendFault(how, req, res);
     const parent = q.get('parentId');
     // Ohne parentId wie Jellyfin: das Neueste aller Bibliotheken des Benutzers (die native Android-App fragt so), auf Wunsch nur bestimmte Arten
@@ -2002,21 +2385,26 @@ const server = http.createServer(async (req, res) => {
     const types = q.get('includeItemTypes')?.split(',').filter(Boolean);
     const list = ids.map((i) => items.get(i)).filter((i) => i && (!types?.length || types.includes(i.Type)))
       .sort((a, b) => (a.DateCreated < b.DateCreated ? 1 : -1)).slice(0, Number(q.get('limit') ?? 20));
-    return send(res, 200, (state.latestParts ? withNewParts(list) : list).map((i) => limitImages(decorate(i), q)));
+    // ChildCount wie bei Jellyfin 10.10 und 10.11 (UserLibraryController.GetLatestMedia): wie viele neue Folgen der Eintrag zusammenfasst, nicht die Zahl der
+    // Staffeln; ein einzelner Titel hat 0
+    const grouped = (i) => (i.Type === 'Series' || i.Type === 'Season' ? leavesOf(i.Id).length : 0);
+    return send(res, 200, (state.latestParts ? withNewParts(list) : list).map((i) => ({ ...limitImages(decorate(i), q), ChildCount: grouped(i) })));
   }
   if (p === '/UserItems/Resume' || /\/Items\/Resume$/.test(p)) {
     state.resumeReads++; // jedes Laden der Startseite liest "Weiterschauen" (Live-Aktualisierung: wie oft nachgeladen wurde)
     if (await listPrelude(req, res)) return;
-    const list = [...state.progress.entries()].filter(([id, v]) => v > 0 && !state.played.has(id)).map(([id]) => items.get(id)).filter(Boolean);
+    // Ab Jellyfin 12 der Eintrag der Fassung, die lief; von mehreren angefangenen die letzte
+    const begun = [...state.progress.keys()].filter((id) => inProgress(id) && !state.played.has(id));
+    const list = begun.filter((id) => lastPlayedOf(versionIds(MAIN_OF.get(id) ?? id), (x) => begun.includes(x)) === id).map(entry).filter(Boolean);
     return send(res, 200, { Items: list.map((i) => limitImages(decorate(i), q)), TotalRecordCount: list.length });
   }
   if (p === '/Shows/NextUp') {
     if (await listPrelude(req, res)) return;
     const sid = q.get('seriesId');
-    const eps = [...items.values()].filter((i) => i.Type === 'Episode' && (!sid || i.SeriesId === sid) && !state.played.has(i.Id));
+    const eps = [...items.values()].filter((i) => i.Type === 'Episode' && (!sid || i.SeriesId === sid) && i.ParentIndexNumber > 0 && !i.Missing && !state.played.has(i.Id)); // nie Extras oder fehlende Folgen
     const bySeries = new Map();
     for (const e of eps) if (!bySeries.has(e.SeriesId)) bySeries.set(e.SeriesId, e);
-    const list = [...bySeries.values()].slice(0, Number(q.get('limit') ?? 16));
+    const list = [...bySeries.values()].slice(0, Number(q.get('limit') ?? 16)).map(inSameVersion);
     // Mit den Mediendateien, wenn die Anfrage sie nennt (wie Jellyfin; Serienstart in einer Antwort, Apple-App 122.2)
     if (sid) state.log.push({ at: 'NextUp series', seriesId: sid, sources: wantsSources(q) });
     return send(res, 200, { Items: list.map((i) => limitImages(decorate(i, { detail: wantsSources(q) }), q)), TotalRecordCount: list.length });
@@ -2024,7 +2412,8 @@ const server = http.createServer(async (req, res) => {
   if ((m = /^\/Shows\/([0-9a-f]+)\/Seasons$/.exec(p))) {
     const how = takeFault('seasons');
     if (how) return sendFault(how, req, res);
-    return send(res, 200, { Items: (children.get(m[1]) ?? []).map((i) => decorate(items.get(i))), TotalRecordCount: 1 });
+    const list = withoutMissing((children.get(m[1]) ?? []).map((i) => items.get(i)), q);
+    return send(res, 200, { Items: list.map((i) => decorate(i)), TotalRecordCount: list.length });
   }
   if ((m = /^\/Shows\/([0-9a-f]+)\/Episodes$/.exec(p))) {
     // Folgen einer Staffel eigens festhalten bzw. scheitern lassen (Wechsel der Staffel, "Folgen nicht geladen"; Plan-Apple-B115 N2)
@@ -2032,10 +2421,11 @@ const server = http.createServer(async (req, res) => {
     const how = takeFault('episodes');
     if (how) return sendFault(how, req, res);
     const seasonId = q.get('seasonId');
-    let eps = [...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === m[1]);
+    let eps = withoutMissing([...items.values()].filter((i) => i.Type === 'Episode' && i.SeriesId === m[1]), q);
+    eps.sort((a, b) => a.ParentIndexNumber - b.ParentIndexNumber || a.IndexNumber - b.IndexNumber);
     if (seasonId) eps = eps.filter((e) => e.SeasonId === seasonId);
-    // Ab dieser Folge (Jellyfin: SkipWhile); eine unbekannte laesst nichts uebrig
-    const from = q.get('startItemId');
+    // Ab dieser Folge (Jellyfin: SkipWhile); eine unbekannte laesst nichts uebrig, eine Nebenfassung beginnt ab Jellyfin 12 bei ihrer Folge
+    const from = (state.perVersion && MAIN_OF.get(q.get('startItemId'))) || q.get('startItemId');
     if (from) {
       const i = eps.findIndex((e) => e.Id === from);
       eps = i < 0 ? [] : eps.slice(i);
@@ -2044,8 +2434,20 @@ const server = http.createServer(async (req, res) => {
     if (Number(q.get('limit')) > 0) eps = eps.slice(0, Number(q.get('limit')));
     return send(res, 200, { Items: eps.map((i) => decorate(i, { detail: wantsSources(q) })), TotalRecordCount: total });
   }
+  // Die Kollektionen eines Titels, wie an Jellyfin 12.4 gemessen: leer ohne eine, fuer Folgen und fuer eine Kollektion selbst; eine unbekannte Kennung gibt 400
+  if ((m = /^\/Items\/([0-9a-f]+)\/Collections$/.exec(p))) {
+    state.log.push({ at: '/Items collections', id: m[1] });
+    await collectionsGate.wait();
+    await sleep(state.delays.collections);
+    const how = takeFault('collections');
+    if (how) return sendFault(how, req, res);
+    const it = entry(m[1]);
+    if (!it) return send(res, 400, { Message: 'Unbekannte Kennung' });
+    const sets = [...items.values()].filter((i) => i.Type === 'BoxSet' && children.get(i.Id)?.includes(it.Id));
+    return send(res, 200, { Items: sets.slice(0, Number(q.get('limit')) || undefined).map((i) => decorate(i)), TotalRecordCount: sets.length, StartIndex: 0 });
+  }
   if ((m = /^\/Items\/([0-9a-f]+)\/Similar$/.exec(p))) {
-    const it = items.get(m[1]);
+    const it = entry(m[1]);
     const list = [...items.values()].filter((i) => i.Type === it?.Type && i.Id !== m[1]).slice(0, 12);
     return send(res, 200, { Items: list.map((i) => decorate(i)), TotalRecordCount: list.length });
   }
@@ -2057,9 +2459,8 @@ const server = http.createServer(async (req, res) => {
   if ((m = /^\/(?:UserPlayedItems|Users\/[0-9a-f]+\/PlayedItems)\/([0-9a-f]+)$/.exec(p))) {
     const fault = takeFault('played'); // Gesehen scheitert (tools/shots/detail-head.js: die Detailseite nimmt ihren Stand zurueck)
     if (fault) return sendFault(fault, req, res);
-    if (method === 'POST') state.played.add(m[1]);
-    else state.played.delete(m[1]);
-    state.progress.delete(m[1]);
+    // Wie Jellyfin: eine Serie, Staffel oder Kollektion gibt es an alles darin weiter; weitere Teile eines Films nicht (sie sind eigene Eintraege)
+    for (const id of new Set([m[1], ...leavesOf(m[1])])) markPlayed(id, method === 'POST');
     return send(res, 200, { Played: method === 'POST' });
   }
   if ((m = /^\/(?:UserFavoriteItems|Users\/[0-9a-f]+\/FavoriteItems)\/([0-9a-f]+)$/.exec(p))) {
@@ -2075,30 +2476,41 @@ const server = http.createServer(async (req, res) => {
     if (state.delays.playbackInfo) await new Promise((r) => setTimeout(r, state.delays.playbackInfo));
     const fault = takeFault('plan');
     if (fault) return sendFault(fault, req, res);
-    const item = items.get(m[1]);
+    const item = entry(m[1]);
     if (!item?.MediaSources) return send(res, 200, { MediaSources: [], ErrorCode: 'NoCompatibleStream' });
-    // Die gewaehlte Fassung kommt mit ihrer Kennung zurueck, wie bei Jellyfin (/__debug/variants)
-    const src = { ...((hasVersions(item) && b.MediaSourceId === secondVersionId(item) ? versionsOf(item)[1] : null) ?? item.MediaSources[0]) };
+    // Die verlangte Fassung; ohne Angabe die erste, ab Jellyfin 12 die des Eintrags selbst (MediaInfoHelper.SortMediaSources)
+    const sources = sourcesOf(item);
+    const src = { ...(sources.find((s) => s.Id === (b.MediaSourceId ?? (state.perVersion ? item.Id : null))) ?? sources[0]) };
+    // Wie Jellyfin (MediaInfoHelper): Spurnummern gelten nur zusammen mit der Kennung ihrer Fassung, sonst die Vorgabe des Servers
+    const asked = b.MediaSourceId === src.Id ? b : { ...b, AudioStreamIndex: undefined, SubtitleStreamIndex: undefined };
+    const track = (type, index) => src.MediaStreams.find((s) => s.Type === type && s.Index === index);
+    const subtitle = track('Subtitle', asked.SubtitleStreamIndex ?? src.DefaultSubtitleStreamIndex);
+    // Ton und Bilduntertitel aus einer eigenen Datei kommen nur umgewandelt an, Text als Datei
+    const onlyConverted = track('Audio', asked.AudioStreamIndex ?? src.DefaultAudioStreamIndex)?.IsExternal || (subtitle?.IsExternal && isPicture(subtitle));
+    const file = (s) => `/Videos/${item.Id}/${src.Id}/Subtitles/${s.Index}/0/Stream.${subtitleFormat(s.Codec, b.DeviceProfile)}`;
+    const delivered = (s) => ({ ...s, DeliveryMethod: 'External', DeliveryUrl: file(s) });
+    src.MediaStreams = src.MediaStreams.map((s) => (s.IsExternal && s.Type === 'Subtitle' && !isPicture(s) ? delivered(s) : s));
     // Wie Jellyfin: die Fern-Grenze des Servers gilt zusaetzlich zu dem, was der Client verlangt (die kleinere zaehlt), sonst kein Direct Play
     const remoteLimit = effectiveRemoteLimit();
     const maxBitrate = remoteLimit > 0 ? Math.min(b.MaxStreamingBitrate ?? remoteLimit, remoteLimit) : b.MaxStreamingBitrate;
     const limited = maxBitrate && maxBitrate < src.Bitrate;
-    const forced = b.EnableDirectPlay === false && b.EnableTranscoding !== false;
-    if (limited || forced) {
-      src.SupportsDirectPlay = false;
-      src.SupportsDirectStream = false;
+    const converted = limited || onlyConverted || b.EnableDirectPlay === false;
+    if (converted) Object.assign(src, { SupportsDirectPlay: false, SupportsDirectStream: false });
+    // Wie Jellyfin nennt er den Umwandler auch, wenn die Anfrage ihn ausschliesst (EnableTranscoding=false), nur einem Konto ohne das Recht dazu nicht
+    if (converted && state.limits.convert) {
       // Wie Jellyfin (StreamInfo.ToUrl): das Token steht als ApiKey in der Adresse; die App nimmt es heraus (Kopf statt Adresse, Plan Q5)
-      src.TranscodingUrl = transcodingUrl(item, src, b, maxBitrate ?? b.DeviceProfile?.MaxStreamingBitrate ?? 8_000_000, limited);
+      src.TranscodingUrl = transcodingUrl(item, src, asked, maxBitrate ?? b.DeviceProfile?.MaxStreamingBitrate ?? 8_000_000, limited);
       src.TranscodingSubProtocol = 'hls';
-      // Wie Jellyfin: gewaehlte Spuren werden zur Vorgabe, ein gewaehlter Textuntertitel kommt als eigene Datei
-      if (b.AudioStreamIndex != null) src.DefaultAudioStreamIndex = b.AudioStreamIndex;
-      if (b.SubtitleStreamIndex != null) src.DefaultSubtitleStreamIndex = b.SubtitleStreamIndex;
+      // Wie Jellyfin: ein gewaehlter Textuntertitel kommt als eigene Datei
       src.MediaStreams = src.MediaStreams.map((s) =>
-        s.Type === 'Subtitle' && s.Index === b.SubtitleStreamIndex && !/pgs/i.test(s.Codec) && !s.DeliveryUrl
-          ? { ...s, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${item.Id}/${item.Id}/Subtitles/${s.Index}/0/Stream.srt?ApiKey=${TOKEN}` }
+        s.Type === 'Subtitle' && s.Index === asked.SubtitleStreamIndex && !isPicture(s) && !s.DeliveryUrl
+          ? { ...delivered(s), DeliveryUrl: `${delivered(s).DeliveryUrl}?ApiKey=${TOKEN}` }
           : s
       );
     }
+    // Wie Jellyfin: gewaehlte Spuren werden zur Vorgabe
+    if (asked.AudioStreamIndex != null) src.DefaultAudioStreamIndex = asked.AudioStreamIndex;
+    if (asked.SubtitleStreamIndex != null) src.DefaultSubtitleStreamIndex = asked.SubtitleStreamIndex;
     state.log.push({
       at: 'PlaybackInfo',
       itemId: item.Id,
@@ -2120,7 +2532,7 @@ const server = http.createServer(async (req, res) => {
   if ((m = /^\/MediaSegments\/([0-9a-f]+)$/.exec(p))) {
     const fault = takeFault('segments');
     if (fault) return sendFault(fault, req, res);
-    const it = items.get(m[1]);
+    const it = entry(m[1]);
     // Folgen: Rueckblick 0-12 s, Intro 20-85 s und ein Abspann bis ans Ende (5340-5400 s; der mpv-Simulator spielt 5400 s, FAKE_DURATION)
     const segs =
       it?.Type === 'Episode'
@@ -2257,7 +2669,7 @@ const server = http.createServer(async (req, res) => {
   }
   // Einen Eintrag zum Bearbeiten laden (wie Jellyfin: der ganze Eintrag; nur Administratoren duerfen ihn bearbeiten, lesen darf jeder)
   if ((m = /^\/(?:Users\/[0-9a-f]+\/)?Items\/([0-9a-f]+)$/.exec(p)) && method === 'GET') {
-    const it = items.get(m[1]);
+    const it = entry(m[1]);
     if (!it) return send(res, 404, { Message: 'Item not found' });
     return send(res, 200, decorate(it, { detail: true }));
   }
@@ -2275,10 +2687,9 @@ const server = http.createServer(async (req, res) => {
   if (p.startsWith('/Sessions/')) {
     const b = method === 'POST' ? await readBody(req) : {};
     state.log.push({ at: p, ...b });
-    if (b.ItemId && p.endsWith('/Stopped') && b.PositionTicks) {
-      state.progress.set(b.ItemId, b.PositionTicks);
-      state.lastPlayed.set(b.ItemId, new Date().toISOString());
-    }
+    const fault = p.endsWith('/Stopped') ? takeFault('reports') : null; // angekommen, aber nicht gemerkt
+    if (fault) return sendFault(fault, req, res);
+    if (b.ItemId && (state.variants || p.endsWith('/Stopped'))) remember(p, b);
     // Was die App selbst meldet: Faehigkeiten (steuerbar?) und ihre Wiedergabe (fuer ihre eigene Sitzung in GET /Sessions)
     if (p === '/Sessions/Capabilities/Full') state.capabilities = b;
     if (p === '/Sessions/Playing' && b.ItemId) state.selfPlay = { itemId: b.ItemId, ticks: b.PositionTicks ?? 0, paused: false };
@@ -2294,12 +2705,18 @@ const server = http.createServer(async (req, res) => {
     const fault = takeFault('parts');
     if (fault) return sendFault(fault, req, res);
     if (!(state.variants && parent?.Type === 'Movie' && parent.Name === VARIANT_PARTS && !parent.PartOf)) return send(res, 200, { Items: [], TotalRecordCount: 0 });
-    return send(res, 200, { Items: [decorate(secondPart(parent))], TotalRecordCount: 1 });
+    return send(res, 200, { Items: [decorate(secondPart(parent), { detail: true })], TotalRecordCount: 1 }); // wie Jellyfin samt Mediendateien
   }
   if (/^\/Videos\/[0-9a-f]+\/stream(\.\w+)?$/.test(p)) return serveVideo(req, res);
-  if (/^\/Videos\/[0-9a-f]+\/[0-9a-f]+\/Subtitles\/\d+\/\d+\/Stream\.\w+$/.test(p)) {
-    state.log.push({ at: 'subtitle', hasAuthHeader: /Token="/.test(req.headers.authorization ?? '') });
-    return send(res, 200, srt(), 'application/x-subrip');
+  if ((m = /^\/Videos\/[0-9a-f]+\/[0-9a-f]+\/Subtitles\/\d+\/\d+\/Stream\.(\w+)$/.exec(p))) {
+    state.log.push({ at: 'subtitle', format: m[1], hasAuthHeader: /Token="/.test(req.headers.authorization ?? '') });
+    await subtitleGate.wait();
+    await sleep(state.delays.subtitles);
+    const how = takeFault('subtitles');
+    if (how) return sendFault(how, req, res);
+    if (['srt', 'subrip'].includes(m[1])) return send(res, 200, srt(), 'application/x-subrip');
+    if (['vtt', 'webvtt'].includes(m[1])) return send(res, 200, vtt(), 'text/vtt');
+    return send(res, 400, `Mock: Untertitel nicht als ${m[1]}`, 'text/plain');
   }
   // Ende einer Umsetzung (Plan P20, X6): mitgeschrieben, damit sich pruefen laesst, dass nur die eigene beendet wird und erst nach der Meldung der Stelle
   if (p === '/Videos/ActiveEncodings') {
@@ -2325,4 +2742,6 @@ function setAdmin(on) {
   state.adminData = on ? freshAdminData() : null;
 }
 
-module.exports = { server, TOKEN, USER, PORT, state, items, persons, children, add, MOVIES_VIEW, SHOWS_VIEW, addMovies, SEERR, effectiveRemoteLimit, setAdmin, resetSeerr };
+module.exports = {
+  server, TOKEN, USER, PORT, state, items, persons, children, add, MOVIES_VIEW, SHOWS_VIEW, addMovies, SEERR, effectiveRemoteLimit, setAdmin, resetSeerr, fileTracks, secondVersionId
+};

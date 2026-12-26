@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildEpisodeList, nextEpisode, MAX_EPISODES } = require('../src/main/episode-list');
+const { entryOf } = require('../src/shared/media');
 const { DEFAULT_SETTINGS } = require('../src/main/config');
 
 const ep = (n, o = {}) => ({ Id: `e${n}`, Name: `Folge ${n}`, IndexNumber: n, ParentIndexNumber: 1, SeasonName: 'Staffel 1', RunTimeTicks: 2700 * 1e7, ImageTags: { Primary: `t${n}` }, UserData: { Played: false, PlaybackPositionTicks: 0 }, ...o });
@@ -52,6 +53,15 @@ test('nextEpisode: die Folge danach, auch ueber die Staffelgrenze, am Ende null'
   assert.equal(nextEpisode(eps, 'e3'), null);
   assert.equal(nextEpisode(eps, 'unbekannt'), null);
   assert.equal(nextEpisode(null, 'e1'), null);
+});
+
+test('Laeuft eine Nebenfassung (ab Jellyfin 12 ein eigener Eintrag), ist ihre Folge die laufende in der Liste', () => {
+  const eps = [ep(1), ep(2)];
+  const versions = (...ids) => ids.map((Id) => ({ Id }));
+  assert.equal(entryOf(eps, { Id: 'e1-1080p', MediaSources: versions('e1-1080p', 'e1') }).Id, 'e1');
+  assert.equal(entryOf(eps, { Id: 'e2', MediaSources: versions('e1', 'e2') }).Id, 'e2', 'der Eintrag selbst geht vor');
+  assert.equal(entryOf(eps, { Id: 'fremd', MediaSources: versions('fremd') }), null);
+  assert.equal(entryOf([null], { Id: 'e1' }), null);
 });
 
 test('Fehlende Folgen (LocationType "Virtual", ohne Datei): nie die naechste und nicht in der Liste des Players', () => {

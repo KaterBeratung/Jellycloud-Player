@@ -48,8 +48,11 @@ class PlayerKeysTest {
     private fun idle(ms: Long) = repeat((ms / 10).toInt()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10)) }
     private fun field(name: String) = PlayerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
 
-    /** Ein Player mitten in der Wiedergabe (ohne echte Quelle), die Steuerung ausgeblendet. */
-    private fun playing(): PlayerActivity {
+    /**
+     * Ein Player mitten in der Wiedergabe (ohne echte Quelle), die Steuerung ausgeblendet. `paused`: angehalten bleibt sie nach dem Einblenden stehen, sonst
+     * geht sie nach einer Weile von selbst.
+     */
+    private fun playing(paused: Boolean = false): PlayerActivity {
         // Bilder im Takt der Uhr: sonst stellt Robolectric sie je Bild einer Animation vor, und 50 ms werden eine halbe Sekunde
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
@@ -60,6 +63,7 @@ class PlayerKeysTest {
             putString("lang", "de")
         }
         val a = Robolectric.buildActivity(PlayerActivity::class.java, Intent(RuntimeEnvironment.getApplication(), PlayerActivity::class.java).putExtras(extras)).setup().get()
+        if (paused) { (field("player").get(a) as Player).pause(); idle(10) }
         field("loading").setBoolean(a, false)
         field("reportedStart").setBoolean(a, true)
         val c = field("controls").get(a) as View
@@ -123,7 +127,7 @@ class PlayerKeysTest {
     @Test @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi") fun mitDerSteuerungStehtDerFokusAufAbspielen() {
         shadowOf(RuntimeEnvironment.getApplication().packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
-        val a = playing()
+        val a = playing(paused = true)
         val controls = field("controls").get(a) as View
         fun part(name: String) = controls.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(controls) as View
         fun box(v: View) = Rect().also { v.getGlobalVisibleRect(it) }
@@ -229,6 +233,32 @@ class PlayerKeysTest {
         assertTrue(a.isFinishing)
     }
 
+    /**
+     * Gibt der Player nach einem Ausfall auf, geht die Stelle trotzdem an den Server: mit "Failed" merkt Jellyfin sie sich nicht, und nach einem Neustart
+     * des Servers waere sie weg gewesen (bis 1.2.128).
+     */
+    @Test fun dasEndeNachEinemNetzfehlerMeldetDieStelle() {
+        val server = MockWebServer().apply { repeat(4) { enqueue(MockResponse().setResponseCode(204)) }; start() }
+        try {
+            val a = playing()
+            field("baseUrl").set(a, server.url("/").toString())
+            a.load(Bundle().apply {
+                putString("itemId", "1".repeat(32))
+                putString("url", "http://192.0.2.1/stream.mp4")
+                putLong("startMs", 90_000L)
+            })
+            listener(a).onPlaybackStateChanged(Player.STATE_READY)
+            assertEquals("/Sessions/Playing", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+            for (n in 1..4) fail(a)
+            assertTrue("dreimal neu angesetzt, dann Schluss", a.isFinishing)
+            val end = generateSequence { server.takeRequest(5, TimeUnit.SECONDS) }.first { it.path == "/Sessions/Playing/Stopped" }.body.readUtf8()
+            assertTrue(end, "\"PositionTicks\":900000000" in end)
+            assertFalse(end, "Failed" in end)
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test fun dasEndeMeldetNurWerAngefangenHat() {
         val server = MockWebServer().apply { repeat(4) { enqueue(MockResponse().setResponseCode(204)) }; start() }
         try {
@@ -237,11 +267,11 @@ class PlayerKeysTest {
             fun Any.call(name: String, vararg args: Any) = javaClass.declaredMethods.first { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(this, *args)
             fun next() = server.takeRequest(5, TimeUnit.SECONDS)?.let { "${it.method} ${it.path?.substringBefore('?')}" }
 
-            reporter().call("stop", 0L, false)
+            reporter().call("stop", 0L)
             assertEquals("nie angefangen: nur der Strom des Servers endet", "DELETE /Videos/ActiveEncodings", next())
             val r = reporter()
-            r.call("start", 5_000L)
-            r.call("stop", 60_000L, false)
+            r.call("start", 5_000L, false)
+            r.call("stop", 60_000L)
             assertEquals("POST /Sessions/Playing", next())
             assertEquals("POST /Sessions/Playing/Stopped", next())
             assertEquals("DELETE /Videos/ActiveEncodings", next())

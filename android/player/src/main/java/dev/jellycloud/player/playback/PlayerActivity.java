@@ -46,6 +46,8 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.SubtitleFiles;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
@@ -86,7 +88,7 @@ public class PlayerActivity extends AppCompatActivity {
     private static final long LIMIT_MS = 30_000L;
     /** Takt der Regeln fuer Ueberspringen und Countdown (unter Windows: die Zeitmeldung von mpv). */
     private static final long RULES_MS = 250L;
-    /** So lange steht "... uebersprungen" (player-rules.js NOTICE_MS). */
+    /** So lange steht "... uebersprungen". */
     private static final long NOTICE_MS = 3000L;
     /** Und so lange, warum ein Umschalten nicht ging (wie unter Windows, src/player/player.js). */
     private static final long REASON_MS = 4500L;
@@ -125,6 +127,10 @@ public class PlayerActivity extends AppCompatActivity {
     private DefaultHttpDataSource.Factory http;
     /** Nur bei einem Strom, dessen Liste die Anfaenge der Stuecke ungefaehr nennt (Plan "loosePieces"), sonst null. */
     private FilmTimeHls filmTime;
+    /** Jede andere Quelle: eine Datei oder ein Strom, dessen Liste stimmt. */
+    private DefaultMediaSourceFactory films;
+    /** Untertitel, die als eigene Dateien kommen. */
+    private SubtitleFiles subtitleFiles;
     private PlayerView playerView;
     private FrameLayout root;
     /** Alles ueber dem schwarzen Grund (Bild, Steuerung, Einblendungen): haengt beim Herunterwischen am Finger. */
@@ -340,18 +346,20 @@ public class PlayerActivity extends AppCompatActivity {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(headers);
+        films = new DefaultMediaSourceFactory(http);
+        subtitleFiles = new SubtitleFiles(http);
         // Scheitert der erste Decoder (z. B. der Hardware-Decoder bei einer ungewoehnlichen Datei), versucht Media3 die naechsten, bevor es den Server bittet
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(this).setEnableDecoderFallback(true);
         // Tonfokus: ein Anruf haelt an, danach geht es weiter; eine andere App mit Ton haelt ganz an. Abgezogene Kopfhoerer halten auch an, statt den
         // Film aus dem Lautsprecher weiterspielen zu lassen
         player = new ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build();
         playerView.setPlayer(player);
         player.addListener(listener);
         controls.bind(player);
+        player.play(); // der erste Titel soll laufen; wer beim Laden anhaelt, bekommt ihn angehalten (load startet nichts)
 
         open = new WeakReference<>(this);
         if (b.getString("url", "").isEmpty()) awaitFirstPlan(b.getLong("startMs", 0L));
@@ -400,6 +408,7 @@ public class PlayerActivity extends AppCompatActivity {
         lastDur = durationHint;
         reporter = new JellyfinReporter(baseUrl, auth, deviceId, itemId, b.getString("mediaSourceId"), b.getString("playSessionId"), method, b.getBoolean("hls", url.contains(".m3u8")));
         reporter.setStreams(audioIndex, subtitleIndex);
+        reporter.setHost(host);
 
         String title = b.getString("title", "");
         String subtitle = b.getString("subtitle", "");
@@ -417,13 +426,10 @@ public class PlayerActivity extends AppCompatActivity {
             .setUri(Uri.parse(url))
             .setMediaMetadata(new MediaMetadata.Builder().setTitle(title).setArtist(subtitle).build());
         if (b.getBoolean("hls", false) || url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        item.setSubtitleConfigurations(subtitleConfigurations(b.getString("subtitles")));
         filmTime = b.getBoolean("loosePieces", false) ? new FilmTimeHls(http) : null;
-        if (filmTime == null) player.setMediaItem(item.build(), startMs);
-        else {
-            filmTime.seek(startMs, startMs);
-            player.setMediaSource(filmTime.source(item.build()), startMs);
-        }
+        if (filmTime != null) filmTime.seek(startMs, startMs);
+        MediaSource film = filmTime != null ? filmTime.source(item.build()) : films.createMediaSource(item.build());
+        player.setMediaSource(subtitleFiles.with(film, subtitleConfigurations(b.getString("subtitles"))), startMs);
 
         // Spurwahl je Eintrag: alles neu setzen, was der vorige Eintrag gesetzt hat
         String audioLang = b.getString("audioLang", "");
@@ -444,9 +450,9 @@ public class PlayerActivity extends AppCompatActivity {
         hideSkip();
         player.setPlaybackSpeed(speed);
         player.prepare();
-        // Derselbe Eintrag neu geladen (andere Spur, Qualitaet, Fassung): wer angehalten hatte, bleibt angehalten (wie unter Windows), sonst laeuft es
-        // von selbst weiter. Kam der Plan, waehrend der Player im Hintergrund war (Home-Taste beim Laden), bleibt er angehalten wie nach onStop
-        if (leftAt < 0 && !sameItem) player.play();
+        // Ob er laeuft, steht schon fest: ein neuer Titel beginnt laufend (setup, endHere), derselbe behaelt seinen Stand (andere Spur, Qualitaet, Fassung).
+        // Was seither kam, gilt, auch ohne Plan: Pause und "Weiter", abgezogene Kopfhoerer, der Weg in den Hintergrund (onStop). Bis 1.2.128 startete ihn
+        // erst dieser Schritt, und eine Pause beim Laden ging verloren
         controls.setActive(true);
         controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
         layoutPicture();
@@ -477,14 +483,14 @@ public class PlayerActivity extends AppCompatActivity {
 
     /**
      * Knoepfe Tonspur und Untertitel: bei HLS aus der Liste des Servers (Media3 kennt dort nur die Spur im Strom, Wechsel = neuer Plan), sonst aus den
-     * Spuren der Datei (Wechsel im Player).
+     * Zeilen des Menues der Datei (fileRows).
      */
     private void updateTrackButtons() {
         if (tracks != null) {
             controls.setTrackButtons(listSize("audio") > 1, listSize("subtitles") > 0);
             return;
         }
-        controls.setTrackButtons(fileTracks(C.TRACK_TYPE_AUDIO).size() > 1, !fileTracks(C.TRACK_TYPE_TEXT).isEmpty());
+        controls.setTrackButtons(fileRows(C.TRACK_TYPE_AUDIO).size() > 1, !fileRows(C.TRACK_TYPE_TEXT).isEmpty());
     }
 
     /** Start ohne Plan: Ladekreis und keine Steuerung, bis die Huelle mit load() antwortet (oder mit closeFromHost aufgibt). */
@@ -530,7 +536,7 @@ public class PlayerActivity extends AppCompatActivity {
             if (state == Player.STATE_READY && !reportedStart) {
                 reportedStart = true;
                 snapshot();
-                reporter.start(lastPos);
+                reporter.start(lastPos, PlayerControls.paused(player));
                 handler.removeCallbacks(progressTick);
                 handler.postDelayed(progressTick, PROGRESS_MS);
             }
@@ -546,14 +552,6 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         @Override
-        public void onIsPlayingChanged(boolean isPlaying) {
-            if (reportedStart && !finishing && !loading) {
-                snapshot();
-                reporter.progress(lastPos, PlayerControls.paused(player)); // Laden ist keine Pause
-            }
-        }
-
-        @Override
         public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
             keepAwake(playWhenReady);
             if (!playWhenReady) stopCreditsCountdown();
@@ -566,6 +564,11 @@ public class PlayerActivity extends AppCompatActivity {
 
         @Override
         public void onEvents(Player p, Player.Events events) {
+            // Abspielen und Pause gleich an den Server, auch solange der Film nachlaedt (Laden selbst ist keine Pause)
+            if (reportedStart && !finishing && !loading && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
+                snapshot();
+                reporter.progress(lastPos, PlayerControls.paused(player));
+            }
             // „Laeuft gerade“: einmal je Schub von Aenderungen (Abspielen, Pause, Puffern, Sprung, Tempo, Laenge)
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_TIMELINE_CHANGED)) updateNowPlaying();
@@ -645,6 +648,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     private void tickRules() {
         if (player == null || finishing || loading || !reportedStart) return;
+        subtitleFiles.releaseEnd(player);
         double t = player.getCurrentPosition() / 1000.0;
         SkipRules.Result r = skip.tick(t, durationSec(), segments, prefs, next != null, PlayerControls.paused(player), ended);
         if (r.skip != null) {
@@ -882,7 +886,7 @@ public class PlayerActivity extends AppCompatActivity {
         dropJump();
         handler.removeCallbacks(retry);
         handler.removeCallbacks(progressTick);
-        reporter.stop(lastPos, "transcode".equals(kind));
+        reporter.stop(lastPos);
         loading = true;
         dismissDialog();
         skip.dropCountdown();
@@ -893,7 +897,12 @@ public class PlayerActivity extends AppCompatActivity {
         boolean sameItem = "switch".equals(kind) || "transcode".equals(kind) || "version".equals(kind) || "quality".equals(kind);
         playerView.setKeepContentOnPlayerReset(sameItem);
         player.stop();
-        if (!sameItem) player.clearMediaItems();
+        if (!sameItem) {
+            player.clearMediaItems();
+            // Schon jetzt, nicht erst mit dem Plan: eine Pause, die beim Laden kommt, gilt dem neuen Titel. Im Hintergrund (das Ende kam erst nach onStop)
+            // bleibt er angehalten
+            if (leftAt < 0) player.play();
+        }
         spinner.setVisibility(View.VISIBLE);
         return true;
     }
@@ -995,10 +1004,8 @@ public class PlayerActivity extends AppCompatActivity {
     private void chooseSpeed() {
         String[] labels = new String[SPEEDS.length];
         int checked = 2;
-        boolean de = !"Speed".equals(texts.speed);
         for (int i = 0; i < SPEEDS.length; i++) {
-            String n = SPEEDS[i] == Math.round(SPEEDS[i]) ? String.valueOf(Math.round(SPEEDS[i])) : String.valueOf(SPEEDS[i]);
-            labels[i] = SPEEDS[i] == 1f ? texts.normal : (de ? n.replace('.', ',') : n) + "×";
+            labels[i] = SPEEDS[i] == 1f ? texts.normal : texts.times(SPEEDS[i]);
             if (Math.abs(SPEEDS[i] - speed) < 0.01f) checked = i;
         }
         showChoice(texts.speed, labels, null, checked, which -> {
@@ -1007,7 +1014,10 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    /** Ton- bzw. Untertitelspur der Datei (Direct Play), wie Media3 sie kennt: Gruppe und Spur darin, dazu ihre Nummer bei Jellyfin (FileTracks). */
+    /**
+     * Ton- bzw. Untertitelspur der Datei (Direct Play), wie Media3 sie kennt: Gruppe und Spur darin, dazu ihre Nummer bei Jellyfin (FileTracks). Ohne Gruppe
+     * eine, die nur der Server liefern kann (fileRows).
+     */
     private static final class FileTrack {
         final Tracks.Group group;
         final int index;
@@ -1024,7 +1034,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         boolean selected() {
-            return group.isTrackSelected(index);
+            return group != null && group.isTrackSelected(index);
         }
     }
 
@@ -1046,6 +1056,29 @@ public class PlayerActivity extends AppCompatActivity {
         }
         if (fileMap != null) {
             for (int n = 0; n < inFile.size(); n++) inFile.get(n).streamIndex = fileMap.streamIndex(type == C.TRACK_TYPE_AUDIO, n, inFile.size());
+        }
+        return out;
+    }
+
+    /**
+     * Die Zeilen des Menues bei Direct Play: die Spuren der Datei und dazwischen, nach ihrer Nummer, was dieser Player nicht selbst spielt: eine Tondatei oder
+     * Bilduntertitel neben dem Video, eine Spur ohne Decoder. Die liefert der Server umgewandelt (neuer Plan), wenn er darf. Bis 1.2.128 fehlten sie. Ohne
+     * sichere Zuordnung bleibt es bei der Datei: sonst stuende eine Spur doppelt da.
+     */
+    private List<FileTrack> fileRows(int type) {
+        List<FileTrack> out = fileTracks(type);
+        if (fileMap == null || quality == null || player == null || player.getCurrentTracks().isEmpty()) return out;
+        boolean audio = type == C.TRACK_TYPE_AUDIO;
+        int inFile = 0;
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            if (g.getType() != type) continue;
+            for (int i = 0; i < g.length; i++) if (FileTracks.externalIndex(g.getTrackFormat(i).id) == FileTracks.UNKNOWN) inFile++;
+        }
+        if (!fileMap.fits(audio, inFile)) return out;
+        for (int number : fileMap.all(audio)) {
+            int at = 0;
+            while (at < out.size() && (out.get(at).streamIndex == FileTracks.UNKNOWN || out.get(at).streamIndex < number)) at++;
+            if (at == out.size() || out.get(at).streamIndex != number) out.add(at, new FileTrack(null, 0, number));
         }
         return out;
     }
@@ -1075,8 +1108,9 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     /**
-     * Wahl im Menue der Datei (Direct Play): ihre Nummer bei Jellyfin gilt ab jetzt, fuer die Meldungen an den Server und fuer einen neuen Plan
-     * desselben Eintrags (andere Qualitaet, Rueckfall auf Transcode). -1 = Untertitel aus. Ohne sichere Zuordnung bleibt die Spur des Plans stehen.
+     * Wahl im Menue der Datei (Direct Play): ihre Nummer bei Jellyfin gilt ab jetzt, fuer die Meldungen an den Server, fuer einen neuen Plan desselben
+     * Eintrags (andere Qualitaet, Rueckfall auf Transcode) und bei der Huelle fuer das, was danach kommt. -1 = Untertitel aus. Ohne sichere Zuordnung bleibt
+     * die Spur des Plans stehen.
      */
     private void noteStream(int type, int streamIndex) {
         if (fileMap == null || streamIndex == FileTracks.UNKNOWN) return;
@@ -1086,6 +1120,12 @@ public class PlayerActivity extends AppCompatActivity {
             if (tags != null) controls.tagRow.setTags(tags.toString());
         } else subtitleIndex = streamIndex;
         reporter.setStreams(audioIndex, subtitleIndex);
+        tellPicked(type == C.TRACK_TYPE_AUDIO, streamIndex);
+    }
+
+    private void tellPicked(boolean audio, int streamIndex) {
+        PlayerHost h = host;
+        if (h != null) h.picked(audio, streamIndex);
     }
 
     /** Zeile einer Spur der Datei: benannt wie auf der Detailseite; ohne sichere Zuordnung zum Server aus dem, was in der Datei steht. */
@@ -1098,7 +1138,7 @@ public class PlayerActivity extends AppCompatActivity {
     private String trackLabel(Format f, int n) {
         if (f.label != null && !f.label.trim().isEmpty()) return f.label.trim();
         if (f.language != null && !f.language.isEmpty() && !"und".equals(f.language)) {
-            String name = java.util.Locale.forLanguageTag(f.language).getDisplayLanguage(java.util.Locale.forLanguageTag("Speed".equals(texts.speed) ? "en" : "de"));
+            String name = java.util.Locale.forLanguageTag(f.language).getDisplayLanguage(texts.locale);
             if (!name.isEmpty()) return name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + name.substring(1);
         }
         return texts.track(n);
@@ -1132,7 +1172,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void chooseFileAudio() {
-        List<FileTrack> list = fileTracks(C.TRACK_TYPE_AUDIO);
+        List<FileTrack> list = fileRows(C.TRACK_TYPE_AUDIO);
         if (list.isEmpty()) return;
         String[] labels = new String[list.size()];
         String[] details = new String[list.size()];
@@ -1146,6 +1186,10 @@ public class PlayerActivity extends AppCompatActivity {
         showChoice(texts.audio, labels, details, checked, which -> {
             if (player == null) return;
             FileTrack t = list.get(which);
+            if (t.group == null) {
+                requestPlan("switch", t.streamIndex, subtitleIndex);
+                return;
+            }
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setOverrideForType(new TrackSelectionOverride(t.group.getMediaTrackGroup(), t.index))
                 .build());
@@ -1154,7 +1198,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void chooseFileSubtitles() {
-        List<FileTrack> list = fileTracks(C.TRACK_TYPE_TEXT);
+        List<FileTrack> list = fileRows(C.TRACK_TYPE_TEXT);
         String[] labels = new String[list.size() + 1];
         String[] details = new String[list.size() + 1];
         labels[0] = texts.off;
@@ -1167,10 +1211,17 @@ public class PlayerActivity extends AppCompatActivity {
             details[i + 1] = name.detail;
             if (on && list.get(i).selected()) checked = i + 1;
         }
+        final int current = checked;
         showChoice(texts.subtitles, labels, details, checked, which -> {
             if (player == null) return;
-            TrackSelectionParameters.Builder p = player.getTrackSelectionParameters().buildUpon();
             FileTrack t = which == 0 ? null : list.get(which - 1);
+            boolean again = t != null && which == current && subtitleFiles.failed(FileTracks.externalId(t.streamIndex));
+            if (again) noteStream(C.TRACK_TYPE_TEXT, t.streamIndex);
+            if (again || (t != null && t.group == null)) {
+                requestPlan("switch", audioIndex, t.streamIndex);
+                return;
+            }
+            TrackSelectionParameters.Builder p = player.getTrackSelectionParameters().buildUpon();
             if (t == null) p.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
             else p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(new TrackSelectionOverride(t.group.getMediaTrackGroup(), t.index));
             player.setTrackSelectionParameters(p.build());
@@ -1202,7 +1253,8 @@ public class PlayerActivity extends AppCompatActivity {
             if (index[i] == audioIndex) checked = i;
         }
         showChoice(texts.audio, labels, details, checked, which -> {
-            if (index[which] != audioIndex) requestPlan("switch", index[which], subtitleIndex);
+            if (index[which] == audioIndex) tellPicked(true, audioIndex);
+            else requestPlan("switch", index[which], subtitleIndex);
         });
     }
 
@@ -1228,7 +1280,9 @@ public class PlayerActivity extends AppCompatActivity {
             if (index[i + 1] == subtitleIndex && subtitleIndex >= 0) checked = i + 1;
         }
         showChoice(texts.subtitles, labels, details, checked, which -> {
-            if (index[which] != subtitleIndex) requestPlan("switch", audioIndex, index[which]);
+            if (index[which] == subtitleIndex) tellPicked(false, subtitleIndex);
+            // Lieferte der Server die Datei nicht, steht der Haken trotzdem: ein Tipp darauf fragt noch einmal
+            if (index[which] != subtitleIndex || subtitleFiles.failed(FileTracks.externalId(subtitleIndex))) requestPlan("switch", audioIndex, index[which]);
         });
     }
 
@@ -1252,7 +1306,7 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    /** Wahl der Fassung (Apple-App 112.37): an derselben Stelle weiter, Ton und Untertitel waehlt der Plan fuer die neue Datei. */
+    /** Wahl der Fassung (Apple-App 112.37): an derselben Stelle weiter, mit denselben Spuren, soweit die neue Datei sie hat. */
     private void chooseVersion() {
         JSONArray list = versions == null ? null : versions.optJSONArray("list");
         if (list == null || list.length() < 2) return;
@@ -1374,13 +1428,10 @@ public class PlayerActivity extends AppCompatActivity {
         controls.setTarget(-1L);
     }
 
-    /** Abspielen/Pause; am Ende beginnt Abspielen von vorn. */
+    /** Abspielen/Pause, auch solange ein Titel geplant wird oder laedt. Am Ende der Folge zaehlt der Countdown dabei weiter. */
     private void togglePlay() {
-        if (player == null || loading || finishing) return;
-        if (player.getPlaybackState() == Player.STATE_ENDED) {
-            jump(0L);
-            player.play();
-        } else if (PlayerControls.paused(player)) player.play();
+        if (player == null || finishing) return;
+        if (PlayerControls.paused(player)) player.play();
         else player.pause();
     }
 
@@ -1447,7 +1498,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     /** "Fortsetzen" von einem anderen Geraet: nur, solange der Player zu sehen ist (im Hintergrund wartet er angehalten auf sein Ende, wie bei „Laeuft gerade“). */
     private void playFromAfar() {
-        if (leftAt < 0 && !loading && PlayerControls.paused(player)) player.play();
+        if (leftAt < 0 && PlayerControls.paused(player)) player.play();
     }
 
     // ---------- Ansicht ----------
@@ -1828,7 +1879,7 @@ public class PlayerActivity extends AppCompatActivity {
         handler.removeCallbacksAndMessages(null);
         if (settle != null) settle.cancel();
         dismissDialog();
-        if (!loading && reporter != null) reporter.stop(lastPos, errorText != null);
+        if (!loading && reporter != null) reporter.stop(lastPos);
         if (channel != null) channel.close(); // nicht mehr steuerbar: Kanal zu, Steuerung abgemeldet
         if (nowPlaying != null) nowPlaying.release(); // „Laeuft gerade“ und Mitteilung weg
         if (player != null) {
@@ -1906,7 +1957,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (!finishing) {
             snapshot();
             finishing = true;
-            if (!loading && reporter != null) reporter.stop(lastPos, false);
+            if (!loading && reporter != null) reporter.stop(lastPos);
             if (player != null) {
                 player.release();
                 player = null;

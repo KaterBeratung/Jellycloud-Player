@@ -168,6 +168,7 @@ module.exports = async (ctx) => {
   // Ohne Seerr steht auf der Startseite "Seerr verbinden", und ein anderes Geraet spielt: die Kapsel "Auf diesem Geraet fortsetzen", zu und aufgeklappt
   const home = `document.querySelectorAll('.home .rows .row:not(.skeleton) .scroller').length > 2`;
   await fetch(`${BASE}/__debug/session?at=120`, { method: 'POST' });
+  ctx.updater._publish({ status: 'available', version: '9.9.9' }); // auch die Kapsel eines gefundenen Updates steht oben auf jeder Seite
   await ctx.run(`window.jc.login({url:'${BASE}', username:'demo', password:'demo'}).then(() => window.jc.setSettings({ trailer: { autoplay: false, home: false }, appearance: { heroAutoplay: false } })).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   const tip = (await waitFor(home, 15000)) && (await waitFor(`!!document.querySelector('.seerr-tip') && document.querySelector('.handoff')?.classList.contains('in')`));
   await ctx.wait(1200);

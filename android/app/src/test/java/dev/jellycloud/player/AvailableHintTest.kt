@@ -62,7 +62,7 @@ class AvailableHintTest {
         debug("/__debug/provider?title=Aurora%20Protocol&tmdb=90001")
         debug("/__debug/provider?title=Paper%20Moons&tmdb=90002")
         debug("/__debug/logo?png=1") // Coil dekodiert die SVG-Logos des Testservers nicht
-        debug("/__debug/media?tmdb=90001&title=Aurora%20Protocol")
+        debug("/__debug/media?tmdb=90001&title=Aurora%20Protocol&poster=/mockposter0001.jpg")
         debug("/__debug/media?tmdb=90002&title=Paper%20Moons")
         debug("/__debug/media?tmdb=90003&title=Sternenstaub")
         debug("/__debug/media?tmdb=90004&title=Nachtfalter")
@@ -127,6 +127,7 @@ class AvailableHintTest {
         until("Abgleich") { job?.isCompleted == true }
         settle()
     }
+    private fun tab(name: String) = screen.onNode(hasContentDescription(name) and hasClickAction()).performClick()
     private fun cards() = screen.onAllNodes(hasTestTag("availableHintOpen") and hasClickAction()).fetchSemanticsNodes()
     private fun arrived() = model().notifications.state.value.arrived.map { it.tmdbId }.sorted()
     private fun read(tmdb: Int) = model().notifications.state.value.items.filter { it.tmdbId == tmdb }.all { it.read }
@@ -141,10 +142,20 @@ class AvailableHintTest {
         sync() // erster Abgleich: still
         assertTrue(gone("Neu verfügbar"))
 
-        // Ein Titel: eine Karte unter der Kopfzeile mit Funkeln, "Neu verfügbar", dem Titel und dem Logo der Mediathek (Handy: hoechstens 84 x 36)
+        // Beim ersten Nachsehen findet sich der Titel nicht in der Mediathek (so sieht auch ein Aussetzer des Servers aus): die Karte zeigt das Poster von
+        // Seerr. Wer auf die Startseite zurueckkommt, bekommt das Logo: gefragt wird noch einmal
+        debug("/__debug/provider?title=Aurora%20Protocol&tmdb=99901")
         deliver(1)
         waitText("Neu verfügbar")
         waitText("Aurora Protocol")
+        until("ohne Treffer das Poster") { artTags().keys == setOf("availableArtPoster") }
+        debug("/__debug/provider?title=Aurora%20Protocol&tmdb=90001")
+        tab("Suche")
+        until("auf der Suche") { gone("Neu verfügbar") }
+        tab("Start")
+        waitText("Neu verfügbar")
+
+        // Ein Titel: eine Karte unter der Kopfzeile mit Funkeln, "Neu verfügbar", dem Titel und dem Logo der Mediathek (Handy: hoechstens 84 x 36)
         // Das Logo nimmt erst geladen seine Breite ein (so breit wie eingepasst, die Hoehe der Zeile steht fest)
         until("Logo geladen") { artTags()["availableArtLogo"]?.singleOrNull()?.let { it > 0 } == true }
         settle()

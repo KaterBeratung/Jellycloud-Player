@@ -6,9 +6,9 @@ import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from '.
 
 /**
  * "Laeuft gerade" (Build 98 der Apple-App, Regeln 19 bis 21): wer gerade was schaut.
- * - Knopf in der Navigationskapsel, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und die Startseite
- *   vorne ist (nur dann wird abgefragt, handoff.js). Ohne Zahl und ohne Punkt (Entscheidung des Nutzers bei der Apple-App); die Zahl nennt die
- *   Bezeichnung fuer Bildschirmleser ("Laeuft gerade, 2 Streams"). Nicht auf dem Fernseher (wie Apple TV).
+ * - Knopf in der Navigationskapsel, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und Start, Filme,
+ *   Serien oder Anfragen vorne ist (nur dann wird abgefragt, handoff.js). Ohne Zahl und ohne Punkt (Entscheidung des Nutzers bei der Apple-App); die Zahl
+ *   nennt die Bezeichnung fuer Bildschirmleser ("Laeuft gerade, 2 Streams"). Nicht auf dem Fernseher (wie Apple TV).
  * - Ein Klick oeffnet ein Blatt: je Stream kleines Bild (Miniaturansicht des Titels, Apple 116.4), "Name · Programm · Geraet", Titel, Folge, darunter
  *   "Pausiert", Balken mit "14:51 / 23:42" (laufende Streams zaehlen jede Sekunde weiter, hoechstens 12 s ueber die gemeldete Stelle). Bild und Angaben
  *   oeffnen den Film bzw. die Serie und schliessen das Blatt (Apple 116.3). Einem Administrator nennt der Server alle Konten, sonst nur die eigenen.

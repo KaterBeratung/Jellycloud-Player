@@ -148,7 +148,11 @@ fun ConnectScreen(model: AppModel) {
             else if (model.phase.value == AppModel.Phase.SIGNED_OUT || model.isAddingAccount.value) model.keptPassword = password
         }
     }
-    val subtitle = stringResource(if (adding) R.string.connect_add_subtitle else R.string.connect_subtitle)
+    val subtitle = stringResource(when {
+        adding -> R.string.connect_add_subtitle
+        expired != null -> R.string.connect_again_subtitle
+        else -> R.string.connect_subtitle
+    })
 
     /** Die Maske, oder an ihrer Stelle der laufende Code. */
     @Composable

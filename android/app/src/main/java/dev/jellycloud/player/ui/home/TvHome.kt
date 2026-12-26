@@ -66,6 +66,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -85,7 +87,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import dev.jellycloud.player.R
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.CardFocusRules
@@ -102,6 +103,7 @@ import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.LogoTitle
 import dev.jellycloud.player.design.Motion
 import dev.jellycloud.player.design.PrimaryButton
+import dev.jellycloud.player.design.RatingText
 import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.TonalIconButton
 import dev.jellycloud.player.design.TvRatingBadge
@@ -235,6 +237,9 @@ internal fun TvHome(store: HomeStore) {
                 } else {
                     Spacer(Modifier.height(LocalChromeInsets.current.top))
                 }
+                // Kommt oder geht eine Reihe ueber der mit dem Fokus (die von Seerr kommen einzeln nach), rollt die Seite im selben Bild mit: die Karte mit dem
+                // Fokus bleibt, wo sie ist (auf dem Handy haelt `HomeStore.heldRow` die Reihe). Sonst rutschte sie aus dem Bild
+                val tops = remember { HashMap<String, Float>() }
                 fun ids() = store.rows.map { it.id }
                 /** In die Reihe, die an den Platz der verschwundenen `lost` gerueckt ist. */
                 fun enterNext(lost: String): Boolean = CardFocusRules.target(lost, ids(), state.place)?.let { state.cards[it]?.enter() } == true
@@ -260,6 +265,10 @@ internal fun TvHome(store: HomeStore) {
                             // sie eine Kapsel als Titel, erst von ihr aus
                             HomeRowView(row, Modifier.onFocusChanged {
                                 if (it.hasFocus) { store.focusedRow = row.id; state.place = i; if (hasHero) state.inRows = true }
+                            }.onPlaced {
+                                val top = it.positionInParent().y
+                                val before = tops.put(row.id, top)
+                                if (before != null && before != top && store.focusedRow == row.id) state.scroll.dispatchRawDelta(top - before)
                             }, onUpOut = if (i == 0 && hasHero) { { focus.enter(slide) } } else null, cards = state.cards.getOrPut(row.id) { CardFocusList() })
                         }
                     }
@@ -319,7 +328,7 @@ private fun HeroText(slide: HomeStore.Slide) {
                 Text(kindLine(item), style = line, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false).alignByBaseline())
                 Format.rating(item.communityRating).takeIf { it.isNotEmpty() }?.let {
-                    Text(" · $it", style = line, color = ink, maxLines = 1, modifier = Modifier.alignByBaseline())
+                    RatingText(" · $it", style = line, color = ink, maxLines = 1, modifier = Modifier.alignByBaseline())
                 }
             }
             ratingBadge(item)?.let { TvRatingBadge(it, ink) }
@@ -343,43 +352,57 @@ private fun HeroButtons(slide: HomeStore.Slide, many: Boolean, store: HomeStore,
     val model = LocalAppModel.current
     val client by model.client.collectAsState()
     val nav = LocalNavigator.current
-    val play = LocalPlayItem.current
     val context = LocalContext.current.applicationContext
     val scope = rememberPageScope()
     val item = slide.item
     // Bei einer Serie die Folge, die "Abspielen" startet: aus den Reihen der Startseite, sonst einmal je Serie beim Server gefragt (Apple TV nennt die
-    // Folge im Knopf, "S1 E1 Abspielen"), solange die Folien dieselben bleiben
-    val fetched = remember(store.slides) { mutableStateMapOf<String, BaseItem>() }
-    val target = if (item.isSeries) store.seriesTargets[item.id] ?: fetched[item.id] else null
-    LaunchedEffect(item.id, client, store.slides) {
-        val c = client ?: return@LaunchedEffect
-        if (!item.isSeries || store.seriesTargets[item.id] != null || fetched.containsKey(item.id)) return@LaunchedEffect
-        SeasonChoice.previewEpisode(c, item.id)?.let { fetched[item.id] = it }
-    }
+    // Folge im Knopf, "S1 E1 Abspielen"), solange die Folien dieselben bleiben. Bis zur neuen Antwort bleibt die vorige Folge stehen
+    val fetched = remember { mutableStateMapOf<String, BaseItem>() }
+    val asked = remember(store.slides) { HashSet<String>() }
     // "Gesehen", eben hier umgeschaltet: gilt, bis die Startseite den Stand des Servers neu geladen hat (andere Folien)
     var playedLocal by remember(store.slides) { mutableStateOf(emptyMap<String, Boolean>()) }
-    var toggling by remember { mutableStateOf(false) }
-    val played = playedLocal[item.id] ?: (item.userData?.played == true)
+    /** Der Titel, dessen "Gesehen" gerade gespeichert wird: beim Server steht noch die alte Stelle, wer jetzt startet, beginnt vorn. */
+    var saving by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.id, client, store.slides) {
+        val c = client ?: return@LaunchedEffect
+        if (!item.isSeries || store.seriesTargets[item.id] != null || item.id in asked) return@LaunchedEffect
+        val episode = SeasonChoice.previewEpisode(c, item.id) ?: return@LaunchedEffect
+        if (item.id !in playedLocal) { fetched[item.id] = episode; asked += item.id }
+    }
+    val local = playedLocal[item.id]
+    val played = local ?: (item.userData?.played == true)
+    val shown = if (local != null) item.markedPlayed(local) else item
+    val target = when {
+        !item.isSeries -> null
+        local != null -> fetched[item.id] ?: store.seriesTargets[item.id]?.markedPlayed(local)
+        else -> store.seriesTargets[item.id] ?: fetched[item.id]
+    }
     val toggle = {
         val c = client
-        if (c != null && !toggling) {
+        if (c != null && saving == null) {
             val want = !played
-            toggling = true
+            val before = fetched.remove(item.id)
+            saving = item.id
             playedLocal = playedLocal + (item.id to want)
             scope.launch {
+                // Mit "Gesehen" beginnt eine Serie wieder bei ihrer ersten Folge: der Knopf nennt sie, waehrend der Server noch speichert
+                if (item.isSeries) launch {
+                    SeasonChoice.previewEpisode(c, item.id, fromStart = true)?.let { if (playedLocal[item.id] == want) fetched[item.id] = it.markedPlayed(want) }
+                }
                 try {
-                    c.setPlayed(item.id, want)
-                    model.itemStateChanged(item.id)
+                    c.setPlayed(item, want)
+                    model.itemStateChanged(item)
                     // Blendet der Server Gesehenes aus "Neu in ..." aus, verlaesst der Titel den Bildkopf und der naechste rueckt unter den Fokus: ein
                     // schnelles zweites Druecken darf nicht auch ihn markieren
                     delay(1_000)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    playedLocal = playedLocal + (item.id to !want)
-                    dev.jellycloud.player.ui.detail.noteStateNotSaved(context, model, c, isFavorite = false, e)
+                    playedLocal = playedLocal - item.id
+                    if (before != null) fetched[item.id] = before else fetched.remove(item.id)
+                    dev.jellycloud.player.ui.detail.noteStateNotSaved(context, model, c, item, isFavorite = false, e)
                 } finally {
-                    toggling = false
+                    saving = null
                 }
             }
         }
@@ -407,7 +430,7 @@ private fun HeroButtons(slide: HomeStore.Slide, many: Boolean, store: HomeStore,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (playable(item)) {
-            PrimaryButton(Format.heroPlayLabel(item, target), { play(PlayRequest(target ?: item)) },
+            PrimaryButton(Format.heroPlayLabel(shown, target), { model.play(PlayRequest(target ?: shown, fromStart = saving == item.id)) },
                 Modifier.focusRequester(focus.play).focusMemorySlot("hero-play").field(HeroField.PLAY), fullWidth = false, icon = JcIcons.Play)
         }
         TonalIconButton(if (played) JcIcons.CheckCircleFill else JcIcons.CheckCircle,

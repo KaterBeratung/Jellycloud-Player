@@ -46,8 +46,8 @@
     const hint = error?.code === HINT.already || error?.code === HINT.disabled ? error.code : hintOf(error);
     if (!status) {
       if (error?.code === 'TIMEOUT') return { kind: 'timedOut' };
-      // ohne Netz, und statt des Servers antwortet eine Webseite (die Anmeldeseite eines WLANs, Apple 121.1)
-      if (error?.code === 'OFFLINE' || error?.code === 'NOT_JELLYFIN') return { kind: 'unreachable' };
+      // ohne Netz, und statt des Servers antwortet eine Webseite (die Anmeldeseite eines WLANs, Apple 121.1) oder ein anderer Server
+      if (Trouble.isConnectionError(error)) return { kind: 'unreachable' };
       return { kind: 'failed', text: String(error?.message ?? '') };
     }
     if (hint === HINT.already) return { kind: 'alreadyAuthorized' };

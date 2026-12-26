@@ -7,10 +7,10 @@ import { seerrTitleTag } from '../tags.js';
 import { openOrReturn } from '../router.js';
 import { detailBackdrop } from '../detail-backdrop.js';
 import { runSeerrCheck, seerrState, seerrUser } from '../connection.js';
-import { seerrExpired, seerrStatus } from '../seerr-status.js';
+import { sayExpired, seerrExpired, seerrStatus } from '../seerr-status.js';
 import { findInLibrary, takeKnownTitle } from '../seerr-open.js';
 import { requestCard, showStatuses } from './request-card.js';
-import { chooseSeasons } from './season-chooser.js';
+import { chooseSeasons, quotaSoon } from './season-chooser.js';
 import { castRow } from './cast-row.js';
 import { pageError, seerrMessage } from '../trouble.js';
 
@@ -39,9 +39,11 @@ const LOGO_WAIT_MS = 1500; // so lange bleibt der Platz des Titels leer, bis fes
  *   Requests.holdsRowForSeasons), haelt eine unsichtbare Reihe derselben Form ihren Platz. Was nur von Jellyfin abhaengt, wartet sonst nie auf Seerr.
  * - Den Titel in der Mediathek findet die Seite zuerst ueber die TMDB-Nummer, nennt Seerr ihn vorhanden und fand das nichts, ueber die Kennung von Seerr,
  *   TVDB, IMDb, zuletzt Name und Jahr (library-match.js, Apple-App 109.4). Jede Antwort wird am Eintrag nachgeprueft.
- * - Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da, erschoepft ist der Knopf gesperrt.
- * - Serien: Staffelauswahl (vorhandene und angefragte nicht waehlbar). Ein zweiter Klick waehrend einer Anfrage zaehlt nicht; bleibt die Antwort aus, wird
- *   zuerst der Stand bei Seerr gelesen statt erneut zu senden. Danach zeigen alle Karten des Titels den neuen Stand.
+ * - Nur allgemeine Anfragen, nie 4K. Ohne Recht keine Anfrage, sondern der Grund; das Kontingent steht vorher da (bei Serien zaehlt Seerr Staffeln), erschoepft
+ *   ist der Knopf gesperrt.
+ * - Serien: Staffelauswahl (vorhandene und angefragte nicht waehlbar, hoechstens so viele, wie das Kontingent hergibt). Ein zweiter Klick waehrend einer
+ *   Anfrage zaehlt nicht; bleibt die Antwort aus, wird zuerst der Stand bei Seerr gelesen statt erneut zu senden. Danach zeigen alle Karten des Titels den
+ *   neuen Stand.
  * - Nennt Seerr die Einzelheiten nicht, bleibt der Kopf mit dem stehen, was die Karte wusste; darunter der Grund mit "Erneut versuchen".
  * - Laeuft der Trailer im Hintergrund, steht sein Ton-Knopf am Ende der Knopfreihe und "Trailer ausblenden" im Menue "…" (wie auf der Detailseite).
  */
@@ -57,6 +59,7 @@ export function seerrTitleView({ type, id }) {
   let details = null;
   let status = Number(known?.status) || 0;
   let quota = null;
+  let quotaRun = null; // die juengste Abfrage des Kontingents, solange sie laeuft
   let libraryItem = null;
   // Stand der Suche in der Mediathek und der Antwort von Seerr (Platzhalter der Knopfreihe, Apple `libraryPending`, `awaitsSeasons`)
   let quickChecked = false; // der schnelle Weg (TMDB-Nummer) ist gegangen
@@ -242,6 +245,7 @@ export function seerrTitleView({ type, id }) {
     tagHost.replaceChildren(...(tag && !(status === SeerrState.SEERR_MEDIA.AVAILABLE && inLibrary()) ? [h('div', { class: 'tags regular on-page' }, tag)] : []));
     tagHost.hidden = !tagHost.childElementCount;
     requestLabel.textContent = requestTitle();
+    const focused = actions.contains(document.activeElement) ? document.activeElement : null; // vor dem Sperren gemessen: danach verliert ein Knopf den Fokus
     for (const b of [moreSeasonsBtn, requestBtn]) {
       b.disabled = quotaGone() || seasonsPending();
       b.classList.toggle('loading', busy);
@@ -257,10 +261,10 @@ export function seerrTitleView({ type, id }) {
     if (moreEntries().length) list.push(moreBtn);
     const line = accountLine();
     if (line) list.push(line);
-    const focused = actions.contains(document.activeElement);
     // Der Ton-Knopf des Trailers (detail-backdrop.js) bleibt am Ende der Reihe
     arrange(actions, [...list, actions.querySelector(':scope > .trailer-ctl')].filter(Boolean));
-    if (focused && !actions.contains(document.activeElement)) tabStops(actions)[0]?.focus({ preventScroll: true }); // der gedrueckte Knopf ging
+    // Der gedrueckte Knopf ging oder ist jetzt gesperrt (das Kontingent ist erschoepft): der naechste der Reihe
+    if (focused && (focused.disabled || !actions.contains(document.activeElement))) tabStops(actions)[0]?.focus({ preventScroll: true });
     actions.hidden = !list.length;
     const reason = requestNote();
     if (note.textContent !== reason) note.textContent = reason; // unveraendert laese ihn ein Bildschirmleser noch einmal vor
@@ -277,7 +281,7 @@ export function seerrTitleView({ type, id }) {
     const q = quotaOfKind();
     if (q?.limit && q.remaining !== null && canRequestMore()) {
       const days = q.days ? tn('seerr.page.quotaDays', q.days) : '';
-      return q.remaining <= 0 ? t('seerr.page.quotaGone', { limit: q.limit, days }) : t('seerr.page.quotaLeft', { left: q.remaining, limit: q.limit, days });
+      return q.remaining <= 0 ? t('seerr.page.quotaGone', { limit: q.limit, days }) : t(movie ? 'seerr.page.quotaLeft' : 'seerr.page.quotaLeftSeasons', { left: q.remaining, limit: q.limit, days });
     }
     return '';
   }
@@ -298,7 +302,8 @@ export function seerrTitleView({ type, id }) {
       document.dispatchEvent(new CustomEvent('seerr-changed'));
     } catch (e) {
       title.onWatchlist = !next;
-      toast(seerrMessage(e), { type: 'error' });
+      if (await seerrExpired(e)) sayExpired();
+      else toast(seerrMessage(e), { type: 'error' });
     } finally {
       watchBusy = false;
     }
@@ -387,7 +392,11 @@ export function seerrTitleView({ type, id }) {
 
   async function loadQuota() {
     if (!seerrUser()) return;
-    quota = await window.jc.seerrQuota().catch(() => null);
+    const run = (quotaRun = window.jc.seerrQuota().catch(() => null));
+    const found = await run;
+    if (run !== quotaRun) return; // eine neuere Abfrage laeuft
+    quotaRun = null;
+    quota = found;
     if (!destroyed) paintActions();
   }
 
@@ -443,9 +452,22 @@ export function seerrTitleView({ type, id }) {
 
   // ---------- Anfragen ----------
   async function startRequest() {
-    if (busy || seasonsPending() || quotaGone() || !canRequestMore()) return; // ein zweiter Klick waehrend der Anfrage fragt nicht doppelt an
+    const blocked = () => busy || seasonsPending() || quotaGone() || !canRequestMore(); // ein zweiter Klick waehrend der Anfrage fragt nicht doppelt an
+    if (blocked()) return;
     if (movie || !details.seasonList.length) return request(null); // nennt Seerr keine Staffeln: die ganze Serie
-    const chosen = await chooseSeasons({ title: titleText(), seasons: details.seasonList });
+    if (quotaRun) {
+      // Die Auswahl richtet sich nach dem Kontingent, und es ist noch unterwegs. Nur wer merklich wartet, sieht den Knopf arbeiten
+      const where = location.hash;
+      busy = true;
+      const soon = setTimeout(paintActions, 150);
+      await quotaSoon(quotaRun);
+      clearTimeout(soon);
+      busy = false;
+      if (destroyed) return;
+      paintActions();
+      if (blocked() || location.hash !== where) return;
+    }
+    const chosen = await chooseSeasons({ title: titleText(), seasons: details.seasonList, left: Requests.seasonsLeft(quotaOfKind()) });
     if (chosen && !destroyed) request(chosen);
   }
 
@@ -465,9 +487,12 @@ export function seerrTitleView({ type, id }) {
         if (!(await seerrExpired(e))) error = seerrMessage(e); // sonst sagt es die Reihe (accountLine)
       } else {
         await afterRequest();
-        if (e.status === 403) error = t(quotaGone() ? 'seerr.page.quotaGoneShort' : 'seerr.page.denied');
-        else if (e.status === 409) error = t('seerr.page.already');
-        else if (!Requests.arrived({ seasons, seasonList: details?.seasonList, before, status })) error = t('seerr.page.unsure', { msg: e.message });
+        const taken = Requests.arrived({ seasons, seasonList: details?.seasonList, before, status });
+        const nothing = e.code === 'SEERR_NO_SEASONS'; // Seerr hat nichts angelegt: die Staffeln hat eben jemand anderes angefragt, oder es kennt sie nicht
+        if (e.status === 409 || (nothing && taken)) error = t('seerr.page.already');
+        else if (nothing || e.code === 'SEERR_QUOTA') error = seerrMessage(e);
+        else if (e.status === 403) error = t('seerr.page.denied');
+        else if (!taken) error = t('seerr.page.unsure', { msg: e.message });
       }
     } finally {
       busy = false;

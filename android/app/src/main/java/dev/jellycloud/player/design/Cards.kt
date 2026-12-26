@@ -146,11 +146,7 @@ fun ThumbCard(item: BaseItem, modifier: Modifier = Modifier, width: Dp = LocalLa
     val interaction = remember { MutableInteractionSource() }
     Column(modifier.width(width).cardClick(interaction, item.cardTitle, onClick, onLongClick), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CardImage(image, width, width * 9f / 16f, item.cardTitle, Modifier.cardPress(interaction)) {
-            CardCorner.startedPercent(item)?.let { percent ->
-                // Der Balken nennt den Fortschritt mit demselben Text wie der Ring der Plakate (Apple 119.22)
-                val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(percent))
-                ProgressBar((percent / 100).toFloat(), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp).semantics { contentDescription = spoken })
-            }
+            ProgressBar(item, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp))
             MediaTagRow(remember(item.id, item.face) { MediaTags.card(item) }, Modifier.align(Alignment.TopStart).padding(6.dp), limit = 2, short = true)
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { PlayedMark(item) }
         }
@@ -201,20 +197,36 @@ internal fun Modifier.cardClick(interaction: MutableInteractionSource, label: St
 }
 
 /**
- * Fortschritt auf einer Karte. Waechst beim Erscheinen von links bis zum Stand: der Balken hat seine endgueltige Breite und schiebt sich aus
- * dem linken Rand der Spur herein (eine Verschiebung, kein neues Layout je Bild).
+ * Fortschritt eines angefangenen Titels auf einer breiten Karte oder dem Bild einer Folge. Waechst beim Erscheinen von links bis zum Stand: der Balken hat
+ * seine endgueltige Breite und schiebt sich aus dem linken Rand der Spur herein (eine Verschiebung, kein neues Layout je Bild). Er nennt seinen Stand mit
+ * demselben Text wie der Ring der Plakate (Apple 119.22); neben dem Haken schweigt er, der sagt schon "Gesehen".
  */
 @Composable
-fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
+fun ProgressBar(item: BaseItem, modifier: Modifier = Modifier) {
+    val percent = CardCorner.startedPercent(item) ?: return
+    val spoken = if (item.userData?.played == true) null else watchedPercent(percent)
     val theme = LocalTheme.current
     val reduced = LocalMotionReduced.current
     val shift = remember { Animatable(if (reduced) 0f else 1f) }
     LaunchedEffect(Unit) { if (shift.value > 0f) shift.animateTo(0f, tween(800, delayMillis = 350, easing = Motion.Ease)) }
-    BoxWithConstraints(modifier.height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
-        val width = maxWidth * fraction.coerceIn(0f, 1f)
+    BoxWithConstraints(modifier.then(if (spoken != null) Modifier.semantics { contentDescription = spoken } else Modifier)
+        .height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
+        val width = maxWidth * (percent / 100).toFloat()
         val px = with(LocalDensity.current) { width.toPx() }
         Box(Modifier.width(width).fillMaxHeight().graphicsLayer { translationX = -px * shift.value }.clip(CircleShape).background(theme.accentOnImage))
     }
+}
+
+@Composable
+private fun watchedPercent(percent: Double): String = stringResource(R.string.watched_percent, CardCorner.spokenPercent(percent))
+
+/** Was in der Ecke gezeichnet ist, in Worten: "Gesehen", "4 ungesehen", "45 Prozent gesehen"; null: nichts (Windows: ui.js `cornerText`). */
+@Composable
+fun cornerText(item: BaseItem, ring: Boolean = false): String? = when (val corner = CardCorner.of(item, ring)) {
+    CardCorner.Played -> stringResource(R.string.watched)
+    is CardCorner.Unplayed -> stringResource(R.string.unwatched_n, corner.count)
+    is CardCorner.Progress -> watchedPercent(corner.percent)
+    CardCorner.Empty -> null
 }
 
 /**
@@ -224,26 +236,20 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
 @Composable
 fun PlayedMark(item: BaseItem, ring: Boolean = false) {
     val theme = LocalTheme.current
+    val spoken = cornerText(item, ring) ?: return
     when (val corner = CardCorner.of(item, ring)) {
-        CardCorner.Played -> {
-            val watched = stringResource(R.string.watched)
-            Box(
-                Modifier.size(24.dp).shadow(4.dp, CircleShape).background(theme.accent, CircleShape).semantics { contentDescription = watched },
-                contentAlignment = Alignment.Center,
-            ) { Icon(JcIcons.Check, null, tint = theme.ink, modifier = Modifier.size(14.dp)) }
-        }
+        CardCorner.Played -> Box(
+            Modifier.size(24.dp).shadow(4.dp, CircleShape).background(theme.accent, CircleShape).semantics { contentDescription = spoken },
+            contentAlignment = Alignment.Center,
+        ) { Icon(JcIcons.Check, null, tint = theme.ink, modifier = Modifier.size(14.dp)) }
         is CardCorner.Unplayed -> CappedFontScale {
-            val spoken = stringResource(R.string.unwatched_n, corner.count)
             Box(
                 Modifier.defaultMinSize(24.dp, 24.dp).shadow(4.dp, CircleShape).background(theme.accent, RoundedCornerShape(50))
                     .padding(horizontal = 7.dp).semantics { contentDescription = spoken },
                 contentAlignment = Alignment.Center,
             ) { Text("${corner.count}", style = JcType.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = theme.ink) }
         }
-        is CardCorner.Progress -> {
-            val spoken = stringResource(R.string.watched_percent, CardCorner.spokenPercent(corner.percent))
-            CardRing((corner.percent / 100).toFloat(), Modifier.semantics { contentDescription = spoken })
-        }
+        is CardCorner.Progress -> CardRing((corner.percent / 100).toFloat(), Modifier.semantics { contentDescription = spoken })
         CardCorner.Empty -> Unit
     }
 }
@@ -274,7 +280,7 @@ private val RingTrack = Color.White.copy(alpha = 0.35f)
  * Element (bis 1.2.127 galt das nur mit Pfeil, sonst trug die leere Zeile die Kennzeichnung).
  */
 @Composable
-fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean = false, onClick: (() -> Unit)? = null) {
+fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean = false, maxLines: Int = 1, onClick: (() -> Unit)? = null) {
     val theme = LocalTheme.current
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -284,7 +290,7 @@ fun RowTitle(title: String, modifier: Modifier = Modifier, showsChevron: Boolean
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(title, style = JcType.rowTitle, color = theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(title, style = JcType.rowTitle, color = theme.text, maxLines = maxLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (showsChevron) Icon(JcIcons.ChevronRight, null, tint = theme.muted, modifier = Modifier.size(18.dp))
     }
 }

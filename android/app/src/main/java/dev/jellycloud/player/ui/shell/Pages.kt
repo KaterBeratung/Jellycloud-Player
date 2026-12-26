@@ -40,9 +40,9 @@ import kotlinx.serialization.Serializable
 /** Die fuenf Reiter in ihrer Reihenfolge: Start, Filme, Serien, Anfragen, Suche (immer alle fuenf, auch ohne Seerr). */
 enum class MainTab(@StringRes val titleRes: Int, val icon: ImageVector) {
     HOME(R.string.tab_home, JcIcons.Home),
-    MOVIES(R.string.tab_movies, JcIcons.Film),
-    SHOWS(R.string.tab_shows, JcIcons.Tv),
-    REQUESTS(R.string.tab_requests, JcIcons.Tray),
+    MOVIES(R.string.tab_movies, JcIcons.FilmFill),
+    SHOWS(R.string.tab_shows, JcIcons.TvFill),
+    REQUESTS(R.string.tab_requests, JcIcons.TrayFill),
     SEARCH(R.string.tab_search, JcIcons.Search),
 }
 
@@ -203,6 +203,15 @@ class Navigator(saved: SavedNav? = null, first: Long = 1L) {
         entering = next
         s.add(Entry(page, next++))
         moves++
+    }
+
+    /**
+     * Der Weg zu einem Titel, von dem man gekommen sein kann (Folge zu ihrer Serie, Titel zu seiner Kollektion): liegt seine Seite direkt darunter, geht es
+     * zu ihr zurueck, statt sie noch einmal daraufzulegen (Apple `TitleLink`).
+     */
+    fun openOrReturn(page: Page.Detail) {
+        val s = stack()
+        if ((s.getOrNull(s.size - 2)?.page as? Page.Detail)?.id == page.id) pop() else push(page)
     }
 
     /** Die Seite, die gerade aus dem Bild geht (sie bleibt bis zum Ende ihrer Bewegung bedienbar sichtbar, nimmt aber nichts mehr an). */

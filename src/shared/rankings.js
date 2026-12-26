@@ -97,7 +97,8 @@
   /**
    * Laedt beide Reihen nebeneinander: je Art die erste Seite der Trends und das Verzeichnis der Mediathek (TMDB-Nummer -> Eintrag) gleichzeitig, weitere
    * Seiten nur, solange keine zehn Treffer da sind (hoechstens MAX_PAGES), dann die Eintraege in der Reihenfolge der Trends. Befolgt Seerr Art und Zeitraum
-   * nicht (aelteres Seerr), sind es die Trends von heute. Scheitert die erste Seite oder das Verzeichnis, scheitert das Laden (kein Ersatz).
+   * nicht (aelteres Seerr), sind es die Trends von heute. Scheitert die erste Seite oder das Verzeichnis, scheitert das Laden (kein Ersatz); scheitert eine
+   * spaetere, stehen die Reihen mit dem, was da ist (complete: false, der Zwischenspeicher haelt das nicht fuer frisch).
    * @param {{jellyfin:{tmdbIndex(type:string):Promise<Map<number,string>>, itemsInOrder(ids:string[]):Promise<object[]>}, seerr:{rankingPage(kind:string, window:string, page:number):Promise<ReturnType<typeof parsePage>>}, window:string}} o
    */
   async function load({ jellyfin, seerr, window }) {
@@ -109,24 +110,26 @@
       let ranking = first.titles;
       let more = first.more;
       const index = await indexRun;
-      if (!index.size) return { items: [], honored: first.honored };
+      let complete = true;
+      if (!index.size) return { items: [], honored: first.honored, complete };
       for (let page = 2; match(ranking, kind, index).length < LIMIT && page <= MAX_PAGES && more; page++) {
         let next;
         try {
           next = await seerr.rankingPage(kind, w, page);
         } catch {
-          break; // eine spaetere Seite scheitert: es bleibt bei dem, was da ist
+          complete = false;
+          break;
         }
         if (!next.titles.length) break;
         ranking = ranking.concat(next.titles);
         more = next.more;
       }
-      return { items: await jellyfin.itemsInOrder(match(ranking, kind, index)), honored: first.honored };
+      return { items: await jellyfin.itemsInOrder(match(ranking, kind, index)), honored: first.honored, complete };
     };
     const [m, s] = await Promise.all([list('movies'), list('series')]);
     // Nur wenn beide Listen allein die verlangte Art enthalten, befolgt der Server die Angaben (eine gemischte Liste kann zufaellig nur Filme haben)
     const honors = m.honored !== false && s.honored !== false;
-    return { window: honors ? w : 'day', movies: m.items, series: s.items, honors };
+    return { window: honors ? w : 'day', movies: m.items, series: s.items, honors, complete: m.complete && s.complete };
   }
 
   /** Aufbau der gemerkten Rangfolge in der Ablage; eine andere Fassung wird nicht gelesen. */
@@ -154,7 +157,8 @@
    * Der Zwischenspeicher der Rangfolge (im Hauptprozess, je laufender App): get(key, ...) laedt, wenn noetig. Ein anderer Schluessel (Server, Profil, Seerr,
    * Zeitraum) verwirft das Vorige sofort; eine Antwort, die danach noch eintrifft, wird verworfen (Code RANKINGS_STALE). Innerhalb von LIFETIME_MS kommt die
    * Rangfolge aus dem Speicher, die Eintraege selbst (Gesehen, gemerkte Stelle, geloescht) werden aber frisch geholt; force laedt alles neu. Scheitert ein
-   * Laden, bleibt eine schon geladene Liste stehen (mit failure). Zwei gleichzeitige Wuensche fuer denselben Schluessel teilen sich ein Laden.
+   * Laden, bleibt eine schon geladene Liste stehen (mit failure). Zwei gleichzeitige Wuensche fuer denselben Schluessel teilen sich ein Laden. Eine
+   * unvollstaendige Rangfolge (load: complete) wird nur gezeigt, solange es keine vollstaendige gibt, beim naechsten Mal neu geladen und nicht abgelegt.
    *
    * Mit `io` ueberdauert die zuletzt geladene Rangfolge das Ende der App (ein Platz, wie im Speicher): nach dem Start steht sie sofort da (remembered) und
    * wird wie jede gemerkte behandelt (juenger als LIFETIME_MS: nur die Eintraege frisch, sonst alles neu; scheitert das, bleibt sie stehen). Vorlage:
@@ -164,7 +168,7 @@
   function createStore({ now = () => Date.now(), io = null, hash = (k) => k } = {}) {
     let key = null;
     let epoch = 0;
-    let entry = null; // { window, honors, loadedAt, movies, series }
+    let entry = null; // { window, honors, loadedAt, movies, series, complete }
     let failure = null;
     let running = null;
     let honorsSeen = null; // befolgt das Seerr Art und Zeitraum? (letzte Antwort, fuer die Einstellungen)
@@ -174,7 +178,7 @@
     /** Gilt die Rangfolge noch? Eine aus der Zukunft (Uhr verstellt) gilt nicht. */
     const current = (e) => {
       const age = now() - e.loadedAt;
-      return age >= 0 && age < LIFETIME_MS;
+      return e.complete !== false && age >= 0 && age < LIFETIME_MS;
     };
 
     /** Die gemerkte Rangfolge dieses Schluessels aus der Ablage; null: keine, die eines anderen Schluessels oder nicht lesbar. */
@@ -244,14 +248,15 @@
               next = { ...cached, movies, series };
             } else {
               const r = await full();
-              next = { window: r.window, honors: r.honors, loadedAt: now(), movies: r.movies, series: r.series };
+              next = { window: r.window, honors: r.honors, loadedAt: now(), movies: r.movies, series: r.series, complete: r.complete };
             }
             if (mine !== epoch) throw stale();
-            entry = next;
             failure = null;
             if (typeof next.honors === 'boolean') honorsSeen = next.honors;
-            save(k, next);
-            return publicOf(next);
+            // Kam eine spaetere Seite nicht, bleibt eine vollstaendige stehen (wie unter Android); bis 1.2.128 schrumpfte die Reihe auf den Rest
+            if (next.complete !== false || !entry || entry.complete === false) entry = next;
+            if (entry.complete !== false) save(k, entry);
+            return publicOf(entry);
           } catch (e) {
             if (mine !== epoch || e?.code === 'RANKINGS_STALE') throw stale();
             failure = e?.message || String(e);

@@ -56,6 +56,13 @@ export function seerrPanel(page) {
   const altSave = h('button', { class: 'btn primary', type: 'button', 'data-action': 'seerr-alternate' }, h('span', null, t('profile.save')));
   const altRow = h('div', { class: 'setting save-row' }, altErr, altSave);
   const altChanged = () => !!state.seerr && alt.value.trim() !== (state.seerr.alternateUrl || '');
+  let altSaved = alt.value;
+  /** Leitet die zweite Adresse um, ersetzt die App sie: das Feld folgt, wenn darin nichts anderes steht. */
+  const followAlt = () => {
+    const now = state.seerr?.alternateUrl || '';
+    if (now !== altSaved && alt.value.trim() === altSaved) alt.value = now;
+    altSaved = now;
+  };
   /** Meldung und "Speichern" der zweiten Adresse: nur, solange es etwas zu speichern oder zu melden gibt. */
   const paintAlt = () => {
     const dirty = altChanged();
@@ -80,6 +87,7 @@ export function seerrPanel(page) {
       Object.assign(state, { seerr: next.seerr, seerrConnectedUrl: next.seerrConnectedUrl });
       alt.value = next.seerr?.alternateUrl || '';
     } catch (e) {
+      if (!state.seerr) return; // waehrenddessen getrennt: zu melden gibt es nichts
       alt.setAttribute('aria-invalid', 'true');
       altErr.replaceChildren(...connectProblem(e, altError(e), saveAlternate));
     } finally {
@@ -141,12 +149,14 @@ export function seerrPanel(page) {
       runSeerrCheck(); // Stand und Rechte des neuen Benutzers
       // Danach die externe Adresse, wenn eine dasteht (wie die Apple-App, SeerrSection.connected): scheitert das, bleibt die Verbindung bestehen, die
       // Meldung steht unter "Zweite Adresse" und die Eingabe im Feld. Ein erneutes Anmelden beim selben Seerr behaelt die gemerkte zweite Adresse
+      followAlt();
       if (altChanged() && alt.value.trim()) await saveAlternate();
       else alt.value = state.seerr?.alternateUrl || '';
-      offerSystemNotices();
+      if (state.seerr) offerSystemNotices(); // sonst inzwischen getrennt
       pass.value = '';
     } catch (e) {
-      (way === 'quick' ? quickErr : err).replaceChildren(...connectProblem(e, e.message, () => connect(way)));
+      // Waehrenddessen getrennt: dabei bleibt es, und zu melden gibt es nichts
+      if (e.code !== 'SEERR_STALE') (way === 'quick' ? quickErr : err).replaceChildren(...connectProblem(e, e.message, () => connect(way)));
       if (e.code !== 'CERTIFICATE') pass.value = '';
     } finally {
       busy = false;
@@ -188,6 +198,7 @@ export function seerrPanel(page) {
   let shown = null;
   /** Baut die Seite nach dem Stand neu; ein unveraenderter Stand laesst sie stehen (Eingaben und Fokus bleiben). */
   function paint(force = false) {
+    followAlt();
     const s = seerrState();
     const info = state.connection?.profileId === state.activeServerId ? state.connection.seerr : null;
     const z = state.seerr;

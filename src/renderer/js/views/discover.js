@@ -3,17 +3,18 @@
 // - Seite hinter "Beliebte Filme" und "Beliebte Serien" der Startseite (Build 94): die beliebten Titel, wahlweise auf ein Genre beschraenkt.
 // - "Entdecken" unter Filme und Serien (Apple 116.13, `embedded`): Eintrag der Bibliotheksauswahl, ohne eigene Seite. Titel "Entdecken", darunter die
 //   Wahl ("Beliebt · Action"), neben dem Titel die Bibliotheksauswahl des Reiters; das Menue "Liste und Filter" waehlt die Liste (Beliebt, Im Trend,
-//   Demnaechst), das Genre (nur bei "Beliebt", nur das kennt Seerr mit Genre) und "Nur Fehlende" (gemerkt; blendet nur ganz Vorhandenes aus). Ohne Seerr
-//   "Seerr nicht verbunden" mit dem Weg zur Einrichtung, abgelaufen "Erneut anmelden".
+//   Demnaechst), das Genre (nur bei "Beliebt", nur das kennt Seerr mit Genre) und "Nur Fehlende" (gemerkt; blendet nur ganz Vorhandenes aus).
+// Ohne Seerr "Seerr nicht verbunden" mit dem Weg zur Einrichtung, abgelaufen "Erneut anmelden"; steht schon eine Liste da, an ihrem Ende.
 import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t } from '../i18n.js';
-import { runSeerrCheck, seerrState } from '../connection.js';
-import { openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate } from '../ui.js';
+import { revisitSeerr, seerrState } from '../connection.js';
+import { fillGrid, openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate } from '../ui.js';
 import { store } from '../utils.js';
-import { seerrStatus } from '../seerr-status.js';
-import { requestCard } from './request-card.js';
+import { seerrExpired, seerrStatus } from '../seerr-status.js';
+import { requestCard, showStatuses } from './request-card.js';
 import { pageError } from '../trouble.js';
 
+const PAGE = 20; // so viele Titel nennt Seerr je Seite
 const HomeRows = window.JCHomeRows;
 const ONLY_MISSING = 'discover:onlyMissing';
 /** Symbol je Liste (Apple 121.10, SeerrBrowseList.symbol). */
@@ -40,6 +41,7 @@ export function discoverView({ type, embedded = null }) {
   let genres = null; // Genres von Seerr: die Liste oder das Versprechen darauf; null, solange sie niemand brauchte
   let onlyMissing = embedded ? !!store.get(ONLY_MISSING, false) : false;
   let titles = []; // alle geladenen Titel der Wahl; zu sehen ist davon `visible()`
+  let cards = new Map(); // Titel -> Karte: was im Raster steht
   let page = 0;
   let hasMore = true;
   let loading = false;
@@ -51,12 +53,12 @@ export function discoverView({ type, embedded = null }) {
 
   const visible = (xs) => HomeRows.browseVisible(xs, onlyMissing);
   /**
-   * Steht Seerr nicht zur Verfuegung ("Entdecken"): der Hinweis an Stelle der Liste, nichts wird abgefragt. Ist die Anmeldung abgelaufen, bleibt eine
-   * schon geladene Liste stehen (wie Apple); `empty`: es soll eine neue geladen werden.
+   * Steht Seerr nicht zur Verfuegung: der Hinweis an Stelle der Liste, nichts wird abgefragt. Ist die Anmeldung abgelaufen, bleibt eine schon geladene
+   * Liste stehen (wie Apple); `empty`: es soll eine neue geladen werden.
    */
   function gate(empty = !titles.length) {
     const s = seerrState();
-    if (!embedded || !(s === 'none' || (s === 'unauthorized' && empty))) return null;
+    if (s !== 'none' && !(s === 'unauthorized' && empty)) return null;
     return seerrStatus('Entdecken', { symbol: 'sparkle', text: t('discover.noSeerrText') });
   }
 
@@ -84,6 +86,15 @@ export function discoverView({ type, embedded = null }) {
       : pageStatus({ symbol: 'film', title: t('discover.emptyTitle'), text: t('discover.emptyText') }));
   }
 
+  /** Eine Seite der gewaehlten Liste von Seerr. */
+  const ask = (n) =>
+    window.jc.seerrDiscover({
+      path: HomeRows.browsePath(list, movies),
+      page: n,
+      genre: HomeRows.browseHasGenres(list) ? genre?.id ?? null : null,
+      mediaType: movies ? 'movie' : 'tv'
+    });
+
   async function loadMore(reset = false) {
     if (destroyed) return;
     if (reset) {
@@ -94,6 +105,7 @@ export function discoverView({ type, embedded = null }) {
         loading = false;
         loadError = null;
         titles = [];
+        cards = new Map();
         seen.clear();
         page = 0;
         hasMore = true;
@@ -110,6 +122,7 @@ export function discoverView({ type, embedded = null }) {
       hasMore = true;
       loadError = null;
       titles = [];
+      cards = new Map();
       seen.clear();
       swap.begin();
       observer.disconnect();
@@ -119,16 +132,11 @@ export function discoverView({ type, embedded = null }) {
     loading = true;
     const gen = generation;
     try {
-      const r = await window.jc.seerrDiscover({
-        path: HomeRows.browsePath(list, movies),
-        page: page + 1,
-        genre: HomeRows.browseHasGenres(list) ? genre?.id ?? null : null,
-        mediaType: movies ? 'movie' : 'tv'
-      });
+      const r = await ask(page + 1);
       if (gen !== generation || destroyed) return;
       if (page === 0) swap.settle();
       page = r.page;
-      const opening = !grid.querySelector('.card:not(.sk-card)'); // noch keine Karte zu sehen: diese treten auf
+      const opening = !cards.size; // noch keine Karte zu sehen: diese treten auf
       const fresh = r.titles.filter((x) => !seen.has(x.id));
       fresh.forEach((x) => seen.add(x.id));
       titles = titles.concat(fresh);
@@ -136,8 +144,8 @@ export function discoverView({ type, embedded = null }) {
       hasMore = r.hasMore && fresh.length > 0;
       const shown = visible(fresh);
       if (shown.length) {
-        const chunk = h('div', { class: 'grid-chunk' });
-        shown.forEach((x, i) => chunk.append(requestCard(x, i)));
+        shown.forEach((x, i) => cards.set(x, requestCard(x, i)));
+        const chunk = h('div', { class: 'grid-chunk' }, shown.map((x) => cards.get(x)));
         grid.append(chunk);
         // Die ersten Karten treten zeilenweise auf, weitere Seiten nur, solange nicht gerollt wurde (Apple 117.4, riseGate)
         if (opening) rise.open(chunk.children);
@@ -148,46 +156,63 @@ export function discoverView({ type, embedded = null }) {
       else observer.disconnect();
     } catch (e) {
       if (gen !== generation || destroyed || e.code === 'SEERR_STALE') return;
-      // Anmeldung abgelaufen: erst Seerr pruefen (wie die Anfragen). Steht danach "abgelaufen", zeigt "Entdecken" den Hinweis mit "Erneut anmelden"
-      // (onConnection, die Abfrage ist dann ueberholt); sonst gilt der Fehler
-      if (e.code === 'SEERR_AUTH') {
-        await runSeerrCheck({ quiet: true }).catch(() => {});
-        if (gen !== generation || destroyed) return;
-      }
-      if (page === 0) {
-        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Entdecken'), retry: () => loadMore(true) });
-        swap.settle();
-        grid.append(loadError);
-      } else {
-        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Entdecken'), inline: true, retry: () => {
-          loadError?.remove();
-          loadError = null;
-          return loadMore();
-        } });
-        grid.append(loadError);
-      }
+      // Anmeldung abgelaufen: ohne Liste steht der Hinweis mit "Erneut anmelden" schon da (onConnection, die Abfrage ist dann ueberholt), sonst kommt er
+      // an ihr Ende. Jeder andere Fehler laesst sich hier noch einmal versuchen
+      const expired = await seerrExpired(e);
+      if (gen !== generation || destroyed) return;
+      const inline = page > 0;
+      loadError = expired
+        ? seerrStatus('Entdecken', { inline })
+        : pageStatus({ kind: 'failed', text: pageError(e, 'Entdecken'), inline, retry: inline ? goOn : () => loadMore(true) });
+      if (!inline) swap.settle();
+      grid.append(loadError);
+      emptyStatus(); // kein Ladehinweis neben dem Fehler
     } finally {
       if (gen === generation) loading = false;
     }
   }
 
-  /** "Nur Fehlende" umgeschaltet: dieselben Titel, nur was zu sehen ist, aendert sich (kein Laden, kein Auftritt). */
+  /** Nach einem Fehler am Ende der Liste weiter. */
+  function goOn() {
+    loadError?.remove();
+    loadError = null;
+    emptyStatus();
+    return loadMore();
+  }
+
+  /** "Nur Fehlende" umgeschaltet, oder ein Titel ist inzwischen da: dieselben Titel, nur was zu sehen ist, aendert sich (kein Laden, kein Auftritt). */
   function regrid() {
     // Waehrend die erste Seite laedt (Platzhalter stehen da), gilt die Wahl, sobald sie kommt
     if (gate() || (loading && page === 0)) return;
-    grid.querySelectorAll(':scope > .grid-chunk').forEach((c) => c.remove());
-    const shown = visible(titles);
-    if (shown.length) {
-      const chunk = h('div', { class: 'grid-chunk' });
-      shown.forEach((x, i) => {
-        const c = requestCard(x, i);
-        c.classList.add('settled');
-        chunk.append(c);
-      });
-      grid.prepend(chunk);
-    }
+    const hadFocus = grid.contains(document.activeElement);
+    cards = new Map(visible(titles).map((x, i) => [x, cards.get(x) ?? requestCard(x, i % PAGE)]));
+    fillGrid(grid, [...cards.values()], PAGE, loadError ? [loadError] : []);
     emptyStatus();
+    if (hadFocus && !grid.contains(document.activeElement)) controls.querySelector('.btn')?.focus({ preventScroll: true }); // keine Karte mehr da
     if (hasMore && !loadError) rearm();
+  }
+
+  let statusRun = 0;
+  /**
+   * Bei Seerr hat sich etwas geaendert, oder die offenen Seiten laden still nach: die geladenen Seiten noch einmal lesen und nur die Staende uebernehmen (wie
+   * die Seite einer Person); die Liste bleibt, wie sie ist. Ein neuerer Anlass oder eine andere Wahl loest den laufenden ab.
+   */
+  async function refreshStatuses() {
+    const run = ++statusRun;
+    const gen = generation;
+    const fresh = [];
+    for (let n = 1, last = page; n <= last; n++) {
+      const r = await ask(n).catch(() => null);
+      if (destroyed || run !== statusRun || gen !== generation) return;
+      if (!r) break; // was schon gelesen ist, gilt trotzdem
+      fresh.push(...r.titles);
+    }
+    showStatuses(fresh);
+    // Auch die Titel ohne Karte ("Nur Fehlende")
+    const now = new Map(fresh.map((x) => [x.id, x.status]));
+    for (const x of titles) x.status = now.get(x.id) ?? x.status;
+    const shown = visible(titles);
+    if (shown.length !== cards.size || shown.some((x) => !cards.has(x))) regrid();
   }
 
   /** Die Wahl neben dem Titel ("Beliebt · Action"); ohne Seerr gibt es keine Liste zu nennen. */
@@ -235,15 +260,16 @@ export function discoverView({ type, embedded = null }) {
 
   function buildControls() {
     describe();
+    const disabled = seerrState() === 'none'; // ohne Seerr gibt es nichts zu waehlen
     if (!embedded) {
-      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre', 'aria-haspopup': 'menu' }, icon('masks', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
+      const btn = h('button', { class: 'btn glass sm', type: 'button', 'data-action': 'genre', 'aria-haspopup': 'menu', disabled }, icon('masks', 16), h('span', null, genre?.name ?? t('lib.allGenres')), icon('chevron-down', 14));
       btn.addEventListener('click', () => pickGenre(btn));
       replaceKeepingFocus(controls, btn);
       return;
     }
     // "Liste und Filter" (Apple: ein Menue rechts in der Kopfzeile): die Liste, das Genre als Untermenue (nur bei "Beliebt"), "Nur Fehlende"
     const filtering = (HomeRows.browseHasGenres(list) && !!genre) || onlyMissing;
-    const btn = h('button', { class: `btn glass sm discover-options${filtering ? ' on' : ''}`, type: 'button', 'data-action': 'options', 'aria-haspopup': 'menu', disabled: seerrState() === 'none' },
+    const btn = h('button', { class: `btn glass sm discover-options${filtering ? ' on' : ''}`, type: 'button', 'data-action': 'options', 'aria-label': filtering ? `${t('discover.options')}: ${[genre?.name, onlyMissing && t('discover.onlyMissing')].filter(Boolean).join(', ')}` : null, 'aria-haspopup': 'menu', disabled },
       icon('filter', 16), h('span', null, t('discover.options')), icon('chevron-down', 14));
     const open = () => {
       const withGenres = HomeRows.browseHasGenres(list);
@@ -279,25 +305,32 @@ export function discoverView({ type, embedded = null }) {
   }
 
   /**
-   * Stand von Seerr geaendert: gerade verbunden oder neu angemeldet, kommt die Liste, ohne dass man die Seite verlaesst; getrennt der Hinweis. Eine schon
-   * geladene Liste bleibt, wenn die Anmeldung ablaeuft (wie Apple: der Hinweis nur ohne Titel).
+   * Stand von Seerr geaendert: gerade verbunden oder neu angemeldet, kommt die Liste bzw. geht sie weiter, ohne dass man die Seite verlaesst; getrennt der
+   * Hinweis. Eine schon geladene Liste bleibt, wenn die Anmeldung ablaeuft (wie Apple: der Hinweis nur ohne Titel).
    */
   let lastState = seerrState();
   function onConnection() {
-    if (destroyed || !embedded) return;
+    if (destroyed) return;
     const s = seerrState();
     if (s === lastState) return;
     lastState = s;
     buildControls();
-    if (gate() || (!titles.length && !loading)) loadMore(true);
+    if (gate()) return void loadMore(true);
+    if (s !== 'connected') return;
+    if (!titles.length) return void (!loading && loadMore(true));
+    if (loadError) goOn();
+    refreshStatuses(); // was sich bis dahin geaendert hat
   }
 
   buildControls();
   observer.observe(sentinel);
   loadMore(true);
-  if (embedded) document.addEventListener('connection-state', onConnection);
+  document.addEventListener('connection-state', onConnection);
+  const revisit = () => revisitSeerr(refreshStatuses); // eine Funktion fuer beide Anlaesse: der Router ruft sie bei der Rueckkehr nur einmal
   return {
     el,
+    refreshContent: revisit,
+    seerrChanged: revisit,
     destroy() {
       destroyed = true;
       observer.disconnect();

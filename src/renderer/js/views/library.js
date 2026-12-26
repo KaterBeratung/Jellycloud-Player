@@ -1,8 +1,8 @@
 import { h, icon, replaceKeepingFocus } from '../dom.js';
 import { t, tn } from '../i18n.js';
-import { api, isFolder } from '../api.js';
+import { api, isFolder, itemsById } from '../api.js';
 import { state } from '../state.js';
-import { card, openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, resultSwap, riseGate, segmented } from '../ui.js';
+import { card, fillGrid, openLoadingMenu, openMenu, pageScroller, pageStatus, posterSkeletons, refreshCards, resultSwap, riseGate, segmented } from '../ui.js';
 import { store } from '../utils.js';
 import { playSeries } from '../actions.js';
 import { libraryMemory, rememberSelection } from '../library-memory.js';
@@ -25,6 +25,10 @@ const SORTS = [
   { id: 'Runtime', order: 'Ascending', key: 'sort.runtime', icon: 'clock' },
   { id: 'Random', order: 'Ascending', key: 'sort.random', icon: 'shuffle', fixed: true }
 ];
+
+/** Grundeinstellung einer Bibliothek: eine Kollektion beginnt mit ihrem aeltesten Titel, wie ihre Reihe auf der Seite eines Titels (detail.js). */
+const BY_YEAR = { ...LF.DEFAULTS, sort: SORTS.findIndex((s) => s.id === 'PremiereDate'), reversed: true };
+const defaultsOf = (lib) => (lib.Type === 'BoxSet' ? BY_YEAR : LF.DEFAULTS);
 
 /** Richtung einer Auswahl: die der Sortierung, umgekehrt, solange "reversed" gilt (zweites Waehlen derselben Sortierung, Apple 121.10). */
 function sortOrder(prefs) {
@@ -59,13 +63,19 @@ function queryFor(parent) {
 
 const Nav = window.JCNav; // Reiter und Bibliotheken je Reiter (src/shared/nav.js)
 
+/** Wonach der Server sortiert: in einer Kollektion zuerst nach dem Jahr, denn nicht jeder Titel hat ein Datum. */
+function sortBy(parent, sort) {
+  if (parent.Type === 'BoxSet' && sort.id === 'PremiereDate') return LF.COLLECTION_ORDER;
+  return sort.id === 'SortName' ? 'SortName' : `${sort.id},SortName`;
+}
+
 /** Die Abfrage einer Auswahl ohne Buchstaben (Seiten des Rasters und Katalog der Buchstaben teilen sie). */
-function listQuery(id, base, prefs) {
+function listQuery(parent, base, prefs) {
   const sort = SORTS[prefs.sort] ?? SORTS[0];
   return {
-    parentId: id,
+    parentId: parent.Id,
     ...base,
-    sortBy: sort.id === 'SortName' ? 'SortName' : `${sort.id},SortName`,
+    sortBy: sortBy(parent, sort),
     sortOrder: sortOrder(prefs),
     filters: prefs.filter === 'unwatched' ? 'IsUnplayed' : prefs.filter === 'favorites' ? 'IsFavorite' : undefined,
     genres: prefs.genre || undefined
@@ -100,8 +110,8 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   let parent = null;
   // Katalog der Buchstaben je Abfrage ohne Buchstaben (LF.catalogKey), solange die Seite steht: das Menue "A–Z" und die Titel eines Buchstabens
   let catalogs = new Map();
-  // Titel des gewaehlten Buchstabens in der Reihenfolge des Servers; seitenweise ueber ihre Kennungen geladen
-  let letterIds = null;
+  // Titel des gewaehlten Buchstabens bzw. des Zufalls in der Reihenfolge des Servers; seitenweise ueber ihre Kennungen geladen (byIds)
+  let listIds = null;
   // Die Auswahl kam aus dem Gedaechtnis: gibt es zu ihrem Buchstaben keinen Titel mehr, faellt nur er auf "Alle" (Apple 115.4)
   let restoringLetter = false;
   let base = {};
@@ -115,6 +125,9 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   // Hinweis eines gescheiterten Ladens: bis "Erneut versuchen" (oder eine neue Auswahl) laedt nichts von selbst nach. Sonst meldete sich der Beobachter am Listenende
   // gleich danach, lud ungefragt erneut und raeumte den Hinweis wieder weg (oder versuchte es beim Scrollen immer wieder).
   let loadError = null;
+  // Der Server hat inzwischen vielleicht eine andere Liste: ein Anlass zum stillen Nachladen, der noch nicht an der Reihe war oder scheiterte. Bis sie neu
+  // da ist, holt auch das Weiterblaettern sie von vorn: die naechste Seite allein laege versetzt, Titel staenden doppelt da oder fehlten (so bis 1.2.128).
+  let stale = false;
   // Was jede Karte im Raster zeigt (Kennung -> Eintrag als Text): beim stillen Nachladen bleiben unveraenderte Karten, wie sie sind (refreshQuietly)
   let shown = new Map();
   const rise = riseGate(); // Auftritt der Karten (Apple 117.4)
@@ -134,6 +147,10 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   // Eine neue Auswahl blendet das bisherige Raster aus, statt es sofort durch Platzhalter zu ersetzen; mit ihrer ersten Seite geht es nach oben (Apple 115.5)
   const swap = resultSwap(grid, { placeholder: skeletons, top: () => el.isConnected && el.parentElement?.scrollTo?.({ top: 0 }) });
 
+  const isShuffled = () => !!SORTS[prefs.sort]?.fixed;
+  /** Gehoeren die Seiten zu einer Folge von Kennungen? Beim Buchstaben filtert der Server nicht, beim Zufall wuerfelt er je Anfrage neu. */
+  const byIds = () => !!prefs.letter || isShuffled();
+
   /** Beobachter neu anlegen lassen: er meldet sich sofort, wenn das Ende der Liste im Blick ist. Noetig, weil er sich nur bei einer Aenderung meldet (siehe loadMore). */
   function rearm() {
     if (!observer || destroyed) return;
@@ -146,12 +163,14 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     // Eine neue Auswahl (Filter, Sortierung, Genre) gilt sofort, auch wenn die vorige Liste noch laedt: deren Antwort verwirft die Generation unten.
     // Nur das Weiterblaettern (kein reset) wartet auf eine laufende Anfrage.
     if ((loading || loadError) && !reset) return;
+    if (stale && !reset) return void ((await refreshQuietly(PAGE)) && catchUp());
     if (reset) {
+      stale = false;
       generation++;
       start = 0;
       total = Infinity;
       loadError = null;
-      letterIds = null;
+      listIds = null;
       shown = new Map();
       swap.begin();
     }
@@ -160,44 +179,43 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     const gen = generation;
     const first = start === 0;
     try {
-      if (prefs.letter && !letterIds) {
-        // Buchstabe (Apple 115.3): die Titel aus dem Katalog der Abfrage ohne Buchstaben, in der Reihenfolge des Servers; der Server filtert nie selbst
+      if (byIds() && !listIds) {
+        // Die Titel aus dem Katalog der Abfrage ohne Buchstaben, in der Reihenfolge des Servers; nach Buchstaben filtert er nie selbst (Apple 115.3)
         const cat = await catalogFor(prefs);
         if (gen !== generation || destroyed) return;
-        if (restoringLetter && !cat.ids(prefs.letter).length) {
+        if (restoringLetter && prefs.letter && !cat.ids(prefs.letter).length) {
           // Zum gemerkten Buchstaben gibt es keinen Titel mehr: nur er faellt auf "Alle", der Rest der Auswahl bleibt
           restoringLetter = false;
           prefs = LF.keepingLetter(prefs, cat);
           return persist();
         }
-        letterIds = cat.ids(prefs.letter);
+        listIds = cat.ids(prefs.letter);
       }
       restoringLetter = false;
       let items;
-      if (letterIds) {
-        const page = letterIds.slice(start, start + PAGE);
-        const r = page.length ? await api.getItems({ ids: page.join(',') }) : { Items: [] };
+      if (listIds) {
+        const page = listIds.slice(start, start + PAGE);
+        items = await itemsById(page); // in der Reihenfolge des Katalogs; was es nicht mehr gibt, faellt weg
         if (gen !== generation || destroyed) return;
-        // In der Reihenfolge des Katalogs (der Server liefert Kennungen in eigener Folge); was es nicht mehr gibt, faellt weg
-        const at = new Map(page.map((x, i) => [x, i]));
-        items = (r.Items ?? []).filter((it) => at.has(it.Id)).sort((a, b) => at.get(a.Id) - at.get(b.Id));
-        total = page.length ? letterIds.length : start;
+        total = page.length ? listIds.length : start;
         start += page.length - items.length; // fehlende zaehlen trotzdem als gelesen, sonst stuende die naechste Seite versetzt
       } else {
-        const r = await api.getItems({ ...listQuery(id, base, prefs), startIndex: start, limit: PAGE });
+        const r = await api.getItems({ ...listQuery(parent, base, prefs), startIndex: start, limit: PAGE });
         if (gen !== generation || destroyed) return;
         items = r.Items ?? [];
         total = r.TotalRecordCount ?? start + items.length;
         if (!items.length) total = start; // eine leere Seite beendet die Liste, auch wenn der Server mehr verspricht (sonst fragte das Nachladen endlos weiter)
       }
       if (first) swap.settle();
+      // Kam vorn etwas dazu, ohne dass die App davon weiss, nennt die Seite einen gezeigten Titel noch einmal: er zaehlt als gelesen, steht aber nur einmal da
+      const fresh = items.filter((it) => !shown.has(it.Id));
       // Jede Seite ein eigener Block (siehe .grid-chunk im CSS)
-      if (items.length) {
+      if (fresh.length) {
         const chunk = h('div', { class: 'grid-chunk' });
-        items.forEach((it, i) => chunk.append(card(it, { index: i, onPlay: isFolder(it) ? undefined : onPlay })));
+        fresh.forEach((it, i) => chunk.append(card(it, { index: i, onPlay: isFolder(it) ? undefined : onPlay })));
         // Die ersten Karten der Auswahl treten zeilenweise auf, weitere Seiten nur, solange nicht gerollt wurde (Apple 117.4, riseGate)
         const opening = !shown.size;
-        items.forEach((it) => shown.set(it.Id, JSON.stringify(it)));
+        fresh.forEach((it) => shown.set(it.Id, JSON.stringify(it)));
         grid.append(chunk);
         if (opening) rise.open(chunk.children);
         else rise.add(chunk.children);
@@ -216,86 +234,91 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
         loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: () => loadMore(true) });
         swap.settle();
         grid.append(loadError);
-      } else {
-        // Weiterblaettern gescheitert: was schon da ist, bleibt; der Fehler steht am Ende der Liste (wie in der Apple-App)
-        loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), inline: true, retry: () => {
-          loadError?.remove();
-          loadError = null;
-          return loadMore();
-        } });
-        grid.append(loadError);
-      }
-      if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
+      } else failAtEnd(e);
     } finally {
       if (gen === generation) loading = false; // eine veraltete Anfrage darf die laufende der neuen Auswahl nicht freigeben
     }
+    catchUp();
+  }
+
+  /** Weiterblaettern gescheitert: was schon da ist, bleibt; der Fehler steht am Ende der Liste (wie in der Apple-App). */
+  function failAtEnd(e) {
+    loadError = pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), inline: true, retry: () => {
+      loadError?.remove();
+      loadError = null;
+      return loadMore();
+    } });
+    grid.append(loadError);
+  }
+
+  /** Holt versaeumte Anlaesse nach, sobald nichts mehr laedt; nach einem Fehler erst wieder beim naechsten Anlass oder beim Weiterblaettern. */
+  async function catchUp() {
+    while (stale && !discover && (await refreshQuietly()));
   }
 
   /**
    * Still nachladen (Apple 116.10, `reload(keepLoaded:)`; bei offener App jede Viertelstunde, actions.js contentChanged): so viele Titel, wie schon da sind, in
    * einer Anfrage, und das Raster an seinem Platz ersetzen. Kein Sprung an den Anfang, keine Platzhalter; unveraenderte Karten bleiben, wie sie sind (kein
-   * Flackern), der Fokus bleibt auf seinem Titel. Laeuft gerade ein Laden, steht ein Fehler da oder ist noch nichts geladen, geschieht nichts; ein Fehler
-   * dabei laesst alles stehen.
+   * Flackern), ebenso der Fokus (fillGrid). more: so viele Titel dazu (Weiterblaettern in einer veralteten Liste); nur dann zeigt ein Fehler sich, sonst
+   * laesst er alles stehen. true: die Liste ist jetzt neu. Laeuft gerade ein Laden, steht ein Fehler da oder ist noch nichts geladen, bleibt es beim
+   * Vermerk (stale).
    */
-  async function refreshQuietly() {
-    if (destroyed || !parent || loading || loadError || total === Infinity) return;
+  async function refreshQuietly(more = 0) {
+    if (destroyed || !parent || loading || loadError || total === Infinity) return false;
     loading = true;
+    stale = false;
     const gen = generation;
-    // Neue oder verschwundene Titel aendern auch die Buchstaben: die Kataloge ("A–Z") entstehen beim naechsten Bedarf neu
-    catalogs = new Map();
     try {
       let items;
-      if (prefs.letter) {
-        // Die Titel des Buchstabens koennen sich geaendert haben: aus dem neuen Katalog so viele Kennungen wie bisher gelesen
-        const ids = (await catalogFor(prefs)).ids(prefs.letter);
-        if (gen !== generation || destroyed) return;
-        const wanted = ids.slice(0, Math.max(start, PAGE));
-        // Je Anfrage hoechstens eine Seite Kennungen: die Adresse bleibt kurz, auch wenn schon viele Titel gelesen sind
-        const blocks = [];
-        for (let i = 0; i < wanted.length; i += PAGE) blocks.push(wanted.slice(i, i + PAGE));
-        const answers = await Promise.all(blocks.map((b) => api.getItems({ ids: b.join(',') })));
-        if (gen !== generation || destroyed) return;
-        const at = new Map(wanted.map((x, i) => [x, i]));
-        items = answers.flatMap((r) => r.Items ?? []).filter((it) => at.has(it.Id)).sort((a, b) => at.get(a.Id) - at.get(b.Id));
-        letterIds = ids;
+      const count = Math.max(start, PAGE) + more;
+      if (byIds()) {
+        // Welche Titel es sind, kann sich geaendert haben: aus dem neuen Katalog so viele Kennungen wie bisher gelesen
+        let ids = (await catalogFor(prefs)).ids(prefs.letter);
+        if (gen !== generation || destroyed) return false;
+        if (isShuffled()) {
+          // Nicht neu wuerfeln: die bisherige Folge ohne das Verschwundene, Neues ans Ende
+          const now = new Set(ids);
+          const had = new Set(listIds);
+          ids = [...listIds.filter((x) => now.has(x)), ...ids.filter((x) => !had.has(x))];
+        }
+        const wanted = ids.slice(0, count);
+        items = await itemsById(wanted);
+        if (gen !== generation || destroyed) return false;
+        listIds = ids;
         start = wanted.length;
         total = ids.length;
       } else {
-        const r = await api.getItems({ ...listQuery(id, base, prefs), startIndex: 0, limit: Math.max(start, PAGE) });
-        if (gen !== generation || destroyed) return;
+        const r = await api.getItems({ ...listQuery(parent, base, prefs), startIndex: 0, limit: count });
+        if (gen !== generation || destroyed) return false;
         items = r.Items ?? [];
         start = items.length;
         total = r.TotalRecordCount ?? items.length;
       }
-      if (!items.length && !shown.size) return; // weiter leer: der Hinweis bleibt stehen, auch der Fokus auf "Filter zurücksetzen"
-      const focusedId = grid.contains(document.activeElement) ? document.activeElement.closest('.card')?.dataset.itemId : null;
+      if (!items.length && !shown.size) return true; // weiter leer: der Hinweis bleibt stehen, auch der Fokus auf "Filter zurücksetzen"
+      const hadFocus = grid.contains(document.activeElement);
       const old = new Map([...grid.querySelectorAll('.card[data-item-id]')].map((c) => [c.dataset.itemId, c]));
       const next = new Map();
-      const chunks = [];
-      for (let i = 0; i < items.length; i += PAGE) {
-        const chunk = h('div', { class: 'grid-chunk' });
-        items.slice(i, i + PAGE).forEach((it, j) => {
-          const text = JSON.stringify(it);
-          const kept = old.get(it.Id);
-          let c = kept && shown.get(it.Id) === text ? kept : null;
-          if (c) old.delete(it.Id);
-          else {
-            c = card(it, { index: j, onPlay: isFolder(it) ? undefined : onPlay });
-            c.classList.add('settled'); // ohne Einblenden: nichts flackert
-          }
-          next.set(it.Id, text);
-          chunk.append(c);
-        });
-        chunks.push(chunk);
-      }
+      const cards = items.map((it, i) => {
+        const text = JSON.stringify(it);
+        next.set(it.Id, text);
+        const kept = old.get(it.Id);
+        return kept && shown.get(it.Id) === text ? kept : card(it, { index: i % PAGE, onPlay: isFolder(it) ? undefined : onPlay });
+      });
       shown = next;
-      grid.replaceChildren(...chunks);
+      fillGrid(grid, cards, PAGE);
       showTotal();
-      if (focusedId) grid.querySelector(`.card[data-item-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+      // Vom leeren Raster zum ersten Titel, oder umgekehrt an "Filter zurücksetzen"
+      if (hadFocus && !grid.contains(document.activeElement)) grid.querySelector('.card, .page-status .btn')?.focus({ preventScroll: true });
       if (start >= total) observer?.disconnect();
       else rearm();
+      return true;
     } catch (e) {
-      if (e?.status === 401 && gen === generation && !destroyed) document.dispatchEvent(new CustomEvent('session-expired'));
+      if (gen !== generation || destroyed) return false;
+      stale = true;
+      // Kam das Ende der Liste inzwischen in den Blick, meldet sich der Beobachter noch einmal: das Weiterblaettern holt dann alles in einer Anfrage
+      if (more) failAtEnd(e);
+      else if (start < total) rearm();
+      return false;
     } finally {
       if (gen === generation) loading = false;
     }
@@ -312,7 +335,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   }
 
   function buildControls() {
-    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button', 'aria-haspopup': 'menu' }, icon('list', 16), h('span', null, `${t('lib.sort')}: ${sortLabel(prefs.sort, prefs)}`), icon('chevron-down', 14));
+    const sortBtn = h('button', { class: 'btn glass sm lib-sort', type: 'button', 'aria-haspopup': 'menu' }, icon('sort', 16), h('span', null, `${t('lib.sort')}: ${sortLabel(prefs.sort, prefs)}`), icon('chevron-down', 14));
     sortBtn.addEventListener('click', () =>
       openMenu(
         sortBtn,
@@ -326,6 +349,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
             } else {
               prefs.sort = e.id;
               prefs.reversed = false;
+              if (isShuffled()) catalogs.delete(LF.catalogKey(id, prefs)); // jede Wahl wuerfelt neu
             }
             persist();
           }
@@ -392,7 +416,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
    */
   function letterButton() {
     const label = t('lib.letter', { l: prefs.letter ?? t('lib.filterAll') });
-    const b = h('button', { class: 'btn glass sm lib-letter', type: 'button', 'aria-haspopup': 'menu' }, icon('az', 16), h('span', null, label), icon('chevron-down', 14));
+    const b = h('button', { class: 'btn glass sm lib-letter', type: 'button', 'aria-haspopup': 'menu' }, icon('textformat', 16), h('span', null, label), icon('chevron-down', 14));
     const prepare = () => catalogFor(prefs).catch(() => {});
     b.addEventListener('pointerenter', prepare);
     b.addEventListener('focus', prepare);
@@ -420,9 +444,9 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   }
 
   /**
-   * Katalog der Buchstaben zu einer Auswahl (ihre Abfrage ohne Buchstaben): Kennung und Sortiername aller Titel mit denselben Filtern und derselben
-   * Sortierung wie das Raster, ohne Bilder, ohne Stand des Nutzers, ohne Gesamtzahl (Apple getSortNames). Je Abfrage einmal, solange die Seite steht;
-   * eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt.
+   * Katalog zu einer Auswahl, fuer die Buchstaben und die Folge des Zufalls (ihre Abfrage ohne Buchstaben): Kennung und Sortiername aller Titel mit
+   * denselben Filtern und derselben Sortierung wie das Raster, ohne Bilder, ohne Stand des Nutzers, ohne Gesamtzahl (Apple getSortNames). Je Abfrage
+   * einmal, solange die Seite steht; eine gescheiterte Abfrage wird beim naechsten Mal neu gestellt.
    */
   function catalogFor(f) {
     const key = LF.catalogKey(id, f);
@@ -430,7 +454,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     if (known) return known.promise;
     const entry = { value: null, promise: null };
     entry.promise = api
-      .getItems({ ...listQuery(id, base, f), fields: 'SortName', enableImages: false, enableImageTypes: undefined, imageTypeLimit: undefined, enableUserData: false, enableTotalRecordCount: false })
+      .getItems({ ...listQuery(parent, base, f), fields: 'SortName', enableImages: false, enableImageTypes: undefined, imageTypeLimit: undefined, enableUserData: false, enableTotalRecordCount: false })
       .then((r) => (entry.value = LF.catalog(r.Items)))
       .catch((e) => {
         if (catalogs.get(key) === entry) catalogs.delete(key);
@@ -441,7 +465,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   }
 
   function persist(rebuild = true) {
-    rememberSelection(id, prefs);
+    rememberSelection(id, prefs, defaultsOf(parent));
     if (rebuild) buildControls();
     else if (resetBtn) resetBtn.hidden = !LF.isFiltering(prefs);
     loadMore(true); // nach oben erst mit dem neuen Ergebnis (resultSwap), bis dahin bleibt die Seite stehen
@@ -451,7 +475,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   function show(lib) {
     id = lib.Id;
     parent = lib;
-    prefs = { ...(libraryMemory(SORTS.length).libraries[id] ?? LF.DEFAULTS) };
+    prefs = { ...(libraryMemory(SORTS.length).libraries[id] ?? defaultsOf(lib)) };
     restoringLetter = !!prefs.letter;
     catalogs = new Map();
     genres = null;
@@ -482,7 +506,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     const name = (v) => (v.CollectionType === 'boxsets' ? t('lib.collections') : v.Name || t('lib.library'));
     const b = discovering
       ? h('button', { class: 'btn glass sm lib-switch-btn only-icon', type: 'button', 'aria-label': t('lib.switch'), title: t('lib.switch'), 'aria-haspopup': 'menu' }, icon('sparkle', 16), icon('chevron-down', 14))
-      : h('button', { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-label': t('lib.switch'), title: t('lib.switch'), 'aria-haspopup': 'menu' }, icon('layers', 16), h('span', null, name(current)), icon('chevron-down', 14));
+      : h('button', { class: 'btn glass sm lib-switch-btn', type: 'button', 'aria-label': `${t('lib.switch')}: ${name(current)}`, title: t('lib.switch'), 'aria-haspopup': 'menu' }, icon('layers', 16), h('span', null, name(current)), icon('chevron-down', 14));
     b.addEventListener('click', () =>
       openMenu(
         b,
@@ -531,6 +555,7 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     // Dieselbe Bibliothek wie vor "Entdecken": sie steht noch da; nur der Beobachter am Ende der Liste meldet sich wieder
     if (wasDiscovering && lib.Id === id && parent) {
       if (observer && start < total && !loadError) observer.observe(sentinel);
+      catchUp(); // was waehrend "Entdecken" gemeldet wurde
       return;
     }
     show(lib);
@@ -548,7 +573,6 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
       } catch (e) {
         if (destroyed) return;
         grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initTab }));
-        if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
         return;
       }
       if (destroyed) return;
@@ -571,7 +595,6 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
     } catch (e) {
       if (destroyed) return;
       grid.replaceChildren(pageStatus({ kind: 'failed', text: pageError(e, 'Mediathek'), retry: initOpened }));
-      if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
       return;
     }
     if (destroyed) return;
@@ -580,11 +603,31 @@ export function libraryView({ id: openedId = null, tab = null } = {}) {
   if (tab) initTab();
   else initOpened();
 
+  /**
+   * Die offenen Seiten laden still nach (actions.js contentChanged): das Raster an seinem Platz. Mehrere Anlaesse zugleich ergeben ein Nachladen. Die Kataloge
+   * (Buchstaben, Folge des Zufalls) gelten sofort nicht mehr und entstehen beim naechsten Bedarf neu: der Nutzer waehlt vielleicht vorher eine andere Ansicht.
+   */
+  function refreshContent() {
+    catalogs = new Map();
+    stale = true;
+    queueMicrotask(catchUp);
+    discover?.refreshContent();
+  }
+
   return {
     el,
-    /** Die offenen Seiten laden still nach (actions.js contentChanged): das Raster an seinem Platz. */
-    refreshContent() {
-      if (!discover) refreshQuietly();
+    refreshContent,
+    seerrChanged: () => discover?.seerrChanged(),
+    /**
+     * Der Stand dieser Eintraege hat sich geaendert (actions.js itemStateChanged). Bei "Alle" aendern sich nur ihre Karten; in "Ungesehen" und "Favoriten" fallen
+     * sie vielleicht weg: die Liste laedt still nach, sie bleibt gleich lang. Ebenso, wenn gerade eine Antwort unterwegs ist (sie kann den alten Stand noch
+     * nennen), und bei den Kollektionen: ihre Karten zaehlen die ungesehenen Titel, und welche den Eintrag enthalten, weiss nur der Server.
+     */
+    itemChanged(ids) {
+      catalogs = new Map(); // in "Ungesehen" und "Favoriten" stehen jetzt andere Titel, auch wenn hier gerade "Alle" zu sehen ist
+      for (const x of ids) if (shown.has(x)) shown.set(x, ''); // zeigt gleich etwas anderes als die Liste, die der Server nannte: beim naechsten Nachladen neu bauen
+      refreshCards([el], ids);
+      if (prefs.filter !== 'all' || loading || parent?.CollectionType === 'boxsets') refreshContent();
     },
     destroy() {
       destroyed = true;

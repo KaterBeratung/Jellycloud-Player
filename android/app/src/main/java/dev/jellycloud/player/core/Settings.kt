@@ -36,7 +36,6 @@ data class AppPrefs(
     val subtitleBackground: Boolean = false,
     /** 0 = Automatisch. */
     val maxBitrateMbps: Int = 0,
-    val allowTranscode: Boolean = true,
     val autoPlayNext: Boolean = true,
     /** button | auto | off je Abschnitt; Rueckblick und Vorschau wie die Apple-App. */
     val skipIntro: String = "button",

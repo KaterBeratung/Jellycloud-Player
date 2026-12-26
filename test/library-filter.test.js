@@ -40,6 +40,7 @@ test('Katalog: Buchstaben nur mit Titeln, Titel je Buchstabe in der Reihenfolge 
   assert.deepEqual(cat.letters, ['A', 'L', '#']);
   assert.equal(cat.count, 4);
   assert.deepEqual(cat.ids('L'), ['1', '3']);
+  assert.deepEqual(cat.ids(null), ['1', '2', '3', '4'], 'ohne Buchstaben alle, in der Folge des Servers (Zufall)');
   assert.deepEqual(cat.ids('X'), []);
 });
 
@@ -99,6 +100,20 @@ test('Gedaechtnis je Profil: ohne Antwort nichts gemerkt, an merkt je Bibliothek
   m = LF.switched(m, false);
   assert.deepEqual(m, { remember: false, libraries: {} });
   assert.deepEqual(LF.readMemory({ remember: false, libraries: { a: { sort: 1 } } }, 6).libraries, {});
+});
+
+test('Eine Kollektion hat ihre eigene Grundeinstellung: sie wird nicht gemerkt, "Name" dort schon', () => {
+  const byYear = { ...LF.DEFAULTS, sort: 2, reversed: true };
+  assert.equal(LF.isDefault(byYear), false);
+  assert.equal(LF.isDefault(byYear, byYear), true);
+  assert.equal(LF.isDefault(LF.DEFAULTS, byYear), false);
+  assert.equal(LF.isDefault({ ...byYear, reversed: false }, byYear), false);
+  assert.equal(LF.isDefault({ ...byYear, genre: 'Drama' }, byYear), false);
+  let m = LF.switched(LF.readMemory(undefined, 6), true);
+  m = LF.memorize(m, 'kol', LF.DEFAULTS, byYear);
+  assert.deepEqual(LF.readMemory(JSON.parse(JSON.stringify(m)), 6).libraries, { kol: { ...LF.DEFAULTS } });
+  assert.deepEqual(LF.memorize(m, 'kol', byYear, byYear).libraries, {});
+  assert.deepEqual(LF.clearing({ ...byYear, filter: 'favorites' }), byYear);
 });
 
 test('Katalog-Schluessel: gleich bei gleicher Abfrage ohne Buchstaben, anders bei anderer Sortierung, Ansicht oder Genre', () => {

@@ -14,13 +14,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 async function askAgain(ask, { waits, again, wanted, within = Infinity }) {
   const since = Date.now();
+  const late = (wait = 0) => Date.now() - since + wait > within;
   for (const wait of waits) {
     try {
       return await ask();
     } catch (e) {
-      if (!again(e) || Date.now() - since + wait > within) throw e;
+      if (!again(e) || late(wait)) throw e;
       await sleep(wait);
-      if (!wanted()) throw e;
+      if (!wanted() || late()) throw e; // schlief der Rechner, dauerte die Pause womoeglich Stunden
     }
   }
   return ask();

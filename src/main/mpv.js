@@ -4,6 +4,7 @@ const { EventEmitter } = require('node:events');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { text } = require('../shared/app-language');
+const { askAgain } = require('./ask-again');
 
 // Immer beobachtet: aendert sich selten oder wird dauernd gebraucht.
 const OBSERVED = [
@@ -52,6 +53,8 @@ const SEEK_POLL_MS = 10;
 // So lange (s) wartet mpv auf Daten, bevor es sich neu verbindet: eine Datei liegt beim Server bereit, ein Umwandler rechnet womoeglich noch
 const FILE_TIMEOUT_SEC = 10;
 const STREAM_TIMEOUT_SEC = 30;
+/** Neue Versuche fuer Untertitel, die nicht ankamen. Mit einem Ende: den Grund nennt mpv nicht, und jede Frage kann den Server die ganze Filmdatei lesen lassen. */
+const SUB_WAITS_MS = [3000, 10000, 30000, 60000, 60000];
 
 /**
  * Steuert eine mpv-Instanz ueber die JSON-IPC-Schnittstelle (Named Pipe).
@@ -85,6 +88,8 @@ class MpvPlayer extends EventEmitter {
     this.aim = null;
     this._to = null;
     this._times = 0;
+    this.entry = null; // Nummer des Eintrags, den mpv gerade laedt oder spielt (load)
+    this.on('start-file', (e) => (this.entry = e.playlist_entry_id));
     this.on('seek', () => {
       this.aim = this._to ?? this.aim;
       this._to = this._times = null;
@@ -183,7 +188,7 @@ class MpvPlayer extends EventEmitter {
       if (msg.name === 'time-pos' && this._times !== null && ++this._times > 1) this.aim = null;
       this.emit('property', msg.name, msg.data);
     } else if (msg.event === 'end-file') {
-      this.emit('end-file', { reason: msg.reason, error: msg.file_error });
+      this.emit('end-file', { reason: msg.reason, error: msg.file_error, entry: msg.playlist_entry_id });
     } else {
       this.emit(msg.event, msg);
     }
@@ -246,8 +251,9 @@ class MpvPlayer extends EventEmitter {
   }
 
   /**
-   * Laedt eine Datei. Startposition, Header und Spuren werden vorher als Optionen gesetzt,
-   * damit sie fuer genau diese Datei gelten (funktioniert ab mpv 0.33).
+   * Laedt eine Datei. Startposition und Header werden vorher als Optionen gesetzt.
+   * aid, sid: Nummern der Spuren in dieser Datei. Sie gehen mit dem Befehl mit und gelten nur fuer sie. Vorher gesetzt, sucht mpv sie in der Datei, die noch
+   * laeuft; gibt es sie dort nicht, bleibt die neue stumm (nachgemessen mit diesem mpv).
    * atPiece: mit dem ersten Bild des HLS-Stuecks beginnen, in dem start liegt. Sonst laedt und dekodiert mpv vom Anfang des Stuecks bis genau zu dieser
    * Stelle, bevor es etwas zeigt (bei 6 s Film mit 11 Mbit/s auf einer Leitung mit 20 Mbit/s 6,8 statt 2,7 s bis zum ersten Bild). Danach sind Spruenge
    * wieder genau.
@@ -256,6 +262,7 @@ class MpvPlayer extends EventEmitter {
    * (mpv-args.js) und liest an derselben Stelle weiter; solange laeuft der Puffer. curl gibt nach fuenf Versuchen in wenigen Millisekunden auf, und das Bild
    * steht, sobald der Puffer leer ist (gemessen mit diesem mpv). Beim Strom des Umwandlers bleibt curl: FFmpeg ueberspraenge dort nach einem laengeren Ausfall
    * Stuecke des Films.
+   * Ergebnis: die Nummer, unter der mpv diesen Eintrag fuehrt; "end-file" nennt sie (entry). Ein mpv, das keine kennt, liefert undefined.
    */
   async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, bridge = false, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
@@ -264,19 +271,18 @@ class MpvPlayer extends EventEmitter {
     this._jump = this._watch = null;
     this.aim = start;
     this._to = this._times = null;
-    await Promise.all([
+    const answers = await Promise.all([
       this.setProperty('curl-enabled', !bridge).catch(() => {}), // ein mpv ohne curl kennt das nicht und liest immer mit FFmpeg
       this.setProperty('network-timeout', bridge ? FILE_TIMEOUT_SEC : STREAM_TIMEOUT_SEC),
       this.setProperty('http-header-fields', headers),
       this.setProperty('start', start > 0 ? String(start) : 'none'),
       this.setProperty('hr-seek', atPiece ? 'no' : 'default'),
       this.setProperty('hr-seek-demuxer-offset', 0),
-      this.setProperty('aid', aid ?? 'auto'),
-      this.setProperty('sid', sid ?? 'no'),
       this.setProperty('force-media-title', title || ''),
-      this.command('loadfile', url, 'replace')
+      this.command('loadfile', url, 'replace', -1, { aid: String(aid ?? 'auto'), sid: String(sid ?? 'no') })
     ]);
     if (atPiece) this.once('playback-restart', () => this.setProperty('hr-seek', 'default').catch(() => {}));
+    return answers.at(-1)?.playlist_entry_id;
   }
 
   /**
@@ -330,23 +336,47 @@ class MpvPlayer extends EventEmitter {
   }
 
   /**
+   * Nach `file-loaded` aufrufen: laufen die Spuren, die laufen sollen? Hat der Nutzer in einer Datei davor gewaehlt und hat diese andere Spuren, verwirft mpv
+   * beide Nummern und nimmt je die erste. wanted() nennt sie wie bei load ({ aid, sid }), null: es ist schon etwas anderes geladen; gefragt wird erst zum
+   * Schluss, solange kann der Nutzer anders gewaehlt haben. Gesetzt wird nur, was abweicht: jedes Setzen gilt mpv als neue Wahl. Kennt die Datei die Nummer
+   * nicht, bleibt der Ton, den mpv selbst gewaehlt hat (sie zu setzen machte ihn stumm), und es laeuft kein Untertitel.
+   */
+  async selectTracks(wanted) {
+    const [tracks, ...running] = await Promise.all(['track-list', 'aid', 'sid'].map((name) => this.getProperty(name).catch(() => null)));
+    const [aid, sid] = running.map((id) => (Number.isInteger(id) ? id : null));
+    const want = wanted();
+    if (!want) return;
+    const has = (type, id) => !!tracks?.some((t) => t.type === type && t.id === id);
+    const set = (name, id) => this.setProperty(name, id).catch(() => {});
+    if (want.aid !== aid && has('audio', want.aid)) await set('aid', want.aid);
+    const sub = has('sub', want.sid) ? want.sid : null;
+    if (sub !== sid) await set('sid', sub ?? 'no');
+  }
+
+  /**
    * Nach `file-loaded` aufrufen: haengt die externen Untertitel nacheinander an, den gewaehlten zuerst (er soll nicht auf die anderen warten).
    * wanted() nennt den Index des Untertitels, der gelten soll; gefragt wird erst, wenn er da ist: solange kann der Nutzer anders gewaehlt haben.
-   * Sobald eine andere Datei geladen wird, ist Schluss.
+   * Was scheitert, versucht mpv danach noch einige Male (SUB_WAITS_MS): zieht der Server einen Untertitel erst aus einer grossen Datei heraus, gibt ein Proxy davor
+   * oft nach einer Minute auf (504), und beim naechsten Versuch liegt er bereit. Sobald eine andere Datei geladen wird, ist Schluss.
    */
   async attachExternalSubs(wanted = () => null) {
     const subs = this._externalSubs ?? [];
-    const first = wanted();
-    for (const s of [...subs].sort((a, b) => (b.index === first) - (a.index === first))) {
-      if (this._externalSubs !== subs || this.exited) return;
-      try {
-        await this.commandAsync('sub-add', s.url, 'auto', s.title, s.lang || 'und');
-        const track = (await this.getProperty('track-list')).find((t) => t['external-filename'] === s.url);
-        if (track && this._externalSubs === subs && wanted() === s.index) await this.setProperty('sid', track.id);
-      } catch {
-        /* einzelne defekte Untertitel ignorieren */
+    const current = () => this._externalSubs === subs && !this.exited;
+    let missing = subs;
+    const attachMissing = async () => {
+      const first = wanted();
+      for (const s of [...missing].sort((a, b) => (b.index === first) - (a.index === first))) {
+        const added = await this.commandAsync('sub-add', s.url, 'auto', s.title, s.lang || 'und').then(() => true, () => false);
+        if (!current()) return;
+        if (!added) continue;
+        missing = missing.filter((other) => other !== s);
+        const tracks = await this.getProperty('track-list').catch(() => null);
+        const track = tracks?.find((t) => t['external-filename'] === s.url);
+        if (track && current() && wanted() === s.index) await this.setProperty('sid', track.id).catch(() => {});
       }
-    }
+      if (missing.length) throw new Error('Untertitel fehlen noch');
+    };
+    if (current()) await askAgain(attachMissing, { waits: SUB_WAITS_MS, again: () => true, wanted: current }).catch(() => {});
   }
 
   _waitExit(ms) {

@@ -111,7 +111,7 @@ module.exports = async (ctx) => {
   await ctx.capture(path.join(out, 'NAV-02-bibliothekswahl.png'));
   await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('Kurzfilme')).click()`);
   const shorts = await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length === 4 && [...document.querySelectorAll('.library .grid .card')].every((c) => /Kurzfilm/.test(c.textContent))`, 6000);
-  check('Kurzfilme gewaehlt: das Raster zeigt nur sie, der Knopf nennt sie, Titel bleibt "Filme"', shorts && (await ctx.run(`document.querySelector('.library .lib-switch-btn').textContent.trim() === 'Kurzfilme' && document.querySelector('.library .lib-title h1').textContent === 'Filme'`)));
+  check('Kurzfilme gewaehlt: das Raster zeigt nur sie, der Knopf nennt sie (auch fuer Bildschirmleser), Titel bleibt "Filme"', shorts && (await ctx.run(`document.querySelector('.library .lib-switch-btn').textContent.trim() === 'Kurzfilme' && document.querySelector('.library .lib-switch-btn').getAttribute('aria-label') === 'Bibliothek wechseln: Kurzfilme' && document.querySelector('.library .lib-title h1').textContent === 'Filme'`)));
   await ctx.run(`document.querySelector('.library .lib-switch-btn').click()`);
   await waitFor(`!!document.querySelector('.menu.open')`, 2000);
   await ctx.run(`[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('Kollektionen')).click()`);
@@ -241,7 +241,8 @@ module.exports = async (ctx) => {
   await ctx.run(`[...document.querySelectorAll('.mdl .btn')].find((b) => b.textContent === 'Abbrechen').click()`);
   await ctx.wait(400);
   check('...Abbrechen: weiter angemeldet', await ctx.run(`!document.querySelector('.login') && !!document.querySelector('.navpill')`));
-  // Zweites Profil (dieselbe Anmeldung unter localhost) und Wechsel ueber das Menue
+  // Zweites Profil (localhost, dort antwortet ein anderer Server) und Wechsel ueber das Menue
+  await fetch(`http://127.0.0.1:${PORT}/__debug/server?host=localhost:${PORT}&id=${'b'.repeat(32)}`, { method: 'POST' });
   await ctx.run(`window.jc.login({ url: 'http://localhost:${PORT}', username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await waitFor(`document.querySelectorAll('.navpill .nav-link').length === 5`, 8000);
   await ctx.wait(800);

@@ -89,6 +89,45 @@ class SettingsAccountsTest {
         assertTrue(account(1).toString().contains("user1") && !account(1).toString().contains("token"))
     }
 
+    /** Neue Adresse, neue Kennung, dasselbe Profil: was es hat, bleibt, und wer noch die alte Kennung haelt, trifft es weiter. */
+    @Test fun umgezogenesProfilBleibtDasselbe() = runBlocking {
+        val file = File(temp.root, "accounts.bin")
+        val store = AccountStore(file, TestSealer())
+        store.load()
+        store.add(account(1))
+        store.add(account(2))
+        val old = account(1).id
+        store.activate(old)
+        store.rename(old, "Wohnzimmer")
+        val seen = store.find(old)!!
+        // Waehrend jemand den Umzug vorbereitete, kam Seerr dazu: es bleibt
+        store.setSeerr(old, SeerrAccount("http://seerr.test", "c", "demo"))
+        store.move(old, seen.copy(url = "https://srv1.test", alternateUrl = "http://alt.test", serverName = "Neu", serverId = "s1"))
+        val now = "https://srv1.test|user1"
+        assertEquals(now, store.active?.id)
+        assertEquals("Wohnzimmer", store.active?.alias)
+        assertEquals("http://seerr.test", store.active?.seerr?.url)
+        assertEquals(listOf("token-1", "http://alt.test", "Neu", "s1"), store.active!!.run { listOf(token, alternateUrl, serverName, serverId) })
+        assertEquals(now, store.currentId(old))
+        store.setSeerr(old, null)
+        assertNull(store.active?.seerr)
+        store.setAlternate(old, null, null)
+        assertNull(store.active?.alternateUrl)
+        // Noch einmal umgezogen: auch die erste Kennung fuehrt hin
+        store.move(old, store.active!!.copy(url = "https://neu.test"))
+        assertEquals("https://neu.test|user1", store.currentId(old))
+        store.activate(account(2).id)
+        store.activate(old)
+        assertEquals("https://neu.test|user1", store.active?.id)
+        assertEquals(store.accounts.value, AccountStore(file, TestSealer()).load())
+        store.remove(old)
+        assertNull(store.find(old))
+        assertEquals(listOf(account(2).id), store.accounts.value.accounts.map { it.id })
+        // Unter der alten Adresse neu angemeldet: diese Kennung meint jetzt wieder dieses Profil
+        store.add(account(1))
+        assertEquals(old, store.currentId(old))
+    }
+
     /** Geht der Aufrufer, waehrend ein Profil gespeichert wird, gilt es trotzdem ganz: bis 1.2.127 stand es dann nur in der Datei, die App kannte es nicht. */
     @Test fun abgebrochenesSpeichernGiltGanz() = runBlocking {
         val file = File(temp.root, "accounts.bin")

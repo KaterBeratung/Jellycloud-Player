@@ -206,6 +206,24 @@ module.exports = async (ctx) => {
   await ctx.run(`${sendBtn()}.click()`);
   check('...danach geht dieselbe Meldung hinaus', (await waitFor(`!document.querySelector('.mdl-scrim:not(.closing)')`, 4000)) && SEERR.issues.length === before + 1 && lastIssue().message === 'Ton fehlt', JSON.stringify(lastIssue()));
 
+  // Die Anmeldung bei Seerr ist abgelaufen: der Satz mit dem Weg daneben; nichts leitet von selbst weiter, der Text ginge verloren
+  await openItem(movie);
+  await openIssue();
+  await waitFor(`!!document.querySelector('.mdl-scrim .issue-types')`, 4000);
+  await pickType('audio');
+  await ctx.run(`(() => { const t = document.querySelector('textarea.issue-comment'); t.value = 'Ton zu leise'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  SEERR.expired = true;
+  await ctx.run(`${sendBtn()}.click()`);
+  await waitFor(`!!document.querySelector('.mdl-error:not([hidden])')`, 6000);
+  await ctx.wait(500);
+  const out401 = await ctx.run(`({ text: document.querySelector('.mdl-error').firstChild.textContent, way: document.querySelector('.mdl-error a')?.textContent ?? '', focus: document.activeElement?.closest('.mdl-error') !== null, comment: document.querySelector('textarea.issue-comment')?.value, item: location.hash.startsWith('#/item/') })`);
+  check('Seerr-Anmeldung abgelaufen: der Satz im Fenster mit "Erneut anmelden" daneben (Fokus darauf), das Fenster und der Text bleiben', /^Seerr-Anmeldung abgelaufen/.test(out401.text) && out401.way === 'Erneut anmelden' && out401.focus && out401.comment === 'Ton zu leise' && out401.item, JSON.stringify(out401));
+  await ctx.capture(path.join(out, 'SI-abgelaufen.png'));
+  await ctx.run(`document.querySelector('.mdl-error a')?.click()`);
+  check('...erst der Klick fuehrt in die Seerr-Einstellungen, das Fenster schliesst', await waitFor(`location.hash === '#/settings/seerr' && !document.querySelector('.mdl-scrim:not(.closing)')`, 3000), await ctx.run('location.hash'));
+  SEERR.expired = false;
+  await ctx.run(`import('./js/connection.js').then((m) => m.runSeerrCheck())`); // wie nach dem erneuten Anmelden
+
   // Titel, den Seerr nicht kennt
   await openItem(unknown);
   await openIssue();

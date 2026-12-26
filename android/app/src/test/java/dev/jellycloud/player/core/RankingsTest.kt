@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -190,6 +191,50 @@ class RankingsTest {
         val b = async { store.get("k", force = true, full = full, items = { emptyList() }) }
         a.await(); b.await()
         assertEquals(1, loads)
+    }
+
+    /**
+     * Scheitert eine spaetere Seite der Trends, steht die kuerzere Liste da, gilt aber nicht als frisch und kommt nicht in die Ablage: das naechste Laden holt
+     * sie ganz. Bis 1.2.128 blieb sie 30 Minuten lang kurz, auch nach einem Neustart.
+     */
+    @Test fun unvollstaendigeListeGiltNichtAlsFrisch() = runBlocking {
+        val slot = Rankings.MemorySlot()
+        val store = Rankings.Store(slot) { 1_000_000L }
+        var failing = true
+        suspend fun get() = store.get(KEY, full = {
+            Rankings.load(index = { k -> if (k == M) mapOf(1 to M1, 2 to M2) else emptyMap() }, window = "week",
+                rankingPage = { k, _, p -> if (p == 2 && failing) throw SeerrError("Seite 2") else Rankings.Page(listOf(Rankings.Entry(p, k, "T$p")), true, p < 2) },
+                items = { ids -> ids.map { BaseItem(id = it, name = "Titel $it") } })
+        }, items = { ids -> ids.map { BaseItem(id = it, name = "Titel $it") } })
+        assertEquals("was da ist, steht da", listOf(M1), get()!!.movies.map { it.id })
+        assertNull("nicht in der Ablage", slot.text)
+        failing = false
+        assertEquals("gleich das naechste Mal ganz", listOf(M1, M2), get()!!.movies.map { it.id })
+        assertTrue(slot.text != null)
+    }
+
+    /** Geht, wer zuerst gefragt hat ("Startseite anpassen" gleich wieder verlassen), laedt es fuer die uebrigen weiter; bis 1.2.128 brach es fuer alle ab. */
+    @Test fun derErsteAufruferKannGehen() = runBlocking {
+        val slot = Rankings.MemorySlot()
+        val store = Rankings.Store(slot)
+        val f = Fake(movies = mapOf(1 to M1), trendMovies = listOf(1), delayMs = 60)
+        var loads = 0
+        suspend fun get() = store.get(KEY, full = { loads++; f.load() }, items = { f.items(it) })
+        val editor = launch { get() }
+        delay(20)
+        val home = async { runCatching { get() } }
+        delay(20)
+        editor.cancel()
+        assertEquals(listOf(M1), home.await().getOrNull()?.movies?.map { it.id })
+        assertEquals(1, loads)
+        // Geht auch der letzte, ist das Ergebnis trotzdem gemerkt
+        store.forget()
+        val alone = launch { get() }
+        delay(20)
+        alone.cancel()
+        withTimeout(5_000) { while (slot.text == null) delay(10) }
+        get()
+        assertEquals("nicht noch einmal geladen", 2, loads)
     }
 
     // ---------- Die zuletzt geladene Rangfolge in der Ablage (Apple 145.22; wie test/rankings.test.js) ----------

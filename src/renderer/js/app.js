@@ -27,12 +27,14 @@ import { installCompact } from './compact.js';
 import { installTv } from './tv.js';
 import { playSplash, splashReady } from './splash.js';
 import { installMotion, reducedMotion } from './motion.js';
-import { runConnectionCheck } from './connection.js';
+import { explainRefusal, runConnectionCheck } from './connection.js';
 import { clearNotices, shellReady } from './notice-capsule.js';
 import { installNotices, notices, readNotices, takeSystemOpen, setSystemOpener } from './notices.js';
 import { showNotices } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
-import { contentChanged, itemStateChanged } from './actions.js';
+import { handoffOffer } from './handoff.js';
+import { updateCapsule } from './update-capsule.js';
+import { catchUpContent, contentChanged, itemStateChanged } from './actions.js';
 import { followServerChanges } from './live-updates.js';
 import { notificationsView } from './views/notifications.js';
 import { openSeerrTitle } from './seerr-open.js';
@@ -110,20 +112,20 @@ function showBare(view) {
 /** Der Rahmen steht und gehoert dem aktiven Profil: nur dann gelten Tasten, Abgleich und die Meldungen seiner Seiten (beim Profilwechsel ruht er, boot). */
 const shellStands = () => state.loggedIn && !root.inert && !!$('#view');
 
-/** Die Anmeldung. profile: das Profil, das sich neu anmelden muss (vorbelegt). */
-function showLogin({ cancellable = false, message = '', profile = null } = {}) {
+/** Die Anmeldung. profile: das Profil, das sich neu anmelden muss (vorbelegt), reason: warum. */
+function showLogin({ cancellable = false, reason = '', profile = null } = {}) {
   builds++; // ein Aufbau, der noch auf den Server wartet, kommt ihr nicht mehr dazwischen
+  clearNotices(); // bis 1.2.128 blieb ein Hinweis stehen und verdeckte die gemerkten Profile
   splashReady();
   const cancel = () => {
     showStarting();
     boot();
   };
-  showBare(loginView({ profile, onDone: () => boot({ home: true }), onCancel: cancellable ? cancel : null }));
-  if (message) toast(message, { type: 'error' });
+  showBare(loginView({ profile, reason, onDone: () => boot({ home: true }), onCancel: cancellable ? cancel : null }));
 }
 
 /** Die Anmeldung des aktiven Profils gilt nicht mehr: es bleibt gemerkt, nur das Passwort fehlt. */
-const signInAgain = () => showLogin({ message: t('toast.sessionExpired'), profile: activeServer() });
+const signInAgain = () => showLogin({ reason: t('login.expired'), profile: activeServer() });
 
 /**
  * Tab-Leiste unten fuer das Handy (nur ausserhalb des Desktop-Programms gebaut; sichtbar nur in der kompakten Ansicht, siehe app.css): dieselben
@@ -137,9 +139,6 @@ function buildTabbar() {
   });
   return { el: h('nav', { class: 'tabbar', 'aria-label': t('nav.tabs') }, items), items };
 }
-
-/** Ein Update ist gefunden, laedt oder liegt bereit: Punkt am Profil, im Profilmenue steht es bei "Einstellungen" und fuehrt gleich zur Info-Seite. */
-const updateFound = () => ['available', 'downloading', 'ready'].includes(state.update?.status);
 
 // Wie TVTopBar: Profile, Aktionen und separat die Abmeldung.
 function openProfileMenu(anchor) {
@@ -157,7 +156,7 @@ function openProfileMenu(anchor) {
     { id: 'qc', label: t('qc.title'), icon: 'qc' },
     { id: 'add', label: t('acct.add'), icon: 'plus' },
     ...(state.isAdmin ? [{ id: 'admin', label: t('nav.admin'), icon: 'shield' }] : []),
-    { id: 'settings', label: t('nav.settings'), sub: updateFound() ? t('upd.dotTitle', { v: state.update.version }) : '', icon: 'settings' },
+    { id: 'settings', label: t('nav.settings'), icon: 'settings' },
     { id: 'reload', label: t('action.reload'), icon: 'refresh' },
     { separator: true },
     { id: 'signout', label: t('set.signOut'), icon: 'logout', danger: true }
@@ -170,12 +169,12 @@ function openProfileMenu(anchor) {
     columns: false,
     onPick: (e) =>
       ({
-        profile: () => e.profile !== state.activeServerId && switchProfile(e.profile),
+        profile: () => !e.selected && switchProfile(e.profile),
         notifications: showNotices,
         qc: () => openQuickConnect({ onSignedOut: () => document.dispatchEvent(new CustomEvent('session-expired')) }),
         add: addProfile,
         admin: () => navigate('/admin'),
-        settings: () => navigate(updateFound() ? '/settings/about' : '/settings'),
+        settings: () => navigate('/settings'),
         reload: () => reloadData(),
         // Solange der Server nicht geantwortet hat, dreht sich am Profil ein Kreisel statt des Symbols
         signout: () => signOut(anchor, (on) => anchor.firstElementChild.replaceWith(on ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon('person-circle', 26)))
@@ -183,8 +182,6 @@ function openProfileMenu(anchor) {
   });
 }
 
-// Malt den Punkt am Profil neu (updateFound; wird von buildShell belegt)
-let paintUpdateDot = () => {};
 let shellCleanup = null; // raeumt die Zuhoerer des zuletzt gebauten Rahmens ab (buildShell)
 
 function buildShell() {
@@ -205,10 +202,14 @@ function buildShell() {
   });
   nav.addEventListener('click', (e) => sameTabClick(e, e.target.closest('.nav-link')));
 
-  const srv = activeServer();
   const dot = h('span', { class: 'notice-dot', 'aria-hidden': 'true', hidden: true });
   const who = h('button', { class: 'tool who', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('person-circle', 26), dot);
   who.addEventListener('click', () => openProfileMenu(who));
+  const paintName = () => {
+    const s = activeServer();
+    who.title = s ? `${s.label || s.userName} @ ${s.name || s.url}` : t('nav.profileMenu');
+  };
+  paintName();
   const paintNotices = () => {
     const n = notices.available ? notices.notice : 0;
     dot.hidden = !n;
@@ -220,8 +221,9 @@ function buildShell() {
   const nowPlaying = nowPlayingButton(who);
   nowPlaying.paint();
   const pill = h('div', { class: 'navpill' }, nav, tools);
+  const update = updateCapsule();
   const topbar = h('header', { class: 'topbar' }, h('div', { class: 'titlebar' }),
-    h('div', { class: 'navrow' }, h('span', { class: 'grow' }), pill, h('span', { class: 'grow' })));
+    h('div', { class: 'navrow' }, h('span', { class: 'grow' }), pill, h('div', { class: 'navend', role: 'status' }, h('span', { class: 'grow' }), update.el)));
   const view = h('main', { id: 'view', tabindex: '-1' });
   const tabbar = state.platform !== 'desktop' ? buildTabbar() : null; // im Windows-Programm gibt es sie nicht
   /**
@@ -279,9 +281,11 @@ function buildShell() {
   // Den Rahmen baut jede Anmeldung, Sprachwahl und jedes harte Neuladen neu auf: die Zuhoerer des vorigen Rahmens muessen weg, sonst bleibt er samt Ansicht im Speicher und jede Seite
   // laeuft durch eine wachsende Zahl veralteter Zuhoerer
   shellCleanup?.();
+  const handoff = handoffOffer();
   const onRoute = (e) => {
     markActive(e.detail);
-    paintUpdateDot();
+    handoff.pageChanged(Nav.TABS.some((tab) => tab.key !== 'search' && tab.path === e.detail.path)); // Start, Filme, Serien, Anfragen; nicht die Seiten darunter
+    paintName(); // das Profil kann inzwischen anders heissen (Einstellungen > Konto)
     syncAmbient(view.firstElementChild); // Hintergrundton der jetzt sichtbaren Ansicht (oder ausblenden; nur Detailseiten)
     syncGlow(view.firstElementChild); // Ambient Glow des Bereichs der jetzt sichtbaren Ansicht (glow.js; Seiten ohne Bereich: keiner)
   };
@@ -297,16 +301,10 @@ function buildShell() {
     closePanel();
     resizeObserver.disconnect();
     nowPlaying.destroy();
+    handoff.destroy();
+    update.destroy();
     live.stop();
   };
-
-  paintUpdateDot = () => {
-    const found = updateFound();
-    who.classList.toggle('has-update', found);
-    const profile = srv ? (srv.label || srv.userName) + ' @ ' + (srv.name || srv.url) : t('nav.profileMenu');
-    who.title = found ? `${profile} · ${t('upd.dotTitle', { v: state.update.version })}` : profile;
-  };
-  paintUpdateDot();
 
   let ticking = false;
   view.addEventListener(
@@ -379,7 +377,7 @@ async function boot({ home = false } = {}) {
     const check = () => runConnectionCheck({ quiet: true, announce: switched });
     if (activeServer()?.alternateUrl) {
       conn = await check();
-      views = await api.getViews();
+      if (conn.jellyfin.state !== 'unauthorized') views = await api.getViews();
     } else [views, conn] = await Promise.all([api.getViews(), check()]);
   } catch (e) {
     if (overtaken()) return false;
@@ -438,7 +436,7 @@ function showStartFailure(e, { title = t('start.failedTitle') } = {}) {
   const srv = activeServer();
   // Ohne Verbindung derselbe Satz wie auf allen Seiten (Apple 121.5; Titel und Symbol setzt pageStatus); ein Fehler ohne Status ist einer der Verbindung
   const offline = !e.status || window.JCConnectionTrouble.isGatewayStatus(e.status);
-  const text = offline && srv ? connectionMessage(`${srv.name || srv.url}: ${e.message ?? ''}`, 'Start') : pageError(e, 'Start');
+  const text = offline && srv ? connectionMessage(`${srv.name || srv.url}: ${e.message ?? ''}`, 'Start', e) : pageError(e, 'Start');
   if (bare?.failed !== text) showBare({ el: startPage({ kind: 'failed', title, text, retry: () => boot() }), failed: text });
 }
 
@@ -448,9 +446,6 @@ function retryStart() {
 }
 
 // ---------- Verbindungspruefung (connection.js) ----------
-
-/** Unter dem Player (oder dem Vorhang seines Starts) laedt keine Seite nach: sein Schliessen tut es (onPlayerClosed). */
-const playerOpen = () => ['playing', 'is-starting'].some((c) => document.documentElement.classList.contains(c));
 
 /** So lange war die App mindestens weg, bis ihre Seiten bei der Rueckkehr nachladen (Apple RootView, appReturned): solange hoert sie auf keine Aenderung. */
 const AWAY_MS = 20 * 1000;
@@ -466,7 +461,8 @@ document.addEventListener('visibilitychange', () => {
   hiddenSince = 0;
   if (!shellStands()) return retryStart();
   runConnectionCheck();
-  if (away >= AWAY_MS && !playerOpen()) contentChanged();
+  if (away >= AWAY_MS) contentChanged();
+  else catchUpContent();
 });
 window.addEventListener('online', retryStart);
 
@@ -514,16 +510,27 @@ document.addEventListener('reload-data', (e) => reloadData({ quiet: e.detail?.qu
 // ---------- globale Ereignisse ----------
 
 // Nur aus dem stehenden Rahmen heraus: mehrere Abfragen melden dasselbe, und die spaeteren sollen die Anmeldung nicht neu aufbauen, waehrend jemand schon tippt
-document.addEventListener('session-expired', () => {
-  if (shellStands()) signInAgain();
+// (beim Aufbau entscheidet boot). Ohne confirmed (Quick Connect, ein Fehler, den niemand fing) sieht die App erst nach; gilt die Anmeldung noch, sagt sie den Grund.
+document.addEventListener('session-expired', async ({ detail }) => {
+  if (!shellStands() || booting()) return;
+  if (detail?.confirmed) return signInAgain();
+  const e = await explainRefusal({ status: 401 });
+  if (e.status !== 401 && shellStands()) toast(pageError(e, 'Anmeldung'), { type: 'error' });
+});
+// "Erneut versuchen" (ui.js) fragt sonst immer dieselbe Adresse: faellt sie aus, ohne dass das Netz wechselt, gibt es keinen anderen Anlass. Solange die
+// Pruefung laeuft (checked), steht noch nicht fest, dass der Server nicht antwortet
+document.addEventListener('retry-requested', ({ detail }) => {
+  if (activeServer()?.alternateUrl && shellStands() && !booting()) detail.checked = runConnectionCheck();
 });
 document.addEventListener('relogin', () => boot());
 document.addEventListener('add-server', () => showLogin({ cancellable: true }));
-// Das aktive Profil hat eine neue Adresse und damit eine neue Kennung: es ist kein anderes (sonst gaelte das naechste Neuladen als Profilwechsel), aber der
-// Stand seiner Verbindung galt der alten
-document.addEventListener('profile-moved', (e) => {
-  if (shownProfile === e.detail.from) shownProfile = e.detail.to;
-  if (shellStands()) runConnectionCheck();
+// Ein Profil hat eine neue Adresse und damit eine neue Kennung: es ist kein anderes (sonst gaelte das naechste Neuladen als Profilwechsel). Ist es das aktive,
+// gelten sein Stand der Mitteilungen und seine Verbindung erst unter der neuen wieder
+document.addEventListener('profile-moved', ({ detail }) => {
+  if (shownProfile === detail.from) shownProfile = detail.to;
+  if (state.activeServerId !== detail.to || !(shellStands() || booting())) return;
+  readNotices();
+  runConnectionCheck();
 });
 // Andere Sprache oder alle Einstellungen zurueckgesetzt: nur der Rahmen und seine Seiten entstehen neu, ohne den Server nach der Verbindung zu fragen
 document.addEventListener('relocalize', () => {
@@ -534,24 +541,22 @@ document.addEventListener('relocalize', () => {
 
 // ---------- Updates ----------
 
-// Ein gefundenes Update zeigt der Punkt am Profil; der Hinweis kommt einmal je Version (notice-capsule.js, "update-state")
 window.jc.onUpdateState((s) => {
   state.update = s;
-  paintUpdateDot();
-  document.dispatchEvent(new CustomEvent('update-state'));
+  document.dispatchEvent(new CustomEvent('update-state')); // die Kapsel oben rechts (update-capsule.js) und Einstellungen > Info
 });
 
 // Waehrend der Wiedergabe liegt das Video ueber der Oberflaeche: Animationen dahinter anhalten (spart GPU).
 window.jc.onPlayerActive((on) => document.documentElement.classList.toggle('playing', on));
 
 // Solange die App offen ist (Apple 116.10, `OpenAppRefresh`): die Mitteilungen gleichen jede Minute ab (Apple 119.9; notices.js), die offenen Seiten
-// laden jede Viertelstunde still nach (jeden 15. Takt), nie unter dem Player und nie mit verdecktem Fenster.
+// laden jede Viertelstunde still nach (jeden 15. Takt).
 // Bis 1.2.69 kam Neues der Mediathek bei offenem Fenster erst nach "Neu laden" oder einem Neustart.
 let openPass = 0;
 setInterval(() => {
   if (!shellStands()) return retryStart();
   openPass += 1;
-  if (window.JCNotifications.reloadsContent(openPass, { playerOpen: playerOpen(), active: document.visibilityState === 'visible' })) contentChanged();
+  if (window.JCNotifications.reloadsContent(openPass)) contentChanged();
 }, window.JCNotifications.INTERVAL_MS);
 
 /**
@@ -563,7 +568,8 @@ window.jc.onPlayerClosed((info) => {
   // Waehrend der Wiedergabe bleibt es bei der Adresse, mit der sie begann (backend.js): wechselte solange das Netz, gilt es jetzt. Bis 1.2.127 fragte die
   // App bis zum naechsten Anlass weiter unter der alten
   if (activeServer()?.alternateUrl && shellStands() && !booting()) runConnectionCheck();
-  if (info?.itemId) itemStateChanged(info.itemId, [info.seriesId]).catch(() => {});
+  if (info?.itemId) itemStateChanged({ Id: info.itemId, SeriesId: info.seriesId }, info.played);
+  catchUpContent();
 });
 
 document.addEventListener('keydown', (e) => {

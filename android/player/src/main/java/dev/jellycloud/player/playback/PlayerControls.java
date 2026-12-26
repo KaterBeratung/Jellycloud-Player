@@ -424,8 +424,8 @@ final class PlayerControls extends FrameLayout {
     }
 
     /**
-     * -10 s bzw. +10 s: Glaskreis mit Pfeil im Kreis und der Zahl darin (der Pfeil ist fuer vorwaerts gespiegelt, die Zahl nicht). Je Sprung dreht der
-     * Pfeil einmal in Pfeilrichtung, die Zahl bleibt stehen (JumpTurn, wie die Apple-App); ohne Animationen des Systems blendet er nur kurz ab.
+     * -10 s bzw. +10 s: Glaskreis mit Pfeil im Kreis und der Zahl darin. Je Sprung dreht der Pfeil einmal in Pfeilrichtung, die Zahl bleibt
+     * stehen (JumpTurn, wie die Apple-App); ohne Animationen des Systems blendet er nur kurz ab.
      */
     private View stepButton(boolean forward) {
         FrameLayout f = new FrameLayout(getContext());
@@ -434,8 +434,7 @@ final class PlayerControls extends FrameLayout {
         f.setFocusable(true);
         f.setContentDescription(forward ? texts.forward : texts.rewind);
         ImageView arrow = new ImageView(getContext());
-        arrow.setImageResource(R.drawable.jc_ic_replay);
-        if (forward) arrow.setScaleX(-1f);
+        arrow.setImageResource(forward ? R.drawable.jc_ic_replay_forward : R.drawable.jc_ic_replay);
         JumpTurn turn = new JumpTurn();
         Runnable undim = () -> arrow.setAlpha(1f);
         f.setOnClickListener(v -> {
@@ -459,7 +458,6 @@ final class PlayerControls extends FrameLayout {
         n.setGravity(Gravity.CENTER);
         n.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         LayoutParams nl = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        nl.topMargin = dp(3);
         f.addView(n, nl);
         return f;
     }
@@ -996,8 +994,7 @@ final class PlayerControls extends FrameLayout {
             setVisibility(GONE);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             arrow = new ImageView(c);
-            arrow.setImageResource(R.drawable.jc_ic_replay);
-            if (forward) arrow.setScaleX(-1f);
+            arrow.setImageResource(forward ? R.drawable.jc_ic_replay_forward : R.drawable.jc_ic_replay);
             addView(arrow, new LayoutParams(Math.round(30 * d), Math.round(30 * d)));
             label = new TextView(c);
             label.setTextColor(Color.WHITE);

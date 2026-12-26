@@ -1,7 +1,9 @@
 package dev.jellycloud.player.playback;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -28,6 +30,34 @@ public class FileTracksTest {
         assertEquals(FileTracks.UNKNOWN, MAP.streamIndex(true, 2, 2));
         assertEquals(FileTracks.UNKNOWN, MAP.streamIndex(true, -1, 2));
         assertEquals(FileTracks.UNKNOWN, new FileTracks(new int[0], new int[0]).streamIndex(true, 0, 0));
+    }
+
+    /** Untertitel 4 und 6 blendet der Server aus: 4 fehlt in seiner Zaehlung, von 6 am Ende weiss er nichts. Media3 sieht alle vier. */
+    @Test
+    public void ausgeblendeteUntertitelHaltenIhreStelle() {
+        FileTracks map = new FileTracks(new int[] { 1 }, new int[] { 3, FileTracks.UNKNOWN, 5 });
+        assertEquals(3, map.streamIndex(false, 0, 4));
+        assertEquals(FileTracks.UNKNOWN, map.streamIndex(false, 1, 4));
+        assertEquals(5, map.streamIndex(false, 2, 4));
+        assertEquals(FileTracks.UNKNOWN, map.streamIndex(false, 3, 4));
+        assertEquals("ohne einen am Ende", 5, map.streamIndex(false, 2, 3));
+        // Die Luecke war kein Untertitel (Daten, ein Anhang): Media3 sieht genau die, die der Server nennt
+        assertEquals(3, map.streamIndex(false, 0, 2));
+        assertEquals(5, map.streamIndex(false, 1, 2));
+        assertEquals("zu wenige", FileTracks.UNKNOWN, map.streamIndex(false, 0, 1));
+    }
+
+    /** Nur dann ist klar, welche Spuren des Servers in der Datei fehlen (Zeilen im Menue, die er selbst liefern muss). */
+    @Test
+    public void passtDieZaehlung() {
+        assertTrue(MAP.fits(true, 2));
+        assertTrue("Media3 liest keine der Tonspuren", MAP.fits(true, 0));
+        assertFalse(MAP.fits(true, 1));
+        assertFalse(MAP.fits(false, 3));
+        FileTracks hidden = new FileTracks(new int[] { 1 }, new int[] { 3, FileTracks.UNKNOWN, 5 });
+        assertTrue(hidden.fits(false, 4));
+        assertFalse(hidden.fits(false, 1));
+        assertTrue("alle Untertitel der Datei ausgeblendet", new FileTracks(new int[] { 1 }, new int[0]).fits(false, 3));
     }
 
     @Test

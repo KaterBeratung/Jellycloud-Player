@@ -1,20 +1,27 @@
 // Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App 113.8/113.9/113.11), mit dem Mock-Server auf Port 8958:
 //  - Die interne Adresse geaendert (derselbe Server): das Profil bleibt fuer die Oberflaeche dasselbe, seine Verbindung wird dort neu geprueft
+//  - Die Adresse leitet inzwischen um (Testserver: wie von einem Proxy, der https verlangt): das Ziel tritt still an ihre Stelle, und was danach geaendert
+//    wird, kommt an; eine neue Anmeldung unter der alten Adresse legt kein zweites Profil an
 //  - Profil bearbeiten: Felder als Zeilen der Karte (Name, Interne Adresse, Externe Adresse "Optional"); Fehler der zweiten Adresse (dieselbe Adresse, ein anderer
 //    Server, keine Antwort) markieren das Feld
 //  - Gespeichert: "Verbunden über" beim aktiven Profil; faellt die interne Adresse aus (Wechsel des Netzes), wechselt die App zur externen (127.0.0.1 faellt
 //    am Mock aus, localhost bleibt), die Seiten laden darueber; ist die interne wieder da, geht es still zurueck
+//  - Faellt sie mitten in der App aus, sieht "Erneut versuchen" nach; antwortet dort ein anderer Server, bleibt man angemeldet und die App nimmt die externe;
+//    antwortet auch dort ein anderer, sagt es die Seite, ebenso beim Start der App
 //  - Wechselt das Netz waehrend der Wiedergabe, bleibt die Adresse, bis der Player zu ist
 //  - Entfernt, waehrend sie benutzt wird: zurueck auf die interne
 //  - Seerr: interne und externe Adresse schon beim Verbinden; verbunden "Verbindung" mit "Verbunden über" und "Zweite Adresse"; ein Ausfall wechselt auch Seerr;
 //    laeuft dabei die Anmeldung ab, erneuert sie sich dort, wo Seerr gerade antwortet
 //  - "In Seerr oeffnen" (seit 1.2.113) nimmt die Adresse, die gerade antwortet, auch wenn sie bei offener Seite wechselt (kein echter Browser)
-//  - Faellt die interne Adresse aus und gelten die Anmeldungen nicht mehr, sagt es die externe: "Anmeldung abgelaufen" bei Seerr, die Anmeldung am Server
+//  - Faellt die interne Adresse aus und gelten die Anmeldungen nicht mehr, sagt es die externe: "Anmeldung abgelaufen" bei Seerr, die Anmeldung am Server;
+//    sie heisst dann "Erneut anmelden", und der Grund steht in der Maske, bis man es versucht; ein Hinweis von vorher geht mit der Seite
+//  - Leiten beide Dienste auf einmal um, waehrend die App laeuft: auch Seerr bleibt verbunden (Chromium nimmt dessen Sitzung nicht mit ans Ziel), und die offenen
+//    Anfragen behalten ihre Titel
 //   $env:JC_DEV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/second-address.js
 const path = require('node:path');
 const http = require('node:http');
 const { shell } = require('electron');
-const { server, items } = require('../mock-server');
+const { server, state, items } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -74,6 +81,8 @@ module.exports = async (ctx) => {
   const SAVE = '.settings-panel .save-row .btn';
   const ERROR = `(document.querySelector('.settings-panel .save-row .form-error')?.textContent ?? '')`;
   const viaText = `(() => { const r = [...document.querySelectorAll('.settings-panel .info-row')].find((x) => x.querySelector('.setting-label')?.textContent === 'Verbunden über'); return r && !r.hidden ? r.querySelector('.info-value').textContent : ''; })()`;
+  const mask = () =>
+    ctx.run(`({ title: document.querySelector('.login .connect-sub')?.textContent, why: document.querySelector('.login .form-error')?.textContent, notice: document.querySelector('.notice-cap.in')?.textContent ?? '', focus: document.activeElement?.type })`);
   const server0 = () => ctx.config.data.servers.find((s) => s.id === ctx.config.data.activeServerId);
   const openEditor = async () => {
     await ctx.run(`location.hash = '#/settings/account'`);
@@ -120,6 +129,60 @@ module.exports = async (ctx) => {
 
   // Wechsel der Adresse, wie ihn die Oberflaeche erfaehrt (connection.js: "address-changed")
   await ctx.run(`window.__addr = []; document.addEventListener('address-changed', (e) => window.__addr.push(e.detail))`);
+
+  // ---------- Die gemerkte Adresse leitet inzwischen um ----------
+  const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    while (!fn() && Date.now() < end) await ctx.wait(80);
+    return fn();
+  };
+  // Mit 301, wie sie ein Proxy schickt: aufgehoben (backToFirst) gilt sie nicht weiter, obwohl Chromium sie sich merken wuerde
+  const redirect = (from, to) => post(`/__debug/redirect?host=${from.slice(7)}&to=${encodeURIComponent(to)}`);
+  const MEMORY = JSON.stringify({ remember: true, libraries: {} });
+  const memoryOf = (id) => ctx.run(`localStorage.getItem(${JSON.stringify(`jc:libfilters:${id}`)})`);
+  await ctx.run(`localStorage.setItem(${JSON.stringify(`jc:libfilters:${firstId}`)}, ${JSON.stringify(MEMORY)}); location.hash = ${JSON.stringify(titlePage)}`);
+  await waitFor(`!!document.querySelector('.detail .played-btn')`, 8000);
+  await redirect(BASE, ALT);
+  // Wie ein neuer Start der App: gefragt wird je Verbindung einmal
+  await ctx.run(`window.__addr.length = 0; window.jc.switchServer(${JSON.stringify(firstId)}).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  const replaced = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'redirect')`, 15000);
+  const movedId = server0().id;
+  await waitFor(`!!document.querySelector('.detail .played-btn')`, 8000);
+  check('Die Adresse leitet um: das Ziel tritt still an ihre Stelle, die Seite bleibt, "Filter merken" zieht mit', replaced && server0().url === ALT && !server0().alternateUrl && ctx.config.data.servers.length === 1 && movedId !== firstId && (await memoryOf(movedId)) === MEMORY && (await memoryOf(firstId)) === null && (await ctx.run('location.hash')) === titlePage && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)), JSON.stringify({ url: server0().url, addr: await ctx.run('window.__addr') }));
+  const movie = titlePage.slice('#/item/'.length);
+  const wasPlayed = state.played.has(movie);
+  await click('.detail .played-btn');
+  check('...und was man danach aendert, kommt am Server an (unter der alten Adresse wurde aus POST ein GET)', await until(() => state.played.has(movie) !== wasPlayed, 5000));
+  await ctx.run(`location.hash = '#/settings/account'`);
+  check('...unter Konto steht der Stand seiner Verbindung und die neue Adresse', (await waitFor(`${CONNECTION} === 'Verbunden'`, 5000)) && (await ctx.run(`document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`)), await ctx.run(CONNECTION));
+  await ctx.run(`window.jc.login({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.wait(1500);
+  check('...erneut unter der alten Adresse angemeldet: dasselbe Profil', server0().id === movedId && ctx.config.data.servers.length === 1 && !server0().alternateUrl, JSON.stringify(ctx.config.data.servers.map((s) => [s.url, s.alternateUrl ?? ''])));
+  const backToFirst = async () => {
+    await post('/__debug/redirect?clear=1');
+    await openEditor();
+    await save(URL_FIELD, BASE);
+    check('(wieder die erste Adresse)', server0().id === firstId && (await memoryOf(firstId)) === MEMORY, await ctx.run(ERROR));
+  };
+  await backToFirst();
+  // Die Anmeldung ist abgelaufen, und die vorbelegte Adresse leitet um
+  await redirect(BASE, ALT);
+  await post('/__debug/expire');
+  await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
+  const prefilled = (await waitFor(`!!document.querySelector('.login-fields input[type=password]')`)) && (await ctx.run(`document.querySelector('.login-fields input[inputmode=url]').value`));
+  await ctx.wait(900); // Einsteigen der Marke und der Felder
+  const again = await mask();
+  await ctx.capture(path.join(out, 'SA-00-erneut-anmelden.png'));
+  check('Die Anmeldung ist abgelaufen: die Seite heisst "Erneut anmelden", der Grund steht in der Maske statt als Hinweis, der Fokus im Passwort', again.title === 'Erneut anmelden' && again.why === 'Die Sitzung ist abgelaufen. Bitte neu anmelden.' && !/abgelaufen/.test(again.notice) && again.focus === 'password', JSON.stringify(again));
+  await type('.login-fields input[type=password]', 'demo');
+  const waits = (await mask()).why;
+  await click('.login-form .btn.primary');
+  check('...er bleibt beim Tippen und geht mit dem naechsten Versuch', waits === again.why && waits !== '' && (await mask()).why !== waits, JSON.stringify([waits, await mask()]));
+  await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 12000);
+  check('...ebenso nach der neuen Anmeldung unter der vorbelegten alten Adresse: dasselbe Profil, und "Filter merken" zieht mit', prefilled === BASE && server0().id === movedId && server0().url === ALT && ctx.config.data.servers.length === 1 && (await memoryOf(movedId)) === MEMORY && (await memoryOf(firstId)) === null, JSON.stringify({ prefilled, servers: ctx.config.data.servers.map((s) => [s.url, s.alternateUrl ?? '']) }));
+  await backToFirst();
+  if (state.played.has(movie) !== wasPlayed) state.played[wasPlayed ? 'add' : 'delete'](movie);
+  await ctx.run('window.__addr.length = 0');
 
   // ---------- Profil bearbeiten: Felder als Zeilen ----------
   check('Profil bearbeiten oeffnet sich', await openEditor());
@@ -173,13 +236,51 @@ module.exports = async (ctx) => {
   netChanged();
   check('Interne Adresse wieder erreichbar: still zurueck (kein Neuaufbau, nur "return")', await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000) && (await ctx.run(`!window.__addr.some((d) => d.kind === 'failover')`)) && server0().lastUrl === BASE, JSON.stringify({ addr: await ctx.run('window.__addr'), last: server0().lastUrl }));
 
+  // ---------- Ausfall mitten in der App, ohne dass das Netz wechselt ----------
+  const films = [...items.values()].filter((i) => i.Type === 'Movie');
+  const openFilm = (i) => ctx.run(`window.__addr.length = 0; location.hash = '#/item/${films[i].Id}'`);
+  const FILM = `!!document.querySelector('.detail .played-btn') && !document.querySelector('.detail .page-status')`;
+  const backHome = async () => {
+    await ctx.run('window.__addr.length = 0');
+    netChanged();
+    return waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'return')`, 10000);
+  };
+  // Jeder kurze Hinweis, der erscheint, der Reihe nach
+  await ctx.run(`(() => { window.__told = []; new MutationObserver(() => { const text = document.querySelector('.notice-cap.in .notice-cap-text')?.textContent; if (text && window.__told.at(-1) !== text) window.__told.push(text); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); })()`);
+  await waitFor(`!document.querySelector('.notice-cap.in')`, 8000);
+  await primaryDown(true);
+  await openFilm(1);
+  const broken = await waitFor(`!!document.querySelector('.detail .page-status[data-kind=failed] .ps-action .btn')`, 8000);
+  await ctx.run(`window.__told.length = 0`);
+  await click('.detail .page-status .ps-action .btn');
+  check('Die Adresse antwortet mitten in der App nicht mehr: "Erneut versuchen" sieht nach, und die Seite laedt ueber die andere', broken && (await waitFor(FILM, 15000)) && server0().lastUrl === ALT, JSON.stringify({ broken, last: server0().lastUrl }));
+  await waitFor(`window.__told.some((x) => /^Verbunden/.test(x))`, 8000);
+  const told1 = await ctx.run('window.__told');
+  check('...ohne "Server antwortet nicht": der einzige Hinweis nennt die Adresse, ueber die es weitergeht', told1.length === 1 && told1[0].replace(/\u200b/g, '').includes(`localhost:${PORT}`), JSON.stringify(told1));
+  await primaryDown(false);
+  check('(wieder die interne)', await backHome());
+
+  // ---------- Unter der internen Adresse antwortet ein anderer Jellyfin (ein fremdes Netz) ----------
+  await post(`/__debug/server?host=127.0.0.1:${PORT}&id=fremder-server`);
+  await openFilm(2);
+  const stayed = await waitFor(FILM, 15000);
+  check('Dort antwortet ein anderer Server und lehnt die Anmeldung ab (401): keine Anmeldeseite, die App nimmt die andere Adresse', stayed && server0().lastUrl === ALT && !(await ctx.run(`!!document.querySelector('.login')`)), JSON.stringify({ stayed, last: server0().lastUrl }));
+  await post('/__debug/server?clear=1');
+  check('(wieder die interne)', await backHome());
+  for (const host of [BASE, ALT]) await post(`/__debug/server?host=${host.slice(7)}&id=fremder-server`);
+  await openFilm(3);
+  const OTHER_SERVER = `.page-status[data-trouble=otherServer]`;
+  check('Ebenso unter der anderen: angemeldet geblieben, und die Seite sagt, dass hier ein anderer Server antwortet', (await waitFor(`!!document.querySelector('.detail ${OTHER_SERVER}')`, 15000)) && !(await ctx.run(`!!document.querySelector('.login')`)), await ctx.run(`document.querySelector('.detail .page-status')?.innerText ?? location.hash`));
+  await ctx.wait(500);
+  await ctx.capture(path.join(out, 'SA-05-anderer-server.png'));
+  await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
+  check('...ebenso beim Start der App, mit dem Weg zu einem anderen Profil', (await waitFor(`!!document.querySelector('.start-status ${OTHER_SERVER} .link-btn')`, 15000)) && ctx.config.data.servers.length === 1 && !!ctx.config.getServer()?.token);
+  await post('/__debug/server?clear=1');
+  await click('.start-status .page-status .btn');
+  check('...wieder im eigenen Netz laedt "Erneut versuchen" die Seite', await waitFor(FILM, 15000), await ctx.run('location.hash'));
+
   // ---------- Das Netz wechselt waehrend der Wiedergabe ----------
   const player = ctx.player;
-  const until = async (fn, ms = 10000) => {
-    const end = Date.now() + ms;
-    while (!fn() && Date.now() < end) await ctx.wait(80);
-    return fn();
-  };
   await ctx.run('window.__addr.length = 0');
   await ctx.run(`window.jc.play({ itemId: ${JSON.stringify([...items.values()].find((i) => i.Type === 'Movie').Id)}, resume: false })`);
   const plays = await until(() => player.state.phase === 'playing');
@@ -253,8 +354,11 @@ module.exports = async (ctx) => {
   await ctx.run('window.__addr.length = 0');
   await primaryDown(true);
   netChanged();
+  netChanged(); // ein zweiter Anlass gleich darauf (Rueckkehr in die App) teilt sich die Pruefung
   const both = await waitFor(`window.__addr.some((d) => d.service === 'jellyfin' && d.kind === 'failover') && window.__addr.some((d) => d.service === 'seerr' && d.kind === 'failover')`, 15000);
-  check('Ausfall der internen Adresse: Jellyfin und Seerr wechseln zur externen', both && ctx.config.getSeerr()?.lastUrl === ALT, JSON.stringify(await ctx.run('window.__addr')));
+  await ctx.wait(500);
+  const told = await ctx.run('window.__addr');
+  check('Ausfall der internen Adresse: Jellyfin und Seerr wechseln zur externen, und jeder Wechsel wird einmal gemeldet (die Seite laedt einmal)', both && told.length === 2 && ctx.config.getSeerr()?.lastUrl === ALT, JSON.stringify(told));
   await ctx.run(`location.hash = '#/settings/seerr'`);
   check('Seerr bleibt verbunden, "Verbunden über" nennt die externe Adresse', await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]') && document.querySelector('.settings-panel').innerText.includes(${JSON.stringify(ALT)})`, 8000));
   await ctx.wait(500);
@@ -298,16 +402,21 @@ module.exports = async (ctx) => {
   // ---------- Unterwegs, und die Anmeldungen gelten nicht mehr ----------
   await ctx.run(`location.hash = '#/settings/seerr'`);
   await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=connected]')`, 8000);
+  await ctx.wait(600); // die Pruefung beim Oeffnen der Seite ist durch: sie faende die Sitzung sonst noch unter der internen abgelaufen
   await post('/__debug/mode?set=expired');
   await primaryDown(true);
   await clickText('.settings-panel .link-row', '/Erneut prüfen/');
   check('Interne Adresse aus und die Sitzung bei Seerr abgelaufen: "abgelaufen" statt "nicht erreichbar", ueber die externe', (await waitFor(`!!document.querySelector('.settings-panel .status-row[data-state=unauthorized]')`, 15000)) && ctx.config.getSeerr()?.lastUrl === ALT, await ctx.run(`document.querySelector('.settings-panel .status-row')?.dataset.state`));
   await post('/__debug/expire');
+  // Ein Hinweis, der eben erst kam: er verdeckte auf der Anmeldeseite die gemerkten Profile
+  await ctx.run(`import('./js/ui.js').then((m) => document.addEventListener('session-expired', () => m.toast('Eben gespeichert'), { once: true, capture: true }))`);
   netChanged();
   const asked = await waitFor(`!!document.querySelector('.login .login-form')`, 15000);
-  const mask = await ctx.run(`[...document.querySelectorAll('.login-fields input')].map((f) => f.value)`);
-  check('Ebenso am Server: die Anmeldung erscheint, mit der Adresse, die antwortet', asked && JSON.stringify(mask) === JSON.stringify([ALT, 'demo', '']), JSON.stringify(mask));
+  const filled = await ctx.run(`[...document.querySelectorAll('.login-fields input')].map((f) => f.value)`);
+  check('Ebenso am Server: die Anmeldung erscheint, mit der Adresse, die antwortet', asked && JSON.stringify(filled) === JSON.stringify([ALT, 'demo', '']), JSON.stringify(filled));
   await ctx.wait(900); // Einsteigen der Marke und der Felder
+  const last9 = await mask();
+  check('...als "Erneut anmelden" mit dem Grund, ohne den Hinweis von vorher', last9.title === 'Erneut anmelden' && /abgelaufen/.test(last9.why) && last9.focus === 'password' && last9.notice === '', JSON.stringify(last9));
   await ctx.capture(path.join(out, 'SA-09-unterwegs-abgelaufen.png'));
   const [profile, ...rest] = ctx.config.data.servers.map((s) => s.id);
   await type('.login-fields input[type=password]', 'demo');
@@ -315,6 +424,35 @@ module.exports = async (ctx) => {
   const inside = await waitFor(`!!document.querySelector('.topbar') && !document.querySelector('.login')`, 15000);
   const now = ctx.config.getServer();
   check('...dort angemeldet: dasselbe Profil mit beiden Adressen', inside && now.id === profile && ctx.config.data.servers.length === rest.length + 1 && now.url === BASE && now.alternateUrl === ALT, JSON.stringify({ id: now.id === profile, url: now.url, alternateUrl: now.alternateUrl }));
+
+  // ---------- Die internen Adressen leiten um, waehrend die App laeuft ----------
+  await primaryDown(false);
+  await post('/__debug/requests?count=3&open=3&by=1');
+  await ctx.run(`window.jc.seerrConnect({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  const atHome = await until(() => ctx.config.getSeerr()?.lastUrl === BASE && server0().lastUrl === BASE, 15000);
+  await ctx.run(`location.hash = '#/requests'`);
+  const TITLES = `[...document.querySelectorAll('.requests .rq-item .l1')].map((l) => l.textContent)`;
+  const loadedTitles = await waitFor(`${TITLES}.length > 0 && ${TITLES}.every(Boolean)`, 10000);
+  const titles = JSON.stringify(await ctx.run(TITLES));
+  await ctx.run('window.__addr.length = 0');
+  await redirect(BASE, ALT);
+  netChanged();
+  await waitFor(`['jellyfin', 'seerr'].every((x) => window.__addr.some((d) => d.service === x && d.kind === 'redirect'))`, 15000);
+  await ctx.wait(500);
+  const after = await ctx.run(`import('./js/connection.js').then((c) => import('./js/state.js').then(({ state }) => ({ stand: c.seerrState(), seerr: state.seerr?.url, used: state.seerrConnectedUrl, prefilled: state.seerrAddress, server: state.connectedUrl })))`);
+  const wantedNow = { stand: 'connected', seerr: ALT, used: ALT, prefilled: ALT, server: ALT };
+  check('Beide leiten um: Server und Seerr bleiben verbunden, die Ziele stehen an der Stelle der alten Adressen', atHome && JSON.stringify(after) === JSON.stringify(wantedNow) && ctx.config.getSeerr()?.url === ALT && server0().url === ALT, JSON.stringify({ atHome, ...after }));
+  const still = JSON.stringify(await ctx.run(TITLES));
+  await ctx.run(`document.querySelector('.requests .rq-item .rq-more:not([hidden])')?.click()`);
+  await waitFor(`!!document.querySelector('.menu.open')`, 2000);
+  await ctx.wait(300);
+  await clickText('.menu.open .menu-item', '/Anfrage entfernen/');
+  const question = await waitFor(`!!document.querySelector('.mdl-scrim .mdl-actions')`, 3000);
+  await ctx.run(`[...document.querySelectorAll('.mdl-scrim .mdl-actions button')].find((b) => /Abbrechen/.test(b.textContent))?.click()`);
+  await waitFor(`!document.querySelector('.requests .rq-item.busy')`, 3000);
+  const afterwards = JSON.stringify(await ctx.run(TITLES));
+  check('...die offenen Anfragen stehen noch da, und auch ein Plakat, das sich danach neu zeichnet, kennt seinen Titel', loadedTitles && question && still === titles && afterwards === titles, JSON.stringify({ titles, still, afterwards }));
+  await post('/__debug/redirect?clear=1');
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

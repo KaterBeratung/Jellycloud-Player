@@ -187,7 +187,7 @@ module.exports = async (ctx) => {
   await search('mock');
   SEERR.expired = true;
   await ctx.run(`${reqBtn('Mock Quota Exceeded')}.click()`);
-  check('Abgelaufene Seerr-Sitzung: Hinweis mit Weg in die Einstellungen', await waitFor(`/Seerr-Anmeldung abgelaufen/.test([...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' '))`, 4000), await toasts());
+  check('Abgelaufene Seerr-Sitzung: Hinweis mit "Erneut anmelden"', await waitFor(`/Seerr-Anmeldung abgelaufen.*Erneut anmelden/s.test([...document.querySelectorAll('.notice-cap.in')].map((t) => t.innerText).join(' '))`, 4000), await toasts());
   await ctx.wait(600);
   check('Die Jellyfin-Anmeldung bleibt bestehen (kein Wechsel zum Login)', await ctx.run(`!document.querySelector('.login') && location.hash.startsWith('#/search')`), await ctx.run('location.hash'));
   await search('mock m'); // noch nicht gesucht: "mock" kaeme mit seinen Treffern von vorhin zurueck

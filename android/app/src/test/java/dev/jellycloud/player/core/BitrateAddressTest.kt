@@ -167,8 +167,6 @@ class BitrateAddressTest {
         assertEquals(Bitrate.Plan(15 * MBIT, 0.0, 15 * MBIT), Bitrate.planBitrate(0.0, network = remote))
         assertEquals(Bitrate.Plan(8 * MBIT, 8.0, 15 * MBIT), Bitrate.planBitrate(8.0, network = remote))
         assertNull(Bitrate.planBitrate(0.0, network = home).serverLimit)
-        assertEquals(400 * MBIT, Bitrate.planBitrate(8.0, allowTranscode = false, network = Bitrate.Network(home = false)).ceiling)
-        assertEquals(15 * MBIT, Bitrate.planBitrate(8.0, allowTranscode = false, network = remote).ceiling)
         assertEquals(400 * MBIT, Bitrate.planBitrate(0.0, network = null).ceiling)
     }
 

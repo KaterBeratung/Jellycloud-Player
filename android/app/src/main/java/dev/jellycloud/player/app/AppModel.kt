@@ -16,12 +16,14 @@ import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.HomeNetwork
 import dev.jellycloud.player.core.PlaybackLog
 import java.io.File
+import java.io.IOException
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.LiveRefresh
 import dev.jellycloud.player.core.ServerChange
 import dev.jellycloud.player.playback.RemoteChannel
 import android.os.SystemClock
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import dev.jellycloud.player.core.NotificationCenter
 import dev.jellycloud.player.core.NotificationFiles
@@ -39,10 +41,14 @@ import dev.jellycloud.player.core.Rankings
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,10 +61,12 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.TimeoutCancellationException
 import dev.jellycloud.player.core.ServerAddresses
 import kotlinx.coroutines.Dispatchers
@@ -116,11 +124,21 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private val _expirations = MutableStateFlow(0)
     val expirations: StateFlow<Int> = _expirations.asStateFlow()
     /** Ein Eintrag hat seinen Stand geaendert (gesehen, Favorit, nach dem Player): Seiten aktualisieren ihn ohne Neuaufbau (`itemStateChanged`). */
-    private val _itemChanged = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    private val _itemChanged = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val itemChanged: SharedFlow<String> = _itemChanged.asSharedFlow()
     /** Alles neu laden (Ziehen zum Aktualisieren der Startseite, Rueckkehr nach langer Pause). */
     private val _refresh = MutableStateFlow(0)
     val refresh: StateFlow<Int> = _refresh.asStateFlow()
+
+    /**
+     * Was abgespielt werden soll (`play`). Den Player oeffnet das Fenster, das gerade da ist (`MainActivity`): bis der Server geantwortet hat (Folge einer
+     * Serie, "Auf diesem Geraet fortsetzen", Kurzbefehl), kann sich das Geraet gedreht haben, und das Fenster des Tipps gibt es nicht mehr.
+     */
+    private val _plays = Channel<PlayRequest>(Channel.CONFLATED)
+    val plays: Flow<PlayRequest> = _plays.receiveAsFlow()
+
+    /** Startet die Wiedergabe; nichts, wenn schon eine laeuft oder die App nicht mehr zu sehen ist: aus dem Hintergrund geht kein Player auf. */
+    fun play(request: PlayRequest) { if (AppVisibility.visible.value && !PlaybackHost.isActive) _plays.trySend(request) }
 
     /** Der Player wurde eben geschlossen (Apple `playbackStoppedTick`): Karten zeigen die neue Stelle sofort, vor der Antwort des Servers. */
     data class PlaybackStop(val item: BaseItem, val seconds: Double)
@@ -128,15 +146,19 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val playbackStoppedTick: StateFlow<Int> = _playbackStoppedTick.asStateFlow()
     var lastStop: PlaybackStop? = null
         private set
-    /** Die Meldungen des Players sind beim Server (Apple `playbackEndedTick`): Seiten lesen den Stand still nach, ohne Neuaufbau. */
-    data class PlaybackDone(val itemIds: Set<String>, val seriesIds: Set<String>)
+    /**
+     * Die Meldungen des Players sind beim Server (Apple `playbackEndedTick`): Seiten lesen den Stand still nach, ohne Neuaufbau. `at`: wann die Wiedergabe
+     * endete (`SystemClock.elapsedRealtime`), etwas vor den Meldungen.
+     */
+    data class PlaybackDone(val itemIds: Set<String>, val seriesIds: Set<String>, val at: Long = android.os.SystemClock.elapsedRealtime())
     private val _playbackEndedTick = MutableStateFlow(0)
     val playbackEndedTick: StateFlow<Int> = _playbackEndedTick.asStateFlow()
-    var lastPlayback: PlaybackDone? = null
+    /** Was seit dem Start der App lief, das Juengste zuletzt: eine Seite, die gerade nicht zu sehen ist, liest spaeter alles nach, nicht nur das Letzte. */
+    var playbacks: List<PlaybackDone> = emptyList()
         private set
 
     fun playbackStopped(stop: PlaybackStop) { lastStop = stop; _playbackStoppedTick.value++ }
-    fun playbackConfirmed(done: PlaybackDone) { lastPlayback = done; _playbackEndedTick.value++ }
+    fun playbackConfirmed(done: PlaybackDone) { playbacks += done; _playbackEndedTick.value++ }
 
     /** Die laufende Anmeldung (Adresse pruefen, anmelden, auf die Bestaetigung eines Codes warten); hoechstens eine, sie endet mit ihrer Seite. */
     private var signInJob: Job? = null
@@ -192,6 +214,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         if (url == null) local.edit().remove(key).apply() else local.edit().putString(key, url).apply()
     }
     private fun lastAddressKey(id: String) = "lastAddress.$id"
+    private fun lastSeerrAddressKey(id: String) = "lastSeerrAddress.$id"
     /** Die gemerkte Adresse eines Profils, aus denselben Einstellungen, mit denen seine naechste Verbindung beginnt (fuer Tests). */
     internal fun rememberedAddress(id: String): String? = lastAddress(lastAddressKey(id))
 
@@ -199,8 +222,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
     }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url); viewModelScope.launch { rankings.forget() } },
-        lastAddress = { lastAddress("lastSeerrAddress.$it") }, rememberAddress = { id, url -> rememberAddress("lastSeerrAddress.$id", url) },
-        log = connectionLog::note)
+        lastAddress = { lastAddress(lastSeerrAddressKey(it)) }, rememberAddress = { id, url -> rememberAddress(lastSeerrAddressKey(id), url) },
+        onMoved = notifications::moveSeerr, onAccountChanged = notifications::forget, log = connectionLog::note)
 
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub { _client.value }
@@ -236,8 +259,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     /**
      * "Weiterschauen" am App-Symbol: holt den Titel mit seinem aktuellen Stand beim Server (die gemerkte Stelle kann sich auf einem anderen Geraet
-     * geaendert haben); null, wenn es nichts abzuspielen gibt. Lehnt der Server die Anmeldung ab, gilt die Sitzung als abgelaufen (wie ueberall); sonst
-     * sagt ein Hinweis, dass es nicht ging, und kurz den Grund (`ConnectionTrouble.notDone`).
+     * geaendert haben); null, wenn es nichts abzuspielen gibt. Ist die Sitzung abgelaufen, steht gleich die Anmeldung da; sonst sagt ein Hinweis, dass es
+     * nicht ging, und kurz den Grund (`ConnectionTrouble.notDone`).
      */
     suspend fun quickResumeItem(itemId: String): BaseItem? {
         val c = _client.value ?: return null
@@ -246,9 +269,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is JellyfinError && e.isUnauthorized) sessionExpired(c)
-            else Toast.makeText(getApplication(), ConnectionTrouble.notDone(getApplication<Application>().getString(R.string.quick_resume_failed), e),
-                Toast.LENGTH_LONG).show()
+            (if (e is JellyfinError) refused(c, e) else e)?.let {
+                Toast.makeText(getApplication(), ConnectionTrouble.notDone(getApplication<Application>().getString(R.string.quick_resume_failed), it),
+                    Toast.LENGTH_LONG).show()
+            }
             null
         }
     }
@@ -282,8 +306,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 local.edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply()
             }
         }
-        // Eine Abfrage oder Uebernahme gehoert zum Profil und Server, fuer die sie lief
-        viewModelScope.launch { _client.map { it?.baseUrl to it?.userId }.distinctUntilChanged().collect { handoff.reset() } }
+        // Eine Abfrage oder Uebernahme gehoert zur Anmeldung, fuer die sie lief, nicht zur Adresse: die wechselt auch waehrenddessen (zurueck zur ersten)
+        viewModelScope.launch { _client.map { it?.token }.distinctUntilChanged().collect { handoff.reset() } }
         // Administrator? Gilt nur fuer das Profil, fuer das es gelesen wurde; ohne Antwort bleibt die Rubrik verborgen, bis das naechste Laden der Seiten
         // noch einmal fragt (sonst fehlte sie nach einem Start ohne Netz bis zum Neustart)
         viewModelScope.launch {
@@ -297,7 +321,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                         _serverAdmin.value = me.policy?.isAdministrator == true
                         known = true
                         rememberServer(c, me.serverId)
-                    } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        // Die Adresse leitet um: in einem eigenen Lauf, denn der Umzug wechselt die Verbindung, und dieser hier endet mit ihr
+                        if (e is JellyfinError && e.isRedirect) checkAddress()
+                    }
                 }
             }
         }
@@ -308,11 +335,15 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 .distinctUntilChanged { a, b -> a === b }
                 .collectLatest { c -> if (c != null) followServerChanges(c) }
         }
-        // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen); ebenso "Weiterschauen" am App-Symbol
+        // Seerr gehoert zum Profil: bei jedem Wechsel die Sitzung des neuen (nichts vom vorigen); ebenso "Weiterschauen" am App-Symbol. Ein Umzug unter
+        // eine neue Adresse ist kein Wechsel: dasselbe Profil, nur seine Kennung ist neu
         viewModelScope.launch {
             account.distinctUntilChangedBy { it?.id }.collect {
-                resumeShortcut.value = null
-                seerr.activate(it)
+                if (it != null && seerr.follow(it)) resumeShortcut.value = resumeShortcut.value?.copy(profile = it.id)
+                else {
+                    resumeShortcut.value = null
+                    seerr.activate(it)
+                }
             }
         }
         // Kurzbefehle am App-Symbol: bei jeder Aenderung (Weiterschauen geladen, Profil gewechselt, abgemeldet, Seerr verbunden oder getrennt) und noch
@@ -339,23 +370,33 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         // Rueckkehr in die App: Seerr still pruefen (bestaetigt: Abgleich der Mitteilungen). Solange die App zu sehen ist, jede Minute
         // von selbst (Apple 119.9; bis 1.2.96 alle fuenf, bis 1.2.69 alle 15) und jede Viertelstunde still die offenen Seiten (Apple 116.10,
-        // `Notifications.reloadsContent`: nie unter dem Player); im Hintergrund nie (Entscheidung A13)
-        // Nach laengerer Abwesenheit laden die offenen Seiten neu (wie Windows, AWAY_MS): sonst stuende bis zu einer Viertelstunde der alte Stand da
+        // `Notifications.contentDue`, unter dem Player erst danach); im Hintergrund nie (Entscheidung A13)
+        // Nach laengerer Abwesenheit laden die offenen Seiten neu (wie Windows, AWAY_MS): sonst stuende bis zu einer Viertelstunde der alte Stand da. War beim
+        // Gehen ein Nachladen geplant, holt die Rueckkehr es nach, gleich wie lange sie dauerte
         viewModelScope.launch {
             AppVisibility.returns.drop(1).collect {
                 updater.showConfirm()
                 checkAddress()
-                if (phase.value == Phase.SIGNED_IN && AppVisibility.awayMs >= AWAY_MS && !PlaybackHost.isActive) refreshAll()
+                if (AppVisibility.awayMs >= AWAY_MS) reloadSoon() else catchUpReload()
                 seerr.check(quiet = true)
             }
         }
-        // Zweite Adresse: bei jedem Wechsel des Netzes pruefen, unter welcher Adresse Jellyfin und Seerr jetzt antworten (Apple networkChanged); im
-        // Hintergrund nicht, die Rueckkehr prueft ohnehin
+        // Was unter dem Player faellig wurde, sobald er zu ist und seine Meldungen beim Server sind: vorher laese die Startseite noch einmal die alte Stelle.
+        // Kommt keine Bestaetigung (nichts gespielt), nach kurzer Zeit
+        viewModelScope.launch {
+            PlaybackHost.open.collectLatest { open ->
+                if (open || missedReload == null) return@collectLatest
+                withTimeoutOrNull(CONFIRM_WAIT_MS) { _playbackEndedTick.drop(1).first() }
+                catchUpReload()
+            }
+        }
+        // Bei jedem Wechsel des Netzes pruefen, ob und unter welcher Adresse Jellyfin und Seerr jetzt antworten (Apple networkChanged); im Hintergrund
+        // nicht, die Rueckkehr prueft ohnehin
         viewModelScope.launch {
             homeNetwork.changes().drop(1).collect {
                 if (!AppVisibility.visible.value) return@collect
                 checkAddress()
-                if (accounts.active?.seerr?.alternateUrl != null) seerr.check(quiet = true)
+                seerr.check(quiet = true)
             }
         }
         viewModelScope.launch {
@@ -365,9 +406,10 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                     delay(Notifications.INTERVAL_MS)
                     pass++
                     syncNotifications()
+                    // Antwortete Seerr zuletzt nicht, fragt die App nach: sonst blieben seine Seiten bis zur naechsten Rueckkehr in die App ohne Inhalt
+                    if (seerr.connection.value.status == SeerrHub.Status.UNREACHABLE) launch { seerr.check(quiet = true) }
                     // Die Seiten laden wie nach "Ziehen zum Aktualisieren", still und an ihrer Stelle (Mediathek: `LibraryStore.reload(keep)`)
-                    if (phase.value == Phase.SIGNED_IN &&
-                        Notifications.reloadsContent(pass, PlaybackHost.isActive, AppVisibility.visible.value)) refreshAll()
+                    if (Notifications.contentDue(pass)) reloadSoon()
                 }
             }
         }
@@ -403,10 +445,40 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         return t
     }
 
-    fun itemStateChanged(id: String) { _itemChanged.tryEmit(id) }
+    /**
+     * Meldet den Eintrag und, bei Folge und Staffel, danach ihre Serie (`BaseItem.seriesId`): von jeder Folge haengen Stand und "Als Naechstes" der Serie ab,
+     * und die Seiten anderer Folgen erfahren von der Staffel nur ueber sie. "Gesehen" an einer Kollektion gilt fuer alle ihre Titel, und die koennen auf
+     * jeder Seite stehen: alle lesen still nach.
+     */
+    fun itemStateChanged(item: BaseItem) {
+        if (item.isCollection) return refreshAll()
+        _itemChanged.tryEmit(item.id)
+        if (item.seriesId != null && item.seriesId != item.id) _itemChanged.tryEmit(item.seriesId)
+    }
+
     fun refreshAll() {
         contentReloadedAt = SystemClock.uptimeMillis()
+        missedReload = null
         _refresh.value++
+    }
+
+    /**
+     * Ein stilles Nachladen, das nicht gleich ging (Player offen, App nicht zu sehen): das Token der Anmeldung, fuer die es gilt. Nach einem Wechsel des
+     * Profils oder einer neuen Anmeldung zaehlt es nicht mehr (die Seiten entstehen dann ohnehin neu), nach einem Umzug unter eine andere Adresse schon.
+     */
+    private var missedReload: String? = null
+
+    /** Laedt die offenen Seiten still neu, unter dem Player und solange die App nicht zu sehen ist, einmal danach (`catchUpReload`). */
+    private fun reloadSoon() {
+        missedReload = _client.value?.token
+        catchUpReload()
+    }
+
+    /** Holt nach, was `reloadSoon` nicht gleich durfte: nach dem Schliessen des Players und bei der Rueckkehr. Bis 1.2.128 fiel es weg. */
+    private fun catchUpReload() {
+        val missed = missedReload ?: return
+        if (phase.value != Phase.SIGNED_IN || missed != _client.value?.token) missedReload = null
+        else if (LiveRefresh.reloads(PlaybackHost.isActive, AppVisibility.visible.value)) refreshAll()
     }
 
     // ---------- Live-Aktualisierung (Apple 116.12) ----------
@@ -424,7 +496,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /**
      * Haelt die Verbindung ohne Steuerung zum Server offen (`RemoteChannel`, wie der Kanal des Players, aber nur zuhoerend) und laedt die offenen Seiten
      * nach, wenn er eine Aenderung meldet. Laeuft, bis die Aufgabe endet (Hintergrund, anderes Profil, andere Adresse, Abmeldung); dann schliesst die
-     * Verbindung und ein geplantes Nachladen verfaellt.
+     * Verbindung, und ein geplantes Nachladen kommt bei der Rueckkehr bzw. unter der neuen Adresse gleich (`catchUpReload`).
      */
     private suspend fun followServerChanges(c: JellyfinClient) {
         val channel = RemoteChannel(c.baseUrl, c.authHeader, c.deviceId, false, object : RemoteChannel.Listener {
@@ -436,17 +508,19 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             awaitCancellation()
         } finally {
             channel.close()
+            if (liveReloadPending) missedReload = c.token
             liveReload?.cancel()
             liveReload = null
             liveReloadDue = null
             liveReloadAdded = false
+            catchUpReload()
         }
     }
 
     /**
      * Eine Meldung des Servers (auf dem Hauptfaden): plant ein Nachladen (`LiveRefresh`). Mehrere Meldungen in der Wartezeit ergeben ein Nachladen; eine
-     * Meldung, die frueher nachladen darf als das schon geplante, zieht es vor. Unter dem Player und im Hintergrund nicht: das Schliessen des Players und
-     * die Rueckkehr laden ohnehin neu. Kam etwas dazu, gleichen auch die Mitteilungen ab (eine Anfrage kann erfuellt sein).
+     * Meldung, die frueher nachladen darf als das schon geplante, zieht es vor. Unter dem Player kommt es erst nach dessen Schliessen (`reloadSoon`). Kam
+     * etwas dazu, gleichen auch die Mitteilungen ab (eine Anfrage kann erfuellt sein).
      */
     private fun serverChanged(change: ServerChange) {
         val now = SystemClock.uptimeMillis()
@@ -462,8 +536,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             liveReload = null
             liveReloadDue = null
             liveReloadAdded = false
-            if (phase.value != Phase.SIGNED_IN || !LiveRefresh.reloads(PlaybackHost.isActive, AppVisibility.visible.value)) return@launch
-            refreshAll()
+            reloadSoon()
             if (added) syncNotifications()
         }
     }
@@ -481,14 +554,18 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     private fun startUrl(a: StoredAccount) = ServerAddresses.start(a.url, a.alternateUrl, lastAddress(lastAddressKey(a.id)))
 
-    /** Geraetekennung fuer eine neue Anmeldung an `url`: die der gemerkten Profile an derselben Adresse (nicht anderswo benutzt), sonst eine neue. */
-    private fun deviceIdForLogin(url: String): String {
-        val (here, elsewhere) = accounts.accounts.value.accounts.partition { answersAt(it, url) }
-        return here.map { it.deviceId }.firstOrNull { id -> elsewhere.none { it.deviceId == id } } ?: AccountStore.newDeviceId()
+    /**
+     * Geraetekennung fuer eine neue Anmeldung: die der gemerkten Profile an derselben Adresse, dann am selben Server (nicht anderswo benutzt), sonst eine
+     * neue. Mit ihr meldet Jellyfin die vorige Sitzung desselben Benutzers selbst ab.
+     */
+    private fun deviceIdForLogin(server: JellyfinClient.Companion.ProbedServer): String {
+        val (there, elsewhere) = accounts.accounts.value.accounts.partition { answersAt(it, server.url) || ServerAddresses.sameId(it.serverId, server.id) }
+        return there.sortedByDescending { answersAt(it, server.url) }.map { it.deviceId }.firstOrNull { id -> elsewhere.none { it.deviceId == id } }
+            ?: AccountStore.newDeviceId()
     }
 
     /** Ist das eine der Adressen dieses Profils (auch seine zweite)? */
-    private fun answersAt(a: StoredAccount, url: String) = ServerAddresses.same(a.url, url) || a.alternateUrl?.let { ServerAddresses.same(it, url) } == true
+    private fun answersAt(a: StoredAccount, url: String) = ServerAddresses.belongs(url, a.url, a.alternateUrl)
 
     /** Die Adresse, mit der die Anmeldung dieses Profils vorbelegt ist: die, ueber die es zuletzt verbunden war. */
     fun signInAddress(a: StoredAccount): String = startUrl(a)
@@ -508,6 +585,13 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             checkAddress(announce = true)
         } else {
             _phase.value = Phase.SIGNED_OUT
+        }
+        // Fehlt einem Profil die Kennung seines Servers (aus der Capacitor-App), erkennt die App es unter einer neuen Adresse nicht: still nachtragen, jedes
+        // mit seiner eigenen Anmeldung (das aktive: `rememberServer`)
+        viewModelScope.launch {
+            for (a in file.accounts) if (a.serverId == null && a.id != active?.id) {
+                reach(a, startUrl(a), ServerAddresses.CHECK_MS)?.takeUnless { it.expired }?.let { accounts.setServerId(a.id, it.serverId) }
+            }
         }
     }
 
@@ -591,7 +675,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         signIn {
             perform {
                 val probed = probeForLogin(server)
-                val device = deviceIdForLogin(probed.url)
+                val device = deviceIdForLogin(probed)
                 val auth = try {
                     makeClient(probed.url, deviceId = device).authenticateByName(username.trim(), password)
                 } catch (e: JellyfinError) {
@@ -610,7 +694,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             var confirmed: (suspend () -> Unit)? = null
             perform {
                 val probed = probeForLogin(server)
-                val c = makeClient(probed.url, deviceId = deviceIdForLogin(probed.url))
+                val c = makeClient(probed.url, deviceId = deviceIdForLogin(probed))
                 if (!c.quickConnectEnabled()) throw JellyfinError(QUICK_CONNECT_OFF)
                 val state = c.quickConnectInitiate()
                 _quickConnectCode.value = state.code
@@ -644,9 +728,12 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Uebernimmt eine gelungene Anmeldung. Ab hier bricht nichts mehr ab: halb gespeichert waere das Profil erst nach dem naechsten Start da. */
     private suspend fun adopt(probed: JellyfinClient.Companion.ProbedServer, auth: AuthResult, deviceId: String) = withContext(NonCancellable) {
         val saved = accounts.accounts.value.accounts
-        // Unter der zweiten Adresse eines gemerkten Profils angemeldet: es ist dieses Profil, kein weiteres (wie Windows)
-        val url = saved.firstOrNull { ServerAddresses.sameId(it.userId, auth.user.id) && answersAt(it, probed.url) }?.url ?: probed.url
-        val account = StoredAccount(url, probed.name, auth.user.id, auth.user.name.orEmpty(), auth.accessToken, deviceId = deviceId, serverId = probed.id)
+        // Dasselbe Konto am selben Server ist dasselbe Profil, kein weiteres, gleich unter welcher Adresse (wie Windows). Hatte es diese noch nicht, wird sie
+        // seine zweite; an der ersten haengt seine Kennung
+        val known = ServerAddresses.profile(saved, probed.url, probed.id, auth.user.id, preferred = expiredAccount?.id)
+        val added = known != null && !answersAt(known, probed.url)
+        val account = StoredAccount(known?.url ?: probed.url, probed.name, known?.userId ?: auth.user.id, auth.user.name.orEmpty(), auth.accessToken,
+            deviceId = deviceId, serverId = probed.id, alternateUrl = probed.url.takeIf { added })
         if (saved.none { it.id == account.id } && saved.size >= AccountStore.MAX_PROFILES) {
             // Ein neu aufgesetzter Server kennt dasselbe Konto unter einer anderen Kennung: es tritt an die Stelle des Profils, dessen Sitzung dort eben
             // ablief. Sonst weicht erst eines, das man selbst waehlt (`makeRoom`)
@@ -673,6 +760,13 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         _accountEpoch.value++
         _phase.value = Phase.SIGNED_IN
         viewModelScope.launch { c.postCapabilities() }
+        // Unter einer anderen Geraetekennung meldet Jellyfin die vorige Sitzung nicht selbst ab; bei der gleichen traefe das Abmelden die neue
+        known?.takeIf { it.token.isNotEmpty() && it.deviceId != deviceId }?.let { old -> viewModelScope.launch { makeClient(old, probed.url).logout() } }
+        // Leitet die erste Adresse selbst zur neuen um (http auf https), tritt die an ihre Stelle, statt daneben zu stehen
+        if (added) {
+            addressJob?.cancel()
+            addressJob = viewModelScope.launch { followRedirect(c, account.url) }
+        }
     }
 
     fun switchAccount(target: StoredAccount) {
@@ -730,7 +824,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
      */
     suspend fun changeServerAddress(target: StoredAccount, input: String): StoredAccount {
         val probed = probe(input)
-        val current = accounts.accounts.value.accounts.firstOrNull { it.id == target.id } ?: target
+        val current = accounts.find(target.id) ?: target
         // Erst die oeffentliche Kennung, dann die Anmeldung: ein anderer Server bekommt das Token nicht zu sehen (wie bei der zweiten Adresse), auch nicht,
         // wenn die des eigenen gerade nicht zu erfahren ist
         val known = serverIdOf(current) ?: throw JellyfinError(OLD_ADDRESS_DOWN)
@@ -744,15 +838,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         val updated = current.copy(url = probed.url, serverName = probed.name, alternateUrl = alternate, serverId = probed.id)
         // Dasselbe Konto ist unter dieser Adresse schon gemerkt: zwei Profile legt die App nicht stillschweigend zusammen (wie Windows)
         if (updated.id != current.id && accounts.accounts.value.accounts.any { it.id == updated.id }) throw JellyfinError(PROFILE_EXISTS)
-        // Die Mitteilungen ziehen mit, bevor das Profil unter der neuen Kennung aktiv wird
-        notifications.move(target.id, updated.id)
-        accounts.replace(target.id, updated)
-        // Reihen der Startseite und "Filter und Sortierung merken" ziehen mit (wie die Apple-App)
-        val before = settings.current()
-        if (before.homeRowsByProfile[target.id] != null || before.libraryFiltersByProfile[target.id] != null) settings.update { p ->
-            fun <T> Map<String, T>.moved(): Map<String, T> = this[target.id]?.let { this - target.id + (updated.id to it) } ?: this
-            p.copy(homeRowsByProfile = p.homeRowsByProfile.moved(), libraryFiltersByProfile = p.libraryFiltersByProfile.moved())
-        }
+        moveAccount(current, updated)
+        rememberAddress(lastAddressKey(updated.id), updated.url)
         // Dasselbe Konto auf demselben Server: die offenen Seiten bleiben stehen, auch der Editor, der gerade speichert, und laden unter der neuen Adresse
         if (accounts.active?.id == updated.id) {
             val c = makeClient(updated)
@@ -760,6 +847,30 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             viewModelScope.launch { c.postCapabilities() }
         }
         return updated
+    }
+
+    /**
+     * Dasselbe Profil unter einer neuen ersten Adresse, also mit neuer Kennung: was unter der alten gemerkt ist, zieht mit (wie die Apple-App). Reihen und
+     * Filter stehen schon unter der neuen, bevor sie gilt: sonst zeigte die Startseite dazwischen die Vorgabe.
+     */
+    private suspend fun moveAccount(from: StoredAccount, to: StoredAccount) {
+        if (from.id == to.id) return accounts.move(from.id, to)
+        notifications.move(from.id, to.id)
+        for (key in listOf(::lastAddressKey, ::lastSeerrAddressKey)) {
+            rememberAddress(key(to.id), lastAddress(key(from.id)))
+            rememberAddress(key(from.id), null)
+        }
+        val prefs = settings.current()
+        val rows = prefs.homeRowsByProfile[from.id]
+        val filters = prefs.libraryFiltersByProfile[from.id]
+        if (rows != null || filters != null) settings.update { p ->
+            p.copy(homeRowsByProfile = rows?.let { p.homeRowsByProfile + (to.id to it) } ?: p.homeRowsByProfile,
+                libraryFiltersByProfile = filters?.let { p.libraryFiltersByProfile + (to.id to it) } ?: p.libraryFiltersByProfile)
+        }
+        accounts.move(from.id, to)
+        if (rows != null || filters != null) settings.update { p ->
+            p.copy(homeRowsByProfile = p.homeRowsByProfile - from.id, libraryFiltersByProfile = p.libraryFiltersByProfile - from.id)
+        }
     }
 
     // Zweite Adresse (`ServerAddresses`, Apple-App Build 113)
@@ -770,7 +881,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
      * Adresse. Benutzt die App gerade die entfernte zweite Adresse, geht sie zurueck an die des Profils.
      */
     suspend fun setAlternateAddress(target: StoredAccount, input: String): StoredAccount {
-        val current = accounts.accounts.value.accounts.firstOrNull { it.id == target.id } ?: return target
+        val current = accounts.find(target.id) ?: return target
         val text = input.trim()
         if (text.isEmpty()) {
             accounts.setAlternate(current.id, null, null)
@@ -792,14 +903,14 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             if (!ServerAddresses.sameId(me.id, current.userId)) throw JellyfinError(PROFILE_UNKNOWN)
             accounts.setAlternate(current.id, probed.url, probed.id)
         }
-        return accounts.accounts.value.accounts.firstOrNull { it.id == current.id } ?: current
+        return accounts.find(current.id) ?: current
     }
 
     private var addressJob: Job? = null
 
     /**
      * Hinweis "Verbunden über <Adresse> (intern|extern)" fuer das aktive Profil (Apple 115.9), bereitgestellt nach der Pruefung von Start und
-     * Profilwechsel und bei jedem eigenen Wechsel der Adresse. Die Kapsel ueber der Reiterleiste (`AddressNoticeCapsule`) zeigt ihn, sobald nichts
+     * Profilwechsel und bei jedem eigenen Wechsel der Adresse. Die Kapsel ueber der Reiterleiste (`BottomCapsules`) zeigt ihn, sobald nichts
      * Vorrang hat, oder laesst ihn fallen; in beiden Faellen nimmt sie ihn (`takeAddressNotice`).
      */
     data class AddressNotice(val id: Long, val profile: String, val kind: ServerAddresses.Kind, val address: String)
@@ -828,47 +939,76 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     /**
-     * Profil mit zweiter Adresse: antwortet der Server unter der benutzten Adresse (kurze Frist, `ServerAddresses.CHECK_MS`)? Sonst gilt die andere;
-     * laeuft die Verbindung ueber die zweite, geht sie still zurueck zur ersten, sobald die wieder antwortet. Anlaesse: Start, Profilwechsel, Rueckkehr in
-     * die App, Wechsel des Netzes, Ende der Wiedergabe. Ohne zweite Adresse geschieht nichts. `announce` (Start, Profilwechsel): danach nennt der Hinweis
-     * die Adresse; eine Pruefung, die noch fuer das vorige Profil laeuft, zaehlt dann nicht mehr (bis 1.2.61 blieb das neue Profil dann ungeprueft).
+     * Antwortet der Server unter der benutzten Adresse (kurze Frist, `ServerAddresses.CHECK_MS`)? Leitet sie um, tritt die neue an ihre Stelle
+     * (`followRedirect`). Mit zweiter Adresse gilt sonst die andere; laeuft die Verbindung ueber die zweite, geht sie still zurueck zur ersten, sobald die
+     * wieder antwortet. Anlaesse: Start, Profilwechsel, Rueckkehr in die App, Wechsel des Netzes, Ende der Wiedergabe, "Erneut versuchen". `announce`
+     * (Start, Profilwechsel): danach nennt der Hinweis die Adresse; eine Pruefung, die noch fuer das vorige Profil laeuft, zaehlt dann nicht mehr (bis
+     * 1.2.61 blieb das neue Profil dann ungeprueft). Ohne zweite Adresse gibt es nichts zu nennen, und dieselbe Frage stellt dann schon die neue
+     * Verbindung (`init`).
      */
     fun checkAddress(announce: Boolean = false) {
         // Start oder Profilwechsel: ein noch nicht gezeigter Hinweis spricht vom vorigen Stand und geht (Apple: addressNotice wird nil)
-        if (announce) _addressNotice.value = null
-        if (_phase.value != Phase.SIGNED_IN || accounts.active?.alternateUrl == null) {
+        if (announce) {
+            _addressNotice.value = null
+            addressJob?.cancel()
+        }
+        if (_phase.value != Phase.SIGNED_IN || announce && accounts.active?.alternateUrl == null) {
             if (announce) _addressNoticeDue.value = false
             return
         }
-        if (announce) {
-            addressJob?.cancel()
-            _addressNoticeDue.value = true
-        } else if (addressJob?.isActive == true) return
+        if (announce) _addressNoticeDue.value = true else if (addressJob?.isActive == true) return
         addressJob = viewModelScope.launch { checkAddressNow(announce) }
     }
 
-    /** Eine Pruefung wie `checkAddress`; wahr, wenn die Verbindung danach ueber die andere Adresse laeuft. */
-    internal suspend fun checkAddressNow(announce: Boolean = false): Boolean {
+    /** Zu "Erneut versuchen" auf einer Seite: `checkAddress`; wahr, wenn die Seiten danach von selbst neu laden (andere Adresse, neu angemeldet). */
+    suspend fun retryConnection(): Boolean {
+        val before = _accountEpoch.value to _refresh.value
+        checkAddress()
+        addressJob?.join()
+        return before != _accountEpoch.value to _refresh.value
+    }
+
+    /** Eine Pruefung wie `checkAddress`; wahr, wenn die Verbindung danach ueber eine andere Adresse laeuft. */
+    internal suspend fun checkAddressNow(announce: Boolean = false): Boolean = verify(announce).switched
+
+    /** Ergebnis einer Pruefung. `failure`: warum der Server die Anmeldung unter der geprueften Adresse nicht bestaetigte; null, wenn er sie annahm. */
+    private class AddressCheck(val switched: Boolean, val failure: JellyfinError? = null)
+
+    private suspend fun verify(announce: Boolean): AddressCheck {
         var connected = false
         var switched = false
         try {
-            val c = _client.value ?: return false
-            val failed = try {
+            val c = _client.value ?: return AddressCheck(false)
+            val failure = try {
                 withTimeout(ServerAddresses.CHECK_MS) { c.getMe() }
-                false
+                null
             } catch (_: TimeoutCancellationException) {
-                true
+                JellyfinError("/Users/Me: keine Antwort in ${ServerAddresses.CHECK_MS} ms", code = JellyfinError.Code.TIMEOUT)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: JellyfinError) {
-                // Abgelehnte Anmeldung und andere Fehler haengen nicht an der Adresse; ein Zwischenrechner ohne Server dahinter (502 bis 504, 520 bis 530) schon
-                if (ConnectionTrouble.isConnectionError(e)) true else return false
-            } catch (_: Exception) {
-                return false
+                if (e.isRedirect && followRedirect(c)) {
+                    switched = true
+                    return AddressCheck(true, e)
+                }
+                if (e.isUnauthorized) {
+                    // Wer lehnt da ab? Der eigene Server: abgelaufen. Ein anderer (dieselbe interne Adresse im fremden WLAN) oder gar kein Jellyfin (ein
+                    // Zugang davor) sagt nichts ueber die Anmeldung: sie bleibt, und die Seiten nennen den Grund. Bis 1.2.128 stand man abgemeldet da
+                    val there = publicId(c)
+                    val own = accounts.active?.serverId
+                    if (there != null && (own == null || ServerAddresses.sameId(there, own))) {
+                        expire(c)
+                        return AddressCheck(false, e)
+                    }
+                    if (there == null) JellyfinError("Die Ablehnung (401) kam nicht von Jellyfin", code = JellyfinError.Code.NOT_JELLYFIN)
+                    else JellyfinError("Unter der Adresse antwortet ein anderer Jellyfin-Server", code = JellyfinError.Code.OTHER_SERVER)
+                } else if (ConnectionTrouble.isConnectionError(e)) e else return AddressCheck(false, e) // andere Fehler haengen nicht an der Adresse
+            } catch (e: Exception) {
+                return AddressCheck(false, JellyfinError(e.message.orEmpty(), cause = e))
             }
-            switched = adoptReachableAddress(c, failed)
-            connected = !failed && _client.value === c
-            return switched
+            switched = adoptReachableAddress(c, failure != null)
+            connected = failure == null && _client.value === c
+            return AddressCheck(switched, failure)
         } finally {
             // Start oder Profilwechsel: die Adresse nennen, wenn die Verbindung steht (einen Wechsel hat adoptReachableAddress schon genannt); ohne
             // Verbindung entfaellt der Hinweis. Abgebrochen (ein neues Profil): nichts, dessen Pruefung laeuft schon
@@ -876,6 +1016,17 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                 if (connected && !switched) announceAddress() else _addressNoticeDue.value = false
             }
         }
+    }
+
+    /** Die oeffentliche Kennung des Servers unter der Adresse von `c`, ohne Token gefragt; null, wenn dort kein Jellyfin antwortet. */
+    private suspend fun publicId(c: JellyfinClient): String? = try {
+        withTimeout(ServerAddresses.CHECK_MS) { makeClient(c.baseUrl, deviceId = c.deviceId).getPublicInfo().id }
+    } catch (_: TimeoutCancellationException) {
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /**
@@ -888,41 +1039,98 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         val current = accounts.active ?: return false
         if (PlaybackHost.isActive) return false
         val other = ServerAddresses.other(c.baseUrl, current.url, current.alternateUrl) ?: return false
-        if (!failed && ServerAddresses.same(c.baseUrl, current.url)) {
+        // Zurueck geht es nur von der zweiten; gehoert die benutzte keinem der beiden, leitet die erste zu ihr um (`replaceAddress`, doppelt gemerkt)
+        if (!failed && !ServerAddresses.same(c.baseUrl, current.alternateUrl.orEmpty())) {
             rememberAddress(lastAddressKey(current.id), current.url)
             return false
         }
-        val expected = current.serverId ?: return false
-        val trial = makeClient(current, other)
-        // Antwortet dort derselbe Server und nimmt nur die Anmeldung nicht mehr an, gilt die Adresse trotzdem: unter ihr meldet man sich wieder an
-        var expired = false
-        val reachable = try {
-            withTimeout(if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) {
-                ServerAddresses.sameId(trial.getPublicInfo().id, expected) && try {
-                    ServerAddresses.sameId(trial.getMe().id, current.userId)
-                } catch (e: JellyfinError) {
-                    if (!failed || !e.isUnauthorized) throw e
-                    expired = true
-                    true
-                }
-            }
-        } catch (_: TimeoutCancellationException) {
-            false
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
-        if (!reachable || accounts.active?.id != current.id || PlaybackHost.isActive || _client.value !== c) return false
-        _client.value = trial
-        rememberAddress(lastAddressKey(current.id), other)
-        connectionLog.note("Jellyfin: Adresse gewechselt auf ${JellyfinClient.traced(other)} (${if (failed) "die bisherige antwortet nicht" else "Adresse des Profils wieder erreichbar"})")
-        if (expired) { sessionExpired(trial); return true }
+        if (current.serverId == null) return false
+        val found = reach(current, other, if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) ?: return false
+        // Nimmt der Server nur die Anmeldung nicht mehr an, gilt die Adresse nach einem Ausfall trotzdem: unter ihr meldet man sich wieder an
+        if (found.expired && !failed) return false
+        val next = connectVia(c, current, other, found, found.url) ?: return false
+        connectionLog.note("Jellyfin: Adresse gewechselt auf ${JellyfinClient.traced(found.url)} (${if (failed) "die bisherige antwortet nicht" else "Adresse des Profils wieder erreichbar"})")
+        if (found.expired) { expire(next); return true }
         // Jeder eigene Wechsel nennt die Adresse (Apple 115.9), auch der stille Weg zurueck
         announceAddress()
         if (failed) _accountEpoch.value++
-        viewModelScope.launch { trial.postCapabilities() }
+        viewModelScope.launch { next.postCapabilities() }
         return true
+    }
+
+    /** Unter welcher Adresse der Server eines Profils geantwortet hat; `expired`: er nimmt nur dessen Anmeldung nicht mehr an. */
+    private data class Reached(val url: String, val serverId: String, val expired: Boolean)
+
+    /**
+     * Antwortet unter `address` der Server dieses Profils und nimmt er dessen Anmeldung? Leitet sie um, gilt die, zu der sie fuehrt. Erst die oeffentliche
+     * Kennung, dann die Anmeldung: eine fremde Adresse und die Anmeldeseite eines WLANs bekommen das Token nicht zu sehen. Kennt das Profil die Kennung
+     * nicht, muss es derselbe Rechner sein.
+     */
+    private suspend fun reach(a: StoredAccount, address: String, timeoutMs: Long): Reached? = try {
+        withTimeout(timeoutMs) {
+            val (url, id) = try {
+                address to makeClient(address, deviceId = a.deviceId).getPublicInfo().id
+            } catch (e: JellyfinError) {
+                if (!e.isRedirect) throw e
+                JellyfinClient.probe(address).let { it.url to it.id }
+            }
+            if (id == null || !(if (a.serverId != null) ServerAddresses.sameId(id, a.serverId) else ServerAddresses.sameHost(url, address))) return@withTimeout null
+            val user = try { makeClient(a, url).getMe().id } catch (e: JellyfinError) { if (e.isUnauthorized) null else throw e }
+            if (user == null || ServerAddresses.sameId(user, a.userId)) Reached(url, id, expired = user == null) else null
+        }
+    } catch (_: TimeoutCancellationException) {
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Leitet `asked` um (der Server spricht nur noch https oder ist umgezogen), tritt die neue Adresse im Profil an ihre Stelle, und die Verbindung geht
+     * dorthin: angemeldete Anfragen folgen keiner Umleitung, alle Seiten blieben sonst leer. `asked` ist die benutzte Adresse oder, gleich nach der
+     * Anmeldung unter einer neuen, die erste des Profils. Wahr, wenn sie ersetzt ist.
+     */
+    private suspend fun followRedirect(c: JellyfinClient, asked: String = c.baseUrl): Boolean {
+        val current = accounts.active ?: return false
+        if (PlaybackHost.isActive) return false
+        val found = reach(current, asked, ServerAddresses.TRY_FAILED_MS)?.takeUnless { ServerAddresses.same(it.url, asked) } ?: return false
+        val used = ServerAddresses.same(asked, c.baseUrl)
+        if (found.expired && !used) return false
+        val next = connectVia(c, current, asked, found, if (used) found.url else c.baseUrl) ?: return false
+        connectionLog.note("Jellyfin: ${JellyfinClient.traced(asked)} leitet um auf ${JellyfinClient.traced(found.url)}")
+        if (found.expired) { expire(next); return true }
+        announceAddress()
+        // Die Seiten bleiben stehen und laden unter der neuen Adresse nach
+        if (used) refreshAll()
+        viewModelScope.launch { next.postCapabilities() }
+        return true
+    }
+
+    /**
+     * Fuehrt die Verbindung `c` unter `url` weiter; leitete `asked` dabei um, steht `found` an ihrer Stelle im Profil. Einmal begonnen, ganz. null, wenn sich
+     * inzwischen etwas geaendert hat: anderes Profil, andere Verbindung, oder eine Wiedergabe hat begonnen (ihr Strom haengt an seiner Adresse).
+     */
+    private suspend fun connectVia(c: JellyfinClient, current: StoredAccount, asked: String, found: Reached, url: String): JellyfinClient? = withContext(NonCancellable) {
+        fun still(a: StoredAccount) = accounts.active?.id == a.id && _client.value === c && !PlaybackHost.isActive
+        if (!still(current)) return@withContext null
+        val account = if (ServerAddresses.same(asked, found.url)) current else replaceAddress(current, asked, found)
+        if (!still(account)) return@withContext null
+        rememberAddress(lastAddressKey(account.id), url)
+        makeClient(account, url).also { _client.value = it }
+    }
+
+    /**
+     * Ersetzt eine Adresse des Profils durch die, zu der sie umleitet. Ist dasselbe Konto dort schon als eigenes Profil gemerkt, bleiben beide, bis man eines
+     * entfernt; dann geht nur die Verbindung dorthin, ebenso, wenn sich das Profil nicht speichern laesst.
+     */
+    private suspend fun replaceAddress(profile: StoredAccount, asked: String, found: Reached): StoredAccount {
+        val a = accounts.find(profile.id) ?: return profile
+        val (url, alternate) = ServerAddresses.replaced(a.url, a.alternateUrl, asked, found.url)
+        val updated = a.copy(url = url, alternateUrl = alternate, serverId = found.serverId)
+        if (updated.id != a.id && accounts.accounts.value.accounts.any { it.id == updated.id }) return a
+        try { moveAccount(a, updated) } catch (_: IOException) { }
+        return accounts.find(a.id) ?: a
     }
 
     /** Entfernt ein Profil, das aktive mit seiner Abmeldung (`signOut`). `gone`: ein anderes ist fort, die Liste der Profile nennt es nicht mehr. */
@@ -933,6 +1141,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Anmeldeseite, alle Plaetze belegt: das gewaehlte Profil weicht, danach laeuft dieselbe Anmeldung (`again`) noch einmal (wie Windows, login.js). */
     fun makeRoom(target: StoredAccount, again: () -> Unit) = signIn {
         perform { discard(target) }
+        // Das Entfernen laeuft zu Ende, auch wenn die Seite inzwischen verlassen ist (`cancelSignIn`); die Anmeldung faengt dann nicht wieder an
+        currentCoroutineContext().ensureActive()
         if (_error.value == null) again()
     }
 
@@ -957,16 +1167,48 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
     }
 
+    /** Die laufende Nachfrage zu einem 401: mehrere Ablehnungen zugleich (jede Reihe der Startseite) teilen sie sich. */
+    private var rejection: Deferred<AddressCheck>? = null
+
+    private fun confirmRejection(): Deferred<AddressCheck> = rejection?.takeIf { it.isActive } ?: run {
+        val before = addressJob
+        viewModelScope.async { before?.join(); verify(announce = false) }.also { rejection = it; addressJob = it }
+    }
+
+    /** Die Ablehnung einer Anfrage, die noch mit dem Token eines vorigen Profils lief, betrifft das aktuelle nicht. */
+    private fun isCurrent(c: JellyfinClient) = _phase.value == Phase.SIGNED_IN && c.token != null && c.token == _client.value?.token
+
     /**
-     * Der Server hat das Token abgelehnt (401). Ist es das des aktuellen Profils, steht gleich die Anmeldung da, mit seiner Adresse, seinem Namen und dem
-     * Grund. Das Profil bleibt gemerkt (eigener Name, zweite Adresse, Seerr, Mitteilungen) und gilt nach der Anmeldung weiter; bis 1.2.127 wurde es
-     * verworfen, und die App sprang ohne ein Wort in das naechste. Die Ablehnung einer Anfrage, die noch mit dem Token eines vorigen Profils lief,
-     * betrifft das aktuelle nicht.
+     * Eine Anfrage wurde mit 401 abgelehnt. Abgelaufen ist die Sitzung erst, wenn `/Users/Me` es bestaetigt (`verify`); dann steht gleich die Anmeldung da.
+     * Wer dem Nutzer etwas zu sagen hat, wenn sie noch gilt, fragt `refused`.
      */
-    fun sessionExpired(rejected: JellyfinClient) {
-        val token = rejected.token ?: return
-        if (_phase.value != Phase.SIGNED_IN || token != _client.value?.token) return
-        val account = accounts.active?.takeIf { it.token == token } ?: return
+    fun sessionExpired(rejected: JellyfinClient) { if (isCurrent(rejected)) confirmRejection() }
+
+    /**
+     * Wie `sessionExpired`, und wartet das Ergebnis ab: der Grund, den die Seite oder Aktion nennt; null, wenn es nichts mehr zu sagen gibt (abgelaufen, die
+     * Anmeldung steht da, oder ein anderes Profil). Jeder andere Fehler ist sein eigener Grund.
+     */
+    suspend fun refused(rejected: JellyfinClient, e: JellyfinError): JellyfinError? {
+        if (!e.isUnauthorized) return e
+        if (!isCurrent(rejected)) return null
+        val check = try {
+            confirmRejection().await()
+        } catch (_: CancellationException) {
+            // Abgebrochen ist die Nachfrage (Profilwechsel) oder der, der fragt
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        return if (isCurrent(rejected)) check?.failure ?: e else null
+    }
+
+    /**
+     * Der Server des Profils nimmt die Anmeldung der Verbindung `c` nicht mehr an: die Anmeldung steht da, mit Adresse, Namen und Grund. Das Profil bleibt
+     * gemerkt (eigener Name, zweite Adresse, Seerr, Mitteilungen) und gilt nach der Anmeldung weiter; bis 1.2.127 wurde es verworfen, und die App sprang
+     * ohne ein Wort in das naechste.
+     */
+    private fun expire(c: JellyfinClient) {
+        if (_phase.value != Phase.SIGNED_IN || _client.value !== c) return
+        val account = accounts.active?.takeIf { it.token == c.token } ?: return
         connectionLog.note("Jellyfin: der Server nimmt die Anmeldung dieses Profils nicht mehr an")
         expiredAccount = account
         // Nicht waehrend "Profil hinzufügen": die Maske gehoert dann einem anderen Konto und behaelt, was schon eingetragen ist; wer sie schliesst,
@@ -1002,7 +1244,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             _client.value = makeClient(next)
             _accountEpoch.value++
             _phase.value = Phase.SIGNED_IN
-            checkAddress()
+            // Wie beim Wechsel des Profils: eine Pruefung, die noch fuer das abgemeldete laeuft, zaehlt nicht mehr (sonst bliebe dieses ungeprueft)
+            checkAddress(announce = true)
         } else {
             _client.value = null
             _accountEpoch.value++
@@ -1022,6 +1265,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     companion object {
         /** Ab so langer Abwesenheit laden die offenen Seiten bei der Rueckkehr neu (wie Windows). */
         private const val AWAY_MS = 20_000L
+        /** So lange wartet ein unter dem Player faelliges Nachladen auf die Bestaetigung der Wiedergabe. */
+        private const val CONFIRM_WAIT_MS = 5_000L
         // Meldungen in der Sprache der App (UiLanguage, wie die Regeln im Kern; die Oberflaeche selbst nimmt ihre Ressourcen)
         private fun t(de: String, en: String) = UiLanguage.text(de, en)
         val WRONG_CREDENTIALS get() = t("Benutzername oder Passwort stimmt nicht", "Incorrect username or password")

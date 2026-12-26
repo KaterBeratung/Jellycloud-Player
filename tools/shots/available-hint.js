@@ -103,9 +103,17 @@ module.exports = async (ctx) => {
   check('Ohne neu Verfuegbares kein Hinweis', (await geo())?.hidden === true && (await arrived()).length === 0);
 
   // ---------- Ein Titel ----------
+  // Beim ersten Nachsehen kommt der Eintrag der Mediathek nicht (wie bei einem Aussetzer des Servers)
+  const ids = movie('Aurora Protocol').ProviderIds;
+  movie('Aurora Protocol').ProviderIds = {};
   await debug('request?id=1&status=5');
   await sync();
   check('Ein Titel wird verfuegbar: eine Karte erscheint', await waitFor(`(() => { const h = document.querySelector('.home .avail-hint'); return !!h && !h.hidden && h.querySelectorAll('.avail-card').length === 1; })()`, 4000));
+  await settle();
+  check('...findet ihn die Suche in der Mediathek nicht, bleibt das Logo weg', (await geo()).cards[0].art !== 'logo', (await geo()).cards[0].art);
+  movie('Aurora Protocol').ProviderIds = ids;
+  await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
+  check('...der naechste Aufbau der Seite sucht noch einmal und zeigt es', await waitFor(`document.querySelector('.home .avail-art')?.dataset.kind === 'logo'`, 8000));
   await waitFor(`document.querySelector('.home .avail-art img')?.complete === true`, 4000);
   await settle();
   let g = await geo();

@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const { MpvPlayer } = require('./mpv');
 const { MpvZOrder } = require('./zorder');
 const { buildMpvArgs, findMpv, probeMpv, listAudioDevices } = require('./mpv-args');
-const { buildDeviceProfile, resolvePlayback, mpvTrackId, streamIndexFromMpvId, describeMedia, pickStreams } = require('./profile');
+const { buildDeviceProfile, resolvePlayback, mpvTrackId, describeMedia } = require('./profile');
 const { secondsToTicks, ticksToSeconds } = require('./jellyfin');
 const Bitrate = require('../shared/bitrate');
 const PlayerRules = require('../shared/player-rules');
@@ -21,6 +21,8 @@ const { askAgain } = require('./ask-again');
 const { isConnectionError } = require('../shared/connection-trouble');
 const MovieParts = require('../shared/movie-parts');
 const SeasonChoice = require('../shared/season-choice');
+const TrackWish = require('../shared/track-wish');
+const { entryOf, onlyConverted } = require('../shared/media');
 const { coverBounds } = require('./fullscreen-bounds');
 const { text } = require('../shared/app-language');
 
@@ -37,12 +39,14 @@ class Cancelled extends Error {}
 const FLUSH_MS = 150;
 const POS_PUSH_MS = 500; // mpv meldet die Zeit bei jedem Bild; die Steuerung rechnet dazwischen selbst weiter
 const STOP_WAIT_MS = 1500; // so lange hoechstens wartet die Oberflaeche auf die Stopped-Meldung, bevor sie ihre Listen neu laedt
+const STOP_WITHIN_MS = 120000; // so lange versucht es der Player mit der Stopped-Meldung; spaeter lief der Titel vielleicht schon auf einem anderen Geraet weiter
+const HELD_WITHIN_MS = 600000; // so lange wartet sie auf eine neue Anmeldung, wenn die alte abgelaufen ist
 // Heimnetz-Pruefung beim Planen: Endpoint 4 s, Heimadresse 3 s, Grenzen 6 s (src/shared/jellyfin.js getStreamingLimits); danach der letzte bekannte Stand
 const NETWORK_WAIT_MS = 8000;
 /** So lange gilt die fuer den Start einer Serie geholte Folge (seriesTarget): der Start folgt unmittelbar, danach fragt der Player lieber neu. */
 const PRIMED_MS = 15000;
-// Neue Versuche nach einer Stoerung (ask-again.js): Segmente, Folgen und Teile haben Zeit, der Titel laeuft ja; am Ende fragt der Player jede Minute. Auf die
-// Planung eines Wechsels wartet dagegen jemand: bald noch einmal, und nach 20 s beginnt kein Versuch mehr
+// Neue Versuche nach einer Stoerung (ask-again.js): Segmente, Folgen und Teile haben Zeit, der Titel laeuft ja, ebenso die Meldung von seinem Ende; schliesslich
+// fragt der Player jede Minute. Auf die Planung eines Wechsels wartet dagegen jemand: bald noch einmal, und nach 20 s beginnt kein Versuch mehr
 function* sideWaits() {
   yield* [3000, 10000, 30000];
   for (;;) yield 60000;
@@ -55,6 +59,9 @@ const OPEN_WITHIN_MS = 60000;
 const STALL_SEC = 25;
 /** So melden FFmpeg und mpv im Protokoll, dass die Verbindung zum Server weg ist. */
 const LINE_CUT = /Will reconnect|Seek failed/;
+/** So meldet mpv eine Spur, fuer die ihm der Decoder fehlt (AC-4, DTS-UHD); das Praefix der Zeile nennt die Art, und mpv waehlt die Spur ab (aid bzw. vid). */
+const NO_DECODER = /Failed to initialize a decoder for codec/;
+const DECODER_OF = { ad: 'aid', vd: 'vid' };
 /** Weiter als so (s) landet kein Sprung neben seinem Ziel: dann ist es das letzte Bild, weil vom Ziel nichts kam. */
 const ASTRAY_SEC = 60;
 /** Aufnahmen ohne Index: mpv sucht darin jede Stelle mit rund 20 Anfragen. */
@@ -67,6 +74,7 @@ const CEILING_ORIGIN = { server: 'Grenze des Servers', choice: 'Wahl', none: 'oh
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
 /** Befehle der Bedienung, die auch ohne mpv gelten: im Fehlerbild nach seinem Absturz bleiben Fenster, Vollbild und Schliessen bedienbar. */
 const WITHOUT_MPV = new Set(['window', 'fullscreen', 'close']);
+const notPlayable = () => text('Bild oder Ton lässt sich auf diesem Gerät nicht abspielen.', 'Video or audio can’t be played on this device.');
 // Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_streamBroke)
 const streamLost = () => text('Die Verbindung zum Server ist abgerissen, bevor der Titel zu Ende war. Bitte erneut abspielen.', 'The connection to the server was lost before the title ended. Please play it again.');
 
@@ -122,7 +130,9 @@ class PlayerController extends EventEmitter {
     this._cdTimer = null;
     this._pictureApplied = '';
     this._stopPromise = null;
-    this._reports = new Set();
+    this._reports = new Set(); // was dem Server gerade gemeldet wird (Promises)
+    this._unsent = new Set(); // Stopped-Meldungen, die er noch nicht angenommen hat (_sendStopReport): je Konto und Titel hoechstens eine
+    this._wish = null; // was der laufende Wechsel laden soll (_planWish); eine Wahl, die inzwischen dazukommt, steht darin
     this._pushedPos = { at: 0, value: 0 };
     this.episodeCache = new Map();
     // Film aus mehreren Dateien (Apple-App 109.7, 112.35; Regeln in src/shared/movie-parts.js): alle Teile dieser Wiedergabe ({ owner, list }); am Ende
@@ -130,6 +140,7 @@ class PlayerController extends EventEmitter {
     // (nur er traegt PartCount; startet ein spaeterer Teil, kennt der Player die Teile sonst nicht)
     this.parts = null;
     this._partsOf = null;
+    this._played = new Set(); // die Titel dieser Sitzung, die liefen (naechste Folge, Teile): "closed" nennt sie
     this._volTimer = null;
     // Wiedergabe-Protokoll (src/main/playback-log.js): warum eine Wiedergabe endet, im Datenordner unter logs\
     this.log = new PlaybackLog(paths?.logs ?? null, { days: () => this.getSettings?.()?.general?.logRetentionDays, server: () => this.getClient?.()?.baseUrl });
@@ -138,6 +149,7 @@ class PlayerController extends EventEmitter {
     ipcMain.on('player:cmd', (e, cmd) => {
       if (this.overlay && !this.overlay.isDestroyed() && e.sender === this.overlay.webContents) this._onCommand(cmd);
     });
+    ipcMain.handle('player:pick', (e, cmd) => !!this.overlay && e.sender === this.overlay.webContents && this._onCommand(cmd) !== false);
     ipcMain.handle('player:get-state', (e) => (this.overlay && e.sender === this.overlay.webContents ? this.state : null));
   }
 
@@ -273,7 +285,7 @@ class PlayerController extends EventEmitter {
       await this._awaitAudioProbe();
       this._ensure(sid);
       this.audio = this._decideAudio();
-      const prepared = this._prepare(req, { primed: true, since }); // laeuft parallel zum Start von mpv
+      const prepared = this._resentReport(req.itemId).then(() => this._prepare(req, { primed: true, since })); // laeuft parallel zum Start von mpv
       prepared.catch(() => {}); // Fehler erst unten auswerten, nicht als "unbehandelt" melden
       if (!this.mpv) await this._openMpv(sid);
       this._ensure(sid);
@@ -307,14 +319,16 @@ class PlayerController extends EventEmitter {
 
   /**
    * "Abspielen" einer Serie (Karten, Banner, Kontextmenue; Apple-App 122.2): welche Folge startet (SeasonChoice.seriesTarget). Die Folge kommt mit
-   * ihren Mediendateien in derselben Antwort und wartet hier auf den Start, der gleich folgt: _prepare fragt sie dann nicht noch einmal ab.
+   * ihren Mediendateien in derselben Antwort und wartet hier auf den Start, der gleich folgt: _prepare fragt sie dann nicht noch einmal ab. Bei mehreren
+   * Fassungen doch: erst getItem kennt die Vorgabe des Servers fuer die, die lief.
    * Ergebnis { episode: { Id } | null, resume }.
    */
   async seriesTarget(seriesId) {
     const client = this.getClient();
     if (!client) throw new PlayerError(text('Nicht angemeldet', 'Not signed in'), 'NOT_LOGGED_IN');
+    await this._resentReport(seriesId);
     const { episode, resume } = await SeasonChoice.seriesTarget(client, seriesId, { full: true });
-    this._primed = episode?.MediaSources?.length ? { item: episode, client, at: Date.now() } : null;
+    this._primed = episode?.MediaSources?.length === 1 ? { item: episode, client, at: Date.now() } : null;
     return { episode: episode ? { Id: episode.Id } : null, resume };
   }
 
@@ -327,8 +341,43 @@ class PlayerController extends EventEmitter {
   }
 
   /**
+   * Was ein Titel dem naechsten mitgibt (oder sich selbst, wenn er neu laedt), aus this.cur: source die laufende Fassung, wie der Eintrag sie nennt, version ihr
+   * Name, choice nur, was jemand verlangt hat (track-wish.js), daneben die laufenden Nummern; unreadable: die Tonspuren dieser Fassung, die mpv nicht lesen
+   * kann (_onUnreadable). Reine Daten: _planWish vergleicht sie.
+   */
+  _tracksOf({ item, source, version, choice, audioIdx, subIdx, unreadable }) {
+    return { itemId: item.Id, source, version, choice, audioIdx, subIdx, unreadable };
+  }
+
+  /**
+   * Ton und Untertitel fuer diese Fassung: { source, choice, audioIndex, subtitleIndex }. from (_tracksOf): der Titel davor oder dieselbe Wiedergabe, die neu
+   * laedt. In derselben Fassung bleiben dann die laufenden Spuren, ohne dass sie als gewaehlt gelten; auch source bleibt, denn als Vorgabe nennt der Server
+   * inzwischen, was die App ihm gemeldet hat. Ohne from ein Start von aussen: seine Nummern gelten als verlangt, wenn es seine Fassung und sie darin noch gibt.
+   * convert false: der Server wandelt nichts um, obwohl die Einstellung es erlaubt (TrackWish.playable).
+   */
+  _chooseTracks(item, offered, { from, mediaSourceId, audioIndex, subtitleIndex, wish }, { convert = true } = {}) {
+    const { player } = this.getSettings();
+    const how = { prefs: convert ? player : { ...player, allowTranscode: false }, uiLang: this.getUi?.().language?.slice(0, 2), outChannels: this.audio?.outChannels };
+    const source = TrackWish.playable(offered, how);
+    if (!from) {
+      const choice = TrackWish.inside({ mediaSourceId, audioIndex, subtitleIndex, wish }, source);
+      return { source, choice, ...TrackWish.tracks(source, choice, how) };
+    }
+    const playing = { audioIndex: from.audioIdx, subtitleIndex: from.subIdx };
+    if (from.itemId === item.Id && from.source.Id === source.Id) {
+      const own = TrackWish.tracks(from.source, from.choice, how);
+      const [audioIndex, subtitleIndex] = [playing.audioIndex ?? own.audioIndex, playing.subtitleIndex ?? own.subtitleIndex];
+      return { source: from.source, choice: from.choice, unreadable: from.unreadable, audioIndex, subtitleIndex };
+    }
+    const choice = from.itemId === item.Id ? TrackWish.forVersion(source.Id, item, from.source, from.choice, how, playing) : { wish: TrackWish.forNextTitle(from.source, from.choice, how, { playing }) };
+    return { source, choice, ...TrackWish.tracks(source, choice, how) };
+  }
+
+  /**
    * Nur Netzwerk, ohne mpv und ohne den Zustand zu aendern: Eintrag holen, Spuren waehlen, PlaybackInfo anfragen.
-   * Die Spuren werden schon fuer die Anfrage gewaehlt: Bei einem Transcode steckt nur die angeforderte Tonspur im Strom.
+   * Die Spuren werden schon fuer die Anfrage gewaehlt: Bei einem Transcode steckt nur die angeforderte Tonspur im Strom. Ihre Nummern gelten beim Server nur mit der
+   * Kennung der Fassung; sie geht deshalb immer mit.
+   * Die Fassung: die verlangte, sonst die mit dem Namen der letzten (from), sonst die erste des Servers.
    * primed: der Start einer Wiedergabe (play) nimmt die Folge, die seriesTarget eben geholt hat; Vorschau (outlook) und Neuladen fragen frisch.
    * since: Beginn des Starts; times nennt, wann danach die Grenze bekannt war und die Antwort des Servers stand (Wiedergabe-Protokoll).
    */
@@ -343,12 +392,14 @@ class PlayerController extends EventEmitter {
       this._networkNow().then((n) => (mark('grenze'), n))
     ]);
     const startTicks = req.startTicks ?? (req.resume !== false ? item.UserData?.PlaybackPositionTicks ?? 0 : 0);
-    const lang = this.getUi?.().language?.slice(0, 2);
-    const src0 = item.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? item.MediaSources?.[0];
-    const pre = src0 ? pickStreams(src0, ps, lang, this.audio?.outChannels) : {};
-    const audioIndex = req.audioIndex ?? pre.audioIndex ?? undefined;
-    const subtitleIndex = req.subtitleIndex ?? pre.subtitleIndex ?? undefined;
-    const forceTranscode = !!req.forceTranscode;
+    const sources = item.MediaSources ?? [];
+    const { from } = req;
+    const src0 = sources.find((s) => s.Id === req.mediaSourceId) ?? sources.find((s) => from?.version && s.Name === from.version) ?? sources[0];
+    const mediaSourceId = src0?.Id;
+    // Eine Datei, die der Server noch nie gelesen hat (.strm), nennt ihre Spuren erst mit der Antwort
+    let chosen = src0?.MediaStreams?.length ? this._chooseTracks(item, src0, req) : null;
+    // Die ganze Datei oder nur diese Tonspur laesst sich nicht direkt abspielen: eine andere Tonspur laeuft danach wieder direkt
+    const forceTranscode = !!req.forceTranscode || !!chosen?.unreadable?.includes(chosen.audioIndex);
     // Obergrenze der Anfrage (Plan P21): immer eine Zahl; ueber das Internet nie mehr als die Grenze des Servers, im Heimnetz keine eigene Grenze;
     // "Automatisch" ist ueber das Internet genau die Grenze des Servers, ohne sie unbegrenzt (Apple-App 122.1: keine eigene Messung mehr)
     const allowTranscode = ps.allowTranscode !== false;
@@ -359,20 +410,29 @@ class PlayerController extends EventEmitter {
         deviceProfile: buildDeviceProfile({ maxBitrate: bitrate.ceiling, maxAudioChannels: limits?.audioChannels ?? outChannels, maxHeight: limits?.height, maxFramerate: limits?.framerate, maxAudioBitrate: limits?.audioBitrate }),
         startTicks,
         maxBitrate: bitrate.ceiling,
-        mediaSourceId: req.mediaSourceId,
-        audioIndex,
-        subtitleIndex,
+        mediaSourceId,
+        audioIndex: chosen?.audioIndex ?? undefined,
+        subtitleIndex: chosen?.subtitleIndex,
         enableTranscoding: allowTranscode,
         forceTranscode
       });
-    const answer = (from) => from?.MediaSources?.find((s) => s.Id === req.mediaSourceId) ?? from?.MediaSources?.[0];
+    const answer = (info) => info?.MediaSources?.find((s) => s.Id === mediaSourceId) ?? info?.MediaSources?.[0];
     // Kodierte der Server das Bild wegen der Datenrate neu, fragt die App nach weniger Ton, notfalls in Stereo, wenn das Bild dann bleibt, sonst nach einer
     // Aufloesung, die zur Datenrate passt (4K mit 60 Bildern bei 8 Mbit/s schafft kaum ein Server in Echtzeit): meist gleich mit der ersten Anfrage, sonst nach
     // ihrer Antwort (Regeln in transcode-rules.js). Kopiert er das Bild von sich aus, ist nichts zu begrenzen: 4K und HDR kommen an
-    const asked = forceTranscode ? null : TranscodeRules.foreseen(src0, { ceiling: bitrate.ceiling, channels: outChannels, audioIndex });
+    const asked = forceTranscode ? null : TranscodeRules.foreseen(src0, { ceiling: bitrate.ceiling, channels: outChannels, audioIndex: chosen?.audioIndex });
     let info = await ask(asked);
-    const first = answer(info);
-    const settled = !first || (first.SupportsDirectPlay && !forceTranscode);
+    let first = answer(info);
+    if (chosen && first && !first.SupportsDirectPlay && !first.SupportsDirectStream && !first.TranscodingUrl) {
+      // Das Konto darf nicht umwandeln lassen. Lag es nur an einer Spur, die es bloss umgewandelt gibt, laeuft der Titel mit denen, die in der Datei stecken
+      const inFile = this._chooseTracks(item, src0, req, { convert: false });
+      if (inFile.audioIndex !== chosen.audioIndex || inFile.subtitleIndex !== chosen.subtitleIndex) {
+        chosen = inFile;
+        info = await ask(asked);
+        first = answer(info);
+      }
+    }
+    const settled = !first || !allowTranscode || (first.SupportsDirectPlay && !forceTranscode);
     let limits = settled ? null : asked;
     for (const next of settled ? [] : TranscodeRules.followUps(asked, first, { keepPicture: !forceTranscode })) {
       const again = await ask(next);
@@ -382,11 +442,18 @@ class PlayerController extends EventEmitter {
       break;
     }
     mark('antwort');
-    const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId: req.mediaSourceId, deviceId: client.deviceId, forceTranscode });
+    const res = resolvePlayback({ info, base: client.baseUrl, itemId: item.Id, mediaSourceId, deviceId: client.deviceId, forceTranscode, allowTranscode });
+    if (!chosen) {
+      chosen = this._chooseTracks(item, res.source, req);
+      if (res.isHls) Object.assign(chosen, { audioIndex: res.defaultAudioIndex, subtitleIndex: res.defaultSubtitleIndex ?? -1 }); // diese stecken schon im Strom
+    }
     // Ruecksprung beim Fortsetzen (Einstellung), nicht beim Neuladen an derselben Stelle
     const rewind = startTicks > 0 && !noRewind ? ps.resumeRewindSec ?? 0 : 0;
     if (res.isHls) res.url = TranscodeRules.withPieceLength(res.url, res.source, ticksToSeconds(item.RunTimeTicks), Math.max(0, ticksToSeconds(startTicks) - rewind));
-    return { item, startTicks, res, audioIndex, subtitleIndex, reqAudio: req.audioIndex, reqSub: req.subtitleIndex, rewind, forced: forceTranscode, bitrate, limits, audioChannels: limits?.audioChannels ?? outChannels, since, times };
+    // Hat eine Folge dazwischen nur eine Fassung, bleibt der Name der letzten gemerkt
+    const version = sources.length > 1 ? src0.Name : from?.version ?? null;
+    const audioChannels = limits?.audioChannels ?? outChannels;
+    return { item, startTicks, res, ...chosen, version, rewind, forced: !!req.forceTranscode, bitrate, limits, audioChannels, since, times };
   }
 
   async _openMpv(sid) {
@@ -420,6 +487,7 @@ class PlayerController extends EventEmitter {
     mpv.on('log-message', live((m) => {
       const line = String(m.text ?? '').trim();
       if (LINE_CUT.test(line)) this._cutAt = Date.now();
+      if (NO_DECODER.test(line) && DECODER_OF[m.prefix]) this._onUnreadable(DECODER_OF[m.prefix]);
       this.log.note('mpv', `${m.level ?? ''} [${m.prefix ?? ''}] ${line}`);
     }));
     mpv.on('exit', (e) => {
@@ -584,18 +652,27 @@ class PlayerController extends EventEmitter {
   // ---------- Laden eines Eintrags ----------
 
   /**
-   * Etwas anderes laden, solange der Player offen ist (Folge, Teil, Spur, Qualitaet, Fassung): immer nur eines zugleich, ein zweiter Wunsch waehrend des
-   * Ladens zaehlt nicht. Scheitert es, steht der Grund im Fehlerbild.
-   * @returns {false|Promise<any>} false, wenn es nicht beginnt
+   * Etwas anderes laden, solange der Player offen ist (Folge, Teil, Spur, Qualitaet, Fassung): immer nur eines zugleich. Ein anderer Titel zaehlt nicht,
+   * solange der Wechsel geplant wird; Qualitaet, Spur und Fassung gehen in ihn ein (_planWish). Scheitert er, steht der Grund im Fehlerbild.
+   * @param {(sid:number) => Promise<object|null>} plan was zu laden ist (_prepare), null: es bleibt beim laufenden Strom
+   * @returns {false|Promise<void>} false, wenn der Wechsel nicht beginnt
    */
-  _change(load) {
+  _change(plan) {
     if (!this.cur || this.busy || this.stopping) return false;
     this.busy = true;
     const sid = this._session;
-    return load(sid)
-      .catch((e) => {
-        if (!(e instanceof Cancelled) && this._session === sid) this._fail(e.message);
+    const fail = (e) => {
+      if (!(e instanceof Cancelled) && this._session === sid) this._fail(e.message);
+    };
+    return plan(sid)
+      .then((prepared) => {
+        if (!prepared) return;
+        // Auf mpv wartet der Wechsel nicht: was der Nutzer ab jetzt waehlt, ist schon der naechste
+        const loading = this._startItem(prepared, sid);
+        const c = this.cur;
+        loading.catch((e) => this.cur === c && fail(e));
       })
+      .catch(fail)
       .finally(() => {
         if (this._session !== sid) return;
         this.busy = false;
@@ -605,11 +682,27 @@ class PlayerController extends EventEmitter {
 
   /**
    * Plant einen Wechsel im laufenden Player (_prepare). Fehlt dabei nur kurz die Verbindung, versucht er es noch einige Male, solange der Player offen ist;
-   * was der Server ablehnt, gilt sofort.
+   * was der Server ablehnt, gilt sofort. wish: die Anfrage; die Befehle "audio", "sub" und "version" schreiben hinein, was der Nutzer inzwischen waehlt, und
+   * "quality" merkt sich die Qualitaet. Geladen wird erst, was dazu passt: sonst gaelte die Wahl nicht, obwohl die Bedienung sie bestaetigt hat.
    */
-  _plan(req, sid, o) {
+  async _planWish(wish, sid, o) {
+    this._wish = wish;
     const since = Date.now(); // das Protokoll zaehlt ab dem Wunsch, nicht ab dem letzten Versuch
-    return askAgain(() => this._prepare(req, { ...o, since }), { waits: PLAN_WAITS_MS, within: PLAN_WITHIN_MS, again: isConnectionError, wanted: () => this._session === sid });
+    const chosen = () => JSON.stringify([this.quality, wish]);
+    try {
+      for (;;) {
+        const asked = chosen();
+        const wanted = () => this._session === sid && chosen() === asked;
+        const planning = askAgain(() => this._prepare({ ...wish }, { ...o, since }), { waits: PLAN_WAITS_MS, within: PLAN_WITHIN_MS, again: isConnectionError, wanted });
+        const [plan] = await Promise.allSettled([planning]);
+        this._ensure(sid);
+        if (chosen() !== asked) continue;
+        if (plan.reason) throw plan.reason;
+        return plan.value;
+      }
+    } finally {
+      if (this._wish === wish) this._wish = null;
+    }
   }
 
   /**
@@ -632,11 +725,12 @@ class PlayerController extends EventEmitter {
     this._push({ phase: 'error', error: message, skip: null });
   }
 
-  /** Anderer Titel in derselben Sitzung (naechste Folge, Folge aus der Liste, Teil). */
+  /** Anderer Titel in derselben Sitzung (naechste Folge, Folge aus der Liste, Teil): Sprache, Untertitel und Fassung gehen mit. */
   _switchItem(req, { atEnd = false } = {}) {
-    return this._change(async (sid) => {
+    return this._change((sid) => {
+      const from = this._tracksOf(this.cur);
       this._leaveItem(atEnd);
-      await this._startItem(await this._plan(req, sid), sid);
+      return this._planWish({ ...req, from }, sid);
     });
   }
 
@@ -644,55 +738,59 @@ class PlayerController extends EventEmitter {
    * Laedt denselben Eintrag neu an der aktuellen Position, z. B. nach einem Spurwechsel im Transcode (die Spur steckt dann
    * im Strom, der Server muss neu codieren) oder als Rueckfall auf Transcode, wenn Direct Play nicht abspielbar war.
    * Bis der neue Strom geplant ist, spielt der bisherige weiter; lehnt der Server ab (etwa: dieses Konto darf nicht umwandeln), bleibt es bei ihm, und ein
-   * Hinweis nennt den Grund. Ergebnis: ob der neue Strom laedt; null, wenn der Titel inzwischen zu Ende ist.
+   * Hinweis nennt den Grund. from: die Spuren, die weiter gelten; ohne Angabe die laufenden.
    */
-  _reload(over = {}) {
+  _reload(over = {}, from = null) {
     const c = this.cur;
     return this._change(async (sid) => {
       const pos = Math.max(0, this.state.position ?? c.startSec ?? 0);
-      const req = { itemId: c.item.Id, mediaSourceId: c.res.mediaSourceId, startTicks: secondsToTicks(pos), resume: false, forceTranscode: c.forced, ...over };
-      // Die Spuren bleiben, ausser der Aufruf nennt sie ausdruecklich (auch als undefined: eine andere Fassung hat eigene Spuren)
-      if (!('audioIndex' in over) && c.audioIdx != null) req.audioIndex = c.audioIdx;
-      if (!('subtitleIndex' in over) && c.subIdx != null) req.subtitleIndex = c.subIdx;
+      const req = { itemId: c.item.Id, mediaSourceId: c.res.mediaSourceId, startTicks: secondsToTicks(pos), resume: false, forceTranscode: c.forced, from: from ?? this._tracksOf(c), ...over };
       this._push({ phase: 'loading', error: null });
       let prepared;
       try {
-        prepared = await this._plan(req, sid, { noRewind: true });
+        prepared = await this._planWish(req, sid, { noRewind: true });
       } catch (e) {
         if (!c.started || c.broken || this.cur !== c) throw e;
-        this._push({ phase: 'playing', notice: { kind: 'unchanged', detail: e.message, at: Date.now() } });
-        return false;
+        this.quality = c.quality;
+        const why = c.unplayable ? { kind: 'unplayable' } : { kind: 'unchanged', detail: e.message };
+        this._push({ phase: 'playing', tracks: this._buildTracks(), notice: { ...why, at: Date.now() } });
+        return null;
       }
-      this._ensure(sid);
       if (c.started && !c.broken && !c.ended && this.mpv?.prop('eof-reached')) {
-        this._push({ phase: 'playing' });
+        this._push({ phase: 'playing', tracks: this._buildTracks() });
         return null;
       }
       // Der bisherige Strom lief so lange weiter: der neue beginnt, wo er jetzt steht, samt einem Sprung, der noch auf mpv wartet
       prepared.startTicks = secondsToTicks(Math.max(0, this.state.position + this._takeJump()));
       this._sendStopReport(this._takeStopReport());
-      await this._startItem(prepared, sid);
-      return true;
+      return prepared;
     });
+  }
+
+  /**
+   * Direkt laesst sich der Titel nicht abspielen: einmal ueber den Server, solange das erlaubt ist, mit einem Hinweis. over, from: siehe _reload.
+   * @returns {boolean} false, wenn das nicht (mehr) geht
+   */
+  _viaServer(over, from) {
+    const c = this.cur;
+    if (c.res.isTranscode || c.forced || c.unreadable.includes(c.audioIdx) || this.getSettings().player.allowTranscode === false) return false;
+    this._push({ notice: { kind: 'transcodeFallback', at: Date.now() } });
+    this._reload(over, from);
+    return true;
   }
 
   async _startItem(prepared, sid) {
     this._ensure(sid);
-    const mpv = this.mpv;
-    if (!mpv) throw new Cancelled();
+    if (!this.mpv) throw new Cancelled();
     const client = this.getClient();
-    const ps = this.getSettings().player;
-    const { item, startTicks, res, rewind } = prepared;
+    const { item, startTicks, res, rewind, source, version, choice, unreadable = [] } = prepared;
+    this.dropStopReports(item.Id);
     const streams = res.source.MediaStreams ?? [];
-    // Spuren: ausdruecklich gewaehlte zuerst, sonst nach den Sprach-Einstellungen (gleiche Logik wie die Detailseite), sonst Server-Vorgabe.
-    const picked = pickStreams(res.source, ps, this.getUi?.().language?.slice(0, 2), this.audio?.outChannels);
-    // Baut der Server den Strom (HLS, auch beim Direct Stream mit kopiertem Bild), zaehlt, was angefragt wurde: nur diese Tonspur steckt darin.
-    const audioIdx = prepared.reqAudio ?? (res.isHls ? prepared.audioIndex : picked.audioIndex) ?? res.defaultAudioIndex;
-    const subIdx = prepared.reqSub ?? (res.isHls ? prepared.subtitleIndex : picked.subtitleIndex) ?? res.defaultSubtitleIndex;
-    const subStream = streams.find((s) => s.Type === 'Subtitle' && s.Index === subIdx);
+    const audioIdx = prepared.audioIndex ?? res.defaultAudioIndex;
+    const subIdx = prepared.subtitleIndex;
     const useIds = !res.isHls;
     const aid = useIds ? mpvTrackId(streams, 'Audio', audioIdx) : null;
-    const sid2 = useIds && subStream && !subStream.IsExternal ? mpvTrackId(streams, 'Subtitle', subIdx) : null;
+    const sid2 = useIds ? mpvTrackId(streams, 'Subtitle', subIdx) : null;
     // Direct Play: nur Dateien neben dem Video kommen per URL. Im Strom des Servers: er liefert den gewaehlten Textuntertitel als eigene Datei.
     const externalSubs = useIds ? res.externalSubtitles : res.externalSubtitles.filter((s) => s.index === subIdx);
 
@@ -727,8 +825,14 @@ class PlayerController extends EventEmitter {
       started: false,
       forced: prepared.forced, // Umwandlung erzwungen, weil sich die Datei nicht direkt abspielen liess: bleibt beim Neuladen so
       broken: false, // der Strom ist tot (Fehler von mpv, abgerissen)
-      audioIdx,
+      quality: this.quality, // die Wahl, mit der er laeuft
+      source, // die Fassung mit der Vorgabe des Servers und, getrennt vom Laufenden, was jemand verlangt hat (_tracksOf)
+      version,
+      choice,
+      audioIdx, // was laeuft; null: eine Spur, die nur mpv kennt
       subIdx,
+      unreadable,
+      unplayable: null, // fuer den Ton ('aid') oder das Bild ('vid') dieses Ladens fehlt mpv der Decoder (_onUnreadable)
       audioChannels: prepared.audioChannels, // Kanalgrenze der Anfrage (fuer die Tags, wenn der Server selbst keine nennt)
       bitrate: plan // Obergrenze dieser Wiedergabe (planBitrate): das Qualitaetsmenue bietet nichts ueber der Grenze des Servers an
     };
@@ -771,7 +875,7 @@ class PlayerController extends EventEmitter {
     // "Naechste Folge" und "Folgen" stehen dann schon da und werden bedienbar, wenn die Liste kommt. Die frische Liste folgt in beiden Faellen (unten).
     const ofSeries = isEpisode && !!item.SeriesId;
     const known = ofSeries ? this._knownEpisodes(item.SeriesId) : null;
-    const episodesNow = known ? this._applyEpisodes(this._episodesOf(known, item)) : { next: null, episodes: ofSeries ? null : [] };
+    const episodesNow = known ? this._applyEpisodes(this._episodesOf(known, item)) : { next: null, episodes: ofSeries ? null : [], episodeId: null };
     this._push({
       phase: 'loading',
       itemId: item.Id,
@@ -792,7 +896,7 @@ class PlayerController extends EventEmitter {
       // Qualitaetswahl im Player (src/shared/bitrate.js qualityChoices): Wahl (0 = Automatisch), ob Transcoding erlaubt ist, die Stufen bis zur Grenze
       // des Servers ("Automatisch" nennt sie)
       quality: this._qualityState(plan),
-      ...(res.isHls ? { tracks: this._buildTracks() } : {})
+      tracks: this._buildTracks()
     });
     this._pushTags();
 
@@ -816,8 +920,13 @@ class PlayerController extends EventEmitter {
     if (item.Type === 'Movie') this._loadParts(c);
 
     c.load = { url: res.url, headers: client.mpvHeaders(), start: startSec, atPiece, loosePieces, bridge: this._bridges(res), aid, sid: sid2, externalSubs, title: `${title} ${subtitle}`.trim() };
-    await mpv.load(c.load);
+    await this._load(c);
     this._ensure(sid);
+  }
+
+  /** Uebergibt den Eintrag an mpv und merkt sich seine Nummer: nur ein "end-file" mit ihr gilt ihm. */
+  async _load(c) {
+    c.entry = await this.mpv.load(c.load);
   }
 
   /**
@@ -863,17 +972,18 @@ class PlayerController extends EventEmitter {
     return hit && hit.owner === episodeOwner(this.getClient()) ? hit.eps : null;
   }
 
-  /** Naechste Folge und Liste fuer den Player aus den Folgen der Serie; ohne Folgen keins von beidem. */
+  /** Naechste Folge, Liste und die Kennung der laufenden darin (entryOf); ohne Folgen nichts davon. */
   _episodesOf(eps, item) {
     if (!eps) return { next: null, list: [] };
-    return { next: nextEpisode(eps, item.Id), list: buildEpisodeList(eps, { spoilerProtection: !!this.getSettings().general?.spoilerProtection }) };
+    const id = entryOf(eps, item)?.Id;
+    return { id, next: nextEpisode(eps, id), list: buildEpisodeList(eps, { spoilerProtection: !!this.getSettings().general?.spoilerProtection }) };
   }
 
-  /** Merkt, was der Hauptprozess selbst braucht (naechste Folge, Kennungen der Serie), und liefert den Zustand fuer das Steuerungsfenster. */
-  _applyEpisodes({ next, list }) {
+  /** Merkt, was der Hauptprozess selbst braucht (naechste Folge, Kennungen der uebrigen), und liefert den Zustand fuer das Steuerungsfenster. */
+  _applyEpisodes({ id = null, next, list }) {
     this.cur.next = next;
-    this.cur.episodeIds = new Set(list.map((e) => e.id));
-    return { next: next ? { id: next.Id, title: next.Name, label: Format.episodeNumbers(next) } : null, episodes: list };
+    this.cur.otherEpisodes = new Set(list.map((e) => e.id).filter((other) => other !== id));
+    return { next: next ? { id: next.Id, title: next.Name, label: Format.episodeNumbers(next) } : null, episodes: list, episodeId: id };
   }
 
   /**
@@ -973,6 +1083,7 @@ class PlayerController extends EventEmitter {
     if (jumps) this.mpv.seek(at).catch(() => {});
     for (const name of jumps ? ['duration'] : ['duration', 'time-pos']) this._onProperty(name, this.mpv.prop(name)); // was mpv schon vorher gemeldet hat, zaehlt erst jetzt
     this._push({ phase: 'playing' });
+    if (c.unplayable) this._passToServer(c);
     this._watchStall();
     this.log.note('laeuft', { dauerMpv: Number(this.state.duration) || null, stelle: Math.round(at), nachMs: Date.now() - c.since });
     this.getClient()?.reportStart(this._payload({ PositionTicks: secondsToTicks(at) }));
@@ -980,7 +1091,36 @@ class PlayerController extends EventEmitter {
     this.reportTimer = setInterval(() => this._report('TimeUpdate'), 10000);
     this._watchAudio(c);
     this._attachArtwork(c);
-    this.mpv.attachExternalSubs(() => (this.cur === c ? c.subIdx : null)); // nebenher: einen Untertitel bereitzustellen dauert beim Server womoeglich laenger als das Bild
+    const { mpv } = this;
+    // Nebenher: einen Untertitel bereitzustellen dauert beim Server womoeglich laenger als das Bild
+    mpv.selectTracks(() => (this.cur === c ? c.load : null)).then(() => this.cur === c && mpv.attachExternalSubs(() => (this.cur === c ? c.subIdx : null)));
+  }
+
+  /**
+   * mpv fehlt der Decoder fuer den Ton ('aid') oder das Bild ('vid') (NO_DECODER). Es waehlt die Spur ab und spielt den Rest weiter, stumm oder schwarz. Die Zeile
+   * kommt vor oder nach "file-loaded", auch noch einmal nach selectTracks. Hat mpv selbst eine andere Spur genommen, ist nichts zu tun.
+   */
+  async _onUnreadable(id) {
+    const c = this.cur;
+    if (!c) return;
+    const { audioIdx } = c;
+    const { entry } = this.mpv;
+    const running = await this.mpv.getProperty(id).catch(() => 0);
+    if (this.cur !== c || c.entry !== entry || c.audioIdx !== audioIdx || c.unplayable === id || Number.isInteger(running)) return;
+    this.log.note('kein-decoder', { art: id === 'aid' ? 'ton' : 'bild', spur: id === 'aid' ? audioIdx : null });
+    c.unplayable = id;
+    if (c.started) this._passToServer(c);
+  }
+
+  /** Was mpv nicht lesen kann, wandelt der Server um: eine Tonspur, solange sie gewaehlt ist, das Bild fuer die ganze Fassung. Geht das nicht, sagt es ein Hinweis. */
+  _passToServer(c) {
+    const unreadable = c.unplayable === 'aid' && Number.isInteger(c.audioIdx) ? [...c.unreadable, c.audioIdx] : null;
+    const over = unreadable ? {} : { forceTranscode: true };
+    const wish = this._wish;
+    if (wish && this.getSettings().player.allowTranscode !== false) {
+      // Ein neuer Strom desselben Titels wird schon geplant: dann gilt es fuer ihn
+      if (wish.mediaSourceId === c.res.mediaSourceId) Object.assign(wish, over, unreadable && { from: { ...wish.from, unreadable } });
+    } else if (!this._viaServer(over, unreadable && { ...this._tracksOf(c), unreadable })) this._push({ notice: { kind: 'unplayable', at: Date.now() } });
   }
 
   /** mpv zeigt das erste Bild dieses Ladens ("playback-restart" kommt danach auch nach jedem Sprung): wie lange der Start gedauert hat, fuer das Protokoll. */
@@ -1001,31 +1141,37 @@ class PlayerController extends EventEmitter {
     await this.mpv.commandAsync('video-add', file, 'auto', 'Jellycloud', '', 'yes').catch(() => {});
   }
 
-  _onEndFile({ reason, error }) {
+  /**
+   * mpv ist mit einem Eintrag fertig. "stop" meldet es auch, wenn der Player selbst wechselt oder anhaelt; dann ist es nicht (mehr) der laufende Eintrag. Ist
+   * er es, kam der Befehl von aussen: "Stopp" der Tastatur oder des Medienfensters.
+   */
+  _onEndFile({ reason, error, entry }) {
     this.log.note('end-file', { grund: reason ?? null, fehler: error ?? null, stelle: Number(this.state.position) || 0 });
     const c = this.cur;
-    if (reason !== 'error' || !c) return;
-    c.broken = true;
-    // Erst im naechsten Umlauf: kommt der Fehler zusammen mit der Antwort auf "loadfile", gilt das Laden sonst noch als im Gang (busy)
+    if (!c) return;
+    // Erst im naechsten Umlauf: kommt die Meldung zusammen mit der Antwort auf "loadfile", kennt der Player die Nummer des Eintrags noch nicht (_load), und beim
+    // Start gilt das Laden noch als im Gang (busy)
     setImmediate(() => {
-      if (this.cur !== c || this.busy || this.stopping) return;
+      if (this.cur !== c || this.stopping || entry !== c.entry) return;
+      if (reason === 'stop' && entry !== undefined) return this.stop(false, 'Stopp in mpv (Tastatur oder Medienfenster)');
+      if (reason !== 'error') return;
+      c.broken = true;
+      if (this.busy) return;
       // FFmpeg oeffnet nicht alles, was curl oeffnet: es folgt keiner Weiterleitung (mpv-args.js). Also dieselbe Adresse noch einmal mit curl, aber nur bis zur
       // Frist: auf einen Server, der schweigt, wartet curl ohne Ende
       const left = OPEN_WITHIN_MS - (Date.now() - c.since);
       if (c.load?.bridge && !c.started && left > 0) {
         this.log.note('mit-curl');
         c.broken = false;
+        c.unplayable = null;
         c.load = { ...c.load, bridge: false };
-        this.mpv?.load(c.load).catch(() => {});
-        setTimeout(() => this.cur === c && !c.started && !c.broken && this._onEndFile({ reason: 'error', error: 'timeout' }), left).unref?.();
+        this._load(c).catch(() => {});
+        setTimeout(() => this.cur === c && !c.started && !c.broken && this._onEndFile({ reason: 'error', error: 'timeout', entry: c.entry }), left).unref?.();
         return;
       }
       // Direct Play ging nicht (Format, Netz, Server): einmal automatisch auf Transcode ausweichen, solange das erlaubt ist.
-      if (!c.res.isTranscode && !c.forced && this.getSettings().player.allowTranscode !== false) {
-        c.forced = true;
-        this._push({ notice: { kind: 'transcodeFallback', at: Date.now() } });
-        this._reload();
-      } else this._fail(text('Die Datei lässt sich nicht öffnen', 'The file couldn’t be opened') + (error ? ` (${error})` : ''));
+      if (this._viaServer({ forceTranscode: true })) return;
+      this._fail(c.unplayable ? notPlayable() : text('Die Datei lässt sich nicht öffnen', 'The file couldn’t be opened') + (error ? ` (${error})` : ''));
     });
   }
 
@@ -1057,6 +1203,7 @@ class PlayerController extends EventEmitter {
         break;
       case 'pause':
         this._push({ paused: !!value });
+        if (!value) this._pausedByMinimize = false; // jemand hat im Hintergrund fortgesetzt: danach zaehlt nur noch, was er selbst waehlt
         if (this.cur?.started) this._report(value ? 'Pause' : 'Unpause');
         if (value && this.cur?.started) this._applyCountdown(this.skip.paused());
         break;
@@ -1072,8 +1219,9 @@ class PlayerController extends EventEmitter {
         this._push({ speed: value });
         break;
       case 'eof-reached':
-        if (value === true) this._onEof();
-        else if (value === false && this.cur?.ended) {
+        if (value === true) {
+          if (this.cur?.started) this._onEof(); // sonst galt es noch dem Eintrag davor
+        } else if (value === false && this.cur?.ended) {
           // nach dem Ende zurueckgesprungen: die Folge laeuft wieder, der Countdown vom Ende gilt nicht mehr
           this.cur.ended = false;
           if (this._countdown && !this._countdown.inCredits) {
@@ -1089,6 +1237,7 @@ class PlayerController extends EventEmitter {
         this._watchStall();
         break;
       case 'track-list':
+        if (!this.cur && this._wish) break; // der naechste Titel wird geplant: solange stehen die Zeilen des alten im Menue (_pickTrack)
         this._push({ tracks: this._buildTracks(value ?? []) });
         break;
       case 'chapter-list':
@@ -1162,10 +1311,20 @@ class PlayerController extends EventEmitter {
     };
   }
 
-  /** Spuren fuer das Menue: im Strom des Servers kennt mpv nur die eine, dann gilt die Liste des Servers (Wechsel = neu laden). */
-  _buildTracks(list) {
+  /**
+   * Spuren fuer das Menue. Im Strom des Servers kennt mpv nur die eine, dann gilt die Liste des Servers (Wechsel = neu laden); sie gilt auch, solange die Datei
+   * laedt: die Wahl steht so mit dem Titel schon da. Was nur umgewandelt ankommt (onlyConverted), steht bloss da, wenn das Umwandeln erlaubt ist.
+   */
+  _buildTracks(list = this.mpv?.prop('track-list') ?? []) {
     const c = this.cur;
-    return c?.res.isHls ? serverTracks(c.streams, c.audioIdx, c.subIdx) : fileTracks(list, c?.streams ?? [], (t) => this._externalIndex(t));
+    const planned = this._wish?.from; // wird ein neuer Strom geplant, steht der Haken schon bei dem, was er bringt
+    const { audioIdx, subIdx } = planned ?? c ?? {};
+    const convert = this.getSettings().player.allowTranscode !== false;
+    if (c && (c.res.isHls || !c.started)) return serverTracks(c.streams.filter((s) => convert || !onlyConverted(s)), audioIdx, subIdx);
+    const tracks = fileTracks(list, c?.streams ?? [], (t) => this._externalIndex(t), { convert });
+    if (Number.isInteger(planned?.audioIdx)) for (const r of tracks.audio) r.selected = r.id === audioIdx;
+    if (Number.isInteger(planned?.subIdx)) for (const r of tracks.sub) r.selected = r.id === subIdx;
+    return tracks;
   }
 
   /** Index beim Server zu einem angehaengten Untertitel: mpv nennt die Adresse, von der er kam. */
@@ -1173,10 +1332,47 @@ class PlayerController extends EventEmitter {
     return this.cur?.res.externalSubtitles.find((s) => s.url === track['external-filename'])?.index ?? -1;
   }
 
-  /** Index beim Server zur Untertitelspur von mpv; -1 = keiner. */
-  _subtitleIndex(id) {
-    const track = this.mpv?.prop('track-list')?.find((t) => t.type === 'sub' && t.id === id);
-    return track?.external ? this._externalIndex(track) : streamIndexFromMpvId(this.cur?.streams, 'Subtitle', id);
+  /** Der Titel laeuft, und mpv hat diesen Untertitel, den der Server als Datei liefert, (noch) nicht: ein Klick auf ihn versucht es gleich neu. */
+  _subtitleMissing(index) {
+    const { started, res } = this.cur;
+    return started && res.externalSubtitles.some((s) => s.index === index) && !this.mpv.prop('track-list')?.some((t) => this._externalIndex(t) === index);
+  }
+
+  /**
+   * Eine Zeile aus dem Menue "Ton und Untertitel" gewaehlt; id: ihre Nummer beim Server ("mpv…" fuer eine Spur, die nur mpv kennt), null: Untertitel aus. Das ist
+   * eine Wahl, auch wenn die Spur schon lief. Wird gerade geplant (ein neuer Strom oder der naechste Titel), gilt sie auch dort: _planWish fragt dann noch einmal.
+   * Kann nur der Server die Spur liefern (onlyConverted, unreadable), wird neu geplant, ebenso danach mit einer aus der Datei; sie laeuft dann wieder direkt.
+   * @returns {boolean} false, wenn sie nicht gilt
+   */
+  _pickTrack(type, id) {
+    const c = this.cur;
+    const isAudio = type === 'audio';
+    const rows = this.state.tracks?.[type] ?? [];
+    const row = rows.find((r) => r.id === id);
+    if ((!c && !this._wish) || (!row && (isAudio || id !== null))) return false;
+    const index = row ? (Number.isInteger(id) ? id : null) : -1;
+    const [asked, running] = isAudio ? ['audioIndex', 'audioIdx'] : ['subtitleIndex', 'subIdx'];
+    const picked = ({ source, choice }) => ({ [running]: index, choice: { ...choice, mediaSourceId: source.Id, [asked]: index } });
+    if (this._wish) this._wish.from = { ...this._wish.from, ...picked(this._wish.from) };
+    const needsServer = c?.streams.some((s) => s.Index === index && onlyConverted(s)) || (isAudio && c?.unreadable.includes(index));
+    if (c && !c.res.isHls && !needsServer) {
+      const mpvId = row ? row.mpvId ?? mpvTrackId(c.streams, isAudio ? 'Audio' : 'Subtitle', index) : null;
+      Object.assign(c, picked(c));
+      c.load[isAudio ? 'aid' : 'sid'] = mpvId; // laedt die Datei noch, gilt es, sobald sie da ist (selectTracks)
+      if (c.started) this.mpv.setProperty(isAudio ? 'aid' : 'sid', mpvId ?? (isAudio ? 'auto' : 'no')).catch(() => {});
+      if (isAudio && c.unplayable === 'aid') {
+        c.unplayable = null; // ob mpv die neue Spur lesen kann, meldet es gleich
+        if (c.started) this._watchAudio(c);
+      }
+      this._pushTags();
+      this._report(isAudio ? 'AudioTrackChange' : 'SubtitleTrackChange');
+    } else if (c && !this._wish) {
+      const runs = index === (c[running] ?? -1) && (isAudio || !this._subtitleMissing(index));
+      if (runs) Object.assign(c, picked(c));
+      else if (this._reload({}, { ...this._tracksOf(c), ...picked(c) }) === false) return false;
+    }
+    this._push({ tracks: { ...this.state.tracks, [type]: rows.map((r) => ({ ...r, selected: r.id === id })) } });
+    return true;
   }
 
   /** Was die Regeln fuer Ueberspringen und Countdown ueber die laufende Wiedergabe wissen muessen. */
@@ -1422,26 +1618,38 @@ class PlayerController extends EventEmitter {
   /**
    * Prueft kurz nach dem Start, ob mpv die Tonausgabe wirklich geoeffnet hat. Fehlt sie trotz Tonspur und laufendem Bild
    * (Geraet lehnt Bitstream, exklusiven Modus oder die Kanalzahl ab), geht es mit der sichersten Einstellung weiter:
-   * PCM-Stereo im gemeinsamen Modus. Lieber Stereo als Stille.
+   * PCM-Stereo im gemeinsamen Modus. Lieber Stereo als Stille. Fehlt nicht die Ausgabe, sondern der Decoder, aenderte das nichts (_onUnreadable).
+   * Gezaehlt wird nur, solange etwas laeuft: bis 1.2.128 lief die Kontrolle in einer Pause ab, und der Film blieb danach stumm.
    */
   _watchAudio(c) {
     clearInterval(this._audioTimer);
-    let ticks = 0;
+    let seconds = 0;
     let silent = 0;
     this._audioTimer = setInterval(() => {
       const m = this.mpv;
-      if (!m || this.cur !== c || ++ticks > 30) return clearInterval(this._audioTimer);
-      if (!this.state.tracks?.audio?.length) return; // Datei ohne Ton
-      if (m.prop('audio-out-params')) return clearInterval(this._audioTimer); // Ausgabe laeuft
+      if (!m || this.cur !== c || c.unplayable === 'aid' || m.prop('audio-out-params')) return clearInterval(this._audioTimer); // die Ausgabe laeuft, oder es ist vorbei
       if (m.prop('pause') || m.prop('core-idle') !== false || m.prop('paused-for-cache')) return; // es laeuft (noch) nichts
-      if (++silent < 3) return;
+      if (++seconds > 30) return clearInterval(this._audioTimer);
+      if (!this.state.tracks?.audio?.length || ++silent < 3) return; // Datei ohne Ton
       clearInterval(this._audioTimer);
-      this._audioFallback();
+      this._audioFallback(c);
     }, 1000);
     this._audioTimer.unref?.();
   }
 
-  async _audioFallback() {
+  /**
+   * Laesst sich die Tonausgabe nicht oeffnen, waehlt mpv die Tonspur ab. Nach einer anderen Einstellung kommt der Ton erst wieder, wenn die Spur neu gewaehlt
+   * wird; "ao-reload" tut ohne offene Ausgabe nichts, und "auto" steht als Option schon da (nachgemessen mit diesem mpv).
+   */
+  async _reopenAudio(c) {
+    const m = this.mpv;
+    const tracks = await m.getProperty('track-list').catch(() => null);
+    const audio = tracks?.filter((t) => t.type === 'audio') ?? [];
+    if (this.cur !== c || !audio.length || audio.some((t) => t.selected)) return;
+    await m.setProperty('aid', (audio.find((t) => t.id === c.load.aid) ?? audio[0]).id).catch(() => {});
+  }
+
+  async _audioFallback(c) {
     const m = this.mpv;
     if (!m || this._audioFellBack) return;
     this._audioFellBack = true;
@@ -1449,13 +1657,16 @@ class PlayerController extends EventEmitter {
     await m.setProperty('audio-spdif', '').catch(ignore);
     await m.setProperty('audio-exclusive', 'no').catch(ignore);
     await m.setProperty('audio-channels', 'stereo').catch(ignore);
-    await m.command('ao-reload').catch(ignore);
+    await this._reopenAudio(c);
     this._channelsMode = 'stereo';
     this.audio = { ...(this.audio ?? {}), channels: 'stereo', passthrough: false, exclusive: false, outChannels: 2 };
     this._push({ notice: { kind: 'audioFallback', at: Date.now() }, audioCfg: this._audioCfg() });
   }
 
-  /** Kanalmodus waehrend der Wiedergabe wechseln ('auto' = so, wie die Erkennung es waehlt). Gilt bis zum Ende der Sitzung. */
+  /**
+   * Kanalmodus waehrend der Wiedergabe wechseln ('auto' = so, wie die Erkennung es waehlt). Gilt bis zum Ende der Sitzung; nimmt das Geraet ihn nicht an, geht es
+   * nach ein paar Sekunden wieder mit Stereo weiter (_watchAudio).
+   */
   async _setChannels(mode) {
     const m = this.mpv;
     if (!m || !(mode in CHANNEL_MODES)) return;
@@ -1468,7 +1679,13 @@ class PlayerController extends EventEmitter {
     const outChannels = { stereo: 2, '5.1': 6, '7.1': 8 }[ch] ?? this.audio?.outChannels ?? null;
     this.audio = { ...(this.audio ?? {}), channels: ch, outChannels };
     await m.setProperty('audio-channels', ch).catch(() => {});
+    if (this.mpv !== m) return;
     this._push({ audioCfg: this._audioCfg() });
+    const c = this.cur;
+    this._audioFellBack = false;
+    if (!c?.started) return; // sonst prueft es _onFileLoaded
+    await this._reopenAudio(c);
+    if (this.cur === c) this._watchAudio(c);
   }
 
   // ---------- Meldungen an Jellyfin ----------
@@ -1516,12 +1733,16 @@ class PlayerController extends EventEmitter {
     const pos = atEnd ? this.state.duration || this.state.position : this.state.position;
     const ticks = secondsToTicks(pos ?? 0);
     this.lastStopped = { itemId: c.item.Id, seriesId: c.item.SeriesId ?? null, positionTicks: ticks };
+    if (c.started) this._played.add(c.item.Id);
     this.cur = null;
     this._watchStall();
     const client = this.getClient();
     if (!client) return null;
     return {
       client,
+      at: Date.now(),
+      stopped: this.lastStopped,
+      about: [c.item.Id, c.item.SeasonId, c.item.SeriesId],
       payload: c.started ? { ItemId: c.item.Id, MediaSourceId: c.res.mediaSourceId, PlaySessionId: c.res.playSessionId, PositionTicks: ticks } : null,
       // Ende der Umsetzung bei jedem Strom, den der Server baut (Transcode und Direct Stream ueber HLS), nur die eigene (Plan P20, X6). Auch wenn der Titel
       // noch lud: der Umwandler laeuft ab der ersten Anfrage
@@ -1529,16 +1750,82 @@ class PlayerController extends EventEmitter {
     };
   }
 
+  /**
+   * Meldet dem Server im Hintergrund das Ende des Titels und danach das seiner Umwandlung. Fehlt die Verbindung (er startet gerade neu), kommt die Meldung
+   * spaeter noch einmal, hoechstens STOP_WITHIN_MS lang; die Umwandlung wartet nur auf den ersten Versuch. Bis 1.2.128 gab es keinen zweiten, und "Fortsetzen"
+   * begann dort, wo der Ausfall begonnen hatte. Ein Titel, der noch nicht lief (payload null), hat nichts zu melden.
+   */
   _sendStopReport(snap) {
-    if (!snap) return Promise.resolve();
-    const p = (async () => {
-      if (snap.payload) await snap.client.reportStopped(snap.payload);
-      if (snap.encoding) await snap.client.stopEncoding(snap.encoding);
-    })()
-      .catch(() => {})
-      .finally(() => this._reports.delete(p));
-    this._reports.add(p);
-    return p;
+    if (!snap) return;
+    const { client, payload, encoding } = snap;
+    if (payload) {
+      this.dropStopReports(payload.ItemId, client);
+      this._unsent.add(snap);
+      this._deliver(snap);
+    }
+    if (encoding) this._sending(Promise.resolve(snap.answered).then(() => client.stopEncoding(encoding)));
+  }
+
+  /** Merkt sich eine laufende Meldung, bis sie vorbei ist (hasPendingReports, flushReports). */
+  _sending(p) {
+    const done = p.catch(() => {}).finally(() => this._reports.delete(done));
+    this._reports.add(done);
+  }
+
+  /**
+   * Schickt eine Stopped-Meldung ab; snap.answered: der erste Versuch ist vorbei. Ist die Anmeldung abgelaufen (401), nuetzt kein Takt: die Meldung bleibt liegen
+   * (snap.held), bis dasselbe Konto wieder eine Verbindung hat (connectionChanged).
+   */
+  _deliver(snap) {
+    let answered;
+    snap.answered = new Promise((r) => (answered = r));
+    let via;
+    const tell = async () => {
+      // Inzwischen gilt womoeglich die andere Adresse desselben Profils oder eine neue Anmeldung
+      const now = this.getClient();
+      via = now?.userId === snap.client.userId ? now : snap.client;
+      try {
+        await via.reportStopped(snap.payload);
+        this._unsent.delete(snap);
+      } finally {
+        answered();
+      }
+      if (snap.late) this.emit('reported', snap.stopped);
+    };
+    const sent = askAgain(tell, { waits: sideWaits(), within: STOP_WITHIN_MS, again: isConnectionError, wanted: () => this._unsent.has(snap) });
+    this._sending(
+      sent.catch((e) => {
+        if (e.status !== 401) return this._unsent.delete(snap);
+        snap.held = true;
+        if (this.getClient() !== via) this.connectionChanged(); // die neue Anmeldung kam der Antwort zuvor
+      })
+    );
+  }
+
+  /** Die App hat eine neue Verbindung (Anmeldung, anderes Profil, andere Adresse): was fuer ihr Konto liegen blieb, geht jetzt hinaus. */
+  connectionChanged() {
+    const userId = this.getClient()?.userId;
+    for (const s of this._unsent) {
+      if (!s.held || s.client.userId !== userId) continue;
+      s.held = false;
+      s.resent = true;
+      if (Date.now() - s.at > HELD_WITHIN_MS) this._unsent.delete(s);
+      else this._deliver(s);
+    }
+  }
+
+  /** Wer sich eben wieder angemeldet hat und gleich fortsetzt (id: Titel oder Serie), soll an der aufgehobenen Stelle beginnen: der Server muss sie erst kennen. */
+  async _resentReport(id) {
+    const sent = [...this._unsent].filter((s) => s.resent && s.about.includes(id)).map((s) => s.answered);
+    if (sent.length) await Promise.race([Promise.all(sent), sleep(STOP_WAIT_MS)]);
+  }
+
+  /**
+   * Der Titel startet neu, endet noch einmal oder jemand setzt "Gesehen" bzw. "Nicht gesehen" (id: er selbst, seine Staffel oder Serie): eine Stopped-Meldung, die
+   * noch auf den Server wartet, gilt nicht mehr. Jellyfin naehme sie an, ohne die Zeit zu vergleichen, und die alte Stelle ueberschriebe den neuen Stand.
+   */
+  dropStopReports(id, client = this.getClient()) {
+    for (const s of this._unsent) if (s.client.userId === client?.userId && s.about.includes(id)) this._unsent.delete(s);
   }
 
   /** Wartet (hoechstens `ms`) auf noch laufende Meldungen, z. B. vor dem Beenden der App. */
@@ -1549,7 +1836,7 @@ class PlayerController extends EventEmitter {
 
   /**
    * Befehl ueber den Steuerkanal (Plan P19, src/main/remote-channel.js): Stop schliesst wie der eigene Knopf (zuerst die genaue Stelle an den Server, dann das
-   * Ende einer Umsetzung); Pause, Unpause und PlayPause wirken nur auf eine laufende Wiedergabe. Andere Befehle gibt es hier nicht.
+   * Ende einer Umsetzung); Pause, Unpause und PlayPause gelten wie die eigene Pause auch, solange geplant wird oder laedt. Andere Befehle gibt es hier nicht.
    */
   remote(command) {
     if (!this.mpv || this.stopping) return;
@@ -1558,10 +1845,9 @@ class PlayerController extends EventEmitter {
       this.stop(false, 'Steuerkanal: Stop von einem anderen Geraet');
       return;
     }
-    if (!this.cur?.started) return;
-    const paused = !!this.state.paused;
-    const want = command === 'Pause' ? true : command === 'Unpause' ? false : command === 'PlayPause' ? !paused : null;
-    if (want === null || want === paused) return;
+    const want = command === 'Pause' ? true : command === 'Unpause' ? false : command === 'PlayPause' ? !this.state.paused : null;
+    if (want === null) return;
+    this._pausedByMinimize = false; // eine Pause von aussen bleibt auch, wenn das Fenster zurueckkommt
     this.mpv.setProperty('pause', want).catch(() => {});
   }
 
@@ -1575,12 +1861,19 @@ class PlayerController extends EventEmitter {
     return by;
   }
 
+  /**
+   * Ein Befehl der Bedienung. Qualitaet, Spur und Fassung gelten auch, waehrend ein Wechsel geplant wird: sie gehen in ihn ein (_wish), und geladen wird einmal.
+   * Die Fassung nur, solange es derselbe Titel bleibt: ihre Kennung gehoert zu ihm.
+   * @returns {false|void} false, wenn eine Wahl nicht gilt; die Bedienung bestaetigt sie dann nicht
+   */
   _onCommand(cmd) {
     const m = this.mpv;
-    if (typeof cmd?.type !== 'string' || (!m && !WITHOUT_MPV.has(cmd.type))) return;
+    if (typeof cmd?.type !== 'string' || (!m && !WITHOUT_MPV.has(cmd.type))) return false;
     const num = (v, lo, hi, d = 0) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
     const fail = () => {};
-    const built = !!this.cur?.res.isHls; // der Server baut den Strom: eine Spur steckt darin, und jeder Sprung kostet ihn einen Neustart
+    const c = this.cur;
+    const built = !!c?.res.isHls; // der Server baut den Strom: eine Spur steckt darin, und jeder Sprung kostet ihn einen Neustart
+    const wish = this._wish;
     switch (cmd.type) {
       case 'pause':
         m.setProperty('pause', typeof cmd.value === 'boolean' ? cmd.value : !this.state.paused).catch(fail);
@@ -1613,24 +1906,8 @@ class PlayerController extends EventEmitter {
         m.setProperty('speed', num(cmd.value, 0.25, 4, 1)).catch(fail);
         break;
       case 'audio':
-        if (built) {
-          if (Number.isInteger(cmd.id)) this._reload({ audioIndex: cmd.id });
-          break;
-        }
-        m.setProperty('aid', Number.isInteger(cmd.id) ? cmd.id : 'auto').catch(fail);
-        if (this.cur) this.cur.audioIdx = streamIndexFromMpvId(this.cur.streams, 'Audio', cmd.id);
-        this._pushTags();
-        this._report('AudioTrackChange');
-        break;
       case 'sub':
-        if (built) {
-          this._reload({ subtitleIndex: Number.isInteger(cmd.id) ? cmd.id : -1 });
-          break;
-        }
-        m.setProperty('sid', Number.isInteger(cmd.id) ? cmd.id : 'no').catch(fail);
-        if (this.cur) this.cur.subIdx = this._subtitleIndex(cmd.id);
-        this._report('SubtitleTrackChange');
-        break;
+        return this._pickTrack(cmd.type, cmd.id);
       case 'sub-delay':
         m.setProperty('sub-delay', num(cmd.value, -60, 60)).catch(fail);
         break;
@@ -1648,17 +1925,14 @@ class PlayerController extends EventEmitter {
         // Heimnetz ohne Grenze, ueber das Internet die Grenze des Servers. Gilt bis zum Ende der Wiedergabe (auch fuer folgende Folgen), die Einstellung
         // bleibt unveraendert. Ueber der Grenze des Servers laesst sich nichts waehlen.
         const mbps = Number(cmd.mbps);
-        if (!Number.isFinite(mbps) || mbps < 0 || mbps > 500 || this.busy || !this.cur) break;
-        if (mbps > 0 && this.getSettings().player.allowTranscode === false) break;
-        const limit = this.cur.bitrate?.serverLimit ?? null;
-        if (Bitrate.exceedsLimit(mbps, limit)) break;
+        if (!Number.isFinite(mbps) || mbps < 0 || mbps > 500 || (!wish && (this.busy || !c))) return false;
+        if (mbps > 0 && this.getSettings().player.allowTranscode === false) return false;
+        if (Bitrate.exceedsLimit(mbps, c?.bitrate?.serverLimit ?? null)) return false;
         // Die Wahl gilt in jedem Fall, auch fuer die naechste Folge; neu laedt der Player nur, wenn der Strom gerade anders laeuft
-        const before = this.quality;
         this.quality = mbps;
-        if (mbps === this.state.quality?.mbps) break;
-        this._reload().then((loads) => {
-          if (loads === false) this.quality = before; // abgelehnt: der bisherige Strom laeuft weiter
-        });
+        if (wish) break;
+        if (mbps === this.state.quality?.mbps) c.quality = mbps;
+        else this._reload();
         break;
       }
       case 'stats':
@@ -1698,21 +1972,22 @@ class PlayerController extends EventEmitter {
       }
       case 'play-episode':
         // Folge aus der Liste "Folgen": nur eine Folge dieser Serie (so wie sie die Liste zuletzt bekam), ab der gemerkten Position, andere Eintraege und die laufende Folge ignorieren
-        if (typeof cmd.id === 'string' && this.cur?.episodeIds?.has(cmd.id) && cmd.id !== this.cur.item.Id) this._switchItem({ itemId: cmd.id, resume: true });
+        if (this.cur?.otherEpisodes?.has(cmd.id)) this._switchItem({ itemId: cmd.id, resume: true });
         break;
       case 'play-part':
         // Teil aus dem Knopf "Teile": nur ein Teil dieses Films, nicht der laufende; er beginnt am Anfang
         if (typeof cmd.id === 'string') this._playPart(cmd.id);
         break;
       case 'version': {
-        // Andere Fassung (Abschnitt "Version" in "Qualitaet & Bildformat"): neu planen und an derselben Stelle weiter, eine Pause bleibt. Ton und Untertitel
-        // waehlt der Player fuer die neue Datei neu, ihre Spuren haben eigene Nummern (Apple-App selectVersion)
-        const c = this.cur;
+        // Andere Fassung (Abschnitt "Version" in "Qualitaet & Bildformat"): neu planen und an derselben Stelle weiter, eine Pause bleibt. Dieselbe
+        // Sprache hat dort eine eigene Nummer: _chooseTracks sucht sie
         const known = Array.isArray(c?.item.MediaSources) && c.item.MediaSources.some((s) => s.Id === cmd.id);
-        if (typeof cmd.id === 'string' && known && cmd.id !== c.res.mediaSourceId) {
-          this.log.note('fassung', { wechsel: true });
-          this._reload({ mediaSourceId: cmd.id, audioIndex: undefined, subtitleIndex: undefined, forceTranscode: false });
-        }
+        if (typeof cmd.id !== 'string' || !known || (!wish && this.busy)) return false;
+        if (cmd.id === (wish ?? c.res).mediaSourceId) break;
+        this.log.note('fassung', { wechsel: true });
+        const version = { mediaSourceId: cmd.id, forceTranscode: cmd.id === c.res.mediaSourceId && c.forced };
+        if (wish) Object.assign(wish, version);
+        else this._reload(version);
         break;
       }
       case 'window': {
@@ -1771,8 +2046,8 @@ class PlayerController extends EventEmitter {
 
   /**
    * Beendet die Wiedergabe sofort: Position festhalten, Meldung an den Server im Hintergrund, Oberflaeche und mpv schliessen.
-   * Der Server darf dabei beliebig lange brauchen. Das Ereignis "closed" folgt, sobald die Position beim Server angekommen ist
-   * (hoechstens STOP_WAIT_MS spaeter), damit die Listen "Weiterschauen" und "Als Naechstes" nicht veraltet geladen werden.
+   * Der Server darf dabei beliebig lange brauchen. Das Ereignis "closed" folgt, sobald er auf die Meldung geantwortet hat (hoechstens STOP_WAIT_MS spaeter),
+   * damit die Listen "Weiterschauen" und "Als Naechstes" nicht veraltet geladen werden. Was erst danach ankommt, auch von einem Titel davor, meldet "reported".
    */
   stop(atEnd = false, why = null) {
     if (this._stopPromise) return this._stopPromise;
@@ -1780,8 +2055,11 @@ class PlayerController extends EventEmitter {
     this.stopping = true;
     this._session++; // laufende Starts erkennen, dass sie nicht mehr gebraucht werden
     this.busy = false;
-    const report = this._sendStopReport(this._takeStopReport(atEnd));
-    const info = this.lastStopped ?? null;
+    this._wish = null;
+    const snap = this._takeStopReport(atEnd);
+    this._sendStopReport(snap);
+    const info = this.lastStopped ? { ...this.lastStopped, played: [...this._played] } : null;
+    this._played.clear();
     this._stopPromise = this._teardown()
       .catch(() => {})
       .then(() => {
@@ -1790,10 +2068,10 @@ class PlayerController extends EventEmitter {
       });
     const done = this._stopPromise;
     done
-      .then(() => Promise.race([report.then(() => true), sleep(STOP_WAIT_MS).then(() => false)]))
-      .then((reported) => {
+      .then(() => Promise.race([snap?.answered, sleep(STOP_WAIT_MS)]))
+      .then(() => {
+        for (const s of this._unsent) s.late = true;
         this.emit('closed', info);
-        if (!reported) report.then(() => this.emit('reported', info));
       });
     return done;
   }

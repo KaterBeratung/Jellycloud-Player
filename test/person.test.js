@@ -267,6 +267,24 @@ test('Person der Mediathek: Angaben mit TMDB-Nummer, ihre Titel mit TMDB-Nummern
   assert.deepEqual(nadia.map((i) => i.Type), ['Episode'], 'nur eine Gastrolle');
 });
 
+test('Viele Gastrollen verdraengen nichts: Filme und Serien kommen ganz, nur die Folgen sind begrenzt', async () => {
+  const b = await signedIn();
+  const id = (n) => `feedf01c${String(n).padStart(24, '0')}`;
+  const people = [{ Id: id(0), Name: 'Vera Dauergast', Type: 'Actor' }];
+  const like = (type) => [...items.values()].find((i) => i.Type === type);
+  const add = (n, type, more) => items.set(id(n), { ...like(type), Id: id(n), People: people, ProviderIds: {}, ...more });
+  add(1, 'Movie', { Name: 'Alter Film', ProductionYear: 1970, PremiereDate: '1970-01-01T00:00:00Z' });
+  add(2, 'Series', { Name: 'Lange Serie', ProductionYear: 1969, PremiereDate: '1969-01-01T00:00:00Z' });
+  for (let n = 3; n < 323; n++) add(n, 'Episode', { Name: `Folge ${n}`, ProductionYear: 2020, PremiereDate: '2020-01-01T00:00:00Z' });
+  try {
+    const list = await b.api('getPersonItems', [id(0)]);
+    const count = (type) => list.filter((i) => i.Type === type).length;
+    assert.deepEqual([count('Movie'), count('Series'), count('Episode')], [1, 1, 300]);
+  } finally {
+    for (let n = 1; n < 323; n++) items.delete(id(n));
+  }
+});
+
 test('Person der Mediathek zu einer Seerr-Person: ueber den Namen gesucht, nur ueber die TMDB-Nummer zugeordnet', async () => {
   const b = await signedIn();
   const found = await b.api('personByTmdb', [9202, 'Mara Ellison']);

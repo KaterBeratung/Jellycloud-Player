@@ -1,9 +1,10 @@
-import { h, icon, tabStops } from './dom.js';
+import { arrange, h, icon, tabStops } from './dom.js';
 import { t, getLocale } from './i18n.js';
 import { blurhashUrl } from './blurhash.js';
-import { api, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
+import { itemsById, posterOf, landscapeOf, logoOf, itemHref } from './api.js';
+import { explainRefusal } from './connection.js';
 import { fmtDuration, ticksToSec } from './utils.js';
-import { markSharedElement, openOrReturn } from './router.js';
+import { markSharedElement, onOpenOrReturn } from './router.js';
 import { itemTags, linkTag, posterTags } from './tags.js';
 import { attachItemMenu } from './actions.js';
 import { lookOf, notDone, retryNotice } from './trouble.js';
@@ -12,6 +13,7 @@ import { showCapsule } from './capsule.js';
 import { isTv } from './tv.js';
 
 const Rows = window.JCCardRows; // Auftritt der Kartenreihen (src/shared/card-rows.js; das Blaettern steht in pager.js)
+const Media = window.JCMedia;
 
 // ---------- Bilder mit Blurhash-Platzhalter ----------
 
@@ -136,7 +138,7 @@ export function attachTilt(card, thumb) {
   return reset;
 }
 
-const cardOptions = new WeakMap(); // Karte -> ihre Optionen, um sie mit dem frischen Stand des Servers an ihrem Platz neu zu bauen (refreshCards)
+const cardData = new WeakMap(); // Karte -> { item, options, asked }, um sie mit dem frischen Stand des Servers an ihrem Platz neu zu bauen (refreshCards)
 
 /**
  * Poster- oder Landscape-Karte.
@@ -150,7 +152,7 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
   const img = landscape ? landscapeOf(item, 640) : posterOf(item, 380) ?? landscapeOf(item, 380);
   const a = h('a', { class: `card ${variant}`, href: itemHref(item), draggable: 'false', title: titleOf(item), 'data-item-id': item.Id });
   a.style.setProperty('--i', Math.min(index, 18));
-  cardOptions.set(a, { variant, index, onPlay });
+  cardData.set(a, { item, options: { variant, index, onPlay }, asked: 0 });
 
   const thumb = h('div', { class: 'thumb' });
   const image = lazyImage(img, { alt: '', fallback: titleOf(item) });
@@ -201,11 +203,11 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
   } else if (item.Type === 'Season') {
     line2 = item.SeriesName ? item.Name : '';
   } else {
-    line2 = item.Type === 'Series' && item.Status === 'Continuing' && item.ProductionYear ? `${item.ProductionYear} –` : item.ProductionYear ?? '';
+    line2 = item.ProductionYear ?? '';
   }
   a.append(h('div', { class: 'meta' }, h('div', { class: 'l1' }, line1), line2 ? h('div', { class: 'l2' }, String(line2)) : null));
   // Was die Karte zeigt, in Worten: die Zeilen koennen ausgeblendet sein (Titel unter Postern), und Ecke, Ring und Balken sind nur gezeichnet
-  a.setAttribute('aria-label', [line1, line2, cornerText(item, { ring: true })].filter(Boolean).join(', '));
+  a.setAttribute('aria-label', [line1, line2, cornerText(item, { ring: !landscape }) || (p === null ? '' : progressText(p))].filter(Boolean).join(', '));
   return a;
 }
 
@@ -269,6 +271,30 @@ export function settleCards(cards) {
 }
 
 /**
+ * Bringt ein Raster aus Bloecken (.grid.chunked) auf diese Karten, je `size` in einem Block, dahinter `tail` (ein Hinweis am Ende); was sonst im Raster
+ * steht, geht. Stehende Karten und Bloecke bleiben an ihrem Platz: zoegen alle Karten in neue Bloecke um (so bis 1.2.128), verloere die mit dem Fokus ihren
+ * Platz, Chromium rechnete mitten im Umzug das Layout (das verlangt seit 1.2.129 die Groessenabfrage der oberen Leiste, app.css .navend), und die Seite
+ * spraenge nach oben. Der Fokus bleibt auf seinem Titel, auch wenn dessen Karte neu ist; gibt es ihn nicht mehr, geht er an den an seiner Stelle.
+ */
+export function fillGrid(grid, cards, size, tail = []) {
+  const active = document.activeElement;
+  const focused = grid.contains(active) ? active.closest('.card') : null;
+  const place = [...grid.querySelectorAll('.card')].indexOf(focused);
+  const chunks = [...grid.querySelectorAll(':scope > .grid-chunk')];
+  const pages = Math.ceil(cards.length / size);
+  while (chunks.length < pages) chunks.push(h('div', { class: 'grid-chunk' }));
+  for (let i = 0; i < pages; i++) {
+    const page = cards.slice(i * size, (i + 1) * size);
+    settleCards(page.filter((c) => c.parentNode !== chunks[i])); // neu oder aus dem Block daneben: kein Auftritt
+    arrange(chunks[i], page);
+  }
+  arrange(grid, [...chunks.slice(0, pages), ...tail]);
+  if (!focused || grid.contains(document.activeElement)) return;
+  const same = cards.find((c) => c.getAttribute('href') === focused.getAttribute('href'));
+  (same ?? cards[Math.min(place, cards.length - 1)])?.focus({ preventScroll: true });
+}
+
+/**
  * Schranke des Auftritts eines Rasters mit Nachladen (Apple `RiseGate`): `open(cards)` mit den ersten Karten eines neuen Bestands (sie treten auf, die
  * Schranke ist offen); `add(cards)` mit nachgeladenen: solange die Seite nicht gerollt wurde (mehr als 8 px), treten sie in den Zeilen darunter auf
  * (passt die erste Seite ganz ins Bild, kommt die zweite sofort nach und stuende sonst ohne Auftritt neben der steigenden); danach stehen sie sofort
@@ -300,23 +326,52 @@ export function riseGate() {
   };
 }
 
+/** Was eine Karte und ihr Menue zeigen: bleibt es gleich, bleibt sie stehen. */
+const cardKey = (item) => JSON.stringify([Media.faceKey(item), item.UserData, item.Width, item.Height]);
+
 /**
- * Baut die Karten eines Eintrags in den Ansichten unter roots (auch solchen im Speicher des Routers, ausserhalb des Dokuments) mit dem Stand des Servers
- * neu, an ihrem Platz: ohne Einblenden (nichts flackert), der Fokus bleibt auf der Karte bzw. auf ihrem Abspielknopf. Der Eintrag wird nur einmal
- * geholt; ist er nicht zu holen, bleibt alles, wie es war.
+ * Zeigen die Karten unter root genau diese Eintraege, in dieser Folge und mit diesem Stand? Es zaehlt, was dasteht, nicht, womit die Ansicht sie einst
+ * baute: refreshCards tauscht einzelne aus.
  */
-export async function refreshCards(id, roots) {
-  const found = (roots ?? []).flatMap((root) => [...root.querySelectorAll('.card[data-item-id]')].filter((el) => el.dataset.itemId === id && cardOptions.has(el)));
-  if (!found.length) return;
-  let fresh;
-  try {
-    fresh = await api.getItem(id);
-  } catch {
-    return;
+export function showsCards(root, items) {
+  const shown = [...root.querySelectorAll('.card[data-item-id]')].map((el) => cardData.get(el)?.item);
+  return shown.length === items.length && items.every((item, i) => shown[i]?.Id === item.Id && cardKey(shown[i]) === cardKey(item));
+}
+
+let refreshes = 0; // Nummer der juengsten Auffrischung: eine Karte nimmt keine aeltere Antwort an, eine Reihe merkt, was waehrend ihres Ladens geschah (lateRow)
+
+/**
+ * Fragt nach Eintraegen fuer Karten, die schon dastehen koennen. Aendert sich solange der Stand eines Eintrags, kann die Antwort noch den alten nennen und
+ * naehme seiner Karte den Haken wieder: dann fragt sie noch einmal.
+ */
+export async function askCards(ask) {
+  for (;;) {
+    const before = refreshes;
+    const answer = await ask();
+    if (before === refreshes) return answer;
   }
-  for (const old of found) {
-    if (!old.parentNode) continue; // inzwischen weg (Reihe neu aufgebaut)
-    const next = card(fresh, cardOptions.get(old));
+}
+
+/**
+ * Bringt die Karten dieser Eintraege in den Ansichten unter roots (auch solchen im Speicher des Routers, ausserhalb des Dokuments) auf den Stand des Servers,
+ * an ihrem Platz: ohne Einblenden (nichts flackert), der Fokus bleibt auf der Karte bzw. auf ihrem Abspielknopf. ids: die Eintraege, bei einer Serie auch
+ * ihre Folgen; null: alle Karten dort. Sie kommen zusammen; was gleich aussieht oder nicht zu holen ist, bleibt, wie es war.
+ */
+export async function refreshCards(roots, ids = null) {
+  const mine = ++refreshes;
+  const meant = (item) => !ids || ids.includes(item.Id) || ids.includes(item.SeriesId);
+  const cards = () => roots.flatMap((root) => [...root.querySelectorAll('.card[data-item-id]')]).filter((el) => cardData.has(el) && meant(cardData.get(el).item));
+  const wanted = [...new Set(cards().map((el) => el.dataset.itemId))];
+  if (!wanted.length) return;
+  const fresh = new Map((await itemsById(wanted).catch(() => [])).map((item) => [item.Id, item]));
+  for (const old of cards()) {
+    const data = cardData.get(old);
+    const item = fresh.get(data.item.Id);
+    if (!item || data.asked > mine) continue;
+    data.asked = mine;
+    if (cardKey(item) === cardKey(data.item)) continue;
+    const next = card(item, data.options);
+    cardData.get(next).asked = mine;
     next.classList.add('settled');
     const active = old.contains(document.activeElement) ? document.activeElement : null;
     old.replaceWith(next);
@@ -356,19 +411,24 @@ export function succeedRow(old, next) {
 
 // ---------- Zustaende einer Seite ----------
 
-/** Zaehler der Fehlerhinweise: ein "Erneut versuchen" erkennt so den Hinweis, den sein Versuch neu gesetzt hat (`retryFailure`). */
+/** Mit zweiter Adresse sieht die App bei jedem "Erneut versuchen" auch nach, welche antwortet (app.js): das Versprechen dieser Pruefung, sonst undefined. */
+function announceRetry() {
+  const detail = {};
+  document.dispatchEvent(new CustomEvent('retry-requested', { detail }));
+  return detail.checked;
+}
+
+/** Zaehler der Fehlerhinweise: ein "Erneut versuchen" erkennt so den Hinweis, den sein Versuch neu gesetzt hat (`failedStatus`). */
 let failedSeq = 0;
 
-/**
- * Der Grund, wenn ein "Erneut versuchen" scheiterte, sonst null. `retry` darf ihn selbst sagen (Text: gescheitert, null: geklappt); sonst gilt: steht nach
- * dem Versuch in derselben Ansicht ein neuer Fehlerhinweis, sein Satz; steht der alte noch da (nichts geschah), dessen Satz.
- */
-function retryFailure(result, status, scope, before) {
+/** Der Fehlerhinweis nach einem "Erneut versuchen": der neue in derselben Ansicht, sonst der alte, wenn er noch dasteht (nichts geschah). */
+const failedStatus = (status, scope, before) =>
+  [...scope.querySelectorAll('.page-status[data-kind="failed"]')].find((s) => Number(s.dataset.seq) > before) ?? (status.isConnected ? status : null);
+
+/** Der Grund, wenn ein "Erneut versuchen" scheiterte, sonst null. `retry` darf ihn selbst sagen (Text: gescheitert, null: geklappt); sonst nennt ihn der Hinweis. */
+function retryFailure(result, shown) {
   if (typeof result === 'string') return result;
-  if (result === null) return null;
-  const fresh = [...scope.querySelectorAll('.page-status[data-kind="failed"]')].find((s) => Number(s.dataset.seq) > before);
-  if (fresh) return fresh.dataset.message ?? '';
-  return status.isConnected ? (status.dataset.message ?? '') : null;
+  return result === null ? null : shown?.dataset.message ?? null;
 }
 
 /**
@@ -383,7 +443,7 @@ function retryFailure(result, status, scope, before) {
  * - `more`: weitere, leisere Wege unter dem Knopf (etwa "Anderes Profil waehlen" beim Start ohne Verbindung).
  * - Fehlt die Verbindung, sagen alle Seiten dasselbe (Apple 121.5): die Seite gibt den Satz aus `pageError` (trouble.js) als text, Titel und Symbol folgen aus
  *   ihm. Scheitert "Erneut versuchen", sagt ein Hinweis kurz, warum sich nichts aendert (ohne Verbindung scheitert der Versuch in Millisekunden, sichtbar
- *   geschaehe sonst nichts); wechselt man waehrenddessen die Seite, nicht mehr.
+ *   geschaehe sonst nichts); wechselt man waehrenddessen die Seite, nicht mehr. Der Fokus bleibt auf dem Knopf, auch wenn die Seite den Hinweis neu gebaut hat.
  */
 export function pageStatus({ kind = 'empty', symbol, title, text = '', retry = null, action = null, inline = false, more = [] } = {}) {
   const look = kind === 'failed' ? lookOf(text) : null;
@@ -396,19 +456,25 @@ export function pageStatus({ kind = 'empty', symbol, title, text = '', retry = n
     button = h('button', { class: 'btn glass', type: 'button' }, t('action.retry'));
     button.addEventListener('click', async () => {
       if (button.disabled) return;
+      const focused = document.activeElement === button;
       button.disabled = true;
       const scope = status.closest('#view > *') ?? document;
       const before = failedSeq;
+      const checked = announceRetry();
       let result;
       try {
         result = await retry();
       } catch {
         result = undefined; // der Versuch warf: wie ohne Antwort (der Hinweis steht noch da bzw. ein neuer)
-      } finally {
-        button.disabled = false;
       }
-      const failure = retryFailure(result, status, scope, before);
+      // Erst das Ergebnis der Pruefung: antwortet der Server unter der anderen Adresse, laden die Seiten von selbst neu, und der Grund gilt nicht mehr. Bis
+      // 1.2.128 hiess es dann trotzdem erst "Server antwortet nicht"
+      if (retryFailure(result, failedStatus(status, scope, before)) != null) await checked;
+      button.disabled = false;
+      const shown = failedStatus(status, scope, before);
+      const failure = retryFailure(result, shown);
       if (failure == null || (scope !== document && !scope.isConnected)) return;
+      if (focused && document.activeElement === document.body) shown?.querySelector('.ps-action .btn')?.focus({ preventScroll: true });
       const n = retryNotice(failure);
       toast(n.text, { type: 'error', symbol: n.symbol });
     });
@@ -627,7 +693,10 @@ export function rowBody(scroller) {
   return body.el;
 }
 
-/** Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek. */
+/**
+ * Horizontale Reihe mit Pfeilen. Mit `render` baut die Reihe ihre Karten selbst (zum Beispiel die Anfrage-Karten von Seerr), sonst sind es Karten der Bibliothek.
+ * href: die Seite, zu der ihr Titel fuehrt (oder zurueck, wenn sie im Verlauf direkt darunter liegt).
+ */
 export function row(title, items, { variant = 'poster', href = null, onPlay, sub = '', render = null } = {}) {
   const scroller = h('div', { class: 'scroller' });
   items.forEach((it, i) => scroller.append(render ? render(it, i) : card(it, { variant, index: i, onPlay })));
@@ -635,9 +704,64 @@ export function row(title, items, { variant = 'poster', href = null, onPlay, sub
     'section',
     { class: 'row' },
     // Mit Ziel: der Titel selbst ist der Link, gefolgt von einem Pfeil (wie bei Apple TV)
-    h('div', { class: 'row-head' }, href ? h('a', { class: 'row-title', href, 'aria-label': `${title} – ${t('action.all')}` }, h('h2', null, title), icon('chevron-right', 22)) : h('h2', null, title), sub ? h('span', { class: 'sub' }, sub) : null),
+    h('div', { class: 'row-head' }, href ? h('a', { class: 'row-title', href, 'aria-label': `${title} – ${t('action.all')}`, onclick: onOpenOrReturn(href.slice(1)) }, h('h2', null, title), icon('chevron-right', 22)) : h('h2', null, title), sub ? h('span', { class: 'sub' }, sub) : null),
     rowBody(scroller)
   );
+}
+
+/**
+ * Platz fuer Reihen, die nachkommen, wenn die Seite schon steht (Detailseite: Kollektionen, Empfohlen, Aehnliche Titel). Was der Nutzer sieht, rueckt dabei
+ * nicht: hat er bis hierher gerollt oder steht der Fokus weiter unten, warten sie bis zum naechsten Besuch der Seite. Am Anfang der Seite erscheinen sie.
+ * Sie warten verborgen im Baum: "Gesehen" und eine Anfrage suchen dort die Karten, deren Stand wechselt (refreshCards, liveCards).
+ *   ask(load)    holt sie (load: Versprechen der Reihen); was dasteht, wird nicht noch einmal geholt, was leer blieb oder scheiterte, beim naechsten Aufbau.
+ *                Aenderte sich solange der Stand eines Eintrags, kann die Antwort noch den alten nennen: die Karten holen ihn nach
+ *   show()       nach dem Einsetzen in die Seite: was schon da ist
+ *   visit(spot)  die Seite ist wieder da: was wartete. spot, der Abschnitt, von dem aus der Nutzer ging, bleibt an seiner Stelle im Bild
+ */
+export function lateRow() {
+  const el = h('div', { class: 'detail-related' });
+  let asked = false;
+  let waiting = null;
+  const place = () => {
+    for (const r of waiting) r.hidden = false;
+    waiting = null;
+  };
+  const wouldMove = () => {
+    const view = pageScroller();
+    const focus = document.activeElement;
+    if (view.contains(focus) && el.compareDocumentPosition(focus) & Node.DOCUMENT_POSITION_FOLLOWING) return true;
+    return view.scrollTop > 8 && el.getBoundingClientRect().top < view.getBoundingClientRect().bottom;
+  };
+  const show = () => waiting && el.isConnected && !wouldMove() && place();
+  return {
+    el,
+    show,
+    ask(load) {
+      if (asked) return;
+      asked = true;
+      const before = refreshes;
+      load().then(
+        (rows) => {
+          asked = rows.length > 0;
+          if (!asked) return;
+          for (const r of rows) r.hidden = true;
+          el.replaceChildren(...rows);
+          if (refreshes !== before) refreshCards([el]);
+          waiting = rows;
+          show();
+        },
+        () => (asked = false)
+      );
+    },
+    visit(spot) {
+      if (!waiting) return;
+      const view = pageScroller();
+      const held = spot ?? (el.getBoundingClientRect().top < view.getBoundingClientRect().top ? el.nextElementSibling : null);
+      const top = held?.getBoundingClientRect().top;
+      place();
+      if (held) view.scrollTop += held.getBoundingClientRect().top - top;
+    }
+  };
 }
 
 // ---------- Menues ----------
@@ -693,6 +817,9 @@ export function closeMenu() {
  * @returns {boolean} ob es darueber steht
  */
 function placePopover(el, anchor, { align = 'left', at = null, above = false } = {}) {
+  // Gemessen wird am linken Fensterrand: an seiner bisherigen Stelle bliebe dem Menue nur die Breite bis zum rechten. Bis 1.2.128 brach die Liste der
+  // Ausgabegeraete, die erst nach "Wird geladen …" kommt, dadurch um und stand neben ihrem Knopf.
+  el.style.left = '0';
   const mw = el.offsetWidth;
   const mh = el.offsetHeight;
   const put = (left, top, right, up) => {
@@ -1079,13 +1206,19 @@ export function toast(message, { type = 'done', symbol = type === 'error' ? 'war
 }
 
 /**
- * Eine Aktion erreichte den Server nicht (Apple `noteNotDone`): `what` sagt, was nicht geschah, der Hinweis kurz den Grund (trouble.js `notDone`). Eine
- * abgelaufene Anmeldung fuehrt zur Anmeldung wie ueberall (app.js `session-expired`).
+ * Eine Aktion erreichte den Server nicht (Apple `noteNotDone`): `what` sagt, was nicht geschah, der Hinweis kurz den Grund (trouble.js `notDone`). Ist die
+ * Anmeldung abgelaufen, sagt es die Anmeldeseite.
  */
-export function toastNotDone(what, e) {
-  if (e?.status === 401) return void document.dispatchEvent(new CustomEvent('session-expired'));
-  const n = notDone(what, e);
+export async function toastNotDone(what, e) {
+  const cause = await explainRefusal(e); // der Start der Wiedergabe geht nicht durch api.js
+  if (cause?.status === 401) return;
+  const n = notDone(what, cause);
   toast(n.text, { type: 'error', symbol: n.symbol });
+}
+
+/** Der Fehler einer Aktion als Hinweis, mit seiner Meldung oder message. Ist die Anmeldung abgelaufen, sagt es die Anmeldeseite. */
+export function toastError(e, message = e?.message ?? String(e)) {
+  if (e?.status !== 401) toast(message, { type: 'error' });
 }
 
 // ---------- Dialoge ----------
@@ -1239,13 +1372,17 @@ export async function runBusy(btn, work, show = (on) => btn.classList.toggle('lo
   }
 }
 
+/** "Erneut versuchen" als Verweis am Ende eines Hinweises. Solange work laeuft, nimmt er keinen zweiten Klick an. */
+export function retryLink(work) {
+  const b = h('button', { class: 'link-btn', type: 'button' }, t('action.retry'));
+  const run = () => (announceRetry(), work());
+  b.addEventListener('click', () => runBusy(b, run, (on) => b.setAttribute('aria-busy', String(on))));
+  return b;
+}
+
 /** Rueckweg ueber dem Titel einer Unterseite. Liegt die Seite im Verlauf gleich darunter, fuehrt er dorthin zurueck, statt sie noch einmal obenauf zu legen. */
 export function backLink(path, label) {
-  const go = (e) => {
-    e.preventDefault();
-    openOrReturn(path);
-  };
-  return h('a', { class: 'settings-back', href: `#${path}`, onclick: go }, icon('chevron-left', 20), h('span', null, label));
+  return h('a', { class: 'settings-back', href: `#${path}`, onclick: onOpenOrReturn(path) }, icon('chevron-left', 20), h('span', null, label));
 }
 
 /**

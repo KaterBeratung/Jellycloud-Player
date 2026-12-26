@@ -1,10 +1,14 @@
 package dev.jellycloud.player.playback;
 
+import java.util.Locale;
+
 /**
  * Texte des Players in der Sprache der App (die Huelle schickt "de" oder "en", wie die Oberflaeche eingestellt ist; das Handy kann eine andere Sprache
  * haben). Wortlaut wie im Player unter Windows (src/player/player.js).
  */
 final class PlayerTexts {
+    /** Sprache der Texte, fuer Namen von Sprachen und Zahlen. */
+    final Locale locale;
     final String back;
     final String skipIntro;
     final String next;
@@ -50,6 +54,7 @@ final class PlayerTexts {
     private final String unchanged;
 
     private PlayerTexts(boolean de) {
+        locale = de ? Locale.GERMAN : Locale.ENGLISH;
         back = de ? "Zurück" : "Back";
         skipIntro = de ? "Intro überspringen" : "Skip intro";
         next = de ? "Nächste Folge" : "Next episode";
@@ -94,17 +99,17 @@ final class PlayerTexts {
 
     /** "Die Wiedergabe ist fehlgeschlagen (ERROR_CODE_...)". */
     String playbackFailed(String code) {
-        return String.format(java.util.Locale.ROOT, playbackFailed, code);
+        return String.format(Locale.ROOT, playbackFailed, code);
     }
 
     /** "Der Player konnte nicht starten: IllegalStateException (...)". */
     String startFailed(String what) {
-        return String.format(java.util.Locale.ROOT, startFailed, what);
+        return String.format(Locale.ROOT, startFailed, what);
     }
 
     /** "Umschalten nicht moeglich: Server antwortet nicht" (andere Spur, Fassung oder Qualitaet). */
     String unchanged(String reason) {
-        return String.format(java.util.Locale.ROOT, unchanged, reason);
+        return String.format(Locale.ROOT, unchanged, reason);
     }
 
     static PlayerTexts of(String lang) {
@@ -133,16 +138,22 @@ final class PlayerTexts {
 
     /** "Spur 2": Spur ohne Namen und Sprache. */
     String track(int n) {
-        return String.format(java.util.Locale.ROOT, track, n);
+        return String.format(Locale.ROOT, track, n);
     }
 
     /** "20 s": Anzeige beim Spulen per Doppeltippen. */
     String seconds(int s) {
-        return String.format(java.util.Locale.ROOT, seconds, s);
+        return String.format(Locale.ROOT, seconds, s);
     }
 
     String upnextIn(int seconds) {
-        return String.format(java.util.Locale.ROOT, upnextIn, seconds);
+        return String.format(Locale.ROOT, upnextIn, seconds);
+    }
+
+    /** "1,25×" beziehungsweise "1.25×": ein Tempo, das nicht "Normal" ist. */
+    String times(float speed) {
+        String n = speed == Math.round(speed) ? String.valueOf(Math.round(speed)) : String.valueOf(speed);
+        return (Locale.GERMAN.equals(locale) ? n.replace('.', ',') : n) + "×";
     }
 
     String formatName(String f) {

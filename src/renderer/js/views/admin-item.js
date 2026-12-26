@@ -1,7 +1,7 @@
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
-import { toast, confirmDialog, openModal, titleOf } from '../ui.js';
+import { toast, toastError, confirmDialog, openModal, titleOf } from '../ui.js';
 
 /**
  * Verwalten eines Eintrags auf der Detailseite (nur fuer Administratoren; der Server prueft es auch): Metadaten bearbeiten, online identifizieren, vom Server loeschen.
@@ -18,7 +18,7 @@ export async function editMetadata(item) {
   try {
     data = await api.getItemForEdit(item.Id);
   } catch (e) {
-    toast(e?.message ?? String(e), { type: 'error' });
+    toastError(e);
     return;
   }
   const input = (value, attrs = {}) => h('input', { class: 'field', type: 'text', value: value ?? '', autocomplete: 'off', spellcheck: 'false', ...attrs });
@@ -109,7 +109,7 @@ export function identifyItem(item) {
       toast(t('admin.id.done'));
       setTimeout(reload, 1500); // der Server uebernimmt im Hintergrund
     } catch (e) {
-      toast(e?.message ?? String(e), { type: 'error' });
+      toastError(e);
       pick.classList.remove('loading');
       results.inert = go.disabled = false;
     }
@@ -169,6 +169,6 @@ export async function deleteItem(item) {
     location.hash = '#/home';
     reload();
   } catch (e) {
-    toast(e?.message ?? String(e), { type: 'error' });
+    toastError(e);
   }
 }

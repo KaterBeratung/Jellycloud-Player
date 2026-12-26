@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Knopf "Naechste Folge" im Player (PlayerControls.java). Form: Material Icon "skip_next" (Apache-2.0) -->
+<!-- Knopf "Naechste Folge" im Player (PlayerControls.java). Phosphor Icons 2.1.1 (MIT): "skip-next" aus phosphor.json, mit Rand -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
+    android:viewportWidth="336"
+    android:viewportHeight="336">
+    <group android:translateX="40" android:translateY="40">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z" />
+    </group>
 </vector>

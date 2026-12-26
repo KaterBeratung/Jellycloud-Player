@@ -16,7 +16,7 @@ const SeerrState = window.JCSeerrState; // Staende und Rechte (src/shared/seerr-
 const Requests = window.JCSeerrRequests; // Blaettern, Aktionen, Angabe unter dem Plakat (src/shared/seerr-requests.js)
 const Tags = window.JCMediaTags; // Tag eines Stands (src/shared/media-tags.js)
 
-const ACTION_ICONS = { approve: 'check-circle', decline: 'x', retry: 'refresh', seasons: 'layers', edit: 'edit', available: 'check', withdraw: 'back', remove: 'trash' };
+const ACTION_ICONS = { approve: 'check-circle', decline: 'x', retry: 'refresh', seasons: 'layers', edit: 'edit', available: 'check', withdraw: 'undo', remove: 'trash' };
 
 /** Gemerkt ueber den Aufbau der Seite hinaus (Neu laden baut sie neu): Ansicht, Anzeige und wie viel geladen war, damit Neuladen so viel holt, wie da war. */
 let memo = { key: null, scope: 'mine', filter: 'open', received: 0 };
@@ -48,6 +48,7 @@ export function requestsView() {
   let loaded = false;
   let firstLoading = false;
   let listError = null; // Neuladen gescheitert (bleibt die Liste, steht der Grund darueber)
+  let outdated = false; // ...bis sie neu da ist, holt auch das Weiterblaettern sie von vorn: die naechste Seite allein laege versetzt
   let moreError = null; // Weiterblaettern gescheitert
   let moreRun = null;
   let generation = 0;
@@ -121,9 +122,9 @@ export function requestsView() {
     moreError = null;
     remember();
     pageScroller().scrollTo({ top: 0 });
+    fillScreen(); // vor dem Zeichnen: es zeigt dann Platzhalter statt des Fehlers von vorhin
     render();
     loadTitles(shown());
-    fillScreen();
   }
 
   // ---------- Plakat ----------
@@ -300,6 +301,7 @@ export function requestsView() {
       loaded = true;
       listError = null;
       moreError = null;
+      outdated = false;
       remember();
       render();
       loadTitles(page.requests);
@@ -310,6 +312,8 @@ export function requestsView() {
       if (e.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
       loaded = true;
       listError = e;
+      moreError = null; // ein Hinweis genuegt: der neuere
+      outdated = true;
       render();
     }
   }
@@ -319,11 +323,16 @@ export function requestsView() {
     if (moreRun) return moreRun;
     if (!loaded || firstLoading || !paging.hasMore || moreError || destroyed || seerrState() !== 'connected') return Promise.resolve();
     const gen = generation;
+    const again = outdated;
     moreRun = (async () => {
       try {
-        const page = await window.jc.seerrRequests({ scope, skip: paging.received, take: Requests.PAGE_SIZE });
+        const range = again ? { skip: 0, take: paging.received + Requests.PAGE_SIZE } : { skip: paging.received, take: Requests.PAGE_SIZE };
+        const page = await window.jc.seerrRequests({ scope, ...range });
         if (gen !== generation || destroyed) return;
-        paging.append(page);
+        if (again) paging.start(page);
+        else paging.append(page);
+        outdated = false;
+        listError = null;
         remember();
         render();
         loadTitles(page.requests.filter((r) => Requests.matches(r, filter)));
@@ -331,6 +340,7 @@ export function requestsView() {
         const stale = () => gen !== generation || destroyed;
         if (stale() || e.code === 'SEERR_STALE' || (await seerrExpired(e)) || stale()) return;
         moreError = e;
+        listError = null;
         render();
       }
     })().finally(() => {
@@ -373,14 +383,16 @@ export function requestsView() {
       showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(listError, 'Anfragen'), retry: load }));
       return;
     }
-    if (listError) {
+    // Hoechstens ein Hinweis: ohne ein Plakat der Anzeige steht er mitten auf der Seite, solange es aeltere gibt. Laedt es gerade weiter, stehen Platzhalter da
+    const failed = moreError ?? (moreRun ? null : listError);
+    if (listError && (list.length || !paging.hasMore)) {
       note.textContent = t('req.reloadFailed', { msg: pageError(listError, 'Anfragen') });
       note.hidden = false;
     }
     if (!list.length) {
       grid.replaceChildren();
-      if (paging.hasMore && moreError) {
-        showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(moreError, 'Anfragen'), retry: () => ((moreError = null), fillScreen()) }));
+      if (paging.hasMore && failed) {
+        showPageStatus(el, pageStatus({ kind: 'failed', title: t('req.loadFailed'), text: pageError(failed, 'Anfragen'), retry: () => ((moreError = listError = null), fillScreen()) }));
       } else if (paging.hasMore) {
         // Unter den geladenen ist keine fuer diese Anzeige, bei Seerr liegen aber aeltere: "keine Anfragen" waere ungeprueft, es laedt weiter
         showPageStatus(el, null);

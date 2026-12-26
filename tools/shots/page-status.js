@@ -3,10 +3,12 @@
 //    die Flaeche nimmt keine Eingaben an (Kopfzeile und Filter bleiben bedienbar), ein zweiter Klick waehrend des Versuchs bleibt ohne Wirkung
 //  - Mediathek: Fehler beim Nachladen steht am Ende der Liste, das Geladene bleibt, nichts laedt von selbst nach
 //  - Detailseite ohne Titel: Fehler fuer die ganze Seite, ein erneuter Fehlschlag zeigt genau einen Hinweis
+//  - Jellyfin lehnt ab (401), die Anmeldung gilt aber noch: man bleibt, die Seite und die Aktion sagen, dass das Konto es nicht darf; mehrere solche Antworten
+//    sind eine Pruefung. Ist sie wirklich abgelaufen, kommt die Anmeldung, ohne zweiten Hinweis
 //  - Druecken: Knopf 0,94 und blasser, Karte 0,95 und dunkler, danach zurueck; Felder so hoch wie die Knoepfe (48), Kapsel
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/page-status.js
 const path = require('node:path');
-const { server, state, addMovies, MOVIES_VIEW } = require('../mock-server');
+const { server, state, items, addMovies, MOVIES_VIEW } = require('../mock-server');
 
 module.exports = async (ctx) => {
   let pass = 0;
@@ -54,7 +56,7 @@ module.exports = async (ctx) => {
     const n = st.querySelector('.ps-notice').getBoundingClientRect();
     const b = st.querySelector('.ps-action .btn')?.getBoundingClientRect();
     const bar = document.querySelector('.topbar').getBoundingClientRect();
-    return { kind: st.dataset.kind, inline: st.classList.contains('inline'), cy: (n.top + n.bottom) / 2, cx: (n.left + n.right) / 2, areaCy: (bar.bottom + innerHeight) / 2, areaCx: innerWidth / 2,
+    return { kind: st.dataset.kind, seq: Number(st.dataset.seq), inline: st.classList.contains('inline'), cy: (n.top + n.bottom) / 2, cx: (n.left + n.right) / 2, areaCy: (bar.bottom + innerHeight) / 2, areaCx: innerWidth / 2,
       gap: b ? Math.round((b.top - n.bottom) * 10) / 10 : null, btnH: b ? Math.round(b.height) : null, btnText: st.querySelector('.ps-action .btn')?.textContent.trim() ?? '',
       btnGlass: !!st.querySelector('.ps-action .btn.glass'), count: document.querySelectorAll('.page-status').length, pe: getComputedStyle(st).pointerEvents };
   })()`;
@@ -162,6 +164,38 @@ module.exports = async (ctx) => {
   await ctx.wait(1200);
   const det2 = await ctx.run(GEO);
   check('...ein erneuter Fehlschlag zeigt wieder genau einen Hinweis (keinen zweiten, keinen Platzhalter)', !!det2 && det2.count === 1 && (await ctx.run(`!document.querySelector('.detail .detail-loading')`)), JSON.stringify(det2));
+  await ctx.run(`document.querySelector('.detail .page-status .ps-action .btn').focus()`);
+  for (const e of [{ type: 'keyDown', keyCode: 'Enter' }, { type: 'char', keyCode: '\r' }, { type: 'keyUp', keyCode: 'Enter' }]) wc.sendInputEvent(e);
+  await ctx.wait(1200);
+  const seq = await ctx.run(`Number(document.querySelector('.detail .page-status')?.dataset.seq)`);
+  const held = await ctx.run(`document.activeElement === document.querySelector('.detail .page-status .ps-action .btn')`);
+  check('...mit der Eingabetaste ebenso, und der Fokus steht danach wieder auf dem Knopf', held && seq > det2.seq, `${await ctx.run(`document.activeElement?.className || document.activeElement?.tagName`)} ${det2.seq} -> ${seq}`);
+
+  // ---------- 401 bei gueltiger Anmeldung (etwa eine Bibliothek, die das Konto nicht mehr sehen darf) ----------
+  const DENIED = 'Dein Jellyfin-Konto hat dafür keine Berechtigung.';
+  const inApp = `!document.querySelector('.login') && !!document.querySelector('.topbar')`;
+  const notice = `(document.querySelector('.notice-cap.in')?.textContent ?? '')`;
+  state.faults.lists = { how: '401', left: 1 };
+  await go('#/shows', `!!document.querySelector('.library .page-status[data-kind="failed"]') || !!document.querySelector('.login')`);
+  const refused = await ctx.run(`document.querySelector('.library .page-status')?.dataset.message ?? ''`);
+  check('Mediathek, 401 bei gueltiger Anmeldung: keine Anmeldeseite, die Seite sagt, dass das Konto es nicht darf', refused === DENIED && (await ctx.run(inApp)), refused);
+  await ctx.capture(path.join(out, 'PS-ohne-berechtigung.png'));
+  await ctx.run(`document.querySelector('.library .page-status .ps-action .btn')?.click()`);
+  check('..."Erneut versuchen" laedt', await waitFor(`document.querySelectorAll('.library .grid .card:not(.sk-card)').length > 0 && !document.querySelector('.library .page-status')`, 6000));
+  const film = `#/item/${[...items.values()].find((i) => i.Type === 'Movie').Id}`;
+  await go(film, `!!document.querySelector('.detail .played-btn')`);
+  await waitFor(`!document.querySelector('.notice-cap.in')`, 8000);
+  state.faults.played = { how: '401', left: 1 };
+  await ctx.run(`document.querySelector('.detail .played-btn')?.click()`);
+  await waitFor(`${notice} !== '' || !!document.querySelector('.login')`, 5000);
+  const told = await ctx.run(notice);
+  check('"Gesehen" ebenso: der Hinweis sagt, was nicht geschah und warum', told === `„Gesehen“ wurde nicht gespeichert. ${DENIED}` && (await ctx.run(inApp)), told);
+  state.log.length = 0;
+  state.faults.items = { how: '401', left: 3 };
+  const three = await ctx.run(`import('./js/api.js').then(({ api }) => Promise.all([1, 2, 3].map((n) => api.getItems({ ids: String(n) }).then(() => 0, (e) => e.status))))`);
+  await ctx.wait(500);
+  const asks = state.log.filter((l) => l.at === '/Users/Me').length;
+  check('Drei solche Antworten zugleich: jede heisst "nicht erlaubt" (403), nachgesehen wird einmal', JSON.stringify(three) === '[403,403,403]' && asks === 1 && (await ctx.run(inApp)), JSON.stringify({ three, asks }));
 
   // ---------- Suche: Hinweis vor der Eingabe ----------
   await go('#/search', `!!document.querySelector('.search-results .page-status')`);
@@ -185,6 +219,16 @@ module.exports = async (ctx) => {
   const bad = await ctx.run(`(() => { const f = document.querySelector('.field.hex'); return { invalid: f.classList.contains('invalid'), shadow: getComputedStyle(f).boxShadow }; })()`);
   check('Fehlerhafte Eingabe: Kontur 1,5 in der Fehlerfarbe (#ff6b86)', bad.invalid && /rgba\(255, 107, 134, 0\.9\) 0px 0px 0px 1\.5px inset/.test(bad.shadow), JSON.stringify(bad));
   await ctx.run(`(() => { const f = document.querySelector('.field.hex'); f.value = '#F5F5F7'; f.dispatchEvent(new Event('input')); f.blur(); })()`);
+
+  // ---------- Die Anmeldung ist wirklich abgelaufen ----------
+  await go(film, `!!document.querySelector('.detail .played-btn')`);
+  await waitFor(`!document.querySelector('.notice-cap.in')`, 8000);
+  await fetch(`http://127.0.0.1:${PORT}/__debug/expire`, { method: 'POST' });
+  await ctx.run(`document.querySelector('.detail .played-btn')?.click()`);
+  await waitFor(`!!document.querySelector('.login .login-form')`, 8000);
+  await ctx.wait(900);
+  const signIn = await ctx.run(`({ title: document.querySelector('.login .connect-sub')?.textContent, why: document.querySelector('.login .form-error')?.textContent, notice: ${notice} })`);
+  check('Abgelaufen: eine Aktion fuehrt zu "Erneut anmelden", der Grund steht dort einmal', signIn.title === 'Erneut anmelden' && signIn.why === 'Die Sitzung ist abgelaufen. Bitte neu anmelden.' && signIn.notice === '', JSON.stringify(signIn));
 
   check('Keine Konsolenfehler', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
   console.log(`Ergebnis: ${pass} PASS, ${fail} FAIL`);

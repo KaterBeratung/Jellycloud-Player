@@ -15,6 +15,8 @@
   const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
   const FILTERS = ['all', 'unwatched', 'favorites'];
   const DEFAULTS = Object.freeze({ sort: 0, reversed: false, filter: 'all', genre: '', letter: null });
+  /** Die Titel einer Kollektion nach Jahr: auf ihrer Seite und in ihrer Reihe auf der Seite eines ihrer Titel. */
+  const COLLECTION_ORDER = 'ProductionYear,PremiereDate,SortName';
 
   /**
    * Buchstabe eines Sortiernamens: das erste Zeichen ohne Akzent und Umlautpunkte als Grossbuchstabe A bis Z ("Ä" unter A, "É" unter E, "Ü" unter U,
@@ -40,19 +42,19 @@
 
   /**
    * Welche Titel einer Abfrage welchen Buchstaben haben: aus den Sortiernamen aller Titel, die die Abfrage ohne Buchstaben liefert, in der Reihenfolge
-   * des Servers ({ Id, SortName, Name } wie Jellyfin; ohne Sortiername gilt der Name). letters: nur die, zu denen es Titel gibt.
+   * des Servers ({ Id, SortName, Name } wie Jellyfin; ohne Sortiername gilt der Name). letters: nur die, zu denen es Titel gibt; ids(null): alle.
    */
   function catalog(items) {
     const byLetter = new Map();
-    let count = 0;
+    const all = [];
     for (const it of Array.isArray(items) ? items : []) {
       if (!it || !it.Id) continue;
       const l = letterFor(it.SortName || it.Name);
       if (!byLetter.has(l)) byLetter.set(l, []);
       byLetter.get(l).push(it.Id);
-      count++;
+      all.push(it.Id);
     }
-    return { letters: ordered(byLetter.keys()), count, ids: (letter) => byLetter.get(letter) ?? [] };
+    return { letters: ordered(byLetter.keys()), count: all.length, ids: (letter) => (letter ? byLetter.get(letter) ?? [] : all) };
   }
 
   /** Ist etwas gefiltert (Genre, Buchstabe, Ungesehen/Favoriten)? Die Sortierung zaehlt nicht: sie blendet nichts aus. */
@@ -61,8 +63,8 @@
   /** "Filter zurücksetzen": Genre, Buchstabe und Ansicht zurueck auf alle; die Sortierung bleibt, mit ihrer Richtung. */
   const clearing = (f) => ({ ...DEFAULTS, sort: f?.sort ?? 0, reversed: !!f?.reversed });
 
-  /** Ist die Auswahl die Grundeinstellung (Name A–Z, ungefiltert)? Die wird nicht eigens gemerkt. */
-  const isDefault = (f) => !isFiltering(f) && (f?.sort ?? 0) === 0 && !f?.reversed;
+  /** Ist die Auswahl die Grundeinstellung (ungefiltert, Name A–Z oder die Sortierung aus defaults)? Die wird nicht eigens gemerkt. */
+  const isDefault = (f, defaults = DEFAULTS) => !isFiltering(f) && (f?.sort ?? 0) === defaults.sort && !!f?.reversed === defaults.reversed;
 
   /**
    * Tolerant gelesen: jedes Feld einzeln auf seinen Standard, wenn es fehlt oder nicht passt; eine Sortierung, die diese Version nicht (mehr)
@@ -100,11 +102,11 @@
     return { remember, libraries };
   }
 
-  /** Merkt die Auswahl einer Bibliothek (nur, wenn gemerkt wird; die Grundeinstellung als fehlender Eintrag). */
-  function memorize(memory, libraryId, f) {
+  /** Merkt die Auswahl einer Bibliothek (nur, wenn gemerkt wird; ihre Grundeinstellung als fehlender Eintrag). */
+  function memorize(memory, libraryId, f, defaults = DEFAULTS) {
     if (memory.remember !== true || !libraryId) return memory;
     const libraries = { ...memory.libraries };
-    if (isDefault(f)) delete libraries[libraryId];
+    if (isDefault(f, defaults)) delete libraries[libraryId];
     else libraries[libraryId] = read(f);
     return { ...memory, libraries };
   }
@@ -112,5 +114,5 @@
   /** Schalter "Filter und Sortierung merken": aus verwirft die gemerkte Auswahl. */
   const switched = (memory, on) => ({ remember: !!on, libraries: on ? { ...(memory?.libraries ?? {}) } : {} });
 
-  return { OTHER, ALPHABET, DEFAULTS, letterFor, isLetter, ordered, catalog, isFiltering, clearing, isDefault, read, keepingLetter, catalogKey, readMemory, memorize, switched };
+  return { OTHER, ALPHABET, DEFAULTS, COLLECTION_ORDER, letterFor, isLetter, ordered, catalog, isFiltering, clearing, isDefault, read, keepingLetter, catalogKey, readMemory, memorize, switched };
 });

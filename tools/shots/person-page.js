@@ -2,8 +2,10 @@
 //  - aus der Besetzung eines Titels der Mediathek: jede Person mit Kennung ist ein Verweis, die Seite zeigt Foto, Lebensdaten, Zahl der Titel, Biografie, die Titel
 //    der Mediathek und darunter die Filmografie aus Seerr ohne diese Titel (Abgleich nur ueber die TMDB-Nummer), mit Jahr, Rolle und Stand
 //  - aus der Besetzung eines Seerr-Titels: dieselbe Seite mit den Angaben von Seerr und, ueber die TMDB-Nummer gefunden, den Titeln der Mediathek
+//  - der Name steht sofort da und bleibt an seinem Platz, waehrend Lebensdaten und Zahl der Titel nachkommen (1.2.129)
 //  - Lebensdaten (gestorben, Alter), nur eine Gastrolle ("Folgen"), Person ohne Angaben (ein Administrator laesst einmal nachladen), unbekannte Person (Fehler)
 //  - eine Anfrage aus der Filmografie: genau eine, danach mit Stand
+//  - Seerr-Anmeldung abgelaufen: der Hinweis mit "Erneut anmelden" wie ueberall, nach neuer Anmeldung laedt die Seite von selbst (1.2.129)
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/person-page.js
 const path = require('node:path');
 const { server, state, SEERR, items, persons, setAdmin } = require('../mock-server');
@@ -69,10 +71,19 @@ module.exports = async (ctx) => {
   check('Besetzung der Mediathek: Schauspiel und Regie (ohne Drehbuch), je ein Verweis auf die Seite der Person', cast.length === 5 && cast.every((c) => c.tag === 'A') && cast[0].n === 'Mara Ellison' && cast[0].r === 'Captain Reyes' && cast[0].href === `#/person/${mara}` && cast.some((c) => c.n === 'Elise Fontaine' && c.r === 'Regie') && !cast.some((c) => c.n === 'Daniel Okafor'), JSON.stringify(cast));
   check('Personen der Besetzung sind per Tastatur erreichbar (Verweis mit Beschriftung "Name, Rolle")', await ctx.run(`(() => { const a = document.querySelector('.detail .cast-row a.person'); return a.tabIndex === 0 && a.getAttribute('aria-label') === 'Mara Ellison, Captain Reyes'; })()`));
   state.log.length = 0;
+  const debug = (path) => fetch(`${BASE}/__debug/${path}`, { method: 'POST' });
+  /** Wie weit der Name unter der Oberkante des Fotos steht und wie viele Zeilen unter ihm schon da sind. */
+  const headAt = () => ctx.run(`(() => { const at = (sel) => document.querySelector('.person-page ' + sel); const top = (sel) => at(sel).getBoundingClientRect().top; return { name: Math.round(top('.person-name') - top('.person-photo')), lines: document.querySelectorAll('.person-page .person-fact').length + (at('.person-badge').hidden ? 0 : 1) }; })()`);
+  await debug('delay?lists=hold');
   await ctx.run(`document.querySelector('.detail .cast-row a.person').click()`);
   check('Klick auf die Person: ihre Seite, der Name steht sofort da', await waitFor(`location.hash === '#/person/${mara}' && document.querySelector('.person-page .person-name')?.textContent === 'Mara Ellison'`, 2000), await ctx.run('location.hash'));
+  await ctx.wait(300);
+  const early = await headAt();
+  await debug('delay?lists=0');
   await waitFor(`document.querySelectorAll('.person-page .person-rows .row').length >= 5`, 8000);
   await ctx.wait(900);
+  const late = await headAt();
+  check('Lebensdaten und Zahl der Titel kommen darunter dazu: der Name bleibt oben neben dem Foto', early.lines === 0 && late.lines === 3 && early.name === 0 && late.name === 0, JSON.stringify([early, late]));
   const f1 = await facts();
   check('Lebensdaten: Tag aus der Mediathek richtig (1980-04-06T23:00Z = 7. April), Geburtsort gekuerzt, Alter', f1[0] === 'Geboren am 7. April 1980 in Norwood, London' && /^\d{2} Jahre alt$/.test(f1[1] ?? ''), JSON.stringify(f1));
   const libMovies = [...items.values()].filter((i) => i.Type === 'Movie').length;
@@ -126,6 +137,15 @@ module.exports = async (ctx) => {
   check('...in der Mitte wie der Fehler jeder ganzen Seite (es steht sonst nichts da)', !lost.inline && Math.abs(lost.y - lost.area) <= 2, JSON.stringify(lost));
   await ctx.capture(path.join(out, 'P-05-unbekannt.png'));
 
+  // ---------- Seerr-Anmeldung abgelaufen ----------
+  SEERR.sid = `mock-seerr-sid-${Date.now().toString(36)}`; // alle bisherigen Sitzungen ungueltig
+  await openPerson('#/person/tmdb/9202', `!!document.querySelector('.person-page .page-status h3')`);
+  const gone = await ctx.run(`[...document.querySelectorAll('.person-page .page-status')].map((s) => [s.querySelector('h3').textContent, s.querySelector('.ps-action .btn')?.textContent ?? '', s.querySelector('.ps-action .btn')?.getAttribute('href') ?? ''])`);
+  check('Seerr-Anmeldung abgelaufen: "Erneut anmelden" (fuehrt in die Einstellungen), kein "Erneut versuchen"', JSON.stringify(gone) === JSON.stringify([['Seerr-Anmeldung abgelaufen', 'Erneut anmelden', '#/settings/seerr']]), JSON.stringify(gone));
+  await ctx.capture(path.join(out, 'P-06-abgelaufen.png'));
+  await ctx.run(`window.jc.seerrConnect({ url: '${BASE}', username: 'demo', password: 'demo' }).then(() => import('./js/connection.js')).then((m) => m.runSeerrCheck({ quiet: true })).then(() => true)`);
+  check('...nach neuer Anmeldung steht die Person von selbst da', await waitFor(`document.querySelectorAll('.person-page .person-rows .row').length >= 5 && !document.querySelector('.person-page .page-status')`, 8000), JSON.stringify(await rowTitles()));
+
   // ---------- Lebensdaten, Gastrolle, Person ohne Angaben ----------
   await openPerson(`#/person/${personId('Elise Fontaine')}`);
   check('Gestorben: beide Tage richtig, Alter beim Tod', JSON.stringify(await facts()) === JSON.stringify(['Geboren am 7. April 1918 in Lyon, Auvergne-Rhône-Alpes', 'Gestorben am 19. Dezember 1996 (78 Jahre)']), JSON.stringify(await facts()));
@@ -152,6 +172,14 @@ module.exports = async (ctx) => {
   setAdmin(false);
   await ctx.run(`document.dispatchEvent(new CustomEvent('relogin'))`);
   await waitFor(`!!document.querySelector('.topbar')`, 6000);
+
+  // ---------- Kein Seerr eingerichtet ----------
+  await ctx.run(`window.jc.seerrDisconnect().then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await waitFor(`!!document.querySelector('.topbar')`, 6000);
+  await ctx.wait(800);
+  await openPerson('#/person/tmdb/9202', `!!document.querySelector('.person-page .page-status h3')`);
+  const none = await ctx.run(`[...document.querySelectorAll('.person-page .page-status')].map((s) => [s.querySelector('h3').textContent, s.querySelector('.ps-action .btn')?.textContent ?? '', s.querySelector('.ps-action .btn')?.getAttribute('href') ?? ''])`);
+  check('Kein Seerr eingerichtet: "Seerr nicht verbunden" mit dem Weg zur Einrichtung, kein "Erneut versuchen"', JSON.stringify(none) === JSON.stringify([['Seerr nicht verbunden', 'Seerr verbinden', '#/settings/seerr']]), JSON.stringify(none));
 
   const scriptErrors = consoleErrors.filter((m) => !/Failed to load resource|ERR_/.test(m));
   check('Keine Skriptfehler in der Konsole der Oberflaeche', scriptErrors.length === 0, scriptErrors.slice(0, 3).join(' | '));

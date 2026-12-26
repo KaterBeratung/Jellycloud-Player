@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewModelScope
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
-import dev.jellycloud.player.app.LocalPlayItem
 import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.ConnectionTrouble
@@ -33,7 +32,7 @@ import kotlinx.coroutines.launch
 
 // Aktionen einer Karte ohne Umweg ueber die Detailseite (Vorlage: ItemActions.swift der Apple-App): langes Druecken oeffnet ein Menue mit Abspielen,
 // Von vorn, Aus "Weiterschauen" entfernen, Gesehen, Favorit und (bei Folgen) Zur Serie. Nach einer Aenderung melden die Seiten den neuen Stand
-// (`itemStateChanged`), Haken und Reihen stimmen dann ueberall; scheitert sie, bleibt alles, wie es war, und ein Hinweis sagt es.
+// (`itemStateChanged`), Haken und Reihen stimmen dann ueberall; scheitert sie, sagt es ein Hinweis, und sie zeigen, was beim Server steht.
 
 /**
  * Eine Karte mit dem Menue beim langen Druecken. `card` bekommt die Aktion fuer das lange Druecken. `modifier` umgibt Karte und Menue: Abstaende zum Rand
@@ -52,7 +51,6 @@ fun WithItemActions(item: BaseItem, modifier: Modifier = Modifier, card: @Compos
 fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
-    val play = LocalPlayItem.current
     val client by model.client.collectAsState()
     val context = LocalContext.current.applicationContext
     val playable = item.isMovie || item.isEpisode || item.type == "Video"
@@ -63,36 +61,39 @@ fun ItemActionsMenu(item: BaseItem, expanded: Boolean, onDismiss: () -> Unit) {
         val c = client ?: return
         // Im Bereich der App: die Karte kann mit der Aenderung aus ihrer Reihe fallen und die Seite zugehen, gemeldet wird der neue Stand trotzdem
         model.viewModelScope.launch {
-            try { work(c); model.itemStateChanged(item.id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                noteStateNotSaved(context, model, c, isFavorite, e)
+            try { work(c); model.itemStateChanged(item) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                noteStateNotSaved(context, model, c, item, isFavorite, e)
             }
         }
     }
     AppMenu(expanded, onDismiss, title = item.name) {
-        if (playable || item.isSeries) Row(if (item.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), JcIcons.Play) { onDismiss(); play(PlayRequest(item)) }
+        if (playable || item.isSeries) Row(if (item.resumeSeconds != null) stringResource(R.string.resume) else stringResource(R.string.play), JcIcons.Play) { onDismiss(); model.play(PlayRequest(item)) }
         if (playable && item.resumeSeconds != null) {
-            Row(stringResource(R.string.start_over), JcIcons.Refresh) { onDismiss(); play(PlayRequest(item, fromStart = true)) }
-            // Jellyfin kennt kein eigenes "Entfernen": als ungesehen markiert verliert der Eintrag seine Stelle und faellt aus der Reihe
-            Row(stringResource(R.string.remove_from_continue), JcIcons.Close) { change(false) { it.setPlayed(item.id, false) } }
+            Row(stringResource(R.string.start_over), JcIcons.Restart) { onDismiss(); model.play(PlayRequest(item, fromStart = true)) }
+            // Jellyfin kennt kein eigenes "Entfernen": als ungesehen markiert verliert der Eintrag seine Stelle und faellt aus der Reihe (ein Film mit
+            // allen Teilen: bis 1.2.128 behielt ein spaeterer seine Stelle, und "Abspielen" begann mitten in ihm)
+            Row(stringResource(R.string.remove_from_continue), JcIcons.Close) { change(false) { it.setPlayed(item, false) } }
         }
         Row(if (played) stringResource(R.string.mark_unwatched) else stringResource(R.string.mark_watched), if (played) JcIcons.Circle else JcIcons.CheckCircle) {
-            change(false) { it.setPlayed(item.id, !played) }
+            change(false) { it.setPlayed(item, !played) }
         }
         Row(if (favorite) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), if (favorite) JcIcons.HeartOff else JcIcons.Heart) {
             change(true) { it.setFavorite(item.id, !favorite) }
         }
-        if (item.isEpisode && item.seriesId != null) Row(stringResource(R.string.go_to_show), JcIcons.Tv) { onDismiss(); nav.push(Page.Detail(item.seriesId, item.seriesName)) }
+        if (item.isEpisode && item.seriesId != null) Row(stringResource(R.string.go_to_show), JcIcons.Tv) { onDismiss(); nav.openOrReturn(Page.Detail(item.seriesId, item.seriesName)) }
     }
 }
 
 /**
  * Der Server hat "Gesehen" bzw. Favorit nicht angenommen: ein Hinweis sagt es, mit kurzem Grund (Apple `noteNotDone`, Build 112, 121.5); ist die Sitzung
- * abgelaufen, geht es zur Anmeldung. Auf dem Hauptfaden aufzurufen (Toast).
+ * abgelaufen, geht es zur Anmeldung. Die Seiten lesen den Stand trotzdem neu: von mehreren Teilen kann er schon einige angenommen haben, und vielleicht kam
+ * nur seine Antwort nicht an. Auf dem Hauptfaden aufzurufen (Toast).
  */
-internal fun noteStateNotSaved(context: Context, model: AppModel, client: JellyfinClient, isFavorite: Boolean, e: Exception) {
-    if (e is JellyfinError && e.isUnauthorized) model.sessionExpired(client)
-    else Toast.makeText(context, ConnectionTrouble.notDone(context.getString(if (isFavorite) R.string.favorite_not_saved else R.string.watched_not_saved), e),
+internal suspend fun noteStateNotSaved(context: Context, model: AppModel, client: JellyfinClient, item: BaseItem, isFavorite: Boolean, e: Exception) {
+    val reason = if (e is JellyfinError) model.refused(client, e) ?: return else e
+    Toast.makeText(context, ConnectionTrouble.notDone(context.getString(if (isFavorite) R.string.favorite_not_saved else R.string.watched_not_saved), reason),
         Toast.LENGTH_LONG).show()
+    model.itemStateChanged(item)
 }
 
 @Composable

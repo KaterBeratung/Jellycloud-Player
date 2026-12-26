@@ -1,5 +1,7 @@
 package dev.jellycloud.player.playback;
 
+import android.os.Handler;
+import android.os.Looper;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -7,12 +9,13 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.IntConsumer;
 import org.json.JSONObject;
 
 /**
  * Meldet die Wiedergabe an den Jellyfin-Server (wie src/main/player.js im Windows-Programm): Start, Fortschritt, Ende.
  * Laeuft auf einem eigenen Faden und ueberlebt das Schliessen des Players, damit die letzte Stelle noch ankommt (Weiterschauen).
- * Fehler werden verschluckt: eine Meldung darf die Wiedergabe nie aufhalten.
+ * Fehler werden verschluckt: eine Meldung darf die Wiedergabe nie aufhalten. Nur das Ende holt die Huelle nach (PlayerHost.stopReport).
  */
 final class JellyfinReporter {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
@@ -33,6 +36,7 @@ final class JellyfinReporter {
     private final boolean hls;
     private int audioIndex = -1;
     private int subtitleIndex = -1;
+    private PlayerHost host;
     /** Der Anfang ist gemeldet. */
     private boolean started;
 
@@ -52,21 +56,30 @@ final class JellyfinReporter {
         this.subtitleIndex = subtitleIndex;
     }
 
-    void start(long positionMs) {
+    /** Erfaehrt, ob das Ende ankam. */
+    void setHost(PlayerHost host) {
+        this.host = host;
+    }
+
+    void start(long positionMs, boolean paused) {
         started = true;
-        post("/Sessions/Playing", body(positionMs, false, false));
+        post("/Sessions/Playing", body(positionMs, paused));
     }
 
     void progress(long positionMs, boolean paused) {
-        post("/Sessions/Playing/Progress", body(positionMs, paused, false));
+        post("/Sessions/Playing/Progress", body(positionMs, paused));
     }
 
     /**
      * Ende dieser Wiedergabe. Ein Ende meldet nur, wer auch angefangen hat: "Von Anfang" und gleich wieder zurueck schickte bis 1.2.127 die Stelle 0 und
-     * loeschte damit die gemerkte. Der Strom des Servers endet immer.
+     * loeschte damit die gemerkte. Der Strom des Servers endet immer, gleich danach: auch wenn das Ende nicht ankam. Nach einem Fehler geht die Stelle ebenso
+     * an den Server; mit "Failed" merkte Jellyfin sie sich nicht (bis 1.2.128).
      */
-    void stop(long positionMs, boolean failed) {
-        if (started) post("/Sessions/Playing/Stopped", body(positionMs, false, failed));
+    void stop(long positionMs) {
+        if (started) {
+            String report = body(positionMs, false);
+            send("POST", "/Sessions/Playing/Stopped", report, host == null ? null : host.stopReport(itemId, report));
+        }
         if (hls && !playSessionId.isEmpty()) {
             // Den Prozess des Servers beenden (Transcode oder Remux fuer Direct Stream), sonst laeuft er weiter und belegt den Server
             try {
@@ -77,7 +90,7 @@ final class JellyfinReporter {
         }
     }
 
-    private String body(long positionMs, boolean paused, boolean failed) {
+    private String body(long positionMs, boolean paused) {
         try {
             JSONObject o = new JSONObject();
             o.put("ItemId", itemId);
@@ -93,7 +106,6 @@ final class JellyfinReporter {
             o.put("PlaybackOrder", "Default");
             if (audioIndex >= 0) o.put("AudioStreamIndex", audioIndex);
             o.put("SubtitleStreamIndex", subtitleIndex); // -1 = aus: ohne Angabe behielte der Server den Untertitel, den er kennt
-            if (failed) o.put("Failed", true);
             return o.toString();
         } catch (Exception e) {
             return "{}";
@@ -101,17 +113,19 @@ final class JellyfinReporter {
     }
 
     private void post(String path, String json) {
-        send("POST", path, json);
+        send("POST", path, json, null);
     }
 
     private void delete(String path) {
-        send("DELETE", path, null);
+        send("DELETE", path, null, null);
     }
 
-    private void send(String verb, String path, String json) {
+    /** answer erfaehrt auf dem Hauptfaden den Status der Antwort (0: keine). */
+    private void send(String verb, String path, String json, IntConsumer answer) {
         if (base.isEmpty() || itemId.isEmpty()) return;
         IO.execute(() -> {
             HttpURLConnection c = null;
+            int status = 0;
             try {
                 c = (HttpURLConnection) new URL(base + path).openConnection();
                 c.setInstanceFollowRedirects(false); // das Token geht nur an den angemeldeten Server, nie an das Ziel einer Weiterleitung
@@ -126,12 +140,15 @@ final class JellyfinReporter {
                         os.write(json.getBytes(StandardCharsets.UTF_8));
                     }
                 }
-                c.getResponseCode();
+                status = c.getResponseCode();
             } catch (Exception ignored) {
                 // Meldungen sind nicht kritisch
             } finally {
                 if (c != null) c.disconnect();
             }
+            if (answer == null) return;
+            int result = status;
+            new Handler(Looper.getMainLooper()).post(() -> answer.accept(result));
         });
     }
 }

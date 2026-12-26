@@ -169,7 +169,6 @@ test('Build 94/95: Staffeln aendern, Anfrage aendern, Als verfuegbar markieren n
   assert.ok(!Requests.actionsFor(tv(2, { seerrMediaId: null }), manager).includes('available'), 'ohne Seerr-Nummer des Titels');
   assert.ok(!Requests.actionsFor(tv(3), manager).includes('available'), 'abgelehnte nicht');
   assert.ok(!Requests.actionsFor(tv(2), { permissions: 32, userId: 3 }).includes('available'), 'ohne Verwalten nicht');
-  assert.deepEqual([...Requests.CONFIRMED], ['available']);
 });
 
 test('Einzelheiten einer Anfrage: wer wann; wer entschieden hat nur, wenn es nicht der Anfragende war; eigene "von dir"', () => {
@@ -318,6 +317,22 @@ test('Build 94/95 am Testserver: Staffeln aendern, Ziel aendern, als verfuegbar 
   assert.equal((await b.seerrRequests({ scope: 'manage' })).requests.find((x) => x.id === 2).mediaStatus, 5, 'der Titel gilt jetzt als verfuegbar');
   await b.seerrMarkAvailable({ seerrMediaId: approved.seerrMediaId, is4k: true });
   assert.deepEqual(SEERR.lastAvailable, { is4k: true }, 'ein Film hat keine Staffeln');
+});
+
+test('Aendern abgelehnt: das Kontingent (403) ist kein fehlendes Recht; bleibt keine Staffel uebrig (202), ist nichts geaendert', async () => {
+  const b = await signedIn(16 | 32);
+  await seed('count=1&open=1&by=1&type=tv');
+  SEERR.quota.tv = { limit: 1, days: 7, used: 1 };
+  await assert.rejects(() => b.seerrRequestUpdate({ id: 1, body: { mediaType: 'tv', seasons: [1, 2] } }), (e) => e.code === 'SEERR_QUOTA' && e.message === 'Das Kontingent reicht dafür nicht.');
+  SEERR.quota.tv = { limit: 0, days: 7, used: 0 };
+  const { tmdbId } = (await b.seerrRequests({ scope: 'mine' })).requests[0];
+  SEERR.seasonStates.set(`tv:${tmdbId}`, { 4: 5 }); // Staffel 4 ist inzwischen da
+  try {
+    await assert.rejects(() => b.seerrRequestUpdate({ id: 1, body: { mediaType: 'tv', seasons: [4] } }), (e) => e.code === 'SEERR_NO_SEASONS');
+  } finally {
+    SEERR.seasonStates.delete(`tv:${tmdbId}`);
+  }
+  assert.deepEqual((await b.seerrRequests({ scope: 'mine' })).requests[0].seasons, [1], 'die Anfrage ist wie zuvor');
 });
 
 test('Fall 4: mit "Anfragen verwalten": Genehmigen, Ablehnen, Erneut versuchen, Entfernen; eine entfernte Anfrage gibt es danach nicht mehr (SEERR_GONE)', async () => {

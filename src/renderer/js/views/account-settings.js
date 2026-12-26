@@ -5,7 +5,6 @@ import { state, activeServer } from '../state.js';
 import { backLink, confirmDialog, middleText, runBusy, toast } from '../ui.js';
 import { invalidate } from '../router.js';
 import { addProfile, profilesFull, signOut, switchProfile } from '../profiles.js';
-import { moveLibraryMemory } from '../library-memory.js';
 import { connectProblem } from '../trouble.js';
 import { fieldRow, foot, group, groupWithFoot, infoRow, linkRow } from './settings-parts.js';
 
@@ -36,28 +35,33 @@ export function accountPanel(page, editing = null) {
   // Beim aktiven Profil die Adresse, ueber die die App gerade verbunden ist, wie im Profilmenue (Apple 115.9); eine lange kuerzt in der Mitte
   const shownUrl = (s) => (s.id === state.activeServerId ? window.JCServerAddresses.shown(state.connectedUrl, s.url, s.alternateUrl) : s.url);
   const rowSub = (s) => middleText(`${s.name || s.url} · ${shownUrl(s)}`);
+  const editHref = (s) => `#/settings/account?profile=${encodeURIComponent(s.id)}`;
   let activeSub = null;
+  let activeRow = null;
   const rows = state.servers.map((s) => {
     const on = s.id === state.activeServerId;
     const sub = rowSub(s);
-    if (on) activeSub = sub;
-    return linkRow({
+    const row = linkRow({
       ico: on ? 'check-circle-fill' : 'person-circle',
       label: displayName(s),
       sub,
       trail: on ? h('span', { class: 'link-row-tag' }, t('set.active')) : null,
-      href: `#/settings/account?profile=${encodeURIComponent(s.id)}`,
+      href: editHref(s),
       cls: on ? 'on' : ''
     });
+    if (on) [activeSub, activeRow] = [sub, row];
+    return row;
   });
   const addressValue = h('span', null, active ? middleText(shownUrl(active)) : '—');
-  // Wechselt die App die Adresse, waehrend die Seite offen ist: Zeile "Adresse" und Profilzeile nennen die neue
+  // Wechselt die App die Adresse, waehrend die Seite offen ist: Zeile "Adresse" und Profilzeile nennen die neue (mit der ersten auch die neue Kennung)
   const onAddress = () => {
-    if (!active || active.id !== state.activeServerId) return;
-    addressValue.replaceChildren(middleText(shownUrl(active)));
-    const next = rowSub(active);
-    activeSub?.replaceWith(next);
+    const s = activeServer();
+    if (!s || !activeRow) return;
+    addressValue.replaceChildren(middleText(shownUrl(s)));
+    const next = rowSub(s);
+    activeSub.replaceWith(next);
     activeSub = next;
+    activeRow.href = editHref(s);
   };
   document.addEventListener('address-changed', onAddress, { signal: page.signal });
   const signOutRow = linkRow({ ico: 'logout', label: t('set.signOut'), danger: true, onclick: () => signOut(signOutRow, spins(signOutRow)) });
@@ -87,6 +91,7 @@ function profileEditor(page, startId) {
   let saved = false;
   const current = () => state.servers.find((s) => s.id === id);
   const s0 = current();
+  let known = s0; // wie das Profil zuletzt in den Feldern stand
   const title = h('h2', { class: 'sub-title' }, displayName(s0));
   // Leer gilt der Name des Kontos: er steht als Platzhalter da
   const name = h('input', { type: 'text', maxlength: 40, spellcheck: 'false', placeholder: s0.userName });
@@ -137,23 +142,19 @@ function profileEditor(page, startId) {
     paint();
     const wasActive = id === state.activeServerId;
     const oldId = id;
-    const oldUrl = current()?.url;
     let second = false; // der Fehler gehoert zur externen Adresse
     try {
       const r = await window.jc.updateProfile({ id, label: name.value, url: addr.value });
       Object.assign(state, { servers: r.state.servers, activeServerId: r.state.activeServerId, connectedUrl: r.state.connectedUrl });
-      if (r.id !== id) {
-        moveLibraryMemory(id, r.id); // "Filter und Sortierung merken" gehoert weiter zum Profil
-        page.setAddress(`/settings/account?profile=${encodeURIComponent(r.id)}`);
-      }
       id = r.id;
       let s = current();
       name.value = s?.label || '';
       addr.value = s?.url ?? '';
       title.textContent = displayName(s);
-      if (wasActive && s && s.url !== oldUrl) {
-        invalidate(); // Seiten im Speicher kennen noch die alte Adresse (Bilder)
-        document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: oldId, to: id } })); // die Oberflaeche kennt es unter seiner alten Kennung (app.js)
+      if (id !== oldId) {
+        page.setAddress(`/settings/account?profile=${encodeURIComponent(id)}`);
+        if (wasActive) invalidate(); // Seiten im Speicher kennen noch die alte Adresse (Bilder)
+        document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: oldId, to: id } })); // die Oberflaeche kennt es unter seiner alten Kennung
       }
       // Danach die externe Adresse, wenn sie sich geaendert hat (eigene Pruefung: derselbe Server, das Profil ist dort angemeldet)
       if (s && alt.value.trim() !== (s.alternateUrl || '')) {
@@ -169,11 +170,30 @@ function profileEditor(page, startId) {
       err.replaceChildren(...connectProblem(e, profileError(e, second), save));
     } finally {
       busy = false;
+      known = current() ?? known;
       paint();
     }
   }
   saveBtn.addEventListener('click', save);
-  document.addEventListener('address-changed', paint, { signal: page.signal });
+  // Ersetzt die App still eine Adresse des Profils (connection.js settle), folgt die Seite; was der Nutzer schon geaendert hat, bleibt stehen
+  const follow = () => {
+    const s = current();
+    if (!s) return;
+    if (addr.value.trim() === known.url) addr.value = s.url;
+    if (alt.value.trim() === (known.alternateUrl || '')) alt.value = s.alternateUrl || '';
+    known = s;
+    paint();
+  };
+  document.addEventListener(
+    'profile-moved',
+    ({ detail }) => {
+      if (detail.from !== id) return;
+      id = detail.to;
+      page.setAddress(`/settings/account?profile=${encodeURIComponent(id)}`);
+    },
+    { signal: page.signal }
+  );
+  document.addEventListener('address-changed', follow, { signal: page.signal });
 
   const isActive = () => id === state.activeServerId;
   const switchRow = isActive()

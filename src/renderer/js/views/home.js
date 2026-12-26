@@ -1,10 +1,10 @@
 import { arrange, h, icon } from '../dom.js';
 import { t, getLocale } from '../i18n.js';
-import { api, backdropOf, landscapeOf, logoOf, itemHref } from '../api.js';
+import { api, backdropOf, itemsById, landscapeOf, logoOf, itemHref } from '../api.js';
 import { state, updateSettings } from '../state.js';
 import { lazyImage, pageScroller, pageStatus, row, showPageStatus, skeletonRow, succeedRow, swapImage, titleOf, toastNotDone } from '../ui.js';
 import { fmtDuration, ticksToSec } from '../utils.js';
-import { playItem, playSeries, itemStateChanged } from '../actions.js';
+import { itemStateChanged, playSeries, resumeItem } from '../actions.js';
 import { isTv } from '../tv.js';
 import { refreshGlow } from '../glow.js';
 import { createTrailer } from '../trailer.js';
@@ -13,7 +13,6 @@ import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
 import { availableHint } from './available-hint.js';
 import { seerrState } from '../connection.js';
-import { handoffOffer } from '../handoff.js';
 import { pageError } from '../trouble.js';
 
 const Media = window.JCMedia;
@@ -39,25 +38,35 @@ const topResult = (r) => (r?.available ? { window: r.window, movies: r.movies ??
 
 /**
  * Neuzugaenge einer Bibliothek: `items` fuer ihre Reihe, `featured` fuers Banner. Neue Staffeln und Folgen vertritt dort ihre Serie (HomeRows.bannerItems);
- * alle fehlenden Serien kommen mit einer Anfrage gleich hinter den Neuzugaengen. Ohne Banner fragt niemand nach ihnen.
+ * alle fehlenden Serien kommen mit einer Anfrage gleich hinter den Neuzugaengen. Ohne Banner fragt niemand nach ihnen. Scheitert nur diese Anfrage, gelten
+ * die Serien von vorhin (before: die vorige Antwort), und `failure` nennt den Grund: die Reihe steht trotzdem.
  */
-async function loadLatest(view, banner) {
+async function loadLatest(view, banner, before) {
   const items = await api.getLatest(view.Id, LATEST_PER_ROW);
   const ids = banner ? HomeRows.bannerSeriesIds(items) : [];
-  const series = ids.length ? await api.getItems({ ids: ids.join(',') }).then((r) => r.Items ?? []).catch(() => []) : [];
-  return { view, items, featured: HomeRows.bannerItems(items, series) };
+  let series = [];
+  let failure = null;
+  if (ids.length) {
+    try {
+      series = await itemsById(ids);
+    } catch (e) {
+      failure = e;
+      series = before?.series ?? [];
+    }
+  }
+  return { view, items, series, featured: HomeRows.bannerItems(items, series), failure };
 }
 
 /**
- * Angaben unter dem Logo (Apple-App HeroSlideView.metaLine, Mac): Jahr, Freigabe, Laufzeit, Staffeln, das erste Genre, Bewertung. Ohne Qualitaets-Tags
- * (Build 112: "die qualitaets tags sollen auch nicht da sein"; sie stehen auf Karten und Detailseite).
+ * Angaben unter dem Logo (Apple-App HeroSlideView.metaLine, Mac): Jahr, Freigabe, Laufzeit, das erste Genre, Bewertung. Ohne Qualitaets-Tags
+ * (Build 112: "die qualitaets tags sollen auch nicht da sein"; sie stehen auf Karten und Detailseite) und ohne Staffeln: in "Neueste" nennt der Server als
+ * ChildCount, was neu ist, nicht wie viele Staffeln die Serie hat.
  */
 function metaLine(item) {
   const bits = [];
   if (item.ProductionYear) bits.push(String(item.ProductionYear));
   if (item.OfficialRating) bits.push(h('span', { class: 'rating-box' }, item.OfficialRating));
   if (item.RunTimeTicks) bits.push(fmtDuration(ticksToSec(item.RunTimeTicks)));
-  if (item.Type === 'Series' && Format.seasonCount(item.ChildCount, getLocale())) bits.push(Format.seasonCount(item.ChildCount, getLocale()));
   if (item.Genres?.[0]) bits.push(item.Genres[0]);
   if (Format.score(item.CommunityRating)) bits.push(h('span', { class: 'score' }, icon('star', 14), Format.score(item.CommunityRating)));
   return bits;
@@ -92,7 +101,6 @@ function heroFavorite(item) {
     const label = fav ? t('action.unfavorite') : t('action.favorite');
     btn.title = label;
     btn.setAttribute('aria-label', label);
-    btn.setAttribute('aria-pressed', String(fav));
     btn.replaceChildren(icon(fav ? 'heart-fill' : 'heart', 22));
   };
   paint(!!item.UserData?.IsFavorite);
@@ -107,7 +115,7 @@ function heroFavorite(item) {
     try {
       await api.setFavorite(item.Id, next);
       item.UserData = { ...(item.UserData ?? {}), IsFavorite: next };
-      itemStateChanged(item.Id);
+      itemStateChanged(item);
     } catch (e) {
       paint(!next);
       toastNotDone(t('toast.favNotSaved'), e);
@@ -189,7 +197,7 @@ function heroSlide(entry, first, targets) {
           // Eine Serie startet ihre Folge aus den Reihen; fehlt sie dort, sucht erst der Klick die naechste (die erste der ersten richtigen Staffel)
           onclick: () => {
             const target = playTarget(item, targets);
-            return target ? playItem({ itemId: target.Id, resume: true }) : playSeries(item);
+            return target ? resumeItem(target) : playSeries(item);
           }
         },
         icon('play', 20),
@@ -323,7 +331,10 @@ function createHero(entries, { autoplay, trailers, targets: initialTargets, star
       // Eine Folie, die ausblendet oder verdeckt ist, nimmt nichts mehr an (Fokus, Klick), auch waehrend sie noch sichtbar verblasst (Plan P23, B3)
       s.inert = k !== i;
     });
-    dotEls.forEach((d, k) => d.classList.toggle('on', k === i));
+    dotEls.forEach((d, k) => {
+      d.classList.toggle('on', k === i);
+      d.setAttribute('aria-current', String(k === i));
+    });
     // Balken der aktiven Markierung neu starten
     for (const d of dotEls) d.classList.remove('run');
     void el.offsetWidth;
@@ -432,7 +443,7 @@ export function homeView() {
   let nothing = false; // die Mediathek hat nichts zu zeigen
   let retry = null; // Zeitgeber fuer Reihen, die beim ersten Laden fehlten (RETRY_MS)
   const known = new Map(); // was jede Abfrage der Mediathek zuletzt geliefert hat: scheitert sie beim Neuladen, gilt das weiter
-  const onPlay = (item) => playItem({ itemId: item.Id, resume: true });
+  const onPlay = (item) => resumeItem(item);
   const onPlaySeries = (item) => playSeries(item);
 
   // ---------- Reihen an ihrem Platz ----------
@@ -586,7 +597,14 @@ export function homeView() {
     const libs = HomeRows.rowLibraries(state.views);
     const fresh = new Map();
     let failure = null;
-    const ask = (id, run) => run().then((answer) => fresh.set(id, answer), (e) => (failure ??= e));
+    const ask = (id, run) =>
+      run().then(
+        (answer) => {
+          fresh.set(id, answer);
+          failure ??= answer.failure ?? null; // nur ein Teil fehlt (loadLatest)
+        },
+        (e) => (failure ??= e)
+      );
     // Alles zugleich: die Startseite wartet nur auf die langsamste Abfrage. Kennt die Oberflaeche noch keine Top 10 (Start der App), fragt sie die Rueckseite
     // nach den gemerkten aus ihrer Ablage, ohne Anfrage an einen Server: die Reihen stehen damit sofort da statt als Platzhalter (Apple 145.22)
     const key = topKey();
@@ -595,7 +613,7 @@ export function homeView() {
       ask('continue', () => api.getResume(16)),
       ask('nextUp', () => api.getNextUp(16)),
       ask('favorites', () => api.getItems({ filters: 'IsFavorite', recursive: true, includeItemTypes: 'Movie,Series', limit: 20, sortBy: 'DateCreated', sortOrder: 'Descending' }).then((r) => r.Items ?? [])),
-      ...libs.map((v) => ask(`latest:${v.Id}`, () => loadLatest(v, cfg.hero)))
+      ...libs.map((v) => ask(`latest:${v.Id}`, () => loadLatest(v, cfg.hero, known.get(`latest:${v.Id}`))))
     ]);
     if (destroyed || mine !== loads) return;
     if (away && stands) return void (stale = true); // nicht im Bild: eingesetzt wird bei der Rueckkehr, die Reihen verloeren sonst ihre Stelle
@@ -670,7 +688,6 @@ export function homeView() {
         el.classList.add('no-hero');
         showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: start }));
       }
-      if (e.status === 401) document.dispatchEvent(new CustomEvent('session-expired'));
     });
 
   /** Beginnt mit Platzhaltern (beim ersten Aufbau und mit "Erneut versuchen"); ohne Banner auch keiner dafuer. */
@@ -696,21 +713,16 @@ export function homeView() {
   }
 
   start();
-  // "Auf diesem Geraet fortsetzen" (Plan P19): fragt die Sitzungen ab, solange die Startseite vorne ist
-  const handoff = handoffOffer(el);
-  handoff.activate();
 
   return {
     el,
     deactivate() {
       away = true;
       hero?.pause();
-      handoff.deactivate();
     },
     activate() {
       away = false;
       hero?.resume();
-      handoff.activate();
       if (!stale) return;
       stale = false;
       reload();
@@ -728,7 +740,6 @@ export function homeView() {
       destroyed = true;
       clearTimeout(retry);
       hero?.destroy();
-      handoff.destroy();
       arrivals.destroy();
     }
   };

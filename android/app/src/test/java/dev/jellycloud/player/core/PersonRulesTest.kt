@@ -2,22 +2,12 @@ package dev.jellycloud.player.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Faelle aus test/person.test.js der Windows-App (Regeln der Seite einer Person und der Besetzung der Mediathek). */
 class PersonRulesTest {
-    @Test fun zieleGetrennt() {
-        assertNotEquals(PersonRules.routeKey(libraryId = "00000011"), PersonRules.routeKey(seerrId = 11))
-        assertEquals("tmdb-11", PersonRules.routeKey(seerrId = 11))
-        assertEquals("lib-00000011", PersonRules.routeKey(libraryId = "00000011"))
-        assertNull(PersonRules.routeKey(libraryId = "../x"))
-        assertNull(PersonRules.routeKey(seerrId = 0))
-        assertNull(PersonRules.routeKey())
-    }
-
     @Test fun lebensdaten() {
         assertEquals("1980-04-07", PersonRules.seerrDay("1980-04-07"))
         assertNull(PersonRules.seerrDay(null))

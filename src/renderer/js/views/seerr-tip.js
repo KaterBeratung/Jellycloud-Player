@@ -9,6 +9,7 @@ import { store } from '../utils.js';
 import { navigate } from '../router.js';
 
 const keyOf = (profile) => `tip:seerrConnect:${profile}`;
+document.addEventListener('profile-moved', ({ detail }) => store.move(keyOf(detail.from), keyOf(detail.to)));
 
 /** Die Karte fuer die Startseite, oder null, wenn sie nicht (mehr) zu zeigen ist. */
 export function seerrConnectTip() {

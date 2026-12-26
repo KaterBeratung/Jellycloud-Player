@@ -19,6 +19,7 @@ class ConnectionTroubleTest {
         assertTrue(ConnectionTrouble.isConnectionError(JellyfinError("Netz", code = JellyfinError.Code.OFFLINE)))
         assertTrue(ConnectionTrouble.isConnectionError(JellyfinError("Frist", code = JellyfinError.Code.TIMEOUT)))
         assertTrue("Anmeldeseite eines WLANs", ConnectionTrouble.isConnectionError(JellyfinError("Webseite", code = JellyfinError.Code.NOT_JELLYFIN)))
+        assertTrue("ein anderer Server", ConnectionTrouble.isConnectionError(JellyfinError("Fremd", code = JellyfinError.Code.OTHER_SERVER)))
         assertTrue("Weiterleitung", ConnectionTrouble.isConnectionError(JellyfinError("Umleitung", 302)))
         for (s in listOf(502, 503, 504, 520, 524, 530)) assertTrue("HTTP $s", ConnectionTrouble.isConnectionError(JellyfinError("HTTP $s", s)))
         for (s in listOf(500, 501, 505, 519, 531, 404, 403)) assertFalse("HTTP $s", ConnectionTrouble.isConnectionError(JellyfinError("HTTP $s", s)))
@@ -47,6 +48,15 @@ class ConnectionTroubleTest {
         UiLanguage.code = "en"
         assertEquals("Your server isn’t responding. Check your connection or try again in a moment.", ConnectionTrouble.NO_ANSWER.message)
         assertEquals("Server isn’t responding", ConnectionTrouble.NO_ANSWER.notice)
+    }
+
+    /** Antwortet ein anderer Server, sagen das Seite und Hinweis. Gegenprobe: in `of(e)` nur `current` liefern: die ersten beiden Erwartungen scheitern. */
+    @Test fun andererServer() {
+        val stranger = JellyfinError("Fremd", code = JellyfinError.Code.OTHER_SERVER)
+        assertEquals(ConnectionTrouble.OTHER_SERVER.message, ConnectionTrouble.pageError(stranger, "Filme"))
+        assertEquals("Nicht gespeichert. Ein anderer Server antwortet.", ConnectionTrouble.notDone("Nicht gespeichert.", stranger))
+        assertEquals(ConnectionTrouble.NO_ANSWER.message, ConnectionTrouble.pageError(JellyfinError("Frist", code = JellyfinError.Code.TIMEOUT), "Filme"))
+        assertEquals("Dein Jellyfin-Konto hat dafür keine Berechtigung.", ConnectionTrouble.pageError(JellyfinError("Nicht angemeldet", 401), "Filme"))
     }
 
     /** Gegenprobe: in `brief` die Grenze streichen: die Erwartung zur langen Meldung scheitert. */

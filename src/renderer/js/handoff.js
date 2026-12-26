@@ -1,22 +1,25 @@
 import { h, icon, $ } from './dom.js';
 import { t } from './i18n.js';
 import { state } from './state.js';
+import { isTv } from './tv.js';
 import { openModal, toastNotDone } from './ui.js';
 import { playItem } from './actions.js';
 import { api, imgUrl, itemHref, landscapeOf } from './api.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
 
 /**
- * "Auf diesem Geraet fortsetzen" auf der Startseite (Plan P19; seit 1.2.32 wie Build 98 der Apple-App: Fernbedienung und aufklappbare Kapsel, Regeln 13 bis
- * 18 in Notizen/wiedergabe-uebernahme-architektur.md). Laeuft auf einem anderen Geraet desselben Kontos gerade ein Film oder eine Folge, erscheint unten eine
- * Kapsel.
+ * "Auf diesem Geraet fortsetzen" (Plan P19; seit 1.2.32 wie Build 98 der Apple-App: Fernbedienung und aufklappbare Kapsel, Regeln 13 bis 18 in
+ * Notizen/wiedergabe-uebernahme-architektur.md). Laeuft auf einem anderen Geraet desselben Kontos gerade ein Film oder eine Folge, erscheint unten eine
+ * Kapsel, seit 1.2.129 nicht nur auf der Startseite, sondern auch auf Filme, Serien und Anfragen (Wunsch des Nutzers, Apple 150.14).
+ * - Es gibt sie und ihre Abfrage einmal je Rahmen (app.js buildShell), nicht je Seite: beim Wechsel zwischen diesen Reitern bleibt sie stehen.
  * - Zu: Symbol des Geraets, "Laeuft auf <Geraet>" bzw. "Pausiert auf <Geraet>" (mehrere: "Laeuft auf <n> Geraeten"), darunter der Titel, rechts ein Pfeil.
  * - Ein Druck laesst dieselbe Glasflaeche nach oben zur Steuerkarte wachsen: je Geraet (hoechstens drei) kleines Bild, Titel, Folge, Geraet (Bild und Angaben
- *   sind ein Knopf zum Film bzw. zur Serie, Apple 116.3), Stelle mit Zeit, ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und
- *   zeigt den Kreisel in der Kapsel). Zu mit dem Pfeil, einem Klick daneben (die Flaeche gibt es nur, solange sie offen ist) oder Escape. Die Karte waechst
- *   aus der Kapsel nach oben, ohne Sprung (der Rahmen bleibt unten verankert).
- * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Startseite Platz.
- * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), nur solange die Startseite vorne ist: nicht im Hintergrund, nicht
+ *   sind ein Knopf zum Film bzw. zur Serie, Apple 116.3), Stelle mit Zeit, ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu
+ *   uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und zeigt den Kreisel in der Kapsel). Zu mit dem Pfeil, einem Klick daneben
+ *   (die Flaeche gibt es nur, solange sie offen ist) oder Escape. Die Karte waechst aus der Kapsel nach oben, ohne Sprung (der Rahmen bleibt unten
+ *   verankert).
+ * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Seite Platz.
+ * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), nur solange eine dieser Seiten vorne ist: nicht im Hintergrund, nicht
  *   waehrend hier gespielt wird. Die Kapsel erscheint nur mit eingeschalteter Einstellung; "Laeuft gerade" gilt unabhaengig davon.
  * Regeln und Ablauf: src/shared/handoff.js. Die Rueckseite steuert nur Sitzungen des eigenen Kontos.
  */
@@ -97,9 +100,11 @@ async function openSessionTitle(s) {
   if (!stale() && item?.Id) location.hash = itemHref(item);
 }
 
-/** Die Anzeige fuer eine Startseite (homeView): activate/deactivate mit der Seite, destroy beim Abbau. page: das Element der Seite (Platz am Ende). */
-export function handoffOffer(page) {
-  const profile = state.activeServerId;
+/** Die Anzeige fuer den Rahmen der App (app.js buildShell): er sagt ihr bei jedem Seitenwechsel, ob eine ihrer Seiten vorne ist; destroy bei seinem Abbau. */
+export function handoffOffer() {
+  let profile = state.activeServerId;
+  const onMoved = ({ detail }) => detail.from === profile && (profile = detail.to); // dasselbe Profil unter neuer Kennung
+  document.addEventListener('profile-moved', onMoved);
   const bar = h('button', { type: 'button', class: 'handoff-btn', 'aria-expanded': 'false' });
   const listBox = h('div', { class: 'handoff-list' });
   const card = h('div', { class: 'handoff-card', inert: true }, h('div', { class: 'handoff-card-inner' }, h('div', { class: 'handoff-card-title' }, t('handoff.title')), listBox));
@@ -202,17 +207,17 @@ export function handoffOffer(page) {
   function paint() {
     const items = offers();
     const first = items[0];
-    // Nur mit der Startseite vorne (die Kapsel haengt am Rahmen der App, nicht an der Seite); eine laufende Uebernahme behaelt ihr Angebot, auch wenn das
-    // Abfragen ruht
+    // Eine laufende Uebernahme behaelt ihr Angebot, auch wenn das Abfragen ruht
     const visible = !!first && !destroyed && active && (running || takingOver) && !playing() && !document.documentElement.classList.contains('covered');
-    page.classList.toggle('has-handoff', visible);
-    // Fuer die Hinweis-Kapsel an derselben Stelle (notice-capsule.js): solange das Angebot steht, weicht "Verbunden über …"; andere Hinweise stehen darueber
+    // Fuer alles, was der Kapsel Platz macht (app.css): das Ende der Seite, die Hinweise darueber, die Karten der Startseite daneben
     document.documentElement.toggleAttribute('data-handoff', visible);
     if (!visible) {
       setOpen(false);
       if (shown) {
         shown = false;
         el.classList.remove('in');
+        // Lag der Fokus auf ihr, geht er an den Inhalt, statt verloren zu sein (wie router.js placeFocus; der Fernseher fuehrt seinen eigenen)
+        if (el.contains(document.activeElement) && !isTv()) $('#view')?.focus({ preventScroll: true });
         el.inert = true;
         setTimeout(() => {
           if (!shown) el.hidden = true;
@@ -292,6 +297,7 @@ export function handoffOffer(page) {
   }
 
   async function tick() {
+    if (!allowed()) return; // anderes Profil: der Rahmen des vorigen steht noch einen Augenblick (app.js boot), fragt aber nicht mehr
     const mine = generation;
     try {
       const r = await window.jc.handoffOverview();
@@ -331,7 +337,7 @@ export function handoffOffer(page) {
     publish({ own: feed.own, streams: [], offers: takingOver ? feed.offers : [] });
   }
 
-  /** Abfragen, wenn alles stimmt, sonst nicht (Startseite vorne, App vorne, keine Wiedergabe hier). */
+  /** Abfragen, wenn alles stimmt, sonst nicht (eine ihrer Seiten vorne, App vorne, keine Wiedergabe hier). */
   const sync = () => (allowed() ? start() : stop());
 
   function fail(result) {
@@ -395,18 +401,15 @@ export function handoffOffer(page) {
   onCovered.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
   return {
-    activate() {
-      active = true;
-      sync();
-    },
-    // Eine laufende Uebernahme gilt weiter, wenn die Startseite nach hinten geht (wie bei Apple zaehlen nur Profil, Vordergrund und ein eigener Player)
-    deactivate() {
-      active = false;
+    /**
+     * Die Seite hat gewechselt: eine offene Karte klappt zu. on: vorne ist eine, auf der es die Kapsel gibt. Eine laufende Uebernahme gilt auf jeder
+     * weiter (wie bei Apple zaehlen nur Profil, Vordergrund und ein eigener Player).
+     */
+    pageChanged(on) {
+      active = on;
       setOpen(false);
       sync();
     },
-    /** Einstellung "Auf diesem Geraet fortsetzen" geaendert: neu zeichnen (die Abfrage laeuft fuer "Laeuft gerade" ohnehin) */
-    refresh: () => paint(),
     destroy() {
       destroyed = true;
       active = false;
@@ -415,12 +418,11 @@ export function handoffOffer(page) {
       stop();
       offFeed();
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('profile-moved', onMoved);
       offPlayer();
       onCovered.disconnect();
       el.remove();
       scrim.remove();
-      page.classList.remove('has-handoff');
-      document.documentElement.removeAttribute('data-handoff');
     }
   };
 }

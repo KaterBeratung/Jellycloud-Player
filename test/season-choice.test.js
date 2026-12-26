@@ -109,5 +109,5 @@ test('"Abspielen" einer Serie holt die Folge gleich mit ihren Mediendateien (ful
   seen.length = 0;
   assert.equal((await SC.seriesTarget(c, 'serie')).episode.Id, 'erste');
   assert.deepEqual(seen.map((s) => [s.sources, s.limit]), [[false, '1'], [false, null], [false, null]], 'ohne full wie bisher: Listenfelder, alle Folgen der Staffel');
-  assert.deepEqual((await c.getEpisodes('serie', 'one')).map((e) => e.Id), ['fehlt', 'erste'], 'die Folgenliste zeigt sie weiter');
+  assert.deepEqual((await c.getEpisodes('serie', 'one')).map((e) => e.Id), ['erste'], 'auch die Folgenliste der Detailseite nennt nur, was da ist (bis 1.2.128 auch die fehlenden)');
 });

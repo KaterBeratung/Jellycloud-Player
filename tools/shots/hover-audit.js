@@ -30,6 +30,7 @@ module.exports = async (ctx) => {
   // inaktiv (inert: kein Hover, gewollt). Unter der Maus haelt das Banner ohnehin an (home.js, pointerenter).
   await ctx.run(`window.jc.setSettings({ appearance: { heroAutoplay: false } }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
   await ctx.wait(1800);
+  ctx.updater._publish({ status: 'available', version: '9.9.9' }); // auch die Kapsel eines gefundenen Updates steht oben auf jeder Seite
   const wc = ctx.win.webContents;
   const move = (x, y) => wc.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) });
   const movie = [...items.values()].find((i) => i.Name === 'Paper Moons');
