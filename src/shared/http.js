@@ -89,5 +89,5 @@
     }
   }
 
-  return { fetchText, parseJson, statusMessage, locate };
+  return { fetchText, parseJson, statusMessage, untrusted, locate };
 });

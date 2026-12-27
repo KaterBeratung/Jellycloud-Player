@@ -38,4 +38,4 @@ function selfSigned(name = 'Jellycloud Test') {
   };
 }
 
-module.exports = { selfSigned };
+module.exports = { selfSigned, der, seq, utc };

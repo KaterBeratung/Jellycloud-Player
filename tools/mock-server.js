@@ -1732,7 +1732,7 @@ function remoteSessions() {
       UserId: r.user,
       Client: r.client,
       DeviceName: r.device,
-      DeviceId: `dev-${r.id}`,
+      DeviceId: r.deviceId || `dev-${r.id}`,
       LastActivityDate: new Date(Date.now() - r.idle * 1000).toISOString(),
       SupportsRemoteControl: r.control,
       SupportsMediaControl: r.control,
@@ -1769,7 +1769,7 @@ function remoteSessions() {
  *   POST /__debug/fault?clear=1               alle Stoerungen, Verzoegerungen von Listen/Bildern/Anmeldung und Quick-Connect-Schalter aus
  *   POST /__debug/expire                      alle Anmeldungen abgelaufen (401), auch die anderer Profile; die naechste bekommt ein neues Token
  *   POST /__debug/quickconnect?hold=1|0&gone=1|0&disabled=1|0
- *   POST /__debug/session?device=&item=|title=|series=&at=<s>&user=other&control=0&idle=<s>&client=&hidden=1   bzw. ?clear=1 (title: Film mit dem Namen,
+ *   POST /__debug/session?device=&item=|title=|series=&at=<s>&user=other&control=0&idle=<s>&client=&deviceId=&hidden=1   bzw. ?clear=1 (title: Film mit dem Namen,
  *                                             series: deren Folge S1E1; hidden: Titel, den das Konto nicht sehen darf)
  *   POST /__debug/thumbs?on=1|0               Miniaturbilder (Thumb) an Filmen und Serien, Folgen mit dem der Serie (reset?all=1: aus)
  *   POST /__debug/seasons?extras=1&missing=1  "Harbor Lights" mit Staffel 0 "Extras" bzw. mit fehlenden Folgen (S1E6, Staffel 5 ganz); ohne Angabe wie
@@ -2017,7 +2017,7 @@ function debugControl(p, q) {
     const bySeries = q.get('series') && [...items.values()].find((i) => i.Type === 'Episode' && i.SeriesName === q.get('series') && i.ParentIndexNumber === 1 && i.IndexNumber === 1)?.Id;
     const item = q.get('item') || byName || bySeries || [...items.values()].find((i) => i.Type === 'Movie')?.Id;
     if (!entry(item)) return [400, { error: 'item: Id eines Eintrags' }];
-    state.remote.push({ id: `remote${state.remote.length + 1}`, device: q.get('device') || 'Wohnzimmer Apple TV', item, at: Number(q.get('at')) || 600, since: Date.now(), user: q.get('user') === 'other' ? 'someone-else' : USER.Id, control: q.get('control') !== '0', idle: Number(q.get('idle')) || 0, client: q.get('client') || 'Jellycloud', paused: q.get('paused') === '1', hidden: q.get('hidden') === '1' });
+    state.remote.push({ id: `remote${state.remote.length + 1}`, device: q.get('device') || 'Wohnzimmer Apple TV', item, at: Number(q.get('at')) || 600, since: Date.now(), user: q.get('user') === 'other' ? 'someone-else' : USER.Id, control: q.get('control') !== '0', idle: Number(q.get('idle')) || 0, client: q.get('client') || 'Jellycloud', deviceId: q.get('deviceId'), paused: q.get('paused') === '1', hidden: q.get('hidden') === '1' });
     return [200, { ok: true, sessions: state.remote.length, item }];
   }
   return [404, { error: `Mock: ${p} ist keine Steuerung` }];

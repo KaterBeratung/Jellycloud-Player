@@ -5,28 +5,30 @@ import { navigate, liveViews, tellViews } from './router.js';
 import { state } from './state.js';
 import { syncNotices } from './notices.js';
 import { isTv } from './tv.js';
+import { castTakes } from './google-cast-state.js';
 
 const Live = window.JCLiveRefresh; // wann die offenen Seiten nachladen (src/shared/live-refresh.js)
 const MovieParts = window.JCMovieParts; // Filme aus mehreren Dateien (src/shared/movie-parts.js)
 
 let starts = 0; // Nummer des juengsten Starts: ein aelterer, der noch auf den Server wartet, gibt auf
-let pending = null; // was gerade startet: { id, opening }; opening: der Player oeffnet schon, bis dahin gilt ein anderer Klick
+let pending = null; // was gerade startet: { id, opening }; opening: der Player oeffnet schon, bis dahin (auf einem Chromecast immer) gilt ein anderer Klick
 
 /**
- * Startet eine Wiedergabe im Hauptprozess (mpv), ab dem Klick hinter dem Vorhang (.is-starting). find() nennt sie, notfalls erst nach einer Antwort des
+ * Startet eine Wiedergabe im Hauptprozess (mpv), ab dem Klick hinter dem Vorhang (.is-starting); geht sie auf einen Chromecast (jc.play leitet sie um),
+ * bleibt die Seite stehen, und die Karte der Uebertragung meldet den Start. find() nennt sie, notfalls erst nach einer Antwort des
  * Servers (null: es gibt nichts abzuspielen): dann startet sie nur, wenn der Nutzer inzwischen nichts anderes getan hat (dieselbe Seite, kein neuerer Start;
  * wie DeferredAction der Apple-App). Ein zweiter Klick auf dasselbe zaehlt nicht.
  */
-async function startPlayback(id, find) {
+async function startPlayback(id, find, { here = false } = {}) {
   if (pending && (pending.opening || pending.id === id)) return false;
   const mine = ++starts;
   const where = location.hash;
   pending = { id, opening: false };
-  document.documentElement.classList.add('is-starting');
+  if (!castTakes({ here })) document.documentElement.classList.add('is-starting');
   try {
     const req = await find();
     if (!req || mine !== starts || location.hash !== where) return false;
-    pending.opening = true;
+    pending.opening = !castTakes({ here });
     await window.jc.play(req);
     return true;
   } catch (e) {
@@ -50,8 +52,8 @@ async function startPlayback(id, find) {
 const marking = new Set();
 export const fromTop = (...ids) => (ids.some((id) => marking.has(id)) ? { startTicks: 0 } : {});
 
-/** Startet einen Eintrag (req wie jc.play: itemId, resume, startTicks, Fassung und Spuren). */
-export const playItem = (req) => startPlayback(req.itemId, () => ({ ...req, ...fromTop(req.itemId) }));
+/** Startet einen Eintrag (req wie jc.play: itemId, resume, startTicks, Fassung und Spuren; here: auf diesem Geraet, auch waehrend einer Uebertragung). */
+export const playItem = (req) => startPlayback(req.itemId, () => ({ ...req, ...fromTop(req.itemId) }), req);
 
 /** Startet einen Film oder eine Folge dort, wo es weitergeht. */
 export const resumeItem = (item) => playItem({ itemId: item.Id, resume: true, ...fromTop(item.SeasonId, item.SeriesId) });

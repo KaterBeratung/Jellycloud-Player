@@ -78,7 +78,7 @@ module.exports = async (ctx) => {
   await go('#/home');
   await click('.tool.who');
   check('Verwaltung im Profil mit Symbol', await ctx.run(`!!${management}?.querySelector('svg')`));
-  check('Profil und optionale Wiedergabe in der Navigation', await ctx.run(`[...document.querySelectorAll('.navpill .tool')].every(b => b.matches('.who, .now-playing') && b.offsetWidth === 36)`));
+  check('Profil und optionale Wiedergabe in der Navigation', await ctx.run(`[...document.querySelectorAll('.navpill .tool')].every(b => b.matches('.who, .gcast-btn, .now-playing') && b.offsetWidth === 36)`));
   await ctx.run(`${management}.click()`);
   check('Klick auf das Schild oeffnet die Verwaltung (Server)', await waitFor(`location.hash === '#/admin' && /Mock Jellyfin/.test(document.querySelector('.admin')?.innerText ?? '')`, 6000));
   const srv = await text('.admin');

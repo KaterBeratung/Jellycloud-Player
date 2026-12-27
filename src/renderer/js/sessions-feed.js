@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { t } from './i18n.js';
 import { state } from './state.js';
 import { openModal } from './ui.js';
+import { cast, subscribeCast } from './google-cast-state.js';
 
 /**
  * Stand der letzten Abfrage der Sitzungen (Build 98 der Apple-App, Regel 18: eine Abfrage fuer "Auf diesem Geraet fortsetzen" und "Laeuft gerade") und die
@@ -11,6 +12,8 @@ import { openModal } from './ui.js';
  *   frisch). Ruht die Abfrage (Suche oder Unterseite vorne, Wiedergabe hier, App im Hintergrund), sind beide leer: nichts Veraltetes bleibt stehen.
  * - Fernbedienung: Pause oder Abspielen je nach gezeigtem Stand (nie PlayPause); waehrend ein Befehl unterwegs ist, nimmt der Knopf keinen zweiten an; nach
  *   Erfolg gilt der erwartete Stand hoechstens 12 s gegen die Abfrage (der Empfaenger meldet ihn erst mit seiner naechsten Fortschrittsmeldung).
+ * - Die eigene Uebertragung auf einen Chromecast meldet der Fernseher dem Server als Sitzung eines weiteren Geraets: sie zaehlt hier nicht mit
+ *   (google-cast.js zeigt sie).
  */
 const Handoff = window.JCHandoff;
 
@@ -18,15 +21,22 @@ export const feed = { streams: [], offers: [], own: null };
 const listeners = new Set();
 const notify = () => listeners.forEach((cb) => cb());
 
+const foreign = (list) => list.filter((s) => !window.JCGoogleCast.isOwnCast(s, cast));
+
 /** Neuer Stand der Abfrage (oder leer, wenn sie ruht). */
 export function publish({ streams = [], offers = [], own = null } = {}) {
-  feed.streams = streams;
-  feed.offers = offers;
+  feed.streams = foreign(streams);
+  feed.offers = foreign(offers);
   feed.own = own;
   // Erwartungen fuer Sitzungen, die es nicht mehr gibt, verfallen
   for (const id of expected.keys()) if (!streams.some((s) => s.id === id) && !offers.some((s) => s.id === id)) expected.delete(id);
   notify();
 }
+
+// Beginnt eine Uebertragung, faellt ihre Sitzung gleich heraus, nicht erst mit der naechsten Abfrage
+subscribeCast(() => {
+  if (foreign(feed.streams).length !== feed.streams.length || foreign(feed.offers).length !== feed.offers.length) publish(feed);
+});
 
 /** Bei jeder Aenderung (Abfrage, Befehl unterwegs, erwarteter Stand) aufgerufen; liefert die Abmeldung. */
 export function subscribe(cb) {

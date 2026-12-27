@@ -118,7 +118,7 @@ module.exports = async (ctx) => {
     await ctx.wait(350);
     await ctx.run(`document.querySelector('.handoff-row .handoff-here')?.click()`);
   };
-  const npButton = () => ctx.run(`(() => { const b = document.querySelector('.tool.now-playing'); if (!b || b.hidden) return null; const p = document.querySelector('.tool.who'); return { label: b.getAttribute('aria-label'), leftOfProfile: b.nextElementSibling === p }; })()`);
+  const npButton = () => ctx.run(`(() => { const b = document.querySelector('.tool.now-playing'); if (!b || b.hidden) return null; const p = document.querySelector('.tool.who'); return { label: b.getAttribute('aria-label'), leftOfProfile: b.nextElementSibling?.matches('.gcast-btn') && b.nextElementSibling.nextElementSibling === p }; })()`);
   check('Ohne andere Wiedergabe: keine Kapsel', (await capsule()) === null);
   check('...und kein "Laeuft gerade" oben', (await npButton()) === null);
   const p0 = polls();

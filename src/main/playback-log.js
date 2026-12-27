@@ -40,6 +40,7 @@ function redact(text, hosts = []) {
   let out = String(text ?? '')
     .replace(/([?&](?:api_?key|x-emby-token|access_?token|token)=)[^&\s"']+/gi, '$1***')
     .replace(/(Token=\\?")[^"\\]+/gi, '$1***')
+    .replace(/("accessToken\\?":\s*\\?")[^"\\]+/gi, '$1***') // eine Nachricht an den Chromecast (google-cast.js)
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'/?#]+/gi, '<server>')
     .replace(IP_ADDRESS, '<server>');
   for (const host of hosts) out = out.replace(new RegExp(`(?<![\\w.<-])${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w>-])${PORT}`, 'gi'), '<server>');

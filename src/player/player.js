@@ -1,4 +1,4 @@
-import { h, icon } from '../renderer/js/dom.js';
+import { h, icon, replaceKeepingFocus } from '../renderer/js/dom.js';
 import { installNoDrag } from '../renderer/js/no-drag.js';
 import { installMotion, reducedMotion } from '../renderer/js/motion.js';
 import { formatSpan, formatClock, endsAt, chapterAt, isGenericChapter } from './pause.js';
@@ -29,7 +29,14 @@ const TEXT = {
     serverLimit: 'Grenze des Servers',
     moreLangs: 'Weitere Sprachen ({n})', lessLangs: 'Weniger Sprachen', unknownLang: 'Unbekannte Sprache',
     pauseTag: 'Pausiert', pauseResume: 'Weiter', pauseKey: 'Leertaste', pauseEnds: 'Endet um {t}', pauseLeft: 'noch {d}', pauseOf: '{a} von {b}', season: 'Staffel {n}', episodeN: 'Folge {n}',
-    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', watched: 'Gesehen', watchedPercent: '{n} Prozent gesehen', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern'
+    episodes: 'Folgen', specials: 'Specials', playingNow: 'Läuft', watched: 'Gesehen', watchedPercent: '{n} Prozent gesehen', parts: 'Teile', partN: 'Teil {n}', version: 'Version', pageBack: 'Zurück blättern', pageForward: 'Weiter blättern',
+    cast: 'Auf ein Gerät übertragen', castOn: 'Überträgt auf {device}', castTo: 'Übertragen auf', castSearching: 'Geräte werden gesucht …', castNone: 'Kein Gerät gefunden', castNoneText: 'Schalte den Fernseher ein und prüfe, ob er im selben Netzwerk ist wie dieser PC.',
+    castNoNetwork: 'Dieses Gerät ist mit keinem Netzwerk verbunden.', castAgain: 'Erneut suchen', castApp: '{app} läuft', castJoining: 'Wird verbunden …', castConsent: 'Bestätige die Verbindung auf dem Fernseher.', castDevice: 'Das Gerät', castStop: 'Übertragung beenden', castCut: 'Trennen', cancel: 'Abbrechen',
+    castErr_unreachable: '{device} antwortet nicht.', castErr_untrusted: '{device} konnte sich nicht als Google-Cast-Gerät ausweisen.', castErr_clock: 'Prüfe Datum und Uhrzeit dieses PCs, dann verbinde noch einmal.', castErr_refused: '{device} hat die Verbindung abgelehnt.',
+    castErr_launch: 'Die Jellyfin-App auf {device} ließ sich nicht starten.', castErr_lost: 'Die Verbindung zu {device} ist abgebrochen.', castErr_taken: 'Auf {device} läuft jetzt eine andere App.', castErr_server: '{device} erreicht deinen Jellyfin-Server nicht.', castErr_media: '{device} kann „{title}“ nicht abspielen.', castErr_load: 'Der Titel ließ sich nicht von deinem Jellyfin-Server laden.',
+    castAsk_trust: 'Gerät nicht bestätigt', castAskText_trust: '{device} konnte sich nicht als Google-Cast-Gerät ausweisen. Beim Übertragen bekommt es Zugang zu deinem Jellyfin-Konto. Trotzdem verbinden?', castYes_trust: 'Verbinden',
+    castAsk_plain: 'Keine sichere Verbindung', castAskText_plain: '{device} erreicht deinen Server nicht über die sichere Verbindung. Im Heimnetz geht es ohne Verschlüsselung; dein Zugang zu Jellyfin geht dann unverschlüsselt durch dieses Netz.', castYes_plain: 'Ohne Verschlüsselung übertragen',
+    castAsk_replace: 'Wiedergabe ersetzen?', castAskText_replace: 'Auf {device} läuft „{title}“. Stattdessen „{next}“ abspielen?', castYes_replace: 'Ersetzen'
   },
   en: {
     minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close window',
@@ -50,7 +57,14 @@ const TEXT = {
     serverLimit: 'Server limit',
     moreLangs: 'More languages ({n})', lessLangs: 'Fewer languages', unknownLang: 'Unknown language',
     pauseTag: 'Paused', pauseResume: 'Resume', pauseKey: 'Space', pauseEnds: 'Ends at {t}', pauseLeft: '{d} left', pauseOf: '{a} of {b}', season: 'Season {n}', episodeN: 'Episode {n}',
-    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', watched: 'Watched', watchedPercent: '{n} percent watched', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward'
+    episodes: 'Episodes', specials: 'Specials', playingNow: 'Playing', watched: 'Watched', watchedPercent: '{n} percent watched', parts: 'Parts', partN: 'Part {n}', version: 'Version', pageBack: 'Scroll back', pageForward: 'Scroll forward',
+    cast: 'Cast to a device', castOn: 'Casting to {device}', castTo: 'Cast to', castSearching: 'Looking for devices…', castNone: 'No devices found', castNoneText: 'Turn on your TV and make sure it’s on the same network as this PC.',
+    castNoNetwork: 'This device isn’t connected to a network.', castAgain: 'Search again', castApp: 'Casting {app}', castJoining: 'Connecting…', castConsent: 'Allow the connection on your TV.', castDevice: 'The device', castStop: 'Stop casting', castCut: 'Disconnect', cancel: 'Cancel',
+    castErr_unreachable: '{device} isn’t responding.', castErr_untrusted: '{device} couldn’t prove it’s a Google Cast device.', castErr_clock: 'Check this PC’s date and time, then connect again.', castErr_refused: '{device} declined the connection.',
+    castErr_launch: 'Couldn’t start the Jellyfin app on {device}.', castErr_lost: 'Lost the connection to {device}.', castErr_taken: 'Another app is now using {device}.', castErr_server: '{device} can’t reach your Jellyfin server.', castErr_media: '{device} can’t play “{title}”.', castErr_load: 'Couldn’t load the title from your Jellyfin server.',
+    castAsk_trust: 'Unverified device', castAskText_trust: '{device} couldn’t prove it’s a Google Cast device. Casting gives it access to your Jellyfin account. Connect anyway?', castYes_trust: 'Connect',
+    castAsk_plain: 'No secure connection', castAskText_plain: '{device} can’t reach your server over the secure connection. It works on your home network without encryption; your Jellyfin sign-in then travels unencrypted on this network.', castYes_plain: 'Cast without encryption',
+    castAsk_replace: 'Replace playback?', castAskText_replace: '“{title}” is playing on {device}. Play “{next}” instead?', castYes_replace: 'Replace'
   }
 };
 // Die Sprache steht in der Adresse des Fensters (src/main/player.js): so stimmen schon beim Aufbau alle Beschriftungen
@@ -273,9 +287,10 @@ const speedBtn = h('button', { class: 'chip', type: 'button', title: tr('speed')
 // Ein Menue "Qualitaet & Bildformat" direkt nach dem Ton (wie die Apple-App): Qualitaet nur, wenn Transcoding erlaubt ist, das Bildformat immer
 const qualityBtn = mkBtn('settings', tr('qualityFormat'), (e) => togglePopup('quality', e.currentTarget));
 const infoBtn = mkBtn('info', tr('info'), () => toggleInfo());
+const castBtn = mkBtn('gcast', tr('cast'), (e) => togglePopup('cast', e.currentTarget));
 const fsBtn = mkBtn('fullscreen', tr('fullscreen'), () => send({ type: 'fullscreen' }));
 // Zwei Glas-Kapseln statt loser Knoepfe (wie die Steuerelement-Gruppen in iOS 26)
-const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, fsBtn));
+const ctrls = h('div', { class: 'ctrls' }, h('div', { class: 'cluster' }, playBtn, rewBtn, fwdBtn, nextBtn, vol), h('div', { class: 'sp' }), h('div', { class: 'cluster' }, tracksBtn, qualityBtn, epsBtn, partsBtn, chapBtn, speedBtn, infoBtn, castBtn, fsBtn));
 const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek, tEnd), ctrls);
 // Vor dem ersten Eintrag (Klasse pre): das Fenster steht schon, der Hauptprozess plant noch und hat Titel, Laufzeit und Knoepfe nicht gemeldet. Bis dahin
 // stehen nur der Kopf mit "Zurueck" und der Ladekreis; die Leiste blendet erst ein, wenn sie ihre endgueltige Form hat, und nimmt vorher auch keinen Fokus
@@ -604,9 +619,9 @@ function paintUpnext() {
   root.classList.toggle('upnext-on', on);
   upnext.hidden = !on;
   paintInert();
-  if (!on) return;
+  if (!on) return paintCast();
   if (opens) {
-    closePopup(); // ein offenes Menue bliebe sonst ueber dem neuen Bildschirm stehen
+    closePopup({ byUser: false }); // ein offenes Menue bliebe sonst ueber dem neuen Bildschirm stehen
     if (infoOpen) toggleInfo(false);
     upPlay.focus({ preventScroll: true });
   }
@@ -639,7 +654,7 @@ function paintError() {
   if (!err) return;
   const close = h('button', { class: 'chip', type: 'button', onclick: requestClose }, tr('close'));
   errCard.replaceChildren(icon('warning', 34), h('h3', { id: 'err-title' }, tr('error')), h('p', null, S.error ?? ''), close);
-  closePopup();
+  closePopup({ byUser: false });
   if (infoOpen) toggleInfo(false); // sie laege ueber der Karte, und ihr Knopf ist mit der Leiste verschwunden
   flash.classList.remove('show'); // ein Hinweis von eben gehoert nicht mehr dazu
   setUi(true);
@@ -751,13 +766,15 @@ function toggleInfo(force) {
 }
 
 // ---------- Popups ----------
-const POPUPS = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup, parts: buildPartsPopup };
+const POPUPS = { tracks: buildTracksPopup, chapters: buildChaptersPopup, speed: buildSpeedPopup, quality: buildQualityPopup, episodes: buildEpisodesPopup, parts: buildPartsPopup, cast: buildCastPopup };
 const isShelf = (kind) => kind === 'episodes' || kind === 'parts'; // Listen mit Bildern: sie scrollen in sich und werden nicht verdichtet
 
-function closePopup() {
+/** byUser: jemand hat es geschlossen (Klick daneben, Escape, Knopf); sonst raeumt es der Player weg, und eine offene Frage bleibt offen. */
+function closePopup({ byUser = true } = {}) {
   if (!popup) return;
-  const { el, btn, from } = popup;
+  const { kind, el, btn, from } = popup;
   popup = null;
+  if (kind === 'cast') leaveCast(byUser);
   root.classList.remove('pop-open');
   btn.classList.remove('on');
   el.classList.remove('open');
@@ -786,6 +803,7 @@ function togglePopup(kind, btn, { focus = false } = {}) {
   requestAnimationFrame(() => el.classList.add('open'));
   if (isShelf(kind)) epsScrollToCurrent();
   else if (kind === 'chapters') chaptersScrollToCurrent();
+  else if (kind === 'cast') searchCast();
   // Mit der Tastatur geoeffnet: gleich auf dem Gewaehlten, die Pfeile gehen dann durch die Zeilen (unten, Tastatur)
   if (focus) (el.querySelector('.opt.sel, .ep-row.cur') ?? el.querySelector('button'))?.focus({ preventScroll: true });
   wake();
@@ -912,6 +930,105 @@ function buildChaptersPopup() {
 function chaptersScrollToCurrent() {
   const cur = popup?.el.querySelector('.opt.sel');
   if (cur) popup.el.scrollTop = cur.offsetTop - (popup.el.clientHeight - cur.offsetHeight) / 2;
+}
+
+// ---------- Uebertragen auf Chromecast ----------
+// Dieselben Geraete, Fragen und Meldungen wie im Hauptfenster (src/renderer/js/google-cast.js, Plan-Chromecast.md 8); der Stand kommt als S.cast, Befehle gehen als
+// { type: 'cast', cmd } hinaus. Der Film laeuft weiter, bis das Geraet verbunden ist, dann schliesst der Hauptprozess den Player.
+const CAST_LATE_MS = 5000; // so lange heisst es "wird gesucht", dann steht da, woran es liegen kann
+const castOrder = []; // Kennungen in der Folge, in der die Geraete kamen: ein neues kommt unten dazu, keine Zeile rueckt unter der Maus weg
+let castLate = null; // Zeitgeber der Suche; false: die Frist ist um
+let castLook = ''; // was das offene Menue gerade zeigt
+let castError; // der zuletzt gemeldete Fehler (seq); undefined: noch kein Stand
+let castAsked = null; // die zuletzt geoeffnete Frage (seq)
+let castAnswered = null; // die zuletzt beantwortete: sie steht noch im Zustand, bis der Hauptprozess die Antwort hat
+const cast = (cmd) => send({ type: 'cast', cmd });
+const castName = (device) => (typeof device === 'string' ? device : device?.name) || tr('castDevice');
+const castAsk = () => (S.cast?.ask && S.cast.ask.seq !== castAnswered ? S.cast.ask : null);
+
+function searchCast() {
+  clearTimeout(castLate);
+  castLate = setTimeout(() => {
+    castLate = false;
+    paintCast();
+  }, CAST_LATE_MS);
+  cast({ type: 'search', on: true });
+  paintCast();
+}
+/** Das Menue geht zu: nicht weiter suchen; hat es jemand geschlossen, gilt eine offene Frage als abgelehnt (wie "Abbrechen"), sonst oeffnet sie es gleich wieder. */
+function leaveCast(byUser) {
+  clearTimeout(castLate);
+  cast({ type: 'search', on: false });
+  if (byUser) return answerCast(false);
+  castAsked = null;
+  queueMicrotask(paintCast);
+}
+function answerCast(yes) {
+  const ask = castAsk();
+  if (!ask) return;
+  castAnswered = ask.seq;
+  cast({ type: 'answer', seq: ask.seq, yes });
+  paintCast();
+}
+
+function castRow(d) {
+  const joining = S.cast.phase === 'connecting' && S.cast.device?.id === d.id;
+  const sub = joining ? tr(S.cast.waiting ? 'castConsent' : 'castJoining') : d.app ? tr('castApp', { app: d.app }) : d.model;
+  const row = optRow({ label: d.name || tr('castDevice'), sub, onclick: () => joining || cast({ type: 'connect', id: d.id }) });
+  row.querySelector('.ck').replaceChildren(joining ? h('span', { class: 'cast-wait' }) : icon('tv', 20));
+  row.dataset.key = d.id;
+  row.title = [d.name, sub].filter(Boolean).join('\n');
+  row.removeAttribute('aria-pressed');
+  return row;
+}
+
+function buildCastPopup() {
+  const ask = castAsk();
+  const button = (text, onclick, cls = '') => h('button', { class: `cast-btn${cls}`, type: 'button', onclick }, text);
+  if (ask) {
+    const names = { device: castName(ask.device), title: ask.title ?? '', next: ask.next ?? '' };
+    return h('div', { class: 'pop cast' }, h('h4', null, tr(`castAsk_${ask.kind}`)), h('p', { class: 'cast-body', role: 'alert' }, tr(`castAskText_${ask.kind}`, names)),
+      h('div', { class: 'cast-foot' }, button(tr('cancel'), () => answerCast(false)), button(tr(`castYes_${ask.kind}`), () => answerCast(true), ask.kind === 'replace' ? ' main' : '')));
+  }
+  const { phase = 'off', device, devices = [], noNetwork } = S.cast ?? {};
+  const mine = S.cast?.mine && phase !== 'lost'; // solange die Verbindung weg ist, laesst sich dort nichts beenden
+  const found = new Map(devices.map((d) => [d.id, d]));
+  if (phase === 'connecting' && device && !found.has(device.id)) found.set(device.id, device); // verschwindet es beim Verbinden aus der Suche, bleibt seine Zeile
+  for (const id of found.keys()) if (!castOrder.includes(id)) castOrder.push(id);
+  const rows = castOrder.filter((id) => found.has(id)).map((id) => castRow(found.get(id)));
+  const vain = noNetwork || castLate === false;
+  const body = rows.length ? h('div', { class: 'cast-list' }, rows) : h('p', { class: 'cast-body', role: 'status' }, h('b', null, tr(vain ? 'castNone' : 'castSearching')), vain ? tr(noNetwork ? 'castNoNetwork' : 'castNoneText') : '');
+  const foot = phase === 'connecting' ? button(tr('cancel'), () => cast({ type: 'cancel' }))
+    : phase !== 'off' ? button(tr(mine ? 'castStop' : 'castCut'), () => cast({ type: mine ? 'stop' : 'disconnect' }))
+    : !rows.length && vain ? button(tr('castAgain'), searchCast) : '';
+  return h('div', { class: 'pop cast' }, h('h4', null, tr('castTo')), body, h('div', { class: 'cast-foot' }, foot));
+}
+
+function paintCast() {
+  const c = S.cast ?? {};
+  const on = !['off', 'connecting', undefined].includes(c.phase);
+  const symbol = on ? 'gcast-on' : 'gcast';
+  if (castBtn.dataset.icon !== symbol) castBtn.replaceChildren(icon(symbol, 24));
+  castBtn.dataset.icon = symbol;
+  castBtn.classList.toggle('gcast-waves', c.phase === 'connecting' || c.phase === 'lost');
+  relabel(castBtn, on ? tr('castOn', { device: castName(c.device) }) : tr('cast'));
+  // Eine Frage oeffnet das Menue selbst, einmal; laege "Naechste Folge" oder die Fehlerkarte darueber, danach
+  const ask = castAsk();
+  if (ask && ask.seq !== castAsked && !S.upnext && S.phase !== 'error') {
+    castAsked = ask.seq;
+    if (popup?.kind !== 'cast') return togglePopup('cast', castBtn);
+  }
+  // Nur neu bauen, was sich sichtbar aendert: ein Klick, waehrend sich die Zeile unter ihm erneuert, ginge verloren
+  const look = JSON.stringify([c.phase, c.device?.id, c.waiting, c.mine, c.noNetwork, c.devices, ask?.seq, castLate === false]);
+  if (popup?.kind === 'cast' && look !== castLook) replaceKeepingFocus(popup.el, ...buildCastPopup().childNodes);
+  castLook = look;
+}
+/** Neues je einmal: ein Fehler als kurze Meldung (was schon vor diesem Player da war, hat das Hauptfenster gemeldet). */
+function tellCast() {
+  const error = S.cast?.error;
+  const seq = error?.seq ?? null;
+  if (castError !== undefined && error && seq !== castError) showFlash(tr(`castErr_${error.code}`, { device: castName(error.device), title: error.title ?? '' }), 4500);
+  castError = seq;
 }
 
 // ---------- Folgen und Staffeln (wie bei Netflix) ----------
@@ -1353,10 +1470,14 @@ function apply(patch) {
       paintInert();
     }
     epsSeasonKey = undefined; // die Folgenliste beginnt wieder bei der Staffel der laufenden Folge
-    closePopup();
+    closePopup({ byUser: false });
   }
   if (keys.includes('episodes')) paintEpisodes();
   if (keys.includes('parts')) paintParts();
+  if (keys.includes('cast')) {
+    paintCast();
+    tellCast();
+  }
   if (keys.includes('fullscreen')) {
     fsBtn.replaceChildren(icon(S.fullscreen ? 'fullscreen-exit' : 'fullscreen', 24));
     relabel(fsBtn, tr(S.fullscreen ? 'exitFullscreen' : 'fullscreen'));

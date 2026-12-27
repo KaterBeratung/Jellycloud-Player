@@ -46,11 +46,14 @@ function buildEpisodeList(eps, { spoilerProtection = false } = {}) {
   return out;
 }
 
-/** Die Folge nach `id` in der Liste (die naechste der Serie, die nicht fehlt, auch ueber die Staffelgrenze) oder null. */
-function nextEpisode(eps, id) {
+/** Die Folgen nach `id` in der Liste, die nicht fehlen, auch ueber die Staffelgrenze. */
+function followingEpisodes(eps, id) {
   const list = Array.isArray(eps) ? eps : [];
   const i = list.findIndex((e) => e?.Id === id);
-  return i >= 0 ? list.slice(i + 1).find((e) => !isMissing(e)) ?? null : null;
+  return i >= 0 ? list.slice(i + 1).filter((e) => !isMissing(e)) : [];
 }
 
-module.exports = { buildEpisodeList, nextEpisode, MAX_EPISODES };
+/** Die erste davon oder null. */
+const nextEpisode = (eps, id) => followingEpisodes(eps, id)[0] ?? null;
+
+module.exports = { buildEpisodeList, followingEpisodes, nextEpisode, MAX_EPISODES };

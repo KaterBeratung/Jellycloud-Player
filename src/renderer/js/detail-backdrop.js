@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { state, updateSettings } from './state.js';
 import { lazyImage, pageScroller, swapImage } from './ui.js';
 import { createTrailer } from './trailer.js';
+import { casting } from './google-cast-state.js';
 
 /**
  * Hintergrund einer Detailseite (Mediathek und Seerr): das Bild, das beim Rollen langsamer mitzieht (--sy), und darueber der Trailer (Einstellungen: Wiedergabe >
@@ -23,7 +24,7 @@ export function detailBackdrop() {
 
   function begin() {
     const s = state.settings.trailer ?? {};
-    if (trailer || !active || !clip.id || clip.id === over || !s.autoplay) return;
+    if (trailer || !active || !clip.id || clip.id === over || !s.autoplay || casting()) return;
     const { id } = clip;
     trailer = createTrailer({
       host: el,

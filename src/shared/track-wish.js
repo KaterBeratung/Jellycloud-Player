@@ -246,5 +246,35 @@
     return !hasRun(part) || wish.audio.picked || wish.subtitle.picked ? { wish } : {};
   }
 
-  return { playable, inside, tracks, forNextTitle, forVersion, forLaterPart };
+  /** Die Fassung, die ein Start meint (req wie bei choose): die verlangte, sonst die mit dem Namen der letzten, sonst die erste des Servers. */
+  function version(item, { mediaSourceId, from }) {
+    const all = item.MediaSources ?? [];
+    return all.find((s) => s.Id === mediaSourceId) ?? all.find((s) => from?.version && s.Name === from.version) ?? all[0];
+  }
+
+  /**
+   * Ton und Untertitel fuer die Fassung offered des Titels item, im Player wie beim Uebertragen: { source, choice, audioIndex, subtitleIndex }. req.from: der Titel
+   * davor oder dieselbe Wiedergabe, die neu laedt oder das Geraet wechselt ({ itemId, source, version, choice, audioIdx, subIdx, unreadable }, player.js _tracksOf).
+   * In derselben Fassung bleiben dann die laufenden Spuren, ohne dass sie als gewaehlt gelten; auch source bleibt, denn als Vorgabe nennt der Server inzwischen,
+   * was die App ihm gemeldet hat. Ohne from ein Start von aussen: seine Nummern gelten als verlangt, wenn es seine Fassung und sie darin noch gibt.
+   */
+  function choose(item, offered, { from, mediaSourceId, audioIndex, subtitleIndex, wish }, how) {
+    const source = playable(offered, how);
+    if (!from) {
+      const choice = inside({ mediaSourceId, audioIndex, subtitleIndex, wish }, source);
+      return { source, choice, ...tracks(source, choice, how) };
+    }
+    const playing = { audioIndex: from.audioIdx, subtitleIndex: from.subIdx };
+    if (from.itemId === item.Id && from.source.Id === source.Id) {
+      const own = tracks(from.source, from.choice, how);
+      return {
+        source: from.source, choice: from.choice, unreadable: from.unreadable,
+        audioIndex: playing.audioIndex ?? own.audioIndex, subtitleIndex: playing.subtitleIndex ?? own.subtitleIndex
+      };
+    }
+    const choice = from.itemId === item.Id ? forVersion(source.Id, item, from.source, from.choice, how, playing) : { wish: forNextTitle(from.source, from.choice, how, { playing }) };
+    return { source, choice, ...tracks(source, choice, how) };
+  }
+
+  return { playable, inside, tracks, forNextTitle, forVersion, forLaterPart, version, choose };
 });

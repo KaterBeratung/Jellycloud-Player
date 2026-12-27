@@ -490,7 +490,8 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
   // Beginnt ein Film (Klasse "playing" an der Wurzel, gesetzt vom Hauptprozess), endet der Trailer. Der Ton ist sofort aus, das Bild aber bleibt stehen und die Seite unveraendert:
   // der Abbau (Trailer-Ebene weg, Hintergrundbild und Normalzustand der Seite kommen zurueck) geschieht erst, wenn der schwarze Vorhang (#play-curtain) zu ist. Sonst sah man beim Klick auf
   // "Abspielen" kurz das Hintergrundbild, solange mpv noch nichts gezeichnet hatte.
-  // Eine Maske ueber der ganzen App (html.covered, Quick Connect) haelt den Trailer an, ihr Schliessen setzt ihn fort (nur beim Wechsel, nicht bei jeder Klasse)
+  // Eine Maske ueber der ganzen App (html.covered, Quick Connect) haelt den Trailer an, ihr Schliessen setzt ihn fort (nur beim Wechsel, nicht bei jeder Klasse).
+  // Beginnt eine Uebertragung auf ein anderes Geraet (html.casting), ist er gleich zu Ende: dort laeuft jetzt etwas
   let wasCovered = document.documentElement.classList.contains('covered');
   const mo = new MutationObserver(() => {
     const covered = document.documentElement.classList.contains('covered');
@@ -498,6 +499,7 @@ export function createTrailer({ host, videoId, muted = true, delaySec = 0, quali
       wasCovered = covered;
       onVisibility();
     }
+    if (document.documentElement.classList.contains('casting')) return giveUp();
     if (handoverTimer || !document.documentElement.classList.contains('playing')) return;
     post('pauseVideo');
     handoverTimer = setTimeout(giveUp, PLAY_HANDOVER_MS);

@@ -74,8 +74,8 @@ const episodeOwner = (client) => (client ? `${client.baseUrl}|${client.userId}` 
 /** Woher die Obergrenze der Anfrage kommt (Bitrate.ceilingOrigin), wie es im Wiedergabe-Protokoll steht. */
 const CEILING_ORIGIN = { server: 'Grenze des Servers', choice: 'Wahl', none: 'ohne' };
 const CHANNEL_MODES = { auto: null, stereo: 'stereo', '5.1': '5.1', '7.1': '7.1' };
-/** Befehle der Bedienung, die auch ohne mpv gelten: im Fehlerbild nach seinem Absturz bleiben Fenster, Vollbild und Schliessen bedienbar. */
-const WITHOUT_MPV = new Set(['window', 'fullscreen', 'close']);
+/** Befehle der Bedienung, die auch ohne mpv gelten: im Fehlerbild nach seinem Absturz bleiben Fenster, Vollbild, Schliessen und die Geraeteliste bedienbar. */
+const WITHOUT_MPV = new Set(['window', 'fullscreen', 'close', 'cast']);
 const notPlayable = () => text('Bild oder Ton lässt sich auf diesem Gerät nicht abspielen.', 'Video or audio can’t be played on this device.');
 // Der Strom endet mitten im Titel und laesst sich auch nach dem Neuladen nicht fortsetzen (_streamBroke)
 const streamLost = () => text('Die Verbindung zum Server ist abgerissen, bevor der Titel zu Ende war. Bitte erneut abspielen.', 'The connection to the server was lost before the title ended. Please play it again.');
@@ -121,6 +121,7 @@ class PlayerController extends EventEmitter {
     this.busy = false;
     this.stopping = false;
     this._session = 0;
+    this.cast = null; // Stand der Uebertragung auf einen Fernseher (setCast)
     this.quality = undefined; // Qualitaet dieser Wiedergabe in Mbit/s (0 = Automatisch); undefined = Einstellung "Bitratengrenze"
     this._primed = null; // die Folge, mit der eine Serie gleich startet (seriesTarget): { item, client, at }
     this.format = undefined; // Bildformat dieser Wiedergabe (auto | fit | fill | stretch); undefined = Einstellung "Standardbild"
@@ -235,7 +236,7 @@ class PlayerController extends EventEmitter {
    * Heimnetz oder Internet und die Grenze des Servers fuer die Planung (Start, naechste Folge, Neuladen, Vorschau); dauert eine Pruefung ungewoehnlich
    * lange (Server antwortet kaum), gilt der zuletzt bekannte Stand.
    */
-  async _networkNow() {
+  async currentNetwork() {
     const p = this.networkNow?.() ?? null;
     if (p) {
       const fresh = await Promise.race([Promise.resolve(p).catch(() => null), sleep(NETWORK_WAIT_MS).then(() => null)]);
@@ -288,7 +289,8 @@ class PlayerController extends EventEmitter {
       await this._awaitAudioProbe();
       this._ensure(sid);
       this.audio = this._decideAudio();
-      const prepared = this._resentReport(req.itemId).then(() => this._prepare(req, { primed: true, since })); // laeuft parallel zum Start von mpv
+      // Laeuft parallel zum Start von mpv. exact: der Titel kommt vom Fernseher zurueck und geht genau dort weiter
+      const prepared = this._resentReport(req.itemId).then(() => this._prepare(req, { primed: true, since, noRewind: !!req.exact }));
       prepared.catch(() => {}); // Fehler erst unten auswerten, nicht als "unbehandelt" melden
       if (!this.mpv) await this._openMpv(sid);
       this._ensure(sid);
@@ -353,34 +355,19 @@ class PlayerController extends EventEmitter {
   }
 
   /**
-   * Ton und Untertitel fuer diese Fassung: { source, choice, audioIndex, subtitleIndex }. from (_tracksOf): der Titel davor oder dieselbe Wiedergabe, die neu
-   * laedt. In derselben Fassung bleiben dann die laufenden Spuren, ohne dass sie als gewaehlt gelten; auch source bleibt, denn als Vorgabe nennt der Server
-   * inzwischen, was die App ihm gemeldet hat. Ohne from ein Start von aussen: seine Nummern gelten als verlangt, wenn es seine Fassung und sie darin noch gibt.
-   * convert false: der Server wandelt nichts um, obwohl die Einstellung es erlaubt (TrackWish.playable).
+   * Ton und Untertitel fuer diese Fassung (TrackWish.choose), nach den Einstellungen und der Tonausgabe hier. convert false: der Server wandelt nichts um, obwohl
+   * die Einstellung es erlaubt (TrackWish.playable).
    */
-  _chooseTracks(item, offered, { from, mediaSourceId, audioIndex, subtitleIndex, wish }, { convert = true } = {}) {
+  _chooseTracks(item, offered, req, { convert = true } = {}) {
     const { player } = this.getSettings();
-    const how = { prefs: convert ? player : { ...player, allowTranscode: false }, uiLang: this.getUi?.().language?.slice(0, 2), outChannels: this.audio?.outChannels };
-    const source = TrackWish.playable(offered, how);
-    if (!from) {
-      const choice = TrackWish.inside({ mediaSourceId, audioIndex, subtitleIndex, wish }, source);
-      return { source, choice, ...TrackWish.tracks(source, choice, how) };
-    }
-    const playing = { audioIndex: from.audioIdx, subtitleIndex: from.subIdx };
-    if (from.itemId === item.Id && from.source.Id === source.Id) {
-      const own = TrackWish.tracks(from.source, from.choice, how);
-      const [audioIndex, subtitleIndex] = [playing.audioIndex ?? own.audioIndex, playing.subtitleIndex ?? own.subtitleIndex];
-      return { source: from.source, choice: from.choice, unreadable: from.unreadable, audioIndex, subtitleIndex };
-    }
-    const choice = from.itemId === item.Id ? TrackWish.forVersion(source.Id, item, from.source, from.choice, how, playing) : { wish: TrackWish.forNextTitle(from.source, from.choice, how, { playing }) };
-    return { source, choice, ...TrackWish.tracks(source, choice, how) };
+    const prefs = convert ? player : { ...player, allowTranscode: false };
+    return TrackWish.choose(item, offered, req, { prefs, uiLang: this.getUi?.().language?.slice(0, 2), outChannels: this.audio?.outChannels });
   }
 
   /**
    * Nur Netzwerk, ohne mpv und ohne den Zustand zu aendern: Eintrag holen, Spuren waehlen, PlaybackInfo anfragen.
    * Die Spuren werden schon fuer die Anfrage gewaehlt: Bei einem Transcode steckt nur die angeforderte Tonspur im Strom. Ihre Nummern gelten beim Server nur mit der
-   * Kennung der Fassung; sie geht deshalb immer mit.
-   * Die Fassung: die verlangte, sonst die mit dem Namen der letzten (from), sonst die erste des Servers.
+   * Kennung der Fassung (TrackWish.version); sie geht deshalb immer mit.
    * primed: der Start einer Wiedergabe (play) nimmt die Folge, die seriesTarget eben geholt hat; Vorschau (outlook) und Neuladen fragen frisch.
    * since: Beginn des Starts; times nennt, wann danach die Grenze bekannt war und die Antwort des Servers stand (Wiedergabe-Protokoll).
    */
@@ -392,12 +379,12 @@ class PlayerController extends EventEmitter {
     // Eintrag und Heimnetz-Pruefung zugleich (meist gemerkt); die Folge eines Serienstarts ist schon da
     const [item, network] = await Promise.all([
       (primed ? this._takePrimed(req.itemId, client) : null) ?? client.getItem(req.itemId),
-      this._networkNow().then((n) => (mark('grenze'), n))
+      this.currentNetwork().then((n) => (mark('grenze'), n))
     ]);
     const startTicks = req.startTicks ?? (req.resume !== false ? item.UserData?.PlaybackPositionTicks ?? 0 : 0);
     const sources = item.MediaSources ?? [];
     const { from } = req;
-    const src0 = sources.find((s) => s.Id === req.mediaSourceId) ?? sources.find((s) => from?.version && s.Name === from.version) ?? sources[0];
+    const src0 = TrackWish.version(item, req);
     const mediaSourceId = src0?.Id;
     // Eine Datei, die der Server noch nie gelesen hat (.strm), nennt ihre Spuren erst mit der Antwort
     let chosen = src0?.MediaStreams?.length ? this._chooseTracks(item, src0, req) : null;
@@ -515,6 +502,7 @@ class PlayerController extends EventEmitter {
       mute: !!settings.player.muted,
       mpv: this.mpvInfo,
       ui: this.getUi?.() ?? {},
+      cast: this.cast,
       audioCfg: this._audioCfg(audio)
     });
   }
@@ -1889,6 +1877,36 @@ class PlayerController extends EventEmitter {
     this.mpv.setProperty('pause', want).catch(() => {});
   }
 
+  // ---------- Uebertragen auf einen Fernseher (google-cast.js) ----------
+
+  /** Stand der Uebertragung (gcast:state) fuer Symbol und Geraeteliste in der Steuerung. Ihre Befehle kommen als Ereignis "cast" heraus. */
+  setCast(state) {
+    this.cast = state;
+    if (this.mpv) this._push({ cast: state });
+  }
+
+  /**
+   * Der laufende Titel geht auf einem anderen Geraet weiter: seine Stelle und Spuren (from) in der Form eines Starts (play), und der Player schliesst. Fertig, wenn
+   * der Server die Stelle von hier kennt (hoechstens STOP_WAIT_MS): danach meldet ihm das andere Geraet seine. Wird gerade ein Wechsel geplant, zieht der geplante
+   * Titel um, nach dem Ende einer Folge die naechste. null, wenn nichts laeuft.
+   */
+  async handover() {
+    const c = this.cur;
+    const wish = this._wish;
+    if (this.stopping || !(c || wish)) return null;
+    const { mediaSourceId, from = this._tracksOf(c) } = wish ?? c.res;
+    const ended = !!c?.ended;
+    const next = c ? ended && c.next : { Id: wish.itemId };
+    const req = next
+      ? { itemId: next.Id, resume: wish?.resume ?? false, startTicks: wish?.startTicks, from }
+      : { itemId: c.item.Id, mediaSourceId, startTicks: secondsToTicks(Math.max(0, (this.state.position ?? 0) + this._takeJump())), from };
+    req.partsOf = this.parts?.owner ?? this._partsOf ?? undefined;
+    const closed = this.stop(ended, 'geht auf einem anderen Geraet weiter');
+    await this.flushReports(STOP_WAIT_MS);
+    await closed;
+    return req;
+  }
+
   // ---------- Befehle des Overlays ----------
 
   /** Nimmt den Sprung (Sekunden, sonst 0), den schnelle Tastendruecke gerade sammeln (Befehl "seek"): ausfuehren muss ihn, wer ihn nimmt. */
@@ -2043,6 +2061,9 @@ class PlayerController extends EventEmitter {
       case 'ui':
         // Untertitel ueber die Steuerleiste schieben, solange sie sichtbar ist (verhindert Verdeckung)
         m.setProperty('sub-pos', cmd.visible ? Math.min(80, this.getSettings().player.subtitlePos ?? 100) : this.getSettings().player.subtitlePos ?? 100).catch(fail);
+        break;
+      case 'cast':
+        this.emit('cast', cmd.cmd ?? {}); // Suche, Geraet, Lautstaerke dort: main.js reicht es weiter
         break;
       case 'close':
         this.stop(false, 'Schliessen in der Bedienung');

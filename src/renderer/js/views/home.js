@@ -8,6 +8,7 @@ import { itemStateChanged, playSeries, resumeItem } from '../actions.js';
 import { isTv } from '../tv.js';
 import { refreshGlow } from '../glow.js';
 import { createTrailer } from '../trailer.js';
+import { casting } from '../google-cast-state.js';
 import { topTenRow } from './top-ten.js';
 import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
@@ -322,7 +323,7 @@ function createHero(entries, { autoplay, trailers, targets: initialTargets, star
   function go(i) {
     stopTrailer();
     index = i;
-    const again = !!trailers && !played.has(i) && !away; // ein schon gespielter Trailer laeuft in diesem Besuch nicht noch einmal
+    const again = !!trailers && !played.has(i) && !away && !casting(); // ein schon gespielter Trailer laeuft in diesem Besuch nicht noch einmal
     hold = again; // bis sich zeigt, ob die Folie einen Trailer hat und ob er laeuft
     if (again) startTrailer(i);
     slides.forEach((s, k) => {

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildEpisodeList, nextEpisode, MAX_EPISODES } = require('../src/main/episode-list');
+const { buildEpisodeList, followingEpisodes, nextEpisode, MAX_EPISODES } = require('../src/main/episode-list');
 const { entryOf } = require('../src/shared/media');
 const { DEFAULT_SETTINGS } = require('../src/main/config');
 
@@ -69,6 +69,7 @@ test('Fehlende Folgen (LocationType "Virtual", ohne Datei): nie die naechste und
   const eps = [ep(1, { LocationType: 'FileSystem' }), missing(2), missing(3), ep(4), missing(5)];
   assert.equal(nextEpisode(eps, 'e1').Id, 'e4', 'die naechste, die es gibt');
   assert.equal(nextEpisode(eps, 'e4'), null, 'danach fehlen alle');
+  assert.deepEqual(followingEpisodes([...eps, ep(6)], 'e1').map((e) => e.Id), ['e4', 'e6'], 'alle, die folgen');
   assert.deepEqual(buildEpisodeList(eps).map((e) => e.id), ['e1', 'e4']);
 });
 

@@ -13,7 +13,7 @@ const N = require('../src/shared/notifications');
 const build = News.FIRST; // die Version mit den ersten Neuerungen
 const before = News.FIRST - 1; // die Version davor
 const t0 = 1_800_000_000_000;
-const ids = News.ITEMS.map((x) => x.id);
+const ids = News.ITEMS.filter((x) => x.since <= build).map((x) => x.id);
 const hash = (s) => require('node:crypto').createHash('sha1').update(String(s)).digest('hex').slice(0, 12);
 
 /** Ein Profil, das schon vor dem Update gespeichert war (prepare), mit den Neuerungen der ersten Version. */

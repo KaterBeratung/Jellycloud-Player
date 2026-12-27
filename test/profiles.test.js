@@ -101,10 +101,10 @@ function fakeNet() {
   return net;
 }
 
-function make({ checkTimeoutMs, isPlaying, notifyIo } = {}) {
+function make({ checkTimeoutMs, isPlaying, notifyIo, onLeaving } = {}) {
   const mem = memoryConfig();
   const net = fakeNet();
-  const backend = createBackend({ config: mem.config, fetch: net.fetch, appVersion: () => '1.2.7', locale: () => 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}), ...(isPlaying ? { isPlaying } : {}), notifyIo });
+  const backend = createBackend({ config: mem.config, fetch: net.fetch, appVersion: () => '1.2.7', locale: () => 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}), ...(isPlaying ? { isPlaying } : {}), notifyIo, onLeaving });
   return { backend, mem, net, config: mem.config };
 }
 const login = (b, user, host = 'jf.test') => b.login({ url: `http://${host}`, username: user, password: 'pw' });
@@ -306,6 +306,24 @@ test('Dasselbe Konto unter der neuen Adresse schon gemerkt (zwei Profile aus der
   assert.equal(await backend.settleConnection('jellyfin'), null);
   assert.equal(backend.client.baseUrl, 'http://jf2.test');
   assert.deepEqual(addresses(config), [['http://jf2.test', ''], ['http://jf.test', '']]);
+});
+
+test('Abmelden und Entfernen warten, bis endet, was noch an der Anmeldung haengt; ein Fehler dort haelt sie nicht auf', async () => {
+  const seen = [];
+  const { backend, net } = make({
+    onLeaving: async (client) => {
+      await new Promise((r) => setTimeout(r, 10));
+      seen.push([client.token, calls(net, '/Sessions/Logout').length]);
+      throw new Error('der Fernseher antwortet nicht');
+    }
+  });
+  await login(backend, 'anna');
+  const anna = backend.publicState().activeServerId;
+  await login(backend, 'bert');
+  await backend.removeProfile(anna);
+  await backend.logout();
+  assert.deepEqual(seen, [['tok-anna-srv', 0], ['tok-bert-srv', 1]], 'jedes mit seiner eigenen, solange sie noch gilt');
+  assert.equal(calls(net, '/Sessions/Logout').length, 2);
 });
 
 test('Profil entfernen: ein anderes wird mit SEINER Anmeldung am Server abgemeldet, das aktive bleibt; das aktive entfernen heisst abmelden', async () => {

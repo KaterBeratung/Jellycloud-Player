@@ -1,11 +1,12 @@
-import { h, icon, $ } from './dom.js';
+import { h, icon } from './dom.js';
 import { t } from './i18n.js';
 import { state } from './state.js';
-import { isTv } from './tv.js';
 import { openModal, toastNotDone } from './ui.js';
 import { playItem } from './actions.js';
 import { api, imgUrl, itemHref, landscapeOf } from './api.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
+import { bottomCard } from './bottom-card.js';
+import { castPlaying, subscribeCast } from './google-cast-state.js';
 
 /**
  * "Auf diesem Geraet fortsetzen" (Plan P19; seit 1.2.32 wie Build 98 der Apple-App: Fernbedienung und aufklappbare Kapsel, Regeln 13 bis 18 in
@@ -15,12 +16,11 @@ import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './se
  * - Zu: Symbol des Geraets, "Laeuft auf <Geraet>" bzw. "Pausiert auf <Geraet>" (mehrere: "Laeuft auf <n> Geraeten"), darunter der Titel, rechts ein Pfeil.
  * - Ein Druck laesst dieselbe Glasflaeche nach oben zur Steuerkarte wachsen: je Geraet (hoechstens drei) kleines Bild, Titel, Folge, Geraet (Bild und Angaben
  *   sind ein Knopf zum Film bzw. zur Serie, Apple 116.3), Stelle mit Zeit, ein runder Knopf Pause/Abspielen (steuert das andere Geraet, ohne zu
- *   uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und zeigt den Kreisel in der Kapsel). Zu mit dem Pfeil, einem Klick daneben
- *   (die Flaeche gibt es nur, solange sie offen ist) oder Escape. Die Karte waechst aus der Kapsel nach oben, ohne Sprung (der Rahmen bleibt unten
- *   verankert).
+ *   uebernehmen) und "Hier fortsetzen" (holt die Wiedergabe hierher, klappt zu und zeigt den Kreisel in der Kapsel). Auf- und Zuklappen: bottom-card.js.
  * - Ein Bedienelement ueber dem Inhalt (Glas), kein Teil der Seite: es schiebt nichts; solange es zu sehen ist, bekommt das Ende der Seite Platz.
  * - Abfrage alle 5 s (eine fuer die Angebote und "Laeuft gerade", sessions-feed.js), nur solange eine dieser Seiten vorne ist: nicht im Hintergrund, nicht
  *   waehrend hier gespielt wird. Die Kapsel erscheint nur mit eingeschalteter Einstellung; "Laeuft gerade" gilt unabhaengig davon.
+ * - Uebertraegt dieses Geraet selbst (google-cast.js), steht dessen Kapsel an dieser Stelle.
  * Regeln und Ablauf: src/shared/handoff.js. Die Rueckseite steuert nur Sitzungen des eigenen Kontos.
  */
 const Handoff = window.JCHandoff;
@@ -105,14 +105,19 @@ export function handoffOffer() {
   let profile = state.activeServerId;
   const onMoved = ({ detail }) => detail.from === profile && (profile = detail.to); // dasselbe Profil unter neuer Kennung
   document.addEventListener('profile-moved', onMoved);
-  const bar = h('button', { type: 'button', class: 'handoff-btn', 'aria-expanded': 'false' });
   const listBox = h('div', { class: 'handoff-list' });
-  const card = h('div', { class: 'handoff-card', inert: true }, h('div', { class: 'handoff-card-inner' }, h('div', { class: 'handoff-card-title' }, t('handoff.title')), listBox));
-  const el = h('div', { class: 'handoff', hidden: true, role: 'region', 'aria-label': t('handoff.title') }, card, bar);
-  // Klick daneben klappt zu: die Flaeche gibt es nur, solange die Karte offen ist
-  const scrim = h('div', { class: 'handoff-scrim', hidden: true });
-  let shown = false;
-  let open = false;
+  const card = bottomCard({
+    label: t('handoff.title'),
+    content: h('div', { class: 'handoff-card-inner' }, h('div', { class: 'handoff-card-title' }, t('handoff.title')), listBox),
+    onToggle(open) {
+      painted = '';
+      clearInterval(clockTimer);
+      // Die Zeit laufender Streams zaehlt jede Sekunde weiter (hoechstens 12 s ueber die gemeldete Stelle, src/shared/handoff.js)
+      if (open) clockTimer = setInterval(() => rows.forEach(paintTime), 1000);
+      if (card.shown) paint();
+    }
+  });
+  const { bar } = card;
   let painted = ''; // was die Kapsel gerade zeigt
   let active = false;
   let destroyed = false;
@@ -152,15 +157,7 @@ export function handoffOffer() {
       const time = h('span', { class: 'handoff-row-time' });
       const thumb = h('span', { class: 'handoff-thumb-slot' });
       // Bild und Angaben oeffnen den Film bzw. die Serie (Apple 116.3); die Karte klappt dabei zu, der Fokus geht an die Kapsel
-      const open = sessionTitleButton(
-        () => r.s,
-        () => {
-          setOpen(false);
-          bar.focus();
-        },
-        thumb,
-        h('span', { class: 'handoff-row-text' }, title, episode, device)
-      );
+      const open = sessionTitleButton(() => r.s, card.fold, thumb, h('span', { class: 'handoff-row-text' }, title, episode, device));
       const elRow = h(
         'div',
         { class: 'handoff-row' },
@@ -208,27 +205,12 @@ export function handoffOffer() {
     const items = offers();
     const first = items[0];
     // Eine laufende Uebernahme behaelt ihr Angebot, auch wenn das Abfragen ruht
-    const visible = !!first && !destroyed && active && (running || takingOver) && !playing() && !document.documentElement.classList.contains('covered');
-    // Fuer alles, was der Kapsel Platz macht (app.css): das Ende der Seite, die Hinweise darueber, die Karten der Startseite daneben
-    document.documentElement.toggleAttribute('data-handoff', visible);
-    if (!visible) {
-      setOpen(false);
-      if (shown) {
-        shown = false;
-        el.classList.remove('in');
-        // Lag der Fokus auf ihr, geht er an den Inhalt, statt verloren zu sein (wie router.js placeFocus; der Fernseher fuehrt seinen eigenen)
-        if (el.contains(document.activeElement) && !isTv()) $('#view')?.focus({ preventScroll: true });
-        el.inert = true;
-        setTimeout(() => {
-          if (!shown) el.hidden = true;
-        }, 260);
-      }
-      return;
-    }
+    const visible = !!first && !destroyed && active && (running || takingOver) && !playing() && !castPlaying() && !document.documentElement.classList.contains('covered');
+    if (!visible) return card.show(false);
     // Zeile der Kapsel: nur neu bauen, was sich sichtbar aendert (jede Abfrage alle 5 s ruft paint auf)
     const kind = Handoff.deviceKind(first);
     const { head, title } = lines();
-    const sig = JSON.stringify([kind, head, title, takingOver, open]);
+    const sig = JSON.stringify([kind, head, title, takingOver, card.open]);
     if (sig !== painted) {
       painted = sig;
       bar.replaceChildren(
@@ -237,7 +219,7 @@ export function handoffOffer() {
         h('span', { class: 'handoff-chevron', 'aria-hidden': 'true' }, takingOver ? h('span', { class: 'spinner' }) : icon('chevron-up', 18))
       );
       bar.setAttribute('aria-disabled', String(takingOver)); // nicht gesperrt: ein gesperrter Knopf verloere den Fokus
-      bar.setAttribute('aria-label', `${head}: ${title}. ${t(open ? 'handoff.collapse' : 'handoff.expand')}`);
+      bar.setAttribute('aria-label', `${head}: ${title}. ${t(card.open ? 'handoff.collapse' : 'handoff.expand')}`);
       bar.setAttribute('aria-busy', String(takingOver));
     }
     // Karte: Zeilen je Geraet (hoechstens drei), an ihrem Platz aktualisiert
@@ -256,44 +238,7 @@ export function handoffOffer() {
     els.forEach((rowEl, i) => {
       if (listBox.children[i] !== rowEl) listBox.insertBefore(rowEl, listBox.children[i] ?? null);
     });
-    if (!shown) {
-      shown = true;
-      el.hidden = false;
-      el.inert = false;
-      if (!el.isConnected) $('#app')?.append(scrim, el);
-      requestAnimationFrame(() => shown && el.classList.add('in'));
-    }
-    // Hinweise (capsule.js) stehen darueber: wie hoch die Kapsel ist, aufgeklappt samt der Karte, die gerade erst waechst
-    document.documentElement.style.setProperty('--handoff-h', `${bar.offsetHeight + (open ? card.firstElementChild.offsetHeight : 0)}px`);
-  }
-  function setOpen(next) {
-    next = !!next && !takingOver;
-    if (next === open) return;
-    open = next;
-    el.classList.toggle('open', open);
-    card.inert = !open;
-    bar.setAttribute('aria-expanded', String(open));
-    scrim.hidden = !open;
-    painted = '';
-    if (open) {
-      document.addEventListener('keydown', onKey, true);
-      clearInterval(clockTimer);
-      // Die Zeit laufender Streams zaehlt jede Sekunde weiter (hoechstens 12 s ueber die gemeldete Stelle, src/shared/handoff.js)
-      clockTimer = setInterval(() => rows.forEach(paintTime), 1000);
-    } else {
-      document.removeEventListener('keydown', onKey, true);
-      clearInterval(clockTimer);
-      clockTimer = null;
-    }
-    if (shown) paint();
-  }
-
-  function onKey(e) {
-    if (e.key !== 'Escape' || !open) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setOpen(false);
-    bar.focus();
+    card.show(true);
   }
 
   async function tick() {
@@ -351,7 +296,7 @@ export function handoffOffer() {
 
   async function takeOver(s) {
     if (takingOver || !feed.own) return;
-    setOpen(false);
+    card.setOpen(false);
     takingOver = true;
     const mine = ++takeSeq;
     paint();
@@ -375,7 +320,7 @@ export function handoffOffer() {
       takingOver = false;
       publish({ own: feed.own, streams: feed.streams, offers: [] });
       // Der normale Weg der Wiedergabe: dieses Geraet plant nach seinen eigenen Regeln (Spuren, Qualitaet) und wird selbst steuerbar
-      await playItem(result.startTicks === null ? { itemId: result.itemId, resume: true } : { itemId: result.itemId, startTicks: result.startTicks });
+      await playItem({ itemId: result.itemId, here: true, ...(result.startTicks === null ? { resume: true } : { startTicks: result.startTicks }) });
     } else {
       takingOver = false;
       if (result.action === 'fail' && !destroyed) fail(result);
@@ -386,14 +331,11 @@ export function handoffOffer() {
 
   bar.addEventListener('click', () => {
     if (takingOver || !offers().length) return;
-    setOpen(!open);
-  });
-  scrim.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    setOpen(false);
+    card.setOpen(!card.open);
   });
 
   const offFeed = subscribe(() => paint());
+  const offCast = subscribeCast(() => paint());
   const onVisibility = () => sync();
   document.addEventListener('visibilitychange', onVisibility);
   const offPlayer = window.jc.onPlayerActive?.(() => setTimeout(sync, 0)) ?? (() => {});
@@ -407,22 +349,21 @@ export function handoffOffer() {
      */
     pageChanged(on) {
       active = on;
-      setOpen(false);
+      card.setOpen(false);
       sync();
     },
     destroy() {
       destroyed = true;
       active = false;
       takeSeq++;
-      setOpen(false);
       stop();
       offFeed();
+      offCast();
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('profile-moved', onMoved);
       offPlayer();
       onCovered.disconnect();
-      el.remove();
-      scrim.remove();
+      card.destroy();
     }
   };
 }

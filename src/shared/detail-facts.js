@@ -105,7 +105,8 @@
    *   Studio.
    * - Sprachen: je Tonspur eine Zeile (Sprache, Format, Kanaele); die Untertitel als Sprachen, jede einmal.
    * - Datei (die gewaehlte Version): Version (nur bei mehreren), Video, Datei (Container, Groesse) und bei Filmen und Folgen die Wiedergabe. Die Zeile
-   *   "Wiedergabe" steht von Anfang an da ("Wird ermittelt …"), damit das Feld beim Eintreffen der Antwort nicht waechst.
+   *   "Wiedergabe" steht von Anfang an da ("Wird ermittelt …"), damit das Feld beim Eintreffen der Antwort nicht waechst; mit playback null entfaellt sie
+   *   (es spielt gerade ein anderes Geraet).
    * @param {object} item Eintrag von Jellyfin (getItem)
    * @param {{source?: object|null, playback?: {method?: string|null, failed?: boolean}|null, parts?: {count: number, totalSeconds: number|null}|null, lang?: string}} [o]
    *   parts: Film aus mehreren Dateien (movie-parts.js create)
@@ -141,7 +142,7 @@
       const m = Media.describeMedia(source);
       add(file, w.video, [m.videoCodec, m.resolution, m.hdrLabel].filter(Boolean).join(' · '));
       add(file, w.container, [containerName(source.Container), size(source.Size, lang)].filter(Boolean).join(' · '));
-      if (PLAYABLE.includes(it.Type)) {
+      if (PLAYABLE.includes(it.Type) && opts.playback !== null) {
         const p = opts.playback || {};
         const tag = p.method ? Tags.playback(p.method) : null;
         add(file, w.playback, tag ? tag.text : p.failed ? w.failed : w.pending);

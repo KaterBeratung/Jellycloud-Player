@@ -192,6 +192,19 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 .opt .lb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt .sb { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt .rt { margin-left: auto; color: rgb(255 255 255 / 0.55); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; padding-left: 10px; }
+/* Uebertragen auf Chromecast: immer gleich breit und hoch. Das Menue haengt unten an der Leiste, wuechse es mit den Geraeten, rueckten seine Zeilen nach oben */
+.pop.cast { display: flex; flex-direction: column; width: 340px; height: 312px; }
+.cast :is(.cast-list, .cast-body) { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.cast-list::-webkit-scrollbar { display: none; }
+.cast-body { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 2px 14px; color: rgb(255 255 255 / 0.72); line-height: 1.45; overflow-wrap: anywhere; }
+.cast-body b { color: #fff; font-weight: 650; }
+.cast .opt { min-height: 54px; }
+.cast .opt .ck, .cast .opt .ck:empty { background: none; box-shadow: none; color: rgb(255 255 255 / 0.72); }
+.cast-wait { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; }
+.cast-foot { flex: none; display: flex; flex-wrap: wrap-reverse; gap: 8px; min-height: 44px; padding: 8px 4px 0; } /* passen zwei Knoepfe nicht nebeneinander, steht "Abbrechen" unten */
+.cast-btn { flex: 1 1 auto; height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: rgb(255 255 255 / 0.14); color: #fff; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
+.cast-btn:hover { background: rgb(255 255 255 / 0.24); }
+.cast-btn.main { background: #fff; color: #111; }
 .stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .stepper .ctl { display: flex; align-items: center; gap: 6px; }
 .stepper button { border: 0; border-radius: 50%; cursor: pointer; font-weight: 800; }
@@ -309,6 +322,12 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 .cluster .chip { background: none; box-shadow: none; height: 40px; min-width: 46px; }
 .cluster .chip:hover { background: rgb(255 255 255 / 0.2); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4); }
 .cluster .ico svg { filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.35)); }
+/* Cast-Zeichen beim Verbinden: die drei Wellen laufen von innen nach aussen (wie .gcast-waves in app.css) */
+.gcast-waves .wave { animation: gcast-wave 1500ms ease-in-out infinite; }
+.gcast-waves .wave:nth-last-of-type(2) { animation-delay: 180ms; }
+.gcast-waves .wave:last-of-type { animation-delay: 360ms; }
+@keyframes gcast-wave { 0%, 100% { opacity: 0.25; } 40%, 60% { opacity: 1; } }
+:root[data-anim='reduced'] .gcast-waves .wave { animation-delay: 0s; animation-duration: 2400ms; }
 .vol-slider input::-webkit-slider-thumb { background: linear-gradient(180deg, #fff, #e4e7f2); box-shadow: inset 0 1px 0 #fff, 0 2px 6px rgb(0 0 0 / 0.5); }
 
 .winctl { margin: -2px -10px 0 0; padding: 3px; gap: 2px; border-radius: 999px; align-self: flex-start;
@@ -412,11 +431,11 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 .ibtn::before, .round::before, .stepper button::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; }
 /* Druecken wie in der Oberflaeche (PressFeedback der Apple-App): eine Reaktion je Knopf, sofort kleiner und blasser, weich zurueck (--press-tr am Knopf). Waehrend des
    Drueckens waechst der unsichtbare Rand so weit, wie der Knopf schrumpft: ein Klick ganz am Rand geht nicht verloren. */
-:is(.ibtn, .round, .chip, .skip, .upnext-play, .upnext-hide, .stepper button, .pause-go, .opt):not(:disabled):active { scale: var(--press-scale); opacity: var(--press-opacity); transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out; }
+:is(.ibtn, .round, .chip, .skip, .upnext-play, .upnext-hide, .stepper button, .cast-btn, .pause-go, .opt):not(:disabled):active { scale: var(--press-scale); opacity: var(--press-opacity); transition: scale var(--t-press-in) ease-out, opacity var(--t-press-in) ease-out; }
 .opt:not(:disabled):active { scale: var(--press-scale-wide); } /* Zeilen der Menues: breit, derselbe sichtbare Weg */
-:where(.chip, .upnext-hide, .opt) { position: relative; }
-.chip::before, .upnext-play::before, .upnext-hide::before, .opt::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-:is(.ibtn, .round, .chip, .skip, .upnext-play, .upnext-hide, .stepper button, .pause-go, .opt):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
+:where(.chip, .upnext-hide, .cast-btn, .opt) { position: relative; }
+.chip::before, .upnext-play::before, .upnext-hide::before, .cast-btn::before, .opt::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+:is(.ibtn, .round, .chip, .skip, .upnext-play, .upnext-hide, .stepper button, .cast-btn, .pause-go, .opt):active::before { inset: -3.5% -3.5% calc(-3.5% - 4px); }
 /* Countdown an "Ueberspringen" und "Naechste Folge" (wie bei Netflix): hinter dem Text fuellt sich der Knopf von links nach rechts (die Breite setzt player.js, kein CSS-Ablauf: er muss bei
    "Animationen aus" genauso zaehlen). Eigene Huelle mit Rundung und overflow, damit der unsichtbare Trefferstreifen (::before) des Knopfes nicht abgeschnitten wird. */
 .skip, .upnext-play { position: relative; isolation: isolate; }

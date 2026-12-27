@@ -247,7 +247,7 @@ module.exports = async (ctx) => {
     await page(`import('./js/state.js').then((m) => m.updateSettings({ language: '${language}' })).then(() => { document.querySelector('.topbar').dataset.old = '1'; document.dispatchEvent(new CustomEvent('relocalize')); })`);
     await waitFor(() => page(`!!document.querySelector('.topbar:not([data-old]) .upd-cap:not([hidden])')`));
     await still();
-    for (const width of [920, 1000, 1060, 1100, 1140, 1200, 1280, 1600, 1920]) {
+    for (const width of [920, 1000, 1060, 1100, 1140, 1200, 1300, 1600, 1920]) {
       ctx.win.setContentSize(width, 800);
       await waitFor(() => page(`innerWidth === ${width}`), 2000);
       for (const status of ['available', 'downloading', 'ready']) {
@@ -267,7 +267,7 @@ module.exports = async (ctx) => {
     }
   }
   check('In jeder Breite frei neben der Leiste, der Text ganz oder gar nicht (dann ein runder Knopf mit Tooltip)', !bad.length, JSON.stringify(bad.slice(0, 3)));
-  check('...ab 1200 immer mit Text, ohne "Laeuft gerade" schon ab 1140, bei 920 nur das Symbol', ['de', 'en'].every((x) => shown[`${x} 1140`] > 60 && shown[`${x} 1200 laeuft`] > 60 && shown[`${x} 920`] === 0), JSON.stringify(shown));
+  check('...ab 1300 immer mit Text, ohne "Laeuft gerade" schon ab 1200, bei 920 nur das Symbol', ['de', 'en'].every((x) => shown[`${x} 1200`] > 60 && shown[`${x} 1300 laeuft`] > 60 && shown[`${x} 920`] === 0), JSON.stringify(shown));
   await page(`import('./js/state.js').then((m) => m.updateSettings({ language: 'de' })).then(() => void document.dispatchEvent(new CustomEvent('relocalize')))`);
   ctx.win.setContentSize(1280, 800);
   // ---------- Automatische Suche ausschalten ----------

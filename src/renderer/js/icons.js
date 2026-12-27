@@ -2,10 +2,17 @@
 // Aus derselben Datei baut die Android-App ihre Symbole (android/app/build.gradle).
 import phosphor from './phosphor.json' with { type: 'json' };
 
-// Eigene Zeichen im 24er-Raster: Logo und Fensterknoepfe. Alles Konstanten, daher als innerHTML sicher.
+// Eigene Zeichen im 24er-Raster: Logo und Fensterknoepfe; dazu das Zeichen von Google Cast. Alles Konstanten, daher als innerHTML sicher.
 const S = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
 
+// Google Cast: "cast" und "cast_connected" der Material Icons (Apache 2.0, THIRD-PARTY.txt), unveraendert, nur je Welle ein eigener Pfad (waehrend des
+// Verbindens laufen sie nacheinander: .gcast-waves in app.css und player.css). Das Zeichen ist vorgegeben, darum nicht aus Phosphor.
+const CAST_WAVES = ['M1 18v3h3c0-1.66-1.34-3-3-3z', 'M1 14v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7z', 'M1 10v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z'].map((d) => `<path class="wave" fill="currentColor" d="${d}"/>`).join('');
+const CAST_FRAME = '<path fill="currentColor" d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/>';
+
 const own = {
+  gcast: CAST_FRAME + CAST_WAVES,
+  'gcast-on': `${CAST_FRAME}<path fill="currentColor" d="M19 7H5v1.63c3.96 1.28 7.09 4.41 8.37 8.37H19z"/>${CAST_WAVES}`,
   'win-min': `<path ${S} d="M6 12h12"/>`,
   'win-max': `<rect ${S} x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,
   'win-restore': `<rect ${S} x="5.5" y="9" width="9.5" height="9.5" rx="1.5"/><path ${S} d="M9 6.8c.3-.5.8-.8 1.4-.8h6.1c1.1 0 2 .9 2 2v6.1c0 .6-.3 1.1-.8 1.4"/>`,

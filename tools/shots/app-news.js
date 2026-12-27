@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { server } = require('../mock-server');
+const News = require('../../src/shared/app-news');
 // Stand der App als Zahl wie in app-news.js (1.2.70 -> 1002070): ein neues Profil hat ihn schon gesehen (bis 1.2.69 stand hier fest 1.2.63)
 const BUILD = require('../../package.json').version.split('.').map(Number).reduce((n, x) => n * 1000 + x, 0);
 
@@ -29,6 +30,7 @@ module.exports = async (ctx) => {
   const BASE = `http://127.0.0.1:${PORT}`;
   const ALT = `http://localhost:${PORT}`;
   const IDS = ['news-115-zwei-adressen', 'news-115-buchstaben', 'news-115-filter-merken'];
+  const LATER = News.ITEMS.map((x) => x.id).filter((id) => !IDS.includes(id)); // geprueft wird die erste Lieferung: spaetere gelten im alten Profil als entfernt
   const dir = path.join(ctx.app.getPath('userData'), 'notifications');
   const newsFile = (profile) => path.join(dir, `${ctx.config.env.hashId(String(profile))}-news.json`);
   const readNews = (profile) => {
@@ -41,7 +43,7 @@ module.exports = async (ctx) => {
   // Stand eines Profils, das eine aeltere Version gespeichert hat (prepareNews beim ersten Start mit Neuerungen)
   const olderProfile = (profile) => {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(newsFile(profile), JSON.stringify({ seenThrough: 1002062, entries: [], announce: [], removed: [] }));
+    fs.writeFileSync(newsFile(profile), JSON.stringify({ seenThrough: 1002062, entries: [], announce: [], removed: LATER }));
   };
   await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
   ctx.win.setContentSize(1280, 860);

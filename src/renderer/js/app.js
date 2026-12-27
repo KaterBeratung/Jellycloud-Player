@@ -24,7 +24,7 @@ import { adminView } from './views/admin.js';
 import { loginView } from './views/login.js';
 import { installNoDrag } from './no-drag.js';
 import { installCompact } from './compact.js';
-import { installTv } from './tv.js';
+import { installTv, isTv } from './tv.js';
 import { playSplash, splashReady } from './splash.js';
 import { installMotion, reducedMotion } from './motion.js';
 import { explainRefusal, runConnectionCheck } from './connection.js';
@@ -33,6 +33,7 @@ import { installNotices, notices, readNotices, takeSystemOpen, setSystemOpener }
 import { showNotices } from './notices-panel.js';
 import { nowPlayingButton } from './now-playing.js';
 import { handoffOffer } from './handoff.js';
+import { castControls } from './google-cast.js';
 import { updateCapsule } from './update-capsule.js';
 import { catchUpContent, contentChanged, itemStateChanged } from './actions.js';
 import { followServerChanges } from './live-updates.js';
@@ -217,8 +218,9 @@ function buildShell() {
   };
   paintNotices();
   document.addEventListener('notices-changed', paintNotices);
-  const tools = h('div', { class: 'tools toolpill' }, who);
-  const nowPlaying = nowPlayingButton(who);
+  const casting = state.platform === 'desktop' && !isTv() ? castControls() : null; // Uebertragen auf Chromecast gibt es nur im Windows-Programm
+  const tools = h('div', { class: 'tools toolpill' }, casting?.btn, who);
+  const nowPlaying = nowPlayingButton(casting?.btn ?? who);
   nowPlaying.paint();
   const pill = h('div', { class: 'navpill' }, nav, tools);
   const update = updateCapsule();
@@ -285,6 +287,7 @@ function buildShell() {
   const onRoute = (e) => {
     markActive(e.detail);
     handoff.pageChanged(Nav.TABS.some((tab) => tab.key !== 'search' && tab.path === e.detail.path)); // Start, Filme, Serien, Anfragen; nicht die Seiten darunter
+    casting?.pageChanged(); // die Kapsel der Uebertragung steht auf jeder Seite
     paintName(); // das Profil kann inzwischen anders heissen (Einstellungen > Konto)
     syncAmbient(view.firstElementChild); // Hintergrundton der jetzt sichtbaren Ansicht (oder ausblenden; nur Detailseiten)
     syncGlow(view.firstElementChild); // Ambient Glow des Bereichs der jetzt sichtbaren Ansicht (glow.js; Seiten ohne Bereich: keiner)
@@ -302,6 +305,7 @@ function buildShell() {
     resizeObserver.disconnect();
     nowPlaying.destroy();
     handoff.destroy();
+    casting?.destroy();
     update.destroy();
     live.stop();
   };

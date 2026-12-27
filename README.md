@@ -32,6 +32,7 @@ PGS-/ASS-Untertitel.
 - **Anfragen:** Titel, die es noch nicht gibt, lassen sich über Seerr anfragen (siehe *Anfragen mit Seerr*). Mit Seerr zeigt die Startseite die Reihen *Top 10 Filme*, *Top 10 Serien* und *Filme im Trend*; ohne Seerr gibt es sie nicht (seit 1.2.14, siehe *Anfragen mit Seerr*).
 - **Mitteilungen:** Mit Seerr meldet die App, wenn sich bei deinen Anfragen etwas tut (genehmigt, abgelehnt, fehlgeschlagen, erste Folgen, verfügbar; als Verwalter auch neue Anfragen anderer): ein roter Punkt am Profil, unter *Profil › Mitteilungen* öffnet sich die Liste; auf Wunsch auch als Benachrichtigung von Windows bzw. Android, solange die App läuft (siehe *Mitteilungen*).
 - **Auf diesem Gerät fortsetzen:** Läuft auf einem anderen Gerät deines Kontos gerade ein Film oder eine Folge (Jellycloud auf iPhone, Apple TV, Android …), steht auf *Start*, *Filme*, *Serien* und *Anfragen* unten eine Kapsel: von hier aus anhalten und fortsetzen oder die Wiedergabe an derselben Stelle hierher holen. Umgekehrt lässt sich eine Wiedergabe hier von einem anderen Gerät übernehmen (siehe *Auf diesem Gerät fortsetzen*).
+- **Übertragen auf Chromecast:** Das Cast-Zeichen in der oberen Leiste und im Player zeigt die Geräte mit Google Cast im selben Netz. Der Fernseher holt den Film selbst vom Jellyfin-Server; die App wird zur Fernbedienung (Pause, Springen, nächste Folge, Ton, Untertitel, Lautstärke) und holt ihn an derselben Stelle zurück. Eine Serie läuft dort auch ohne die App weiter (siehe *Übertragen auf Chromecast*).
 - **Probleme melden:** Auf der Detailseite öffnet *Problem melden* im Menü „…“ ein Fenster, in dem sich zu Video, Ton, Untertiteln oder Sonstigem ein Problem an Seerr melden lässt, der Kommentar ist freiwillig (siehe *Probleme an Seerr melden*).
 - **Discord Rich Presence:** Zeigt in Discord, was du gerade schaust, mit Poster, Folge und Fortschritt und einem Namen, den du selbst wählst (siehe *Discord Rich Presence*). Aus, bis du es einschaltest; die Discord-Anwendung ist eingebaut, es ist keine Einrichtung nötig.
 - **Startseite anpassen:** *Einstellungen > Startseite*: Banner an oder aus, Zahl der Folien, Zeitraum der Top 10, Reihen ein- und ausschalten und umsortieren (siehe *Startseite anpassen*).
@@ -818,6 +819,36 @@ er sehen möchte (*Start*, *Filme*, *Serien*, *Anfragen*).
   Oberfläche). Der Testserver kennt `/socket`, die eigene Sitzung der App und gestellte Sitzungen anderer Geräte (`/__debug/session`, `/__debug/socket`).
   **Nicht geprüft:** zwei echte Geräte und ein echter Jellyfin-Server (Apple ↔ Windows ↔ Android), Reverse Proxy mit WebSocket, Android am Gerät.
 
+## Übertragen auf Chromecast
+
+Seit 1.2.133 (Windows) und 1.2.134 (Android; nicht auf Android TV und nicht im Browser). Auf dem Gerät läuft der Empfänger des Jellyfin-Projekts
+(`F007D354` oder der, den der Server im Konto nennt): er holt den Titel selbst vom Server und meldet ihm die Stelle, die App ist die Fernbedienung.
+
+- **Bedienung:** Das Cast-Zeichen steht links vom Profil und im Player neben „Vollbild“. Es öffnet die Liste der Geräte (gesucht wird nur, solange sie offen ist).
+  Ist eines verbunden, laufen Filme und Folgen dort statt hier; ein Titel aus dem laufenden Player zieht an seiner Stelle um, sobald das Gerät bereit ist. Eine
+  Kapsel wie „Läuft auf …“ steht auf jeder Seite; aufgeklappt hat sie Zeitleiste, Sprünge, nächste Folge, Ton und Untertitel, Lautstärke, „Hier fortsetzen“ und
+  „Übertragung beenden“. Hat jemand anderes die Wiedergabe gestartet, gibt es nur „Trennen“, und die App fragt, bevor sie etwas ersetzt.
+- **Gleiche Wahl wie im Player:** Stelle, Rücksprung, Fassung, Ton und Untertitel folgen denselben Regeln (`TrackWish`). Die nächsten Folgen gehen als Warteschlange
+  mit („Nächste Folge automatisch“), die Serie läuft also auch weiter, wenn die App zu ist. Wählt der Server für die nächste Folge andere Spuren, lädt die App sie
+  gleich mit den richtigen.
+- **Die App beendet nie von selbst:** Schließen, Ruhezustand oder ein Netzwechsel lassen den Fernseher weiterspielen. Reißt die Verbindung ab, kommt sie bis zu
+  5 Minuten lang von selbst wieder; nach einem Neustart der App (bis 12 Stunden) schließt sie sich derselben Übertragung wieder an. Ein Profilwechsel trennt nur, das
+  Abmelden beendet vorher die eigene Übertragung.
+- **Welche Adresse das Gerät bekommt:** Es kennt weder `localhost` noch Namen, die nur das Heimnetz auflöst, noch ein VPN. Die App nennt ihm deshalb die Adresse, unter
+  der derselbe Server (gleiche Kennung) dort erreichbar ist, und versucht eine nach der anderen. **Eine https-Adresse wird nie still gegen http getauscht**, die App
+  fragt vorher; ein selbst erstelltes Zertifikat nimmt der Chromecast nie an.
+- **Zugang zum Konto:** Der Empfänger bekommt das Token, ohne geht es nicht. Unter Windows muss sich das Gerät vorher als echtes Google-Cast-Gerät ausweisen
+  (`google-cast-auth.js`), sonst fragt die App; unter Android prüft das Google. Nachrichten und Medienstände stehen nie im Protokoll, das Token nie in der Ablage.
+- **Was der Empfänger nicht richtig macht**, gleicht die App aus (am echten Empfänger 1.3.2 gemessen): ein Tonwechsel lädt neu, weil sein eigener Befehl in jedem vierten
+  Fall scheitert; jede Warteschlange endet mit einem Titel, den es nicht gibt, sonst liegt sein Startbild über dem nächsten Film; bleibt eine alte Textspur stehen,
+  schaltet die App sie ab; nimmt der Server sein Ende einer Wiedergabe nicht an, meldet es die App in seinem Namen; hängt er an einem unerreichbaren Server, beginnt er neu.
+- **Aufbau:** Regeln in `src/shared/google-cast.js` (Gegenstück `core/Cast.kt`, dieselben Testfälle), Ablauf in `src/main/google-cast.js` (`app/CastHub.kt`). Windows spricht
+  das Protokoll selbst (`google-cast-discovery.js`, `-channel.js`, `-proto.js`, `-auth.js`), ohne neue Abhängigkeit; Android nutzt Googles Cast-Bibliothek, und die wird erst
+  geöffnet, wenn jemand die Geräteliste öffnet oder eine Übertragung noch läuft. „cast“ heißt im Projekt schon die Besetzung, deshalb `google-cast`, `.gcast` und `casting_*`.
+- Tests: `test/google-cast*.test.js` mit einem nachgebauten Gerät (`test/fake-cast.js`), Szenarien `google-cast.js` (Oberfläche) und `google-cast-device.js` (App und Gerät im
+  Ganzen). In der Entwicklung sucht die App nie im echten Netz, nur das Gerät aus `JC_FAKE_CAST` (`host:port`). Von Hand geprüft mit dem echten Empfänger von Jellyfin in einem
+  Browserfenster gegen einen echten Jellyfin 12.4. **Nicht geprüft:** ein echter Chromecast.
+
 ## Probleme an Seerr melden
 
 Ist Seerr verbunden, steht auf der Detailseite im Menü „…“ nach dem Favoriten **Problem melden** (Symbol `warning`; seit 1.2.47 wie Apple Build 112 nur dort, vorher ein eigener Knopf in der Leiste). Es öffnet ein Fenster (`views/issue-dialog.js`), das nach der **Art** fragt (Video, Ton, Untertitel, Sonstiges, entspricht `issueType` 1 bis 4 bei Seerr) und einen **freiwilligen Kommentar** (bis 2000 Zeichen) entgegennimmt;
@@ -1475,7 +1506,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 
 | Pfad | Inhalt |
 | --- | --- |
-| `src/main/` | Hauptprozess: Jellyfin-API (`jellyfin.js`), Direct-Play-Profil (`profile.js`), mpv-Steuerung (`mpv.js`, `mpv-args.js`), Player-Sitzung (`player.js`), Nebenfragen der Wiedergabe, die noch einmal gestellt werden, bis der Server antwortet (`ask-again.js`), Spuren nach dem, was im Strom steckt, und ihre Namen (`player-tracks.js`), Netzzugriffe samt selbst signierter Zertifikate (`net-fetch.js`), die Zertifikate für mpv (`certificates.js`), Ausgabegerät und Kanäle (`audio-output.js`), Selbst-Aktualisierung (`updater.js`), Angaben für den Pausenbildschirm (`pause-info.js`), Folgenliste des Players (`episode-list.js`), Lage des Overlays im Vollbild (`fullscreen-bounds.js`), Konfiguration (`config.js`), Bildspeicher des App-Protokolls (`image-cache.js`), Discord Rich Presence (`discord-ipc.js`, `discord-presence.js`) |
+| `src/main/` | Hauptprozess: Jellyfin-API (`jellyfin.js`), Direct-Play-Profil (`profile.js`), mpv-Steuerung (`mpv.js`, `mpv-args.js`), Player-Sitzung (`player.js`), Nebenfragen der Wiedergabe, die noch einmal gestellt werden, bis der Server antwortet (`ask-again.js`), Spuren nach dem, was im Strom steckt, und ihre Namen (`player-tracks.js`), Netzzugriffe samt selbst signierter Zertifikate (`net-fetch.js`), die Zertifikate für mpv (`certificates.js`), Ausgabegerät und Kanäle (`audio-output.js`), Selbst-Aktualisierung (`updater.js`), Angaben für den Pausenbildschirm (`pause-info.js`), Folgenliste des Players (`episode-list.js`), Lage des Overlays im Vollbild (`fullscreen-bounds.js`), Konfiguration (`config.js`), Bildspeicher des App-Protokolls (`image-cache.js`), Discord Rich Presence (`discord-ipc.js`, `discord-presence.js`), Übertragen auf Chromecast (`google-cast*.js`) |
 | `src/renderer/` | Oberfläche (Vanilla-JS-Module, `css/app.css`); die Einstellungen je Bereich in `js/views/*-settings.js`, ihre Bausteine in `settings-parts.js` |
 | `src/player/` | Overlay-Fenster über dem mpv-Video |
 | `src/shared/glow.js` | Ambient Glow: Farben, Verläufe, Bereiche, Standard, tolerantes Lesen, Ändern (`set.*`), die eine Lesestelle `resolve`, Begrenzung eigener Farben, Glockenabfall, Reichweite, CSS der zwei Scheine |
@@ -1711,6 +1742,8 @@ Nur Android:
   Receiver, Kopfhörern oder einer Stereo-Anlage wurde sie **nicht** ausprobiert; der Rückfall bei fehlender Tonausgabe ist mit einem echten mpv und einem absichtlich ungültigen Gerät geprüft.
 - Der Transcode-Pfad ist an einem echten Jellyfin 12.4 ohne Grafikkarte geprüft: Start, Fortsetzen, Sprünge, Bitratenstufen. Spurwechsel und Rückfall dabei nur gegen den
   Mock-Server mit simuliertem mpv.
+- Übertragen auf Chromecast ist mit einem nachgebauten Gerät und mit dem echten Empfänger von Jellyfin in einem Browserfenster geprüft, **nicht** an einem echten Chromecast.
+  Geräte ohne Bild (Lautsprecher und ihre Gruppen) stehen nicht in der Liste.
 - Musikbibliotheken und Live-TV werden nicht unterstützt. Von einem anderen Jellyfin-Client aus gehen nur Stopp, Pause und Weiter (siehe *Auf diesem Gerät fortsetzen*).
 - Electron meldet beim Start, dass `safeStorage.isEncryptionAvailable` und `encryptString` veraltet sind (Ersatz: `isAsyncEncryptionAvailable`, `encryptStringAsync`). Die App läuft damit mit der gepinnten Electron-Version (45.2.1) einwandfrei;
   bei einem Wechsel auf eine neuere Version müsste `config.js` auf die asynchronen Aufrufe umgestellt werden (alle Aufrufer von `saveServer`/`getServer` werden dann asynchron).

@@ -17,6 +17,7 @@ import { editMetadata, identifyItem, deleteItem as deleteItemAdmin } from './adm
 import { canReportIssue, openIssueDialog } from './issue-dialog.js';
 import { pageError } from '../trouble.js';
 import { castRow } from './cast-row.js';
+import { casting } from '../google-cast-state.js';
 import { requestCard } from './request-card.js';
 
 const Media = window.JCMedia;
@@ -315,7 +316,8 @@ export function detailView({ id, query }) {
         const ai = selection().audioIndex;
         audio = (s.MediaStreams ?? []).find((x) => x.Type === 'Audio' && x.Index === ai) ?? null;
       }
-      const playback = outlook.method ?? (outlook.pending ? 'DirectStream' : undefined); // Platzhalter in der breitesten Fassung
+      // Platzhalter in der breitesten Fassung; waehrend einer Uebertragung keins: es gilt fuer dieses Geraet, gespielt wird auf einem anderen
+      const playback = casting() ? undefined : outlook.method ?? (outlook.pending ? 'DirectStream' : undefined);
       const shown = (s ? Tags.source(s, { audio, playback, lang: getLocale().slice(0, 2) }) : []).filter((x) => x.highlighted);
       const tags = [...shown.filter((x) => x.group === 'playback'), ...shown.filter((x) => x.group !== 'playback')];
       const tagRow = mediaTagRow(tags, { size: 'regular', surface: 'page', fit: true });
@@ -327,7 +329,7 @@ export function detailView({ id, query }) {
       tagHost.hidden = !tagRow;
     };
     const paintInfo = () => {
-      const groups = DetailFacts.informationGroups(item, { source: cur(), playback: { method: outlook.method, failed: outlook.failed }, parts: movieParts, lang: getLocale() });
+      const groups = DetailFacts.informationGroups(item, { source: cur(), playback: casting() ? null : { method: outlook.method, failed: outlook.failed }, parts: movieParts, lang: getLocale() });
       const links = Links.forItem(item);
       infoHost.replaceChildren(...(groups.length || links.length ? [infoBlock(t('detail.information'), groups, links)] : []));
     };
@@ -747,7 +749,7 @@ export function detailView({ id, query }) {
       },
       refresh: refreshState,
       paintMeta,
-      paintBadges,
+      selectionChanged,
       askSeerr,
       seerrMissing: () => !seerrAsked
     };
@@ -966,8 +968,8 @@ export function detailView({ id, query }) {
     },
     /** Bei Seerr hat sich etwas geaendert (eine Anfrage): sind noch Staffeln offen? */
     seerrChanged: () => page?.askSeerr(),
-    /** Die Wiedergabe waehlt jetzt vielleicht andere Spuren (Einstellungen, Ausgabegeraet): die Tags nennen sie. */
-    tracksChanged: () => page?.paintBadges(),
+    /** Die Wiedergabe waehlt jetzt vielleicht andere Spuren (Einstellungen, Ausgabegeraet) oder laeuft auf einem anderen Geraet: Tags und Informationen nennen es. */
+    tracksChanged: () => page?.selectionChanged(),
     destroy() {
       destroyed = true;
       backdrop.deactivate();

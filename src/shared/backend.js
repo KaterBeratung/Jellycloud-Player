@@ -100,8 +100,10 @@
    *   Grund und jeder Wechsel zwischen den beiden Adressen eines Profils, nie Zugangsdaten; ohne: nichts
    * @param {(client: object|null) => void} [deps.onClient] nach jedem Wechsel der Verbindung (Anmeldung, anderes Profil, andere Adresse, Abmeldung): die
    *   Live-Aktualisierung (Windows: src/main/main.js) verbindet sich neu
+   * @param {(client: object) => Promise<void>|void} [deps.onLeaving] bevor sich ein Profil am Server abmeldet: was noch an seinem Zugang haengt, endet hier (die
+   *   Uebertragung auf einen Fernseher); die Abmeldung wartet darauf
    */
-  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, rankingsIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {} }) {
+  function createBackend({ config, fetch, appVersion, locale, deviceName, clientName, extraState = () => ({}), onSettings = () => {}, checkTimeoutMs = CHECK_TIMEOUT_MS, notifyIo = null, rankingsIo = null, onNotifications = () => {}, systemNotify = null, connection = () => ({}), resolveHost = null, isPlaying = () => false, log = null, onClient = () => {}, onLeaving = () => {} }) {
     /** Eine Zeile ins Verbindungsprotokoll; ein Fehler dort aendert an der Verbindung nichts. */
     const note = (line) => {
       try {
@@ -123,6 +125,15 @@
       } catch {
         /* Beiwerk */
       }
+    };
+    /** Meldet ein Profil am Server ab (onLeaving). */
+    const signOut = async (c) => {
+      try {
+        await onLeaving(c);
+      } catch {
+        /* abgemeldet wird trotzdem */
+      }
+      await c.logout();
     };
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
     let seerr = null;
@@ -716,7 +727,7 @@
       // Der Eintrag, nicht seine Kennung: ersetzt die App waehrenddessen seine Adresse (followRedirect), hat er danach eine andere, und das Profil bliebe
       const profile = config.data.servers.find((s) => s.id === config.data.activeServerId);
       seerrLogout(config.getSeerr());
-      await client?.logout();
+      if (client) await signOut(client);
       if (profile) forgetProfile(profile.id);
       useClient(null);
       check = null;
@@ -1039,7 +1050,7 @@
         const server = config.getServer(id);
         if (!server) return publicState();
         seerrLogout(config.getSeerr(id));
-        if (server.token) await clientFor(server).logout();
+        if (server.token) await signOut(clientFor(server));
         notices.forget(id);
         // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
         rankings.keepOnly(Rankings.windows().map(rankingKey));

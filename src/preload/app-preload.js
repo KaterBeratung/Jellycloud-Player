@@ -106,6 +106,14 @@ contextBridge.exposeInMainWorld('jc', {
   clearCache: () => call('cache:clear'),
   resetSettings: () => call('settings:reset'),
   play: (req) => call('player:play', req),
+  // Uebertragen auf einen Chromecast (src/main/google-cast.js): Zustand, Befehle ({ type, ... }); solange ein Geraet verbunden ist, geht auch play dorthin
+  gcastState: () => call('gcast:state'),
+  gcastCommand: (cmd) => call('gcast:cmd', cmd),
+  onGcastState: (cb) => {
+    const h = (_e, s) => cb(s);
+    ipcRenderer.on('gcast:state', h);
+    return () => ipcRenderer.removeListener('gcast:state', h);
+  },
   seriesTarget: (seriesId) => call('player:series-target', seriesId),
   playbackOutlook: (req) => call('player:outlook', req),
   openExternal: (url) => call('shell:open', url),

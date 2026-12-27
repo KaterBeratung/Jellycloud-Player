@@ -26,6 +26,7 @@
    * nur in der Android-App.
    */
   const ITEMS = Object.freeze([
+    Object.freeze({ id: 'news-133-chromecast', since: versionCode('1.2.133'), symbol: 'gcast', key: 'googleCast', target: null }),
     Object.freeze({ id: 'news-115-zwei-adressen', since: FIRST, symbol: 'globe', key: 'twoAddresses', target: 'profileEditor' }),
     Object.freeze({ id: 'news-115-buchstaben', since: FIRST, symbol: 'textformat', key: 'letters', target: 'movies' }),
     Object.freeze({ id: 'news-115-filter-merken', since: FIRST, symbol: 'filter', key: 'rememberFilters', target: 'librariesSettings' })

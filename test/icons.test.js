@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
 const phosphor = JSON.parse(read('src/renderer/js/phosphor.json'));
 const icons = import('../src/renderer/js/icons.js');
-const OWN = ['win-min', 'win-max', 'win-restore', 'win-close', 'cloud-logo', 'back10', 'fwd10'];
+const OWN = ['win-min', 'win-max', 'win-restore', 'win-close', 'cloud-logo', 'back10', 'fwd10', 'gcast', 'gcast-on'];
 
 // Eintrag, Name im Satz (Staerke am Ende, ohne Angabe regular), Anfang der SHA-256 des Pfads. "-": zusammengesetzt, im Satz gibt es keines mit Schraegstrich.
 const ORIGINALS = `

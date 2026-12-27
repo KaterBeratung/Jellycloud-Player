@@ -50,6 +50,7 @@ test('Datei: Version nur bei mehreren, Video, Container und Groesse, die Wiederg
   assert.equal(rows(DF.informationGroups(movie(), { source: source(), playback: { method: 'DirectPlay' } }), 'Datei').Wiedergabe, 'Direct Play');
   assert.equal(rows(DF.informationGroups(movie(), { source: source(), playback: { method: 'Transcode' } }), 'Datei').Wiedergabe, 'Transcoding');
   assert.equal(rows(DF.informationGroups(movie(), { source: source(), playback: { failed: true } }), 'Datei').Wiedergabe, 'Nicht ermittelt');
+  assert.equal(rows(DF.informationGroups(movie(), { source: source(), playback: null }), 'Datei').Wiedergabe, undefined, 'waehrend einer Uebertragung gilt sie nicht fuer dieses Geraet');
   assert.equal(rows(DF.informationGroups(movie(), { source: source({ Container: 'mov,mp4,m4a,3gp,3g2,mj2' }) }), 'Datei').Datei, 'MP4 · 4,50 GB', 'Jellyfin nennt fuer MP4 eine Liste');
 });
 

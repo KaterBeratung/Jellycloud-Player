@@ -227,6 +227,20 @@ const nullIfUnknown = (e) => {
   return null;
 };
 
+/**
+ * Welcher Server unter dieser Adresse antwortet: { id }. { untrusted: true }, wenn sein Zertifikat nicht gilt, sonst null. Ohne Token (die Frage braucht keins)
+ * und mit kurzer Frist: meist geht es um eine Adresse, die vielleicht gar nicht geht.
+ */
+async function serverAt(fetchImpl, url, init) {
+  try {
+    const { res, text } = await Http.fetchText(fetchImpl, `${url}/System/Info/Public`, { headers: { Accept: 'application/json' }, ...init }, 3000);
+    const id = res.ok ? Http.parseJson(text)?.Id : null;
+    return id ? { id } : null;
+  } catch (e) {
+    return Http.untrusted(e.cause) ? { untrusted: true } : null;
+  }
+}
+
 class JellyfinClient {
   /**
    * @param {{baseUrl:string, token?:string|null, userId?:string|null, deviceId:string, clientName?:string, clientVersion?:string, deviceName?:string, fetch?:typeof fetch}} opts
@@ -244,11 +258,12 @@ class JellyfinClient {
     this.logoutTimeoutMs = 4000; // Zeitgrenze fuer das Abmelden beim Server (die uebrigen Anfragen: 20 s)
   }
 
-  authHeader() {
+  /** Anmeldung einer Anfrage. Ohne Angabe im Namen dieser App, sonst in dem eines anderen Geraets, das dasselbe Token benutzt (reportStopped). */
+  authHeader({ client = this.clientName, device = this.deviceName, deviceId = this.deviceId } = {}) {
     const parts = [
-      `Client="${this.clientName}"`,
-      `Device="${this.deviceName}"`,
-      `DeviceId="${this.deviceId}"`,
+      `Client="${client}"`,
+      `Device="${device}"`,
+      `DeviceId="${deviceId}"`,
       `Version="${this.clientVersion}"`
     ];
     if (this.token) parts.push(`Token="${this.token}"`);
@@ -264,9 +279,9 @@ class JellyfinClient {
     return `${this.baseUrl}${path}${toQuery(query)}`;
   }
 
-  async request(method, path, { query, body, signal, timeout = 20000, redirect } = {}) {
+  async request(method, path, { query, body, signal, timeout = 20000, redirect, as } = {}) {
     // no-store: der Server gibt nichts zum Aufheben mit; gemerkt haette sich Chromium nur eine Weiterleitung, auch eine laengst aufgehobene (http.js locate)
-    const init = { method, headers: { Authorization: this.authHeader(), Accept: 'application/json' }, cache: 'no-store', signal, redirect };
+    const init = { method, headers: { Authorization: this.authHeader(as), Accept: 'application/json' }, cache: 'no-store', signal, redirect };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -391,6 +406,12 @@ class JellyfinClient {
     if (!this.userId) return [];
     const r = await this.request('GET', '/Sessions', { query: { ActiveWithinSeconds: 960 }, timeout: 8000 });
     return Array.isArray(r) ? r : [];
+  }
+
+  /** Wann sich ein Geraet dieses Kontos (deviceId) zuletzt beim Server gemeldet hat, in dessen Schreibweise; null, wenn er es nicht kennt. */
+  async lastSeen(deviceId) {
+    const r = await this.request('GET', '/Sessions', { query: { deviceId }, timeout: 8000 });
+    return (Array.isArray(r) ? r : []).map((s) => String(s?.LastActivityDate ?? '')).sort().at(-1) || null;
   }
 
   /** Pause oder Abspielen auf einer anderen Sitzung (Regel 14: nie PlayPause). Wessen Sitzung das sein darf, prueft die Rueckseite vorher. */
@@ -769,6 +790,11 @@ class JellyfinClient {
     return this.request('POST', '/System/Shutdown');
   }
 
+  /** Was der Server jedem ueber sich sagt: Id, Version, LocalAddress (seine Adresse im Heimnetz); null ohne Antwort. */
+  publicInfo() {
+    return this.request('GET', '/System/Info/Public', { timeout: 4000 }).catch(() => null);
+  }
+
   /** Wie der Server diese Verbindung einstuft (GET /System/Endpoint, jedes Konto darf fragen): { inNetwork: true | false | null }, null ohne Antwort. */
   async getEndpoint() {
     let r;
@@ -786,7 +812,7 @@ class JellyfinClient {
    * ohnehin erreicht wird, hilft sie nicht weiter: false.
    */
   async homeAddressAnswers() {
-    const info = await this.request('GET', '/System/Info/Public', { timeout: 4000 }).catch(() => null);
+    const info = await this.publicInfo();
     const id = info?.Id;
     const raw = String(info?.LocalAddress ?? '').trim().replace(/\/+$/, '');
     if (!id || !raw) return false;
@@ -800,8 +826,7 @@ class JellyfinClient {
     }
     if (!/^https?:$/.test(home.protocol) || !home.hostname) return false;
     if (home.hostname.toLowerCase() === base.hostname.toLowerCase() && home.port === base.port) return false;
-    const answer = await Http.fetchText(this.fetch, `${raw}/System/Info/Public`, { headers: { Accept: 'application/json' } }, 3000).catch(() => null);
-    return !!answer?.res.ok && Http.parseJson(answer.text)?.Id === id;
+    return (await serverAt(this.fetch, raw))?.id === id;
   }
 
   /**
@@ -873,8 +898,9 @@ class JellyfinClient {
     return this.request('POST', '/Sessions/Playing/Progress', { body: p, timeout: 8000 }).catch(() => null);
   }
 
-  reportStopped(p) {
-    return this.request('POST', '/Sessions/Playing/Stopped', { body: p, timeout: 8000 });
+  /** as: das Geraet, auf dem es lief, wenn es nicht dieses war und sein Ende nicht selbst gemeldet hat (google-cast.js identity). */
+  reportStopped(p, as) {
+    return this.request('POST', '/Sessions/Playing/Stopped', { body: p, timeout: 8000, as });
   }
 
   /** Beendet einen serverseitigen Transcode (HLS), falls einer lief. */
@@ -912,6 +938,7 @@ return {
   secondsToTicks,
   withoutAccessToken,
   checkId,
+  serverAt,
   checkText,
   checkList,
   LIST_FIELDS,

@@ -6,7 +6,7 @@ import { positionOf, streamThumb, sessionTitleButton, sessionTitleHint } from '.
 
 /**
  * "Laeuft gerade" (Build 98 der Apple-App, Regeln 19 bis 21): wer gerade was schaut.
- * - Knopf in der Navigationskapsel, links neben dem Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und Start, Filme,
+ * - Knopf in der Navigationskapsel, links neben Cast-Zeichen und Profil, gleich gross wie die anderen; nur solange mindestens ein Stream laeuft und Start, Filme,
  *   Serien oder Anfragen vorne ist (nur dann wird abgefragt, handoff.js). Ohne Zahl und ohne Punkt (Entscheidung des Nutzers bei der Apple-App); die Zahl
  *   nennt die Bezeichnung fuer Bildschirmleser ("Laeuft gerade, 2 Streams"). Nicht auf dem Fernseher (wie Apple TV).
  * - Ein Klick oeffnet ein Blatt: je Stream kleines Bild (Miniaturansicht des Titels, Apple 116.4), "Name · Programm · Geraet", Titel, Folge, darunter
@@ -18,8 +18,8 @@ const Handoff = window.JCHandoff;
 const isTv = () => document.documentElement.dataset.form === 'tv';
 
 /**
- * Der Knopf fuer die Kopfleiste (app.js buildShell); destroy beim Neubau des Rahmens. Er haengt nur in der Kapsel, solange er zu sehen ist (vor dem
- * Profilsymbol `before`): ein verborgener Knopf darin zaehlte fuer Fokus, Bildschirmleser und Masse der Kapsel mit.
+ * Der Knopf fuer die Kopfleiste (app.js buildShell); destroy beim Neubau des Rahmens. Er haengt nur in der Kapsel, solange er zu sehen ist (vor `before`,
+ * dem Cast-Zeichen bzw. dem Profilsymbol): ein verborgener Knopf darin zaehlte fuer Fokus, Bildschirmleser und Masse der Kapsel mit.
  */
 export function nowPlayingButton(before) {
   const btn = h('button', { class: 'tool now-playing', type: 'button', 'aria-haspopup': 'dialog' }, icon('play-circle', 21));

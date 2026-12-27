@@ -38,6 +38,10 @@ test('Protokoll schwaerzt Adressen und Zugangsdaten', () => {
   assert.ok(!/GEHEIM|example\.int|8920/.test(out), out);
   assert.match(out, /<server>\/videos\/abc\/hls1\/main\/12\.ts\?DeviceId=x&api_key=\*\*\*&ApiKey=\*\*\*&PlaySessionId=p/);
   assert.equal(redact('MediaBrowser Client="Jellycloud", Token="abc123"'), 'MediaBrowser Client="Jellycloud", Token="***"');
+  // Eine Nachricht an den Chromecast (google-cast.js), auch als Text in einem Text
+  const message = JSON.stringify({ command: 'Pause', accessToken: 'GEHEIM', serverId: 'x' });
+  assert.equal(redact(message), '{"command":"Pause","accessToken":"***","serverId":"x"}');
+  assert.ok(!redact(JSON.stringify({ data: message })).includes('GEHEIM'));
   assert.equal(redact('http://192.168.1.5:8096/System/Info'), '<server>/System/Info');
   // Fehlermeldungen nennen den Server auch ohne "https://" davor
   const hosts = ['jf.example.int'];

@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, ipcMain, protocol, net, shell, Menu, safeStorage, session, screen, webFrameMain, dialog, Notification, powerMonitor, nativeImage } = require('electron');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,10 +21,16 @@ const { DiscordPresence, createPosterResolver } = require('./discord-presence');
 const { pipePath: discordPipePath } = require('./discord-ipc');
 const { SystemNotifier, posterIcon } = require('./system-notify');
 const { RemoteChannel } = require('./remote-channel');
+const { GoogleCast } = require('./google-cast');
+const { CastDiscovery } = require('./google-cast-discovery');
+const { CastChannel } = require('./google-cast-channel');
+const { serverAt } = require('./jellyfin');
 const { attachPowerLifecycle } = require('./power');
 const { netFetch, createServerFetch } = require('./net-fetch');
 const { certificateList } = require('./certificates');
 const { createLifecycle } = require('../shared/lifecycle');
+const TrackWish = require('../shared/track-wish');
+const CastRules = require('../shared/google-cast');
 const AppLanguage = require('../shared/app-language');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -72,6 +79,7 @@ function networkSignature() {
 /**
  * Zweite Adresse (Apple-App, networkChanged): wechselt das Netz des Rechners (anderes WLAN, VPN an oder aus, Kabel), prueft die Oberflaeche, unter welcher
  * Adresse Server und Seerr jetzt antworten. Nur fuer ein aktives Profil mit zweiter Adresse; Windows meldet den Wechsel nicht, daher ein Vergleich alle 10 s.
+ * Auch die Verbindung zu einem Chromecast sieht dann gleich nach, ob sie noch steht.
  */
 function watchNetwork() {
   let last = networkSignature();
@@ -79,9 +87,41 @@ function watchNetwork() {
     const now = networkSignature();
     if (now === last) return;
     last = now;
+    googleCast?.wake();
     if (backend?.hasAlternate() && mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('net:changed');
   }, 10 * 1000);
   timer.unref?.();
+}
+
+/** @type {GoogleCast|null} Uebertragen auf einen Chromecast (src/main/google-cast.js) */
+let googleCast = null;
+
+/**
+ * Suche nach Chromecasts. In der Entwicklung nie im echten Netz: dort gibt es nur das nachgebaute Geraet, das JC_FAKE_CAST nennt ("host:port", gelesen bei
+ * jeder Suche), sonst keins.
+ */
+function castDiscovery() {
+  if (!DEV) return new CastDiscovery();
+  const found = () => {
+    const [, address, port] = /^(.+):(\d+)$/.exec(process.env.JC_FAKE_CAST ?? '') ?? [];
+    return address ? [{ id: 'fake-cast', name: 'Wohnzimmer', model: 'Chromecast', address, port: Number(port), app: null }] : [];
+  };
+  return Object.assign(new EventEmitter(), {
+    devices: [],
+    noNetwork: false,
+    start() {
+      this.devices = found();
+      this.emit('devices', this.devices);
+    },
+    stop() {},
+    find: async (id) => found().find((d) => d.id === id) ?? null
+  });
+}
+
+/** Ein Befehl aus dem Player. Geht die Wiedergabe auf ein Geraet ueber, laeuft sie hier weiter, bis es bereit ist. */
+function castFromPlayer(cmd) {
+  if (cmd.type === 'connect') return googleCast.takeOver(cmd.id, () => player.handover(), CastRules.titleOf(player.nowPlaying()?.item));
+  return googleCast.command(cmd);
 }
 
 /** @type {Updater|null} */
@@ -393,6 +433,7 @@ function createMainWindow() {
     mainWin = null;
     liveWanted = false;
     syncLive();
+    googleCast?.command({ type: 'search', on: false });
   });
 }
 
@@ -529,9 +570,13 @@ function registerIpc() {
 
   ipcMain.handle('player:play', wrap(async (req) => {
     if (!req || typeof req.itemId !== 'string' || !GUID.test(req.itemId)) throw new Error('Ungültiger Eintrag');
+    if (googleCast.takes(req)) return googleCast.play(req);
     await player.play(req);
     return true;
   }));
+  // Uebertragen auf einen Chromecast: Zustand und Befehle der Oberflaeche (Geraeteliste, Kapsel, Karte)
+  ipcMain.handle('gcast:state', wrap(() => googleCast.state));
+  ipcMain.handle('gcast:cmd', wrap((cmd) => googleCast.command(cmd)));
   // "Abspielen" einer Serie: welche Folge startet; der Player haelt sie samt Mediendateien fuer den Start bereit (player.seriesTarget)
   ipcMain.handle('player:series-target', wrap(async (seriesId) => {
     if (typeof seriesId !== 'string' || !GUID.test(seriesId)) throw new Error('Ungültiger Eintrag');
@@ -662,10 +707,12 @@ async function startUp() {
     // Zweite Adresse: waehrend einer Wiedergabe wechselt die Verbindung nicht (der Stream haengt an der Adresse, mit der er begann)
     isPlaying: () => !!player?.active,
     // Neue Verbindung (Anmeldung, Profil, Adresse, Abmeldung): Live-Aktualisierung neu verbinden, aufgehobene Meldungen des Players nachreichen
-    onClient: () => {
+    onClient: (client) => {
       syncLive();
       player?.connectionChanged();
-    }
+      googleCast?.accountChanged(client);
+    },
+    onLeaving: (client) => googleCast?.accountLeaving(client)
   });
   backend.buildSeerr();
   watchNetwork();
@@ -739,6 +786,30 @@ async function startUp() {
     if (on) channel.open(backend.client);
     else channel.close();
   });
+  // Uebertragen auf einen Chromecast. Vor activateServer: das erste Profil schliesst sich einer Uebertragung wieder an, die noch laeuft
+  googleCast = new GoogleCast({
+    getClient: () => backend.client,
+    getSettings: () => config.settings,
+    store: slotIo(path.join(app.getPath('userData'), 'google-cast.json')),
+    // Wie im Player, aber ohne die Kanalzahl der hiesigen Tonausgabe, und umwandeln darf der Server fuer den Fernseher immer
+    chooseTracks: (item, source, req) => TrackWish.choose(item, source, req, { prefs: { ...config.settings.player, allowTranscode: true }, uiLang: AppLanguage.code }),
+    network: () => player.currentNetwork(),
+    addresses: {
+      profile: () => config.getServer(),
+      resolve: (host) => dns.lookup(host, { all: true, family: 4 }).then((list) => list.map((a) => a.address), () => []),
+      probe: (url) => serverAt(netFetch, url, { redirect: 'manual', cache: 'no-store' }) // streng: der Chromecast nimmt kein selbst erstelltes Zertifikat
+    },
+    discovery: castDiscovery(),
+    openChannel: (at) => new CastChannel(at),
+    log: (line) => connectionLog.note(line)
+  });
+  googleCast.on('state', (state) => {
+    if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('gcast:state', state);
+    player.setCast(state);
+  });
+  player.on('cast', castFromPlayer);
+  player.on('active', (on) => !on && googleCast.command({ type: 'search', on: false }));
+  powerMonitor.on('resume', () => googleCast.wake());
   // Discord Rich Presence: jede Aenderung der Wiedergabe (Start, Pause, Sprung, Ende) und der Einstellungen stoesst die Aktualisierung an
   presence = new DiscordPresence({
     getSettings: () => config.settings.discord,
@@ -786,6 +857,8 @@ async function startUp() {
         notifier,
         /** Steuerkanal waehrend der Wiedergabe (tools/shots/handoff.js) */
         channel,
+        /** Uebertragen auf einen Chromecast: openChannel ist ersetzbar, damit ein Szenario dem Ausweis des nachgebauten Geraets vertraut */
+        googleCast,
         /** Lebenszyklus der Wiedergabe (tools/shots/back-latency.js); powerMonitor, um Ruhezustand und Aufwachen nachzustellen */
         get power() {
           return power;
@@ -830,10 +903,12 @@ app.on('before-quit', (e) => {
   if (quitting || !player) return;
   // Ab hier oeffnet "closed" des Players kein Hauptfenster mehr, auch wenn nichts mehr zu warten ist (Fenster waehrend der Wiedergabe geschlossen)
   quitting = true;
+  // Eine Uebertragung spielt weiter; hat jemand sie gerade beendet, bekommt der Fernseher das noch mit
+  const castEnding = googleCast?.close();
   // stopping: das Ende laeuft schon (Hauptfenster geschlossen), mpv ist vielleicht noch nicht beendet
-  if (!player.active && !player.cur && !player.stopping && !player.hasPendingReports()) return;
+  if (!castEnding && !player.active && !player.cur && !player.stopping && !player.hasPendingReports()) return;
   e.preventDefault();
-  Promise.race([player.stop().then(() => player.flushReports(2500)), new Promise((r) => setTimeout(r, 4000))])
+  Promise.race([Promise.all([player.stop().then(() => player.flushReports(2500)), castEnding]), new Promise((r) => setTimeout(r, 4000))])
     .catch(() => {})
     .finally(() => app.quit());
 });

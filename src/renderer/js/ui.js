@@ -1240,6 +1240,9 @@ function closeModals(which) {
 /** Ist ein Menue oder ein Fenster offen? Dann gehoeren ihm die Tasten; die Kurzbefehle der App (app.js) wirken nicht auf die Seite darunter. */
 export const isOverlayOpen = () => !!openMenuState || modals.length > 0;
 
+/** Hat dieser Klick gerade ein Menue geschlossen? Dann schliesst er nicht auch noch, was darunter offen ist (bottom-card.js). */
+export const pressClosedMenu = (e) => e === menuPress;
+
 /**
  * Modales Fenster ueber der Seite (Titel, Inhalt, Knoepfe). Escape und Klick neben das Fenster schliessen es (onCancel); ist darin ein Menue offen, schliessen sie
  * nur dieses. Der Fokus bleibt darin (Tab springt im Kreis), danach kehrt er zum vorherigen Element zurueck.
