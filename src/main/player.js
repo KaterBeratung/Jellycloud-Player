@@ -1917,13 +1917,14 @@ class PlayerController extends EventEmitter {
         m.setProperty('pause', typeof cmd.value === 'boolean' ? cmd.value : !this.state.paused).catch(fail);
         break;
       case 'seek':
-        if (this.cur && (!this.cur.started || this.cur.broken)) {
+        if (!c) break; // der naechste Titel wird geplant, zu sehen ist noch das letzte Bild des alten
+        if (!c.started || c.broken) {
           // Solange der Strom laedt, nimmt mpv keinen Sprung an: die Leiste zeigt die Stelle schon, und dort geht es los (_onFileLoaded, _reload)
           this._push({ position: Math.max(0, cmd.to !== undefined ? num(cmd.to, 0, 1e7) : this.state.position + num(cmd.by, -36000, 36000)) });
         } else if (cmd.to !== undefined) {
           this._takeJump();
           this._seek(num(cmd.to, 0, 1e7));
-        } else if (built && !c?.ended) {
+        } else if (built && !c.ended) {
           // Schnelle Tastendruecke zu einem Sprung zusammenfassen; nach dem Ende gilt der erste gleich, sonst begaenne "Weiter" noch die naechste Folge
           this._seekAcc = this._takeJump() + num(cmd.by, -36000, 36000);
           this._seekTimer = setTimeout(() => this._seekBy(this._takeJump()), 300);
@@ -1995,7 +1996,9 @@ class PlayerController extends EventEmitter {
         break;
       }
       case 'next':
-        // "Abspielen" am Bildschirm "Naechste Folge", der Knopf in der Leiste oder die Taste N
+        // "Abspielen" am Bildschirm "Naechste Folge", der Knopf in der Leiste oder die Taste N. Der Druck gilt der Folge, die dort stand: ein zweiter kommt an,
+        // wenn sie schon laedt, und ueberspraenge sie sonst
+        if (cmd.id !== undefined && cmd.id !== c?.next?.Id) break;
         if (this._countdown) this.skip.countdownFinished();
         this._playNext();
         break;

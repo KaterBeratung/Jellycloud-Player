@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,20 +50,31 @@ class UpNextViewTest {
     @Test @Config(sdk = [34], qualifiers = "de-rDE-w800dp-h360dp-land-xhdpi")
     fun aufgehaltenBleibtAllesAnSeinemPlatz() {
         val view = page(1f, inCredits = false)
-        fun places() = visibleTexts(view).associate { it.text.toString() to Rect(0, 0, it.width, it.height).also { box -> view.offsetDescendantRectToMyCoords(it, box) } }
+        fun places() = visibleTexts(view).associate { it.text.toString() to box(view, it) }
         view.play.setProgress { 0.4f }
-        save(view, "countdown")
+        assertTrue("Abspielen fuellt sich von links", filled(view, save(view, "countdown")))
         val before = places()
         view.play.setProgress(null)
         view.setWhen(null)
         arrange(view)
-        save(view, "aufgehalten")
+        assertFalse("die Fuellung ist weg", filled(view, save(view, "aufgehalten")))
         assertEquals(before - "Startet in 10 s", places())
+    }
+
+    /** Lage auf der Seite; getDrawingRect rechnet mit, dass eine einzeilige, mittige Beschriftung ihren Inhalt verschiebt. */
+    private fun box(view: UpNextView, child: View) = Rect().also { child.getDrawingRect(it); view.offsetDescendantRectToMyCoords(child, it) }
+
+    /** Bei 40 %: "Abspielen" ist links dunkler als rechts, auf derselben Hoehe (der Grund des Knopfs aendert sich nur von oben nach unten). */
+    private fun filled(view: UpNextView, picture: Bitmap): Boolean {
+        val button = box(view, view.play)
+        fun at(part: Float) = picture.getPixel(button.left + (button.width() * part).toInt(), button.bottom - button.height() / 8)
+        return at(0.3f) != at(0.7f)
     }
 
     private fun page(fontScale: Float, inCredits: Boolean): UpNextView {
         RuntimeEnvironment.setFontScale(fontScale)
         val view = UpNextView(RuntimeEnvironment.getApplication())
+        view.layoutDirection = View.LAYOUT_DIRECTION_LTR // ohne Fenster steht die Leserichtung sonst nicht fest, und das Symbol in "Abspielen" fehlt
         val texts = PlayerTexts.of("de")
         view.fill(JSONObject().put("label", "S2 · E5").put("title", title).put("overview", overview), Color.WHITE, texts, inCredits, "")
         view.setWhen(texts.upnextIn(10))
@@ -100,11 +112,12 @@ class UpNextViewTest {
     private fun visibleTexts(group: ViewGroup): List<TextView> = (0 until group.childCount).map(group::getChildAt).filter { it.visibility == View.VISIBLE }
         .flatMap { if (it is ViewGroup) visibleTexts(it) else listOfNotNull(it as? TextView) }
 
-    private fun save(view: ViewGroup, image: String) {
+    private fun save(view: ViewGroup, image: String): Bitmap {
         visibleTexts(view).forEach(TextView::onPreDraw) // rueckt eine einzeilige Beschriftung in die Mitte ihres Knopfs, im Fenster vor jedem Bild
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         val file = File("build/outputs/roborazzi/naechste-folge-$image.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
     }
 }

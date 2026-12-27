@@ -105,6 +105,7 @@ final class CountdownButton extends AppCompatTextView {
             clip.reset();
             clip.addRoundRect(box, h / 2f, h / 2f, Path.Direction.CW);
             int save = canvas.save();
+            canvas.translate(getScrollX(), getScrollY()); // eine einzeilige, mittige Beschriftung steht weit rechts in ihrer Zeile, onDraw zeichnet um so viel verschoben
             canvas.clipPath(clip);
             canvas.drawRect(0, 0, w * Math.min(1f, p), h, fill);
             canvas.restoreToCount(save);

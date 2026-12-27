@@ -248,3 +248,32 @@ test('Ist der Server bei einem Sprung weg, laedt die Folge am Ziel neu, auch aus
   );
   assert.ok(stops().every(({ id, sec }) => id === first.Id && sec === 1000), JSON.stringify(stops()));
 });
+
+test('"Naechste Folge" gilt der Folge, die dort stand: ein zweiter Druck waehrend des Wechsels ueberspringt keine', async (t) => {
+  const p = await atEnd(t);
+  const next = () => pick(p, { type: 'next', id: second.Id });
+  next();
+  await until(() => p.cur?.item.Id === second.Id && p.cur.next, 'Folge 2 ist geplant und kennt die dritte');
+  next();
+  await starts(p, second);
+  assert.deepEqual(p.loads.map((l) => l.id), [first.Id, second.Id]);
+  pick(p, { type: 'next', id: third.Id });
+  await starts(p, third);
+});
+
+test('Solange die naechste Folge geplant wird, bewegt ein Sprung die alte nicht mehr', async (t) => {
+  const p = await atEnd(t);
+  await hold(p);
+  const jumps = [];
+  for (const name of ['seek', 'seekBy']) {
+    const real = p.mpv[name].bind(p.mpv);
+    p.mpv[name] = (sec) => (jumps.push(sec), real(sec));
+  }
+  await debug('delay?plan=0.6');
+  press(p, false);
+  await until(() => !p.cur, 'sie wird geplant');
+  for (const jump of [{ by: -10 }, { to: 0 }]) seek(p, jump);
+  await starts(p, second);
+  await debug('delay?plan=0');
+  assert.deepEqual([jumps, p.loads.length], [[], 2]);
+});

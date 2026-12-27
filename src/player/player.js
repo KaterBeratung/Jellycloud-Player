@@ -203,7 +203,7 @@ const upKicker = h('div', { class: 'upnext-k' }, tr('next'));
 const upLabel = h('div', { class: 'upnext-label' });
 const upTitle = h('h2', { class: 'upnext-title' });
 const upText = h('p', { class: 'upnext-text' });
-const upPlay = h('button', { class: 'upnext-play counting', type: 'button', onclick: () => send({ type: 'next' }) }, cdFill(), icon('play', 18), h('span', null, tr('upnextPlay')));
+const upPlay = h('button', { class: 'upnext-play counting', type: 'button', onclick: () => send({ type: 'next', id: S.next?.id }) }, cdFill(), icon('play', 18), h('span', null, tr('upnextPlay')));
 const upHide = h('button', { class: 'upnext-hide', type: 'button', onclick: () => send({ type: 'upnext-cancel' }) }, h('span'));
 const upWhen = h('div', { class: 'upnext-when' });
 const upnext = h(
@@ -255,7 +255,7 @@ function paintSeekButtons() {
     relabel(btn, tr(key).replace('10', String(n)));
   }
 }
-const nextBtn = mkBtn('skip-next', tr('next'), () => send({ type: 'next' }));
+const nextBtn = mkBtn('skip-next', tr('next'), () => send({ type: 'next', id: S.next?.id }));
 nextBtn.hidden = true;
 const volBtn = mkBtn('volume', tr('mute'), () => setMute(!S.mute));
 const volInput = h('input', { type: 'range', min: 0, max: 130, step: 1, value: 100, 'aria-label': tr('volume'), oninput: () => setVolume(+volInput.value) });
@@ -1273,7 +1273,7 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'n':
     case 'N':
-      if (S.next) send({ type: 'next' });
+      if (S.next) send({ type: 'next', id: S.next.id });
       break;
     case 'e':
     case 'E':
