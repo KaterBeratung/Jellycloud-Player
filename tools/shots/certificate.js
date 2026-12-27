@@ -1,9 +1,11 @@
 // Server mit selbst erstelltem Zertifikat (seit 1.2.127), mit dem Mock-Server hinter https:
 //  - die Anmeldung nennt den Grund und bietet "Trotzdem verbinden" an; ein Klick erlaubt solche Zertifikate und meldet an (Bilder laden ebenso)
 //  - angenommen wird nur, was die App selbst anfragt; der Schalter in den Einstellungen wirkt in beide Richtungen sofort
+//  - leitet der Server auf http um, geht dorthin nichts, weder Kennwort noch Token (seit 1.2.132)
 //  - Seerr verbinden: derselbe Weg, das Passwort bleibt stehen (es ging nicht hinaus)
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/certificate.js
 const path = require('node:path');
+const http = require('node:http');
 const https = require('node:https');
 const { session } = require('electron');
 const { server } = require('../mock-server');
@@ -28,9 +30,11 @@ module.exports = async (ctx) => {
       const seen = [];
       const s = https.createServer(selfSigned(), (req, res) => {
         seen.push(req.url);
-        server.emit('request', req, res);
+        if (!made.open || /System\/Info\/Public/.test(req.url)) return server.emit('request', req, res);
+        res.writeHead(307, { location: made.open + req.url }).end();
       });
-      s.listen(0, '127.0.0.1', () => r({ url: `https://127.0.0.1:${s.address().port}`, port: s.address().port, seen, close: () => s.close() }));
+      const made = { seen, open: null, close: () => s.close() }; // open: dorthin leitet er alles ausser der Adresspruefung um
+      s.listen(0, '127.0.0.1', () => r(Object.assign(made, { url: `https://127.0.0.1:${s.address().port}`, port: s.address().port })));
     });
   const jellyfin = await secure();
   const seerr = await secure();
@@ -77,6 +81,26 @@ module.exports = async (ctx) => {
   await ctx.run(`window.jc.setSettings({ player: { allowSelfSigned: true } })`);
   const onNow = await works();
   check('Schalter aus: der Server ist gleich nicht mehr erreichbar; an: gleich wieder', offNow === 'OFFLINE' && onNow === 'ja', `aus: ${offNow}, an: ${onNow}`);
+
+  // ---------- Leitet der Server auf http um, geht dorthin nichts ----------
+  const leaked = [];
+  const open = http.createServer((req, res) => {
+    leaked.push(`${req.method} ${req.url}${req.headers.authorization ? ' mit Token' : ''}`);
+    server.emit('request', req, res);
+  });
+  await new Promise((r) => open.listen(0, '127.0.0.1', r));
+  jellyfin.open = `http://127.0.0.1:${open.address().port}`;
+  const asked = jellyfin.seen.length;
+  const signedIn = signIns();
+  const answers = [
+    await works(),
+    await ctx.run(`window.jc.login({ url: ${JSON.stringify(jellyfin.url)}, username: 'demo', password: 'demo' }).then(() => 'ja', (e) => e.message)`),
+    await ctx.run(`new Promise((r) => { const i = new Image(); i.onload = () => r('ja'); i.onerror = () => r('kein Bild'); i.src = document.querySelector('.home .thumb img').src.replace(/quality=[0-9]+/, 'quality=41'); })`)
+  ];
+  check('Umleitung auf http: Abfrage, Anmeldung und Bild scheitern, am Ziel kommt nichts an', !answers.includes('ja') && signIns() > signedIn && jellyfin.seen.length >= asked + 3 && leaked.length === 0, `${answers.join(' | ')}; am Ziel: ${leaked.slice(0, 3).join(', ') || 'nichts'}`);
+  jellyfin.open = null;
+  open.close();
+  check('Danach antwortet der Server wieder', (await works()) === 'ja');
 
   // ---------- Seerr (Jellyfin hier ohne https, damit nur Seerr am Zertifikat scheitert) ----------
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

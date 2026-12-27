@@ -31,6 +31,19 @@ async function netFetch(url, init, network = session.defaultSession) {
   }
 }
 
+/**
+ * Keine Anfrage der App folgt einer Umleitung von https auf http: Chromium schickte das Token im Kopf mit, bei 307 und 308 auch das Kennwort der Anmeldung
+ * (gemessen mit Electron 45). Ohne Location ist die Antwort keine Umleitung mehr, und wer gefragt hat, bekommt sie selbst (3xx). Von http aus bleibt alles, wie
+ * es ist.
+ */
+function staysSecure(network) {
+  network.webRequest.onHeadersReceived({ urls: ['https://*/*'] }, ({ url, statusCode, responseHeaders }, cb) => {
+    if (statusCode < 300 || statusCode >= 400) return cb({});
+    const weakens = ([name, [to]]) => name.toLowerCase() === 'location' && URL.canParse(to, url) && new URL(to, url).protocol !== 'https:';
+    cb({ responseHeaders: Object.fromEntries(Object.entries(responseHeaders ?? {}).filter((h) => !weakens(h))) });
+  });
+}
+
 const hostOf = (url) => new URL(url).hostname.replace(/^\[|\]$/g, '');
 /** Ein Zertifikat und seine Aussteller bis zur Wurzel (PEM). */
 const chainOf = (c) => (c ? [c.data, ...chainOf(c.issuerCert)] : []);
@@ -55,11 +68,13 @@ function createServerFetch(allowSelfSigned) {
       if (!trusting) {
         trusting = session.fromPartition('own-certificates'); // nur im Arbeitsspeicher
         trusting.setCertificateVerifyProc((req, cb) => cb(asked.has(req.hostname) ? 0 : -3));
+        staysSecure(trusting);
       }
       return netFetch(url, init, trusting);
     }
     if (!noting) {
       noting = true;
+      staysSecure(session.defaultSession);
       session.defaultSession.setCertificateVerifyProc((req, cb) => {
         if (asked.has(req.hostname) && req.verificationResult === 'net::OK') chains.set(req.hostname, chainOf(req.validatedCertificate));
         cb(-3); // es bleibt beim Urteil von Chromium

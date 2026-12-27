@@ -381,6 +381,27 @@ class JellyfinClientTest {
         }
     }
 
+    /** Was Kennwort, Token oder die Sitzung von Seerr traegt, folgt keiner Umleitung, auch nicht von https auf http: am Ziel kommt nichts an. */
+    @Test fun angemeldetesFolgtKeinerUmleitung() = runBlocking {
+        MockWebServer().use { target ->
+            target.start()
+            web.start()
+            val base = web.url("/").toString().trimEnd('/')
+            val jellyfin = JellyfinClient(base, token = "geheim", userId = "u", deviceId = "d")
+            val asks: List<suspend () -> Any?> = listOf(
+                { jellyfin.authenticateByName("demo", "kennwort") }, { jellyfin.getViews() },
+                { SeerrClient.loginWithJellyfin(base, "demo", "kennwort") }, { SeerrClient(base, "sitzung").me() },
+            )
+            for (code in listOf(301, 302, 303, 307, 308)) for ((i, ask) in asks.withIndex()) {
+                web.enqueue(MockResponse().setResponseCode(code).addHeader("Location", target.url("/x")))
+                val status = when (val e = runCatching { ask() }.exceptionOrNull()) { is JellyfinError -> e.status; is SeerrError -> e.status; else -> e }
+                assertEquals("Anfrage $i", code, status)
+            }
+            assertEquals(asks.size * 5, web.requestCount)
+            assertEquals(0, target.requestCount)
+        }
+    }
+
     @Test fun kopfNurAscii() {
         assertEquals("Pixel ?'x'", JellyfinClient.asciiOnly("Pixel é\"x\""))
         assertEquals(null, JellyfinClient("http://a.test", token = "t", deviceId = "d").authorization("http://b.test/Items/1/Images/Primary"))
