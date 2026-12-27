@@ -268,8 +268,6 @@ fun HomePage() {
             lastRows[0] = rows
         }
     }
-    // Steht "Läuft auf …" ueber der Reiterleiste, endet die letzte Reihe darueber
-    val capsuleSpace = standingCapsuleSpace()
     // Laden, Fehler und leere Seite stehen unter der Kopfzeile; die Reihen laufen unter ihr durch
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
     Box(Modifier.fillMaxSize()) {
@@ -303,10 +301,7 @@ fun HomePage() {
                             itemsIndexed(store.rows, key = { _, r -> r.id }) { index, row ->
                                 HomeRowView(row, Modifier.appearRise(index.coerceAtMost(3), stepMs = 60, enabled = rowsGate.open), cardsRise = rowsGate.open)
                             }
-                            item("footer") {
-                                BottomBarSpace()
-                                Spacer(Modifier.height(capsuleSpace))
-                            }
+                            item("footer") { BottomBarSpace() }
                         }
                     }
                 }
@@ -339,7 +334,7 @@ fun HomePage() {
                 }
             },
             // Er endet ueber der Reiterleiste bzw. ueber der Kapsel zum Fortsetzen; was nicht hineinpasst, rollt
-            hintBottom = LocalChromeInsets.current.bottom + 8.dp + capsuleSpace,
+            hintBottom = LocalChromeInsets.current.bottom + 8.dp + standingCapsuleSpace(),
         )
     }
 }

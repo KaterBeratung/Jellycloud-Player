@@ -90,6 +90,10 @@ fun useTestAccounts(dir: File) {
     AppModel.legacySource = { null }
     // Keine Suche nach Updates im Netz (UpdateTest gibt einen eigenen Server)
     AppModel.updateApi = null
+    // Kein Google Cast, also auch keine Suche im Netz (CastTest gibt ein nachgebautes Geraet)
+    AppModel.castHere = { false }
+    AppModel.castDevices = { null }
+    dev.jellycloud.player.app.CastHub.cardWanted.value = false
     // Die Fabrik der Modelle behaelt im Testprozess die `Application` des ersten Tests: nach einem Test am Fernseher hielte sich das Modell auch auf dem
     // Handy fuer einen (kein Hinweis auf die benutzte Adresse) und umgekehrt
     ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)

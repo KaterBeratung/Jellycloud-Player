@@ -29,6 +29,8 @@ final class GlassMenu extends FrameLayout {
         final String[] details;
         final int checked;
         final IntConsumer onPick;
+        /** Zeile unter der Ueberschrift, die sich nicht waehlen laesst; null: keine. */
+        String note;
 
         Section(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
             this.title = title;
@@ -44,6 +46,7 @@ final class GlassMenu extends FrameLayout {
     private final LinearLayout list;
     private boolean closing;
     private Runnable onClosed;
+    private Section[] shown;
     /** Was vor dem Oeffnen den Fokus hatte (bekommt ihn beim Schliessen zurueck). */
     private View returnFocus;
 
@@ -89,6 +92,7 @@ final class GlassMenu extends FrameLayout {
      */
     void show(ViewGroup parent, Section[] sections, int accent, int top, int end, int maxHeight, Runnable closed) {
         onClosed = closed;
+        shown = sections;
         list.removeAllViews();
         // Wohin Fokus und Blick beim Oeffnen gehen: der gewaehlte Eintrag des ersten Abschnitts, ohne einen sein erster
         View first = null;
@@ -96,13 +100,9 @@ final class GlassMenu extends FrameLayout {
         for (int s = 0; s < sections.length; s++) {
             final Section section = sections[s];
             list.addView(header(section.title, s > 0));
+            if (section.note != null) list.addView(note(section.note));
             for (int i = 0; i < section.labels.length; i++) {
-                final int which = i;
-                View row = option(section.labels[i], section.details == null ? null : section.details[i], i == section.checked, accent, v -> {
-                    if (closing) return;
-                    dismiss();
-                    section.onPick.accept(which);
-                });
+                View row = option(s, i, accent);
                 list.addView(row);
                 if (s == 0 && i == 0) first = row;
                 if (s == 0 && i == section.checked) chosen = row;
@@ -139,6 +139,37 @@ final class GlassMenu extends FrameLayout {
         card.animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
         // Der gewaehlte Eintrag ist zu sehen, auch in einer langen Liste
         if (seen != null) scroll.post(() -> scroll.scrollTo(0, Math.max(0, seen.getTop() - dp(48))));
+    }
+
+    /**
+     * Der eine Abschnitt der offenen Karte hat sich geaendert (Geraete kommen dazu): Zeilen, die gleich bleiben, bleiben dieselben Ansichten, unter dem
+     * Finger springt nichts.
+     */
+    void update(Section section, int accent) {
+        if (!isOpen()) return;
+        boolean noted = shown[0].note != null;
+        shown = new Section[] { section };
+        if (noted) list.removeViewAt(1);
+        if (section.note != null) list.addView(note(section.note), 1);
+        int first = section.note != null ? 2 : 1;
+        for (int i = 0; i < section.labels.length; i++) {
+            View row = option(0, i, accent);
+            View old = list.getChildAt(first + i);
+            if (old != null && row.getTag().equals(old.getTag())) continue;
+            if (old != null) list.removeViewAt(first + i);
+            list.addView(row, first + i);
+        }
+        while (list.getChildCount() > first + section.labels.length) list.removeViewAt(list.getChildCount() - 1);
+    }
+
+    private TextView note(String text) {
+        TextView n = new TextView(getContext());
+        n.setText(text);
+        n.setTextColor(0xC7FFFFFF);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        n.setPadding(dp(14), dp(4), dp(14), dp(10));
+        n.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        return n;
     }
 
     /** Ueberschrift eines Abschnitts; ab dem zweiten mit etwas Luft zum Abschnitt davor. */
@@ -205,15 +236,26 @@ final class GlassMenu extends FrameLayout {
         return closing || super.dispatchTouchEvent(ev); // beim Ausblenden schluckt sie alles, ohne zu reagieren
     }
 
-    private View option(String label, String detail, boolean selected, int accent, View.OnClickListener onClick) {
+    private View option(int s, int which, int accent) {
+        Section section = shown[s];
+        String label = section.labels[which];
+        String detail = section.details == null ? null : section.details[which];
+        boolean selected = which == section.checked;
         LinearLayout row = new LinearLayout(getContext());
+        row.setTag(label + "\n" + detail + "\n" + selected);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(dp(48));
-        row.setPadding(dp(10), dp(8), dp(14), dp(8));
+        // Unter einem Hinweis steht nichts zur Wahl ("Erneut suchen"): kein Ring, buendig mit ihm
+        boolean plain = section.note != null;
+        row.setPadding(dp(plain ? 14 : 10), dp(8), dp(14), dp(8));
         row.setClickable(true);
         row.setFocusable(true);
-        row.setOnClickListener(onClick);
+        row.setOnClickListener(v -> {
+            if (closing) return;
+            dismiss();
+            shown[s].onPick.accept(which);
+        });
         GradientDrawable mask = new GradientDrawable();
         mask.setCornerRadius(20 * d);
         mask.setColor(Color.WHITE);
@@ -238,7 +280,7 @@ final class GlassMenu extends FrameLayout {
         ck.setPadding(dp(3), dp(3), dp(3), dp(3));
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(dp(22), dp(22));
         cl.rightMargin = dp(12);
-        row.addView(ck, cl);
+        if (!plain) row.addView(ck, cl);
 
         LinearLayout tx = new LinearLayout(getContext());
         tx.setOrientation(LinearLayout.VERTICAL);

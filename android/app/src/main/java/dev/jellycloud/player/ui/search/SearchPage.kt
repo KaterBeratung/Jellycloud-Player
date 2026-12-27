@@ -72,6 +72,7 @@ import dev.jellycloud.player.design.fadesUnderHeader
 import dev.jellycloud.player.design.gridRise
 import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.ui.detail.WithItemActions
+import dev.jellycloud.player.ui.cast.CastButton
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.OnReselect
@@ -282,7 +283,7 @@ fun SearchPage() {
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
                 .semantics { heading(); contentDescription = searchTitle }
                 .padding(start = layout.pad, end = layout.pad - 4.dp, top = 6.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(layout.headerGap),
         ) {
             SearchField(
                 store.text, { store.text = it }, stringResource(R.string.search_hint),
@@ -294,6 +295,7 @@ fun SearchPage() {
                 // Fernseher: nur die Tastatur geht zu, der Fokus bleibt im Feld (ohne ihn begaenne der naechste Druck oben in der Leiste)
                 keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); if (!layout.isTV) focusManager.clearFocus() }),
             )
+            CastButton()
             ProfileButton()
         }
         val insets = LocalChromeInsets.current

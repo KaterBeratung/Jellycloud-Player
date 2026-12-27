@@ -129,6 +129,53 @@
     <string name="nothing_playing">Gerade läuft nichts.</string>
     <string name="control_failed">Steuerung nicht möglich</string>
 
+    <!-- ui/cast: Uebertragen auf ein Geraet mit Google Cast. Nicht "cast_…": so heissen Texte der Google-Bibliothek, ihre deutschen gaelten dann statt dieser -->
+    <string name="casting_symbol">Auf ein Gerät übertragen</string>
+    <string name="casting_symbol_connecting">Verbindung mit %1$s wird aufgebaut</string>
+    <string name="casting_symbol_connected">Überträgt auf %1$s</string>
+    <string name="casting_to">Übertragen auf</string>
+    <string name="casting_searching">Geräte werden gesucht …</string>
+    <string name="casting_none">Kein Gerät gefunden</string>
+    <string name="casting_none_phone">Schalte den Fernseher ein und prüfe, ob er im selben Netzwerk ist wie dieses Handy.</string>
+    <string name="casting_none_tablet">Schalte den Fernseher ein und prüfe, ob er im selben Netzwerk ist wie dieses Tablet.</string>
+    <string name="casting_no_network">Dieses Gerät ist mit keinem Netzwerk verbunden.</string>
+    <string name="casting_search_again">Erneut suchen</string>
+    <string name="casting_this_phone">Dieses Handy</string>
+    <string name="casting_this_tablet">Dieses Tablet</string>
+    <string name="casting_connecting">Verbindung mit %1$s …</string>
+    <string name="casting_loading">Wird auf %1$s geladen …</string>
+    <string name="casting_ready">Bereit. Wähle einen Film oder eine Folge.</string>
+    <string name="casting_stop">Übertragung beenden</string>
+    <string name="casting_disconnect">Trennen</string>
+    <string name="casting_volume">Lautstärke</string>
+    <string name="casting_mute">Stummschalten</string>
+    <string name="casting_unmute">Ton einschalten</string>
+    <string name="casting_volume_fixed">Lautstärke mit der Fernbedienung regeln</string>
+    <string name="casting_reconnecting">Keine Verbindung zu %1$s. Neuer Versuch …</string>
+    <string name="casting_timeline">Zeitleiste</string>
+    <string name="casting_back">%1$d Sekunden zurück</string>
+    <string name="casting_forward">%1$d Sekunden vor</string>
+    <string name="casting_next">Nächste Folge</string>
+    <string name="casting_tracks">Ton &amp; Untertitel</string>
+    <string name="casting_lost">Die Verbindung zu %1$s ist abgebrochen.</string>
+    <string name="casting_taken">Die Übertragung auf %1$s wurde dort beendet.</string>
+    <string name="casting_unreachable">%1$s antwortet nicht.</string>
+    <string name="casting_refused">%1$s hat die Verbindung abgelehnt.</string>
+    <string name="casting_launch_failed">Die Jellyfin-App auf %1$s ließ sich nicht starten.</string>
+    <string name="casting_server_failed">%1$s erreicht deinen Jellyfin-Server nicht.</string>
+    <string name="casting_media_failed">%1$s kann „%2$s“ nicht abspielen.</string>
+    <string name="casting_load_failed">Der Titel ließ sich nicht von deinem Jellyfin-Server laden.</string>
+    <string name="casting_play_here">Hier abspielen</string>
+    <string name="casting_replace_title">Auf %1$s läuft „%2$s“.</string>
+    <string name="casting_replace_text">Stattdessen „%1$s“ abspielen?</string>
+    <string name="casting_replace">Ersetzen</string>
+    <string name="casting_plain_title">Keine sichere Verbindung</string>
+    <string name="casting_plain_text">%1$s erreicht deinen Server nicht über die sichere Verbindung. Im Heimnetz geht es ohne Verschlüsselung; dein Zugang zu Jellyfin geht dann unverschlüsselt durch dieses Netz.</string>
+    <string name="casting_plain">Ohne Verschlüsselung übertragen</string>
+    <string name="casting_intro_title">Auf den Fernseher übertragen</string>
+    <string name="casting_intro_text">Tippe auf dieses Symbol, um Filme und Folgen auf einem Gerät mit Google Cast abzuspielen.</string>
+    <string name="casting_intro_done">Verstanden</string>
+
     <!-- ui/detail/DetailPage.kt -->
     <string name="watched_not_saved">„Gesehen“ wurde nicht gespeichert.</string>
     <string name="go_to_named_show">Zur Serie %1$s</string>
@@ -412,6 +459,8 @@
     <string name="news_remember_filters_text">Auf Wunsch merkt sich die App Filter und Sortierung je Mediathek, auch nach einem Neustart.</string>
     <string name="news_shortcuts_title">Kurzbefehle am App-Symbol</string>
     <string name="news_shortcuts_text">Halte das App-Symbol gedrückt: Weiterschauen, Suche und Anfragen.</string>
+    <string name="news_google_cast_title">Auf den Fernseher übertragen</string>
+    <string name="news_google_cast_text">Tippe oben auf das Cast-Zeichen, um Filme und Folgen auf einem Gerät mit Google Cast abzuspielen und von hier zu steuern.</string>
     <string name="news_opens">Stelle in der App öffnen</string>
     <string name="news_capsule">Neu: %1$s</string>
     <string name="news_capsule_more">Neu: %1$s · +%2$d</string>

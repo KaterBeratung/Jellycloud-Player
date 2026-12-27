@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import android.view.View.MeasureSpec
 import android.widget.FrameLayout
+import dev.jellycloud.player.design.JcIcons
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -29,24 +30,36 @@ class PlayerIconsTest {
         "jc_ic_pause" to "pause", "jc_ic_picture" to "sliders", "jc_ic_play" to "play", "jc_ic_replay" to "restart", "jc_ic_replay_forward" to "refresh",
         "jc_ic_speed" to "speed", "jc_ic_subtitles" to "subtitles", "jc_ic_version" to "layers"
     )
+    /** Das Zeichen von Google Cast steht nicht in Phosphor: dieselben Pfade wie in der App (`CastGlyph`). */
+    private val castOutline = JcIcons.CAST_FRAME + JcIcons.CAST_WAVES.joinToString("")
+    private val cast = mapOf("jc_ic_cast" to castOutline, "jc_ic_cast_on" to castOutline + JcIcons.CAST_FILL)
     private val shortcuts = mapOf("ic_shortcut_requests_glyph" to "tray-fill", "ic_shortcut_resume_glyph" to "play", "ic_shortcut_search_glyph" to "search")
 
     @Test
     fun pfadeWieInPhosphor() {
         val set = JSONObject(File("../../src/renderer/js/phosphor.json").readText())
         val player = File("../player/src/main/res/drawable")
-        assertEquals("jede Datei hat ihr Zeichen", names.keys, player.list()!!.filter { it.startsWith("jc_ic_") }.map { it.removeSuffix(".xml") }.toSet())
+        assertEquals("jede Datei hat ihr Zeichen", names.keys + cast.keys, player.list()!!.filter { it.startsWith("jc_ic_") }.map { it.removeSuffix(".xml") }.toSet())
         for ((file, name) in names) assertEquals(file, set.optString(name), path(File(player, "$file.xml")))
+        for ((file, d) in cast) assertEquals(file, d, path(File(player, "$file.xml")))
+        assertEquals("beim Verbinden dasselbe in Teilen", listOf(JcIcons.CAST_FRAME) + JcIcons.CAST_WAVES, paths(File(player, "jc_cast_connecting.xml")))
         for ((file, name) in shortcuts) assertEquals(file, set.optString(name), path(File("src/main/res/drawable/$file.xml")))
     }
 
     /** Der eine Pfad der Datei; zwei Pfade oder ein Strich waeren ein anderes Zeichen. */
     private fun path(file: File): String {
-        val paths = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getElementsByTagName("path")
-        assertEquals("${file.name}: ein Pfad", 1, paths.length)
-        val attributes = paths.item(0).attributes
-        assertEquals("${file.name}: gefuellt, ohne Strich", null, attributes.getNamedItem("android:strokeColor"))
-        return attributes.getNamedItem("android:pathData").nodeValue
+        val paths = paths(file)
+        assertEquals("${file.name}: ein Pfad", 1, paths.size)
+        return paths[0]
+    }
+
+    private fun paths(file: File): List<String> {
+        val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file).getElementsByTagName("path")
+        return (0 until nodes.length).map {
+            val attributes = nodes.item(it).attributes
+            assertEquals("${file.name}: gefuellt, ohne Strich", null, attributes.getNamedItem("android:strokeColor"))
+            attributes.getNamedItem("android:pathData").nodeValue
+        }
     }
 
     @Test

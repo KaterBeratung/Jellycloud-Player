@@ -708,6 +708,15 @@ object PlaybackPlanner {
     /** Womit `TrackWish` waehlt: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe. */
     fun how(prefs: AppPrefs, lang: String, outputChannels: Int) = TrackWish.How(prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, outputChannels))
 
+    /** Die Fassung, die spielt: die verlangte, sonst die mit dem Namen der vorigen, sonst die erste. */
+    fun version(item: BaseItem, choice: TrackWish.Choice, name: String?): MediaSource? = item.mediaSources.orEmpty().let { all ->
+        all.firstOrNull { it.id == choice.mediaSourceId } ?: name?.let { all.firstOrNull { s -> s.name == it } } ?: all.firstOrNull()
+    }
+
+    /** Die Wahl mit dem, was schon laeuft und weiterlaufen soll. */
+    fun running(choice: TrackWish.Choice, playing: Media.StreamChoice?): TrackWish.Choice =
+        playing?.let { choice.copy(audioIndex = it.audioIndex ?: choice.audioIndex, subtitleIndex = it.subtitleIndex) } ?: choice
+
     data class Plan(
         val item: BaseItem, val resolved: PlaybackRules.Resolved, val outlook: PlaybackRules.Outlook, val audio: MediaStream?, val subtitle: MediaStream?,
         val startMs: Long, val bitrate: Bitrate.Plan, val home: Boolean, val forced: Boolean, val limits: PlaybackRules.Limits?,
@@ -741,12 +750,10 @@ object PlaybackPlanner {
         val net = netTask.await()
         val sources = item.mediaSources.orEmpty()
         if (sources.isEmpty()) throw PlaybackProblem(UiLanguage.text("Für diesen Eintrag gibt es keine Mediendatei.", "There’s no media file for this item."))
-        val chosen = sources.firstOrNull { it.id == request.choice.mediaSourceId }
-            ?: request.versionName?.let { name -> sources.firstOrNull { it.name == name } } ?: sources.first()
-        val runs = request.playing?.let { request.choice.copy(audioIndex = it.audioIndex ?: request.choice.audioIndex, subtitleIndex = it.subtitleIndex) }
+        val chosen = version(item, request.choice, request.versionName) ?: sources.first()
         val how = how(prefs, lang, device.outputChannels)
         var source = chosen
-        var tracks = TrackWish.tracks(source, runs ?: request.choice, how)
+        var tracks = TrackWish.tracks(source, running(request.choice, request.playing), how)
         val wish = maxOf(0, quality ?: prefs.maxBitrateMbps)
         val bitrate = Bitrate.planBitrate(wish.toDouble(), net, chosen.bitrate?.toLong())
         val channels = Bitrate.outputChannelLimit(device.outputChannels)

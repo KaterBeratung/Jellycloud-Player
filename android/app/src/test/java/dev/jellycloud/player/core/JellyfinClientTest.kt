@@ -304,6 +304,49 @@ class JellyfinClientTest {
         }
     }
 
+    // ---------- Uebertragen auf einen Chromecast ----------
+
+    @Test fun wannSichEinGeraetZuletztMeldete() = runBlocking {
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef", deviceId = "d")
+        fun answer(body: String) = web.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+        answer("""[{"LastActivityDate":"2026-12-27T10:00:00Z"},{"LastActivityDate":"2026-12-27T10:00:05Z"},{}]""")
+        assertEquals("2026-12-27T10:00:05Z", c.lastSeen("S3VlY2hl"))
+        assertEquals("S3VlY2hl", web.takeRequest().requestUrl!!.queryParameter("deviceId"))
+        answer("[]")
+        assertNull(c.lastSeen("S3VlY2hl"))
+    }
+
+    /** Das Ende im Namen des Chromecast: der Server kennt die Wiedergabe unter dessen Angaben, das Token ist das eigene. */
+    @Test fun endeImNamenDesChromecast() = runBlocking {
+        repeat(2) { web.enqueue(MockResponse().setResponseCode(204)) }
+        web.start()
+        val c = JellyfinClient(web.url("/").toString(), token = "t", userId = "0123456789abcdef", deviceId = "handy")
+        c.reportStopped("""{"ItemId":"film","PositionTicks":13}""", CastRules.identity("Küche"))
+        val theirs = web.takeRequest()
+        assertEquals("/Sessions/Playing/Stopped", theirs.path)
+        assertEquals("""{"ItemId":"film","PositionTicks":13}""", theirs.body.readUtf8())
+        val who = theirs.getHeader("Authorization")!!
+        for (part in listOf("Client=\"Chromecast\"", "Device=\"Kueche\"", "DeviceId=\"S3VlY2hl\"", "Token=\"t\"")) assertTrue("$part in $who", part in who)
+        c.reportStopped("{}")
+        assertEquals("sonst im eigenen", c.authHeader, web.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test fun welcherServerAntwortet() = runBlocking {
+        web.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"Id":"srv"}"""))
+        web.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://fremd.example/"))
+        web.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html></html>"))
+        web.start()
+        val url = web.url("/jf").toString()
+        assertEquals(CastRules.Found("srv"), JellyfinClient.serverAt(url))
+        val asked = web.takeRequest()
+        assertEquals(listOf("/jf/System/Info/Public", null), listOf(asked.path, asked.getHeader("Authorization")))
+        assertNull("eine Umleitung", JellyfinClient.serverAt(url))
+        assertNull("eine Webseite", JellyfinClient.serverAt(url))
+        assertNull("niemand", JellyfinClient.serverAt("http://127.0.0.1:9"))
+        assertNull("keine Adresse", JellyfinClient.serverAt("unsinn"))
+    }
+
     // ---------- Apple 115.9: Gruende der Adresspruefung, Protokoll ----------
 
     @Test fun gruendeDerAdresspruefung() {

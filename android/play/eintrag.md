@@ -26,6 +26,7 @@ WIEDERGABE
 • Tonspur, Untertitel und Qualität wechselst du im laufenden Film.
 • Intro überspringen, automatisch zur nächsten Folge.
 • Läuft ein Film auf einem anderen Gerät, setzt du ihn hier an derselben Stelle fort.
+• Überträgt vom Handy und Tablet auf Chromecast; die App wird zur Fernbedienung.
 
 BIBLIOTHEK
 • Filme und Serien mit Filter, Sortierung und Suche.
@@ -71,6 +72,7 @@ PLAYBACK
 • Switch audio track, subtitles and quality during playback.
 • Skip intros and continue with the next episode automatically.
 • Something playing on another device? Continue it here at the same spot.
+• Casts from phone and tablet to Chromecast; the app becomes the remote.
 
 LIBRARY
 • Movies and shows with filters, sorting and search.
@@ -109,19 +111,26 @@ Jellycloud needs your own Jellyfin server. The app does not contain or provide a
 | App-Zugriff | „Alle oder einige Funktionen sind eingeschränkt“, mit Prüfzugang (siehe unten) | ohne Server nicht nutzbar |
 | Altersfreigabe | Fragebogen: Kategorie „Alle anderen App-Typen“; die App selbst zeigt keine eigenen Inhalte, keine Interaktion zwischen Nutzern, kein Teilen des Standorts, keine Käufe | spielt nur ab, was auf dem eigenen Server liegt; die Stufe bestimmst du |
 | Zielgruppe | 18 Jahre und älter | kein Angebot für Kinder; vermeidet die Pflichten des Familienprogramms |
-| Datensicherheit | „Keine Daten erhoben“, „Keine Daten geteilt“ (Vorschlag, siehe unten) | wie „Keine Daten erfasst“ bei Apple |
+| Datensicherheit | Daten erhoben: nur App-Aktivitäten durch Googles Cast-Bibliothek; „Keine Daten geteilt“ (Vorschlag, siehe unten) | „Keine Daten erhoben“ stimmt seit dem Übertragen auf Chromecast (1.2.134) nicht mehr |
 | Nachrichten-App, Gesundheit, Finanzen, Behörden, COVID | Nein | trifft nicht zu |
-| Vordergrunddienste, Vollbild-Intents, Standort, Fotos und Videos | nicht verwendet | die Play-Fassung verlangt nur Internet, Netzwerkstatus, Wachhalten (Wiedergabe) und Mitteilungen |
+| Vordergrunddienste, Vollbild-Intents, Standort, Fotos und Videos | nicht verwendet | die Play-Fassung verlangt nur Internet, Netzwerkstatus, Wachhalten (Wiedergabe) und Mitteilungen. `FOREGROUND_SERVICE` bringt Googles Cast-Bibliothek mit, startet aber keinen (kein `startForeground` in 22.3.1, keine `FOREGROUND_SERVICE_*`-Art) |
 
 ### Datensicherheit
 
-Es gibt keinen Server des Entwicklers, keine Analyse, keine Werbung, kein Tracking und keine Bibliothek von Dritten, die Daten sammelt. Die App
+Es gibt keinen Server des Entwicklers, keine Analyse, keine Werbung und kein Tracking. Die App
 spricht nur mit den Servern, die der Nutzer selbst einträgt: dem eigenen Jellyfin-Server (Anmeldung, Listen, Bilder, Wiedergabe, Wiedergabestand)
 und, wenn verbunden, dem eigenen Seerr-Server. Bilder von Seerr-Titeln kommen von image.tmdb.org. Trailer, IMDb- und TMDB-Links öffnen sich im
 Browser oder in der YouTube-App. Die Play-Fassung fragt GitHub nicht nach Updates. Protokolle (Wiedergabe, Verbindung) bleiben auf dem Gerät
 und verlassen es nur, wenn der Nutzer sie selbst teilt.
 
-Deshalb liegt „Keine Daten erhoben“ nahe; so geben es auch andere Jellyfin-Clients an. Google zählt aber jede Übertragung vom Gerät als
+**Ausnahme Google Cast (seit 1.2.134):** Zum Übertragen nutzt die App Googles Cast-Bibliothek, und die schickt selbst Nutzungsdaten an Google: Ereignisse
+der Gerätesuche und der Verbindung, Angaben zum Gerät und zur App, verschlüsselt und laut Google ohne Bezug zur Person; abschalten lässt sich das nicht
+(<https://developers.google.com/cast/docs/android_sender/data_disclosure>). Die App öffnet die Bibliothek erst, wenn jemand die Geräteliste öffnet oder eine
+Übertragung noch läuft: wer nie überträgt, schickt darüber nichts. Vorschlag nach dieser Seite: **App-Aktivitäten: erhoben, nicht geteilt, verschlüsselt
+übertragen, Zweck Analysen, keine Löschung auf Anfrage**; zuständig für die Angaben ist laut Google allein, wer die App einreicht (Stand der Seite: 27.12.2026).
+Das Übertragen selbst gibt dem Fernseher Adresse und Token des eigenen Servers, weil der Nutzer es so will.
+
+Für alles andere liegt „nicht erhoben“ nahe; so geben es auch andere Jellyfin-Clients an. Google zählt aber jede Übertragung vom Gerät als
 „Erhebung“, wenn sie nicht unter eine Ausnahme fällt. **Vor dem Eintragen Googles Erklärung zur Datensicherheit lesen** und dann entscheiden.
 Wenn du dort etwas angibst: „Daten werden bei der Übertragung verschlüsselt“ nur mit Ja beantworten, wenn alle Verbindungen HTTPS sind. Die App
 erlaubt bewusst auch `http://` für Server im Heimnetz.
@@ -153,8 +162,13 @@ musst du sie selbst auf der Webseite; die App ändert dabei nichts.
   sie unter Einstellungen › Info selbst teilst.“
 - **Abschnitt 3, neuer Punkt:** „GitHub (nur bei der Installation von GitHub, nicht bei Google Play): Die App fragt höchstens zweimal am Tag
   bei GitHub nach einer neuen Version (abschaltbar unter Einstellungen › Info). Dabei sieht GitHub deine IP-Adresse.“
+- **Abschnitt 3, neuer Punkt (auch für Windows):** „Google Cast: Wenn du auf einen Fernseher überträgst, lädt das Gerät den Empfänger des Jellyfin-Projekts und
+  spielt den Titel direkt von deinem Server. Dafür bekommt es die Adresse deines Servers und dein Zugangs-Token. Unter Android läuft die
+  Übertragung über die Cast-Bibliothek von Google; sie übermittelt Google Nutzungsdaten zur Gerätesuche und Verbindung. Es gilt die
+  Datenschutzerklärung von Google. Öffnest du die Geräteliste nie, geschieht nichts davon.“
 - **Abschnitt 4, neuer Absatz „Google“:** „Wenn du die App über Google Play nutzt, kann Google nach deinen Einstellungen Absturz- und
   Nutzungsberichte erfassen. Das ist eine Funktion von Google; der Entwickler erhält davon nur, was Google in der Play Console bereitstellt.
   Es gilt die Datenschutzerklärung von Google.“
 - **Englische Zusammenfassung:** „… on iPhone, iPad, Apple TV, Mac and Android … stored in the device's Keychain (on Android: encrypted with
-  a key in the Android Keystore) … If you use Google Play, Google may collect crash and usage reports according to your settings.“
+  a key in the Android Keystore) … If you use Google Play, Google may collect crash and usage reports according to your settings. If you cast to
+  a TV, the device receives your server address and access token; on Android this uses Google's Cast library, which sends usage data to Google.“

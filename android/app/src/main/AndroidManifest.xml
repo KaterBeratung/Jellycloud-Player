@@ -45,6 +45,19 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- Google Cast (app/GoogleCast.kt): Empfaenger und Mitteilung liest die Bibliothek beim Start von hier; ein Tipp auf die Mitteilung geht ueber
+             dieselbe Art Zwischenstation wie ein Kurzbefehl -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="dev.jellycloud.player.app.CastOptionsProvider" />
+        <activity
+            android:name=".app.CastNotificationActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Ein langes Protokoll teilen: nur die Dateien im Ordner "share" des Zwischenspeichers, nur an die gewaehlte App und nur zum Lesen -->
         <provider
             android:name="androidx.core.content.FileProvider"

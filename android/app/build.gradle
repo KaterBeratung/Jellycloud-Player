@@ -132,6 +132,9 @@ dependencies {
     implementation libs.okhttp
     implementation libs.coil.compose
     implementation libs.coil.network.okhttp
+    // Google Cast, nur in app/GoogleCast.kt. MediaRouter eigens genannt: die Cast-Bibliothek zoege sonst 1.8.0-beta01 herein
+    implementation libs.play.services.cast.framework
+    implementation libs.androidx.mediarouter
 
     testImplementation libs.junit
     testImplementation libs.kotlinx.coroutines.test

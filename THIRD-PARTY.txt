@@ -2,7 +2,7 @@ Jellycloud Player - Hinweise zu mitgelieferter Software / Third-party notices
 ==============================================================================
 
 Jellycloud Player selbst steht unter der MIT-Lizenz (siehe "license" in package.json).
-Der Installer enthaelt ausserdem freie Software anderer Autoren. Ihre Lizenzen gelten fuer diese Teile.
+Installer und Android-App enthalten ausserdem Software anderer Autoren. Ihre Lizenzen gelten fuer diese Teile.
 
 mpv (Videoplayer, wird als eigener Prozess gestartet und per Fenster eingebettet)
   Version:   0.41.0-1374-g48fca90e8 (Windows x86_64), Build vom 2026-11-01
@@ -21,6 +21,12 @@ Electron und Chromium (Laufzeit der Oberflaeche)
              der App: LICENSE und LICENSES.chromium.html.
   Quelle:    https://www.electronjs.org/  https://www.chromium.org/
 
+Nur in der Android-App: Google Cast SDK (Uebertragen auf Chromecast)
+  Version:   play-services-cast-framework 22.3.1, androidx.mediarouter 1.8.1
+  Lizenz:    Android Software Development Kit License (play-services), Apache License 2.0 (mediarouter). Fuer die Nutzung gelten Googles
+             Bedingungen: https://developers.google.com/cast/docs/terms
+  Quelle:    https://developers.google.com/cast/docs/android_sender
+
 -------------------------------------------------------------------------------
 English summary
 
@@ -30,6 +36,8 @@ https://github.com/mpv-player/mpv (commit 48fca90e8), build recipe and sources o
 https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261101. Electron 45.2.1 (MIT) with Chromium (BSD-style and other
 licenses); the license texts are in the installation folder (LICENSE, LICENSES.chromium.html).
 The corresponding source of the bundled mpv build is available on request from the provider of this installer.
+The Android app also contains the Google Cast SDK (play-services-cast-framework 22.3.1, Android SDK License) and androidx.mediarouter 1.8.1
+(Apache License 2.0); Google's terms apply: https://developers.google.com/cast/docs/terms
 
 Phosphor Icons 2.1.1 (SVG) — https://github.com/phosphor-icons/core
 MIT License

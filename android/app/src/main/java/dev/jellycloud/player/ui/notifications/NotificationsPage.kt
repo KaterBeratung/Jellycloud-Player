@@ -115,6 +115,7 @@ private class Opened { var done = false }
 internal class NewsLook(@StringRes val title: Int, @StringRes val text: Int, val icon: ImageVector)
 
 internal fun newsLook(id: String): NewsLook? = when (id) {
+    AppNews.GOOGLE_CAST -> NewsLook(R.string.news_google_cast_title, R.string.news_google_cast_text, JcIcons.Cast)
     "news-115-zwei-adressen" -> NewsLook(R.string.news_two_addresses_title, R.string.news_two_addresses_text, JcIcons.Globe)
     "news-115-buchstaben" -> NewsLook(R.string.news_letters_title, R.string.news_letters_text, JcIcons.TextFormat)
     "news-115-filter-merken" -> NewsLook(R.string.news_remember_filters_title, R.string.news_remember_filters_text, JcIcons.Filter)

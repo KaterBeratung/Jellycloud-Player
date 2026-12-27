@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.type
 import dev.jellycloud.player.design.LocalLayout
 import dev.jellycloud.player.design.backdropSource
 import dev.jellycloud.player.design.rememberBackdrop
+import dev.jellycloud.player.ui.cast.CastVolumeKeys
 import dev.jellycloud.player.ui.home.HandoffPolling
 import dev.jellycloud.player.ui.home.TvHandoffOffer
 import dev.jellycloud.player.ui.home.rememberHandoffOffers
@@ -167,6 +168,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
                 // Ein Tipp neben die offene Steuerkarte klappt sie zu, statt die Seite zu treffen; die Reiterleiste liegt darueber und bleibt bedienbar
                 if (bottom.cardOpen) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { bottom.cardOpen = false })
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter))
+                CastVolumeKeys()
                 // Handy und Tablet; der Fernseher hat "Hier fortsetzen" in der Leiste, "Filter zurücksetzen" im Menue und keine Hinweise
                 CompositionLocalProvider(LocalEntry provides home) { BottomCapsules(bottom, offers) }
             }

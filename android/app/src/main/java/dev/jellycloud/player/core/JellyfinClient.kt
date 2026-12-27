@@ -36,6 +36,7 @@ import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resumeWithException
 
 // Der Jellyfin-Client der App. Kotlin-Fassung von src/shared/jellyfin.js (Windows) und JellyfinClient.swift (Apple): gleiche Endpunkte, gleiche
@@ -86,16 +87,16 @@ fun Response.hops(): List<String> = generateSequence(this) { it.priorResponse }.
 
 class JellyfinClient(
     baseUrl: String,
-    val token: String? = null,
-    val userId: String? = null,
-    val deviceId: String,
+    override val token: String? = null,
+    override val userId: String? = null,
+    override val deviceId: String,
     val clientVersion: String = "0.1.0",
     deviceName: String = "Android",
     val clientName: String = "Jellycloud",
     private val http: OkHttpClient = Http.shared,
     origin: String? = null,
-) {
-    val baseUrl: String = baseUrl.trimEnd('/')
+) : CastServer {
+    override val baseUrl: String = baseUrl.trimEnd('/')
     /**
      * Die Adresse, unter der der Server gefuehrt wird (seine erste, `StoredAccount.url`); `baseUrl` ist die, ueber die gerade gesprochen wird (mit
      * zweiter Adresse auch die andere). Was dem Server gilt und einen Adresswechsel ueberdauern soll, haengt an ihr (`Rankings.keyFor`).
@@ -107,11 +108,13 @@ class JellyfinClient(
 
     val artwork: Artwork by lazy { Artwork(this.baseUrl) }
 
-    val authHeader: String
-        get() = buildString {
-            append("MediaBrowser Client=\"$clientName\", Device=\"$deviceName\", DeviceId=\"$deviceId\", Version=\"$clientVersion\"")
-            if (!token.isNullOrEmpty()) append(", Token=\"$token\"")
-        }
+    val authHeader: String get() = authHeader(CastRules.Identity(clientName, deviceName, deviceId))
+
+    /** Im Namen dieser App oder eines anderen Geraets (`reportStopped`), immer mit dem eigenen Token. */
+    private fun authHeader(who: CastRules.Identity): String = buildString {
+        append("MediaBrowser Client=\"${who.client}\", Device=\"${who.device}\", DeviceId=\"${who.deviceId}\", Version=\"$clientVersion\"")
+        if (!token.isNullOrEmpty()) append(", Token=\"$token\"")
+    }
 
     /** Der Anmelde-Kopf fuer eine Adresse: nur fuer diesen Server. */
     fun authorization(url: String): String? {
@@ -156,14 +159,14 @@ class JellyfinClient(
     }
 
     /** Sendet und liest. Reisst die Verbindung mitten in der Antwort ab, ist das derselbe Fehler wie eine, die nie zustande kam. */
-    private suspend fun <T> send(method: String, url: String, body: JsonElement?, timeoutMs: Long, read: (Response) -> T): T {
+    private suspend fun <T> send(method: String, url: String, body: JsonElement?, timeoutMs: Long, authorization: String = authHeader, read: (Response) -> T): T {
         val requestBody: RequestBody? = when {
             body != null -> body.toString().toRequestBody(JSON_TYPE)
             method == "POST" || method == "PUT" -> ByteArray(0).toRequestBody(null)
             else -> null
         }
         val req = Request.Builder().url(url).method(method, requestBody)
-            .header("Authorization", authHeader).header("Accept", "application/json").build()
+            .header("Authorization", authorization).header("Accept", "application/json").build()
         val call = http.newCall(req)
         call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
         return try {
@@ -220,8 +223,8 @@ class JellyfinClient(
     /** Kurze Frist: ist der Server nicht erreichbar, haengt das Abmelden nicht (lokal wird ohnehin abgemeldet). */
     suspend fun logout() { runCatching { request("POST", "/Sessions/Logout", timeoutMs = 4_000) } }
 
-    suspend fun getMe(): UserDto = get("/Users/Me", UserDto.serializer())
-    suspend fun getPublicInfo(): PublicInfo = get(INFO_PATH, PublicInfo.serializer(), timeoutMs = 6_000)
+    override suspend fun getMe(): UserDto = get("/Users/Me", UserDto.serializer())
+    override suspend fun getPublicInfo(): PublicInfo = get(INFO_PATH, PublicInfo.serializer(), timeoutMs = 6_000)
 
     suspend fun postCapabilities(mediaControl: Boolean = false) {
         runCatching {
@@ -250,7 +253,7 @@ class JellyfinClient(
     suspend fun getSortNames(query: Map<String, String?>): List<SortNameItem> =
         get("/Items", SortNamePage.serializer(), mapOf("userId" to userId) + query, timeoutMs = 60_000).items
 
-    suspend fun getItem(id: String): BaseItem = itemAsItRan(id, mapOf("fields" to DETAIL_FIELDS, "imageTypeLimit" to "3"))
+    override suspend fun getItem(id: String): BaseItem = itemAsItRan(id, mapOf("fields" to DETAIL_FIELDS, "imageTypeLimit" to "3"))
 
     /**
      * Ein Eintrag mit dem Stand der Fassung, die zuletzt lief. Ab Jellyfin 12 ist jede Fassung ein eigener Eintrag mit eigener Stelle und eigenen Spuren: er
@@ -313,7 +316,7 @@ class JellyfinClient(
         )).items
 
     /** `from`: ab dieser Folge; `limit`: nur so viele; `full`: mit Mediendateien und Spuren wie `getItem` (Start der ersten Folge ohne zweite Anfrage). */
-    suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int? = null, full: Boolean = false, from: String? = null): List<BaseItem> =
+    override suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int?, full: Boolean, from: String?): List<BaseItem> =
         get("/Shows/${checkId(seriesId)}/Episodes", ItemsResponse.serializer(), mapOf(
             "userId" to userId, "seasonId" to seasonId, "fields" to if (full) DETAIL_FIELDS else LIST_FIELDS, "enableUserData" to "true",
             "startItemId" to from, "limit" to limit?.toString(), "isMissing" to "false",
@@ -327,7 +330,7 @@ class JellyfinClient(
      * Die weiteren Teile eines Films aus mehreren Dateien (nur der erste Teil nennt ihre Zahl, `MovieParts`), mit Laufzeit, Stand und Bildern; leer ohne
      * weitere Teile. Ein Fehler wirft: er hiesse sonst "nur eine Datei", und der Player schloesse nach dem ersten Teil.
      */
-    suspend fun additionalParts(id: String): List<BaseItem> =
+    override suspend fun additionalParts(id: String): List<BaseItem> =
         get("/Videos/${checkId(id)}/AdditionalParts", ItemsResponse.serializer(), mapOf("userId" to userId)).items
 
     suspend fun getSimilar(id: String, limit: Int = 12): List<BaseItem> =
@@ -424,9 +427,12 @@ class JellyfinClient(
         fetchFirst(if (favorite) "POST" else "DELETE", listOf("/UserFavoriteItems/${checkId(id)}", "/Users/$userId/FavoriteItems/$id"), mapOf("userId" to userId)) { }
     }
 
-    /** Das Ende einer Wiedergabe noch einmal, so wie der Player es gemeldet hat (StopReports). */
-    suspend fun reportStopped(report: String) {
-        request("POST", "/Sessions/Playing/Stopped", body = JellyJson.parseToJsonElement(report))
+    /**
+     * Das Ende einer Wiedergabe: noch einmal, so wie der Player es gemeldet hat (StopReports), oder im Namen eines Chromecast, der es selbst nicht konnte
+     * (`identity`).
+     */
+    override suspend fun reportStopped(report: String, identity: CastRules.Identity?) {
+        send("POST", url("/Sessions/Playing/Stopped"), JellyJson.parseToJsonElement(report), 20_000, identity?.let(::authHeader) ?: authHeader) { textOf(it) }
     }
 
     /** Metadaten und Bilder neu holen (nur Administratoren). */
@@ -485,6 +491,11 @@ class JellyfinClient(
         return (json("GET", "/Sessions", mapOf("ActiveWithinSeconds" to "960"), timeoutMs = 8_000) as? JsonArray) ?: JsonArray(emptyList())
     }
 
+    /** Wann sich ein Geraet zuletzt bei diesem Server gemeldet hat, wie er es nennt; null: nie. */
+    override suspend fun lastSeen(deviceId: String): String? =
+        (json("GET", "/Sessions", mapOf("deviceId" to deviceId), timeoutMs = 8_000) as? JsonArray).orEmpty()
+            .mapNotNull { ((it as? JsonObject)?.get("LastActivityDate") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.maxOrNull()
+
     suspend fun sendPlaystate(sessionId: String, command: String) {
         require(command == "Pause" || command == "Unpause") { "Unbekannter Befehl" }
         request("POST", "/Sessions/${encode(sessionId)}/Playing/$command", timeoutMs = 8_000)
@@ -524,12 +535,7 @@ class JellyfinClient(
         val home = raw.toHttpUrlOrNull() ?: return false
         val base = baseUrl.toHttpUrlOrNull() ?: return false
         if (home.host.equals(base.host, ignoreCase = true) && home.port == base.port) return false
-        val req = Request.Builder().url("$raw/System/Info/Public").header("Accept", "application/json").build()
-        val call = http.newCall(req)
-        call.timeout().timeout(3, TimeUnit.SECONDS)
-        return try {
-            call.read { r -> r.isSuccessful && decode(r.body?.string(), PublicInfo.serializer()).id == id }
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+        return serverAt(raw, http)?.id == id
     }
 
     /**
@@ -649,6 +655,24 @@ class JellyfinClient(
         }
 
         data class ProbedServer(val url: String, val name: String, val version: String?, val id: String)
+
+        /**
+         * Welcher Server unter dieser Adresse antwortet, oder dass sein Zertifikat nicht gilt; sonst null. Ohne Token (die Frage braucht keins), ohne
+         * Umleitung und mit kurzer Frist: meist geht es um eine Adresse, die vielleicht gar nicht geht.
+         */
+        suspend fun serverAt(url: String, http: OkHttpClient = Http.shared): CastRules.Found? {
+            val at = (url.trimEnd('/') + INFO_PATH).toHttpUrlOrNull() ?: return null
+            val call = http.newCall(Request.Builder().url(at).header("Accept", "application/json").build())
+            call.timeout().timeout(3, TimeUnit.SECONDS)
+            return try {
+                call.read { r -> if (r.isSuccessful) decode(r.body?.string(), PublicInfo.serializer()).id?.let { CastRules.Found(it) } else null }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val certificate = generateSequence<Throwable>(e) { it.cause }.take(8).any { it is CertificateException || it is SSLPeerUnverifiedException }
+                if (certificate) CastRules.Found(null, untrusted = true) else null
+            }
+        }
 
         /**
          * Grund eines gescheiterten Versuchs der Adresspruefung und wie viel er ueber den Server sagt (`rank`, Apple JellyfinClient.meaning, Build 115.9):

@@ -11,6 +11,7 @@ import dev.jellycloud.player.core.AppNews
 import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.AuthResult
 import dev.jellycloud.player.core.BaseItem
+import dev.jellycloud.player.core.CastServer
 import dev.jellycloud.player.core.ConnectionLog
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.HomeNetwork
@@ -137,8 +138,19 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private val _plays = Channel<PlayRequest>(Channel.CONFLATED)
     val plays: Flow<PlayRequest> = _plays.receiveAsFlow()
 
-    /** Startet die Wiedergabe; nichts, wenn schon eine laeuft oder die App nicht mehr zu sehen ist: aus dem Hintergrund geht kein Player auf. */
-    fun play(request: PlayRequest) { if (AppVisibility.visible.value && !PlaybackHost.isActive) _plays.trySend(request) }
+    /**
+     * Startet die Wiedergabe, waehrend einer Uebertragung auf dem Fernseher (`CastHub`); nichts, wenn hier schon eine laeuft oder die App nicht mehr zu
+     * sehen ist: aus dem Hintergrund geht kein Player auf.
+     */
+    fun play(request: PlayRequest) {
+        if (!AppVisibility.visible.value || PlaybackHost.isActive) return
+        when {
+            !cast.takes(request) -> _plays.trySend(request)
+            // Der Fernseher spielt keine Serie, nur eine Folge; hier sucht sie der Player selbst
+            request.item.isSeries -> viewModelScope.launch { PlaybackHost.seriesRequest(getApplication(), this@AppModel, request.item)?.let(::play) }
+            else -> cast.play(request)
+        }
+    }
 
     /** Der Player wurde eben geschlossen (Apple `playbackStoppedTick`): Karten zeigen die neue Stelle sofort, vor der Antwort des Servers. */
     data class PlaybackStop(val item: BaseItem, val seconds: Double)
@@ -178,10 +190,18 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
      */
     var keptPassword = ""
 
+    /** Die Einfuehrung am Symbol "Auf ein Gerät übertragen" war zu sehen oder hat sich erledigt (einmal je Installation, `CastIntro`). */
+    var castIntroduced: Boolean
+        get() = local.getBoolean("castIntroduced", false)
+        set(value) { local.edit().putBoolean("castIntroduced", value).apply() }
+
     /** Die zuletzt verbundene Seerr-Adresse (Vorbelegung fuer ein weiteres Profil); keine Zugangsdaten. */
     var lastSeerrUrl: String
         get() = local.getString("lastSeerrUrl", "").orEmpty()
         set(value) { local.edit().putString("lastSeerrUrl", value).apply() }
+
+    /** Gibt es Google Cast auf diesem Geraet? Ohne das zeigt die App nichts davon. */
+    private val hasGoogleCast = castHere(application)
 
     /** Mitteilungen des Systems (Erlaubnis, Zeigen, Zuruecknehmen). */
     val systemNotifications = SystemNotifications(application)
@@ -195,8 +215,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         onWithdraw = { ids, profile -> systemNotifications.withdraw(ids, profile) },
         newsBuild = { AppNews.versionCode(BuildConfig.VERSION_NAME) },
         newsPlatform = if (dev.jellycloud.player.design.isTelevision(application)) AppNews.Platform.TV else AppNews.Platform.PHONE,
-        // Kurzbefehle am App-Symbol gibt es erst ab Android 7.1: davor kein Eintrag dazu
-        newsCatalog = if (AppShortcuts.supported) AppNews.catalog else AppNews.catalog.filter { it.id != AppNews.SHORTCUTS },
+        // Kurzbefehle am App-Symbol gibt es erst ab Android 7.1, Uebertragen nur mit Google-Diensten: sonst kein Eintrag dazu
+        newsCatalog = AppNews.catalog.filter { (AppShortcuts.supported || it.id != AppNews.SHORTCUTS) && (hasGoogleCast || it.id != AppNews.GOOGLE_CAST) },
     )
     /**
      * Die Top 10 der Startseite: die Rangfolge im Speicher (30 Minuten) und die zuletzt geladene in der Ablage (top10.json: Eintraege der Mediathek,
@@ -226,7 +246,26 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         onMoved = notifications::moveSeerr, onAccountChanged = notifications::forget, log = connectionLog::note)
 
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
-    val handoff = HandoffHub { _client.value }
+    val handoff = HandoffHub(casting = { cast.shows(it) }) { _client.value }
+
+    /** Uebertragen auf ein Geraet mit Google Cast (Plan-Chromecast.md). */
+    val cast = CastHub(viewModelScope, castHome(), CastMemory({ local.getString("castMemory", null) }) { local.edit().putString("castMemory", it).apply() },
+        online = homeNetwork.changes().map { it != "none" })
+
+    private fun castHome() = object : CastHome {
+        override val server get() = _client.value
+        override val account get() = this@AppModel.account.value
+        override val prefs get() = this@AppModel.prefs.value
+        override val isHere get() = hasGoogleCast
+        override suspend fun open() = castDevices(getApplication())
+        override suspend fun network() = _client.value?.let { withTimeoutOrNull(8_000) { homeNetwork.limits(it) } }
+        // Ohne IPv6: daran erkennt die Regel kein Heimnetz
+        override suspend fun resolve(host: String) = homeNetwork.resolve(host).filter { ':' !in it }
+        override suspend fun probe(url: String) = JellyfinClient.serverAt(url)
+        override suspend fun isExpired(server: CastServer, e: Exception) = e is JellyfinError && refused(server as JellyfinClient, e) == null
+        override fun playHere(request: PlayRequest) = play(request)
+        override fun log(text: String) = connectionLog.note("Google Cast: $text")
+    }
 
     /** "Filter und Sortierung merken" der Mediatheken und die Frage danach (Apple Build 115.4). */
     val libraryFilters = LibraryFilterHub(settings, viewModelScope) { account.value?.id }
@@ -308,6 +347,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         }
         // Eine Abfrage oder Uebernahme gehoert zur Anmeldung, fuer die sie lief, nicht zur Adresse: die wechselt auch waehrenddessen (zurueck zur ersten)
         viewModelScope.launch { _client.map { it?.token }.distinctUntilChanged().collect { handoff.reset() } }
+        viewModelScope.launch { _client.collect(cast::accountChanged) }
         // Administrator? Gilt nur fuer das Profil, fuer das es gelesen wurde; ohne Antwort bleibt die Rubrik verborgen, bis das naechste Laden der Seiten
         // noch einmal fragt (sonst fehlte sie nach einem Start ohne Netz bis zum Neustart)
         viewModelScope.launch {
@@ -1150,6 +1190,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private suspend fun discard(target: StoredAccount) = withContext(NonCancellable) {
         seerr.forget(target)
         notifications.forget(target.id)
+        cast.forget(target.userId)
         // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
         val mine = _client.value?.let { c -> seerr.rememberedAddress?.let { s -> Rankings.windows(null).map { Rankings.keyFor(c, s, it) } } }.orEmpty()
         rankings.keepOnly(mine)
@@ -1161,9 +1202,14 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     fun signOut() {
         val old = _client.value
         cancelSignIn()
+        // Der Fernseher spielt mit dieser Anmeldung: erst wenn er dem Server die Stelle gemeldet hat, wird sie ungueltig. Hier ist sie sofort weg
+        val leaving = old?.let(cast::accountLeaving)
         viewModelScope.launch {
             dropCurrentAccount()
-            old?.logout()
+            withContext(NonCancellable) {
+                leaving?.join()
+                old?.logout()
+            }
         }
     }
 
@@ -1303,6 +1349,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
          */
         var updateApi: String? = if (BuildConfig.IN_APP_UPDATES) dev.jellycloud.player.core.AppUpdate.API else null
         var updateTrusted: (String) -> Boolean = dev.jellycloud.player.core.AppUpdate::trusted
+        /** Gibt es Google Cast hier, und der Weg dorthin; null: laesst sich nicht oeffnen (Tests: keiner oder ein nachgebautes Geraet, nie die Suche im Netz). */
+        var castHere: (Application) -> Boolean = { GoogleCast.isHere(it) }
+        var castDevices: suspend (Application) -> CastDevices? = { GoogleCast.open(it) }
         /** Konfiguration der abgeloesten Capacitor-App (Tests: eigener Text oder keine). */
         var legacySource: (Application) -> dev.jellycloud.player.core.LegacyImport.Source? = { dev.jellycloud.player.core.LegacyImport.deviceSource(it) }
     }

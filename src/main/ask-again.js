@@ -1,5 +1,7 @@
 'use strict';
 
+const { isConnectionError } = require('../shared/connection-trouble');
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -27,4 +29,13 @@ async function askAgain(ask, { waits, again, wanted, within = Infinity }) {
   return ask();
 }
 
-module.exports = { askAgain };
+/** Pausen (ms) fuer alles, was Zeit hat, weil ein Titel schon laeuft; schliesslich jede Minute. */
+function* sideWaits() {
+  yield* [3000, 10000, 30000];
+  for (;;) yield 60000;
+}
+
+/** Holt, was zu einem laufenden Titel gehoert: bei einer Stoerung der Verbindung oder des Servers fragt es mit den Pausen waits weiter, solange er laeuft (wanted). */
+const askWhile = (ask, wanted, waits = sideWaits()) => askAgain(ask, { waits, again: (e) => isConnectionError(e) || e.status >= 500, wanted });
+
+module.exports = { askAgain, askWhile, sideWaits };

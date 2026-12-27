@@ -66,6 +66,9 @@ import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.Handoff
 import dev.jellycloud.player.design.icon
 import dev.jellycloud.player.core.ServerAddresses
+import dev.jellycloud.player.ui.cast.CastCapsule
+import dev.jellycloud.player.ui.cast.CastCardRules
+import dev.jellycloud.player.ui.cast.CastMessages
 import dev.jellycloud.player.ui.home.HandoffCapsule
 import dev.jellycloud.player.ui.home.HandoffFailure
 import dev.jellycloud.player.ui.notifications.newsLook
@@ -81,9 +84,10 @@ import dev.jellycloud.player.design.ignoresTouch
 import dev.jellycloud.player.design.pressFeedback
 
 // Kapseln ueber der Reiterleiste (Vorlage: NoticeCapsule.swift der Apple-App), Handy und Tablet: kurze Hinweise ("Verbunden über …", Apple 115.9, "Neu: …",
-// 115.10, der Grund eines vergeblichen "Erneut versuchen", 121.5), "Läuft auf …" (`HandoffCapsule`), die Frage "Filter und Sortierung merken?" (115.4) und
-// "Filter zurücksetzen" (116.1). Alle in derselben Form, Hoehe und Breite, buendig mit der Reiterleiste und 8 dp darueber; ein Bedienelement ueber dem
-// Inhalt, es schiebt nichts. Wer an der Reihe ist, entscheidet allein `BottomCapsule.first`; nie zwei zugleich, auch nicht beim Wechsel (`BottomCapsules`).
+// 115.10, der Grund eines vergeblichen "Erneut versuchen", 121.5), die Uebertragung (`CastCapsule`), "Läuft auf …" (`HandoffCapsule`), die Frage
+// "Filter und Sortierung merken?" (115.4) und "Filter zurücksetzen" (116.1). Alle in derselben Form, Hoehe und Breite, buendig mit der Reiterleiste und 8 dp
+// darueber; ein Bedienelement ueber dem Inhalt, es schiebt nichts. Wer an der Reihe ist, entscheidet allein `BottomCapsule.first`; nie zwei zugleich, auch
+// nicht beim Wechsel (`BottomCapsules`).
 
 /** "Neu: …" fuer diese Neuerungen eines Profils (Kennungen in ihrer Rangfolge); `seq` zaehlt jede gezeigte Kapsel. */
 data class NewsNotice(val seq: Long, val profile: String, val ids: List<String>)
@@ -91,7 +95,7 @@ data class NewsNotice(val seq: Long, val profile: String, val ids: List<String>)
 /** Rueckmeldung eines vergeblichen "Erneut versuchen" (Apple 121.5): kurzer Grund und Lage (null: ein anderer Fehler, Warnzeichen). */
 data class RetryNotice(val seq: Long, val notice: ConnectionTrouble.Notice)
 
-/** Was die Hauptansicht (`MainShell`) zu den Kapseln weiss: der kurze Hinweis (nie zwei) und ob die Steuerkarte von "Läuft auf …" aufgeklappt ist. */
+/** Was die Hauptansicht (`MainShell`) zu den Kapseln weiss: der kurze Hinweis (nie zwei) und ob die Steuerkarte ("Läuft auf …", Uebertragung) offen ist. */
 @Stable
 class BottomCapsuleState {
     var address by mutableStateOf<AppModel.AddressNotice?>(null)
@@ -128,9 +132,9 @@ internal val CAPSULE_HEIGHT = 56.dp
 val NOTICE_CAPSULE_ROOM = CAPSULE_HEIGHT + CAPSULE_GAP
 
 /**
- * Die Kapsel, die ueber der Reiterleiste stehen bleibt (Apple 145.19, `BottomCapsule.stands`): "Läuft auf …", die Frage "Filter und Sortierung merken?" und
- * "Filter zurücksetzen". Ein kurzer Hinweis zaehlt nicht: loest er sie ab, gilt ihr Platz weiter, und keine Seite springt. Sie meldet ihre gemessene Hoehe
- * (`standsAs`; bei grosser Schrift ist sie zweizeilig), "Läuft auf …" die der zugeklappten Kapsel.
+ * Die Kapsel, die ueber der Reiterleiste stehen bleibt (Apple 145.19, `BottomCapsule.stands`): die Uebertragung, "Läuft auf …", die Frage
+ * "Filter und Sortierung merken?" und "Filter zurücksetzen". Ein kurzer Hinweis zaehlt nicht: loest er sie ab, gilt ihr Platz weiter, und keine Seite springt.
+ * Sie meldet ihre gemessene Hoehe (`standsAs`; bei grosser Schrift ist sie zweizeilig), "Läuft auf …" und die Uebertragung die der zugeklappten Kapsel.
  */
 @Stable
 class StandingCapsules {
@@ -186,10 +190,13 @@ fun BoxScope.BottomCapsules(state: BottomCapsuleState, offers: List<Handoff.Sess
     val question by model.libraryFilters.question.collectAsState()
     val reset by model.libraryFilters.resetOffer.collectAsState()
     val playing by PlaybackHost.open.collectAsState()
+    val cast by model.cast.state.collectAsState()
+    CastCardRules(state)
     val due = buildSet {
         if (state.retry != null) add(BottomCapsule.RETRY)
         if (state.address != null) add(BottomCapsule.ADDRESS)
         if (state.news != null) add(BottomCapsule.NEWS)
+        if (cast.playing) add(BottomCapsule.CAST)
         if (offers.isNotEmpty()) add(BottomCapsule.HANDOFF)
         if (question != null && question?.profile == account?.id) add(BottomCapsule.QUESTION)
         if (reset != null && !playing) add(BottomCapsule.RESET)
@@ -205,7 +212,7 @@ fun BoxScope.BottomCapsules(state: BottomCapsuleState, offers: List<Handoff.Sess
     visibility.targetState = shown
 
     val reduced = LocalMotionReduced.current
-    val slides = capsule == BottomCapsule.HANDOFF
+    val slides = capsule == BottomCapsule.HANDOFF || capsule == BottomCapsule.CAST
     val bottom = TransformOrigin(0.5f, 1f)
     AnimatedVisibility(
         visibility, Modifier.align(Alignment.BottomCenter),
@@ -221,6 +228,7 @@ fun BoxScope.BottomCapsules(state: BottomCapsuleState, offers: List<Handoff.Sess
             BottomCapsule.RETRY -> RetryCapsule(state, shown, place)
             BottomCapsule.ADDRESS -> AddressCapsule(state, shown, place)
             BottomCapsule.NEWS -> NewsCapsule(state, shown, place)
+            BottomCapsule.CAST -> CastCapsule(state, cast, shown, place)
             BottomCapsule.HANDOFF -> HandoffCapsule(state, offers, shown, place)
             BottomCapsule.QUESTION -> FilterQuestionCapsule(state, question, shown, place)
             BottomCapsule.RESET -> FilterResetCapsule(shown, place)
@@ -228,6 +236,7 @@ fun BoxScope.BottomCapsules(state: BottomCapsuleState, offers: List<Handoff.Sess
         }
     }
     HandoffFailure()
+    CastMessages(state)
 }
 
 /** Der letzte Wert, der nicht null war: beim Ausblenden steht noch der Inhalt der gehenden Kapsel da. */

@@ -101,6 +101,7 @@ import dev.jellycloud.player.design.RemoteImage
 import dev.jellycloud.player.design.floatingGlass
 import dev.jellycloud.player.design.glass
 import dev.jellycloud.player.design.pressFeedback
+import dev.jellycloud.player.ui.cast.CastButton
 import dev.jellycloud.player.ui.shell.BottomCapsuleState
 import dev.jellycloud.player.ui.shell.CAPSULE_HEIGHT
 import dev.jellycloud.player.ui.shell.LocalEntry
@@ -185,10 +186,12 @@ fun rememberHandoffOffers(state: BottomCapsuleState): List<Handoff.Session> {
     val prefs by model.prefs.collectAsState()
     val taking by model.handoff.takingOver.collectAsState()
     val playing by PlaybackHost.open.collectAsState()
+    val cast by model.cast.state.collectAsState()
     val page = nav.top.page is Page.Root && nav.tab != MainTab.SEARCH
     // Auf Start auch ohne die Kapsel: "Läuft gerade" im Kopf lebt von derselben Abfrage
     HandoffPolling(front = page && (prefs.showHandoff || nav.tab == MainTab.HOME))
-    val offers = if (page && prefs.showHandoff && !playing) feed.offers else emptyList()
+    // Die eigene Uebertragung geht vor (`BottomCapsule.CAST`): ihre Karte klappt nicht zu, weil anderswo etwas beginnt oder endet
+    val offers = if (page && prefs.showHandoff && !playing && !cast.playing) feed.offers else emptyList()
     LaunchedEffect(offers.isEmpty(), taking, nav.tab, nav.moves, nav.reselect) { state.cardOpen = false }
     // Erst mit der Karte angemeldet: so kommt es vor dem Zurueck der Seiten und Reiter dran
     if (state.cardOpen) BackHandler { state.cardOpen = false }
@@ -196,17 +199,19 @@ fun rememberHandoffOffers(state: BottomCapsuleState): List<Handoff.Session> {
 }
 
 /**
- * Kopf der Startseite rechts: ein gefundenes Update, "Läuft gerade" (nur solange etwas laeuft) und das Profil. `title` steht links daneben und behaelt
- * seine volle Groesse: die Kapsel des Updates zeigt ihren Text nur, wenn danach noch Platz dafuer ist.
+ * Kopf der Startseite rechts: ein gefundenes Update, "Auf ein Gerät übertragen", "Läuft gerade" (nur solange etwas laeuft) und das Profil. `title` steht
+ * links daneben und behaelt seine volle Groesse: die Kapsel des Updates zeigt ihren Text nur, wenn danach noch Platz dafuer ist (ihr Symbol immer: dafuer
+ * weicht notfalls der Titel).
  */
 @Composable
 fun HomeHeaderTrailing(title: String) {
     val beside = rememberTextMeasurer().measure(title, JcType.largeTitle, maxLines = 1).size.width
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(LocalLayout.current.headerGap), verticalAlignment = Alignment.CenterVertically) {
         UpdateCapsule(Modifier.weight(1f, fill = false).layout { measurable, constraints ->
-            val capsule = measurable.measure(constraints.copy(maxWidth = (constraints.maxWidth - beside - 8.dp.roundToPx()).coerceAtLeast(0)))
+            val capsule = measurable.measure(constraints.copy(maxWidth = (constraints.maxWidth - beside - 8.dp.roundToPx()).coerceAtLeast(48.dp.roundToPx())))
             layout(capsule.width, capsule.height) { capsule.place(0, 0) }
         })
+        CastButton(introduces = true)
         NowPlayingButton()
         ProfileButton()
     }
@@ -231,7 +236,7 @@ private fun NowPlayingButton() {
 
 /** Die Stelle eines Streams, jede Sekunde neu (laufende zaehlen hoechstens 12 s ueber die gemeldete Stelle weiter). */
 @Composable
-private fun rememberTicker(active: Boolean): Long {
+internal fun rememberTicker(active: Boolean): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(active) {
         while (active) {
@@ -247,7 +252,7 @@ private fun rememberTicker(active: Boolean): Long {
  * bis 1.2.70 (bei Folgen das Standbild); ganz ohne Bild ein ruhiges Feld mit dem Titel.
  */
 @Composable
-private fun StreamThumb(s: Handoff.Session, width: androidx.compose.ui.unit.Dp) {
+internal fun StreamThumb(s: Handoff.Session, width: androidx.compose.ui.unit.Dp) {
     val artwork = LocalArtwork.current
     val art = s.nowPlaying?.art
     val url = remember(art, artwork) { art?.let { a -> artwork?.titleThumb(a, 320)?.url } }
@@ -262,7 +267,7 @@ private fun StreamThumb(s: Handoff.Session, width: androidx.compose.ui.unit.Dp) 
  * oeffnet.
  */
 @Composable
-private fun SessionTitleButton(s: Handoff.Session, onOpen: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun SessionTitleButton(s: Handoff.Session, onOpen: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val series = s.nowPlaying?.type == "Episode" && !s.nowPlaying.art?.seriesId.isNullOrEmpty()
     val label = stringResource(if (series) R.string.session_open_series else R.string.session_open_title)
@@ -304,7 +309,7 @@ private class SessionTitleOpening(private val scope: CoroutineScope) {
 
 /** Oeffnen ueber die Seite (`LocalEntry`): es ueberdauert das Schliessen des Blatts bzw. das Zuklappen der Karte. */
 @Composable
-private fun rememberSessionTitleOpener(): (Handoff.Session) -> Unit {
+internal fun rememberSessionTitleOpener(): (Handoff.Session) -> Unit {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val context = LocalContext.current
@@ -317,7 +322,7 @@ private fun rememberSessionTitleOpener(): (Handoff.Session) -> Unit {
 
 /** Fortschritt mit Zeit ("14:51 / 23:42"). */
 @Composable
-private fun PositionLine(s: Handoff.Session, paused: Boolean, now: Long, prefix: String? = null) {
+internal fun PositionLine(s: Handoff.Session, paused: Boolean, now: Long, prefix: String? = null) {
     val theme = LocalTheme.current
     val (text, share) = Handoff.position(s, paused, now)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,7 +359,7 @@ private class HandoffActions(private val model: AppModel, private val scope: Cor
                         failure = resumeFailed() to Handoff.failText(if (e.isNetworkProblem) "offline" else "notAvailable", s.deviceName)
                         return@launch
                     }
-                    if (wanted()) model.play(PlayRequest(item, startTicks = r.startTicks))
+                    if (wanted()) model.play(PlayRequest(item, startTicks = r.startTicks, here = true))
                 }
                 is Handoff.Result.Fail -> failure = resumeFailed() to Handoff.failText(r.reason, r.device)
                 Handoff.Result.Abort -> Unit

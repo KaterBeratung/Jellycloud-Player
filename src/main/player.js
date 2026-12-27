@@ -17,7 +17,7 @@ const { resolveAudioOutput } = require('./audio-output');
 const { buildPauseInfo } = require('./pause-info');
 const { buildEpisodeList, nextEpisode } = require('./episode-list');
 const { fileTracks, serverTracks } = require('./player-tracks');
-const { askAgain } = require('./ask-again');
+const { askAgain, askWhile, sideWaits } = require('./ask-again');
 const { isConnectionError } = require('../shared/connection-trouble');
 const MovieParts = require('../shared/movie-parts');
 const SeasonChoice = require('../shared/season-choice');
@@ -45,12 +45,8 @@ const HELD_WITHIN_MS = 600000; // so lange wartet sie auf eine neue Anmeldung, w
 const NETWORK_WAIT_MS = 8000;
 /** So lange gilt die fuer den Start einer Serie geholte Folge (seriesTarget): der Start folgt unmittelbar, danach fragt der Player lieber neu. */
 const PRIMED_MS = 15000;
-// Neue Versuche nach einer Stoerung (ask-again.js): Segmente, Folgen und Teile haben Zeit, der Titel laeuft ja, ebenso die Meldung von seinem Ende; schliesslich
-// fragt der Player jede Minute. Auf die Planung eines Wechsels wartet dagegen jemand: bald noch einmal, und nach 20 s beginnt kein Versuch mehr
-function* sideWaits() {
-  yield* [3000, 10000, 30000];
-  for (;;) yield 60000;
-}
+// Neue Versuche nach einer Stoerung (ask-again.js): Segmente, Folgen und Teile haben Zeit, der Titel laeuft ja, ebenso die Meldung von seinem Ende (sideWaits). Auf
+// die Planung eines Wechsels wartet dagegen jemand: bald noch einmal, und nach 20 s beginnt kein Versuch mehr
 const PLAN_WAITS_MS = [1000, 3000, 6000];
 const PLAN_WITHIN_MS = 20000;
 /** So lange (ms) nach dem Wunsch darf es dauern, eine Datei zu oeffnen: so lange versucht es auch FFmpeg bei einem Server, der schweigt. */
@@ -937,7 +933,7 @@ class PlayerController extends EventEmitter {
    * Abstand weiter, solange der Titel laeuft; sonst fehlte es wegen eines Aussetzers bis zu seinem Ende.
    */
   _askWhile(c, ask) {
-    return askAgain(ask, { waits: sideWaits(), again: (e) => isConnectionError(e) || e.status >= 500, wanted: () => this.cur === c });
+    return askWhile(ask, () => this.cur === c);
   }
 
   /**

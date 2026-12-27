@@ -334,6 +334,8 @@ data class UserConfiguration(
     @SerialName("SubtitleLanguagePreference") val subtitleLanguagePreference: String? = null,
     @SerialName("OrderedViews") val orderedViews: List<String>? = null,
     @SerialName("MyMediaExcludes") val myMediaExcludes: List<String>? = null,
+    /** Welcher Empfaenger auf dem Chromecast laeuft (`CastRules.receiverId`). */
+    @SerialName("CastReceiverId") val castReceiverId: String? = null,
 )
 
 @Serializable

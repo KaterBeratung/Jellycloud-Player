@@ -61,6 +61,24 @@ public interface PlayerHost {
         return null;
     }
 
+    /**
+     * Uebertragen auf ein anderes Geraet (Google Cast); der Player fragt bei jeder Aenderung neu (PlayerActivity.castChanged).
+     *
+     * @return null, wenn die Huelle keine Uebertragung anbietet (so die Capacitor-App): dann gibt es kein Symbol.
+     */
+    default CastView castView() {
+        return null;
+    }
+
+    /** Die Geraeteliste ist offen bzw. wieder zu: gesucht wird nur dazwischen. */
+    default void castList(boolean open) {}
+
+    /** Ein Geraet aus der Liste gewaehlt; das, mit dem gerade verbunden wird, noch einmal: abbrechen. Steht die Verbindung, schliesst die Huelle den Player. */
+    default void castPick(String id) {}
+
+    /** Antwort auf CastView.question; auch, wer das Menue schliesst, ohne zu waehlen, sagt nein. */
+    default void castAnswer(boolean yes) {}
+
     /** Der Player ist zu (Fehlertext und errorKind nur nach einem Fehler, sonst null). */
     void finished(long positionMs, long durationMs, boolean ended, String error, String errorKind);
 }

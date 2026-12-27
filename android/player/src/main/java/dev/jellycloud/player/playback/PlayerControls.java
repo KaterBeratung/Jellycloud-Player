@@ -53,6 +53,9 @@ final class PlayerControls extends FrameLayout {
 
         void onSpeed();
 
+        /** Geraeteliste (Uebertragen). */
+        void onCast();
+
         /** Liste "Teile" (Film aus mehreren Dateien). */
         void onParts();
 
@@ -115,6 +118,7 @@ final class PlayerControls extends FrameLayout {
     private final ImageView subtitleButton;
     private final ImageView versionButton;
     private final ImageView partsButton;
+    private final ImageView castButton;
     private final FrameLayout playButton;
     private final ImageView playIcon;
     private final ProgressBar playRing;
@@ -219,6 +223,10 @@ final class PlayerControls extends FrameLayout {
         cluster.addView(clusterButton(R.drawable.jc_ic_picture, texts.picture, v -> host.onPicture()));
         cluster.addView(partsButton);
         cluster.addView(clusterButton(R.drawable.jc_ic_speed, texts.speed, v -> host.onSpeed()));
+        // Uebertragen: immer das letzte Zeichen, nur wenn die Huelle es anbietet
+        castButton = clusterButton(R.drawable.jc_ic_cast, null, v -> host.onCast());
+        castButton.setVisibility(GONE);
+        cluster.addView(castButton);
         top.addView(cluster, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         chrome.addView(top, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
 
@@ -522,6 +530,20 @@ final class PlayerControls extends FrameLayout {
     void setItemButtons(boolean versions, boolean parts) {
         versionButton.setVisibility(versions ? VISIBLE : GONE);
         partsButton.setVisibility(parts ? VISIBLE : GONE);
+    }
+
+    /** Symbol zum Uebertragen; null: gibt es hier nicht. */
+    void setCast(CastView v) {
+        castButton.setVisibility(v == null ? GONE : VISIBLE);
+        if (v == null) return;
+        castButton.setContentDescription(v.label);
+        boolean connecting = v.phase == CastView.CONNECTING;
+        if (Integer.valueOf(v.phase).equals(castButton.getTag())) return;
+        castButton.setTag(v.phase);
+        castButton.setImageResource(connecting ? R.drawable.jc_cast_connecting : v.phase == CastView.CONNECTED ? R.drawable.jc_ic_cast_on : R.drawable.jc_ic_cast);
+        // Ohne Animationen des Systems laufen die Wellen nicht: das Zeichen steht dann blasser da
+        castButton.setImageAlpha(connecting && animationsOff() ? 0x80 : 0xFF);
+        if (connecting && !animationsOff()) ((android.graphics.drawable.Animatable) castButton.getDrawable()).start();
     }
 
     void setNextAvailable(boolean available) {

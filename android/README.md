@@ -42,6 +42,13 @@ Bewegung. Die Seiten selbst stellen die nächsten Pakete auf diese Bausteine um.
 | `player/` | Der Vollbild-Player (Media3, Java), **gemeinsam mit der Capacitor-App** (`mobile/android/settings.gradle` bindet ihn als `:player` ein). Paket `dev.jellycloud.player.playback`: `PlayerActivity`, eigene Steuerung, Überspringen und Countdown (`SkipRules`, Nachbildung von `src/shared/player-rules.js`), Meldungen an Jellyfin, Steuerkanal. Die App meldet sich über `PlayerHost` an (`PlayerActivity.setHost`) |
 | `gradle/libs.versions.toml` | Versionen für beide Builds (auch die Capacitor-App liest ihn). Neue Bibliotheken nur nach Freigabe |
 
+### Übertragen auf Chromecast (seit 1.2.134, nur Handy und Tablet mit Google-Diensten)
+
+Was es kann, steht in `README.md` im Hauptordner. `core/Cast` enthält die Regeln (Gegenstück `src/shared/google-cast.js`), `app/CastHub` den Ablauf und den
+Zustand für die Oberfläche (`CastState`), `app/CastMemory` das, was einen Neustart überdauert (nie ein Token). Googles Bibliothek kennt nur `app/GoogleCast`,
+hinter der Schnittstelle `CastDevices`; die Oberfläche liegt in `ui/cast`, im Player in `CastView`. Die Bibliothek (`play-services-cast-framework`, dazu
+`androidx.mediarouter`) sammelt eigene Nutzungsdaten für Google. Sie öffnet sich deshalb erst mit der Geräteliste oder wenn eine eigene Übertragung noch laufen kann.
+
 ### Player und Hülle
 
 Die Hülle meldet sich mit `PlayerActivity.setHost(host)` an und startet die `PlayerActivity`.
@@ -115,6 +122,8 @@ laden hat) und führt die Unit-Tests des Players und der App aus (JUnit, Robolec
 | `TvFocusTest`, `TvButtonTest` | Fokus auf dem Fernseher: verschwindet die Karte oder ihre ganze Reihe, bekommt ihn die an ihrem Platz; zurück liegt er auf der Karte oder Zeile, von der man kam; ein gesperrter Knopf behält ihn; Bildaufnahmen `tv-fokus-*.png` |
 | `SecondAddressFlowTest`, `ConnectionTroubleFlowTest` | Zweite Adresse (Wechsel bei einem Ausfall, abgelaufene Anmeldung unterwegs, nur derselbe Server bekommt das Token) und was ohne Verbindung auf den Seiten steht; Bildaufnahmen `zweite-adresse-*.png`, `verbindung-*.png` |
 | `FieldCaretTest` | Eingabefelder: die Marke steht hinter dem Text, auch wenn die App ihn setzt, und bleibt, wo man sie hinsetzt |
+| `core/CastRulesTest`, `app/CastHubTest`, `app/GoogleCastTest` | Übertragen: die Regeln (dieselben Fälle wie `google-cast.test.js`); der ganze Ablauf mit nachgebautem Fernseher, Google Cast und Server (`app/FakeTv`) in virtueller Zeit; Googles Medienstand und dass sich die Bibliothek beim Start nicht öffnet |
+| `CastTest`, `CastFlowTest`, `playback/PlayerCastTest` | Geräteliste, Kapsel, Karte und Fragen; die ganze App gegen den Testserver, auch die Übergabe aus dem Player und zurück; Bildaufnahmen `uebertragen-*.png`, `player-uebertragen-*.png` |
 | `DesignCatalogTest` | Bausteinkatalog als Bildaufnahmen `katalog-*.png`: vier Designs, Königsblau, erhöhter Kontrast, große Schrift |
 
 Ruft ein Test etwas am `AppModel` auf (Anmelden, Seerr verbinden, Einstellungen ändern), dann mit `onMain { … }` (`TestSupport.kt`), nicht mit `runBlocking`: der Testfaden ist der

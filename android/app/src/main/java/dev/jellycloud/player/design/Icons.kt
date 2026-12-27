@@ -14,8 +14,8 @@ import dev.jellycloud.player.BuildConfig
 
 object JcIcons {
     /** Originalpfad im 256er-Raster; [margin]: Rand wie MARGIN in icons.js. */
-    private fun phosphor(name: String, path: String, margin: Float = 0f): ImageVector {
-        val side = 256f + 2 * margin
+    private fun phosphor(name: String, path: String, margin: Float = 0f, grid: Float = 256f): ImageVector {
+        val side = grid + 2 * margin
         val b = ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = side, viewportHeight = side)
         b.addGroup(translationX = margin, translationY = margin)
         b.addPath(addPathNodes(path), fill = SolidColor(Color.Black))
@@ -66,6 +66,9 @@ object JcIcons {
     val More by lazy { phosphor("more", BuildConfig.ICON_MORE) }
     val Subtitles by lazy { phosphor("subtitles", BuildConfig.ICON_SUBTITLES) }
     val Audio by lazy { phosphor("audio", BuildConfig.ICON_AUDIO) }
+    val SkipNext by lazy { phosphor("skip-next", BuildConfig.ICON_SKIP_NEXT, 20f) }
+    val Volume by lazy { phosphor("volume", BuildConfig.ICON_VOLUME) }
+    val VolumeMute by lazy { phosphor("volume-mute", BuildConfig.ICON_VOLUME_MUTE) }
     val Info by lazy { phosphor("info", BuildConfig.ICON_INFO) }
     val Warning by lazy { phosphor("warning", BuildConfig.ICON_WARNING) }
     /** Kein Netz (Apple wifi.slash; "Keine Verbindung", 121.5). */
@@ -112,6 +115,20 @@ object JcIcons {
     val CircleDashed by lazy { phosphor("circle-dashed", BuildConfig.ICON_CIRCLE_DASHED) }
     val FilmStack by lazy { phosphor("film-stack", BuildConfig.ICON_FILM_STACK) }
     val Grid by lazy { phosphor("grid", BuildConfig.ICON_GRID) }
+
+    /**
+     * Google Cast: das offizielle Zeichen (Material Icons, Apache 2.0; ein eigenes laesst Google nicht zu) in seinen Teilen, weil die Wellen beim Verbinden
+     * laufen und der Rahmen sich danach fuellt (`CastGlyph`). 24er-Raster, mit Rand so gross wie die Zeichen daneben. Dieselben Pfade zeichnet der Player
+     * (jc_ic_cast.xml, `PlayerIconsTest`).
+     */
+    internal const val CAST_FRAME = "M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"
+    internal val CAST_WAVES = listOf("M1 18v3h3c0-1.66-1.34-3-3-3z", "M1 14v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7z", "M1 10v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z")
+    internal const val CAST_FILL = "M19 7H5v1.63c3.96 1.28 7.09 4.41 8.37 8.37H19V7z"
+    val CastFrame by lazy { cast(CAST_FRAME) }
+    val CastWaves by lazy { CAST_WAVES.map(::cast) }
+    val CastFill by lazy { cast(CAST_FILL) }
+    val Cast by lazy { cast(CAST_FRAME + CAST_WAVES.joinToString("")) }
+    private fun cast(path: String) = phosphor("cast", path, 1.5f, 24f)
 
     /** Logo: die Wolke mit Play-Symbol (dieselbe Form wie das Symbol der Windows-App), eng zugeschnitten (3:2), fuer Anmeldung und Startanimation. */
     val CloudLogoTight by lazy { cloud(449f, 298f, -32f, -70f) }

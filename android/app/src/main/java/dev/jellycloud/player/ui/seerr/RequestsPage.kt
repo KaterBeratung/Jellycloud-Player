@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import dev.jellycloud.player.design.TvHeaderButtons
 import dev.jellycloud.player.design.TvPageHeader
 import dev.jellycloud.player.design.TvPageHeaderGap
+import dev.jellycloud.player.ui.cast.CastButton
 import dev.jellycloud.player.ui.shell.TvGridPage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.LocalAppModel
@@ -425,8 +426,9 @@ fun RequestsPage() {
     }) { top -> Column(Modifier.fillMaxSize()) { content(top) } }
     else Column(Modifier.fillMaxSize()) {
         PageHeader(stringResource(R.string.tab_requests), trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(layout.headerGap), verticalAlignment = Alignment.CenterVertically) {
                 if (issues) PlainIconButton(JcIcons.Warning, stringResource(R.string.issues_title), { nav.push(Page.SeerrIssues) })
+                CastButton()
                 ProfileButton()
             }
         })

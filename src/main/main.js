@@ -808,7 +808,11 @@ async function startUp() {
     player.setCast(state);
   });
   player.on('cast', castFromPlayer);
-  player.on('active', (on) => !on && googleCast.command({ type: 'search', on: false }));
+  player.on('active', (on) => {
+    if (on) return;
+    googleCast.command({ type: 'search', on: false });
+    googleCast.dropTakeOver();
+  });
   powerMonitor.on('resume', () => googleCast.wake());
   // Discord Rich Presence: jede Aenderung der Wiedergabe (Start, Pause, Sprung, Ende) und der Einstellungen stoesst die Aktualisierung an
   presence = new DiscordPresence({

@@ -39,7 +39,7 @@ class AppNewsTest {
 
     @Test fun katalog() {
         val ids = AppNews.catalog.map { it.id }
-        assertEquals(listOf("news-115-zwei-adressen", "news-115-buchstaben", "news-115-filter-merken", "news-115-kurzbefehle"), ids)
+        assertEquals(listOf("news-133-chromecast", "news-115-zwei-adressen", "news-115-buchstaben", "news-115-filter-merken", "news-115-kurzbefehle"), ids)
         assertTrue(ids.all(AppNews::isNews))
         // Kurzbefehle am App-Symbol (N5): seit 1.2.64, nur Handy und Tablet, ohne Ziel; wer 1.2.63 schon hatte, bekommt nur sie
         val shortcuts = AppNews.byId(AppNews.SHORTCUTS)!!
@@ -50,6 +50,10 @@ class AppNewsTest {
         assertEquals(0, AppNews.due(build, next, AppNews.Platform.TV).size)
         assertEquals(4, AppNews.due(build - 1, next, AppNews.Platform.PHONE).size)
         assertEquals(3, AppNews.due(build - 1, next, AppNews.Platform.TV).size)
+        // Uebertragen auf Chromecast: seit 1.2.134, nur Handy und Tablet
+        val cast = AppNews.versionCode("1.2.134")!!
+        assertEquals(listOf(AppNews.GOOGLE_CAST), AppNews.due(cast - 1, cast, AppNews.Platform.PHONE).map { it.id })
+        assertEquals(0, AppNews.due(cast - 1, cast, AppNews.Platform.TV).size)
         assertFalse(AppNews.isNews("seerr-1-available"))
         assertEquals(ids.toSet().size, ids.size)
         assertEquals(AppNews.Target.MOVIES, AppNews.byId("news-115-buchstaben")?.target)
@@ -274,7 +278,7 @@ class AppNewsTest {
         assertEquals(listOf(50_000L, 50_000L, 50_000L), dates)
         assertTrue(c.state.entries.all { it is NotificationCenter.Entry.News })
         // Eine Neuerung, die diese Fassung nicht mehr kennt, faellt weg
-        val shorter = NotificationCenter(io, newsBuild = { AppNews.FIRST }, newsCatalog = AppNews.catalog.take(1))
+        val shorter = NotificationCenter(io, newsBuild = { AppNews.FIRST }, newsCatalog = listOf(AppNews.byId("news-115-zwei-adressen")!!))
         shorter.activate("p", null)
         assertEquals(listOf("news-115-zwei-adressen"), shorter.state.value.entries.map { it.id })
         assertEquals(1, shorter.state.value.notice)

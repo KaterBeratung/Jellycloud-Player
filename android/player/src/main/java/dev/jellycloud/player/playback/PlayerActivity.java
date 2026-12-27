@@ -461,6 +461,7 @@ public class PlayerActivity extends AppCompatActivity {
         controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
         layoutPicture();
         updateNowPlaying();
+        askCast();
     }
 
     /**
@@ -527,6 +528,7 @@ public class PlayerActivity extends AppCompatActivity {
         controls.show();
         updateNowPlaying();
         showNotice(texts.unchanged(reason), REASON_MS);
+        askCast();
     }
 
     private final Player.Listener listener = new Player.Listener() {
@@ -869,6 +871,7 @@ public class PlayerActivity extends AppCompatActivity {
         upnext.dismiss();
         if (!loading && !finishing) controls.setActive(true);
         layoutPicture();
+        askCast();
     }
 
     private void onCountdownEnd() {
@@ -1361,6 +1364,63 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
+    /** Die Geraeteliste zum Uebertragen ist offen. */
+    private boolean castOpen;
+
+    /** Uebertragen (Google Cast): die Geraete, gesucht nur, solange die Liste offen ist. Der Film laeuft dabei weiter. */
+    private void chooseCast() {
+        CastView view = host == null ? null : host.castView();
+        if (view == null) return;
+        showMenu(castSection(view));
+        if (!menu.isOpen()) return;
+        castOpen = true;
+        host.castList(true);
+    }
+
+    private GlassMenu.Section castSection(CastView view) {
+        GlassMenu.Section s = section(view.title, view.names, view.details, view.checked, which -> {
+            if (view.ids[which].isEmpty()) chooseCast();
+            else if (host != null) host.castPick(view.ids[which]);
+        });
+        s.note = view.note;
+        return s;
+    }
+
+    /** Die Uebertragung hat einen neuen Stand (PlayerHost.castView). failed: warum sie nicht zustande kam, sonst null; hier laeuft der Film weiter. */
+    public void castChanged(String failed) {
+        CastView view = host == null || finishing || controls == null ? null : host.castView();
+        if (view == null) return;
+        controls.setCast(view);
+        if (castOpen) menu.update(castSection(view), accent);
+        if (failed != null) showNotice(failed, REASON_MS);
+        askCast();
+    }
+
+    /** Das Menue stellt gerade die Frage der Uebertragung. */
+    private boolean castAsks;
+
+    /** Eine Frage der Uebertragung oeffnet das Menue von selbst. Laedt der Player oder zaehlt er auf die naechste Folge, kommt sie danach (load, keepPlaying, hideCountdown). */
+    private void askCast() {
+        CastView view = host == null || countdownOn ? null : host.castView();
+        if (view == null) return;
+        if (view.question == null) {
+            if (castAsks) menu.dismiss();
+            castAsks = false;
+            return;
+        }
+        if (castAsks) return;
+        GlassMenu.Section s = section(view.questionTitle, view.answers, null, -1, which -> answerCast(which == 0));
+        s.note = view.question;
+        showMenu(s);
+        castAsks = menu.isOpen();
+    }
+
+    private void answerCast(boolean yes) {
+        if (!castAsks) return;
+        castAsks = false;
+        if (host != null) host.castAnswer(yes);
+    }
+
     /** Glas-Menue mit einem Abschnitt. */
     private void showChoice(String title, String[] labels, String[] details, int checked, IntConsumer onPick) {
         showMenu(section(title, labels, details, checked, onPick));
@@ -1382,10 +1442,19 @@ public class PlayerActivity extends AppCompatActivity {
         int end = Math.max(dp(12) + i.right, controls.clusterEndInset());
         int max = root.getHeight() - top - dp(16) - i.bottom;
         controls.hold(true);
-        menu.show(root, sections, accent, top, end, max, () -> controls.hold(false));
+        menu.show(root, sections, accent, top, end, max, () -> {
+            controls.hold(false);
+            // Ohne Antwort geschlossen; mit einer folgt sie erst nach dem Schliessen
+            if (castAsks) handler.post(() -> answerCast(false));
+            if (!castOpen) return;
+            castOpen = false;
+            if (host != null) host.castList(false);
+        });
     }
 
+    /** Schliesst der Player das Menue selbst, ist das keine Antwort an die Uebertragung: ihre Frage kommt wieder (askCast). */
     private void dismissDialog() {
+        castAsks = false;
         if (menu != null) menu.dismissNow();
     }
 
@@ -1606,6 +1675,11 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onCast() {
+                chooseCast();
+            }
+
+            @Override
             public void onParts() {
                 chooseParts();
             }
@@ -1681,6 +1755,7 @@ public class PlayerActivity extends AppCompatActivity {
         controls.setAccent(accent);
         stage.addView(controls, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         menu = new GlassMenu(this);
+        if (host != null) controls.setCast(host.castView());
 
         skipButton = new CountdownButton(this, false);
         skipButton.setText(texts.skipIntro);

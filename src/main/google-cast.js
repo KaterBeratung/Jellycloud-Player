@@ -16,6 +16,7 @@ const { EventEmitter } = require('node:events');
 const { ticksToSeconds, secondsToTicks } = require('./jellyfin');
 const { followingEpisodes } = require('./episode-list');
 const { serverTracks } = require('./player-tracks');
+const { askWhile, sideWaits } = require('./ask-again');
 const Rules = require('../shared/google-cast');
 const Bitrate = require('../shared/bitrate');
 const Addresses = require('../shared/server-addresses');
@@ -42,6 +43,7 @@ const TIMINGS = {
   retry: 30000,
   giveUp: 300000,
   patience: 10000, // statt giveUp, solange ein Titel auf die Verbindung wartet
+  again: sideWaits, // so wartet die App, bis sie den eigenen Server zu dem, was laeuft, noch einmal fragt
   remember: 12 * 3600 * 1000
 };
 
@@ -65,6 +67,8 @@ const alive = (link, run = link.run) => {
 };
 /** Was ein Titel dem naechsten mitgibt oder sich selbst auf einem anderen Geraet (TrackWish.choose, wie _tracksOf im Player). */
 const tracksOf = ({ itemId, source, version, choice, audioIdx, subIdx, unreadable }) => (source ? { itemId, source, version, choice, audioIdx, subIdx, unreadable } : undefined);
+/** Der Eintrag, wenn die App mehr als seine Kennung hat: zu einer Warteschlange von vorhin kennt sie manchmal nur die (_recognize). */
+const known = (item) => (item?.Name ? item : null);
 const sameAccount = (a, b) => !!a && !!b && Addresses.sameId(a.userId, b.userId);
 const isSame = (a, b) => !!a && JSON.stringify(a) === JSON.stringify(b);
 
@@ -135,7 +139,7 @@ class GoogleCast extends EventEmitter {
     const { run, media, hopes } = shown;
     const isPaused = phaseOf(shown) === 'paused' || (shown.phase === 'lost' && media?.phase === 'paused');
     // Zwischen zwei Folgen steht schon die naechste da; beim Laden nie noch der Titel davor
-    const item = run ? (run.over ? run.queue[0] : run.item ?? (run.loading ? null : Rules.itemOf(media))) : isIdle(media) ? null : shown.guest?.item ?? Rules.itemOf(media);
+    const item = run ? (run.over ? known(run.queue[0]) : run.item ?? (run.loading ? null : Rules.itemOf(media))) : isIdle(media) ? null : shown.guest?.item ?? Rules.itemOf(media);
     return {
       ...out,
       mine: !isForeign(shown),
@@ -305,6 +309,15 @@ class GoogleCast extends EventEmitter {
     link.wanted = wanted;
     await this._arrived(link).catch(() => {});
     return !link.closed;
+  }
+
+  /** Der Player ist zu: was er dort weiterspielen lassen wollte (takeOver), beginnt nicht mehr, und danach fragt auch niemand mehr. Die Verbindung bleibt. */
+  dropTakeOver() {
+    const { link } = this;
+    if (!link?.wanted?.handover) return;
+    link.wanted = null;
+    if (link.arriving) this._withdraw(link);
+    this._changed();
   }
 
   /** Ein Befehl der Oberflaeche (Plan-Chromecast.md, Abschnitt 5). Nur "here" hat eine Antwort. */
@@ -618,6 +631,7 @@ class GoogleCast extends EventEmitter {
     const { itemId, mediaSourceId, audioIndex } = media; // was laeuft, gilt als gewaehlt und geht zur naechsten Folge mit
     const run = {
       ...this._newRun({ req: { itemId, mediaSourceId, audioIndex, subtitleIndex: media.subtitleIndex ?? undefined, partsOf: last.partsOf } }), loading: false, mediaId: media.id, ids: last.ids,
+      queue: last.ids.slice(last.ids.indexOf(itemId) + 1).map((Id) => ({ Id })), // auch ohne eine Antwort des Servers gehoert ihr, was danach von selbst kommt
       who: { ...last.who, userId: client.userId, deviceId: client.deviceId, token: client.token }
     };
     link.run = run;
@@ -636,10 +650,17 @@ class GoogleCast extends EventEmitter {
     this._resume(link, run);
   }
 
+  /** Fragt den eigenen Server zu dem, was laeuft (run): ein Aussetzer naehme ihm sonst bis zum Ende die Spuren und die gewaehlte Sprache. */
+  _askWhile(link, run, ask) {
+    return askWhile(ask, () => !link.closed && link.run === run, this.t.again());
+  }
+
   /** Eintrag, Spuren und Folgen zu einer wieder erkannten Uebertragung. */
   _resume(link, run) {
-    this._prepare(link, run).then(() => {
-      run.queue = run.ids.slice(run.ids.indexOf(run.itemId) + 1).map((Id) => run.upcoming.find((e) => e.Id === Id) ?? { Id });
+    const { queue } = run;
+    this._askWhile(link, run, () => this._prepare(link, run)).then(() => {
+      const next = [...run.upcoming, ...run.queue];
+      run.queue = queue.map((i) => next.find((e) => e.Id === i.Id) ?? i);
       this._adopt(run, link.media);
       this._followText(link, run);
       this._changed();
@@ -1018,13 +1039,13 @@ class GoogleCast extends EventEmitter {
     const { media } = link;
     const at = last.queue.findIndex((i) => i.Id === media.itemId);
     const run = {
-      ...last, itemId: media.itemId, item: last.queue[at], source: null, queue: last.queue.slice(at + 1), upcoming: last.upcoming.slice(last.upcoming.findIndex((e) => e.Id === media.itemId) + 1),
+      ...last, itemId: media.itemId, item: known(last.queue[at]), source: null, queue: last.queue.slice(at + 1), upcoming: last.upcoming.slice(last.upcoming.findIndex((e) => e.Id === media.itemId) + 1),
       startTicks: 0, mediaId: media.id, fresh: false, hold: false, req: { itemId: media.itemId, resume: false, from: tracksOf(last) }
     };
     link.run = run;
     this._forget(link);
     link.sent.push(run);
-    this.getClient().getItem(run.itemId).then((item) => {
+    this._askWhile(link, run, () => this.getClient().getItem(run.itemId)).then((item) => {
       if (link.closed || link.run !== run) return;
       Object.assign(run, { item }, this._chosen(item, run.req));
       const m = link.media;
@@ -1299,7 +1320,7 @@ class GoogleCast extends EventEmitter {
   /** Wo und womit ein Titel anderswo weitergeht: hier, auf einem anderen Geraet oder noch einmal; in der Form von wanted. */
   _carry(link, run) {
     if (!run) return null;
-    if (run.over) return { req: { itemId: run.queue[0].Id, resume: false, from: tracksOf(run) }, item: run.queue[0] };
+    if (run.over) return { req: { itemId: run.queue[0].Id, resume: false, from: tracksOf(run) }, item: known(run.queue[0]) };
     const { req, rewind, item, source, partsOf } = run;
     if (!source && run.loading) return { req, rewind, item };
     return { req: { itemId: run.itemId, mediaSourceId: source?.Id, startTicks: this._position(link, run), from: tracksOf(run), partsOf: partsOf ?? undefined }, item };

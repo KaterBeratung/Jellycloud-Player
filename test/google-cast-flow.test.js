@@ -15,7 +15,7 @@ const { DEFAULT_SETTINGS } = require('../src/shared/config-core');
 const { NS } = Rules;
 const SEC = 1e7;
 const HOME = 'http://192.168.1.5:8096';
-const TIMINGS = { launch: 120, consent: 200, silence: 60, load: 200, confirm: 60, between: 100, grace: 40, stop: 60, report: 10, answer: 40, poll: 25, seek: 30, volume: 20, retries: [0, 10, 20], retry: 20, giveUp: 200, patience: 60 };
+const TIMINGS = { launch: 120, consent: 200, silence: 60, load: 200, confirm: 60, between: 100, grace: 40, stop: 60, report: 10, answer: 40, poll: 25, seek: 30, volume: 20, retries: [0, 10, 20], retry: 20, giveUp: 200, patience: 60, again: () => Array(99).fill(10) };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, what, ms = 2000) {
@@ -45,10 +45,12 @@ const items = {
 const episodes = [1, 2, 3].map((n) => ({ Id: `e${n}`, Type: 'Episode', Name: `Folge ${n}`, SeriesId: 'show', SeriesName: 'Harbor Lights', ParentIndexNumber: 1, IndexNumber: n, RunTimeTicks: 1800 * SEC, MediaSources: [file(`e${n}-1`, n === 2 ? [track(1, 'Audio', 'eng'), track(2, 'Audio', 'ger', { IsDefault: true }), track(3, 'Subtitle', 'ger')] : both)] }));
 for (const e of episodes) items[e.Id] = e;
 
+/** gone: es gibt keinen Eintrag; drops: so viele Fragen nach einem Eintrag erreichen den Server nicht (ein Aussetzer). */
 const newClient = (tv, o = {}) => ({
-  baseUrl: HOME, token: 'geheim', userId: 'nutzer', deviceId: 'pc', gate: null, stops: [],
+  baseUrl: HOME, token: 'geheim', userId: 'nutzer', deviceId: 'pc', gate: null, stops: [], drops: 0,
   async getItem(id) {
     await this.gate;
+    if (this.drops-- > 0) throw failed('OFFLINE');
     if (this.gone || !items[id]) throw new Error('Server antwortet nicht');
     return structuredClone(items[id]);
   },
@@ -614,6 +616,23 @@ test('Warteschlange: weichen Ton oder Untertitel ab, beginnt die Folge gleich no
   await until(() => app.cast.state.phase === 'playing' && app.cast.state.tracks?.audioIndex === 1, 'mit Englisch');
 });
 
+test('Warteschlange: setzt der eigene Server gerade aus, wenn die Folge beginnt, kommen ihre Spuren und die gewählte Sprache nach', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.client.drops = Infinity;
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.phase === 'playing', 'Folge 2');
+  await sleep(50);
+  assert.deepEqual([app.cast.state.tracks, app.tv.plays().length], [null, 1]);
+  app.client.drops = 0;
+  await until(() => app.tv.plays().length === 2, 'neu gestartet');
+  const [ids, , ...more] = app.tv.plays()[1];
+  assert.deepEqual([ids, ...more], ['e2,e3', 'e2-1', 1, 3]);
+  await until(() => app.cast.state.phase === 'playing' && app.cast.state.tracks?.audioIndex === 1, 'mit Englisch');
+  assert.equal(app.cast.state.error, null);
+});
+
 test('Warteschlange: stimmt nur die Textspur nicht, schaltet das Gerät sie um, ohne neu zu laden', async (t) => {
   const app = create(t, { player: { autoplayNext: true } });
   await app.connect();
@@ -807,6 +826,39 @@ test('Aus dem Player: erst verbinden, dann übergeben, dann dort weiter; scheite
   assert.deepEqual([handed, app.tv.plays()], [1, [['film', 1234, 'film-hd', 1, -1]]], 'ohne Ruecksprung');
   assert.equal(await app.cast.takeOver('tv', async () => ({ itemId: 'other', startTicks: 0 })), true, 'schon verbunden');
   await until(() => app.cast.state.session.nowPlaying?.name === 'Paper Moons' && app.cast.state.phase === 'playing', 'der andere Titel');
+});
+
+test('Der Player schließt, bevor er übergeben hat: das Gerät bleibt verbunden, und niemand fragt mehr nach seinem Titel', async (t) => {
+  const app = create(t);
+  foreign(app);
+  let handed = 0;
+  const takeOver = () => app.cast.takeOver('tv', async () => (handed++, null), 'Iron Meridian');
+  const connected = takeOver();
+  app.cast.dropTakeOver();
+  assert.equal(await connected, true);
+  assert.deepEqual([app.cast.state.phase, app.cast.state.mine, app.states.some((s) => s.ask), handed], ['playing', false, false, 0], 'noch beim Verbinden');
+
+  const asked = takeOver();
+  await app.asks('replace');
+  app.cast.dropTakeOver();
+  assert.equal(await asked, true);
+  assert.deepEqual([app.cast.state.ask, app.cast.state.phase, handed], [null, 'playing', 0], 'waehrend der Frage');
+
+  // Die eigene Uebertragung wartet wieder so lange auf die Verbindung wie ohne ihn
+  const own = create(t);
+  await own.connect();
+  await own.play({ itemId: 'film' });
+  own.tv.off = true;
+  own.tv.cut();
+  await own.phase('lost');
+  own.cast.takeOver('tv', async () => (handed++, null), 'Paper Moons');
+  own.cast.dropTakeOver();
+  await sleep(TIMINGS.patience + 40);
+  assert.deepEqual([own.cast.state.phase, own.cast.state.error, handed], ['lost', null, 0]);
+  own.tv.off = false;
+  await own.phase('playing');
+  own.cast.dropTakeOver();
+  assert.deepEqual([own.cast.state.phase, own.cast.state.session.nowPlaying.id], ['playing', 'film'], 'ohne Player gibt es nichts zu verwerfen');
 });
 
 test('„Hier fortsetzen“: Stelle, Fassung und Spuren als Anfrage, dort ist gleich Schluss', async (t) => {
@@ -1062,6 +1114,26 @@ test('Neuer Start der App: schließt sich still derselben Übertragung wieder an
   app.tv.finish();
   await until(() => again.tv.plays().length === 2, 'die naechste Folge');
   assert.deepEqual(again.tv.plays()[1], ['e2,e3', 0, 'e2-1', 1, 3], 'mit denselben Spuren');
+});
+
+test('Neuer Start der App, und der eigene Server antwortet noch nicht: die Übertragung bleibt die eigene, auch über einen Folgenwechsel', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1' });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  again.tv.finish(20);
+  await again.phase('loading');
+  assert.deepEqual([again.cast.state.mine, again.cast.state.session.nowPlaying], [true, null], 'von der naechsten Folge ist nur die Kennung bekannt');
+  await until(() => again.cast.state.phase === 'playing' && again.cast.state.session.nowPlaying?.id === 'e2', 'Folge 2');
+  assert.deepEqual([again.cast.state.mine, again.cast.state.session.nowPlaying.name, again.cast.state.tracks], [true, 'Folge 2', null]);
+  again.client.drops = 0;
+  await until(() => again.cast.state.tracks && again.cast.state.phase === 'playing', 'die Spuren kommen nach');
+  assert.deepEqual([again.cast.state.mine, again.cast.state.session.nowPlaying.id], [true, 'e2']);
 });
 
 test('Wiederanschluss nur zur selben Sitzung, zum selben Konto und Server und höchstens zwölf Stunden', async (t) => {

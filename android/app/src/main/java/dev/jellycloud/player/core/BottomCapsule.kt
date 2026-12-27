@@ -7,6 +7,8 @@ package dev.jellycloud.player.core
 enum class BottomCapsule {
     /** Kurze Hinweise: Grund eines vergeblichen "Erneut versuchen", "Verbunden über …", "Neu: …". */
     RETRY, ADDRESS, NEWS,
+    /** Die Uebertragung auf ein Geraet mit Google Cast: von hier gestartet, geht sie der Wiedergabe auf anderen Geraeten vor. */
+    CAST,
     /** "Läuft auf …" mit "Hier fortsetzen" und Pause. */
     HANDOFF,
     /** "Filter und Sortierung merken?" */

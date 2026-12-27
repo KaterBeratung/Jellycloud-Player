@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
 import okhttp3.OkHttpClient
@@ -27,6 +28,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -37,6 +39,7 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -59,7 +62,10 @@ class UpdateCapsuleTest {
     private val source = UpdateSource()
     private val screen = createAndroidComposeRule<MainActivity>()
     @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
-        override fun before() = useTestAccounts(temp.root)
+        override fun before() {
+            useTestAccounts(temp.root)
+            AppModel.castHere = { true } // das Symbol zum Uebertragen steht auf den meisten Handys daneben
+        }
     }).around(source).around(screen)
 
     private val mock = System.getProperty("jc.mock").orEmpty().trimEnd('/')
@@ -104,7 +110,7 @@ class UpdateCapsuleTest {
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         // Gesucht wird nur, wenn der Test es will, nicht auch von selbst nach dem Start
         onMain { model().settings.update { it.copy(autoUpdateCheck = false) } }
-        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.runOnUiThread { model().castIntroduced = true; model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         screen.waitForText("Weiterschauen")
         settle(1200)
@@ -145,6 +151,23 @@ class UpdateCapsuleTest {
         assertBesideProfile(cap)
         assertTrue("Ein Kreis: ${cap.width / density} dp", abs(cap.width - 48 * density) < 1)
         shot("update-kapsel-schmal")
+    }
+
+    /** Alle vier Zeichen, Update, Uebertragen, "Läuft gerade", Profil: auch bei 360 dp und doppelter Schrift stehen sie ganz neben dem Titel. */
+    @Test @Config(qualifiers = "de-rDE-w360dp-h800dp-port-night-xhdpi") fun nebenAllenZeichenBeiDoppelterSchrift() {
+        RuntimeEnvironment.setFontScale(2f)
+        debug("/__debug/session?device=Wohnzimmer%20Apple%20TV&at=600")
+        signIn()
+        val now = hasContentDescription("Läuft gerade", substring = true) and hasClickAction()
+        waitFor { screen.onAllNodes(now).fetchSemanticsNodes().isNotEmpty() }
+        find()
+        val row = listOf(isHeading() and hasText("Start"), capsule, hasContentDescription("Auf ein Gerät übertragen") and hasClickAction(), now, profile).map(::bounds)
+        row.zipWithNext { a, b -> assertTrue("nebeneinander: $row", a.right <= b.left + 1) }
+        row.drop(1).forEach { assertTrue("48 dp: $row", abs(it.width - 48 * density) < 1 && abs(it.height - 48 * density) < 1) }
+        val title = mutableListOf<TextLayoutResult>()
+        screen.onNode(isHeading() and hasText("Start")).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(title) }
+        assertFalse("\"Start\" ganz zu lesen", title.single().hasVisualOverflow || title.single().isLineEllipsized(0))
+        shot("update-kapsel-alle-zeichen")
     }
 
     @Test @Config(qualifiers = TELEVISION) fun fernseher() {

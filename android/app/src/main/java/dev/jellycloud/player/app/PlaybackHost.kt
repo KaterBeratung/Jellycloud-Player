@@ -14,6 +14,7 @@ import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.Artwork
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.Bitrate
+import dev.jellycloud.player.core.CastRules
 import dev.jellycloud.player.core.ConnectionTrouble
 import dev.jellycloud.player.core.DeviceProfile
 import dev.jellycloud.player.core.JellyJson
@@ -32,6 +33,7 @@ import dev.jellycloud.player.core.SeasonChoice
 import dev.jellycloud.player.core.StopReports
 import dev.jellycloud.player.core.TrackWish
 import dev.jellycloud.player.core.UiLanguage
+import dev.jellycloud.player.playback.CastView
 import dev.jellycloud.player.playback.DeviceCodecs
 import dev.jellycloud.player.playback.DeviceInfo
 import dev.jellycloud.player.playback.PlayerActivity
@@ -90,11 +92,19 @@ object PlaybackHost : PlayerHost {
         var segments: List<MediaSegment> = emptyList()
         var outputChannels = 2
         var job: Job? = null
+        /** Gibt dem Player jeden neuen Stand der Uebertragung (`followCast`). */
+        var cast: Job? = null
         /** Laedt neben dem Plan, was zum Eintrag gehoert (`loadExtras`). */
         var extras: Job? = null
         var revision = 0
+        /** Wo der Player schloss (ms) und ob der Titel da zu Ende war (`handOver`). */
+        var stoppedAt = 0L
+        var ended = false
         val played = linkedSetOf<String>()
         val series = linkedSetOf<String>()
+
+        /** Was gerade laeuft, fuer Fragen der Uebertragung. */
+        val title: String? get() = CastRules.titleOf(plan?.item ?: known)
 
         /** Ein anderer Eintrag beginnt: was zum vorigen gehoert oder noch fuer ihn laedt, gilt nicht mehr. */
         fun leaveItem() {
@@ -140,7 +150,7 @@ object PlaybackHost : PlayerHost {
         val item = request.item
         val run = Run(
             activity.applicationContext, model, client, prefs, lang, DeviceInfo.isHdr(activity), item,
-            Wish(PlaybackPlanner.Request(item.id, request.choice, startMs = request.startTicks?.let { it / 10_000 }, resume = !request.fromStart)),
+            Wish(PlaybackPlanner.Request(item.id, request.choice, request.versionName, request.playing, request.startTicks?.let { it / 10_000 }, !request.fromStart)),
             request.partsOf,
         )
         try {
@@ -162,6 +172,7 @@ object PlaybackHost : PlayerHost {
                 putInt("nowPlayingIcon", R.drawable.ic_stat_notify)
             }
             activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtras(session))
+            run.cast = followCast(model)
         } catch (e: Exception) {
             active = null
             model.playbackLog.note("ende", "Start fehlgeschlagen: ${e.javaClass.simpleName}")
@@ -519,11 +530,82 @@ object PlaybackHost : PlayerHost {
         return IntConsumer { first(it) }
     }
 
+    // ---------- Uebertragen (Google Cast) aus dem Player ----------
+
+    /** Bei jeder Aenderung ein neues Symbol und eine neue Geraeteliste; ein gescheitertes Verbinden sagt der Player selbst, der Film laeuft weiter. */
+    private fun followCast(model: AppModel): Job = scope.launch {
+        model.cast.state.collect { cast ->
+            val player = PlayerActivity.current() ?: return@collect
+            player.castChanged(cast.error?.text(player))
+            if (cast.error != null) model.cast.dismissError()
+        }
+    }
+
+    override fun castView(): CastView? {
+        val run = active ?: return null
+        val cast = run.model.cast.state.value.takeIf { it.available } ?: return null
+        val again = cast.devices.isEmpty() && cast.nothingFound && !cast.noNetwork
+        fun text(id: Int) = run.app.getString(id)
+        val here = if (run.app.resources.configuration.smallestScreenWidthDp >= 600) R.string.casting_none_tablet else R.string.casting_none_phone
+        return CastView(
+            when { cast.connected -> CastView.CONNECTED; cast.phase == CastPhase.CONNECTING -> CastView.CONNECTING; else -> CastView.OFF },
+            cast.label(run.app),
+            text(R.string.casting_to),
+            when { cast.devices.isNotEmpty() -> null; cast.noNetwork -> text(R.string.casting_no_network); again -> text(R.string.casting_none) + "\n" + text(here)
+                else -> text(R.string.casting_searching) },
+            if (again) arrayOf("") else cast.devices.map { it.id }.toTypedArray(),
+            if (again) arrayOf(text(R.string.casting_search_again)) else cast.devices.map { it.name }.toTypedArray(),
+            if (again) null else cast.devices.map { it.detail }.toTypedArray(),
+            cast.devices.indexOfFirst { it.id == cast.device?.id },
+        ).apply {
+            // Seit der Frage kann hier die naechste Folge begonnen haben: uebertragen wuerde die
+            cast.replaces?.let {
+                ask(text(R.string.casting_symbol), run.app.getString(R.string.casting_replace_title, it.device, it.title.orEmpty()) + " " +
+                    run.app.getString(R.string.casting_replace_text, run.title.orEmpty()), text(R.string.casting_replace), text(R.string.cancel))
+            }
+        }
+    }
+
+    override fun castList(open: Boolean) { active?.model?.cast?.search(open) }
+
+    /** Bis der Fernseher bereit ist, laeuft der Film hier weiter; geht dort etwas schief, einfach weiter (`followCast`). */
+    override fun castPick(id: String) {
+        val run = active ?: return
+        val cast = run.model.cast
+        val now = cast.state.value
+        if (now.phase == CastPhase.CONNECTING && now.device?.id == id) cast.disconnect() // doch nicht
+        else cast.takeOver(id, run.title) { handOver(run) }
+    }
+
+    /** Das Einzige, was die Uebertragung fragt, solange der Player offen ist: ob der Titel ersetzen darf, was dort laeuft. */
+    private val CastState.replaces get() = ask?.takeIf { it.kind == CastState.AskKind.REPLACE }
+
+    override fun castAnswer(yes: Boolean) { active?.model?.cast?.answer(yes) }
+
+    /** Der Fernseher uebernimmt: hier schliesst der Player, dort geht es an dieser Stelle mit diesen Spuren weiter. null: hier laeuft nichts mehr. */
+    private fun handOver(run: Run): PlayRequest? {
+        val player = PlayerActivity.current()?.takeIf { run === active } ?: return null
+        if (run.known.isSeries) return null // ihre Folge steht noch nicht fest
+        player.closeFromHost()
+        val next = run.next?.takeIf { run.ended }
+        val asked = (if (next == null) run.wish else run.onward(next.id)).request
+        // Der Titel, dessen Plan noch aussteht (naechste Folge, Teil), beginnt, wo er sollte
+        val loaded = run.plan?.item?.takeIf { next == null && it.id == run.known.id }
+        return PlayRequest(
+            loaded ?: next ?: run.known, asked.choice, fromStart = !asked.resume, startTicks = (if (loaded != null) run.stoppedAt else asked.startMs)?.times(10_000),
+            partsOf = run.parts?.parts?.firstOrNull()?.id ?: run.partsOf, playing = asked.playing, versionName = asked.versionName,
+        )
+    }
+
     override fun finished(positionMs: Long, durationMs: Long, ended: Boolean, error: String?, errorKind: String?) {
         val run = active ?: return
         active = null
+        run.stoppedAt = positionMs
+        run.ended = ended
+        run.model.cast.dropTakeOver()
         run.job?.cancel()
         run.extras?.cancel()
+        run.cast?.cancel()
         // Waehrend der Wiedergabe wechselt die Adresse nicht (`AppModel.checkAddress`): wechselte das Netz, gilt es jetzt, auch nach einem Start ohne Plan
         run.model.checkAddress()
         run.model.playbackLog.note("ende", "bei ${positionMs / 1000} von ${durationMs / 1000} s" + (if (ended) ", Dateiende" else "") +

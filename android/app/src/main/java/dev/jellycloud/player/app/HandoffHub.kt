@@ -14,8 +14,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * (`HandoffPolling`); ruht die Abfrage, ist alles leer (nichts Veraltetes bleibt stehen). Gesteuert und angehalten werden nur Sitzungen des eigenen Kontos
  * aus der letzten Abfrage.
  * Nur vom Hauptthread benutzen.
+ *
+ * casting: gehoert diese Sitzung zur eigenen Uebertragung (`CastHub.shows`)? Sie hat ihre eigene Kapsel und kommt hier nicht noch einmal vor.
  */
-class HandoffHub(private val client: () -> JellyfinClient?) {
+class HandoffHub(private val casting: (Handoff.Session) -> Boolean = { false }, private val client: () -> JellyfinClient?) {
     /** own: eigenes Geraet und Konto; streams: was gerade laeuft; offers: was sich uebernehmen und steuern laesst. */
     data class Feed(val own: Handoff.Own? = null, val streams: List<Handoff.Session> = emptyList(), val offers: List<Handoff.Session> = emptyList())
 
@@ -50,7 +52,7 @@ class HandoffHub(private val client: () -> JellyfinClient?) {
         val c = client() ?: return clear()
         val mine = generation
         try {
-            val all = Handoff.sessionsOf(c.sessionsOverview())
+            val all = Handoff.sessionsOf(c.sessionsOverview()).filterNot(casting)
             if (mine != generation || client() !== c) return
             val own = Handoff.Own(c.deviceId, c.userId.orEmpty())
             val now = System.currentTimeMillis()

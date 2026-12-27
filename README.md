@@ -831,9 +831,12 @@ Seit 1.2.133 (Windows) und 1.2.134 (Android; nicht auf Android TV und nicht im B
 - **Gleiche Wahl wie im Player:** Stelle, Rücksprung, Fassung, Ton und Untertitel folgen denselben Regeln (`TrackWish`). Die nächsten Folgen gehen als Warteschlange
   mit („Nächste Folge automatisch“), die Serie läuft also auch weiter, wenn die App zu ist. Wählt der Server für die nächste Folge andere Spuren, lädt die App sie
   gleich mit den richtigen.
-- **Die App beendet nie von selbst:** Schließen, Ruhezustand oder ein Netzwechsel lassen den Fernseher weiterspielen. Reißt die Verbindung ab, kommt sie bis zu
-  5 Minuten lang von selbst wieder; nach einem Neustart der App (bis 12 Stunden) schließt sie sich derselben Übertragung wieder an. Ein Profilwechsel trennt nur, das
-  Abmelden beendet vorher die eigene Übertragung.
+- **Die App beendet nie von selbst:** Schließen, Ruhezustand oder ein Netzwechsel lassen den Fernseher weiterspielen. Reißt die Verbindung ab, kommt sie von selbst
+  wieder (Windows versucht es 5 Minuten, unter Android entscheidet das Googles Bibliothek); nach einem Neustart der App (bis 12 Stunden) schließt sie sich derselben
+  Übertragung wieder an. Ein Profilwechsel trennt nur, das Abmelden beendet vorher die eigene Übertragung.
+- **Android kann weniger:** Googles Bibliothek hält eine Verbindung. Beim Wechsel des Geräts endet erst das alte, dann beginnt das neue. Sie sagt auch nicht, was dort
+  läuft, bevor sie verbindet: endet die Verbindung, verbindet sich die App nicht von selbst neu, sondern bietet „Erneut versuchen“ und „Hier abspielen“ an, sonst
+  startete der Empfänger womöglich über einer anderen App. Wer sich nach „Trennen“ abmeldet, beendet eine dort noch laufende Übertragung nur unter Windows.
 - **Welche Adresse das Gerät bekommt:** Es kennt weder `localhost` noch Namen, die nur das Heimnetz auflöst, noch ein VPN. Die App nennt ihm deshalb die Adresse, unter
   der derselbe Server (gleiche Kennung) dort erreichbar ist, und versucht eine nach der anderen. **Eine https-Adresse wird nie still gegen http getauscht**, die App
   fragt vorher; ein selbst erstelltes Zertifikat nimmt der Chromecast nie an.

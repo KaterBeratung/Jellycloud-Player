@@ -174,6 +174,7 @@ import dev.jellycloud.player.ui.seerr.ReportIssue
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrRow
 import dev.jellycloud.player.ui.seerr.rememberIssueReport
+import dev.jellycloud.player.ui.cast.CastButton
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
@@ -343,8 +344,11 @@ fun DetailPage(page: Page.Detail) {
                 }
                 TopVeil(headerPassed(list))
                 // "…" oben rechts, gegenueber dem Zurueck-Knopf und im selben Abstand zum Rand (Apple Build 112); auf dem Fernseher Knoepfe im Kopf
-                if (!layout.isTV) DetailMoreButton(shown, store, tracks, toggle,
-                    Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp))
+                if (!layout.isTV) Row(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(end = layout.pad - 2.dp, top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CastButton(overImage = true)
+                    DetailMoreButton(shown, store, tracks, toggle)
+                }
             }
         }
         ImageBackButton({ nav.pop() }, Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(start = layout.pad - 2.dp, top = 6.dp))
@@ -630,14 +634,15 @@ internal fun FittedMetaLine(genres: List<String>, parts: List<String>, leading: 
 /**
  * Tags der Fassung: nur die hervorgehobenen (Bild, Ton, Wiedergabe), die Wiedergabe vorn (Apple 112.17, auch auf dem Fernseher). Die Marke "Gesehen"
  * davor ist entfallen, den Stand zeigt der Knopf. Ohne Datei (Serie, Kollektion) keine Tags. Der Platz des Wiedergabe-Tags steht schon, bis der Server
- * geantwortet hat; dann blendet es ein.
+ * geantwortet hat; dann blendet es ein. Es gilt fuer den Player dieses Geraets: mit einem Fernseher verbunden (`CastHub`) steht es nicht da.
  */
 @Composable
 internal fun DetailTags(shown: BaseItem, store: DetailStore, source: MediaSource?, audio: MediaStream?, modifier: Modifier = Modifier) {
     if (source == null) return
+    val casting by LocalAppModel.current.cast.state.collectAsState()
     val playable = shown.isMovie || shown.isEpisode
     val outlook = store.outlook
-    val playback = if (playable && !store.outlookFailed) (outlook?.kind?.method ?: "DirectStream") else null
+    val playback = if (playable && !store.outlookFailed && !casting.connected) (outlook?.kind?.method ?: "DirectStream") else null
     val tags = remember(source, audio, playback) { MediaTags.page(source, audio, playback) }
     if (tags.isEmpty()) return
     MediaTagRow(tags, size = TagSize.REGULAR, surface = TagSurface.PAGE, modifier = modifier.padding(vertical = 4.dp),
@@ -803,7 +808,7 @@ private enum class MoreSub { PART, VERSION, AUDIO, SUBTITLES }
  * melden". Ein Untermenue zeigt oben "Zurueck" ins Hauptmenue; eine Wahl schliesst das Menue.
  */
 @Composable
-private fun DetailMoreButton(shown: BaseItem, store: DetailStore, tracks: PageTracks, onToggle: (DetailStore.Toggle) -> Unit, modifier: Modifier) {
+private fun DetailMoreButton(shown: BaseItem, store: DetailStore, tracks: PageTracks, onToggle: (DetailStore.Toggle) -> Unit) {
     val model = LocalAppModel.current
     val nav = LocalNavigator.current
     val context = LocalContext.current
@@ -822,7 +827,7 @@ private fun DetailMoreButton(shown: BaseItem, store: DetailStore, tracks: PageTr
         dev.jellycloud.player.core.SeerrRequests.Issues.canReport(seerrUser?.permissions)
     val favorite = shown.userData?.isFavorite == true
     fun close() { open = false }
-    Box(modifier) {
+    Box {
         TonalIconButton(JcIcons.More, stringResource(R.string.more), { sub.reset(); open = true }, size = 44.dp, iconSize = 22.dp, shade = Color.Black.copy(alpha = 0.4f))
         AppMenu(open, ::close, title = shown.name, modifier = Modifier.animateContentSize(if (LocalMotionReduced.current) snap() else Motion.move()), submenu = sub) {
             when (val at = sub.sub) {

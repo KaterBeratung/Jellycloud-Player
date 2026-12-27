@@ -36,6 +36,8 @@ data class JcLayout(
     // halbiert (Plakate 230 -> 115 dp, Raster ab 220 -> 110 dp, Abstand 28 -> 14 dp: 7 Spalten wie Apple TV, bis 1.2.68 waren es 6; Plan-Apple-B118
     // TV1 f). Nur der Rand bleibt mit 48 dp breiter als 80 / 2: er ist auch der Sicherheitsrand fuer Overscan, den Android-Fernseher verlangen
     val pad: Dp get() = side + if (isTV) 48.dp else if (isTablet) 28.dp else 16.dp
+    /** Zwischen den Knoepfen rechts in einer Kopfzeile. Schmaler als 360 dp keiner: jeder bringt 48 dp Trefferflaeche mit, der Titel braucht den Platz. */
+    val headerGap: Dp get() = if (width < 360.dp) 0.dp else 8.dp
     val posterWidth: Dp get() = if (isTV) 115.dp else if (isTablet) 150.dp else 118.dp
     val landscapeWidth: Dp get() = posterWidth * 1.9f
     val gridMin: Dp get() = if (isTV) 110.dp else if (isTablet) 150.dp else 96.dp

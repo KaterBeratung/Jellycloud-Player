@@ -48,14 +48,15 @@ class QuickActionActivity : Activity() {
         bringAppToFront()
         finish()
     }
+}
 
-    private fun bringAppToFront() {
-        val main = MainActivity::class.java.name
-        val task = runCatching {
-            getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull { it.taskInfo.baseActivity?.className == main }
-        }.getOrNull()
-        if (task != null && runCatching { task.moveToFront() }.isSuccess) return
-        startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
-    }
+/** Holt die Aufgabe der App nach vorn, wie sie war (auch mit offenem Player); gibt es keine, startet die App wie vom Symbol. */
+internal fun Activity.bringAppToFront() {
+    val main = MainActivity::class.java.name
+    val task = runCatching {
+        getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull { it.taskInfo.baseActivity?.className == main }
+    }.getOrNull()
+    if (task != null && runCatching { task.moveToFront() }.isSuccess) return
+    startActivity(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
 }

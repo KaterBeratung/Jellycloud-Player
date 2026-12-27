@@ -188,13 +188,14 @@ fun PageHeader(title: String, modifier: Modifier = Modifier, trailing: @Composab
 
 /**
  * Titel einer Kopfzeile, einzeilig. Neben mehreren Werkzeugen (schmales Handy, grosse Schrift) wird er kleiner, statt nach wenigen Buchstaben
- * abzubrechen ("Koll…"); der Platz bleibt so hoch wie die volle Schrift, er steht weiter auf der Mitte der Knoepfe.
+ * abzubrechen ("Koll…"), notfalls auch bei grosser Schrift bis 16 dp; der Platz bleibt so hoch wie die volle Schrift, er steht weiter auf der
+ * Mitte der Knoepfe.
  */
 @Composable
 internal fun HeaderTitle(title: String, style: TextStyle, modifier: Modifier = Modifier) {
     Box(modifier.heightIn(min = with(LocalDensity.current) { style.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
         Text(title, style = style, color = LocalTheme.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = style.fontSize, stepSize = 1.sp),
+            autoSize = TextAutoSize.StepBased(minFontSize = with(LocalDensity.current) { 16.dp.toSp() }, maxFontSize = style.fontSize, stepSize = 1.sp),
             modifier = Modifier.semantics { heading() })
     }
 }
@@ -384,12 +385,12 @@ internal fun BoxScope.TopVeil(shown: Boolean) {
         .graphicsLayer { alpha = strength }, 0f to 1f, 0.55f to 0.88f, 1f to 0f)
 }
 
-/** Innenabstand fuer scrollende Seiten: unten Platz fuer die Reiterleiste. */
+/** Innenabstand fuer scrollende Seiten: unten Platz fuer die Reiterleiste und die Kapsel, die ueber ihr steht (die Uebertragung auf jeder Seite). */
 @Composable
 fun pageContentPadding(extraBottom: Dp = 16.dp): PaddingValues {
     val insets = LocalChromeInsets.current
-    return PaddingValues(bottom = insets.bottom + extraBottom)
+    return PaddingValues(bottom = insets.bottom + extraBottom + standingCapsuleSpace())
 }
 
 @Composable
-fun BottomBarSpace() = Spacer(Modifier.height(LocalChromeInsets.current.bottom + 16.dp))
+fun BottomBarSpace() = Spacer(Modifier.height(LocalChromeInsets.current.bottom + 16.dp + standingCapsuleSpace()))

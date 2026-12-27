@@ -53,6 +53,11 @@ data class PlayRequest(
      * die Wiedergabe sie auch, wenn ein spaeterer startet (Liste "Teile", der naechste am Ende).
      */
     val partsOf: String? = null,
+    /** Ausdruecklich auf diesem Geraet ("Hier fortsetzen"), auch waehrend einer Uebertragung (`CastHub.takes`). */
+    val here: Boolean = false,
+    /** Der Titel lief eben auf dem anderen Geraet: mit welchen Spuren, ohne dass jemand sie verlangt haette, und in welcher Fassung die Titel davor. */
+    val playing: dev.jellycloud.player.core.Media.StreamChoice? = null,
+    val versionName: String? = null,
 )
 
 /** Die Startanimation steht noch ueber der Oberflaeche: ein Hinweis unten ("Verbunden über …") wartet, bis sie geht (Apple 115.9). */

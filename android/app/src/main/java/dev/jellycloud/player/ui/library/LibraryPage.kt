@@ -90,6 +90,7 @@ import dev.jellycloud.player.design.rememberGridRise
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
+import dev.jellycloud.player.ui.cast.CastButton
 import dev.jellycloud.player.ui.shell.LocalStandingCapsules
 import dev.jellycloud.player.ui.shell.HeaderTitle
 import dev.jellycloud.player.ui.shell.MainTab
@@ -382,7 +383,8 @@ internal fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, mo
     Row(
         modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = LocalChromeInsets.current.top)
             .padding(start = if (pushed) 4.dp + layout.side else layout.pad, end = layout.pad - 4.dp, top = 8.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (pushed) 4.dp else 8.dp),
+        // Auf dem Handy ruecken die Werkzeuge zusammen (jedes bringt 48 dp Trefferflaeche mit): bei 360 dp braucht der Titel den Platz
+        horizontalArrangement = Arrangement.spacedBy(if (pushed) 4.dp else if (layout.isTablet) 8.dp else 0.dp),
     ) {
         if (pushed) BackArrowButton({ nav.pop() })
         Column(Modifier.weight(1f).padding(top = lead)) {
@@ -393,7 +395,13 @@ internal fun LibraryHeader(title: String, subtitle: String?, pushed: Boolean, mo
                 overflow = TextOverflow.Ellipsis, modifier = if (subtitle == null) Modifier.clearAndSetSemantics { } else Modifier)
         }
         tools?.invoke()
-        if (!pushed) ProfileButton()
+        if (!pushed) {
+            // Diese beiden stehen auf jeder Seite an derselben Stelle
+            Row(horizontalArrangement = Arrangement.spacedBy(layout.headerGap)) {
+                CastButton()
+                ProfileButton()
+            }
+        }
     }
 }
 
@@ -419,7 +427,7 @@ private fun FilterMenu(store: LibraryStore, sub: SubmenuState<FilterSub>, close:
     // Wie beim Oeffnen: endet die Wiedergabe dort, waehrend das Menue offen ist, verschwindet kein Eintrag unter dem Finger
     val tv = LocalLayout.current.isTV
     val standing = LocalStandingCapsules.current
-    val resets = remember { tv || standing.capsule == BottomCapsule.HANDOFF }
+    val resets = remember { tv || standing.capsule == BottomCapsule.HANDOFF || standing.capsule == BottomCapsule.CAST }
     when (sub.sub) {
         null -> {
             Libraries.Filter.entries.forEach { f -> MenuItem(f.title, q.filter == f, FilterMenuSymbol.filter(f)) { close(); store.change(q.copy(filter = f)) } }
