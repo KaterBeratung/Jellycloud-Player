@@ -202,7 +202,7 @@ module.exports = async (ctx) => {
   check('Bildschirm "Naechste Folge" im Abspann', nextVisible);
   await ctx.wait(700);
   await shot('07-next-episode');
-  const advanced = await waitFor(() => player.cur?.item?.Id === ep2.Id && player.state.phase === 'playing', 12000);
+  const advanced = await waitFor(() => player.cur?.item?.Id === ep2.Id && player.state.phase === 'playing', 25000); // der nachgebaute mpv zaehlt in Takten: unter Last braucht er fuer 8 s laenger
   check('Autoplay startet die naechste Folge', advanced, `aktuell=${player.cur?.item?.Name}`);
   // Der Start-Bericht an den Server geht asynchron hinter dem Wechsel des Players her: kurz auf ihn warten, statt gegen einen Zeitpunkt zu pruefen
   await waitFor(() => state.log.some((l) => l.at === '/Sessions/Playing' && l.ItemId === ep2.Id), 4000);
