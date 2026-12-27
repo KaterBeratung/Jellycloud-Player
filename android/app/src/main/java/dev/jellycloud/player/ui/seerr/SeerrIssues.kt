@@ -147,7 +147,7 @@ class IssuesStore {
                 }
             }
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
             if (!loaded) issues = emptyList()
             shown = wanted
             error = ConnectionTrouble.pageError(e, "Gemeldete Probleme")
@@ -282,7 +282,7 @@ private class IssueStore(private val id: Int) {
             issue = found
             if (title == null && found != null) title = runCatching { seerr.media(found.mediaType, found.tmdbId)?.title }.getOrNull()
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
             if (issue == null) error = if (e.status == 404) SeerrRequests.refusal(e, issue = true) else ConnectionTrouble.pageError(e, "Meldung")
         }
     }
@@ -313,7 +313,7 @@ private class IssueStore(private val id: Int) {
                 model.seerr.requested()
                 if (!deleted) load(model)
             } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
-                if (e.status == 401) model.seerr.sessionExpired(seerr)
+                model.seerr.refused(seerr, e)
                 val reason = SeerrRequests.refusal(e, issue = true)
                 error = reason
                 if (!shown) noteSeerrNotDone(model, failed, reason)
@@ -558,7 +558,7 @@ class IssueReport(private val model: AppModel, val item: BaseItem, type: Int = 1
                 model.seerr.requested()
                 Toast.makeText(app, R.string.issue_reported, Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                if (e is SeerrError && e.status == 401) model.seerr.sessionExpired(seerr)
+                model.seerr.refused(seerr, e)
                 val reason = if (e is JellyfinError) model.refused(client, e) ?: return@launch else e
                 error = ConnectionTrouble.pageError(reason, "Problem melden").takeUnless { model.seerr.connection.value.status == SeerrHub.Status.UNAUTHORIZED }
                 if (!shown) Toast.makeText(app, ConnectionTrouble.notDone(ConnectionTrouble.sentence(app.getString(R.string.issue_report_failed)), reason), Toast.LENGTH_LONG).show()

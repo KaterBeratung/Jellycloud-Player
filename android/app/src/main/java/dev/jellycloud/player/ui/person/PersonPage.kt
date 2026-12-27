@@ -85,7 +85,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.jellycloud.player.core.SeerrClient
-import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrPerson
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.ui.seerr.SeerrOpening
@@ -99,7 +98,7 @@ import dev.jellycloud.player.ui.seerr.seerrHint
 // Filmografie und fehlende Angaben dazu (`PersonRules.rows`, `fillGaps`).
 
 /** Eine Seite fuer beide Wege: `id` (Kennung der Mediathek) oder `seerrId` (TMDB-Nummer einer Person eines Seerr-Titels). */
-class PersonStore(val id: String?, val seerrId: Int? = null, private val seerrExpired: (SeerrClient) -> Unit = {}) {
+class PersonStore(val id: String?, val seerrId: Int? = null, private val seerrRefused: (SeerrClient, Exception) -> Unit = { _, _ -> }) {
     var profile by mutableStateOf<PersonRules.Profile?>(null)
         private set
     var items by mutableStateOf(emptyList<BaseItem>())
@@ -180,7 +179,7 @@ class PersonStore(val id: String?, val seerrId: Int? = null, private val seerrEx
     /** Eine Frage an Seerr; ohne Antwort null. Nimmt es die Anmeldung nicht mehr an, erfaehrt es die App (bis 1.2.128 blieb es still). */
     private suspend fun <T> quiet(seerr: SeerrClient, failed: (Exception) -> Unit = {}, ask: suspend SeerrClient.() -> T): T? =
         try { seerr.ask() } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            if ((e as? SeerrError)?.status == 401) seerrExpired(seerr)
+            seerrRefused(seerr, e)
             failed(e)
             null
         }
@@ -213,7 +212,7 @@ private fun PersonPage(libraryId: String?, seerrId: Int?, pageName: String?) {
     val seerrClient by model.seerr.client.collectAsState()
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val c = client ?: return
-    val store = retained("person") { PersonStore(libraryId, seerrId, model.seerr::sessionExpired) }
+    val store = retained("person") { PersonStore(libraryId, seerrId, model.seerr::refused) }
     val list = retained("personList") { LazyListState() }
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }

@@ -267,7 +267,7 @@ test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const shown = new Promise((ok) => m.once('playback-restart', () => ok(true)));
-  await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8` });
+  await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, hls: true });
   assert.equal(await Promise.race([shown, wait(4000).then(() => false)]), true, 'erstes Bild nach dem ersten Stueck');
 });
 
@@ -304,7 +304,7 @@ test('echtes mpv: Fortsetzen am Stueckanfang zeigt das erste Bild des Stuecks, d
   const url = `http://127.0.0.1:${server.address().port}/main.m3u8`;
   const load = async (o) => {
     const shown = restarted();
-    await m.load({ url, ...o });
+    await m.load({ url, hls: true, ...o });
     await shown;
     await wait(200);
     return at();
@@ -351,7 +351,7 @@ test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder
       for (let i = 0; i < 250 && !done(); i++) await wait(20);
       await wait(300);
     };
-    await m.load({ url, loosePieces });
+    await m.load({ url, hls: true, loosePieces });
     await until(() => pictures.length);
     pictures.length = 0;
     asked.length = 0;
@@ -404,7 +404,7 @@ test('echtes mpv: ist der Server bei einem Sprung weg, meldet es das Ende auf ei
     for (const [jump, loosePieces] of [[own, 0], [own, 6], [foreign, 0]]) {
       const what = `${jump.name}, loosePieces ${loosePieces}, Ton ${soundSec} s`;
       away = false;
-      await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, loosePieces });
+      await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, hls: true, loosePieces });
       await until(() => m.aim === null);
       assert.equal(m.aim, null, `der Film laeuft (${what})`);
       away = true;
@@ -591,7 +591,7 @@ test('echtes mpv: leitet der Server das Video an einen anderen Rechner weiter, b
     res.end(data.subarray(sendFrom(q, res, data)));
   });
   await new Promise((ok) => other.listen(0, '127.0.0.2', ok));
-  const server = http.createServer((q, res) => res.writeHead(302, { location: `http://127.0.0.2:${other.address().port}/film.mkv` }).end());
+  const server = http.createServer((q, res) => res.writeHead(302, { location: `http://127.0.0.2:${other.address().port}${q.url}` }).end());
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => {
     for (const s of [server, other]) {
@@ -604,9 +604,79 @@ test('echtes mpv: leitet der Server das Video an einen anderen Rechner weiter, b
   const since = Date.now();
   assert.equal(await opens(m, { ...film, bridge: true }), false, 'FFmpeg folgt der Weiterleitung nicht');
   assert.ok(Date.now() - since < 2000, `und sagt es gleich (${Date.now() - since} ms)`);
+  assert.equal(await opens(m, { ...film, url: film.url.replace('film.mkv', 'master.m3u8'), hls: true }), false, 'der Liste des Umwandlers folgt auch curl nicht: an die Stuecke darin ginge das Token mit');
   assert.deepEqual(seen, []);
   assert.equal(await opens(m, film), true, 'curl folgt ihr');
   assert.ok(seen.length > 0 && seen.every((a) => a === null), `ohne das Token: ${seen}`);
+});
+
+test('echtes mpv: steht in einer Film.mkv oder einem Untertitel in Wahrheit eine Liste, fragt es keine Adresse daraus', opts, async (t) => {
+  const { data } = makeFilm(t, 2);
+  const { dir } = makePieces(t, 12, 6);
+  const seen = [];
+  const other = http.createServer((q, res) => {
+    seen.push(q.url);
+    res.end(data.subarray(sendFrom(q, res, data)));
+  });
+  await new Promise((ok) => other.listen(0, '127.0.0.2', ok));
+  const far = `http://127.0.0.2:${other.address().port}`;
+  const lists = {
+    m3u: `#EXTM3U\n#EXTINF:0,Film\n${far}/m3u\n`,
+    hls: `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\n${far}/hls\n#EXT-X-ENDLIST\n`,
+    pls: `[playlist]\nFile1=${far}/pls\nNumberOfEntries=1\nVersion=2\n`,
+    edl: `# mpv EDL v0\n${far}/edl\n`,
+    srt: `# mpv EDL v0\n0:00:00.00 0:00:05.00 x=1,file=${far}/srt\n`, // zugleich ein Untertitel, den Jellyfin umwandelt, ohne es zu merken
+    dash: `<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT3S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000" codecs="avc1.4d401e"><BaseURL>${far}/dash</BaseURL></Representation></AdaptationSet></Period></MPD>\n`
+  };
+  const server = http.createServer((q, res) => {
+    const name = q.url.slice(1);
+    if (/^main/.test(name)) return fs.createReadStream(path.join(dir, name)).pipe(res);
+    if (!lists[name]) return res.end(data.subarray(sendFrom(q, res, data)));
+    const text = Buffer.from(lists[name]);
+    res.end(text.subarray(sendFrom(q, res, text)));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    for (const s of [server, other]) {
+      s.closeAllConnections();
+      s.close();
+    }
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const own = `http://127.0.0.1:${server.address().port}`;
+  for (const name of Object.keys(lists)) {
+    for (const bridge of [true, false]) {
+      for (const matroska of [true, false]) assert.equal(await opens(m, { url: `${own}/${name}`, bridge, matroska }), false, `${name}, bridge ${bridge}, matroska ${matroska}`);
+    }
+  }
+  const externalSubs = Object.keys(lists).map((name, index) => ({ index, url: `${own}/${name}`, title: name, lang: 'ger' }));
+  for (const film of [{ url: `${own}/film`, bridge: true, matroska: true }, { url: `${own}/main.m3u8`, hls: true }]) {
+    const loaded = new Promise((ok) => m.once('file-loaded', ok));
+    await m.load({ ...film, externalSubs });
+    await loaded;
+    m.attachExternalSubs(() => 0);
+    await wait(700);
+    assert.deepEqual(seen, [], film.url);
+  }
+});
+
+test('echtes mpv: hat eine Matroska-Datei Kapitel mit eigener Reihenfolge, laufen nur diese Abschnitte; ihre Untertitel daneben auch', opts, async (t) => {
+  const data = tinyMkv(1, 0, { sec: 12, video: 'V_UNCOMPRESSED', ordered: [[4, 8], [0, 2]] });
+  const server = http.createServer((q, res) => (q.url === '/7.srt' ? res.end('1\n00:00:00,000 --> 00:00:05,000\nHallo\n') : res.end(data.subarray(sendFrom(q, res, data)))));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const own = `http://127.0.0.1:${server.address().port}`;
+  for (const bridge of [true, false]) {
+    const loaded = new Promise((ok) => m.once('file-loaded', ok));
+    await m.load({ url: `${own}/film`, bridge, matroska: true, externalSubs: [{ index: 7, url: `${own}/7.srt`, title: 'Deutsch', lang: 'ger' }] });
+    await loaded;
+    await m.attachExternalSubs(() => 7);
+    assert.deepEqual([Math.round(await m.getProperty('duration')), !!(await m.getProperty('track-list')).find((x) => x.external)?.selected], [6, true], `bridge ${bridge}`);
+  }
 });
 
 test('echtes mpv: https nur mit einem Zertifikat aus unserer Liste und fuer den richtigen Rechner', opts, async (t) => {

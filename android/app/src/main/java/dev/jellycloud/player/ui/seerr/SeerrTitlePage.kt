@@ -217,7 +217,7 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
             if (details == null) error = ConnectionTrouble.pageError(e, "Seerr-Titel")
         }
         if (requestSent) { requestSent = false; requesting = false }
@@ -257,7 +257,7 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
                 failedWith = seerr
                 if (!shown) noteSeerrNotDone(model, R.string.request_not_sent, reason)
             }
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
         }
         // Der neue Stand kommt mit dem Neuladen, das `requested` auf jeder Seite mit Seerr ausloest, auch auf dieser (`load`)
         requestSent = true

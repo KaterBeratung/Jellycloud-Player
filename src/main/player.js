@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const { MpvPlayer } = require('./mpv');
 const { MpvZOrder } = require('./zorder');
 const { buildMpvArgs, findMpv, probeMpv, listAudioDevices } = require('./mpv-args');
-const { buildDeviceProfile, resolvePlayback, mpvTrackId, describeMedia } = require('./profile');
+const { buildDeviceProfile, resolvePlayback, isMatroska, mpvTrackId, describeMedia } = require('./profile');
 const { secondsToTicks, ticksToSeconds } = require('./jellyfin');
 const Bitrate = require('../shared/bitrate');
 const PlayerRules = require('../shared/player-rules');
@@ -18,7 +18,7 @@ const { buildPauseInfo } = require('./pause-info');
 const { buildEpisodeList, nextEpisode } = require('./episode-list');
 const { fileTracks, serverTracks } = require('./player-tracks');
 const { askAgain, askWhile, sideWaits } = require('./ask-again');
-const { isConnectionError } = require('../shared/connection-trouble');
+const { isConnectionError, isRedirect } = require('../shared/connection-trouble');
 const MovieParts = require('../shared/movie-parts');
 const SeasonChoice = require('../shared/season-choice');
 const TrackWish = require('../shared/track-wish');
@@ -680,7 +680,7 @@ class PlayerController extends EventEmitter {
       for (;;) {
         const asked = chosen();
         const wanted = () => this._session === sid && chosen() === asked;
-        const planning = askAgain(() => this._prepare({ ...wish }, { ...o, since }), { waits: PLAN_WAITS_MS, within: PLAN_WITHIN_MS, again: isConnectionError, wanted });
+        const planning = askAgain(() => this._prepare({ ...wish }, { ...o, since }), { waits: PLAN_WAITS_MS, within: PLAN_WITHIN_MS, again: (e) => isConnectionError(e) && !isRedirect(e.status), wanted }); // umgezogen: dort antwortet er auch gleich nicht
         const [plan] = await Promise.allSettled([planning]);
         this._ensure(sid);
         if (chosen() !== asked) continue;
@@ -907,7 +907,7 @@ class PlayerController extends EventEmitter {
     }
     if (item.Type === 'Movie') this._loadParts(c);
 
-    c.load = { url: res.url, headers: client.mpvHeaders(), start: startSec, atPiece, loosePieces, bridge: this._bridges(res), aid, sid: sid2, externalSubs, title: `${title} ${subtitle}`.trim() };
+    c.load = { url: res.url, headers: client.mpvHeaders(), start: startSec, atPiece, loosePieces, bridge: this._bridges(res), hls: !!res.isHls, matroska: !res.isHls && isMatroska(res.source), aid, sid: sid2, externalSubs, title: `${title} ${subtitle}`.trim() };
     await this._load(c);
     this._ensure(sid);
   }
@@ -1145,14 +1145,14 @@ class PlayerController extends EventEmitter {
       if (reason !== 'error') return;
       c.broken = true;
       if (this.busy) return;
-      // FFmpeg oeffnet nicht alles, was curl oeffnet: es folgt keiner Weiterleitung (mpv-args.js). Also dieselbe Adresse noch einmal mit curl, aber nur bis zur
-      // Frist: auf einen Server, der schweigt, wartet curl ohne Ende
+      // FFmpeg oeffnet nicht alles, was curl oeffnet: es folgt keiner Weiterleitung (mpv-args.js). Und vielleicht ist die Datei inzwischen etwas anderes, als der
+      // Server denkt. Also dieselbe Adresse noch einmal mit curl und nach ihrem Inhalt, aber nur bis zur Frist: auf einen Server, der schweigt, wartet curl ohne Ende
       const left = OPEN_WITHIN_MS - (Date.now() - c.since);
-      if (c.load?.bridge && !c.started && left > 0) {
+      if ((c.load?.bridge || c.load?.matroska) && !c.started && left > 0) {
         this.log.note('mit-curl');
         c.broken = false;
         c.unplayable = null;
-        c.load = { ...c.load, bridge: false };
+        c.load = { ...c.load, bridge: false, matroska: false };
         this._load(c).catch(() => {});
         setTimeout(() => this.cur === c && !c.started && !c.broken && this._onEndFile({ reason: 'error', error: 'timeout', entry: c.entry }), left).unref?.();
         return;

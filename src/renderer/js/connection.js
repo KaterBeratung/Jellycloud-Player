@@ -24,18 +24,33 @@ function takeAddresses(service, now) {
   if (service === 'seerr') keepAccount(was);
 }
 
+const renamed = new Map(); // alte Kennung eines Profils -> die naechste (profile-moved)
+/** Wie das Profil id jetzt heisst: was unter seiner alten Kennung gefragt wurde, gilt weiter fuer dasselbe. */
+function nameNow(id) {
+  let now = id;
+  while (renamed.has(now)) now = renamed.get(now);
+  return now;
+}
+const isActive = (id) => nameNow(id) === state.activeServerId;
+
 /**
- * Zweite Adresse (src/shared/server-addresses.js): die Pruefung hat die Verbindung nach einem Ausfall auf die andere Adresse gelegt, bei Seerr auch auf das Ziel
- * einer, die umleitet (switched). Die benutzte Adresse ("Verbunden über") steht danach im Zustand; das Ereignis "address-changed" sagt es der Oberflaeche (app.js
- * baut die Seite neu auf). Bei Seerr verfaellt zudem, was Seiten davon geladen haben ("seerr-changed"). Gilt die Anmeldung am Server dort nicht mehr, folgt die
- * Anmeldung: davor soll keine Seite noch einmal laden.
+ * Zweite Adresse (src/shared/server-addresses.js): die Pruefung hat die Verbindung nach einem Ausfall auf die andere Adresse gelegt oder auf das Ziel einer, die
+ * umleitet (switched). Die benutzte Adresse ("Verbunden über") steht danach im Zustand; das Ereignis "address-changed" sagt es der Oberflaeche (nach einem
+ * Ausfall baut app.js die Seite neu auf). Bei Seerr verfaellt zudem, was Seiten davon geladen haben ("seerr-changed"). Gilt die Anmeldung am Server dort nicht
+ * mehr, folgt die Anmeldung: davor soll keine Seite noch einmal laden.
+ * Ist inzwischen ein anderes Profil an der Reihe (hier oder erst in der Rueckseite, deren Zustand dann schon seiner ist), bleibt nur die neue Kennung zu melden.
  */
-function adoptSwitch(service, { [service]: result, state: now }) {
+function adoptSwitch(service, { [service]: result, state: now, profileId }) {
   if (!result?.switched) return false;
   const used = service === 'jellyfin' ? 'connectedUrl' : 'seerrConnectedUrl';
-  if (state[used] === now[used]) return true; // zwei Anlaesse teilten sich eine Pruefung: der Wechsel ist schon gemeldet
-  takeAddresses(service, now);
-  if (service === 'jellyfin' && result.state !== 'connected') return true;
+  const id = result.moved ?? profileId; // so heisst das Profil jetzt
+  if (isActive(id) && state[used] === now[used]) return true; // zwei Anlaesse teilten sich eine Pruefung: der Wechsel ist schon gemeldet
+  const via = connectionInUse();
+  const still = isActive(profileId) && nameNow(now.activeServerId) === nameNow(id);
+  if (still) takeAddresses(service, now);
+  if (still && service === 'jellyfin') carried.set(via, connectionInUse());
+  if (result.moved) document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: profileId, to: result.moved } }));
+  if (!still || (service === 'jellyfin' && result.state !== 'connected')) return true;
   document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: result.switched } }));
   if (service === 'seerr') document.dispatchEvent(new CustomEvent('seerr-changed'));
   // Wechselt die App selbst die Adresse des Servers, nennt sie sie immer (Apple 115.9, adoptReachableAddress)
@@ -78,6 +93,8 @@ function adoptSettled(service, r) {
 // Ein Profil hat eine neue Kennung (seine erste Adresse ist eine andere): der Stand seiner Verbindung gilt weiter. Das Ereignis kommt von hier und aus
 // Einstellungen > Konto; jede Stelle, die sich etwas zu einem Profil merkt, zieht selbst mit
 document.addEventListener('profile-moved', ({ detail }) => {
+  renamed.delete(detail.to); // zurueck an eine fruehere Adresse
+  renamed.set(detail.from, detail.to);
   if (state.connection?.profileId === detail.from) state.connection = { ...state.connection, profileId: detail.to };
   if (state.activeServerId === detail.to) keepAccount(seerrAccount(detail.from));
 });
@@ -137,9 +154,10 @@ export async function runSeerrCheck({ quiet = false } = {}) {
     r = { profileId: id, seerr: { state: 'failed', detail: e.message } };
   }
   // Ein Wechsel der Adresse gilt auch, wenn das Ergebnis selbst ueberholt ist (die Rueckseite benutzt die neue Adresse schon)
-  if (r.profileId === id && id === state.activeServerId && !adoptSwitch('seerr', r) && r.seerr.state === 'connected') settle('seerr');
-  if (seq !== seerrSeq || r.profileId !== id || id !== state.activeServerId) return r.seerr;
-  setSeerr(id, r.seerr);
+  const mine = r.profileId === id && isActive(id);
+  if (mine && !adoptSwitch('seerr', r) && r.seerr.state === 'connected') settle('seerr');
+  if (seq !== seerrSeq || !mine) return r.seerr;
+  setSeerr(state.activeServerId, r.seerr);
   return r.seerr;
 }
 
@@ -175,7 +193,7 @@ export async function runConnectionCheck({ quiet = false, announce = false } = {
   } catch (e) {
     r = { profileId: id, jellyfin: { state: 'failed', detail: e.message } };
   }
-  const switched = r.profileId === id && id === state.activeServerId && adoptSwitch('jellyfin', r);
+  const switched = adoptSwitch('jellyfin', r);
   const settled = r.profileId === id && id === state.activeServerId && !switched && r.jellyfin.state === 'connected' ? settle('jellyfin') : null;
   // Start oder Profilwechsel: die Adresse nennen, wenn die Verbindung steht (bei einem Wechsel hat adoptSwitch sie schon genannt); ohne Verbindung keiner. Die
   // zweite erst, wenn es bei ihr bleibt: daheim hiesse es sonst erst "extern" und gleich darauf "intern"
@@ -183,8 +201,10 @@ export async function runConnectionCheck({ quiet = false, announce = false } = {
     if (window.JCServerAddresses.same(state.connectedUrl, activeServer()?.url)) announceUsed();
     else settled.then((kind) => kind !== 'return' && id === state.activeServerId && announceUsed());
   }
-  if (seq !== checkSeq || r.profileId !== state.activeServerId) return r; // von einer neueren Pruefung oder einem Profilwechsel ueberholt
-  state.connection = { ...state.connection, profileId: id, jellyfin: r.jellyfin };
+  const checked = r.jellyfin.moved ?? r.profileId; // leitet die Adresse um, hat das Profil dabei womoeglich eine neue Kennung bekommen
+  if (seq !== checkSeq || checked !== state.activeServerId) return r; // von einer neueren Pruefung oder einem Profilwechsel ueberholt
+  stranded = r.jellyfin.redirected && !r.jellyfin.held ? { via: connectionInUse(), until: performance.now() + STRANDED_MS } : null;
+  state.connection = { ...state.connection, profileId: checked, jellyfin: r.jellyfin };
   emit();
   if (!quiet && r.jellyfin.state === 'unauthorized' && state.loggedIn && $('#view')) document.dispatchEvent(new CustomEvent('session-expired', { detail: { confirmed: true } }));
   return r;
@@ -194,6 +214,40 @@ export async function runConnectionCheck({ quiet = false, announce = false } = {
 export const connectionInUse = () => `${state.activeServerId}|${state.connectedUrl}`;
 
 let confirming = null; // { via, run }: mehrere Ablehnungen derselben Verbindung sind eine Pruefung
+/** Die Pruefung, die alle teilen, denen unter via eine Anfrage misslang. */
+function confirm(via) {
+  if (confirming?.via !== via) {
+    const mine = { via, run: runConnectionCheck() };
+    confirming = mine;
+    mine.run.finally(() => confirming === mine && (confirming = null));
+  }
+  return confirming.run;
+}
+
+const carried = new Map(); // Verbindung -> die, unter der es fuer dasselbe Profil weiterging (adoptSwitch)
+const STRANDED_MS = 10_000;
+let stranded = null; // { via, until }: am Ende dieser Umleitung war eben erst kein Server (die Anmeldeseite eines WLANs); so lange fragt nicht jede Aktion wieder
+/**
+ * Die Adresse leitete eine Anfrage zu einem anderen Rechner um, und dorthin ging sie nicht mit (src/main/net-fetch.js): kein Server hat sie ausgefuehrt. Wahr,
+ * wenn das Profil jetzt am Ziel verbunden ist; dann geht dieselbe Anfrage noch einmal.
+ */
+async function carriedOn(e, via) {
+  if (!window.JCConnectionTrouble.isRedirect(e?.status)) return false;
+  if (via === connectionInUse() && !(stranded?.via === via && performance.now() < stranded.until)) await confirm(via);
+  return carried.get(via) === connectionInUse();
+}
+
+/** Fragt den Server ueber den Hauptprozess (call). Ist er umgezogen, geht dasselbe an der neuen Adresse noch einmal, und wer fragt, merkt nichts. */
+export async function askServer(call) {
+  const via = connectionInUse();
+  try {
+    return await call();
+  } catch (e) {
+    if (await carriedOn(e, via)) return call();
+    throw e;
+  }
+}
+
 /**
  * Jellyfin lehnte eine Anfrage ab (401). Abgelaufen ist die Anmeldung erst, wenn die Pruefung der Verbindung es bestaetigt: mit 401 antwortet Jellyfin auch bei
  * gueltiger Anmeldung (eine Bibliothek, die das Konto nicht mehr sehen darf), und die Antwort kann von einer frueheren Verbindung stammen. Danach heisst 401 immer
@@ -207,12 +261,7 @@ export async function explainRefusal(e, via = connectionInUse()) {
   const same = () => via === connectionInUse();
   let what = { code: 'NOT_JELLYFIN', message: t('trouble.noAnswer.notice') };
   if (same()) {
-    if (confirming?.via !== via) {
-      const mine = { via, run: runConnectionCheck() };
-      confirming = mine;
-      mine.run.finally(() => confirming === mine && (confirming = null));
-    }
-    const { jellyfin } = await confirming.run;
+    const { jellyfin } = await confirm(via);
     if (['unauthorized', 'none'].includes(jellyfin.state)) return as({ confirmed: true });
     if (same() && jellyfin.state !== 'unreachable') return as({ status: 403, message: jellyfin.state === 'connected' ? t('trouble.denied') : jellyfin.detail });
     if (jellyfin.otherServer) what = { code: 'OTHER_SERVER', message: t('trouble.otherServer.notice') };

@@ -268,7 +268,7 @@ test('PlaybackInfo -> Direct Play; mit Bitratenlimit -> Transcode', async () => 
 
   const log = await (await fetch(`${base}/__log`)).json();
   const pb = log.filter((l) => l.at === 'PlaybackInfo');
-  assert.deepEqual(pb[0].directPlayProfiles, [{ Type: 'Video' }, { Type: 'Audio' }]);
+  assert.deepEqual(pb[0].directPlayProfiles, buildDeviceProfile().DirectPlayProfiles);
 });
 
 test('Fortschritt melden und Segmente laden', async () => {

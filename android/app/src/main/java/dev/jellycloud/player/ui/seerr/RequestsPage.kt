@@ -189,7 +189,7 @@ class RequestsStore {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
             if (mine != generation) return null
             val reason = ConnectionTrouble.pageError(e, "Anfragen")
             if (requests.isEmpty()) error = reason else outdated = true
@@ -218,7 +218,7 @@ class RequestsStore {
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeerrError) {
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
             if (mine == generation) error = ConnectionTrouble.pageError(e, "Anfragen")
         } finally {
             if (mine == generation) { loading = false; loads++ }
@@ -319,7 +319,7 @@ fun RequestsPage() {
             }
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
             store.actionError = SeerrRequests.refusal(e)
-            if (e.status == 401) model.seerr.sessionExpired(seerr)
+            model.seerr.refused(seerr, e)
         } finally { store.busy.remove(r.id) }
         // Auch nach einem Fehler neu laden: dann ist der Stand oft ein anderer als gezeigt
         store.afterAction = true

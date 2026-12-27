@@ -20,6 +20,9 @@ const t = (k) => TEXTS[k] ?? k;
 test('Verbindungsfehler: kein Netz, Frist, Zwischenrechner ohne Server, Anmeldeseite eines Netzes; jede andere Antwort nicht', () => {
   for (const code of ['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']) assert.equal(Trouble.isConnectionError({ code, status: 0 }), true, code);
   for (const status of [502, 503, 504, 520, 521, 522, 524, 530]) assert.equal(Trouble.isConnectionError({ status }), true, String(status));
+  // Zu einem anderen Rechner folgt angemeldet keine Anfrage (src/main/net-fetch.js): umgezogen, oder die Anmeldeseite eines Netzes
+  for (const status of [301, 302, 303, 307, 308]) assert.deepEqual([Trouble.isConnectionError({ status }), Trouble.isRedirect(status)], [true, true], String(status));
+  for (const status of [0, 200, 299, 400, 503, undefined]) assert.equal(Trouble.isRedirect(status), false, String(status));
   for (const status of [400, 401, 403, 404, 500, 501, 505, 519, 531]) assert.equal(Trouble.isConnectionError({ status }), false, String(status));
   assert.equal(Trouble.isConnectionError(new Error('Programmfehler')), false);
   assert.equal(Trouble.isConnectionError({ code: 'SEERR_AUTH', status: 0 }), false);

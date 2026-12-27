@@ -1,5 +1,6 @@
 package dev.jellycloud.player.core
 
+import dev.jellycloud.player.playback.OwnServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -196,7 +197,7 @@ object PlaybackRules {
      */
     fun absolute(base: String, rel: String): String {
         val root = base.trimEnd('/').toHttpUrlOrNull() ?: throw PlaybackProblem(UiLanguage.text("Die Serveradresse ist ungültig.", "The server address is invalid."))
-        val origin = "${root.scheme}://${root.host}" + (if (root.port != okhttp3.HttpUrl.defaultPort(root.scheme)) ":${root.port}" else "")
+        val origin = root.resolve("/").toString().trimEnd('/')
         val prefix = root.encodedPath.trimEnd('/')
         val full = when {
             Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(rel) -> rel
@@ -205,7 +206,7 @@ object PlaybackRules {
             else -> base.trimEnd('/') + (if (rel.startsWith("/")) "" else "/") + rel
         }
         val u = full.toHttpUrlOrNull() ?: throw PlaybackProblem(UiLanguage.text("Die Stream-Adresse ist ungültig.", "The stream address is invalid."))
-        if (u.scheme != root.scheme || u.host != root.host || u.port != root.port || u.username.isNotEmpty() || u.password.isNotEmpty()) {
+        if (!OwnServer.same(root, u) || u.username.isNotEmpty() || u.password.isNotEmpty()) {
             throw PlaybackProblem(UiLanguage.text("Der Stream liegt außerhalb des angemeldeten Servers.", "The stream is outside the signed-in server."))
         }
         return Bitrate.withoutAccessToken(full)!!

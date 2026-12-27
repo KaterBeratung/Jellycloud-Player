@@ -152,7 +152,8 @@ function buildMpvArgs({ player, pipe, wid = null, version = null, title = 'Jelly
   args.push('--cache=yes', `--demuxer-max-bytes=${buffer}MiB`, `--demuxer-max-back-bytes=${Math.max(32, Math.round(buffer / 3))}MiB`, `--demuxer-readahead-secs=${Math.round(clampNum(p.readaheadSec, 5, 300, 40))}`);
   // Kurze Netzabbrueche beim direkten Abspielen (WLAN, Neustart des Servers; mpv.js load, bridge): FFmpeg verbindet sich nach 0, 1, 3 und 7 s neu und liest an
   // derselben Stelle weiter, auch wenn ein Proxy vor dem Server solange 502 bis 504 meldet. Dauert es laenger, uebernimmt der Player (player.js _streamBroke).
-  // Einer Weiterleitung folgt es nicht (max_redirects): es schickte das Token auch an einen fremden Rechner, curl laesst es dort weg (player.js _onEndFile)
+  // Einer Weiterleitung folgt es nicht (max_redirects): es schickte das Token auch an einen fremden Rechner, curl laesst es dort weg (player.js _onEndFile);
+  // beim Strom des Umwandlers folgt auch curl keiner (mpv.js load, hls)
   args.push('--stream-lavf-o=reconnect=1,reconnect_on_network_error=1,reconnect_delay_max=7,max_redirects=0', '--stream-lavf-o-append=reconnect_on_http_error=502,503,504');
   // HLS vom Umwandler: das naechste Stueck erst holen, wenn es dran ist. Sonst fragt FFmpegs HLS-Modul es voraus (http_multiple, ab HTTP/1.1 von selbst an) und
   // wartet auf dessen Antwortkopf, bevor es das fertige erste weitergibt; der Server antwortet erst, wenn das zweite umgewandelt ist. Das erste Bild kam so

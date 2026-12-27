@@ -311,7 +311,8 @@ private fun StatusRow(c: SeerrHub.Connection, userName: String?, modifier: Modif
         SeerrHub.Status.NONE, SeerrHub.Status.CHECKING -> stringResource(R.string.qc_checking) to null
         SeerrHub.Status.CONNECTED -> stringResource(R.string.connected) to userName?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.signed_in_as, it) }
         SeerrHub.Status.UNREACHABLE -> stringResource(R.string.seerr_unreachable) to (stringResource(R.string.seerr_unreachable_hint) + (c.message?.let { "\n$it" } ?: ""))
-        SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.seerr_session_invalid) to stringResource(R.string.seerr_session_invalid_hint)
+        SeerrHub.Status.UNAUTHORIZED -> stringResource(R.string.seerr_session_invalid) to
+            (c.movedTo?.let { stringResource(R.string.seerr_session_moved_hint, it) } ?: stringResource(R.string.seerr_session_invalid_hint))
     }
     // Wie jede Zeile mit Symbol: das Zeichen in der Spalte von 40 dp, Titel und Hinweis buendig daneben (nicht der Hinweis unter dem Symbol)
     SettingsLine(modifier.semantics { liveRegion = LiveRegionMode.Polite }, twoLine = hint != null, info = true) {

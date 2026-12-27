@@ -25,11 +25,12 @@ export function seerrStatus(page, { symbol = 'tray', text = t('req.noSeerrText')
 
 /**
  * Eine Abfrage bei Seerr scheiterte: still nachsehen, wie es um die Verbindung steht. true, wenn die Anmeldung abgelaufen ist; dann sagt es die Seite schon
- * (Ereignis "connection-state"), und der Fehler selbst entfaellt. Jeder andere Fehler gilt sofort, nachgesehen wird daneben.
+ * (Ereignis "connection-state"), und der Fehler selbst entfaellt. Fuehrt die Adresse zu einem anderen Rechner, kann es ebenso sein. Jeder andere Fehler gilt
+ * sofort, nachgesehen wird daneben.
  */
 export async function seerrExpired(e) {
   const check = runSeerrCheck({ quiet: true });
-  if (e.code !== 'SEERR_AUTH') return false;
+  if (e.code !== 'SEERR_AUTH' && !window.JCConnectionTrouble.isRedirect(e.status)) return false;
   await check;
   return seerrState() === 'unauthorized';
 }

@@ -4,7 +4,8 @@
    versuchen“.
    Die Texte selbst stehen in der Oberflaeche (Windows: i18n.js `trouble.*`); hier stehen ihre Schluessel und die Regeln.
    - Verbindungsfehler: kein Netz, keine Antwort, Frist, ein Zwischenrechner ohne Server dahinter (502, 503, 504 und 520 bis 530 von Cloudflare) und die
-     Anmeldeseite eines Netzes (Antwort auf /Users/Me ohne Kennung, Apple 121.1). Jede andere Antwort des Servers (500, 404) ist keiner, ebenso 401.
+     Anmeldeseite eines Netzes (Antwort auf /Users/Me ohne Kennung, Apple 121.1). Eine Umleitung zaehlt mit: zu einem anderen Rechner folgt ihr angemeldet
+     keine Anfrage (src/main/net-fetch.js). Jede andere Antwort des Servers (500, 404) ist keiner, ebenso 401.
    - Lehnt unter der Adresse ein anderer Jellyfin die Anmeldung ab (dieselbe Adresse in einem fremden Netz), gilt sie weiter: ein Verbindungsfehler mit
      eigenem Satz. Er nennt auch den anderen Grund, einen neu eingerichteten Server: dort hilft kein neuer Versuch, nur eine neue Anmeldung.
    - Windows zeigt wie der Mac immer „keine Antwort“: ob das Netz fehlt, sagt erst das Betriebssystem (Android: core/ConnectionTrouble.kt).
@@ -21,6 +22,9 @@
   /** Ein Zwischenrechner (Reverse Proxy, Tunnel) meldet, dass der Server dahinter nicht antwortet. */
   const isGatewayStatus = (status) => [502, 503, 504].includes(status) || (status >= 520 && status <= 530);
 
+  /** Die Antwort leitet um, und niemand folgte ihr. */
+  const isRedirect = (status) => status >= 300 && status < 400;
+
   /** Fehlercodes, die sagen, dass der Server gar nicht erreicht wurde (src/shared/jellyfin.js, seerr.js, backend.js). */
   const NETWORK_CODES = new Set(['OFFLINE', 'TIMEOUT', 'NOT_JELLYFIN', 'OTHER_SERVER']);
 
@@ -31,7 +35,7 @@
   function isConnectionError(e) {
     if (!e) return false;
     const status = Number(e.status) || 0;
-    if (status) return isGatewayStatus(status);
+    if (status) return isGatewayStatus(status) || isRedirect(status);
     return NETWORK_CODES.has(e.code);
   }
 
@@ -74,5 +78,5 @@
     return { text: first ?? t('trouble.unexpected'), symbol: 'warning', shortened: first !== String(message ?? '').trim() };
   }
 
-  return { BRIEF_LIMIT, isGatewayStatus, isConnectionError, situation, LOOK, fromMessage, brief, retryNotice };
+  return { BRIEF_LIMIT, isGatewayStatus, isRedirect, isConnectionError, situation, LOOK, fromMessage, brief, retryNotice };
 });

@@ -15,6 +15,15 @@ const TranscodeRules = require('../shared/transcode-rules');
 // also srt vorn. ASS und SSA wandelt es nie um: ohne sie braennte es sie ins Bild. Bis 1.2.128 standen auch SAMI und MicroDVD hier; der Server nannte dann eine
 // Adresse, unter der er nur einen Fehler lieferte, und der Untertitel fehlte
 const SUB_FILE_FORMATS = ['srt', 'subrip', 'ass', 'ssa', 'vtt', 'webvtt'];
+/**
+ * Behaelter, die nur eine Liste von Adressen sind (eine .strm auf eine Sendung im Netz). Die oeffnet der Server, nie mpv: es schickte das Token an jede Adresse
+ * darin (gemessen), und eine relative fuehrte zum falschen Rechner. Jellyfin 12.4 haelt es von sich aus so (StreamBuilder, ManifestContainers), aeltere nicht.
+ */
+const LISTS = ['hls', 'applehttp', 'dash'];
+const isList = (source) => String(source.Container ?? '').toLowerCase().split(',').some((c) => LISTS.includes(c));
+/** Matroska, dazu gehoert WebM (mpv.js load, matroska). */
+const isMatroska = (source) => /\b(mkv|matroska|webm)\b/i.test(source.Container ?? '');
+
 /** Untertitel in der Datei selbst: die liest mpv ohne den Server. */
 const EMBEDDED_SUB_FORMATS = [...SUB_FILE_FORMATS, 'smi', 'sami', 'ttml', 'sub', 'microdvd', 'pgs', 'pgssub', 'dvdsub', 'dvbsub', 'idx'];
 
@@ -36,8 +45,8 @@ function buildDeviceProfile({ maxBitrate = unlimitedBitrate(null), maxAudioChann
     MaxStreamingBitrate: maxBps,
     MaxStaticBitrate: Math.max(1_000_000_000, maxBps),
     MusicStreamingTranscodingBitrate: 384000,
-    // Leere Container-/Codec-Listen bedeuten bei Jellyfin: alles ist erlaubt.
-    DirectPlayProfiles: [{ Type: 'Video' }, { Type: 'Audio' }],
+    // Leere Container-/Codec-Listen bedeuten bei Jellyfin: alles ist erlaubt; mit "-" davor: alles ausser diesen.
+    DirectPlayProfiles: [{ Type: 'Video', Container: `-${LISTS.join()}` }, { Type: 'Audio' }],
     TranscodingProfiles: [
       {
         Type: 'Video',
@@ -73,6 +82,7 @@ const errorText = (code) =>
   ({
     NotAllowed: text('Dieses Konto darf den Titel nicht abspielen.', 'This account isn’t allowed to play this title.'),
     NoCompatibleStream: text('Der Server hat keine abspielbare Quelle geliefert.', 'The server didn’t provide a playable source.'),
+    ForeignStream: text('Der Stream liegt außerhalb des angemeldeten Servers.', 'The stream is outside the signed-in server.'),
     OnlyTranscoded: text('Der Titel braucht Transcoding, das aber ausgeschaltet ist. Einschalten kannst du es unter Einstellungen\u00A0› Netzwerk.', 'This title needs transcoding, which is turned off. You can turn it on in Settings\u00A0› Network.'),
     RateLimitExceeded: text('Auf dem Server laufen zu viele Wiedergaben gleichzeitig.', 'Too many streams are playing on the server at once.')
   })[code] ?? text(`Wiedergabe nicht möglich (${code})`, `Unable to play (${code})`);
@@ -114,14 +124,16 @@ function resolvePlayback({ info, base, itemId, mediaSourceId, deviceId, forceTra
   let method;
   let url;
   let isHls = false; // der Server baut den Strom (HLS, auch beim Direct Stream): sein Prozess muss beim Ende beendet werden (Plan P20, X6)
-  if (source.SupportsDirectPlay && !forceTranscode) {
+  const asFile = !isList(source);
+  if (source.SupportsDirectPlay && asFile && !forceTranscode) {
     method = 'DirectPlay';
     url = `${base}/Videos/${itemId}/stream?${q}`;
   } else if (source.TranscodingUrl && allowTranscode) {
     method = source.SupportsDirectStream && !forceTranscode ? 'DirectStream' : 'Transcode';
     url = withoutAccessToken(absolute(base, source.TranscodingUrl));
+    if (!onServer(base, url)) throw new PlaybackError(errorText('ForeignStream'), 'ForeignStream'); // mpv schickte das Token auch dorthin
     isHls = true;
-  } else if (source.SupportsDirectStream) {
+  } else if (source.SupportsDirectStream && asFile) {
     method = 'DirectStream';
     url = `${base}/Videos/${itemId}/stream?${q}`;
   } else {
@@ -178,4 +190,4 @@ function mpvTrackId(mediaStreams, type, streamIndex) {
 // Beschreibung der Medien (Badges wie bei Infuse) liegt im gemeinsamen Modul, das auch die Oberflaeche nutzt.
 const { describeMedia, resolutionLabel, hdrLabel, audioLabel, pickStreams, langMatches } = require('../shared/media');
 
-module.exports = { buildDeviceProfile, resolvePlayback, PlaybackError, fileStreams, mpvTrackId, describeMedia, resolutionLabel, hdrLabel, audioLabel, pickStreams, langMatches };
+module.exports = { buildDeviceProfile, resolvePlayback, PlaybackError, isMatroska, fileStreams, mpvTrackId, describeMedia, resolutionLabel, hdrLabel, audioLabel, pickStreams, langMatches };

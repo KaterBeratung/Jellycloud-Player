@@ -41,6 +41,15 @@
     return { url: now(url), alternateUrl: same(now(url), now(alternateUrl)) ? '' : now(alternateUrl) };
   }
 
+  /**
+   * Leitet from beim selben Rechner auf to um (auf https oder einen anderen Port; nie von https auf http)? Nur dann geht eine Sitzung mit, deren Dienst sich
+   * am Ziel nicht ausweisen kann: Seerr nennt ohne Anmeldung keine Kennung. Ein Browser haelt es mit seinen Cookies ebenso.
+   */
+  function sameHost(from, to) {
+    const [a, b] = [new URL(from), new URL(to)];
+    return a.hostname === b.hostname && (b.protocol === 'https:' || a.protocol === b.protocol);
+  }
+
   /** Mit welcher Adresse eine Verbindung beginnt: der zuletzt erreichbaren, wenn sie noch die zweite des Profils ist, sonst der ersten. */
   function start(primary, alternate, last) {
     return alternate && last && same(last, alternate) ? alternate : primary;
@@ -104,5 +113,5 @@
     return splash || otherNotice ? 'wait' : 'show';
   }
 
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, redirected, start, other, bare, shown, notice, breakable, noticeStep };
+  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, redirected, sameHost, start, other, bare, shown, notice, breakable, noticeStep };
 });

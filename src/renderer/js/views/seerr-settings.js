@@ -4,7 +4,7 @@ import { t } from '../i18n.js';
 import { state, activeServer } from '../state.js';
 import { confirmDialog, middleText, toast } from '../ui.js';
 import { invalidate } from '../router.js';
-import { runSeerrCheck, seerrState } from '../connection.js';
+import { askServer, runSeerrCheck, seerrState } from '../connection.js';
 import { connectProblem } from '../trouble.js';
 import { applyNotices } from '../notices.js';
 import { fieldRow, foot, group, groupWithFoot, infoRow, linkRow } from './settings-parts.js';
@@ -141,7 +141,7 @@ export function seerrPanel(page) {
     quickErr.textContent = '';
     paintSubmit();
     try {
-      const next = way === 'quick' ? await window.jc.seerrConnectQuick({ url: address() }) : await window.jc.seerrConnect({ url: address(), username: user.value.trim(), password: pass.value });
+      const next = way === 'quick' ? await askServer(() => window.jc.seerrConnectQuick({ url: address() })) : await window.jc.seerrConnect({ url: address(), username: user.value.trim(), password: pass.value });
       Object.assign(state, { seerr: next.seerr, seerrAddress: next.seerrAddress, seerrConnectedUrl: next.seerrConnectedUrl });
       invalidate(); // Seiten im Speicher (Startseite) zeigen noch den alten Stand
       document.dispatchEvent(new CustomEvent('seerr-changed'));
@@ -186,7 +186,7 @@ export function seerrPanel(page) {
     const mark = s === 'checking' ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : icon({ connected: 'check-circle-fill', unauthorized: 'key-off' }[s] ?? 'warning', 22);
     const hint = {
       unreachable: [t('seerr.hint.unreachable'), info?.detail].filter(Boolean).join('\n'),
-      unauthorized: t(info?.reason === 'foreign' ? 'seerr.hint.foreign' : 'seerr.hint.unauthorized'),
+      unauthorized: t({ foreign: 'seerr.hint.foreign', moved: 'seerr.hint.moved' }[info?.reason] ?? 'seerr.hint.unauthorized', { address: info?.detail }),
       failed: t('seerr.hint.failed', { msg: info?.detail || '?' })
     }[s];
     return h('div', { class: 'status-row', 'data-state': s, role: 'status' }, h('div', { class: 'status-head' }, mark, h('span', null, t(`seerr.st.${s}`))), h('p', { class: 'status-hint' }, hint ?? ''));

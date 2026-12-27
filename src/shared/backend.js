@@ -43,11 +43,13 @@
   /**
    * Stand eines Dienstes nach der Pruefung: connected, unauthorized (die Anmeldung gilt nicht mehr), unreachable (keine Antwort, kein Netz, Frist, ein
    * Zwischenrechner ohne Server dahinter: 502 bis 504 und 520 bis 530, Apple 121.1), failed. Mit 403 verwehrt Jellyfin einem angemeldeten Konto den Zugriff
-   * (etwa ausserhalb seiner erlaubten Zeiten), und eine neue Anmeldung hilft nicht.
+   * (etwa ausserhalb seiner erlaubten Zeiten), und eine neue Anmeldung hilft nicht. redirected: die Adresse leitet zu einem anderen Rechner um, und dorthin geht
+   * die Anmeldung nicht mit (src/main/net-fetch.js); der Dienst ist umgezogen, oder die Anmeldeseite eines Netzes steht davor.
    */
   function serviceState(e) {
     const status = Number(e?.status) || 0;
     if (status === 401) return { state: 'unauthorized' };
+    if (Trouble.isRedirect(status)) return { state: 'unreachable', redirected: true, detail: String(e.message ?? '') };
     if (!status || Trouble.isGatewayStatus(status)) return { state: 'unreachable', detail: String(e?.message ?? '') };
     const detail = status === 403 ? say('Der Server lässt dieses Konto gerade nicht zu.', 'The server doesn’t allow this account right now.') : String(e?.message ?? '');
     return { state: 'failed', detail };
@@ -126,14 +128,19 @@
         /* Beiwerk */
       }
     };
-    /** Meldet ein Profil am Server ab (onLeaving). */
-    const signOut = async (c) => {
+    /**
+     * Meldet das Profil s (config.getServer), verbunden ueber c, am Server ab (onLeaving). Leitet dessen Adresse zu einem anderen Rechner um, geht die Abmeldung
+     * nicht mit (src/main/net-fetch.js): antwortet dort derselbe Server, noch einmal am Ziel, sonst gaelte das Token weiter, und niemand kennte es mehr.
+     */
+    const signOut = async (c, s) => {
       try {
         await onLeaving(c);
       } catch {
         /* abgemeldet wird trotzdem */
       }
-      await c.logout();
+      const e = await c.logout();
+      const there = Trouble.isRedirect(e?.status) ? await probe(c.baseUrl).catch(() => null) : null;
+      if (sameId(there?.id, s?.serverId)) await clientFor(s, there.url).logout();
     };
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
     let seerr = null;
@@ -391,7 +398,8 @@
      * Meldet Seerr ein anderes Jellyfin-Konto als das, mit dem sich das Profil angemeldet hat (fremde Sitzung), wird die Sitzung bei Seerr abgemeldet und
      * verworfen; Adresse und Konto bleiben fuer "Erneut anmelden". Netzfehler und eine abgelaufene Anmeldung loeschen nichts.
      * @returns {Promise<{state:'none'|'connected'|'unauthorized'|'unreachable'|'failed', detail?:string, reason?:string, user?:object, switched?:'redirect'|'failover', address?:string}>}
-   * switched: Seerr antwortet jetzt unter einer anderen Adresse (`address`); 'redirect' heisst, sie steht an der Stelle der alten
+     *   switched: Seerr antwortet jetzt unter einer anderen Adresse (`address`); 'redirect' heisst, sie steht an der Stelle der alten. reason 'moved': die Adresse
+     *   fuehrt zu einem Seerr auf einem anderen Rechner (detail), und dorthin geht die Sitzung nicht mit
      */
     function checkSeerr() {
       const epoch = seerrEpoch;
@@ -427,14 +435,17 @@
         if (first.stale) return checkSeerr();
         const why = first.reason ? null : { unreachable: 'silent', unauthorized: 'refused' }[first.state];
         if (!why) return first;
-        // Abgelehnt: vielleicht leitet die Adresse um. Sonst die zweite: antwortet die benutzte nicht oder lehnt sie die Sitzung ab, prueft ein zweiter Durchgang
-        // unter der anderen Anmeldung und Rechte
-        const replaced = why === 'refused' && (await followSeerrRedirect(true));
-        const address = replaced ? seerr.baseUrl : seerr === s && (await tryOtherSeerr(why));
-        if (!address) return epoch === seerrEpoch && seerr !== s ? examine() : first; // inzwischen still zurueck an der ersten: deren Stand zaehlt
+        // Sie leitet um, oder sie lehnte ab, vielleicht deshalb: dann ihr Ziel. Sonst die zweite: antwortet die benutzte nicht oder lehnt sie die Sitzung ab,
+        // prueft ein zweiter Durchgang unter der anderen Anmeldung und Rechte
+        const lead = first.redirected || why === 'refused' ? await followSeerrRedirect(true) : null;
+        const address = lead?.replaced ? seerr.baseUrl : seerr === s && (await tryOtherSeerr(why, !!lead));
+        if (!address) return epoch === seerrEpoch && seerr !== s ? examine() : elsewhere(lead) ?? first; // inzwischen still zurueck an der ersten: deren Stand zaehlt
         const second = await pass(seerr);
-        return second.stale ? checkSeerr() : { ...second, switched: replaced ? 'redirect' : 'failover', address };
+        if (second.stale) return checkSeerr();
+        const there = second.redirected ? elsewhere(await followSeerrRedirect(true)) : null;
+        return { ...(there ?? second), switched: lead?.replaced ? 'redirect' : 'failover', address };
       };
+      const elsewhere = (lead) => (lead && !lead.replaced ? { state: 'unauthorized', reason: 'moved', detail: lead.url } : null);
       const run = (async () => {
         if (!account) return { state: 'none' };
         if (!seerr) return { state: 'unauthorized', reason: foreignDropped.has(owner) ? 'foreign' : 'noSession' };
@@ -456,12 +467,15 @@
     /**
      * Wie tryOtherAddress fuer Jellyfin (Apple-App, adoptReachableSeerrAddress), nur mit zweiter Adresse. Die Sitzung geht erst an eine Adresse, nachdem dort
      * ein Seerr geantwortet hat (/status ohne Sitzung), und gilt nur, wenn Seerr dort das Konto des Profils meldet. Nimmt es sie nach einem Ausfall nicht mehr
-     * an, gilt der Wechsel trotzdem: angemeldet wird dort, wo Seerr antwortet. Leitet die andere um, gilt gleich ihr Ziel (followSeerrRedirect).
+     * an, gilt der Wechsel trotzdem: angemeldet wird dort, wo Seerr antwortet. Leitet die andere um, gilt gleich ihr Ziel (followSeerrRedirect); fuehrt sie zu
+     * einem anderen Rechner, nach einem Ausfall sie selbst (dort meldet man sich neu an), sonst bleibt es bei der benutzten.
      * @param {'silent'|'refused'|'return'} why die benutzte antwortet nicht oder lehnt die Sitzung ab (dort kann inzwischen ein anderes Seerr stehen), oder die erste
      *   hat Vorrang
+     * @param {boolean} leads die benutzte fuehrt selbst zu einem anderen Rechner. Tut es die andere auch, bleibt es bei der benutzten: sonst wechselte jede Pruefung
+     *   hin und her
      * @returns {Promise<string|null>} die Adresse, ueber die die Verbindung jetzt laeuft; null: nichts gewechselt
      */
-    async function tryOtherSeerr(why) {
+    async function tryOtherSeerr(why, leads = false) {
       const epoch = seerrEpoch;
       const current = seerr;
       const other = current && Addresses.other(current.baseUrl, seerrAccount.url, seerrAccount.alternateUrl);
@@ -469,7 +483,9 @@
       let there = null;
       try {
         there = await withDeadline(Math.min(checkTimeoutMs, why === 'return' ? Addresses.TRY_RETURN_MS : Addresses.TRY_FAILED_MS), async (signal) => {
-          const trial = seerrClient((await probeSeerr(other, fetch, signal)).url, current.cookie);
+          const { url } = await probeSeerr(other, fetch, signal);
+          if (!Addresses.sameHost(other, url)) return why === 'silent' && !leads ? seerrClient(other, current.cookie) : null;
+          const trial = seerrClient(url, current.cookie);
           try {
             const me = await trial.me({ signal, timeout: checkTimeoutMs });
             return epoch === seerrEpoch && ownsSeerr(me) ? trial : null;
@@ -507,24 +523,29 @@
 
     /**
      * Wie followRedirect fuer Jellyfin: leitet die benutzte Adresse von Seerr um, tritt das Ziel an ihre Stelle, wenn dort dieselbe Sitzung gilt.
-     * refused: dort wurde die Sitzung eben abgelehnt. Das geschieht auch, wenn die Adresse umleitet, denn Chromium nimmt die Kopfzeile Cookie nicht mit ans Ziel; bis
-     * 1.2.128 hiess es dann "Seerr-Anmeldung abgelaufen". Der Server kann umgestellt haben, nachdem diese Verbindung gefragt war: dann noch einmal.
+     * refused: dort wurde die Sitzung eben abgelehnt, oder keine Anfrage folgte der Umleitung. Abgelehnt wird sie auch, wenn derselbe Rechner auf https umleitet, denn
+     * Chromium nimmt die Kopfzeile Cookie nicht mit ans Ziel; bis 1.2.128 hiess es dann "Seerr-Anmeldung abgelaufen". Der Server kann umgestellt haben, nachdem
+     * diese Verbindung gefragt war: dann noch einmal.
+     * Zu einem anderen Rechner geht die Sitzung nicht (Addresses.sameHost): welches Seerr dort antwortet, zeigte erst sie selbst, und wem es gehoert, der haette sie
+     * dann. Dort meldet man sich neu an.
+     * @returns {Promise<{url: string, replaced: boolean}|null>} das Seerr, zu dem die Adresse fuehrt, und ob es jetzt an ihrer Stelle steht; null: es bleibt, wie es war
      */
     async function followSeerrRedirect(refused = false) {
       const epoch = seerrEpoch;
       const s = seerr;
-      if (!s || (located.has(s) && !refused)) return false;
+      if (!s || (located.has(s) && !refused)) return null;
       const found = await probeSeerr(s.baseUrl, fetch).catch(() => null);
-      if (!found || epoch !== seerrEpoch || seerr !== s) return false;
+      if (!found || epoch !== seerrEpoch || seerr !== s) return null;
       located.add(s);
-      if (Addresses.same(found.url, s.baseUrl)) return false;
+      if (Addresses.same(found.url, s.baseUrl)) return null;
+      if (!Addresses.sameHost(s.baseUrl, found.url)) return { url: found.url, replaced: false };
       const next = seerrClient(found.url, s.cookie);
       const me = await next.me().catch(() => null);
-      if (!me || epoch !== seerrEpoch || seerr !== s || !ownsSeerr(me)) return false;
+      if (!me || epoch !== seerrEpoch || seerr !== s || !ownsSeerr(me)) return null;
       replaceSeerrAddress(s.baseUrl, found.url);
       seerr = next;
       located.add(next);
-      return true;
+      return { url: found.url, replaced: true };
     }
 
     /** Das Stille nach der Pruefung (settleConnection), fuer Seerr. */
@@ -532,8 +553,8 @@
       const epoch = seerrEpoch;
       if (!seerr) return null;
       const back = !Addresses.same(seerr.baseUrl, seerrAccount.url) && (await tryOtherSeerr('return'));
-      const replaced = await followSeerrRedirect();
-      if ((!back && !replaced) || epoch !== seerrEpoch) return null;
+      const lead = await followSeerrRedirect();
+      if ((!back && !lead?.replaced) || epoch !== seerrEpoch) return null;
       return { profileId: config.data.activeServerId, switched: back ? 'return' : 'redirect', state: publicState() };
     }
 
@@ -727,7 +748,7 @@
       // Der Eintrag, nicht seine Kennung: ersetzt die App waehrenddessen seine Adresse (followRedirect), hat er danach eine andere, und das Profil bliebe
       const profile = config.data.servers.find((s) => s.id === config.data.activeServerId);
       seerrLogout(config.getSeerr());
-      if (client) await signOut(client);
+      if (client) await signOut(client, config.getServer(profile?.id));
       if (profile) forgetProfile(profile.id);
       useClient(null);
       check = null;
@@ -740,7 +761,8 @@
     /**
      * Jellyfin des Profils id: /Users/Me (verlangt eine gueltige Anmeldung). Liefert dazu, ob das Konto Administrator ist (die Oberflaeche braucht es
      * beim Start); ein Profil ohne gemerkte Kennung seines Servers bekommt sie dabei. ms: Frist (mit zweiter Adresse kurz, CHECK_MS).
-     * Einer Umleitung folgt erst die zweite Frage: die Adresse leitet dann um, seit diese Verbindung danach gefragt war, und followRedirect fragt noch einmal.
+     * Einer Umleitung folgt erst die zweite Frage (beim selben Rechner, sonst redirected): die Adresse leitet dann um, seit diese Verbindung danach gefragt war, und
+     * followRedirect fragt noch einmal.
      */
     async function checkJellyfin(c, id, ms = checkTimeoutMs) {
       try {
@@ -771,7 +793,10 @@
       return !s.serverId || sameId(info.Id, s.serverId) ? 'own' : 'other';
     }
 
-    /** Die Pruefung der Verbindung des aktiven Profils id; eine laufende derselben Verbindung wird geteilt. */
+    /**
+     * Die Pruefung der Verbindung des aktiven Profils id; eine laufende derselben Verbindung wird geteilt. held im Ergebnis: die Adresse leitet um, und nur eine
+     * Wiedergabe hielt die App bei ihr. Was dort ist, zeigt sich danach.
+     */
     function checkServer(id) {
       if (check?.client === client) return check.run;
       const c = client;
@@ -786,10 +811,12 @@
         // derselben Adresse ein anderer Jellyfin antwortet (otherServer: die Seiten sagen es so, connection-trouble.js)
         if (who === 'none' || who === 'other') first = { state: 'unreachable', otherServer: who === 'other', detail: 'Die Anmeldung lehnte nicht der Server ab' };
         if (first.state !== 'unreachable') return first;
-        const other = await tryOtherAddress(c, id, true);
+        const busy = playing();
+        const other = (first.redirected && (await moveOn(id, c.baseUrl, 'redirect'))) || (await tryOtherAddress(c, id, true));
         if (other) return other;
         // Inzwischen still zurueck an der ersten: deren Stand zaehlt
-        return client && client !== c && config.data.activeServerId === id ? checkServer(id) : first;
+        if (client && client !== c && config.data.activeServerId === id) return checkServer(id);
+        return first.redirected && (busy || playing()) ? { ...first, held: true } : first;
       })().finally(() => {
         if (check === mine) check = null;
       });
@@ -803,6 +830,7 @@
      * Adresse im selben Netz bekommt das Token nicht zu sehen. Waehrend einer Wiedergabe wechselt nichts (ihr Stream haengt an der Adresse, mit der er begann).
      * Nimmt der Server sie nach einem Ausfall dort nicht mehr an, gilt der Wechsel trotzdem ("unauthorized"): bis 1.2.127 hiess es unterwegs dann "nicht
      * erreichbar", und die Anmeldung kam erst daheim.
+     * Leitet die andere zu einem weiteren Rechner um, gilt gleich ihr Ziel (moveOn).
      * @returns {Promise<object|null>} Ergebnis der Pruefung unter der neuen Adresse mit switched 'failover' und address; null: nichts gewechselt
      */
     async function tryOtherAddress(c, id, failed) {
@@ -823,7 +851,8 @@
             return failed && serviceState(e).state === 'unauthorized' ? { state: 'unauthorized' } : null;
           }
         });
-      } catch {
+      } catch (e) {
+        if (Trouble.isRedirect(e.status) && client === c) return moveOn(id, other, 'failover', !failed);
         // keine Antwort: es bleibt bei der bisherigen Adresse
       }
       if (!found) return null;
@@ -835,18 +864,26 @@
     }
 
     /**
-     * Leitet die benutzte Adresse des Profils id inzwischen auf eine andere um (der Server verlangt https), tritt diese an ihre Stelle. Unter der alten ging
-     * jede Aenderung verloren: nach 301 und 302 wird aus POST ein GET. Nur zu demselben Server, je Verbindung einmal gefragt, nie waehrend einer Wiedergabe.
+     * Leitet eine Adresse des Profils id inzwischen auf eine andere um (der Server verlangt https oder ist umgezogen), tritt diese an ihre Stelle, und die
+     * Verbindung geht dorthin. Unter der alten ging jede Aenderung verloren (nach 301 und 302 wird aus POST ein GET), oder nichts ging mehr. Nur zu demselben
+     * Server, gefragt ohne Anmeldung, nie waehrend einer Wiedergabe; die benutzte Adresse (ohne Angabe) je Verbindung einmal.
+     * signedIn: nur, wenn dort auch die Anmeldung des Profils gilt.
      * @returns {Promise<string|null>} die (womoeglich neue) Kennung des Profils; null: nichts ersetzt
      */
-    async function followRedirect(id) {
+    async function followRedirect(id, asked = client?.baseUrl, signedIn = false) {
       const c = client;
+      const used = !!c && Addresses.same(asked, c.baseUrl);
       const stays = () => client === c && config.data.activeServerId === id && !playing();
-      if (!c || located.has(c) || !stays()) return null;
-      const found = await probe(c.baseUrl).catch(() => null);
+      if (!c || (used && located.has(c)) || !stays()) return null;
+      const found = await probe(asked).catch(() => null);
       if (!found || !stays()) return null;
-      located.add(c);
-      if (Addresses.same(found.url, c.baseUrl) || !sameId(found.id, config.getServer(id).serverId)) return null;
+      if (used) located.add(c);
+      const profile = config.getServer(id);
+      if (Addresses.same(found.url, asked) || !sameId(found.id, profile.serverId)) return null;
+      if (signedIn) {
+        const me = await clientFor(profile, found.url).request('GET', '/Users/Me', { timeout: checkTimeoutMs }).catch(() => null);
+        if (!sameId(me?.Id, profile.userId) || !stays()) return null;
+      }
       let next = null;
       try {
         next = replaceAddress(id, found);
@@ -860,6 +897,19 @@
       if (!next) atFirst.add(moved);
       moveClient(moved);
       return next;
+    }
+
+    /**
+     * Die Adresse asked des Profils id leitet zu einem anderen Rechner um, und dorthin geht die Anmeldung nicht mit (src/main/net-fetch.js): antwortet dort
+     * derselbe Server, laeuft die Verbindung am Ziel weiter. signedIn: nur, wenn dort die Anmeldung gilt; ohne Ausfall gibt die App keine Verbindung auf, die steht.
+     * @returns {Promise<object|null>} Ergebnis der Pruefung dort, mit switched, address und, wenn das Profil dabei eine neue Kennung bekam, moved; null: nichts gewechselt
+     */
+    async function moveOn(id, asked, switched, signedIn = false) {
+      const before = client;
+      const now = (await followRedirect(id, asked, signedIn)) ?? id;
+      const c = client;
+      if (c === before || config.data.activeServerId !== now) return null;
+      return { ...(await checkJellyfin(c, now)), switched, address: c.baseUrl, ...(now !== id ? { moved: now } : {}) };
     }
 
     /**
@@ -885,9 +935,11 @@
       learnServerIds();
       const home = atFirst.has(client) || Addresses.same(client.baseUrl, config.getServer(id).url);
       const back = !home && (await tryOtherAddress(client, id, false));
-      const next = await followRedirect(id);
-      if ((!back && !next) || config.data.activeServerId !== (next ?? id)) return null;
-      return { profileId: id, switched: back ? 'return' : 'redirect', ...(next && next !== id ? { moved: next } : {}), state: publicState() };
+      const kept = (back && back.moved) || id;
+      const next = await followRedirect(kept);
+      const now = next ?? kept;
+      if ((!back && !next) || config.data.activeServerId !== now) return null;
+      return { profileId: id, switched: back ? 'return' : 'redirect', ...(now !== id ? { moved: now } : {}), state: publicState() };
     }
 
     return {
@@ -1050,7 +1102,7 @@
         const server = config.getServer(id);
         if (!server) return publicState();
         seerrLogout(config.getSeerr(id));
-        if (server.token) await signOut(clientFor(server));
+        if (server.token) await signOut(clientFor(server), server);
         notices.forget(id);
         // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
         rankings.keepOnly(Rankings.windows().map(rankingKey));
@@ -1175,8 +1227,8 @@
           let authorized = false;
           try {
             authorized = (await client.quickConnectAuthorize(code)) !== false;
-          } catch {
-            authorized = false;
+          } catch (e) {
+            if (Trouble.isRedirect(e.status)) throw e; // Jellyfin ist umgezogen: die Oberflaeche geht mit und fragt noch einmal (askServer)
           }
           if (!authorized) throw Seerr.qcProblem('unavailable');
           const cookie = await Seerr.quickConnectAuthenticate(probed.url, secret, fetch);
@@ -1219,6 +1271,10 @@
           if (Addresses.same(probed.url, saved.url)) throw fail('Das ist die Adresse der Verbindung', 'SEERR_SAME_ADDRESS');
           const known = seerrUser;
           if (!known || !seerr) throw fail('Seerr ist gerade nicht verbunden', 'SEERR_NOT_CONNECTED');
+          // Zu einem anderen Rechner geht die Sitzung nur, wenn der Nutzer ihn selbst nennt
+          if (!Addresses.sameHost(probed.asked, probed.url)) {
+            throw new SeerrError(say(`Diese Adresse führt zu ${probed.url}. Ist das dein Seerr, trage diese Adresse ein.`, `This address leads to ${probed.url}. If that’s your Seerr, enter that address.`));
+          }
           const profileUserId = config.getServer(owner)?.userId ?? '';
           const user = await seerrClient(probed.url, seerr.cookie)
             .me()

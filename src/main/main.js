@@ -28,6 +28,7 @@ const { serverAt } = require('./jellyfin');
 const { attachPowerLifecycle } = require('./power');
 const { netFetch, createServerFetch } = require('./net-fetch');
 const { certificateList } = require('./certificates');
+const { isRedirect } = require('../shared/connection-trouble');
 const { createLifecycle } = require('../shared/lifecycle');
 const TrackWish = require('../shared/track-wish');
 const CastRules = require('../shared/google-cast');
@@ -228,8 +229,12 @@ function resolveImageTarget(url) {
 
 /** Holt ein Bild (mit den Zugangsdaten des Kontos, TMDB-Bilder ohne) und legt es im Bildspeicher ab. */
 async function fetchImage(target, tmdb) {
-  if (!tmdb && !backend.client) return { status: 401 };
-  const res = tmdb ? await net.fetch(target) : await serverFetch(target, { headers: { Authorization: backend.client.authHeader() } });
+  const { client } = backend; // zu ihm gehoert target, auch wenn der Server inzwischen umzieht oder ein anderes Profil gilt
+  if (!tmdb && !client) return { status: 401 };
+  const load = (cache) => serverFetch(target, { cache, headers: { Authorization: client.authHeader() } });
+  let res = tmdb ? await net.fetch(target) : await load('default');
+  // Eine 301 merkt sich Chromium fuer immer: leitete der Server nur fuer eine Weile um, blieb das Bild sonst auch danach weg
+  if (!tmdb && isRedirect(res.status)) res = await load('reload');
   if (!res.ok) return { status: res.status };
   let buf = Buffer.from(await res.arrayBuffer());
   let type = res.headers.get('content-type') ?? 'image/jpeg';

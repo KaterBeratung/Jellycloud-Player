@@ -1,6 +1,7 @@
 import { h, icon, $ } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
+import { askServer } from '../connection.js';
 import { syncGlow } from '../glow.js';
 import { syncAmbient } from '../ambient.js';
 import { closeMenu } from '../ui.js';
@@ -67,8 +68,8 @@ export function openQuickConnect({ onSignedOut } = {}) {
   let shown = null; // zuletzt gezeigte Phase: der Inhalt der Karte wird nur bei einem Wechsel neu aufgebaut (das Eingabefeld behaelt den Fokus)
   let shownError = null; // zuletzt gezeigte Meldung (eine neue Meldung zum Code holt den Fokus ins Feld)
   const auth = QC.createAuthorizer({
-    isEnabled: () => window.jc.quickConnectAvailable(account.id),
-    authorize: (code) => window.jc.quickConnectAuthorize({ id: account.id, code }),
+    isEnabled: () => askServer(() => window.jc.quickConnectAvailable(account.id)),
+    authorize: (code) => askServer(() => window.jc.quickConnectAuthorize({ id: account.id, code })),
     onChange: (v) => paint(v)
   });
 

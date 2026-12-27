@@ -42,6 +42,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -54,9 +55,7 @@ import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -126,7 +125,7 @@ public class PlayerActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExoPlayer player;
     /** Quelle des Films: Token im Header, siehe setup. */
-    private DefaultHttpDataSource.Factory http;
+    private DataSource.Factory http;
     /** Nur bei einem Strom, dessen Liste die Anfaenge der Stuecke ungefaehr nennt (Plan "loosePieces"), sonst null. */
     private FilmTimeHls filmTime;
     /** Jede andere Quelle: eine Datei oder ein Strom, dessen Liste stimmt. */
@@ -340,16 +339,13 @@ public class PlayerActivity extends AppCompatActivity {
             }
         });
 
-        // Quelle: Token im Header (nie in der Adresse). Einer Weiterleitung folgt sie nur innerhalb von http bzw. https: dort laesst das System das Token an
-        // einem fremden Ziel weg, Media3 schickte es sonst mit. Die Adresse des Servers hat die Anmeldung schon aufgeloest
-        Map<String, String> headers = new HashMap<>();
-        if (!auth.isEmpty()) headers.put("Authorization", auth);
-        http = new DefaultHttpDataSource.Factory()
+        // Quelle: Token im Header (nie in der Adresse), nur an den eigenen Server. Einer Weiterleitung folgt sie nur innerhalb von http bzw. https: dort laesst
+        // das System das Token an einem fremden Ziel weg, Media3 schickte es sonst mit. Die Adresse des Servers hat die Anmeldung schon aufgeloest
+        http = OwnServer.signedIn(new DefaultHttpDataSource.Factory()
             .setUserAgent("Jellycloud-Android")
             .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
-            .setDefaultRequestProperties(headers);
+            .setReadTimeoutMs(30_000), baseUrl, auth);
         films = new DefaultMediaSourceFactory(http);
         subtitleFiles = new SubtitleFiles(http);
         // Scheitert der erste Decoder (z. B. der Hardware-Decoder bei einer ungewoehnlichen Datei), versucht Media3 die naechsten, bevor es den Server bittet

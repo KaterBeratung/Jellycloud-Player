@@ -515,6 +515,7 @@
     <string name="seerr_unreachable_hint">No Seerr server responds at this address. Check that Seerr is running and that your device is on the same network.</string>
     <string name="seerr_session_invalid">Sign-in no longer valid</string>
     <string name="seerr_session_invalid_hint">The Seerr session has expired or the account no longer has access. Sign in again.</string>
+    <string name="seerr_session_moved_hint">The saved address now leads to %1$s. If that’s your Seerr, sign in again; the app doesn’t send your session there on its own.</string>
 
     <!-- ui/seerr/SeerrIssues.kt -->
     <string name="issues_title">Reported problems</string>

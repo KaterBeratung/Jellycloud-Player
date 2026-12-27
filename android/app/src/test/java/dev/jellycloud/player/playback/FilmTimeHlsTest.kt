@@ -424,10 +424,13 @@ class FilmTimeHlsTest {
     private lateinit var shell: ActivityController<PlayerActivity>
     private fun field(name: String) = PlayerActivity::class.java.getDeclaredField(name).apply { isAccessible = true }
 
-    /** Der Player der App mit den Lesern statt der Decoder, geladen wie von der Huelle: ein Untertitel (Nummer 3) ist gewaehlt. */
-    private fun activity(host: PlayerHost, address: String, startSec: Int, plan: Bundle.() -> Unit): PlayerActivity {
+    /**
+     * Der Player der App mit den Lesern statt der Decoder, geladen wie von der Huelle: ein Untertitel (Nummer 3) ist gewaehlt. auth: so meldet er sich am Server
+     * an; ohne kennt er keinen, und der Steuerkanal bleibt zu.
+     */
+    private fun activity(host: PlayerHost, address: String, startSec: Int, auth: String = "", plan: Bundle.() -> Unit): PlayerActivity {
         PlayerActivity.setHost(host)
-        val start = Bundle().apply { putString("baseUrl", ""); putString("lang", "de") } // kein Server: der Steuerkanal bleibt zu
+        val start = Bundle().apply { putString("baseUrl", if (auth.isEmpty()) "" else server.url("/").toString()); putString("authorization", auth); putString("lang", "de") }
         shell = Robolectric.buildActivity(PlayerActivity::class.java, Intent(RuntimeEnvironment.getApplication(), PlayerActivity::class.java).putExtras(start)).setup()
         val a = shell.get()
         opened += a
@@ -488,7 +491,7 @@ class FilmTimeHlsTest {
             val host = Asked()
             val gate = CountDownLatch(1).also { gates += it }
             texts["deutsch.srt"] = { gate.await(); MockResponse().setResponseCode(404) }
-            val a = activity(host, address, 0, plan)
+            val a = activity(host, address, 0, plan = plan)
             host.plans.clear()
             until("$address: gefragt") { player.pause(); "deutsch.srt" in asked && player.playbackState == Player.STATE_READY }
             tap(a, "Deutsch")
@@ -498,6 +501,42 @@ class FilmTimeHlsTest {
             tap(a, "Deutsch")
             assertEquals(address, listOf("switch ${player.currentPosition} 1 3"), host.plans)
             a.closeFromHost()
+        }
+    }
+
+    /**
+     * Die Anmeldung geht nur an den eigenen Server: was seine Liste bei einem anderen Rechner nennt, laedt der Film ohne sie, ebenso die Stuecke einer Liste, die
+     * dorthin umleitet. Bis 1.2.134 ging sie mit.
+     */
+    @Test fun dieAnmeldungGehtNurAnDenEigenenServer() {
+        val film = server.dispatcher
+        val seen = CopyOnWriteArrayList<String>()
+        MockWebServer().use { other ->
+            fun noting(who: String, answer: (RecordedRequest) -> MockResponse) = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path!!.endsWith(".ts")) seen += "$who: ${request.getHeader("Authorization")}"
+                    return answer(request)
+                }
+            }
+            other.dispatcher = noting("fremd", film::dispatch)
+            server.dispatcher = noting("eigen") { r ->
+                when (r.path) {
+                    "/genannt.m3u8" -> film.dispatch(r).setBody("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:10.0,\n0.ts\n" +
+                        (1..5).joinToString("") { "#EXTINF:10.0,\n${other.url("/$it.ts")}\n" } + "#EXT-X-ENDLIST\n").setResponseCode(200)
+                    "/weiter.m3u8" -> MockResponse().setResponseCode(302).setHeader("Location", other.url("/main.m3u8"))
+                    else -> film.dispatch(r)
+                }
+            }
+            for ((list, wanted) in listOf("main.m3u8" to setOf("eigen: geheim"), "genannt.m3u8" to setOf("eigen: geheim", "fremd: null"), "weiter.m3u8" to setOf("fremd: null"))) {
+                for (loose in listOf(false, true)) {
+                    seen.clear()
+                    val a = activity(Asked(), list, 0, "geheim") { putBoolean("hls", true); putBoolean("loosePieces", loose) }
+                    player.setPlaybackSpeed(8f)
+                    until("$list: ueber das erste Stueck hinaus") { player.currentPosition > 16_000 }
+                    a.closeFromHost()
+                    assertEquals("$list, lose Stuecke $loose", wanted, seen.toSet())
+                }
+            }
         }
     }
 

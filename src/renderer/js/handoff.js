@@ -4,6 +4,7 @@ import { state } from './state.js';
 import { openModal, toastNotDone } from './ui.js';
 import { playItem } from './actions.js';
 import { api, imgUrl, itemHref, landscapeOf } from './api.js';
+import { askServer } from './connection.js';
 import { feed, publish, subscribe, pausedOf, isSending, togglePause } from './sessions-feed.js';
 import { bottomCard } from './bottom-card.js';
 import { castPlaying, subscribeCast } from './google-cast-state.js';
@@ -308,7 +309,7 @@ export function handoffOffer() {
       result = await Handoff.takeOver({
         offered: s,
         own,
-        item: (id, timeout) => window.jc.handoffItem({ id, timeout }),
+        item: (id, timeout) => askServer(() => window.jc.handoffItem({ id, timeout })),
         sessions: () => window.jc.handoffSessions().then((r) => r.sessions),
         stop: (id) => window.jc.handoffStop(id),
         stillWanted

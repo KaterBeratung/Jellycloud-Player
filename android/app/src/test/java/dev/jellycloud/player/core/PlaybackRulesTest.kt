@@ -151,6 +151,7 @@ class PlaybackRulesTest {
             assertEquals(expected, PlaybackRules.absolute("https://demo.invalid/jellyfin", "$path/index.m3u8?api_key=example&track=2"))
         }
         assertEquals("http://h:8096/videos/x/master.m3u8?a=1", PlaybackRules.absolute("http://h:8096", "/videos/x/master.m3u8?ApiKey=t&a=1"))
+        assertEquals("http://[fd00::5]:8096/jf/videos/x", PlaybackRules.absolute("http://[fd00::5]:8096/jf", "/jf/videos/x"))
     }
 
     @Test fun andererRechnerBekommtKeinToken() {

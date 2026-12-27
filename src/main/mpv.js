@@ -54,6 +54,7 @@ const SEEK_POLL_MS = 10;
 // So lange (s) wartet mpv auf Daten, bevor es sich neu verbindet: eine Datei liegt beim Server bereit, ein Umwandler rechnet womoeglich noch
 const FILE_TIMEOUT_SEC = 10;
 const STREAM_TIMEOUT_SEC = 30;
+const MAX_REDIRECTS = 16; // so vielen Umleitungen folgt curl bei einer Datei (Vorgabe von mpv)
 /** Neue Versuche fuer Untertitel, die nicht ankamen. Mit einem Ende: den Grund nennt mpv nicht, und jede Frage kann den Server die ganze Filmdatei lesen lassen. */
 const SUB_WAITS_MS = [3000, 10000, 30000, 60000, 60000];
 
@@ -301,9 +302,13 @@ class MpvPlayer extends EventEmitter {
    * (mpv-args.js) und liest an derselben Stelle weiter; solange laeuft der Puffer. curl gibt nach fuenf Versuchen in wenigen Millisekunden auf, und das Bild
    * steht, sobald der Puffer leer ist (gemessen mit diesem mpv). Beim Strom des Umwandlers bleibt curl: FFmpeg ueberspraenge dort nach einem laengeren Ausfall
    * Stuecke des Films.
+   * hls: url ist die Liste des Umwandlers. Nur ihr folgt mpv zu weiteren Adressen: was eine Datei ist, erkennt es am Inhalt, und eine Film.mkv, in der in
+   * Wahrheit eine Liste steht (ein gefaelschter Download), bekam mit jeder Adresse darin auch das Token (gemessen mit diesem mpv). So laesst sie sich nicht
+   * oeffnen, und der Player bittet den Server darum. Leitet der Server die Liste selbst um, laeuft sie nicht: an die Stuecke darin ginge das Token mit.
+   * matroska: der Server haelt die Datei dafuer. Dann liest mpv sie nur so, und Kapitel mit eigener Reihenfolge gelten: die sind fuer mpv auch ein Verweis.
    * Ergebnis: die Nummer, unter der mpv diesen Eintrag fuehrt; "end-file" nennt sie (entry). Ein mpv, das keine kennt, liefert undefined.
    */
-  async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, bridge = false, aid = null, sid = null, externalSubs = [], title = '' }) {
+  async load({ url, headers = [], start = 0, atPiece = false, loosePieces = 0, bridge = false, hls = false, matroska = false, aid = null, sid = null, externalSubs = [], title = '' }) {
     // Die Pipe arbeitet in Reihenfolge: die Optionen muessen nicht einzeln abgewartet werden (spart fuenf Hin- und Rueckwege).
     this._externalSubs = externalSubs;
     this.loosePieces = loosePieces;
@@ -312,13 +317,14 @@ class MpvPlayer extends EventEmitter {
     this._to = this._times = this._unasked = null;
     const answers = await Promise.all([
       this.setProperty('curl-enabled', !bridge).catch(() => {}), // ein mpv ohne curl kennt das nicht und liest immer mit FFmpeg
+      this.setProperty('curl-max-redirects', hls ? 0 : MAX_REDIRECTS).catch(() => {}),
       this.setProperty('network-timeout', bridge ? FILE_TIMEOUT_SEC : STREAM_TIMEOUT_SEC),
       this.setProperty('http-header-fields', headers),
       this.setProperty('start', start > 0 ? String(start) : 'none'),
       this.setProperty('hr-seek', atPiece ? 'no' : 'default'),
       this.setProperty('hr-seek-demuxer-offset', 0),
       this.setProperty('force-media-title', title || ''),
-      this.command('loadfile', url, 'replace', -1, { aid: String(aid ?? 'auto'), sid: String(sid ?? 'no') })
+      this.command('loadfile', url, 'replace', -1, { aid: String(aid ?? 'auto'), sid: String(sid ?? 'no'), 'access-references': hls || matroska ? 'yes' : 'no', ...(matroska ? { demuxer: 'mkv' } : {}) })
     ]);
     if (atPiece) this.once('playback-restart', () => this.setProperty('hr-seek', 'default').catch(() => {}));
     return answers.at(-1)?.playlist_entry_id;
@@ -398,10 +404,12 @@ class MpvPlayer extends EventEmitter {
    * wanted() nennt den Index des Untertitels, der gelten soll; gefragt wird erst, wenn er da ist: solange kann der Nutzer anders gewaehlt haben.
    * Was scheitert, versucht mpv danach noch einige Male (SUB_WAITS_MS): zieht der Server einen Untertitel erst aus einer grossen Datei heraus, gibt ein Proxy davor
    * oft nach einer Minute auf (504), und beim naechsten Versuch liegt er bereit. Sobald eine andere Datei geladen wird, ist Schluss.
+   * Auch ein Untertitel kann in Wahrheit eine Liste sein (load, hls): der Film ist offen, ab jetzt folgt mpv keinem Verweis mehr.
    */
   async attachExternalSubs(wanted = () => null) {
     const subs = this._externalSubs ?? [];
     const current = () => this._externalSubs === subs && !this.exited;
+    if (subs.length && current()) this.setProperty('access-references', 'no').catch(() => {});
     let missing = subs;
     const attachMissing = async () => {
       const first = wanted();

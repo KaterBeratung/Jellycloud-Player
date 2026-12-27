@@ -264,6 +264,7 @@ test('Seerr ohne Passwort (Quick Connect): nur https oder Heimnetz, genau ein Co
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     if (u.pathname === '/QuickConnect/Authorize') {
+      if (qc.moved) return json(307, null);
       qc.authorized.push({ code: u.searchParams.get('code'), userId: u.searchParams.get('userId') });
       return json(200, true);
     }
@@ -303,8 +304,12 @@ test('Seerr ohne Passwort (Quick Connect): nur https oder Heimnetz, genau ein Co
   await assert.rejects(() => b.seerrConnectQuick({ url: 'https://seerr.example.com' }), (e) => e.code === 'QC_foreignAccount');
   assert.equal(b.publicState().seerr, null, 'eine fremde Sitzung verbindet nicht');
   assert.ok(net.log.some((l) => l.path === '/api/v1/auth/logout' && l.cookie === 'connect.sid=SID-bert'), 'und wird bei Seerr abgemeldet');
-  // Seerr ohne diesen Weg (aelter als 3.4): Hinweis auf den Weg mit Passwort
+  // Jellyfin ist umgezogen: das sagt die Antwort, damit die Oberflaeche mitgeht und noch einmal fragt (askServer)
   qc.as = 'anna';
+  qc.moved = true;
+  await assert.rejects(() => b.seerrConnectQuick({ url: 'https://seerr.example.com' }), (e) => e.status === 307 && !e.code);
+  qc.moved = false;
+  // Seerr ohne diesen Weg (aelter als 3.4): Hinweis auf den Weg mit Passwort
   qc.status = 404;
   await assert.rejects(() => b.seerrConnectQuick({ url: 'https://seerr.example.com' }), (e) => e.code === 'QC_unsupported' && /Konto und Passwort/.test(e.message));
 });

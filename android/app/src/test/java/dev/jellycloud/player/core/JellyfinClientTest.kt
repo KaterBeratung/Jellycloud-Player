@@ -447,8 +447,7 @@ class JellyfinClientTest {
 
     @Test fun kopfNurAscii() {
         assertEquals("Pixel ?'x'", JellyfinClient.asciiOnly("Pixel é\"x\""))
-        assertEquals(null, JellyfinClient("http://a.test", token = "t", deviceId = "d").authorization("http://b.test/Items/1/Images/Primary"))
-        assertNotNull(JellyfinClient("http://a.test", token = "t", deviceId = "d").authorization("http://a.test/Items/1/Images/Primary"))
+
         try { JellyfinClient.checkId("../System"); error("kein Fehler") } catch (e: JellyfinError) { assertEquals(400, e.status) }
     }
 }

@@ -31,6 +31,7 @@ import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.LibraryFilterMemory
 import dev.jellycloud.player.core.Notifications
+import dev.jellycloud.player.core.SeerrAccount
 import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.playback.PlayerActivity
@@ -74,6 +75,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App Build 113) gegen den Testserver: die interne Adresse ist 127.0.0.1, die
@@ -454,8 +456,6 @@ class SecondAddressFlowTest {
      */
     @Test fun abgeloesteAnmeldungEndetAmServer() {
         val account = signIn()
-        fun logouts() = state().getJSONArray("log").let { log -> (0 until log.length()).map { log.getJSONObject(it) } }
-            .filter { it.optString("at") == "/Sessions/Logout" }.map { it.optString("deviceId") }
         fun signInAgain() {
             val epoch = model().accountEpoch.value
             screen.runOnUiThread { model().login(mock, "demo", "demo") }
@@ -489,6 +489,28 @@ class SecondAddressFlowTest {
     }
     private val MockWebServer.address get() = "http://127.0.0.1:$port"
 
+    /** Eine weitere Adresse desselben Servers: ein eigener Anschluss, der alles an ihn weiterreicht. `seen` bekommt jede Anfrage. */
+    private fun front(seen: (RecordedRequest) -> Unit = {}) = MockWebServer().apply {
+        val http = OkHttpClient.Builder().followRedirects(false).build()
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                seen(request)
+                if (request.getHeader("Upgrade") != null) return MockResponse().setResponseCode(404)
+                val body = request.body.takeUnless { request.method == "GET" }?.readByteString()?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
+                val headers = request.headers.newBuilder().removeAll("Host").build()
+                return http.newCall(Request.Builder().url(alt + request.path).headers(headers).method(request.method!!, body).build()).execute().use {
+                    MockResponse().setResponseCode(it.code).setHeaders(it.headers.newBuilder().removeAll("Transfer-Encoding").build()).setBody(Buffer().write(it.body!!.bytes()))
+                }
+            }
+        }
+        start()
+    }
+    /** Dieselbe Adresse unter einem anderen Namen: fuer die App ein anderer Rechner. */
+    private val MockWebServer.elsewhere get() = "http://localhost:$port"
+
+    private fun logouts() = state().getJSONArray("log").let { log -> (0 until log.length()).map { log.getJSONObject(it) } }
+        .filter { it.optString("at") == "/Sessions/Logout" }.map { it.optString("deviceId") }
+
     /** Wartet auf ein Modell, das keine Oberflaeche zeigt: dabei laeuft der Hauptthread nicht von selbst weiter. */
     private fun idling(ok: () -> Boolean) = screen.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); ok() }
 
@@ -509,7 +531,8 @@ class SecondAddressFlowTest {
      * Leitet die Adresse des Profils um, tritt die neue an ihre Stelle, ohne neue Anmeldung und ohne dass etwas verloren geht: eigener Name, Reihen, Filter,
      * Seerr, Mitteilungen. Bis 1.2.128 scheiterte jede Seite, bis man die Adresse von Hand aenderte.
      */
-    @Test fun umgeleiteteAdresseWirdErsetzt() {
+    @Test fun umgeleiteteAdresseWirdErsetzt() = front().use { front ->
+        val next = front.address
         val before = signIn()
         onMain {
             model().accounts.rename(before.id, "Wohnzimmer")
@@ -526,11 +549,11 @@ class SecondAddressFlowTest {
         val states = mutableListOf<SeerrHub.Status>()
         val watching = CoroutineScope(Dispatchers.Main.immediate).launch { model().seerr.connection.collect { states += it.status } }
 
-        redirect(mock, alt)
+        redirect(mock, next)
         screen.runOnUiThread { model().checkAddress() }
-        screen.waitUntil(20_000) { used() == alt }
+        screen.waitUntil(20_000) { used() == next }
         val now = model().account.value!!
-        assertEquals("dasselbe Profil unter der neuen Adresse", listOf(before.copy(url = alt, alias = "Wohnzimmer", seerr = seerr)), model().savedAccounts.value)
+        assertEquals("dasselbe Profil unter der neuen Adresse", listOf(before.copy(url = next, alias = "Wohnzimmer", seerr = seerr)), model().savedAccounts.value)
         assertEquals("die Seiten bleiben stehen", epoch, model().accountEpoch.value)
         val prefs = onMain { model().settings.current() }
         assertEquals(mapOf(now.id to HomeRowSetup(hidden = listOf("latest"))), prefs.homeRowsByProfile)
@@ -539,15 +562,43 @@ class SecondAddressFlowTest {
         assertEquals("ihre Oberflaeche", now.id to true, model().notifications.state.value.run { profile to offered })
         assertEquals("Seerr gehoert zum selben Profil", now.id, model().seerr.profileId)
 
-        // Seerr steht hinter derselben Umleitung
+        // Seerr steht hinter derselben Umleitung; derselbe Rechner unter einem anderen Anschluss, dorthin darf auch seine Sitzung
         checkSeerr(model(), quiet = true)
-        screen.waitUntil(5_000) { model().account.value?.seerr?.url == alt }
-        assertEquals(seerr.copy(url = alt), model().account.value?.seerr)
-        assertEquals(listOf(alt, alt), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
-        assertEquals(alt to true, model().notifications.run { seerrUrl to state.value.offered })
+        screen.waitUntil(5_000) { model().account.value?.seerr?.url == next }
+        assertEquals(seerr.copy(url = next), model().account.value?.seerr)
+        assertEquals(listOf(next, next), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
+        assertEquals(next to true, model().notifications.run { seerrUrl to state.value.offered })
         assertEquals("Seerr blieb die ganze Zeit verbunden", listOf(SeerrHub.Status.CONNECTED), states.distinct())
         watching.cancel()
-        restarted { assertEquals("Der naechste Start beginnt dort", alt, it.client.value?.baseUrl) }
+        restarted { assertEquals("Der naechste Start beginnt dort", next, it.client.value?.baseUrl) }
+    }
+
+    /**
+     * Ist der Server umgezogen, endet die Sitzung beim Abmelden und beim Entfernen eines Profils am Ziel: sonst gaelte sie dort weiter, und niemand kennte sie
+     * mehr.
+     */
+    @Test fun abmeldenNachEinemUmzug() {
+        val account = signIn()
+        onMain {
+            model().accounts.add(account.copy(userId = "gast", userName = "gast", deviceId = "geraet-des-gastes"))
+            model().accounts.activate(account.id)
+        }
+        redirect(mock, alt)
+        screen.runOnUiThread { model().removeAccount(model().savedAccounts.value.single { it.userName == "gast" }) {} }
+        idling { logouts() == listOf("geraet-des-gastes") }
+        screen.runOnUiThread { model().signOut() }
+        idling { logouts() == listOf("geraet-des-gastes", account.deviceId) }
+    }
+
+    /** Der Umzug beginnt, waehrend die App offen ist: die erste Seite, die daran scheitert, bringt die Verbindung dorthin und laedt. */
+    @Test fun eineSeiteFindetDenUmzug() {
+        signIn()
+        val film = film()
+        settled()
+        redirect(mock, alt)
+        open(Page.Detail(film.id, film.name))
+        screen.waitUntil(20_000) { used() == alt }
+        waitText("Besetzung")
     }
 
     /** Dabei ist sein Editor offen: das Feld zeigt die neue Adresse, der eben eingegebene Name bleibt und laesst sich speichern. */
@@ -568,15 +619,7 @@ class SecondAddressFlowTest {
     /** Dasselbe Konto ist unter der neuen Adresse schon als eigenes Profil gemerkt: beide bleiben, nur die Verbindung geht dorthin, und sie bleibt dort. */
     @Test fun doppeltGemerktBleibtBeimUmleiten() {
         val account = signIn()
-        // Eine zweite Adresse, die auch antwortet: sie reicht die Anfragen an den Server weiter
-        val http = OkHttpClient()
-        MockWebServer().use { second ->
-            second.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest) = http.newCall(Request.Builder().url(alt + request.path)
-                    .header("Authorization", request.getHeader("Authorization").orEmpty()).build()).execute()
-                    .use { MockResponse().setResponseCode(it.code).setHeader("Content-Type", "application/json").setBody(it.body!!.string()) }
-            }
-            second.start()
+        front().use { second -> // eine zweite Adresse, die auch antwortet
             onMain {
                 model().accounts.add(account.copy(url = alt))
                 model().accounts.setAlternate(account.id, second.address, null)
@@ -904,17 +947,114 @@ class SecondAddressFlowTest {
 
     /** Leitet die zweite Adresse von Seerr um, wird sie ersetzt; Sitzung und erste Adresse bleiben. */
     @Test fun umgeleiteteZweiteAdresseVonSeerr() {
-        val account = signIn()
+        signIn()
         onMain { model().seerr.connect(mock, "demo", "demo") }
-        gateway(alt).use { front ->
-            val seerr = model().account.value!!.seerr!!.copy(alternateUrl = front.address)
-            onMain { model().accounts.setSeerr(account.id, seerr) }
-            screen.runOnUiThread { model().seerr.activate(account.copy(seerr = seerr)) }
+        front().use { front -> gateway(front.address).use { second ->
+            val seerr = seerrWith(second.address)
             debug("/__debug/down?host=$host")
             checkSeerr(model(), quiet = true)
-            assertEquals(listOf(mock, alt), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
+            assertEquals(listOf(mock, front.address), model().seerr.client.value.let { listOf(it?.origin, it?.baseUrl) })
             assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
-            screen.waitUntil(5_000) { model().account.value?.seerr == seerr.copy(alternateUrl = alt) }
+            screen.waitUntil(5_000) { model().account.value?.seerr == seerr.copy(alternateUrl = front.address) }
+        } }
+    }
+
+    /** Traegt eine zweite Adresse von Seerr ein, ohne sie zu pruefen: als haette sie erst spaeter angefangen umzuleiten. */
+    private fun seerrWith(alternate: String): SeerrAccount {
+        val account = model().account.value!!
+        val seerr = account.seerr!!.copy(alternateUrl = alternate)
+        onMain { model().accounts.setSeerr(account.id, seerr) }
+        screen.runOnUiThread { model().seerr.activate(account.copy(seerr = seerr)) }
+        return seerr
+    }
+
+    /**
+     * Fuehrt die Adresse von Seerr zu einem anderen Rechner, geht die Sitzung nicht mit, denn Seerr nennt ohne sie keine Kennung (bis 1.2.134 bekam sie jedes
+     * Seerr am Ende der Umleitung). Die Einstellungen nennen das Ziel, und dort neu angemeldet steht es an der Stelle der alten Adresse.
+     */
+    @Test fun seerrZiehtAufEinenAnderenRechner() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        val sessions = CopyOnWriteArrayList<String>()
+        front { r -> r.getHeader("Cookie")?.let { sessions += r.path.orEmpty() } }.use { away ->
+            redirect(mock, away.elsewhere)
+            checkSeerr(model(), quiet = true)
+            assertEquals(SeerrHub.Connection(SeerrHub.Status.UNAUTHORIZED, movedTo = away.elsewhere), model().seerr.connection.value)
+            assertEquals(mock, model().account.value?.seerr?.url)
+            open(Page.SeerrSettings)
+            waitText("führt jetzt zu ${away.elsewhere}")
+            shot("seerr-umgezogen")
+            assertEquals(emptyList<String>(), sessions)
+            onMain { model().seerr.connect(mock, "demo", "demo") }
+            assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+            assertEquals(away.elsewhere, model().account.value?.seerr?.url)
+        }
+    }
+
+    /** Dasselbe unterwegs, ueber die zweite Adresse. Und ohne Ausfall gibt die App keine Verbindung auf, die steht, um sich anderswo neu anzumelden. */
+    @Test fun zweiteAdresseVonSeerrFuehrtZuEinemAnderenRechner() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        val sessions = CopyOnWriteArrayList<String>()
+        front { r -> r.getHeader("Cookie")?.let { sessions += r.path.orEmpty() } }.use { away -> gateway(away.elsewhere).use { second ->
+            seerrWith(second.address)
+            debug("/__debug/down?host=$host")
+            checkSeerr(model(), quiet = true)
+            assertEquals(SeerrHub.Connection(SeerrHub.Status.UNAUTHORIZED, movedTo = away.elsewhere), model().seerr.connection.value)
+            assertEquals(emptyList<String>(), sessions)
+            onMain { model().seerr.connect(mock, "demo", "demo") }
+            assertEquals(mock to away.elsewhere, model().account.value?.seerr?.let { it.url to it.alternateUrl })
+
+            debug("/__debug/down?clear=1")
+            redirect(mock, alt)
+            checkSeerr(model(), quiet = true)
+            assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+            assertEquals(away.elsewhere, model().seerr.client.value?.baseUrl)
+        } }
+    }
+
+    /** Beim Eintragen der zweiten Adresse ebenso: die App nennt das Ziel und schickt die Sitzung nicht hin. Wer es selbst eintraegt, meint es. */
+    @Test fun umgeleiteteZweiteAdresseVonSeerrEintragen() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        val sessions = CopyOnWriteArrayList<String>()
+        front { r -> r.getHeader("Cookie")?.let { sessions += r.path.orEmpty() } }.use { away -> gateway(away.elsewhere).use { second ->
+            val refused = runCatching { onMain { model().seerr.setAlternate(second.address) } }.exceptionOrNull()
+            assertTrue("$refused", refused is SeerrError && away.elsewhere in refused.message.orEmpty())
+            assertEquals(emptyList<String>() to null, sessions.toList() to model().account.value?.seerr?.alternateUrl)
+            onMain { model().seerr.setAlternate(away.elsewhere) }
+            assertEquals(away.elsewhere, model().account.value?.seerr?.alternateUrl)
+        } }
+    }
+
+    /** Fuehren beide Adressen von Seerr woandershin, bleibt die App bei der benutzten; antwortet die wieder, findet sie es nach einer Minute selbst. */
+    @Test fun beideAdressenVonSeerrFuehrenWoandershin() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        front().use { away -> gateway(away.elsewhere).use { second ->
+            seerrWith(second.address)
+            redirect(mock, away.elsewhere)
+            repeat(3) {
+                checkSeerr(model(), quiet = true)
+                assertEquals(SeerrHub.Connection(SeerrHub.Status.UNAUTHORIZED, movedTo = away.elsewhere) to mock, model().seerr.run { connection.value to client.value?.baseUrl })
+            }
+            debug("/__debug/redirect?clear=1")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+            assertEquals(mock, model().seerr.client.value?.baseUrl)
+        } }
+    }
+
+    /** Zieht Seerr um, waehrend die App offen ist, bringt die erste Seite, die daran scheitert, die Verbindung dorthin und laedt. */
+    @Test fun eineSeiteFindetDenUmzugVonSeerr() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        front().use { next ->
+            redirect(mock, next.address)
+            open(Page.SeerrTitle("movie", 603))
+            screen.waitUntil(20_000) { model().seerr.client.value?.baseUrl == next.address }
+            assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+            waitText("Anfragen")
         }
     }
 

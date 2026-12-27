@@ -363,13 +363,12 @@ class JellyfinClient {
     return { token: r.AccessToken, userId: r.User.Id, userName: r.User.Name, serverId: r.ServerId };
   }
 
+  /**
+   * Meldet die Sitzung am Server ab und wirft nie: das Token war womoeglich schon ungueltig, und lokal ist ohnehin Schluss. Ergebnis: der Fehler, sonst null.
+   * Kurze Zeitgrenze: ist der Server nicht erreichbar, soll das Abmelden nicht 20 s haengen.
+   */
   async logout() {
-    try {
-      // Kurze Zeitgrenze: ist der Server nicht erreichbar, soll das Abmelden nicht 20 s haengen (lokal wird ohnehin abgemeldet)
-      await this.request('POST', '/Sessions/Logout', { timeout: this.logoutTimeoutMs });
-    } catch {
-      /* Token war evtl. schon ungueltig */
-    }
+    return this.request('POST', '/Sessions/Logout', { timeout: this.logoutTimeoutMs }).then(() => null, (e) => e);
   }
 
   getMe() {

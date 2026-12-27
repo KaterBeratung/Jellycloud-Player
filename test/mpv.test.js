@@ -62,10 +62,19 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   await m.setProperty('pause', false);
   await waitProp(m, 'eof-reached', (v) => v === true, 8000);
 
+  await m.load({ url: 'http://x/liste', hls: true });
+  await m.load({ url: 'http://x/film', matroska: true });
   const cmds = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  const headers = cmds.find((c) => c.cmd === 'set_property' && c.args[0] === 'http-header-fields');
-  assert.deepEqual(headers.args[1], ['Authorization: MediaBrowser Token="t"']);
-  assert.ok(cmds.some((c) => c.cmd === 'loadfile' && c.args[0] === 'http://x/video'));
+  const set = (name) => cmds.filter((c) => c.cmd === 'set_property' && c.args[0] === name);
+  assert.deepEqual(set('http-header-fields')[0].args[1], ['Authorization: MediaBrowser Token="t"']);
+  const [file, list, film] = cmds.filter((c) => c.cmd === 'loadfile');
+  assert.deepEqual(file.args[3], { aid: '2', sid: '1', 'access-references': 'no' });
+  // Verweisen folgt mpv nur in der Liste des Umwandlers und in Matroska, das es dann auch nur so liest; fuer die Untertitel ist damit Schluss
+  assert.deepEqual([list, film].map((c) => c.args[3]), [{ aid: 'auto', sid: 'no', 'access-references': 'yes' }, { aid: 'auto', sid: 'no', 'access-references': 'yes', demuxer: 'mkv' }]);
+  assert.deepEqual(set('curl-max-redirects').map((c) => c.args[1]), [16, 0, 16], 'einer Umleitung der Liste folgt es nicht');
+  const [off] = set('access-references');
+  assert.equal(off.args[1], 'no');
+  assert.ok(cmds.indexOf(file) < cmds.indexOf(off) && cmds.indexOf(off) < cmds.findIndex((c) => c.cmd === 'sub-add'));
 
   await m.quit();
   assert.equal(m.exited, true);
@@ -136,6 +145,9 @@ test('mpv-Controller: ein gescheiterter Untertitel kommt mit einem spaeteren Ver
   assert.deepEqual(asked, ['http://x/8.srt', 'http://x/7.srt', 'http://x/8.srt'], 'noch einmal nur der gescheiterte');
 });
 
+/** Eine Pipe, die nur merkt, welche Untertitel mpv laden soll. */
+const subsOnly = (sent) => ({ destroyed: false, write: (line) => line.includes('"sub-add"') && sent.push(JSON.parse(line)) });
+
 test('mpv-Controller: waehlt der Nutzer waehrend der Pause "Aus", bleibt der spaete Untertitel aus; ein neuer Film bekommt keinen Versuch mehr', async (t) => {
   const m = make({ FAKE_SUB_FAIL: '1' });
   await m.start();
@@ -153,7 +165,7 @@ test('mpv-Controller: waehlt der Nutzer waehrend der Pause "Aus", bleibt der spa
 
   const next = new MpvPlayer({ exe: '', args: [], pipe: '' });
   const sent = [];
-  next.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  next.sock = subsOnly(sent);
   next._externalSubs = externalSubs;
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const stopped = next.attachExternalSubs(() => 7);
@@ -169,7 +181,7 @@ test('mpv-Controller: kommt ein Untertitel nie, hoert das Fragen auf, ohne dass 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const m = new MpvPlayer({ exe: '', args: [], pipe: '' });
   const sent = [];
-  m.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  m.sock = subsOnly(sent);
   m._externalSubs = [{ index: 7, url: 'http://x/7.srt', title: 'S7', lang: 'ger' }];
   let over = false;
   const attached = m.attachExternalSubs(() => 7).then(() => (over = true));

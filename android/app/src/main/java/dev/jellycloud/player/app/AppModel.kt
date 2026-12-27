@@ -361,10 +361,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                         _serverAdmin.value = me.policy?.isAdministrator == true
                         known = true
                         rememberServer(c, me.serverId)
-                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                        // Die Adresse leitet um: in einem eigenen Lauf, denn der Umzug wechselt die Verbindung, und dieser hier endet mit ihr
-                        if (e is JellyfinError && e.isRedirect) checkAddress()
-                    }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                 }
             }
         }
@@ -446,8 +443,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
                     delay(Notifications.INTERVAL_MS)
                     pass++
                     syncNotifications()
-                    // Antwortete Seerr zuletzt nicht, fragt die App nach: sonst blieben seine Seiten bis zur naechsten Rueckkehr in die App ohne Inhalt
-                    if (seerr.connection.value.status == SeerrHub.Status.UNREACHABLE) launch { seerr.check(quiet = true) }
+                    // Antwortete Seerr zuletzt nicht oder fuehrte seine Adresse woandershin (vielleicht nur die Anmeldeseite eines Netzes), fragt die App nach:
+                    // sonst blieben seine Seiten bis zur naechsten Rueckkehr in die App ohne Inhalt
+                    if (seerr.connection.value.run { status == SeerrHub.Status.UNREACHABLE || movedTo != null }) launch { seerr.check(quiet = true) }
                     // Die Seiten laden wie nach "Ziehen zum Aktualisieren", still und an ihrer Stelle (Mediathek: `LibraryStore.reload(keep)`)
                     if (Notifications.contentDue(pass)) reloadSoon()
                 }
@@ -587,7 +585,13 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private val clientName = if (dev.jellycloud.player.design.isTelevision(application)) "Jellycloud Android TV" else "Jellycloud Android"
 
     private fun makeClient(baseUrl: String, token: String? = null, userId: String? = null, deviceId: String, origin: String? = null) = JellyfinClient(
-        baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName, origin = origin)
+        baseUrl, token, userId, deviceId, clientVersion = BuildConfig.VERSION_NAME, deviceName = Build.MODEL ?: "Android", clientName = clientName, origin = origin,
+        onRedirect = ::redirected)
+
+    /** Leitet der Server der jetzigen Verbindung eine Anfrage um, geht die App gleich mit, egal welche Seite oder Aktion es traf. */
+    private fun redirected(c: JellyfinClient) {
+        viewModelScope.launch { if (_client.value === c) checkAddress() }
+    }
 
     /** Verbindung eines Profils; ohne Angabe unter der Adresse, die zuletzt antwortete (mit zweiter Adresse, `ServerAddresses.start`). */
     private fun makeClient(a: StoredAccount, baseUrl: String = startUrl(a)) = makeClient(baseUrl, a.token, a.userId, a.deviceId, origin = a.url)
@@ -1196,11 +1200,22 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         rankings.keepOnly(mine)
         accounts.remove(target.id)
         if (expiredAccount?.id == target.id) expiredAccount = null
-        viewModelScope.launch { makeClient(target).logout() }
+        viewModelScope.launch { endSession(makeClient(target), target) }
+    }
+
+    /**
+     * Meldet die Verbindung `c` des Profils `a` am Server ab. Leitet dessen Adresse inzwischen um, kommt die Abmeldung dort nicht an: antwortet am Ziel derselbe
+     * Server, noch einmal dort; sonst gaelte das Token weiter, und niemand kennte es mehr.
+     */
+    private suspend fun endSession(c: JellyfinClient, a: StoredAccount?) {
+        if (c.logout()?.isRedirect != true) return
+        val there = try { JellyfinClient.probe(c.baseUrl) } catch (e: CancellationException) { throw e } catch (_: Exception) { return }
+        if (a != null && ServerAddresses.sameId(there.id, a.serverId)) makeClient(a, there.url).logout()
     }
 
     fun signOut() {
         val old = _client.value
+        val account = accounts.active
         cancelSignIn()
         // Der Fernseher spielt mit dieser Anmeldung: erst wenn er dem Server die Stelle gemeldet hat, wird sie ungueltig. Hier ist sie sofort weg
         val leaving = old?.let(cast::accountLeaving)
@@ -1208,7 +1223,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
             dropCurrentAccount()
             withContext(NonCancellable) {
                 leaving?.join()
-                old?.logout()
+                old?.let { endSession(it, account) }
             }
         }
     }

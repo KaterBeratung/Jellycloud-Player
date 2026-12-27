@@ -178,6 +178,24 @@ test('Umwandlung: Qualitaet waehrend einer Tonspur und umgekehrt, das zuletzt Ge
   assert.deepEqual([p.cur.audioIdx, p.state.quality.mbps], [before, 8]);
 });
 
+test('Zu weiteren Adressen folgt mpv nur der Liste des Umwandlers; eine Matroska-Datei liest es nur als solche', async (t) => {
+  const p = await playing(t);
+  assert.deepEqual([p.cur.load.hls, p.cur.load.matroska], [false, true]);
+  pick(p, { type: 'quality', mbps: 8 });
+  await loaded(p, 2);
+  assert.deepEqual([p.cur.load.hls, p.cur.load.matroska], [true, false]);
+});
+
+test('Ist der Server umgezogen, sagt es die naechste Folge gleich, statt es immer wieder zu versuchen', async (t) => {
+  const p = await inEpisode(t);
+  p.client.fetch = async () => new Response(null, { status: 307 }); // zum Ziel geht keine Anfrage mit (net-fetch.js)
+  const since = Date.now();
+  pick(p, { type: 'next' });
+  await until(() => p.state.phase === 'error', 'Fehlerbild');
+  assert.ok(Date.now() - since < 2500, `${Date.now() - since} ms`);
+  assert.match(p.state.error, /leitet zu einem anderen Server um/);
+});
+
 test('Fassung und Qualitaet: eins waehrend des anderen, beide gelten, und eine Tonspur dazu auch', async (t) => {
   await debug('variants?on=1');
   const p = await playing(t);

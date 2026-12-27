@@ -483,7 +483,8 @@ export function seerrTitleView({ type, id }) {
       status = r?.mediaStatus ?? SeerrState.SEERR_MEDIA.PENDING;
       await afterRequest();
     } catch (e) {
-      if (e.code === 'SEERR_AUTH') {
+      // Bei beidem kam die Anfrage nicht an
+      if (e.code === 'SEERR_AUTH' || window.JCConnectionTrouble.isRedirect(e.status)) {
         if (!(await seerrExpired(e))) error = seerrMessage(e); // sonst sagt es die Reihe (accountLine)
       } else {
         await afterRequest();

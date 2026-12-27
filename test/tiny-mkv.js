@@ -2,10 +2,10 @@
 /**
  * Eine kleine Matroska-Datei fuer test/mpv-real.test.js, sec Sekunden lang: Stille in den Tonspuren, dazu so viele Textuntertitel. mpv selbst schreibt je Art nur
  * eine. audios: ihre Zahl oder die Kennung des Formats jeder Spur (steht dort, was mpv nicht kennt, laesst sie sich nicht abspielen); video: Kennung des Bildes
- * (16 x 16 Punkte), null: ohne Bild.
+ * (16 x 16 Punkte), null: ohne Bild. ordered: geordnete Kapitel, gezeigt werden nur diese Abschnitte [von, bis] (Sekunden) in dieser Reihenfolge.
  */
 const PCM = 'A_PCM/INT/LIT';
-module.exports = (audios, subs, { sec = 30, video = null } = {}) => {
+module.exports = (audios, subs, { sec = 30, video = null, ordered = [] } = {}) => {
   const uint = (n) => {
     const b = Buffer.alloc(4);
     b.writeUInt32BE(n);
@@ -40,9 +40,16 @@ module.exports = (audios, subs, { sec = 30, video = null } = {}) => {
     const lines = s % 5 ? [] : numbers(subs, codecs.length).map((n) => el('a0', el('a1', Buffer.from([0x80 | n, 0, 0, 0]), 'Hallo'), el('9b', 4000)));
     return el('1f43b675', el('e7', s * 1000), ...image, ...sound, ...lines);
   };
+  const nanos = (s) => {
+    const b = Buffer.alloc(8);
+    b.writeBigUInt64BE(BigInt(s) * 1_000_000_000n);
+    return b;
+  };
+  const atoms = ordered.map(([from, to], i) => el('b6', el('73c4', i + 1), el('91', nanos(from)), el('92', nanos(to))));
+  const chapters = ordered.length ? [el('1043a770', el('45b9', el('45dd', 1), ...atoms))] : [];
   const info = el('1549a966', el('2ad7b1', 1000000), el('4489', float(sec * 1000)), el('4d80', 'jc'), el('5741', 'jc'));
   return Buffer.concat([
     el('1a45dfa3', el('4282', 'matroska'), el('4287', 4), el('4285', 2)),
-    el('18538067', info, el('1654ae6b', ...tracks), ...Array.from({ length: sec }, (_, s) => second(s)))
+    el('18538067', info, el('1654ae6b', ...tracks), ...chapters, ...Array.from({ length: sec }, (_, s) => second(s)))
   ]);
 };

@@ -46,9 +46,10 @@ function fakeNet() {
     if (net.gate.has(u.hostname)) return json(401, '<html>Anmelden</html>', { 'content-type': 'text/html' });
     if (u.protocol === 'http:' && net.redirect.has(u.hostname)) {
       // Wie Chromium: mit redirect "manual" kommt die 301 selbst an, sonst folgt der Abruf, und aus POST wird GET. Die Kopfzeile Cookie bleibt dabei zurueck, auch
-      // zwischen http und https desselben Namens (mit Electron gemessen; Authorization geht mit)
+      // zwischen http und https desselben Namens (mit Electron gemessen; Authorization geht mit). Zu einem anderen Rechner folgt er nie (src/main/net-fetch.js)
       const to = `${net.redirect.get(u.hostname)}${u.pathname}${u.search}`;
       if (init.redirect === 'manual') return json(301, null, { location: to });
+      if (new URL(to).hostname !== u.hostname) return json(301, null);
       const { Cookie, ...others } = init.headers ?? {};
       const followed = { ...init, headers: net.cookieFollows ? init.headers : others };
       return net.fetch(to, init.method === 'POST' ? { ...followed, method: 'GET', body: undefined } : followed);
@@ -739,6 +740,102 @@ test('Eine gemerkte Adresse leitet inzwischen auf https um: sie wird still erset
   assert.ok(calls(net, '/System/Info/Public').filter((l) => l.host === 'jf.test').length <= 1, 'je Verbindung einmal gefragt');
 });
 
+test('Der Server ist umgezogen (die Adresse leitet zu einem anderen Rechner um): die Pruefung findet ihn ohne Anmeldung und geht erst dann mit ihr dorthin', async () => {
+  /** Was unter host ankam, seit das Protokoll leer ist: Pfad, und ob die Anmeldung dabei war. */
+  const at = (net, host) => net.log.filter((l) => l.host === host).map((l) => [l.path, !!(l.token || l.cookie)]);
+  for (const late of [false, true]) {
+    let playing = false;
+    const { backend, net, config } = make({ isPlaying: () => playing });
+    await login(backend, 'anna');
+    const id = config.data.activeServerId;
+    config.setProfileLabel(id, 'Wohnzimmer');
+    await backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+    // late: die Verbindungen sind schon einmal gefragt, ob sie umleiten
+    if (late) for (const service of ['jellyfin', 'seerr']) assert.equal(await backend.settleConnection(service), null);
+    net.redirect.set('jf.test', 'http://jf2.test');
+    net.redirect.set('seerr.test', 'http://seerr2.test');
+    net.log.length = 0;
+    // Waehrend einer Wiedergabe bleibt die Adresse, und am Ziel kommt nichts an
+    playing = true;
+    const { jellyfin: waiting } = await backend.checkConnection({ seerr: false });
+    assert.deepEqual([waiting.state, waiting.redirected, waiting.held, waiting.switched, at(net, 'jf2.test')], ['unreachable', true, true, undefined, []]);
+    playing = false;
+    const r = await backend.checkConnection();
+    const now = config.data.activeServerId;
+    assert.notEqual(now, id);
+    assert.deepEqual([r.profileId, r.jellyfin.state, r.jellyfin.switched, r.jellyfin.address, r.jellyfin.moved], [id, 'connected', 'redirect', 'http://jf2.test', now]);
+    // Seerr nennt ohne Anmeldung keine Kennung: seine Sitzung geht nicht mit, dort meldet man sich neu an
+    assert.deepEqual(r.seerr, { state: 'unauthorized', reason: 'moved', detail: 'http://seerr2.test' });
+    assert.deepEqual([r.state.activeServerId, r.state.connectedUrl, r.state.seerrConnectedUrl], [now, 'http://jf2.test', 'http://seerr.test']);
+    assert.deepEqual(r.state.servers.map((s) => [s.id, s.url, s.alternateUrl, s.label]), [[now, 'http://jf2.test', '', 'Wohnzimmer']]);
+    assert.deepEqual(at(net, 'jf2.test')[0], ['/System/Info/Public', false], 'zuerst ohne Anmeldung');
+    const again = await backend.checkConnection();
+    assert.deepEqual([again.jellyfin.state, again.jellyfin.switched, again.seerr.reason, again.seerr.switched], ['connected', undefined, 'moved', undefined]);
+    for (const service of ['jellyfin', 'seerr']) assert.equal(await backend.settleConnection(service), null);
+    assert.ok(at(net, 'seerr2.test').length && at(net, 'seerr2.test').every(([, signedIn]) => !signedIn));
+    await backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+    assert.deepEqual([config.getSeerr().url, (await backend.checkConnection()).seerr.state], ['http://seerr2.test', 'connected']);
+  }
+});
+
+test('Leitet die Adresse zu einem fremden Server oder auf die Anmeldeseite eines Netzes um, bekommt dort niemand Token oder Sitzung; mit zweiter Adresse geht es darueber weiter', async () => {
+  for (const to of ['http://other.test', 'http://portal.test']) {
+    for (const alternate of [false, true]) {
+      const { backend, net, config } = make();
+      await login(backend, 'anna');
+      const id = config.data.activeServerId;
+      await backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+      if (alternate) await backend.profileAlternate({ id, url: 'http://jf2.test' });
+      net.redirect.set('jf.test', to);
+      net.gate.add('portal.test'); // eine Webseite statt eines Servers
+      net.redirect.set('seerr.test', to.replace('other.test', 'seerr.other'));
+      net.log.length = 0;
+      const { jellyfin, seerr } = await backend.checkConnection();
+      assert.deepEqual([jellyfin.state, jellyfin.switched, backend.client.baseUrl], alternate ? ['connected', 'failover', 'http://jf2.test'] : ['unreachable', undefined, 'http://jf.test'], to);
+      assert.equal(jellyfin.held, undefined, 'nichts hielt sie dort');
+      assert.deepEqual([seerr.state, seerr.reason, backend.seerr.baseUrl], [...(to === 'http://other.test' ? ['unauthorized', 'moved'] : ['unreachable', undefined]), 'http://seerr.test'], to);
+      await backend.settleConnection('jellyfin');
+      assert.deepEqual(addresses(config), [['http://jf.test', alternate ? 'http://jf2.test' : '']]);
+      assert.deepEqual(net.log.filter((l) => !['jf.test', 'jf2.test', 'jf.home', 'seerr.test'].includes(l.host) && (l.token || l.cookie)), []);
+    }
+  }
+});
+
+test('Ohne Ausfall gibt die App keine Verbindung auf, die steht: die erste Adresse ist wieder da und fuehrt zu einem anderen Rechner; dorthin geht es nur, wenn die Anmeldung da gilt', async () => {
+  for (const [to, valid] of [['http://jf3.test', true], ['http://proxy.test', false]]) {
+    const { backend, net, config } = make();
+    net.servers['jf3.test'] = 'srv';
+    await login(backend, 'anna');
+    await backend.profileAlternate({ id: config.data.activeServerId, url: 'http://jf2.test' });
+    net.down.add('jf.test');
+    await backend.checkConnection({ seerr: false });
+    net.down.clear();
+    net.redirect.set('jf.test', to);
+    const settled = await backend.settleConnection('jellyfin');
+    assert.deepEqual([settled?.switched, backend.client.baseUrl], valid ? ['return', to] : [undefined, 'http://jf2.test']);
+    assert.deepEqual(addresses(config), [[valid ? to : 'http://jf.test', 'http://jf2.test']]);
+    assert.equal((await backend.checkConnection({ seerr: false })).jellyfin.state, 'connected');
+  }
+});
+
+test('Abmelden und Profil entfernen, wenn der Server inzwischen umgezogen ist: seine Sitzung endet am Ziel, sonst gaelte sie weiter; ein anderer Server dort erfaehrt nichts', async () => {
+  for (const active of [true, false]) {
+    for (const [to, same] of [['http://jf2.test', true], ['http://other.test', false]]) {
+      const { backend, net, config } = make();
+      await login(backend, 'anna');
+      const { token } = backend.client;
+      const anna = config.data.activeServerId;
+      if (!active) await login(backend, 'bert');
+      net.redirect.set('jf.test', to);
+      net.log.length = 0;
+      await (active ? backend.logout() : backend.removeProfile(anna));
+      assert.deepEqual(calls(net, '/Sessions/Logout').map((l) => [l.host, l.token]), [['jf.test', token], ...(same ? [['jf2.test', token]] : [])]);
+      assert.deepEqual(net.log.filter((l) => l.host === 'other.test' && l.token), []);
+      assert.equal(config.data.servers.some((s) => s.userName === 'anna'), false);
+    }
+  }
+});
+
 test('Leitet die Adresse erst um, waehrend die App laeuft, merkt es die naechste Pruefung', async () => {
   const { backend, net, config } = make();
   await login(backend, 'anna');
@@ -923,7 +1020,7 @@ test('Leitet die erste Adresse auf ein schon gemerktes Profil desselben Kontos u
       return [jellyfin.state, jellyfin.switched ?? settled?.switched ?? null, backend.client.baseUrl];
     };
     const quiet = ['connected', null, 'http://jf2.test'];
-    assert.deepEqual([await round(), await round(), await round(), await round()], [quiet, quiet, quiet, quiet], alternate);
+    assert.deepEqual([await round(), await round(), await round(), await round()], [['connected', 'redirect', 'http://jf2.test'], quiet, quiet, quiet], alternate);
     if (alternate !== 'http://jf.home') continue;
     // Faellt das Ziel aus, gilt die zweite Adresse, und danach geht es wieder zurueck
     net.down.add('jf2.test');
@@ -1050,6 +1147,11 @@ test('Seerr: zweite Adresse nur bei bestaetigter Verbindung und demselben Konto 
   await assert.rejects(() => backend.seerrSetAlternate({ url: 'http://seerr.other' }), (e) => e.code === 'SEERR_OTHER');
   net.seerrForeign.add('seerr3.test');
   await assert.rejects(() => backend.seerrSetAlternate({ url: 'http://seerr3.test' }), (e) => e.code === 'SEERR_OTHER', 'dort meldet die Sitzung ein anderes Konto');
+  // Fuehrt sie zu einem anderen Rechner, geht die Sitzung nicht mit: ihn nennt der Nutzer selbst
+  net.redirect.set('seerr4.test', 'http://seerr2.test');
+  net.log.length = 0;
+  await assert.rejects(() => backend.seerrSetAlternate({ url: 'http://seerr4.test' }), (e) => /führt zu http:\/\/seerr2\.test\./.test(e.message));
+  assert.deepEqual(net.log.filter((l) => l.host === 'seerr2.test' && l.cookie), []);
   // Ohne bestaetigte Verbindung (frischer Start, noch nicht geprueft): nicht moeglich
   const fresh = restart(mem, net);
   fresh.activateServer(id);
@@ -1233,6 +1335,33 @@ test('Leitet Seerr inzwischen um, kommt die Sitzung am Ziel nicht an: die Pruefu
   net.seerr.session = false;
   assert.deepEqual(await check(backend), ['unauthorized', null]);
   assert.equal(config.getSeerr().url, 'http://seerr.test');
+});
+
+test('Fuehrt die zweite Adresse von Seerr zu einem anderen Rechner, geht die Sitzung nicht mit: nach einem Ausfall meldet man sich dort neu an, ohne Ausfall bleibt die benutzte', async () => {
+  const { backend, net, config } = make();
+  await login(backend, 'anna');
+  const signIn = () => backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+  await signIn();
+  await backend.seerrSetAlternate({ url: 'http://seerr2.test' });
+  const leaked = () => net.log.filter((l) => l.host === 'seerr3.test' && l.cookie);
+  net.redirect.set('seerr2.test', 'http://seerr3.test');
+  net.down.add('seerr.test');
+  assert.deepEqual((await backend.seerrCheck()).seerr, { state: 'unauthorized', reason: 'moved', detail: 'http://seerr3.test', switched: 'failover', address: 'http://seerr2.test' });
+  assert.deepEqual(leaked(), []);
+  // Die Oberflaeche nennt beim erneuten Anmelden immer die erste Adresse
+  await signIn();
+  assert.deepEqual([config.getSeerr().url, config.getSeerr().alternateUrl, backend.seerr.baseUrl], ['http://seerr.test', 'http://seerr3.test', 'http://seerr3.test']);
+  assert.equal((await backend.seerrCheck()).seerr.state, 'connected');
+  // Die erste ist wieder da, fuehrt aber anderswohin: sie anzunehmen hiesse, sich neu anzumelden
+  net.down.clear();
+  net.redirect.set('seerr.test', 'http://seerr4.test');
+  assert.equal(await backend.settleConnection('seerr'), null);
+  assert.deepEqual([(await backend.seerrCheck()).seerr.state, backend.seerr.baseUrl], ['connected', 'http://seerr3.test']);
+  // Nun fuehrt auch die benutzte anderswohin: es bleibt bei ihr, statt dass jede Pruefung zwischen den beiden wechselt
+  net.redirect.set('seerr3.test', 'http://seerr5.test');
+  for (let i = 0; i < 3; i++) assert.deepEqual((await backend.seerrCheck()).seerr, { state: 'unauthorized', reason: 'moved', detail: 'http://seerr5.test' });
+  assert.equal(backend.seerr.baseUrl, 'http://seerr3.test');
+  assert.deepEqual(net.log.filter((l) => ['seerr4.test', 'seerr5.test'].includes(l.host) && l.cookie), []);
 });
 
 test('Abgelaufene Seerr-Anmeldung: sie erneuert sich dort, wo Seerr gerade antwortet; beide Adressen bleiben', async () => {

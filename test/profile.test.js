@@ -1,15 +1,15 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildDeviceProfile, resolvePlayback, mpvTrackId, describeMedia, PlaybackError, pickStreams } = require('../src/main/profile');
+const { buildDeviceProfile, resolvePlayback, mpvTrackId, describeMedia, PlaybackError, pickStreams, isMatroska } = require('../src/main/profile');
 const AppLanguage = require('../src/shared/app-language');
 const { brief } = require('../src/shared/connection-trouble');
 
 const BASE = 'http://srv:8096';
 
-test('Geraeteprofil: alles ist Direct Play, Text- und Bild-Untertitel werden akzeptiert', () => {
+test('Geraeteprofil: alles ausser Listen aus dem Netz ist Direct Play, Text- und Bild-Untertitel werden akzeptiert', () => {
   const p = buildDeviceProfile();
-  assert.deepEqual(p.DirectPlayProfiles, [{ Type: 'Video' }, { Type: 'Audio' }]);
+  assert.deepEqual(p.DirectPlayProfiles, [{ Type: 'Video', Container: '-hls,applehttp,dash' }, { Type: 'Audio' }]);
   assert.equal(p.MaxStreamingBitrate, 400_000_000, 'ohne Angabe "keine Grenze" als Zahl (Plan P21; ohne Zahl naehme Jellyfin 8 Mbit/s)');
   assert.ok(p.MaxStaticBitrate >= 1_000_000_000);
   const formats = (method) => p.SubtitleProfiles.filter((s) => s.Method === method).map((s) => s.Format);
@@ -88,6 +88,27 @@ test('Transcode-Fallback nutzt die TranscodingUrl des Servers', () => {
   assert.deepEqual([kept.method, kept.shownMethod, kept.isTranscode], ['Transcode', 'DirectStream', true]);
 });
 
+test('Ein Strom ausserhalb des angemeldeten Servers laeuft nicht: mpv schickte das Token dorthin', () => {
+  const play = (TranscodingUrl, base = BASE) => resolvePlayback({ info: { MediaSources: [source({ SupportsDirectPlay: false, SupportsDirectStream: false, TranscodingUrl })], PlaySessionId: 'p' }, base, itemId: 'i', deviceId: 'd' }).url;
+  for (const url of ['http://cdn.example/master.m3u8', 'http://srv:9000/master.m3u8', 'https://srv:8096/master.m3u8', 'http://srv/master.m3u8']) assert.throws(() => play(url), (e) => e instanceof PlaybackError && e.code === 'ForeignStream', url);
+  assert.equal(play('http://srv:8096/videos/i/master.m3u8'), `${BASE}/videos/i/master.m3u8`);
+  assert.equal(play('https://heim.example:443/jellyfin/master.m3u8', 'https://Heim.example/jellyfin'), 'https://heim.example:443/jellyfin/master.m3u8', 'derselbe Server, anders geschrieben');
+});
+
+test('Eine Liste aus dem Netz (.strm auf HLS oder DASH) oeffnet nur der Server: mpv schickte das Token an jede Adresse darin', () => {
+  const play = (over, more) => resolvePlayback({ info: { MediaSources: [source(over)], PlaySessionId: 'p' }, base: BASE, itemId: 'i', deviceId: 'd', ...more });
+  for (const Container of ['hls', 'HLS', 'hls,applehttp', 'dash']) {
+    assert.equal(play({ Container, TranscodingUrl: '/videos/i/master.m3u8' }).url, `${BASE}/videos/i/master.m3u8`, Container);
+    assert.throws(() => play({ Container }), (e) => e.code === 'NoCompatibleStream', Container);
+    assert.throws(() => play({ Container, SupportsDirectPlay: false }, { allowTranscode: false }), (e) => e.code === 'OnlyTranscoded', Container);
+  }
+  for (const Container of ['mkv', 'mov,mp4,m4a,3gp,3g2,mj2', 'ts', null, undefined]) assert.equal(play({ Container }).method, 'DirectPlay', String(Container));
+});
+
+test('Matroska erkennt die App an dem Behaelter, den der Server nennt, auch in einer Liste von Namen', () => {
+  assert.deepEqual(['mkv', 'matroska,webm', 'MKV', 'webm', 'mov,mp4,m4a', 'ts', '', undefined].map((Container) => isMatroska({ Container })), [true, true, true, true, false, false, false, false]);
+});
+
 test('Externe Untertitel werden mit absoluter URL geliefert', () => {
   const r = resolvePlayback({ info: { MediaSources: [source()], PlaySessionId: 'p' }, base: BASE, itemId: 'i', deviceId: 'd' });
   assert.equal(r.externalSubtitles.length, 1);
@@ -147,6 +168,8 @@ test('Jeder Grund passt in den kurzen Hinweis der Seite, sonst steht dort "Unerw
     for (const ErrorCode of ['NotAllowed', 'NoCompatibleStream', 'RateLimitExceeded']) assert.ok(why({ MediaSources: [], ErrorCode }), `${lang}: ${ErrorCode}`);
     const converted = { MediaSources: [source({ SupportsDirectPlay: false, SupportsDirectStream: false, TranscodingUrl: '/videos/i/master.m3u8' })] };
     assert.ok(why(converted, { allowTranscode: false }), `${lang}: OnlyTranscoded`);
+    converted.MediaSources[0].TranscodingUrl = 'http://cdn.example/master.m3u8';
+    assert.ok(why(converted), `${lang}: ForeignStream`);
   }
 });
 

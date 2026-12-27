@@ -95,6 +95,8 @@ class JellyfinClient(
     val clientName: String = "Jellycloud",
     private val http: OkHttpClient = Http.shared,
     origin: String? = null,
+    /** Der Server leitete eine Anfrage um (`JellyfinError.isRedirect`), aus einem beliebigen Faden gerufen. Was die Seite mit dem Fehler tut, ist ihre Sache. */
+    private val onRedirect: (JellyfinClient) -> Unit = {},
 ) : CastServer {
     override val baseUrl: String = baseUrl.trimEnd('/')
     /**
@@ -104,7 +106,7 @@ class JellyfinClient(
     val origin: String = (origin ?: baseUrl).trimEnd('/')
     val deviceName: String = asciiOnly(deviceName)
 
-    fun withSession(token: String?, userId: String?) = JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http, origin)
+    fun withSession(token: String?, userId: String?) = JellyfinClient(baseUrl, token, userId, deviceId, clientVersion, deviceName, clientName, http, origin, onRedirect)
 
     val artwork: Artwork by lazy { Artwork(this.baseUrl) }
 
@@ -116,12 +118,6 @@ class JellyfinClient(
         if (!token.isNullOrEmpty()) append(", Token=\"$token\"")
     }
 
-    /** Der Anmelde-Kopf fuer eine Adresse: nur fuer diesen Server. */
-    fun authorization(url: String): String? {
-        val a = url.toHttpUrlOrNull() ?: return null
-        val b = baseUrl.toHttpUrlOrNull() ?: return null
-        return if (a.host == b.host && a.port == b.port) authHeader else null
-    }
 
     fun url(path: String, query: Map<String, String?> = emptyMap()): String {
         val b = (baseUrl + path).toHttpUrlOrNull()?.newBuilder() ?: throw JellyfinError(t("Ungültige Adresse", "Invalid address"))
@@ -172,6 +168,7 @@ class JellyfinClient(
         return try {
             call.read(read)
         } catch (e: JellyfinError) {
+            if (e.isRedirect) onRedirect(this)
             throw e
         } catch (e: InterruptedIOException) {
             throw JellyfinError(t("Zeitüberschreitung bei der Anfrage", "The request timed out"), code = JellyfinError.Code.TIMEOUT, cause = e)
@@ -220,8 +217,8 @@ class JellyfinClient(
     suspend fun authenticateWithQuickConnect(secret: String): AuthResult =
         decode(request("POST", "/Users/AuthenticateWithQuickConnect", body = buildJsonObject { put("Secret", secret) }), AuthResult.serializer())
 
-    /** Kurze Frist: ist der Server nicht erreichbar, haengt das Abmelden nicht (lokal wird ohnehin abgemeldet). */
-    suspend fun logout() { runCatching { request("POST", "/Sessions/Logout", timeoutMs = 4_000) } }
+    /** Kurze Frist: ist der Server nicht erreichbar, haengt das Abmelden nicht (lokal wird ohnehin abgemeldet). Ergebnis: woran es scheiterte, sonst null. */
+    suspend fun logout(): JellyfinError? = runCatching { request("POST", "/Sessions/Logout", timeoutMs = 4_000) }.exceptionOrNull() as? JellyfinError
 
     override suspend fun getMe(): UserDto = get("/Users/Me", UserDto.serializer())
     override suspend fun getPublicInfo(): PublicInfo = get(INFO_PATH, PublicInfo.serializer(), timeoutMs = 6_000)

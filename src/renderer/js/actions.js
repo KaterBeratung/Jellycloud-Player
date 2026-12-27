@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { contextSpot, openMenu, refreshCards, toast, toastNotDone } from './ui.js';
 import { api } from './api.js';
+import { askServer } from './connection.js';
 import { navigate, liveViews, tellViews } from './router.js';
 import { state } from './state.js';
 import { syncNotices } from './notices.js';
@@ -29,7 +30,7 @@ async function startPlayback(id, find, { here = false } = {}) {
     const req = await find();
     if (!req || mine !== starts || location.hash !== where) return false;
     pending.opening = !castTakes({ here });
-    await window.jc.play(req);
+    await askServer(() => window.jc.play(req));
     return true;
   } catch (e) {
     if (mine !== starts || e.code === 'BUSY') return false;
@@ -105,7 +106,7 @@ export function playSeries(item) {
   if (item.Type !== 'Series') return playItem({ itemId: item.Id, resume: true });
   const start = fromTop(item.Id);
   return startPlayback(item.Id, async () => {
-    const { episode, resume } = await window.jc.seriesTarget(item.Id);
+    const { episode, resume } = await askServer(() => window.jc.seriesTarget(item.Id));
     if (!episode) toast(t('toast.noEpisodes'), { type: 'error' });
     return episode && { itemId: episode.Id, resume, ...start };
   });

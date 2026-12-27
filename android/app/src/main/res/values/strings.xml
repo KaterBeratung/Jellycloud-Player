@@ -521,6 +521,7 @@
     <string name="seerr_unreachable_hint">Unter der Adresse antwortet kein Seerr-Server. Prüfe, ob Seerr läuft und ob dein Gerät im selben Netz ist.</string>
     <string name="seerr_session_invalid">Anmeldung nicht mehr gültig</string>
     <string name="seerr_session_invalid_hint">Die Sitzung bei Seerr ist abgelaufen oder das Konto hat keinen Zugriff mehr. Melde dich neu an.</string>
+    <string name="seerr_session_moved_hint">Die gespeicherte Adresse führt jetzt zu %1$s. Ist das dein Seerr, melde dich neu an; deine Sitzung schickt die App nicht von selbst dorthin.</string>
 
     <!-- ui/seerr/SeerrIssues.kt -->
     <string name="issues_title">Gemeldete Probleme</string>

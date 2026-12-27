@@ -35,6 +35,8 @@ import kotlin.math.roundToInt
 class SeerrError(message: String, val status: Int = 0, val code: String = "") : Exception(message) {
     /** Seerr wurde nicht erreicht: kein Netz, verweigert, Frist oder ein Zwischenrechner ohne Seerr dahinter (Apple 121.5, `SeerrError.network`). */
     val isNetworkProblem: Boolean get() = code == OFFLINE || code == TIMEOUT || ConnectionTrouble.isGatewayStatus(status)
+    /** Die Adresse leitet um: mit einer Sitzung folgt die App dem nicht von selbst (`SeerrHub.refused`). */
+    val isRedirect: Boolean get() = status in 300..399
 
     companion object {
         const val OFFLINE = "OFFLINE"
@@ -133,25 +135,17 @@ class SeerrClient(
         private val TMDB_PATH = Regex("^/[A-Za-z0-9_-]{8,64}\\.(?:jpg|jpeg|png|webp)$")
         private val TMDB_SIZES = setOf("w154", "w185", "w342", "w500", "w780", "w1280", "h632")
 
+        private val ADDRESS_REST = Regex("/api(/v1)?/?$", RegexOption.IGNORE_CASE)
+
         /** Entfernt Pfadreste wie /api/v1 und schliessende Schraegstriche. */
-        fun normalizeUrl(input: String?): String {
-            var s = input.orEmpty().trim()
-            if (s.isEmpty()) throw SeerrError(t("Seerr-Adresse fehlt", "Seerr address missing"))
-            if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(s)) s = "http://$s"
-            val u = s.toHttpUrlOrNull() ?: throw SeerrError(t("Ungültige Seerr-Adresse", "Invalid Seerr address"))
-            val origin = "${u.scheme}://${u.host}" + (if (u.port != okhttp3.HttpUrl.defaultPort(u.scheme)) ":${u.port}" else "")
-            return origin + u.encodedPath.replace(Regex("/api(/v1)?/?$", RegexOption.IGNORE_CASE), "").trimEnd('/')
-        }
+        fun normalizeUrl(input: String?): String = address { ServerAddress.normalize(input.orEmpty(), ADDRESS_REST) }
 
         /** Ohne Schema: https, dann http, dann http mit dem Standardport 5055. */
-        fun candidateUrls(input: String?): List<String> {
-            val s = input.orEmpty().trim()
-            if (s.isEmpty()) throw SeerrError(t("Seerr-Adresse fehlt", "Seerr address missing"))
-            if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(s)) return listOf(normalizeUrl(s))
-            val out = mutableListOf(normalizeUrl("https://$s"), normalizeUrl("http://$s"))
-            val http = out[1].toHttpUrlOrNull()
-            if (http != null && !Regex(":\\d+").containsMatchIn(s.substringBefore('/'))) out += normalizeUrl("http://${s.substringBefore('/')}:5055")
-            return out
+        fun candidateUrls(input: String?): List<String> = address { ServerAddress.candidates(input.orEmpty(), ADDRESS_REST, 5055) }
+
+        private fun <T> address(read: () -> T): T = try { read() } catch (e: ServerAddress.AddressException) {
+            throw SeerrError(if (e.problem == ServerAddress.Problem.MISSING) t("Seerr-Adresse fehlt", "Seerr address missing")
+                else t("Ungültige Seerr-Adresse", "Invalid Seerr address"))
         }
 
         /** Bild von TMDB, nur bekannte Groessen und harmlose Dateinamen. */

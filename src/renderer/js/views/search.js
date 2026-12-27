@@ -6,7 +6,8 @@ import { askCards, card, pageStatus, refreshCards, retryLink, riseGrid, settleCa
 import { debounce } from '../utils.js';
 import { playItem } from '../actions.js';
 import { navigate, rewrite } from '../router.js';
-import { revisitSeerr, runSeerrCheck, seerrState } from '../connection.js';
+import { revisitSeerr, seerrState } from '../connection.js';
+import { seerrExpired } from '../seerr-status.js';
 import { requestCard, showStatuses } from './request-card.js';
 import { isTv } from '../tv.js';
 import { pageError, seerrMessage } from '../trouble.js';
@@ -62,7 +63,7 @@ export function searchView({ query }) {
   let error = null; // Fehler der Mediathek zum beantworteten Text
   let items = []; // Treffer der Mediathek, nach Gruppen
   let seerrList = []; // Treffer von Seerr vor dem Abgleich
-  let seerrNote = null; // Seerr antwortet nicht: { text, settings }
+  let seerrError = null; // warum die Treffer von Seerr fehlen
   const onPlay = (item) => playItem({ itemId: item.Id, resume: true });
   const term = () => input.value.trim();
 
@@ -122,13 +123,16 @@ export function searchView({ query }) {
   let notes = [];
   function noteNodes(hits) {
     const libraryError = hits && error && answered === term() ? error : ''; // ohne Treffer steht der Fehler schon gross in der Seite (statusFor)
-    const sig = `${libraryError}|${seerrNote?.text ?? ''}`;
+    // Fehler von Seerr: neu anmelden hilft, wenn es die Sitzung ablehnt, auch wenn das erst die Pruefung sagt (die Adresse fuehrt zu einem anderen Rechner)
+    const expired = !!seerrError && (seerrError.code === 'SEERR_AUTH' || seerrState() === 'unauthorized');
+    const seerrText = !seerrError ? '' : expired ? t('seerr.authExpired') : seerrMessage(seerrError);
+    const sig = `${libraryError}|${seerrText}`;
     if (sig === notesSig) return notes;
     notesSig = sig;
     notes = [];
     // Fehler der Mediathek, waehrend Treffer von Seerr dastehen: klein darueber, mit "Erneut versuchen"
     if (libraryError) notes.push(h('p', { class: 'seerr-note' }, t('search.libraryFailed', { msg: libraryError }), ' ', retryLink(run)));
-    if (seerrNote) notes.push(h('p', { class: 'seerr-note' }, seerrNote.text, ' ', seerrNote.settings ? h('a', { class: 'link-btn', href: '#/settings/seerr' }, t('req.signInAgain')) : retryLink(() => revisitSeerr(refreshSeerr))));
+    if (seerrText) notes.push(h('p', { class: 'seerr-note' }, seerrText, ' ', expired ? h('a', { class: 'link-btn', href: '#/settings/seerr' }, t('req.signInAgain')) : retryLink(() => revisitSeerr(refreshSeerr))));
     return notes;
   }
 
@@ -175,12 +179,11 @@ export function searchView({ query }) {
     if (res.e?.code === 'SEERR_STALE') return; // die Antwort gehoert zu einem vorigen Profil
     if (res.e) {
       if (q !== answered) seerrList = []; // wie bei der Mediathek: zum selben Text bleiben die Treffer
-      const expired = res.e.code === 'SEERR_AUTH';
-      if (expired) runSeerrCheck({ quiet: true }); // gilt die Anmeldung unter der zweiten Adresse noch, kommen die Treffer mit "seerr-changed"
-      seerrNote = { text: expired ? t('seerr.authExpired') : seerrMessage(res.e), settings: expired };
+      seerrExpired(res.e); // sieht nach: gilt die Anmeldung unter der zweiten Adresse noch, kommen die Treffer mit "seerr-changed"
+      seerrError = res.e;
     } else {
       seerrList = res.list ?? [];
-      seerrNote = null;
+      seerrError = null;
     }
   }
 
@@ -194,7 +197,7 @@ export function searchView({ query }) {
       libraryPending = seerrPending = false;
       items = [];
       seerrList = [];
-      error = seerrNote = null;
+      error = seerrError = null;
       answered = '';
       return paint();
     }
@@ -247,6 +250,7 @@ export function searchView({ query }) {
   const onConnection = () => {
     const now = seerrState();
     if (now === 'connected' && seerrWas !== 'connected') refreshSeerr(); // Seerr erst jetzt bestaetigt: seine Treffer fehlten sonst bis zur naechsten Eingabe
+    else if (now !== seerrWas && seerrError) paint();
     seerrWas = now;
   };
   document.addEventListener('connection-state', onConnection);

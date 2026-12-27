@@ -20,6 +20,8 @@ class SeerrRulesTest {
         assertEquals(listOf("https://seerr.local", "http://seerr.local", "http://seerr.local:5055"), SeerrClient.candidateUrls("seerr.local"))
         assertEquals(listOf("https://h:8080", "http://h:8080"), SeerrClient.candidateUrls("h:8080"))
         assertEquals(listOf("http://h"), SeerrClient.candidateUrls("http://h"))
+        assertEquals("IPv6 behaelt seine Klammern", "http://[fd00::5]:5055/seerr", SeerrClient.normalizeUrl("HTTP://[FD00::5]:5055/seerr/"))
+        assertEquals(listOf("https://[fd00::5]", "http://[fd00::5]", "http://[fd00::5]:5055"), SeerrClient.candidateUrls("[fd00::5]"))
         assertThrows(SeerrError::class.java) { SeerrClient.candidateUrls(" ") }
     }
 

@@ -142,13 +142,13 @@ class SearchStore {
 
     /**
      * Sucht nach einer kurzen Ruhe der Eingabe; eine neue Eingabe bricht ab (die Treffer bleiben bis zur Antwort, und zum selben Text auch nach einem Fehler).
-     * `seerr` null: nicht fragen; `hasSeerr`: eingerichtet, aber gerade nicht zu fragen. `expired`: Seerr nimmt die Anmeldung nicht mehr an (401). `refused`:
+     * `seerr` null: nicht fragen; `hasSeerr`: eingerichtet, aber gerade nicht zu fragen. `seerrRefused`: was Seerr ablehnte (`SeerrHub.refused`). `refused`:
      * wartet nach einem 401 der Mediathek ab, ob die Anmeldung noch gilt (`AppModel.refused`): der Grund, den die Seite nennt, oder null, wenn sie abgelaufen
      * ist. Zur selben Suche (`key`) mit einem neueren `refresh` laedt sie still nach: kein Laden, und was dabei nicht kommt, aendert nichts (beim naechsten
      * Mal wieder).
      */
     suspend fun search(
-        client: JellyfinClient, key: String, quiet: Boolean = true, seerr: SeerrClient? = null, hasSeerr: Boolean = seerr != null, expired: (SeerrClient) -> Unit = {},
+        client: JellyfinClient, key: String, quiet: Boolean = true, seerr: SeerrClient? = null, hasSeerr: Boolean = seerr != null, seerrRefused: (SeerrClient, Exception) -> Unit = { _, _ -> },
         refused: suspend (JellyfinError) -> JellyfinError? = { it }, refresh: Int = refreshed,
     ) {
         val mine = ++run
@@ -173,7 +173,7 @@ class SearchStore {
                     resultsTerm = term
                 }
                 val (hits, failure) = fromSeerr?.await() ?: (null to null)
-                if (seerr != null && failure?.status == 401) expired(seerr)
+                if (seerr != null && failure != null) seerrRefused(seerr, failure)
                 if (failure?.isNetworkProblem == true) ConnectionTrouble.noteTrouble(ConnectionTrouble.current, "Suche: Seerr: ${failure.message}")
                 if (mine == run && !(silent && failure != null)) {
                     seerrResults = hits ?: if (hasSeerr && seerrTerm == term) seerrResults else emptyList()
@@ -228,7 +228,7 @@ fun SearchPage() {
     val seerr = model.seerr.client.collectAsState().value.takeIf { seerrStatus == SeerrHub.Status.CONNECTED }
     val hasSeerr = seerrStatus != SeerrHub.Status.NONE
     val searchKey = "${c.userId}|${seerr?.baseUrl ?: hasSeerr}|$seerrTick|${store.term}|$ended"
-    suspend fun search(quiet: Boolean) = store.search(c, searchKey, quiet, seerr, hasSeerr, model.seerr::sessionExpired, { model.refused(c, it) }, refresh)
+    suspend fun search(quiet: Boolean) = store.search(c, searchKey, quiet, seerr, hasSeerr, model.seerr::refused, { model.refused(c, it) }, refresh)
     LaunchedEffect(c, searchKey) { if (store.doneKey != searchKey) search(quiet = store.answered != store.term) }
     // Neues beim Server, Rueckkehr in die App: die offene Suche laedt still nach wie jede Seite, sobald die uebrige Suche fertig ist
     val done = store.doneKey == searchKey

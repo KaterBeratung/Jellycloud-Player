@@ -53,8 +53,11 @@
     }
   }
 
-  /** Meldung zu einem Stand der Antwort, zu dem es nichts Genaueres zu sagen gibt. */
-  const statusMessage = (status) => AppLanguage.text(`Der Server antwortet mit HTTP ${status}`, `The server responded with HTTP ${status}`);
+  /** Meldung zu einem Stand der Antwort, zu dem es nichts Genaueres zu sagen gibt; 3xx: eine Umleitung, der keine Anfrage folgte (src/main/net-fetch.js). */
+  const statusMessage = (status) =>
+    status >= 300 && status < 400
+      ? AppLanguage.text('Die Adresse leitet zu einem anderen Server um', 'The address redirects to a different server')
+      : AppLanguage.text(`Der Server antwortet mit HTTP ${status}`, `The server responded with HTTP ${status}`);
 
   /**
    * Ein Server antwortet, sein Zertifikat gilt aber nicht (selbst erstellt, abgelaufen, fuer einen anderen Namen): Chromium meldet "ERR_CERT_…", Node etwa

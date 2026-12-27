@@ -43,7 +43,6 @@ import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.ResultSwapRule
 import dev.jellycloud.player.core.SeerrBrowse
 import dev.jellycloud.player.core.SeerrClient
-import dev.jellycloud.player.core.SeerrError
 import dev.jellycloud.player.core.SeerrGenre
 import dev.jellycloud.player.core.SeerrResult
 import dev.jellycloud.player.design.AppMenuDivider
@@ -157,10 +156,10 @@ class DiscoverStore(private val movies: Boolean) {
         if (isLoading) reloading.let { it != null && it !== seerr } else !hasLoaded || error != null && (titles.isEmpty() || swapping)
 
     /**
-     * Erste Seite der gewaehlten Abfrage. `expired`: die Anmeldung bei Seerr ist abgelaufen (401). Ergebnis: warum es nicht ging, sonst null.
+     * Erste Seite der gewaehlten Abfrage. `refused`: was Seerr ablehnte (`SeerrHub.refused`). Ergebnis: warum es nicht ging, sonst null.
      * Stehen schon Titel dieser Abfrage da, bleiben sie, und die Seite zeigt keinen Fehler (wie die Mediathek).
      */
-    suspend fun reload(seerr: SeerrClient, expired: (SeerrClient) -> Unit): String? {
+    suspend fun reload(seerr: SeerrClient, refused: (SeerrClient, Exception) -> Unit): String? {
         val mine = ++generation
         val q = query
         reloading = seerr
@@ -179,7 +178,7 @@ class DiscoverStore(private val movies: Boolean) {
             throw e
         } catch (e: Exception) {
             if (mine != generation) return null
-            val reason = failed(e, seerr, expired)
+            val reason = failed(e, seerr, refused)
             if (titles.isEmpty() || shownQuery != q) error = reason
             return reason
         } finally {
@@ -188,7 +187,7 @@ class DiscoverStore(private val movies: Boolean) {
     }
 
     /** Die naechste Seite; eine zur Zeit, nicht waehrend eines Wechsels. Eine Seite ohne neue Titel beendet die Liste (`SeerrBrowse.merged`). */
-    suspend fun loadMore(seerr: SeerrClient, expired: (SeerrClient) -> Unit) {
+    suspend fun loadMore(seerr: SeerrClient, refused: (SeerrClient, Exception) -> Unit) {
         if (isLoading || !canLoadMore) return
         val mine = generation
         val q = query
@@ -203,17 +202,17 @@ class DiscoverStore(private val movies: Boolean) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (mine == generation) error = failed(e, seerr, expired)
+            if (mine == generation) error = failed(e, seerr, refused)
         } finally {
             if (mine == generation) { isLoading = false; loads++ }
         }
     }
 
     /** Nach einem Fehler: die erste Seite neu, wenn noch nichts (oder ein anderes Ergebnis) dasteht, sonst die naechste. */
-    suspend fun retry(seerr: SeerrClient, expired: (SeerrClient) -> Unit) {
-        if (titles.isEmpty() || swapping) { reload(seerr, expired); return }
+    suspend fun retry(seerr: SeerrClient, refused: (SeerrClient, Exception) -> Unit) {
+        if (titles.isEmpty() || swapping) { reload(seerr, refused); return }
         error = null
-        loadMore(seerr, expired)
+        loadMore(seerr, refused)
     }
 
     /** Ein Titel wurde angefragt oder seine Anfrage geaendert: nur sein Stand kommt neu (die Liste neu zu laden, liesse sie auf ihre erste Seite fallen). */
@@ -241,8 +240,8 @@ class DiscoverStore(private val movies: Boolean) {
         }
     }
 
-    private fun failed(e: Exception, seerr: SeerrClient, expired: (SeerrClient) -> Unit): String {
-        if (e is SeerrError && e.status == 401) expired(seerr)
+    private fun failed(e: Exception, seerr: SeerrClient, refused: (SeerrClient, Exception) -> Unit): String {
+        refused(seerr, e)
         return ConnectionTrouble.pageError(e, "Entdecken")
     }
 }
@@ -275,7 +274,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val opening = remember { SeerrOpening(scope) }
     var pulling by remember { mutableStateOf(false) }
-    val expired = model.seerr::sessionExpired
+    val refused = model.seerr::refused
     val connected = account?.seerr != null
     // Geladen wird nur, solange die Anmeldung gilt (oder eben geprueft wird); abgelaufen oder nicht erreichbar steht der Hinweis da
     val live = connected && (connection.status == SeerrHub.Status.CONNECTED || connection.status == SeerrHub.Status.CHECKING)
@@ -293,7 +292,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val reload = loadInStack("discover", owner?.takeIf { live }?.let { listOf(it, store.query) }) {
         val pulled = pulling
         if (pulled || !store.stands) model.seerr.client.value?.let { c ->
-            store.reload(c, expired)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
+            store.reload(c, refused)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
         }
         pulling = false
     }
@@ -301,7 +300,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     LaunchedEffect(seerr, live) {
         val c = model.seerr.client.value
         if (!live || c == null) return@LaunchedEffect
-        if (store.startsOver(c)) reload() else if (store.error != null) store.retry(c, expired)
+        if (store.startsOver(c)) reload() else if (store.error != null) store.retry(c, refused)
     }
     CollectInStack("titleChanged", store, model.seerr.titleChanged) { (type, id) -> model.seerr.client.value?.let { store.refreshTitle(it, type, id) } }
     val visible = remember(store.titles, onlyMissing) { SeerrBrowse.visible(store.titles, onlyMissing) }
@@ -315,7 +314,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
             val count = SeerrBrowse.visible(store.titles, prefsState.value.discoverOnlyMissing).size
             val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             store.loads to (store.canLoadMore && !store.isLoading && (last >= count - 12 || count < DISCOVER_FILL))
-        }.collect { (_, wanted) -> if (wanted) launch { store.loadMore(c, expired) } }
+        }.collect { (_, wanted) -> if (wanted) launch { store.loadMore(c, refused) } }
     }
     // Eine andere Liste, ein anderes Genre oder ein anderes Seerr beginnt oben (Apple 115.5, wie die Mediathek)
     val toTop = before.owner != store.owner || ResultSwapRule.scrollsToTop(before.shown, store.shownQuery)
@@ -327,7 +326,7 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     /** "Erneut versuchen", ueber der ganzen Seite oder am Ende der Titel: antwortet Seerr nicht, zuerst danach sehen (dann laedt die Seite von selbst). */
     suspend fun again(): String? {
         if (trouble != null) { model.seerr.check(); return model.seerr.retryFailure }
-        seerr?.let { store.retry(it, expired) }
+        seerr?.let { store.retry(it, refused) }
         return model.seerr.retryResult(store.error, layout.isTV)
     }
 

@@ -123,6 +123,7 @@ test('Gilt das Zertifikat nicht, sagt es die Adresspruefung (Code CERTIFICATE), 
 
 test('Zu einem Stand ohne Genaueres: die Meldung nennt ihn in der Sprache der App', () => {
   assert.equal(Http.statusMessage(502), 'Der Server antwortet mit HTTP 502');
+  assert.equal(Http.statusMessage(307), 'Die Adresse leitet zu einem anderen Server um'); // keine Anfrage folgte ihr
   AppLanguage.set('en');
   try {
     assert.equal(Http.statusMessage(502), 'The server responded with HTTP 502');

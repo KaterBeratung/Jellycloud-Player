@@ -12,6 +12,7 @@ import dev.jellycloud.player.core.ServerAddresses
 import dev.jellycloud.player.core.UiLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,7 +54,8 @@ class SeerrHub(
     private val log: (String) -> Unit = {},
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
-    data class Connection(val status: Status, val message: String? = null) {
+    /** `movedTo` (zu UNAUTHORIZED): die Adresse fuehrt zu einem Seerr auf einem anderen Rechner; dorthin geht die Sitzung nicht mit, man meldet sich neu an. */
+    data class Connection(val status: Status, val message: String? = null, val movedTo: String? = null) {
         /** Seerr prueft noch oder antwortet gerade nicht: was von ihm gemerkt ist (Top 10 der Startseite), bleibt stehen. */
         val keepsRemembered: Boolean get() = status == Status.CHECKING || status == Status.UNREACHABLE
     }
@@ -141,10 +143,16 @@ class SeerrHub(
         if (saved.cookie.isEmpty()) { _connection.value = Connection(Status.UNAUTHORIZED); return }
         val mine = ++epoch
         if (!quiet || _connection.value.status == Status.NONE) _connection.value = Connection(Status.CHECKING)
+        var movedTo: String? = null
         val result: Connection = try {
             withTimeout(if (saved.alternateUrl != null) ServerAddresses.CHECK_MS else 25_000) {
                 // Leitet die Adresse um (http auf https, umgezogen), geht es dort weiter: angemeldete Anfragen folgen keiner Umleitung
                 val base = SeerrClient.probe(c.baseUrl)
+                // Zu einem anderen Rechner nicht: welches Seerr dort antwortet, zeigte erst die Sitzung selbst, und wem es gehoert, der haette sie dann
+                if (!ServerAddresses.sameHost(base, c.baseUrl)) {
+                    movedTo = base
+                    return@withTimeout Connection(Status.UNREACHABLE)
+                }
                 val here = if (ServerAddresses.same(base, c.baseUrl)) c else clientFor(saved, base)
                 try {
                     val user = here.me()
@@ -180,11 +188,13 @@ class SeerrHub(
         if (mine != epoch) return
         // Steht die Verbindung, gilt sie sofort: ob die erste Adresse wieder geht, zeigt sich daneben (bis zu vier Sekunden)
         if (result.status == Status.CONNECTED) report(result)
-        if (adopting && adoptReachableAddress(result.status, mine)) {
+        if (adopting && adoptReachableAddress(result.status, mine, moved = movedTo != null)) {
             checkNow(quiet = quiet || result.status == Status.CONNECTED, adopting = false)
             return
         }
-        if (mine == epoch && result.status != Status.CONNECTED) report(result)
+        if (mine != epoch || result.status == Status.CONNECTED) return
+        if (movedTo != null) _user.value = null
+        report(movedTo?.let { Connection(Status.UNAUTHORIZED, movedTo = it) } ?: result)
     }
 
     private fun report(result: Connection) {
@@ -206,10 +216,10 @@ class SeerrHub(
     /**
      * Wie `AppModel.adoptReachableAddress` fuer Jellyfin: antwortete die benutzte Adresse nicht, die andere versuchen (8 s); antwortete sie und ist die
      * zweite, still nachsehen, ob die erste wieder geht (4 s). Die Sitzung geht erst an eine Adresse, nachdem dort ein Seerr geantwortet hat (`/status`);
-     * leitet sie um, tritt die neue an ihre Stelle. Wahr, wenn die Verbindung jetzt ueber die andere Adresse laeuft; nach einem Ausfall laden Seiten, die
-     * Seerr zeigen, neu.
+     * leitet sie um, tritt die neue an ihre Stelle. `moved`: die benutzte antwortete, fuehrt aber zu einem anderen Rechner. Wahr, wenn die Verbindung jetzt
+     * ueber die andere Adresse laeuft; nach einem Ausfall laden Seiten, die Seerr zeigen, neu.
      */
-    private suspend fun adoptReachableAddress(status: Status, mine: Int): Boolean {
+    private suspend fun adoptReachableAddress(status: Status, mine: Int, moved: Boolean): Boolean {
         val c = _client.value ?: return false
         val p = profile ?: return false
         val saved = p.seerr ?: return false
@@ -227,6 +237,9 @@ class SeerrHub(
         val base = try {
             withTimeout(if (failed) ServerAddresses.TRY_FAILED_MS else ServerAddresses.TRY_RETURN_MS) {
                 val found = SeerrClient.probe(other)
+                // Fuehrt sie zu einem anderen Rechner, gilt sie nach einem Ausfall trotzdem (der zweite Durchgang bittet um die Anmeldung), sonst bleibt es
+                // bei der benutzten; fuehrt auch die woandershin, spraenge die App sonst mit jeder Pruefung hin und her
+                if (!ServerAddresses.sameHost(found, other)) return@withTimeout other.takeIf { failed && !moved }
                 // Dort antwortet Seerr und nimmt nur die Sitzung nicht mehr an: die Adresse gilt trotzdem, der zweite Durchgang bittet dort um die
                 // Anmeldung. Bis 1.2.127 hiess es "nicht erreichbar"
                 val accepted = try { saved.accepts(clientFor(saved, found).me(), p.userId) } catch (e: SeerrError) {
@@ -272,8 +285,9 @@ class SeerrHub(
 
     /**
      * Setzt, aendert oder entfernt (leere Eingabe) die zweite Adresse von Seerr fuer das aktive Profil. Gesetzt wird sie nur, wenn die Sitzung des Profils
-     * dort gilt und denselben Benutzer meldet (Seerr fuehrt Sitzungen bei sich: sie gilt nur beim selben Seerr). Benutzt die App gerade die entfernte
-     * zweite Adresse, geht sie zurueck an die der Verbindung.
+     * dort gilt und denselben Benutzer meldet (Seerr fuehrt Sitzungen bei sich: sie gilt nur beim selben Seerr). Leitet sie zu einem anderen Rechner um,
+     * sieht der die Sitzung nicht: die App nennt ihn, und wer ihn meint, traegt ihn selbst ein. Benutzt die App gerade die entfernte zweite Adresse, geht
+     * sie zurueck an die der Verbindung.
      */
     suspend fun setAlternate(input: String) {
         val p = profile ?: return
@@ -282,6 +296,7 @@ class SeerrHub(
         val alternate = if (text.isEmpty()) null else {
             val url = SeerrClient.probe(text)
             if (ServerAddresses.same(url, saved.url)) throw SeerrError(SAME_ADDRESS)
+            if (!ServerAddresses.sameHost(url, SeerrClient.candidateUrls(text).first())) throw SeerrError(leadsTo(url))
             val known = _user.value ?: throw SeerrError(NOT_CONNECTED)
             val user = try { clientFor(saved, url).me() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (user == null || user.id != known.id || !saved.accepts(user, p.userId)) throw SeerrError(OTHER_SEERR)
@@ -439,16 +454,27 @@ class SeerrHub(
             "Seerr isn’t connected right now. The second address can only be entered while the connection is up.")
         val OTHER_SEERR get() = UiLanguage.text("Unter dieser Adresse antwortet ein anderer Seerr, oder die Anmeldung gilt dort nicht.",
             "A different Seerr responds at this address, or the sign-in isn’t valid there.")
+        private fun leadsTo(url: String) = UiLanguage.text("Diese Adresse führt zu $url. Ist das dein Seerr, trage diese Adresse ein.",
+            "This address leads to $url. If that’s your Seerr, enter that address.")
         private val NO_PROFILE get() = UiLanguage.text("Kein Profil angemeldet", "No profile signed in")
     }
 
+    /** Geht einer Umleitung nach (`refused`): mehrere Anfragen zugleich teilen sich eine Pruefung. */
+    private var following: Job? = null
+
     /**
-     * Seerr nimmt die Sitzung von `rejected` nicht mehr an (401); Jellyfin laeuft unberuehrt weiter. Wurde inzwischen das Profil gewechselt oder neu angemeldet,
-     * betrifft es die jetzige Sitzung nicht.
+     * Eine Anfrage ueber `rejected` scheiterte. Nimmt Seerr die Sitzung nicht mehr an (401), ist sie abgelaufen; leitet seine Adresse um, prueft die App sie
+     * gleich und geht mit. Jellyfin laeuft unberuehrt weiter. Wurde inzwischen das Profil gewechselt oder neu angemeldet, betrifft es die jetzige Sitzung
+     * nicht.
      */
-    fun sessionExpired(rejected: SeerrClient) {
-        if (_client.value !== rejected || _connection.value.status !in setOf(Status.CONNECTED, Status.CHECKING)) return
-        _user.value = null
-        _connection.value = Connection(Status.UNAUTHORIZED)
+    fun refused(rejected: SeerrClient, e: Exception) {
+        val status = _connection.value.status
+        if (e !is SeerrError || _client.value !== rejected || status != Status.CONNECTED && status != Status.CHECKING) return
+        if (e.status == 401) {
+            _user.value = null
+            _connection.value = Connection(Status.UNAUTHORIZED)
+        } else if (e.isRedirect && status == Status.CONNECTED && following?.isActive != true) {
+            following = scope.launch { checkNow(quiet = true) }
+        }
     }
 }

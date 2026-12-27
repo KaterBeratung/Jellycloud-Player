@@ -439,7 +439,7 @@ function showStartFailure(e, { title = t('start.failedTitle') } = {}) {
   splashReady();
   const srv = activeServer();
   // Ohne Verbindung derselbe Satz wie auf allen Seiten (Apple 121.5; Titel und Symbol setzt pageStatus); ein Fehler ohne Status ist einer der Verbindung
-  const offline = !e.status || window.JCConnectionTrouble.isGatewayStatus(e.status);
+  const offline = !e.status || window.JCConnectionTrouble.isConnectionError(e);
   const text = offline && srv ? connectionMessage(`${srv.name || srv.url}: ${e.message ?? ''}`, 'Start', e) : pageError(e, 'Start');
   if (bare?.failed !== text) showBare({ el: startPage({ kind: 'failed', title, text, retry: () => boot() }), failed: text });
 }
