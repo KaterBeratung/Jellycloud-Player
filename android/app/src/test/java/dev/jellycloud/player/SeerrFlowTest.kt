@@ -535,7 +535,8 @@ class SeerrFlowTest {
         screen.waitUntil(30_000) { count(hasText("Anfrage 90001", substring = true)) == 1 && count(hasText("Anfrage 90002", substring = true)) == 1 }
         settle()
         val titles = Regex("seerr:GET /movie/(9\\d{4})")
-        assertTrue("nur die gezeigten", titles.findAll(state()).all { it.groupValues[1] in setOf("90001", "90002") })
+        val hidden = titles.findAll(state()).map { it.groupValues[1].toInt() }.filter { it in 90003..90110 } // die zehn neuesten zeigt schon die Startseite
+        assertEquals("nur die gezeigten", emptyList<Int>(), hidden.toList())
         tap(hasText("Abgeschlossen") and hasClickAction())
         waitText("Anfrage 90120")
     }
