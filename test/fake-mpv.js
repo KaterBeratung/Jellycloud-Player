@@ -10,7 +10,7 @@
  * FAKE_NO_AO=1 (die Tonausgabe laesst sich nur mit Stereo ohne Bitstream oeffnen; wie in mpv ist die Tonspur nach einem Fehlschlag abgewaehlt, und erst wer
  * sie neu waehlt, versucht es noch einmal; "surround": nur mit der Vorgabe oder Stereo), FAKE_DEVICE_CHANNELS (Kanaele bei "auto-safe", Standard 2),
  * FAKE_FAIL_DIRECT=1 (Direct-Play-URLs /stream schlagen mit einem Ladefehler fehl; HLS-URLs laufen; "ffmpeg": nur solange curl ausgeschaltet ist; "silent": mit
- * curl kommt dann nie eine Antwort),
+ * curl kommt dann nie eine Antwort; "kind": nur solange sie als Matroska gelesen werden soll, denn das ist sie nicht),
  * FAKE_EOF_ONCE_AT / FAKE_EOF_EVERY (abgerissener Strom: Dateiende vor dem Ende des Titels, siehe unten),
  * FAKE_STALL_AT=s (bei s Sekunden kommt nichts mehr an: das Bild der ersten geladenen Datei steht, mpv wartet auf Daten),
  * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam),
@@ -325,8 +325,9 @@ function handle(sock, msg) {
       setProp('paused-for-cache', false);
       updateAo();
       if (process.env.FAKE_FAIL_DIRECT && /\/Videos\/[^/]+\/stream/.test(String(a[0]))) {
-        if (process.env.FAKE_FAIL_DIRECT === '1' || props['curl-enabled'] === false) {
-          loading = setTimeout(() => endEntry('error', { file_error: 'loading failed' }), 150);
+        const isKind = process.env.FAKE_FAIL_DIRECT === 'kind';
+        if (isKind ? props.demuxer === 'mkv' : process.env.FAKE_FAIL_DIRECT === '1' || props['curl-enabled'] === false) {
+          loading = setTimeout(() => endEntry('error', { file_error: isKind ? 'unrecognized file format' : 'loading failed' }), 150);
           return;
         }
         if (process.env.FAKE_FAIL_DIRECT === 'silent') return;

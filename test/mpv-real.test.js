@@ -662,7 +662,11 @@ test('echtes mpv: steht in einer Film.mkv oder einem Untertitel in Wahrheit eine
 
 test('echtes mpv: hat eine Matroska-Datei Kapitel mit eigener Reihenfolge, laufen nur diese Abschnitte; ihre Untertitel daneben auch', opts, async (t) => {
   const data = tinyMkv(1, 0, { sec: 12, video: 'V_UNCOMPRESSED', ordered: [[4, 8], [0, 2]] });
-  const server = http.createServer((q, res) => (q.url === '/7.srt' ? res.end('1\n00:00:00,000 --> 00:00:05,000\nHallo\n') : res.end(data.subarray(sendFrom(q, res, data)))));
+  const server = http.createServer((q, res) => {
+    if (q.url === '/7.srt') res.end('1\n00:00:00,000 --> 00:00:05,000\nHallo\n');
+    else if (q.url === '/umgeleitet') res.writeHead(302, { location: '/film' }).end();
+    else res.end(data.subarray(sendFrom(q, res, data)));
+  });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => {
     server.closeAllConnections();
@@ -670,13 +674,36 @@ test('echtes mpv: hat eine Matroska-Datei Kapitel mit eigener Reihenfolge, laufe
   });
   const m = await startReal(t, { hwdec: 'no' });
   const own = `http://127.0.0.1:${server.address().port}`;
-  for (const bridge of [true, false]) {
+  for (const [name, bridge] of [['film', true], ['film', false], ['umgeleitet', false]]) {
     const loaded = new Promise((ok) => m.once('file-loaded', ok));
-    await m.load({ url: `${own}/film`, bridge, matroska: true, externalSubs: [{ index: 7, url: `${own}/7.srt`, title: 'Deutsch', lang: 'ger' }] });
+    await m.load({ url: `${own}/${name}`, bridge, matroska: true, externalSubs: [{ index: 7, url: `${own}/7.srt`, title: 'Deutsch', lang: 'ger' }] });
     await loaded;
     await m.attachExternalSubs(() => 7);
-    assert.deepEqual([Math.round(await m.getProperty('duration')), !!(await m.getProperty('track-list')).find((x) => x.external)?.selected], [6, true], `bridge ${bridge}`);
+    assert.deepEqual([Math.round(await m.getProperty('duration')), !!(await m.getProperty('track-list')).find((x) => x.external)?.selected], [6, true], `${name}, bridge ${bridge}`);
   }
+});
+
+test('echtes mpv: haelt der Server eine Datei nur faelschlich fuer Matroska, nennt es genau diesen Grund; nach ihrem Inhalt laeuft sie', opts, async (t) => {
+  const { dir } = makePieces(t, 12, 6);
+  const data = fs.readFileSync(path.join(dir, 'main0.ts'));
+  const server = http.createServer((q, res) => (q.url === '/film' ? res.end(data.subarray(sendFrom(q, res, data))) : res.writeHead(302, { location: '/film' }).end()));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const m = await startReal(t, { hwdec: 'no' });
+  const own = `http://127.0.0.1:${server.address().port}`;
+  const why = async (o) => {
+    const ended = new Promise((ok) => m.once('end-file', ok));
+    await m.load(o);
+    return (await ended).error;
+  };
+  for (const bridge of [true, false]) {
+    assert.equal(await why({ url: `${own}/film`, bridge, matroska: true }), 'unrecognized file format', `bridge ${bridge}`);
+    assert.equal(await opens(m, { url: `${own}/film`, bridge }), true, `bridge ${bridge}`);
+  }
+  assert.notEqual(await why({ url: `${own}/umgeleitet`, bridge: true, matroska: true }), 'unrecognized file format', 'eine Weiterleitung ist ein anderer Grund');
 });
 
 test('echtes mpv: https nur mit einem Zertifikat aus unserer Liste und fuer den richtigen Rechner', opts, async (t) => {

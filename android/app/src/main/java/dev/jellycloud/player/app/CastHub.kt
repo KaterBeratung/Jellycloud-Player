@@ -174,7 +174,8 @@ class CastHub(
 
     /** Ein Titel auf dem Geraet. Eine data class nur zum Abwandeln (`copy`): ob es derselbe ist, sagt `===`, und was im Rumpf steht, beginnt mit jeder Kopie neu. */
     private data class Run(
-        val request: PlayRequest,
+        /** Aendert sich nur, wenn die App die Spuren des Titels davor erst danach erfaehrt (`learn`). */
+        var request: PlayRequest,
         var item: BaseItem = request.item,
         var partsOf: String? = request.partsOf,
         var source: MediaSource? = null,
@@ -208,6 +209,8 @@ class CastHub(
         var over = false
         /** Wann sich der Empfaenger zuletzt beim Server meldete. */
         var heard: String? = null
+        /** Der Titel davor, solange die App dessen Spuren nicht kennt. */
+        var before: Run? = null
         var job: Job? = null
         val playing get() = subtitles?.takeIf { source != null }?.let { Media.StreamChoice(audio, it) }
     }
@@ -659,7 +662,8 @@ class CastHub(
         if (last == null || item == null) return lookUp(link)
         // Was laeuft, gilt als gewaehlt und geht zur naechsten Folge mit
         val choice = TrackWish.Choice(media.mediaSourceId, media.audioIndex, media.subtitleIndex)
-        val run = Run(PlayRequest(item, choice, partsOf = last.partsOf), ids = last.ids, who = last.who(server.token, server.deviceId), loading = false)
+        val run = Run(PlayRequest(item, choice, partsOf = last.partsOf), audio = media.audioIndex, subtitles = media.subtitleIndex, ids = last.ids,
+            who = last.who(server.token, server.deviceId), loading = false)
         // Auch ohne eine Antwort des Servers gehoert ihr, was danach von selbst kommt
         run.queue = run.ids.drop(run.ids.indexOf(item.id) + 1).map { BaseItem(it) }
         run.mediaId = media.id
@@ -668,13 +672,33 @@ class CastHub(
         link.sent += run
         if (last.at == 0L) memory.note(last.copy(at = now()))
         run.job = link.scope.launch {
-            PlaybackPlanner.untilAnswered { prepare(link, run) } ?: return@launch // Titel und Bedienung stehen auch ohne den Eintrag da
-            val known = (run.upcoming + run.queue).associateBy { it.id }
-            run.queue = run.ids.drop(run.ids.indexOf(run.item.id) + 1).map { known[it] ?: BaseItem(it) }
+            if (!learn(link, run, isNew = true)) return@launch // Titel und Bedienung stehen auch ohne den Eintrag da
             link.media?.takeUnless { it.isIdle }?.let { adopt(run, it) }
             followText(link, run)
             publish()
         }
+    }
+
+    /**
+     * Eintrag und Spuren zu einem Titel, der dort schon laeuft, und davor (isNew), was danach folgt. Ein Aussetzer jetzt naehme ihm sonst bis zu seinem Ende die
+     * Spuren und die gewaehlte Sprache. Erst zum Schluss gibt es Spuren zu waehlen: solange etwas fehlt, gaelte die Wahl gleich nicht mehr. Falsch, wenn dort
+     * inzwischen etwas anderes laeuft.
+     */
+    private suspend fun learn(link: Link, run: Run, isNew: Boolean): Boolean {
+        // link.server jedes Mal neu: antwortet er nicht, wechselt die App derweil vielleicht die Adresse
+        val item = PlaybackPlanner.untilAnswered { link.server.getItem(run.item.id) } ?: return false
+        run.before?.let { last ->
+            val was = orNull { link.server.getItem(last.item.id) } ?: return@let // ein Versuch: eben hat der Server geantwortet
+            val past = last.copy().also { choose(it, was) }
+            run.request = onward(past.copy(audio = last.audio, subtitles = last.subtitles), run.item) // womit er zuletzt lief, nannte das Geraet
+        }
+        if (isNew) follow(link.server, run, item)
+        // Ist die Verbindung gerade weg, steht der Fernseher danach vielleicht an anderer Stelle oder schon bei der Folge danach; laedt gerade ein anderer Titel, kann
+        // der noch scheitern (`start`)
+        until { true.takeIf { link.stage == Stage.ON && (link.run === run || link.run?.loading != true) } }
+        if (link.run !== run) return false
+        choose(run, item)
+        return true
     }
 
     /** Eine fremde Uebertragung: Titel und Bild wie in der App, wenn dieses Konto den Eintrag lesen darf. */
@@ -1000,25 +1024,30 @@ class CastHub(
         }
     }
 
-    /** Der naechste Titel der Warteschlange hat begonnen. Fassung, Ton und Untertitel hat der Server gewaehlt; gehoeren andere dazu, laedt er gleich noch einmal. */
+    /**
+     * Der naechste Titel der Warteschlange hat begonnen. Fassung, Ton und Untertitel hat der Server gewaehlt; gehoeren andere dazu, laedt er gleich noch einmal.
+     * Nicht, wenn gerade ein anderer Titel dort nicht ankam (asked): dafuer begaenne der Empfaenger neu (`settled`), und er bliebe vielleicht ganz stehen.
+     */
     private fun advance(link: Link, last: Run, media: CastRules.Media) {
         val at = last.queue.indexOfFirst { it.id == media.itemId }
-        val next = last.queue[at].let { if (it.name.isNullOrEmpty()) CastRules.itemOf(media) ?: it else it } // `recall` kennt vielleicht nur die Kennung
+        val isKnown = !last.queue[at].name.isNullOrEmpty() // `recall` kennt vielleicht nur die Kennung, und nicht, was danach folgt
+        val next = last.queue[at].let { if (isKnown) it else CastRules.itemOf(media) ?: it }
+        val request = onward(last, next)
         val run = last.copy(
-            request = onward(last, next), item = next, source = null, queue = last.queue.drop(at + 1), upcoming = last.upcoming.drop(last.upcoming.indexOfFirst { it.id == next.id } + 1),
+            request = request, item = next, source = null, choice = request.choice, queue = last.queue.drop(at + 1), upcoming = last.upcoming.drop(last.upcoming.indexOfFirst { it.id == next.id } + 1),
             startTicks = 0, hold = false,
         )
         run.mediaId = media.id
         run.after = last.after
+        if (last.source == null && last.choice.wish == null) run.before = last.before ?: last
         begin(link, run)
         link.sent += run
         run.job = link.scope.launch {
-            // Ein Aussetzer jetzt nahm der Folge sonst bis zu ihrem Ende die Spuren und die gewaehlte Sprache
-            choose(run, PlaybackPlanner.untilAnswered { link.server.getItem(next.id) } ?: return@launch)
+            if (!learn(link, run, isNew = !isKnown)) return@launch
             val now = link.media?.takeIf { !it.isIdle && it.itemId == next.id }
             if (now != null) {
                 val source = run.source
-                if (source != null && CastRules.needsReload(now, source.id, run.audio, run.subtitles)) return@launch reload(link, run)
+                if (source != null && link.asked == null && CastRules.needsReload(now, source.id, run.audio, run.subtitles)) return@launch reload(link, run)
                 run.fresh = true
                 adopt(run, now)
                 followText(link, run)
@@ -1048,7 +1077,9 @@ class CastHub(
     /** Beginnt einen Titel; die Karte klappt dabei einmal auf. */
     private fun start(link: Link, request: PlayRequest) {
         cardWanted.value = true
-        val last = link.run
+        val last = link.run?.takeUnless { it.loading }
+        last?.startTicks = position(link) // endet er, solange der neue noch nicht feststeht, fragt danach niemand mehr
+        val waiting = last?.job?.also { last.job = null } // holt vielleicht noch nach, was zu last fehlt (`learn`)
         val run = Run(request)
         begin(link, run)
         dismissError()
@@ -1061,14 +1092,18 @@ class CastHub(
             } catch (e: Exception) {
                 // Der eigene Server nennt den Eintrag nicht: dann bleibt, was lief
                 val isExpired = home.isExpired(link.server, e)
-                link.run = last?.takeUnless { it.loading }
+                last?.job = waiting
+                link.run = last
                 sort(link)
+                stir()
                 publish()
                 if (!isExpired) fail(ErrorCode.LOAD, link, Wanted(CastRules.titleOf(run.item), request, run))
                 return@launch
             }
             StopReports.started(link.server.userId, run.item.id)
             deliver(link, run)
+            // Kam er dort nicht an, laeuft vielleicht der davor weiter (`broke`)
+            if (link.run === last) last?.job = waiting else waiting?.cancel()
         }
     }
 
@@ -1084,15 +1119,13 @@ class CastHub(
     private suspend fun prepare(link: Link, run: Run) = coroutineScope {
         val server = link.server
         val request = run.request
-        val isRunning = run.who != null // schon unterwegs (`recall`)
-        val info = async { if (isRunning) null else orNull { server.getPublicInfo() } }
-        val network = async { if (isRunning) null else orNull { home.network() } }
+        val info = async { orNull { server.getPublicInfo() } }
+        val network = async { orNull { home.network() } }
         val item = server.getItem(request.item.id)
         choose(run, item)
         run.startTicks = request.startTicks ?: if (request.fromStart) 0 else item.userData?.playbackPositionTicks ?: 0
         publish()
-        orNull { following(server, run, item) } // ohne sie spielt wenigstens dieser Titel
-        if (isRunning) return@coroutineScope
+        follow(server, run, item)
         run.ids = listOf(item.id) + run.queue.map { it.id }
         val at = info.await()
         run.home = at?.localAddress
@@ -1112,6 +1145,15 @@ class CastHub(
         run.choice = if (tracks == null) request.choice else request.choice.inside(source)
         run.audio = tracks?.audioIndex
         run.subtitles = tracks?.subtitleIndex
+    }
+
+    /** Was danach folgt. Laeuft die Uebertragung schon (who), bleibt in ihrer Warteschlange, was der Empfaenger bekam. */
+    private suspend fun follow(server: CastServer, run: Run, item: BaseItem) {
+        val given = run.queue
+        orNull { following(server, run, item) } // ohne das spielt wenigstens dieser Titel
+        if (run.who == null) return
+        val known = (run.upcoming + run.queue).associateBy { it.id }
+        run.queue = given.map { known[it.id] ?: it }
     }
 
     /** Was von selbst weiterspielt: Folgen nur nach Einstellung, die Teile eines Films immer. */
@@ -1300,6 +1342,7 @@ class CastHub(
         val missed = carry(link, run)
         link.run = null
         sort(link)
+        stir()
         if (link.run !== run) fail(code, link, missed)
         publish()
     }

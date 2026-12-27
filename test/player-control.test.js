@@ -186,6 +186,14 @@ test('Zu weiteren Adressen folgt mpv nur der Liste des Umwandlers; eine Matroska
   assert.deepEqual([p.cur.load.hls, p.cur.load.matroska], [true, false]);
 });
 
+test('Oeffnet mpv die Datei nicht, faellt beim naechsten Versuch nur weg, woran es lag', async (t) => {
+  for (const [how, bridge, matroska] of [['ffmpeg', false, true], ['kind', true, false]]) {
+    const p = await playing(t, { env: { FAKE_FAIL_DIRECT: how } });
+    assert.deepEqual([p.cur.load.hls, p.cur.load.bridge, p.cur.load.matroska], [false, bridge, matroska], how);
+    await p.stop();
+  }
+});
+
 test('Ist der Server umgezogen, sagt es die naechste Folge gleich, statt es immer wieder zu versuchen', async (t) => {
   const p = await inEpisode(t);
   p.client.fetch = async () => new Response(null, { status: 307 }); // zum Ziel geht keine Anfrage mit (net-fetch.js)

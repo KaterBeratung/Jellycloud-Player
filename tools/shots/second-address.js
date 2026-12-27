@@ -484,7 +484,11 @@ module.exports = async (ctx) => {
   await ctx.run('window.__addr.length = 0');
   // Derselbe Rechner unter einem anderen Anschluss: dorthin darf auch die Sitzung von Seerr
   const NEXT = `http://127.0.0.1:${PORT + 300}`;
-  const next = http.createServer((req, res) => server.emit('request', req, res));
+  let before = null; // darauf wartet dort jede Antwort von Seerr
+  const next = http.createServer(async (req, res) => {
+    if (req.url.startsWith('/api/v1/')) await before;
+    server.emit('request', req, res);
+  });
   next.on('upgrade', (...a) => server.emit('upgrade', ...a));
   await new Promise((r) => next.listen(PORT + 300, '127.0.0.1', r));
   await redirect(BASE, NEXT);
@@ -548,30 +552,66 @@ module.exports = async (ctx) => {
   check('"Anfragen", nachdem Seerr auf einen anderen Rechner umgezogen ist: die Seite bittet um die Anmeldung, statt offen zu lassen, ob die Anfrage ankam', offered && askedToSignIn && !/nicht sicher|unklar|umgeleitet|leitet/.test(noteText), JSON.stringify({ offered, askedToSignIn, noteText }));
   await post('/__debug/redirect?clear=1');
 
-  // ---------- Beide leiten um, und die Antwort zu Seerr kommt erst an, wenn das Profil schon anders heisst ----------
-  await ctx.run(`window.jc.seerrConnect({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
-  const settledHome = await until(() => ctx.config.getSeerr()?.url === BASE && server0().url === BASE, 15000);
-  await ctx.wait(1500);
-  await ctx.run('window.__addr.length = 0');
-  const { seerrCheck } = ctx.backend;
-  let late = 0;
-  let firstRun = null;
-  ctx.backend.seerrCheck = async () => {
-    if (late++) return firstRun.then(seerrCheck); // eine neue Pruefung: teilte sie sich die erste, braechte sie deren Wechsel mit
-    firstRun = seerrCheck();
-    const r = await firstRun;
-    await until(() => server0().url === NEXT, 10000);
-    await ctx.wait(600);
-    return r;
+  // ---------- Beide leiten um, und das Profil bekommt dabei seine neue Kennung, bevor die Antwort zu Seerr da ist ----------
+  const { seerrCheck, checkConnection } = ctx.backend;
+  const homeNow = JSON.stringify({ stand: 'connected', seerr: BASE, used: BASE, prefilled: BASE, server: BASE });
+  const signInAgain = async () => {
+    await ctx.backend.logout();
+    await ctx.run(`window.jc.login({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' }).then(() => window.jc.seerrConnect({ url: ${JSON.stringify(BASE)}, username: 'demo', password: 'demo' })).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+    let settledHome = null;
+    for (const end = Date.now() + 10000; settledHome !== homeNow && Date.now() < end; await ctx.wait(100)) settledHome = JSON.stringify(await inUse());
+    check('Abgemeldet und unter der ersten Adresse wieder angemeldet: auch Seerr ist verbunden, egal wie das Profil dazwischen hiess', settledHome === homeNow, settledHome);
+    await ctx.wait(1500);
   };
+  const seerrVia = async (alternate) => {
+    await ctx.run(`window.jc.seerrSetAlternate({ url: ${JSON.stringify(alternate)} }).then(async (s) => Object.assign((await import('./js/state.js')).state, { seerr: s.seerr }))`);
+    await primaryDown(true);
+    netChanged();
+    await waitFor(`window.__addr.some((d) => d.service === 'seerr' && d.kind === 'failover')`, 15000);
+    await ctx.wait(500);
+  };
+  for (const [when, seerrMs, serverMs, returns] of [['die Oberflaeche weiss es dann schon', 600, 0], ['die Oberflaeche erfaehrt es erst danach', 100, 1500], ['Seerr geht erst danach still zurueck an seine erste Adresse', 100, 2500, true]]) {
+    await signInAgain();
+    if (returns) await seerrVia(ALT);
+    await ctx.run('window.__addr.length = 0');
+    const renamed = until(() => server0().url === NEXT, 10000).then(() => ctx.wait(seerrMs));
+    let runs = 0;
+    let firstRun = null;
+    before = returns ? null : renamed;
+    // Teilte sich die zweite Pruefung die erste, braechte sie deren Wechsel mit
+    ctx.backend.seerrCheck = () => (runs++ ? firstRun.then(seerrCheck) : (firstRun = seerrCheck().then((r) => (returns ? renamed.then(() => ({ ...r, named: server0().id })) : r))));
+    ctx.backend.checkConnection = async (o) => {
+      const r = await checkConnection(o);
+      if (!r.jellyfin.moved) return r;
+      await ctx.wait(serverMs);
+      return { ...r, state: ctx.backend.publicState() }; // der Zustand entsteht im selben Schritt wie die Antwort
+    };
+    await redirect(BASE, NEXT);
+    await primaryDown(false);
+    netChanged();
+    await waitFor(`['jellyfin', 'seerr'].every((x) => window.__addr.some((d) => d.service === x))`, 8000);
+    await ctx.wait(300);
+    Object.assign(ctx.backend, { seerrCheck, checkConnection });
+    before = null;
+    const reports = await ctx.run(`window.__addr.map((d) => d.service).join()`);
+    if (returns) await ctx.run(`window.jc.seerrSetAlternate({ url: '' })`);
+    const thereNow = await inUse();
+    check(`Beide leiten um, und das Profil heisst schon anders, bevor die Antwort zu Seerr da ist (${when}): seine neue Adresse gilt trotzdem, einmal gemeldet`, reports === (serverMs ? 'seerr,jellyfin' : 'jellyfin,seerr') && JSON.stringify(thereNow) === JSON.stringify(wantedNow), JSON.stringify({ runs, reports, ...thereNow }));
+    await post('/__debug/redirect?clear=1');
+  }
+
+  // ---------- Seerr laeuft ueber die zweite Adresse, und die erste leitet inzwischen genau dorthin: es bleibt nur eine ----------
+  await signInAgain();
+  await seerrVia(NEXT);
+  const twoNow = await ctx.run(`import('./js/state.js').then(({ state }) => [state.seerr.url, state.seerr.alternateUrl])`);
+  await ctx.run('window.__addr.length = 0');
   await redirect(BASE, NEXT);
+  await primaryDown(false);
   netChanged();
-  await waitFor(`['jellyfin', 'seerr'].every((x) => window.__addr.some((d) => d.service === x && d.kind === 'redirect'))`, 5000);
-  await ctx.wait(300);
-  ctx.backend.seerrCheck = seerrCheck;
-  const reports = await ctx.run(`window.__addr.filter((d) => d.service === 'seerr').length`);
-  const thereNow = await inUse();
-  check('Beide leiten um, und das Profil heisst schon anders, bevor die Antwort zu Seerr da ist: seine neue Adresse gilt trotzdem, einmal gemeldet', settledHome && late > 1 && reports === 1 && JSON.stringify(thereNow) === JSON.stringify(wantedNow), JSON.stringify({ settledHome, late, reports, ...thereNow }));
+  await waitFor(`['jellyfin', 'seerr'].every((x) => window.__addr.some((d) => d.service === x))`, 8000);
+  await ctx.wait(500);
+  const oneNow = await ctx.run(`import('./js/state.js').then(({ state }) => [state.seerr.url, state.seerr.alternateUrl ?? '', state.seerrConnectedUrl, window.__addr.filter((d) => d.service === 'seerr').length])`);
+  check('Die erste Adresse von Seerr leitet auf die zweite, ueber die es schon laeuft: danach nennt auch die Oberflaeche nur noch diese, einmal gemeldet', JSON.stringify(twoNow) === JSON.stringify([BASE, NEXT]) && JSON.stringify(oneNow) === JSON.stringify([NEXT, '', NEXT, 1]) && !ctx.config.getSeerr()?.alternateUrl, JSON.stringify({ twoNow, oneNow }));
   await post('/__debug/redirect?clear=1');
   next.closeAllConnections();
   next.close();

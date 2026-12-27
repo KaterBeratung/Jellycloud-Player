@@ -24,34 +24,54 @@ function takeAddresses(service, now) {
   if (service === 'seerr') keepAccount(was);
 }
 
-const renamed = new Map(); // alte Kennung eines Profils -> die naechste (profile-moved)
-/** Wie das Profil id jetzt heisst: was unter seiner alten Kennung gefragt wurde, gilt weiter fuer dasselbe. */
-function nameNow(id) {
-  let now = id;
-  while (renamed.has(now)) now = renamed.get(now);
-  return now;
+/**
+ * Gehoert ein Ergebnis der Rueckseite dem aktiven Profil? profileId: wie es hiess, als es gefragt wurde, named: wie es danach heisst. Zieht das Profil waehrend einer
+ * Pruefung von Seerr um, hat die Oberflaeche es vielleicht schon erfahren, vielleicht noch nicht (das sagt ihr die Antwort zu Jellyfin).
+ */
+const isMine = ({ profileId, named }) => [profileId, named].includes(state.activeServerId);
+
+/** Nennt die Rueckseite fuer den Dienst noch dieselben Adressen? Eine neue erste Adresse von Jellyfin zeigt sich schon an der Kennung (moved). */
+const isSame = (service, now) =>
+  service === 'jellyfin'
+    ? state.connectedUrl === now.connectedUrl
+    : state.seerrConnectedUrl === now.seerrConnectedUrl && state.seerr?.url === now.seerr?.url && state.seerr?.alternateUrl === now.seerr?.alternateUrl;
+
+const tellSwitch = (service, kind) => document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind } }));
+
+/**
+ * Uebernimmt den Zustand nach einem Wechsel der Adresse und meldet, falls das Profil dabei eine neue Kennung bekam (moved). Falsch, wenn es nichts zu melden gibt: der
+ * Wechsel ist schon gemeldet (zwei Anlaesse teilten sich eine Pruefung), oder inzwischen ist ein anderes Profil an der Reihe, hier oder erst in der Rueckseite.
+ */
+function takeSwitch(service, r, moved) {
+  const now = r.state;
+  if (isMine(r) && isSame(service, now) && [undefined, state.activeServerId].includes(moved)) return false;
+  const mine = isMine(r) && now.activeServerId === r.named;
+  // Wechselte auch Seerr, waehrend nur die Rueckseite die neue Kennung schon kannte, gehoerte sein Ergebnis hier noch zu niemandem: sein Wechsel steckt in diesem Zustand
+  const seerrToo = mine && moved && !isSame('seerr', now);
+  if (seerrToo) takeAddresses('seerr', now);
+  if (mine) takeAddresses(service, now);
+  if (moved) document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: r.profileId, to: moved } }));
+  if (seerrToo) {
+    tellSwitch('seerr', 'redirect');
+    document.dispatchEvent(new CustomEvent('seerr-changed'));
+  }
+  return mine;
 }
-const isActive = (id) => nameNow(id) === state.activeServerId;
 
 /**
  * Zweite Adresse (src/shared/server-addresses.js): die Pruefung hat die Verbindung nach einem Ausfall auf die andere Adresse gelegt oder auf das Ziel einer, die
  * umleitet (switched). Die benutzte Adresse ("Verbunden über") steht danach im Zustand; das Ereignis "address-changed" sagt es der Oberflaeche (nach einem
  * Ausfall baut app.js die Seite neu auf). Bei Seerr verfaellt zudem, was Seiten davon geladen haben ("seerr-changed"). Gilt die Anmeldung am Server dort nicht
  * mehr, folgt die Anmeldung: davor soll keine Seite noch einmal laden.
- * Ist inzwischen ein anderes Profil an der Reihe (hier oder erst in der Rueckseite, deren Zustand dann schon seiner ist), bleibt nur die neue Kennung zu melden.
  */
-function adoptSwitch(service, { [service]: result, state: now, profileId }) {
+function adoptSwitch(service, r) {
+  const result = r[service];
   if (!result?.switched) return false;
-  const used = service === 'jellyfin' ? 'connectedUrl' : 'seerrConnectedUrl';
-  const id = result.moved ?? profileId; // so heisst das Profil jetzt
-  if (isActive(id) && state[used] === now[used]) return true; // zwei Anlaesse teilten sich eine Pruefung: der Wechsel ist schon gemeldet
   const via = connectionInUse();
-  const still = isActive(profileId) && nameNow(now.activeServerId) === nameNow(id);
-  if (still) takeAddresses(service, now);
-  if (still && service === 'jellyfin') carried.set(via, connectionInUse());
-  if (result.moved) document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: profileId, to: result.moved } }));
-  if (!still || (service === 'jellyfin' && result.state !== 'connected')) return true;
-  document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: result.switched } }));
+  if (!takeSwitch(service, r, result.moved)) return true;
+  if (service === 'jellyfin') carried.set(via, connectionInUse());
+  if (service === 'jellyfin' && result.state !== 'connected') return true;
+  tellSwitch(service, result.switched);
   if (service === 'seerr') document.dispatchEvent(new CustomEvent('seerr-changed'));
   // Wechselt die App selbst die Adresse des Servers, nennt sie sie immer (Apple 115.9, adoptReachableAddress)
   else announceUsed();
@@ -80,12 +100,9 @@ function settle(service) {
 }
 
 function adoptSettled(service, r) {
-  if (!r) return null;
-  if (r.profileId === state.activeServerId) takeAddresses(service, r.state);
-  if (r.moved) document.dispatchEvent(new CustomEvent('profile-moved', { detail: { from: r.profileId, to: r.moved } }));
-  if ((r.moved ?? r.profileId) !== state.activeServerId) return null;
+  if (!r || !takeSwitch(service, r, r.moved)) return null;
   emit();
-  document.dispatchEvent(new CustomEvent('address-changed', { detail: { service, kind: r.switched } }));
+  tellSwitch(service, r.switched);
   if (service === 'jellyfin' && r.switched === 'return') announceUsed();
   return r.switched;
 }
@@ -93,8 +110,6 @@ function adoptSettled(service, r) {
 // Ein Profil hat eine neue Kennung (seine erste Adresse ist eine andere): der Stand seiner Verbindung gilt weiter. Das Ereignis kommt von hier und aus
 // Einstellungen > Konto; jede Stelle, die sich etwas zu einem Profil merkt, zieht selbst mit
 document.addEventListener('profile-moved', ({ detail }) => {
-  renamed.delete(detail.to); // zurueck an eine fruehere Adresse
-  renamed.set(detail.from, detail.to);
   if (state.connection?.profileId === detail.from) state.connection = { ...state.connection, profileId: detail.to };
   if (state.activeServerId === detail.to) keepAccount(seerrAccount(detail.from));
 });
@@ -154,7 +169,7 @@ export async function runSeerrCheck({ quiet = false } = {}) {
     r = { profileId: id, seerr: { state: 'failed', detail: e.message } };
   }
   // Ein Wechsel der Adresse gilt auch, wenn das Ergebnis selbst ueberholt ist (die Rueckseite benutzt die neue Adresse schon)
-  const mine = r.profileId === id && isActive(id);
+  const mine = isMine(r);
   if (mine && !adoptSwitch('seerr', r) && r.seerr.state === 'connected') settle('seerr');
   if (seq !== seerrSeq || !mine) return r.seerr;
   setSeerr(state.activeServerId, r.seerr);

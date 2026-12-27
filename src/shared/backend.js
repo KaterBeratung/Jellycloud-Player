@@ -202,6 +202,12 @@
     const rankingKey = (window) => (client && seerr ? Rankings.cacheKey({ server: primaryUrl() || client.baseUrl, user: client.userId ?? '', seerrAddress: seerrAccount?.url || seerr.baseUrl, window }) : null);
     /** Erste Adresse des aktiven Profils (ohne Entschluesseln des Tokens). */
     const primaryUrl = () => config.data.servers.find((x) => x.id === config.data.activeServerId)?.url ?? '';
+    /** Das aktive Profil, fuer das jetzt etwas laenger dauert. Die Rueckgabe nennt danach beides: wie es am Anfang hiess und wie jetzt (es kann inzwischen umgezogen sein). */
+    const asking = () => {
+      const profileId = config.data.activeServerId;
+      const entry = config.data.servers.find((x) => x.id === profileId);
+      return () => ({ profileId, named: entry?.id ?? profileId });
+    };
 
     const newClient = (o) => new JellyfinClient({ clientVersion: appVersion(), ...(deviceName ? { deviceName } : {}), ...(clientName ? { clientName } : {}), fetch, ...o });
 
@@ -551,11 +557,12 @@
     /** Das Stille nach der Pruefung (settleConnection), fuer Seerr. */
     async function settleSeerr() {
       const epoch = seerrEpoch;
+      const who = asking();
       if (!seerr) return null;
       const back = !Addresses.same(seerr.baseUrl, seerrAccount.url) && (await tryOtherSeerr('return'));
       const lead = await followSeerrRedirect();
       if ((!back && !lead?.replaced) || epoch !== seerrEpoch) return null;
-      return { profileId: config.data.activeServerId, switched: back ? 'return' : 'redirect', state: publicState() };
+      return { ...who(), switched: back ? 'return' : 'redirect', state: publicState() };
     }
 
     // ---------- Heimnetz und Bitratengrenze (Plan P21) ----------
@@ -939,7 +946,7 @@
       const next = await followRedirect(kept);
       const now = next ?? kept;
       if ((!back && !next) || config.data.activeServerId !== now) return null;
-      return { profileId: id, switched: back ? 'return' : 'redirect', ...(now !== id ? { moved: now } : {}), state: publicState() };
+      return { profileId: id, named: now, switched: back ? 'return' : 'redirect', ...(now !== id ? { moved: now } : {}), state: publicState() };
     }
 
     return {
@@ -1115,23 +1122,24 @@
        * Prueft Jellyfin und Seerr des aktiven Profils nebeneinander, je Dienst mit EINER Frist (30 s) und ohne Wiederholung. Bei Netzfehlern wird nichts
        * geloescht; eine abgelehnte Anmeldung meldet "unauthorized" (die Oberflaeche zeigt dann die Anmeldung, wie bei jedem 401).
        * Laeuft fuer dasselbe Profil schon eine Pruefung, kommt deren Ergebnis (keine Doppelanfragen). Danach gehoert settleConnection.
-       * @returns {Promise<{profileId:string|null, jellyfin:object, seerr?:object, state?:object}>} state: der neue Zustand, wenn ein Dienst jetzt unter einer anderen
-       *   Adresse laeuft (switched im Ergebnis dieses Dienstes)
+       * @returns {Promise<{profileId:string|null, named?:string, jellyfin:object, seerr?:object, state?:object}>} profileId, named: das Profil, wie es am Anfang und wie es
+       *   jetzt heisst; state: der neue Zustand, wenn ein Dienst jetzt unter einer anderen Adresse laeuft (switched im Ergebnis dieses Dienstes)
        */
       checkConnection({ seerr: withSeerr = true } = {}) {
         const id = config.data.activeServerId;
         if (!client || !id) return Promise.resolve({ profileId: id, jellyfin: { state: 'none' }, seerr: { state: 'none' } });
+        const who = asking();
         // Mit seerr: false nur Jellyfin: die Oberflaeche wartet beim Start nur darauf, Seerr meldet sich ueber seerrCheck nach (ein haengendes Seerr haelt
         // den Start nicht bis zum Ende seiner Frist auf)
-        return Promise.all([checkServer(id), withSeerr ? checkSeerr() : null]).then(([jellyfin, seerrState]) => checked({ profileId: id, jellyfin, ...(seerrState ? { seerr: seerrState } : {}) }));
+        return Promise.all([checkServer(id), withSeerr ? checkSeerr() : null]).then(([jellyfin, seerrState]) => checked({ ...who(), jellyfin, ...(seerrState ? { seerr: seerrState } : {}) }));
       },
 
       /**
        * Das Stille nach einer bestaetigten Verbindung, je Dienst ('jellyfin' | 'seerr'): laeuft sie ueber die zweite Adresse, nachsehen, ob die erste wieder geht;
        * leitet die benutzte um (auf https), sie ersetzen. Bis 1.2.128 wartete der Rueckweg in der Pruefung selbst, und unterwegs, wo die Adresse daheim nicht
        * antwortet, hiess es bei jedem Start vier Sekunden lang "Verbinden". Waehrend der Wiedergabe aendert sich an Jellyfin nichts.
-       * @returns {Promise<{profileId:string, switched:'return'|'redirect', moved?:string, state:object}|null>} profileId: das Profil, moved: seine neue Kennung
-       *   (sie haengt an der ersten Adresse); null: es blieb, wie es war
+       * @returns {Promise<{profileId:string, named:string, switched:'return'|'redirect', moved?:string, state:object}|null>} profileId, named wie in checkConnection, moved: die
+       *   neue Kennung, die das Profil hierbei bekam (sie haengt an der ersten Adresse); null: es blieb, wie es war
        */
       settleConnection: (service) => (service === 'seerr' ? settleSeerr() : settleServer()),
 
@@ -1287,8 +1295,9 @@
         }),
       /** Prueft nur Seerr (Einstellungen > Seerr: beim Oeffnen und alle 20 s); dasselbe Ergebnis wie in checkConnection. */
       async seerrCheck() {
-        const profileId = config.data.activeServerId;
-        return checked({ profileId, seerr: await checkSeerr() });
+        const who = asking();
+        const seerr = await checkSeerr();
+        return checked({ ...who(), seerr });
       },
       seerrSearch: (query, page) => seerrRead((s) => s.search(String(query ?? '').slice(0, 200), Number(page) || 1)),
       seerrTrending: () => seerrRead((s) => s.trending()),

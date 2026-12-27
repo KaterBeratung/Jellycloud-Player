@@ -78,7 +78,7 @@ class SeerrHub(
     /** Dazu der Titel (Art, TMDB-Nummer), an dessen Anfrage es lag: eine lange Liste liest nur seinen Stand neu ("Entdecken"). */
     private val _titleChanged = MutableSharedFlow<Pair<String, Int>>(extraBufferCapacity = 64)
     val titleChanged: SharedFlow<Pair<String, Int>> = _titleChanged.asSharedFlow()
-    /** Seerr antwortete zuletzt nicht: meldet es sich wieder, laden die Seiten neu (`requested`). */
+    /** Seerr antwortete zuletzt nicht, oder seine Adresse fuehrte woandershin: meldet es sich wieder, laden die Seiten neu (`requested`). */
     private var outage = false
 
     private var epoch = 0
@@ -193,7 +193,7 @@ class SeerrHub(
             return
         }
         if (mine != epoch || result.status == Status.CONNECTED) return
-        if (movedTo != null) _user.value = null
+        if (movedTo != null) { _user.value = null; outage = true }
         report(movedTo?.let { Connection(Status.UNAUTHORIZED, movedTo = it) } ?: result)
     }
 

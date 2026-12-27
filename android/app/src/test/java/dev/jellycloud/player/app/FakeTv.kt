@@ -83,6 +83,8 @@ class Tv(private val scope: CoroutineScope, private val clock: () -> Long, priva
     var rest = 0.0
     /** Befolgt keine Befehle. */
     var isDeaf = false
+    /** So viele Starts gehen unterwegs verloren: was lief, laeuft weiter. */
+    var loses = 0
     var isOff = false
     /** Darum startet er den Empfaenger nicht. */
     var refuses: CastEnd? = null
@@ -221,6 +223,7 @@ class Tv(private val scope: CoroutineScope, private val clock: () -> Long, priva
             "PlayNow" -> {
                 val ids = ids(o)
                 check(ids.last() == CastRules.NO_ITEM) { "sonst liegt der Startbildschirm ueber dem naechsten Film" }
+                if (loses-- > 0) return
                 end()
                 if (!reaches(m.value("serverAddress")!!.content)) return
                 seen++
@@ -368,19 +371,26 @@ class TvServer(private val tv: Tv, override val baseUrl: String = HOME, override
     override val deviceId = "handy"
     /** Haelt die Antwort auf einen Eintrag auf. */
     var gate: CompletableDeferred<Unit>? = null
+    /** Haelt die Antwort auf die Folgen auf. */
+    var episodes: CompletableDeferred<Unit>? = null
     var isGone = false
     /** So viele Anfragen nach einem Eintrag erreichen ihn nicht: ein Aussetzer. */
     var drops = 0
+    /** Zu diesen antwortet er nie. */
+    val silent = mutableSetOf<String>()
     val stops = mutableListOf<List<Any?>>()
 
     override suspend fun getMe() = UserDto(userId)
     override suspend fun getPublicInfo() = PublicInfo("S1", version = "12.4.0", localAddress = HOME)
     override suspend fun getItem(id: String): BaseItem {
         gate?.await()
-        if (drops > 0) { drops--; throw JellyfinError("Netzwerkfehler", code = JellyfinError.Code.OFFLINE) }
+        if (drops > 0 || id in silent) { drops--; throw JellyfinError("Netzwerkfehler", code = JellyfinError.Code.OFFLINE) }
         return ITEMS[id]?.takeUnless { isGone } ?: throw JellyfinError("Server antwortet nicht")
     }
-    override suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int?, full: Boolean, from: String?) = EPISODES
+    override suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int?, full: Boolean, from: String?): List<BaseItem> {
+        episodes?.await()
+        return EPISODES
+    }
     override suspend fun additionalParts(id: String) = listOf(ITEMS.getValue("part2"), ITEMS.getValue("part3"))
     override suspend fun lastSeen(deviceId: String) = "${tv.seen}"
     override suspend fun reportStopped(report: String, identity: CastRules.Identity?) {

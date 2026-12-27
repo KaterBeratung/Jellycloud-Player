@@ -778,6 +778,31 @@ test('Der Server ist umgezogen (die Adresse leitet zu einem anderen Rechner um):
   }
 });
 
+test('Zieht das Profil um, waehrend Seerr noch antwortet, nennen Pruefung und stilles Ersetzen beide Kennungen: gefragt hat dasselbe Profil', async () => {
+  for (const ask of ['seerrCheck', 'settleConnection']) {
+    const { backend, net, config } = make();
+    await login(backend, 'anna');
+    const id = config.data.activeServerId;
+    await backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+    net.redirect.set('jf.test', 'http://jf2.test');
+    net.redirect.set('seerr.test', 'https://seerr.test');
+    net.log.length = 0;
+    const release = hold(net, '/api/v1/auth/me');
+    const run = backend[ask]('seerr');
+    await asked(net, '/api/v1/auth/me');
+    const { jellyfin, ...who } = await backend.checkConnection({ seerr: false });
+    const now = config.data.activeServerId;
+    assert.notEqual(now, id);
+    assert.deepEqual([jellyfin.moved, who.profileId, who.named], [now, id, now]);
+    release();
+    const r = await run;
+    assert.deepEqual([r.profileId, r.named, r.state.activeServerId, r.state.seerrConnectedUrl], [id, now, now, 'https://seerr.test'], ask);
+    // Danach heisst es am Anfang schon so
+    const next = await backend.seerrCheck();
+    assert.deepEqual([next.profileId, next.named, next.seerr.state], [now, now, 'connected']);
+  }
+});
+
 test('Leitet die Adresse zu einem fremden Server oder auf die Anmeldeseite eines Netzes um, bekommt dort niemand Token oder Sitzung; mit zweiter Adresse geht es darueber weiter', async () => {
   for (const to of ['http://other.test', 'http://portal.test']) {
     for (const alternate of [false, true]) {

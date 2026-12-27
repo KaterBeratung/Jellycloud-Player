@@ -1045,6 +1045,24 @@ class SecondAddressFlowTest {
         } }
     }
 
+    /** Scheiterte eine Seite daran, dass die Adresse von Seerr zu einem anderen Rechner fuehrte, laedt sie, sobald das vorbei ist. */
+    @Test fun fuehrtSeerrNichtMehrWoandershinLaedtDieSeite() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        front().use { away ->
+            redirect(mock, away.elsewhere)
+            open(Page.SeerrTitle("movie", 603))
+            screen.waitUntil(20_000) { model().seerr.connection.value.movedTo != null }
+            screen.waitForIdle()
+            fun shown() = screen.onAllNodes(hasText("Mock Matrix Resurrection")).fetchSemanticsNodes().size
+            assertEquals(0, shown())
+            debug("/__debug/redirect?clear=1")
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
+            screen.waitUntil(20_000) { shown() > 0 }
+        }
+    }
+
     /** Zieht Seerr um, waehrend die App offen ist, bringt die erste Seite, die daran scheitert, die Verbindung dorthin und laedt. */
     @Test fun eineSeiteFindetDenUmzugVonSeerr() {
         signIn()
@@ -1054,7 +1072,7 @@ class SecondAddressFlowTest {
             open(Page.SeerrTitle("movie", 603))
             screen.waitUntil(20_000) { model().seerr.client.value?.baseUrl == next.address }
             assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
-            waitText("Anfragen")
+            waitText("Mock Matrix Resurrection")
         }
     }
 

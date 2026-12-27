@@ -70,12 +70,12 @@ const newClient = (tv, o = {}) => ({
 /**
  * Ein Chromecast mit dem Jellyfin-Empfaenger, mit dessen Eigenheiten (Pruefstand, 27.12.2026): ein neuer Titel beendet den davor sofort, eine Textspur bleibt dabei
  * an, und was er nicht laden kann, sagt er nicht. Die Adresse des Stroms nennt das Token, mit dem geladen wurde: token vom letzten PlayNow, sonst ein fremdes. Was
- * ankam: got (Nachrichten an Jellyfin), asked (alle Anfragen an Geraet und Medien).
+ * ankam: got (Nachrichten an Jellyfin), asked (alle Anfragen an Geraet und Medien). loses: so viele PlayNow nimmt er nicht wahr; was lief, laeuft weiter.
  */
 class Tv {
   static sessions = 0;
   constructor() {
-    Object.assign(this, { channels: new Set(), got: [], asked: [], opened: 0, reaches: () => true, loadMs: 5, seen: '2026-12-27T10:00:00Z', app: null, media: null, queue: [], ids: 0, text: null, rest: 0, volume: { level: 0.5, muted: false, controlType: 'attenuation', stepInterval: 0.05 } });
+    Object.assign(this, { channels: new Set(), got: [], asked: [], opened: 0, loses: 0, reaches: () => true, loadMs: 5, seen: '2026-12-27T10:00:00Z', app: null, media: null, queue: [], ids: 0, text: null, rest: 0, volume: { level: 0.5, muted: false, controlType: 'attenuation', stepInterval: 0.05 } });
   }
   commands() {
     return this.got.map((m) => m.command);
@@ -137,6 +137,7 @@ class Tv {
     const { command, options: o } = m;
     if (command === 'PlayNow') {
       assert.equal(o.items.at(-1).Id, Rules.NO_ITEM, 'sonst liegt der Startbildschirm ueber dem naechsten Film');
+      if (this.loses && this.loses--) return;
       this.end();
       if (!this.reaches(m.serverAddress)) return;
       this.seen = new Date(Date.parse(this.seen) + 1000).toISOString();
@@ -633,6 +634,93 @@ test('Warteschlange: setzt der eigene Server gerade aus, wenn die Folge beginnt,
   assert.equal(app.cast.state.error, null);
 });
 
+test('Warteschlange: ist die Verbindung weg, wenn die Spuren der Folge nachkommen, gilt, was der Fernseher danach zeigt', async (t) => {
+  for (const [meanwhile, play, phase] of [
+    [(tv) => tv.now({ playerState: 'PAUSED', currentTime: 300 }), ['e2,e3', 300, 'e2-1', 1, 3], 'paused'],
+    [(tv) => (tv.finish(0), sleep(5)), ['e3', 0, 'e3-1', 2, 3], 'playing']
+  ]) {
+    const app = create(t);
+    await app.connect();
+    await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+    app.client.drops = Infinity;
+    app.tv.finish();
+    await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.phase === 'playing', 'Folge 2');
+    app.tv.off = true;
+    app.tv.cut();
+    await app.phase('lost');
+    app.client.drops = 0;
+    await sleep(30);
+    await meanwhile(app.tv);
+    app.tv.off = false;
+    await until(() => app.tv.plays().length === 2, 'neu gestartet');
+    assert.deepEqual(app.tv.plays()[1], play);
+    await app.phase(phase);
+    await sleep(50);
+    assert.deepEqual([app.tv.plays().length, app.cast.state.error], [2, null]);
+  }
+});
+
+test('Warteschlange: „Nächste Folge“ während eines Aussetzers misslingt; die laufende bekommt ihre Spuren danach trotzdem', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  const { getItem } = app.client;
+  app.client.getItem = async (id) => {
+    if (id === 'e3') await sleep(40); // laenger, als die laufende Folge bis zur naechsten Frage wartet
+    throw failed('OFFLINE');
+  };
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.phase === 'playing', 'Folge 2');
+  app.do('next');
+  await until(() => app.cast.state.error?.code === 'load', 'es geht nicht');
+  app.client.getItem = getItem;
+  await until(() => app.tv.plays().length === 2, 'neu gestartet');
+  assert.deepEqual([app.tv.plays()[1][0], ...app.tv.plays()[1].slice(2)], ['e2,e3', 'e2-1', 1, 3]);
+  await until(() => app.cast.state.phase === 'playing' && app.cast.state.tracks?.audioIndex === 1, 'mit Englisch');
+});
+
+test('Warteschlange: „Nächste Folge“ kommt beim Gerät nicht an: die laufende läuft ungestört weiter, und ihre Spuren sind gleich da', async (t) => {
+  const app = create(t);
+  Object.assign(app.cast.t, { poll: 60000, giveUp: 60000 }); // gleich, nicht erst mit der naechsten Nachricht oder nach der Frist
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  const { getItem } = app.client;
+  let answer = null;
+  app.client.getItem = (id) => (id === 'e2' ? new Promise((ok) => (answer = () => ok(getItem.call(app.client, id)))) : getItem.call(app.client, id));
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.phase === 'playing', 'Folge 2');
+  app.tv.loses = 1;
+  app.do('next');
+  await until(() => app.tv.plays().length === 2, 'Folge 3 geschickt');
+  answer();
+  await app.fails('server');
+  await until(() => app.cast.state.tracks?.busy === false, 'ihre Spuren');
+  await sleep(TIMINGS.confirm * 2);
+  assert.deepEqual([app.cast.state.phase, app.cast.state.tracks.audioIndex, app.cast.state.tracks.subtitleIndex], ['playing', 2, 3], 'so, wie das Geraet sie spielt');
+  assert.deepEqual([app.tv.plays().length, app.tv.asked.includes('STOP')], [2, false], 'fuer die gewaehlte Sprache beginnt der Empfaenger nicht von selbst neu');
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e3' && app.cast.state.tracks?.busy === false, 'Folge 3');
+});
+
+test('Warteschlange: ein anderer Titel kommt der Folge beim Neuverbinden zuvor und misslingt; ihre Spuren kommen danach trotzdem', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.client.drops = Infinity;
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.phase === 'playing', 'Folge 2');
+  app.tv.off = true;
+  app.tv.cut();
+  await app.phase('lost');
+  app.client.drops = 0;
+  await sleep(30);
+  app.cast.play({ itemId: 'gibt es nicht' });
+  app.tv.off = false;
+  await app.fails('load');
+  await until(() => app.tv.plays().length === 2, 'neu gestartet');
+  assert.deepEqual([app.tv.plays()[1][0], ...app.tv.plays()[1].slice(2)], ['e2,e3', 'e2-1', 1, 3]);
+});
+
 test('Warteschlange: stimmt nur die Textspur nicht, schaltet das Gerät sie um, ohne neu zu laden', async (t) => {
   const app = create(t, { player: { autoplayNext: true } });
   await app.connect();
@@ -1116,14 +1204,157 @@ test('Neuer Start der App: schließt sich still derselben Übertragung wieder an
   assert.deepEqual(again.tv.plays()[1], ['e2,e3', 0, 'e2-1', 1, 3], 'mit denselben Spuren');
 });
 
-test('Neuer Start der App, und der eigene Server antwortet noch nicht: die Übertragung bleibt die eigene, auch über einen Folgenwechsel', async (t) => {
+test('Neuer Start der App: Spuren gibt es erst mit den Folgen; ein anderer Titel, der derweil misslingt, nimmt sie nicht mit', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  const { getEpisodes, getItem } = again.client;
+  let answer = null;
+  let refuse = null;
+  again.client.getEpisodes = () => new Promise((ok) => (answer = () => ok(getEpisodes())));
+  again.client.getItem = (id) => (id === 'film' ? new Promise((ok, no) => (refuse = () => no(failed('OFFLINE')))) : getItem.call(again.client, id));
+  again.cast.accountChanged(again.client);
+  await until(() => answer, 'die Frage nach den Folgen');
+  await sleep(20);
+  assert.equal(again.cast.state.tracks, null, 'wer jetzt schon waehlte, bekaeme die Folgen nicht mehr');
+  const other = assert.rejects(again.cast.play({ itemId: 'film' }));
+  await until(() => refuse, 'die Frage nach dem anderen Titel');
+  answer();
+  await sleep(20);
+  refuse();
+  await other;
+  await until(() => again.cast.state.tracks && again.cast.state.hasNext, 'Spuren und Folgen');
+  assert.deepEqual([again.cast.state.phase, again.cast.state.session.nowPlaying.id, again.cast.state.tracks.audioIndex, app.tv.plays().length], ['playing', 'e1', 2, 1]);
+});
+
+test('Neuer Start der App, und der eigene Server antwortet noch nicht: „Hier fortsetzen“ nimmt mit, was das Gerät nennt', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'film', mediaSourceId: 'film-hd', audioIndex: 2 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  app.tv.now({ currentTime: 900, playerState: 'PAUSED' });
+  const req = await again.do('here');
+  assert.deepEqual([req.itemId, req.mediaSourceId, req.audioIndex, req.startTicks / SEC], ['film', 'film-hd', 2, 900]);
+});
+
+test('Neuer Start der App: endet der Titel, während die App einen anderen noch holt, zählt die Stelle, an der er war', async (t) => {
   const app = create(t);
   await app.connect();
   await app.play({ itemId: 'e1' });
   app.cast.close();
 
   const again = create(t, { tv: app.tv, text: app.text });
+  again.cast.accountChanged(again.client);
+  await until(() => again.cast.state.tracks, 'die Spuren');
+  app.tv.now({ currentTime: 900, playerState: 'PAUSED' });
+  app.tv.rest = 0.25;
+  let refuse = null;
+  again.client.getItem = () => new Promise((ok, no) => (refuse = () => no(failed('OFFLINE'))));
+  const other = assert.rejects(again.cast.play({ itemId: 'film' }));
+  await until(() => refuse, 'die Frage nach dem anderen Titel');
+  app.tv.end();
+  refuse();
+  await other;
+  await until(() => again.client.stops.length, 'das Ende gemeldet');
+  assert.deepEqual(again.client.stops, [['e1', 900, 'Chromecast', 'Kueche']]);
+});
+
+test('Neuer Start der App: kommt ein anderer Titel dort nicht an, bleiben die Untertitel des laufenden stehen', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  const { getItem } = again.client;
+  let answer = null;
+  again.client.getItem = (id) => (id === 'e1' ? new Promise((ok) => (answer = () => ok(getItem.call(again.client, id)))) : getItem.call(again.client, id));
+  again.cast.accountChanged(again.client);
+  await until(() => answer && again.cast.state.phase === 'playing', 'wieder verbunden');
+  app.tv.loses = 1;
+  again.cast.play({ itemId: 'film' });
+  await again.fails('server');
+  await sleep(20);
+  assert.deepEqual([app.tv.text, app.tv.plays().length], [3, 2]);
+  answer();
+  await until(() => again.cast.state.tracks?.busy === false, 'die Spuren');
+  assert.deepEqual([again.cast.state.tracks.audioIndex, again.cast.state.tracks.subtitleIndex, app.tv.text], [2, 3, 3]);
+});
+
+test('Neuer Start der App, und der eigene Server antwortet noch nicht: am Fernseher ausgeschaltete Untertitel bleiben bei der nächsten Folge aus', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
   again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  app.tv.show(-1);
+  app.tv.finish();
+  await until(() => again.cast.state.session.nowPlaying?.id === 'e2' && again.cast.state.phase === 'playing', 'Folge 2');
+  again.client.drops = 0;
+  await until(() => app.tv.plays().length === 2, 'neu gestartet');
+  assert.deepEqual(app.tv.plays()[1].slice(2), ['e2-1', 1, -1]);
+});
+
+test('Neuer Start der App: nennt der Server den Titel davor nie, bekommen die Folgen danach trotzdem ihre Spuren', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1' });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  const { getItem } = again.client;
+  again.client.getItem = async (id) => {
+    if (id === 'e1') throw failed('OFFLINE');
+    return getItem.call(again.client, id);
+  };
+  again.cast.t.again = function* () {
+    for (;;) yield 10; // zu dem, was laeuft, fragt die App ohne Ende (sideWaits)
+  };
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  app.tv.finish();
+  await until(() => again.cast.state.session.nowPlaying?.id === 'e2' && again.cast.state.tracks && again.cast.state.hasNext, 'Folge 2 mit Spuren und Folgen');
+});
+
+test('Neuer Start der App, und die Adresse antwortet nicht: unter der anderen kommen die Spuren nach', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  again.client = newClient(app.tv, { baseUrl: 'https://jf.example' });
+  again.cast.accountChanged(again.client);
+  await until(() => again.cast.state.tracks && again.cast.state.hasNext, 'Spuren und Folgen');
+  assert.deepEqual([again.cast.state.tracks.audioIndex, again.cast.state.tracks.subtitleIndex, app.tv.plays().length], [2, 3, 1]);
+});
+
+test('Neuer Start der App, und der eigene Server antwortet noch nicht: die Übertragung bleibt die eigene, auch über einen Folgenwechsel', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  const { getEpisodes } = again.client;
+  let answer = null;
+  again.client.getEpisodes = () => new Promise((ok) => (answer = () => ok(getEpisodes())));
   again.cast.accountChanged(again.client);
   await again.phase('playing');
   again.tv.finish(20);
@@ -1132,8 +1363,17 @@ test('Neuer Start der App, und der eigene Server antwortet noch nicht: die Über
   await until(() => again.cast.state.phase === 'playing' && again.cast.state.session.nowPlaying?.id === 'e2', 'Folge 2');
   assert.deepEqual([again.cast.state.mine, again.cast.state.session.nowPlaying.name, again.cast.state.tracks], [true, 'Folge 2', null]);
   again.client.drops = 0;
-  await until(() => again.cast.state.tracks && again.cast.state.phase === 'playing', 'die Spuren kommen nach');
+  await until(() => answer, 'die Frage nach den Folgen');
+  await sleep(20);
+  assert.equal(again.cast.state.tracks, null, 'was man jetzt schon waehlte, gaelte gleich nicht mehr');
+  again.client.getEpisodes = getEpisodes;
+  answer();
+  await until(() => again.cast.state.tracks && again.cast.state.hasNext && again.cast.state.phase === 'playing' && app.tv.plays().length === 2, 'die Spuren und die Folgen kommen nach');
   assert.deepEqual([again.cast.state.mine, again.cast.state.session.nowPlaying.id], [true, 'e2']);
+  assert.deepEqual(app.tv.plays()[1].slice(2), ['e2-1', 1, 3], 'mit den Spuren, die das Geraet zur Folge davor genannt hat');
+  again.do('next');
+  await until(() => again.cast.state.phase === 'playing' && again.cast.state.session.nowPlaying?.id === 'e3', 'Folge 3');
+  assert.deepEqual([again.cast.state.hasNext, app.tv.plays()[2].slice(2)], [false, ['e3-1', 2, 3]]);
 });
 
 test('Wiederanschluss nur zur selben Sitzung, zum selben Konto und Server und höchstens zwölf Stunden', async (t) => {

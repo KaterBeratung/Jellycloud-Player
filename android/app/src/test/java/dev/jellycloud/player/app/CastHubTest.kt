@@ -630,6 +630,84 @@ class CastHubTest {
         assertEquals(listOf(1, null), listOf(app.state.tracks?.audioIndex, app.state.error))
     }
 
+    /** Dabei ist auch die Verbindung zum Fernseher weg: danach gilt, was er inzwischen zeigt, nicht die Stelle von vorher. */
+    @Test fun naechsteFolgeWaehrendDieVerbindungWegIst() = runTest {
+        fun away(meanwhile: Tv.() -> Unit) = App(this).also { app ->
+            app.connect()
+            app.play(request("e1", audio = 2, subtitles = 3))
+            app.server!!.drops = 1
+            app.tv.finish()
+            app.runs("e2")
+            app.library.cut()
+            advanceTimeBy(4_000) // der Server antwortet wieder
+            assertEquals(listOf(CastPhase.LOST, 1), listOf(app.state.phase, app.tv.plays.size))
+            app.tv.meanwhile()
+            advanceTimeBy(100)
+            app.library.back(KITCHEN)
+            app.await("neu gestartet") { app.tv.plays.size == 2 }
+        }
+        val paused = away { report("PAUSED", at = 300) }
+        assertEquals(listOf("e2,e3", 300.0, "e2-1", 1, 3), paused.tv.plays[1])
+        paused.phase(CastPhase.PAUSED)
+        val further = away { finish(0) }
+        assertEquals("schon bei Folge 3", listOf("e3", 0.1, "e3-1", 2, 3), further.tv.plays[1])
+        further.runs("e3")
+        assertEquals(listOf(2, null), listOf(further.tv.plays.size, further.state.error))
+    }
+
+    /** Endet die Folge, waehrend der Server aussetzt, und beginnt jemand sie neu, gilt die neue Wahl; was fuer die alte noch wartete, greift nicht mehr ein. */
+    @Test fun neuBegonnenWaehrendEinesAussetzers() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.server!!.drops = 1
+        app.tv.finish()
+        app.runs("e2")
+        app.tv.end()
+        app.phase(CastPhase.READY)
+        app.play(request("e2", audio = 2, subtitles = -1))
+        advanceTimeBy(10_000)
+        app.settled("ihre Spuren")
+        assertEquals(listOf(2, 2, -1), listOf(app.tv.plays.size, app.state.tracks?.audioIndex, app.state.tracks?.subtitleIndex))
+    }
+
+    /** "Naechste Folge" misslingt, weil der Server gerade aussetzt: die laufende bekommt ihre Spuren und die gewaehlte Sprache danach trotzdem. */
+    @Test fun weiterWaehrendEinesAussetzers() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.server!!.drops = 2
+        app.tv.finish()
+        app.runs("e2")
+        app.hub.next()
+        app.fails(ErrorCode.LOAD)
+        app.runs("e2")
+        app.await("neu gestartet", 15_000) { app.tv.plays.size == 2 }
+        assertEquals(listOf("e2,e3", "e2-1", 1, 3), app.tv.plays[1].let { listOf(it[0], it[2], it[3], it[4]) })
+        app.runs("e2")
+        assertEquals(1, app.state.tracks?.audioIndex)
+    }
+
+    /** Die naechste Folge waere zu laden, kommt beim Fernseher aber nicht an: die laufende laeuft ungestoert weiter, und ihre Spuren sind gleich da. */
+    @Test fun weiterKommtNichtAn() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.server!!.drops = 1
+        app.tv.loses = 1
+        app.tv.finish()
+        app.runs("e2")
+        app.hub.next()
+        app.fails(ErrorCode.SERVER)
+        app.settled("ihre Spuren")
+        advanceTimeBy(30_000)
+        app.runs("e2")
+        assertEquals("so, wie das Geraet sie spielt", listOf(2, 3), listOf(app.state.tracks?.audioIndex, app.state.tracks?.subtitleIndex))
+        assertEquals("fuer die gewaehlte Sprache beginnt der Empfaenger nicht von selbst neu", listOf(2, listOf("LAUNCH")), listOf(app.tv.plays.size, app.launches))
+        app.tv.finish()
+        app.runs("e3")
+    }
+
     @Test fun naechsteFolgeNurMitAndererTextspur() = runTest {
         val app = App(this)
         app.connect()
@@ -1205,22 +1283,137 @@ class CastHubTest {
         assertEquals("mit denselben Spuren", listOf("e2,e3", 0.0, "e2-1", 1, 3), app.tv.plays[1])
     }
 
-    /** Beim Start antwortet der Server noch nicht (etwa unter der Adresse von gestern): die Uebertragung bleibt die eigene, auch ueber einen Folgenwechsel. */
-    @Test fun neuerStartWaehrendEinesAussetzers() = runTest {
+    @Test fun neuerStartSpurenErstMitDenFolgen() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+
+        val episodes = CompletableDeferred<Unit>()
+        val again = App(this, tv = app.tv, kept = app.kept, server = TvServer(app.tv).also { it.episodes = episodes }, resumes = KITCHEN)
+        again.runs("e1")
+        advanceTimeBy(1_000)
+        assertNull("wer jetzt schon waehlte, bekaeme die Folgen nicht mehr", again.state.tracks)
+        episodes.complete(Unit)
+        again.settled("ihre Spuren")
+        assertEquals(listOf(2, 3, true, 1), listOf(again.state.tracks?.audioIndex, again.state.tracks?.subtitleIndex, again.state.hasNext, app.tv.plays.size))
+    }
+
+    /** Endet der Titel, waehrend die App einen anderen noch holt, zaehlt die Stelle, an der er war. */
+    @Test fun neuerStartUndEndeWaehrendEinAndererKommt() = runTest {
         val app = App(this)
         app.connect()
         app.play(request("e1"))
         app.close()
 
-        val server = TvServer(app.tv).apply { drops = 3 }
+        val again = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        again.runs("e1")
+        again.settled("die Spuren")
+        app.tv.report("PAUSED", at = 900)
+        app.tv.rest = 0.25
+        val server = again.server!!
+        server.gate = CompletableDeferred()
+        again.hub.play(request("film"))
+        runCurrent()
+        app.tv.end()
+        server.isGone = true
+        server.gate!!.complete(Unit)
+        again.fails(ErrorCode.LOAD)
+        again.await("das Ende gemeldet") { server.stops.isNotEmpty() }
+        assertEquals(listOf("e1", 900L), server.stops.single().take(2))
+    }
+
+    /** Kommt ein anderer Titel dort nicht an, bleiben die Untertitel des laufenden stehen. */
+    @Test fun neuerStartUndEinAndererKommtNichtAn() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+
+        val server = TvServer(app.tv).apply { drops = 1 }
+        val again = App(this, tv = app.tv, kept = app.kept, server = server, resumes = KITCHEN)
+        again.runs("e1")
+        app.tv.loses = 1
+        again.hub.play(request("film"))
+        runCurrent()
+        server.drops = 5
+        again.fails(ErrorCode.SERVER)
+        runCurrent()
+        assertEquals(listOf(null, 3, 2), listOf(again.state.tracks, app.tv.text, app.tv.plays.size))
+        server.drops = 0
+        again.await("die Spuren", 120_000) { again.state.tracks?.busy == false }
+        assertEquals(listOf(2, 3, 3), listOf(again.state.tracks?.audioIndex, again.state.tracks?.subtitleIndex, app.tv.text))
+    }
+
+    /** Der Server antwortet noch nicht, und jemand schaltet am Fernseher die Untertitel aus: bei der naechsten Folge bleiben sie es. */
+    @Test fun neuerStartUndUntertitelAmFernseherAus() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+
+        val again = App(this, tv = app.tv, kept = app.kept, server = TvServer(app.tv).apply { drops = 2 }, resumes = KITCHEN)
+        again.runs("e1")
+        app.tv.show(-1)
+        app.tv.finish()
+        again.await("neu gestartet", 60_000) { app.tv.plays.size == 2 }
+        assertEquals(listOf("e2-1", 1, -1), app.tv.plays[1].drop(2))
+    }
+
+    /** Den Titel davor nennt der Server nie: die Folgen danach bekommen trotzdem ihre Spuren. */
+    @Test fun neuerStartUndDerTitelDavorKommtNie() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1"))
+        app.close()
+
+        val again = App(this, tv = app.tv, kept = app.kept, server = TvServer(app.tv).apply { silent += "e1" }, resumes = KITCHEN)
+        again.runs("e1")
+        app.tv.finish()
+        again.runs("e2")
+        again.await("Spuren und Folgen") { again.state.tracks != null && again.state.hasNext }
+    }
+
+    /** Die Adresse von gestern antwortet nicht: unter der anderen kommen die Spuren nach. */
+    @Test fun neuerStartUnterDerAnderenAdresse() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+
+        val again = App(this, tv = app.tv, kept = app.kept, server = TvServer(app.tv).apply { silent += "e1" }, resumes = KITCHEN)
+        again.runs("e1")
+        advanceTimeBy(1_000)
+        again.server = TvServer(app.tv, SAFE)
+        again.hub.accountChanged(again.server)
+        again.await("Spuren und Folgen", 60_000) { again.state.tracks != null && again.state.hasNext }
+        assertEquals(listOf(2, 3, 1), listOf(again.state.tracks?.audioIndex, again.state.tracks?.subtitleIndex, app.tv.plays.size))
+    }
+
+    /** Beim Start antwortet der Server noch nicht: die Uebertragung bleibt die eigene, auch ueber einen Folgenwechsel. */
+    @Test fun neuerStartWaehrendEinesAussetzers() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+
+        val episodes = CompletableDeferred<Unit>()
+        val server = TvServer(app.tv).apply { drops = 3; this.episodes = episodes }
         val again = App(this, tv = app.tv, kept = app.kept, server = server, resumes = KITCHEN)
         again.runs("e1")
         app.tv.finish()
         again.runs("e2")
         assertEquals(listOf(true, false, "Folge 2"), listOf(again.state.mine, again.remembered == null, again.state.session?.nowPlaying?.name))
-        again.await("die Spuren kommen nach", 60_000) { again.state.tracks != null }
-        again.runs("e2") // welche vorher liefen, weiss nach dem Neustart niemand: es gelten die Einstellungen, und dafuer laedt er noch einmal
-        assertEquals(true, again.state.mine)
+        advanceTimeBy(60_000)
+        assertNull("solange die Folgen fehlen, ist nichts zu waehlen: das gaelte gleich nicht mehr", again.state.tracks)
+        episodes.complete(Unit)
+        again.await("die Spuren kommen nach") { again.state.tracks != null }
+        again.runs("e2")
+        assertEquals("mit den Spuren, die das Geraet zur Folge davor genannt hat", listOf(listOf("e2-1", 1, 3)), app.tv.plays.drop(1).map { it.drop(2) })
+        assertEquals("und was danach folgt", listOf(true, true), listOf(again.state.mine, again.state.hasNext))
+        again.hub.next()
+        again.runs("e3")
+        assertEquals(listOf(false, listOf("e3-1", 2, 3)), listOf(again.state.hasNext, app.tv.plays.last().drop(2)))
     }
 
     @Test fun wiederanschlussNurAnDieEigene() = runTest {

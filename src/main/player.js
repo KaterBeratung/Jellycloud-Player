@@ -1145,14 +1145,16 @@ class PlayerController extends EventEmitter {
       if (reason !== 'error') return;
       c.broken = true;
       if (this.busy) return;
-      // FFmpeg oeffnet nicht alles, was curl oeffnet: es folgt keiner Weiterleitung (mpv-args.js). Und vielleicht ist die Datei inzwischen etwas anderes, als der
-      // Server denkt. Also dieselbe Adresse noch einmal mit curl und nach ihrem Inhalt, aber nur bis zur Frist: auf einen Server, der schweigt, wartet curl ohne Ende
+      // Dieselbe Adresse noch einmal, nur ohne das, woran es lag (sonst fehlten dem Film die Kapitel mit eigener Reihenfolge, oder ein Abriss hielte ihn an):
+      // ist die Datei inzwischen etwas anderes, als der Server denkt, nach ihrem Inhalt; sonst mit curl, denn FFmpeg folgt keiner Weiterleitung (mpv-args.js). Und
+      // nur bis zur Frist: auf einen Server, der schweigt, wartet curl ohne Ende
       const left = OPEN_WITHIN_MS - (Date.now() - c.since);
-      if ((c.load?.bridge || c.load?.matroska) && !c.started && left > 0) {
-        this.log.note('mit-curl');
+      const isOther = c.load?.matroska && error === 'unrecognized file format';
+      if ((isOther || c.load?.bridge) && !c.started && left > 0) {
+        this.log.note(isOther ? 'nach-inhalt' : 'mit-curl');
         c.broken = false;
         c.unplayable = null;
-        c.load = { ...c.load, bridge: false, matroska: false };
+        c.load = { ...c.load, ...(isOther ? { matroska: false } : { bridge: false }) };
         this._load(c).catch(() => {});
         setTimeout(() => this.cur === c && !c.started && !c.broken && this._onEndFile({ reason: 'error', error: 'timeout', entry: c.entry }), left).unref?.();
         return;
