@@ -18,6 +18,7 @@
  * FAKE_LOAD_MS=n (eine Datei braucht n ms bis file-loaded, Standard 250; wie mpv lehnt der Prozess Spruenge bis dahin ab),
  * FAKE_SEEK_MS=n (nach einem Sprung steht das Bild erst nach n ms, Standard 0; die Stelle nennt mpv sofort),
  * FAKE_LOST_SEEK=1 (beim ersten Sprung in der ersten geladenen Datei ist der Server weg: mpv landet auf dem letzten Bild und meldet das Ende),
+ * FAKE_LAST_PICTURE=s (das letzte Bild kommt bei s Sekunden, der Ton reicht weiter: wer dahinter springt, bekommt nach dem Ende noch dessen Zeit gemeldet),
  * FAKE_SUBS=n (haengt an jede Datei n Untertitel an, fuer lange Listen),
  * FAKE_TRACKS (JSON: Kennung der Fassung -> Spuren, wie fileTracks() des Testservers): was in der Datei steckt, die "mediaSourceId=" in der Adresse nennt. Ohne
  * die Angabe, fuer andere Dateien und im Strom des Umwandlers gilt die feste Liste.
@@ -25,6 +26,8 @@
  * im Protokoll und waehlt sie ab; FAKE_DECODER_EARLY=1: die Zeile kommt vor file-loaded.
  * "aid" und "sid" gelten wie in mpv je Datei: als Option von "loadfile" nur fuer sie; gibt es dort die Nummer nicht oder hat eine Datei mit anderen Spuren den
  * Vorrang des Nutzers geerbt (carriedOver), waehlt er selbst, die erste.
+ * Das Ende eines Films mit Ton meldet er wie mpv nur, wenn es im Laufen kommt: wer in der Pause dorthin springt oder dort laedt, erfaehrt es auch nach "Weiter"
+ * nur auf Nachfrage (silentEnd).
  */
 
 const net = require('node:net');
@@ -72,6 +75,11 @@ const broadcast = (obj) => sockets.forEach((s) => send(s, obj));
 function setProp(name, value) {
   props[name] = value;
   if (observers.has(name)) broadcast({ event: 'property-change', id: observers.get(name), name, data: value });
+}
+/** Aendert sich mehreres im selben Augenblick, meldet mpv es in der Reihenfolge, in der die App es beobachtet. */
+function setTogether(values) {
+  const order = [...observers.keys()];
+  for (const name of Object.keys(values).sort((a, b) => order.indexOf(a) - order.indexOf(b))) setProp(name, values[name]);
 }
 
 const FIXED = [
@@ -152,6 +160,7 @@ function finishLoad() {
   const start = props.start === 'none' ? 0 : Number(props.start) || 0;
   loads += 1;
   eofAt = streamEnd(start);
+  jumpedTo = start;
   selectOnLoad();
   props.vid = 1;
   const read = () => {
@@ -175,7 +184,14 @@ function finishLoad() {
   broadcast({ event: 'file-loaded' });
   if (!process.env.FAKE_DECODER_EARLY) read();
   setProp('track-list', tracks()); // mpv nennt die gewaehlten Spuren erst danach
+  if (start > 0) broadcast({ event: 'seek' }); // zur Anfangsstelle springt mpv wie auf Befehl
+  setProp('time-pos', start);
+  silentEnd();
   pictureAfter(60);
+}
+
+function silentEnd() {
+  if (props.pause && props['time-pos'] >= eofAt) props['eof-reached'] = true;
 }
 
 /** Wie mpv: das Bild nach dem Laden oder einem Sprung steht. */
@@ -184,27 +200,28 @@ function pictureAfter(ms) {
   setProp('seeking', true);
   setProp('demuxer-cache-time', null); // bis das erste Stueck Film da ist
   const shown = () => {
+    broadcast({ event: 'playback-restart' });
     setProp('seeking', false);
     setProp('demuxer-cache-time', 0);
-    broadcast({ event: 'playback-restart' });
   };
   if (ms) landing = setTimeout(shown, ms);
   else shown();
 }
 
-/** Wie mpv, wenn am Ziel eines Sprungs nichts kommt, weil der Server weg ist: es springt von sich aus auf das letzte Bild. */
+/** Wie mpv bei einem Film mit Ton, wenn am Ziel eines Sprungs nichts kommt, weil der Server weg ist: es springt von sich aus auf das letzte Bild. */
 function lastPicture() {
-  setProp('seeking', true);
-  for (const event of ['playback-restart', 'seek', 'playback-restart']) broadcast({ event });
-  setProp('time-pos', DURATION);
-  setProp('eof-reached', true);
-  setProp('seeking', false);
+  pictureAfter(0);
+  broadcast({ event: 'seek' });
+  setTogether({ 'time-pos': DURATION, 'eof-reached': true });
+  pictureAfter(0);
 }
 
 // Abgerissener Strom (Server liefert nicht weiter): FAKE_EOF_ONCE_AT=s beendet die erste geladene Datei bei s Sekunden (danach laufen alle normal),
 // FAKE_EOF_EVERY=s beendet jede Datei s Sekunden nach ihrem Start. mpv meldet dann eof-reached wie am echten Ende.
 let loads = 0;
 let eofAt = DURATION;
+const LAST_PICTURE = Number(process.env.FAKE_LAST_PICTURE ?? DURATION);
+let jumpedTo = 0; // Ziel des letzten Sprungs
 function streamEnd(start) {
   if (process.env.FAKE_EOF_EVERY) return Math.min(DURATION, start + Number(process.env.FAKE_EOF_EVERY));
   if (process.env.FAKE_EOF_ONCE_AT && loads === 1) return Math.min(DURATION, Number(process.env.FAKE_EOF_ONCE_AT));
@@ -218,6 +235,7 @@ setInterval(() => {
   if (process.env.FAKE_STALL_AT && loads === 1 && next >= Number(process.env.FAKE_STALL_AT)) setProp('paused-for-cache', true);
   if (next < eofAt) return;
   setProp('eof-reached', true);
+  if (jumpedTo > LAST_PICTURE) setProp('time-pos', LAST_PICTURE);
   if (!argv.includes('--keep-open-pause=no')) setProp('pause', true); // wie mpv: haelt am Ende an, und die naechste Datei beginnt angehalten
 }, 250);
 
@@ -328,12 +346,14 @@ function handle(sock, msg) {
       return endEntry('stop');
     case 'seek': {
       if (!loaded) return send(sock, { error: 'error running command', data: null, request_id: msg.request_id });
-      broadcast({ event: 'seek' }); // wie mpv: erst das Ereignis, dann die neue Stelle
-      setProp('time-pos', Math.min(DURATION, Math.max(0, a[0])));
-      setProp('eof-reached', false);
+      ok(); // wie mpv: erst die Antwort, dann das Ereignis, dann die neue Stelle
+      broadcast({ event: 'seek' });
+      jumpedTo = Math.min(DURATION, Math.max(0, a[0]));
+      setTogether({ 'time-pos': jumpedTo, 'eof-reached': false });
+      silentEnd();
       if (process.env.FAKE_LOST_SEEK === '1' && loads === 1) lastPicture();
       else pictureAfter(Number(process.env.FAKE_SEEK_MS ?? 0));
-      return ok();
+      return;
     }
     case 'sub-add':
       return addSub(sock, msg, a);

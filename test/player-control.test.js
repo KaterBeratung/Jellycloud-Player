@@ -7,12 +7,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const rig = require('./player-rig');
 
-const { create, signIn, debug, until, sleep, stops, state, items } = rig;
+const { create, signIn, debug, until, sleep, stops, pick, loaded, state, items } = rig;
 const at = (sec) => sec * 1e7;
-const all = (type) => [...items.values()].filter((i) => i.Type === type);
-const show = all('Series').find((s) => s.Name === 'Harbor Lights');
-const eps = all('Episode').filter((e) => e.SeriesId === show.Id).sort((a, b) => a.ParentIndexNumber - b.ParentIndexNumber || a.IndexNumber - b.IndexNumber);
-const film = all('Movie').find((m) => m.Name === 'Iron Meridian'); // zwei Tonspuren (Index 1 und 2), mit /__debug/variants zwei Fassungen
+const eps = rig.episodes('Harbor Lights');
+const film = [...items.values()].find((i) => i.Type === 'Movie' && i.Name === 'Iron Meridian'); // zwei Tonspuren (Index 1 und 2), mit /__debug/variants zwei Fassungen
 
 test.before(rig.listen);
 test.after(() => {
@@ -27,8 +25,6 @@ test.beforeEach(async () => {
   state.progress.clear();
 });
 
-/** Der Befehl des Overlays; wahr, wenn die Wahl gilt (dann bestaetigt es sie). */
-const pick = (p, cmd) => p._onCommand(cmd) !== false;
 const playing = async (t, o, item = film, sec = 600) => {
   const p = await create(t, o);
   await p.play({ itemId: item.Id, startTicks: at(sec) });
@@ -41,7 +37,6 @@ const inEpisode = async (t, o) => {
   return p;
 };
 const onNext = (p) => until(() => p.cur?.item.Id === eps[1].Id && p.cur.started && !p.busy, 'Folge 2 laeuft');
-const loaded = (p, n) => until(() => p.loads.length >= n && p.cur?.started && !p.busy && p.state.phase === 'playing', `${n} Mal geladen`);
 
 test('Steuerkanal: Pause gilt auch, waehrend die naechste Folge geplant wird und laedt', async (t) => {
   for (const when of ['geplant', 'geladen']) {
@@ -296,7 +291,7 @@ test('Eine Serie, die gleich nach der Anmeldung startet, kennt die aufgehobene S
   await until(() => !p.hasPendingReports(), 'der Versuch ist vorbei');
   p.client = null;
   await back(p);
-  const { episode } = await p.seriesTarget(show.Id);
+  const { episode } = await p.seriesTarget(eps[0].SeriesId);
   assert.equal(episode.Id, eps[0].Id);
   await p.play({ itemId: episode.Id });
   assert.ok(heldAt(eps[0]) >= 895);

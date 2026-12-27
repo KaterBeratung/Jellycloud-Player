@@ -70,7 +70,7 @@ import org.json.JSONObject;
  *
  * Plan P22 (Entscheidung E10 "Wie Apple, ueberall"; Regeln wie unter Windows, src/shared/player-rules.js, hier SkipRules):
  *  - ueber dem Bild nur "Intro ueberspringen" (bei "Automatisch" fuellt sich der Knopf), Rueckblick und Vorschau automatisch mit kurzer Meldung;
- *  - Abspann bis ans Ende: Bildschirm "Naechste Folge" mit Countdown, das Bild laeuft links klein weiter; sonst am Ende der Folge;
+ *  - Abspann bis ans Ende: Bildschirm "Naechste Folge" mit Countdown, das Bild laeuft links klein weiter; sonst am Ende der Folge ("Pause" haelt ihn auf);
  *  - Bildformat (Automatisch, Einpassen, Fuellen, Dehnen), Untertitelstil aus den Einstellungen.
  * Naechste Folge, andere Spur bei HLS und der Rueckfall auf Transcode laufen ueber die Huelle, der Player bleibt dabei offen: er bittet sie um einen neuen
  * Plan (PlayerHost.request) und bekommt ihn mit load(). So blitzt die Oberflaeche nicht auf und das Bild dreht sich nicht zurueck. Ebenso ein anderer Teil
@@ -97,6 +97,8 @@ public class PlayerActivity extends AppCompatActivity {
     private static final long RETRY_FOR_MS = 60_000L;
     /** Folgt ein Sprung um 10 s so bald auf den vorigen, sammeln sie sich zu einem (seekBy). */
     private static final long JUMP_MS = 300L;
+    /** Erst ein Sprung weiter als so vor das Ende der Folge nimmt es zurueck (wie LAST_SEC unter Windows): was danach kommt, waere gleich wieder zu Ende. */
+    private static final long LAST_MS = 1_000L;
     /** Angehalten bleibt der Bildschirm noch so lange an, danach gilt die Bildschirmsperre des Geraets. */
     private static final long AWAKE_MS = 5 * 60_000L;
 
@@ -221,7 +223,9 @@ public class PlayerActivity extends AppCompatActivity {
     private long jumpTo = -1L;
     private long jumpedAt = -JUMP_MS;
     private final Runnable jumpNow = () -> {
-        if (jumpTo >= 0 && player != null && !finishing && !loading) jump(jumpTo);
+        if (jumpTo < 0 || player == null || finishing || loading) return;
+        if (staysAtEnd(jumpTo)) dropJump(); // die Folge war vorher zu Ende
+        else jump(jumpTo);
     };
 
     private final Runnable letSleep = () -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -230,8 +234,8 @@ public class PlayerActivity extends AppCompatActivity {
     private double skipTimerStart = Double.NaN;
     private boolean countdownOn;
     private boolean countdownInCredits;
-    /** Im Hintergrund angehalten (am Ende der Folge): zaehlt nach der Rueckkehr von vorn. */
-    private boolean countdownHeld;
+    /** Niemand hat den Countdown angehalten, er wartet nur (App verlassen, Anruf): danach zaehlt er von vorn. */
+    private boolean recountLater;
     private int countdownTotal;
     private long countdownStartedAt;
     private final Runnable countdownEnd = this::onCountdownEnd;
@@ -541,25 +545,31 @@ public class PlayerActivity extends AppCompatActivity {
                 handler.postDelayed(progressTick, PROGRESS_MS);
             }
             if (ended && state != Player.STATE_ENDED) {
-                // nach dem Ende zurueckgesprungen: der Countdown am Ende gilt nicht mehr
+                // vom Ende zurueckgesprungen: der Countdown gilt nicht mehr, ob er lief oder stand
                 ended = false;
-                if (countdownOn && !countdownInCredits) {
-                    skip.dropCountdown();
-                    hideCountdown();
-                }
+                skip.dropCountdown();
+                hideCountdown();
             }
-            if (state == Player.STATE_ENDED && !ended) onEnded();
+            checkEnd();
         }
 
         @Override
         public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
             keepAwake(playWhenReady);
-            if (!playWhenReady) stopCreditsCountdown();
+            if (playWhenReady) checkEnd();
+            else pauseCountdown();
         }
 
         @Override
         public void onPlaybackSuppressionReasonChanged(int reason) {
-            if (reason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) stopCreditsCountdown();
+            if (reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                recount();
+                checkEnd();
+            } else if (!skip.countdownHeld()) {
+                // Ein Anruf (der Assistent, eine Sprachnachricht) hat den Ton: der Countdown wartet, sonst begaenne daneben die naechste Folge
+                pauseCountdown();
+                recountLater = skip.countdownHeld();
+            }
         }
 
         @Override
@@ -634,11 +644,6 @@ public class PlayerActivity extends AppCompatActivity {
         if (!playing) handler.postDelayed(letSleep, AWAKE_MS);
     }
 
-    /** Wer im Abspann anhaelt, will nicht gleich in der naechsten Folge landen (auch bei einem Anruf): der Countdown verschwindet und kommt erst am Ende wieder. */
-    private void stopCreditsCountdown() {
-        if (!ended && !loading && skip.paused()) hideCountdown();
-    }
-
     // ---------- Regeln: Ueberspringen und Countdown ----------
 
     private double durationSec() {
@@ -658,7 +663,7 @@ public class PlayerActivity extends AppCompatActivity {
         if ("start".equals(r.countdown)) showCountdown(r.countdownSeconds, true);
         else if ("hide".equals(r.countdown)) hideCountdown();
         paintSkip(r);
-        if (countdownOn) {
+        if (countdownOn && !skip.countdownHeld()) {
             long left = countdownTotal * 1000L - (SystemClock.uptimeMillis() - countdownStartedAt);
             upnext.setWhen(texts.upnextIn((int) Math.max(1, Math.ceil(left / 1000.0))));
         }
@@ -780,6 +785,14 @@ public class PlayerActivity extends AppCompatActivity {
         notice.setVisibility(View.GONE);
     }
 
+    /**
+     * Zu Ende ist die Folge erst, wenn sie auch laufen soll: meldet Media3 das Ende erst nach der Pause, im Anruf oder wenn die App schon im Hintergrund ist,
+     * beginnt nichts. Der Film steht dann an seinem Ende, und sobald er weiterlaufen soll, geht es wie sonst.
+     */
+    private void checkEnd() {
+        if (!ended && !loading && !finishing && !PlayerControls.paused(player) && player.getPlaybackState() == Player.STATE_ENDED) onEnded();
+    }
+
     private void onEnded() {
         ended = true;
         snapshot();
@@ -799,21 +812,44 @@ public class PlayerActivity extends AppCompatActivity {
         if (next == null) return;
         countdownOn = true;
         countdownInCredits = inCredits;
-        countdownTotal = seconds;
-        countdownStartedAt = SystemClock.uptimeMillis();
-        countdownHeld = false;
-        handler.removeCallbacks(countdownEnd);
-        handler.postDelayed(countdownEnd, seconds * 1000L);
         dismissDialog();
         hideSkip();
         controls.setActive(false);
         upnext.fill(next, accent, texts, inCredits, auth);
-        upnext.play.setProgress(() -> (SystemClock.uptimeMillis() - countdownStartedAt) / (countdownTotal * 1000f));
-        upnext.setWhen(texts.upnextIn(seconds));
+        count(seconds);
         upnext.show();
         // Fernbedienung: der Fokus auf "Abspielen" (OK startet die naechste Folge), im Touch-Modus ohne Wirkung
         upnext.play.requestFocus();
         layoutPicture();
+    }
+
+    /** Ab jetzt zaehlt der Countdown, nach der Uhr: "Abspielen" fuellt sich, darunter steht die Frist. */
+    private void count(int seconds) {
+        countdownTotal = seconds;
+        countdownStartedAt = SystemClock.uptimeMillis();
+        handler.removeCallbacks(countdownEnd);
+        handler.postDelayed(countdownEnd, seconds * 1000L);
+        upnext.play.setProgress(() -> (SystemClock.uptimeMillis() - countdownStartedAt) / (countdownTotal * 1000f));
+        upnext.setWhen(texts.upnextIn(seconds));
+    }
+
+    /** Angehalten, von wem auch immer (Knopf, Taste, Kopfhoerer abgezogen, eine andere App mit Ton): im Abspann geht der Countdown, am Ende der Folge steht er. */
+    private void pauseCountdown() {
+        recountLater = false;
+        String c = skip.paused();
+        if ("hide".equals(c)) hideCountdown();
+        else if ("hold".equals(c)) {
+            handler.removeCallbacks(countdownEnd);
+            upnext.play.setProgress(null);
+            upnext.setWhen(null);
+        }
+    }
+
+    /** Ein Countdown, der nur gewartet hat, zaehlt von vorn, sobald der Player wieder spielen darf. */
+    private void recount() {
+        if (!recountLater || PlayerControls.paused(player)) return;
+        recountLater = false;
+        if (skip.recount()) count(prefs.countdown);
     }
 
     /** Der Countdown lief schon im Abspann, jetzt ist die Folge zu Ende: er zaehlt weiter, statt des kleinen Bildes steht das der naechsten Folge. */
@@ -827,7 +863,7 @@ public class PlayerActivity extends AppCompatActivity {
     /** Nur die Anzeige; den Stand der Regeln setzt, wer das veranlasst. */
     private void hideCountdown() {
         handler.removeCallbacks(countdownEnd);
-        countdownHeld = false;
+        recountLater = false;
         if (!countdownOn) return;
         countdownOn = false;
         upnext.dismiss();
@@ -899,9 +935,7 @@ public class PlayerActivity extends AppCompatActivity {
         player.stop();
         if (!sameItem) {
             player.clearMediaItems();
-            // Schon jetzt, nicht erst mit dem Plan: eine Pause, die beim Laden kommt, gilt dem neuen Titel. Im Hintergrund (das Ende kam erst nach onStop)
-            // bleibt er angehalten
-            if (leftAt < 0) player.play();
+            player.play(); // schon jetzt, nicht erst mit dem Plan: eine Pause, die beim Laden kommt, gilt dem neuen Titel
         }
         spinner.setVisibility(View.VISIBLE);
         return true;
@@ -1390,7 +1424,13 @@ public class PlayerActivity extends AppCompatActivity {
     /** Springen auf der Zeitleiste des Systems: innerhalb der Laenge, nicht beim Laden. */
     private void seekTo(long positionMs) {
         if (player == null || loading || finishing) return;
-        jump(within(positionMs));
+        long to = within(positionMs);
+        if (!staysAtEnd(to)) jump(to);
+    }
+
+    /** Die Folge ist zu Ende, und diese Stelle liegt noch dort: Springen naehme nur den Countdown weg. */
+    private boolean staysAtEnd(long positionMs) {
+        return ended && positionMs >= player.getCurrentPosition() - LAST_MS;
     }
 
     /** Jeder Sprung des Players geht hier durch: die Quelle muss die Stelle kennen, bevor sie ihr Stueck laedt. */
@@ -1408,6 +1448,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void seekBy(long deltaMs, boolean held) {
         if (player == null || loading || finishing) return;
         long to = within((jumpTo >= 0 ? jumpTo : player.getCurrentPosition()) + deltaMs);
+        if (staysAtEnd(to)) return;
         long now = SystemClock.uptimeMillis();
         boolean alone = !held && jumpTo < 0 && now - jumpedAt >= JUMP_MS;
         jumpedAt = now;
@@ -1428,11 +1469,17 @@ public class PlayerActivity extends AppCompatActivity {
         controls.setTarget(-1L);
     }
 
-    /** Abspielen/Pause, auch solange ein Titel geplant wird oder laedt. Am Ende der Folge zaehlt der Countdown dabei weiter. */
+    /** Abspielen/Pause, auch solange ein Titel geplant wird oder laedt. */
     private void togglePlay() {
         if (player == null || finishing) return;
-        if (PlayerControls.paused(player)) player.play();
+        if (PlayerControls.paused(player)) resume();
         else player.pause();
+    }
+
+    /** "Weiter": der Film, oder, wenn die Pause den Countdown aufgehalten hat, sofort die naechste Folge. */
+    private void resume() {
+        if (skip.resumed()) playNext();
+        else player.play();
     }
 
     /** Befehle aus „Laeuft gerade“ des Systems (Schnelleinstellungen, Sperrbildschirm, Kopfhoerer) wie die eigenen Knoepfe. */
@@ -1444,7 +1491,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         @Override
         public void pause() {
-            if (player != null && !PlayerControls.paused(player)) player.pause();
+            if (player != null) pauseFromAfar();
         }
 
         @Override
@@ -1458,12 +1505,17 @@ public class PlayerActivity extends AppCompatActivity {
         }
     };
 
-    /** Stand der Wiedergabe an „Laeuft gerade“ (bei jeder Aenderung; die Stelle rechnet das System selbst weiter). */
+    /**
+     * Stand der Wiedergabe an „Laeuft gerade“ (bei jeder Aenderung; die Stelle rechnet das System selbst weiter). Zaehlt am Ende der Folge der Countdown, gilt
+     * sie mit Tempo 0 als laufend: "laedt" zeigte ab Android 13 statt der Pause nur einen Kreisel.
+     */
     private void updateNowPlaying() {
         if (nowPlaying == null || player == null || finishing) return;
+        boolean wantsPlay = !PlayerControls.paused(player);
+        boolean moves = player.isPlaying();
         long d = player.getDuration();
-        nowPlaying.setPlayback(!PlayerControls.paused(player), player.isPlaying(), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
-            player.getPlaybackParameters().speed);
+        nowPlaying.setPlayback(wantsPlay, moves || (wantsPlay && countdownOn), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
+            moves ? player.getPlaybackParameters().speed : 0f);
     }
 
     /** Bild fuer „Laeuft gerade“ bei der Huelle erbitten; es gilt nur, wenn dann noch derselbe Eintrag spielt. */
@@ -1482,7 +1534,7 @@ public class PlayerActivity extends AppCompatActivity {
                 close();
                 break;
             case "Pause":
-                if (!PlayerControls.paused(player)) player.pause();
+                pauseFromAfar();
                 break;
             case "Unpause":
                 playFromAfar();
@@ -1496,9 +1548,18 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * "Pause" aus „Laeuft gerade“ oder von einem anderen Geraet, auch im Anruf und im Hintergrund: danach geht es nicht von selbst weiter. Steht der Player
+     * schon, weil die App verlassen ist, meldet Media3 sie nicht mehr.
+     */
+    private void pauseFromAfar() {
+        recountLater = false;
+        player.pause();
+    }
+
     /** "Fortsetzen" von einem anderen Geraet: nur, solange der Player zu sehen ist (im Hintergrund wartet er angehalten auf sein Ende, wie bei „Laeuft gerade“). */
     private void playFromAfar() {
-        if (leftAt < 0 && PlayerControls.paused(player)) player.play();
+        if (leftAt < 0 && PlayerControls.paused(player)) resume();
     }
 
     // ---------- Ansicht ----------
@@ -1739,11 +1800,21 @@ public class PlayerActivity extends AppCompatActivity {
         close();
     }
 
-    /** Tasten: Zurueck schliesst zuerst ein offenes Menue (onBack), Medientasten und Pfeile gehen an die Steuerung. */
+    /** Tasten: Zurueck schliesst zuerst ein offenes Menue (onBack), Medientasten und Pfeile gehen an die Steuerung, auf "Naechste Folge" nur die Leertaste. */
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (controls != null && !finishing && !loading && !countdownOn && !menu.isOpen() && controls.handleKey(e)) return true;
+        if (controls != null && !finishing && !loading && !menu.isOpen() && (countdownOn ? spaceOnUpnext(e) : controls.handleKey(e))) return true;
         return super.dispatchKeyEvent(e);
+    }
+
+    /** Leertaste auf "Naechste Folge": Pause und "Weiter" wie im Film, obwohl "Abspielen" den Fokus von selbst hat. Nur "Schliessen" drueckt sie. */
+    private boolean spaceOnUpnext(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_SPACE || upnext.hide.isFocused()) return false;
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            togglePlay();
+            controls.show(); // im Abspann ist die Seite jetzt weg, und der Film steht
+        }
+        return true;
     }
 
     private void hideSystemBars() {
@@ -1914,21 +1985,19 @@ public class PlayerActivity extends AppCompatActivity {
         if (player == null || finishing) return;
         // „Laeuft gerade“ bietet ab jetzt kein Abspielen an (ein Tippen darauf holt die App zurueck)
         if (nowPlaying != null) nowPlaying.setVisible(false);
+        boolean waits = recountLater || !skip.countdownHeld(); // wer ihn selbst angehalten hat, findet ihn so wieder
         player.pause();
+        recountLater = waits && skip.countdownHeld();
         snapshot();
         if (reportedStart && !loading) reporter.progress(lastPos, true);
-        if (countdownOn) {
-            handler.removeCallbacks(countdownEnd);
-            countdownHeld = true;
-        }
         leftAt = SystemClock.elapsedRealtime();
         handler.removeCallbacks(graceEnd);
         handler.postDelayed(graceEnd, BACKGROUND_GRACE_MS);
     }
 
     /**
-     * Zurueck in der Frist: sie verfaellt, der Player steht angehalten (ein Countdown zaehlt von vorn). War die App laenger als 30 s weg, ohne dass die
-     * Frist ablaufen konnte (Tiefschlaf, das System hatte sie angehalten), endet die Sitzung jetzt.
+     * Zurueck in der Frist: sie verfaellt, der Player steht angehalten (ein Countdown, den niemand aufgehalten hat, zaehlt von vorn). War die App laenger als
+     * 30 s weg, ohne dass die Frist ablaufen konnte (Tiefschlaf, das System hatte sie angehalten), endet die Sitzung jetzt.
      */
     @Override
     protected void onStart() {
@@ -1943,10 +2012,9 @@ public class PlayerActivity extends AppCompatActivity {
             close();
             return;
         }
-        if (countdownHeld && countdownOn && !finishing) {
-            countdownHeld = false;
-            countdownStartedAt = SystemClock.uptimeMillis();
-            handler.postDelayed(countdownEnd, countdownTotal * 1000L);
+        if (!finishing && recountLater) {
+            player.play();
+            recount();
         }
     }
 

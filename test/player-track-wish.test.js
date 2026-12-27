@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const rig = require('./player-rig');
 const { fileTracks, secondVersionId } = require('../tools/mock-server');
 
-const { create, debug, until, sleep, state, items } = rig;
+const { create, debug, until, sleep, pick, loaded, state, items } = rig;
 const all = (type) => [...items.values()].filter((i) => i.Type === type);
 const show = all('Series').find((s) => s.Name === 'Harbor Lights');
 // Folge 1 (4K: Deutsch 1, Englisch 2, Untertitel de erzwungen 3, en 4, de 5; 1080p: Englisch 1, Deutsch 2, Untertitel en 3, de 4, de erzwungen 5),
@@ -34,7 +34,6 @@ const reset = async (jellyfin = 10) => {
 };
 test.beforeEach(() => reset());
 
-const pick = (p, cmd) => p._onCommand(cmd) !== false;
 const audio = (p, id) => assert.ok(pick(p, { type: 'audio', id }), `Ton ${id} gilt`);
 const sub = (p, id) => assert.ok(pick(p, { type: 'sub', id }), `Untertitel ${id} gilt`);
 const watch = async (t, req, o = {}) => {
@@ -44,7 +43,6 @@ const watch = async (t, req, o = {}) => {
   return p;
 };
 const runs = (p, id) => until(() => p.cur?.item.Id === id && p.cur.started && !p.busy && p.state.phase === 'playing' && !p.state.buffering, 'der Titel laeuft');
-const loaded = (p, n) => until(() => p.loads.length >= n && p.cur?.started && !p.busy && p.state.phase === 'playing', `${n} Mal geladen`);
 const listed = (p) => until(() => p.cur.next, 'die Folgen sind bekannt');
 const next = async (p, id) => {
   await listed(p);

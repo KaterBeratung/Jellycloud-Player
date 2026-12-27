@@ -36,13 +36,16 @@ import java.util.function.Consumer
 
 /**
  * Eine Taste an die Mediensitzung, wie das System sie bringt (Kopfhoerer; die Fernbedienung, solange die Steuerung des Players aus ist): gedrueckt, auf
- * Wunsch gehalten, losgelassen. Danach vergeht eine Sekunde, denn Android wartet bei "Play/Pause" selbst einen Doppeltipp ab.
+ * Wunsch gehalten, losgelassen.
  */
-internal fun pressMediaKey(np: NowPlaying, code: Int, repeats: Int = 0) {
+internal fun pressMediaKey(np: NowPlaying, code: Int, repeats: Int = 0) =
+    sendMediaKeys(np, (0..repeats).map { KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, it) } + KeyEvent(KeyEvent.ACTION_UP, code))
+
+/** Danach vergeht eine Sekunde, denn Android wartet bei "Play/Pause" selbst einen Doppeltipp ab. */
+internal fun sendMediaKeys(np: NowPlaying, events: List<KeyEvent>) {
     val session = NowPlaying::class.java.getDeclaredField("session").apply { isAccessible = true }.get(np) as MediaSession
     val send = MediaSession::class.java.getDeclaredMethod("dispatchMediaButton", MediaSessionManager.RemoteUserInfo::class.java, Intent::class.java).apply { isAccessible = true }
-    val downs = (0..repeats).map { KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, code, it) }
-    for (e in downs + KeyEvent(KeyEvent.ACTION_UP, code))
+    for (e in events)
         send.invoke(session, MediaSessionManager.RemoteUserInfo("android", 1, 1000), Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, e))
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
 }

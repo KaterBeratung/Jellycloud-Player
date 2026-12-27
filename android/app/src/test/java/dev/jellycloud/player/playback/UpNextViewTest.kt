@@ -22,7 +22,7 @@ import java.io.File
 /**
  * Bildschirm "Naechste Folge" bei groesster Schrift auf niedrigen Handys: Ueberschrift, Titel, beide Knoepfe und die Frist stehen ganz im Bild. Dafuer geht
  * zuerst die Beschreibung, dann die zweite Zeile des Titels, zuletzt die Nummer der Folge. Bis Android 13 waechst jede Schrift auf das Doppelte, ab
- * Android 14 grosse weniger. Bilder naechste-folge-*.png.
+ * Android 14 grosse weniger. Und mit "Pause" aufgehalten verschiebt sich nichts. Bilder naechste-folge-*.png.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -45,22 +45,47 @@ class UpNextViewTest {
     @Test @Config(sdk = [31], qualifiers = "de-rDE-w711dp-h320dp-land-xhdpi")
     fun doppelteSchriftUndGrosseAnzeigeBisAndroid13() = shows("200-320-alt", 2f, "NÄCHSTE FOLGE", title, "Abspielen", "Ausblenden", "Startet in 10 s", titleLines = 1)
 
-    /** Genau diese Texte stehen da, jeder ganz im Bild und in voller Hoehe. */
-    private fun shows(image: String, fontScale: Float, vararg expected: String, titleLines: Int? = null) {
+    /** Mit "Pause" am Ende der Folge aufgehalten (PlayerActivity.pauseCountdown): Frist und Fuellung verschwinden, alles andere bleibt an seinem Platz. */
+    @Test @Config(sdk = [34], qualifiers = "de-rDE-w800dp-h360dp-land-xhdpi")
+    fun aufgehaltenBleibtAllesAnSeinemPlatz() {
+        val view = page(1f, inCredits = false)
+        fun places() = visibleTexts(view).associate { it.text.toString() to Rect(0, 0, it.width, it.height).also { box -> view.offsetDescendantRectToMyCoords(it, box) } }
+        view.play.setProgress { 0.4f }
+        save(view, "countdown")
+        val before = places()
+        view.play.setProgress(null)
+        view.setWhen(null)
+        arrange(view)
+        save(view, "aufgehalten")
+        assertEquals(before - "Startet in 10 s", places())
+    }
+
+    private fun page(fontScale: Float, inCredits: Boolean): UpNextView {
         RuntimeEnvironment.setFontScale(fontScale)
-        val context = RuntimeEnvironment.getApplication()
-        val w = context.resources.displayMetrics.widthPixels
-        val h = context.resources.displayMetrics.heightPixels
-        val view = UpNextView(context)
+        val view = UpNextView(RuntimeEnvironment.getApplication())
         val texts = PlayerTexts.of("de")
-        view.fill(JSONObject().put("label", "S2 · E5").put("title", title).put("overview", overview), Color.WHITE, texts, true, "")
+        view.fill(JSONObject().put("label", "S2 · E5").put("title", title).put("overview", overview), Color.WHITE, texts, inCredits, "")
         view.setWhen(texts.upnextIn(10))
         view.visibility = View.VISIBLE
+        arrange(view)
+        return view
+    }
+
+    private fun arrange(view: UpNextView) {
+        val w = view.resources.displayMetrics.widthPixels
+        val h = view.resources.displayMetrics.heightPixels
         val picture = UpNextView.miniPicture(w, h, 16f / 9f)
         view.place(picture, picture, w, h)
         view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
         view.layout(0, 0, w, h)
-        save(view, w, h, image)
+    }
+
+    /** Genau diese Texte stehen da, jeder ganz im Bild und in voller Hoehe. */
+    private fun shows(image: String, fontScale: Float, vararg expected: String, titleLines: Int? = null) {
+        val view = page(fontScale, inCredits = true)
+        val texts = PlayerTexts.of("de")
+        val h = view.height
+        save(view, image)
 
         val shown = visibleTexts(view)
         assertEquals(expected.toList(), shown.map { if (it.text == texts.next) it.text.toString().uppercase() else it.text.toString() })
@@ -75,9 +100,9 @@ class UpNextViewTest {
     private fun visibleTexts(group: ViewGroup): List<TextView> = (0 until group.childCount).map(group::getChildAt).filter { it.visibility == View.VISIBLE }
         .flatMap { if (it is ViewGroup) visibleTexts(it) else listOfNotNull(it as? TextView) }
 
-    private fun save(view: ViewGroup, w: Int, h: Int, image: String) {
+    private fun save(view: ViewGroup, image: String) {
         visibleTexts(view).forEach(TextView::onPreDraw) // rueckt eine einzeilige Beschriftung in die Mitte ihres Knopfs, im Fenster vor jedem Bild
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
         val file = File("build/outputs/roborazzi/naechste-folge-$image.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

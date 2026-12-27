@@ -369,7 +369,8 @@ Direct Play bleibt der Normalfall. Läuft über den Server ein HLS-Transcode (Bi
 - **Genaue Sprünge** (unter Windows seit 1.2.128): Vor und zurück geht es genau so weit wie eingestellt, wie auf der Zeitleiste, unter Android und in der Apple-App; mehrere schnelle
   Drucke zählen vom Ziel des vorigen (`seekBy` in `src/main/mpv.js`). Vorher endete ein Sprung beim direkten Abspielen am nächsten Schlüsselbild. x264 und x265 setzen oft
   nur alle zehn Sekunden eins, aus 10 s wurden so bis zu 20. Der Preis, gemessen mit dem mitgelieferten mpv ohne Grafikkarte: 0,27 statt 0,08 s bis zum Bild bei 1080p,
-  0,37 statt 0,10 s bei 4K. In der Pause bleibt nach einem Sprung hinter den Schluss das letzte Bild stehen, bis der Film weiterlaufen soll. Test mit dem echten mpv in
+  0,37 statt 0,10 s bei 4K. In der Pause bleibt nach einem Sprung hinter den Schluss das letzte Bild stehen, bis der Film weiterlaufen soll; dann ist er zu Ende. Hat die
+  Datei Ton, meldet mpv dieses Ende nicht, bis 1.2.129 blieb das Bild deshalb auch nach *Weiter* stehen; seitdem fragt die App danach. Tests mit dem echten mpv in
   `test/mpv-real.test.js`.
 - **Warten auf das Bild** (seit 1.2.128): Auch nach einem Sprung erscheint der Kreisel, sobald das neue Bild länger als einen Augenblick braucht (`seeking` von mpv), und
   die Zeitleiste steht solange. Vorher stand nur das alte Bild da, und die Zeit lief schon weiter. Wie bei Apple und Android ohne Text.
@@ -428,7 +429,8 @@ den Server, dann das Ende der eigenen Umsetzung), genau einmal; Anhalten, Spring
   „am Ende beendet“ (sonst gälte der Film als gesehen). Bei Direct Play zählt das Ende der Datei, wie mpv sie kennt, auch wenn die Laufzeit bei
   Jellyfin abweicht. Nachgestellt mit dem eingebauten mpv: ein hängendes Segment lässt das Bild einfrieren, ein fehlendes überspringt mpv; warum der
   Strom beim Nutzer endete, zeigt erst das Wiedergabe-Protokoll. Seit 1.2.128 gilt dasselbe für einen Sprung, während der Server weg ist: mpv springt dann
-  von sich aus auf das letzte Bild und meldet das Ende, und die Folge galt als gesehen. Jetzt lädt der Player am Ziel des Sprungs neu (`aim` in `mpv.js`).
+  von sich aus auf das letzte Bild und meldet das Ende, und die Folge galt als gesehen. Jetzt lädt der Player am Ziel des Sprungs neu (`aim` in `mpv.js`), seit 1.2.130
+  auch nach einem Sprung im Medienfenster von Windows.
 - **Wiedergabe-Protokoll (seit 1.2.34, `src/main/playback-log.js`):** je Wiedergabe `logs\wiedergabe.log` im Datenordner (die vorige als
   `wiedergabe-vorher.log`), zu öffnen unter *Einstellungen › Info › Protokolle zeigen*: Titelart und Laufzeit, Methode (Direct Play, Transcode, HLS),
   Grenzen, Puffer, Dateiende, Neuladen, Befehle des Steuerkanals, **Grund des Endes** (Ende des Titels, Schließen, Fenster, Steuerkanal, mpv beendet) und
@@ -1225,6 +1227,12 @@ Einstellungen *Überspringen* und *Standardbild* der Apple-App), unter Windows u
   rechts Folge, Titel, Beschreibung, *Abspielen* (füllt sich) und *Ausblenden*. Wer anhält oder ausblendet, sieht ihn erst am Ende wieder; zurückspulen
   nimmt ihn zurück. Sonst am Ende der Folge 5 s mit dem Bild der nächsten Folge und *Schließen*. Spoilerschutz: ohne Bild und Beschreibung. Ohne nächste
   Folge oder ohne *Nächste Folge automatisch* schließt der Player am Ende. Die Karte *Als Nächstes* und die anderen Überspringen-Knöpfe gibt es nicht mehr.
+- **Pause hält die nächste Folge auf** (seit 1.2.130, Apple 150.27): wer am Ende im Countdown anhält (Leertaste, Medientaste, Fernbedienung, Kopfhörer,
+  Mediensteuerung des Systems, ein anderes Gerät), dem bleibt der Bildschirm stehen, nur Frist und Füllung verschwinden. *Weiter* beginnt die nächste Folge
+  dann sofort; *Abspielen* und *Schließen* wirken wie sonst. Ein Sprung mehr als 1 s vor das Ende nimmt Countdown und Halt zurück, ebenso ein anderer Titel
+  oder derselbe neu geladen. Ist der Player weggelegt (Android: App im Hintergrund, Windows: minimiert mit *Beim Minimieren pausieren*) oder hat unter Android ein
+  Anruf den Ton, wartet der Countdown und zählt danach von vorn; wer ihn selbst angehalten hat, findet ihn so wieder. Bis 1.2.129 begann die nächste Folge trotz
+  Pause, unter Android auch mitten im Anruf.
 - **Tags** neben dem Titel in der Reihenfolge der Apple-App (`src/shared/media-tags.js player`): wie der Server liefert, die Auflösung, die wirklich ankommt,
   HDR nur bei HDR-Ausgabe, das Tonformat mit den Kanälen nach dem Umwandeln, der Bildcodec; was nicht passt, fällt hinten weg.
 - **Bildformat** (*Qualität & Bildformat* im Player, *Standardbild* in den Einstellungen): Automatisch, Einpassen, Füllen, Dehnen. *Automatisch* füllt bei
@@ -1232,9 +1240,10 @@ Einstellungen *Überspringen* und *Standardbild* der Apple-App), unter Windows u
 - Technik Windows (`src/main/player.js`): `createSkipEngine` bei jeder Zeitmeldung, das kleine Bild über die Ränder von mpv (`video-margin-ratio-*`,
   `miniPicture`) mit einem Loch im Overlay; Countdown nach der Wanduhr, nie als CSS-Ablauf (zählt auch bei *Bewegung reduzieren*). Android siehe
   `mobile/README.md`.
-- Geprüft: `test/player-rules.test.js`, `test/player-tags.test.js` (Fälle aus `MediaTagTests`), JUnit `SkipRulesTest` (dieselben Fälle für
-  Android), Szenarien `player-countdown.js`, `player.js`, `transcode-audio.js`, `limits.js`, `android-host.js` (Spoilerschutz der nächsten Folge nur
-  dort); 15 + 5 + 9 Gegenproben. Das Zurückspulen aus dem Abspann prüfen nur die Unit-Tests. Nicht auf einem Android-Gerät geprüft.
+- Geprüft: `test/player-rules.test.js`, `test/player-upnext.test.js` (Pause und „Weiter“ am Ende), `test/player-tags.test.js` (Fälle aus `MediaTagTests`),
+  JUnit `SkipRulesTest` (dieselben Fälle für Android) und `FilmTimeHlsTest` (Pause und „Weiter“ am Ende im Player von Android), Szenarien
+  `player-countdown.js`, `player.js`, `transcode-audio.js`, `limits.js`, `android-host.js` (Spoilerschutz der nächsten Folge nur dort); 15 + 5 + 9
+  Gegenproben. Das Zurückspulen aus dem Abspann prüfen nur die Unit-Tests. Nicht auf einem Android-Gerät geprüft.
 
 ## Folgen und Staffeln im Player
 
@@ -1372,7 +1381,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | Szenario | prüft |
 | --- | --- |
 | `player.js` | Oberfläche des Players, Layout ohne Überlappung, Server-Meldungen, Intro überspringen, Abschnitte auf der Zeitleiste, Bildschirm *Nächste Folge* |
-| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren* |
+| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, Pause hält sie auf und *Weiter* beginnt sie, Sprung vor das Ende, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren* |
 | `web-mode.js` | **Oberfläche ohne Electron** (eigenes Fenster ohne Vorlade-Datei, Mock-Server mit CORS): `window.jc` aus `src/web/jc-web.js`, Anmeldung und Fehler (401), Konfiguration in localStorage (Token kodiert), Neustart bleibt angemeldet, Startseite, Film, Serie, Suche, Einstellungen ohne Desktop-Bereiche, Bilder direkt vom Server, Wiedergabe-Haken (`JCHost.play`), Ereignisse der Hülle, gebauter Ordner `www`; **kompakte Ansicht** bei 390 px (Tab-Leiste unten, keine Überlappung, kein Scrollbalken, Poster über dem Titel, drei Spalten, kein seitlicher Überlauf, Anmeldekarte im Bild) und wieder 1280 px (Desktop-Layout wie zuvor), Aufnahmen `W-02` bis `W-08` |
 | `player-fullscreen.js` | **Vollbild im Player** (Simulator, native Messung per GetWindowRect): im Fenster deckt das Overlay genau den Host, im Vollbild den ganzen Bildschirm mit mindestens einem Bildpunkt Reserve ringsum (gegen den Taskleistenstreifen unten), nach erneutem Angleichen unverändert, zurück im Fenster wieder ohne Rand |
 | `player-jump.js` | **Sprungknöpfe drehen** (Simulator, echte Maus im Steuerungs-Fenster): Klick zurück und vor (Sprung, eine Drehung gegen bzw. mit dem Uhrzeigersinn, Zwischenwerte), die Zahl steht still, die Pfeilspitze liegt mittendrin woanders und danach wieder am Platz, zwei schnelle Klicks hängen zwei Drehungen aneinander (der Winkel läuft nie zurück), `J` und `L` drehen mit, Pfeil rechts nicht, *Bewegung reduzieren* (nur Abblenden), Sprungweite 30 s (Zahl, Hinweistext, Sprung), Kreisel und stehende Zeit, solange das Bild der neuen Stelle fehlt |
@@ -1687,15 +1696,18 @@ Nur Android:
 
 ## Bekannte Grenzen
 
-- Getestet mit einem Mock-Server, einem mpv-Simulator und dem echten mpv (Testvideo über den Mock-Server), **nicht** gegen einen echten Jellyfin-Server.
+- Automatisch geprüft wird mit einem Mock-Server, einem mpv-Simulator und dem echten mpv. An einem echten Jellyfin (12.4 und 10.11.11, lokal, eigene Testdateien) ist von
+  Hand nachgesehen: Anmeldung, Startseite, Titelseiten, Kollektionen, Fassungen, Spuren in der nächsten Folge, Fortsetzen und Umwandeln, am 12.4 auch die Pause am Ende einer
+  Folge. **Nicht** geprüft: eine große Mediathek.
 - Mit dem echten mpv geprüft: Start, Direct Play per HTTP mit Token-Header, `gpu-next`, Hardware-Dekodierung `d3d11va`, Bild sichtbar,
   Pause/Seek/Tempo/Lautstärke, Untertitel, Größenänderung, Vollbild. **Nicht** geprüft: echtes HDR/Dolby Vision auf einem HDR-Monitor und Audio-Passthrough
   zu einem Receiver (dafür braucht es passende Hardware und Quelldateien).
 - HDR-Durchreichen hängt von Windows (HDR aktiviert), Monitor und Treiber ab.
 - Die Geräteerkennung für die Kanäle ist gegen den echten Windows-Aufruf geprüft (liefert Gerät, Kanalzahl, Bauart) und die Entscheidungslogik per Test. Mit einem echten
   Receiver, Kopfhörern oder einer Stereo-Anlage wurde sie **nicht** ausprobiert; der Rückfall bei fehlender Tonausgabe ist mit einem echten mpv und einem absichtlich ungültigen Gerät geprüft.
-- Der Transcode-Pfad (Spurwechsel, Rückfall) ist gegen den Mock-Server mit simuliertem mpv geprüft, nicht gegen einen echten Jellyfin-Server mit laufendem HLS-Transcode.
-- Musikbibliotheken, Live-TV und Fernsteuerung durch andere Jellyfin-Clients werden nicht unterstützt.
+- Der Transcode-Pfad ist an einem echten Jellyfin 12.4 ohne Grafikkarte geprüft: Start, Fortsetzen, Sprünge, Bitratenstufen. Spurwechsel und Rückfall dabei nur gegen den
+  Mock-Server mit simuliertem mpv.
+- Musikbibliotheken und Live-TV werden nicht unterstützt. Von einem anderen Jellyfin-Client aus gehen nur Stopp, Pause und Weiter (siehe *Auf diesem Gerät fortsetzen*).
 - Electron meldet beim Start, dass `safeStorage.isEncryptionAvailable` und `encryptString` veraltet sind (Ersatz: `isAsyncEncryptionAvailable`, `encryptStringAsync`). Die App läuft damit mit der gepinnten Electron-Version (45.2.1) einwandfrei;
   bei einem Wechsel auf eine neuere Version müsste `config.js` auf die asynchronen Aufrufe umgestellt werden (alle Aufrufer von `saveServer`/`getServer` werden dann asynchron).
 - Die Verwaltung (Administratoren) ist nur gegen den Mock-Server geprüft, nicht gegen einen echten Jellyfin-Server.

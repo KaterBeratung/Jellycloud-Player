@@ -2,12 +2,16 @@ package dev.jellycloud.player.playback
 
 import android.content.Intent
 import android.media.AudioManager
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.TextView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -25,6 +29,7 @@ import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.source.SubtitleFiles
 import androidx.media3.exoplayer.text.TextRenderer
+import androidx.test.platform.app.InstrumentationRegistry
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -56,7 +61,7 @@ import kotlin.math.abs
  * Mit dem echten Media3-Player gegen einen kleinen Film von 60 s, geschnitten wie von Jellyfin (resources/filmzeit, ffmpeg -c copy -f hls -hls_time 10
  * -max_delay 5000000): Schluesselbilder bei KEYS, die Stuecke beginnen bei 0, 14, 25, 36, 43 und 52 s. Statt der Decoder liest Reader die Proben. Dazu die
  * Untertitel als eigene Dateien (SubtitleFiles), hier und im Player selbst: haengt oder scheitert eine, merkt der Film nichts davon. Und im Player: Pause
- * und "Weiter" gelten auch, solange der naechste Titel geplant wird oder laedt.
+ * und "Weiter" gelten auch, solange der naechste Titel geplant wird oder laedt, und halten im Countdown die naechste Folge auf.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -192,7 +197,7 @@ class FilmTimeHlsTest {
         val readers = arrayOf(video, Reader(C.TRACK_TYPE_AUDIO), text)
         player = ExoPlayer.Builder(RuntimeEnvironment.getApplication(), RenderersFactory { _, _, _, _, _ -> readers })
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 1_000, 500, 500).setPrioritizeTimeOverSizeThresholds(true).build())
-            .setHandleAudioBecomingNoisy(true) // wie im Player
+            .setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true) // wie im Player
             .build()
     }
 
@@ -506,10 +511,22 @@ class FilmTimeHlsTest {
 
     /** Nur die Uhr des Hauptfadens, ohne echte Zeit. */
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    /** Haelt etwas an, das der Player spaeter tun will, bis zum Aufruf. Seine Frist taugt dafuer nicht: eine Animation stellt die Uhr von Robolectric weit vor. */
+    private fun postpone(a: PlayerActivity, name: String): () -> Unit {
+        val handler = field("handler").get(a) as Handler
+        val due = field(name).get(a) as Runnable
+        handler.removeCallbacks(due)
+        return { handler.post(due) }
+    }
     private fun isReady() = player.playbackState == Player.STATE_READY
-    private fun Bundle.withNext(countdown: Int = 5) {
+    /** Bis zum letzten Bild. Das Ende meldet Media3 dann noch nicht, solange es auf eine Untertiteldatei wartet (hold): erst der naechste Takt waehlt sie ab. */
+    private fun playOut() {
+        player.setPlaybackSpeed(8f)
+        until("das letzte Bild") { player.duration > 0 && player.currentPosition > player.duration }
+    }
+    private fun Bundle.withNext() {
         putString("next", """{"label":"S1 · E2","title":"Die Rückkehr"}""")
-        putString("skip", """{"countdown":$countdown}""")
+        putString("skip", """{"countdown":5}""")
     }
 
     private val pauses = mapOf<String, (PlayerActivity) -> Unit>(
@@ -603,7 +620,7 @@ class FilmTimeHlsTest {
 
     /**
      * Wer die App beim Laden verlaesst, findet den Film angehalten vor, auch wenn der Plan erst nach der Rueckkehr kommt. Und meldet Media3 das Ende eines
-     * Teils erst, wenn sie schon im Hintergrund ist, spielt der naechste dort nicht los.
+     * Teils erst, wenn sie schon im Hintergrund ist, folgt der naechste nach der Rueckkehr mit "Weiter".
      */
     @Test fun imHintergrundBeginntNichts() {
         for (back in listOf(false, true)) {
@@ -623,32 +640,17 @@ class FilmTimeHlsTest {
             override fun requestItem(kind: String, id: String, positionMs: Long) = true.also { parts += "$kind $id" }
             override fun finished(positionMs: Long, durationMs: Long, ended: Boolean, error: String?, errorKind: String?) = Unit
         }
-        val a = activity(host, "film.ts", 0) { putString("nextPart", "2".repeat(32)) }
-        until("Teil 1 laeuft") { player.isPlaying }
+        hold("deutsch.srt")
+        val a = activity(host, "film.ts", 57) { putString("nextPart", "2".repeat(32)) }
+        playOut()
         shell.pause().stop()
-        invoke(a, "onEnded")
+        until("Teil 1 ist zu Ende") { player.playbackState == Player.STATE_ENDED }
+        assertEquals("im Hintergrund", emptyList<String>(), host.parts)
+        shell.start().resume()
+        system(a).onPlay()
         assertEquals(listOf("nextPart " + "2".repeat(32)), host.parts)
         a.load(planOf("film.ts", 0, item = 2))
-        until("Teil 2 geladen") { isReady() }
-        assertEquals("im Hintergrund", false, player.playWhenReady)
-    }
-
-    /** Countdown am Ende der Folge, am Kopfhoerer "Pause" und "Abspielen": er zaehlt weiter, und die naechste kommt. Bis 1.2.128 begann die alte von vorn. */
-    @Test fun abspielenImCountdownBeginntDieAlteFolgeNichtVonVorn() {
-        val host = Asked()
-        val a = activity(host, "film.ts", 57) { withNext(countdown = 4) }
-        until("der Countdown") { field("countdownOn").getBoolean(a) }
-        val end = player.currentPosition
-        system(a).onPause()
-        idle(500)
-        system(a).onPlay()
-        idle(500)
-        assertEquals("die Folge bleibt an ihrem Ende", end, player.currentPosition)
-        assertTrue("der Countdown laeuft weiter", field("countdownOn").getBoolean(a))
-        system(a).onPause()
-        until("die naechste Folge") { host.plans.last().startsWith("next ") }
-        a.load(planOf("film.ts", 0, item = 2))
-        until("beginnt laufend") { player.isPlaying }
+        until("Teil 2 laeuft") { player.isPlaying }
     }
 
     /** Die uebrigen Geraete sehen den wahren Stand: bis 1.2.128 galt ein Film, der angehalten neu laedt oder beim Laden angehalten wird, 10 s lang als laufend. */
@@ -676,5 +678,297 @@ class FilmTimeHlsTest {
         system(a).onPause()
         until("die Pause ist gemeldet") { paused("/Sessions/Playing/Progress").contains(true) }
         assertTrue("sofort, nicht erst im Takt: ${SystemClock.uptimeMillis() - asked} ms", SystemClock.uptimeMillis() - asked < 2_000)
+    }
+
+    // ---------- Pause und "Weiter" im Countdown am Ende der Folge (Apple 150.27) ----------
+
+    private fun page(a: PlayerActivity) = field("upnext").get(a) as UpNextView
+
+    /** Die Seite "Naechste Folge": mit Frist ("Startet in 5 s") zaehlt der Countdown, ohne (leer) steht er; null: sie ist nicht im Bild. */
+    private fun deadline(a: PlayerActivity): String? {
+        if (page(a).visibility != View.VISIBLE) return null
+        val found = ArrayList<View>()
+        page(a).findViewsWithText(found, "Startet in", View.FIND_VIEWS_WITH_TEXT)
+        return found.joinToString { (it as TextView).text }
+    }
+
+    /** Was das System zeigt: der Stand (laeuft: "Pause", steht: "Abspielen") und das Tempo, mit dem es die Stelle weiterrechnet. */
+    private fun panel(a: PlayerActivity) = nowPlaying(a).state()!!.run { state to playbackSpeed }
+    private val running = PlaybackState.STATE_PLAYING to 0f
+    private val standing = PlaybackState.STATE_PAUSED to 0f
+
+    /** Folge 1 ist zu Ende, der Countdown zur zweiten hat eben begonnen. */
+    private fun atEnd(host: Asked): PlayerActivity {
+        val a = activity(host, "film.ts", 57) { withNext() }
+        player.setPlaybackSpeed(8f)
+        until("der Countdown") { deadline(a) != null }
+        host.plans.clear()
+        return a
+    }
+
+    private fun press(a: PlayerActivity, code: Int) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { KeyEvent(it, code) }.filterNot(a::dispatchKeyEvent)
+    /** Eine Medientaste geht zuerst an das Fenster des Players, und was das nicht nimmt, an die Mediensitzung. */
+    private fun remote(a: PlayerActivity, code: Int) = sendMediaKeys(nowPlaying(a), press(a, code))
+
+    /** Die Seite bleibt stehen, die Frist geht, und die naechste Folge beginnt erst mit "Weiter", dann sofort. Bis 1.2.129 begann sie trotz Pause. */
+    @Test fun pauseImCountdownHaeltDieNaechsteFolgeAuf() {
+        val on = resumes.entries.toList()
+        for ((i, off) in pauses.entries.withIndex()) {
+            val (resumed, resume) = on[i % on.size]
+            val what = "${off.key}, dann $resumed"
+            val host = Asked()
+            val a = atEnd(host)
+            val end = player.currentPosition
+            assertEquals("$what: er zaehlt", listOf("Startet in 5 s", running), listOf(deadline(a), panel(a)))
+            off.value(a)
+            idle(30_000) // auch im Verborgenen zaehlt nichts
+            assertEquals("$what: er steht", listOf("", standing, emptyList<String>()), listOf(deadline(a), panel(a), host.plans))
+            resume(a)
+            assertEquals("$what: sofort, und einmal", listOf("next $end 1 3"), host.plans)
+            assertNull(what, deadline(a))
+            host.plans.clear()
+            a.load(planOf("film.ts", 20, item = 2) { withNext() })
+            until("$what: Folge 2 beginnt laufend") { player.isPlaying }
+            system(a).onPause()
+            system(a).onPlay()
+            assertEquals("$what: dort heisst \"Weiter\" wieder weiterspielen", true to emptyList<String>(), player.playWhenReady to host.plans)
+            a.closeFromHost()
+        }
+    }
+
+    /** Ein Druck auf die eine Taste fuer beides schaltet genau einmal um, im Film wie im Countdown: Fenster und Mediensitzung nehmen ihn nicht beide. */
+    @Test fun eineMedientasteSchaltetGenauEinmalUm() {
+        for (code in listOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK)) {
+            val host = Asked()
+            val a = activity(host, "film.ts", 0) { withNext() }
+            until("die Folge laeuft") { player.isPlaying }
+            val changes = ArrayList<Boolean>()
+            player.addListener(object : Player.Listener { override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { changes += on } })
+            repeat(2) { remote(a, code) }
+            assertEquals("im Film", listOf(false, true), changes)
+            system(a).onSeekTo(59_500)
+            until("der Countdown") { deadline(a) != null }
+            host.plans.clear()
+            changes.clear()
+            remote(a, code)
+            assertEquals("im Countdown", listOf(false) to "", changes to deadline(a))
+            remote(a, code)
+            assertEquals(1, host.plans.size)
+            a.closeFromHost()
+        }
+    }
+
+    /** Mit Tastatur oder Fernbedienung hat "Abspielen" den Fokus von selbst: die Leertaste haelt trotzdem an, OK drueckt den Knopf. Bis 1.2.129 drueckten ihn beide. */
+    @Test fun dieLeertasteHaeltAuchDenCountdownAn() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val host = Asked()
+        var a = atEnd(host)
+        assertTrue("der Fokus", page(a).play.isFocused)
+        press(a, KeyEvent.KEYCODE_SPACE)
+        assertEquals("" to emptyList<String>(), deadline(a) to host.plans)
+        press(a, KeyEvent.KEYCODE_SPACE)
+        assertEquals("Weiter", 1, host.plans.size)
+        a.closeFromHost()
+        a = atEnd(host)
+        press(a, KeyEvent.KEYCODE_SPACE)
+        press(a, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals("\"Abspielen\" wirkt auch angehalten", 1, host.plans.size)
+        a.closeFromHost()
+        a = atEnd(host)
+        page(a).hide.requestFocus()
+        press(a, KeyEvent.KEYCODE_SPACE)
+        assertTrue("auf \"Schliessen\" drueckt sie den Knopf", a.isFinishing)
+        assertEquals(emptyList<String>(), host.plans)
+    }
+
+    /**
+     * Ein Sprung im Mediafeld des Systems um mehr als eine Sekunde zurueck nimmt das Ende zurueck, samt Countdown und Halt: angehalten steht der Film dort,
+     * sonst laeuft er. Was naeher am Ende liegt, aendert nichts.
+     */
+    @Test fun einSprungVorDasEndeNimmtEsZurueck() {
+        for (stands in listOf(true, false)) {
+            val host = Asked()
+            val a = atEnd(host)
+            if (stands) system(a).onPause()
+            idle(100)
+            val before = listOf(deadline(a), player.currentPosition, panel(a))
+            system(a).onFastForward()
+            system(a).onSeekTo(player.currentPosition - 900)
+            idle(100)
+            assertEquals("angehalten: $stands", before, listOf(deadline(a), player.currentPosition, panel(a)))
+            system(a).onSeekTo(50_000)
+            assertNull("die Seite geht", deadline(a))
+            until("bereit") { isReady() }
+            assertEquals("angehalten: $stands", !stands, player.playWhenReady)
+            if (stands) {
+                idle(10_000)
+                assertEquals(50_000L, player.currentPosition)
+                system(a).onPlay()
+            }
+            until("spielt von dort") { player.currentPosition > 51_000 }
+            assertEquals(emptyList<String>(), host.plans)
+            until("am erneuten Ende beginnt ein neuer") { deadline(a) == "Startet in 5 s" }
+            a.closeFromHost()
+        }
+    }
+
+    /** Dieselbe Folge laedt am aufgehaltenen Ende neu: der Halt geht mit, und am erneuten Ende zaehlt ein neuer Countdown. */
+    @Test fun neuGeladenGiltDerHaltNichtMehr() {
+        val host = Asked()
+        val a = atEnd(host)
+        system(a).onPause()
+        invoke(a, "requestPlan", "switch", 1, -1)
+        a.load(planOf("film.ts", 58) { withNext() })
+        until("geladen") { isReady() }
+        assertEquals("angehalten, ohne die Seite", false to null, player.playWhenReady to deadline(a))
+        host.plans.clear()
+        system(a).onPlay()
+        until("am erneuten Ende") { deadline(a) == "Startet in 5 s" }
+        assertEquals(emptyList<String>(), host.plans)
+    }
+
+    /**
+     * Im Hintergrund beginnt nichts. Zurueck zaehlt ein laufender Countdown von vorn, ein aufgehaltener steht weiter da, auch wenn die Pause erst derweil kam,
+     * und wer derweil zurueckspringt, hat keinen.
+     */
+    @Test fun derCountdownWartetImHintergrund() {
+        val host = Asked()
+        var a = atEnd(host)
+        fun away(meanwhile: () -> Unit = {}) { shell.pause().stop(); meanwhile(); idle(10_000); shell.start().resume(); idle(100) }
+        idle(2_400)
+        assertEquals("Startet in 3 s", deadline(a))
+        away()
+        assertEquals(listOf("Startet in 5 s", running, emptyList<String>()), listOf(deadline(a), panel(a), host.plans))
+        idle(4_500)
+        assertEquals("Startet in 1 s", deadline(a))
+        system(a).onPause()
+        away()
+        idle(10_000)
+        assertEquals(listOf("", standing, emptyList<String>()), listOf(deadline(a), panel(a), host.plans))
+        page(a).play.performClick()
+        assertEquals(1, host.plans.size)
+        a.closeFromHost()
+        for (what in listOf("Pause am Kopfhoerer oder im Mediafeld", "Pause vom anderen Geraet")) {
+            a = atEnd(host)
+            away { pauses.getValue(what)(a) }
+            idle(10_000)
+            assertEquals(what, listOf("", standing, emptyList<String>()), listOf(deadline(a), panel(a), host.plans))
+            a.closeFromHost()
+        }
+        a = atEnd(host)
+        away { system(a).onSeekTo(50_000) }
+        idle(10_000)
+        assertEquals("der Film steht dort", listOf(null, false, 50_000L, emptyList<String>()), listOf(deadline(a), player.playWhenReady, player.currentPosition, host.plans))
+    }
+
+    /** Eine andere App nimmt sich den Ton nur kurz (Anruf, Assistent, Sprachnachricht) und gibt ihn zurueck. */
+    private fun call() = sound(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+    private fun hangUp() = sound(AudioManager.AUDIOFOCUS_GAIN)
+    private fun sound(focus: Int) {
+        shadowOf(RuntimeEnvironment.getApplication().getSystemService(AudioManager::class.java)).lastAudioFocusRequest.listener.onAudioFocusChange(focus)
+        until("Tonfokus $focus") { (player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) == (focus == AudioManager.AUDIOFOCUS_GAIN) }
+    }
+
+    /**
+     * Ein Anruf am Ende der Folge: der Countdown wartet und zaehlt danach von vorn, auch wenn man zum Telefonieren die App verlaesst. Wer derweil anhaelt
+     * oder "Weiter" drueckt, bekommt das. Bis 1.2.129 begann die naechste Folge mitten im Gespraech.
+     */
+    @Test fun imAnrufWartetDerCountdown() {
+        val host = Asked()
+        fun shows(a: PlayerActivity, what: String, deadline: String, system: Pair<Int, Float>) =
+            assertEquals(what, listOf(deadline, system, emptyList<String>()), listOf(deadline(a), panel(a), host.plans))
+        fun called(then: (PlayerActivity) -> Unit) {
+            val a = atEnd(host)
+            idle(2_400)
+            call()
+            idle(30_000)
+            shows(a, "im Gespraech", "", standing)
+            then(a)
+            a.closeFromHost()
+        }
+        called { a ->
+            hangUp()
+            shows(a, "danach", "Startet in 5 s", running)
+            idle(5_000)
+            assertEquals(1, host.plans.size)
+        }
+        called { a ->
+            system(a).onPause()
+            hangUp()
+            idle(10_000)
+            shows(a, "derweil angehalten", "", standing)
+        }
+        called { a ->
+            system(a).onPlay()
+            assertEquals("\"Weiter\"", 1, host.plans.size)
+        }
+        called { a ->
+            shell.pause().stop()
+            hangUp()
+            idle(10_000)
+            shows(a, "aufgelegt, aber noch nicht zurueck", "", standing)
+            shell.start().resume()
+            idle(100)
+            shows(a, "zurueck", "Startet in 5 s", running)
+        }
+    }
+
+    /**
+     * Angehalten ist die Folge nicht zu Ende, ob jemand in der Pause ans Ende zieht oder Media3 es erst nach der Pause oder im Anruf meldet: der Countdown
+     * kommt, wenn es weitergeht.
+     */
+    @Test fun inDerPauseIstDieFolgeNichtZuEnde() {
+        hold("deutsch.srt")
+        for ((late, called) in listOf(false to false, true to false, true to true)) {
+            val what = "spaet gemeldet: $late, Anruf: $called"
+            val host = Asked()
+            val a = activity(host, "film.ts", 57) { withNext() }
+            until("bereit") { isReady() }
+            host.plans.clear()
+            val tick = postpone(a, "rulesTick") // er waehlt die ausstehende Datei am letzten Bild ab: hier erst, wenn der Film schon steht
+            if (late) playOut()
+            if (called) call() else system(a).onPause()
+            tick()
+            if (late) until("$what: das Ende") { player.playbackState == Player.STATE_ENDED } else system(a).onSeekTo(60_000)
+            idle(10_000)
+            assertEquals(what, null to emptyList<String>(), deadline(a) to host.plans)
+            if (called) hangUp() else system(a).onPlay()
+            until("$what: der Countdown") { deadline(a) == "Startet in 5 s" }
+            a.closeFromHost()
+        }
+    }
+
+    /** Im Abspann laeuft der Film daneben klein weiter: Pause und Anruf halten ihn an, der Countdown verschwindet und kommt erst am Ende wieder. */
+    @Test fun imAbspannVerschwindetDerCountdownMitDerPause() {
+        for (called in listOf(false, true)) {
+            val a = activity(Asked(), "film.ts", 51) {
+                withNext()
+                putString("segments", """[{"type":"Outro","start":50,"end":60}]""")
+            }
+            player.setPlaybackSpeed(4f)
+            until("der Countdown im Abspann") { deadline(a) != null }
+            if (called) call() else system(a).onPause()
+            assertNull("Anruf: $called", deadline(a))
+            if (called) hangUp() else system(a).onPlay()
+            until("er kommt wieder") { deadline(a) != null }
+            assertEquals("erst am Ende", Player.STATE_ENDED, player.playbackState)
+            a.closeFromHost()
+        }
+    }
+
+    /** Eine gehaltene Taste sammelt ihre Spruenge. Ist die Folge vorher zu Ende, nimmt der letzte das nicht zurueck: der Countdown zaehlt ungestoert. */
+    @Test fun einGesammelterSprungNachDemEndeAendertNichts() {
+        val a = activity(Asked(), "film.ts", 57) { withNext() }
+        player.setPlaybackSpeed(8f)
+        until("bereit") { isReady() }
+        val states = ArrayList<Int>()
+        player.addListener(object : Player.Listener { override fun onPlaybackStateChanged(state: Int) { states += state } })
+        invoke(a, "seekBy", 10_000L, true)
+        val jump = postpone(a, "jumpNow")
+        until("der Countdown") { deadline(a) != null }
+        jump()
+        idle(1_000)
+        assertEquals("nach dem Ende springt er nicht mehr", listOf(Player.STATE_ENDED), states)
+        assertTrue("er zaehlt", deadline(a)!!.startsWith("Startet in "))
     }
 }

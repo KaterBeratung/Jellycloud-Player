@@ -5,7 +5,7 @@
    - Ueber dem Bild steht nur "Intro ueberspringen" (Wunsch des Nutzers); bei "Automatisch" fuellt sich der Knopf, dann springt der Player.
    - Rueckblick und Vorschau: nur "Automatisch" oder "Aus" (uebersprungen mit kurzer Meldung).
    - Abspann bis ans Ende der Folge und es gibt eine naechste: Countdown "Naechste Folge" schon im Abspann (bei "Knopf zeigen" 10 s, bei "Automatisch"
-     so lange wie die Wartezeit, mindestens 5 s); sonst am Ende der Folge 5 s.
+     so lange wie die Wartezeit, mindestens 5 s); sonst am Ende der Folge 5 s. "Pause" haelt die naechste Folge auf.
    Laeuft als CommonJS (Hauptprozess, Tests) und als klassisches Skript (window.JCPlayerRules). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -86,11 +86,11 @@
     let itemKey = '';
     let autoSkipped = new Set();
     let timer = null; // { key, start, duration } in Spielzeit: Pause haelt ihn an
-    let countdown = null; // { seconds, inCredits }
+    let countdown = null; // { seconds, inCredits, held: am Ende der Folge mit "Pause" aufgehalten }
     let creditsDismissed = false;
 
     function startCountdown(seconds, inCredits) {
-      countdown = { seconds, inCredits };
+      countdown = { seconds, inCredits, held: false };
       return { action: 'start', seconds, inCredits };
     }
 
@@ -170,12 +170,29 @@
         return startCountdown(COUNTDOWN_S, false);
       },
 
-      /** Der Nutzer haelt an: im Abspann verschwindet der Countdown (wer anhaelt, will nicht gleich in der naechsten Folge landen). */
+      /**
+       * Angehalten: wer anhaelt, will nicht gleich in der naechsten Folge landen. Im Abspann verschwindet der Countdown, am Ende der Folge bleibt er stehen
+       * (Apple 150.27); bis 1.2.129 zaehlte er dort weiter, und die naechste begann trotz Pause.
+       */
       paused() {
-        if (!countdown?.inCredits) return null;
+        if (!countdown || countdown.held) return null;
+        if (!countdown.inCredits) {
+          countdown.held = true;
+          return { action: 'hold' };
+        }
         creditsDismissed = true;
         countdown = null;
         return { action: 'hide' };
+      },
+
+      /** "Weiter": ist die naechste Folge aufgehalten, beginnt sie sofort, ohne neuen Countdown. */
+      resumed() {
+        return countdown?.held ? this.countdownFinished() : null;
+      },
+
+      /** Es geht weiter, ohne dass jemand "Weiter" gedrueckt hat (das minimierte Fenster ist wieder da): ein aufgehaltener Countdown zaehlt von vorn. */
+      recount() {
+        return countdown?.held ? startCountdown(COUNTDOWN_S, false) : null;
       },
 
       /** "Ausblenden" bzw. "Schliessen" am Countdown: im Abspann nur ausblenden (er kommt am Ende wieder), am Ende den Player schliessen. */

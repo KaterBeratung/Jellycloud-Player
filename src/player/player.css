@@ -171,6 +171,9 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 .upnext-hide { border: 1px solid rgb(255 255 255 / 0.25); background: rgb(255 255 255 / 0.1); color: #fff; font-weight: 700; }
 .upnext-hide:hover { background: rgb(255 255 255 / 0.2); }
 .upnext-when { color: rgb(255 255 255 / 0.6); font: 600 13px var(--font); font-variant-numeric: tabular-nums; }
+/* Mit "Pause" aufgehalten (player.js, paintCountdowns): Frist und Fuellung blenden aus, alles andere bleibt an seinem Platz */
+.upnext-when, .upnext-play > .cd { transition: opacity var(--t-med), visibility var(--t-med); }
+.upnext.held :is(.upnext-when, .upnext-play > .cd) { opacity: 0; visibility: hidden; }
 .upnext-on .top, .upnext-on .bar, .upnext-on .floaters, .upnext-on .center, .upnext-on .pause { opacity: 0 !important; pointer-events: none !important; }
 @keyframes upnext-in { from { opacity: 0; } to { opacity: 1; } }
 

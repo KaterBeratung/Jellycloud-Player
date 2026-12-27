@@ -60,8 +60,8 @@ Die Werkzeuge liegen außerhalb des Projekts in `%LOCALAPPDATA%\jc-android` (wie
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-android.ps1 -Apk
 ```
 
-Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Port 8099, Zugang `demo`/`demo`) und führt die Unit-Tests des Players und der App aus
-(JUnit, Robolectric, Compose). Dazu schreibt es Bildaufnahmen (Roborazzi) nach `app\build\outputs\roborazzi` und baut auf Wunsch die APK
+Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Port 8099, Zugang `demo`/`demo`; ohne Film, damit der Player in den Tests nichts zu
+laden hat) und führt die Unit-Tests des Players und der App aus (JUnit, Robolectric, Compose). Dazu schreibt es Bildaufnahmen (Roborazzi) nach `app\build\outputs\roborazzi` und baut auf Wunsch die APK
 (`app\build\outputs\apk\release\app-release.apk`, signiert mit dem Debug-Schlüssel wie `mobile/`).
 
 - `-Mobile` baut und prüft zusätzlich die Capacitor-App, die denselben Player benutzt.
@@ -109,6 +109,7 @@ Das Skript startet den Testserver der Windows-App (`tools/mock-server.js` auf Po
 | `core/DetailRulesTest`, `DetailTest` | Staffelwahl und Informationsblock (`season-choice.test.js`, `detail-facts.test.js`); Detailseite gegen den Testserver (Film, Serie mit Staffeln, Favorit einzeln), Bildaufnahme `detail-film.png` |
 | `core/SettingsAccountsTest` | Einstellungen nachsichtig gelesen, Profile (höchstens vier, ersetzt statt doppelt, verschlüsselt, fremder Schlüssel) |
 | `PlayerKeysTest` | Fernbedienung und Störungen im Player: eine gehaltene Pfeiltaste ergibt einen Sprung, OK drückt *Intro überspringen* auch ohne Steuerung, nach einem Netzfehler setzt er neu an und schließt erst nach drei vergeblichen Ansätzen oder einer Minute, das Ende meldet nur, wer angefangen hat |
+| `playback/FilmTimeHlsTest`, `playback/UpNextViewTest` | Der echte Media3-Player mit einem kleinen Film von 60 s: Stelle im kopierten Bild, Untertitel als eigene Dateien, Pause und „Weiter“, solange ein Titel lädt, im Hintergrund, im Anruf und im Countdown am Ende (Pause hält die nächste Folge auf, jede Taste schaltet einmal um); Bildschirm *Nächste Folge* bei großer Schrift und aufgehalten, Bildaufnahmen `naechste-folge-*.png` |
 | `TitleCollectionsFlowTest` | Kollektionen auf der Seite eines Films oder einer Serie (ab Jellyfin 12): Reihen und ihre Überschrift, ältere Server, späte Reihen auf Handy, Tablet und Fernseher, Weg der Fernbedienung, „Abspielen“ einer Kollektion mit einer Serie vorn; Bildaufnahmen `titel-kollektion-*.png` |
 | `playback/PlayerIconsTest` | Symbole des Players und der Kurzbefehle haben dieselben Pfade wie `phosphor.json`; Bildaufnahme `player-steuerung.png` |
 | `TvFocusTest`, `TvButtonTest` | Fokus auf dem Fernseher: verschwindet die Karte oder ihre ganze Reihe, bekommt ihn die an ihrem Platz; zurück liegt er auf der Karte oder Zeile, von der man kam; ein gesperrter Knopf behält ihn; Bildaufnahmen `tv-fokus-*.png` |

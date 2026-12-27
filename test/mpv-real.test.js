@@ -271,11 +271,16 @@ test('echtes mpv: HLS zeigt das erste Bild, sobald das erste Stueck da ist, auch
   assert.equal(await Promise.race([shown, wait(4000).then(() => false)]), true, 'erstes Bild nach dem ersten Stueck');
 });
 
+/** Bild und, wenn verlangt, so viele Sekunden Ton fuer einen Testfilm (Angaben fuer mpv, das ihn schreibt). */
+const content = (sec, keySec, soundSec) => [
+  `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`, '--ovc=mpeg2video', `--ovcopts=g=${keySec * 24}`,
+  ...(soundSec ? [`--audio-file=av://lavfi:sine=sample_rate=48000:duration=${soundSec}`, '--oac=mp2'] : [])
+];
 /** Ein kleiner Film als HLS (main.m3u8, main0.ts ...), geschnitten an den Schluesselbildern (alle keySec Sekunden) nach mindestens 6 s. */
-const makePieces = (t, sec, keySec) => {
+const makePieces = (t, sec, keySec, soundSec = 0) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-hls-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const made = spawnSync(EXE, ['--no-config', `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`, `--o=${path.join(dir, 'main.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--ovc=mpeg2video', `--ovcopts=g=${keySec * 24}`, '--msg-level=all=error'], { encoding: 'utf8', timeout: 30000 });
+  const made = spawnSync(EXE, ['--no-config', ...content(sec, keySec, soundSec), `--o=${path.join(dir, 'main.m3u8')}`, '--of=hls', '--ofopts=hls_time=6,hls_list_size=0', '--msg-level=all=error'], { encoding: 'utf8', timeout: 30000 });
   const count = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).length;
   assert.ok(count > 1, `Stuecke: ${count} ${made.stdout}${made.stderr}`);
   return { dir, count };
@@ -363,45 +368,63 @@ test('echtes mpv: Beginnen die Stuecke spaeter, als die Liste sagt, landet jeder
   assert.deepEqual(asked[0], 7, 'beginnt das Stueck vor der Stelle, bleibt es bei einem Sprung');
   assert.deepEqual(await landings(6, (m) => m.seekBy(43)), [43], 'vor und zurueck ebenso');
   assert.deepEqual(await landings(6, (m) => (m.seek(31), m.seek(43))), [43], 'ein neuer Sprung loest den laufenden ab');
+  await landings(6, async (m) => {
+    m.seek(31).catch(() => {});
+    await new Promise((ok) => m.once('playback-restart', ok));
+    await wait(200);
+    await m.command('seek', 47, 'absolute');
+    await wait(500);
+    assert.equal(Math.round(await m.getProperty('time-pos')), 47, 'springt danach das Medienfenster von Windows, holt die App es nicht zurueck');
+  });
 });
 
-test('echtes mpv: ist der Server bei einem Sprung weg, meldet es das Ende auf einem anderen Bild; aim nennt weiter das Ziel', opts, async (t) => {
-  const { dir } = makePieces(t, 30, 6);
-  let away = false;
-  const server = http.createServer((q, res) => {
-    if (/main[2-4]/.test(q.url)) return; // daran rechnet der Umwandler noch
-    fs.createReadStream(path.join(dir, path.basename(q.url))).pipe(res);
-  });
-  server.on('connection', (socket) => away && socket.destroy());
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const m = await startReal(t, { hwdec: 'no' });
-  const until = async (done) => {
-    for (let i = 0; i < 100 && !done(); i++) await wait(50);
+/** Wartet, bis done() etwas Wahres liefert, hoechstens 5 s. */
+const until = async (done) => {
+  for (let i = 0; i < 100 && !done(); i++) await wait(50);
+};
+const own = (m, to) => m.seek(to).catch(() => {});
+/** So springt das Medienfenster von Windows: an der App vorbei. */
+const foreign = (m, to) => m.command('seek', to, 'absolute').catch(() => {});
+
+test('echtes mpv: ist der Server bei einem Sprung weg, meldet es das Ende auf einem anderen Bild; aim nennt weiter das Ziel, mit und ohne Ton', opts, async (t) => {
+  const run = async (soundSec) => {
+    const { dir } = makePieces(t, 30, 6, soundSec);
+    let away = false;
+    const server = http.createServer((q, res) => {
+      if (/main[2-4]/.test(q.url)) return; // daran rechnet der Umwandler noch
+      fs.createReadStream(path.join(dir, path.basename(q.url))).pipe(res);
+    });
+    server.on('connection', (socket) => away && socket.destroy());
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const m = await startReal(t, { hwdec: 'no' });
+    for (const [jump, loosePieces] of [[own, 0], [own, 6], [foreign, 0]]) {
+      const what = `${jump.name}, loosePieces ${loosePieces}, Ton ${soundSec} s`;
+      away = false;
+      await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, loosePieces });
+      await until(() => m.aim === null);
+      assert.equal(m.aim, null, `der Film laeuft (${what})`);
+      away = true;
+      server.closeAllConnections();
+      jump(m, 20);
+      await until(() => m.prop('eof-reached'));
+      assert.deepEqual([m.prop('eof-reached'), m.aim], [true, 20], what);
+      await wait(100);
+      assert.ok(Math.abs(m.prop('time-pos') - 20) > 5, `das Bild steht bei ${m.prop('time-pos')} s (${what})`);
+    }
   };
-  for (const loosePieces of [0, 6]) {
-    away = false;
-    await m.load({ url: `http://127.0.0.1:${server.address().port}/main.m3u8`, loosePieces });
-    await until(() => m.aim === null);
-    assert.equal(m.aim, null, 'der Film laeuft');
-    away = true;
-    server.closeAllConnections();
-    m.seek(20).catch(() => {});
-    await until(() => m.prop('eof-reached'));
-    assert.deepEqual([m.prop('eof-reached'), m.aim], [true, 20], `loosePieces ${loosePieces}`);
-    assert.ok(Math.abs(m.prop('time-pos') - 20) > 5, `das Bild steht bei ${m.prop('time-pos')} s`);
-  }
+  await Promise.all([0, 30].map(run));
 });
 
 /** Ein kleiner Film als Datei, alle keySec Sekunden ein Schluesselbild; liefert ihren Inhalt. */
-const makeFilm = (t, sec, keySec = 0.5) => {
+const makeFilm = (t, sec, keySec = 0.5, soundSec = 0) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jc-film-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'film.mkv');
-  const made = spawnSync(EXE, ['--no-config', `av://lavfi:testsrc2=size=320x180:rate=24:duration=${sec}`, `--o=${file}`, '--of=matroska', '--ovc=mpeg2video', `--ovcopts=g=${keySec * 24}`, '--msg-level=all=error'], { encoding: 'utf8', timeout: 20000 });
+  const made = spawnSync(EXE, ['--no-config', ...content(sec, keySec, soundSec), `--o=${file}`, '--of=matroska', '--msg-level=all=error'], { encoding: 'utf8', timeout: 20000 });
   assert.ok(fs.existsSync(file), `Testfilm erzeugt: ${made.stdout}${made.stderr}`);
   return { file, data: fs.readFileSync(file) };
 };
@@ -450,14 +473,17 @@ test('echtes mpv: vor und zurueck geht es genau so weit wie verlangt, auch zwisc
   const m = await startReal(t, { hwdec: 'no' }); // vor dem Film: aufgeraeumt wird in dieser Reihenfolge, und solange mpv ihn offen hat, laesst er sich nicht loeschen
   const { file } = makeFilm(t, 120, 10);
   await m.setProperty('pause', true);
-  /** Drueckt so oft und liefert, wo das Bild danach steht. */
-  const press = async (...steps) => {
-    for (const by of steps) m.seekBy(by).catch(() => {});
+  /** Wo das Bild steht, sobald es steht. */
+  const landed = async () => {
     for (let i = 0, still = 0; i < 100 && still < 5; i++) {
       await wait(50);
       still = m.prop('seeking') ? 0 : still + 1;
     }
     return Math.round(m.prop('time-pos') * 10) / 10;
+  };
+  const press = (...steps) => {
+    for (const by of steps) m.seekBy(by).catch(() => {});
+    return landed();
   };
   const shown = new Promise((ok) => m.once('playback-restart', ok));
   await m.load({ url: file, start: 23 });
@@ -465,12 +491,64 @@ test('echtes mpv: vor und zurueck geht es genau so weit wie verlangt, auch zwisc
   assert.equal(await press(10), 33);
   assert.equal(await press(10, 10, 10, 10, 10), 83, 'fuenf schnelle Drucke zaehlen fuenfmal');
   assert.equal(await press(-10, -10), 63);
+  assert.equal(m.aim, 63);
+  await foreign(m, 95);
+  assert.deepEqual([await landed(), m.aim], [95, 95], 'dann gilt sein Ziel');
+  assert.equal(await press(-10), 85, 'und der naechste Druck zaehlt von dort');
   assert.equal(await press(-100), 0, 'nicht vor den Anfang');
-  assert.equal(await press(1000), 120, 'in der Pause bleibt hinter dem Schluss das letzte Bild stehen');
-  assert.equal(m.prop('eof-reached'), false);
-  await m.setProperty('pause', false);
-  for (let i = 0; i < 40 && !m.prop('eof-reached'); i++) await wait(50);
-  assert.equal(m.prop('eof-reached'), true, 'zu Ende ist der Film, sobald er weiterlaufen soll');
+  assert.equal(await press(1000), 120, 'hinter dem Schluss bleibt das letzte Bild stehen');
+});
+
+test('echtes mpv: ein Ende, das in der Pause erreicht wurde, gilt mit "Weiter", mit und ohne Ton, und die Pause ist dann schon vorbei', opts, async (t) => {
+  const run = async (soundSec) => {
+    const m = await startReal(t, { hwdec: 'no' });
+    const { file } = makeFilm(t, 6, 1, soundSec);
+    const told = [];
+    m.on('property', (name, value) => (name === 'pause' || (name === 'eof-reached' && value)) && told.push([name, value]));
+    const load = async (start) => {
+      const shown = new Promise((ok) => m.once('playback-restart', ok));
+      await m.load({ url: file, start });
+      await shown;
+      await wait(200);
+    };
+    await m.setProperty('pause', true);
+    const ways = {
+      gesprungen: async () => {
+        await load(2);
+        await own(m, 100);
+      },
+      'vom Medienfenster dorthin gebracht': async () => {
+        await own(m, 3); // davor ein eigener Sprung in der Pause
+        await wait(200);
+        await foreign(m, 6);
+      },
+      'dort neu geladen': () => load(6)
+    };
+    for (const [name, reach] of Object.entries(ways)) {
+      const what = `${name}, Ton ${soundSec} s`;
+      await reach();
+      await wait(300);
+      told.length = 0;
+      await m.setProperty('pause', false);
+      await until(() => told.length > 1);
+      await wait(200);
+      assert.deepEqual(told, [['pause', false], ['eof-reached', true]], what);
+      const at = m.aim ?? m.prop('time-pos'); // so liest es der Player (_onEof)
+      assert.ok(at > 5.5, `und es ist das Ende, nicht ein Abriss bei ${at} (${what})`);
+      await m.setProperty('pause', true);
+    }
+  };
+  await Promise.all([0, 6].map(run));
+});
+
+test('echtes mpv: reicht der Ton weiter als das Bild, nennt es nach einem Sprung ans Ende noch die Zeit des letzten Bildes; aim bleibt am Ende', opts, async (t) => {
+  const m = await startReal(t, { hwdec: 'no' });
+  const { file } = makeFilm(t, 5, 1, 9);
+  await m.load({ url: file });
+  await until(() => m.aim === null);
+  own(m, 100);
+  await until(() => m.prop('eof-reached') && m.prop('time-pos') < 6);
+  assert.deepEqual([m.prop('eof-reached'), Math.round(m.prop('time-pos')), Math.round(m.aim)], [true, 5, 9]);
 });
 
 test('echtes mpv: reisst die Verbindung beim direkten Abspielen ab, liest es an derselben Stelle weiter', opts, async (t) => {
@@ -622,7 +700,7 @@ test('echtes mpv: fehlt der Decoder, steht es so im Protokoll, wie der Player es
   const PCM = 'A_PCM/INT/LIT';
   assert.deepEqual(await plays('ton', ['A_AC4', PCM], 'V_UNCOMPRESSED', 1), [1, [['ad', 1]], false, 1]);
   await m.setProperty('aid', 2);
-  await wait(300);
+  for (let i = 0; i < 30 && !m.prop('audio-out-params'); i++) await wait(100); // neben anderen Tests dauert es laenger, bis die Ausgabe offen ist
   assert.deepEqual([await m.getProperty('aid'), lost.length, !!m.prop('audio-out-params')], [2, 0, true], 'die andere Spur laeuft');
   await m.setProperty('aid', 1);
   await wait(300);

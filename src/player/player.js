@@ -281,7 +281,14 @@ const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek
 // stehen nur der Kopf mit "Zurueck" und der Ladekreis; die Leiste blendet erst ein, wenn sie ihre endgueltige Form hat, und nimmt vorher auch keinen Fokus
 // an (Apple 147.20; bis 1.2.102 stand sie leer da und fuellte sich, die Knoepfe fuer Folgen kamen nach).
 root.classList.add('pre');
-bar.inert = true;
+/** Es gibt nichts zu bedienen: der erste Eintrag ist noch nicht da, oder es laeuft nichts mehr (Fehlerbild). */
+const locked = () => root.matches('.pre, .failed');
+/** Was nicht zu sehen ist, nimmt keinen Fokus an: die gesperrte Leiste und alles unter dem Bildschirm "Naechste Folge". */
+function paintInert() {
+  bar.inert = locked() || !upnext.hidden;
+  top.inert = !upnext.hidden;
+}
+paintInert();
 
 const infoPanel = h('aside', { class: 'info', hidden: true });
 const errCard = h('div', { class: 'errcard', role: 'alertdialog', 'aria-labelledby': 'err-title', hidden: true });
@@ -369,7 +376,7 @@ let pauseTick = null;
 let pauseTimes = null; // Elemente, die sich waehrend der Pause aendern (Fortschritt, Uhrzeit des Endes)
 
 const pauseCfg = () => ({ on: S.ui?.pauseScreen?.on !== false, sec: Math.min(120, Math.max(2, Number(S.ui?.pauseScreen?.sec) || 6)) });
-const pauseEligible = () => !!S.paused && S.phase === 'playing' && !S.buffering && !closing && !popup && !infoOpen && !dragging && !!S.pauseInfo && pauseCfg().on;
+const pauseEligible = () => !!S.paused && S.phase === 'playing' && !S.buffering && !closing && !popup && !infoOpen && !S.upnext && !dragging && !!S.pauseInfo && pauseCfg().on;
 
 function paintPauseTimes() {
   if (!pauseTimes) return;
@@ -567,12 +574,18 @@ function fillTo(btn, p) {
   if (fill) fill.style.transform = `scaleX(${Math.min(1, Math.max(0, p))})`;
 }
 
-/** Je Bild: Fuellung von "Intro ueberspringen" nach Spielzeit, Countdown "Naechste Folge" nach der Wanduhr. */
+/**
+ * Je Bild: Fuellung von "Intro ueberspringen" nach Spielzeit, Countdown "Naechste Folge" nach der Wanduhr. "Pause" haelt ihn am Ende der Folge auf (Apple 150.27):
+ * Frist und Fuellung verschwinden, der Bildschirm bleibt. Das gilt mit der eigenen Pause sofort, und bis die naechste Folge da ist (ends null) auch nach "Weiter".
+ */
 function paintCountdowns() {
   const t = S.skip?.timer;
   if (t && !skipBtn.hidden) fillTo(skipBtn, t.duration > 0 ? (shown.position - t.start) / t.duration : 1);
   const u = S.upnext;
   if (u && !upnext.hidden) {
+    const stands = u.ends === null || (S.paused && !u.inCredits);
+    upnext.classList.toggle('held', stands);
+    if (stands) return;
     const left = Math.max(0, (u.ends - Date.now()) / 1000);
     fillTo(upPlay, u.total > 0 ? 1 - left / u.total : 1);
     const n = Math.ceil(left);
@@ -587,15 +600,14 @@ function paintCountdowns() {
 function paintUpnext() {
   const u = S.upnext;
   const on = !!u && !closing;
+  const opens = on && upnext.hidden;
   root.classList.toggle('upnext-on', on);
-  if (!on) {
-    upnext.hidden = true;
-    return;
-  }
-  if (upnext.hidden) {
+  upnext.hidden = !on;
+  paintInert();
+  if (!on) return;
+  if (opens) {
     closePopup(); // ein offenes Menue bliebe sonst ueber dem neuen Bildschirm stehen
     if (infoOpen) toggleInfo(false);
-    upnext.hidden = false;
     upPlay.focus({ preventScroll: true });
   }
   upnext.classList.toggle('in-credits', !!u.inCredits);
@@ -623,7 +635,7 @@ function paintError() {
   const err = S.phase === 'error';
   errCard.hidden = !err;
   root.classList.toggle('failed', err); // es laeuft nichts mehr: die Leiste verschwindet, "Zurueck" bleibt
-  bar.inert = err || root.classList.contains('pre');
+  paintInert();
   if (!err) return;
   const close = h('button', { class: 'chip', type: 'button', onclick: requestClose }, tr('close'));
   errCard.replaceChildren(icon('warning', 34), h('h3', { id: 'err-title' }, tr('error')), h('p', null, S.error ?? ''), close);
@@ -1138,7 +1150,7 @@ root.addEventListener('click', (e) => {
     return;
   }
   clickToggled = false;
-  if (bar.inert) return; // Fehlerbild: es gibt nichts anzuhalten
+  if (locked()) return; // es gibt nichts anzuhalten
   clickTimer = setTimeout(() => {
     clickToggled = true;
     togglePause();
@@ -1165,7 +1177,7 @@ root.addEventListener(
     if (popup && popup.el.contains(e.target)) return;
     e.preventDefault();
     const action = pb().wheelAction;
-    if (action === 'none' || bar.inert || e.ctrlKey) return; // mit Strg: Zoomgeste des Touchpads
+    if (action === 'none' || locked() || e.ctrlKey) return; // mit Strg: Zoomgeste des Touchpads
     const step = wheelStep(e);
     if (!step) return;
     if (action === 'seek') seekStep(step * pb().seekSmall);
@@ -1199,13 +1211,15 @@ window.addEventListener('keydown', (e) => {
   const k = e.key;
   wake();
   if (moveInPopup(e)) return;
-  // Mit der Tastatur auf einem Knopf: die Leertaste drueckt ihn
-  if (k === ' ' && !e.repeat && document.activeElement?.matches('button:focus-visible')) return;
+  // Mit der Tastatur auf einem Knopf: die Leertaste drueckt ihn. "Abspielen" am Bildschirm "Naechste Folge" bekommt den Fokus von selbst: dort haelt sie an und
+  // spielt weiter wie sonst (bis 1.2.129 begann sie die naechste Folge), die Eingabetaste drueckt den Knopf
+  if (k === ' ' && !e.repeat && document.activeElement !== upPlay && document.activeElement?.matches('button:focus-visible')) return;
   // Eine gehaltene Taste wiederholt nur, was in Schritten geht (Sprung, Lautstaerke, Tempo), und schaltet nichts hin und her
   if (e.repeat && !/^(Arrow\w+|Tab|[jl[\]])$/i.test(k)) return e.preventDefault();
-  // Ist die Leiste gesperrt (Fehlerbild, oder der erste Eintrag ist noch nicht da), sind es ihre Tasten auch: bis 1.2.127 legte "I" die Info ueber die
-  // Fehlerkarte, "A" oeffnete ein Menue ohne Wirkung. Es bleiben das Vollbild und die Wege hinaus.
-  if (bar.inert && !/^(f|Escape|Backspace|BrowserBack)$/i.test(k)) return;
+  // Ist die Leiste gesperrt, sind es ihre Tasten auch: bis 1.2.127 legte "I" die Info ueber die Fehlerkarte, "A" oeffnete ein Menue ohne Wirkung. Es bleiben
+  // das Vollbild und die Wege hinaus. Unter dem Bildschirm "Naechste Folge" laegen Menues und Info unsichtbar.
+  if (locked() && !/^(f|Escape|Backspace|BrowserBack)$/i.test(k)) return;
+  if (!upnext.hidden && /^[asie]$/i.test(k)) return;
   switch (k) {
     case ' ':
     case 'k':
@@ -1333,10 +1347,10 @@ function apply(patch) {
   }
   if (keys.includes('itemId') && pauseShown) hidePause();
   if (keys.includes('itemId')) {
-    if (S.itemId && bar.inert) {
+    if (S.itemId) {
       // Der erste Eintrag ist gemeldet: die Leiste hat ihre Form und darf einblenden
       root.classList.remove('pre');
-      bar.inert = false;
+      paintInert();
     }
     epsSeasonKey = undefined; // die Folgenliste beginnt wieder bei der Staffel der laufenden Folge
     closePopup();

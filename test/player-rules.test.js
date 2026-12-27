@@ -93,7 +93,7 @@ test('Abspann bis ans Ende: Countdown schon im Abspann, "Knopf zeigen" 10 s, "Au
   e.reset('ep1');
   assert.deepEqual(e.tick(ctx(1441)).countdown, { action: 'start', seconds: 10, inCredits: true });
   assert.equal(e.tick(ctx(1442)).countdown, null, 'laeuft schon');
-  assert.deepEqual(e.countdown, { seconds: 10, inCredits: true });
+  assert.deepEqual(e.countdown, { seconds: 10, inCredits: true, held: false });
   for (const [delay, seconds] of [[0, 5], [3, 5], [8, 8], [10, 10]]) {
     const f = R.createSkipEngine();
     f.reset('x');
@@ -143,7 +143,7 @@ test('Ende der Folge: laeuft der Countdown schon, zaehlt er weiter (Schliessen s
   e.reset('x');
   e.tick(ctx(1441));
   assert.deepEqual(e.ended({ hasNext: true, autoplayNext: true }), { action: 'continue' });
-  assert.deepEqual(e.countdown, { seconds: 10, inCredits: false });
+  assert.deepEqual(e.countdown, { seconds: 10, inCredits: false, held: false });
   assert.deepEqual(e.cancel(), { action: 'close' }, 'am Ende schliesst "Schliessen" den Player');
   const f = R.createSkipEngine();
   f.reset('y');
@@ -154,6 +154,52 @@ test('Ende der Folge: laeuft der Countdown schon, zaehlt er weiter (Schliessen s
   assert.deepEqual(g.ended({ hasNext: true, autoplayNext: true }), { action: 'start', seconds: 5, inCredits: false });
   assert.deepEqual(g.countdownFinished(), { action: 'next' });
   assert.equal(g.countdown, null);
+});
+
+test('Pause am Ende der Folge (Apple 150.27): der Countdown bleibt stehen, "Weiter" beginnt die naechste Folge, einmal', () => {
+  const next = { hasNext: true, autoplayNext: true };
+  const e = R.createSkipEngine();
+  e.reset('x');
+  assert.equal(e.resumed(), null, 'ohne Countdown heisst "Weiter" weiterspielen');
+  e.ended(next);
+  assert.equal(e.resumed(), null, 'er laeuft: nichts ist aufgehalten');
+  assert.deepEqual(e.paused(), { action: 'hold' });
+  assert.equal(e.countdown.held, true, 'der Bildschirm "Naechste Folge" bleibt stehen');
+  assert.equal(e.paused(), null, 'zweimal Pause ist einmal');
+  assert.equal(e.tick(ctx(1499.9, { reachedEnd: true })).countdown, null, 'eine Zeitmeldung aendert nichts');
+  assert.deepEqual(e.resumed(), { action: 'next' });
+  assert.equal(e.countdown, null);
+  assert.equal(e.resumed(), null, 'nur einmal');
+
+  const f = R.createSkipEngine();
+  f.reset('x');
+  f.tick(ctx(1441));
+  f.ended(next); // lief schon im Abspann
+  assert.deepEqual(f.paused(), { action: 'hold' }, 'am Ende gilt die Pause der naechsten Folge, nicht mehr dem Abspann');
+  assert.deepEqual(f.cancel(), { action: 'close' }, '"Schliessen" wirkt wie bisher');
+});
+
+test('Der Halt gilt nur am beendeten Eintrag: anderer Titel, Neuladen und "Abspielen" nehmen ihn mit; von vorn zaehlt er, wenn niemand "Weiter" gedrueckt hat', () => {
+  const next = { hasNext: true, autoplayNext: true };
+  const held = () => {
+    const e = R.createSkipEngine();
+    e.reset('x');
+    e.ended(next);
+    e.paused();
+    return e;
+  };
+  for (const [what, act] of Object.entries({ 'anderer Titel': (e) => e.reset('y'), Neuladen: (e) => e.dropCountdown(), '"Abspielen"': (e) => e.countdownFinished() })) {
+    const e = held();
+    act(e);
+    assert.equal(e.countdown, null, what);
+    assert.equal(e.resumed(), null, what);
+    assert.deepEqual(e.ended(next), { action: 'start', seconds: 5, inCredits: false }, `${what}: am erneuten Ende beginnt ein neuer`);
+  }
+  const e = held();
+  assert.deepEqual(e.recount(), { action: 'start', seconds: 5, inCredits: false });
+  assert.equal(e.countdown.held, false);
+  assert.equal(e.resumed(), null, '"Weiter" startet dann nichts mehr');
+  assert.equal(e.recount(), null, 'ein laufender beginnt nicht neu');
 });
 
 test('"Ueberspringen" im Abspann mit laufendem Countdown startet die naechste Folge; Neuladen desselben Eintrags verwirft den Countdown ohne Ausblenden', () => {

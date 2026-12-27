@@ -107,4 +107,15 @@ async function create(t, { env = {}, player = {} } = {}) {
 /** Protokoll des Testservers: Meldungen vom Ende, in Sekunden. */
 const stops = () => state.log.filter((l) => l.at === '/Sessions/Playing/Stopped').map((l) => ({ id: l.ItemId, sec: Math.round(l.PositionTicks / 1e7) }));
 
-module.exports = { create, signIn, listen, debug, until, sleep, stops, server, state, items };
+/** Der Befehl des Overlays; wahr, wenn die Wahl gilt (dann bestaetigt es sie). */
+const pick = (p, cmd) => p._onCommand(cmd) !== false;
+/** Wartet, bis mpv so oft geladen hat und der letzte Strom laeuft. */
+const loaded = (p, n) => until(() => p.loads.length >= n && p.cur?.started && !p.busy && p.state.phase === 'playing', `${n} Mal geladen`);
+/** Die Folgen einer Serie des Testservers, der Reihe nach. */
+const episodes = (name) => {
+  const all = [...items.values()];
+  const show = all.find((i) => i.Type === 'Series' && i.Name === name);
+  return all.filter((i) => i.Type === 'Episode' && i.SeriesId === show.Id).sort((a, b) => a.ParentIndexNumber - b.ParentIndexNumber || a.IndexNumber - b.IndexNumber);
+};
+
+module.exports = { create, signIn, listen, debug, until, sleep, stops, pick, loaded, episodes, server, state, items };

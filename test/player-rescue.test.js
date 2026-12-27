@@ -9,7 +9,7 @@ const rig = require('./player-rig');
 const { PlayerController } = require('../src/main/player');
 const { fileTracks } = require('../tools/mock-server');
 
-const { create, debug, until, sleep, state, items } = rig;
+const { create, debug, until, sleep, loaded, state, items } = rig;
 const film = (name) => [...items.values()].find((i) => i.Type === 'Movie' && i.Name === name).Id;
 const beside = film('Neon Harbor'); // daneben: Deutsch 0 (Text), Deutsch 1 (Bild), Spanisch 2 (Ton); in der Datei: Englisch 4 (TrueHD), Deutsch 5 (Dolby Digital), Untertitel en 6, de erzwungen 7
 const hidden = film('The Last Lighthouse'); // Englisch 1, Deutsch 2, Untertitel de 3 und en 5; dazwischen und dahinter blendet der Server Bilduntertitel aus
@@ -36,7 +36,6 @@ const watch = async (t, req, { env, ...o } = {}) => {
   return p;
 };
 const pick = (p, type, id) => assert.ok(p._onCommand({ type, id }) !== false, `${type} ${id} gilt`);
-const loaded = (p, n) => until(() => p.loads.length >= n && p.cur?.started && !p.busy && p.state.phase === 'playing', `${n} Mal geladen`);
 /** Die Fragen seit dem letzten Aufruf: Ton, Untertitel, ohne Direct Play. */
 const asked = () => state.log.splice(0).filter((l) => l.at === 'PlaybackInfo').map((l) => [l.audioIndex, l.subtitleIndex, l.enableDirectPlay === false]);
 const ids = (p) => ['audio', 'sub'].map((type) => p.state.tracks[type].map((r) => r.id));

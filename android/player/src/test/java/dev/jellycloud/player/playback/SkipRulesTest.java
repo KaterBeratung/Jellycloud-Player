@@ -149,7 +149,7 @@ public class SkipRulesTest {
         assertEquals("vor den Abspann gesprungen", "hide", tick(e, 1300, prefs()).countdown);
         assertFalse(e.countdownRunning());
         assertEquals("wieder im Abspann: neu", "start", tick(e, 1441, prefs()).countdown);
-        assertTrue(e.paused());
+        assertEquals("hide", e.paused());
         assertNull("ausgeblendet: kommt im Abspann nicht wieder", tick(e, 1450, prefs()).countdown);
         assertEquals("am Ende kommt er wieder", "start", e.ended(true, prefs()));
         assertFalse(e.countdownInCredits());
@@ -157,7 +157,43 @@ public class SkipRulesTest {
         tick(f, 1441, prefs());
         assertEquals("Ausblenden im Abspann", "hide", f.cancel());
         assertNull(tick(f, 1445, prefs()).countdown);
-        assertFalse("ohne Countdown nichts", f.paused());
+        assertNull("ohne Countdown nichts", f.paused());
+    }
+
+    @Test
+    public void pauseAmEndeHaeltDieNaechsteFolgeAuf() {
+        SkipRules e = new SkipRules();
+        assertFalse("ohne Countdown heisst \"Weiter\" weiterspielen", e.resumed());
+        e.ended(true, prefs());
+        assertFalse("er laeuft: nichts ist aufgehalten", e.resumed());
+        assertEquals("hold", e.paused());
+        assertTrue("der Bildschirm \"Naechste Folge\" bleibt stehen", e.countdownRunning() && e.countdownHeld());
+        assertNull("zweimal Pause ist einmal", e.paused());
+        assertNull("eine Zeitmeldung aendert nichts", e.tick(1499.9, D, SEGS, prefs(), true, true, true).countdown);
+        assertTrue("\"Weiter\": die naechste Folge", e.resumed());
+        assertFalse(e.countdownRunning());
+        assertFalse("nur einmal", e.resumed());
+        SkipRules f = new SkipRules();
+        tick(f, 1441, prefs());
+        f.ended(true, prefs());
+        assertEquals("lief er schon im Abspann, gilt die Pause am Ende der naechsten Folge", "hold", f.paused());
+        assertEquals("\"Schliessen\" wirkt wie bisher", "close", f.cancel());
+    }
+
+    @Test
+    public void derHaltGehtMitDemCountdown() {
+        SkipRules e = new SkipRules();
+        e.ended(true, prefs());
+        e.paused();
+        e.dropCountdown();
+        assertFalse("neu geladen, vom Ende zurueckgesprungen, \"Abspielen\"", e.countdownHeld() || e.resumed() || e.recount());
+        assertEquals("am erneuten Ende beginnt ein neuer", "start", e.ended(true, prefs()));
+        assertFalse("und er laeuft", e.countdownHeld());
+        e.paused();
+        assertTrue("wieder vorn, ohne dass jemand \"Weiter\" gedrueckt hat: von vorn", e.recount());
+        assertTrue(e.countdownRunning() && !e.countdownHeld());
+        assertFalse("\"Weiter\" startet dann nichts mehr", e.resumed());
+        assertFalse("ein laufender beginnt nicht neu", e.recount());
     }
 
     @Test

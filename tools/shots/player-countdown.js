@@ -2,8 +2,9 @@
 // Folgen des Testservers: Rueckblick 0-12 s, Intro 20-85 s, Abspann 5340-5400 s (bis ans Ende); der Simulator spielt 5400 s.
 // Geprueft: ueber dem Bild nur "Intro ueberspringen" (Knopf zeigen: nur Klick; Automatisch: der Knopf fuellt sich nach Spielzeit, Pause haelt ihn an,
 // einmal je Abschnitt), Rueckblick automatisch mit Meldung und ohne Knopf, Countdown "Naechste Folge" schon im Abspann (10 s, das Bild laeuft klein
-// weiter: Raender von mpv und die Aussparung der Flaeche passen zusammen), Ausblenden (am Ende kommt er wieder, 5 s), Anhalten blendet ihn aus,
-// "Schliessen" am Ende schliesst den Player, ohne "Naechste Folge automatisch" schliesst er am Ende, Escape, reduzierte Bewegung.
+// weiter: Raender von mpv und die Aussparung der Flaeche passen zusammen), Ausblenden (am Ende kommt er wieder, 5 s), Anhalten blendet ihn dort aus und haelt
+// ihn am Ende auf (Apple 150.27: Leertaste, "Weiter", Sprung vor das Ende; Medientaste, Medienfenster und minimiertes Fenster prueft
+// test/player-upnext.test.js), "Schliessen" am Ende schliesst den Player, ohne "Naechste Folge automatisch" schliesst er am Ende, Escape, reduzierte Bewegung.
 const path = require('node:path');
 const { server, items } = require('../mock-server');
 
@@ -197,6 +198,67 @@ module.exports = async (ctx) => {
   check('...und nach rund 3 s springt es', (await waitFor(() => player.state.position >= 84, 6500)) && (Date.now() - tOff) / 1000 > 2.2, `${((Date.now() - tOff) / 1000).toFixed(1)} s`);
   await stop();
   cfg({ skipIntro: 'button', skipDelay: 5 });
+
+  // ---------- 10) "Pause" im Countdown am Ende haelt die naechste Folge auf, "Weiter" beginnt sie (Apple 150.27); mit echten Tasten ----------
+  const key = async (keyCode, char) => {
+    const { webContents } = player.overlay;
+    webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    if (char) webContents.sendInputEvent({ type: 'char', keyCode: char });
+    webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    await ctx.wait(80);
+  };
+  /** Die Seite, wie man sie sieht: Frist und Fuellung, die Lage von allem, was stehen bleibt, und ob darunter der Pausenbildschirm liegt. */
+  const page = () => ev(`(() => {
+    const seen = (sel) => { const c = getComputedStyle(document.querySelector(sel)); return c.visibility === 'visible' && +c.opacity > 0.99; };
+    const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); };
+    return { open: !document.querySelector('.upnext').hidden, when: seen('.upnext-when'), fill: seen('.upnext-play .cd'), boxes: ['.upnext-k', '.upnext-title', '.upnext-play', '.upnext-hide', '.upnext-when'].map(box).join(', '), pauseScreen: document.querySelector('#ui').classList.contains('pause-on') };
+  })()`);
+  const atEnd = () => waitFor(() => player.cur?.ended && player.state.upnext, 12000);
+  const on = (item) => player.cur?.item?.Id === item.Id;
+  cfg({ skipOutro: 'off' }); // ohne den Countdown, der schon im Abspann beginnt
+  check('Wiedergabe kurz vor dem Ende', await play(5399));
+  await atEnd();
+  await ctx.wait(700);
+  const counts = await page();
+  check('Am Ende laeuft der Countdown: Frist und Fuellung sind zu sehen', counts.open && counts.when && counts.fill, JSON.stringify(counts));
+  await ctx.capture(path.join(out, 'CD-06-countdown-laeuft.png'), player.overlay);
+  await key('Space');
+  await ctx.wait(500);
+  const stands = await page();
+  check('Leertaste, waehrend "Abspielen" den Fokus hat: sie haelt an, Frist und Fuellung verschwinden, die Seite bleibt und nichts verschiebt sich', on(ep1) && player.state.paused && stands.open && !stands.when && !stands.fill && stands.boxes === counts.boxes, JSON.stringify(stands));
+  await ctx.capture(path.join(out, 'CD-07-aufgehalten.png'), player.overlay);
+  const reached = [];
+  for (let i = 0; i < 4; i++) {
+    await key('Tab');
+    reached.push(await ev(`document.activeElement.className.split(' ')[0]`));
+  }
+  check('Tab geht nur zwischen "Abspielen" und "Schliessen" hin und her, nicht zu den Knoepfen darunter', new Set(reached).size === 2 && reached.every((c) => ['upnext-play', 'upnext-hide'].includes(c)), reached.join(', '));
+  for (const k of ['A', 'I', 'E']) await key(k);
+  check('Menues und Info oeffnen sich nicht unter der Seite', await ev(`!document.querySelector('.pop') && document.querySelector('.info').hidden`));
+  await ctx.wait(6500); // laenger als der Countdown (5 s) und als die Wartezeit des Pausenbildschirms (6 s)
+  const later = await page();
+  check('Die naechste Folge beginnt nicht von selbst, und kein Pausenbildschirm legt sich darunter', on(ep1) && later.open && !later.when && !later.pauseScreen, `${player.cur?.item?.Name} ${JSON.stringify(later)}`);
+  await key('Left');
+  check('Pfeil links nimmt das Ende zurueck: die Seite geht, der Film steht angehalten vor dem Ende', (await waitFor(async () => (await upnextShown()) === false, 2000)) && player.state.paused && Math.round(player.state.position) === 5395, `${player.state.position} s`);
+  await key('Tab');
+  check('...und die Bedienung ist wieder zu erreichen, oben und unten', await ev(`!!document.activeElement.closest('.top, .bar') && !document.querySelector('.top').inert && !document.querySelector('.bar').inert`));
+  await ev(`document.activeElement.blur()`);
+  await key('Space');
+  check('Die Leertaste spielt von dort weiter, am erneuten Ende zaehlt ein neuer Countdown', (await atEnd()) && player.state.upnext.ends > Date.now() + 4000);
+  await ctx.wait(400);
+  await key('Space');
+  await waitFor(() => player.state.paused);
+  await key('Space');
+  check('Aufgehalten beginnt die Leertaste die naechste Folge sofort', (await waitFor(() => on(ep2) && player.state.phase === 'playing', 2500)) && !player.state.paused, player.cur?.item?.Name);
+  await stop();
+  check('Wiedergabe kurz vor dem Ende (Knoepfe mit der Tastatur)', await play(5399));
+  await atEnd();
+  await ctx.wait(400);
+  await key('Tab');
+  await key('Space', ' ');
+  check('Auf "Schliessen" drueckt die Leertaste den Knopf: der Player schliesst', await waitFor(() => !player.mpv && !player.overlay, 6000));
+  await ctx.wait(500);
+  cfg({ skipOutro: 'button' });
 
   check('Keine Konsolenfehler im Player', errors.length === 0, errors.slice(0, 3).join(' | '));
   const pass = results.filter(Boolean).length;

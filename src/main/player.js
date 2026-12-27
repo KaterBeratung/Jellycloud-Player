@@ -64,6 +64,8 @@ const NO_DECODER = /Failed to initialize a decoder for codec/;
 const DECODER_OF = { ad: 'aid', vd: 'vid' };
 /** Weiter als so (s) landet kein Sprung neben seinem Ziel: dann ist es das letzte Bild, weil vom Ziel nichts kam. */
 const ASTRAY_SEC = 60;
+/** Erst ein Sprung weiter als so (s) vor das Ende nimmt es zurueck (_leaveEnd): was danach kommt, waere gleich wieder zu Ende. */
+const LAST_SEC = 1;
 /** Aufnahmen ohne Index: mpv sucht darin jede Stelle mit rund 20 Anfragen. */
 const NO_INDEX = /\b(ts|m2ts|mts|mpegts)\b/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,7 +125,8 @@ class PlayerController extends EventEmitter {
     this._primed = null; // die Folge, mit der eine Serie gleich startet (seriesTarget): { item, client, at }
     this.format = undefined; // Bildformat dieser Wiedergabe (auto | fit | fill | stretch); undefined = Einstellung "Standardbild"
     // Ueberspringen und "Naechste Folge" wie in der Apple-App (Plan P22, E10; Regeln in src/shared/player-rules.js). Den Countdown zaehlt dieser Player
-    // nach der Wanduhr (_countdown: { ends, total, inCredits }); im Abspann laeuft das Bild dabei klein weiter (Raender von mpv, _layoutPicture).
+    // nach der Wanduhr (_countdown: { ends, total, inCredits }; ends null: mit "Pause" aufgehalten); im Abspann laeuft das Bild dabei klein weiter (Raender von
+    // mpv, _layoutPicture).
     this.skip = PlayerRules.createSkipEngine();
     this._skipItem = null;
     this._countdown = null;
@@ -592,10 +595,10 @@ class PlayerController extends EventEmitter {
       }
     });
     on('restore', () => {
-      if (this._pausedByMinimize) {
-        this._pausedByMinimize = false;
-        this.mpv?.setProperty('pause', false).catch(() => {});
-      }
+      if (!this._pausedByMinimize) return;
+      this._pausedByMinimize = false;
+      this._applyCountdown(this.skip.recount()); // vor dem Fortsetzen: das hat niemand gedrueckt, die naechste Folge beginnt also nicht sofort
+      this.mpv?.setProperty('pause', false).catch(() => {});
     });
     if (this.ownsHost) {
       on('close', (e) => {
@@ -821,7 +824,8 @@ class PlayerController extends EventEmitter {
       segments: [],
       next: null,
       lastSent: 0,
-      ended: false,
+      ended: false, // zu Ende gespielt, bei endedAt (Sekunden)
+      endedAt: null,
       started: false,
       forced: prepared.forced, // Umwandlung erzwungen, weil sich die Datei nicht direkt abspielen liess: bleibt beim Neuladen so
       broken: false, // der Strom ist tot (Fehler von mpv, abgerissen)
@@ -1185,6 +1189,7 @@ class PlayerController extends EventEmitter {
           const { aim } = this.mpv;
           if (aim !== null && Math.abs(value - aim) > ASTRAY_SEC) value = aim;
           s.position = value;
+          if (aim !== null) this._leaveEnd(aim); // der Sprung kam vom Medienfenster von Windows; die eigenen haben das vorher entschieden (_seek)
           // mpv meldet die Zeit bei jedem Bild. Weitergegeben wird sie nur etwa zweimal pro Sekunde (oder sofort bei einem Sprung).
           const now = Date.now();
           const last = this._pushedPos;
@@ -1201,12 +1206,16 @@ class PlayerController extends EventEmitter {
       case 'duration':
         if (typeof value === 'number' && this.cur?.started) this._push({ duration: value });
         break;
-      case 'pause':
+      case 'pause': {
+        // Hier kommt jede Pause an, auch die von Medientasten und Medienfenster (das bedient mpv selbst); darum entscheidet sie auch ueber den Countdown
         this._push({ paused: !!value });
         if (!value) this._pausedByMinimize = false; // jemand hat im Hintergrund fortgesetzt: danach zaehlt nur noch, was er selbst waehlt
-        if (this.cur?.started) this._report(value ? 'Pause' : 'Unpause');
-        if (value && this.cur?.started) this._applyCountdown(this.skip.paused());
+        if (!this.cur?.started) break;
+        const cd = value ? this.skip.paused() : this.skip.resumed();
+        if (cd?.action !== 'next') this._report(value ? 'Pause' : 'Unpause'); // sonst geht nicht diese Folge weiter, sondern die naechste beginnt
+        this._applyCountdown(cd);
         break;
+      }
       case 'volume':
         this._push({ volume: value });
         this._persistVolume();
@@ -1219,16 +1228,7 @@ class PlayerController extends EventEmitter {
         this._push({ speed: value });
         break;
       case 'eof-reached':
-        if (value === true) {
-          if (this.cur?.started) this._onEof(); // sonst galt es noch dem Eintrag davor
-        } else if (value === false && this.cur?.ended) {
-          // nach dem Ende zurueckgesprungen: die Folge laeuft wieder, der Countdown vom Ende gilt nicht mehr
-          this.cur.ended = false;
-          if (this._countdown && !this._countdown.inCredits) {
-            this.skip.dropCountdown();
-            this._hideCountdown();
-          }
-        }
+        if (value === true && this.cur?.started) this._onEof(); // sonst galt es noch dem Eintrag davor
         break;
       case 'seeking': // das Bild nach einem Sprung oder dem Laden ist noch nicht da
       case 'paused-for-cache': // mitten im Film fehlen Daten
@@ -1391,7 +1391,7 @@ class PlayerController extends EventEmitter {
     if (!c || !c.started || this.stopping) return;
     const r = this.skip.tick(this._skipContext(pos));
     if (r.skip) {
-      this.mpv?.seek(r.skip.to).catch(() => {});
+      this._seek(r.skip.to);
       this._push({ skipNotice: { type: r.skip.type, at: Date.now() } });
     }
     this._applyCountdown(r.countdown);
@@ -1433,6 +1433,7 @@ class PlayerController extends EventEmitter {
   _applyCountdown(cd) {
     if (!cd) return;
     if (cd.action === 'start') this._startCountdown(cd.seconds, cd.inCredits);
+    else if (cd.action === 'hold') this._holdCountdown();
     else if (cd.action === 'hide') this._hideCountdown();
     else if (cd.action === 'continue') this._countdownAtEnd();
     else if (cd.action === 'close') this.stop(true, 'Ende des Titels');
@@ -1455,6 +1456,13 @@ class PlayerController extends EventEmitter {
     this._push({ upnext: this._upnextState() });
   }
 
+  /** "Pause" am Ende der Folge: der Countdown steht, der Bildschirm "Naechste Folge" bleibt. */
+  _holdCountdown() {
+    clearTimeout(this._cdTimer);
+    this._countdown.ends = null;
+    this._push({ upnext: this._upnextState() });
+  }
+
   _hideCountdown() {
     clearTimeout(this._cdTimer);
     this._cdTimer = null;
@@ -1462,6 +1470,34 @@ class PlayerController extends EventEmitter {
     this._countdown = null;
     this._layoutPicture();
     this._push({ upnext: null });
+  }
+
+  /**
+   * Ein Sprung zu dieser Stelle (s). War die Folge schon zu Ende und liegt die Stelle weiter als LAST_SEC davor, steht sie wieder mittendrin, und der Countdown
+   * vom Ende gilt nicht mehr, ob er lief oder stand. Es zaehlt das Ziel, nicht die Zeit, die mpv meldet: nach dem Ende nennt es die des letzten Bildes, und das
+   * kann lange vor dem letzten Ton stehen.
+   * @returns {boolean} false: sie bleibt zu Ende
+   */
+  _leaveEnd(to) {
+    const c = this.cur;
+    if (!c?.ended) return true;
+    if (to >= c.endedAt - LAST_SEC) return false;
+    c.ended = false;
+    this.skip.dropCountdown();
+    this._hideCountdown();
+    return true;
+  }
+
+  /** Springt zu dieser Stelle (s). Nach dem Ende der Folge geschieht das nur, wenn sie davor liegt. */
+  _seek(to) {
+    if (this._leaveEnd(to)) this.mpv?.seek(to).catch(() => {});
+  }
+
+  /** Springt um so viele Sekunden, nach dem Ende der Folge von dort aus. */
+  _seekBy(by) {
+    const c = this.cur;
+    if (c?.ended) this._seek(Math.max(0, c.endedAt + by));
+    else if (by) this.mpv?.seekBy(by).catch(() => {});
   }
 
   /** Bildschirm "Naechste Folge": Ablauf des Countdowns, die naechste Folge (ohne Bild bei Spoilerschutz) und die Lage des kleinen Bildes. */
@@ -1552,11 +1588,13 @@ class PlayerController extends EventEmitter {
     if (PlayerRules.streamInterrupted({ position: pos, runtimeSec, streamDuration: Number(this.state.duration) || 0, fromServerStream: !!c.res.isHls, missed })) return this._streamBroke();
     if (this.busy) return; // ein Wechsel (Spur, Qualitaet) wird noch geplant: das Ende folgt, sobald er vorbei ist (_change)
     c.ended = true;
+    c.endedAt = pos;
     this._push({ skip: null });
     // Film aus mehreren Dateien: der naechste Teil spielt gleich weiter, ohne Countdown und ohne Rueckfrage (es ist derselbe Film)
     const nextPart = this._upcomingParts()[0];
     if (nextPart && this._playPart(nextPart.Id, { atEnd: true })) return;
     this._applyCountdown(this.skip.ended(this._skipContext()));
+    if (this.state.paused) this._applyCountdown(this.skip.paused()); // die Pause kam mit dem letzten Bild: sie haelt auch diesen Countdown auf
   }
 
   /** So oft hat der Player an dieser Stelle schon neu geladen (_streamBroke); erst wer danach wieder zwei Minuten laeuft, hat neue Versuche. */
@@ -1884,16 +1922,13 @@ class PlayerController extends EventEmitter {
           this._push({ position: Math.max(0, cmd.to !== undefined ? num(cmd.to, 0, 1e7) : this.state.position + num(cmd.by, -36000, 36000)) });
         } else if (cmd.to !== undefined) {
           this._takeJump();
-          m.seek(num(cmd.to, 0, 1e7)).catch(fail);
-        } else if (built) {
-          // Schnelle Tastendruecke zu einem Sprung zusammenfassen
+          this._seek(num(cmd.to, 0, 1e7));
+        } else if (built && !c?.ended) {
+          // Schnelle Tastendruecke zu einem Sprung zusammenfassen; nach dem Ende gilt der erste gleich, sonst begaenne "Weiter" noch die naechste Folge
           this._seekAcc = this._takeJump() + num(cmd.by, -36000, 36000);
-          this._seekTimer = setTimeout(() => {
-            const by = this._takeJump();
-            if (by) this.mpv?.seekBy(by).catch(fail);
-          }, 300);
+          this._seekTimer = setTimeout(() => this._seekBy(this._takeJump()), 300);
         } else {
-          m.seekBy(num(cmd.by, -36000, 36000)).catch(fail);
+          this._seekBy(num(cmd.by, -36000, 36000));
         }
         break;
       case 'volume':
@@ -1954,7 +1989,7 @@ class PlayerController extends EventEmitter {
         const r = this.skip.skipPressed(this._skipContext());
         if (r?.next) this._applyCountdown(this.skip.countdownFinished());
         else if (r?.to !== undefined) {
-          m.seek(r.to).catch(fail);
+          this._seek(r.to);
           this._push({ skip: null });
         }
         break;

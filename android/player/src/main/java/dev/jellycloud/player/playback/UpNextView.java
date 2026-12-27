@@ -182,8 +182,10 @@ final class UpNextView extends FrameLayout {
         invalidate();
     }
 
+    /** Frist unter den Knoepfen; null: der Countdown steht. Ihr Platz bleibt dann leer, damit sich nichts verschiebt (die Spalte steht senkrecht mittig). */
     void setWhen(String s) {
-        if (!s.contentEquals(when.getText())) when.setText(s);
+        when.setVisibility(s == null ? INVISIBLE : VISIBLE);
+        if (s != null && !s.contentEquals(when.getText())) when.setText(s);
     }
 
     /**

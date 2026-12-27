@@ -6,15 +6,16 @@ const { spawn } = require('node:child_process');
 const { text } = require('../shared/app-language');
 const { askAgain } = require('./ask-again');
 
-// Immer beobachtet: aendert sich selten oder wird dauernd gebraucht.
+// Immer beobachtet: aendert sich selten oder wird dauernd gebraucht. Was zugleich neu ist, meldet mpv in dieser Reihenfolge, und die ersten drei brauchen sie:
+// ob am Ende noch Pause ist (player.js, _onEof), und ob eine Zeit schon zum Ende gehoert (_keepAim).
 const OBSERVED = [
+  'pause',
+  'eof-reached',
   'time-pos',
   'duration',
-  'pause',
   'volume',
   'mute',
   'speed',
-  'eof-reached',
   'core-idle',
   'seeking',
   'paused-for-cache',
@@ -88,11 +89,18 @@ class MpvPlayer extends EventEmitter {
     this.aim = null;
     this._to = null;
     this._times = 0;
+    this._unasked = null; // ein Sprung, den die App nicht verlangt hat, bis feststeht, wessen: { before: aim davor } (_keepAim)
     this.entry = null; // Nummer des Eintrags, den mpv gerade laedt oder spielt (load)
     this.on('start-file', (e) => (this.entry = e.playlist_entry_id));
     this.on('seek', () => {
-      this.aim = this._to ?? this.aim;
-      this._to = this._times = null;
+      this.props['eof-reached'] = false; // mpv meldet das nur, wenn es das Ende selbst gemeldet hatte (_askForEnd)
+      this._times = this._watch = null;
+      this._unasked = this._to === null ? { before: this.aim } : null;
+      if (this._unasked) return;
+      this.aim = this._to;
+      // Schnelle Drucke: hat mpv auf einen Sprung noch nicht geantwortet, beginnt hier erst einer davor, und dieser folgt
+      if ([...this.pending.values()].some(({ command }) => command[0] === 'seek')) return;
+      this._to = null;
       this._watchLanding();
     });
     this.on('playback-restart', () => (this._times = 0));
@@ -184,14 +192,45 @@ class MpvPlayer extends EventEmitter {
     }
     if (!msg.event) return;
     if (msg.event === 'property-change') {
+      const resumed = msg.name === 'pause' && this.props.pause && !msg.data;
       this.props[msg.name] = msg.data;
-      if (msg.name === 'time-pos' && this._times !== null && ++this._times > 1) this.aim = null;
+      this._keepAim(msg.name, msg.data);
       this.emit('property', msg.name, msg.data);
+      if (resumed) this._askForEnd();
     } else if (msg.event === 'end-file') {
       this.emit('end-file', { reason: msg.reason, error: msg.file_error, entry: msg.playlist_entry_id });
     } else {
       this.emit(msg.event, msg);
     }
+  }
+
+  /**
+   * Haelt aim nach. Ein Sprung, den die App nicht verlangt hat, kommt vom Medienfenster von Windows, und vor "playback-restart" nennt die Zeit sein Ziel. Oder
+   * mpv springt selbst, weil vom Ziel davor nichts kam: auf das letzte Bild, das es findet, und das meldet es sofort als Ende. Dann bleibt es bei jenem Ziel.
+   * Selten kommen beide Meldungen erst nach "playback-restart", die Zeit zuerst (nachgemessen mit diesem mpv: was es gerade neu abfragt, ueberspringt es).
+   */
+  _keepAim(name, value) {
+    const jump = this._unasked;
+    if (name === 'eof-reached' && value && jump) {
+      this.aim = jump.before;
+      this._unasked = null;
+    }
+    if (name !== 'time-pos') return;
+    if (jump && typeof value === 'number') {
+      this.aim = value;
+      if (this._times === null) this._unasked = null;
+    }
+    // Als laufend gilt der Film mit der zweiten Zeit nach "playback-restart": eine meldet mpv auch fuer das letzte Bild
+    if (this._times !== null && ++this._times > 1) this.aim = this._unasked = null;
+  }
+
+  /**
+   * "Weiter": kam das Ende erst in der Pause (dorthin gesprungen, dort neu geladen), meldet mpv es auch jetzt nicht. Fuer Beobachter sieht es nur bei einem
+   * Sprung nach, beim Bild danach und wenn es zu spielen beginnt oder aufhoert (nachgemessen mit diesem mpv, sobald die Datei Ton hat). Also fragen.
+   */
+  async _askForEnd() {
+    const ended = await this.getProperty('eof-reached').catch(() => false);
+    if (ended && this._to === null && !this.props['eof-reached']) this._onMessage({ event: 'property-change', name: 'eof-reached', data: true });
   }
 
   _write(command, options) {
@@ -221,7 +260,7 @@ class MpvPlayer extends EventEmitter {
   _send(command, options) {
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, command });
       if (!this._write(command, { ...options, request_id: id })) {
         this.pending.delete(id);
         reject(new Error('mpv nicht verbunden'));
@@ -270,7 +309,7 @@ class MpvPlayer extends EventEmitter {
     this.loosePieces = loosePieces;
     this._jump = this._watch = null;
     this.aim = start;
-    this._to = this._times = null;
+    this._to = this._times = this._unasked = null;
     const answers = await Promise.all([
       this.setProperty('curl-enabled', !bridge).catch(() => {}), // ein mpv ohne curl kennt das nicht und liest immer mit FFmpeg
       this.setProperty('network-timeout', bridge ? FILE_TIMEOUT_SEC : STREAM_TIMEOUT_SEC),
@@ -289,9 +328,9 @@ class MpvPlayer extends EventEmitter {
    * Springt genau zu dieser Stelle (Sekunden). Bei loosePieces beginnt das Stueck, das die Liste dafuer nennt, womoeglich erst hinter ihr; mpv zeigte den Film
    * dann von dort an. Wo es beginnt, weiss mpv mit den ersten Daten, lange vor dem ersten Bild: _watchLanding laesst es dann gleich ein Stueck frueher
    * laden (hr-seek-demuxer-offset) und ungesehen bis zur Stelle dekodieren.
-   * aim nennt das Ziel, sobald mpv den Sprung beginnt, und nach dem Laden die Anfangsstelle, bis der Film von dort laeuft; sonst null. Ist der Server gerade
-   * weg, springt mpv von sich aus auf das letzte Bild, das es findet, und meldet das Ende; nur am Ziel ist zu erkennen, dass es keins ist (player.js). Als
-   * laufend gilt der Film mit der zweiten Zeit nach "playback-restart": eine meldet mpv auch fuer das letzte Bild.
+   * aim nennt das Ziel, sobald mpv den Sprung beginnt (auch einen des Medienfensters von Windows), und nach dem Laden die Anfangsstelle, bis der Film von dort
+   * laeuft; sonst null. Ist der Server gerade weg, springt mpv von sich aus auf das letzte Bild, das es findet, und meldet das Ende; nur am Ziel ist zu
+   * erkennen, dass es keins ist (player.js).
    */
   async seek(to) {
     this._to = Math.max(0, Math.min(to, this.prop('duration') || to));
@@ -300,7 +339,7 @@ class MpvPlayer extends EventEmitter {
       this._watch = null;
       this.setProperty('hr-seek-demuxer-offset', 0).catch(() => {});
     }
-    return this.command('seek', to, 'absolute');
+    return this.commandAsync('seek', to, 'absolute'); // so steht die Antwort in der Reihe der Ereignisse: nach dem vorigen Sprung, vor diesem (gemessen mit diesem mpv)
   }
 
   /**
@@ -330,6 +369,7 @@ class MpvPlayer extends EventEmitter {
       this._watch = null;
       if (begins <= jump.to + SEEK_LATE_SEC || jump.back === SEEK_RETRIES) return;
       jump.back += 1;
+      this._to = jump.to;
       this.setProperty('hr-seek-demuxer-offset', jump.back * this.loosePieces).catch(() => {});
       this.setProperty('time-pos', jump.to).catch(() => {}); // anders als der Befehl "seek" wartet das nicht auf das Bild des laufenden Sprungs
     }

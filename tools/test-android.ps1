@@ -14,7 +14,9 @@ $env:JAVA_HOME = Join-Path $tools 'jdk'
 $env:ANDROID_HOME = Join-Path $tools 'sdk'
 $env:PATH = "$tools\jdk\bin;$tools\node;C:\Windows\system32;C:\Windows"
 
-# Testserver starten und warten, bis er antwortet
+# Testserver starten und warten, bis er antwortet. Immer ohne Film (404), auch wo es das Testvideo gibt (tools/sample): sonst haette Media3 ihn je nach Tempo
+# des Rechners schon gelesen, bevor ein Test den Player anhaelt, und jede Stelle endete an den 60 s des Videos
+$env:MOCK_VIDEO = 'ohne-film'
 $log = Join-Path $env:TEMP "jc-android-mock-$Port.log"
 # Pfad relativ zum Arbeitsordner: Start-Process setzt Argumente mit Leerzeichen ("Jellyfin Client") nicht in Anfuehrungszeichen
 $mock = Start-Process -FilePath (Join-Path $tools 'node\node.exe') -ArgumentList @('tools/mock-server.js', $Port) -WorkingDirectory $Root `

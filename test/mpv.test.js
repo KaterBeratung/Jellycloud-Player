@@ -37,7 +37,10 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   const log = path.join(os.tmpdir(), `jc-fake-${process.pid}.log`);
   const m = make({ FAKE_DURATION: '120', FAKE_LOG: log });
   await m.start();
-  t.after(() => m.quit());
+  t.after(async () => {
+    await m.quit();
+    fs.rmSync(log, { force: true });
+  });
 
   await m.load({ url: 'http://x/video', headers: ['Authorization: MediaBrowser Token="t"'], start: 30, aid: 2, sid: 1, externalSubs: [{ index: 9, url: 'http://x/s.srt', title: 'Ext', lang: 'ger' }] });
   await once(m, 'file-loaded');
@@ -63,7 +66,6 @@ test('mpv-Controller: Start, Laden, Seek, Pause, Spuren, Beenden', async (t) => 
   const headers = cmds.find((c) => c.cmd === 'set_property' && c.args[0] === 'http-header-fields');
   assert.deepEqual(headers.args[1], ['Authorization: MediaBrowser Token="t"']);
   assert.ok(cmds.some((c) => c.cmd === 'loadfile' && c.args[0] === 'http://x/video'));
-  fs.rmSync(log, { force: true });
 
   await m.quit();
   assert.equal(m.exited, true);
@@ -205,6 +207,123 @@ test('mpv-Controller: ein Untertitel darf so lange laden, wie der Server braucht
   const open = assert.rejects(m.commandAsync('sub-add', 'http://x/8.srt'), /beendet/);
   m._failPending(new Error('mpv wurde beendet'));
   await open;
+});
+
+/** Was mpv sagt, von Hand: Zeilen wie aus der Pipe, in der Reihenfolge, die am echten gemessen ist. */
+const change = (name, data) => ({ event: 'property-change', name, data });
+const SEEK = { event: 'seek' };
+const SHOWN = { event: 'playback-restart' };
+const begins = (to) => [SEEK, change('time-pos', to), change('seeking', true)];
+const lands = [SHOWN, change('seeking', false)];
+const runs = (from) => [0.04, 0.08].map((s) => change('time-pos', from + s));
+/** Ein Controller ohne mpv: says() spielt ihm Zeilen vor, sent sind seine Befehle. */
+const scripted = () => {
+  const m = new MpvPlayer({ exe: '', args: [], pipe: '' });
+  const sent = [];
+  m.sock = { destroyed: false, write: (line) => sent.push(JSON.parse(line)) };
+  const answer = (s, data = null) => ({ request_id: s.request_id, error: 'success', data });
+  const says = (...lines) => m._onData(lines.flat(2).map((l) => `${JSON.stringify(l)}\n`).join(''));
+  /** Die App springt dorthin, und mpv beginnt. */
+  const jumps = (to) => {
+    m.seek(to);
+    says(answer(sent.at(-1)), begins(to));
+  };
+  return { m, sent, answer, says, jumps };
+};
+
+test('mpv-Controller: nach schnellen Drucken nennt aim das letzte Ziel, ob mpv sie zusammenfasst oder einzeln ausfuehrt', () => {
+  const orders = {
+    'ein Sprung fuer beide': ([a, b]) => [a, b, begins(63), lands],
+    'der erste beginnt vor dem zweiten Druck': ([a, b]) => [a, begins(73), b, lands, begins(63), lands]
+  };
+  for (const [name, order] of Object.entries(orders)) {
+    const { m, sent, answer, says } = scripted();
+    for (const to of [73, 63]) m.seek(to);
+    assert.ok(sent.every((s) => s.async), 'nur so steht die Antwort in der Reihe der Ereignisse');
+    says(order(sent.map((s) => answer(s))));
+    assert.equal(m.aim, 63, name);
+    says(runs(63));
+    assert.equal(m.aim, null, `${name}: der Film laeuft von dort`);
+  }
+});
+
+test('mpv-Controller: beginnt das Stueck erst hinter dem Ziel, holt mpv es frueher, nach schnellen Drucken fuer das letzte, und hoechstens zweimal', async () => {
+  const { m, sent, answer, says } = scripted();
+  m.loosePieces = 6;
+  for (const to of [73, 63]) m.seek(to);
+  const [a, b] = sent.filter((s) => s.command[0] === 'seek');
+  says(answer(a), begins(73), answer(b), lands);
+  const late = { 'demuxer-cache-state': { 'reader-pts': 66 }, seeking: true, 'time-pos': 63 };
+  const earlier = [];
+  for (let i = 0; i < 3; i++) {
+    sent.length = 0;
+    says(begins(63));
+    says(sent.filter((s) => s.command[0] === 'get_property').map((s) => answer(s, late[s.command[1]])));
+    await new Promise((r) => setImmediate(r));
+    earlier.push(sent.find((s) => s.command[1] === 'hr-seek-demuxer-offset')?.command[2]);
+  }
+  assert.deepEqual(earlier, [6, 12, undefined]);
+});
+
+test('mpv-Controller: springt das Medienfenster von Windows, nennt aim dessen Ziel, auch ganz am Ende; springt mpv selbst, bleibt es beim Ziel davor', () => {
+  const END = change('eof-reached', true);
+  const LAST = change('time-pos', 120);
+  // Das Medienfenster: davor steht das Bild eines eigenen Sprungs in der Pause
+  const foreign = {
+    'mitten in den Film': [[begins(95), lands], 95],
+    'noch einmal': [[begins(95), lands, begins(30)], 30],
+    'ans Ende, mit "Weiter" ist der Film vorbei': [[begins(120), lands, END], 120],
+    'gezogen bis ans Ende': [[begins(95), begins(120), lands, END], 120]
+  };
+  for (const [name, [lines, aim]] of Object.entries(foreign)) {
+    const { m, says, jumps } = scripted();
+    jumps(63);
+    says(lands, lines);
+    assert.equal(m.aim, aim, name);
+  }
+  // mpv selbst: vom Ziel kam nichts, es zeigt das letzte Bild und meldet das Ende
+  const own = {
+    'mit Ton': [lands, SEEK, END, LAST, change('seeking', true), lands],
+    'ohne Ton': [SHOWN, SEEK, END, LAST, lands],
+    'die Zeit vor dem Ende': [lands, SEEK, SHOWN, LAST, END, change('seeking', false)]
+  };
+  for (const [name, lines] of Object.entries(own)) {
+    const { m, says, jumps } = scripted();
+    jumps(63);
+    says(lines);
+    assert.equal(m.aim, 63, `${name}, nach einem eigenen Sprung`);
+    says(begins(95), lines);
+    assert.equal(m.aim, 95, `${name}, nach einem des Medienfensters`);
+  }
+});
+
+test('mpv-Controller: kam das Ende in der Pause, meldet mpv es nicht; "Weiter" fragt nach, und ein Sprung nimmt es wieder zurueck', async () => {
+  const { m, sent, answer, says, jumps } = scripted();
+  const ends = [];
+  m.on('property', (name, value) => name === 'eof-reached' && ends.push(value));
+  /** "Weiter", und mpv antwortet auf die Frage nach dem Ende. */
+  const resumes = async (ended, before = () => {}) => {
+    says(change('pause', true));
+    sent.length = 0;
+    says(change('pause', false));
+    assert.deepEqual(sent.map((s) => s.command), [['get_property', 'eof-reached']]);
+    before();
+    says(answer(sent[0], ended));
+    await new Promise((r) => setImmediate(r));
+  };
+  says(change('eof-reached', false), change('pause', false));
+  assert.deepEqual([sent.length, ends], [0, [false]], 'ohne Pause davor fragt niemand');
+  ends.length = 0;
+  await resumes(false);
+  assert.deepEqual(ends, []);
+  await resumes(true);
+  assert.deepEqual([ends, m.prop('eof-reached')], [[true], true]);
+  await resumes(true);
+  assert.deepEqual(ends, [true], 'nur einmal');
+  jumps(63);
+  assert.equal(m.prop('eof-reached'), false, 'nach einem Sprung gilt es nicht mehr');
+  await resumes(true, () => m.seek(10));
+  assert.deepEqual(ends, [true], 'die Antwort kam zu spaet: es geht schon anderswohin');
 });
 
 test('mpv-Controller: ein Programm, das sich nicht starten laesst, ist ein Fehler des Starts und kein Absturz', async () => {

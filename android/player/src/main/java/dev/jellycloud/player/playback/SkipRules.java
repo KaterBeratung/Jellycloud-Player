@@ -14,7 +14,7 @@ import org.json.JSONObject;
  * Countdowns) kommen von der Huelle (mobile/host-capacitor.js), die sie aus den Einstellungen und player-rules.js nimmt.
  *  - Ueber dem Bild nur "Intro ueberspringen" (bei "Automatisch" fuellt sich der Knopf, dann springt der Player).
  *  - Rueckblick und Vorschau nur automatisch (mit Meldung) oder gar nicht.
- *  - Abspann bis ans Ende und es gibt eine naechste Folge: Countdown schon im Abspann; sonst am Ende der Folge.
+ *  - Abspann bis ans Ende und es gibt eine naechste Folge: Countdown schon im Abspann; sonst am Ende der Folge. "Pause" haelt die naechste Folge auf.
  */
 final class SkipRules {
     static final class Segment {
@@ -104,6 +104,8 @@ final class SkipRules {
     private double timerDuration;
     private boolean countdownOn;
     private boolean countdownInCredits;
+    /** Am Ende der Folge mit "Pause" aufgehalten. */
+    private boolean countdownHeld;
     private boolean creditsDismissed;
 
     static List<Segment> segmentsFromJson(String json) {
@@ -128,6 +130,16 @@ final class SkipRules {
 
     boolean countdownInCredits() {
         return countdownOn && countdownInCredits;
+    }
+
+    boolean countdownHeld() {
+        return countdownOn && countdownHeld;
+    }
+
+    private void startCountdown(boolean inCredits) {
+        countdownOn = true;
+        countdownInCredits = inCredits;
+        countdownHeld = false;
     }
 
     static Segment active(List<Segment> segs, double t, Prefs p) {
@@ -159,8 +171,7 @@ final class SkipRules {
         Segment cr = credits(segs, t, duration, p, hasNext);
         if (cr != null) {
             if (!countdownOn && !creditsDismissed && !paused && !reachedEnd) {
-                countdownOn = true;
-                countdownInCredits = true;
+                startCountdown(true);
                 r.countdown = "start";
                 r.countdownSeconds = creditsSeconds(p, t, duration);
                 r.countdownInCredits = true;
@@ -216,16 +227,36 @@ final class SkipRules {
             countdownInCredits = false;
             return "continue";
         }
-        countdownOn = true;
-        countdownInCredits = false;
+        startCountdown(false);
         return "start";
     }
 
-    /** Vom Nutzer angehalten: im Abspann verschwindet der Countdown (true), er kommt erst am Ende wieder. */
-    boolean paused() {
-        if (!countdownOn || !countdownInCredits) return false;
+    /**
+     * Angehalten: wer anhaelt, will nicht gleich in der naechsten Folge landen. Im Abspann verschwindet der Countdown ("hide", er kommt erst am Ende wieder), am
+     * Ende der Folge bleibt er stehen ("hold"); null, wenn keiner laeuft.
+     */
+    String paused() {
+        if (!countdownOn || countdownHeld) return null;
+        if (!countdownInCredits) {
+            countdownHeld = true;
+            return "hold";
+        }
         creditsDismissed = true;
         countdownOn = false;
+        return "hide";
+    }
+
+    /** "Weiter": ist die naechste Folge aufgehalten, beginnt sie sofort, ohne neuen Countdown (true). */
+    boolean resumed() {
+        if (!countdownHeld()) return false;
+        dropCountdown();
+        return true;
+    }
+
+    /** Es geht weiter, ohne dass jemand "Weiter" gedrueckt hat (die App ist wieder vorn, der Anruf vorbei): ein aufgehaltener Countdown zaehlt von vorn (true). */
+    boolean recount() {
+        if (!countdownHeld()) return false;
+        startCountdown(false);
         return true;
     }
 
