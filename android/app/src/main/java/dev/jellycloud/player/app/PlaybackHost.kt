@@ -591,13 +591,13 @@ object PlaybackHost : PlayerHost {
         val player = PlayerActivity.current()?.takeIf { run === active } ?: return null
         if (run.known.isSeries) return null // ihre Folge steht noch nicht fest
         player.closeFromHost()
-        val next = run.next?.takeIf { run.ended }
+        // Stelle und Ende gelten dem Titel, dessen Plan geladen ist. Steht der Plan noch aus (naechste Folge, Teil), beginnt der neue, wo er sollte
+        val loaded = run.plan?.item?.takeIf { it.id == run.known.id }
+        val next = run.next?.takeIf { loaded != null && run.ended }
         val asked = (if (next == null) run.wish else run.onward(next.id)).request
-        // Der Titel, dessen Plan noch aussteht (naechste Folge, Teil), beginnt, wo er sollte
-        val loaded = run.plan?.item?.takeIf { next == null && it.id == run.known.id }
         return PlayRequest(
-            loaded?.let { PlaybackPlanner.withVersion(it, run.source) } ?: next ?: run.known, asked.choice, fromStart = !asked.resume,
-            startTicks = (if (loaded != null) run.stoppedAt else asked.startMs)?.times(10_000),
+            next ?: loaded?.let { PlaybackPlanner.withVersion(it, run.source) } ?: run.known, asked.choice, fromStart = !asked.resume,
+            startTicks = (if (next == null && loaded != null) run.stoppedAt else asked.startMs)?.times(10_000),
             partsOf = run.parts?.parts?.firstOrNull()?.id ?: run.partsOf, playing = asked.playing, versionName = asked.versionName,
         )
     }

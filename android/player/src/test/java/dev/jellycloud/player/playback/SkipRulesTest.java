@@ -177,7 +177,8 @@ public class SkipRulesTest {
         tick(f, 1441, prefs());
         f.ended(true, prefs());
         assertEquals("lief er schon im Abspann, gilt die Pause am Ende der naechsten Folge", "hold", f.paused());
-        assertEquals("\"Schliessen\" wirkt wie bisher", "close", f.cancel());
+        assertNull("\"Ausblenden\" gilt dort nicht mehr", f.cancel());
+        assertTrue("er steht weiter", f.countdownHeld());
     }
 
     @Test
@@ -203,7 +204,8 @@ public class SkipRulesTest {
         assertEquals("continue", e.ended(true, prefs()));
         assertTrue(e.countdownRunning());
         assertFalse(e.countdownInCredits());
-        assertEquals("am Ende schliesst Schliessen den Player", "close", e.cancel());
+        assertNull("ein Klick aus dem Abspann, der erst jetzt ankommt", e.cancel());
+        assertTrue(e.countdownRunning());
         SkipRules f = new SkipRules();
         assertEquals("close", f.ended(false, prefs()));
         SkipRules.Prefs manual = prefs();

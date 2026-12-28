@@ -23,7 +23,7 @@ import java.io.File
 /**
  * Bildschirm "Naechste Folge" bei groesster Schrift auf niedrigen Handys: Ueberschrift, Titel, beide Knoepfe und die Frist stehen ganz im Bild. Dafuer geht
  * zuerst die Beschreibung, dann die zweite Zeile des Titels, zuletzt die Nummer der Folge. Bis Android 13 waechst jede Schrift auf das Doppelte, ab
- * Android 14 grosse weniger. Und mit "Pause" aufgehalten verschiebt sich nichts. Bilder naechste-folge-*.png.
+ * Android 14 grosse weniger. Mit "Pause" aufgehalten und beim Laden der Folge verschiebt sich nichts. Bilder naechste-folge-*.png.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,6 +61,33 @@ class UpNextViewTest {
         assertEquals(before - "Startet in 10 s", places())
     }
 
+    @Test @Config(sdk = [34], qualifiers = "de-rDE-w800dp-h360dp-land-xhdpi")
+    fun beimLadenBleibtAllesAnSeinemPlatz() = staysPut("laedt")
+
+    @Test @Config(sdk = [31], qualifiers = "de-rDE-w711dp-h320dp-land-xhdpi")
+    fun beimLadenBleibtAllesAnSeinemPlatzBisAndroid13() = staysPut("laedt-alt")
+
+    /**
+     * Nach dem Countdown (PlayerActivity.endHere) heissen die Knoepfe "Laedt" und "Schliessen": sie und die Texte darueber ruecken nicht, in keiner Sprache und
+     * bei keiner Schrift, nebeneinander wie untereinander, und keine Beschriftung ist abgeschnitten.
+     */
+    private fun staysPut(image: String) {
+        for (lang in listOf("de", "en")) for (fontScale in listOf(1f, 1.3f, 2f)) for (inCredits in listOf(true, false)) {
+            val texts = PlayerTexts.of(lang)
+            val view = page(fontScale, inCredits, lang)
+            fun places() = visibleTexts(view).map { box(view, it) }
+            val before = places().dropLast(1) // die Frist geht
+            view.showLoading(texts)
+            view.setInCredits(false, texts)
+            arrange(view, inCredits = false)
+            val what = "$lang, Schrift $fontScale, im Abspann: $inCredits"
+            assertEquals(what, before, places())
+            assertEquals(what, listOf(texts.upnextLoading to false, texts.close to true), listOf(view.play, view.hide).map { it.text.toString() to it.isClickable })
+            for (b in listOf(view.play, view.hide)) assertTrue("$what: \"${b.text}\" passt", b.layout.getLineWidth(0) <= b.width - b.compoundPaddingLeft - b.compoundPaddingRight)
+            if (lang == "de" && fontScale == 1f && inCredits) save(view, image)
+        }
+    }
+
     /** Lage auf der Seite; getDrawingRect rechnet mit, dass eine einzeilige, mittige Beschriftung ihren Inhalt verschiebt. */
     private fun box(view: UpNextView, child: View) = Rect().also { child.getDrawingRect(it); view.offsetDescendantRectToMyCoords(child, it) }
 
@@ -71,11 +98,11 @@ class UpNextViewTest {
         return at(0.3f) != at(0.7f)
     }
 
-    private fun page(fontScale: Float, inCredits: Boolean): UpNextView {
+    private fun page(fontScale: Float, inCredits: Boolean, lang: String = "de"): UpNextView {
         RuntimeEnvironment.setFontScale(fontScale)
         val view = UpNextView(RuntimeEnvironment.getApplication())
         view.layoutDirection = View.LAYOUT_DIRECTION_LTR // ohne Fenster steht die Leserichtung sonst nicht fest, und das Symbol in "Abspielen" fehlt
-        val texts = PlayerTexts.of("de")
+        val texts = PlayerTexts.of(lang)
         view.fill(JSONObject().put("label", "S2 · E5").put("title", title).put("overview", overview), Color.WHITE, texts, inCredits, "")
         view.setWhen(texts.upnextIn(10))
         view.visibility = View.VISIBLE
@@ -83,11 +110,11 @@ class UpNextViewTest {
         return view
     }
 
-    private fun arrange(view: UpNextView) {
+    private fun arrange(view: UpNextView, inCredits: Boolean = true) {
         val w = view.resources.displayMetrics.widthPixels
         val h = view.resources.displayMetrics.heightPixels
         val picture = UpNextView.miniPicture(w, h, 16f / 9f)
-        view.place(picture, picture, w, h)
+        view.place(if (inCredits) picture else null, picture, w, h)
         view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
         view.layout(0, 0, w, h)
     }

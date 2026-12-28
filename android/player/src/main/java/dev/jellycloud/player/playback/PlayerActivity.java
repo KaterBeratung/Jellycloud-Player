@@ -203,7 +203,7 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean reportedStart;
     /** Dieser Strom stand schon bereit, der Server gibt ihn also heraus (retryHere). Bleibt, wenn keepPlaying ihn dem Server neu meldet. */
     private boolean ran;
-    /** Wartet auf den Plan der Huelle (naechste Folge, andere Spur, Transcode): Steuerung aus, Ladekreis an. */
+    /** Wartet auf den Plan der Huelle (naechste Folge, andere Spur, Transcode): Steuerung aus, Ladekreis an (nach dem Countdown: "Naechste Folge"). */
     private boolean loading;
     private String errorText;
     private String errorKind;
@@ -231,6 +231,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     // ---- Ueberspringen und Countdown ----
     private double skipTimerStart = Double.NaN;
+    /** "Naechste Folge" steht im Bild: solange der Countdown laeuft oder steht und danach, bis das erste Bild der neuen da ist (waits). */
     private boolean countdownOn;
     private boolean countdownInCredits;
     /** Niemand hat den Countdown angehalten, er wartet nur (App verlassen, Anruf): danach zaehlt er von vorn. */
@@ -453,8 +454,10 @@ public class PlayerActivity extends AppCompatActivity {
         // Ob er laeuft, steht schon fest: ein neuer Titel beginnt laufend (setup, endHere), derselbe behaelt seinen Stand (andere Spur, Qualitaet, Fassung).
         // Was seither kam, gilt, auch ohne Plan: Pause und "Weiter", abgezogene Kopfhoerer, der Weg in den Hintergrund (onStop). Bis 1.2.128 startete ihn
         // erst dieser Schritt, und eine Pause beim Laden ging verloren
-        controls.setActive(true);
-        controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
+        if (!waits()) { // sonst kommt sie mit dem ersten Bild (pictureThere)
+            controls.setActive(true);
+            controls.show(); // kurz zu sehen, was laeuft; blendet beim Abspielen von selbst aus
+        }
         layoutPicture();
         updateNowPlaying();
         askCast();
@@ -534,6 +537,7 @@ public class PlayerActivity extends AppCompatActivity {
             if (state == Player.STATE_READY) {
                 ran = true;
                 if (recoveredAt < 0) recoveredAt = SystemClock.elapsedRealtime();
+                if (!player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)) pictureThere(); // nur Ton: ein erstes Bild kommt nie
             }
             if (state == Player.STATE_READY && !reportedStart) {
                 reportedStart = true;
@@ -587,6 +591,11 @@ public class PlayerActivity extends AppCompatActivity {
             if (loading || finishing) return;
             selectPlannedTracks();
             updateTrackButtons();
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            if (!loading && !finishing) pictureThere();
         }
 
         @Override
@@ -652,6 +661,7 @@ public class PlayerActivity extends AppCompatActivity {
     private void tickRules() {
         if (player == null || finishing || loading || !reportedStart) return;
         subtitleFiles.releaseEnd(player);
+        if (waits()) return; // ohne Bildflaeche (App verlassen) ist die neue Folge schon bereit, ihre Regeln gelten erst mit dem Bild
         double t = player.getCurrentPosition() / 1000.0;
         SkipRules.Result r = skip.tick(t, durationSec(), segments, prefs, next != null, PlayerControls.paused(player), ended);
         if (r.skip != null) {
@@ -850,9 +860,12 @@ public class PlayerActivity extends AppCompatActivity {
         if (skip.recount()) count(prefs.countdown);
     }
 
-    /** Der Countdown lief schon im Abspann, jetzt ist die Folge zu Ende: er zaehlt weiter, statt des kleinen Bildes steht das der naechsten Folge. */
+    /**
+     * Statt des kleinen Bildes steht das der naechsten Folge, und "Ausblenden" heisst "Schliessen": der Countdown lief schon im Abspann und zaehlt am Ende der
+     * Folge weiter, oder er ist um und die naechste laedt.
+     */
     private void countdownAtEnd() {
-        if (!countdownOn) return;
+        if (!countdownOn || !countdownInCredits) return;
         countdownInCredits = false;
         upnext.setInCredits(false, texts);
         layoutPicture();
@@ -870,17 +883,32 @@ public class PlayerActivity extends AppCompatActivity {
         askCast();
     }
 
+    /**
+     * Die Seite "Naechste Folge" steht, ihr Countdown ist um (abgelaufen, "Abspielen", "Weiter"): sie wartet auf das erste Bild der Folge, die sie nennt. Das
+     * sagt nur diese Regel. Bis 1.2.139 ging die Seite sofort, und bis zum Bild lag die Steuerung auf Schwarz.
+     */
+    private boolean waits() {
+        return countdownOn && !skip.countdownRunning();
+    }
+
+    /** Das erste Bild ist da (oder es kommt keins, weil nur der Ton laeuft): wartet die Seite darauf, geht sie jetzt. */
+    private void pictureThere() {
+        if (!waits()) return;
+        controls.setActive(true);
+        controls.show(); // vor hideCountdown: stellt es die Frage der Uebertragung, geht der Fokus nach ihr auf Abspielen/Pause zurueck statt auf "Zurueck"
+        hideCountdown();
+    }
+
     private void onCountdownEnd() {
         if (!countdownOn) return;
         skip.dropCountdown();
         playNext();
     }
 
-    /** "Ausblenden" (im Abspann: das Bild wird wieder gross) bzw. "Schliessen" (am Ende: der Player schliesst), auch ueber die Zurueck-Taste. */
+    /** "Ausblenden" (im Abspann: das Bild wird wieder gross) bzw. "Schliessen" (am Ende und beim Laden: der Player schliesst), auch ueber die Zurueck-Taste. */
     private void onCountdownCancel() {
-        String c = skip.cancel();
-        if ("hide".equals(c)) hideCountdown();
-        else if ("close".equals(c)) close();
+        if ("hide".equals(skip.cancel())) hideCountdown();
+        else close();
     }
 
     private void playNext() {
@@ -890,7 +918,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     /**
      * Diese Wiedergabe endet hier (naechste Folge, andere Spur, Transcode): Stelle an Jellyfin, Strom des Servers beenden, dann um einen Plan bitten und
-     * mit dem Ladekreis warten. Bei einer anderen Spur bleibt das letzte Bild stehen.
+     * mit dem Ladekreis warten, nach dem Countdown mit der Seite "Naechste Folge". Bei einer anderen Spur bleibt das letzte Bild stehen.
      */
     private void requestPlan(String kind, int audio, int subtitle) {
         if (!endHere(kind)) return;
@@ -924,8 +952,16 @@ public class PlayerActivity extends AppCompatActivity {
         reporter.stop(lastPos);
         loading = true;
         dismissDialog();
+        // Laeuft der Countdown noch (andere Spur, Transcode), geht die Seite. Wer von ihr kommt, hat ihn schon beendet; auch wenn der Strom der neuen Folge vor
+        // dem ersten Bild umgewandelt werden muss, steht sie weiter
+        boolean pageStays = waits();
         skip.dropCountdown();
-        hideCountdown();
+        if (pageStays) {
+            handler.removeCallbacks(countdownEnd);
+            recountLater = false;
+            upnext.showLoading(texts);
+            countdownAtEnd();
+        } else hideCountdown();
         hideSkip();
         hideNotice();
         controls.setActive(false);
@@ -936,7 +972,7 @@ public class PlayerActivity extends AppCompatActivity {
             player.clearMediaItems();
             player.play(); // schon jetzt, nicht erst mit dem Plan: eine Pause, die beim Laden kommt, gilt dem neuen Titel
         }
-        spinner.setVisibility(View.VISIBLE);
+        if (!pageStays) spinner.setVisibility(View.VISIBLE);
         return true;
     }
 
@@ -1579,7 +1615,7 @@ public class PlayerActivity extends AppCompatActivity {
         boolean wantsPlay = !PlayerControls.paused(player);
         boolean moves = player.isPlaying();
         long d = player.getDuration();
-        nowPlaying.setPlayback(wantsPlay, moves || (wantsPlay && countdownOn), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
+        nowPlaying.setPlayback(wantsPlay, moves || (wantsPlay && skip.countdownRunning()), player.getCurrentPosition(), d == C.TIME_UNSET ? 0L : d,
             moves ? player.getPlaybackParameters().speed : 0f);
     }
 
@@ -1779,12 +1815,12 @@ public class PlayerActivity extends AppCompatActivity {
 
         upnext = new UpNextView(this);
         upnext.play.setOnClickListener(v -> {
-            if (!countdownOn || loading) return;
+            if (!countdownOn || waits()) return;
             skip.dropCountdown();
             playNext();
         });
         upnext.hide.setOnClickListener(v -> {
-            if (countdownOn && !loading) onCountdownCancel();
+            if (countdownOn) onCountdownCancel();
         });
         stage.addView(upnext, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1878,9 +1914,12 @@ public class PlayerActivity extends AppCompatActivity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** Leertaste auf "Naechste Folge": Pause und "Weiter" wie im Film, obwohl "Abspielen" den Fokus von selbst hat. Nur "Schliessen" drueckt sie. */
+    /**
+     * Leertaste auf "Naechste Folge": Pause und "Weiter" wie im Film, obwohl "Abspielen" den Fokus von selbst hat. Nur "Schliessen" drueckt sie, und auf
+     * "Laedt" tut sie nichts.
+     */
     private boolean spaceOnUpnext(KeyEvent e) {
-        if (e.getKeyCode() != KeyEvent.KEYCODE_SPACE || upnext.hide.isFocused()) return false;
+        if (e.getKeyCode() != KeyEvent.KEYCODE_SPACE || upnext.hide.isFocused() || waits()) return false;
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             togglePlay();
             controls.show(); // im Abspann ist die Seite jetzt weg, und der Film steht
@@ -1910,7 +1949,7 @@ public class PlayerActivity extends AppCompatActivity {
             controls.hide();
             return;
         }
-        if (countdownOn && !loading) {
+        if (countdownOn) {
             onCountdownCancel();
             return;
         }
@@ -2056,9 +2095,9 @@ public class PlayerActivity extends AppCompatActivity {
         if (player == null || finishing) return;
         // „Laeuft gerade“ bietet ab jetzt kein Abspielen an (ein Tippen darauf holt die App zurueck)
         if (nowPlaying != null) nowPlaying.setVisible(false);
-        boolean waits = recountLater || !skip.countdownHeld(); // wer ihn selbst angehalten hat, findet ihn so wieder
+        boolean heldByUser = skip.countdownHeld() && !recountLater; // wer ihn selbst angehalten hat, findet ihn so wieder
         player.pause();
-        recountLater = waits && skip.countdownHeld();
+        recountLater = !heldByUser && skip.countdownHeld();
         snapshot();
         if (reportedStart && !loading) reporter.progress(lastPos, true);
         leftAt = SystemClock.elapsedRealtime();

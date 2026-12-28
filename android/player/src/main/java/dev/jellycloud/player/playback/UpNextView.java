@@ -37,6 +37,7 @@ import org.json.JSONObject;
  * Bildschirm "Naechste Folge" wie im Player unter Windows (.upnext in src/player/player.css): dunkler Grund, rechts Folge, Titel, Beschreibung und die Knoepfe
  * "Abspielen" (fuellt sich mit dem Countdown) und "Ausblenden" bzw. "Schliessen". Im Abspann laeuft das Bild links klein weiter: die Ansicht laesst dort ein
  * Loch mit runden Ecken, darunter liegt der verkleinerte PlayerView. Am Ende steht an derselben Stelle das Bild der naechsten Folge (bei Spoilerschutz keins).
+ * Ist der Countdown um, steht der Bildschirm mit "Laedt" weiter, bis der Player ihn mit dem ersten Bild der Folge schliesst.
  */
 final class UpNextView extends FrameLayout {
     private static final int BACKDROP = 0xF507080C;
@@ -58,6 +59,7 @@ final class UpNextView extends FrameLayout {
     private final TextView when;
     final CountdownButton play;
     final CountdownButton hide;
+    private final Drawable icon;
     private Rect hole;
     private String imageUrl = "";
 
@@ -109,11 +111,8 @@ final class UpNextView extends FrameLayout {
         actions = new LinearLayout(c);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         play = new CountdownButton(c, true);
-        Drawable icon = ContextCompat.getDrawable(c, R.drawable.jc_ic_play);
-        if (icon != null) {
-            icon.setBounds(0, 0, dp(20), dp(20));
-            play.setCompoundDrawablesRelative(icon, null, null, null);
-        }
+        icon = ContextCompat.getDrawable(c, R.drawable.jc_ic_play);
+        if (icon != null) icon.setBounds(0, 0, dp(20), dp(20));
         hide = new CountdownButton(c, false);
         hide.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         actions.addView(play);
@@ -171,12 +170,45 @@ final class UpNextView extends FrameLayout {
         label.setText(next == null ? "" : next.optString("label", ""));
         title.setText(next == null ? "" : next.optString("title", ""));
         text.setText(next == null ? "" : next.optString("overview", ""));
-        play.setText(t.upnextPlay);
+        // Beide Knoepfe sind gleich so breit, wie "Laedt" und "Schliessen" sie beim Warten brauchen: danach ruecken sie nicht und klappen nicht untereinander
+        int loading = label(play, null, t.upnextLoading);
+        play.setMinWidth(Math.max(loading, label(play, icon, t.upnextPlay)));
+        play.setClickable(true);
+        int close = label(hide, null, t.close);
+        hide.setMinWidth(inCredits ? Math.max(close, label(hide, null, t.upnextHide)) : 0);
         setInCredits(inCredits, t);
         loadImage(next == null ? "" : next.optString("imageUrl", ""), auth);
     }
 
+    /** Beschriftet den Knopf neu und sagt, wie breit er damit von selbst waere. */
+    private static int label(TextView button, Drawable icon, String text) {
+        button.setCompoundDrawablesRelative(icon, null, null, null);
+        button.setText(text);
+        button.setMinWidth(0);
+        button.measure(0, 0);
+        return button.getMeasuredWidth();
+    }
+
+    /**
+     * Der Countdown ist um, die Folge laedt: statt "Abspielen" steht "Laedt" und nimmt nichts mehr an. Deaktiviert waere der Knopf falsch, dann ginge sein
+     * Fokus an "Schliessen", und das naechste OK schloesse den Player. Ein Druck, der noch vor dem Ablauf begann, verfaellt.
+     */
+    void showLoading(PlayerTexts t) {
+        play.setPressed(false);
+        play.setClickable(false);
+        play.setText(t.upnextLoading);
+        play.setCompoundDrawablesRelative(null, null, null, null);
+        play.setProgress(null);
+        setWhen(null);
+    }
+
+    /**
+     * "Ausblenden" im Abspann, "Schliessen" danach. Wechselt das Wort unter dem Finger, verfaellt der Druck, auch wenn er schon zu Ende ist und nur sein Klick
+     * noch in der Schlange des Hauptfadens steht: sonst schloesse er den Player.
+     */
     void setInCredits(boolean inCredits, PlayerTexts t) {
+        hide.cancelPendingInputEvents();
+        hide.setPressed(false);
         hide.setText(inCredits ? t.upnextHide : t.close);
         thumb.setVisibility(inCredits ? GONE : VISIBLE);
         invalidate();

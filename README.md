@@ -1284,16 +1284,21 @@ Einstellungen *Überspringen* und *Standardbild* der Apple-App), unter Windows u
   oder derselbe neu geladen. Ist der Player weggelegt (Android: App im Hintergrund, Windows: minimiert mit *Beim Minimieren pausieren*) oder hat unter Android ein
   Anruf den Ton, wartet der Countdown und zählt danach von vorn; wer ihn selbst angehalten hat, findet ihn so wieder. Bis 1.2.129 begann die nächste Folge trotz
   Pause, unter Android auch mitten im Anruf.
+- **Der Bildschirm steht bis zum ersten Bild** (Windows und Android seit 1.2.140, Apple 151.120): ist der Countdown abgelaufen oder *Abspielen* gedrückt, bleibt
+  er stehen, bis die neue Folge ihr erstes Bild zeigt, nie nach einer geschätzten Zeit. Er nennt die Folge, die lädt, und zeigt links ihr Bild; der Knopf wird zu
+  *Lädt* und lässt sich nicht noch einmal drücken, *Schließen* (Escape, Zurück) schließt den Player. Scheitert das Laden, steht der Fehler da (Android: der Player
+  schließt mit der Meldung). Ein Druck gilt dem Wort, auf dem er begann: wird aus *Ausblenden* gerade *Schließen*, schließt er nichts. Bis 1.2.139 ging der
+  Bildschirm mit dem Ende des Countdowns, und dazwischen stand das letzte Bild der alten Folge oder Schwarz mit Ladekreis.
 - **Tags** neben dem Titel in der Reihenfolge der Apple-App (`src/shared/media-tags.js player`): wie der Server liefert, die Auflösung, die wirklich ankommt,
   HDR nur bei HDR-Ausgabe, das Tonformat mit den Kanälen nach dem Umwandeln, der Bildcodec; was nicht passt, fällt hinten weg.
 - **Bildformat** (*Qualität & Bildformat* im Player, *Standardbild* in den Einstellungen): Automatisch, Einpassen, Füllen, Dehnen. *Automatisch* füllt bei
   fast gleichem Seitenverhältnis von Bild und Fläche (bis 12 % Unterschied, eigene Wahl: die Apple-App nennt ihren Wert nicht), sonst passt es ein.
 - Technik Windows (`src/main/player.js`): `createSkipEngine` bei jeder Zeitmeldung, das kleine Bild über die Ränder von mpv (`video-margin-ratio-*`,
-  `miniPicture`) mit einem Loch im Overlay; Countdown nach der Wanduhr, nie als CSS-Ablauf (zählt auch bei *Bewegung reduzieren*). Android siehe
-  `mobile/README.md`.
-- Geprüft: `test/player-rules.test.js`, `test/player-upnext.test.js` (Pause und „Weiter“ am Ende), `test/player-tags.test.js` (Fälle aus `MediaTagTests`),
-  JUnit `SkipRulesTest` (dieselben Fälle für Android) und `FilmTimeHlsTest` (Pause und „Weiter“ am Ende im Player von Android), Szenarien
-  `player-countdown.js`, `player.js`, `transcode-audio.js`, `limits.js`, `android-host.js` (Spoilerschutz der nächsten Folge nur dort); 15 + 5 + 9
+  `miniPicture`) mit einem Loch im Overlay; Countdown nach der Wanduhr, nie als CSS-Ablauf (zählt auch bei *Bewegung reduzieren*); danach wartet der
+  Bildschirm auf `playback-restart` von mpv (`_awaited`). Android siehe `mobile/README.md`.
+- Geprüft: `test/player-rules.test.js`, `test/player-upnext.test.js` (Pause und „Weiter“ am Ende, Warten auf das erste Bild), `test/player-tags.test.js` (Fälle aus `MediaTagTests`),
+  JUnit `SkipRulesTest` (dieselben Fälle für Android) und `FilmTimeHlsTest` (Pause und „Weiter“ am Ende und Warten auf das erste Bild im Player von Android), Szenarien
+  `player-countdown.js`, `player.js`, `transcode-audio.js`, `limits.js`, `android-host.js` (Spoilerschutz der nächsten Folge nur dort); 15 + 5 + 9 + 23
   Gegenproben. Das Zurückspulen aus dem Abspann prüfen nur die Unit-Tests. Nicht auf einem Android-Gerät geprüft.
 
 ## Folgen und Staffeln im Player
@@ -1325,7 +1330,7 @@ Fassung desselben Titels. Es gibt dafür keine Einstellung, keinen Hinweis und k
   schon einmal lief, zählt nur, was auf der Seite gewählt ist.
 - **Fassung:** läuft eine Folge in einer von mehreren Fassungen („4K“), nimmt die nächste die mit demselben Namen, sonst die erste. Hat eine Folge dazwischen nur eine, bleibt der Name gemerkt.
 - **Schon beim Planen:** die Nummern stehen in der einen PlaybackInfo der neuen Folge, zusammen mit der Fassung, für die sie gelten (ein Server übergeht sie sonst). Nichts wird danach umgeschaltet. Unter Windows bleiben die Menüs bedienbar,
-  solange die nächste Folge lädt: was man dort wählt, gilt für sie.
+  solange die nächste Folge lädt (außer hinter dem Bildschirm *Nächste Folge*): was man dort wählt, gilt für sie.
 - **Verlangt und gelaufen sind zweierlei:** ein neuer Plan für denselben Titel (andere Qualität, Rückfall auf Umwandlung) behält, was läuft, ohne dass es dadurch als gewählt gilt.
 - **Jellyfin 12** führt jede Fassung als eigenen Eintrag mit eigener Stelle und eigenen Spuren: die App rechnet mit dem Eintrag der Fassung, die zuletzt lief. Ältere Server merken sich je Titel nur eine Nummer; startet man dort eine andere Fassung
   als gestern, lässt sich nicht erkennen, zu welcher sie gehört.
@@ -1432,7 +1437,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | Szenario | prüft |
 | --- | --- |
 | `player.js` | Oberfläche des Players, Layout ohne Überlappung, Server-Meldungen, Intro überspringen, Abschnitte auf der Zeitleiste, Bildschirm *Nächste Folge* |
-| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, Pause hält sie auf und *Weiter* beginnt sie, Sprung vor das Ende, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren* |
+| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, Pause hält sie auf und *Weiter* beginnt sie, Sprung vor das Ende, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren*; danach steht der Bildschirm bis zum ersten Bild (*Lädt*, nichts verschiebt sich, Tasten ohne Wirkung, *Schließen* auf jedem Weg, Englisch, Fehler) |
 | `web-mode.js` | **Oberfläche ohne Electron** (eigenes Fenster ohne Vorlade-Datei, Mock-Server mit CORS): `window.jc` aus `src/web/jc-web.js`, Anmeldung und Fehler (401), Konfiguration in localStorage (Token kodiert), Neustart bleibt angemeldet, Startseite, Film, Serie, Suche, Einstellungen ohne Desktop-Bereiche, Bilder direkt vom Server, Wiedergabe-Haken (`JCHost.play`), Ereignisse der Hülle, gebauter Ordner `www`; **kompakte Ansicht** bei 390 px (Tab-Leiste unten, keine Überlappung, kein Scrollbalken, Poster über dem Titel, drei Spalten, kein seitlicher Überlauf, Anmeldekarte im Bild) und wieder 1280 px (Desktop-Layout wie zuvor), Aufnahmen `W-02` bis `W-08` |
 | `player-fullscreen.js` | **Vollbild im Player** (Simulator, native Messung per GetWindowRect): im Fenster deckt das Overlay genau den Host, im Vollbild den ganzen Bildschirm mit mindestens einem Bildpunkt Reserve ringsum (gegen den Taskleistenstreifen unten), nach erneutem Angleichen unverändert, zurück im Fenster wieder ohne Rand |
 | `player-jump.js` | **Sprungknöpfe drehen** (Simulator, echte Maus im Steuerungs-Fenster): Klick zurück und vor (Sprung, eine Drehung gegen bzw. mit dem Uhrzeigersinn, Zwischenwerte), die Zahl steht still, die Pfeilspitze liegt mittendrin woanders und danach wieder am Platz, zwei schnelle Klicks hängen zwei Drehungen aneinander (der Winkel läuft nie zurück), `J` und `L` drehen mit, Pfeil rechts nicht, *Bewegung reduzieren* (nur Abblenden), Sprungweite 30 s (Zahl, Hinweistext, Sprung), Kreisel und stehende Zeit, solange das Bild der neuen Stelle fehlt |
@@ -1522,7 +1527,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | `perf-library.js` | Kennzahlen für große Bibliotheken (`PERF_N`, `PERF_LABEL`), zum Vergleich vor und nach Änderungen |
 | `real.js` | Ablauf mit dem **echten** mpv (Einbetten, Sichtbarkeit per Pixelmessung, Seek, Vollbild mit 2 Einheiten Rand); ohne `JC_FAKE_MPV` starten. Die vier Pixelmessungen brauchen Zugriff auf den Bildschirm, sonst `SKIP` |
 
-`test/fake-mpv.js` lässt sich per Umgebung steuern, etwa `FAKE_NO_AO=1` (Tonausgabe nicht zu öffnen), `FAKE_FAIL_DIRECT=1` (Direct Play scheitert), `FAKE_DEVICE_CHANNELS`, `FAKE_TRACKS` (Spuren je Datei), `FAKE_NO_DECODER` (Formate, die mpv nicht lesen kann); die Liste steht im Kopf der Datei.
+`test/fake-mpv.js` lässt sich per Umgebung steuern, etwa `FAKE_NO_AO=1` (Tonausgabe nicht zu öffnen), `FAKE_FAIL_DIRECT=1` (Direct Play scheitert), `FAKE_LOAD_MS` und `FAKE_PICTURE_MS` (bis die Datei offen ist, bis zum ersten Bild), `FAKE_DEVICE_CHANNELS`, `FAKE_TRACKS` (Spuren je Datei), `FAKE_NO_DECODER` (Formate, die mpv nicht lesen kann); die Liste steht im Kopf der Datei.
 
 ## Aufbau
 

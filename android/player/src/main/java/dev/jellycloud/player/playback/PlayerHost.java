@@ -6,9 +6,9 @@ package dev.jellycloud.player.playback;
  */
 public interface PlayerHost {
     /**
-     * Der Player braucht einen Plan und wartet mit dem Ladekreis: "start" (ohne Plan geoeffnet), "next" (naechste Folge), "switch" (andere Spur: bei
-     * HLS jede, sonst eine, die nur der Server liefern kann) oder "transcode" (Rueckfall). Die Antwort kommt spaeter mit PlayerActivity.load; ohne Plan mit
-     * keepPlaying (es laeuft weiter, was lief) oder closeFromHost.
+     * Der Player braucht einen Plan und wartet mit dem Ladekreis (nach dem Countdown mit der Seite "Naechste Folge"): "start" (ohne Plan geoeffnet), "next"
+     * (naechste Folge), "switch" (andere Spur: bei HLS jede, sonst eine, die nur der Server liefern kann) oder "transcode" (Rueckfall). Die Antwort kommt
+     * spaeter mit PlayerActivity.load; ohne Plan mit keepPlaying (es laeuft weiter, was lief) oder closeFromHost.
      *
      * @return false, wenn die Huelle gerade keinen Plan liefern kann; der Player schliesst dann.
      */

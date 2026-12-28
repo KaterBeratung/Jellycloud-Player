@@ -1,13 +1,14 @@
 'use strict';
 /**
  * Der Countdown am Ende einer Folge (seit 1.2.130, Apple 150.27): "Pause" haelt die naechste auf, "Weiter" beginnt sie, ein Sprung zurueck nimmt das Ende zurueck.
+ * Danach steht der Bildschirm bis zum ersten Bild der neuen Folge (seit 1.2.140, Apple 151.120).
  * Ablauf im Player selbst, siehe player-rig.js; die Regeln stehen in player-rules.js und haben eigene Tests, die Oberflaeche prueft das Szenario player-countdown.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const rig = require('./player-rig');
 
-const { create, debug, until, sleep, stops, pick, loaded, state } = rig;
+const { create, debug, until, sleep, stops, pick, loaded, state, items } = rig;
 const at = (sec) => sec * 1e7;
 const [first, second, third] = rig.episodes('Harbor Lights');
 const END = 5400; // so lang spielt der Simulator; der Abspann beginnt bei 5340 s
@@ -276,4 +277,154 @@ test('Solange die naechste Folge geplant wird, bewegt ein Sprung die alte nicht 
   await starts(p, second);
   await debug('delay?plan=0');
   assert.deepEqual([jumps, p.loads.length], [[], 2]);
+});
+
+/**
+ * Was ab jetzt geschieht. seen: der Bildschirm bei jeder Aenderung, mit der Zahl der ersten Bilder, die mpv bis dahin gemeldet hat. sent: der Reihe nach, was an
+ * mpv ging, soweit man es sieht (anhalten, das kleine Bild wieder gross, laden).
+ */
+const watch = (p) => {
+  const seen = [];
+  const sent = [];
+  let pictures = 0;
+  p.mpv.prependListener('playback-restart', () => (pictures += 1));
+  const push = p._push.bind(p);
+  p._push = (patch) => {
+    push(patch);
+    if (!('upnext' in patch)) return;
+    const u = patch.upnext;
+    const now = JSON.stringify(u ? [u.loading ? 'wartet' : 'zaehlt', u.next.id, pictures] : ['weg', pictures]);
+    if (now !== seen.at(-1)) seen.push(now);
+  };
+  const write = p.mpv._write.bind(p.mpv);
+  p.mpv._write = (command, options) => {
+    const what = command[1] === 'video-margin-ratio-right' ? 'gross' : command[0];
+    if (['stop', 'gross', 'loadfile'].includes(what)) sent.push(what);
+    return write(command, options);
+  };
+  return { seen: () => seen.map((s) => JSON.parse(s)), sent };
+};
+const next = (p, id = second.Id) => pick(p, { type: 'next', id });
+
+test('Der Bildschirm steht bis zum ersten Bild der neuen Folge und nennt durchgehend sie, was sie auch beginnt', async (t) => {
+  const env = { FAKE_PICTURE_MS: '600' };
+  const credits = async () => {
+    const p = await from(t, 5345, { env, player: { skipOutro: 'auto' } }); // zaehlt 5 s, der Abspann dauert laenger
+    await until(() => p.state.upnext?.inCredits, 'Countdown im Abspann');
+    return p;
+  };
+  const end = () => atEnd(t, { env });
+  const paused = async () => {
+    const p = await end();
+    await hold(p);
+    return p;
+  };
+  const nothing = () => {};
+  await debug('delay?plan=0.4');
+  await Promise.all(
+    Object.entries({
+      'im Abspann abgelaufen': [credits, nothing],
+      'im Abspann gedrueckt': [credits, next],
+      'am Ende abgelaufen': [end, nothing],
+      'am Ende gedrueckt': [end, next],
+      'am Ende "Weiter"': [paused, (p) => press(p, false)]
+    }).map(async ([way, [prepare, begin]]) => {
+      const p = await prepare();
+      const { seen, sent } = watch(p);
+      begin(p);
+      await until(() => p.cur?.item.Id === second.Id, `${way}: Folge 2 ist geplant`);
+      const { loading, ends, inCredits, rect } = p.state.upnext ?? {};
+      assert.deepEqual([loading, ends, inCredits, rect, p.state.next.id], [true, null, false, null, third.Id], `${way}: er wartet, und danach kaeme schon die dritte`);
+      await starts(p, second);
+      assert.deepEqual(seen(), [['wartet', second.Id, 0], ['weg', 1]], way);
+      assert.deepEqual(sent, prepare === credits ? ['stop', 'gross', 'loadfile'] : ['stop', 'loadfile'], `${way}: das letzte Bild der alten ist weg, bevor es gross wuerde`);
+    })
+  );
+  await debug('delay?plan=0');
+});
+
+test('Er wartet auch den zweiten Versuch ab, wenn sich die Datei nicht oeffnen laesst und der Server sie umwandelt', async (t) => {
+  const p = await atEnd(t, { env: { FAKE_FAIL_DIRECT: '1', FAKE_PICTURE_MS: '300' } });
+  const { seen } = watch(p);
+  next(p);
+  await starts(p, second);
+  assert.deepEqual(p.loads.slice(-2), [{ id: second.Id, hls: false }, { id: second.Id, hls: true }]);
+  assert.deepEqual(seen(), [['wartet', second.Id, 0], ['weg', 1]]);
+});
+
+test('Scheitert die neue Folge, steht der Fehler da statt des Bildschirms, und der Kopf nennt sie', async (t) => {
+  const fails = async (p) => {
+    next(p);
+    assert.equal(p.state.upnext.loading, true);
+    await until(() => p.state.phase === 'error', 'Fehlerbild');
+    assert.deepEqual([p.state.upnext, p.cur], [null, null]);
+    assert.match(p.state.subtitle, /^S1 · E2 · /);
+  };
+  const opening = await atEnd(t, { env: { FAKE_FAIL_DIRECT: '1' } }); // die erste lief ueber den Server
+  opening.getSettings().player.allowTranscode = false;
+  await fails(opening);
+  const planning = await atEnd(t);
+  await debug('fault?plan=400');
+  await fails(planning);
+  await debug('fault?clear=1');
+  assert.deepEqual([planning.loads.length, planning.state.tags], [1, []], 'Tags der alten Folge gehoeren nicht zu ihr');
+});
+
+test('Waehrend er wartet, ueberspringt kein weiterer Druck eine Folge; in der Pause geht er auch mit dem ersten Bild', async (t) => {
+  const p = await atEnd(t, { env: { FAKE_PICTURE_MS: '500' } });
+  const { seen } = watch(p);
+  for (const id of [second.Id, second.Id, undefined]) pick(p, { type: 'next', id });
+  await until(() => p.cur?.next, 'Folge 2 ist geplant und kennt die dritte');
+  for (const id of [second.Id, third.Id, undefined]) pick(p, { type: 'next', id });
+  p.remote('Pause');
+  await until(() => p.cur.shown, 'das erste Bild');
+  await sleep(300);
+  assert.deepEqual([p.cur.item.Id, p.loads.length, p.state.paused], [second.Id, 2, true]);
+  assert.deepEqual(seen(), [['wartet', second.Id, 0], ['weg', 1]]);
+});
+
+test('Laeuft schon ein anderer Wechsel, geht der Bildschirm, statt auf eine Folge zu warten, die nicht kommt', async (t) => {
+  const p = await atEnd(t);
+  await debug('delay?plan=0.5');
+  pick(p, { type: 'quality', mbps: 8 });
+  next(p);
+  assert.equal(p.state.upnext, null);
+  await loaded(p, 2);
+  await debug('delay?plan=0');
+  assert.deepEqual(p.loads.map((l) => l.id), [first.Id, first.Id]);
+});
+
+test('"Schliessen" gilt vom Ende an bis zum ersten Bild: die alte Folge ist einmal als zu Ende gemeldet, die neue gar nicht', async (t) => {
+  const env = { FAKE_LOAD_MS: '700', FAKE_LAST_PICTURE: String(END - 40) }; // danach nennt mpv nur noch die Zeit des letzten Bildes
+  for (const [when, reached] of Object.entries({
+    'im Countdown': null,
+    'beim Planen': (p) => !p.cur,
+    'beim Laden': (p) => p.cur?.item.Id === second.Id && !p.cur.started
+  })) {
+    state.log.length = 0;
+    const p = await atEnd(t, { env });
+    if (reached) {
+      next(p);
+      await until(() => reached(p), when);
+    }
+    const { upnext } = p.state;
+    pick(p, { type: 'upnext-cancel' }); // ein Klick auf "Ausblenden" aus dem Abspann, der erst jetzt ankommt
+    assert.deepEqual([p.stopping, p.state.upnext], [false, upnext], `${when}: er gilt nicht mehr`);
+    pick(p, { type: 'close' });
+    await until(() => !p.mpv && stops().length, `${when}: zu`);
+    await p.flushReports();
+    assert.deepEqual(stops(), [{ id: first.Id, sec: END }], when);
+  }
+});
+
+test('Zwischen zwei Teilen eines Films bleibt das letzte Bild stehen, und kein Bildschirm kommt dazwischen', async (t) => {
+  await debug('variants?on=1');
+  const p = await create(t);
+  await p.play({ itemId: [...items.values()].find((i) => i.Type === 'Movie' && i.Name === 'Paper Moons').Id, startTicks: at(600) });
+  await p.running();
+  await until(() => p.state.parts, 'die Teile sind bekannt');
+  const { seen, sent } = watch(p);
+  seek(p, { to: END });
+  await starts(p, { Id: p.state.parts[1].id, Name: 'Teil 2' });
+  assert.deepEqual([sent, seen()], [['loadfile'], []]);
 });

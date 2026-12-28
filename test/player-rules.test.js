@@ -138,13 +138,13 @@ test('Countdown im Abspann: zurueckspringen nimmt ihn zurueck; Anhalten blendet 
   assert.equal(f.paused(), null, 'ohne Countdown nichts');
 });
 
-test('Ende der Folge: laeuft der Countdown schon, zaehlt er weiter (Schliessen schliesst dann den Player); ohne naechste Folge schliessen', () => {
+test('Ende der Folge: laeuft der Countdown schon, zaehlt er weiter, und "Ausblenden" gilt nicht mehr; ohne naechste Folge schliessen', () => {
   const e = R.createSkipEngine();
   e.reset('x');
   e.tick(ctx(1441));
   assert.deepEqual(e.ended({ hasNext: true, autoplayNext: true }), { action: 'continue' });
+  assert.equal(e.cancel(), null, 'ein Klick aus dem Abspann, der erst jetzt ankommt');
   assert.deepEqual(e.countdown, { seconds: 10, inCredits: false, held: false });
-  assert.deepEqual(e.cancel(), { action: 'close' }, 'am Ende schliesst "Schliessen" den Player');
   const f = R.createSkipEngine();
   f.reset('y');
   assert.deepEqual(f.ended({ hasNext: false, autoplayNext: true }), { action: 'close' });
@@ -176,7 +176,7 @@ test('Pause am Ende der Folge (Apple 150.27): der Countdown bleibt stehen, "Weit
   f.tick(ctx(1441));
   f.ended(next); // lief schon im Abspann
   assert.deepEqual(f.paused(), { action: 'hold' }, 'am Ende gilt die Pause der naechsten Folge, nicht mehr dem Abspann');
-  assert.deepEqual(f.cancel(), { action: 'close' }, '"Schliessen" wirkt wie bisher');
+  assert.deepEqual([f.cancel(), f.countdown?.held], [null, true], '"Ausblenden" gilt auch jetzt nicht mehr: er steht weiter');
 });
 
 test('Der Halt gilt nur am beendeten Eintrag: anderer Titel, Neuladen und "Abspielen" nehmen ihn mit; von vorn zaehlt er, wenn niemand "Weiter" gedrueckt hat', () => {

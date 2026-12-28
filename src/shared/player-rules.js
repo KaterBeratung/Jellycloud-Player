@@ -79,7 +79,7 @@
 
   /**
    * Zustand des Ueberspringens und des Countdowns fuer eine Folge (je Eintrag neu: reset). Der Player ruft tick() bei jeder Zeitmeldung und die
-   * Ereignisse (Ende, Pause, Ueberspringen, Schliessen des Countdowns); zurueck kommt, was zu tun ist. Den Countdown selbst zaehlt der Player (Wanduhr)
+   * Ereignisse (Ende, Pause, Ueberspringen, Ausblenden des Countdowns); zurueck kommt, was zu tun ist. Den Countdown selbst zaehlt der Player (Wanduhr)
    * und meldet sein Ende mit countdownFinished().
    */
   function createSkipEngine() {
@@ -195,16 +195,12 @@
         return countdown?.held ? startCountdown(COUNTDOWN_S, false) : null;
       },
 
-      /** "Ausblenden" bzw. "Schliessen" am Countdown: im Abspann nur ausblenden (er kommt am Ende wieder), am Ende den Player schliessen. */
+      /** "Ausblenden" am Countdown im Abspann: der laeuft weiter, am Ende kommt der Countdown wieder. Kommt der Klick erst dort an, gilt er nicht mehr. */
       cancel() {
-        if (!countdown) return null;
-        if (countdown.inCredits) {
-          creditsDismissed = true;
-          countdown = null;
-          return { action: 'hide' };
-        }
+        if (!countdown?.inCredits) return null;
+        creditsDismissed = true;
         countdown = null;
-        return { action: 'close' };
+        return { action: 'hide' };
       },
 
       /** Der Countdown ist abgelaufen (oder "Abspielen" gedrueckt): die naechste Folge. */

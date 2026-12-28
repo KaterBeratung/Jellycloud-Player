@@ -260,15 +260,12 @@ final class SkipRules {
         return true;
     }
 
-    /** "Ausblenden" (im Abspann: "hide") bzw. "Schliessen" (am Ende: "close"); null ohne Countdown. */
+    /** "Ausblenden" am Countdown im Abspann ("hide"): der laeuft weiter, am Ende kommt der Countdown wieder. Danach gilt es nicht mehr (null). */
     String cancel() {
-        if (!countdownOn) return null;
+        if (!countdownOn || !countdownInCredits) return null;
+        creditsDismissed = true;
         countdownOn = false;
-        if (countdownInCredits) {
-            creditsDismissed = true;
-            return "hide";
-        }
-        return "close";
+        return "hide";
     }
 
     /**

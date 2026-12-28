@@ -122,8 +122,8 @@ class PlayerController extends EventEmitter {
     this._primed = null; // die Folge, mit der eine Serie gleich startet (seriesTarget): { item, client, at }
     this.format = undefined; // Bildformat dieser Wiedergabe (auto | fit | fill | stretch); undefined = Einstellung "Standardbild"
     // Ueberspringen und "Naechste Folge" wie in der Apple-App (Plan P22, E10; Regeln in src/shared/player-rules.js). Den Countdown zaehlt dieser Player
-    // nach der Wanduhr (_countdown: { ends, total, inCredits }; ends null: mit "Pause" aufgehalten); im Abspann laeuft das Bild dabei klein weiter (Raender von
-    // mpv, _layoutPicture).
+    // nach der Wanduhr (_countdown: { ends, total, inCredits, next }; ends null: mit "Pause" aufgehalten oder vorbei; next: siehe _awaited); im Abspann laeuft
+    // das Bild dabei klein weiter (Raender von mpv, _layoutPicture).
     this.skip = PlayerRules.createSkipEngine();
     this._skipItem = null;
     this._countdown = null;
@@ -695,12 +695,13 @@ class PlayerController extends EventEmitter {
 
   /**
    * Den laufenden Titel verlassen, weil gleich ein anderer kommt; der Server erfaehrt die Stelle im Hintergrund. mpv haelt sofort an, sonst liefen Bild und
-   * Ton weiter, bis der neue da ist. Nach dem Ende des Titels (atEnd) bleibt dagegen das letzte Bild stehen. Eine Pause gilt nur dem alten Titel (mpv behielte
-   * sie), ausser das Fenster ist gerade minimiert und haelt deshalb an.
+   * Ton weiter, bis der neue da ist. Ist ein Teil eines Films zu Ende (atEnd), bleibt sein letztes Bild stehen, bis der naechste es abloest; das einer Folge
+   * nicht: es schiene durch den Bildschirm "Naechste Folge". Eine Pause gilt nur dem alten Titel (mpv behielte sie), ausser das Fenster ist gerade minimiert und
+   * haelt deshalb an.
    */
   _leaveItem(atEnd = false) {
     this._sendStopReport(this._takeStopReport(atEnd));
-    if (!atEnd) this.mpv?.command('stop').catch(() => {});
+    if (!atEnd || this._countdown) this.mpv?.command('stop').catch(() => {}); // Teile haben keinen Countdown
     if (!this._pausedByMinimize) this.mpv?.setProperty('pause', false).catch(() => {});
     this._push({ phase: 'loading', error: null, skip: null, position: 0, duration: 0 });
   }
@@ -858,7 +859,7 @@ class PlayerController extends EventEmitter {
       this.skip.reset(item.Id);
       this._skipItem = item.Id;
     } else this.skip.dropCountdown();
-    this._hideCountdown();
+    if (this._awaited?.Id !== item.Id) this._hideCountdown(); // auf diese Folge wartet er noch, auch beim zweiten Versuch ueber den Server
     // Folgen der Serie: die Leiste des Players soll beim Start gleich ihre endgueltige Form haben (Apple 147.20). Kennt der Player die Liste schon
     // (weitere Folge derselben Serie, Neuladen fuer Spur oder Qualitaet), gilt sie sofort; sonst steht episodes auf null = "wird geladen", die Knoepfe
     // "Naechste Folge" und "Folgen" stehen dann schon da und werden bedienbar, wenn die Liste kommt. Die frische Liste folgt in beiden Faellen (unten).
@@ -1112,11 +1113,15 @@ class PlayerController extends EventEmitter {
     } else if (!this._viaServer(over, unreadable && { ...this._tracksOf(c), unreadable })) this._push({ notice: { kind: 'unplayable', at: Date.now() } });
   }
 
-  /** mpv zeigt das erste Bild dieses Ladens ("playback-restart" kommt danach auch nach jedem Sprung): wie lange der Start gedauert hat, fuer das Protokoll. */
+  /**
+   * mpv zeigt das erste Bild dieses Ladens ("playback-restart" kommt danach auch nach jedem Sprung): erst jetzt geht der Bildschirm "Naechste Folge". Dazu fuer das
+   * Protokoll, wie lange der Start gedauert hat.
+   */
   _onFirstPicture() {
     const c = this.cur;
     if (!c?.started || c.shown) return;
     c.shown = true;
+    if (this._awaited) this._hideCountdown();
     this.log.note('erstes-bild', { nachMs: Date.now() - c.since });
   }
 
@@ -1450,6 +1455,15 @@ class PlayerController extends EventEmitter {
     this._push({ upnext: this._upnextState() });
   }
 
+  /**
+   * Die Folge, auf deren erstes Bild der Bildschirm "Naechste Folge" wartet; null, solange der Countdown laeuft oder steht und ohne den Bildschirm. Bis 1.2.139
+   * ging er mit dem Ende des Countdowns, und bis zum ersten Bild stand das letzte der alten Folge da oder nichts. Hinaus fuehren nur das erste Bild, ein Fehler,
+   * ein anderer Titel und das Schliessen, nie eine Frist.
+   */
+  get _awaited() {
+    return this._countdown?.next ?? null;
+  }
+
   _hideCountdown() {
     clearTimeout(this._cdTimer);
     this._cdTimer = null;
@@ -1487,16 +1501,20 @@ class PlayerController extends EventEmitter {
     else if (by) this.mpv?.seekBy(by).catch(() => {});
   }
 
-  /** Bildschirm "Naechste Folge": Ablauf des Countdowns, die naechste Folge (ohne Bild bei Spoilerschutz) und die Lage des kleinen Bildes. */
+  /**
+   * Bildschirm "Naechste Folge": Ablauf des Countdowns, die naechste Folge (ohne Bild bei Spoilerschutz) und die Lage des kleinen Bildes. loading: er wartet auf
+   * das erste Bild und nennt dabei die Folge, die laedt (deren cur.next ist schon die uebernaechste).
+   */
   _upnextState() {
     const cd = this._countdown;
-    const next = this.cur?.next;
+    const next = this._awaited ?? this.cur?.next;
     if (!cd || !next) return null;
     const hide = !!this.getSettings().general?.spoilerProtection && !next.UserData?.Played;
     return {
       ends: cd.ends,
       total: cd.total,
       inCredits: cd.inCredits,
+      loading: !!this._awaited,
       rect: this._miniPicture()?.rect ?? null,
       next: { id: next.Id, label: Format.episodeNumbers(next), title: next.Name ?? '', overview: hide ? '' : String(next.Overview ?? '').slice(0, 400), imageTag: hide ? null : next.ImageTags?.Primary ?? null }
     };
@@ -1543,11 +1561,20 @@ class PlayerController extends EventEmitter {
     if (this._countdown && JSON.stringify(mini?.rect ?? null) !== JSON.stringify(this.state.upnext?.rect ?? null)) this._push({ upnext: this._upnextState() });
   }
 
-  /** Naechste Folge (Countdown abgelaufen, "Abspielen" oder Taste): an derselben Stelle wie der Knopf "Naechste Folge". */
+  /**
+   * Naechste Folge (Countdown abgelaufen, "Abspielen", "Weiter" oder Taste): an derselben Stelle wie der Knopf "Naechste Folge". Steht der Bildschirm, bleibt er
+   * bis zum ersten Bild (_awaited), und solange beginnt hier nichts Weiteres: sonst ueberspraenge ein zweiter Druck eine Folge. Laeuft schon ein anderer Wechsel
+   * (_change), kaeme es nie: dann geht er. Erst haelt mpv an, dann fallen die Raender weg, sonst wuerde das kleine Bild noch einmal gross.
+   */
   _playNext() {
+    if (this._awaited) return;
     const c = this.cur;
-    this._hideCountdown();
-    if (c?.next) this._switchItem({ itemId: c.next.Id, resume: false }, { atEnd: c.ended });
+    const next = c?.next;
+    if (!next || this._switchItem({ itemId: next.Id, resume: false }, { atEnd: c.ended }) === false || !this._countdown) return this._hideCountdown();
+    clearTimeout(this._cdTimer);
+    Object.assign(this._countdown, { ends: null, inCredits: false, next });
+    this._layoutPicture();
+    this._push({ subtitle: Format.episodeLabel(next), tags: [], upnext: this._upnextState() }); // der Kopf gehoert zur neuen Folge, auch ueber einer Fehlerkarte
   }
 
   _persistVolume(now = false) {
@@ -1934,7 +1961,7 @@ class PlayerController extends EventEmitter {
         m.setProperty('pause', typeof cmd.value === 'boolean' ? cmd.value : !this.state.paused).catch(fail);
         break;
       case 'seek':
-        if (!c) break; // der naechste Titel wird geplant, zu sehen ist noch das letzte Bild des alten
+        if (!c) break; // der naechste Titel wird geplant: am alten gibt es nichts mehr zu bewegen
         if (!c.started || c.broken) {
           // Solange der Strom laedt, nimmt mpv keinen Sprung an: die Leiste zeigt die Stelle schon, und dort geht es los (_onFileLoaded, _reload)
           this._push({ position: Math.max(0, cmd.to !== undefined ? num(cmd.to, 0, 1e7) : this.state.position + num(cmd.by, -36000, 36000)) });
@@ -2019,12 +2046,9 @@ class PlayerController extends EventEmitter {
         if (this._countdown) this.skip.countdownFinished();
         this._playNext();
         break;
-      case 'upnext-cancel': {
-        // "Ausblenden" (im Abspann: er laeuft weiter, am Ende kommt der Countdown wieder) bzw. "Schliessen" (am Ende: der Player schliesst)
-        const r = this.skip.cancel();
-        if (r) this._applyCountdown(r);
+      case 'upnext-cancel':
+        this._applyCountdown(this.skip.cancel()); // "Ausblenden"; "Schliessen" an derselben Stelle ist der Befehl 'close'
         break;
-      }
       case 'play-episode':
         // Folge aus der Liste "Folgen": nur eine Folge dieser Serie (so wie sie die Liste zuletzt bekam), ab der gemerkten Position, andere Eintraege und die laufende Folge ignorieren
         if (this.cur?.otherEpisodes?.has(cmd.id)) this._switchItem({ itemId: cmd.id, resume: true });
@@ -2065,7 +2089,7 @@ class PlayerController extends EventEmitter {
         this.emit('cast', cmd.cmd ?? {}); // Suche, Geraet, Lautstaerke dort: main.js reicht es weiter
         break;
       case 'close':
-        this.stop(false, 'Schliessen in der Bedienung');
+        this.stop(!!c?.ended, 'Schliessen in der Bedienung'); // nach dem Ende gilt der Titel als zu Ende gesehen
         break;
       default:
         break;

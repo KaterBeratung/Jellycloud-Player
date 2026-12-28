@@ -11,6 +11,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.children
 import androidx.media3.common.Player
+import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -270,5 +271,30 @@ class PlayerCastTest {
         a.keepPlaying("Der Server antwortet nicht.")
         assertTrue(asks())
         assertEquals("niemand hat geantwortet", emptyList<String>(), host.calls)
+    }
+
+    /**
+     * Auch solange die naechste Folge laedt, wartet die Frage. Hinter ihr liegt der Fokus der Fernbedienung dann auf Abspielen/Pause: auf "Zurueck" schloesse
+     * das naechste OK den Player.
+     */
+    @Test fun dieFrageWartetAufDasBildDerNaechstenFolge() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val host = CastHost()
+        val a = open(host)
+        a.set("reporter", JellyfinReporter("", "", "", "e1", "", "", "DirectPlay", false))
+        a.set("next", JSONObject("""{"label":"S1 · E2","title":"Folge 2"}"""))
+        a.call("onEnded")
+        host.view = view(CastView.CONNECTING).ask("Übertragen", "Auf Wohnzimmer läuft „Neon Harbor“.", "Ersetzen", "Abbrechen")
+        a.castChanged(null)
+        a.field<UpNextView>("upnext").play.performClick()
+        a.load(Bundle().apply { putString("itemId", "e2"); putString("url", "http://127.0.0.1:9/film.ts") })
+        idle()
+        assertFalse("sie stuende ueber der wartenden Seite", a.menu().isOpen)
+        a.field<Player.Listener>("listener").onRenderedFirstFrame()
+        idle()
+        assertTrue("mit dem Bild kommt sie", a.menu().isOpen)
+        a.menu().dismiss()
+        idle()
+        assertEquals("Pause", a.window.decorView.findFocus()?.contentDescription)
     }
 }

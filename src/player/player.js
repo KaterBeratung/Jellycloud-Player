@@ -16,7 +16,7 @@ const TEXT = {
     tracks: 'Ton und Untertitel', audio: 'Ton', subs: 'Untertitel', off: 'Aus', speed: 'Tempo', aspect: 'Bildformat', chapters: 'Kapitel',
     info: 'Technik-Info', fullscreen: 'Vollbild', exitFullscreen: 'Vollbild verlassen', next: 'Nächste Folge', skipIntro: 'Intro überspringen', close: 'Schließen', loading: 'Wird geladen …',
     skipped: '{name} übersprungen', segIntro: 'Intro', segOutro: 'Abspann', segRecap: 'Rückblick', segPreview: 'Vorschau',
-    upnextIn: 'Startet in {n} s', upnextPlay: 'Abspielen', upnextHide: 'Ausblenden', qualityFormat: 'Qualität & Bildformat',
+    upnextIn: 'Startet in {n} s', upnextPlay: 'Abspielen', upnextLoading: 'Lädt', upnextHide: 'Ausblenden', qualityFormat: 'Qualität & Bildformat',
     error: 'Wiedergabe nicht möglich', forced: 'Erzwungen', external: 'Extern', delay: 'Verzögerung', size: 'Größe', auto: 'Automatisch',
     percent: '{n} %', fit: 'Einpassen', fill: 'Füllen', stretch: 'Dehnen', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Methode', container: 'Container',
     video: 'Video', output: 'Ausgabe', codec: 'Codec', resolution: 'Auflösung', fps: 'Bilder/s', hdr: 'Dynamikbereich', depth: 'Farbtiefe',
@@ -44,7 +44,7 @@ const TEXT = {
     tracks: 'Audio and subtitles', audio: 'Audio', subs: 'Subtitles', off: 'Off', speed: 'Speed', aspect: 'Aspect ratio', chapters: 'Chapters',
     info: 'Technical info', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen', next: 'Next episode', skipIntro: 'Skip intro', close: 'Close', loading: 'Loading…',
     skipped: '{name} skipped', segIntro: 'Intro', segOutro: 'Credits', segRecap: 'Recap', segPreview: 'Preview',
-    upnextIn: 'Starts in {n} s', upnextPlay: 'Play', upnextHide: 'Hide', qualityFormat: 'Quality & aspect ratio',
+    upnextIn: 'Starts in {n} s', upnextPlay: 'Play', upnextLoading: 'Loading', upnextHide: 'Hide', qualityFormat: 'Quality & aspect ratio',
     error: 'Unable to play', forced: 'Forced', external: 'External', delay: 'Delay', size: 'Size', auto: 'Automatic',
     percent: '{n}%', fit: 'Fit', fill: 'Fill', stretch: 'Stretch', directPlay: 'Direct Play', directStream: 'Direct Stream', transcode: 'Transcode', method: 'Method', container: 'Container',
     video: 'Video', output: 'Output', codec: 'Codec', resolution: 'Resolution', fps: 'Frames/s', hdr: 'Dynamic range', depth: 'Bit depth',
@@ -209,7 +209,9 @@ const skipBtn = h('button', { class: 'skip', type: 'button', hidden: true, oncli
 const floaters = h('div', { class: 'floaters' }, skipBtn);
 
 // Bildschirm "Naechste Folge" (Countdown): im Abspann laeuft das Bild links klein weiter (mpv zeichnet es dorthin, die Flaeche hier laesst genau
-// diesen Ausschnitt frei: .upnext-hole), am Ende der Folge steht dort das Bild der naechsten Folge. "Abspielen" fuellt sich bis zum Start.
+// diesen Ausschnitt frei: .upnext-hole), am Ende der Folge steht dort das Bild der naechsten Folge. "Abspielen" fuellt sich bis zum Start. Danach bleibt der
+// Bildschirm bis zum ersten Bild der neuen Folge (S.upnext.loading, der Hauptprozess nimmt ihn weg), und der Knopf zeigt "Laedt": beide Gesichter liegen
+// uebereinander (player.css), damit er gleich breit bleibt und "Schliessen" nicht rueckt.
 const upHole = h('div', { class: 'upnext-hole', 'aria-hidden': 'true' });
 const upThumb = h('img', { class: 'upnext-thumb', alt: '', draggable: 'false', hidden: true });
 const upBlank = h('div', { class: 'upnext-thumb', 'aria-hidden': 'true', hidden: true }, icon('tv', 56));
@@ -217,8 +219,8 @@ const upKicker = h('div', { class: 'upnext-k' }, tr('next'));
 const upLabel = h('div', { class: 'upnext-label' });
 const upTitle = h('h2', { class: 'upnext-title' });
 const upText = h('p', { class: 'upnext-text' });
-const upPlay = h('button', { class: 'upnext-play counting', type: 'button', onclick: () => send({ type: 'next', id: S.next?.id }) }, cdFill(), icon('play', 18), h('span', null, tr('upnextPlay')));
-const upHide = h('button', { class: 'upnext-hide', type: 'button', onclick: () => send({ type: 'upnext-cancel' }) }, h('span'));
+const upPlay = h('button', { class: 'upnext-play counting', type: 'button', onclick: () => send({ type: 'next', id: S.next?.id }) }, cdFill(), h('span', { class: 'go' }, icon('play', 18), tr('upnextPlay')), h('span', { class: 'loads' }, h('span', { class: 'cast-wait' }), tr('upnextLoading')));
+const upHide = h('button', { class: 'upnext-hide', type: 'button', onclick: () => (S.upnext?.inCredits ? send({ type: 'upnext-cancel' }) : requestClose()) }, h('span'));
 const upWhen = h('div', { class: 'upnext-when' });
 const upnext = h(
   'section',
@@ -296,8 +298,8 @@ const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek
 // stehen nur der Kopf mit "Zurueck" und der Ladekreis; die Leiste blendet erst ein, wenn sie ihre endgueltige Form hat, und nimmt vorher auch keinen Fokus
 // an (Apple 147.20; bis 1.2.102 stand sie leer da und fuellte sich, die Knoepfe fuer Folgen kamen nach).
 root.classList.add('pre');
-/** Es gibt nichts zu bedienen: der erste Eintrag ist noch nicht da, oder es laeuft nichts mehr (Fehlerbild). */
-const locked = () => root.matches('.pre, .failed');
+/** Es gibt nichts zu bedienen: der erste Eintrag ist noch nicht da, es laeuft nichts mehr (Fehlerbild), oder "Naechste Folge" wartet auf das erste Bild. */
+const locked = () => root.matches('.pre, .failed') || !!S.upnext?.loading;
 /** Was nicht zu sehen ist, nimmt keinen Fokus an: die gesperrte Leiste und alles unter dem Bildschirm "Naechste Folge". */
 function paintInert() {
   bar.inert = locked() || !upnext.hidden;
@@ -591,7 +593,7 @@ function fillTo(btn, p) {
 
 /**
  * Je Bild: Fuellung von "Intro ueberspringen" nach Spielzeit, Countdown "Naechste Folge" nach der Wanduhr. "Pause" haelt ihn am Ende der Folge auf (Apple 150.27):
- * Frist und Fuellung verschwinden, der Bildschirm bleibt. Das gilt mit der eigenen Pause sofort, und bis die naechste Folge da ist (ends null) auch nach "Weiter".
+ * Frist und Fuellung verschwinden, der Bildschirm bleibt. Das gilt mit der eigenen Pause sofort, und ebenso, solange die naechste Folge laedt (ends null).
  */
 function paintCountdowns() {
   const t = S.skip?.timer;
@@ -611,7 +613,7 @@ function paintCountdowns() {
   }
 }
 
-/** Bildschirm "Naechste Folge": Inhalt, Lage des kleinen Bildes (im Abspann) bzw. Bild der Folge (am Ende), Knopf "Ausblenden" oder "Schliessen". */
+/** Bildschirm "Naechste Folge": Inhalt, Lage des kleinen Bildes (im Abspann) bzw. Bild der Folge (danach), "Abspielen" oder "Laedt", "Ausblenden" oder "Schliessen". */
 function paintUpnext() {
   const u = S.upnext;
   const on = !!u && !closing;
@@ -620,6 +622,7 @@ function paintUpnext() {
   upnext.hidden = !on;
   paintInert();
   if (!on) return paintCast();
+  upPlay.disabled = !!u.loading; // vor dem Fokus: gesperrt naehme er ihn nicht an
   if (opens) {
     closePopup({ byUser: false }); // ein offenes Menue bliebe sonst ueber dem neuen Bildschirm stehen
     if (infoOpen) toggleInfo(false);
@@ -629,9 +632,10 @@ function paintUpnext() {
   const r = u.inCredits ? u.rect : null;
   upHole.hidden = !r;
   if (r) Object.assign(upHole.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
-  // Am Ende (kein laufendes Bild mehr): das Bild der naechsten Folge an derselben Stelle wie sonst das kleine Video
-  const src = !u.inCredits && u.next?.imageTag ? `jellycloud://img/${u.next.id}/Primary?maxWidth=960&quality=85&tag=${encodeURIComponent(u.next.imageTag)}` : '';
-  upThumb.hidden = !src;
+  // Am Ende (kein laufendes Bild mehr): das Bild der naechsten Folge an derselben Stelle wie sonst das kleine Video. Geladen wird es schon im Abspann, damit es
+  // dasteht, wenn der Ausschnitt schliesst
+  const src = u.next?.imageTag ? `jellycloud://img/${u.next.id}/Primary?maxWidth=960&quality=85&tag=${encodeURIComponent(u.next.imageTag)}` : '';
+  upThumb.hidden = !src || !!u.inCredits;
   upBlank.hidden = !!src || !!u.inCredits;
   if (src && upThumb.dataset.src !== src) {
     upThumb.dataset.src = src;
@@ -1334,7 +1338,8 @@ window.addEventListener('keydown', (e) => {
   // Eine gehaltene Taste wiederholt nur, was in Schritten geht (Sprung, Lautstaerke, Tempo), und schaltet nichts hin und her
   if (e.repeat && !/^(Arrow\w+|Tab|[jl[\]])$/i.test(k)) return e.preventDefault();
   // Ist die Leiste gesperrt, sind es ihre Tasten auch: bis 1.2.127 legte "I" die Info ueber die Fehlerkarte, "A" oeffnete ein Menue ohne Wirkung. Es bleiben
-  // das Vollbild und die Wege hinaus. Unter dem Bildschirm "Naechste Folge" laegen Menues und Info unsichtbar.
+  // das Vollbild und die Wege hinaus. Unter dem Bildschirm "Naechste Folge" laegen Menues und Info unsichtbar; wartet er auf das erste Bild, ist alles gesperrt: ein
+  // Sprung verschoebe sonst schon den Anfang der neuen Folge.
   if (locked() && !/^(f|Escape|Backspace|BrowserBack)$/i.test(k)) return;
   if (!upnext.hidden && /^[asie]$/i.test(k)) return;
   switch (k) {
@@ -1415,7 +1420,7 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       if (popup) closePopup();
       else if (infoOpen) toggleInfo(false);
-      else if (!upnext.hidden) send({ type: 'upnext-cancel' }); // wie "Ausblenden" bzw. "Schliessen" am Bildschirm "Naechste Folge"
+      else if (!upnext.hidden) upHide.click(); // "Ausblenden" bzw. "Schliessen" am Bildschirm "Naechste Folge", auch im Vollbild
       else if (document.fullscreenElement || S.fullscreen) send({ type: 'fullscreen', value: false });
       else requestClose();
       break;

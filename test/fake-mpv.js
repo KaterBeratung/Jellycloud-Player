@@ -16,6 +16,7 @@
  * FAKE_SUB_MS=n (ein externer Untertitel braucht n ms; wie mpv arbeitet der Prozess so lange nur weiter, wenn der Befehl mit "async" kam),
  * FAKE_SUB_FAIL=n (die ersten n Versuche, einen externen Untertitel zu laden, scheitern),
  * FAKE_LOAD_MS=n (eine Datei braucht n ms bis file-loaded, Standard 250; wie mpv lehnt der Prozess Spruenge bis dahin ab),
+ * FAKE_PICTURE_MS=n (nach file-loaded steht das erste Bild erst nach n ms, Standard 60),
  * FAKE_SEEK_MS=n (nach einem Sprung steht das Bild erst nach n ms, Standard 0; die Stelle nennt mpv sofort),
  * FAKE_LOST_SEEK=1 (beim ersten Sprung in der ersten geladenen Datei ist der Server weg: mpv landet auf dem letzten Bild und meldet das Ende),
  * FAKE_LAST_PICTURE=s (das letzte Bild kommt bei s Sekunden, der Ton reicht weiter: wer dahinter springt, bekommt nach dem Ende noch dessen Zeit gemeldet),
@@ -187,7 +188,7 @@ function finishLoad() {
   if (start > 0) broadcast({ event: 'seek' }); // zur Anfangsstelle springt mpv wie auf Befehl
   setProp('time-pos', start);
   silentEnd();
-  pictureAfter(60);
+  pictureAfter(Number(process.env.FAKE_PICTURE_MS ?? 60));
 }
 
 function silentEnd() {

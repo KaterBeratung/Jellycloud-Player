@@ -78,6 +78,7 @@ button { font: inherit; color: inherit; }
 .center { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .spinner { width: 58px; height: 58px; border-radius: 50%; border: 4px solid rgb(255 255 255 / 0.2); animation: spin 0.9s linear infinite; opacity: 0; transition: opacity var(--t-med); }
 .busy .spinner { opacity: 1; }
+.upnext-on .spinner { opacity: 0; } /* sonst blendete er erst ueber dem ersten Bild der neuen Folge aus, wenn "Naechste Folge" geht */
 .waits .spinner { transition-delay: 300ms; } /* nach einem Sprung ist das Bild meist gleich da */
 @keyframes spin { to { transform: rotate(360deg); } }
 .pulse { position: absolute; width: 84px; height: 84px; border-radius: 50%; background: rgb(0 0 0 / 0.5); display: grid; place-items: center; opacity: 0; transform: scale(0.7); }
@@ -167,11 +168,15 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 .upnext-text { margin: 4px 0 0; color: rgb(255 255 255 / 0.78); font: 500 15px / 1.45 var(--font); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .upnext-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .upnext-play, .upnext-hide { height: 48px; padding: 0 24px; border-radius: 999px; font: 800 15px var(--font); display: inline-flex; align-items: center; gap: 8px; cursor: pointer; transition: background var(--t-fast), var(--press-tr); }
-.upnext-play { border: 0; color: #111; }
+/* "Abspielen" und "Laedt" liegen in derselben Zelle, das unsichtbare haelt den Platz: der Knopf bleibt gleich breit, der daneben rueckt nicht */
+.upnext-play { display: inline-grid; place-items: center; border: 0; color: #111; }
+.upnext-play > :is(.go, .loads) { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 8px; }
+.upnext-play:disabled { cursor: default; }
+.upnext-play:disabled > .go, .upnext-play:not(:disabled) > .loads { visibility: hidden; }
 .upnext-hide { border: 1px solid rgb(255 255 255 / 0.25); background: rgb(255 255 255 / 0.1); color: #fff; font-weight: 700; }
 .upnext-hide:hover { background: rgb(255 255 255 / 0.2); }
 .upnext-when { color: rgb(255 255 255 / 0.6); font: 600 13px var(--font); font-variant-numeric: tabular-nums; }
-/* Mit "Pause" aufgehalten (player.js, paintCountdowns): Frist und Fuellung blenden aus, alles andere bleibt an seinem Platz */
+/* Mit "Pause" aufgehalten oder abgelaufen, die Folge laedt (player.js, paintCountdowns): Frist und Fuellung blenden aus, alles andere bleibt an seinem Platz */
 .upnext-when, .upnext-play > .cd { transition: opacity var(--t-med), visibility var(--t-med); }
 .upnext.held :is(.upnext-when, .upnext-play > .cd) { opacity: 0; visibility: hidden; }
 .upnext-on .top, .upnext-on .bar, .upnext-on .floaters, .upnext-on .center, .upnext-on .pause { opacity: 0 !important; pointer-events: none !important; }

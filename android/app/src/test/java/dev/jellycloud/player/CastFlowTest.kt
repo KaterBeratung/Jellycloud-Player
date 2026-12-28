@@ -102,7 +102,9 @@ class CastFlowTest {
     @After fun aufraeumen() {
         if (PlaybackHost.isActive) PlaybackHost.finished(0L, 0L, false, null, null)
         scope.cancel()
-        if (mock.isNotEmpty()) debug("/__debug/variants?on=0")
+        if (mock.isEmpty()) return
+        debug("/__debug/variants?on=0")
+        debug("/__debug/delay?plan=0")
     }
 
     private fun model() = ViewModelProvider(screen.activity)[AppModel::class.java]
@@ -276,6 +278,24 @@ class CastFlowTest {
         PlaybackHost.castAnswer(true)
         playing(next.name!!)
         assertEquals(next.id, (tv.plays.single()[0] as String).substringBefore(','))
+        player.pause().stop().destroy()
+    }
+
+    /** Folge 1 ist zu Ende, der Countdown um, und die zweite laedt noch: der Fernseher uebernimmt die, nicht schon die, die nach ihr kaeme. */
+    @Test fun beimLadenUebernimmtErDieFolgeDieLaedt() {
+        signIn()
+        val player = player(item("ep:Starfall Station:1:1"))
+        PlaybackHost.castList(true)
+        waitFor("Geraete") { cast.devices.isNotEmpty() }
+        waitFor("naechste Folge bekannt") { field(player.get(), "next") != null }
+        debug("/__debug/delay?plan=10")
+        for (step in listOf("onEnded", "onCountdownEnd")) PlayerActivity::class.java.getDeclaredMethod(step).apply { isAccessible = true }.invoke(player.get())
+        val run = ReflectionHelpers.getField<Any>(PlaybackHost, "active")
+        waitFor("was nach ihr kaeme") { ReflectionHelpers.getField<BaseItem?>(run, "next")?.id == id("ep:Starfall Station:1:3") }
+        assertEquals("ihr Plan fehlt noch", true, field(player.get(), "loading"))
+        PlaybackHost.castPick("living")
+        playing(item("ep:Starfall Station:1:2").name!!)
+        assertEquals("von Anfang an", 0.0, tv.plays.single()[1] as Double, 0.5)
         player.pause().stop().destroy()
     }
 

@@ -5,8 +5,10 @@
 // weiter: Raender von mpv und die Aussparung der Flaeche passen zusammen), Ausblenden (am Ende kommt er wieder, 5 s), Anhalten blendet ihn dort aus und haelt
 // ihn am Ende auf (Apple 150.27: Leertaste, "Weiter", Sprung vor das Ende; Medientaste, Medienfenster und minimiertes Fenster prueft
 // test/player-upnext.test.js), "Schliessen" am Ende schliesst den Player, ohne "Naechste Folge automatisch" schliesst er am Ende, Escape, reduzierte Bewegung.
+// Nach dem Countdown steht der Bildschirm bis zum ersten Bild der neuen Folge: "Laedt" statt "Abspielen", alles an seinem Platz, nur "Schliessen" wirkt;
+// scheitert das Laden, steht der Fehler da. Dafuer laedt der Simulator langsam (FAKE_LOAD_MS, FAKE_PICTURE_MS).
 const path = require('node:path');
-const { server, items } = require('../mock-server');
+const { server, items, state } = require('../mock-server');
 
 module.exports = async (ctx) => {
   const out = process.env.SHOT_DIR || path.join(__dirname, '..', '..', 'shots');
@@ -139,7 +141,7 @@ module.exports = async (ctx) => {
   const tNext = Date.now();
   const advanced = await waitFor(() => player.cur?.item?.Id === ep2.Id && player.state.phase === 'playing', 14000);
   check('Nach 10 s startet die naechste Folge, vor dem Ende der alten', advanced && (Date.now() - tNext) / 1000 < 11, `${((Date.now() - tNext) / 1000).toFixed(1)} s, ${player.cur?.item?.Name}`);
-  check('...das Bild ist wieder ganz (Raender 0), der Bildschirm weg', (await waitFor(async () => (await margins()).every((x) => x === 0))) && (await upnextShown()) === false, JSON.stringify(await margins()));
+  check('...das Bild ist wieder ganz (Raender 0), und mit dem ersten geht der Bildschirm', (await waitFor(async () => (await margins()).every((x) => x === 0))) && (await waitFor(async () => (await upnextShown()) === false, 1000)), JSON.stringify(await margins()));
   await stop();
 
   // ---------- 6) "Ausblenden": der Abspann laeuft weiter, am Ende kommt der Countdown wieder (5 s, "Schliessen") ----------
@@ -207,11 +209,12 @@ module.exports = async (ctx) => {
     webContents.sendInputEvent({ type: 'keyUp', keyCode });
     await ctx.wait(80);
   };
-  /** Die Seite, wie man sie sieht: Frist und Fuellung, die Lage von allem, was stehen bleibt, und ob darunter der Pausenbildschirm liegt. */
+  /** Die Seite, wie man sie sieht: Frist und Fuellung, die Lage von allem, was stehen bleibt, die Knoepfe, und ob darunter der Pausenbildschirm liegt. */
   const page = () => ev(`(() => {
     const seen = (sel) => { const c = getComputedStyle(document.querySelector(sel)); return c.visibility === 'visible' && +c.opacity > 0.99; };
     const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' '); };
-    return { open: !document.querySelector('.upnext').hidden, when: seen('.upnext-when'), fill: seen('.upnext-play .cd'), boxes: ['.upnext-k', '.upnext-title', '.upnext-play', '.upnext-hide', '.upnext-when'].map(box).join(', '), pauseScreen: document.querySelector('#ui').classList.contains('pause-on') };
+    const [play, hide] = ['.upnext-play', '.upnext-hide'].map((sel) => document.querySelector(sel));
+    return { open: !document.querySelector('.upnext').hidden, when: seen('.upnext-when'), fill: seen('.upnext-play .cd'), boxes: ['.upnext-k', '.upnext-title', '.upnext-play', '.upnext-hide', '.upnext-when'].map(box).join(', '), play: play.innerText.trim(), off: play.disabled, hide: hide.innerText.trim(), title: document.querySelector('.upnext-title').textContent, pauseScreen: document.querySelector('#ui').classList.contains('pause-on') };
   })()`);
   const atEnd = () => waitFor(() => player.cur?.ended && player.state.upnext, 12000);
   const on = (item) => player.cur?.item?.Id === item.Id;
@@ -258,6 +261,121 @@ module.exports = async (ctx) => {
   await key('Space', ' ');
   check('Auf "Schliessen" drueckt die Leertaste den Knopf: der Player schliesst', await waitFor(() => !player.mpv && !player.overlay, 6000));
   await ctx.wait(500);
+
+  // ---------- 11) Nach dem Countdown steht der Bildschirm bis zum ersten Bild der neuen Folge (seit 1.2.140, Apple 151.120) ----------
+  const { env } = player.fake;
+  const loads = () => waitFor(async () => (await page()).off);
+  const gone = () => waitFor(async () => (await upnextShown()) === false);
+  const closes = () => waitFor(() => !player.mpv && !player.overlay, 2000); // lange bevor die neue Folge da waere
+  const places = (p) => p.boxes.split(', ').map((b) => b.split(' ', 2).join(' ')).join(', ');
+  const picture = () => q('.upnext-thumb', `!e.hidden && e.complete && e.naturalWidth > 0 && [e.offsetLeft, Math.round(e.getBoundingClientRect().top), e.offsetWidth, e.offsetHeight]`);
+  Object.assign(env, { FAKE_LOAD_MS: '2500', FAKE_PICTURE_MS: '1500' });
+  check('Wiedergabe kurz vor dem Ende, die Folgen laden langsam', await play(5399));
+  await atEnd();
+  await ctx.wait(700);
+  const before = await page();
+  await loads();
+  await ctx.wait(400);
+  const after = await page();
+  check('Am Ende abgelaufen: der Bildschirm bleibt, statt "Abspielen" steht "Laedt" und ist gesperrt, Frist und Fuellung sind weg', after.open && after.play === 'Lädt' && after.off && after.hide === 'Schließen' && !after.when && !after.fill && after.title === ep2.Name, JSON.stringify(after));
+  check('...und nichts verschiebt sich, das Bild der Folge steht noch', after.boxes === before.boxes && !!(await picture()), `${before.boxes} -> ${after.boxes}`);
+  await ctx.capture(path.join(out, 'CD-09-laedt-am-ende.png'), player.overlay);
+  await waitFor(() => on(ep2));
+  const stand = () => JSON.stringify([player.cur?.item.Name, player.state.position, player.state.paused, player.state.mute, player.state.volume]);
+  const untouched = stand();
+  for (const [k, char] of [['Enter', 'Enter'], ['Space', ' '], ['N'], ['Right'], ['M'], ['Up']]) await key(k, char);
+  check('Tasten bewirken solange nichts: keine Folge uebersprungen, keine Pause, kein Sprung', stand() === untouched && (await page()).open, `${untouched} -> ${stand()}`);
+  await waitFor(() => player.state.phase === 'playing');
+  await ctx.wait(400); // so lange braucht hoechstens, was ihn zu frueh wegnaehme
+  check('Die Datei ist offen, aber noch ohne Bild: er steht', player.state.phase === 'playing' && !player.cur.shown && (await page()).open);
+  check('Mit dem ersten Bild geht er, und die Folge laeuft', (await gone()) && player.cur.shown && on(ep2) && (await waitFor(() => player.state.position > 0)));
+  await ev(`window.player.send({ type: 'seek', to: 5398 })`);
+  await atEnd();
+  await ctx.wait(700);
+  const again = await page();
+  check('Am Ende dieser Folge ist er wieder da und zaehlt: "Abspielen" hat den Fokus, er nennt die dritte', again.play === 'Abspielen' && !again.off && again.when && again.fill && again.title === eps[2].Name && (await ev(`document.activeElement.matches('.upnext-play')`)), JSON.stringify(again));
+  await key('Enter', 'Enter');
+  await loads();
+  await ev(`document.querySelector('.upnext-hide').click()`);
+  check('"Schliessen", waehrend er wartet: der Player schliesst', await closes());
+  await ctx.wait(500);
+  for (const [way, leave] of Object.entries({
+    Escape: () => key('Escape'),
+    'Escape im Vollbild': async () => {
+      await key('F');
+      await waitFor(() => player.host.isFullScreen(), 2000);
+      await key('Escape');
+    },
+    Ruecktaste: () => key('Backspace')
+  })) {
+    await play(5399);
+    await atEnd();
+    await ctx.wait(400);
+    await key('N');
+    await loads();
+    await leave();
+    check(`${way}, waehrend er wartet: der Player schliesst`, await closes());
+    await ctx.wait(500);
+  }
+
+  // Im Abspann: der Ausschnitt mit dem kleinen Bild schliesst sich, an seiner Stelle steht das Bild der neuen Folge
+  delete env.FAKE_PICTURE_MS;
+  cfg({ skipOutro: 'auto' }); // zaehlt dann 5 s
+  ep2.ImageTags = { Primary: 'neu' }; // in keinem Zwischenspeicher
+  state.delays.images = 1500;
+  check('Wiedergabe kurz vor dem Abspann, die Folgen laden langsam', await play(5344));
+  await waitFor(upnextShown, 6000);
+  await ctx.wait(700);
+  const small = await page();
+  const cut = await q('.upnext-hole', `[e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]`);
+  // Wie kraeftig der grosse Ladering von da an zu sehen ist, je Bild; davor verdeckt ihn die Seite
+  await ev(`window.rings = []; (function look() { const o = (sel) => +getComputedStyle(document.querySelector(sel)).opacity; if (document.querySelector('.upnext').hidden) window.rings.push(o('.center') * o('.spinner')); if (window.rings.length < 30) requestAnimationFrame(look); })()`);
+  await loads();
+  const [full, closed] = [await picture(), await q('.upnext-hole', 'e.hidden')];
+  await ctx.wait(400);
+  const large = await page();
+  check('Im Abspann abgelaufen: das Bild der Folge steht sofort genau an der Stelle des kleinen Videos', closed && !!full && full.every((v, i) => Math.abs(v - cut[i]) <= 1), `${cut} -> ${full}`);
+  check('...Text und Knoepfe bleiben an ihrem Platz, "Laedt" und "Schliessen"', large.open && places(large) === places(small) && large.play === 'Lädt' && large.hide === 'Schließen' && large.title === ep2.Name, `${JSON.stringify(small)} -> ${JSON.stringify(large)}`);
+  await ctx.capture(path.join(out, 'CD-08-laedt-nach-dem-abspann.png'), player.overlay);
+  await gone();
+  await waitFor(() => ev('window.rings.length >= 30'));
+  const rings = await ev('window.rings');
+  check('...und wenn er geht, scheint kein Ladering ueber dem ersten Bild auf', on(ep2) && rings.length >= 30 && Math.max(...rings) === 0, String(Math.max(...rings)));
+  await stop();
+  state.delays.images = 0;
+  cfg({ skipOutro: 'off' });
+
+  await ctx.run(`window.jc.setSettings({ language: 'en' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.wait(1500);
+  await play(5399);
+  await ctx.reducedMotion(true, player.overlay.webContents);
+  await atEnd();
+  await ctx.wait(400);
+  const english = await page();
+  await key('N');
+  await loads();
+  const loading = await page();
+  check('Englisch und mit "Bewegung reduzieren": "Loading" und "Close", und auch gleich danach steht alles an seinem Platz', english.play === 'Play' && loading.play === 'Loading' && loading.hide === 'Close' && loading.boxes === english.boxes, `${english.boxes} -> ${loading.boxes}`);
+  await stop();
+  await ctx.run(`window.jc.setSettings({ language: 'de' }).then(() => document.dispatchEvent(new CustomEvent('relogin')))`);
+  await ctx.wait(800);
+
+  await play(5399);
+  await atEnd();
+  await ctx.wait(400);
+  state.delays.playbackInfo = 700;
+  state.faults.plan = { how: '400', left: null };
+  await key('N');
+  const waited = await loads();
+  const failed = waited && (await waitFor(() => player.state.phase === 'error')) && (await gone());
+  await ctx.wait(400);
+  const head = await q('.t2 .txt', 'e.textContent');
+  check('Scheitert das Laden, steht der Fehler da statt des Bildschirms, und der Kopf nennt die neue Folge', failed && (await q('.errcard', '!e.hidden')) && /^S1 · E2 · /.test(head), head);
+  await ctx.capture(path.join(out, 'CD-10-laden-gescheitert.png'), player.overlay);
+  state.delays.playbackInfo = 0;
+  delete state.faults.plan;
+  delete env.FAKE_LOAD_MS;
+  await stop();
   cfg({ skipOutro: 'button' });
 
   check('Keine Konsolenfehler im Player', errors.length === 0, errors.slice(0, 3).join(' | '));
