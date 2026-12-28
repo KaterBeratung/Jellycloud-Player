@@ -315,8 +315,10 @@ test('Warteschlange, Spurwechsel und neues PlayNow: Mediensitzungen und ihre End
   await until(() => states(ch).length === 1, 'zu Ende');
   await wait(30);
   assert.deepEqual(states(ch), ['IDLE/FINISHED']);
-  assert.deepEqual(ch.log.map((m) => m.payload.type), ['playbackstop', 'RECEIVER_STATUS', 'MEDIA_STATUS']);
-  assert.equal(bus(ch)[0].data.ItemId, '', 'das natürliche Ende nennt keinen Titel');
+  // Meldungen von eben (playbackprogress alle 40 ms) können noch unterwegs gewesen sein; ab dem Ende steht die Folge fest
+  const end = ch.log.map((m) => m.payload).slice(ch.log.findIndex((m) => m.payload.type === 'playbackstop'));
+  assert.deepEqual(end.map((p) => p.type), ['playbackstop', 'RECEIVER_STATUS', 'MEDIA_STATUS']);
+  assert.equal(end[0].data.ItemId, '', 'das natürliche Ende nennt keinen Titel');
   assert.deepEqual((await ch.request(NS.media, { type: 'GET_STATUS' }, transportId)).status, []);
 });
 
@@ -364,7 +366,7 @@ test('Zweiter Absender, andere App, Lautstärke: jeder hört den Stand, eigene M
   assert.deepEqual(bus(other), []);
   say(JELLYFIN, command('Pause', {}), transportId);
   await until(() => bus(other).length > 0, 'der andere spricht');
-  assert.equal(states(ch).at(-1), 'PAUSED');
+  await until(() => states(ch).at(-1) === 'PAUSED', 'Pause bei beiden');
   const { status } = await ch.request(NS.receiver, { type: 'SET_VOLUME', volume: { level: 0.3 } });
   assert.equal(status.volume.level, 0.3);
   fake.volume.controlType = 'fixed';
