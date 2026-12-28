@@ -45,9 +45,12 @@ export function openOrReturn(path) {
   else navigate(path);
 }
 
-/** Klick auf einen Link, dessen Seite openOrReturn oeffnet. Mit Strg, Umschalt oder Alt gehoert er dem Browser (neuer Tab), wie die mittlere Taste. */
+/** Mit Strg, Umschalt oder Alt gehoert ein Klick auf einen Link dem Browser (neuer Tab), wie die mittlere Taste. */
+const forBrowser = (e) => e.ctrlKey || e.metaKey || e.shiftKey || e.altKey;
+
+/** Klick auf einen Link, dessen Seite openOrReturn oeffnet. */
 export const onOpenOrReturn = (path) => (e) => {
-  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (forBrowser(e)) return;
   e.preventDefault();
   openOrReturn(path);
 };
@@ -64,9 +67,10 @@ export function rewrite(path) {
   if (current) current.hash = path;
 }
 
-/** Markiert ein Element fuer den Shared-Element-Uebergang (Poster -> Detailseite). */
-export function markSharedElement(el) {
-  // Bei "Bewegung reduzieren" (System) fliegt das Poster nicht zur Detailseite: die Seite wechselt ohne diesen Flug (motion.js)
+/** Dieses Poster blendet aus, waehrend die Detailseite auftritt, die der Klick e oeffnet (app.css ::view-transition). */
+export function markSharedElement(el, e) {
+  if (forBrowser(e)) return; // es folgt kein Seitenwechsel: erst der naechste, etwa zu einem Reiter, haette den Uebergang dann abgespielt
+  // Bei "Bewegung reduzieren" (System) wechselt die Seite ohne diesen Uebergang (motion.js)
   if (!document.startViewTransition || document.documentElement.dataset.anim === 'reduced') return;
   sharedEl?.style.removeProperty('view-transition-name');
   sharedEl = el;

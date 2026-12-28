@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.CastDevice
+import dev.jellycloud.player.app.CastHub
 import dev.jellycloud.player.app.CastMemory
 import dev.jellycloud.player.app.CastPhase
 import dev.jellycloud.player.app.CastState.AskKind
@@ -32,6 +33,7 @@ import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ShellModel
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -205,6 +207,30 @@ class CastFlowTest {
         press(button("Übertragung beenden"))
         waitFor("beendet") { tv.sessionId == null && cast.phase == CastPhase.OFF }
         assertEquals("Stop", tv.commands.last())
+    }
+
+    /**
+     * Klappt die Karte auf, solange an ihrer Stelle noch ein kurzer Hinweis steht, trifft ein Tipp die Seite. Bis 1.2.143 schloss der erste nur die Karte, die
+     * noch niemand sah: oben auf das Profil getippt, geschah nichts.
+     */
+    @Test fun solangeEinHinweisVorDerKarteStehtTrifftEinTippDieSeite() {
+        signIn()
+        connect()
+        screen.runOnUiThread { model().play(PlayRequest(item("movie:Aurora Protocol"), startTicks = 600 * 10_000_000L)) }
+        playing("Aurora Protocol")
+        press(button("Zuklappen"))
+        waitFor("die Karte ist zu") { !shown(button("Übertragung beenden")) }
+        val notice = hasTestTag("addressNotice")
+        scope.launch {
+            model().setAlternateAddress(model().account.value!!, mock.replace("127.0.0.1", "localhost"))
+            model().checkAddress(announce = true)
+        }
+        waitFor("der Hinweis") { shown(notice) }
+        screen.runOnUiThread { CastHub.cardWanted.value = true }
+        waitFor("die Karte soll auf") { !CastHub.cardWanted.value }
+        assertTrue("der Hinweis steht noch davor", shown(notice) && !shown(button("Übertragung beenden")))
+        press(hasContentDescription("Profil", substring = true) and hasClickAction())
+        waitFor("das Profilmenue", 3_000) { shown(hasText("Profil hinzufügen")) }
     }
 
     /** Erreicht der Fernseher den Server nicht, bietet die App den Titel hier an, an seiner Stelle. */

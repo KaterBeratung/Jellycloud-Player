@@ -226,10 +226,15 @@ html[data-handoff] #view { scroll-padding-bottom: 100px; } /* ...und was unter "
 @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(0.985); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
-/* Shared-Element-Uebergang Poster -> Detail */
-::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* Vom Poster zur Detailseite: es blendet an seinem Platz aus, waehrend die Seite auftritt */
 ::view-transition-group(poster) { animation-duration: calc(480ms * var(--dur)); animation-timing-function: var(--ease); }
 ::view-transition-old(poster), ::view-transition-new(poster) { height: 100%; object-fit: cover; }
+/* Zum Uebergang gehoert nur das Poster, die Seite wechselt sofort. Als Teil des Uebergangs (root) stuende von ihr so lange nur ein Abbild da, und kein Klick
+   kaeme an, auch nicht auf der Kopfleiste (bis 1.2.143). Die neue Seite selbst wartet, bis sie steht: der zweite Klick eines Doppelklicks auf das Poster traefe
+   sonst einen ihrer Knoepfe */
+:root { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+:root:active-view-transition #view { pointer-events: none; }
 
 /* ---------- Topbar ---------- */
 .topbar {
@@ -258,6 +263,9 @@ html[data-handoff] #view { scroll-padding-bottom: 100px; } /* ...und was unter "
 /* Nur der freie Bereich zwischen den Elementen ist Ziehflaeche. Eine ganze Leiste als Ziehflaeche zu markieren und Knoepfe auszunehmen
    verschluckt unter Windows die Klicks (die Flaeche zaehlt als Fensterrahmen), deshalb bleibt die Leiste selbst klickbar. */
 .navrow .grow { -webkit-app-region: drag; align-self: stretch; }
+/* Ein Klick auf eine Ziehflaeche kommt nicht in der Seite an, auch nicht auf einem Menue, das darueber liegt (z-index hilft dagegen nicht): solange eines oder ein
+   Panel offen ist, gibt es keine. So schliesst es auch ein Klick auf den freien Platz der Leiste */
+body:has(> .menu:not(.closing)) :is(.titlebar, .drag-strip, .navrow .grow) { -webkit-app-region: no-drag; }
 .nav { position: relative; display: flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
 .nav-link { position: relative; z-index: 1; flex: none; padding: 6px 16px; border-radius: 999px; color: var(--muted); font-weight: 600; white-space: nowrap; transition: color var(--t-fast); }
@@ -1086,41 +1094,38 @@ html.is-starting #play-curtain { cursor: progress; }
   border: 1px solid var(--lg-edge);
   box-shadow: inset 0 1px 0 var(--lg-edge-top), inset 0 -1px 0 rgb(255 255 255 / 0.06), var(--lg-lift);
 }
+.navrow { --bar-item: 36px; --bar-gap: 8px; }
 .navpill {
-  --bar-item: 36px;
-  --bar-gap: 8px;
   display: flex;
   align-items: center;
   gap: var(--bar-gap);
   padding: 4px 6px;
   min-width: 0;
 }
-.navpill .nav { height: var(--bar-item); padding: 0; gap: var(--bar-gap); border: 0; border-radius: 999px; background: none; box-shadow: none; backdrop-filter: none; }
+/* Kein Punkt der Kapsel ist tot: jeder Knopf nimmt Klicks bis zur Haelfte der Luecke neben ihm an und oben und unten bis an ihren Rand (4 px und ihre Linie). Die
+   Reiter rollen im schmalen Fenster, .nav schneidet also ab: sein Rahmen reicht so weit wie die Trefferflaechen darin und ist nur links rund, am Ende der Kapsel */
+.navpill .nav { height: calc(var(--bar-item) + 10px); padding: 5px calc(var(--bar-gap) / 2); margin: -5px calc(var(--bar-gap) / -2); gap: var(--bar-gap); border: 0; border-radius: 999px 0 0 999px; background: none; box-shadow: none; backdrop-filter: none; }
+:is(.navpill .nav-link, .toolpill .tool)::before { content: ''; position: absolute; inset: -5px calc(var(--bar-gap) / -2); }
+.toolpill .tool:active::before { inset: -7px calc(var(--bar-gap) / -2 - 2px); } /* gedrueckt ist er kleiner, seine Flaeche bleibt */
 .navpill .nav-link { gap: 6px; height: var(--bar-item); display: inline-flex; align-items: center; padding: 0 15px; }
 .navpill .nav-link:not(.on, :hover, :focus) { color: color-mix(in srgb, var(--text) 80%, transparent); }
 /* Der Scrollbereich der Reiter wuerde einen aussen liegenden Tastaturfokus abschneiden. */
 html[data-platform='desktop'] .topbar :is(.nav-link, .tool, .upd-cap):focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
-.navpill .nav-indicator { top: 0; bottom: 0; }
-
+.navpill .nav-indicator { top: 5px; bottom: 5px; clip-path: inset(0 -16px); } /* sein Schein endet oben und unten an ihm, sonst laege er auf dem Rand der Kapsel */
 .toolpill { flex: none; gap: var(--bar-gap); position: relative; }
 .toolpill .tool { width: var(--bar-item); height: var(--bar-item); color: var(--text); background: transparent; border: 0; box-shadow: none; }
 .toolpill .tool:hover, .toolpill .tool[aria-expanded='true'], .toolpill .who.on { background: color-mix(in srgb, var(--text) 16%, transparent); }
 
 /* Gefundenes Update (update-capsule.js): in der rechten Ecke der Leiste, innen so hoch wie die Kapsel in der Mitte (36 + 2 x 4 px), der Rand kommt bei beiden
-   dazu. Wird es neben ihr eng, bleibt nur das Symbol: .navend misst, was frei ist, mit dem laengsten Text sind es 185 px. Davon nehmen das Cast-Zeichen und
-   "Laeuft gerade" je einen Platz weg (44 px, siehe unten) */
+   dazu. Wird es neben ihr eng, bleibt nur das Symbol: .navend misst, was frei ist, mit dem laengsten Text sind es 185 px */
 .navend { flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; container: navend / inline-size; }
 .upd-cap { position: relative; box-sizing: content-box; flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; height: 44px; padding: 0 17px 0 13px; color: var(--text); text-align: left; white-space: nowrap; transition: background var(--t-fast), var(--press-tr); animation: tip-in var(--t-med) var(--ease); }
 .upd-cap:hover { background: var(--lg-grad), color-mix(in srgb, var(--lg-fill) 60%, rgb(255 255 255 / 0.3)); }
 .upd-cap-text { display: grid; font-size: 13px; font-weight: 600; line-height: 16px; }
 .upd-cap-text > :last-child { font-size: 12px; font-weight: 500; line-height: 15px; color: color-mix(in srgb, var(--text) 80%, transparent); }
-@container navend (max-width: 234px) {
+@container navend (max-width: 190px) {
   .upd-cap { width: 44px; padding: 0; }
   .upd-cap-text { display: none; }
-}
-@container navend (max-width: 278px) {
-  .navpill:has(.now-playing) + .navend > .upd-cap { width: 44px; padding: 0; }
-  .navpill:has(.now-playing) + .navend .upd-cap-text { display: none; }
 }
 
 /* Icons in Glas-Knoepfen: dezente Tiefe wie bei Apple */
@@ -1135,12 +1140,13 @@ html[data-platform='desktop'] .topbar :is(.nav-link, .tool, .upd-cap):focus-visi
 .navrow { justify-content: center; }
 .navrow .grow { flex: 1 1 0; min-width: 0; }
 /* Die Reiter stehen mittig, neben ihnen das Profil. Was links von ihm dazukommt, laesst die Kapsel nach rechts wachsen: das Cast-Zeichen (immer da) und
-   "Laeuft gerade", das kommt und geht (die Reiter bleiben unter der Maus stehen) */
-html:not([data-compact='on']) .navpill:has(.gcast-btn, .now-playing) { margin-right: calc(-1 * (var(--bar-item) + var(--bar-gap))); }
-html:not([data-compact='on']) .navpill:has(.gcast-btn):has(.now-playing) { margin-right: calc(-2 * (var(--bar-item) + var(--bar-gap))); }
+   "Laeuft gerade", das kommt und geht (die Reiter bleiben unter der Maus stehen). Dafuer bekommt die freie Flaeche links genau so viel mehr. Die Kapsel darf nie
+   in eine Ziehflaeche ragen: Windows hielte sie dort fuer den Fensterrahmen (bis 1.2.143 schluckte er so die Klicks auf das Profil) */
+html:not([data-compact='on']) .navrow:has(.gcast-btn, .now-playing) > .grow { flex-basis: calc(var(--bar-item) + var(--bar-gap)); }
+html:not([data-compact='on']) .navrow:has(.gcast-btn):has(.now-playing) > .grow { flex-basis: calc(2 * (var(--bar-item) + var(--bar-gap))); }
 /* Im schmalsten Fenster steht in der Kapsel alles etwas enger, mit und ohne "Laeuft gerade" gleich: sonst laege das Update dann auf ihr */
 @media (max-width: 990px) {
-  html[data-platform='desktop'] .navpill { --bar-gap: 4px; }
+  html[data-platform='desktop'] .navrow { --bar-gap: 4px; }
   html[data-platform='desktop'] .navpill .nav-link { padding: 0 12px; }
 }
 

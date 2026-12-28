@@ -207,7 +207,7 @@ export function card(item, { variant = 'poster', index = 0, onPlay } = {}) {
   attachItemMenu(a, () => item, { anchor: thumb });
   const resetTilt = attachTilt(a, thumb);
   // Vor dem Seitenwechsel die Neigung loesen, damit die geteilte Poster-Animation von einer geraden Karte startet
-  if (!landscape) a.addEventListener('click', () => { resetTilt(); markSharedElement(thumb); });
+  if (!landscape) a.addEventListener('click', (e) => { resetTilt(); markSharedElement(thumb, e); });
 
   let line1 = titleOf(item);
   let line2 = '';
@@ -895,7 +895,7 @@ export function closePanel(el = null) {
 
 /**
  * Panel unter einem Knopf (Mitteilungen): dieselbe Glasflaeche, Lage und Animation wie ein Menue (.menu), aber mit eigenem Inhalt, den der Aufrufer in `el` legt.
- * Es schliesst bei Klick ausserhalb, Escape, Mausrad ausserhalb, Fenstergroesse und Seitenwechsel; der Fokus geht an den Knopf zurueck. Ein Menue, das aus dem
+ * Es schliesst bei Klick ausserhalb, Escape, Fenstergroesse und Seitenwechsel; der Fokus geht an den Knopf zurueck. Ein Menue, das aus dem
  * Panel heraus aufgeht (Kontextmenue einer Zeile), laesst es offen und bekommt Escape und Pfeiltasten zuerst. Ein weiteres Panel oder ein Menue am
  * Fenster schliesst es; ein zweites Oeffnen erzeugt nie ein zweites Panel (der Aufrufer schaltet mit isPanelOpen um).
  * rows: Selektor der Zeilen, zwischen denen die Pfeiltasten wechseln (mit Umlauf wie im Menue). width: Breite (hoechstens Fensterbreite abzueglich der Raender).
@@ -937,9 +937,6 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
   const onDown = (ev) => {
     if (!el.contains(ev.target) && !anchor.contains(ev.target) && !aboveMenu(ev.target)) closePanel(el);
   };
-  const onWheel = (ev) => {
-    if (!el.contains(ev.target) && !aboveMenu(ev.target)) closePanel(el);
-  };
   const onKey = (ev) => {
     if (openMenuState) return;
     if (ev.key === 'Escape') {
@@ -954,7 +951,6 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
   const onResize = () => closePanel(el);
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('keydown', onKey, true);
-  document.addEventListener('wheel', onWheel, { capture: true, passive: true });
   window.addEventListener('resize', onResize);
   openPanelState = {
     el,
@@ -963,7 +959,6 @@ export function openPanel(anchor, { label = '', align = 'right', alignTo = null,
     off: () => {
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('keydown', onKey, true);
-      document.removeEventListener('wheel', onWheel, { capture: true });
       window.removeEventListener('resize', onResize);
     }
   };
@@ -994,7 +989,7 @@ export const contextSpot = (e) => (e.pointerType === 'mouse' || e.pointerType ==
  * columns: false haelt das Menue in einer Spalte (Profilmenue), sonst verteilen sich lange Listen auf mehrere.
  * next: true fuer ein Untermenue, "dialog" fuer ein Panel (Pfeil am Ende; onPick oeffnet es am selben Anker, wie die Untermenues der Apple-App im Menue "…").
  * at: { x, y } legt das Menue an den Mauszeiger wie ein Kontextmenue des Systems (rechts unterhalb, sonst links bzw. oberhalb); ein Klick daneben
- * schliesst es dann auch auf dem Anker. Ein Seitenwechsel und das Mausrad ausserhalb des Menues schliessen jedes Menue (es bliebe sonst ohne seinen Anker stehen).
+ * schliesst es dann auch auf dem Anker. Ein Seitenwechsel schliesst jedes Menue, das Mausrad ausserhalb jedes, dessen Anker mitrollt (es bliebe sonst ohne ihn stehen).
  * maxWidth: breiter wird das Menue nicht (Profilmenue: eine lange Adresse kuerzt dann in der Mitte, middleText).
  * Tastatur wie in einem Menue des Systems: Pfeile gehen durch die waehlbaren Eintraege (seitlich zwischen den Spalten), Pos1 und Ende an den Rand, Escape und
  * Tabulator schliessen. Ein zweiter Druck auf den Knopf schliesst sein Menue wieder; steht der Knopf nicht mehr auf der Seite, geht keines auf (dann null).
@@ -1110,8 +1105,10 @@ export function openMenu(anchor, entries, { onPick, align = 'left', minWidth = 2
   };
   // Scrollt der Nutzer ausserhalb des Menues (Mausrad, Touchpad), schliesst es; nicht bei jedem "scroll" (auch eine Reihe, die sich von selbst an ihre Stelle
   // schiebt, oder ein Fokus, der etwas ins Bild holt, meldet eines, und das Menue ginge gleich nach dem Oeffnen wieder zu). Finger: pointerdown oben.
+  // Ein Menue an der Kopfleiste bleibt: sie rollt nicht mit. Sonst schloesse ein Mausrad, das beim Klick auf das Profil noch nachlaeuft, es sofort wieder (bis
+  // 1.2.143 sah das aus, als haette der Klick nicht gewirkt)
   const onWheel = (ev) => {
-    if (!el.contains(ev.target)) closeMenu();
+    if (!el.contains(ev.target) && !anchor.closest('.topbar')) closeMenu();
   };
   const onKey = (ev) => {
     if (ev.key === 'Escape') {

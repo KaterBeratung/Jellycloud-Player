@@ -107,6 +107,8 @@ class BottomCapsuleState {
     val busy: Boolean get() = address != null || news != null || retry != null
     /** Die Steuerkarte ist aufgeklappt: "Verbunden über …" und "Neu: …" warten, bis sie zu ist. */
     var cardOpen by mutableStateOf(false)
+    /** ...und zu sehen: klappt sie auf, solange noch ein kurzer Hinweis steht, kommt sie erst nach ihm. Nur dann gehoeren ihr ein Tipp daneben und Zurueck. */
+    val cardShown: Boolean get() = cardOpen && !busy
     /** Die Frage, die schon vorgelesen wurde: kommt sie nach einem kurzen Hinweis zurueck, geschieht es nicht noch einmal. */
     internal var asked: LibraryFilterHub.Question? = null
 

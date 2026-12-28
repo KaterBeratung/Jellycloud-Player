@@ -166,7 +166,7 @@ fun MainShell(page: @Composable (Entry) -> Unit) {
             } else {
                 val offers = rememberHandoffOffers(bottom)
                 // Ein Tipp neben die offene Steuerkarte klappt sie zu, statt die Seite zu treffen; die Reiterleiste liegt darueber und bleibt bedienbar
-                if (bottom.cardOpen) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { bottom.cardOpen = false })
+                if (bottom.cardShown) Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { bottom.cardOpen = false })
                 TabBar(nav, frame, backdrop, Modifier.align(Alignment.BottomCenter))
                 CastVolumeKeys()
                 // Handy und Tablet; der Fernseher hat "Hier fortsetzen" in der Leiste, "Filter zurücksetzen" im Menue und keine Hinweise

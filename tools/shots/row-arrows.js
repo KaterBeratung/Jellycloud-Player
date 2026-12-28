@@ -102,7 +102,7 @@ module.exports = async (ctx) => {
     };
   }; true`);
   const stateOf = (sel) => ctx.run(`window.__rowState(${JSON.stringify(sel)})`);
-  /** Wartet, bis die Reihe steht (viermal derselbe Versatz), und gibt ihren Stand zurueck. */
+  /** Wartet, bis die Reihe steht (viermal derselbe Versatz) und ihre Pfeile fertig ein- oder ausgeblendet sind, und gibt ihren Stand zurueck. */
   const settled = async (sel) => {
     let last = NaN;
     let same = 0;
@@ -112,6 +112,7 @@ module.exports = async (ctx) => {
       last = v;
       await ctx.wait(60);
     }
+    await waitFor(`[...document.querySelectorAll(${JSON.stringify(sel + ' .arrow')})].every((a) => !a.getAnimations().length)`, 2000);
     return stateOf(sel);
   };
   const extent = (s, offset = s.offset) => ({ offset, viewport: s.viewport, content: s.content });

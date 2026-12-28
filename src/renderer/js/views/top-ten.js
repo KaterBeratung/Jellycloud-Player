@@ -178,7 +178,7 @@ function card(item, rank, { m, aura, index, onPlay }) {
         h('button', { class: 'play-fab', type: 'button', 'aria-label': t('action.play'), onclick: (e) => (e.preventDefault(), e.stopPropagation(), onPlay?.(item)) }, icon('play', 22))
       );
     }
-    el.addEventListener('click', () => markSharedElement(thumb));
+    el.addEventListener('click', (e) => markSharedElement(thumb, e));
     // Kontextmenue am Plakat, nicht an der ganzen Karte mit Ziffer (wie die Apple-App: das Plakat hebt sich); die Tastatur erreicht es an der Karte
     attachItemMenu(thumb, () => item);
     el.addEventListener('keydown', (e) => {

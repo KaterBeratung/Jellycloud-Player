@@ -1,6 +1,7 @@
 package dev.jellycloud.player
 
 import androidx.activity.BackEventCompat
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.jellycloud.player.app.AppModel
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -40,7 +42,9 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "de-rDE-w393dp-h851dp-port-night-xxhdpi")
 class ShellTest {
     private val temp = TemporaryFolder()
-    private val screen = createAndroidComposeRule<MainActivity>()
+    // Wie am Geraet geht es nach einem Abbruch erst im naechsten Durchgang weiter, nicht gleich an Ort und Stelle (abgebrochene Zurueck-Geste)
+    @OptIn(ExperimentalTestApi::class)
+    private val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
     @get:Rule val rules: RuleChain = RuleChain.outerRule(temp).around(object : ExternalResource() {
         override fun before() = useTestAccounts(temp.root)
     }).around(screen)
@@ -131,14 +135,23 @@ class ShellTest {
         shot("rahmen-einstellungen")
         // Zurueck-Geste: Vorschau, abbrechen (die Seite bleibt), dann ausfuehren (zurueck zu Filme)
         val dispatcher = screen.activity.onBackPressedDispatcher
-        screen.runOnUiThread {
-            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
-            dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 400f, 0.5f, BackEventCompat.EDGE_LEFT))
+        val rest = x(inSettings)
+        screen.runOnUiThread { // ohne Rand: die lange gedrueckte Zurueck-Taste (Android 16)
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_NONE))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(0f, 0f, 0.5f, BackEventCompat.EDGE_NONE))
         }
+        screen.mainClock.advanceTimeBy(100)
+        assertTrue("die Vorschau rueckt die Seite nach rechts", x(inSettings) > rest + 1f)
         shot("rahmen-zurueck-vorschau")
         screen.runOnUiThread { dispatcher.dispatchOnBackCancelled() }
-        screen.waitForIdle()
-        waitText("Erscheinungsbild")
+        screen.mainClock.advanceTimeBy(100)
+        assertEquals("abgebrochen steht sie wieder an ihrem Platz", rest, x(inSettings), 0.1f)
+        // ...und nimmt weiter Tipps an (bis 1.2.143 war danach jede Seite samt Kopfzeile gesperrt)
+        screen.onNode(inSettings).performClick()
+        screen.waitUntil(5_000) { screen.onAllNodes(inAppearance).fetchSemanticsNodes().isNotEmpty() }
+        screen.mainClock.advanceTimeBy(600)
+        screen.runOnUiThread { dispatcher.onBackPressed() }
+        screen.waitUntil(5_000) { screen.onAllNodes(inAppearance).fetchSemanticsNodes().isEmpty() }
         screen.runOnUiThread {
             dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 400f, 0f, BackEventCompat.EDGE_LEFT))
             dispatcher.dispatchOnBackProgressed(BackEventCompat(200f, 400f, 0.7f, BackEventCompat.EDGE_LEFT))

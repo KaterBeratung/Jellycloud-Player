@@ -194,7 +194,7 @@ fun rememberHandoffOffers(state: BottomCapsuleState): List<Handoff.Session> {
     val offers = if (page && prefs.showHandoff && !playing && !cast.playing) feed.offers else emptyList()
     LaunchedEffect(offers.isEmpty(), taking, nav.tab, nav.moves, nav.reselect) { state.cardOpen = false }
     // Erst mit der Karte angemeldet: so kommt es vor dem Zurueck der Seiten und Reiter dran
-    if (state.cardOpen) BackHandler { state.cardOpen = false }
+    if (state.cardShown) BackHandler { state.cardOpen = false }
     return offers
 }
 

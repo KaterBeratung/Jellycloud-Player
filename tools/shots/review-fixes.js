@@ -103,7 +103,7 @@ module.exports = async (ctx) => {
       const finished = new Promise((res) => setTimeout(() => { cb(); res(); }, 900)); // reichlich Zeit, auch wenn die Seite gerade beschaeftigt ist
       return { finished };
     };
-    r.markSharedElement(document.querySelector('#view .card') ?? document.querySelector('#view'));
+    r.markSharedElement(document.querySelector('#view .card') ?? document.querySelector('#view'), new MouseEvent('click'));
     location.hash = '#/search';
     setTimeout(() => { location.hash = '#/home'; }, 30);
   })()`);

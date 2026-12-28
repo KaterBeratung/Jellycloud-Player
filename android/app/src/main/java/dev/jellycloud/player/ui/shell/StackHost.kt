@@ -25,7 +25,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -42,9 +41,7 @@ import androidx.compose.ui.unit.dp
 import dev.jellycloud.player.design.LocalMotionReduced
 import dev.jellycloud.player.design.LocalTheme
 import dev.jellycloud.player.design.Motion
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 
 // Zeigt den Stapel des gewaehlten Reiters: die oberste Seite, beim Oeffnen und Schliessen dazu die darunter. Oeffnen: die neue Seite gleitet von
 // rechts herein, die alte rueckt ein Stueck nach links und dunkelt ab. Zurueck mit der Geste des Systems: die Seite folgt dem Finger als Vorschau
@@ -67,7 +64,6 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
     val top = stack.last()
     val below = stack.getOrNull(stack.size - 2)
     val reduced = LocalMotionReduced.current
-    val scope = rememberCoroutineScope()
 
     // Oeffnen: Fortschritt der obersten Seite (0 = draussen rechts, 1 = steht). Nur die eben geoeffnete faehrt herein: bis 1.2.127 tat es auch eine laengst
     // offene Unterseite nach einem Wechsel des Reiters, dem Drehen und der Zurueck-Geste, und so lange nahm sie nichts an
@@ -80,23 +76,19 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
     // Zurueck-Geste: Fortschritt der Vorschau (0 bis 1) und Rand, von dem sie kommt
     var gesture by remember { mutableFloatStateOf(0f) }
     var fromLeft by remember { mutableStateOf(true) }
-    val gestureBack = remember { Animatable(0f) }
     // Auch waehrend eine Seite noch geht: ein zweites Zurueck schliesst die naechste bzw. tut auf der ersten nichts. Bis 1.2.126 ging es dann an der App
     // vorbei ans System, und schnelles doppeltes Zurueck verliess die App
     PredictiveBackHandler(enabled = stack.size > 1 || nav.leaving != null) { events ->
         try {
             events.collect { e ->
-                fromLeft = e.swipeEdge == BackEventCompat.EDGE_LEFT
+                fromLeft = e.swipeEdge != BackEventCompat.EDGE_RIGHT // die lange gedrueckte Zurueck-Taste (Android 16) hat keinen Rand: wie der Pfeil
                 gesture = e.progress
             }
             nav.pop(gesture)
+        } finally {
+            // Auch nach einem Abbruch: das System hat die Vorschau da schon zurueckgefuehrt. Der Job ist dann abgebrochen, hier darf nichts mehr warten: bis
+            // 1.2.143 stand hier eine eigene Rueckkehr, die deshalb nie zu Ende kam, und danach nahm keine Seite mehr Tipps an, auch ihre Kopfzeile nicht
             gesture = 0f
-        } catch (e: CancellationException) {
-            // Abgebrochen: die Seite kehrt an ihren Platz zurueck
-            gestureBack.snapTo(gesture)
-            gesture = 0f
-            scope.launch { gestureBack.animateTo(0f, tween(200, easing = Motion.Ease)) }
-            throw e
         }
     }
 
@@ -151,22 +143,21 @@ fun StackHost(nav: Navigator, pageFocus: FocusRequester, content: @Composable (E
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = with(LocalDensity.current) { maxWidth.toPx() }
-        val preview = maxOf(gesture, gestureBack.value)
         val pushing = enter.value < 1f
         // Unter der obersten Seite: die vorige, waehrend sich oben etwas bewegt
-        val showBelow = below != null && (pushing || preview > 0f) && leaving == null
+        val showBelow = below != null && (pushing || gesture > 0f) && leaving == null
         if (showBelow) {
-            Layer(holder, below!!, content = content, interactive = false, dim = if (pushing) 0.3f * enter.value else 0.3f * (1f - preview)) {
-                translationX = if (pushing) -BELOW_SHIFT * width * enter.value else -BELOW_SHIFT * width * 0.4f * (1f - preview)
+            Layer(holder, below!!, content = content, interactive = false, dim = if (pushing) 0.3f * enter.value else 0.3f * (1f - gesture)) {
+                translationX = if (pushing) -BELOW_SHIFT * width * enter.value else -BELOW_SHIFT * width * 0.4f * (1f - gesture)
             }
         }
-        Layer(holder, top, content = content, interactive = !pushing && preview == 0f && leaving == null,
+        Layer(holder, top, content = content, interactive = !pushing && gesture == 0f && leaving == null,
             dim = if (leaving != null) 0.3f * (1f - exit.value) else 0f,
             focus = if (tv) Modifier.focusRequester(pageFocus).onFocusChanged { topHasFocus = it.hasFocus } else Modifier) {
             when {
                 leaving != null -> translationX = -BELOW_SHIFT * width * (1f - exit.value)
                 pushing -> translationX = (1f - enter.value) * width
-                preview > 0f -> previewTransform(preview, fromLeft, width)
+                gesture > 0f -> previewTransform(gesture, fromLeft, width)
             }
         }
         if (leaving != null) {
