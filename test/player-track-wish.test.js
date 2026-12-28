@@ -60,6 +60,11 @@ const plays = async (p) => {
   await sleep(100);
   return Promise.all(['aid', 'sid'].map((name) => p.mpv.getProperty(name)));
 };
+/** Beides. Die Haken folgen dem, was mpv meldet: unter Last kommt das ein paar Millisekunden nach dem Anfang des Stroms, also zuletzt lesen. */
+const settled = async (p) => {
+  const playing = await plays(p);
+  return [checked(p), playing];
+};
 
 test('Naechste Folge: Sprache und Untertitel gelten, wo es sie gibt, auch ueber eine Folge ohne sie hinweg', async (t) => {
   const p = await watch(t, { itemId: e1 });
@@ -69,9 +74,9 @@ test('Naechste Folge: Sprache und Untertitel gelten, wo es sie gibt, auch ueber 
   await until(() => checked(p).join() === '2,4', 'der Haken steht');
   assert.deepEqual(await plays(p), [2, 2]);
   await next(p, e2);
-  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e2, 2, -1]], [2, null], [2, 'no']], 'Folge 2 hat kein Englisch: die Einstellungen');
+  assert.deepEqual([asked(), ...(await settled(p))], [[[e2, 2, -1]], [2, null], [2, 'no']], 'Folge 2 hat kein Englisch: die Einstellungen');
   await next(p, e3);
-  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e3, 3, 6]], [3, 6], [3, 3]], 'Folge 3: Englisch, nicht der Kommentar');
+  assert.deepEqual([asked(), ...(await settled(p))], [[[e3, 3, 6]], [3, 6], [3, 3]], 'Folge 3: Englisch, nicht der Kommentar');
 });
 
 test('Folgenliste und von selbst nach dem Ende: dieselbe Wahl', async (t) => {
@@ -154,7 +159,7 @@ test('Waehrend die naechste Folge geplant wird, gilt eine Wahl schon fuer sie, u
   sub(p, 4);
   assert.deepEqual(checked(p), [2, 4]);
   await runs(p, e3);
-  assert.deepEqual([asked().at(-1), checked(p), await plays(p), p.loads.length], [[e3, 3, 6], [3, 6], [3, 3], 2], 'ein Strom, mit der Wahl');
+  assert.deepEqual([asked().at(-1), ...(await settled(p)), p.loads.length], [[e3, 3, 6], [3, 6], [3, 3], 2], 'ein Strom, mit der Wahl');
 });
 
 test('Waehrend die neue Datei laedt, gilt eine Wahl in ihr', async (t) => {
@@ -166,7 +171,7 @@ test('Waehrend die neue Datei laedt, gilt eine Wahl in ihr', async (t) => {
   sub(p, 5);
   assert.deepEqual(checked(p), [2, 5]);
   await p.running();
-  assert.deepEqual([checked(p), await plays(p)], [[2, 5], [2, 3]]);
+  assert.deepEqual(await settled(p), [[2, 5], [2, 3]]);
 });
 
 test('Nur Zeilen des Menues lassen sich waehlen', async (t) => {
@@ -323,7 +328,7 @@ test('Auf der Seite gewaehlt, dann kommt eine Untertiteldatei dazu oder geht: es
   const after = await page();
   await p.play({ itemId: e1, mediaSourceId: e1, audioIndex: 2, subtitleIndex: 4, streams: before });
   await p.running();
-  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e1, 3, 5]], [3, 5], [2, 2]], 'Englisch mit englischen Untertiteln');
+  assert.deepEqual([asked(), ...(await settled(p))], [[[e1, 3, 5]], [3, 5], [2, 2]], 'Englisch mit englischen Untertiteln');
   await next(p, e2);
   await next(p, e3);
   assert.deepEqual([asked(), checked(p)], [[[e2, 2, -1], [e3, 3, 6]], [3, 6]]);
@@ -332,7 +337,7 @@ test('Auf der Seite gewaehlt, dann kommt eine Untertiteldatei dazu oder geht: es
   asked();
   await p.play({ itemId: e1, mediaSourceId: e1, audioIndex: 3, subtitleIndex: 5, streams: after });
   await p.running();
-  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e1, 2, 4]], [2, 4], [2, 2]], 'und umgekehrt');
+  assert.deepEqual([asked(), ...(await settled(p))], [[[e1, 2, 4]], [2, 4], [2, 2]], 'und umgekehrt');
 });
 
 test('Waehrend der Wiedergabe kommt eine Untertiteldatei dazu: eine andere Qualitaet und eine andere Spur bringen, was im Menue steht', async (t) => {
@@ -354,7 +359,7 @@ test('Waehrend der Wiedergabe kommt eine Untertiteldatei dazu: eine andere Quali
   await beside(e1);
   pick(p, { type: 'quality', mbps: 120 });
   await loaded(p, 4);
-  assert.deepEqual([asked().at(-1), checked(p), await plays(p)], [[e1, 1, 4], [1, 4], [1, 2]]);
+  assert.deepEqual([asked().at(-1), ...(await settled(p))], [[e1, 1, 4], [1, 4], [1, 2]]);
   await listed(p);
   pick(p, { type: 'play-episode', id: e3 });
   await runs(p, e3);
