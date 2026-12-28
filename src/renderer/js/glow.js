@@ -32,6 +32,9 @@ function ensureLayer() {
   }
 }
 
+/** Der obere Schein steht zweimal an derselben Stelle: hinter der Seite und in der Flaeche der Kopfleiste, hinter der gerollter Inhalt verschwindet. */
+const tops = () => [top, document.querySelector('.topbar-page > .glow-top')].filter(Boolean);
+
 const compact = () => document.documentElement.dataset.compact === 'on';
 const pageReach = () => (compact() ? 600 : 760); // Telefon 600, sonst 760 (Apple: iPhone 600, iPad und Mac 760)
 
@@ -53,7 +56,7 @@ function layout() {
   if (!layer) return;
   const h = window.innerHeight;
   const reach = Glow.edgeReach(h, pageReach());
-  top.style.height = `${reach}px`;
+  for (const el of tops()) el.style.height = `${reach}px`;
   let low = reach;
   const hero = current?.dataset.glow === 'home' ? current.querySelector('.hero') : null;
   if (hero) {
@@ -104,7 +107,11 @@ function watchHeroEdge(hero) {
   placeBottom();
 }
 
-/** Startseite: der obere Schein zeigt sich erst ohne Banner oder wenn es ganz hinausgescrollt ist. */
+const HERO_LEAD = 120;
+/**
+ * Startseite: der obere Schein zeigt sich erst ohne Banner oder wenn es ganz hinausgescrollt ist, mit etwas Vorlauf: beim Zurueckscrollen ist er weg, bevor
+ * die Unterkante des Banners erscheint.
+ */
 function watchHero() {
   heroObserver?.disconnect();
   heroObserver = null;
@@ -112,11 +119,11 @@ function watchHero() {
   if (current?.dataset.glow !== 'home') return;
   const hero = current.querySelector('.hero');
   if (!hero) return;
-  layer.classList.add('hero-visible');
+  layer.classList.toggle('hero-visible', heroBottomNow(hero) > -HERO_LEAD); // gleich richtig: laedt die gerollte Seite neu, blinkt der Schein nicht
   heroObserver = new IntersectionObserver((entries) => {
     const e = entries[entries.length - 1];
     layer.classList.toggle('hero-visible', e.isIntersecting);
-  });
+  }, { root: current.closest('#view'), rootMargin: `${HERO_LEAD}px 0px 0px` });
   heroObserver.observe(hero);
 }
 
@@ -132,7 +139,7 @@ export function syncGlow(el) {
   const pageChange = before !== current;
   if (pageChange) layer.classList.add('instant');
   const style = scope ? Glow.resolve(state.settings?.glow, scope) : null;
-  paint(top, style, 'top');
+  for (const light of tops()) paint(light, style, 'top');
   paint(bottom, style, 'bottom');
   layer.dataset.scope = scope ?? '';
   layout();

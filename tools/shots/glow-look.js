@@ -4,6 +4,7 @@
 // sofort und werden gespeichert. Aufnahmen: SHOT_DIR/GL-*.png.
 //   $env:JC_DEV='1'; $env:JC_FAKE_MPV='1'; electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/glow-look.js
 const path = require('node:path');
+const { nativeImage } = require('electron');
 const { server, items } = require('../mock-server');
 
 module.exports = async (ctx) => {
@@ -38,6 +39,19 @@ module.exports = async (ctx) => {
       anims: document.getAnimations().filter((a) => a.effect?.target && l.contains(a.effect.target) && a.playState === 'running' && !(a instanceof CSSTransition)).length };
   })()`;
   const layer = () => ctx.run(LAYER);
+  // Was oben wirklich zu sehen ist: Bildpunkte am linken Rand (dort liegt nichts ueber dem Schein), vom oberen Rand bis unter die Kopfleiste
+  const TOP_ROWS = [1, 15, 30, 45, 60, 75, 90, 105, 120, 135];
+  const topLight = async (file) => {
+    await ctx.capture(path.join(out, file));
+    const img = nativeImage.createFromPath(path.join(out, file));
+    const { width } = img.getSize();
+    const px = img.toBitmap();
+    const k = width / (await ctx.run('innerWidth')); // Bildpunkte je CSS-Pixel
+    return TOP_ROWS.map((y) => { const i = (Math.round(y * k) * width + Math.round(8 * k)) * 4; return [px[i + 2], px[i + 1], px[i]]; });
+  };
+  const sum = (c) => c[0] + c[1] + c[2];
+  const fromTheTop = (rows) => sum(rows[0]) > 60 && rows.every((c, i) => !i || sum(c) <= sum(rows[i - 1]) + 3);
+  const same = (a, b) => a.every((c, i) => c.every((v, j) => Math.abs(v - b[i][j]) <= 3));
 
   // ---------- Anmeldung ----------
   await waitFor(`!!document.querySelector('.login .connect-col')`, 8000);
@@ -78,7 +92,21 @@ module.exports = async (ctx) => {
   await ctx.wait(500);
   const home2 = await layer();
   check('Startseite: ist das Banner hinausgescrollt, kommt der Schein auch von oben', scrolled && home2.top, JSON.stringify(home2));
-  await ctx.capture(path.join(out, 'GL-start-gescrollt.png'));
+  const homeLight = await topLight('GL-start-gescrollt.png');
+  // Die gerollte Startseite laedt im Hintergrund neu: der Schein bleibt dabei stehen
+  const blink = await ctx.run(`(async () => {
+    const { refreshGlow } = await import('./js/glow.js');
+    const l = document.getElementById('glow');
+    let seen = false;
+    const o = new MutationObserver(() => { seen ||= l.classList.contains('hero-visible'); });
+    o.observe(l, { attributes: true });
+    refreshGlow();
+    const now = l.classList.contains('hero-visible');
+    await new Promise((r) => setTimeout(r, 300));
+    o.disconnect();
+    return now || seen;
+  })()`);
+  check('Startseite gerollt und neu geladen: der obere Schein bleibt stehen', blink === false);
   await ctx.run(`document.querySelector('#view').scrollTop = 0`);
 
   // ---------- Bibliotheken, Suche, Einstellungen, Detailseite ----------
@@ -87,7 +115,17 @@ module.exports = async (ctx) => {
   await go(libs[0], `!!document.querySelector('.grid .card')`);
   const movies = await layer();
   check('Reiter Filme: Bereich Filme, oben 58 % der Hoehe (hoechstens 760)', movies.scope === 'movies' && movies.top && movies.bottom && Math.abs(movies.topH - Math.round(Math.min(760, h * 0.58))) <= 1, JSON.stringify({ s: movies.scope, t: movies.topH }));
-  await ctx.capture(path.join(out, 'GL-filme.png'));
+  // Die Kopfleiste deckt den Schein nicht ab (bis 1.2.135 lag in Ruhe ein dunkler Verlauf ueber ihm, gerollt eine Glasflaeche ohne ihn: ein dunkles Band
+  // mit sichtbarer Unterkante). Wie die Apple-App (HeaderBackdrop): die Flaeche hinter der Kopfzeile traegt den Schein der Seite
+  const moviesLight = await topLight('GL-filme.png');
+  check('Filme: der Schein kommt vom obersten Rand und wird nach unten nur schwaecher', fromTheTop(moviesLight), JSON.stringify(moviesLight));
+  await ctx.run(`document.querySelector('#view').scrollTop = 200`);
+  await waitFor(`document.querySelector('.topbar').classList.contains('scrolled')`, 2000);
+  await ctx.wait(600);
+  const moviesScrolled = await topLight('GL-filme-gescrollt.png');
+  check('Filme gerollt: oben derselbe Schein wie in Ruhe', same(moviesScrolled, moviesLight), JSON.stringify(moviesScrolled));
+  check('Startseite ohne Banner im Blick: oben derselbe Schein wie auf Filme', same(homeLight, moviesLight), JSON.stringify(homeLight));
+  await ctx.run(`document.querySelector('#view').scrollTop = 0`);
   await go(libs[1], `!!document.querySelector('.grid .card')`);
   check('Reiter Serien: Bereich Serien', (await layer()).scope === 'series');
   await go('#/search?q=a', `!!document.querySelector('.search')`);

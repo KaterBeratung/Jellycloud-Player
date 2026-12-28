@@ -242,12 +242,19 @@ html[data-handoff] #view { scroll-padding-bottom: 100px; } /* ...und was unter "
 }
 .titlebar { flex: none; height: var(--title-h); -webkit-app-region: drag; }
 .navrow { flex: 1; min-height: 0; display: flex; align-items: center; gap: 18px; padding: 0 var(--pad) 4px; }
-.topbar::before, .topbar::after { content: ''; position: absolute; inset: 0; pointer-events: none; transition: opacity var(--t-med) var(--ease); }
-.topbar::before { background: linear-gradient(rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.36) 30%, rgb(0 0 0 / 0.16) 62%, rgb(0 0 0 / 0.04) 86%, transparent); bottom: -28px; }
-.topbar::after { bottom: -28px; opacity: 0; background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); mask-image: linear-gradient(#000 60%, transparent); }
+.topbar::before, .topbar::after { content: ''; }
+.topbar::before { background: linear-gradient(rgb(0 0 0 / 0.5), rgb(0 0 0 / 0.36) 30%, rgb(0 0 0 / 0.16) 62%, rgb(0 0 0 / 0.04) 86%, transparent); }
+.topbar::after { background: var(--glass); backdrop-filter: blur(26px) saturate(1.5); }
 .topbar.scrolled::before { opacity: 0; }
 .topbar.scrolled::after { opacity: 1; }
 .topbar > * { position: relative; z-index: 1; }
+/* Scheint oben der Ambient Glow (glow.js), deckt die Leiste ihn nicht ab: in Ruhe liegt nichts ueber ihm, gerollt verschwindet der Inhalt hinter einer Flaeche aus
+   Seitenfarbe und demselben Schein (Apple HeaderBackdrop). Verlauf und Glas gelten ueber Bildern: Banner der Startseite, Detailseiten. */
+.topbar-page { z-index: 0; overflow: hidden; background: var(--page); }
+.topbar::before, .topbar::after, .topbar-page { position: absolute; inset: 0 0 -28px; pointer-events: none; transition: opacity var(--t-med) var(--ease); }
+.topbar::after, .topbar-page { opacity: 0; mask-image: linear-gradient(#000 60%, transparent); }
+#glow:not(.hero-visible):has(.glow-top.on) ~ #app .topbar::before, #glow:not(.hero-visible):has(.glow-top.on) ~ #app .topbar::after { opacity: 0; }
+#glow:not(.hero-visible):has(.glow-top.on) ~ #app .topbar.scrolled .topbar-page { opacity: 1; }
 /* Nur der freie Bereich zwischen den Elementen ist Ziehflaeche. Eine ganze Leiste als Ziehflaeche zu markieren und Knoepfe auszunehmen
    verschluckt unter Windows die Klicks (die Flaeche zaehlt als Fensterrahmen), deshalb bleibt die Leiste selbst klickbar. */
 .navrow .grow { -webkit-app-region: drag; align-self: stretch; }
@@ -837,9 +844,9 @@ kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: v
    (elliptischer Verlauf in 15 Stufen, bei zwei Farben als Maske). Keine Unschaerfe, keine laufende Bewegung; Ein- und Ausblenden 0,3 s.
    Startseite: der obere Schein zeigt sich erst, wenn das Banner ganz hinausgescrollt ist (.hero-visible). */
 #glow { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
-#glow i, .glow-preview i { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity calc(300ms * var(--dur)) ease-in-out; }
-#glow i.on, .glow-preview i.on { opacity: 1; }
-#glow .glow-top, .glow-preview .glow-top { top: 0; }
+#glow i, .glow-preview i, .topbar-page i { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity calc(300ms * var(--dur)) ease-in-out; }
+#glow i.on, .glow-preview i.on, .topbar-page i.on { opacity: 1; }
+#glow .glow-top, .glow-preview .glow-top, .topbar-page .glow-top { top: 0; }
 #glow .glow-bottom, .glow-preview .glow-bottom { bottom: 0; }
 #glow.hero-visible .glow-top.on { opacity: 0; }
 #glow.instant i { transition: none; } /* Seitenwechsel: der Schein wechselt mit der Seite, ohne Ueberblenden */

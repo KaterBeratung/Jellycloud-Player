@@ -224,7 +224,9 @@ function buildShell() {
   nowPlaying.paint();
   const pill = h('div', { class: 'navpill' }, nav, tools);
   const update = updateCapsule();
-  const topbar = h('header', { class: 'topbar' }, h('div', { class: 'titlebar' }),
+  const topbar = h('header', { class: 'topbar' },
+    h('div', { class: 'topbar-page', 'aria-hidden': 'true' }, h('i', { class: 'glow-top' })), // Seitenfarbe und Schein hinter der Leiste (glow.js)
+    h('div', { class: 'titlebar' }),
     h('div', { class: 'navrow' }, h('span', { class: 'grow' }), pill, h('div', { class: 'navend', role: 'status' }, h('span', { class: 'grow' }), update.el)));
   const view = h('main', { id: 'view', tabindex: '-1' });
   const tabbar = state.platform !== 'desktop' ? buildTabbar() : null; // im Windows-Programm gibt es sie nicht

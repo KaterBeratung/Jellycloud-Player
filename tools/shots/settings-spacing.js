@@ -169,13 +169,13 @@ module.exports = async (ctx) => {
       await ctx.wait(600);
       const head = await ctx.run(`(() => {
         const bar = document.querySelector('.topbar');
-        const veil = getComputedStyle(bar, '::after');
-        const alpha = Number((veil.backgroundColor.match(/[\\d.]+/g) || [])[3] ?? 1);
+        const page = getComputedStyle(document.querySelector('.topbar-page'));
+        const solid = !/rgba|\\/ 0/.test(page.backgroundColor);
         const top = (sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top);
-        return { scrolled: bar.classList.contains('scrolled'), opacity: Number(veil.opacity), alpha, blur: /blur/.test(veil.backdropFilter), bar: Math.round(bar.getBoundingClientRect().bottom), nav: top('.settings-nav .snav'), panel: top('.settings-panel') };
+        return { scrolled: bar.classList.contains('scrolled'), opacity: Number(page.opacity), color: page.backgroundColor, solid, bar: Math.round(bar.getBoundingClientRect().bottom), nav: top('.settings-nav .snav'), panel: top('.settings-panel') };
       })()`);
-      check('Gerollt deckt die Kopfzeile ueber ihre ganze Hoehe (Glas mit Weichzeichner); die Liste der Bereiche bleibt darunter stehen, die Tafel laeuft darunter durch',
-        head.scrolled && head.opacity === 1 && head.alpha >= 0.7 && head.blur && head.nav >= head.bar && head.panel < head.bar, JSON.stringify(head));
+      check('Gerollt deckt die Kopfzeile ueber ihre ganze Hoehe (Seitenfarbe mit dem Schein der Seite); die Liste der Bereiche bleibt darunter stehen, die Tafel laeuft darunter durch',
+        head.scrolled && head.opacity === 1 && head.solid && head.nav >= head.bar && head.panel < head.bar, JSON.stringify(head));
       await ctx.capture(path.join(out, 'spacing-appearance-kopf.png'));
     }
     await ctx.run(`document.querySelector('#view').scrollTo(0, 0)`);
