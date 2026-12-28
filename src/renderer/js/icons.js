@@ -17,7 +17,7 @@ const own = {
   'win-max': `<rect ${S} x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,
   'win-restore': `<rect ${S} x="5.5" y="9" width="9.5" height="9.5" rx="1.5"/><path ${S} d="M9 6.8c.3-.5.8-.8 1.4-.8h6.1c1.1 0 2 .9 2 2v6.1c0 .6-.3 1.1-.8 1.4"/>`,
   'win-close': `<path ${S} d="M6 6l12 12M18 6 6 18"/>`,
-  // Logo: Wolke als Umriss mit Play-Symbol (gleiche Form wie das App-Icon, build/icon.png). Die Farbe kommt aus der Textfarbe (.brand-mark).
+  // Logo: Wolke als Umriss mit Play-Symbol (das App-Symbol zeigt seit 1.2.142 nur das Dreieck). Die Farbe kommt aus der Textfarbe (.brand-mark).
   'cloud-logo': `<g transform="translate(0 1.73) scale(0.046875)" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="M126 351H400A64 64 0 0 0 400 223A64 64 0 0 0 312 152A103 103 0 0 0 127 198A77 77 0 0 0 126 351Z" fill="none" stroke-width="34"/><path d="M231 193L231 271L299 232Z" fill="currentColor" stroke-width="18"/></g>`
 };
 

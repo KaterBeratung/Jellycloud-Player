@@ -12,7 +12,7 @@ Play Console und Hochladen macht der Nutzer selbst. Texte, Angaben und Hinweise 
 | `tools\make-play-key.ps1` | Legt einmalig den Upload-Schlüssel an: `%USERPROFILE%\.jellycloud\play-upload.jks` (außerhalb des Projekts, nie im Repo, nicht im Backup des Projektordners), Alias `upload`. Das Passwort gibst du ein; gespeichert wird es nirgends. |
 | `tools\build-play.ps1` | Fragt nach dem Passwort, baut das App-Bundle, prüft Signatur (nicht der Debug-Schlüssel), Manifest (keine Installationserlaubnis, kein Installer-Empfänger) und Version und legt es als `dist\Jellycloud-Play-<Version>.aab` ab. Ohne Schlüssel bricht der Bau sofort mit einem Hinweis ab. |
 | `tools\test-android.ps1 -Play` | Die Tests der App in der Play-Fassung (prüft u. a., dass Info keine Updates anbietet). |
-| `grafik/` | Symbol 512 × 512, Titelbild 1024 × 500, TV-Banner 1280 × 720 aus den Ebenen des App-Symbols (`tools/make-icon.js --play`). |
+| `grafik/` | Symbol 512 × 512 (wie das App-Symbol), Titelbild 1024 × 500 und TV-Banner 1280 × 720 (Wolke mit Schriftzug), erzeugt von `tools/make-icon.js --play`. |
 
 ## Vorher wissen
 

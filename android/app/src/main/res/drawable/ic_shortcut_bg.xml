@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Flaeche der Kurzbefehle am App-Symbol (QuickActions, adaptives Symbol ab Android 8): der Verlauf des App-Symbols (build/symbol/hintergrund.png),
+<!-- Flaeche der Kurzbefehle am App-Symbol (QuickActions, adaptives Symbol ab Android 8): der Verlauf des App-Symbols (build/symbol/verlauf.png),
      oben Violett, in der Mitte fast Schwarz, unten Blau -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"

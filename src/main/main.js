@@ -35,6 +35,7 @@ const CastRules = require('../shared/google-cast');
 const AppLanguage = require('../shared/app-language');
 
 const ROOT = path.join(__dirname, '..', '..');
+const APP_ICON = path.join(ROOT, 'build', 'icon.ico');
 const EMBED_REFERER = 'https://jellycloud.player/';
 const DEV = process.env.JC_DEV === '1';
 
@@ -406,7 +407,7 @@ function createMainWindow() {
     show: false,
     title: 'Jellycloud Player',
     backgroundColor: '#0a0b10',
-    icon: path.join(ROOT, 'build', 'icon.png'),
+    icon: APP_ICON,
     titleBarStyle: 'hidden',
     titleBarOverlay: titleBar,
     webPreferences: {
@@ -780,7 +781,7 @@ async function startUp() {
     paths: {
       preload: path.join(ROOT, 'src', 'preload', 'player-preload.js'),
       playerHtml: path.join(ROOT, 'src', 'player', 'player.html'),
-      icon: path.join(ROOT, 'build', 'icon.png'),
+      icon: APP_ICON,
       resources: process.resourcesPath,
       appRoot: ROOT,
       logs: path.join(app.getPath('userData'), 'logs') // Wiedergabe-Protokoll (src/main/playback-log.js)

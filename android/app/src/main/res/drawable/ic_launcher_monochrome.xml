@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Einfarbiges App-Symbol fuer die Symbole in den Farben des Hintergrunds (Android 13), erzeugt von tools/make-icon.js aus build/symbol/play.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1536"
+    android:viewportHeight="1536">
+    <group
+        android:translateX="256"
+        android:translateY="256">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M309.11 318.39A40 40 0 0 1 368.72 283.53L712.91 477.14A40 40 0 0 1 712.91 546.86L368.72 740.47A40 40 0 0 1 309.11 705.61Z" />
+    </group>
+</vector>

@@ -1072,7 +1072,7 @@ html.is-starting #play-curtain { cursor: progress; }
 
 .btn.xl small { white-space: nowrap; }
 
-/* Logo = nur die Wolke, ohne Kachelhintergrund (wie das App-Icon), mit dem Leuchten der Startanimation: weisser Umriss, helle Kante und ein weicher Schein in der Akzentfarbe (wie .sp-glow).
+/* Logo = nur die Wolke, ohne Kachelhintergrund, mit dem Leuchten der Startanimation: weisser Umriss, helle Kante und ein weicher Schein in der Akzentfarbe (wie .sp-glow).
    Sie fuellt ihre Flaeche; wie gross die ist, sagt der Ort: .lg in "Info", .connect-logo auf der Anmeldung. */
 .brand-mark { flex: none; color: #fff; filter: drop-shadow(0 0 2px rgb(255 255 255 / 0.8)) drop-shadow(0 0 7px rgb(var(--accent-rgb) / 0.95)) drop-shadow(0 0 16px rgb(var(--accent-rgb) / 0.5)); transition: filter var(--t-med) var(--ease); }
 .brand-mark.lg { width: 72px; height: 72px; }

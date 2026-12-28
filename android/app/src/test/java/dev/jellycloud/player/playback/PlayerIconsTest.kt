@@ -33,7 +33,7 @@ class PlayerIconsTest {
     /** Das Zeichen von Google Cast steht nicht in Phosphor: dieselben Pfade wie in der App (`CastGlyph`). */
     private val castOutline = JcIcons.CAST_FRAME + JcIcons.CAST_WAVES.joinToString("")
     private val cast = mapOf("jc_ic_cast" to castOutline, "jc_ic_cast_on" to castOutline + JcIcons.CAST_FILL)
-    private val shortcuts = mapOf("ic_shortcut_requests_glyph" to "tray-fill", "ic_shortcut_resume_glyph" to "play", "ic_shortcut_search_glyph" to "search")
+    private val shortcuts = mapOf("ic_shortcut_requests_glyph" to "tray-fill", "ic_shortcut_resume_glyph" to "play-circle-fill", "ic_shortcut_search_glyph" to "search")
 
     @Test
     fun pfadeWieInPhosphor() {

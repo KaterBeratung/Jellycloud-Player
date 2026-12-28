@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Kurzbefehl "Weiterschauen" fuer Android 7.1 (ohne adaptive Symbole): Kreis im Verlauf des App-Symbols, die Figur halb so gross wie der Kreis (die
-     Figur liegt in der Mitte ihrer 108 dp; um 12 dp je Seite vergroessert fuellt sie 24 von 48 dp) -->
+<!-- Kurzbefehl "Weiterschauen" fuer Android 7.1 (ohne adaptive Symbole): Kreis im Verlauf des App-Symbols, die Figur gut halb so gross wie der Kreis (die
+     Figur liegt in der Mitte ihrer 108 dp; um 12 dp je Seite vergroessert fuellt sie rund 27 von 48 dp) -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="oval">

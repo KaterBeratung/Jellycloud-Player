@@ -60,11 +60,14 @@ Bibliotheken einhalten.
 
 ## Aussehen
 
-- **App-Symbol (seit 1.2.30):** dasselbe Logo wie die iOS-App auf iPhone, Mac und Apple TV: eine weiße Glaswolke mit Play-Symbol auf einem Verlauf von Lila (oben) über
-  dunkel zu Blau (unten). Vorlage sind die Ebenen des Apple-TV-Symbols der iOS-App in `build/symbol/` (`hintergrund.png`, `wolke.png`, `play.png`, je 1280 × 768).
-  `npm run icon` (`tools/make-icon.js`) erzeugt daraus `build/icon.png` (1024 px, abgerundetes Quadrat: Taskleiste, Fenster, Installer, Verknüpfung), die Startsymbole der
-  Android-App (altes, rundes und adaptives Symbol; das adaptive wie unter iOS aus zwei Ebenen, Verlauf und Wolke, die Maske des Startbildschirms gibt die Form vor) und das
-  TV-Banner. 1.2.27 bis 1.2.29 war das App-Symbol ein lila-blaues Glasquadrat mit leuchtender Wolke.
+- **App-Symbol (seit 1.2.142):** dasselbe Symbol wie die Apple-App: ein Play-Dreieck aus Glas auf einem Verlauf von Lila (oben) über dunkel zu Blau (unten). Die Vorlagen liegen in
+  `build/symbol/`: `symbol.png` (von Apples Icon Composer gezeichnet), `verlauf.png` (der Verlauf allein) und `play.svg` (der Umriss). `npm run icon` (`tools/make-icon.js`)
+  erzeugt daraus `build/icon.ico` (Taskleiste, Fenster, Installer, Verknüpfung; jede Größe, die Windows bei 100 bis 200 % Skalierung braucht, liegt fertig darin, sonst rechnet
+  Windows sie selbst, mit Treppen an den Schrägen) und die Startsymbole der Android-App: altes und rundes Symbol, das adaptive aus zwei Ebenen (Verlauf und Dreieck, die Maske
+  des Startbildschirms gibt die Form vor) und den einfarbigen Umriss für Symbole in den Farben des Hintergrunds (Android 13). Das Banner im Startbildschirm des Fernsehers zeigt
+  weiter die Wolke mit Schriftzug, ebenso Titelbild und TV-Banner für Google Play (Vorlagen in `build/marke/`); auch das kleine Symbol der Mitteilungen auf
+  Android bleibt die Wolke. Der Kurzbefehl *Weiterschauen* zeigt das Abspielen im Kreis (vorher das Dreieck allein, das jetzt das App-Symbol ist). 1.2.30 bis 1.2.141 war es eine weiße Glaswolke mit
+  Play-Symbol auf demselben Verlauf, 1.2.27 bis 1.2.29 ein lila-blaues Glasquadrat mit leuchtender Wolke.
 - **Logo in der Oberfläche:** eine weiße Wolke als Umriss mit Play-Symbol und Leuchten, wie das Logo der Startanimation, auf dem Anmeldebildschirm und unter *Info*, jeweils mit Leuchten in der Akzentfarbe (`.brand-mark`);
   bis 1.2.26 war auch das App-Symbol diese Wolke, freistehend auf transparentem Grund;
   (Bis 0.0.43 war das App-Symbol eine silberne Wolke mit dunklem Rand ohne Leuchten.)

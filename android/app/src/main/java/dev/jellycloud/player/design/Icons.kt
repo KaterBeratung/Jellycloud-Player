@@ -130,7 +130,7 @@ object JcIcons {
     val Cast by lazy { cast(CAST_FRAME + CAST_WAVES.joinToString("")) }
     private fun cast(path: String) = phosphor("cast", path, 1.5f, 24f)
 
-    /** Logo: die Wolke mit Play-Symbol (dieselbe Form wie das Symbol der Windows-App), eng zugeschnitten (3:2), fuer Anmeldung und Startanimation. */
+    /** Logo: die Wolke mit Play-Symbol (dieselbe Form wie `cloud-logo` unter Windows), eng zugeschnitten (3:2), fuer Anmeldung und Startanimation. */
     val CloudLogoTight by lazy { cloud(449f, 298f, -32f, -70f) }
 
     private fun cloud(w: Float, h: Float, dx: Float, dy: Float): ImageVector {
