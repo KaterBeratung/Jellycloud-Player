@@ -132,7 +132,10 @@ object Rankings {
             )
         }, items = { client.itemsInOrder(it) })
 
-    /** Ablage der zuletzt geladenen Rangfolge: ein Platz (Datei im Ordner der App; Tests im Speicher). `Store` benutzt sie nie auf dem Hauptthread. */
+    /**
+     * Ablage der zuletzt geladenen Rangfolge: ein Platz (Datei im Ordner der App; Tests im Speicher). `Store` benutzt sie nie auf dem Hauptthread. Ebenso
+     * liegt "Meine Anfragen" (`MyRequests`).
+     */
     interface Slot {
         fun read(): String?
         fun write(text: String)
@@ -148,8 +151,8 @@ object Rankings {
     }
 
     /**
-     * Die Datei der Rangfolge (top10.json im Ordner der App: Eintraege der Mediathek, keine Adresse, keine Zugangsdaten). Geschrieben wird ganz oder
-     * gar nicht (erst daneben, dann umbenannt), derselbe Text nicht noch einmal; gelesen wird die Datei nur einmal.
+     * Der Platz als Datei (top10.json im Ordner der App: Eintraege der Mediathek, keine Adresse, keine Zugangsdaten). Geschrieben wird ganz oder gar
+     * nicht (erst daneben, dann umbenannt), derselbe Text nicht noch einmal; gelesen wird die Datei nur einmal.
      */
     class FileSlot(private val file: File) : Slot {
         private var loaded = false
@@ -166,7 +169,7 @@ object Rankings {
             file.parentFile?.mkdirs()
             draft.writeText(text)
             // Ueber eine vorhandene Datei benennt nicht jedes Dateisystem um
-            if (!draft.renameTo(file)) { file.delete(); check(draft.renameTo(file)) { "top10.json laesst sich nicht schreiben" } }
+            if (!draft.renameTo(file)) { file.delete(); check(draft.renameTo(file)) { "${file.name} laesst sich nicht schreiben" } }
             known = text
             loaded = true
         }

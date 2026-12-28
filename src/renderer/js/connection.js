@@ -8,7 +8,7 @@ import { announceAddress } from './notice-capsule.js';
  * dann die andere Adresse), ohne Wiederholung, und nie wird dabei etwas geloescht. Steht die Verbindung, folgt still, was an der Adresse zu tun ist (settle).
  * Der Stand liegt in state.connection ({ profileId, jellyfin, seerr }); jede Aenderung meldet das Ereignis "connection-state". Anlaesse: Start und
  * Profilwechsel (boot), Rueckkehr in die App, eine abgelehnte Anfrage (explainRefusal), nur mit zweiter Adresse auch ein Wechsel des Netzes, das Ende der
- * Wiedergabe und "Erneut versuchen", Einstellungen > Seerr (beim Oeffnen und alle 20 s).
+ * Wiedergabe und "Erneut versuchen", Einstellungen > Seerr (beim Oeffnen und alle 20 s), jede Minute, solange Seerr nicht antwortet (notices.js).
  */
 
 const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
@@ -20,8 +20,9 @@ const emit = () => document.dispatchEvent(new CustomEvent('connection-state'));
 const ADDRESSES = { jellyfin: ['servers', 'activeServerId', 'connectedUrl'], seerr: ['seerr', 'seerrAddress', 'seerrConnectedUrl'] };
 function takeAddresses(service, now) {
   const was = seerrAccount();
+  const saved = savedAccount();
   for (const key of ADDRESSES[service]) state[key] = now[key];
-  if (service === 'seerr') keepAccount(was);
+  if (service === 'seerr') keepAccount(was, saved);
 }
 
 /**
@@ -111,7 +112,7 @@ function adoptSettled(service, r) {
 // Einstellungen > Konto; jede Stelle, die sich etwas zu einem Profil merkt, zieht selbst mit
 document.addEventListener('profile-moved', ({ detail }) => {
   if (state.connection?.profileId === detail.from) state.connection = { ...state.connection, profileId: detail.to };
-  if (state.activeServerId === detail.to) keepAccount(seerrAccount(detail.from));
+  if (state.activeServerId === detail.to) keepAccount(seerrAccount(detail.from), savedAccount(detail.from));
 });
 
 /** "Verbunden über …" fuer das aktive Profil (notice-capsule.js; nur mit zweiter Adresse). */
@@ -138,7 +139,23 @@ export const seerrUser = () => (seerrState() === 'connected' ? state.connection?
 const accountNow = (profile = state.activeServerId) => [profile, state.seerr?.url, state.seerr?.userName].join('|');
 const kept = new Map(); // wie es jetzt heisst -> sein erster Name
 export const seerrAccount = (profile) => kept.get(accountNow(profile)) ?? accountNow(profile);
-const keepAccount = (was) => was !== accountNow() && kept.set(accountNow(), was);
+function keepAccount(was, saved) {
+  if (was !== accountNow()) kept.set(accountNow(), was);
+  const now = savedAccount();
+  if (saved && now && saved !== now) document.dispatchEvent(new CustomEvent('seerr-account-moved', { detail: { from: saved, to: now } }));
+}
+
+/**
+ * Wem gehoert, was das Ende der App ueberdauert (die gemerkten Anfragen, views/seerr-rows.js): Profil, Adresse und Nummer des Kontos bei Seerr, wie sie jetzt
+ * heissen. null, solange die Nummer nicht bekannt ist.
+ */
+export const savedAccount = (profile = state.activeServerId) => (state.seerr?.userId ? [profile, state.seerr.url, state.seerr.userId].join('|') : null);
+
+/**
+ * Bei Seerr gilt ein anderes Konto oder keines mehr: alles, was sich die Oberflaeche von dort gemerkt hat, geht in einem Schritt. Wer sich etwas merkt, hoert auf
+ * das Ereignis und verwirft auch, was gerade noch laedt. Die Rueckseite hat das ihre da schon vergessen (backend.js forgetSeerrAccount).
+ */
+export const forgetSeerr = () => document.dispatchEvent(new CustomEvent('seerr-forgotten'));
 
 /** Dazu die Sprache, wenn sie sich Titel merken: die nennt Seerr in der Sprache der App. */
 export const seerrSession = () => `${seerrAccount()}|${getLocale()}`;
@@ -150,6 +167,7 @@ function setSeerr(id, seerr) {
 }
 
 let seerrSeq = 0;
+const strangers = new Set(); // Profile, unter deren Sitzung sich ein fremdes Konto meldete: vergessen und neu aufgebaut wird dann einmal, nicht bei jeder Pruefung
 /**
  * Prueft nur Seerr. quiet: der bisherige Stand bleibt stehen, bis das Ergebnis da ist (stille Pruefung im Hintergrund); sonst steht zuerst "Wird geprueft".
  * Ein ueberholtes Ergebnis (neuere Pruefung, anderes Profil) zaehlt nicht.
@@ -172,7 +190,19 @@ export async function runSeerrCheck({ quiet = false } = {}) {
   const mine = isMine(r);
   if (mine && !adoptSwitch('seerr', r) && r.seerr.state === 'connected') settle('seerr');
   if (seq !== seerrSeq || !mine) return r.seerr;
-  setSeerr(state.activeServerId, r.seerr);
+  const profile = state.activeServerId;
+  if (r.seerr.state === 'connected') {
+    strangers.delete(profile);
+    // Die Nummer des Kontos, sobald Seerr sie zum ersten Mal nennt (die Rueckseite hat sie dem Profil schon nachgetragen)
+    if (state.seerr && !state.seerr.userId) state.seerr = { ...state.seerr, userId: r.seerr.user?.id };
+  }
+  const stranger = r.seerr.reason === 'foreign' && !strangers.has(profile);
+  if (stranger) {
+    strangers.add(profile);
+    forgetSeerr();
+  }
+  setSeerr(profile, r.seerr);
+  if (stranger) document.dispatchEvent(new CustomEvent('seerr-foreign'));
   return r.seerr;
 }
 

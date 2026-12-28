@@ -127,8 +127,8 @@ class RequestsStore {
     var actionError by mutableStateOf<String?>(null)
     /** Titel der Anfragen (die Liste nennt nur Art und Nummer), je "Art-Nummer". */
     val media = mutableStateMapOf<String, SeerrResult>()
-    /** Wessen Anfragen dastehen (Server, Benutzer, Ansicht). */
-    private var owner: String? = null
+    /** Wessen Anfragen dastehen: das Konto bei Seerr und die Ansicht (`all`). */
+    private var owner: Pair<Int, Boolean>? = null
     /** Weiterblaettern: nicht waehrend eines Ladens und nach einem Fehler erst wieder auf Zuruf (`retry`). */
     val canLoadMore: Boolean get() = hasLoaded && !loading && error == null && paging.hasMore
     /** Der Nutzer hat eben selbst eine Anfrage geaendert: die Mitteilungen merken sich den neuen Stand beim naechsten Laden sofort. */
@@ -144,12 +144,14 @@ class RequestsStore {
 
     fun shown(): List<SeerrRequest> = requests.filter { SeerrRequests.matches(it, filter) }
 
-    /** Laedt die Anfragen von `who`: dieselben still neu, andere von vorn. Ergebnis wie `reload`. */
-    suspend fun load(model: AppModel, who: String): String? {
-        val same = owner == who
-        if (!same) clear()
+    /**
+     * Schon beim Aufbau der Seite: die Anfragen eines anderen Kontos oder der anderen Ansicht gehen, kein Bild zeigt sie. null: gerade niemandes, nichts zu
+     * vergessen. Bis 1.2.136 gingen sie erst mit dem Laden.
+     */
+    fun forOwner(who: Pair<Int, Boolean>?) {
+        if (who == null || who == owner) return
+        if (owner != null) clear()
         owner = who
-        return reload(model, keepSize = same)
     }
 
     /** Nach einem Fehler: die erste Seite neu, wenn noch nichts dasteht, sonst die naechste. */
@@ -163,15 +165,16 @@ class RequestsStore {
      * Erste Seite (neu); beim Neuladen so viel wie schon geladen war, damit nichts springt. Ergebnis: warum es nicht ging, sonst null. Stehen schon Anfragen
      * da, bleiben sie, und die Seite zeigt keinen Fehler (wie die Mediathek).
      */
-    suspend fun reload(model: AppModel, keepSize: Boolean = false): String? {
+    suspend fun reload(model: AppModel): String? {
         val seerr = model.seerr.client.value ?: return null
+        val account = model.seerr.owner?.account
         val mine = ++generation
         loading = true
         // Der alte Fehler geht mit dem neuen Versuch, wie in der Mediathek (bis 1.2.127 erst mit der Antwort: neu angemeldet, stand noch "abgelaufen" da)
         if (error != null) { error = null; if (requests.isEmpty()) hasLoaded = false }
         try {
             val userId = if (all) null else model.seerr.user.value?.id
-            val page = seerr.requestPage(userId, 0, if (keepSize) paging.reloadSize else SeerrRequests.PAGE_SIZE)
+            val page = seerr.requestPage(userId, 0, paging.reloadSize)
             if (mine != generation) return null
             paging.start(page)
             requests = paging.requests
@@ -179,8 +182,8 @@ class RequestsStore {
             outdated = false
             resolveMedia(seerr)
             // Die eigenen Anfragen sind gerade geladen: die Mitteilungen gleichen damit ab (kein zweiter Abruf; Titel, die hier fehlen, holen sie selbst); nach
-            // einer eigenen Aktion sofort, sonst mit Mindestabstand
-            if (!all && mine == generation) {
+            // einer eigenen Aktion sofort, sonst mit Mindestabstand. Inzwischen ein anderes Konto: ihm gehoeren sie nicht
+            if (!all && mine == generation && model.seerr.owner?.account == account) {
                 val force = afterAction
                 afterAction = false
                 model.syncNotifications(force = force, own = page.requests.take(SeerrRequests.PAGE_SIZE), known = media.toMap())
@@ -231,15 +234,19 @@ class RequestsStore {
      */
     suspend fun resolveMedia(seerr: SeerrClient) {
         val gate = Semaphore(6)
+        val whose = owner
         val missing = shown().map { it.mediaType to it.tmdbId }.distinct().filter { (t, id) -> "$t-$id" !in media }
         coroutineScope {
             missing.map { (t, id) ->
-                async { gate.withPermit { runCatching { seerr.media(t, id) }.getOrNull()?.let { media["$t-$id"] = it } } }
+                async { gate.withPermit { runCatching { seerr.media(t, id) }.getOrNull()?.takeIf { whose == owner }?.let { media["$t-$id"] = it } } }
             }.awaitAll()
         }
     }
 
-    fun clear() { requests = emptyList(); media.clear(); hasLoaded = false; error = null; actionError = null; outdated = false; generation++ }
+    private fun clear() {
+        paging.clear()
+        requests = emptyList(); media.clear(); hasLoaded = false; error = null; actionError = null; confirm = null; outdated = false; generation++
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -250,7 +257,6 @@ fun RequestsPage() {
     val theme = LocalTheme.current
     val layout = LocalLayout.current
     val connection by model.seerr.connection.collectAsState()
-    val seerrClient by model.seerr.client.collectAsState()
     val user by model.seerr.user.collectAsState()
     val tick by model.seerr.requestsTick.collectAsState()
     val store = retained("requests") { RequestsStore() }
@@ -274,11 +280,12 @@ fun RequestsPage() {
     val capsule = LocalRetryCapsule.current
     // Auch beim Aktualisieren der App (Rueckkehr, jede Viertelstunde, eine Meldung des Servers): bis 1.2.126 blieb die Liste, wie sie beim ersten Oeffnen war
     val refresh by model.refresh.collectAsState()
-    // Das Seerr unter seiner ersten Adresse, nicht unter der gerade benutzten: wechselt sie still, bleibt die Liste stehen
-    val who = seerrClient?.let { s -> user?.let { u -> "${s.origin}|${u.id}|${store.all}" } }
+    // Zieht Seerr oder der Server um, ist es dasselbe Konto, und die Liste bleibt stehen
+    val who = seerrAccount()?.let { it to store.all }
+    remember(store, who) { who.also(store::forOwner) }
     val reload = loadInStack("requests", who?.let { listOf(it, tick, refresh) }) {
         val pulled = pulling
-        who?.let { w -> store.load(model, w)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) } }
+        store.reload(model)?.let { reason -> if (pulled && store.error == null) capsule?.invoke(reason) }
         pulling = false
     }
     loadInStack("requestTitles", store.filter) { model.seerr.client.value?.let { store.resolveMedia(it) } }

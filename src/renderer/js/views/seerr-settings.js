@@ -4,7 +4,7 @@ import { t } from '../i18n.js';
 import { state, activeServer } from '../state.js';
 import { confirmDialog, middleText, toast } from '../ui.js';
 import { invalidate } from '../router.js';
-import { askServer, runSeerrCheck, seerrState } from '../connection.js';
+import { askServer, forgetSeerr, runSeerrCheck, seerrState } from '../connection.js';
 import { connectProblem } from '../trouble.js';
 import { applyNotices } from '../notices.js';
 import { fieldRow, foot, group, groupWithFoot, infoRow, linkRow } from './settings-parts.js';
@@ -143,6 +143,7 @@ export function seerrPanel(page) {
     try {
       const next = way === 'quick' ? await askServer(() => window.jc.seerrConnectQuick({ url: address() })) : await window.jc.seerrConnect({ url: address(), username: user.value.trim(), password: pass.value });
       Object.assign(state, { seerr: next.seerr, seerrAddress: next.seerrAddress, seerrConnectedUrl: next.seerrConnectedUrl });
+      if (next.otherAccount) forgetSeerr();
       invalidate(); // Seiten im Speicher (Startseite) zeigen noch den alten Stand
       document.dispatchEvent(new CustomEvent('seerr-changed'));
       toast(t('seerr.connected'));
@@ -172,6 +173,7 @@ export function seerrPanel(page) {
       url.value = next.seerrAddress ?? '';
       alt.value = '';
       altErr.textContent = '';
+      forgetSeerr();
       invalidate();
       document.dispatchEvent(new CustomEvent('seerr-changed'));
       toast(t('seerr.disconnected'));

@@ -35,8 +35,8 @@ function fakeNet() {
   const tokens = { srv: new Set(), 'srv-other': new Set() };
   const logins = new Map(); // Server, Konto und Geraet => gueltiges Token
   let count = 0;
-  // seerrDenied: dort gilt keine Sitzung (ein anderes Seerr); seerrForeign: dort meldet die Sitzung ein anderes Konto
-  const net = { log: [], down: new Set(), silent: new Set(), hold: new Map(), redirect: new Map(), cookieFollows: false, gate: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, tokens, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set() };
+  // seerrDenied: dort gilt keine Sitzung (ein anderes Seerr); seerrForeign: dort meldet die Sitzung ein anderes Konto; seerrIds: dort hat es eine andere Nummer
+  const net = { log: [], down: new Set(), silent: new Set(), hold: new Map(), redirect: new Map(), cookieFollows: false, gate: new Set(), hangMe: false, admin: false, qc: { enabled: true, answer: () => json(200, true) }, seerr: { up: true, session: true }, servers, tokens, seerrDenied: new Set(['seerr.other']), seerrForeign: new Set(), seerrIds: new Map() };
   net.fetch = async (url, init = {}) => {
     const u = new URL(url);
     const tok = /Token="([^"]+)"/.exec(init.headers?.Authorization ?? '')?.[1] ?? null;
@@ -66,7 +66,7 @@ function fakeNet() {
         const who = /connect\.sid=SID-(\w+)/.exec(init.headers?.Cookie ?? '')?.[1];
         if (net.seerrDenied.has(u.hostname)) return json(403, { message: 'no' });
         if (net.seerrForeign.has(u.hostname) && who) return json(200, { id: 9, displayName: 'Fremd', jellyfinUserId: 'jf-fremd', permissions: 2 });
-        return net.seerr.session && who ? json(200, { id: 7, displayName: `Seerr-${who}`, jellyfinUserId: `jf-${who}`, permissions: 32 }) : json(403, { message: 'no' });
+        return net.seerr.session && who ? json(200, { id: net.seerrIds.get(u.host) ?? 7, displayName: `Seerr-${who}`, jellyfinUserId: `jf-${who}`, permissions: 32 }) : json(403, { message: 'no' });
       }
       return json(404, {});
     }
@@ -1227,6 +1227,39 @@ test('Seerr: zweite Adresse nur bei bestaetigter Verbindung und demselben Konto 
   assert.equal(st.seerr.alternateUrl, undefined);
   assert.equal(backend.seerr.baseUrl, 'http://seerr.test');
   assert.ok(!backend.hasAlternate());
+});
+
+test('Andere Nummer bei Seerr, anderes Konto: ueberall dieselbe Regel (zweite Adresse, Ausfall, Rueckweg, Umleitung)', async () => {
+  const connected = async () => {
+    const m = make();
+    await login(m.backend, 'anna');
+    await m.backend.seerrConnect({ url: 'http://seerr.test', username: 'anna', password: 'pw' });
+    return m;
+  };
+  const second = 'http://seerr2.test';
+  let { backend, net, config } = await connected();
+  net.seerrIds.set('seerr2.test', 8);
+  await assert.rejects(() => backend.seerrSetAlternate({ url: second }), (e) => e.code === 'SEERR_OTHER');
+  net.seerrIds.clear();
+  await backend.seerrSetAlternate({ url: second });
+  // Ausfall: unter der zweiten antwortet inzwischen ein Seerr, bei dem das Konto eine andere Nummer hat
+  net.seerrIds.set('seerr2.test', 8);
+  net.down.add('seerr.test');
+  assert.deepEqual([(await backend.seerrCheck()).seerr.state, backend.seerr.baseUrl], ['unreachable', 'http://seerr.test']);
+  // Rueckweg: unterwegs verbunden, daheim antwortet das andere
+  net.seerrIds.clear();
+  assert.equal((await backend.seerrCheck()).seerr.switched, 'failover');
+  net.down.clear();
+  net.seerrIds.set('seerr.test', 8);
+  assert.equal((await backend.seerrCheck()).seerr.state, 'connected');
+  assert.deepEqual([await backend.settleConnection('seerr'), backend.seerr.baseUrl], [null, second]);
+  // Umleitung: am Ziel antwortet das andere
+  ({ backend, net, config } = await connected());
+  net.redirect.set('seerr.test', 'https://seerr.test:8443');
+  net.seerrIds.set('seerr.test:8443', 8);
+  assert.deepEqual([(await backend.seerrCheck()).seerr.state, config.getSeerr().url], ['unauthorized', 'http://seerr.test']);
+  net.seerrIds.clear();
+  assert.deepEqual([(await backend.seerrCheck()).seerr.state, config.getSeerr().url, config.getSeerr().userId], ['connected', 'https://seerr.test:8443', 7]);
 });
 
 test('Lehnt Seerr die Sitzung ab, gilt sie vielleicht unter der anderen Adresse (hier antwortet ein anderes): gewechselt wird nur dann', async () => {

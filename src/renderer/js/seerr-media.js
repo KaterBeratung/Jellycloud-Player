@@ -7,6 +7,7 @@ import { seerrSession } from './connection.js';
  */
 const PARALLEL = 6; // so viele Abfragen zugleich
 let store = null; // { key, found: Titel -> Angaben oder null, running: Titel -> Versprechen, waiting, active }
+document.addEventListener('seerr-forgotten', () => (store = null)); // (was noch laedt, traegt sich in den alten Stand ein)
 
 function session() {
   const key = seerrSession();

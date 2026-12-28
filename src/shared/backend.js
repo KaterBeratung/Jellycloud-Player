@@ -58,12 +58,13 @@
   /**
    * Gehoert der Seerr-Benutzer, den Seerr unter der gespeicherten Sitzung meldet, zu dem Jellyfin-Konto, mit dem sich das Profil bei Seerr angemeldet
    * hat (wie die Apple-App, SeerrAccount.accepts)? Gemerkt ist die Kennung seit Version 10 (jellyfinUserId aus /auth/me); fuer Eintraege ohne sie gilt
-   * das Jellyfin-Konto des Profils. Ein Seerr-Benutzer ohne Jellyfin-Konto gehoert nie dazu.
+   * das Jellyfin-Konto des Profils. Ein Seerr-Benutzer ohne Jellyfin-Konto gehoert nie dazu. Ist seine Nummer bei Seerr bekannt (userId, seit 1.2.137), muss
+   * auch sie passen: ein neu aufgesetztes Seerr vergibt sie neu, und unter der alten stuenden die Anfragen eines anderen.
    */
   function acceptsSeerrUser(user, account, profileUserId) {
     const mine = String(user?.jellyfinUserId ?? '');
     const expected = String(account?.jellyfinUserId || profileUserId || '');
-    return sameId(mine, expected);
+    return sameId(mine, expected) && (!account?.userId || account.userId === user.id);
   }
 
   /** Ein Fehler von Seerr mit Code SEERR_AUTH (Anmeldung abgelaufen oder verworfen): die Oberflaeche bietet "Erneut anmelden" an, Jellyfin bleibt angemeldet. */
@@ -144,7 +145,7 @@
     };
     /** @type {InstanceType<typeof SeerrClient>|null} Seerr des aktiven Profils, nur mit gueltiger Sitzung */
     let seerr = null;
-    let seerrAccount = null; // eingerichtetes Seerr des aktiven Profils { url, userName, jellyfinUserId } (auch ohne Sitzung), sonst null
+    let seerrAccount = null; // eingerichtetes Seerr des aktiven Profils { url, userName, jellyfinUserId, userId, alternateUrl } (auch ohne Sitzung), sonst null
     let seerrUser = null; // der angemeldete Seerr-Benutzer mit Rechten aus der letzten Pruefung (/auth/me); nur im Speicher
     let seerrEpoch = 0; // zaehlt jeden Wechsel der Seerr-Sitzung (Profil, Verbinden, Trennen): aeltere Pruefungen und Abfragen verfallen
     let seerrCuts = 0; // zaehlt "Trennen": eine Anmeldung, die davor begann, gilt danach nicht mehr
@@ -246,7 +247,7 @@
       seerrUser = null;
       seerrCheckRun = null;
       rankings.reset(); // die Top 10 des vorigen Profils oder Seerr gelten nicht mehr
-      seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId, alternateUrl: s.alternateUrl || '' } : null;
+      seerrAccount = s ? { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId, userId: s.userId, alternateUrl: s.alternateUrl || '' } : null;
       // Mit zweiter Adresse beginnt die Verbindung unter der, die zuletzt antwortete
       seerr = s?.secret ? seerrClient(startUrl(s), s.secret) : null;
       // Mitteilungen gelten je Profil und Seerr-Server; dasselbe bleibt beim erneuten Anmelden bestehen, ein anderes Seerr beginnt still. Die Neuerungen
@@ -254,6 +255,15 @@
       const owner = config.data.activeServerId;
       notices.activate(owner ? { profile: owner, seerr: seerrAccount ? seerrAccount.url : null } : null);
       return !!seerr;
+    }
+
+    /**
+     * Was sich die Rueckseite von einem Konto bei Seerr gemerkt hat, geht in einem Schritt: seine Mitteilungen an dieser Adresse (mit ihnen "Neu verfügbar" und
+     * ein laufender Abgleich; ihre Einstellungen bleiben beim Profil) und die Top 10. Die Oberflaeche leert das ihre (connection.js forgetSeerr).
+     */
+    function forgetSeerrAccount(profile, address) {
+      notices.forget(profile, address);
+      rankings.forget();
     }
 
     /**
@@ -360,6 +370,7 @@
      * und das Jellyfin-Konto, das Seerr dazu nennt (/auth/me); eine Anmeldung ohne Jellyfin-Konto gilt nicht. mustBelongTo: ohne Passwort hat das Profil
      * sich selbst bestaetigt, die Sitzung muss also seinem Jellyfin-Konto gehoeren. Eine vorige Sitzung des Profils wird bei Seerr abgemeldet.
      * cuts: der Stand von seerrCuts, als die Anmeldung begann; inzwischen getrennt, bleibt es getrennt (Code SEERR_STALE).
+     * @returns {Promise<object>} der Zustand; otherAccount: es ist ein anderes Konto als bisher, und was vom frueheren gemerkt war, ist vergessen
      */
     async function adoptSeerrSession({ owner, cuts, probed: { url, asked }, cookie, userName, mustBelongTo = null }) {
       const fresh = seerrClient(url, cookie);
@@ -388,21 +399,22 @@
         throw new SeerrError(say('Seerr wurde inzwischen getrennt', 'Seerr has been disconnected in the meantime'), { code: 'SEERR_STALE' });
       }
       const before = config.getSeerr(owner);
-      config.saveSeerr({ url, asked, userName: userName || me.displayName || '', jellyfinUserId: me.jellyfinUserId, secret: cookie });
-      // Ein anderes Konto (die Adresse bleibt): die Mitteilungen des frueheren gehen, der erste Abgleich beginnt still
-      if (before && !acceptsSeerrUser(me, before, config.getServer(owner)?.userId)) notices.forget(owner, before.url);
+      config.saveSeerr({ url, asked, userName: userName || me.displayName || '', jellyfinUserId: me.jellyfinUserId, userId: me.id, secret: cookie });
+      // Ein anderes Konto (die Adresse bleibt): was vom frueheren gemerkt ist, geht, und der erste Abgleich der Mitteilungen beginnt still
+      const otherAccount = !!before && !acceptsSeerrUser(me, before, config.getServer(owner)?.userId);
+      if (otherAccount) forgetSeerrAccount(owner, before.url);
       else if (before) moveSeerrNotices(before, asked, url);
       if (before && before.secret !== cookie) seerrLogout(before);
       foreignDropped.delete(owner);
       buildSeerr();
       seerrUser = { id: me.id, displayName: me.displayName, permissions: me.permissions };
-      return publicState();
+      return { ...publicState(), otherAccount };
     }
 
     /**
      * Prueft das Seerr des aktiven Profils: /status (erreichbar?) und /auth/me (Sitzung gueltig, welches Konto, welche Rechte?) unter EINER Frist.
-     * Meldet Seerr ein anderes Jellyfin-Konto als das, mit dem sich das Profil angemeldet hat (fremde Sitzung), wird die Sitzung bei Seerr abgemeldet und
-     * verworfen; Adresse und Konto bleiben fuer "Erneut anmelden". Netzfehler und eine abgelaufene Anmeldung loeschen nichts.
+     * Meldet Seerr ein anderes Konto als das, mit dem sich das Profil angemeldet hat (fremde Sitzung), wird die Sitzung bei Seerr abgemeldet und verworfen,
+     * mit allem, was von Seerr gemerkt war; Adresse und Konto bleiben fuer "Erneut anmelden". Netzfehler und eine abgelaufene Anmeldung loeschen nichts.
      * @returns {Promise<{state:'none'|'connected'|'unauthorized'|'unreachable'|'failed', detail?:string, reason?:string, user?:object, switched?:'redirect'|'failover', address?:string}>}
      *   switched: Seerr antwortet jetzt unter einer anderen Adresse (`address`); 'redirect' heisst, sie steht an der Stelle der alten. reason 'moved': die Adresse
      *   fuehrt zu einem Seerr auf einem anderen Rechner (detail), und dorthin geht die Sitzung nicht mit
@@ -428,8 +440,14 @@
           s.logout();
           foreignDropped.add(config.data.activeServerId);
           config.dropSeerrSession();
+          forgetSeerrAccount(config.data.activeServerId, seerrAccount.url);
           buildSeerr();
           return { state: 'unauthorized', reason: 'foreign' };
+        }
+        if (!seerrAccount.userId) {
+          // Eintrag aus einer aelteren Version: ab jetzt ist die Nummer des Kontos bekannt
+          config.learnSeerrUser(me.id);
+          seerrAccount = { ...seerrAccount, userId: me.id };
         }
         seerrUser = { id: me.id, displayName: me.displayName, permissions: me.permissions };
         if (s === seerr) config.setSeerrLast(config.data.activeServerId, s.baseUrl);
@@ -1247,9 +1265,7 @@
         seerrCall(() => {
           seerrCuts++;
           const z = config.getSeerr();
-          // Die Mitteilungen dieses Seerr gehen mit (wie die Apple-App, forgetSeerrSession); ihre Einstellungen bleiben beim Profil
-          if (z && config.data.activeServerId) notices.forget(config.data.activeServerId, z.url);
-          rankings.forget(); // ohne Seerr keine Top 10, auch keine gemerkten
+          if (z) forgetSeerrAccount(config.data.activeServerId, z.url); // (wie die Apple-App, forgetSeerrSession)
           config.clearSeerr();
           foreignDropped.delete(config.data.activeServerId);
           buildSeerr();
@@ -1277,8 +1293,7 @@
           }
           const probed = await probeSeerr(input, fetch);
           if (Addresses.same(probed.url, saved.url)) throw fail('Das ist die Adresse der Verbindung', 'SEERR_SAME_ADDRESS');
-          const known = seerrUser;
-          if (!known || !seerr) throw fail('Seerr ist gerade nicht verbunden', 'SEERR_NOT_CONNECTED');
+          if (!seerrUser || !seerr) throw fail('Seerr ist gerade nicht verbunden', 'SEERR_NOT_CONNECTED');
           // Zu einem anderen Rechner geht die Sitzung nur, wenn der Nutzer ihn selbst nennt
           if (!Addresses.sameHost(probed.asked, probed.url)) {
             throw new SeerrError(say(`Diese Adresse führt zu ${probed.url}. Ist das dein Seerr, trage diese Adresse ein.`, `This address leads to ${probed.url}. If that’s your Seerr, enter that address.`));
@@ -1287,7 +1302,7 @@
           const user = await seerrClient(probed.url, seerr.cookie)
             .me()
             .catch(() => null);
-          if (!user || user.id !== known.id || !acceptsSeerrUser(user, seerrAccount, profileUserId)) throw fail('Unter dieser Adresse antwortet ein anderer Seerr', 'SEERR_OTHER');
+          if (!user || !acceptsSeerrUser(user, seerrAccount, profileUserId)) throw fail('Unter dieser Adresse antwortet ein anderer Seerr', 'SEERR_OTHER');
           if (epoch !== seerrEpoch || config.data.activeServerId !== owner) throw new SeerrError(profileSwitched());
           config.setSeerrAlternate(owner, probed.url);
           seerrAccount = { ...seerrAccount, alternateUrl: probed.url };

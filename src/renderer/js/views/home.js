@@ -10,10 +10,10 @@ import { refreshGlow } from '../glow.js';
 import { createTrailer } from '../trailer.js';
 import { casting } from '../google-cast-state.js';
 import { topTenRow } from './top-ten.js';
-import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow } from './seerr-rows.js';
+import { SEERR_HOME_ROWS, buildSeerrRow, loadSeerrRow, savedRequests } from './seerr-rows.js';
 import { seerrConnectTip } from './seerr-tip.js';
 import { availableHint } from './available-hint.js';
-import { seerrState } from '../connection.js';
+import { revisitSeerr, runSeerrCheck, seerrState } from '../connection.js';
 import { pageError } from '../trouble.js';
 
 const Media = window.JCMedia;
@@ -31,6 +31,7 @@ const RETRY_MS = 30 * 1000; // blieb beim ersten Laden eine Antwort aus, kommt i
  * jedem Aufbau kurz und verschwaenden wieder). Die Rangfolge selbst merkt sich die Rueckseite (30 min).
  */
 let topMemory = null; // { key, result: { window, movies, series } | null }
+document.addEventListener('seerr-forgotten', () => (topMemory = null)); // (eine Antwort auf eine Frage von davor heisst RANKINGS_STALE)
 let forceTopTen = false; // "Neu laden": auch die Rangfolge neu holen
 document.addEventListener('reload-requested', () => (forceTopTen = true));
 const topWindow = () => HomeRows.homeConfig(state.settings.home).rankingWindow;
@@ -442,6 +443,7 @@ export function homeView() {
   let away = false; // sie liegt gerade im Speicher des Routers (nicht im Bild)
   let stale = false; // waehrenddessen hat sich etwas geaendert: bei der Rueckkehr neu laden
   let nothing = false; // die Mediathek hat nichts zu zeigen
+  let owed = false; // Seerr antwortet nicht (oder nicht mehr mit dieser Anmeldung): steht die Verbindung wieder, kommen seine Reihen nach
   let retry = null; // Zeitgeber fuer Reihen, die beim ersten Laden fehlten (RETRY_MS)
   const known = new Map(); // was jede Abfrage der Mediathek zuletzt geliefert hat: scheitert sie beim Neuladen, gilt das weiter
   const onPlay = (item) => resumeItem(item);
@@ -511,11 +513,17 @@ export function homeView() {
     return mark(topTenRow(kindOf(id), { items, caption: Rankings.caption(result.window, getLocale()), onPlay }), id, JSON.stringify([result.window, items]));
   }
 
+  /** Eine der uebrigen Reihen von Seerr mit diesen Titeln, ohne Titel nur ihr Platz. */
+  const seerrRow = (id, list) => (list.length ? mark(buildSeerrRow(id, list), id, list) : emptyPlace(id));
+
   /**
    * Platz einer Reihe von Seerr, bis er antwortet; die Startseite wartet nie darauf. Die Top 10 (rankings.js, wie RankingStore der Apple-App) stehen gleich mit
-   * dem Stand von vorhin da, beim ersten Laden als Platzhalter (nur, wenn Seerr nicht gerade als unerreichbar oder abgemeldet bekannt ist).
+   * dem Stand von vorhin da, beim ersten Laden als Platzhalter (nur, wenn Seerr nicht gerade als unerreichbar bekannt ist), ebenso "Meine Anfragen", auch nach
+   * dem Start der App (seerr-rows.js). Wem das Gemerkte gehoert, entscheidet sich erst hier. Ist die Anmeldung abgelaufen, steht nichts davon da.
    */
   function seerrPlace(id) {
+    if (seerrState() === 'unauthorized') return emptyPlace(id);
+    if (id === HomeRows.MY_REQUESTS) return seerrRow(id, savedRequests());
     if (!kindOf(id)) return emptyPlace(id);
     if (topMemory?.key === topKey()) return topRow(id, topMemory.result);
     if (!['connected', 'checking'].includes(seerrState())) return emptyPlace(id);
@@ -530,10 +538,20 @@ export function homeView() {
     const key = topKey();
     const force = forceTopTen;
     forceTopTen = false;
+    const sure = seerrState() === 'connected';
+    // Sie kamen nicht. Ohne Verbindung kommen sie mit ihr nach. Steht sie erst, seit gefragt wurde, ging die Frage vielleicht noch an die Adresse, die nicht
+    // antwortet (dort wartet sie bis zum Ende ihrer Frist): gleich noch einmal
+    const missed = () => {
+      if (seerrState() !== 'connected') owed = true;
+      else if (!sure && !destroyed) fillTopTen();
+    };
     try {
-      topMemory = { key, result: topResult(await window.jc.topTen({ window: topWindow(), force })) };
+      const now = await window.jc.topTen({ window: topWindow(), force });
+      if (now.failure) missed();
+      topMemory = { key, result: topResult(now) };
     } catch (e) {
-      if (e?.code === 'RANKINGS_STALE') return; // gehoert zu einem vorigen Profil
+      if (e?.code === 'RANKINGS_STALE') return; // gehoert zu einem vorigen Profil oder Konto
+      missed();
       if (topMemory?.key !== key) topMemory = { key, result: null };
     }
     if (destroyed || mine !== topFills) return;
@@ -559,12 +577,49 @@ export function homeView() {
           if (away) return void (stale = true);
           const old = rowNode(id);
           if (!old || JSON.stringify(old._shown || []) === JSON.stringify(list)) return;
-          putRow(list.length ? mark(buildSeerrRow(id, list), id, list) : emptyPlace(id));
+          putRow(seerrRow(id, list));
         },
-        () => {} // gescheitert: was dasteht, bleibt
+        // Gescheitert: was dasteht, bleibt. Ohne Verbindung kommt die Reihe mit ihr nach (nach einem Wechsel der Adresse fragt schon seerrChanged noch einmal).
+        // Gilt die Anmeldung nicht mehr, obwohl die Verbindung stand, sieht die App nach
+        (e) => {
+          if (seerrState() !== 'connected') owed = true;
+          else if (e?.code === 'SEERR_AUTH') runSeerrCheck({ quiet: true });
+        }
       );
     }
   }
+
+  /**
+   * Alle Reihen von Seerr. Antwortete er zuletzt nicht, sieht die App erst nach; antwortet er wieder, geht es von selbst weiter (onSeerr). Die Top 10 fragt sie
+   * auch dann ab: was gesehen ist und wo man stehen blieb, weiss der Server.
+   */
+  function fillSeerr() {
+    if (seerrState() !== 'unauthorized') fillTopTen();
+    owed = true;
+    revisitSeerr(() => {
+      owed = false;
+      fillSeerrRows();
+    });
+  }
+
+  /**
+   * Die Verbindung zu Seerr hat einen neuen Stand. Abgelaufene oder abgelehnte Anmeldung: seine Reihen gehen, und eine Antwort, die noch unterwegs ist, bringt sie
+   * nicht zurueck. Nicht erreichbar: was dasteht, bleibt. Wieder verbunden: was ausblieb, kommt nach.
+   */
+  function onSeerr() {
+    const now = seerrState();
+    if (now === 'unauthorized') {
+      topFills++;
+      seerrFills++;
+      for (const id of [...HomeRows.RANKING_ROWS, ...SEERR_HOME_ROWS]) if (rowNode(id)?.hidden === false) putRow(emptyPlace(id));
+    }
+    if (['unauthorized', 'unreachable', 'failed'].includes(now)) owed = true;
+    else if (now === 'connected' && owed) {
+      if (away) stale = true;
+      else fillSeerr();
+    }
+  }
+  document.addEventListener('connection-state', onSeerr);
 
   // ---------- Laden ----------
 
@@ -675,8 +730,7 @@ export function homeView() {
       // damit das erste Zeichnen der Seite nicht in die Animation faellt
       requestAnimationFrame(() => requestAnimationFrame(() => document.dispatchEvent(new CustomEvent('home-ready'))));
     }
-    fillTopTen();
-    fillSeerrRows();
+    fillSeerr();
   }
 
   /** Laedt. Scheitert es, bleibt die Startseite, wie sie ist; stand sie noch nie, steht der Fehler fuer die ganze Seite da. */
@@ -740,6 +794,7 @@ export function homeView() {
     destroy() {
       destroyed = true;
       clearTimeout(retry);
+      document.removeEventListener('connection-state', onSeerr);
       hero?.destroy();
       arrivals.destroy();
     }

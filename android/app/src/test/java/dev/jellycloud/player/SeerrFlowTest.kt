@@ -41,6 +41,8 @@ import dev.jellycloud.player.app.AppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.ui.shell.Page
 import dev.jellycloud.player.ui.shell.ShellModel
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -551,11 +553,11 @@ class SeerrFlowTest {
         screen.waitUntil(20_000) { model().seerr.user.value != null }
         val store = dev.jellycloud.player.ui.seerr.RequestsStore()
         fun shown() = store.requests.map { it.tmdbId }
-        onMain { store.load(model(), "demo") }
+        onMain { store.reload(model()) }
         assertEquals((90120 downTo 90071).toList(), shown())
         debug("/__debug/requests?count=3&open=3")
         debug("/__debug/mode?set=down")
-        assertNotNull(onMain { store.load(model(), "demo") })
+        assertNotNull(onMain { store.reload(model()) })
         assertNull("die Liste steht, kein Hinweis", store.error)
         onMain { store.loadMore(model()) }
         assertNotNull("der Grund am Ende", store.error)
@@ -889,6 +891,109 @@ class SeerrFlowTest {
 
         push(Page.SeerrIssue(1))
         screen.waitUntil(10_000) { count(hasText("Seerr verbinden") and hasClickAction()) == 1 }
+    }
+
+    /**
+     * Ein anderes Konto meldet sich an, waehrend "Anfragen" oder "Gemeldete Probleme" offen ist: schon das erste Bild danach zeigt nichts mehr vom vorigen. Bis
+     * 1.2.136 raeumten beide Seiten erst mit dem Laden auf, und ein Bild lang stand das Fremde noch da.
+     */
+    @Test fun keinBildMitDemVorigenKonto() {
+        debug("/__debug/permissions?set=${1072 + 1048576}") // Recht "Probleme verwalten" dazu
+        debug("/__debug/requests?count=1&open=1")
+        connected()
+        runBlocking { model().seerr.client.value!!.reportIssue("movie", 4242, 1, "Das Bild ruckelt", "-") }
+        fun firstFrame(what: String, shown: SemanticsMatcher, user: String) {
+            screen.waitUntil(20_000) { count(shown) == 1 }
+            settle()
+            screen.mainClock.autoAdvance = false
+            onMain { model().seerr.connect(mock, user, "demo") }
+            screen.waitForIdle()
+            screen.mainClock.advanceTimeByFrame()
+            assertEquals(what, 0, count(shown))
+            screen.mainClock.autoAdvance = true
+        }
+        tap(hasContentDescription("Anfragen") and hasClickAction())
+        firstFrame("Anfragen", hasText("Anfrage 90001", substring = true) and hasClickAction(), "demo2")
+        push(Page.SeerrIssues)
+        firstFrame("Gemeldete Probleme", hasText("Das Bild ruckelt") and hasClickAction(), "demo")
+    }
+
+    /** Die Anfragen gehoeren einem Konto und einer Ansicht: mit einer anderen sind sie fort, samt Titeln und Rueckfrage; ist gerade niemand bestaetigt, bleiben sie. */
+    @Test fun anfragenGehoerenIhremKonto() {
+        debug("/__debug/requests?count=2&open=2")
+        connected()
+        for (next in listOf(2 to false, 1 to true)) {
+            val store = dev.jellycloud.player.ui.seerr.RequestsStore()
+            store.forOwner(1 to false)
+            onMain { store.reload(model()) }
+            store.confirm = store.requests.first() to dev.jellycloud.player.core.SeerrRequests.Action.DECLINE
+            store.forOwner(null)
+            store.forOwner(1 to false)
+            assertEquals(listOf(2, 2, true, true), store.run { listOf(requests.size, media.size, confirm != null, hasLoaded) })
+            store.forOwner(next)
+            assertEquals("$next", listOf(0, 0, false, false), store.run { listOf(requests.size, media.size, confirm != null, hasLoaded) })
+        }
+
+        // Ein Titel, der noch fuer das vorige Konto unterwegs war, kommt nicht nach
+        val store = dev.jellycloud.player.ui.seerr.RequestsStore()
+        store.forOwner(1 to false)
+        debug("/__debug/delay?seerr=/movie/")
+        val loading = onMain { MainScope().launch { store.reload(model()) } }
+        waitServer { store.requests.size == 2 }
+        store.forOwner(2 to false)
+        debug("/__debug/delay?seerr=0")
+        waitServer { loading.isCompleted }
+        assertEquals(0, store.media.size)
+    }
+
+    /**
+     * Eine Antwort zu den gemeldeten Problemen, die noch fuer das vorige Konto unterwegs war, zaehlt nicht mehr: weder in der Liste noch auf der Seite einer
+     * Meldung. Dort laedt nach einer Aktion die App weiter, auch wenn das Konto wechselt; das neue saehe sonst, was Seerr ihm nicht zeigt.
+     */
+    @Test fun meldungenGehoerenIhremKonto() {
+        val manage = 1072 + 1048576 // Recht "Probleme verwalten" dazu
+        debug("/__debug/permissions?set=$manage")
+        connected()
+        runBlocking { model().seerr.client.value!!.reportIssue("movie", 4242, 1, "Das Bild ruckelt", "-") }
+        for ((held, rights) in listOf("/issue" to 32, "/issue" to manage, "/movie/" to manage)) { // 32: Seerr lehnt die Frage ab
+            val store = dev.jellycloud.player.ui.seerr.IssuesStore()
+            store.forOwner(1)
+            debug("/__debug/delay?seerr=$held")
+            val loading = onMain { MainScope().launch { store.load(model()) } }
+            waitServer { if (held == "/issue") "seerr:GET /issue\"" in state() else store.issues.size == 1 }
+            store.forOwner(2)
+            debug("/__debug/permissions?set=$rights")
+            debug("/__debug/delay?seerr=0")
+            waitServer { loading.isCompleted }
+            assertEquals("$held, Rechte $rights", listOf(0, 0, false, null), store.run { listOf(issues.size, titles.size, loaded, error) })
+        }
+
+        push(Page.SeerrIssue(1))
+        waitText("Das Bild ruckelt")
+        debug("/__debug/delay?seerr=/issue/")
+        tap(hasText("Als gelöst markieren") and hasClickAction())
+        waitServer { "seerr:GET /issue/1\"" in state().substringAfterLast("seerr:POST /issue/1/resolved") }
+        debug("/__debug/permissions?set=${32 + 4194304}") // sieht nur die eigenen, und diese hat ein anderer gemeldet
+        onMain { model().seerr.connect(mock, "demo2", "demo") }
+        settle()
+        debug("/__debug/delay?seerr=0")
+        screen.waitForText("Keine Berechtigung")
+        assertEquals("die Meldung des vorigen Kontos", 0, count(hasText("Das Bild ruckelt")))
+    }
+
+    /** Das Kontingent auf der Seite eines Titels gehoert dem Benutzer: meldet sich ein anderer an, ist es fort, bis seines da ist. */
+    @Test fun kontingentGehoertDemBenutzer() {
+        debug("/__debug/quota?type=movie&limit=5&used=2&days=7")
+        connected()
+        push(Page.SeerrTitle("movie", 2468))
+        waitText("Noch 3 von 5 Anfragen in 7 Tagen.")
+        debug("/__debug/delay?seerr=/user/")
+        onMain { model().seerr.connect(mock, "demo2", "demo") }
+        settle()
+        assertEquals("das des vorigen", 0, count(hasText("Noch 3 von 5", substring = true)))
+        debug("/__debug/quota?type=movie&used=4")
+        debug("/__debug/delay?seerr=0")
+        waitText("Noch 1 von 5 Anfragen in 7 Tagen.")
     }
 
     /** Ebenso nach einem Ausfall: antwortet Seerr wieder, steht gleich die Liste da (bis 1.2.127 erst noch einmal der alte Fehler). */

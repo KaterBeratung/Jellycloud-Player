@@ -262,6 +262,13 @@ class DiscoverTest {
         debug("/__debug/discover?error=0")
         screen.onNode(hasText("Erneut versuchen") and hasClickAction()).performClick()
         until("Titel des neuen") { seen("Mock Arrival") }
+
+        // Ebenso ein anderes Konto an derselben Adresse
+        debug("/__debug/delay?seerr=/discover/movies")
+        onMain { model().seerr.connect(alt, "demo2", "demo") }
+        until("nichts vom vorigen Konto") { !seen("Mock Arrival") }
+        debug("/__debug/delay?seerr=0")
+        until("Titel fuer das andere Konto") { seen("Mock Arrival") }
     }
 
     /** Seerr wechselt still auf seine zweite Adresse: es ist dasselbe, eine weit gerollte Liste bleibt, wie sie ist (bis 1.2.128 fiel sie auf Seite 1). */

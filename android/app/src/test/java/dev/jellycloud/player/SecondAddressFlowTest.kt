@@ -76,6 +76,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Zweite (externe) Adresse fuer Server und Seerr (Plan-Apple-B114 P5, Apple-App Build 113) gegen den Testserver: die interne Adresse ist 127.0.0.1, die
@@ -104,7 +106,7 @@ class SecondAddressFlowTest {
         debug("/__debug/reset?seerr=1")
     }
 
-    @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/reset") } // samt Ausfaellen und Umleitungen
+    @After fun aufraeumen() { if (mock.isNotEmpty()) debug("/__debug/reset?seerr=1") } // samt Ausfaellen und Umleitungen
 
     private fun model() = androidx.lifecycle.ViewModelProvider(screen.activity)[AppModel::class.java]
     private fun waitText(text: String, ms: Long = 20_000) = screen.waitForText(text, ms)
@@ -533,6 +535,7 @@ class SecondAddressFlowTest {
      */
     @Test fun umgeleiteteAdresseWirdErsetzt() = front().use { front ->
         val next = front.address
+        debug("/__debug/requests?count=1&open=1")
         val before = signIn()
         onMain {
             model().accounts.rename(before.id, "Wohnzimmer")
@@ -545,6 +548,9 @@ class SecondAddressFlowTest {
         screen.waitUntil(10_000) { model().notifications.active }
         screen.runOnUiThread { model().notifications.markOffered() }
         val seerr = model().account.value!!.seerr!!
+        val owner = model().seerr.owner!!
+        idling { model().myRequests.of(owner) != null }
+        debug("/__debug/delay?requests=hold") // ab jetzt kommt "Meine Anfragen" nur noch aus dem, was gemerkt ist
         val epoch = model().accountEpoch.value
         val states = mutableListOf<SeerrHub.Status>()
         val watching = CoroutineScope(Dispatchers.Main.immediate).launch { model().seerr.connection.collect { states += it.status } }
@@ -570,6 +576,9 @@ class SecondAddressFlowTest {
         assertEquals(next to true, model().notifications.run { seerrUrl to state.value.offered })
         assertEquals("Seerr blieb die ganze Zeit verbunden", listOf(SeerrHub.Status.CONNECTED), states.distinct())
         watching.cancel()
+        assertEquals("dasselbe Konto", owner.copy(profile = now.id, address = next), model().seerr.owner)
+        assertEquals("Meine Anfragen gehoeren weiter dazu", 1, model().myRequests.of(model().seerr.owner!!)?.size)
+        debug("/__debug/delay?requests=0")
         restarted { assertEquals("Der naechste Start beginnt dort", next, it.client.value?.baseUrl) }
     }
 
@@ -959,10 +968,49 @@ class SecondAddressFlowTest {
         } }
     }
 
-    /** Traegt eine zweite Adresse von Seerr ein, ohne sie zu pruefen: als haette sie erst spaeter angefangen umzuleiten. */
-    private fun seerrWith(alternate: String): SeerrAccount {
+    /**
+     * Ein Profil aus einer aelteren Version kennt die Nummer seines Benutzers bei Seerr nicht: die erste Pruefung traegt sie nach. Es ist dasselbe Konto, auch wenn
+     * die Adresse dabei umleitet, und die zweite Adresse bleibt.
+     */
+    @Test fun nummerBeiSeerrWirdNachgetragen() {
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        front().use { front ->
+            redirect(mock, front.address)
+            val old = seerrWith(alt, user = null)
+            val before = model().seerr.owner!!
+            assertNull(before.user)
+            screen.waitUntil(20_000) { model().account.value?.seerr == old.copy(url = front.address, seerrUserId = 1) }
+            assertEquals(SeerrHub.Status.CONNECTED, model().seerr.connection.value.status)
+            assertEquals("dasselbe Konto", before.copy(address = front.address, user = 1), model().seerr.owner)
+        }
+    }
+
+    /** Nachgetragen wird sie dem Eintrag, wie er dann ist: eine zweite Adresse, die waehrend der Pruefung entfernt wurde, bleibt entfernt. */
+    @Test fun nachtragenHoltNichtsZurueck() {
+        signIn()
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        var hold = false
+        front { r -> if (hold && r.path == "/api/v1/auth/me") { asked.countDown(); answer.await(4, TimeUnit.SECONDS) } }.use { front ->
+            onMain { model().seerr.connect(front.address, "demo", "demo") }
+            hold = true
+            val old = seerrWith(alt, user = null)
+            idling { asked.count == 0L }
+            onMain { model().seerr.setAlternate("") }
+            answer.countDown()
+            screen.waitUntil(20_000) { model().account.value?.seerr?.seerrUserId == 1 }
+            assertEquals(old.copy(alternateUrl = null, seerrUserId = 1), model().account.value?.seerr)
+        }
+    }
+
+    /**
+     * Traegt eine zweite Adresse von Seerr ein, ohne sie zu pruefen: als haette sie erst spaeter angefangen umzuleiten. `user` null: als waere das Profil noch aus
+     * einer aelteren Version.
+     */
+    private fun seerrWith(alternate: String, user: Int? = 1): SeerrAccount {
         val account = model().account.value!!
-        val seerr = account.seerr!!.copy(alternateUrl = alternate)
+        val seerr = account.seerr!!.copy(alternateUrl = alternate, seerrUserId = user)
         onMain { model().accounts.setSeerr(account.id, seerr) }
         screen.runOnUiThread { model().seerr.activate(account.copy(seerr = seerr)) }
         return seerr

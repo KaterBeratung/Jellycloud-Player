@@ -11,9 +11,11 @@ import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
+import dev.jellycloud.player.core.MyRequests
 import dev.jellycloud.player.core.QuickActions
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrOwner
 import dev.jellycloud.player.core.SeerrRequest
 import dev.jellycloud.player.core.SeerrResult
 import kotlinx.coroutines.CancellationException
@@ -27,8 +29,8 @@ import java.util.concurrent.ConcurrentHashMap
 // (`HomeRows`), Banner mit Neuem aus der Mediathek. Ein Laden waehrend eines Ladens wird gemerkt und laeuft gleich danach (der juengste Wunsch
 // zaehlt). Einzelne gescheiterte Reihen bleiben aus; kommt keine einzige, ist das ein Fehler der Seite. Nur 401 wirft (Sitzung abgelaufen).
 
-/** rankings: Zwischenspeicher der Top 10, in der App der eine des Modells (`AppModel.rankings`, mit Ablage). */
-class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
+/** rankings: Zwischenspeicher der Top 10, remembered: "Meine Anfragen" vom letzten Mal; in der App die des Modells (`AppModel.rankings`, `myRequests`), mit Ablage. */
+class HomeStore(private val rankings: Rankings.Store = Rankings.Store(), private val remembered: MyRequests = MyRequests()) {
     enum class Style { POSTER, THUMB, SEERR, TOP_TEN, REQUESTS }
 
     data class Row(
@@ -76,8 +78,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
         val resumeRowsLoaded: Boolean = false,
     )
 
-    /** seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird, solange es verbunden ist, noch prueft oder gerade nicht antwortet (sonst null). */
-    private data class Request(val client: JellyfinClient, val prefs: () -> AppPrefs, val profile: String?, val seerr: String?)
+    private data class Request(val client: JellyfinClient, val prefs: () -> AppPrefs, val profile: String?, val seerr: () -> SeerrOwner?)
 
     var rows by mutableStateOf(emptyList<Row>())
         private set
@@ -125,14 +126,14 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     val isEmptyPage: Boolean get() = rows.isEmpty() && slides.isEmpty()
 
     /**
-     * seerr: Adresse, unter der das Seerr dieses Profils gefuehrt wird (`SeerrHub.rememberedAddress`: auch waehrend es noch prueft oder gerade nicht
-     * antwortet; null ohne Seerr oder ohne gueltige Sitzung). Mit ihr stehen die zuletzt geladenen Top 10 schon beim ersten Aufbau da (aus der Ablage,
-     * ohne Anfrage; Apple 145.22). Bis 1.2.100 fehlten die Reihen nach jedem Start, bis Seerr geantwortet hatte, und schoben sich dann vor "Neu in …".
+     * seerr: wem die Seerr-Reihen gehoeren (`SeerrHub.owner`: auch waehrend Seerr noch prueft oder gerade nicht antwortet; null ohne Seerr oder ohne gueltige
+     * Sitzung). Mit ihm stehen die zuletzt geladenen Top 10 und "Meine Anfragen" schon beim ersten Aufbau da (aus der Ablage, ohne Anfrage; Apple 145.22 und
+     * 151.14). Bis 1.2.100 bzw. 1.2.136 fehlten sie nach jedem Start, bis Seerr geantwortet hatte, und schoben sich dann dazwischen.
      *
-     * prefs: am Ende des Ladens noch einmal gelesen, geordnet wird nach dem, was dann gilt. Bis 1.2.127 galten die Einstellungen vom Beginn: wer waehrend
-     * eines langsamen Ladens "Startseite anpassen" benutzte, bekam an dessen Ende die alte Anordnung zurueck.
+     * prefs und seerr: am Ende des Ladens noch einmal gelesen, geordnet wird nach dem, was dann gilt. Bis 1.2.127 galten die Einstellungen vom Beginn: wer
+     * waehrend eines langsamen Ladens "Startseite anpassen" benutzte, bekam an dessen Ende die alte Anordnung zurueck.
      */
-    suspend fun load(client: JellyfinClient, prefs: () -> AppPrefs, profile: String?, seerr: String? = null) {
+    suspend fun load(client: JellyfinClient, prefs: () -> AppPrefs, profile: String?, seerr: () -> SeerrOwner? = { null }) {
         // Ein neuer Lauf loest den vorigen ab. Bis 1.2.126 reihte er sich hinter ihm ein; brach der vorige gerade ab (andere Adresse des Servers), ging der
         // eingereihte mit ihm verloren, und die Startseite lud ohne Ende
         val mine = ++run
@@ -164,9 +165,10 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             val failures = mutableListOf<Exception>()
             val failed = HashSet<String>()
             var anySucceeded = false
-            coroutineScope {
+            val asked = r.seerr()
+            val top = coroutineScope {
                 // Die gemerkten Top 10 neben den Reihen des Servers her (eine Datei, keine Anfrage): nur, solange die Seite noch keine Rangfolge kennt
-                val kept = async { if (ranking == null && r.seerr != null) quiet { rankings.remembered(Rankings.keyFor(client, r.seerr, r.prefs().rankingWindow)) } else null }
+                val kept = async { if (ranking == null && asked != null) quiet { rankings.remembered(Rankings.keyFor(client, asked.address, r.prefs().rankingWindow)) } else null }
                 jobs.map { (id, work) ->
                     async {
                         try { Triple(id, work(), null as Exception?) } catch (e: CancellationException) { throw e } catch (e: JellyfinError) {
@@ -180,12 +182,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                     results[id] = items
                     if (error != null) { failures += error; failed += id } else anySucceeded = true
                 }
-                kept.await()?.let {
-                    if (ranking == null) {
-                        ownSeerr(SeerrOwner(r.profile, r.seerr!!))
-                        ranking = it
-                    }
-                }
+                kept.await()
             }
             if (!current()) return
             val before = loaded?.takeIf { owner == r.profile && !it.serverDown }
@@ -204,6 +201,9 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
             loaded = now
             owner = r.profile
             reportResume(now)
+            // Bis zum Zeichnen ohne Warten: waehrend des Ladens kann Seerr getrennt oder neu angemeldet worden sein, dann gilt nichts mehr, was vorher gelesen wurde
+            ownSeerr(r.seerr(), r.profile)
+            if (ranking == null && asked?.account == seerrOwner?.account) ranking = top
             arrange(r.prefs(), r.profile)
             hasLoaded = true
         } catch (e: CancellationException) {
@@ -244,41 +244,57 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
     private var seerrRows: Map<String, List<SeerrResult>> = emptyMap()
     private var myRequests: List<Pair<SeerrRequest, SeerrResult?>> = emptyList()
     private var ranking: Rankings.Result? = null
-
-    /** Wem die Seerr-Reihen gehoeren: Profil, Adresse von Seerr (`SeerrClient.origin`) und Konto dort (null: noch nicht bekannt). */
-    private data class SeerrOwner(val profile: String?, val address: String, val user: Int? = null)
     private var seerrOwner: SeerrOwner? = null
+    /** Seerr hat `seerrOwner` "Meine Anfragen" schon genannt: ab da zaehlt, was es sagt (auch: keine), nicht mehr, was gemerkt ist. */
+    private var answered = false
+    /** Titel der Anfragen, die Seerr diesem Konto in diesem Lauf der App genannt hat, je Sprache: sie kommen nicht noch einmal. Gemerkte sind nicht dabei. */
+    private var titles: Map<String, SeerrResult> = emptyMap()
 
-    /** Ab jetzt gehoeren die Seerr-Reihen `next`; was von jemand anderem dasteht, geht (null: Seerr ist getrennt oder abgemeldet). */
-    private fun ownSeerr(next: SeerrOwner?) {
-        val last = seerrOwner
-        val same = next != null && last != null && next.copy(user = null) == last.copy(user = null) && (next.user == null || last.user == null || next.user == last.user)
-        if (!same) { seerrRows = emptyMap(); myRequests = emptyList(); ranking = null }
-        seerrOwner = if (same) next?.copy(user = next.user ?: last?.user) else next
+    /**
+     * Ab jetzt gehoeren die Seerr-Reihen `next` (null: Seerr ist getrennt oder abgemeldet): was von einem anderen Konto dasteht, geht, und was fuer genau
+     * dieses gemerkt ist, steht sofort da, solange Seerr noch nicht geantwortet hat. Die eine Stelle dafuer, ohne Warten: beim Aufbau der Seite, direkt vor
+     * dem Ordnen und vor jedem Eintragen. Gehoert `next` schon zu einem anderen Profil als die Seite (gewechselt oder eben umgezogen), laedt sie ohnehin neu.
+     */
+    private fun ownSeerr(next: SeerrOwner?, profile: String?) {
+        if (next != null && next.profile != profile) return
+        if (next?.account != seerrOwner?.account) {
+            seerrRows = emptyMap(); myRequests = emptyList(); ranking = null; titles = emptyMap(); answered = false
+        }
+        seerrOwner = next
+        if (next != null && !answered) remembered.of(next)?.let { myRequests = it }
+    }
+
+    /** Beim Aufbau der Seite: kein Bild mit den Reihen eines anderen Kontos. */
+    fun forSeerr(owner: SeerrOwner?, prefs: AppPrefs, profile: String?) {
+        ownSeerr(owner, profile)
+        arrange(prefs, profile)
     }
 
     /**
      * Laedt die Seerr-Reihen, jede fuer sich: sie erscheint, sobald ihre Antwort da ist, und scheitert sie, zeigt sie weiter, was sie zeigte. Bis 1.2.128
      * warteten alle auf die langsamste Antwort. Danach ordnen sich nur die Reihen neu (keine Anfrage an den Server fuer die uebrigen). Eine ausgeblendete
-     * Reihe laedt nicht. Ohne Seerr fallen sie weg (kein Hinweis, keine Ersatzinhalte); `keep` (nur ohne `seerr`, `SeerrHub.rememberedAddress`): es prueft
+     * Reihe laedt nicht. Ohne Seerr fallen sie weg (kein Hinweis, keine Ersatzinhalte). `owner` wie in `load`: nennt er ohne `seerr` jemanden, prueft Seerr
      * noch oder antwortet gerade nicht, dann bleibt von ihm stehen, was da ist (wie unter Windows). prefs wie in `load`; was geladen wird, richtet sich
      * nach dem Beginn.
      */
-    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, userId: Int?, prefs: () -> AppPrefs, profile: String?, force: Boolean = false, keep: String? = null) {
-        ownSeerr((seerr?.origin ?: keep)?.let { SeerrOwner(profile, it, userId) })
+    suspend fun loadSeerr(seerr: SeerrClient?, client: JellyfinClient, prefs: () -> AppPrefs, profile: String?, force: Boolean = false, owner: () -> SeerrOwner?) {
+        val mine = owner()
+        ownSeerr(mine, profile)
         arrange(prefs(), profile)
-        if (seerr == null) {
-            if (keep == null) runCatching { rankings.get(null, full = { error("") }, items = { emptyList() }) }
-            return
-        }
+        if (mine == null) runCatching { rankings.get(null, full = { error("") }, items = { emptyList() }) }
+        if (seerr == null || mine == null) return
         val start = prefs()
         val hidden = start.homeRows(profile).hidden.toSet()
         // "Entdecken" mischt die beiden beliebten Listen (Apple 116.14): sie laden, solange eine der drei Reihen zu sehen ist
         fun wanted(id: String) = id !in hidden || (id in POPULAR && HomeRows.DISCOVER_MIXED !in hidden)
-        fun put(id: String, titles: List<SeerrResult>) {
-            seerrRows = seerrRows + (id to titles)
+        // Eine Antwort zaehlt nur, solange sie demselben Konto gehoert; zwischen der Frage danach und Anzeige und Ablage liegt kein Warten
+        fun enter(answer: (SeerrOwner) -> Unit) {
+            val now = owner()
+            ownSeerr(now, profile)
+            if (now != null && now.account == mine.account) answer(now)
             arrange(prefs(), profile)
         }
+        fun put(id: String, list: List<SeerrResult>) = enter { seerrRows = seerrRows + (id to list) }
         coroutineScope {
             if (wanted(HomeRows.TRENDING)) launch { quiet { seerr.trending(20) }?.let { put(HomeRows.TRENDING, it.filter { r -> r.isMovie }) } }
             val discover = HomeRows.DISCOVER.filterKeys(::wanted).mapValues { (id, d) ->
@@ -291,17 +307,24 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                 val (movies, series) = POPULAR.map { seerrRows[it] }
                 if (movies != null || series != null) put(HomeRows.DISCOVER_MIXED, HomeRows.interleaved(movies.orEmpty(), series.orEmpty()))
             }
-            if (userId != null && wanted(HomeRows.MY_REQUESTS)) launch {
+            if (mine.user != null && wanted(HomeRows.MY_REQUESTS)) launch {
+                // Die juengsten eigenen Anfragen mit ihrem Stand (wie Apple und Windows); bis 1.2.127 fehlten die erledigten, und die Titel kamen einer nach
+                // dem anderen. Ein schon genannter Titel wird nicht noch einmal geholt, ein nur gemerkter schon; kommt er nicht, bleibt der, der dasteht
+                val lang = UiLanguage.code
+                val shown = myRequests.mapNotNull { it.second }.associateBy { it.key }
+                val fresh = HashMap<String, SeerrResult>()
                 quiet {
-                    // Die juengsten eigenen Anfragen mit ihrem Stand (wie Apple und Windows); bis 1.2.127 fehlten die erledigten, und die Titel kamen einer
-                    // nach dem anderen. Ein schon bekannter Titel wird nicht noch einmal geholt
-                    val known = myRequests.mapNotNull { it.second }.associateBy { it.key }
-                    seerr.requestPage(userId, 0, HomeRows.MY_REQUESTS_LIMIT).requests.map { r ->
-                        async { r to (known["${r.mediaType}-${r.tmdbId}"] ?: quiet { seerr.media(r.mediaType, r.tmdbId) }) }
+                    seerr.requestPage(mine.user, 0, HomeRows.MY_REQUESTS_LIMIT).requests.map { r ->
+                        val key = "${r.mediaType}-${r.tmdbId}"
+                        async { r to (titles["$lang|$key"] ?: quiet { seerr.media(r.mediaType, r.tmdbId) }?.also { fresh["$lang|$key"] = it } ?: shown[key]) }
                     }.awaitAll()
-                }?.let {
-                    myRequests = it
-                    arrange(prefs(), profile)
+                }?.let { list ->
+                    enter { now ->
+                        titles = titles + fresh
+                        myRequests = list
+                        answered = true
+                        remembered.remember(now, list)
+                    }
                 }
             }
             if (HomeRows.RANKING_ROWS.any(::wanted)) launch {
@@ -309,10 +332,7 @@ class HomeStore(private val rankings: Rankings.Store = Rankings.Store()) {
                     if (e.isUnauthorized) throw e
                     null
                 } catch (_: Exception) { null }
-                if (top != null) {
-                    ranking = top
-                    arrange(prefs(), profile)
-                }
+                if (top != null) enter { ranking = top }
             }
         }
     }

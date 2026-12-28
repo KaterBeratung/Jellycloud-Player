@@ -116,6 +116,7 @@ import dev.jellycloud.player.design.cardFocusSlot
 import dev.jellycloud.player.design.TvRowTitleButton
 import dev.jellycloud.player.design.focusMemorySlot
 import dev.jellycloud.player.ui.detail.wrappingLine
+import dev.jellycloud.player.ui.seerr.seerrOwner
 import dev.jellycloud.player.ui.shell.BottomBarSpace
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -146,7 +147,7 @@ fun HomePage() {
     val refresh by model.refresh.collectAsState()
     val ended by model.playbackEndedTick.collectAsState()
     val stopped by model.playbackStoppedTick.collectAsState()
-    val store = retained("home") { HomeStore(model.rankings).also { it.seenStop = model.playbackStoppedTick.value } }
+    val store = retained("home") { HomeStore(model.rankings, model.myRequests).also { it.seenStop = model.playbackStoppedTick.value } }
     // Was geladen wurde, nennt der Kurzbefehl "Weiterschauen" am App-Symbol
     store.onResume = model::rememberResume
     val profile = account?.id
@@ -167,7 +168,7 @@ fun HomePage() {
     val reload = loadInStack("home", listOf(c.baseUrl, c.userId, refresh, ended)) {
         val pulled = pulling.value
         try {
-            store.load(c, { model.prefs.value }, profile, model.seerr.rememberedAddress)
+            store.load(c, { model.prefs.value }, profile) { model.seerr.owner }
         } catch (e: JellyfinError) { model.refused(c, e)?.let(store::fail) }
         // Heruntergezogen, und es kam nichts: der Grund kurz in der Kapsel wie in der Mediathek (die leere Seite nennt ihn selbst). Bis 1.2.127 verschwand
         // nur der Kreisel. Stilles Nachladen bleibt still
@@ -181,19 +182,18 @@ fun HomePage() {
     // Seerr-Reihen (Filme im Trend, Top 10, Meine Anfragen, Entdecken): neben der Startseite her, sobald sie steht; neu bei einer Anfrage, beim
     // Aktualisieren, nach einer Wiedergabe und wenn sich der Zeitraum der Top 10 aendert. Ohne Seerr fallen sie weg.
     val seerrConnection by model.seerr.connection.collectAsState()
-    val seerrUser by model.seerr.user.collectAsState()
+    val seerrOwner = seerrOwner()
+    remember(store, seerrOwner, profile) { seerrOwner.also { store.forSeerr(it, prefs, profile) } } // schon beim Aufbau: kein Bild mit den Reihen eines anderen Kontos
     val seerrTick by model.seerr.requestsTick.collectAsState()
     val seerr = model.seerr.client.collectAsState().value.takeIf { seerrConnection.status == dev.jellycloud.player.app.SeerrHub.Status.CONNECTED }
-    // Seerr prueft noch (Start der App) oder antwortet gerade nicht: seine Reihen bleiben stehen
-    val seerrWaits = seerrConnection.keepsRemembered
     // Eine ausgeblendete Reihe laedt nicht mit; wieder eingeblendet, holt die Startseite sie nach
     val seerrHidden = prefs.homeRows(profile).hidden.filter { it in HomeRows.SEERR_ROWS }.sorted()
-    loadInStack("homeSeerr", if (!store.hasLoaded) null else listOf(c.baseUrl, c.userId, seerr?.baseUrl, seerrUser?.id, seerrTick, refresh, ended, prefs.rankingWindow, seerrWaits, seerrHidden)) {
+    loadInStack("homeSeerr", if (!store.hasLoaded) null else listOf(c.baseUrl, c.userId, seerr?.baseUrl, seerrOwner, seerrTick, refresh, ended, prefs.rankingWindow, seerrHidden)) {
         // Ziehen zum Aktualisieren laedt auch die Rangfolge neu; sonst gilt sie 30 Minuten. Bis 1.2.126 lud sie auch jede stille Aktualisierung neu
         val asked = rankingAsked.value
         rankingAsked.value = false
         try {
-            store.loadSeerr(seerr, c, seerrUser?.id, { model.prefs.value }, profile, force = asked, keep = model.seerr.rememberedAddress)
+            store.loadSeerr(model.seerr.client.value.takeIf { model.seerr.isConnected }, c, { model.prefs.value }, profile, force = asked) { model.seerr.owner }
         } catch (_: JellyfinError) { model.sessionExpired(c) }
     }
 

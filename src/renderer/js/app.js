@@ -3,7 +3,7 @@ import { t, setLocale } from './i18n.js';
 import { state, refreshState, activeServer } from './state.js';
 import { applyAppearance } from './theme.js';
 import { api } from './api.js';
-import { route, refresh, stop, navigate, tellViews } from './router.js';
+import { route, refresh, invalidate, stop, navigate, tellViews } from './router.js';
 import { toast, closeMenu, closePanel, isPanelOpen, isOverlayOpen, pageStatus, openMenu, dismissModal, middleText } from './ui.js';
 import { connectionMessage, pageError } from './trouble.js';
 import { addProfile, signOut, switchProfile } from './profiles.js';
@@ -488,6 +488,13 @@ document.addEventListener('address-changed', (e) => {
 // diesem); jetzt laden sie an ihrem Platz nach
 document.addEventListener('seerr-changed', () => tellViews('seerrChanged'));
 document.addEventListener('tracks-changed', () => tellViews('tracksChanged')); // Einstellungen der Wiedergabe oder ein anderes Ausgabegeraet (state.js)
+// Seerr meldet ein fremdes Konto (connection.js): was gemerkt war, ist da schon vergessen, und die Seiten, die es noch zeigen, entstehen neu. Die Einstellungen
+// bleiben stehen: dort meldet man sich neu an, und den Grund nennen sie selbst
+document.addEventListener('seerr-foreign', () => {
+  if (!shellStands() || booting()) return;
+  if (location.hash.startsWith('#/settings')) invalidate();
+  else refresh();
+});
 
 // ---------- Neu laden ----------
 

@@ -1,15 +1,18 @@
 // Reihen der Startseite aus Seerr (wie die Apple-App, Build 94): "Meine Anfragen" (die juengsten eigenen Anfragen mit ihrem Stand als Tag), "Merkliste" (die
 // juengsten gemerkten Titel), "Filme im Trend" und "Entdecken" (beliebte Filme und Serien gemischt, seit 1.2.85; dazu beliebte und kommende Filme und Serien je
-// fuer sich; der Titel der beliebten fuehrt zur ganzen Liste mit Genre-Wahl, discover.js). Alle nur mit verbundenem Seerr und nur mit Titeln: bei einem Ausfall,
-// einer abgelaufenen Anmeldung oder einer leeren Liste gibt es keine Reihe und keinen Hinweis (Entscheidung E8). Die Startseite wartet nicht darauf.
+// fuer sich; der Titel der beliebten fuehrt zur ganzen Liste mit Genre-Wahl, discover.js). Alle nur mit eingerichtetem Seerr und nur mit Titeln: bei einer
+// abgelaufenen Anmeldung oder einer leeren Liste gibt es keine Reihe und keinen Hinweis (Entscheidung E8), bei einem Ausfall steht nur, was schon da war.
+// Die Startseite wartet nicht darauf.
 import { t, getLocale } from '../i18n.js';
 import { row } from '../ui.js';
-import { seerrSession } from '../connection.js';
-import { loadMedia } from '../seerr-media.js';
+import { savedAccount, seerrSession } from '../connection.js';
+import { knownMedia, loadMedia, mediaKey } from '../seerr-media.js';
+import { store } from '../utils.js';
 import { requestCard, seerrPoster } from './request-card.js';
 
 const HomeRows = window.JCHomeRows;
 const Tags = window.JCMediaTags;
+const { digest } = window.JCServerAddresses;
 
 /**
  * Was die Reihen geladen haben, je Sitzung bei Seerr und hoechstens TTL_MS alt (die Startseite laedt oft neu, etwa nach jedem Film). Gemerkt wird das laufende
@@ -30,14 +33,56 @@ function remembered(id, load, whole = () => true) {
   return entry.list;
 }
 
-/** Die juengsten eigenen Anfragen mit Titel und Plakat; ein Titel, den Seerr nicht mehr kennt (null) oder der gerade nicht kam (undefined), bleibt ohne Bild. */
-async function loadMyRequests() {
-  const page = await window.jc.seerrRequests({ scope: 'mine', skip: 0, take: HomeRows.MY_REQUESTS_LIMIT });
-  const list = (page?.requests ?? []).slice(0, HomeRows.MY_REQUESTS_LIMIT);
-  return Promise.all(list.map(async (req) => ({ req, media: await loadMedia(req).catch(() => undefined) })));
+/**
+ * "Meine Anfragen" ueberdauern das Ende der App: nach dem Start stehen sie sofort an ihrem Platz, bis Seerr antwortet (home.js seerrPlace). Ein Platz, der des
+ * zuletzt benutzten Profils. Darin steht nur, was die Karten zeigen (requestEntry), und statt Adresse und Konto eine Pruefsumme (owner). Eine Liste, der etwas
+ * fehlt, kommt nicht hinein, eine leere schon.
+ */
+const SAVED = 'my-requests'; // { owner, list }
+const ownerOf = (account) => account && digest(`${account}|${getLocale()}`);
+document.addEventListener('seerr-account-moved', ({ detail }) => {
+  const saved = store.get(SAVED, null);
+  if (saved?.owner === ownerOf(detail.from)) store.set(SAVED, { ...saved, owner: ownerOf(detail.to) });
+});
+
+let forgets = 0; // zaehlt das Vergessen: eine Liste, die davor zu laden begann, wird nicht mehr gemerkt
+document.addEventListener('seerr-forgotten', () => {
+  forgets++;
+  memo.clear();
+  halves = new Map();
+  store.remove(SAVED);
+});
+
+/** Die gemerkten Anfragen, wenn sie dem Konto gehoeren, das jetzt gilt, sonst keine. Fragt nichts und wartet auf nichts. */
+export function savedRequests() {
+  const saved = store.get(SAVED, null);
+  return saved && saved.owner === ownerOf(savedAccount()) ? saved.list : [];
 }
 
-/** Plakat einer eigenen Anfrage: der Stand als Tag (wie im Reiter Anfragen), Titel und Jahr. */
+/** Was die Karte einer Anfrage zeigt, mehr nicht: so gleicht die frische Liste der gemerkten, wenn sich nichts geaendert hat. */
+const requestEntry = ({ id, status, is4k, mediaType, tmdbId, mediaStatus, seasons, readySeasons }, media) => ({
+  req: { id, status, is4k, mediaType, tmdbId, mediaStatus, seasons, readySeasons },
+  media: media && { title: media.title, year: media.year, posterPath: media.posterPath }
+});
+const complete = (list) => list.every((r) => r.media !== undefined);
+
+/** Titel und Plakat zu einer Anfrage; kommen sie gerade nicht, die gemerkten. null: Seerr kennt den Titel nicht mehr, undefined: nichts bekannt. */
+const mediaOf = (req) => loadMedia(req).catch(() => savedRequests().find((r) => mediaKey(r.req) === mediaKey(req))?.media);
+
+/** Die juengsten eigenen Anfragen mit Titel und Plakat; ohne beides bleibt eine Karte ohne Bild. */
+async function loadMyRequests() {
+  const [session, before] = [seerrSession(), forgets];
+  const page = await window.jc.seerrRequests({ scope: 'mine', skip: 0, take: HomeRows.MY_REQUESTS_LIMIT });
+  const list = await Promise.all((page?.requests ?? []).slice(0, HomeRows.MY_REQUESTS_LIMIT).map(async (req) => requestEntry(req, await mediaOf(req))));
+  const owner = ownerOf(savedAccount());
+  if (owner && complete(list) && session === seerrSession() && before === forgets) store.set(SAVED, { owner, list });
+  return list;
+}
+
+/**
+ * Plakat einer eigenen Anfrage: der Stand als Tag (wie im Reiter Anfragen), Titel und Jahr. Der Seite, die gleich aufgeht, sagt sie dazu, was seit dem Laden
+ * bekannt ist (die Beschreibung).
+ */
 function requestPoster({ req, media }, index) {
   const { el, showTag } = seerrPoster({
     mediaType: req.mediaType,
@@ -45,7 +90,7 @@ function requestPoster({ req, media }, index) {
     title: media?.title || t(`seerr.${req.mediaType}`),
     detail: [media?.year, t(`seerr.${req.mediaType}`)].filter(Boolean).join(' · '),
     posterPath: media?.posterPath,
-    known: () => media && { ...media, status: req.mediaStatus }
+    known: () => media && { mediaType: req.mediaType, id: req.tmdbId, overview: '', ...media, ...knownMedia(req), status: req.mediaStatus }
   }, index);
   el.classList.add('my-request');
   showTag(Tags.seerrRequest(req, getLocale()));
@@ -55,16 +100,17 @@ function requestPoster({ req, media }, index) {
 /** Erste Seite einer Entdecken-Liste (HomeRows.DISCOVER). */
 const loadDiscover = (id) => window.jc.seerrDiscover({ path: HomeRows.DISCOVER[id].path, page: 1 }).then((p) => p.titles.slice(0, HomeRows.DISCOVER_LIMIT));
 
-const halves = new Map(); // Kennung -> { key, list }: was "Entdecken" von einer Liste zuletzt bekam
+let halves = new Map(); // Kennung -> { key, list }: was "Entdecken" von einer Liste zuletzt bekam
 /** Eine Haelfte von "Entdecken"; antwortet Seerr nicht, die von vorhin, solange die Sitzung dieselbe ist. */
 async function loadHalf(id) {
   const key = seerrSession();
+  const mine = halves;
   try {
     const list = await remembered(id, () => loadDiscover(id));
-    halves.set(id, { key, list });
+    mine.set(id, { key, list });
     return list;
   } catch (e) {
-    const last = halves.get(id);
+    const last = mine.get(id);
     if (last?.key !== key) throw e;
     return last.list;
   }
@@ -83,7 +129,7 @@ async function loadMixed() {
 
 /** Titel, Laden (whole: ist die Liste vollstaendig?) und Karten je Reihe. */
 const ROWS = {
-  [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, whole: (list) => list.every((r) => r.media !== undefined), render: requestPoster, href: '#/requests' },
+  [HomeRows.MY_REQUESTS]: { title: () => t('home.myRequests'), load: loadMyRequests, whole: complete, render: requestPoster, href: '#/requests' },
   [HomeRows.WATCHLIST]: { title: () => t('home.seerrWatchlist'), load: () => window.jc.seerrWatchlist() },
   trending: { title: () => t('home.trending'), sub: () => t('home.trendingSub'), load: () => window.jc.seerrTrending(), cls: 'trend-row' },
   [HomeRows.DISCOVER_MIXED]: { title: () => t('home.seerrDiscover'), load: loadMixed },

@@ -312,6 +312,7 @@ class NotificationCenter(
         val k = key
         if (k != null && k.profile == profile && (only == null || k.name == only)) {
             reset()
+            titles.clear()
             arrived = emptyList()
             store = if (only != null) openStore(k.profile, null) else Store()
             changed = true

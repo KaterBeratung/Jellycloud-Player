@@ -1,6 +1,7 @@
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import { state } from '../state.js';
+import { removeProfile } from '../profiles.js';
 import { connectProblem } from '../trouble.js';
 import { confirmDialog, openMenu } from '../ui.js';
 import { connectBrand, qcHeader, qcDigits, rise } from './connect-parts.js';
@@ -89,7 +90,7 @@ export function loginView({ onDone, onCancel = null, profile = null, reason = ''
   function limitProblem(retry) {
     const room = h('button', { class: 'btn glass', type: 'button', 'data-action': 'make-room', 'aria-haspopup': 'menu' }, h('span', null, t('profile.remove')));
     const remove = async (id) => {
-      const next = await window.jc.removeProfile(id);
+      const next = await removeProfile(id);
       Object.assign(state, { servers: next.servers, activeServerId: next.activeServerId });
       chips.get(id)?.remove();
       chips.delete(id);

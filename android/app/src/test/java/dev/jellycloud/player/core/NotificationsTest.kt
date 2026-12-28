@@ -385,6 +385,23 @@ class NotificationsTest {
         assertEquals(0, s.io.names().size)
     }
 
+    /** Zum Vergessen gehoeren die Titel, die schon geholt waren: ein anderes Seerr kann unter derselben Nummer etwas anderes fuehren. */
+    @Test fun vergessenNimmtDieTitelMit() = runTest {
+        val s = Setup()
+        suspend fun becomesAvailable() {
+            s.seerr.set(1, 2, 3)
+            s.sync(force = true)
+            s.seerr.set(1, 5, 5)
+            s.sync(force = true)
+            assertEquals(listOf("seerr-1-available"), s.ids())
+        }
+        becomesAvailable()
+        s.center.forget("server|anna", "https://melden.seerr.test")
+        assertEquals(emptyList<String>(), s.ids())
+        becomesAvailable()
+        assertEquals("noch einmal geholt", 2, s.seerr.calls.count { it == "movie" })
+    }
+
     @Test fun neueKennungDesProfils() = runTest {
         val s = Setup()
         s.seerr.set(1, 2, 3)

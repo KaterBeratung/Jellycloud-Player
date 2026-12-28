@@ -703,4 +703,51 @@ class TvFocusTest {
         stays("Meine Anfragen")
         debug("reset?seerr=1")
     }
+
+    /**
+     * Der Fokus liegt in "Meine Anfragen", und Seerr nennt andere: er bleibt auf seiner Karte. Faellt die Reihe weg (die Anmeldung bei Seerr gilt nicht mehr),
+     * geht er in die Reihe, die an ihren Platz rueckt.
+     */
+    @Test fun anfragenErsetztUndFort() {
+        debug("reset?seerr=1")
+        debug("requests?count=2&open=2")
+        signIn()
+        val rest = homeRows()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { settle(100); homeRows().containsAll(listOf("homeRow-myRequests", "homeRow-top10Movies")) }
+        toRow("myRequests")
+        key(Key.DirectionRight)
+        waitFocus("die zweite Anfrage") { "Anfrage 90001" in it }
+        debug("requests?count=1&open=1")
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(20_000) { settle(100); cards("myRequests").size == 3 }
+        settle(900)
+        assertTrue("bleibt auf seiner Karte: '${focusedLabel()}'", "Anfrage 90001" in focusedLabel())
+
+        val above = homeRows().takeWhile { it != "homeRow-myRequests" }
+        val next = rest.first { it !in above }
+        debug("mode?set=expired")
+        checkSeerr(model())
+        screen.waitUntil(20_000) { settle(100); homeRows() == rest }
+        runCatching { screen.waitUntil(10_000) { settle(100); onCardOf(next) } }.onFailure { throw AssertionError("Fokus in '${focusedRow()}' statt in $next: ${homeRows()}", it) }
+        settle(900)
+        assertTrue("und bleibt dort: '${focusedLabel()}'", onCardOf(next))
+        debug("reset?seerr=1")
+    }
+
+    /** Bei Seerr meldet sich ein anderes Konto an: schon das erste Bild danach zeigt auf der Startseite nichts mehr vom vorigen. */
+    @Test fun keinBildMitDenAnfragenDesVorigenKontos() {
+        debug("reset?seerr=1")
+        debug("requests?count=1&open=1")
+        signIn()
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { settle(100); "homeRow-myRequests" in homeRows() }
+        screen.mainClock.autoAdvance = false
+        onMain { model().seerr.connect(mock, "demo2", "demo") }
+        screen.waitForIdle()
+        screen.mainClock.advanceTimeByFrame()
+        assertTrue("${homeRows()}", "homeRow-myRequests" !in homeRows())
+        screen.mainClock.autoAdvance = true
+        debug("reset?seerr=1")
+    }
 }

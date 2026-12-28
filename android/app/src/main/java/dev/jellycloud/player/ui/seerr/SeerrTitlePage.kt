@@ -223,10 +223,19 @@ class SeerrTitleStore(val mediaType: String, val tmdbId: Int) {
         if (requestSent) { requestSent = false; requesting = false }
     }
 
+    /** Wessen Kontingent `quota` ist (`seerrAccount`). */
+    private var quotaOf: Int? = null
+
+    /** Schon beim Aufbau der Seite: das Kontingent eines anderen Kontos geht. */
+    fun forAccount(who: Int?) { if (who != quotaOf) { quotaOf = who; quota = null } }
+
     /** Das Kontingent fuer sich: es haengt am Benutzer, den Seerr nach dem Start erst bestaetigt (bis 1.2.128 fehlte es dann, bis die Seite neu lud). */
-    suspend fun loadQuota(model: AppModel, userId: Int) {
+    suspend fun loadQuota(model: AppModel) {
         val seerr = model.seerr.client.value ?: return
-        quota = try { seerr.quota(userId).let { (movies, series) -> if (mediaType == "movie") movies else series } } catch (_: SeerrError) { null }
+        val userId = model.seerr.user.value?.id ?: return
+        val who = quotaOf
+        val left = try { seerr.quota(userId).let { (movies, series) -> if (mediaType == "movie") movies else series } } catch (_: SeerrError) { null }
+        if (quotaOf == who) quota = left
     }
 
     /** Ein Weg des Abgleichs; ein Fehler des Servers zaehlt als "nicht gefunden", eine abgelaufene Anmeldung meldet sich ab. */
@@ -304,7 +313,9 @@ fun SeerrTitlePage(page: Page.SeerrTitle) {
     val opening = remember { SeerrOpening(scope) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     val reload = loadInStack("title", listOf(seerrClient?.baseUrl, tick)) { store.load(model) }
-    loadInStack("quota", user?.let { listOf(seerrClient?.baseUrl, it.id, tick) }) { user?.let { store.loadQuota(model, it.id) } }
+    val who = seerrAccount()
+    remember(store, who) { who.also(store::forAccount) }
+    loadInStack("quota", who?.let { listOf(seerrClient?.baseUrl, it, tick) }) { store.loadQuota(model) }
     DisposableEffect(store) {
         store.shown = true
         onDispose { store.shown = false }

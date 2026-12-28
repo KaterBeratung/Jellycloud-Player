@@ -70,6 +70,7 @@ import dev.jellycloud.player.ui.seerr.SeerrExpired
 import dev.jellycloud.player.ui.seerr.SeerrOpening
 import dev.jellycloud.player.ui.seerr.SeerrPosterCard
 import dev.jellycloud.player.ui.seerr.retryResult
+import dev.jellycloud.player.ui.seerr.seerrOwner
 import dev.jellycloud.player.ui.shell.CollectInStack
 import dev.jellycloud.player.ui.shell.LocalChromeInsets
 import dev.jellycloud.player.ui.shell.LocalNavigator
@@ -113,8 +114,8 @@ class DiscoverStore(private val movies: Boolean) {
     /** Zaehlt die abgeschlossenen Ladevorgaenge: das Nachladen bemerkt so auch eine Seite, von der nichts zu sehen ist ("Nur Fehlende"). */
     var loads by mutableIntStateOf(0)
         private set
-    /** Wessen Titel dastehen: Profil und Seerr (unter seiner ersten Adresse). */
-    var owner: String? = null
+    /** Fuer welches Konto bei Seerr die Titel geladen sind (`SeerrOwner.account`). */
+    var owner: Int? = null
         private set
     private var page = 0
     private var generation = 0
@@ -140,10 +141,10 @@ class DiscoverStore(private val movies: Boolean) {
     }
 
     /**
-     * Ein anderes Profil oder ein anderes Seerr sieht nichts vom vorigen. null (Seerr getrennt): nichts zu zeigen, nichts zu vergessen. Der Benutzer bei
-     * Seerr gehoert nicht dazu: der Stand eines Titels gilt dort fuer alle, und beim Start ist er noch nicht bekannt (die Seite luede doppelt).
+     * Ein anderes Profil, ein anderes Seerr oder ein anderes Konto dort sieht nichts vom vorigen. null (Seerr getrennt oder Anmeldung abgelaufen): nichts zu
+     * zeigen, nichts zu vergessen. Dass Seerr den Benutzer nach dem Start erst bestaetigt, aendert nichts: es ist dasselbe Konto (die Seite luede doppelt).
      */
-    fun forOwner(id: String?) {
+    fun forOwner(id: Int?) {
         if (id == null || id == owner) return
         owner = id
         generation++
@@ -286,8 +287,8 @@ internal fun DiscoverPage(movies: Boolean, switcher: @Composable () -> Unit) {
     val capsule = LocalRetryCapsule.current
     // Was beim letzten Bild dastand, auch von einem anderen Seerr (darum vor `forOwner`)
     val before = remember { object { var owner = store.owner; var shown = store.shownQuery } }
-    // Das Seerr unter seiner ersten Adresse, nicht unter der gerade benutzten: wechselt sie still, bleibt die Liste stehen
-    val owner = seerr?.let { "${account?.id}|${it.origin}" }
+    // Das Konto, nicht die gerade benutzte Adresse: wechselt sie still, bleibt die Liste stehen
+    val owner = seerrOwner()?.account
     remember(store, owner) { owner.also(store::forOwner) } // schon beim Aufbau: kein Bild mit den Titeln des vorigen
     val reload = loadInStack("discover", owner?.takeIf { live }?.let { listOf(it, store.query) }) {
         val pulled = pulling

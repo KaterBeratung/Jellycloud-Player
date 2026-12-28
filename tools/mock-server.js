@@ -965,6 +965,7 @@ const SEERR = {
   mode: 'ok', // 'down': jede Anfrage endet mit 503 (POST /__debug/mode?set=ok|down|expired; expired macht alle Sitzungen ungueltig)
   old: !!process.env.MOCK_SEERR_OLD, // aelteres Seerr: /discover/trending uebergeht mediaType und timeWindow und liefert gemischt
   identity: null, // Jellyfin-Kennung, die /auth/me nennt (POST /__debug/identity?jellyfin=...); null: die des Testbenutzers
+  userId: null, // Nummer von "demo" bei Seerr (POST /__debug/identity?user=<n>), etwa nach einer Neuinstallation; null: 1
   media: new Map(), // gestellter Stand eines Titels ("movie:<tmdb>" -> Stand), geht allem vor (POST /__debug/media?tmdb=&status=&type=)
   named: new Map(), // gestellter Name, Jahr und Plakat eines Titels der Anfragen ("movie:<tmdb>" -> { title, year, posterPath }; POST /__debug/media?...&title=&year=&poster=)
   requestDelay: 0, // ms, Antwortzeit der Liste der Anfragen (POST /__debug/delay?requests=<s>|hold)
@@ -1110,7 +1111,7 @@ const seerrPermissions = () => SEERR.permissions ?? (Number(process.env.MOCK_SEE
 const seerrMe = (user) =>
   user === 'demo2'
     ? { id: 2, displayName: 'Demo Zwei', jellyfinUserId: 'jf-demo2', jellyfinUsername: 'demo2', permissions: seerrPermissions() }
-    : { id: 1, displayName: 'Demo', jellyfinUserId: SEERR.identity ?? USER.Id, jellyfinUsername: USER.Name, permissions: seerrPermissions() };
+    : { id: seerrUserId(user), displayName: 'Demo', jellyfinUserId: SEERR.identity ?? USER.Id, jellyfinUsername: USER.Name, permissions: seerrPermissions() };
 const SEERR_SID = SEERR.sid;
 const SEERR_INITIAL = { statuses: [...SEERR.statuses], quota: JSON.stringify(SEERR.quota) };
 
@@ -1150,8 +1151,8 @@ const withMediaInfo = (r) => {
   return st ? { ...r, mediaInfo: { status: st } } : { ...r };
 };
 const seerrUserName = (id) => ({ 1: 'Demo', 2: 'Demo Zwei' })[id] ?? 'ben';
-/** Seerr-Benutzer einer Sitzung: demo 1, demo2 2. */
-const seerrUserId = (sessionUser) => (sessionUser === 'demo2' ? 2 : 1);
+/** Seerr-Benutzer einer Sitzung: demo 1 (oder die gestellte Nummer, SEERR.userId), demo2 2. */
+const seerrUserId = (sessionUser) => (sessionUser === 'demo2' ? 2 : SEERR.userId ?? 1);
 /** Rechte: Administrator (2), Anfragen verwalten (16) oder Anfragen ansehen (16384) sehen alle Anfragen; ohne nur die eigenen (wie Seerr). */
 const seesAllRequests = () => (seerrPermissions() & (2 | 16 | 16384)) !== 0;
 /** Eine Anfrage, wie Seerr sie in GET /request und als Antwort auf POST /request liefert. */
@@ -1227,6 +1228,7 @@ function resetSeerr() {
   SEERR.expired = false;
   SEERR.permissions = null;
   SEERR.identity = null;
+  SEERR.userId = null;
   SEERR.sid = SEERR_SID;
   SEERR.requestDelay = 0;
   SEERR.quota = JSON.parse(SEERR_INITIAL.quota);
@@ -1284,7 +1286,8 @@ function seerrDebug(p, q) {
   }
   if (p === '/__debug/identity') {
     SEERR.identity = q.get('jellyfin') === 'none' ? '' : q.get('jellyfin') || null; // "none": der Seerr-Benutzer hat kein Jellyfin-Konto
-    return [200, { jellyfinUserId: SEERR.identity ?? USER.Id }];
+    SEERR.userId = int('user');
+    return [200, { jellyfinUserId: SEERR.identity ?? USER.Id, id: seerrUserId('demo') }];
   }
   if (p === '/__debug/request') {
     const r = SEERR.requests[(int('id') ?? 0) - 1];
@@ -1794,7 +1797,7 @@ function remoteSessions() {
  *   POST /__debug/redirect?host=<Name:Port>&to=<Adresse>[&status=302] bzw. ?clear=1   Adresse leitet alles um (Vorgabe 301, Pfad und Abfrage bleiben)
  *   POST /__debug/server?host=<Name:Port>&id=<Kennung> bzw. ?clear=1   unter dieser Adresse antwortet ein anderer Jellyfin, der nur eigene Anmeldungen kennt
  *                                             (beides nimmt jeder Reset zurueck)
- *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>,
+ *   Seerr: /__debug/mode?set=ok|down|expired, /__debug/permissions?set=<Bits>, /__debug/identity?jellyfin=<Kennung>&user=<Nummer bei Seerr>,
  *          /__debug/request?id=&status=, /__debug/requests?count=&open=, /__debug/season?id=&season=, /__debug/media?tmdb=&status=[&type=tv][&title=&year=],
  *          /__debug/quota?type=movie|tv&limit=&used=&days= (limit 0: ohne Grenze), /__debug/search?error=1|0, /__debug/service?error=1|0&list=1|0&users=1|0,
  *          /__debug/discover?extra=&have=&error=1|0[&list=]

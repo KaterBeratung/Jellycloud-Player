@@ -6,6 +6,7 @@ import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.SeerrAccount
 import dev.jellycloud.player.core.SeerrClient
 import dev.jellycloud.player.core.SeerrError
+import dev.jellycloud.player.core.SeerrOwner
 import dev.jellycloud.player.core.SeerrUser
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.core.ServerAddresses
@@ -38,25 +39,23 @@ class SeerrHub(
     private val onHomeNetwork: suspend () -> Boolean?,
     /** Verbindung und Benutzer sind bestaetigt (Start, Rueckkehr, Profilwechsel, Anmelden): ein Anlass fuer den Abgleich der Mitteilungen. */
     private val onConfirmed: () -> Unit = {},
-    /** Seerr wurde fuer das Profil getrennt (Profil-Kennung, Seerr-Adresse): seine Mitteilungen gehen mit. */
-    private val onDisconnected: (String, String) -> Unit = { _, _ -> },
+    /**
+     * Alles, was von Seerr zu diesem Profil gemerkt ist, geht (Profil-Kennung, bisherige Seerr-Adresse): getrennt, oder dort ist jetzt ein anderes Konto, ob
+     * neu angemeldet oder bei der Pruefung gefunden. Bis 1.2.136 blieben beim anderen Konto die Top 10, und fand es die Pruefung, auch die Mitteilungen.
+     */
+    private val onForget: (String, String) -> Unit = { _, _ -> },
     /** Unter welcher Adresse Seerr eines Profils zuletzt antwortete (zweite Adresse, `ServerAddresses`); null vergisst sie. */
     private val lastAddress: (String) -> String? = { null },
     private val rememberAddress: (String, String?) -> Unit = { _, _ -> },
-    /** Die erste Adresse von Seerr ist jetzt eine andere, weil die alte umleitet (Profil-Kennung, alte, neue): seine Mitteilungen ziehen mit. */
+    /** Die erste Adresse von Seerr ist jetzt eine andere, weil die alte umleitet (Profil-Kennung, alte, neue): was von ihm gemerkt ist, zieht mit. */
     private val onMoved: (String, String, String) -> Unit = { _, _, _ -> },
-    /**
-     * Im selben Profil hat sich ein anderes Seerr-Konto angemeldet (Profil-Kennung, bisherige Adresse): die Mitteilungen des frueheren gehen. Die Top 10
-     * bleiben, sie haengen nicht am Konto.
-     */
-    private val onAccountChanged: (String, String) -> Unit = { _, _ -> },
     /** Verbindungsprotokoll (Apple 115.9): jeder Wechsel zwischen den beiden Adressen, ohne Zugangsdaten. */
     private val log: (String) -> Unit = {},
 ) {
     enum class Status { NONE, CHECKING, CONNECTED, UNAUTHORIZED, UNREACHABLE }
     /** `movedTo` (zu UNAUTHORIZED): die Adresse fuehrt zu einem Seerr auf einem anderen Rechner; dorthin geht die Sitzung nicht mit, man meldet sich neu an. */
     data class Connection(val status: Status, val message: String? = null, val movedTo: String? = null) {
-        /** Seerr prueft noch oder antwortet gerade nicht: was von ihm gemerkt ist (Top 10 der Startseite), bleibt stehen. */
+        /** Seerr prueft noch oder antwortet gerade nicht: was von ihm gemerkt ist (Top 10 und "Meine Anfragen" der Startseite), bleibt stehen. */
         val keepsRemembered: Boolean get() = status == Status.CHECKING || status == Status.UNREACHABLE
     }
 
@@ -93,6 +92,22 @@ class SeerrHub(
     val rememberedAddress: String? get() = _client.value?.origin?.takeIf { isConnected || _connection.value.keepsRemembered }
     /** Das Profil, dem Sitzung und Benutzer gerade gehoeren. */
     val profileId: String? get() = profile?.id
+    /** Zaehlt jedes andere Konto (`SeerrOwner.account`); die neue Adresse eines umgezogenen zaehlt nicht. */
+    private var account = 0
+    /**
+     * Wem gehoert, was von Seerr dasteht und gemerkt ist, in diesem Augenblick; null wie `rememberedAddress`. Bis Seerr den Benutzer bestaetigt hat, gilt die
+     * Nummer, die das Profil sich gemerkt hat.
+     */
+    val owner: SeerrOwner? get() {
+        val p = profile ?: return null
+        return rememberedAddress?.let { SeerrOwner(p.id, it, _user.value?.id ?: p.seerr?.seerrUserId, account) }
+    }
+
+    /** Von diesem Seerr und seinem Konto bleibt bei diesem Profil nichts, weder gemerkt noch auf den Seiten. */
+    private fun forgetAll(id: String, address: String) {
+        if (profile?.id == id) account++
+        onForget(id, address)
+    }
 
     private fun clientFor(a: SeerrAccount, base: String = a.url) = SeerrClient(base, a.cookie, origin = a.url)
 
@@ -100,18 +115,19 @@ class SeerrHub(
     private fun startClient(p: StoredAccount, a: SeerrAccount) = clientFor(a, ServerAddresses.start(a.url, a.alternateUrl, lastAddress(p.id)))
 
     /** Das aktive Profil hat gewechselt (oder ist weg): seine Sitzung laden und pruefen. */
-    fun activate(account: StoredAccount?) {
+    fun activate(next: StoredAccount?) {
         epoch++
-        profile = account
+        account++
+        profile = next
         _user.value = null
-        val saved = account?.seerr
-        if (account == null || saved == null) {
+        val saved = next?.seerr
+        if (next == null || saved == null) {
             _client.value = null
             _connection.value = Connection(Status.NONE)
             return
         }
         // Auch ohne Sitzung unter der zuletzt benutzten Adresse: dort meldet man sich wieder an
-        _client.value = startClient(account, saved)
+        _client.value = startClient(next, saved)
         if (saved.cookie.isEmpty()) { _connection.value = Connection(Status.UNAUTHORIZED); return }
         _connection.value = Connection(Status.CHECKING)
         scope.launch { checkNow(quiet = false) }
@@ -158,13 +174,15 @@ class SeerrHub(
                     val user = here.me()
                     if (mine != epoch) return@withTimeout null
                     if (!saved.accepts(user, p.userId)) {
-                        // Sitzung eines anderen Kontos: abmelden und nicht weiter verwenden; die Adresse bleibt fuer "Erneut anmelden"
+                        // Sitzung eines anderen Kontos: abmelden und nicht weiter verwenden, und im selben Schritt geht, was vom bisherigen gemerkt ist;
+                        // die Adresse bleibt fuer "Erneut anmelden"
                         scope.launch { here.logout() }
-                        val cleared = saved.copy(cookie = "")
+                        val cleared = (profile?.seerr ?: saved).copy(cookie = "")
                         keep(cleared)
                         _client.value = clientFor(cleared, c.baseUrl)
                         _user.value = null
-                        Connection(Status.UNAUTHORIZED)
+                        forgetAll(profileId ?: p.id, cleared.url)
+                        Connection(Status.UNAUTHORIZED).also { _connection.value = it }
                     } else {
                         _user.value = user
                         if (here !== c) {
@@ -172,6 +190,9 @@ class SeerrHub(
                             rememberAddress(p.id, base)
                             requested()
                         }
+                        // Die Nummer nachtragen, wo sie fehlt, und zwar dem Eintrag, wie er jetzt ist: waehrend der Pruefung kann eine zweite Adresse
+                        // dazugekommen sein
+                        profile?.seerr?.takeIf { it.seerrUserId == null }?.let { keep(it.copy(seerrUserId = user.id)) }
                         Connection(Status.CONNECTED)
                     }
                 } catch (e: SeerrError) {
@@ -389,11 +410,13 @@ class SeerrHub(
         // sie um, steht die neue an ihrer Stelle. Eine andere Adresse ist ein anderes Seerr
         val known = now.seerr?.takeIf { s -> listOf(place.asked, base).any { ServerAddresses.belongs(it, s.url, s.alternateUrl) } }
         val (url, alternate) = known?.let { ServerAddresses.replaced(it.url, it.alternateUrl, place.asked, base) } ?: (base to null)
-        val saved = SeerrAccount(url, cookie, userName, user.jellyfinUserId, alternate)
+        val saved = SeerrAccount(url, cookie, userName, user.jellyfinUserId, alternate, user.id)
         // Die vorige Sitzung dieses Profils bei Seerr abmelden
         if (now.seerr?.cookie != cookie) forget(now)
-        val other = now.seerr?.takeUnless { it.accepts(user, now.userId) }
-        if (other != null) onAccountChanged(id, other.url) else if (known != null && known.url != url) onMoved(id, known.url, url)
+        // Ein anderes Konto oder ein anderes Seerr: vom bisherigen bleibt nichts
+        val other = now.seerr?.takeUnless { known != null && it.accepts(user, now.userId) }
+        if (other != null) forgetAll(id, other.url)
+        else if (known != null && known.url != url) onMoved(id, known.url, url)
         // Zuerst hier, dann in der Ablage: wer waehrend des Speicherns trennt, trennt schon die neue Verbindung. Inzwischen das Profil gewechselt: die
         // Sitzung gehoert dem Profil, fuer das sie angelegt wurde
         if (active) {
@@ -416,7 +439,7 @@ class SeerrHub(
     fun disconnect() {
         val p = profile ?: return
         forget(p)
-        p.seerr?.let { onDisconnected(p.id, it.url) }
+        p.seerr?.let { forgetAll(p.id, it.url) }
         keep(null)
         rememberAddress(p.id, null)
         epoch++

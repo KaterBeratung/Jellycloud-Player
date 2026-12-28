@@ -17,6 +17,9 @@ import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.app.SystemNotifications
 import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.SeerrState
+import dev.jellycloud.player.ui.seerr.RequestsStore
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -199,23 +202,7 @@ class NotificationsFlowTest {
      * Abgleich des neuen bleibt still. Bis 1.2.128 las der Naechste, was sein Vorgaenger angefragt hatte. Dasselbe Konto neu angemeldet: alles bleibt.
      */
     @Test fun anderesSeerrKontoSiehtDieMitteilungenNicht() {
-        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
-        screen.runOnUiThread { model().login(mock, "demo", "demo") }
-        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
-        fun connect(user: String) {
-            onMain { model().seerr.connect(mock, user, "demo") }
-            screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
-            onMain { model().syncNotifications(force = true) }
-        }
-        fun items() = model().notifications.state.value.items.map { it.id }
-        connect("demo")
-        shadowOf(screen.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        screen.runOnUiThread { model().notifications.setPreferences(model().notifications.preferences.copy(system = true)) }
-        debug("/__debug/request?id=1&status=2")
-        onMain { model().syncNotifications(force = true) }
-        val nm = screen.activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        screen.waitUntil(10_000) { items().size == 1 && shadowOf(nm).allNotifications.size == 1 }
-
+        val nm = oneNotice()
         connect("demo")
         assertEquals("dasselbe Konto behaelt seine", 1 to 1, items().size to shadowOf(nm).allNotifications.size)
 
@@ -224,6 +211,71 @@ class NotificationsFlowTest {
         assertEquals("nichts vom vorigen Konto", emptyList<String>(), items())
         screen.waitUntil(5_000) { shadowOf(nm).allNotifications.isEmpty() }
         assertTrue("die Einstellung bleibt", model().notifications.preferences.system)
+    }
+
+    /**
+     * Ebenso, wenn erst die Pruefung es findet: Seerr wurde neu aufgesetzt und fuehrt denselben Jellyfin-Benutzer unter einer anderen Nummer. Bis 1.2.136 blieb
+     * alles stehen, und dem neuen Konto standen die Mitteilungen des vorigen offen.
+     */
+    @Test fun diePruefungFindetEinAnderesKonto() {
+        val nm = oneNotice()
+        debug("/__debug/identity?user=7")
+        checkSeerr(model())
+        assertEquals(SeerrHub.Status.UNAUTHORIZED to emptyList<String>(), model().seerr.connection.value.status to items())
+        screen.waitUntil(5_000) { shadowOf(nm).allNotifications.isEmpty() }
+        debug("/__debug/requests?count=2&open=2&by=7")
+        connect("demo")
+        assertEquals("der erste Abgleich des neuen bleibt still", emptyList<String>(), items())
+        debug("/__debug/request?id=2&status=2")
+        onMain { model().syncNotifications(force = true) }
+        screen.waitUntil(10_000) { items().size == 1 }
+        assertEquals("nur seine eigene", 90002, model().notifications.state.value.items.single().tmdbId)
+    }
+
+    /**
+     * "Anfragen" ist gerade nicht zu sehen und laedt noch die Titel des vorigen Kontos, als sich ein anderes anmeldet: dessen Mitteilungen gleichen nicht mit
+     * den fremden Anfragen ab. Sonst ginge der gemerkte Stand seiner eigenen verloren, und ihre naechste Aenderung bliebe ohne Mitteilung.
+     */
+    @Test fun anfragenDesVorigenKontosKommenNichtInDieMitteilungen() {
+        debug("/__debug/permissions?set=32") // beide sehen nur die eigenen Anfragen
+        debug("/__debug/requests?count=1&open=1&by=2") // Anfrage 2, vom anderen Konto
+        signIn()
+        connect("demo")
+        val store = RequestsStore().apply { afterAction = true }
+        debug("/__debug/delay?seerr=/movie/")
+        val loading = onMain { MainScope().launch { store.reload(model()) } }
+        fun until(ok: () -> Boolean) = screen.waitUntil(20_000) { screen.waitForIdle(); ok() }
+        until { store.requests.size == 1 }
+        connect("demo2")
+        debug("/__debug/delay?seerr=0")
+        until { loading.isCompleted }
+        debug("/__debug/request?id=2&status=2")
+        onMain { model().syncNotifications(force = true) }
+        assertEquals(listOf("seerr-2-approved"), items())
+    }
+
+    private fun items() = model().notifications.state.value.items.map { it.id }
+    private fun signIn() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+    }
+    private fun connect(user: String) {
+        onMain { model().seerr.connect(mock, user, "demo") }
+        screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED && model().notifications.state.value.active }
+        onMain { model().syncNotifications(force = true) }
+    }
+    /** Angemeldet und mit Seerr verbunden, eine Mitteilung in der App und eine in Android. */
+    private fun oneNotice(): NotificationManager {
+        signIn()
+        connect("demo")
+        shadowOf(screen.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        screen.runOnUiThread { model().notifications.setPreferences(model().notifications.preferences.copy(system = true)) }
+        debug("/__debug/request?id=1&status=2")
+        onMain { model().syncNotifications(force = true) }
+        val nm = screen.activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        screen.waitUntil(10_000) { items().size == 1 && shadowOf(nm).allNotifications.size == 1 }
+        return nm
     }
 
     /**

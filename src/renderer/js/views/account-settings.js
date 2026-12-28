@@ -4,7 +4,7 @@ import { t } from '../i18n.js';
 import { state, activeServer } from '../state.js';
 import { backLink, confirmDialog, middleText, runBusy, toast } from '../ui.js';
 import { invalidate } from '../router.js';
-import { addProfile, profilesFull, signOut, switchProfile } from '../profiles.js';
+import { addProfile, profilesFull, removeProfile, signOut, switchProfile } from '../profiles.js';
 import { connectProblem } from '../trouble.js';
 import { fieldRow, foot, group, groupWithFoot, infoRow, linkRow } from './settings-parts.js';
 
@@ -214,7 +214,7 @@ function profileEditor(page, startId) {
       const ok = await confirmDialog({ title: t('profile.removeTitle'), text: active ? t('profile.removeActive') : t('profile.removeOther', { name: displayName(current()) }), confirmLabel: t('profile.removeConfirm'), danger: true });
       if (!ok) return;
       const remove = async () => {
-        const next = await window.jc.removeProfile(id);
+        const next = await removeProfile(id);
         page.setAddress('/settings/account');
         if (active) return document.dispatchEvent(new CustomEvent('relogin')); // abgemeldet: das naechste Profil oder die Anmeldung
         Object.assign(state, { servers: next.servers, activeServerId: next.activeServerId });

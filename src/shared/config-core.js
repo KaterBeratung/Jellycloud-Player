@@ -175,6 +175,8 @@ function withAddresses(out, src) {
   else delete out.lastUrl;
   return out;
 }
+/** Nummer des Kontos bei Seerr (userId aus /auth/me), nur solange sie bekannt ist: aeltere Eintraege haben keine, sie kommt mit der naechsten Pruefung (learnSeerrUser). */
+const seerrUserId = (v) => (Number.isInteger(v) && v > 0 ? { userId: v } : {});
 /**
  * Ein gespeichertes Profil tolerant: eigener Name und Seerr nur, wenn sie lesbar sind (eine leere Sitzung heisst: eingerichtet, aber abgemeldet). Zweite
  * Adresse (Apple-App Build 113, src/shared/server-addresses.js) und die zuletzt erreichbare nur als lesbare Adresse, die zuletzt erreichbare nur mit zweiter.
@@ -185,7 +187,7 @@ function readProfile(s) {
   if (typeof s.deviceId !== 'string' || !s.deviceId) delete out.deviceId;
   const z = s.seerr;
   if (z && typeof z === 'object' && typeof z.url === 'string' && z.url && typeof z.secret === 'string')
-    out.seerr = withAddresses({ url: z.url, userName: String(z.userName ?? ''), jellyfinUserId: typeof z.jellyfinUserId === 'string' ? z.jellyfinUserId : '', secret: z.secret }, z);
+    out.seerr = withAddresses({ url: z.url, userName: String(z.userName ?? ''), jellyfinUserId: typeof z.jellyfinUserId === 'string' ? z.jellyfinUserId : '', ...seerrUserId(z.userId), secret: z.secret }, z);
   else delete out.seerr;
   return out;
 }
@@ -430,7 +432,7 @@ class ConfigCore {
       maxProfiles: MAX_PROFILES,
       // Seerr des aktiven Profils ohne Zugangsdaten; seerrAddress: Adresse zum Vorbelegen (eigene oder aus der Zeit vor Version 10)
       // (die zweite Adresse von Seerr nur, wenn es eine gibt)
-      seerr: active?.seerr ? { url: active.seerr.url, userName: active.seerr.userName, ...(active.seerr.alternateUrl ? { alternateUrl: active.seerr.alternateUrl } : {}) } : null,
+      seerr: active?.seerr ? { url: active.seerr.url, userName: active.seerr.userName, ...seerrUserId(active.seerr.userId), ...(active.seerr.alternateUrl ? { alternateUrl: active.seerr.alternateUrl } : {}) } : null,
       seerrAddress: active?.seerr?.url ?? this.data.seerrAddress ?? null,
       settings: { ...this.data.settings, home: { ...this.data.settings.home, order: rows.order, hidden: rows.hidden } }
     };
@@ -525,7 +527,7 @@ class ConfigCore {
    * Seerr des aktiven Profils. url: wo die Anmeldung geschah; asked: die gefragte Adresse, falls sie dorthin umleitete; secret = Sitzungs-Cookie,
    * verschluesselt wie die Jellyfin-Token.
    */
-  saveSeerr({ url, asked = url, userName, jellyfinUserId = '', secret }) {
+  saveSeerr({ url, asked = url, userName, jellyfinUserId = '', userId, secret }) {
     const s = this.data.servers.find((x) => x.id === this.data.activeServerId);
     if (!s) throw Object.assign(new Error('Kein Profil angemeldet'), { code: 'NO_PROFILE' });
     // Erneut angemeldet beim selben Seerr, unter der ersten oder der zweiten Adresse: beide bleiben (wie die des Profils, saveServer), eine umgeleitete
@@ -533,7 +535,7 @@ class ConfigCore {
     const keep = s.seerr && (Addresses.belongs(url, s.seerr) || Addresses.belongs(asked, s.seerr)) ? Addresses.redirected(s.seerr, asked, url) : null;
     const first = keep?.url ?? url;
     s.seerr = withAddresses(
-      { url: first, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), secret: this._encode(secret) },
+      { url: first, userName: String(userName ?? ''), jellyfinUserId: String(jellyfinUserId ?? ''), ...seerrUserId(userId), secret: this._encode(secret) },
       { alternateUrl: keep?.alternateUrl, lastUrl: url }
     );
     this.data.seerrAddress = String(first).slice(0, 300); // zuletzt verwendete Adresse: ein anderes Profil findet sie vorbelegt (wie die Apple-App), keine Zugangsdaten
@@ -543,14 +545,14 @@ class ConfigCore {
   /**
    * Seerr eines Profils; null, wenn keines eingerichtet ist. secret ist leer, wenn die Sitzung verworfen wurde (fremde Sitzung) oder sich nicht
    * entschluesseln laesst: dann bleibt Seerr eingerichtet, und die Oberflaeche bietet "Erneut anmelden" an (die Einrichtung geht nicht verloren).
-   * @returns {{url:string, userName:string, jellyfinUserId:string, secret:string}|null}
+   * @returns {{url:string, userName:string, jellyfinUserId:string, userId?:number, secret:string}|null}
    */
   getSeerr(id = this.data.activeServerId) {
     const s = this.data.servers.find((x) => x.id === id)?.seerr;
     if (!s) return null;
     const secret = s.secret ? this._decode(s.secret) : null;
     // Zweite Adresse und die zuletzt erreichbare nur, wenn es sie gibt
-    return { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId || '', secret: secret || '', ...(s.alternateUrl ? { alternateUrl: s.alternateUrl } : {}), ...(s.lastUrl ? { lastUrl: s.lastUrl } : {}) };
+    return { url: s.url, userName: s.userName, jellyfinUserId: s.jellyfinUserId || '', ...seerrUserId(s.userId), secret: secret || '', ...(s.alternateUrl ? { alternateUrl: s.alternateUrl } : {}), ...(s.lastUrl ? { lastUrl: s.lastUrl } : {}) };
   }
 
   /**
@@ -582,6 +584,14 @@ class ConfigCore {
     if (!z || !z.alternateUrl || (z.lastUrl || '') === (url || '')) return;
     withAddresses(z, { alternateUrl: z.alternateUrl, lastUrl: url || '' });
     this._save();
+  }
+
+  /** Traegt dem Seerr des aktiven Profils die Nummer seines Kontos nach (Eintrag aus einer aelteren Version); eine bekannte bleibt. */
+  learnSeerrUser(userId) {
+    const z = this.data.servers.find((x) => x.id === this.data.activeServerId)?.seerr;
+    if (!z || z.userId) return;
+    Object.assign(z, seerrUserId(userId));
+    if (z.userId) this._save();
   }
 
   /** Verwirft nur die Sitzung eines Profils (Adresse und Konto bleiben fuer "Erneut anmelden"). */

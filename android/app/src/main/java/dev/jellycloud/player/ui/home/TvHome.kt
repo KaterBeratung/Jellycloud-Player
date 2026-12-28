@@ -241,13 +241,13 @@ internal fun TvHome(store: HomeStore) {
                 // Fokus bleibt, wo sie ist (auf dem Handy haelt `HomeStore.heldRow` die Reihe). Sonst rutschte sie aus dem Bild
                 val tops = remember { HashMap<String, Float>() }
                 fun ids() = store.rows.map { it.id }
-                /** In die Reihe, die an den Platz der verschwundenen `lost` gerueckt ist. */
-                fun enterNext(lost: String): Boolean = CardFocusRules.target(lost, ids(), state.place)?.let { state.cards[it]?.enter() } == true
+                /** Die Reihe, die an den Platz der verschwundenen `lost` gerueckt ist. */
+                fun next(lost: String): CardFocusList? = CardFocusRules.target(lost, ids(), state.place)?.let { state.cards[it] }
                 SideEffect {
                     state.place = CardFocusRules.place(store.focusedRow, ids(), state.place)
                     // Ging sie, waehrend die Seite ihres letzten Titels offen war (dort gesehen oder kein Favorit mehr), gilt bei der Rueckkehr dasselbe. Bis
                     // 1.2.127 lag der Fokus danach im Bildkopf, und die Seite rollte an den Anfang
-                    entry?.focus?.nextRow = { enterNext(lost = "") }
+                    entry?.focus?.nextRow = { next(lost = "")?.enter() == true }
                 }
                 Column(Modifier.fillMaxWidth().padding(bottom = 40.dp).onFocusChanged {
                     if (it.hasFocus) return@onFocusChanged
@@ -255,8 +255,12 @@ internal fun TvHome(store: HomeStore) {
                     store.focusedRow = null
                     // Mit ihrer letzten Karte ging die Reihe selbst und mit ihr das Gedaechtnis, das den Fokus sonst weitergibt (`cardFocusList`). Bis 1.2.127
                     // setzte ihn dann Android auf irgendetwas oben auf dem Bildschirm, meist den Reiter der Leiste, und die Seite rollte an den Anfang. Gleich
-                    // danach geht er in die Reihe, die an ihren Platz gerueckt ist, ohne eine in den Bildkopf
-                    if (front && lost != null && CardFocusRules.vanished(lost, ids())) scope.launch { if (!enterNext(lost)) focus.enter(slide) }
+                    // danach geht er in die Reihe, die an ihren Platz gerueckt ist, ohne eine in den Bildkopf. Welche das ist, steht fest, bevor Android ihn
+                    // setzt: landet er dabei in einer anderen Reihe, gaelte sonst deren Platz
+                    if (front && lost != null && CardFocusRules.vanished(lost, ids())) {
+                        val next = next(lost)
+                        scope.launch { if (next?.enter() != true) focus.enter(slide) }
+                    }
                 }) {
                     store.rows.forEachIndexed { i, row ->
                         key(row.id) {

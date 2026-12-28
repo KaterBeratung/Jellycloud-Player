@@ -220,7 +220,7 @@ test('Seerr je Profil: nur mit dem Jellyfin-Konto, ohne Profil keine Verbindung,
   await b.login({ url: 'http://jf.test:8096', username: 'anna', password: 'geheim' });
   const anna = mem.config.data.activeServerId;
   const s = await b.seerrConnect({ url: 'http://seerr.test:5055', username: 'anna', password: 'geheim' });
-  assert.deepEqual(s.seerr, { url: 'http://seerr.test:5055', userName: 'anna' }, 'kein Zugangsdatum in der Oberflaeche; gemerkt ist das Jellyfin-Konto der Anmeldung');
+  assert.deepEqual(s.seerr, { url: 'http://seerr.test:5055', userName: 'anna', userId: s.seerr.userId }, 'kein Zugangsdatum in der Oberflaeche; gemerkt ist das Jellyfin-Konto der Anmeldung');
   const saved = JSON.parse(mem.store.text);
   assert.ok(!('seerr' in saved), 'nicht mehr fuer das ganze Geraet');
   assert.equal(saved.servers[0].seerr.jellyfinUserId, 'jf-anna', 'die Jellyfin-Kennung von Seerr ist gemerkt');
@@ -290,7 +290,7 @@ test('Seerr ohne Passwort (Quick Connect): nur https oder Heimnetz, genau ein Co
   assert.equal(qc.initiates, 0, 'ohne https oder Heimnetz kein Code');
   // https: verbunden, genau ein Code, bestaetigt mit dem Konto des Profils
   const s = await b.seerrConnectQuick({ url: 'https://seerr.example.com' });
-  assert.deepEqual(s.seerr, { url: 'https://seerr.example.com', userName: 'anna' });
+  assert.deepEqual(s.seerr, { url: 'https://seerr.example.com', userName: 'anna', userId: s.seerr.userId });
   assert.equal(qc.initiates, 1);
   assert.deepEqual(qc.authorized, [{ code: '654321', userId: 'u-anna' }], 'genau der eben angeforderte Code, einmal, fuer das Konto des Profils');
   assert.ok(!mem.store.text.includes('654321') && !mem.store.text.includes('deadbeef'), 'Code und Geheimnis werden nicht gespeichert');

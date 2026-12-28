@@ -22,9 +22,10 @@ object SeerrRequests {
         /** So viele holt ein Neuladen: alles, was schon geladen war (nichts springt), mindestens eine Seite. */
         val reloadSize: Int get() = maxOf(PAGE_SIZE, received)
 
+        fun clear() { requests = emptyList(); received = 0; hasMore = false }
+
         fun start(page: SeerrRequestPage) {
-            requests = emptyList()
-            received = 0
+            clear()
             append(page)
         }
 

@@ -39,6 +39,13 @@ test('Gleich heisst: ohne Gross- und Kleinschreibung, Leerraum und schliessende 
   assert.ok(!A.same('http://jf.test:8096', 'http://jf.test'));
 });
 
+test('Pruefsumme: 12 Hex-Zeichen, je Text eine andere, und immer dieselbe (die Profile der Web-Fassung heissen danach)', () => {
+  assert.equal(A.digest('http://jf.test|u1'), '1fd1b88b4529');
+  const all = new Set(Array.from({ length: 2000 }, (_, i) => A.digest(`p|http://seerr.test|${i}|de`)));
+  assert.equal(all.size, 2000);
+  assert.ok([...all, A.digest('')].every((d) => /^[0-9a-f]{12}$/.test(d)));
+});
+
 test('Zu einem Eintrag gehoeren seine erste und seine zweite Adresse, sonst keine', () => {
   assert.ok(A.belongs(`${home}/`, { url: home }));
   assert.ok(A.belongs(away.toUpperCase(), { url: home, alternateUrl: away }));

@@ -29,6 +29,23 @@
   /** Dieselbe Kennung eines Servers oder Kontos, mit oder ohne Bindestriche, gross oder klein; eine leere gleicht keiner. */
   const sameId = (a, b) => !!plain(a) && plain(a) === plain(b);
 
+  /**
+   * Einfache, gleichmaessige 53-Bit-Pruefsumme (cyrb53) als 12 Hex-Zeichen, kein Sicherheitsmerkmal: Kennung eines Profils in der Web-Fassung (jc-web.js) und
+   * Besitzer der gemerkten Anfragen (views/seerr-rows.js), dort statt der Adresse und des Kontos.
+   */
+  function digest(text) {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0').slice(0, 12);
+  }
+
   /** Ist url eine der beiden Adressen eines Eintrags ({ url, alternateUrl }: ein Profil oder sein Seerr)? */
   const belongs = (url, s) => same(url, s.url) || (!!s.alternateUrl && same(url, s.alternateUrl));
 
@@ -113,5 +130,5 @@
     return splash || otherNotice ? 'wait' : 'show';
   }
 
-  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, belongs, redirected, sameHost, start, other, bare, shown, notice, breakable, noticeStep };
+  return { CHECK_MS, TRY_FAILED_MS, TRY_RETURN_MS, same, sameId, digest, belongs, redirected, sameHost, start, other, bare, shown, notice, breakable, noticeStep };
 });

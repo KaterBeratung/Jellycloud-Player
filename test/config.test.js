@@ -327,12 +327,13 @@ test('Seerr je Profil: verbinden, Profil wechseln, trennen (Adresse bleibt vorbe
   const c = new ConfigStore(dir, fakeSafe);
   assert.throws(() => c.saveSeerr({ url: 'http://seerr', userName: 'x', secret: 's' }), (e) => e.code === 'NO_PROFILE', 'ohne Profil kein Seerr');
   const a = c.saveServer({ url: 'http://a', name: 'A', userId: '1', userName: 'Alex', token: 't1' });
-  c.saveSeerr({ url: 'http://seerr', userName: 'Alex', jellyfinUserId: 'jf-1', secret: 'SID-A' });
+  c.saveSeerr({ url: 'http://seerr', userName: 'Alex', jellyfinUserId: 'jf-1', userId: 5, secret: 'SID-A' });
+  assert.deepEqual(c.publicState().seerr, { url: 'http://seerr', userName: 'Alex', userId: 5 });
   const b = c.saveServer({ url: 'http://b', name: 'B', userId: '2', userName: 'Sam', token: 't2' });
   assert.equal(c.getSeerr(), null, 'das neue Profil hat kein Seerr');
   assert.equal(c.publicState().seerr, null);
   c.setActive(a);
-  assert.deepEqual(c.getSeerr(), { url: 'http://seerr', userName: 'Alex', jellyfinUserId: 'jf-1', secret: 'SID-A' });
+  assert.deepEqual(c.getSeerr(), { url: 'http://seerr', userName: 'Alex', jellyfinUserId: 'jf-1', userId: 5, secret: 'SID-A' });
   // Erneut anmelden (neues Token): Seerr und eigener Name bleiben
   c.setProfileLabel(a, 'Wohnzimmer');
   c.saveServer({ url: 'http://a', name: 'A', userId: '1', userName: 'Alex', token: 't1-neu' });

@@ -24,10 +24,10 @@ const hang = (signal) => new Promise((_, reject) => signal?.addEventListener('ab
 /**
  * Jellyfin (jf.test) und Seerr (seerr.test) hinter einem fetch. Jellyfin-Benutzer heissen u-<name>; bei Seerr meldet sich jedes Jellyfin-Konto mit Passwort
  * "pw" an und bekommt die Sitzung SID-<name>. /auth/me nennt dazu das Jellyfin-Konto (identity[name] stellt ein anderes, '' keines) und die Rechte
- * (perms[name], sonst 32). Schalter: down (Seerr aus), hang (Seerr antwortet nie), expired (jede Sitzung abgelaufen).
+ * (perms[name], sonst 32), dazu die Nummer bei Seerr (ids[name], sonst die Laenge des Namens). Schalter: down (Seerr aus), hang (Seerr antwortet nie), expired (jede Sitzung abgelaufen).
  */
 function fakeNet() {
-  const net = { log: [], down: false, hang: false, expired: false, identity: {}, perms: {} };
+  const net = { log: [], down: false, hang: false, expired: false, identity: {}, perms: {}, ids: {} };
   net.fetch = async (url, init = {}) => {
     const u = new URL(url);
     const cookie = init.headers?.Cookie ?? null;
@@ -43,7 +43,7 @@ function fakeNet() {
       }
       const who = /connect\.sid=SID-(\w+)/.exec(cookie ?? '')?.[1];
       if (!who || net.expired) return json(403, { message: 'no' });
-      if (u.pathname === '/api/v1/auth/me') return json(200, { id: who.length, displayName: `Seerr ${who}`, jellyfinUserId: who in net.identity ? net.identity[who] : `u-${who}`, permissions: net.perms[who] ?? 32 });
+      if (u.pathname === '/api/v1/auth/me') return json(200, { id: net.ids[who] ?? who.length, displayName: `Seerr ${who}`, jellyfinUserId: who in net.identity ? net.identity[who] : `u-${who}`, permissions: net.perms[who] ?? 32 });
       if (u.pathname === '/api/v1/auth/logout') return json(200, { status: 'ok' });
       if (u.pathname === '/api/v1/search') return json(200, { results: [{ mediaType: 'movie', id: 1, title: `Treffer fuer ${who}` }], totalPages: 1 });
       if (u.pathname === '/api/v1/discover/trending') return json(200, { results: [], totalPages: 1 });
@@ -63,11 +63,11 @@ function fakeNet() {
   return net;
 }
 
-function make({ codec, language, checkTimeoutMs, systemNotify } = {}) {
+function make({ codec, language, checkTimeoutMs, systemNotify, rankingsIo } = {}) {
   const mem = memoryConfig(null, codec);
   const net = fakeNet();
   const io = memoryIo();
-  const backend = createBackend({ config: mem.config, notifyIo: io, systemNotify, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
+  const backend = createBackend({ config: mem.config, notifyIo: io, systemNotify, rankingsIo, fetch: (...a) => net.fetch(...a), appVersion: () => '1.2.9', locale: () => language ?? 'de-DE', deviceName: 'Test', ...(checkTimeoutMs ? { checkTimeoutMs } : {}) });
   return { backend, net, config: mem.config, mem, io };
 }
 const login = (b, user) => b.login({ url: 'http://jf.test', username: user, password: 'pw' });
@@ -109,15 +109,34 @@ test('Seerr-Sitzung gehoert dem angemeldeten Konto: ein anderes als das des Prof
   assert.ok(acceptsSeerrUser(own, legacy, profile));
   assert.ok(!acceptsSeerrUser(guest, legacy, profile));
   assert.ok(!acceptsSeerrUser(own, legacy, ''), 'ohne erwartetes Konto nichts');
+  // Ist die Nummer bei Seerr bekannt, muss auch sie passen; sie allein macht niemanden zum selben Konto
+  const numbered = { ...asOwn, userId: 1 };
+  assert.ok(acceptsSeerrUser(own, numbered, profile));
+  assert.ok(!acceptsSeerrUser({ ...own, id: 2 }, numbered, profile), 'dasselbe Jellyfin-Konto unter einer anderen Nummer');
+  assert.ok(!acceptsSeerrUser({ ...guest, id: 1 }, numbered, profile), 'ein anderes unter derselben');
 });
 
 test('Gespeicherte Eintraege ohne gemerktes Konto bleiben lesbar; Konto und Sitzung ueberstehen Speichern und Lesen', () => {
   const raw = { version: 10, deviceId: 'd', activeServerId: 'p1', servers: [{ id: 'p1', url: 'http://jf.test', name: 'S', userId: 'u1', userName: 'anna', token: 'plain:dA==', seerr: { url: 'https://seerr.test', userName: 'anna', secret: `plain:${Buffer.from('s').toString('base64')}` } }], settings: {} };
   const { config, store } = memoryConfig(JSON.stringify(raw));
   assert.deepEqual(config.getSeerr(), { url: 'https://seerr.test', userName: 'anna', jellyfinUserId: '', secret: 's' });
-  config.saveSeerr({ url: 'https://seerr.test', userName: 'gast', jellyfinUserId: 'jf-gast', secret: 't' });
+  config.saveSeerr({ url: 'https://seerr.test', userName: 'gast', jellyfinUserId: 'jf-gast', secret: 't', userId: 7 });
   const again = memoryConfig(store.text).config;
-  assert.deepEqual(again.getSeerr(), { url: 'https://seerr.test', userName: 'gast', jellyfinUserId: 'jf-gast', secret: 't' });
+  assert.deepEqual(again.getSeerr(), { url: 'https://seerr.test', userName: 'gast', jellyfinUserId: 'jf-gast', userId: 7, secret: 't' });
+  // Die Nummer des Kontos: unlesbar zaehlt sie nicht, nachgetragen wird sie einmal, und eine bekannte bleibt
+  for (const userId of ['7', 0, -1, 1.5, null]) {
+    raw.servers[0].seerr.userId = userId;
+    const { config: c, store: file } = memoryConfig(JSON.stringify(raw));
+    assert.ok(!('userId' in c.getSeerr()) && !('userId' in c.publicState().seerr), String(userId));
+    const before = file.text;
+    c.learnSeerrUser(0);
+    assert.equal(file.text, before, 'keine Nummer, nichts zu speichern');
+    c.learnSeerrUser(3);
+    assert.equal(memoryConfig(file.text).config.getSeerr().userId, 3);
+    const learned = file.text;
+    c.learnSeerrUser(4);
+    assert.equal(file.text, learned);
+  }
 });
 
 test('Eine Sitzung fuer alle Anfragen an Seerr: ohne Cookie-Speicher, ohne Zwischenspeicher der Antworten, Frist 20 s', async () => {
@@ -157,7 +176,7 @@ test('Anmeldung mit einem anderen Jellyfin-Konto als dem des Profils: verbunden,
   const { backend, net, config } = make();
   await login(backend, 'anna');
   const s = await connect(backend, 'gast');
-  assert.deepEqual(s.seerr, { url: 'http://seerr.test', userName: 'gast' });
+  assert.deepEqual(s.seerr, { url: 'http://seerr.test', userName: 'gast', userId: 4 });
   assert.equal(config.getSeerr().jellyfinUserId, 'u-gast', 'die Kennung aus /auth/me');
   const r = await backend.checkConnection();
   assert.deepEqual(r.seerr, { state: 'connected', user: { id: 4, displayName: 'Seerr gast', permissions: 32 } });
@@ -216,8 +235,8 @@ test('Fremde Sitzung: meldet Seerr spaeter ein anderes Konto, wird die Sitzung a
   const r = await backend.checkConnection();
   assert.deepEqual(r.seerr, { state: 'unauthorized', reason: 'foreign' });
   assert.deepEqual(seerrCalls(net, '/api/v1/auth/logout').map((l) => l.cookie), ['connect.sid=SID-anna'], 'bei Seerr abgemeldet');
-  assert.deepEqual(config.getSeerr(), { url: 'http://seerr.test', userName: 'anna', jellyfinUserId: 'u-anna', secret: '' }, 'nur die Sitzung ist weg');
-  assert.deepEqual(backend.publicState().seerr, { url: 'http://seerr.test', userName: 'anna' }, 'Seerr bleibt eingerichtet');
+  assert.deepEqual(config.getSeerr(), { url: 'http://seerr.test', userName: 'anna', jellyfinUserId: 'u-anna', userId: 4, secret: '' }, 'nur die Sitzung ist weg');
+  assert.deepEqual(backend.publicState().seerr, { url: 'http://seerr.test', userName: 'anna', userId: 4 }, 'Seerr bleibt eingerichtet');
   assert.equal(backend.seerr, null);
   // Ohne Sitzung: keine Anfrage an Seerr, sondern gleich "Anmeldung abgelaufen"; die Pruefung bleibt dabei
   const before = seerrCalls(net).length;
@@ -228,6 +247,101 @@ test('Fremde Sitzung: meldet Seerr spaeter ein anderes Konto, wird die Sitzung a
   delete net.identity.anna;
   await connect(backend, 'anna');
   assert.equal((await backend.checkConnection()).seerr.state, 'connected');
+});
+
+/** Ablage der Top 10 im Speicher. */
+const slot = () => {
+  const s = { text: null };
+  return Object.assign(s, { read: () => s.text, write: (t) => (s.text = t), remove: () => (s.text = null) });
+};
+
+test('Nummer des Kontos bei Seerr: gemerkt bei der Anmeldung, bei aelteren Eintraegen mit der ersten Pruefung; gespeichert nur dann, und unbekannt ist kein anderes Konto', async () => {
+  const { backend, net, config, mem } = make();
+  await login(backend, 'anna');
+  assert.equal((await connect(backend, 'anna')).otherAccount, false, 'das erste Verbinden loest niemanden ab');
+  assert.equal(config.getSeerr().userId, 4);
+  const saved = mem.store.text;
+  await backend.checkConnection();
+  assert.equal(mem.store.text, saved, 'nichts Neues, nichts gespeichert');
+  // Ein Eintrag aus einer aelteren Version
+  delete config.data.servers[0].seerr.userId;
+  backend.switchServer(config.data.activeServerId);
+  net.down = true;
+  await backend.checkConnection();
+  assert.equal(backend.publicState().seerr.userId, undefined, 'ein Ausfall traegt nichts nach');
+  net.down = false;
+  assert.equal((await backend.checkConnection()).seerr.state, 'connected');
+  assert.deepEqual([backend.publicState().seerr.userId, JSON.parse(mem.store.text).servers[0].seerr.userId], [4, 4]);
+  // Von da an gilt sie auch in dieser Sitzung
+  net.ids.anna = 9;
+  assert.deepEqual((await backend.checkConnection()).seerr, { state: 'unauthorized', reason: 'foreign' });
+});
+
+test('Fremdes Konto (anderes Jellyfin-Konto oder andere Nummer): im selben Schritt ist alles vergessen, was von Seerr gemerkt war; ein laufender Abgleich traegt nichts mehr ein', async () => {
+  for (const change of [(net) => (net.identity.anna = 'u-jemand'), (net) => (net.ids.anna = 9)]) {
+    const rankingsIo = slot();
+    const { backend, net, config, io } = make({ rankingsIo });
+    await login(backend, 'anna');
+    const id = config.data.activeServerId;
+    await connect(backend, 'anna');
+    const name = [id, 'http://seerr.test'].map((x) => config.env.hashId(x)).join('-');
+    backend.notificationPrefs({ system: true }); // legt den Bestand an
+    assert.ok(io.read(name));
+    rankingsIo.text = '{"stand":"anna"}';
+    // Der Abgleich laedt noch die Anfragen, als sich das andere Konto meldet
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const inner = net.fetch;
+    net.fetch = async (url, init) => {
+      if (!String(url).includes('/api/v1/request')) return inner(url, init);
+      await gate;
+      return json(200, { pageInfo: { results: 1 }, results: [{ id: 1, status: 2, type: 'movie', createdAt: '2026-12-01T10:00:00.000Z', media: { mediaType: 'movie', tmdbId: 603, status: 5 }, requestedBy: { id: 4 } }] });
+    };
+    const running = backend.notificationsSync({ force: true });
+    await new Promise((r) => setTimeout(r, 10));
+    change(net);
+    assert.deepEqual((await backend.seerrCheck()).seerr, { state: 'unauthorized', reason: 'foreign' });
+    assert.deepEqual([io.read(name), rankingsIo.text], [null, null]);
+    release();
+    await running;
+    assert.deepEqual([io.read(name), backend.notifications().items], [null, []], 'auch danach nicht');
+  }
+});
+
+test('Ein Ausfall und eine abgelaufene Anmeldung lassen das Gemerkte liegen', async () => {
+  const rankingsIo = slot();
+  const { backend, net } = make({ rankingsIo });
+  await login(backend, 'anna');
+  await connect(backend, 'anna');
+  rankingsIo.text = '{"stand":"anna"}';
+  net.down = true;
+  assert.equal((await backend.seerrCheck()).seerr.state, 'unreachable');
+  net.down = false;
+  net.expired = true;
+  assert.deepEqual((await backend.seerrCheck()).seerr, { state: 'unauthorized' });
+  net.expired = false;
+  assert.equal((await connect(backend, 'anna')).otherAccount, false);
+  assert.equal(rankingsIo.text, '{"stand":"anna"}');
+});
+
+test('Neu angemeldet: dasselbe Konto behaelt die gemerkten Top 10, ein anderes oder dasselbe unter einer anderen Nummer nicht', async () => {
+  const rankingsIo = slot();
+  const { backend, net, config } = make({ rankingsIo });
+  await login(backend, 'anna');
+  await connect(backend, 'anna');
+  const signIn = async (user) => {
+    rankingsIo.text = '{"stand":"vorher"}';
+    const { otherAccount } = await connect(backend, user);
+    return [otherAccount, rankingsIo.text, config.getSeerr().userId];
+  };
+  assert.deepEqual(await signIn('anna'), [false, '{"stand":"vorher"}', 4]);
+  net.ids.anna = 9; // Seerr wurde neu aufgesetzt
+  assert.deepEqual(await signIn('anna'), [true, null, 9]);
+  net.ids.gast = 9;
+  assert.deepEqual(await signIn('gast'), [true, null, 9], 'die Nummer allein sagt nichts');
+  // Ein Eintrag aus einer aelteren Version bekommt seine Nummer, ohne ein anderer zu werden
+  delete config.data.servers[0].seerr.userId;
+  assert.deepEqual(await signIn('gast'), [false, '{"stand":"vorher"}', 9]);
 });
 
 test('Eine Sitzung, die sich nicht entschluesseln laesst, gilt als abgelaufen (Seerr bleibt eingerichtet), nicht als "nicht verbunden"', async () => {

@@ -17,6 +17,7 @@ import dev.jellycloud.player.R
 import dev.jellycloud.player.app.LocalAppModel
 import dev.jellycloud.player.app.SeerrHub
 import dev.jellycloud.player.core.ConnectionTrouble
+import dev.jellycloud.player.core.SeerrOwner
 import dev.jellycloud.player.design.ErrorText
 import dev.jellycloud.player.design.JcIcons
 import dev.jellycloud.player.design.LocalRetryFeedback
@@ -26,6 +27,22 @@ import dev.jellycloud.player.design.SecondaryButton
 import dev.jellycloud.player.ui.shell.LocalEntry
 import dev.jellycloud.player.ui.shell.LocalNavigator
 import dev.jellycloud.player.ui.shell.Page
+
+/** `SeerrHub.owner` beim Aufbau einer Seite: wem gehoert, was sie von Seerr zeigt; null: gerade niemandem. */
+@Composable
+fun seerrOwner(): SeerrOwner? {
+    val model = LocalAppModel.current
+    val hub = model.seerr
+    // Neu gefragt, sobald sich etwas aendert, woran er haengt
+    return remember(hub.client.collectAsState().value, hub.user.collectAsState().value, hub.connection.collectAsState().value, model.account.collectAsState().value?.id) { hub.owner }
+}
+
+/** Sein Konto (`SeerrOwner.account`), sobald Seerr den Benutzer bestaetigt hat; null: gerade keines, nichts laden. */
+@Composable
+fun seerrAccount(): Int? {
+    val user by LocalAppModel.current.seerr.user.collectAsState()
+    return seerrOwner()?.account.takeIf { user != null }
+}
 
 /** Die Anmeldung bei Seerr gilt nicht mehr: derselbe Hinweis auf jeder Seite, die Seerr zeigt, mit dem Weg zur neuen Anmeldung. */
 @Composable

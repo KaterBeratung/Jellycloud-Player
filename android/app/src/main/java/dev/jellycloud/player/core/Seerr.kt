@@ -48,17 +48,27 @@ class SeerrError(message: String, val status: Int = 0, val code: String = "") : 
 
 /**
  * Die Seerr-Sitzung eines Profils: Adresse, Sitzung (leer nach einer verworfenen), mit welchem Konto angemeldet, dazu die zweite (externe) Adresse
- * desselben Seerr (`ServerAddresses`; gesetzt nur, wenn die Sitzung dort gilt und denselben Benutzer meldet).
+ * desselben Seerr (`ServerAddresses`; gesetzt nur, wenn die Sitzung dort gilt und denselben Benutzer meldet) und die Nummer des Benutzers bei Seerr (null:
+ * angemeldet vor 1.2.137 und seitdem nicht bestaetigt).
  */
 @Serializable
-data class SeerrAccount(val url: String, val cookie: String, val userName: String, val jellyfinUserId: String? = null, val alternateUrl: String? = null) {
+data class SeerrAccount(
+    val url: String, val cookie: String, val userName: String, val jellyfinUserId: String? = null, val alternateUrl: String? = null, val seerrUserId: Int? = null,
+) {
     override fun toString() = "SeerrAccount(url=$url)"
-    /** Gilt die Sitzung fuer dieses Konto? Das Konto der Anmeldung, bei alten Eintraegen ohne Angabe das des Profils. */
-    fun accepts(user: SeerrUser, profileUserId: String): Boolean {
-        val owner = jellyfinUserId ?: profileUserId
-        return user.belongsTo(owner)
-    }
+    /**
+     * Gilt die Sitzung fuer dieses Konto? Das Konto der Anmeldung, bei alten Eintraegen ohne Angabe das des Profils, und bei Seerr unter derselben Nummer,
+     * sobald sie bekannt ist: ein neu aufgesetztes Seerr kennt dasselbe Jellyfin-Konto unter einer anderen, und seine Anfragen sind andere.
+     */
+    fun accepts(user: SeerrUser, profileUserId: String): Boolean =
+        user.belongsTo(jellyfinUserId ?: profileUserId) && (seerrUserId == null || seerrUserId == user.id)
 }
+
+/**
+ * Wem gehoert, was die App von Seerr zeigt und merkt: Profil, Adresse (`SeerrClient.origin`) und Nummer des Benutzers dort (null: noch nicht bekannt).
+ * `account`: jedes andere Konto bekommt die naechste Zahl; zieht nur der Server oder Seerr um, bleibt sie. Daran erkennt eine Seite, ob ihr Inhalt noch gilt.
+ */
+data class SeerrOwner(val profile: String, val address: String, val user: Int?, val account: Int)
 
 data class SeerrUser(val id: Int, val displayName: String, val permissions: Long, val jellyfinUserId: String) {
     /** Jellyfin nennt Kennungen mit und ohne Bindestriche. */

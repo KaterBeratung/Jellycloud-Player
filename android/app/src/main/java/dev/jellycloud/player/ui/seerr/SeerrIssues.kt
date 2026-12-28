@@ -125,17 +125,24 @@ class IssuesStore {
     var total by mutableStateOf(0)
         private set
     val titles = mutableStateMapOf<String, SeerrResult>()
-    private var owner: String? = null
+    private var owner: Int? = null
 
-    /** Laedt die Meldungen, die `who` sieht (`issueOwner`); was jemand anderes sah, geht sofort. */
-    suspend fun load(model: AppModel, who: String) {
+    /** Schon beim Aufbau der Seite: was ein anderes Konto sah, geht, kein Bild zeigt es (`seerrAccount`; null: gerade keines, nichts zu vergessen). */
+    fun forOwner(who: Int?) {
+        if (who == null || who == owner) return
+        owner = who
+        issues = emptyList(); titles.clear(); shown = null; error = null
+    }
+
+    suspend fun load(model: AppModel) {
         val seerr = model.seerr.client.value ?: return
+        val whose = owner
         val wanted = open
-        if (owner != who) { owner = who; issues = emptyList(); shown = null }
         // Der alte Fehler geht mit dem neuen Versuch (`RequestsStore.reload`)
         if (error != null) { error = null; if (issues.isEmpty()) shown = null }
         try {
             val (list, all) = seerr.issues(wanted, SeerrRequests.Issues.PAGE_SIZE)
+            if (whose != owner) return // inzwischen ein anderes Konto: ihm gehoert die Antwort nicht
             issues = list
             total = all
             shown = wanted
@@ -143,24 +150,17 @@ class IssuesStore {
             val gate = Semaphore(6)
             coroutineScope {
                 for ((type, id) in list.map { it.mediaType to it.tmdbId }.distinct()) if ("$type-$id" !in titles) launch {
-                    gate.withPermit { runCatching { seerr.media(type, id) }.getOrNull()?.let { titles[it.key] = it } }
+                    gate.withPermit { runCatching { seerr.media(type, id) }.getOrNull()?.takeIf { whose == owner }?.let { titles[it.key] = it } }
                 }
             }
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
             model.seerr.refused(seerr, e)
+            if (whose != owner) return
             if (!loaded) issues = emptyList()
             shown = wanted
             error = ConnectionTrouble.pageError(e, "Gemeldete Probleme")
         }
     }
-}
-
-/** Wessen Meldungen das sind: Seerr (seine erste Adresse, sie bleibt beim stillen Wechsel auf die zweite) und Konto; null: gerade niemandes, nichts laden. */
-@Composable
-private fun issueOwner(model: AppModel): String? {
-    val seerr by model.seerr.client.collectAsState()
-    val user by model.seerr.user.collectAsState()
-    return seerr?.let { s -> user?.let { u -> "${s.origin}|${u.id}" } }
 }
 
 @Composable
@@ -176,8 +176,9 @@ fun SeerrIssuesPage() {
     val store = retained("issues") { IssuesStore() }
     // Fernseher: zurueck von einer Meldung liegt der Fokus wieder auf ihr; ist sie inzwischen geloest oder geloescht, auf der an ihrem Platz
     val rows = if (layout.isTV) retained("issueRows") { CardFocusList() } else null
-    val who = issueOwner(model)
-    val reload = loadInStack("issues", who?.let { listOf(it, store.open, tick) }) { who?.let { store.load(model, it) } }
+    val who = seerrAccount()
+    remember(store, who) { who.also(store::forOwner) }
+    val reload = loadInStack("issues", who?.let { listOf(it, store.open, tick) }) { store.load(model) }
     // Ohne Seerr steht der Hinweis an der Stelle der Liste; bis 1.2.128 blieb sie stehen, und die andere Anzeige lud ohne Ende
     val hint = seerrHint()
     val hinted by rememberUpdatedState(hint != null)
@@ -265,25 +266,28 @@ private class IssueStore(private val id: Int) {
         private set
     /** Die Seite steht da und zeigt `error`; sonst sagt ihn ein Hinweis. */
     var shown = false
-    private var owner: String? = null
+    private var owner: Int? = null
 
-    /** Laedt die Meldung fuer `who` (`issueOwner`); was jemand anderes sah und schrieb, geht sofort. */
-    suspend fun load(model: AppModel, who: String) {
-        if (owner != null && owner != who) { issue = null; title = null; comment = "" }
+    /** Schon beim Aufbau der Seite: was ein anderes Konto sah und schrieb, geht (wie `IssuesStore.forOwner`). */
+    fun forOwner(who: Int?) {
+        if (who == null || who == owner) return
         owner = who
-        load(model)
+        issue = null; title = null; error = null; comment = ""
     }
 
-    private suspend fun load(model: AppModel) {
+    /** Nach einer Aktion (`act`) endet das Laden nicht mit dem Konto, das sie ausloeste: seine Antwort zaehlt nur, solange die Seite ihm gehoert. */
+    suspend fun load(model: AppModel) {
         val seerr = model.seerr.client.value ?: return
+        val whose = owner
         error = null
         try {
             val found = seerr.issue(id)
+            if (whose != owner) return
             issue = found
-            if (title == null && found != null) title = runCatching { seerr.media(found.mediaType, found.tmdbId)?.title }.getOrNull()
+            if (title == null && found != null) runCatching { seerr.media(found.mediaType, found.tmdbId)?.title }.getOrNull()?.takeIf { whose == owner }?.let { title = it }
         } catch (e: CancellationException) { throw e } catch (e: SeerrError) {
             model.seerr.refused(seerr, e)
-            if (issue == null) error = if (e.status == 404) SeerrRequests.refusal(e, issue = true) else ConnectionTrouble.pageError(e, "Meldung")
+            if (whose == owner && issue == null) error = if (e.status == 404) SeerrRequests.refusal(e, issue = true) else ConnectionTrouble.pageError(e, "Meldung")
         }
     }
 
@@ -343,8 +347,9 @@ fun SeerrIssuePage(page: Page.SeerrIssue) {
     val store = retained("issue") { IssueStore(page.id) }
     val connection by model.seerr.connection.collectAsState()
     // Je Verbindung: neu angemeldet, ist auch der Grund der Aktion erledigt, die an der abgelaufenen Anmeldung scheiterte
-    val who = issueOwner(model)
-    val reload = loadInStack("issue", who?.let { listOf(it, page.id, seerr) }) { who?.let { store.load(model, it) } }
+    val who = seerrAccount()
+    remember(store, who) { who.also(store::forOwner) }
+    val reload = loadInStack("issue", who?.let { listOf(it, page.id, seerr) }) { store.load(model) }
     DisposableEffect(store) {
         store.shown = true
         onDispose { store.shown = false }

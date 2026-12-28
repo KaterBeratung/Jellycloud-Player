@@ -26,6 +26,7 @@ import dev.jellycloud.player.playback.RemoteChannel
 import android.os.SystemClock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import dev.jellycloud.player.core.MyRequests
 import dev.jellycloud.player.core.NotificationCenter
 import dev.jellycloud.player.core.NotificationFiles
 import dev.jellycloud.player.core.Notifications
@@ -225,6 +226,24 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
      */
     val rankings = Rankings.Store(Rankings.FileSlot(rankingFile(application)))
 
+    /** Die Reihe "Meine Anfragen" der Startseite, wie sie zuletzt dastand: nach dem Start steht sie damit sofort da, wie die Top 10. */
+    val myRequests = MyRequests(Rankings.FileSlot(requestsFile(application)))
+
+    /** Was von Seerr zu diesem Profil gemerkt ist, geht im selben Schritt: getrennt, oder dort ist jetzt ein anderes Konto (`SeerrHub`). */
+    private fun forgetSeerr(profile: String, url: String) {
+        notifications.forget(profile, url)
+        myRequests.forget(profile)
+        // Eine Anmeldung kann erst enden, wenn schon ein anderes Profil aktiv ist: dessen Top 10 bleiben
+        viewModelScope.launch { if (seerr.profileId == profile) rankings.forget() else keepOwnRankings() }
+    }
+
+    /**
+     * Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren (es gibt einen Platz): von einem anderen bleibt nichts liegen. Ist dessen Anmeldung bei
+     * Seerr abgelaufen, sind es trotzdem seine.
+     */
+    private suspend fun keepOwnRankings() = rankings.keepOnly(
+        _client.value?.let { c -> seerr.client.value?.let { s -> Rankings.windows(null).map { Rankings.keyFor(c, s.origin, it) } } }.orEmpty())
+
     /**
      * Unter welcher seiner Adressen ein Profil (bzw. sein Seerr) zuletzt erreichbar war, nur die Adresse: damit beginnt die naechste Verbindung
      * (`ServerAddresses.start`). null entfernt sie.
@@ -241,9 +260,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     /** Seerr des aktiven Profils (Verbindung, Benutzer und Rechte, Anfragen). */
     val seerr = SeerrHub(accounts, viewModelScope, { _client.value }, {
         _client.value?.let { c -> try { homeNetwork.limits(c).home } catch (e: CancellationException) { throw e } catch (_: Exception) { null } }
-    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onDisconnected = { profile, url -> notifications.forget(profile, url); viewModelScope.launch { rankings.forget() } },
+    }, onConfirmed = { viewModelScope.launch { syncNotifications() } }, onForget = ::forgetSeerr,
         lastAddress = { lastAddress(lastSeerrAddressKey(it)) }, rememberAddress = { id, url -> rememberAddress(lastSeerrAddressKey(id), url) },
-        onMoved = notifications::moveSeerr, onAccountChanged = notifications::forget, log = connectionLog::note)
+        onMoved = { id, from, to -> notifications.moveSeerr(id, from, to); myRequests.moveSeerr(id, from, to) }, log = connectionLog::note)
 
     /** Sitzungen auf anderen Geraeten: "Auf diesem Geraet fortsetzen", "Laeuft gerade", Fernbedienung. */
     val handoff = HandoffHub(casting = { cast.shows(it) }) { _client.value }
@@ -621,6 +640,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         // Erster Start einer Version mit Neuerungen (einmal je Geraet, das Merkmal haelt die Ablage der Mitteilungen): die schon gespeicherten Profile
         // kommen von einer aelteren Version und bekommen sie; jedes spaeter angemeldete ist neu und bekommt keine (Apple AppNewsStore.prepare)
         notifications.prepareNews(file.accounts.map { it.id })
+        myRequests.load() // vor der Verbindung: mit ihr beginnt die Startseite
         val active = file.accounts.firstOrNull { it.id == file.activeId }
         if (active != null) {
             _client.value = makeClient(active)
@@ -900,6 +920,7 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     private suspend fun moveAccount(from: StoredAccount, to: StoredAccount) {
         if (from.id == to.id) return accounts.move(from.id, to)
         notifications.move(from.id, to.id)
+        myRequests.move(from.id, to.id)
         for (key in listOf(::lastAddressKey, ::lastSeerrAddressKey)) {
             rememberAddress(key(to.id), lastAddress(key(from.id)))
             rememberAddress(key(from.id), null)
@@ -1192,12 +1213,9 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
 
     /** Ein Profil, das gerade nicht angemeldet ist, mit allem, was ihm gehoert; am Server meldet es sich nebenher ab. Einmal begonnen, bricht nichts ab. */
     private suspend fun discard(target: StoredAccount) = withContext(NonCancellable) {
-        seerr.forget(target)
-        notifications.forget(target.id)
+        leaveSeerr(target)
         cast.forget(target.userId)
-        // Gemerkte Top 10 bleiben nur, wenn sie dem aktiven Profil gehoeren: von einem entfernten bleibt nichts liegen
-        val mine = _client.value?.let { c -> seerr.rememberedAddress?.let { s -> Rankings.windows(null).map { Rankings.keyFor(c, s, it) } } }.orEmpty()
-        rankings.keepOnly(mine)
+        keepOwnRankings()
         accounts.remove(target.id)
         if (expiredAccount?.id == target.id) expiredAccount = null
         viewModelScope.launch { endSession(makeClient(target), target) }
@@ -1288,13 +1306,23 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
     }
 
     /**
-     * Die Seerr-Sitzung, die Mitteilungen und die gemerkten Top 10 gehoeren zum aktiven Profil und gehen mit ihm. Die Top 10 zuerst: was die Startseite
-     * des alten Profils noch laedt, wird danach nicht mehr gemerkt, und das naechste Profil faengt mit seinem eigenen Schluessel an.
+     * Ein Profil geht, mit seiner Seerr-Sitzung, seinen Mitteilungen und seinen gemerkten Anfragen. Zuerst verliert die App sein Seerr: was die Startseite noch
+     * laedt, gehoert dann niemandem mehr und wird nicht wieder gemerkt.
+     */
+    private fun leaveSeerr(account: StoredAccount) {
+        if (seerr.profileId == account.id) seerr.activate(null)
+        seerr.forget(account)
+        notifications.forget(account.id)
+        myRequests.forget(account.id)
+    }
+
+    /**
+     * Was von Seerr gemerkt ist, auch die Top 10, gehoert zum aktiven Profil und geht mit ihm: eine Rangfolge, die noch laedt, wird danach nicht mehr gemerkt,
+     * und das naechste Profil faengt mit seinem eigenen Schluessel an.
      */
     private suspend fun forgetBelongings(active: StoredAccount) {
+        leaveSeerr(active)
         rankings.forget()
-        seerr.forget(active)
-        notifications.forget(active.id)
     }
 
     private suspend fun dropCurrentAccount() {
@@ -1354,6 +1382,8 @@ class AppModel(application: Application, val accounts: AccountStore) : AndroidVi
         var notificationDir: (Application) -> File = { File(it.filesDir, "notifications") }
         /** Datei der zuletzt geladenen Top 10; Tests geben jedem Lauf eine eigene. */
         var rankingFile: (Application) -> File = { File(it.filesDir, "top10.json") }
+        /** Ebenso die gemerkten Anfragen. */
+        var requestsFile: (Application) -> File = { File(it.filesDir, "requests.json") }
         /** Startanimation beim Kaltstart; Oberflaechentests schalten sie aus (SplashTest prueft sie eigens). */
         var showStartAnimation = true
         /** Ordner des Wiedergabe-Protokolls (Tests: je Lauf ein eigener). */

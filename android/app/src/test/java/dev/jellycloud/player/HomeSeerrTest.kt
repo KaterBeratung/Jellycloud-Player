@@ -23,12 +23,18 @@ import dev.jellycloud.player.core.AppPrefs
 import dev.jellycloud.player.core.HomeRowSetup
 import dev.jellycloud.player.core.HomeRows
 import dev.jellycloud.player.core.JellyfinClient
+import dev.jellycloud.player.core.MyRequests
+import dev.jellycloud.player.core.Notifications
 import dev.jellycloud.player.core.Rankings
 import dev.jellycloud.player.core.SeerrClient
+import dev.jellycloud.player.core.SeerrOwner
 import dev.jellycloud.player.ui.home.HomeStore
 import dev.jellycloud.player.ui.home.NumeralGlows
 import dev.jellycloud.player.ui.home.NumeralLayouts
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -37,9 +43,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import java.io.File
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -155,13 +164,14 @@ class HomeSeerrTest {
         val seerr = SeerrClient(mock, SeerrClient.loginWithJellyfin(mock, "demo", "demo"), http = http)
         val file = File(temp.root, "ablage/top10.json")
         val prefs = { AppPrefs() }
+        val owner = SeerrOwner("p", seerr.origin, null, 1)
         fun start() = HomeStore(Rankings.Store(Rankings.FileSlot(file)))
         fun ranked(s: HomeStore) = s.rows.filter { it.id in HomeRows.RANKING_ROWS }
 
         val first = start()
-        first.load(c, prefs, "p", seerr.origin)
+        first.load(c, prefs, "p") { owner }
         assertTrue("noch nichts gemerkt", ranked(first).isEmpty())
-        first.loadSeerr(seerr, c, null, prefs, "p")
+        first.loadSeerr(seerr, c, prefs, "p") { owner }
         val shown = ranked(first)
         assertEquals(listOf(HomeRows.TOP_MOVIES, HomeRows.TOP_SERIES), shown.map { it.id })
         assertTrue(trendPages.get() >= 2)
@@ -171,7 +181,7 @@ class HomeSeerrTest {
         // Neustart der App: neue Startseite, neuer Speicher, dieselbe Datei
         val asked = trendPages.get()
         val again = start()
-        again.load(c, prefs, "p", seerr.origin)
+        again.load(c, prefs, "p") { owner }
         assertEquals("dieselben Eintraege, vollstaendig", shown.map { it.items }, ranked(again).map { it.items })
         assertEquals("mit Quelle und Zeitraum", shown.map { it.caption }, ranked(again).map { it.caption })
         val ids = again.rows.map { it.id }
@@ -181,13 +191,13 @@ class HomeSeerrTest {
         val content = ranked(again).map { it.content }
 
         // Seerr prueft noch oder antwortet gerade nicht: die Reihen von vorhin bleiben, andere Seerr-Reihen gibt es noch nicht
-        again.loadSeerr(null, c, null, prefs, "p", keep = seerr.origin)
+        again.loadSeerr(null, c, prefs, "p") { owner }
         assertEquals(shown.map { it.entryIds }, ranked(again).map { it.entryIds })
         assertTrue(again.rows.none { it.style == HomeStore.Style.SEERR })
 
         // Seerr antwortet: die Rangfolge der Ablage gilt noch (30 Minuten), nur die Eintraege kommen frisch; dieselben Titel behalten ihren Stand
         // (die Karten bleiben stehen, Apple 115.5)
-        again.loadSeerr(seerr, c, null, prefs, "p")
+        again.loadSeerr(seerr, c, prefs, "p") { owner }
         assertEquals(shown.map { it.entryIds }, ranked(again).map { it.entryIds })
         assertEquals(asked, trendPages.get())
         assertEquals(content, ranked(again).map { it.content })
@@ -195,14 +205,19 @@ class HomeSeerrTest {
 
         // Ohne Seerr oder ohne gueltige Sitzung kommt nichts aus der Ablage; ein anderer Zeitraum hat seinen eigenen Schluessel
         val without = start()
-        without.load(c, prefs, "p", null)
+        without.load(c, prefs, "p") { null }
         assertTrue(ranked(without).isEmpty())
         val day = start()
-        day.load(c, { AppPrefs(rankingWindow = "day") }, "p", seerr.origin)
+        day.load(c, { AppPrefs(rankingWindow = "day") }, "p") { owner }
         assertTrue(ranked(day).isEmpty())
         // Seerr getrennt oder Sitzung abgelaufen: die Reihen gehen
-        again.loadSeerr(null, c, null, prefs, "p")
+        again.loadSeerr(null, c, prefs, "p") { null }
         assertTrue(ranked(again).isEmpty())
+        // Waehrend des Ladens hat sich dort ein anderes Konto angemeldet: was fuer das vorige schon gelesen war, steht nicht da
+        var reads = 0
+        val late = start()
+        late.load(c, prefs, "p") { if (reads++ == 0) owner else owner.copy(user = 2, account = 2) }
+        assertTrue("${ranked(late)}", reads > 1 && ranked(late).isEmpty())
     }
 
     private suspend fun client(): JellyfinClient {
@@ -211,6 +226,8 @@ class HomeSeerrTest {
         return c0.withSession(auth.accessToken, auth.user.id)
     }
     private suspend fun seerr() = SeerrClient(mock, SeerrClient.loginWithJellyfin(mock, "demo", "demo"))
+    /** `demo` bei Seerr fuer die Startseite des Profils "p". */
+    private val demo get() = SeerrOwner("p", mock, 1, 1)
 
     /**
      * Rueckkehr auf die Startseite: sie ordnet ihre Reihen neu, ohne Anfrage (`arrange`). Die Stelle einer eben beendeten Wiedergabe und "Gesehen" stehen
@@ -220,7 +237,7 @@ class HomeSeerrTest {
         val c = client()
         val store = HomeStore()
         store.load(c, { AppPrefs() }, "p")
-        store.loadSeerr(seerr(), c, null, { AppPrefs() }, "p")
+        store.loadSeerr(seerr(), c, { AppPrefs() }, "p") { demo }
         fun items(row: String) = store.rows.first { it.id == row }.items
         val continued = items(HomeRows.CONTINUE).map { it.id }
         val movie = items(HomeRows.TOP_MOVIES).first { it.id !in continued }
@@ -266,7 +283,7 @@ class HomeSeerrTest {
             assertTrue("$what: $rows", rows.isNotEmpty() && HomeRows.CONTINUE !in rows)
         }
         hideDuring("Startseite") { store.load(c, { prefs }, "p") }
-        hideDuring("Seerr-Reihen") { store.loadSeerr(seerr, c, null, { prefs }, "p") }
+        hideDuring("Seerr-Reihen") { store.loadSeerr(seerr, c, { prefs }, "p") { demo } }
     }
 
     /**
@@ -329,22 +346,21 @@ class HomeSeerrTest {
 
     /**
      * Die gemerkten Top 10 in der App (U4): antwortet Seerr gerade nicht, bleiben die Reihen stehen (bis 1.2.100 fielen sie weg); die Datei nennt
-     * weder Adresse noch Konto; Seerr trennen und Abmelden leeren sie. Bildaufnahme start-top10-ausfall.png.
+     * weder Adresse noch Konto; Seerr trennen und Abmelden leeren sie, ebenso die Ablage von "Meine Anfragen". Bildaufnahme start-top10-ausfall.png.
      */
     @Test fun topZehnBleibenBeiAusfallUndGehenMitDemAbmelden() {
+        debug("requests?count=1&open=1")
         val file = File(temp.root, "top10.json")
         fun seerrMode(set: String) = OkHttpClient().newCall(Request.Builder().url("$mock/__debug/mode?set=$set").post("".toRequestBody()).build()).execute().close()
-        fun list() = screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0]
-        fun reachable(row: String) = runCatching { list().performScrollToNode(hasTestTag("homeRow-$row")) }.isSuccess
         screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
         screen.runOnUiThread { model().login(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
         waitText("Weiterschauen")
-        assertFalse(file.exists())
+        assertTrue(files.none { it.exists() })
         onMain { model().seerr.connect(mock, "demo", "demo") }
         screen.waitUntil(20_000) { model().seerr.connection.value.status == SeerrHub.Status.CONNECTED }
-        waitText("Top 10 Filme")
-        waitInLoop(10_000) { file.isFile }
+        screen.waitUntil(20_000) { reachable(HomeRows.TOP_MOVIES) }
+        waitInLoop(10_000) { files.all { it.isFile } }
         val saved = file.readText()
         assertTrue(saved.take(300), "\"Id\"" in saved && mock.substringAfter("://") !in saved && model().account.value!!.userId !in saved)
         screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
@@ -355,18 +371,19 @@ class HomeSeerrTest {
         val owner = androidx.lifecycle.ViewModelStore()
         val again = androidx.lifecycle.ViewModelProvider(owner, androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(screen.activity.application))[AppModel::class.java]
         try {
-            var atClient: String? = null
+            var atClient: SeerrOwner? = null
             val seen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
                 again.client.first { it != null }
-                atClient = again.seerr.rememberedAddress
+                atClient = again.seerr.owner
             }
             // Die Bedingung fragt weder Fenster noch Bildschirm: die Hauptschleife laeuft hier nur, wenn sie eigens angestossen wird
             screen.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); seen.isCompleted }
             assertTrue("Seerr des Profils bekannt, sobald die Verbindung steht", atClient != null)
-            val home = HomeStore(again.rankings)
-            onMain { home.load(again.client.value!!, { again.prefs.value }, again.account.value!!.id, atClient) }
+            val home = HomeStore(again.rankings, again.myRequests)
+            onMain { home.load(again.client.value!!, { again.prefs.value }, again.account.value!!.id) { atClient } }
             assertEquals(HomeRows.RANKING_ROWS, home.rows.filter { it.id in HomeRows.RANKING_ROWS }.map { it.id })
             assertTrue(home.rows.first { it.id == HomeRows.TOP_MOVIES }.items.isNotEmpty())
+            assertEquals("Meine Anfragen ebenso", listOf("Anfrage 90001"), home.myTitles())
         } finally {
             owner.clear()
         }
@@ -392,17 +409,17 @@ class HomeSeerrTest {
 
         // Seerr getrennt: Reihen und Datei gehen
         screen.runOnUiThread { model().seerr.disconnect() }
-        screen.waitUntil(20_000) { !file.exists() && !reachable(HomeRows.TOP_MOVIES) && !reachable(HomeRows.TRENDING) }
+        screen.waitUntil(20_000) { files.none { it.exists() } && !reachable(HomeRows.TOP_MOVIES) && !reachable(HomeRows.TRENDING) && !reachable(HomeRows.MY_REQUESTS) }
 
         // Wieder verbunden wird wieder gemerkt; Abmelden leert die Ablage, und nichts kommt nach
         onMain { model().seerr.connect(mock, "demo", "demo") }
-        waitInLoop(20_000) { file.isFile }
+        waitInLoop(20_000) { files.all { it.isFile } }
         screen.runOnUiThread { model().signOut() }
         waitInLoop(20_000) { model().phase.value == AppModel.Phase.SIGNED_OUT }
-        waitInLoop(10_000) { !file.exists() }
+        waitInLoop(10_000) { files.none { it.exists() } }
         Thread.sleep(1500)
         screen.waitForIdle()
-        assertFalse("nach dem Abmelden bleibt nichts liegen", file.exists())
+        assertTrue("nach dem Abmelden bleibt nichts liegen", files.none { it.exists() })
     }
 
     /** Wartet auf etwas, das weder Fenster noch Bildschirm fragt (eine Datei): die Hauptschleife, in der die Seiten laden, laeuft dabei nur angestossen. */
@@ -454,7 +471,6 @@ class HomeSeerrTest {
         debug("requests?count=2&open=1")
         val c = client()
         val seerr = seerr()
-        val user = seerr.me().id
         val store = HomeStore()
         store.load(c, { AppPrefs() }, "p")
         fun rows() = store.rows.map { it.id }
@@ -463,7 +479,7 @@ class HomeSeerrTest {
                 runCatching { withTimeout(15_000) { while (!ok()) delay(20) } }.onFailure { throw AssertionError("$what: ${rows()}", it) }
             }
             debug("delay?requests=hold")
-            val first = launch { store.loadSeerr(seerr, c, user, { AppPrefs() }, "p") }
+            val first = launch { store.loadSeerr(seerr, c, { AppPrefs() }, "p") { demo } }
             until("ohne die Anfragen") { rows().containsAll(listOf(HomeRows.TRENDING, HomeRows.DISCOVER_MIXED, HomeRows.TOP_MOVIES)) }
             assertFalse(HomeRows.MY_REQUESTS in rows())
             debug("delay?requests=0")
@@ -475,7 +491,7 @@ class HomeSeerrTest {
             val again = HomeStore()
             again.load(c, { AppPrefs() }, "p")
             debug("delay?seerr=/discover/tv")
-            val second = launch { again.loadSeerr(seerr, c, user, { AppPrefs() }, "p") }
+            val second = launch { again.loadSeerr(seerr, c, { AppPrefs() }, "p") { demo } }
             until("Trend vor Entdecken") { again.rows.any { it.id == HomeRows.TRENDING } }
             delay(500)
             assertTrue(again.rows.none { it.id == HomeRows.DISCOVER_MIXED })
@@ -489,44 +505,326 @@ class HomeSeerrTest {
         }
     }
 
+    /** Wartet, waehrend nebenher geladen wird (ein Faden). */
+    private suspend fun until(what: String, ok: () -> Boolean) {
+        runCatching { withTimeout(15_000) { while (!ok()) delay(20) } }.onFailure { throw AssertionError(what, it) }
+    }
+    private fun HomeStore.fromSeerr() = rows.map { it.id }.filter { it in HomeRows.SEERR_ROWS }.toSet()
+    private fun HomeStore.mine() = rows.firstOrNull { it.id == HomeRows.MY_REQUESTS }
+    private fun HomeStore.myTitles() = mine()?.requests?.map { it.second?.title }
+
     /**
-     * Was von Seerr dasteht, gehoert zu Profil, Adresse und Konto dort: antwortet es nur gerade nicht, bleibt es stehen; ein anderes Konto, eine andere Adresse
-     * oder ein anderes Profil sieht nichts davon, auch nicht bis zur ersten Antwort.
+     * Was von Seerr dasteht, gehoert zum Konto dort: antwortet es nur gerade nicht oder zieht es um, bleibt es stehen; ein anderes Konto oder ein anderes
+     * Profil sieht nichts davon, auch nicht bis zur ersten Antwort, und bekommt auch keine Antwort, die noch dem vorigen galt.
      */
     @Test fun reihenGehoerenIhremKonto() = runBlocking {
         debug("requests?count=2&open=1")
         try {
             val c = client()
             val seerr = seerr()
-            val user = seerr.me().id
             val prefs = { AppPrefs() }
+            val owner = demo
             suspend fun filled() = HomeStore().also {
-                it.load(c, prefs, "p")
-                it.loadSeerr(seerr, c, user, prefs, "p")
+                it.load(c, prefs, "p") { owner }
+                it.loadSeerr(seerr, c, prefs, "p") { owner }
             }
-            fun HomeStore.fromSeerr() = rows.map { it.id }.filter { it in HomeRows.SEERR_ROWS }.toSet()
             val store = filled()
             val all = store.fromSeerr()
             assertTrue("$all", all.containsAll(listOf(HomeRows.TRENDING, HomeRows.DISCOVER_MIXED, HomeRows.MY_REQUESTS, HomeRows.TOP_MOVIES)))
-            store.loadSeerr(null, c, user, prefs, "p", keep = seerr.origin)
+            store.loadSeerr(null, c, prefs, "p") { owner }
             assertEquals("antwortet gerade nicht", all, store.fromSeerr())
-            store.loadSeerr(null, c, null, prefs, "p", keep = seerr.origin)
-            assertEquals("Konto noch nicht bekannt", all, store.fromSeerr())
-            store.loadSeerr(null, c, user + 1, prefs, "p", keep = seerr.origin)
+            val moved = owner.copy(profile = "neu", address = "https://neu.example")
+            store.forSeerr(moved, AppPrefs(), "p")
+            assertEquals("umgezogen, die Seite kennt das Profil noch unter der alten Kennung", all, store.fromSeerr())
+            store.forSeerr(moved, AppPrefs(), "neu")
+            assertEquals("umgezogen", all, store.fromSeerr())
+
+            val other = owner.copy(user = 2, account = 2)
+            store.forSeerr(other.copy(profile = "neu"), AppPrefs(), "neu")
             assertEquals("anderes Konto", emptySet<String>(), store.fromSeerr())
-            val moved = filled()
-            moved.loadSeerr(null, c, user, prefs, "p", keep = "https://anderes.example")
-            assertEquals("andere Adresse", emptySet<String>(), moved.fromSeerr())
-            val switched = filled()
-            switched.loadSeerr(null, c, null, prefs, "q", keep = seerr.origin)
-            assertEquals("anderes Profil", emptySet<String>(), switched.fromSeerr())
+            for ((what, next) in listOf("anderes Profil" to other.copy(profile = "q"), "abgemeldet" to null)) {
+                val page = filled()
+                page.loadSeerr(null, c, prefs, next?.profile ?: "p") { next }
+                assertEquals(what, emptySet<String>(), page.fromSeerr())
+            }
             // Neu verbunden mit einem anderen Konto, seine Antworten stehen noch aus
             val again = filled()
-            val loading = launch(start = CoroutineStart.UNDISPATCHED) { again.loadSeerr(seerr, c, user + 1, prefs, "p") }
+            val loading = launch(start = CoroutineStart.UNDISPATCHED) { again.loadSeerr(seerr, c, prefs, "p") { other } }
             assertEquals("vor der ersten Antwort", emptySet<String>(), again.fromSeerr())
             loading.cancelAndJoin()
+
+            // Das Konto wechselt, waehrend die Antwort fuer das vorige noch aussteht: sie steht nicht da und wird nicht gemerkt, fuer keines der beiden
+            val memory = MyRequests()
+            val late = HomeStore(remembered = memory)
+            var now = owner
+            late.load(c, prefs, "p") { now }
+            debug("delay?requests=hold")
+            val running = launch { late.loadSeerr(seerr, c, prefs, "p") { now } }
+            until("die uebrigen Reihen") { late.fromSeerr().containsAll(all - HomeRows.MY_REQUESTS) }
+            now = other
+            debug("delay?requests=0")
+            running.join()
+            assertEquals("die Antwort fuer das vorige Konto", emptySet<String>(), late.fromSeerr())
+            assertEquals(listOf(null, null), listOf(memory.of(owner), memory.of(other)))
+        } finally {
+            debug("delay?requests=0")
+            debug("reset?seerr=1")
+        }
+    }
+
+    /**
+     * "Meine Anfragen" aus der Ablage (Apple 151.14): nach einem Neustart steht die Reihe mit dem ersten Aufbau der Startseite an ihrem Platz, ohne Anfrage an
+     * Seerr, und wird an Ort und Stelle ersetzt, wenn es antwortet. Bis 1.2.136 kam sie nach jedem Start erst mit der Antwort und schob sich dazwischen.
+     */
+    @Test fun meineAnfragenAusDerAblage() = runBlocking {
+        debug("requests?count=2&open=1")
+        val c = client()
+        val prefs = { AppPrefs() }
+        val owner = demo
+        val file = File(temp.root, "ablage/requests.json")
+        // Zaehlt die Fragen an Seerr und laesst auf Wunsch die Angaben der Titel scheitern
+        val asked = AtomicInteger()
+        val broken = AtomicBoolean()
+        val cookie = SeerrClient.loginWithJellyfin(mock, "demo", "demo")
+        val seerr = SeerrClient(mock, cookie, http = OkHttpClient.Builder().addInterceptor { chain ->
+            asked.incrementAndGet()
+            val answer = chain.proceed(chain.request())
+            if (broken.get() && "/movie/" in chain.request().url.encodedPath) answer.newBuilder().code(500).build() else answer
+        }.build())
+        // Wie nach einem Neustart: neue Startseite, neuer Speicher, dieselbe Datei
+        suspend fun start(by: SeerrOwner? = owner) = MyRequests(Rankings.FileSlot(file), CoroutineScope(Dispatchers.Unconfined)).let { memory ->
+            memory.load()
+            HomeStore(remembered = memory).also { it.load(c, prefs, "p") { by } }
+        }
+        try {
+            val first = start()
+            assertNull("noch nichts gemerkt", first.mine())
+            first.loadSeerr(seerr, c, prefs, "p") { owner }
+            assertEquals(listOf("Anfrage 90002", "Anfrage 90001"), first.myTitles())
+            val saved = file.readText()
+            for (word in listOf(mock.substringAfter("://"), cookie, "Demo", c.userId!!)) assertFalse("$word steht nicht in der Ablage: $saved", word in saved)
+
+            val before = asked.get()
+            val again = start()
+            assertEquals("ohne Anfrage an Seerr", before, asked.get())
+            assertEquals("dieselben Karten", first.mine()!!.entryIds to first.myTitles(), again.mine()?.entryIds to again.myTitles())
+            val ids = again.rows.map { it.id }
+            assertEquals("an ihrem Platz", first.rows.map { it.id }.filter { it in ids }, ids)
+            again.loadSeerr(null, c, prefs, "p") { owner }
+            assertEquals("Seerr prueft noch oder antwortet nicht", first.myTitles(), again.myTitles())
+            again.forSeerr(null, AppPrefs(), "p")
+            assertNull("Anmeldung abgelaufen", again.mine())
+            again.forSeerr(owner, AppPrefs(), "p")
+            assertEquals("und dasselbe Konto wieder angemeldet", first.myTitles(), again.myTitles())
+
+            // Dieselben Anfragen: die Karten bleiben stehen, ihre Titel kommen frisch
+            debug("media?tmdb=90002&status=2&title=Nordlicht&year=2024")
+            val content = again.mine()!!.content
+            again.loadSeerr(seerr, c, prefs, "p") { owner }
+            assertEquals(content to listOf("Nordlicht", "Anfrage 90001"), again.mine()!!.content to again.myTitles())
+
+            // Kommen die Titel gerade nicht, bleiben die gemerkten stehen
+            broken.set(true)
+            val offline = start()
+            offline.loadSeerr(seerr, c, prefs, "p") { owner }
+            assertEquals(listOf("Nordlicht", "Anfrage 90001"), offline.myTitles())
+            // Eine Anfrage mehr, ihr Titel fehlt noch: ab der ersten Antwort zaehlt, was Seerr nennt, nicht mehr, was gemerkt ist
+            debug("requests?count=1&open=1")
+            offline.loadSeerr(seerr, c, prefs, "p") { owner }
+            offline.forSeerr(owner, AppPrefs(), "p")
+            assertEquals(listOf(null, "Nordlicht", "Anfrage 90001"), offline.myTitles())
+            assertEquals("unvollstaendig wird nichts gemerkt", listOf("Nordlicht", "Anfrage 90001"), start().myTitles())
+            broken.set(false)
+
+            // Mit ihrem Titel ein neuer Stand der Reihe, und der naechste Start hat ihn auch
+            offline.loadSeerr(seerr, c, prefs, "p") { owner }
+            val three = listOf("Anfrage 90003", "Nordlicht", "Anfrage 90001")
+            assertEquals(content + 1 to three, offline.mine()!!.content to offline.myTitles())
+            assertEquals(three, start().myTitles())
+
+            for ((what, by) in listOf("andere Nummer" to owner.copy(user = 2), "andere Adresse" to owner.copy(address = "https://neu.example"),
+                "Nummer noch nicht bekannt" to owner.copy(user = null), "ohne gueltige Sitzung" to null)) assertNull(what, start(by).mine())
+            // Bestaetigt Seerr die Nummer erst nach dem Start (angemeldet mit einer aelteren Version), steht die Reihe in dem Augenblick da
+            val later = start(owner.copy(user = null))
+            later.forSeerr(owner, AppPrefs(), "p")
+            assertEquals(three, later.myTitles())
+
+            // Keine Anfragen mehr: die Reihe geht, auch fuer den naechsten Start
+            debug("reset?seerr=1")
+            later.loadSeerr(seerr, c, prefs, "p") { owner }
+            assertEquals(listOf(null, null), listOf(later.mine(), start().mine()))
         } finally {
             debug("reset?seerr=1")
+        }
+    }
+
+    // ---------- Gemerktes in der App ----------
+
+    /** Rollt zur Reihe; falsch, wenn es sie nicht gibt. */
+    private fun reachable(row: String) =
+        runCatching { screen.onAllNodes(hasScrollAction() and androidx.compose.ui.test.hasScrollToIndexAction())[0].performScrollToNode(hasTestTag("homeRow-$row")) }.isSuccess
+    /** Wartet, bis "Meine Anfragen" genau diese Titel zeigt, von links. */
+    private fun requests(vararg shown: String) {
+        val card = hasText("Anfrage 9", substring = true) and hasClickAction() and hasAnyAncestor(hasTestTag("homeRow-${HomeRows.MY_REQUESTS}"))
+        fun titles() = screen.onAllNodes(card).fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+            .map { n -> n.config[SemanticsProperties.Text].first { it.text.startsWith("Anfrage 9") }.text }
+        runCatching { screen.waitUntil(20_000) { reachable(HomeRows.MY_REQUESTS) && titles() == shown.toList() } }
+            .onFailure { throw AssertionError("${shown.toList()} statt ${titles()}", it) }
+    }
+    private val files get() = listOf("requests.json", "top10.json").map { File(temp.root, it) }
+    private fun status() = model().seerr.connection.value.status
+
+    private fun signInWithSeerr() {
+        screen.waitUntil(15_000) { model().phase.value != AppModel.Phase.LAUNCHING }
+        screen.runOnUiThread { model().login(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { model().phase.value == AppModel.Phase.SIGNED_IN }
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        screen.waitUntil(20_000) { status() == SeerrHub.Status.CONNECTED }
+        waitText("Weiterschauen")
+    }
+
+    /**
+     * Neustart, waehrend Seerr nicht antwortet: "Meine Anfragen" steht da wie die Top 10. Meldet es sich wieder, kommt der Rest von selbst, und die Reihe zeigt,
+     * was inzwischen dazukam.
+     */
+    @Test fun neustartWaehrendSeerrNichtAntwortet() {
+        debug("requests?count=2&open=1")
+        signInWithSeerr()
+        requests("Anfrage 90002", "Anfrage 90001")
+        waitInLoop(20_000) { files.all { it.isFile } }
+
+        debug("mode?set=down")
+        screen.runOnUiThread { screen.activity.viewModelStore.clear() }
+        screen.activityRule.scenario.recreate()
+        screen.waitUntil(20_000) { status() == SeerrHub.Status.UNREACHABLE }
+        waitText("Weiterschauen")
+        requests("Anfrage 90002", "Anfrage 90001")
+        assertTrue("die Top 10 auch, der Rest noch nicht", reachable(HomeRows.TOP_MOVIES) && !reachable(HomeRows.TRENDING))
+        reachable(HomeRows.MY_REQUESTS)
+        screen.mainClock.advanceTimeBy(900)
+        screen.waitForIdle()
+        screen.onRoot().captureRoboImage("build/outputs/roborazzi/start-anfragen-ausfall.png")
+
+        debug("requests?count=1&open=1")
+        debug("mode?set=ok")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(Notifications.INTERVAL_MS + 1_000))
+        screen.waitUntil(20_000) { status() == SeerrHub.Status.CONNECTED }
+        requests("Anfrage 90003", "Anfrage 90002", "Anfrage 90001")
+        screen.waitUntil(20_000) { reachable(HomeRows.TRENDING) }
+    }
+
+    /**
+     * Unter derselben Adresse ist jetzt ein anderes Konto (Seerr neu aufgesetzt: derselbe Jellyfin-Benutzer unter einer anderen Nummer): im selben Schritt geht
+     * alles, was vom bisherigen gemerkt ist, ob es die Pruefung findet oder eine neue Anmeldung. Bis 1.2.136 blieben die Top 10 des vorigen Kontos.
+     */
+    @Test fun anderesKontoBekommtNichtsVomVorigen() {
+        debug("requests?count=2&open=1")
+        signInWithSeerr()
+        assertEquals(1, model().account.value?.seerr?.seerrUserId)
+        requests("Anfrage 90002", "Anfrage 90001")
+        waitInLoop(20_000) { files.all { it.isFile } }
+        fun remembered(user: Int) = model().myRequests.of(SeerrOwner(model().account.value!!.id, mock, user, 0))
+
+        debug("identity?user=7")
+        checkSeerr(model())
+        assertEquals(SeerrHub.Status.UNAUTHORIZED to null, status() to remembered(1))
+        screen.waitForIdle()
+        assertEquals("nichts mehr davon auf der Seite", emptyList<String>(), HomeRows.SEERR_ROWS.filter(::reachable))
+        waitInLoop(20_000) { files.none { it.exists() } }
+
+        debug("requests?count=1&open=1&by=7")
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        assertEquals(7, model().account.value?.seerr?.seerrUserId)
+        requests("Anfrage 90003")
+        waitInLoop(20_000) { files.all { it.isFile } }
+
+        // Und wieder zurueck, diesmal findet es die Anmeldung selbst; die Antwort des neuen Kontos steht noch aus
+        debug("identity")
+        debug("delay?requests=hold")
+        onMain { model().seerr.connect(mock, "demo", "demo") }
+        assertEquals(1 to null, model().account.value?.seerr?.seerrUserId to remembered(7))
+        screen.waitForIdle()
+        assertFalse("bis zur Antwort nichts vom vorigen", reachable(HomeRows.MY_REQUESTS))
+        debug("delay?requests=0")
+        requests("Anfrage 90002", "Anfrage 90001")
+    }
+
+    /**
+     * Eine Anmeldung bei Seerr mit einem anderen Konto endet erst, wenn schon ein anderes Profil aktiv ist: dessen gemerkte Top 10 bleiben, auch wenn seine
+     * eigene Anmeldung dort abgelaufen ist. Liegen noch die des vorigen Profils da, gehen sie.
+     */
+    @Test fun spaeteAnmeldungLaesstDemAktivenProfilSeineTopZehn() {
+        signInWithSeerr()
+        val top = files.last()
+        fun text() = runCatching { top.readText() }.getOrNull() // null auch, waehrend sie eben ersetzt wird
+        waitInLoop(20_000) { text() != null }
+        val saved = text()
+        val first = model().accounts.find(model().account.value!!.id)!!
+        val second = first.copy(userId = "ffeeddccbbaa99887766554433221100", userName = "Alex")
+        onMain {
+            model().accounts.add(second)
+            model().accounts.activate(first.id)
+        }
+        /** Meldet das erste Profil als `user` an, wechselt zum zweiten und laesst die Anmeldung danach zu Ende gehen. */
+        fun lateLogin(user: String, onSecond: () -> Unit) {
+            debug("delay?writes=hold")
+            try {
+                val login = onMain { MainScope().launch { model().seerr.connect(mock, user, "demo") } }
+                screen.runOnUiThread { model().switchAccount(second) }
+                waitInLoop(20_000) { model().account.value?.id == second.id }
+                onSecond()
+                assertFalse("die Anmeldung laeuft noch", login.isCompleted)
+                debug("delay?writes=0")
+                waitInLoop(20_000) { login.isCompleted }
+            } finally {
+                debug("delay?writes=0")
+            }
+            assertEquals("angemeldet ist das erste Profil, aktiv das zweite", user to second.id, model().accounts.find(first.id)?.seerr?.userName to model().account.value?.id)
+        }
+
+        var own: String? = null
+        lateLogin("demo2") {
+            waitInLoop(20_000) { status() == SeerrHub.Status.CONNECTED && text() !in listOf(null, saved) }
+            own = text()
+            debug("mode?set=expired")
+            checkSeerr(model())
+            assertEquals(SeerrHub.Status.UNAUTHORIZED, status())
+        }
+        Thread.sleep(500)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("die Top 10 des aktiven Profils liegen noch da", text() == own)
+
+        // Das zweite Profil ohne Seerr: in der Ablage liegen noch die Top 10 des ersten
+        screen.runOnUiThread { model().switchAccount(first) }
+        waitInLoop(20_000) { status() == SeerrHub.Status.CONNECTED && text() !in listOf(null, own) }
+        onMain { model().accounts.setSeerr(second.id, null) }
+        lateLogin("demo") {
+            waitInLoop(5_000) { status() == SeerrHub.Status.NONE }
+            assertTrue(top.isFile)
+        }
+        waitInLoop(10_000) { !top.exists() }
+    }
+
+    /** Anmeldung bei Seerr abgelaufen: es wird nichts gezeigt, die Ablage bleibt. Meldet sich dasselbe Konto wieder an, steht die Reihe sofort da. */
+    @Test fun abgelaufeneAnmeldungBehaeltDieAblage() {
+        debug("requests?count=2&open=1")
+        signInWithSeerr()
+        requests("Anfrage 90002", "Anfrage 90001")
+        waitInLoop(20_000) { files.all { it.isFile } }
+
+        debug("mode?set=expired")
+        checkSeerr(model())
+        assertEquals(SeerrHub.Status.UNAUTHORIZED, status())
+        screen.waitForIdle()
+        assertFalse(reachable(HomeRows.MY_REQUESTS))
+        assertTrue("die Ablage bleibt", files.all { it.isFile })
+
+        debug("delay?requests=hold")
+        try {
+            onMain { model().seerr.connect(mock, "demo", "demo") }
+            requests("Anfrage 90002", "Anfrage 90001")
+        } finally {
+            debug("delay?requests=0")
         }
     }
 }
