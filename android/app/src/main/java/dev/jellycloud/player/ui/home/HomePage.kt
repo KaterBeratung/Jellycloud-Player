@@ -272,11 +272,13 @@ fun HomePage() {
     val content = (store.hasLoaded || store.loadError != null) && !store.isEmptyPage
     Box(Modifier.fillMaxSize()) {
         // Ambient Glow: oben nur ohne Banner (bis 1.2.127 lag er immer hinter ihm, und beim Rollen wanderte seine Unterkante als harte Kante ueber den Schein),
-        // unten nur bis unter das Banner in Ruhelage. Fernseher: beide Scheine so weit wie auf jeder Seite; das Bild des Bildkopfs deckt sie bis auf seinen
-        // unteren Rand und weicht ihnen, sobald der Fokus in den Reihen ist (`TvHome`)
-        dev.jellycloud.player.design.AmbientGlow(dev.jellycloud.player.core.Glow.Scope.HOME, bottomReach = if (layout.isTV) null else
-            dev.jellycloud.player.core.Glow.homeReach(pageHeight, if (store.slides.isNotEmpty()) bannerHeight.value else null,
-                dev.jellycloud.player.design.glowReachLimit()).dp, top = layout.isTV || bannerGone)
+        // unten bis unter das Banner und beim Rollen mit ihm hinauf, bis er so hoch steht wie auf den anderen Seiten (Wunsch des Nutzers vom 28.12.2026:
+        // "der soll ueberall gleich sein"; bis 1.2.140 blieb er auch gerollt so niedrig wie unter dem Banner, ganz ohne Banner war er hoeher als dort).
+        // Fernseher: beide Scheine so weit wie auf jeder Seite; das Bild des Bildkopfs deckt sie bis auf seinen unteren Rand und weicht ihnen, sobald der
+        // Fokus in den Reihen ist (`TvHome`)
+        dev.jellycloud.player.design.AmbientGlow(Glow.Scope.HOME, top = layout.isTV || bannerGone) {
+            if (layout.isTV || !banner || list.firstVisibleItemIndex > 0) 0f else (bannerPx - list.firstVisibleItemScrollOffset) / density.density
+        }
         HeaderAbove(
             overlap = content,
             body = {

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -34,7 +35,7 @@ import dev.jellycloud.player.core.Glow
 
 // Ambient Glow (Vorlage: AmbientGlow.swift der Apple-App, glow.js der Windows-App): ein weicher Lichtschein, der vom oberen und vom unteren Rand in
 // die Seite faellt, wie eine sehr diffuse Taschenlampe. Je Rand ein elliptischer Verlauf mit Glockenabfall, Mittelpunkt 8 % ausserhalb des Randes,
-// Radien so breit und so hoch wie die Flaeche; kein Bild, keine Unschaerfe, keine Bewegung: er kostet beim Zeichnen so gut wie nichts. Mit Verlauf
+// Radien so breit und so hoch wie die Flaeche; kein Bild, keine Unschaerfe, keine eigene Bewegung: er kostet beim Zeichnen so gut wie nichts. Mit Verlauf
 // laufen die zwei Farben quer ueber denselben Lichtfleck. Bei 0 % zeichnet er nichts. Liegt hinter dem Inhalt, nimmt keine Eingaben an und ist fuer die
 // Bedienungshilfen unsichtbar.
 
@@ -43,22 +44,24 @@ import dev.jellycloud.player.core.Glow
 fun glowReachLimit(): Float = LocalLayout.current.let { if (it.isTablet || it.isTV) 760f else 600f }
 
 /**
- * Der Glow eines Bereichs hinter einer Seite. `bottomReach`: Reichweite des unteren Scheins (Startseite: bis unter das Banner); sonst 58 % der Hoehe,
- * hoechstens `glowReachLimit`. `bottom = false` und `topReach`: nur der obere Schein, so weit wie auf einer Seite dieser Hoehe (Flaeche hinter einer
- * Leiste, `GlowVeil`). `top`: ob der obere gerade scheint (Startseite: nicht, solange ihr Banner da ist); er blendet weich.
+ * Der Glow eines Bereichs hinter einer Seite, von oben und unten 58 % der Hoehe weit, hoechstens `glowReachLimit`. `bannerBottom`: Unterkante des Banners
+ * im Bild (dp; 0: keines zu sehen), bis zu der der untere Schein reicht (Startseite). Sie wandert beim Rollen und wird deshalb erst beim Zeichnen
+ * gelesen: der Schein waechst mit, ohne dass die Seite neu zusammengesetzt oder gemessen wird. `bottom = false` und `topReach`: nur der obere Schein, so
+ * weit wie auf einer Seite dieser Hoehe (Flaeche hinter einer Leiste, `GlowVeil`). `top`: ob der obere gerade scheint (Startseite: nicht, solange ihr
+ * Banner da ist); er blendet weich.
  */
 @Composable
-fun AmbientGlow(scope: Glow.Scope, modifier: Modifier = Modifier, bottomReach: Dp? = null, bottom: Boolean = true, topReach: Dp? = null, top: Boolean = true) {
+fun AmbientGlow(scope: Glow.Scope, modifier: Modifier = Modifier, bottom: Boolean = true, topReach: Dp? = null, top: Boolean = true, bannerBottom: () -> Float = { 0f }) {
     val model = LocalAppModel.current
     val prefs by model.prefs.collectAsState()
     val style = remember(prefs, scope) { Glow.resolve(prefs, scope) }
-    GlowLayer(style, modifier, bottomReach, bottom, topReach, top)
+    GlowLayer(style, modifier, bottom, topReach, top, bannerBottom)
 }
 
 @Composable
-fun GlowLayer(style: Glow.Style, modifier: Modifier = Modifier, bottomReach: Dp? = null, bottom: Boolean = true, topReach: Dp? = null, top: Boolean = true) {
+fun GlowLayer(style: Glow.Style, modifier: Modifier = Modifier, bottom: Boolean = true, topReach: Dp? = null, top: Boolean = true, bannerBottom: () -> Float = { 0f }) {
     val limit = glowReachLimit()
-    // Farbe und Staerke aendern sich weich (am Regler laufend), der Lichtfleck selbst steht
+    // Farbe und Staerke aendern sich weich (am Regler laufend), der Lichtfleck selbst wird dabei nicht neu gemessen
     val first by animateColorAsState(rgbColor(style.rgb), Motion.fade(), label = "glow1")
     val second by animateColorAsState(rgbColor(style.rgb2 ?: style.rgb), Motion.fade(), label = "glow2")
     val peak by animateFloatAsState(Glow.peak(style.intensity / 100.0).toFloat(), Motion.fade(), label = "glowPeak")
@@ -70,7 +73,10 @@ fun GlowLayer(style: Glow.Style, modifier: Modifier = Modifier, bottomReach: Dp?
         // Oben buendig; ist die Flaeche niedriger als der Schein (hinter einer Leiste), laeuft er unter ihrem Rand weiter und wird dort abgeschnitten
         Light(first, second, two, peak, fromTop = true,
             Modifier.align(Alignment.TopCenter).fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(topReach ?: reach).graphicsLayer { alpha = above })
-        if (bottom) Light(first, second, two, peak, fromTop = false, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomReach ?: reach))
+        if (bottom) Light(first, second, two, peak, fromTop = false, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(reach).graphicsLayer {
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            scaleY = Glow.homeReach(maxHeight.value, bannerBottom(), reach.value) / reach.value.coerceAtLeast(1f)
+        })
     }
 }
 

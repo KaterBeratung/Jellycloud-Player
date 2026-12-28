@@ -3,8 +3,8 @@
 // die Scheine sind. Jede Seite nennt ihren Bereich am eigenen Element (data-glow="home" | "movies" | ...); Seiten ohne Bereich (Detailseite,
 // Player) zeigen keinen. Gezeichnet wird mit CSS-Verlaeufen ohne Unschaerfe und ohne laufende Bewegung; ein Wechsel blendet in 0,3 s.
 //
-// Startseite: von unten nur bis unter die Unterkante des Banners in Ruhelage (mindestens 160 px), von oben erst, wenn kein Banner da ist
-// oder es ganz hinausgescrollt ist; der Banner selbst bleibt, wie er ist (beide liegen nie uebereinander).
+// Startseite: von unten bis unter die Unterkante des Banners (mindestens 160 px), beim Scrollen mit ihr hinauf bis zur Hoehe der anderen Seiten, von oben
+// erst, wenn kein Banner da ist oder es ganz hinausgescrollt ist; das Banner selbst bleibt, wie es ist (beide liegen nie uebereinander).
 import { state } from './state.js';
 
 const Glow = window.JCGlow;
@@ -51,29 +51,20 @@ function paint(el, style, edge) {
   el.classList.add('on');
 }
 
-/** Hoehen der Scheine: 58 % der Fensterhoehe, hoechstens die Reichweite; auf der Startseite unten nur bis unter das Banner. */
+/** Hoehen der Scheine: 58 % der Fensterhoehe, hoechstens die Reichweite. Auf der Startseite kuerzt `placeBottom` den unteren, solange ihr Banner da ist. */
 function layout() {
   if (!layer) return;
-  const h = window.innerHeight;
-  const reach = Glow.edgeReach(h, pageReach());
-  for (const el of tops()) el.style.height = `${reach}px`;
-  let low = reach;
-  const hero = current?.dataset.glow === 'home' ? current.querySelector('.hero') : null;
-  if (hero) {
-    const scroller = current.closest('#view');
-    const restBottom = heroBottomNow(hero) + (scroller?.scrollTop ?? 0);
-    low = Math.min(reach, Glow.homeReach(h, restBottom, pageReach()));
-  }
-  bottom.style.height = `${low}px`;
-  bottomHeight = low;
-  watchHeroEdge(hero);
+  bottomHeight = Glow.edgeReach(window.innerHeight, pageReach());
+  for (const el of [...tops(), bottom]) el.style.height = `${bottomHeight}px`;
+  watchHeroEdge(current?.dataset.glow === 'home' ? current.querySelector('.hero') : null);
 }
 
 /**
- * Startseite: der untere Schein beginnt nie unter dem Banner. Reicht der Platz unter ihm nicht fuer die Mindesthoehe (kleine Fenster) oder liegt
- * seine Unterkante unter dem Fensterrand, rutscht der Schein so weit nach unten, dass er an der Unterkante bei null beginnt, und steigt beim Scrollen
- * mit ihr auf. Vorher ragte er unter das deckende Banner, und an dessen Unterkante stand eine harte Kante (der Schein war dort schon hell; Plan P23,
- * Durchsicht der Aufnahmen). Verschoben wird per transform, das braucht kein neues Layout.
+ * Startseite: der untere Schein beginnt an der Unterkante des Banners, nie darunter, und waechst beim Scrollen mit ihr, bis er so hoch steht wie auf den
+ * anderen Seiten (Wunsch des Nutzers vom 28.12.2026: "der soll ueberall gleich sein"; bis 1.2.140 blieb er auch gescrollt so niedrig wie unter dem
+ * Banner). Reicht der Platz unter ihm nicht fuer die Mindesthoehe (kleine Fenster) oder liegt seine Unterkante unter dem Fensterrand, rutscht der Schein
+ * so weit nach unten, dass er an der Unterkante bei null beginnt. Ragte er unter das deckende Banner, stuende an dessen Unterkante eine harte Kante (Plan
+ * P23, Durchsicht der Aufnahmen). Gestaucht und verschoben wird per transform, das braucht kein neues Layout.
  */
 let bottomHeight = 0;
 let edgeHero = null;
@@ -87,9 +78,10 @@ function heroBottomNow(hero) {
 function placeBottom() {
   edgeFrame = 0;
   if (!edgeHero?.isConnected) return (bottom.style.transform = '');
-  const free = window.innerHeight - heroBottomNow(edgeHero); // Platz unter dem Banner im Fenster
-  const shift = Math.max(0, Math.min(bottomHeight, Math.round(bottomHeight - free)));
-  bottom.style.transform = shift ? `translateY(${shift}px)` : '';
+  const edge = heroBottomNow(edgeHero);
+  const low = Glow.homeReach(window.innerHeight, edge, bottomHeight);
+  const shift = Math.max(0, Math.min(low, Math.round(low - (window.innerHeight - edge)))); // fehlt unter dem Banner Platz
+  bottom.style.transform = low < bottomHeight ? `translateY(${shift}px) scaleY(${low / bottomHeight})` : '';
 }
 const onEdgeScroll = () => {
   if (!edgeFrame) edgeFrame = requestAnimationFrame(placeBottom);

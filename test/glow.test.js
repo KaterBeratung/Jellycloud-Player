@@ -125,11 +125,12 @@ test('Von oben und unten: jeder Schein reicht 58 % der Hoehe (hoechstens 760); i
   assert.equal(Glow.peak(1), 0.85);
 });
 
-test('Startseite: mit Banner reicht der Schein von unten bis unter dessen Unterkante, ohne Banner so weit wie sonst', () => {
-  assert.equal(Glow.homeReach(956, 694, 600), 262);
-  assert.equal(Glow.homeReach(956, null, 600), 600);
-  assert.equal(Glow.homeReach(2000, 300, 600), 600);
-  assert.equal(Glow.homeReach(700, 690, 600), 160);
+test('Startseite: der untere Schein reicht bis unter das Banner, das beim Scrollen hinaufwandert; nie hoeher als auf den anderen Seiten', () => {
+  const reach = Glow.edgeReach(956, 600);
+  assert.equal(Glow.homeReach(956, 694, reach), 262);
+  assert.equal(Glow.homeReach(956, 820, reach), 160);
+  assert.equal(Glow.homeReach(956, 494, reach), 462);
+  for (const edge of [300, 0, -400]) assert.equal(Glow.homeReach(956, edge, reach), reach, `Unterkante ${edge}`);
 });
 
 test('CSS: einfarbig ein elliptischer Verlauf, mit Verlauf Farben quer in der Form des Lichtflecks; aus = nichts', () => {

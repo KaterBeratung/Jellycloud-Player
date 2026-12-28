@@ -252,14 +252,10 @@
   /** Reichweite jedes der beiden Scheine von oben und unten: 58 % der Hoehe, hoechstens limit (Telefon 600, sonst 760). */
   function edgeReach(height, limit) { return Math.max(0, Math.min(limit == null ? 760 : limit, height * 0.58)); }
   /**
-   * Startseite: mit Banner reicht der Schein von unten nur bis unter dessen Unterkante in Ruhelage (mindestens 160), nie weiter als auf den
-   * anderen Seiten; ohne Banner so weit wie dort (HomeView.homeGlowReach der Apple-App). bannerBottom null: kein Banner.
+   * Startseite: mit Banner reicht der Schein von unten bis unter dessen Unterkante im Fenster (mindestens 160), nie weiter als auf den anderen Seiten
+   * (reach). Die Apple-App rechnet mit der Ruhelage (HomeView.homeGlowReach): dort bleibt er auch gescrollt niedriger als auf den anderen Seiten.
    */
-  function homeReach(screen, bannerBottom, limit) {
-    var page = limit == null ? 760 : limit;
-    if (bannerBottom == null) return page;
-    return Math.min(page, Math.max(160, screen - bannerBottom));
-  }
+  function homeReach(screen, bannerBottom, reach) { return Math.min(reach, Math.max(160, screen - bannerBottom)); }
 
   /**
    * CSS fuer einen der beiden Scheine (edge 'top' | 'bottom'): ein elliptischer Verlauf, Mittelpunkt waagerecht mittig und 8 % der Hoehe

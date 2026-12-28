@@ -256,7 +256,9 @@ object Glow {
     /** Reichweite jedes der beiden Scheine von oben und unten: 58 % der Hoehe, hoechstens limit (Telefon 600, sonst 760). */
     fun edgeReach(height: Float, limit: Float = 760f): Float = (height * 0.58f).coerceIn(0f, limit)
 
-    /** Startseite: mit Banner reicht der Schein von unten nur bis unter dessen Unterkante (mindestens 160), ohne Banner so weit wie sonst. */
-    fun homeReach(screen: Float, bannerBottom: Float?, limit: Float = 760f): Float =
-        if (bannerBottom == null) limit else minOf(limit, maxOf(160f, screen - bannerBottom))
+    /**
+     * Startseite: mit Banner reicht der Schein von unten bis unter dessen Unterkante im Bild (mindestens 160), nie weiter als auf den anderen Seiten
+     * (reach). Die Apple-App rechnet mit der Ruhelage: dort bleibt er auch gescrollt niedriger.
+     */
+    fun homeReach(screen: Float, bannerBottom: Float, reach: Float): Float = minOf(reach, maxOf(160f, screen - bannerBottom))
 }

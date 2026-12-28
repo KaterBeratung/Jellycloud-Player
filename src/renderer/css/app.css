@@ -847,7 +847,9 @@ kbd { display: inline-block; padding: 3px 9px; border-radius: 7px; background: v
 #glow i, .glow-preview i, .topbar-page i { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity calc(300ms * var(--dur)) ease-in-out; }
 #glow i.on, .glow-preview i.on, .topbar-page i.on { opacity: 1; }
 #glow .glow-top, .glow-preview .glow-top, .topbar-page .glow-top { top: 0; }
-#glow .glow-bottom, .glow-preview .glow-bottom { bottom: 0; }
+#glow .glow-bottom, .glow-preview .glow-bottom { bottom: 0; transform-origin: bottom; }
+/* Startseite: er waechst beim Scrollen mit dem Banner. Eigene Ebene, sonst malte Chromium ihn in jedem Bild neu */
+#glow[data-scope='home'] .glow-bottom { will-change: transform; }
 #glow.hero-visible .glow-top.on { opacity: 0; }
 #glow.instant i { transition: none; } /* Seitenwechsel: der Schein wechselt mit der Seite, ohne Ueberblenden */
 .glow-preview { position: relative; width: 100%; min-width: 220px; height: 132px; border-radius: 18px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); }

@@ -745,7 +745,8 @@ export function homeView() {
         heroHost.replaceChildren();
         rows.replaceChildren();
         el.classList.add('no-hero');
-        showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: start }));
+        showPageStatus(el, pageStatus({ kind: 'failed', text: pageError(e, 'Start'), retry: () => { const done = start(); refreshGlow(); return done; } }));
+        refreshGlow(); // der Platz des Banners ist fort: der Schein reicht so hoch wie auf den anderen Seiten
       }
     });
 

@@ -156,10 +156,12 @@ class GlowTest {
         assertEquals(Glow.hex(Glow.PALETTE[6]), Glow.general(p).customHex)
     }
 
+    /** Bis unter das Banner, das beim Rollen hinaufwandert; nie hoeher als auf den anderen Seiten. */
     @Test fun startseite() {
-        assertEquals(262f, Glow.homeReach(956f, 694f, 600f))
-        assertEquals(600f, Glow.homeReach(956f, null, 600f))
-        assertEquals(600f, Glow.homeReach(2000f, 300f, 600f))
-        assertEquals(160f, Glow.homeReach(700f, 690f, 600f))
+        val reach = Glow.edgeReach(956f, 600f)
+        assertEquals(262f, Glow.homeReach(956f, 694f, reach))
+        assertEquals(160f, Glow.homeReach(956f, 820f, reach))
+        assertEquals(462f, Glow.homeReach(956f, 494f, reach))
+        for (edge in listOf(300f, 0f, -400f)) assertEquals("Unterkante $edge", reach, Glow.homeReach(956f, edge, reach))
     }
 }

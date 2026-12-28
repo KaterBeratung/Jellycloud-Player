@@ -97,6 +97,18 @@ class GlowEdgeTest {
         return max(max(r, g), b) - min(min(r, g), b)
     }
 
+    /** Der untere Schein steht so hoch wie auf der Seite `other`: gleiche Farben am linken Rand (dort liegt nichts ueber ihm) von der Reiterleiste bis zur Mitte. */
+    private fun Bitmap.assertGlowsLike(other: Bitmap) {
+        val dp = screen.density.density
+        for (up in 130..500 step 30) {
+            val y = height - (up * dp).toInt()
+            val (a, b) = getPixel(4, y) to other.getPixel(4, y)
+            val off = listOf(16, 8, 0).maxOf { abs((a shr it and 0xff) - (b shr it and 0xff)) }
+            assertTrue("$up dp ueber dem unteren Rand: ${Integer.toHexString(a)} statt ${Integer.toHexString(b)}", off <= 3)
+        }
+        assertTrue("dort scheint er ueberhaupt", other.tint(4, height - (130 * dp).toInt()) > 20)
+    }
+
     @Test fun handyEinstellungenVonGanzOben() {
         signIn()
         screen.onAllNodes(hasContentDescription("Profil", substring = true) and hasClickAction())[0].performClick()
@@ -128,6 +140,8 @@ class GlowEdgeTest {
         screen.onNode(hasContentDescription("Filme") and hasClickAction()).performClick()
         waitText(" Titel")
         settle()
+        // Von unten steht der Schein auf der gerollten Startseite so hoch wie auf Filme (bis 1.2.140 nur so weit wie unter dem Banner)
+        scrolled.assertGlowsLike(shot("glow-filme"))
         screen.onNode(hasContentDescription("Start") and hasClickAction()).performClick()
         settle()
         screen.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(3)
@@ -137,24 +151,43 @@ class GlowEdgeTest {
         assertTrue("Schein in der obersten Zeile nach dem Reiterwechsel ($again)", again > 60)
     }
 
+    /** Ohne Banner steht der untere Schein ebenso hoch wie auf Filme (bis 1.2.140 hoeher: bis zur groessten Reichweite statt 58 % der Hoehe). */
+    @Test @Config(qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
+    fun startseiteOhneBannerWieFilme() {
+        signIn()
+        kotlinx.coroutines.runBlocking { model().settings.update { it.copy(homeHero = false) } }
+        screen.waitUntil(10_000) { screen.onAllNodes(hasTestTag("heroSlide")).fetchSemanticsNodes().isEmpty() }
+        settle()
+        val home = shot("glow-start-ohne-banner")
+        screen.onNode(hasContentDescription("Filme") and hasClickAction()).performClick()
+        waitText(" Titel")
+        settle()
+        home.assertGlowsLike(shot("glow-filme"))
+    }
+
     /**
      * Beim Rollen wandert die Unterkante des Banners durch das Bild: ueber ihr endet es in der Farbe der Seite, unter ihr steht dieselbe (Apple: der obere
-     * Schein kommt erst, wenn das Banner hinaus ist). Bis 1.2.127 lag er schon unter dem Banner, und eine waagerechte Kante rollte mit.
+     * Schein kommt erst, wenn das Banner hinaus ist). Bis 1.2.127 lag er schon unter dem Banner, und eine waagerechte Kante rollte mit. Der untere
+     * Schein beginnt an ihr und steigt mit ihr auf, in Ruhe wie unterwegs.
      */
     @Test @Config(qualifiers = "de-rDE-w393dp-h852dp-port-night-xxhdpi")
     fun keineKanteUnterDemBanner() {
         signIn()
         fun edge() = screen.onAllNodes(hasTestTag("heroSlide")).fetchSemanticsNodes().maxOf { it.boundsInRoot.bottom }
-        // Knapp unter der Kopfzeile: dort ist der obere Schein kraeftig
-        val at = 200 * screen.density.density
-        screen.onAllNodes(hasScrollToIndexAction())[0].performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, edge() - at) }
-        settle()
-        val image = shot("glow-start-unterkante")
-        val y = edge().roundToInt()
-        assertTrue("die Unterkante steht im Bild ($y)", y in 300..900)
-        for (x in listOf(image.width / 4, image.width / 2, image.width - 8)) {
-            val step = image.tint(x, y + 4) - image.tint(x, y - 4)
-            assertTrue("keine Kante bei $x (${image.tint(x, y - 4)} ueber ihr, ${image.tint(x, y + 4)} darunter)", abs(step) < 6)
+        val dp = screen.density.density
+        // In Ruhe, unterwegs, zuletzt knapp unter der Kopfzeile: dort ist der obere Schein kraeftig
+        for (at in listOf(null, 560, 420, 200)) {
+            if (at != null) screen.onAllNodes(hasScrollToIndexAction())[0].performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, edge() - at * dp) }
+            settle()
+            val image = shot("glow-start-unterkante-${at ?: "ruhe"}")
+            val y = edge().roundToInt()
+            assertTrue("die Unterkante steht im Bild ($at: $y)", y in 300..(image.height - 300))
+            for (x in listOf(4, image.width / 4, image.width / 2, image.width - 8)) {
+                val step = image.tint(x, y + 4) - image.tint(x, y - 4)
+                assertTrue("$at: keine Kante bei $x (${image.tint(x, y - 4)} ueber ihr, ${image.tint(x, y + 4)} darunter)", abs(step) < 6)
+            }
+            // Auf halbem Weg zwischen ihr und dem unteren Rand scheint er schon: er reicht bis zu ihr hinauf
+            if (at == 560 || at == 420) image.tint(4, (y + image.height) / 2).let { assertTrue("$at: der Schein reicht bis zur Unterkante ($it)", it > 8) }
         }
     }
 
