@@ -404,6 +404,104 @@ class TrackWishTest {
         assertEquals(-1, TrackWish.tracks(file(streams, 2, 3), off, server).subtitleIndex)
     }
 
+    // MARK: Kommt eine Untertiteldatei dazu, zaehlt der Server die Spuren derselben Fassung anders
+
+    /** Was in der Datei steckt: Ton und Untertitel auf Englisch und Deutsch. */
+    private val inFile = listOf(eng(0), ger(0), engSub(0), gerSub(0))
+    private fun beside(language: String, codec: String = "srt", text: Boolean = true) = sub(0, language).copy(codec = codec, isExternal = true, isTextSubtitleStream = text)
+
+    /** Die Fassung, wie der Server sie zaehlt: zuerst die Dateien neben dem Film, dann das Bild und was in der Datei steckt. Englisch ist die Vorgabe. */
+    private fun film(own: List<MediaStream>, vararg beside: MediaStream): MediaSource {
+        val streams = (beside.toList() + MediaStream(type = "Video") + own).mapIndexed { i, t -> t.copy(index = i) }
+        return file(streams, streams.first { it.isAudio && it.isExternal != true }.index).copy(id = "v")
+    }
+
+    private fun picked(source: MediaSource, audio: Int?, subtitle: Int?) = TrackWish.Choice("v", audio, subtitle, streams = source.streams)
+    private fun numbers(choice: TrackWish.Choice, source: MediaSource) = TrackWish.tracks(source, choice, server).let { it.audioIndex to it.subtitleIndex }
+
+    @Test fun eineDateiKommtDazuOderGehtTonUndUntertitelBleiben() {
+        val before = film(inFile)
+        val after = film(inFile, beside("ara"))
+        assertEquals("kommt dazu", 3 to 5, numbers(picked(before, 2, 4), after))
+        assertEquals("geht", 2 to 4, numbers(picked(after, 3, 5), before))
+        assertEquals("bleibt", 3 to 5, numbers(picked(after, 3, 5), after))
+        // Was nur laeuft, ohne dass jemand es verlangt haette, ebenso
+        val runs = PlaybackPlanner.running(TrackWish.Choice("v", streams = before.streams), Media.StreamChoice(2, 4))
+        assertEquals(3 to 5, numbers(runs, after))
+        assertEquals("gelesen in der neuen, gilt sie dort weiter", picked(after, 3, 5), picked(before, 2, 4).inside(after))
+        assertEquals("eine Datei daneben, vor der eine andere steht", 1 to 1, film(inFile, beside("ara"), beside("fre", "subrip")).let { both ->
+            TrackWish.renumbered(0, film(inFile, beside("fre")).streams, both.streams) to TrackWish.renumbered(0, film(inFile, beside("fre", "subrip")).streams, both.streams)
+        })
+        assertEquals("in einer anderen Fassung hat sie niemand verlangt", 2 to -1, numbers(picked(before, 2, 4), after.copy(id = "neu")))
+    }
+
+    @Test fun gleichBenannteEigeneSpurenBehaltenIhreReihenfolge() {
+        val twins = listOf(eng(0), ger(0), ger(0), gerSub(0), gerSub(0))
+        val before = film(twins)
+        val after = film(twins, beside("ger", "subrip"))
+        assertEquals(listOf(3 to 5, 4 to 6), listOf(numbers(picked(before, 2, 4), after), numbers(picked(before, 3, 5), after)))
+        assertEquals(listOf(2 to 4, 3 to 5), listOf(numbers(picked(after, 3, 5), before), numbers(picked(after, 4, 6), before)))
+        assertEquals("die Datei daneben bleibt die Datei daneben", 1, TrackWish.renumbered(0, after.streams, film(twins, beside("ara"), beside("ger")).streams))
+        val two = arrayOf(beside("ger"), beside("ger"))
+        assertEquals("die zweite von zwei gleichen bleibt die zweite", 2, TrackWish.renumbered(1, film(inFile, *two).streams, film(inFile, beside("ara"), *two).streams))
+    }
+
+    @Test fun dieGewaehlteDateiDanebenIstWeg() {
+        val chosen = picked(film(inFile, beside("ger")), 3, 0)
+        assertEquals("die Filmdatei hat dieselbe Sprache", 2 to 4, numbers(chosen, film(inFile)))
+        val without = film(inFile.dropLast(1))
+        assertEquals("sie hat keine: keine Nummer, auch nicht die naechste", null, chosen.inside(without).subtitleIndex)
+        assertEquals("dann entscheiden die Einstellungen", 2 to -1, numbers(chosen, without))
+        assertEquals("erzwungene sind keine vollen", null, chosen.inside(film(inFile.dropLast(1) + sub(0, "ger", forced = true))).subtitleIndex)
+    }
+
+    @Test fun derServerBerichtigtDieSpracheEinerEigenenSpur() {
+        val before = film(inFile)
+        val after = film(listOf(eng(0), fre(0), engSub(0), freSub(0)), beside("ara"))
+        assertEquals(3 to 5, numbers(picked(before, 2, 4), after))
+        assertEquals("bei einer anderen Zahl von Spuren sagt die Stelle nichts", null, picked(before, 2, 4).inside(film(listOf(eng(0), fre(0), fre(0)))).audioIndex)
+        assertEquals("steht die Sprache jetzt an anderer Stelle, gilt sie", 1 to 3, numbers(picked(before, 2, 4), film(listOf(ger(0), eng(0), gerSub(0), engSub(0)))))
+        val (cinema, long) = listOf("Kino", "Langfassung").map { ger(0).copy(title = it) }
+        assertEquals("die Stelle geht vor dem Namen", 2 to -1, numbers(picked(film(listOf(cinema, long)), 1, null), film(listOf(long, cinema), beside("ara"))))
+    }
+
+    @Test fun ausBleibtAusUndOhneListeGiltDieNummerWieSieIst() {
+        val before = film(inFile)
+        val after = film(inFile, beside("ara"))
+        assertEquals(3 to -1, numbers(picked(before, 2, -1), after))
+        assertEquals(null to null, picked(before, null, null).inside(after).let { it.audioIndex to it.subtitleIndex })
+        assertEquals("eine Nummer, die ihre Liste nicht nennt", null to null, picked(before, 9, 8).inside(after).let { it.audioIndex to it.subtitleIndex })
+        assertEquals("ohne Liste wie bisher", 3 to 5, numbers(TrackWish.Choice("v", 3, 5), after))
+        assertEquals(2 to -1, numbers(TrackWish.Choice("v", 2, 1), after))
+    }
+
+    /** Neuer Plan, anderes Geraet: der Server nennt als Vorgabe inzwischen, was er gemeldet bekam. Dass Deutsch gewaehlt war, erfaehrt der naechste Titel trotzdem. */
+    @Test fun dieselbeWiedergabeLaedtNeu() {
+        val before = film(inFile)
+        val asked = picked(before, 2, 4)
+        val after = film(inFile, beside("ara"))
+        val source = TrackWish.renewed(before, asked, after.copy(defaultAudioStreamIndex = 3, defaultSubtitleStreamIndex = 5))
+        assertEquals("die Spuren von jetzt, die Vorgabe von davor", after, source)
+        val wish = TrackWish.forNextTitle(source, asked.inside(source), server, playing = Media.StreamChoice(3, 5))
+        assertEquals(listOf("ger", true, "ger", true), listOf(wish.audio.track?.language, wish.audio.chosen, wish.subtitle.track?.language, wish.subtitle.chosen))
+        assertEquals(3 to 5, numbers(TrackWish.Choice(wish = wish), after))
+        assertEquals("und zurueck", before, TrackWish.renewed(source, asked.inside(source), before))
+    }
+
+    /** Ohne Umwandeln fehlt die Tondatei daneben auch in der neuen Liste; umgerechnet wird trotzdem nach der ganzen, und verlangt gilt sie auch dort nicht. */
+    @Test fun ohneUmwandelnBleibtVerborgenWasEsWar() {
+        val dub = audio(0, "ger").copy(isExternal = true)
+        val before = film(inFile, dub)
+        val after = film(inFile, beside("ara"), beside("ger", "pgssub", text = false), dub)
+        val asked = picked(before, 3, 5).inside(TrackWish.playable(before))
+        assertEquals("die Wahl behaelt die ganze Liste", picked(before, 3, 5), asked)
+        val source = TrackWish.renewed(TrackWish.playable(before), asked, after)
+        assertEquals(TrackWish.playable(after), source)
+        assertEquals(5 to 7, numbers(asked.inside(after), source))
+        assertEquals("wer alles darf, behaelt alles", after, TrackWish.renewed(before, asked, after))
+        assertEquals("die Tondatei ist keine Wahl, und Deutsch aus der Datei auch nicht", 4 to -1, numbers(picked(before, 0, -1).inside(after), source))
+    }
+
     /** Die Seite gibt ihn dem Player als Text mit, und er uebersteht eine neu aufgebaute Seite. */
     @Test fun eineWahlUeberstehtDenWegAlsText() {
         val source = file(both + gerSub(3) + engSub(4), 1, 3)

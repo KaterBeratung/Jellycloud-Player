@@ -16,22 +16,30 @@ import kotlinx.serialization.Serializable
 object TrackWish {
     /**
      * Eine Wahl; alles darf fehlen. Die Nummern hat jemand in dieser Fassung verlangt (Detailseite, Player), -1 heisst "Untertitel aus"; den Wunsch gibt der
-     * Titel davor mit.
+     * Titel davor mit. Die Nummern gelten nur in der Spurliste, aus der sie stammen (`streams`): kommt am Server eine Untertiteldatei dazu, zaehlt er in
+     * derselben Fassung anders. Wer die Wahl liest (`inside`), rechnet um; ohne Liste gelten sie, wie sie sind.
      */
     @Serializable
-    data class Choice(val mediaSourceId: String? = null, val audioIndex: Int? = null, val subtitleIndex: Int? = null, val wish: Wish? = null) {
+    data class Choice(
+        val mediaSourceId: String? = null, val audioIndex: Int? = null, val subtitleIndex: Int? = null, val wish: Wish? = null, val streams: List<MediaStream>? = null,
+    ) {
         /**
-         * Dieselbe Wahl fuer genau diese Fassung, nur mit Nummern, die es darin gibt. Meinte sie eine andere (auf dem Server liegt inzwischen eine andere
-         * Datei), hat hier niemand etwas verlangt.
+         * Dieselbe Wahl fuer genau diese Fassung, mit den Nummern, die ihre Spuren darin jetzt haben, und nur mit solchen, die es gibt. Meinte sie eine andere
+         * (auf dem Server liegt inzwischen eine andere Datei), hat hier niemand etwas verlangt.
          */
         fun inside(source: MediaSource?): Choice {
             val here = mediaSourceId == null || source?.id == null || mediaSourceId == source.id
-            fun known(n: Int?, tracks: List<MediaStream>?) = n?.takeIf { here && tracks.orEmpty().any { t -> t.index == it } }
+            // `playable` laesst Spuren weg und zaehlt doch wie die ganze Liste. Verglichen werden nur ganze: an welcher Stelle eine steht, sagt nur die
+            val whole = source?.streams.orEmpty().let { now -> streams?.takeIf { it.filterNot(Media::onlyConverted) == now } ?: now }
+            fun known(n: Int?, tracks: List<MediaStream>?) = counted(n, whole)?.takeIf { here && tracks.orEmpty().any { t -> t.index == it } }
             return copy(
                 mediaSourceId = source?.id ?: mediaSourceId, audioIndex = known(audioIndex, source?.audios),
-                subtitleIndex = if (here && subtitleIndex == -1) -1 else known(subtitleIndex, source?.subtitles),
+                subtitleIndex = if (here && subtitleIndex == -1) -1 else known(subtitleIndex, source?.subtitles), streams = whole,
             )
         }
+
+        /** Eine Nummer aus der Liste dieser Wahl, wie `to` sie zaehlt. */
+        fun counted(index: Int?, to: List<MediaStream>): Int? = if (streams.isNullOrEmpty()) index else renumbered(index, streams, to)
     }
 
     /** Einstellungen, Sprache der Oberflaeche und Kanaele der Tonausgabe, wie bei Media.pickStreams. */
@@ -102,6 +110,43 @@ object TrackWish {
             { hadOthers && offered.indexOf(it) == place },
             { it.isDefault == true },
         ))
+    }
+
+    /** Dieselbe Datei neben dem Film. Ihr Format nennt der Server mal nach der Endung, mal nach dem Decoder. */
+    private fun sameFile(a: MediaStream, b: MediaStream): Boolean = same(a, b) && a.label == b.label &&
+        a.format.replace("subrip", "srt") == b.format.replace("subrip", "srt") && Media.forHearingImpaired(a) == Media.forHearingImpaired(b)
+
+    /**
+     * Die Nummer `index` der Spurliste `from` in der Liste `to` derselben Fassung; null: die Spur gibt es dort nicht. Der Server zaehlt Dateien neben dem Film
+     * vor dessen eigenen Spuren: kommt eine dazu oder geht eine, verschieben sich alle Nummern. Die eigenen bleiben dabei an ihrer Stelle in der Datei (hat er
+     * nur ihre Sprache berichtigt, sind es dieselben), Dateien erkennt man an ihren Angaben. Fehlt die Spur jetzt, gilt eine derselben Sprache und Art, nie
+     * bloss die naechste.
+     */
+    fun renumbered(index: Int?, from: List<MediaStream>, to: List<MediaStream>): Int? {
+        if (index == -1) return index
+        val wanted = from.firstOrNull { it.index == index } ?: return null
+        val isBeside = wanted.isExternal == true
+        fun List<MediaStream>.kin(all: Boolean) = filter { it.type == wanted.type && (all || (it.isExternal == true) == isBeside) }
+        val among = from.kin(false)
+        val offered = to.kin(false)
+        val found = if (isBeside) offered.filter { sameFile(it, wanted) }.getOrNull(among.filter { sameFile(it, wanted) }.indexOf(wanted)) else {
+            val there = offered.getOrNull(among.indexOf(wanted))
+            there?.takeIf { same(it, wanted) } ?: closest(wanted, among, offered) ?: there?.takeIf { offered.size == among.size }
+        }
+        return (found ?: closest(wanted, from.kin(true), to.kin(true)))?.index
+    }
+
+    /**
+     * Die Fassung `fresh`, in der eine laufende Wiedergabe weitergeht (neuer Plan, anderes Geraet): mit den Spuren, wie der Server sie jetzt zaehlt, und der
+     * Vorgabe von davor, denn er nennt inzwischen, was die App ihm gemeldet hat. `old`, die Fassung davor, zaehlt wie die Wahl.
+     */
+    fun renewed(old: MediaSource, choice: Choice, fresh: MediaSource): MediaSource {
+        val now = fresh.copy(
+            defaultAudioStreamIndex = choice.counted(old.defaultAudioStreamIndex, fresh.streams),
+            defaultSubtitleStreamIndex = choice.counted(old.defaultSubtitleStreamIndex, fresh.streams),
+        )
+        // Was bisher nicht zur Wahl stand (`playable`), steht es auch jetzt nicht
+        return if (choice.streams.orEmpty().any(Media::onlyConverted) && old.streams.none(Media::onlyConverted)) playable(now) else now
     }
 
     // MARK: Der Wunsch

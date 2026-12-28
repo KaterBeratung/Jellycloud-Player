@@ -696,7 +696,8 @@ object PlaybackPlanner {
     /**
      * Was gespielt werden soll. choice: die verlangten Spuren und Fassung, mit dem Wunsch aus dem Titel davor (`TrackWish`). versionName: ohne verlangte Fassung
      * die mit diesem Namen, sonst die erste. playing: was in dieser Fassung schon laeuft und weiterlaufen soll (andere Qualitaet, Rueckfall); verlangt hat es
-     * damit niemand. startMs: feste Stelle (Spurwechsel, Rueckfall); sonst nach resume die gemerkte Stelle oder der Anfang.
+     * damit niemand; die Nummern stammen aus derselben Spurliste wie die der Wahl. startMs: feste Stelle (Spurwechsel, Rueckfall); sonst nach resume die
+     * gemerkte Stelle oder der Anfang.
      */
     data class Request(
         val itemId: String, val choice: TrackWish.Choice = TrackWish.Choice(), val versionName: String? = null, val playing: Media.StreamChoice? = null,
@@ -708,6 +709,10 @@ object PlaybackPlanner {
 
     /** Womit `TrackWish` waehlt: an Lautsprecher und Kopfhoerer die Stereo-Spur derselben Sprache, ausser "Mehrkanalton behalten" oder Mehrkanal-Ausgabe. */
     fun how(prefs: AppPrefs, lang: String, outputChannels: Int) = TrackWish.How(prefs.streamPrefs, lang, Bitrate.trackChannels(prefs.keepSurround, outputChannels))
+
+    /** Der Eintrag mit der Fassung `source`, wie die Wiedergabe sie fuehrt (`TrackWish.renewed`). */
+    fun withVersion(item: BaseItem, source: MediaSource?): BaseItem =
+        if (source == null) item else item.copy(mediaSources = item.mediaSources?.map { if (it.id == source.id) source else it })
 
     /** Die Fassung, die spielt: die verlangte, sonst die mit dem Namen der vorigen, sonst die erste. */
     fun version(item: BaseItem, choice: TrackWish.Choice, name: String?): MediaSource? = item.mediaSources.orEmpty().let { all ->
@@ -773,7 +778,7 @@ object PlaybackPlanner {
             // Das Konto darf nicht umwandeln lassen. Lag es nur an einer Spur, die es bloss umgewandelt gibt, laeuft der Titel mit denen, die in der Datei stecken;
             // laeuft er schon (request.playing), bleibt es bei dem, was laeuft
             val direct = TrackWish.playable(chosen)
-            val inFile = TrackWish.tracks(direct, request.choice, how)
+            val inFile = TrackWish.tracks(direct, request.choice.inside(chosen), how)
             if (inFile != tracks) {
                 source = direct
                 tracks = inFile

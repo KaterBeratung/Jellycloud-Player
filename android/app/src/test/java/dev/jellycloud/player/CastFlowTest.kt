@@ -102,6 +102,7 @@ class CastFlowTest {
     @After fun aufraeumen() {
         if (PlaybackHost.isActive) PlaybackHost.finished(0L, 0L, false, null, null)
         scope.cancel()
+        if (mock.isNotEmpty()) debug("/__debug/variants?on=0")
     }
 
     private fun model() = ViewModelProvider(screen.activity)[AppModel::class.java]
@@ -275,6 +276,38 @@ class CastFlowTest {
         PlaybackHost.castAnswer(true)
         playing(next.name!!)
         assertEquals(next.id, (tv.plays.single()[0] as String).substringBefore(','))
+        player.pause().stop().destroy()
+    }
+
+    /**
+     * Folge 2 von "Harbor Lights" mit gewaehlten Untertiteln, dann kommt am Server eine Datei dazu und der Player plant neu: auf dem Fernseher laufen dieselben
+     * Spuren, und in Folge 3 auch, obwohl der Server die Untertitel von Folge 2 inzwischen als seine Vorgabe nennt und sich dort andere gemerkt hat.
+     */
+    @Test fun ausDemPlayerNachEinerNeuenDatei() {
+        debug("/__debug/variants?on=1")
+        signIn()
+        val (two, three) = List(2) { item("ep:Harbor Lights:1:${it + 2}") }
+        fun watched(item: BaseItem, audio: Int, subtitle: Int) {
+            val body = """{"ItemId":"${item.id}","MediaSourceId":"${item.id}","AudioStreamIndex":$audio,"SubtitleStreamIndex":$subtitle,"PositionTicks":0}"""
+            http.newCall(Request.Builder().url("$mock/Sessions/Playing/Progress").header("Authorization", model().client.value!!.authHeader).post(body.toRequestBody()).build()).execute().close()
+        }
+        watched(three, 1, 6)
+        val player = player(two)
+        PlaybackHost.picked(false, 4)
+        debug("/__debug/beside?id=${two.id}&lang=ara")
+        watched(two, 3, 5)
+        PlaybackHost.requestQuality(120, 1_234_000, 2, 4)
+        waitFor("neu geplant") { field(player.get(), "audioIndex") == 3 && field(player.get(), "loading") == false }
+        PlaybackHost.castList(true)
+        waitFor("Geraete") { cast.devices.isNotEmpty() }
+        PlaybackHost.castPick("living")
+        playing(two.name!!)
+        assertEquals(listOf(listOf(3, 5), listOf("ger", "ger")), listOf(tv.plays.single().drop(3), tv.heard))
+        waitFor("was danach kommt") { cast.hasNext }
+        tv.finish()
+        playing(three.name!!)
+        waitFor("die vollen deutschen Untertitel") { cast.tracks?.busy == false && tv.text == 7 }
+        assertEquals(listOf(1, 7), listOf(cast.tracks?.audioIndex, cast.tracks?.subtitleIndex))
         player.pause().stop().destroy()
     }
 

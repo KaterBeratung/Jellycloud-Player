@@ -8,6 +8,10 @@ import dev.jellycloud.player.core.Bitrate
 import dev.jellycloud.player.core.CastRules
 import dev.jellycloud.player.core.CastServer
 import dev.jellycloud.player.core.Handoff
+import dev.jellycloud.player.core.Media
+import dev.jellycloud.player.core.MediaSource
+import dev.jellycloud.player.core.MediaStream
+import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.StoredAccount
 import dev.jellycloud.player.core.TrackWish
 import kotlinx.coroutines.CompletableDeferred
@@ -62,7 +66,15 @@ class CastHubTest {
     private val TestScope.main get() = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
     /** Die Uhr beginnt nicht bei 0: eine Stunde vor dem Start gibt es auch. */
     private val TestScope.clock: () -> Long get() = { 100 * HOUR + testScheduler.currentTime }
-    private fun TestScope.tv() = Tv(main, clock)
+    private fun TestScope.tv() = Tv(main, clock) { shelf[it] }
+
+    /** Was der Server hat; Fernseher und App fragen beide ihn. */
+    private var shelf: Map<String, BaseItem> = ITEMS
+    /** Neben jedem Titel kommt eine Untertiteldatei dazu: der Server zaehlt die Spuren ab jetzt anders, ein Fernseher erst, wenn er neu laedt. */
+    private fun addFiles() { shelf = shelf.mapValues { it.value.withFileBeside() } }
+    private fun change(id: String, change: (MediaSource) -> MediaSource) {
+        shelf = shelf + (id to shelf.getValue(id).let { it.copy(mediaSources = it.mediaSources!!.map(change)) })
+    }
 
     /**
      * Die App mit zwei Fernsehern. at: unter welchen Adressen welcher Server antwortet; kept: was sie sich zuletzt gemerkt hat; resumes: diese Verbindung nimmt
@@ -147,6 +159,8 @@ class CastHubTest {
         }
 
         val itemId get() = state.session?.nowPlaying?.id
+        /** Die Karte: welche Nummern sie anbietet und wo der Haken steht. */
+        val card get() = state.tracks!!.let { listOf(it.audio.map(CastState.Track::index), it.subtitles.map(CastState.Track::index), it.audioIndex, it.subtitleIndex) }
         val seconds get() = Math.round(state.session!!.positionTicks.toDouble() / SEC)
         val launches get() = tv.asked.filter { it == "LAUNCH" || it == "STOP" }
 
@@ -612,6 +626,7 @@ class CastHubTest {
         assertEquals("Englisch steht dort an erster Stelle", listOf("e2,e3", 0.0, "e2-1", 1, 3), app.tv.plays[1])
         app.runs("e2")
         assertEquals(1, app.state.tracks?.audioIndex)
+        assertEquals("jeder Eintrag einmal", listOf("e1", "e2"), app.server!!.reads)
     }
 
     /** Der Server setzt gerade aus, wenn die naechste Folge beginnt: ihre Spuren und die gewaehlte Sprache kommen nach. */
@@ -877,6 +892,311 @@ class CastHubTest {
         app.tv.finish()
         app.await("Folge 2") { app.tv.plays.size == 3 }
         assertEquals(listOf(1, 3), app.tv.plays[2].drop(3))
+    }
+
+    // ---------- Am Server kommt eine Untertiteldatei dazu ----------
+
+    /** Gewaehlt auf der Detailseite oder gelaufen im Player: auf dem Fernseher laeuft dieselbe Spur, auch wenn sie dort inzwischen anders heisst. */
+    @Test fun neueDateiVorDemLaden() = runTest {
+        val film = ITEMS.getValue("film")
+        val streams = film.mediaSources!![0].streams
+        val requests = listOf(
+            PlayRequest(film, TrackWish.Choice("film-4k", 2, 4, streams = streams)),
+            PlayRequest(film, TrackWish.Choice("film-4k", streams = streams), startTicks = 0, playing = Media.StreamChoice(2, 4)),
+        )
+        addFiles()
+        for (request in requests) {
+            val app = App(this)
+            app.connect()
+            app.play(request)
+            assertEquals(listOf("film-4k", 3, 5), app.tv.plays.single().drop(2))
+            assertEquals(listOf("eng", "eng"), app.tv.heard)
+            assertEquals(listOf(listOf(2, 3), listOf(0, 4, 5, 6), 3, 5), app.card)
+        }
+    }
+
+    /** Der Player durfte nicht umwandeln lassen und bot nur an, was in der Datei steckt. Auf dem Fernseher steht wie immer alles zur Wahl. */
+    @Test fun neueDateiUndEinePlayerOhneUmwandeln() = runTest {
+        change("film") { s -> s.copy(mediaStreams = listOf(MediaStream(0, "Audio", "ac3", language = "spa", isExternal = true)) + s.streams.map { it.copy(index = it.index + 1) }) }
+        val film = shelf.getValue("film")
+        val request = PlayRequest(film.copy(mediaSources = film.mediaSources!!.map(TrackWish::playable)), TrackWish.Choice("film-4k", streams = film.mediaSources!![0].streams),
+            startTicks = 0, playing = Media.StreamChoice(3, 5))
+        addFiles()
+        val app = App(this)
+        app.connect()
+        app.play(request)
+        assertEquals(listOf(listOf("film-4k", 4, 6), listOf("eng", "eng")), listOf(app.tv.plays.single().drop(2), app.tv.heard))
+        assertEquals(listOf(1, 3, 4), app.card[0])
+    }
+
+    /** Vor dem Neuladen liest die App den Eintrag frisch: sonst liefe unter "Englisch" Deutsch, und die Karte sagte es nicht. */
+    @Test fun neueDateiVorDemSpurwechsel() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1"))
+        addFiles()
+        app.hub.setAudio(2)
+        app.settled("Ton")
+        assertEquals(listOf(listOf("e1-1", 3, -1), listOf("eng", null)), listOf(app.tv.plays[1].drop(2), app.tv.heard))
+        assertEquals("die Karte zaehlt jetzt auch so", listOf(listOf(2, 3), listOf(0, 4, 5, 6), 3, -1), app.card)
+
+        addFiles()
+        app.hub.setSubtitles(6) // die im Bild
+        app.settled("Untertitel im Bild")
+        assertEquals("auch der Ton zieht mit", listOf(listOf("e1-1", 4, 7), listOf("eng", "eng")), listOf(app.tv.plays[2].drop(2), app.tv.heard))
+        app.hub.setSubtitles(5)
+        app.settled("Textspur")
+        assertEquals(listOf("eng", "ger"), app.tv.heard)
+        app.tv.finish()
+        app.await("Folge 2") { app.tv.plays.size == 5 }
+        app.runs("e2")
+        assertEquals("die naechste Folge bekommt dieselben beschrieben", listOf("eng", "ger"), app.tv.heard)
+    }
+
+    /** Was der Server inzwischen als seine Vorgabe nennt, hat ihm der Empfaenger gemeldet: gewaehlt bleibt gewaehlt. */
+    @Test fun nachDemSpurwechselGiltDieVorgabeVonDavor() = runTest {
+        change("e1") { s -> s.copy(mediaStreams = s.streams.map { if (it.index == 1) it.copy(language = "fre") else it }, defaultAudioStreamIndex = 1) }
+        change("e2") { it.copy(defaultAudioStreamIndex = 2) }
+        val app = App(this)
+        app.connect()
+        app.play(request("e1"))
+        assertEquals(listOf("fre", null), app.tv.heard)
+        app.hub.setAudio(2)
+        app.settled("Ton")
+        change("e1") { it.copy(defaultAudioStreamIndex = 2) }
+        for (index in listOf(5, -1)) {
+            app.hub.setSubtitles(index)
+            app.settled("Untertitel im Bild und wieder aus")
+        }
+        app.tv.finish()
+        app.await("Folge 2") { app.tv.plays.size == 5 }
+        app.runs("e2")
+        assertEquals("nicht deren Vorgabe Deutsch", "eng", app.tv.heard[0])
+    }
+
+    /** Der Fernseher begann die naechste Folge in einer anderen Fassung als gewollt, und dabei blieb es: eine Wahl danach meint deren Spuren. */
+    @Test fun spurwechselInEinerAnderenFassungAlsGewollt() = runTest {
+        val streams = ITEMS.mapValues { it.value.mediaSources!![0].streams }
+        for ((id, hd) in listOf("e1" to streams.getValue("e1"), "e2" to streams.getValue("e2"))) {
+            shelf = shelf + (id to ITEMS.getValue(id).copy(mediaSources = listOf(MediaSource("$id-1", "4K", mediaStreams = streams.getValue("e1")), MediaSource("$id-hd", "HD", mediaStreams = hd))))
+        }
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", source = "e1-hd"))
+        app.server!!.drops = 1
+        app.tv.loses = 1
+        app.tv.finish()
+        app.runs("e2")
+        app.hub.next()
+        app.fails(ErrorCode.SERVER)
+        app.settled("ihre Spuren")
+        assertEquals("die Spuren von \"4K\"", listOf(listOf(1, 2), listOf(3, 4, 5), 1, -1), app.card)
+        app.hub.setAudio(2)
+        app.await("neu geladen", 20_000) { app.state.tracks?.busy == false }
+        assertEquals(listOf(listOf("e2-1", 2, -1), listOf("eng", null)), listOf(app.tv.plays.last().drop(2), app.tv.heard))
+    }
+
+    /** Antwortet der Server nicht oder nicht gleich, laedt der Fernseher mit dem Stand, den die App hat. */
+    @Test fun spurwechselOhneAntwortDesServers() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1"))
+        app.server!!.silent += "e1"
+        app.hub.setAudio(2)
+        app.settled("Ton")
+        app.server!!.gate = CompletableDeferred()
+        app.hub.setSubtitles(5)
+        advanceTimeBy(2_900)
+        assertEquals(2, app.tv.plays.size)
+        app.settled("Untertitel im Bild")
+        assertEquals(listOf(listOf(2, -1), listOf(2, 5)), app.tv.plays.drop(1).map { it.drop(3) })
+        assertEquals(listOf(CastPhase.PLAYING, null), listOf(app.state.phase, app.state.error))
+    }
+
+    /** Waehlt eine andere Tonspur; den Eintrag dazu nennt der eigene Server erst nach 2 s, und then geschieht kurz davor. */
+    private fun TestScope.pickSlowly(app: App, index: Int = 2, then: () -> Unit = {}) {
+        val answer = CompletableDeferred<Unit>()
+        app.server!!.gate = answer
+        app.hub.setAudio(index)
+        advanceTimeBy(1_980)
+        then()
+        advanceTimeBy(20)
+        answer.complete(Unit)
+    }
+
+    /** Solange der eigene Server antwortet, laeuft der Titel dort weiter: neu geladen geht er weiter, wo er inzwischen ist. */
+    @Test fun spurwechselSpringtNichtZurueck() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("film"))
+        /** Bei welcher Sekunde er neu geladen wird. */
+        fun at(index: Int): Any? {
+            val n = app.tv.plays.size
+            pickSlowly(app, index)
+            app.await("neu geladen") { app.tv.plays.size == n + 1 && app.state.tracks?.busy == false }
+            return app.tv.plays.last()[1]
+        }
+        assertEquals(602.0, at(2))
+        app.tv.isDeaf = true
+        app.hub.seekTo(1_700 * SEC)
+        assertEquals("auch nach einem Sprung, den das Geraet noch nicht bestaetigt hat", 1_702.0, at(1))
+        app.tv.report("PAUSED", at = 900)
+        assertEquals("angehalten bleibt er stehen", 900.0, at(2))
+    }
+
+    /** Endet der Titel dort, bevor der eigene Server antwortet, laedt er nicht noch einmal: es gilt, was dort laeuft, und die Wahl geht an die naechste Folge. */
+    @Test fun spurwechselWaehrendDerTitelEndet() = runTest {
+        fun change(then: Tv.() -> Unit): App {
+            val app = App(this, tv = tv())
+            app.connect()
+            app.play(request("e1"))
+            pickSlowly(app) { app.tv.then() }
+            return app
+        }
+        for (ms in listOf(5L, 60L)) { // die naechste laeuft schon, oder sie kommt erst noch
+            val app = change { finish(ms) }
+            app.await("Folge 2") { app.tv.plays.size == 2 && app.state.tracks?.busy == false }
+            app.runs("e2")
+            assertEquals("Englisch steht dort an erster Stelle", listOf(listOf("e1,e2,e3", "e2,e3"), listOf("eng", null), listOf(1, -1)),
+                listOf(app.tv.plays.map { it[0] }, app.tv.heard, app.card.drop(2)))
+        }
+        val ended = change { end() }
+        ended.phase(CastPhase.READY)
+        val taken = change { load("e2", token = "fremd") } // jemand anderes, sogar mit der naechsten Folge
+        taken.phase(CastPhase.PLAYING)
+        advanceTimeBy(5_000)
+        for (app in listOf(ended, taken)) assertEquals(listOf(1, app === ended, null), listOf(app.tv.plays.size, app.state.mine, app.state.error))
+    }
+
+    /** "Hier fortsetzen" und ein anderes Geraet. */
+    @Test fun neueDateiVorDemUmzug() = runTest {
+        val apps = List(2) { App(this) }
+        for (app in apps) {
+            app.connect()
+            app.play(request("film", audio = 2, subtitles = 4, source = "film-hd"))
+        }
+        addFiles()
+        val (here, there) = apps
+        here.hub.here()
+        val r = here.here.single()
+        val read = PlaybackPlanner.running(r.choice, r.playing).inside(shelf.getValue("film").mediaSources!![1]) // so liest sie der Player
+        assertEquals(listOf(3, 5), listOf(read.audioIndex, read.subtitleIndex))
+        there.pick(BEDROOM)
+        there.await("umgezogen") { there.tv2.plays.isNotEmpty() }
+        there.runs("film")
+        assertEquals(listOf(listOf("film-hd", 3, 5), listOf("eng", "eng")), listOf(there.tv2.plays.single().drop(2), there.tv2.heard))
+    }
+
+    /** Die laufende Fassung gibt es am Server nicht mehr: in der anderen gilt deren eigene Vorgabe, nicht eine, die nach den Spuren der alten gezaehlt ist. */
+    @Test fun umzugWennDieLaufendeFassungWegIst() = runTest {
+        val turned = mapOf(1 to "eng", 2 to "ger")
+        change("film") { s -> if (s.id == "film-hd") s else s.copy(mediaStreams = s.streams.map { it.copy(language = turned[it.index] ?: it.language) }, defaultAudioStreamIndex = 1) }
+        val app = App(this)
+        app.connect()
+        app.play(request("film", audio = 2, source = "film-hd"))
+        assertEquals(listOf("eng", null), app.tv.heard)
+        shelf = shelf + ("film" to shelf.getValue("film").let { it.copy(mediaSources = it.mediaSources!!.take(1)) })
+        app.pick(BEDROOM)
+        app.await("umgezogen") { app.tv2.plays.isNotEmpty() }
+        app.runs("film")
+        assertEquals(listOf(listOf("film-4k", 1, -1), listOf("eng", null)), listOf(app.tv2.plays.single().drop(2), app.tv2.heard))
+    }
+
+    /** Die App beginnt neu, das Geraet zaehlt noch nach der Liste, die es beim Laden bekam: bis es neu laedt, gilt die auch in der Karte. */
+    @Test fun neueDateiVorDemNeustart() = runTest {
+        change("e1") { s -> s.copy(mediaStreams = s.streams.map { if (it.isSubtitle) it.copy(deliveryUrl = "/Videos/e1?ApiKey=geheim") else it }) } // `ohneToken`
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+        addFiles()
+
+        val again = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        again.runs("e1")
+        again.settled("die Spuren")
+        assertEquals(listOf(listOf(1, 2), listOf(3, 4, 5), 2, 3), again.card)
+        again.hub.setSubtitles(4)
+        again.settled("Untertitel")
+        assertEquals("die Textspur, die in der Karte steht, ohne neu zu laden", listOf(listOf("eng", "eng"), 1, 4), listOf(app.tv.heard, app.tv.plays.size, again.state.tracks?.subtitleIndex))
+        again.hub.setAudio(1)
+        again.settled("Ton")
+        assertEquals(listOf(listOf("e1-1", 2, 5), listOf("ger", "eng")), listOf(app.tv.plays[1].drop(2), app.tv.heard))
+        assertEquals("ab jetzt zaehlen beide neu", listOf(listOf(2, 3), listOf(0, 4, 5, 6), 2, 5), again.card)
+    }
+
+    /** Mit der naechsten Folge geht mit, was lief, auch wenn der Server bei ihrem Beginn noch nicht antwortet. */
+    @Test fun neueDateiVorDemNeustartUndDerNaechstenFolge() = runTest {
+        for (drops in listOf(0, 3)) {
+            shelf = ITEMS
+            val app = App(this)
+            app.connect()
+            app.play(request("e1", audio = 2, subtitles = 3))
+            app.close()
+            addFiles()
+
+            val again = App(this, tv = app.tv, kept = app.kept, server = TvServer(app.tv).also { it.drops = drops }, resumes = KITCHEN)
+            again.runs("e1")
+            if (drops == 0) again.settled("die Spuren")
+            app.tv.finish()
+            again.await("Folge 2, $drops", 60_000) { app.tv.plays.size == 2 }
+            again.runs("e2")
+            assertEquals("$drops", listOf(listOf("e2-1", 2, 4), listOf("eng", "ger")), listOf(app.tv.plays[1].drop(2), app.tv.heard))
+        }
+    }
+
+    /** Auch eine Folge, die von selbst begann, wird mit ihrer Liste gemerkt. */
+    @Test fun neueDateiNachDerNaechstenFolge() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1"))
+        app.tv.finish()
+        app.runs("e2")
+        app.settled("ihre Spuren")
+        app.close()
+        addFiles()
+
+        val again = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        again.runs("e2")
+        again.settled("die Spuren")
+        assertEquals(listOf(1, listOf(1, 2), 2), listOf(app.tv.plays.size) + again.card.let { listOf(it[0], it[2]) })
+    }
+
+    /** Begann die Folge erst, als die App zu war, oder stammt die Ablage aus der Zeit davor, gilt die Liste des Servers. */
+    @Test fun neustartOhneGemerkteSpurliste() = runTest {
+        val app = App(this)
+        app.connect()
+        app.play(request("e1", audio = 2, subtitles = 3))
+        app.close()
+        CastMemory({ app.kept }) { app.kept = it }.run { note(last("nutzer")!!.copy(itemId = null, source = null)) }
+        val older = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        older.runs("e1")
+        older.settled("die Spuren")
+        assertEquals(listOf(listOf(1, 2), listOf(3, 4, 5), 2, 3), older.card)
+        older.close()
+
+        app.tv.finish()
+        advanceTimeBy(100)
+        val later = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        later.runs("e2")
+        later.settled("die Spuren")
+        assertEquals(listOf(listOf(1, 2), listOf(3), 2, 3), later.card)
+    }
+
+    /** Eine Datei, die der Server erst zum Abspielen las (.strm): beim Laden gab es keine Liste, also gilt auch hier die des Servers. */
+    @Test fun neustartNachEinerErstDabeiGelesenenDatei() = runTest {
+        change("e1") { it.copy(mediaStreams = emptyList()) }
+        val app = App(this)
+        app.connect()
+        app.send(request("e1"))
+        shelf = ITEMS
+        app.runs("e1")
+        assertEquals("Ton und Untertitel waehlt der Server", listOf("e1-1", null, null), app.tv.plays.single().drop(2))
+        app.close()
+
+        val again = App(this, tv = app.tv, kept = app.kept, resumes = KITCHEN)
+        again.runs("e1")
+        again.settled("die Spuren")
+        assertEquals(listOf(listOf(1, 2), listOf(3, 4, 5), 1, -1), again.card)
     }
 
     // ---------- Lautstaerke ----------

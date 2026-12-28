@@ -58,6 +58,11 @@ internal val ITEMS = (EPISODES + listOf(
     movie("part3", "Paper Moons 3", file("part3-1")),
 )).associateBy { it.id }
 
+/** Derselbe Eintrag, nachdem am Server neben jeder Fassung eine arabische Untertiteldatei dazukam: die zaehlt er vor allen eigenen Spuren. */
+internal fun BaseItem.withFileBeside() = copy(mediaSources = mediaSources!!.map { s ->
+    s.copy(mediaStreams = listOf(subtitles(0, "ara").copy(isExternal = true)) + s.streams.map { it.copy(index = it.index + 1) })
+})
+
 /** Die Untertitel, die das Geraet selbst zeichnet; die anderen brennt der Server ins Bild. */
 private fun BaseItem.texts() = mediaSources!![0].subtitles.filter { it.codec == "subrip" }.map { it.index }
 
@@ -71,7 +76,7 @@ private fun JsonObject.at(key: String) = getValue(key) as JsonObject
  * an, und was er nicht laden kann, sagt er nicht. Die Adresse des Stroms nennt das Token, mit dem geladen wurde. Was ankam: got (Nachrichten an Jellyfin) und
  * asked (alles andere).
  */
-class Tv(private val scope: CoroutineScope, private val clock: () -> Long, private val items: (String) -> BaseItem = ITEMS::getValue) {
+class Tv(private val scope: CoroutineScope, private val clock: () -> Long, val items: (String) -> BaseItem? = ITEMS::get) {
     val got = mutableListOf<JsonObject>()
     val asked = mutableListOf<String>()
     /** Unter welchen Adressen er den Server erreicht. */
@@ -120,6 +125,10 @@ class Tv(private val scope: CoroutineScope, private val clock: () -> Long, priva
             o.value("audioStreamIndex")?.intOrNull, o.value("subtitleStreamIndex")?.intOrNull)
     }
     private fun ids(options: JsonObject) = (options["items"] as JsonArray).map { (it as JsonObject).value("Id")!!.content }
+    /** Was zu hoeren und zu sehen ist (Sprachen): er zaehlt nach der Liste, die beim Laden galt. */
+    val heard get() = playing!!.let { p ->
+        listOf(p.audio, text ?: p.sub?.takeIf { it !in p.item.texts() }).map { n -> p.item.mediaSources!!.first { it.id == p.source }.streams.firstOrNull { it.index == n }?.language }
+    }
     fun sent(key: String) = got.map { it.value(key)?.content }
     /** Wohin er springen sollte (Sekunden). */
     val seeks get() = got.filter { it.command == "Seek" }.map { it.at("options").value("position")!!.doubleOrNull }
@@ -178,7 +187,7 @@ class Tv(private val scope: CoroutineScope, private val clock: () -> Long, priva
     }
 
     fun load(id: String, startTicks: Long = 0, source: String? = null, audio: Int? = null, sub: Int? = null, token: String = this.token ?: "fremd") {
-        val item = items(id)
+        val item = items(id)!!
         val first = item.mediaSources!![0]
         begin(id, startTicks, source ?: first.id!!, audio ?: first.defaultAudio!!.index, sub, token)
         text = (sub.takeIf { it in item.texts() } ?: text)?.takeIf { it in item.texts() }
@@ -187,7 +196,7 @@ class Tv(private val scope: CoroutineScope, private val clock: () -> Long, priva
 
     /** Laedt einen Titel; bis `load` bleibt es dabei. */
     fun begin(id: String, startTicks: Long = 0, source: String = "", audio: Int? = null, sub: Int? = null, token: String = "geheim") {
-        playing = Playing(++ids, items(id), source, audio, sub, token, startTicks)
+        playing = Playing(++ids, items(id)!!, source, audio, sub, token, startTicks)
         tell()
     }
 
@@ -378,18 +387,21 @@ class TvServer(private val tv: Tv, override val baseUrl: String = HOME, override
     var drops = 0
     /** Zu diesen antwortet er nie. */
     val silent = mutableSetOf<String>()
+    /** Die Eintraege, nach denen die App fragte. */
+    val reads = mutableListOf<String>()
     val stops = mutableListOf<List<Any?>>()
 
     override suspend fun getMe() = UserDto(userId)
     override suspend fun getPublicInfo() = PublicInfo("S1", version = "12.4.0", localAddress = HOME)
     override suspend fun getItem(id: String): BaseItem {
+        reads += id
         gate?.await()
         if (drops > 0 || id in silent) { drops--; throw JellyfinError("Netzwerkfehler", code = JellyfinError.Code.OFFLINE) }
-        return ITEMS[id]?.takeUnless { isGone } ?: throw JellyfinError("Server antwortet nicht")
+        return tv.items(id)?.takeUnless { isGone } ?: throw JellyfinError("Server antwortet nicht")
     }
     override suspend fun getEpisodes(seriesId: String, seasonId: String?, limit: Int?, full: Boolean, from: String?): List<BaseItem> {
         episodes?.await()
-        return EPISODES
+        return EPISODES.map { tv.items(it.id)!! }
     }
     override suspend fun additionalParts(id: String) = listOf(ITEMS.getValue("part2"), ITEMS.getValue("part3"))
     override suspend fun lastSeen(deviceId: String) = "${tv.seen}"

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { tracks, forNextTitle, forVersion, forLaterPart } = require('../src/shared/track-wish');
+const { renumbered, tracks, forNextTitle, forVersion, forLaterPart, choose } = require('../src/shared/track-wish');
 const { leavesToServer } = require('../src/shared/media');
 
 // Wie TrackWishTests der Apple-App (Build 149); dieselben Faelle prueft TrackWishTest.kt.
@@ -374,4 +374,118 @@ test('Ein Wunsch besteht aus reinen Daten: er uebersteht den Weg von der Seite z
   const wish = forNextTitle(source, { audioIndex: 2, subtitleIndex: 4 }, SERVER);
   assert.deepEqual(structuredClone(wish), wish);
   assert.deepEqual(tracks(source, { wish: structuredClone(wish) }, SERVER), { audioIndex: 2, subtitleIndex: 4 });
+});
+
+// ---------- Der Server zaehlt neu: neben derselben Datei liegt eine mehr oder eine weniger ----------
+
+const VIDEO = { Type: 'Video', Index: 0 };
+const FILE = { IsExternal: true, IsTextSubtitleStream: true, Codec: 'subrip' };
+const NAMES = { ger: 'Deutsch', eng: 'Englisch', ara: 'Arabisch', fre: 'Franzoesisch' };
+/** Dieselbe Fassung mit diesen Dateien daneben: Jellyfin zaehlt sie zuerst, und alle Nummern dahinter ruecken nach. */
+const beside = (source, ...files) => ({ ...source, Id: 'v', MediaStreams: [...files, ...source.MediaStreams].map((t, Index) => ({ ...t, Index })) });
+const film = beside(file([VIDEO, eng(1), ger(2), engSub(3), gerSub(4)], 1));
+const arabic = sub(0, 'ara', FILE);
+const french = sub(0, 'fre', FILE);
+/** Wo die Spuren mit diesen Nummern nach der Aenderung stehen, und was dort ist. */
+const moved = (from, to) => (...indices) => indices.map((index) => {
+  const now = renumbered(index, from.MediaStreams, to.MediaStreams);
+  const at = to.MediaStreams.find((t) => t.Index === now);
+  return at ? `${now} ${at.Type} ${NAMES[at.Language]}` : now;
+});
+
+test('Eine Datei kommt dazu, eine geht: Ton und Untertitel bleiben dieselben Spuren', () => {
+  const [one, two] = [beside(film, arabic), beside(film, french, arabic)];
+  assert.deepEqual(moved(film, film)(1, 2, 3, 4), ['1 Audio Englisch', '2 Audio Deutsch', '3 Subtitle Englisch', '4 Subtitle Deutsch'], 'nichts geaendert');
+  assert.deepEqual(moved(film, one)(1, 2, 3, 4), ['2 Audio Englisch', '3 Audio Deutsch', '4 Subtitle Englisch', '5 Subtitle Deutsch']);
+  assert.deepEqual(moved(one, film)(2, 3, 4, 5), ['1 Audio Englisch', '2 Audio Deutsch', '3 Subtitle Englisch', '4 Subtitle Deutsch']);
+  assert.deepEqual(moved(one, two)(0, 3, 5), ['1 Subtitle Arabisch', '4 Audio Deutsch', '6 Subtitle Deutsch'], 'auch die Datei daneben selbst');
+  assert.deepEqual(moved(two, one)(1, 4, 6), ['0 Subtitle Arabisch', '3 Audio Deutsch', '5 Subtitle Deutsch']);
+  // So liest jede Seite die Wahl: mit der Liste, aus der ihre Nummern stammen
+  const choice = { mediaSourceId: 'v', audioIndex: 2, subtitleIndex: 4, streams: film.MediaStreams };
+  assert.deepEqual(tracks(one, choice, SERVER), { audioIndex: 3, subtitleIndex: 5 });
+  const { audio: heard, subtitle: shown } = forNextTitle(one, choice, SERVER);
+  assert.deepEqual([heard.track.Language, heard.picked, shown.track.Language, shown.picked], ['ger', true, 'ger', true]);
+  assert.deepEqual(choose({ Id: 'film' }, one, choice, SERVER).choice, { ...choice, audioIndex: 3, subtitleIndex: 5, streams: one.MediaStreams, wish: undefined });
+});
+
+test('Zwei gleich benannte eigene Spuren behalten ihre Reihenfolge, auch wenn eine dritte deutsche Datei daneben kommt', () => {
+  const twice = beside(file([VIDEO, ger(1), ger(2), gerSub(3), gerSub(4)], 1));
+  const german = sub(0, 'ger', FILE);
+  const three = beside(twice, german);
+  assert.deepEqual([1, 2, 3, 4].map((n) => renumbered(n, twice.MediaStreams, three.MediaStreams)), [2, 3, 4, 5]);
+  assert.deepEqual([2, 3, 4, 5].map((n) => renumbered(n, three.MediaStreams, twice.MediaStreams)), [1, 2, 3, 4]);
+  // Dateien daneben erkennt man an ihren Angaben, ganz gleiche an der Reihenfolge; das Format nennt der Server mal so, mal so
+  const [signs, impaired] = [{ ...german, Title: 'Signs' }, { ...german, ...SDH }];
+  const [before, after] = [[german, german, signs, impaired], [arabic, impaired, { ...german, Codec: 'srt' }, german, signs]].map((files) => beside(film, ...files).MediaStreams);
+  assert.deepEqual([0, 1, 2, 3].map((n) => renumbered(n, before, after)), [2, 3, 4, 1]);
+});
+
+test('Die gewaehlte Datei daneben ist weg: hat die Filmdatei dieselbe Sprache, gilt die; hat sie keine, gibt es keine Nummer', () => {
+  const both = beside(film, sub(0, 'ger', FILE), arabic);
+  assert.deepEqual(moved(both, film)(0, 1), ['4 Subtitle Deutsch', null], 'nie bloss die naechste in der Liste');
+  assert.deepEqual(moved(both, beside(film, french))(0, 1), ['5 Subtitle Deutsch', null], 'auch nicht bei gleich vielen');
+  const choice = (subtitleIndex) => ({ mediaSourceId: 'v', subtitleIndex, streams: both.MediaStreams });
+  const german = { ...film, DefaultSubtitleStreamIndex: 4 };
+  assert.deepEqual([tracks(film, choice(0), SERVER).subtitleIndex, tracks(german, choice(1), SERVER).subtitleIndex], [4, 4], 'dann entscheiden die Einstellungen');
+  const forced = beside({ ...film, MediaStreams: film.MediaStreams.map((t) => (t.Index === 4 ? { ...t, ...FORCED } : t)) });
+  assert.deepEqual(moved(both, forced)(0), [null], 'erzwungene sind keine vollen');
+});
+
+test('Der Server berichtigt die Sprache einer eigenen Spur: es bleibt dieselbe Spur', () => {
+  const renamed = beside({ ...film, MediaStreams: film.MediaStreams.map((t) => (t.Index === 2 || t.Index === 4 ? { ...t, Language: 'fre' } : t)) }, arabic);
+  assert.deepEqual(moved(film, renamed)(1, 2, 3, 4), ['2 Audio Englisch', '3 Audio Franzoesisch', '4 Subtitle Englisch', '5 Subtitle Franzoesisch']);
+  const swapped = beside(file([VIDEO, ger(1), eng(2), engSub(3), gerSub(4)], 1));
+  assert.deepEqual(moved(film, swapped)(1, 2), ['2 Audio Englisch', '1 Audio Deutsch'], 'eine neue Datei mit anderer Reihenfolge: die Sprache geht vor');
+  const more = beside(file([VIDEO, eng(1), fre(2), engSub(3), engSub(4), engSub(5)], 1));
+  assert.deepEqual(moved(film, more)(2, 4), ['2 Audio Franzoesisch', null], 'steht dort eine andere Zahl von Spuren, sagt die Stelle nichts');
+  const [cut, again] = [['Kino', 'Langfassung'], ['Langfassung', 'Kino']].map((titles) => file([VIDEO, ...titles.map((Title, i) => ger(i + 1, { Title }))], 1));
+  assert.deepEqual(moved(beside(cut), beside(again, arabic))(1, 2), ['2 Audio Deutsch', '3 Audio Deutsch'], 'nur die Namen berichtigt: die Stelle geht vor');
+});
+
+test('"Aus" bleibt "aus", keine Nummer bleibt keine, und eine Wahl ohne Liste verhaelt sich wie bisher', () => {
+  const later = { ...beside(film, arabic), DefaultAudioStreamIndex: 2 };
+  assert.deepEqual([-1, null, undefined, 77].map((n) => renumbered(n, film.MediaStreams, later.MediaStreams)), [-1, null, null, null]);
+  assert.deepEqual(tracks(later, { mediaSourceId: 'v', subtitleIndex: -1, streams: film.MediaStreams }, SERVER), { audioIndex: 2, subtitleIndex: -1 });
+  for (const streams of [undefined, []]) assert.deepEqual(tracks(later, { mediaSourceId: 'v', audioIndex: 3, subtitleIndex: 0, streams }, SERVER), { audioIndex: 3, subtitleIndex: 0 });
+  assert.deepEqual(tracks({ ...later, Id: 'andere' }, { mediaSourceId: 'v', audioIndex: 2, streams: film.MediaStreams }, SERVER).audioIndex, 2, 'die Nummern einer anderen Fassung meinen hier nichts');
+});
+
+test('Dieselbe Wiedergabe laedt neu: laufende Spuren, Wahl, unlesbare Spuren und Vorgaben ziehen mit, und die naechste Folge bekommt dieselbe Sprache beschrieben', () => {
+  // Gewaehlt ist Deutsch mit deutschen Untertiteln, vorgegeben war Englisch ohne; der Server nennt inzwischen, was die App ihm gemeldet hat, in der alten Zaehlung
+  const first = { itemId: 'film', source: film, choice: { mediaSourceId: 'v', audioIndex: 2 }, audioIdx: 2, subIdx: 4, unreadable: [1, 9] };
+  const told = (source) => ({ ...source, DefaultAudioStreamIndex: 2, DefaultSubtitleStreamIndex: 4 });
+  const again = (from, offered) => choose({ Id: 'film' }, told(offered), { from }, SERVER);
+  const shown = ({ source, choice, audioIndex, subtitleIndex, unreadable }) => [audioIndex, subtitleIndex, choice.audioIndex, choice.subtitleIndex, unreadable, source.DefaultAudioStreamIndex, source.DefaultSubtitleStreamIndex, source.MediaStreams.length];
+  const one = again(first, beside(film, arabic));
+  assert.deepEqual(shown(one), [3, 5, 3, null, [2], 2, -1, 6]);
+  const back = again({ ...first, ...one, audioIdx: one.audioIndex, subIdx: one.subtitleIndex }, film);
+  assert.deepEqual(shown(back), [2, 4, 2, null, [1], 1, -1, 5], 'und wieder zurueck');
+
+  const episode = file([eng(1), fre(2), ger(3), engSub(4), gerSub(5)], 1);
+  const next = ({ source, choice, audioIndex, subtitleIndex }) => {
+    const out = choose({ Id: 'folge' }, episode, { from: { itemId: 'film', source, choice, audioIdx: audioIndex, subIdx: subtitleIndex } }, SERVER);
+    return [out.audioIndex, out.subtitleIndex];
+  };
+  assert.deepEqual([next(one), next(back)], [[3, 5], [3, 5]]);
+  const { audio: heard, subtitle: read } = forNextTitle(one.source, one.choice, SERVER, { playing: one });
+  assert.deepEqual([heard.track.Language, heard.chosen, read.track.Language, read.chosen], ['ger', true, 'ger', false], 'gewaehlt war nur der Ton');
+});
+
+test('Dieselbe Wiedergabe laedt neu, und umgewandelt wird nichts: es zaehlt die ganze Liste, und was nicht laeuft, steht auch danach nicht zur Wahl', () => {
+  const spanish = audio(0, 'spa', { IsExternal: true });
+  const all = beside(film, spanish);
+  const direct = { ...all, MediaStreams: all.MediaStreams.slice(1) }; // die Fassung ohne die Tondatei daneben (playable)
+  const from = { itemId: 'film', source: direct, streams: all.MediaStreams, choice: { mediaSourceId: 'v', audioIndex: 0 }, audioIdx: 0, subIdx: -1 };
+  const same = choose({ Id: 'film' }, all, { from }, SERVER);
+  assert.deepEqual([same.audioIndex, same.choice.audioIndex], [0, 0], 'von Hand gewaehlt: ob der Server umwandelt, zeigt erst seine Antwort');
+  assert.deepEqual(same.source.MediaStreams, direct.MediaStreams);
+  const later = choose({ Id: 'film' }, beside(film, arabic, spanish), { from: { ...from, audioIdx: 3 } }, how({ allowTranscode: false }));
+  assert.deepEqual([later.audioIndex, later.source.MediaStreams.map((t) => t.Index)], [4, [0, 2, 3, 4, 5, 6]]);
+
+  // Eine deutsche Tondatei daneben, die niemand umwandelt, ist keine Wahl; dann gilt die Vorgabe und nicht das Deutsch aus der Datei
+  const dubbed = { ...beside(film, audio(0, 'ger', { IsExternal: true })), DefaultAudioStreamIndex: 2 };
+  const choice = { mediaSourceId: 'v', audioIndex: 0, streams: dubbed.MediaStreams };
+  const settings = how({ allowTranscode: false });
+  const { audio: heard } = forNextTitle(dubbed, choice, settings);
+  assert.deepEqual([tracks(dubbed, choice, settings).audioIndex, choose({ Id: 'film' }, dubbed, choice, settings).audioIndex, heard.track.Index, heard.picked], [2, 2, 2, false]);
 });

@@ -344,6 +344,33 @@ test('variants: der Server merkt sich Spuren und Stelle am Titel und nennt die N
   await debug('reset?all=1');
 });
 
+test('beside: eine neue Untertiteldatei rueckt alle Nummern der Fassung nach, die gemerkten des Servers nicht; die Fassung heisst weiter gleich', async () => {
+  await debug('reset?all=1');
+  await debug('variants?on=1&jellyfin=12');
+  const film = movie('The Last Lighthouse');
+  const source = async () => (await detail(film.Id)).MediaSources[0];
+  await report('/Progress', { ItemId: film.Id, MediaSourceId: film.Id, PositionTicks: 0, AudioStreamIndex: 2, SubtitleStreamIndex: 5 });
+  const before = await source();
+  assert.deepEqual([spoken(before), before.DefaultAudioStreamIndex, before.DefaultSubtitleStreamIndex], [['1 Ton eng', '2 Ton ger', '3 Text ger', '5 Text eng'], 2, 5]);
+  await debug(`beside?id=${film.Id}&lang=ara`);
+  const after = await source();
+  assert.deepEqual(spoken(after), ['0 Text ara extern', '2 Ton eng', '3 Ton ger', '4 Text ger', '6 Text eng']);
+  assert.deepEqual([after.Id, after.DefaultAudioStreamIndex, after.DefaultSubtitleStreamIndex], [before.Id, 2, -1], '2 ist jetzt Englisch, 5 gibt es nicht mehr');
+  const asked = await plan(film.Id, { MediaSourceId: film.Id, AudioStreamIndex: 3, SubtitleStreamIndex: 0 });
+  assert.match(asked.MediaStreams[0].DeliveryUrl, /\/Subtitles\/0\/0\/Stream/);
+  assert.equal(asked.DefaultAudioStreamIndex, 3);
+  await debug(`beside?id=${film.Id}`);
+  assert.deepEqual(spoken(await source()), spoken(before));
+
+  const [uhd] = (await detail(movie('Iron Meridian').Id)).MediaSources;
+  await debug(`beside?id=${uhd.Id}&lang=ara,fre`);
+  const moved = await plan(uhd.Id, { MediaSourceId: uhd.Id });
+  assert.deepEqual(spoken(moved).slice(-1), ['8 Text ger extern']);
+  assert.match(moved.MediaStreams.at(-1).DeliveryUrl, /\/Subtitles\/8\/0\//, 'die Adresse traegt die neue Nummer');
+  assert.deepEqual(spoken((await detail(uhd.Id)).MediaSources[1])[0], '1 Ton ger', 'die andere Fassung bleibt, wie sie war');
+  await debug('reset?all=1');
+});
+
 test('variants?jellyfin=12: jede Fassung hat eigene Stelle und Spuren und ist ein eigener Eintrag, der in keiner Liste nach Kennungen steht', async () => {
   await debug('reset?all=1');
   await debug('variants?on=1&jellyfin=12');

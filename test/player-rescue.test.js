@@ -133,6 +133,19 @@ for (const early of [false, true]) {
   });
 }
 
+test('Kommt danach eine Untertiteldatei dazu, bleibt es dieselbe Spur, die mpv nicht lesen kann', async (t) => {
+  const p = await watch(t, { itemId: beside }, { env: { FAKE_NO_DECODER: 'truehd' } });
+  await loaded(p, 2);
+  asked();
+  await debug(`beside?id=${beside}&lang=ara`);
+  pick(p, 'audio', 5);
+  await loaded(p, 3);
+  assert.deepEqual([asked(), p.loads.at(-1).hls, checked(p), p.cur.unreadable], [[[6, -1, false]], false, [6, null], [5]], 'Deutsch laeuft direkt');
+  pick(p, 'audio', 5);
+  await loaded(p, 4);
+  assert.deepEqual([asked(), p.loads.at(-1).hls, checked(p)], [[[5, -1, true]], true, [5, null]], 'Englisch geht gleich ueber den Server');
+});
+
 test('Eine unlesbare Tonspur im Menue gewaehlt: der Server wandelt sie um, der Rest bleibt', async (t) => {
   const p = await watch(t, { itemId: beside }, { env: { FAKE_NO_DECODER: 'ac3' } });
   pick(p, 'sub', 6);

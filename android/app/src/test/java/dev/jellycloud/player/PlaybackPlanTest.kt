@@ -7,6 +7,7 @@ import dev.jellycloud.player.core.JellyJson
 import dev.jellycloud.player.core.JellyfinClient
 import dev.jellycloud.player.core.JellyfinError
 import dev.jellycloud.player.core.Media
+import dev.jellycloud.player.core.MediaStream
 import dev.jellycloud.player.core.PlaybackPlanner
 import dev.jellycloud.player.core.PlaybackProblem
 import dev.jellycloud.player.core.PlaybackRules
@@ -136,6 +137,39 @@ class PlaybackPlanTest {
         val switched = PlaybackPlanner.Request(id, TrackWish.Choice("source1", audioIndex = 0), playing = Media.StreamChoice(0, -1), startMs = 5_000)
         assertThrows(PlaybackProblem::class.java) { plan(switched) }
         assertEquals(listOf(0), askedAudio(1))
+    }
+
+    /**
+     * Seit der Wahl kam am Server eine Untertiteldatei dazu, und dieselbe Fassung zaehlt anders: verlangt werden dieselben Spuren, gewaehlte (Detailseite, Menue
+     * des Players) wie laufende (andere Qualitaet, Rueckfall). Bis 1.2.137 galt die alte Nummer: statt Deutsch lief Englisch.
+     */
+    @Test fun eineNeueDateiDanebenVerschiebtKeineSpur() {
+        val own = """{"Index":%d,"Type":"Audio","Language":"eng"},{"Index":%d,"Type":"Audio","Language":"ger"},{"Index":%d,"Type":"Subtitle","Language":"eng"},{"Index":%d,"Type":"Subtitle","Language":"ger"}"""
+        fun streams(vararg beside: String, first: Int) = "[" + (beside.toList() + own.format(first, first + 1, first + 2, first + 3)).joinToString() + "]"
+        fun list(json: String) = JellyJson.decodeFromString<List<MediaStream>>(json)
+        val arabic = """{"Index":0,"Type":"Subtitle","Language":"ara","IsExternal":true,"IsTextSubtitleStream":true}"""
+        val before = list(streams(first = 1))
+        val after = streams(arabic, first = 2)
+        for (request in listOf(
+            PlaybackPlanner.Request(id, TrackWish.Choice("source1", 2, 4, streams = before)),
+            PlaybackPlanner.Request(id, TrackWish.Choice("source1", streams = before), playing = Media.StreamChoice(2, 4), startMs = 5_000),
+        )) {
+            item("""[{"Id":"source1","DefaultAudioStreamIndex":2,"MediaStreams":$after}]""")
+            respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":true,"MediaStreams":$after}]}""")
+            val p = plan(request)
+            assertEquals(3 to 5, p.audio?.index to p.subtitle?.index)
+            assertEquals(listOf("3", "5"), playbackInfoBodies(1).single().let { b -> listOf("AudioStreamIndex", "SubtitleStreamIndex").map { b[it]!!.jsonPrimitive.content } })
+        }
+
+        // Verlangt war die deutsche Tondatei daneben, und das Konto darf nicht umwandeln lassen: es entscheidet die Vorgabe, nicht die naechstliegende Spur
+        fun dub(index: Int) = """{"Index":$index,"Type":"Audio","Language":"ger","IsExternal":true}"""
+        val moved = streams(arabic, dub(1), first = 3)
+        item("""[{"Id":"source1","DefaultAudioStreamIndex":3,"MediaStreams":$moved}]""")
+        for (direct in listOf(false, true)) {
+            respond("""{"MediaSources":[{"Id":"source1","SupportsDirectPlay":$direct,"SupportsDirectStream":$direct,"MediaStreams":$moved}]}""")
+        }
+        plan(PlaybackPlanner.Request(id, TrackWish.Choice("source1", 0, streams = list(streams(dub(0), first = 2)))))
+        assertEquals(listOf(1, 3), playbackInfoBodies(2).map { it["AudioStreamIndex"]!!.jsonPrimitive.content.toInt() })
     }
 
     @Test fun grenzeDesServersUeberDasInternet() {

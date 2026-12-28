@@ -84,7 +84,7 @@ object PlaybackHost : PlayerHost {
         /** Der Wunsch, dessen Plan der Player geladen hat: er gilt wieder, wenn es fuer einen neuen keinen Plan gibt (`plan`). */
         var playing: Wish? = null
         var plan: PlaybackPlanner.Plan? = null
-        /** Die Fassung, wie sie zu Beginn am Eintrag stand: spaeter nennt der Server als seine Vorgabe, was hier inzwischen laeuft. */
+        /** Die Fassung mit der Spurliste des Plans und der Vorgabe vom Beginn: spaeter nennt der Server als seine, was hier inzwischen laeuft. */
         var source: MediaSource? = null
         var next: BaseItem? = null
         /** Alle Teile dieser Wiedergabe (Liste "Teile", der naechste am Ende); null bei einem gewoehnlichen Titel. */
@@ -153,6 +153,7 @@ object PlaybackHost : PlayerHost {
             Wish(PlaybackPlanner.Request(item.id, request.choice, request.versionName, request.playing, request.startTicks?.let { it / 10_000 }, !request.fromStart)),
             request.partsOf,
         )
+        if (request.playing != null) run.source = item.mediaSources?.firstOrNull { it.id == request.choice.mediaSourceId } // lief eben auf dem anderen Geraet
         try {
             active = run
             PlayerActivity.setHost(this)
@@ -303,15 +304,18 @@ object PlaybackHost : PlayerHost {
             val player = PlayerActivity.current() ?: return@launch // schon zu: finished() raeumt auf
             result.fold(onSuccess = { plan ->
                 run.plan = plan
-                val source = run.source?.takeIf { it.id == plan.source.id } ?: plan.source
+                val asked = run.wish.request
+                // Der Plan zaehlt nach der Spurliste, die der Server jetzt nennt: Fassung, Wahl und Spuren ziehen gemeinsam auf sie um
+                val whole = plan.item.mediaSources.orEmpty().firstOrNull { it.id == plan.source.id } ?: plan.source
+                val source = run.source?.takeIf { it.id == whole.id }?.let { TrackWish.renewed(it, asked.choice, whole) } ?: plan.source
                 run.source = source
                 // Weitere Bitten (Spur, Rueckfall) behalten Fassung, Spuren und Stelle dieses Plans. Der Name der Fassung bleibt ueber einen Titel mit nur einer
                 // hinweg gemerkt
-                val asked = run.wish.request
                 run.wish = run.wish.copy(request = asked.copy(
-                    itemId = plan.item.id, choice = asked.choice.inside(source),
+                    itemId = plan.item.id, choice = asked.choice.inside(whole).inside(source),
                     versionName = if (plan.item.mediaSources.orEmpty().size > 1) source.name else asked.versionName,
-                    playing = Media.StreamChoice(plan.audio?.index ?: asked.playing?.audioIndex, plan.subtitle?.index ?: -1), startMs = plan.startMs,
+                    playing = Media.StreamChoice(plan.audio?.index ?: asked.choice.counted(asked.playing?.audioIndex, whole.streams), plan.subtitle?.index ?: -1),
+                    startMs = plan.startMs,
                 ))
                 run.playing = run.wish
                 run.played += plan.item.id
@@ -592,7 +596,8 @@ object PlaybackHost : PlayerHost {
         // Der Titel, dessen Plan noch aussteht (naechste Folge, Teil), beginnt, wo er sollte
         val loaded = run.plan?.item?.takeIf { next == null && it.id == run.known.id }
         return PlayRequest(
-            loaded ?: next ?: run.known, asked.choice, fromStart = !asked.resume, startTicks = (if (loaded != null) run.stoppedAt else asked.startMs)?.times(10_000),
+            loaded?.let { PlaybackPlanner.withVersion(it, run.source) } ?: next ?: run.known, asked.choice, fromStart = !asked.resume,
+            startTicks = (if (loaded != null) run.stoppedAt else asked.startMs)?.times(10_000),
             partsOf = run.parts?.parts?.firstOrNull()?.id ?: run.partsOf, playing = asked.playing, versionName = asked.versionName,
         )
     }

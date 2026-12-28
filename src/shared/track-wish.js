@@ -6,11 +6,12 @@
      gemerkt hat (beim Fortsetzen nennt er sie als seine Vorgabe). Lief die Spur nur, weil es dort die richtige nicht gab, entscheiden die Einstellungen.
    - In einer anderen Fassung wechselt die Sprache nicht von selbst; unter Spuren derselben Sprache gilt ihre Vorgabe. Sie ist derselbe Titel: solange dort
      laeuft, was der Wunsch ergab, bleibt er, wie er war. So fuehrt der Weg zurueck zu denselben Spuren.
-   Eine Wahl (choice) ist { mediaSourceId, audioIndex, subtitleIndex, wish }; alles darf fehlen. Die Nummern hat jemand in dieser Fassung verlangt (Detailseite,
-   Player), -1 heisst "Untertitel aus"; den Wunsch (wish) gibt der Titel davor mit. how = { prefs, uiLang, outChannels }, wie bei pickStreams; ist darin das
-   Umwandeln verboten, zaehlen nur Spuren, die ohne laufen (playable). Alles sind reine Daten: die Seite reicht sie dem Hauptprozess. Laeuft als CommonJS und als
-   klassisches Skript (window.JCTrackWish). Vorlage: TrackWish.swift und PlaybackChoice der Apple-App (Build 149); Gegenstueck fuer Android: core/TrackWish.kt,
-   mit denselben Testfaellen. */
+   Eine Wahl (choice) ist { mediaSourceId, audioIndex, subtitleIndex, streams, wish }; alles darf fehlen. Die Nummern hat jemand in dieser Fassung verlangt
+   (Detailseite, Player), -1 heisst "Untertitel aus". Sie gelten nur in der Spurliste, aus der sie stammen (streams): kommt am Server eine Untertiteldatei dazu,
+   zaehlt er in derselben Fassung anders, und wer die Wahl liest (inside), rechnet um. Ohne Liste gelten sie, wie sie sind. Den Wunsch (wish) gibt der Titel davor
+   mit. how = { prefs, uiLang, outChannels }, wie bei pickStreams; ist darin das Umwandeln verboten, zaehlen nur Spuren, die ohne laufen (playable). Alles sind
+   reine Daten: die Seite reicht sie dem Hauptprozess. Laeuft als CommonJS und als klassisches Skript (window.JCTrackWish). Vorlage: TrackWish.swift und
+   PlaybackChoice der Apple-App (Build 149); Gegenstueck fuer Android: core/TrackWish.kt, mit denselben Testfaellen. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./media'));
   else root.JCTrackWish = factory(root.JCMedia);
@@ -70,6 +71,32 @@
       return !!mine[mine.findIndex((x, i) => x !== best[i])];
     };
     return fitting.reduce((best, t) => (closer(t, best) ? t : best));
+  }
+
+  /** Dieselbe Datei neben dem Film. Ihr Format nennt der Server mal nach der Endung, mal nach dem Decoder. */
+  const sameFile = (a, b) =>
+    same(a, b) && title(a) === title(b) && Media.forHearingImpaired(a) === Media.forHearingImpaired(b) && codec(a).replace('subrip', 'srt') === codec(b).replace('subrip', 'srt');
+
+  /**
+   * Die Nummer index der Spurliste from in der Liste to derselben Fassung; null: die Spur gibt es dort nicht. Der Server zaehlt Dateien neben dem Film vor dessen
+   * eigenen Spuren: kommt eine dazu oder geht eine, verschieben sich alle Nummern. Die eigenen bleiben dabei an ihrer Stelle in der Datei (hat er nur ihre Sprache
+   * berichtigt, sind es dieselben), Dateien erkennt man an ihren Angaben. Fehlt die Spur jetzt, gilt eine derselben Sprache und Art, nie bloss die naechste.
+   */
+  function renumbered(index, from, to) {
+    if (index === -1) return index;
+    const wanted = numbered(from, index);
+    if (!wanted) return null;
+    const lists = (fits) => [from, to].map((list) => list.filter((t) => t.Type === wanted.Type && fits(t)));
+    const [among, offered] = lists((t) => !!t.IsExternal === !!wanted.IsExternal);
+    let found;
+    if (wanted.IsExternal) {
+      const alike = (t) => sameFile(t, wanted);
+      found = offered.filter(alike)[among.filter(alike).indexOf(wanted)];
+    } else {
+      const there = offered[among.indexOf(wanted)];
+      found = there && same(there, wanted) ? there : closest(wanted, among, offered) ?? (offered.length === among.length ? there : null);
+    }
+    return (found ?? closest(wanted, ...lists(() => true)))?.Index ?? null;
   }
 
   // ---------- Der Wunsch: { audio, subtitle, otherVersion } ----------
@@ -149,14 +176,19 @@
   }
 
   /**
-   * Dieselbe Wahl fuer genau diese Fassung, nur mit Nummern, die es darin gibt. Meinte sie eine andere (auf dem Server liegt inzwischen eine andere Datei),
-   * hat hier niemand etwas verlangt.
+   * Dieselbe Wahl fuer genau diese Fassung, mit den Nummern, die ihre Spuren darin jetzt haben, und nur mit solchen, die es gibt (mit how: die auch laufen).
+   * Meinte sie eine andere (auf dem Server liegt inzwischen eine andere Datei), hat hier niemand etwas verlangt.
    */
-  function inside(choice, source) {
+  function inside(choice, source, how) {
     const here = choice?.mediaSourceId == null || source?.Id == null || choice.mediaSourceId === source.Id;
-    const known = (index, type) => (here && numbered(ofType(source, type), index) ? index : null);
+    const streams = source?.MediaStreams;
+    const offered = how ? playable(source, how) : source;
+    const known = (asked, type) => {
+      const index = choice?.streams?.length ? renumbered(asked, choice.streams, streams ?? []) : asked;
+      return here && numbered(ofType(offered, type), index) ? index : null;
+    };
     return {
-      ...choice, mediaSourceId: source?.Id ?? choice?.mediaSourceId, audioIndex: known(choice?.audioIndex, 'Audio'),
+      ...choice, mediaSourceId: source?.Id ?? choice?.mediaSourceId, streams, audioIndex: known(choice?.audioIndex, 'Audio'),
       subtitleIndex: here && choice?.subtitleIndex === -1 ? -1 : known(choice?.subtitleIndex, 'Subtitle')
     };
   }
@@ -178,7 +210,7 @@
       const index = subtitleIndex(wish, subtitles, numbered(subtitles, out.subtitleIndex), numbered(audios, out.audioIndex));
       out = { ...out, subtitleIndex: index ?? out.subtitleIndex };
     }
-    const { audioIndex, subtitleIndex: shown } = inside(choice, source);
+    const { audioIndex, subtitleIndex: shown } = inside(choice, version, how);
     return { audioIndex: audioIndex ?? out.audioIndex, subtitleIndex: shown ?? out.subtitleIndex };
   }
 
@@ -213,7 +245,7 @@
       return out.picked ? { ...out, chosen: true } : UNKNOWN;
     };
 
-    const { audioIndex, subtitleIndex: askedSubtitle } = inside(choice, source);
+    const { audioIndex, subtitleIndex: askedSubtitle } = inside(choice, version, how);
     const askedAudio = audioIndex != null;
     return {
       audio: part(heard, audios, { known: !!heard, asked: askedAudio, isNew: newAudio, server: byServer.audio, earlier: before?.audio }),
@@ -254,27 +286,35 @@
 
   /**
    * Ton und Untertitel fuer die Fassung offered des Titels item, im Player wie beim Uebertragen: { source, choice, audioIndex, subtitleIndex }. req.from: der Titel
-   * davor oder dieselbe Wiedergabe, die neu laedt oder das Geraet wechselt ({ itemId, source, version, choice, audioIdx, subIdx, unreadable }, player.js _tracksOf).
-   * In derselben Fassung bleiben dann die laufenden Spuren, ohne dass sie als gewaehlt gelten; auch source bleibt, denn als Vorgabe nennt der Server inzwischen,
-   * was die App ihm gemeldet hat. Ohne from ein Start von aussen: seine Nummern gelten als verlangt, wenn es seine Fassung und sie darin noch gibt.
+   * davor oder dieselbe Wiedergabe, die neu laedt oder das Geraet wechselt ({ itemId, source, streams, version, choice, audioIdx, subIdx, unreadable }, player.js
+   * _tracksOf). In derselben Fassung bleiben dann die laufenden Spuren, ohne dass sie als gewaehlt gelten, umgezaehlt aus der Liste, nach der sie liefen (streams,
+   * sonst die an source). Auch die Vorgabe bleibt die von davor, denn der Server nennt inzwischen, was die App ihm gemeldet hat. Ohne from ein Start von aussen:
+   * seine Nummern gelten als verlangt, wenn es seine Fassung und sie darin noch gibt.
    */
-  function choose(item, offered, { from, mediaSourceId, audioIndex, subtitleIndex, wish }, how) {
+  function choose(item, offered, { from, mediaSourceId, audioIndex, subtitleIndex, streams, wish }, how) {
     const source = playable(offered, how);
     if (!from) {
-      const choice = inside({ mediaSourceId, audioIndex, subtitleIndex, wish }, source);
-      return { source, choice, ...tracks(source, choice, how) };
+      const choice = inside({ mediaSourceId, audioIndex, subtitleIndex, streams, wish }, offered, how);
+      return { source, choice, ...tracks(offered, choice, how) };
     }
     const playing = { audioIndex: from.audioIdx, subtitleIndex: from.subIdx };
     if (from.itemId === item.Id && from.source.Id === source.Id) {
-      const own = tracks(from.source, from.choice, how);
+      const { MediaStreams: before = [], DefaultAudioStreamIndex, DefaultSubtitleStreamIndex } = from.source;
+      const counted = from.streams?.length ? from.streams : before;
+      const now = (index) => (counted.length ? renumbered(index, counted, offered.MediaStreams ?? []) : index);
+      const version = { ...offered, DefaultAudioStreamIndex: now(DefaultAudioStreamIndex), DefaultSubtitleStreamIndex: now(DefaultSubtitleStreamIndex) };
+      const choice = inside({ ...from.choice, streams: counted }, offered);
+      const own = tracks(version, choice, how);
+      // Was bisher nicht zur Wahl stand (dieses Konto darf nicht umwandeln lassen), steht es auch jetzt nicht
+      const direct = counted.some(Media.onlyConverted) && !before.some(Media.onlyConverted);
       return {
-        source: from.source, choice: from.choice, unreadable: from.unreadable,
-        audioIndex: playing.audioIndex ?? own.audioIndex, subtitleIndex: playing.subtitleIndex ?? own.subtitleIndex
+        source: playable(version, direct ? { prefs: { allowTranscode: false } } : how), choice, unreadable: from.unreadable?.map(now).filter((index) => index !== null),
+        audioIndex: now(playing.audioIndex) ?? own.audioIndex, subtitleIndex: now(playing.subtitleIndex) ?? own.subtitleIndex
       };
     }
     const choice = from.itemId === item.Id ? forVersion(source.Id, item, from.source, from.choice, how, playing) : { wish: forNextTitle(from.source, from.choice, how, { playing }) };
     return { source, choice, ...tracks(source, choice, how) };
   }
 
-  return { playable, inside, tracks, forNextTitle, forVersion, forLaterPart, version, choose };
+  return { renumbered, playable, inside, tracks, forNextTitle, forVersion, forLaterPart, version, choose };
 });

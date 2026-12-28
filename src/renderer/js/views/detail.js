@@ -197,8 +197,10 @@ export function detailView({ id, query }) {
     let spent = null; // mit dieser Wahl lief der Titel schon (hasPlayed)
     const how = () => ({ prefs: state.settings.player, uiLang: getLocale(), outChannels: state.audioOut?.outChannels });
     const picks = () => TrackWish.tracks(cur(), choice, how());
-    const pickTrack = (part) => {
-      choice = { ...TrackWish.inside(choice, cur()), ...part };
+    /** source: die Fassung, wie sie beim Oeffnen des Menues dastand. Daher stammt die Nummer; laedt die Seite waehrenddessen nach, zaehlt der Server vielleicht anders. */
+    const pickTrack = (source, part) => {
+      choice = { ...TrackWish.inside(choice, source), ...part };
+      selectionChanged();
     };
 
     /** Hintergrundbild und der Ton der Seite (ambient.js). */
@@ -294,7 +296,7 @@ export function detailView({ id, query }) {
         outlook.failed = true;
         return;
       }
-      const req = { itemId: item.Id, ...selection() };
+      const req = { itemId: item.Id, ...selection(), streams: cur()?.MediaStreams };
       const key = JSON.stringify(req);
       if (key === outlook.key) return;
       Object.assign(outlook, { key, method: null, pending: true, failed: false });
@@ -528,18 +530,18 @@ export function detailView({ id, query }) {
           selectionChanged();
         }
       );
-    const openAudio = () =>
+    const openAudio = () => {
+      const source = cur();
       openSub(
         t('detail.audio'),
         // Sprache vorn, darunter Format, Kanaele, Besonderheiten und Datenrate
         audioStreams().map((s, _, all) => ({ id: s.Index, label: Track.name(s, t('detail.audio'), all, getLocale()), sub: [...Track.details(s, getLocale()), s.BitRate && fmtBitrate(s.BitRate)].filter(Boolean).join(' · '), selected: s.Index === audioIndex() })),
-        (e) => {
-          pickTrack({ audioIndex: e.id });
-          selectionChanged();
-        }
+        (e) => pickTrack(source, { audioIndex: e.id })
       );
+    };
     // Wenige Spuren: eine einfache Liste. Viele: nach Sprache geordnet, nur die bevorzugten Sprachen (und die gewaehlte Spur) gleich zu sehen, der Rest hinter "Weitere Sprachen".
     const openSubtitles = (expanded = false) => {
+      const source = cur();
       const curSub = subIndex();
       const streams = subStreams();
       const off = { id: -1, label: t('detail.off'), selected: subOff(curSub) };
@@ -549,8 +551,7 @@ export function detailView({ id, query }) {
           : groupedSubtitleEntries(streams, curSub, off, expanded);
       openSub(t('detail.subtitles'), entries, (e) => {
         if (e.more) return openSubtitles(true);
-        pickTrack({ subtitleIndex: e.id });
-        selectionChanged();
+        pickTrack(source, { subtitleIndex: e.id });
       });
     };
     const refreshMeta = async (replaceAll) => {

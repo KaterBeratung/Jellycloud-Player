@@ -197,6 +197,8 @@ class CastHub(
         var loading: Boolean = true,
         /** War angehalten und soll es nach dem Laden wieder sein. */
         val hold: Boolean = false,
+        /** Die Fassung, wie das Geraet sie beim Laden bekam, wenn die App das nur noch aus ihrer Ablage weiss (`recall`). */
+        val loaded: MediaSource? = null,
     ) {
         /** Sein Medienstand und der davor. */
         var mediaId: Int? = null
@@ -660,10 +662,12 @@ class CastHub(
         val last = noted(server, link.sessionId)?.takeIf { isLast(media, it, server) }
         val item = CastRules.itemOf(media)
         if (last == null || item == null) return lookUp(link)
+        // Das Geraet zaehlt nach der Liste, die es beim Laden bekam, der Server inzwischen vielleicht anders. Eine leere sagt nichts: da kannte er sie noch nicht
+        val loaded = last.source?.takeIf { last.itemId == item.id && it.id == media.mediaSourceId && it.streams.isNotEmpty() }
         // Was laeuft, gilt als gewaehlt und geht zur naechsten Folge mit
-        val choice = TrackWish.Choice(media.mediaSourceId, media.audioIndex, media.subtitleIndex)
+        val choice = TrackWish.Choice(media.mediaSourceId, media.audioIndex, media.subtitleIndex, streams = loaded?.mediaStreams)
         val run = Run(PlayRequest(item, choice, partsOf = last.partsOf), audio = media.audioIndex, subtitles = media.subtitleIndex, ids = last.ids,
-            who = last.who(server.token, server.deviceId), loading = false)
+            who = last.who(server.token, server.deviceId), loading = false, loaded = loaded)
         // Auch ohne eine Antwort des Servers gehoert ihr, was danach von selbst kommt
         run.queue = run.ids.drop(run.ids.indexOf(item.id) + 1).map { BaseItem(it) }
         run.mediaId = media.id
@@ -689,7 +693,7 @@ class CastHub(
         val item = PlaybackPlanner.untilAnswered { link.server.getItem(run.item.id) } ?: return false
         run.before?.let { last ->
             val was = orNull { link.server.getItem(last.item.id) } ?: return@let // ein Versuch: eben hat der Server geantwortet
-            val past = last.copy().also { choose(it, was) }
+            val past = last.copy().also { choose(it, asLoaded(it, was)) }
             run.request = onward(past.copy(audio = last.audio, subtitles = last.subtitles), run.item) // womit er zuletzt lief, nannte das Geraet
         }
         if (isNew) follow(link.server, run, item)
@@ -697,8 +701,15 @@ class CastHub(
         // der noch scheitern (`start`)
         until { true.takeIf { link.stage == Stage.ON && (link.run === run || link.run?.loading != true) } }
         if (link.run !== run) return false
-        choose(run, item)
+        choose(run, asLoaded(run, item))
         return true
+    }
+
+    /** Der frische Eintrag, darin die laufende Fassung mit den Spuren von run.loaded: das Geraet zaehlt sie so, bis es den Titel neu laedt. */
+    private fun asLoaded(run: Run, item: BaseItem): BaseItem {
+        val loaded = run.loaded ?: return item
+        return PlaybackPlanner.withVersion(item, item.mediaSources?.firstOrNull { it.id == loaded.id }?.copy(mediaStreams = loaded.mediaStreams,
+            defaultAudioStreamIndex = loaded.defaultAudioStreamIndex, defaultSubtitleStreamIndex = loaded.defaultSubtitleStreamIndex))
     }
 
     /** Eine fremde Uebertragung: Titel und Bild wie in der App, wenn dieses Konto den Eintrag lesen darf. */
@@ -987,7 +998,11 @@ class CastHub(
     private fun adopt(run: Run, media: CastRules.Media) {
         run.mediaId = media.id
         if (media.itemId == null) return
-        run.source = run.item.mediaSources?.firstOrNull { it.id == media.mediaSourceId } ?: run.source
+        val source = run.item.mediaSources?.firstOrNull { it.id == media.mediaSourceId }
+        if (source != null && source.id != run.source?.id) {
+            run.source = source
+            run.choice = run.choice.inside(source) // ihre Nummern zaehlten nach der anderen
+        }
         run.audio = media.audioIndex ?: run.audio
     }
 
@@ -1035,7 +1050,7 @@ class CastHub(
         val request = onward(last, next)
         val run = last.copy(
             request = request, item = next, source = null, choice = request.choice, queue = last.queue.drop(at + 1), upcoming = last.upcoming.drop(last.upcoming.indexOfFirst { it.id == next.id } + 1),
-            startTicks = 0, hold = false,
+            startTicks = 0, hold = false, loaded = null,
         )
         run.mediaId = media.id
         run.after = last.after
@@ -1050,6 +1065,7 @@ class CastHub(
                 if (source != null && link.asked == null && CastRules.needsReload(now, source.id, run.audio, run.subtitles)) return@launch reload(link, run)
                 run.fresh = true
                 adopt(run, now)
+                noted(link.server, link.sessionId)?.takeIf { next.id in it.ids }?.let { memory.note(it.counting(next.id, run.source)) }
                 followText(link, run)
             }
             publish()
@@ -1107,12 +1123,37 @@ class CastHub(
         }
     }
 
-    /** Laedt den laufenden Titel an seiner Stelle noch einmal, mit anderem Ton oder Untertiteln im Bild: eigene Befehle dafuer befolgt der Empfaenger nicht sicher. */
-    private fun reload(link: Link, last: Run, change: Run.() -> Unit = {}) {
-        val run = last.copy(ids = listOf(last.item.id) + last.queue.map { it.id }, startTicks = position(link), hold = phaseOf(link) == CastPhase.PAUSED, loading = true).apply(change)
+    /**
+     * Laedt den laufenden Titel an seiner Stelle noch einmal, mit anderem Ton oder Untertiteln im Bild: eigene Befehle dafuer befolgt der Empfaenger nicht sicher.
+     * change: eine Wahl in der Karte. Sie zaehlt nach der Liste vom Laden davor, der Empfaenger bekommt aber die, die der Server jetzt nennt: darum liest die App
+     * den Eintrag vorher frisch. Antwortet der Server nicht gleich, bleibt es beim bekannten Stand.
+     */
+    private fun reload(link: Link, last: Run, change: (Run.() -> Unit)? = null) {
+        val run = last.copy(ids = listOf(last.item.id) + last.queue.map { it.id }, startTicks = position(link), hold = phaseOf(link) == CastPhase.PAUSED, loading = true)
+        change?.invoke(run)
         begin(link, run)
         publish()
-        run.job = link.scope.launch { deliver(link, run) }
+        run.job = link.scope.launch {
+            if (change != null) {
+                val since = now()
+                val item = withTimeoutOrNull(t.answer) { orNull { link.server.getItem(run.item.id) } }
+                val media = link.media
+                if (media == null || media.isIdle || (media.itemId != null && media.itemId != run.item.id)) {
+                    // Inzwischen ist er dort zu Ende: es gilt, was da steht, und die Wahl geht an die naechste Folge
+                    change(last)
+                    last.startTicks = run.startTicks
+                    link.run = last
+                    sort(link)
+                    stir()
+                    return@launch publish()
+                }
+                run.startTicks = CastRules.positionAt(media, now(), run.startTicks, since) // so lange lief er dort weiter
+                val request = carry(link, run)?.play
+                if (item != null && request != null) choose(run, item, request)
+                publish()
+            }
+            deliver(link, run)
+        }
     }
 
     /** Holt den Eintrag und waehlt Stelle, Fassung und Spuren wie der Player; danach, was folgt. */
@@ -1134,10 +1175,13 @@ class CastHub(
             minOf(ceiling, CastRules.BITRATE_MAX))
     }
 
-    private fun choose(run: Run, item: BaseItem) {
-        val request = run.request
-        val source = PlaybackPlanner.version(item, request.choice, request.versionName)
-        run.item = item
+    /** Fassung und Spuren im frischen Eintrag. Lief genau diese Fassung schon (request.playing), zieht sie auf ihre neue Spurliste um, mit der Vorgabe von davor. */
+    private fun choose(run: Run, item: BaseItem, request: PlayRequest = run.request) {
+        val fresh = PlaybackPlanner.version(item, request.choice, request.versionName)
+        val last = request.item.mediaSources?.firstOrNull { it.id == fresh?.id && it.id == request.choice.mediaSourceId }.takeIf { request.playing != null }
+        // Zur Wahl steht dort alles, auch wenn der Player nur spielen konnte, was in der Datei steckt (`playable`)
+        val source = if (fresh == null || last == null) fresh else TrackWish.renewed(last, request.choice, fresh).copy(mediaStreams = fresh.mediaStreams)
+        run.item = PlaybackPlanner.withVersion(item, source)
         run.source = source
         run.version = if (item.mediaSources.orEmpty().size > 1) source?.name else request.versionName
         // Eine Datei, die der Server noch nie gelesen hat (.strm), nennt ihre Spuren erst beim Abspielen: dann waehlt er
@@ -1297,7 +1341,7 @@ class CastHub(
     private fun note(link: Link, run: Run) {
         val who = run.who ?: return
         memory.note(CastMemory.Last(who.device, link.sessionId.orEmpty(), who.userId, who.serverId, who.serverVersion, who.url.orEmpty(), who.maxBitrate, run.ids,
-            run.partsOf, now()))
+            run.partsOf, now()).counting(run.item.id, run.source))
     }
 
     /** Hat sich der Empfaenger seit der letzten Frage beim Server gemeldet? */

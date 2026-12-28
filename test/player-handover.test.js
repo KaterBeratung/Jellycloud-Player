@@ -62,6 +62,25 @@ test('Abgeben: Stelle, Fassung und Spuren als Anfrage; der Player ist zu, und de
   assert.ok(p.state.position >= 870 && p.state.position < 900, `Stelle ${p.state.position}`);
 });
 
+test('Abgeben und zurueck, und dazwischen kommt jedes Mal eine Untertiteldatei dazu: es bleiben dieselben Spuren', async (t) => {
+  const p = await create(t, { env });
+  await p.play({ itemId: film });
+  await p.running();
+  assert.ok(pick(p, { type: 'audio', id: 2 }) && pick(p, { type: 'sub', id: 3 }));
+  await until(() => p.cur.audioIdx === 2 && p.cur.subIdx === 3, 'Deutsch mit englischen Untertiteln');
+  await debug(`beside?id=${film}&lang=ara`);
+  const req = await p.handover();
+  asked();
+  await p.play({ ...req, here: true, exact: true });
+  await p.running('hier geht es weiter');
+  assert.deepEqual([asked(), p.cur.choice.audioIndex, p.cur.choice.subtitleIndex], [[[film, 3, 4]], 3, 4]);
+  await debug(`beside?id=${film}&lang=ara,fre`);
+  const later = await p.handover();
+  await p.play({ ...later, here: true, exact: true });
+  await p.running('noch einmal');
+  assert.deepEqual(asked(), [[film, 4, 5]]);
+});
+
 test('Abgeben waehrend eines geplanten Wechsels: der geplante Titel zieht um, und hier beginnt er nicht mehr', async (t) => {
   const p = await create(t, { env });
   await p.play({ itemId: e1 });

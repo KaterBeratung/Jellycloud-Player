@@ -25,7 +25,9 @@ import dev.jellycloud.player.app.PlayRequest
 import dev.jellycloud.player.app.PlaybackHost
 import dev.jellycloud.player.core.BaseItem
 import dev.jellycloud.player.core.JellyJson
+import dev.jellycloud.player.core.Media
 import dev.jellycloud.player.core.MediaStream
+import dev.jellycloud.player.core.TrackWish
 import dev.jellycloud.player.playback.PlayerActivity
 import dev.jellycloud.player.ui.shell.MainTab
 import dev.jellycloud.player.ui.shell.ShellModel
@@ -428,12 +430,17 @@ class TrackWishFlowTest {
         settle()
     }
 
-    /** Im Menue "…": `entry` oeffnen und `value` antippen. */
-    private fun choose(entry: String, value: String) {
+    /** Im Menue "…" die Werte zu `entry`. */
+    private fun openChoices(entry: String) {
         openMenu(entry)
         screen.onNode(hasText(entry) and hasClickAction()).performClick()
         waitText("Zurück")
         settle()
+    }
+
+    /** Im Menue "…": `entry` oeffnen und `value` antippen. */
+    private fun choose(entry: String, value: String) {
+        openChoices(entry)
         screen.onNode(hasText(value, substring = true) and hasClickAction()).performClick()
         screen.waitUntil(5_000) { screen.onAllNodesWithText("Zurück").fetchSemanticsNodes().isEmpty() }
         settle()
@@ -451,6 +458,17 @@ class TrackWishFlowTest {
 
     /** Dasselbe, sobald die Seite nach einer Wiedergabe nachgelesen hat: `settle` wartet nicht auf die Antwort des Servers. */
     private fun waitShows(entry: String, value: String) = screen.waitUntil(10_000) { shows(entry, value) }
+
+    /** Bietet das Menue "…" unter `entry` diesen Wert an? Danach ist es wieder zu. */
+    private fun offers(entry: String, value: String): Boolean {
+        openChoices(entry)
+        val there = screen.onAllNodes(hasText(value, substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        screen.onNode(hasText("Zurück") and hasClickAction()).performClick()
+        settle()
+        androidx.test.espresso.Espresso.pressBack()
+        settle()
+        return there
+    }
 
     private fun play(test: (PlayerActivity) -> Unit) {
         screen.onAllNodes(hasClickAction() and (hasContentDescription("Abspielen") or hasContentDescription("Fortsetzen", substring = true)))[0].performClick()
@@ -602,6 +620,92 @@ class TrackWishFlowTest {
         screen.waitUntil(10_000) { !resumes() }
     }
 
+    // ---------- Am Server kommt eine Untertiteldatei dazu ----------
+
+    /** Neben dieser Fassung liegen ab jetzt Untertitel in diesen Sprachen; ohne: keine mehr. Der Server zaehlt sie vor allen eigenen Spuren. */
+    private fun beside(version: String, vararg languages: String) = debug("beside?id=$version&lang=${languages.joinToString(",")}")
+    private fun spoken(a: PlayerActivity) = listOf(true, false).map { checked(a, it).substringBefore(',') }
+
+    /**
+     * Auf der Seite gewaehlt, und erst danach verschieben sich die Nummern: es laeuft dieselbe Spur, ob die Seite noch nichts davon weiss oder schon still
+     * nachgelesen hat. Dann steht auch ihr Haken richtig (bis 1.2.137 sprang er auf die Spur, die jetzt so heisst).
+     */
+    @Test fun dieWahlDerSeiteBleibtBeiIhrerSpur() {
+        signIn()
+        val film = title("The Last Lighthouse", "Movie")
+        openDetail("The Last Lighthouse")
+        fun choosesBoth() {
+            choose("Ton", "Deutsch")
+            choose("Untertitel", "Englisch")
+            debug("reset")
+        }
+        fun played(): Pair<Int?, Int?> {
+            play { a ->
+                waitFor(a, film)
+                assertEquals(listOf("Deutsch", "Englisch"), spoken(a))
+            }
+            return asked().first().let { it.audio to it.subtitle }
+        }
+        choosesBoth()
+        beside(film.id, "ara")
+        assertEquals(3 to 6, played())
+
+        screen.waitUntil(10_000) { offers("Untertitel", "Arabisch") }
+        choosesBoth()
+        beside(film.id)
+        screen.runOnUiThread { model().refreshAll() }
+        screen.waitUntil(10_000) { !offers("Untertitel", "Arabisch") }
+        assertTrue(shows("Ton", "Deutsch", "spuren-datei-weg"))
+        assertTrue(shows("Untertitel", "Englisch"))
+        debug("reset")
+        assertEquals(2 to 5, played())
+    }
+
+    /** Im Player: neue Qualitaet und ein Spurwechsel beim Umwandeln planen neu, und jedes Mal zaehlt der Server anders. Die naechsten Folgen bekommen dieselben Spuren. */
+    @Test fun einNeuerPlanBleibtBeiDenSpuren() {
+        signIn()
+        val (one, two, three) = episodes()
+        playing(one) { a ->
+            waitFor(a, one)
+            pick(a, true, "Englisch")
+            pick(a, false, "Englisch")
+            beside(one.id, "ara")
+            chooseQuality(a, 4)
+            waitFor(a, one)
+            assertEquals(listOf("Englisch", "Englisch"), spoken(a))
+            beside(one.id, "ara", "fre")
+            pick(a, true, "Deutsch")
+            waitFor(a, one)
+            assertEquals(listOf("Deutsch", "Englisch"), spoken(a))
+            pick(a, true, "Englisch")
+            waitFor(a, one)
+            next(a, two)
+            next(a, three)
+        }
+        assertEquals(listOf(1 to -1, 3 to 5, 3 to 6, 4 to 6, 2 to -1, 3 to 6), asked().map { it.audio to it.subtitle })
+    }
+
+    /**
+     * Zurueck vom Fernseher: dieselben Spuren, und was gewaehlt war, misst sich an der Vorgabe von davor. Der Server nennt inzwischen, was der Empfaenger ihm
+     * gemeldet hat; damit gaelte Folge 2 als nicht gewaehlt, und Folge 3 begaenne mit den Untertiteln, die er sich dort gemerkt hat.
+     */
+    @Test fun vomFernseherZurueckNachEinerNeuenDatei() {
+        signIn()
+        val (_, two, three) = episodes()
+        watched(three, three.id, audio = 1, subtitle = 6, seconds = 0)
+        val there = runBlocking { client.getItem(two.id) }
+        beside(two.id, "ara")
+        watched(two, two.id, audio = 3, subtitle = 5, seconds = 600)
+        debug("reset")
+        val choice = TrackWish.Choice(two.id, subtitleIndex = 4, streams = there.mediaSources!!.first().streams)
+        PlaybackHost.start(screen.activity, model(), PlayRequest(there, choice, startTicks = 600 * 10_000_000L, playing = Media.StreamChoice(2, 4), here = true))
+        inPlayer { a ->
+            waitFor(a, two)
+            next(a, three)
+        }
+        assertEquals(listOf(Asked(two.id, "4K", 3, 5), Asked(three.id, null, 1, 7)), asked())
+    }
+
     // ---------- Spuren, die nicht in der Datei stecken ----------
 
     /** Die Bibliothek blendet eingebettete Bilduntertitel aus: die Datei hat mehr Spuren, als der Server nennt, und doch ist jede die richtige. */
@@ -662,5 +766,24 @@ class TrackWishFlowTest {
             assertFalse(url(a).contains(".m3u8"))
         }
         assertEquals(listOf(2, 4, 2), asked().map { it.audio })
+    }
+
+    /** Dasselbe Konto, und unterwegs kommt eine Datei dazu: der Ton der Datei laeuft weiter, auch ueber den naechsten Plan. */
+    @Test fun ohneRechtZumUmwandelnUndEineNeueDatei() {
+        signIn()
+        val film = title("Neon Harbor", "Movie")
+        debug("limits?convert=0")
+        onMain { model().settings.update { it.copy(audioLanguage = "es") } }
+        playing(film) { a ->
+            waitFor(a, film)
+            beside(film.id, "ara")
+            pick(a, true, "Spanisch")
+            waitFor(a, film)
+            assertTrue(checked(a, true).startsWith("Englisch"))
+            chooseQuality(a, 120)
+            waitFor(a, film)
+            assertTrue(checked(a, true).startsWith("Englisch"))
+        }
+        assertEquals(listOf(2, 4, 3, 5), asked().map { it.audio })
     }
 }

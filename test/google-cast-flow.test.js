@@ -33,7 +33,7 @@ const failed = (code, more) => Object.assign(new Error(code), { code, ...more })
 
 const track = (Index, Type, Language, more) => ({ Index, Type, Language, Codec: Type === 'Audio' ? 'aac' : 'subrip', ...(Type === 'Audio' ? { Channels: 2 } : {}), ...more });
 const both = [track(1, 'Audio', 'ger', { IsDefault: true }), track(2, 'Audio', 'eng'), track(3, 'Subtitle', 'ger'), track(4, 'Subtitle', 'eng'), track(5, 'Subtitle', 'eng', { Codec: 'PGSSUB', Title: 'Bild' })];
-const isText = (id, index) => items[id].MediaSources[0].MediaStreams.some((s) => s.Index === index && s.Codec === 'subrip');
+const texts = (streams) => streams.filter((s) => s.Type === 'Subtitle' && s.Codec === 'subrip').map((s) => s.Index);
 const file = (id, streams = both, Name = 'Datei') => ({ Id: id, Name, MediaStreams: [{ Index: 0, Type: 'Video', Codec: 'h264' }, ...streams] });
 const items = {
   film: { Id: 'film', Type: 'Movie', Name: 'Iron Meridian', RunTimeTicks: 5400 * SEC, MediaSources: [file('film-4k', both, '4K'), file('film-hd', both, 'HD')], UserData: { PlaybackPositionTicks: 600 * SEC } },
@@ -44,6 +44,13 @@ const items = {
 // Folge 2 hat Englisch an erster Stelle
 const episodes = [1, 2, 3].map((n) => ({ Id: `e${n}`, Type: 'Episode', Name: `Folge ${n}`, SeriesId: 'show', SeriesName: 'Harbor Lights', ParentIndexNumber: 1, IndexNumber: n, RunTimeTicks: 1800 * SEC, MediaSources: [file(`e${n}-1`, n === 2 ? [track(1, 'Audio', 'eng'), track(2, 'Audio', 'ger', { IsDefault: true }), track(3, 'Subtitle', 'ger')] : both)] }));
 for (const e of episodes) items[e.Id] = e;
+const plain = structuredClone(items);
+/** Neben diesem Titel liegen seit eben Untertiteldateien in diesen Sprachen (ohne: wieder weg): der Server zaehlt sie zuerst (tools/mock-server.js, /__debug/beside). */
+function beside(t, id, ...languages) {
+  const files = languages.map((lang, i) => track(i, 'Subtitle', lang, { IsExternal: true, IsTextSubtitleStream: true, Path: `/filme/geheim.${lang}.srt`, DeliveryUrl: `/Videos/${id}/Subtitles/${i}/Stream.srt?ApiKey=geheim` }));
+  items[id].MediaSources = plain[id].MediaSources.map((s) => ({ ...s, MediaStreams: [...files, ...s.MediaStreams.map((x) => ({ ...x, Index: x.Index + files.length }))] }));
+  t.after(() => (items[id].MediaSources = plain[id].MediaSources));
+}
 
 /** gone: es gibt keinen Eintrag; drops: so viele Fragen nach einem Eintrag erreichen den Server nicht (ein Aussetzer). */
 const newClient = (tv, o = {}) => ({
@@ -70,12 +77,13 @@ const newClient = (tv, o = {}) => ({
 /**
  * Ein Chromecast mit dem Jellyfin-Empfaenger, mit dessen Eigenheiten (Pruefstand, 27.12.2026): ein neuer Titel beendet den davor sofort, eine Textspur bleibt dabei
  * an, und was er nicht laden kann, sagt er nicht. Die Adresse des Stroms nennt das Token, mit dem geladen wurde: token vom letzten PlayNow, sonst ein fremdes. Was
- * ankam: got (Nachrichten an Jellyfin), asked (alle Anfragen an Geraet und Medien). loses: so viele PlayNow nimmt er nicht wahr; was lief, laeuft weiter.
+ * ankam: got (Nachrichten an Jellyfin), asked (alle Anfragen an Geraet und Medien). loses: so viele PlayNow nimmt er nicht wahr; was lief, laeuft weiter. Die
+ * Spuren zaehlt er, bis er wieder laedt, wie der Server sie ihm beim Laden nannte (streams).
  */
 class Tv {
   static sessions = 0;
   constructor() {
-    Object.assign(this, { channels: new Set(), got: [], asked: [], opened: 0, loses: 0, reaches: () => true, loadMs: 5, seen: '2026-12-27T10:00:00Z', app: null, media: null, queue: [], ids: 0, text: null, rest: 0, volume: { level: 0.5, muted: false, controlType: 'attenuation', stepInterval: 0.05 } });
+    Object.assign(this, { channels: new Set(), got: [], asked: [], opened: 0, loses: 0, reaches: () => true, loadMs: 5, seen: '2026-12-27T10:00:00Z', app: null, media: null, streams: [], queue: [], ids: 0, text: null, rest: 0, volume: { level: 0.5, muted: false, controlType: 'attenuation', stepInterval: 0.05 } });
   }
   commands() {
     return this.got.map((m) => m.command);
@@ -105,9 +113,10 @@ class Tv {
   }
   load(id, startTicks = 0, { source = items[id].MediaSources[0].Id, audio = items[id].MediaSources[0].MediaStreams.find((s) => s.IsDefault).Index, sub = null, token = this.token ?? 'fremd' } = {}) {
     const customData = { itemId: id, mediaSourceId: source, audioStreamIndex: audio, subtitleStreamIndex: sub, runtimeTicks: items[id].RunTimeTicks, startPositionTicks: startTicks, canSeek: true, canClientSeek: true };
-    const tracks = [3, 4].filter((n) => isText(id, n)).map((trackId) => ({ trackId, type: 'TEXT' }));
-    if (isText(id, sub)) this.text = sub;
-    else if (!isText(id, this.text)) this.text = null;
+    this.streams = structuredClone(items[id].MediaSources[0].MediaStreams);
+    const tracks = texts(this.streams).map((trackId) => ({ trackId, type: 'TEXT' }));
+    if (texts(this.streams).includes(sub)) this.text = sub;
+    else if (!texts(this.streams).includes(this.text)) this.text = null;
     const media = { contentId: `http://server/Videos/${id}/stream.mp4?ApiKey=${token}`, duration: items[id].RunTimeTicks / SEC, metadata: { title: items[id].Name }, customData, tracks };
     const mediaSessionId = ++this.ids;
     this.media = { mediaSessionId, playerState: 'IDLE', currentTime: 0, extendedStatus: { playerState: 'LOADING', mediaSessionId, media } };
@@ -117,6 +126,11 @@ class Tv {
   }
   get active() {
     return this.text === null ? [] : [this.text];
+  }
+  /** Was zu hoeren und zu lesen ist: die Sprachen, null ohne Untertitel. */
+  shows() {
+    const { audioStreamIndex, subtitleStreamIndex: burned } = this.media.media.customData;
+    return [audioStreamIndex, this.text ?? (texts(this.streams).includes(burned) ? null : burned)].map((index) => this.streams.find((s) => s.Index === index)?.Language ?? null);
   }
   /** Zu Ende, bevor der Titel es war; die Stelle meldet er dem Server, manchmal mit einem Rest (rest), den der nicht nimmt. */
   end(reason = 'CANCELLED') {
@@ -2241,4 +2255,239 @@ test('Zuletzt ging http, jetzt ist die App über https verbunden: erst https, oh
   later.do('answer', { seq: ask.seq, yes: false });
   await later.fails('server');
   assert.deepEqual([tv.got.at(-1).serverAddress, later.cast.state.ask], [SAFE, null], 'die zweite unverschluesselte fragt nicht noch einmal');
+});
+
+// ---------- Am Server kommt eine Untertiteldatei dazu ----------
+
+/** Was die Karte anhakt: Ton und Untertitel. */
+const card = ({ cast }) => {
+  const { audio, subtitles, audioIndex, subtitleIndex } = cast.state.tracks;
+  return [[audio, audioIndex], [subtitles, subtitleIndex]].map(([rows, index]) => rows.find((r) => r.index === index)?.label.split(' · ')[0] ?? 'Aus');
+};
+const rows = ({ cast }) => cast.state.tracks.subtitles.map((r) => r.index);
+const settled = (app, n) => until(() => app.tv.plays().length === n && app.cast.state.phase === 'playing' && app.cast.state.tracks?.busy === false, `${n} Mal geladen`);
+
+test('Spurwechsel, nachdem eine Untertiteldatei dazukam: der Fernseher spielt, was die Karte anhakt, und sie zeigt die neue Liste', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'film', subtitleIndex: 3 });
+  beside(t, 'film', 'ara');
+  app.do('audio', { index: 2 });
+  assert.deepEqual([app.cast.state.phase, card(app), rows(app)], ['loading', ['Englisch', 'Deutsch'], [3, 4, 5]], 'gewaehlt ist es sofort');
+  await settled(app, 2);
+  assert.deepEqual([app.tv.plays()[1].slice(2), card(app), rows(app), app.tv.shows()], [['film-4k', 3, 4], ['Englisch', 'Deutsch'], [0, 4, 5, 6], ['eng', 'ger']]);
+  app.do('subtitles', { index: 5 });
+  await until(() => !app.cast.state.tracks.busy, 'die Textspur');
+  assert.deepEqual([app.tv.commands().at(-1), card(app), app.tv.shows()], ['SetSubtitleStreamIndex', ['Englisch', 'Englisch'], ['eng', 'eng']]);
+
+  beside(t, 'film', 'ara', 'fre');
+  app.do('subtitles', { index: 6 }); // die im Bild
+  await settled(app, 3);
+  assert.deepEqual([app.tv.plays()[2].slice(3), app.tv.shows()], [[4, 7], ['eng', 'eng']]);
+  beside(t, 'film');
+  const req = await app.do('here');
+  const { audioIndex, subtitleIndex } = TrackWish.choose(items.film, items.film.MediaSources[0], req, { prefs: DEFAULT_SETTINGS.player, uiLang: 'de' });
+  assert.deepEqual([audioIndex, subtitleIndex], [2, 5], 'und hier geht es mit denselben weiter');
+});
+
+test('Spurwechsel, und der eigene Server antwortet nicht: nach kurzer Frist gilt der Stand, den die App kennt; beendet man vorher, laedt nichts mehr', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'film' });
+  app.client.gate = new Promise(() => {});
+  app.do('audio', { index: 2 });
+  app.do('audio', { index: 1 });
+  await sleep(TIMINGS.answer / 2);
+  assert.deepEqual([app.cast.state.tracks.audioIndex, app.tv.plays().length], [2, 1], 'bis dahin laeuft der Film weiter, und ein zweiter Wechsel zaehlt nicht');
+  await settled(app, 2);
+  assert.deepEqual([app.tv.plays()[1].slice(3), app.tv.shows()], [[2, -1], ['eng', null]]);
+  app.do('audio', { index: 1 });
+  app.do('stop');
+  await sleep(TIMINGS.answer * 2);
+  assert.deepEqual([app.tv.plays().length, app.cast.state.phase, app.cast.state.error], [2, 'off', null]);
+});
+
+/** Waehlt eine andere Tonspur. Der eigene Server nennt den Eintrag dazu erst, wenn man das Ergebnis aufruft. */
+const pickSlowly = (app, index = 2) => {
+  let answer;
+  app.cast.t.answer = 5000;
+  app.client.gate = new Promise((r) => (answer = r));
+  app.do('audio', { index });
+  return answer;
+};
+
+test('Spurwechsel, und der eigene Server braucht einen Moment: der Titel geht weiter, wo er inzwischen ist, auch nach einem Sprung, den das Gerät noch nicht bestätigt hat', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'film' });
+  /** Um wie viele Sekunden der Titel weiter ist als beim Antippen. */
+  const ran = async (index) => {
+    const n = app.tv.plays().length;
+    const before = app.cast.state.session.positionTicks;
+    const answer = pickSlowly(app, index);
+    await sleep(150);
+    answer();
+    await until(() => app.tv.plays().length === n + 1 && app.cast.state.tracks.busy === false, 'neu geladen');
+    return (app.tv.got.findLast((m) => m.command === 'PlayNow').options.startPositionTicks - before) / SEC;
+  };
+  const isMoment = (s) => s > 0.1 && s < 2;
+  assert.ok(isMoment(await ran(2)));
+  app.tv.deaf = true;
+  app.do('seek', { to: 1700 });
+  assert.ok(isMoment(await ran(1)));
+  assert.equal(app.tv.plays()[2][1] >= 1700, true);
+  app.tv.now({ currentTime: 900, playerState: 'PAUSED' });
+  assert.deepEqual([await ran(2), app.tv.plays()[3][1]], [0, 900], 'angehalten bleibt er stehen');
+});
+
+test('Spurwechsel, und bevor der eigene Server antwortet, ist der Titel dort zu Ende: er lädt nicht noch einmal, und die Wahl geht an die nächste Folge', async (t) => {
+  const start = async () => {
+    const app = create(t);
+    await app.connect();
+    await app.play({ itemId: 'e1' });
+    return [app, pickSlowly(app)];
+  };
+  for (const ms of [5, 60]) { // die naechste laeuft schon, oder sie kommt erst noch
+    const [app, answer] = await start();
+    app.tv.finish(ms);
+    await sleep(20);
+    answer();
+    await settled(app, 2);
+    assert.deepEqual([app.tv.plays().map(([ids]) => ids), app.cast.state.session.nowPlaying.id, card(app), app.tv.shows()], [['e1,e2,e3', 'e2,e3'], 'e2', ['Englisch', 'Aus'], ['eng', null]]);
+  }
+  // Dort beendet ihn jemand, oder jemand anderes startet dort etwas, sogar die naechste Folge
+  for (const [happens, phase, mine] of [[(tv) => tv.end(), 'ready', true], [(tv) => tv.load('e2', 0, { token: 'fremd' }), 'playing', false]]) {
+    const [app, answer] = await start();
+    happens(app.tv);
+    answer();
+    await app.phase(phase);
+    await sleep(20);
+    assert.deepEqual([app.tv.plays().length, app.cast.state.phase, app.cast.state.mine, app.cast.state.error], [1, phase, mine, null]);
+  }
+});
+
+test('Aus dem Player, „Erneut versuchen“ und ein anderes Gerät: jedes Mal neu gezählt, immer dieselben Spuren', async (t) => {
+  const app = create(t);
+  await app.connect();
+  const [source] = plain.film.MediaSources;
+  beside(t, 'film', 'ara');
+  app.tv.reaches = () => false;
+  await app.cast.play({ itemId: 'film', mediaSourceId: source.Id, from: { itemId: 'film', source, streams: source.MediaStreams, version: '4K', choice: { mediaSourceId: source.Id, audioIndex: 2 }, audioIdx: 2, subIdx: 3 } });
+  await app.fails('server');
+  assert.deepEqual(app.tv.plays()[0].slice(3), [3, 4]);
+  beside(t, 'film', 'ara', 'fre');
+  app.tv.reaches = () => true;
+  app.do('retry');
+  await settled(app, 2);
+  assert.deepEqual([app.tv.plays()[1].slice(3), card(app), app.tv.shows()], [[4, 5], ['Englisch', 'Deutsch'], ['eng', 'ger']]);
+  beside(t, 'film');
+  app.do('connect', { id: 'tv2' });
+  await until(() => app.tv2.plays().length === 1 && app.cast.state.phase === 'playing', 'auf dem anderen');
+  assert.deepEqual([app.tv2.plays()[0].slice(3), app.tv2.shows()], [[2, 3], ['eng', 'ger']]);
+});
+
+test('Aus dem Player, der nichts umwandeln lassen durfte: auf der Karte steht auch die Bilddatei neben dem Film zur Wahl', async (t) => {
+  const app = create(t);
+  await app.connect();
+  beside(t, 'film', 'ara');
+  const [source] = items.film.MediaSources;
+  Object.assign(source.MediaStreams[0], { Codec: 'PGSSUB', IsTextSubtitleStream: false });
+  const from = { itemId: 'film', source: TrackWish.playable(source, { prefs: { allowTranscode: false } }), streams: source.MediaStreams, version: '4K', choice: null, audioIdx: 3, subIdx: 5 };
+  await app.cast.play({ itemId: 'film', mediaSourceId: source.Id, from });
+  await settled(app, 1);
+  assert.deepEqual([app.tv.plays()[0].slice(3), card(app), rows(app)], [[3, 5], ['Englisch', 'Englisch'], [0, 4, 5, 6]]);
+});
+
+for (const [how, rejoin] of [
+  ['Neuer Start der App', (t, app) => (app.cast.close(), () => {
+    const again = create(t, { tv: app.tv, text: app.text });
+    again.cast.accountChanged(again.client);
+    return again;
+  })],
+  ['Getrennt und wieder verbunden', (t, app) => (app.do('disconnect'), () => (app.do('connect', { id: 'tv' }), app))]
+]) {
+  test(`${how}, und inzwischen kam eine Untertiteldatei dazu: die Karte zaehlt wie der Fernseher, bis er wieder laedt`, async (t) => {
+    const app = create(t);
+    await app.connect();
+    beside(t, 'e1', 'fre');
+    await app.play({ itemId: 'e1', audioIndex: 3, subtitleIndex: 4 });
+    const back = rejoin(t, app);
+    beside(t, 'e1', 'fre', 'ara');
+    const again = back();
+    await until(() => again.cast.state.tracks?.busy === false, 'die Spuren');
+    assert.deepEqual([card(again), rows(again), app.tv.shows()], [['Englisch', 'Deutsch'], [0, 4, 5, 6], ['eng', 'ger']]);
+    again.do('subtitles', { index: 5 });
+    await until(() => !again.cast.state.tracks.busy, 'die Textspur');
+    assert.deepEqual([app.tv.plays().length, app.tv.got.at(-1).options, card(again), app.tv.shows()], [1, { index: 5 }, ['Englisch', 'Englisch'], ['eng', 'eng']], 'dafuer laedt nichts');
+    again.do('audio', { index: 2 });
+    await settled(again, 2);
+    assert.deepEqual([app.tv.plays()[1].slice(3), card(again), rows(again), app.tv.shows()], [[3, 6], ['Deutsch', 'Englisch'], [0, 1, 5, 6, 7], ['ger', 'eng']]);
+  });
+}
+
+test('Neuer Start der App, nachdem eine Folge von selbst begann: auch ihre Spuren kennt die App noch, wie der Fernseher sie zaehlt', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1' });
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'e2' && app.cast.state.tracks, 'Folge 2');
+  assert.deepEqual([app.tv.plays().length, app.tv.shows()], [1, ['ger', null]]);
+  app.cast.close();
+  beside(t, 'e2', 'ara');
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  const { audioIndex } = TrackWish.choose(items.e2, items.e2.MediaSources[0], again.cast._carry(again.cast.link, again.cast.link.run).req, { prefs: DEFAULT_SETTINGS.player, uiLang: 'de' });
+  assert.equal(audioIndex, 3, '„Hier abspielen“, bevor der Server antwortet');
+  again.client.drops = 0;
+  await until(() => again.cast.state.tracks, 'die Spuren');
+  assert.deepEqual([card(again), app.tv.plays().length], [['Deutsch', 'Aus'], 1]);
+});
+
+test('Neuer Start der App, und dort beginnt die nächste Folge, bevor der Server antwortet: sie bekommt die Sprachen, die davor liefen', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2, subtitleIndex: 3 });
+  app.cast.close();
+  beside(t, 'e1', 'ara');
+  const again = create(t, { tv: app.tv, text: app.text });
+  again.client.drops = Infinity;
+  again.cast.accountChanged(again.client);
+  await again.phase('playing');
+  app.tv.finish();
+  await until(() => again.cast.state.session.nowPlaying?.id === 'e2' && again.cast.state.phase === 'playing', 'Folge 2');
+  again.client.drops = 0;
+  await settled(again, 2);
+  assert.deepEqual([app.tv.plays()[1].slice(2), app.tv.shows()], [['e2-1', 1, 3], ['eng', 'ger']]);
+});
+
+test('Hat die App noch keine Spurliste gemerkt (vor einem Update), schließt sie sich trotzdem wieder an', async (t) => {
+  const app = create(t);
+  await app.connect();
+  await app.play({ itemId: 'e1', audioIndex: 2 });
+  app.cast.close();
+  const memory = JSON.parse(app.text);
+  for (const last of Object.values(memory.last)) for (const key of ['itemId', 'source']) delete last[key];
+  const again = create(t, { tv: app.tv, text: JSON.stringify(memory) });
+  again.cast.accountChanged(again.client);
+  await until(() => again.cast.state.tracks, 'die Spuren');
+  assert.deepEqual([card(again), again.cast.state.mine], [['Englisch', 'Aus'], true]);
+});
+
+test('Nach einem neuen Laden zaehlt als Vorgabe weiter die von davor: der Server nennt inzwischen, was dort laeuft, und eine Wahl bliebe keine', async (t) => {
+  const app = create(t);
+  await app.connect();
+  const without = structuredClone(plain.other.MediaSources);
+  without[0].MediaStreams.find((s) => s.Index === 1).Language = 'fre'; // Deutsch gibt es erst im zweiten Teil
+  items.other.MediaSources = without;
+  t.after(() => (items.other.MediaSources = plain.other.MediaSources));
+  await app.play({ itemId: 'other', audioIndex: 2 });
+  without[0].DefaultAudioStreamIndex = 2;
+  app.do('subtitles', { index: 5 });
+  await settled(app, 2);
+  app.tv.finish();
+  await until(() => app.cast.state.session.nowPlaying?.id === 'part2' && app.cast.state.tracks?.busy === false, 'Teil 2');
+  await sleep(20);
+  assert.equal(app.tv.shows()[0], 'eng');
 });

@@ -343,11 +343,12 @@ class PlayerController extends EventEmitter {
 
   /**
    * Was ein Titel dem naechsten mitgibt (oder sich selbst, wenn er neu laedt), aus this.cur: source die laufende Fassung, wie der Eintrag sie nennt, version ihr
-   * Name, choice nur, was jemand verlangt hat (track-wish.js), daneben die laufenden Nummern; unreadable: die Tonspuren dieser Fassung, die mpv nicht lesen
-   * kann (_onUnreadable). Reine Daten: _planWish vergleicht sie.
+   * Name, choice nur, was jemand verlangt hat (track-wish.js), daneben die laufenden Nummern und die Spurliste des laufenden Plans, aus der sie stammen
+   * (streams, vollstaendig, auch wenn source nur nennt, was ohne Umwandeln laeuft); unreadable: die Tonspuren dieser Fassung, die mpv nicht lesen kann
+   * (_onUnreadable). Reine Daten: _planWish vergleicht sie.
    */
-  _tracksOf({ item, source, version, choice, audioIdx, subIdx, unreadable }) {
-    return { itemId: item.Id, source, version, choice, audioIdx, subIdx, unreadable };
+  _tracksOf({ item, source, streams, version, choice, audioIdx, subIdx, unreadable }) {
+    return { itemId: item.Id, source, streams, version, choice, audioIdx, subIdx, unreadable };
   }
 
   /**

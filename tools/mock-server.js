@@ -157,7 +157,8 @@ function serveVideo(req, res) {
 // lastPlayed: Zeit der letzten gemeldeten Stelle je Eintrag (UserData.LastPlayedDate wie bei Jellyfin)
 // variants: Film aus zwei Teilen und Fassungen wie beim Apple-Testserver (POST /__debug/variants?on=1, MOCK_VARIANTS=1; Plan-Apple-B114 P4), dazu Spuren wie in
 //   echten Dateien (FILES). Nur dann merkt sich der Server auch, welche Spuren liefen (tracks: Kennung -> { audio, subtitle }). perVersion: Stelle und Spuren
-//   merkt er sich je Fassung wie Jellyfin ab 12 (&jellyfin=12), sonst je Titel wie bis 10.11
+//   merkt er sich je Fassung wie Jellyfin ab 12 (&jellyfin=12), sonst je Titel wie bis 10.11. beside: Untertiteldateien, die spaeter neben eine Fassung kamen
+//   (POST /__debug/beside, Kennung der Fassung -> Sprachen): alle Nummern dahinter ruecken nach, die gemerkten (tracks) nicht, so gemessen an Jellyfin 12.4
 // downHosts: ausgefallene Adressen (Host-Kopf "Name:Port", POST /__debug/down); mockSockets: offene Verbindungen, damit ein Ausfall auch sie trennt
 const downHosts = new Set();
 const mockSockets = new Set();
@@ -181,7 +182,7 @@ const providerBackup = new Map();
 // latestParts: "Neueste" nennt die neueste Serie als neue Staffel und die zweite als neue Folge, wie Jellyfin 12.4 (POST /__debug/latest?parts=1)
 // extraViews: weitere Bibliotheken hinter den beiden festen, von Szenarien oder setCollections gesetzt
 // ignoresAudioLimit: PlaybackInfo beachtet eine Grenze fuer den Ton im Geraeteprofil nicht (fremder oder aelterer Server; Szenario playback-remote)
-const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, perVersion: false, tracks: new Map(), log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, logout: 0, tasks: 0, lists: 0, images: 0, auth: 0, subtitles: 0, collections: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, convert: true, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
+const state = { ignoresAudioLimit: false, played: new Set(), fav: new Set(), progress: new Map(), lastPlayed: new Map(), variants: !!process.env.MOCK_VARIANTS, perVersion: false, tracks: new Map(), beside: new Map(), log: [], qcPolls: 0, delays: { stopped: 0, playbackInfo: 0, items: 0, logout: 0, tasks: 0, lists: 0, images: 0, auth: 0, subtitles: 0, collections: 0 }, bytes: { total: 0, items: 0 }, limits: { local: true, user: 0, server: 0, convert: true, serverForbidden: false, endpointMissing: false, meMissing: false }, admin: false, faults: {}, qc: { hold: false, gone: false, disabled: false, authorized: false, started: 0 }, remote: [], extraViews: [], imageRev: 0, resumeReads: 0, latestParts: false };
 
 /** Toncodecs, die Jellyfin 12.4 in HLS-Stuecken zulaesst (StreamBuilder.cs _supportedHlsAudioCodecsTs, _supportedHlsAudioCodecsMp4). */
 const HLS_AUDIO = { ts: ['aac', 'ac3', 'eac3', 'mp3'], mp4: ['aac', 'ac3', 'eac3', 'mp3', 'alac', 'flac', 'opus', 'dts', 'truehd'] };
@@ -594,9 +595,19 @@ const PART_2 = {
 const numbered = ({ quality, tracks }) =>
   [...tracks.filter((t) => t.IsExternal), streamsFor(quality)[0], ...tracks.filter((t) => !t.IsExternal)].map((t, Index) => ({ ...t, Index }));
 
+/** Dieselben Spuren, nachdem Untertiteldateien in diesen Sprachen daneben gelegt wurden: sie zaehlen zuerst. */
+const pushedBack = (tracks, languages) => [
+  ...languages.map((lang, Index) => ({ ...text(lang, 'subrip', BESIDE), Index })),
+  ...tracks.map((t) => {
+    const Index = t.Index + languages.length;
+    return { ...t, Index, ...(t.DeliveryUrl && { DeliveryUrl: t.DeliveryUrl.replace(/\/Subtitles\/\d+\//, `/Subtitles/${Index}/`) }) };
+  })
+];
+
 function mediaSource(item, file, id) {
   const built = item.MediaSources[0];
-  const MediaStreams = file.tracks ? numbered(file).filter((t) => !t.hidden) : [...built.MediaStreams, ...(file.more ?? [])].sort((a, b) => a.Index - b.Index);
+  const own = file.tracks ? numbered(file).filter((t) => !t.hidden) : [...built.MediaStreams, ...(file.more ?? [])].sort((a, b) => a.Index - b.Index);
+  const MediaStreams = pushedBack(own, state.beside.get(id) ?? []);
   const DefaultAudioStreamIndex = MediaStreams.find((t) => t.Type === 'Audio' && t.IsDefault).Index;
   return { ...built, ...(file.tracks && weight(file.quality)), Id: id, Name: file.name ?? built.Name, ETag: id.slice(0, 12), DefaultAudioStreamIndex, MediaStreams };
 }
@@ -1793,6 +1804,8 @@ function remoteSessions() {
  *   POST /__debug/variants?on=1|0[&jellyfin=12]   "Paper Moons" aus zwei Teilen, "Iron Meridian" und Harbor Lights S1E1/E2 mit zwei Fassungen, Spuren in jeder
  *                                             Datei anders gezaehlt (FILES), der Server merkt sich, welche liefen; jellyfin=12: Stelle und Spuren je Fassung,
  *                                             jede Nebenfassung ein eigener Eintrag (reset?all=1: aus)
+ *   POST /__debug/beside?id=<Fassung>&lang=ara[,fre]   nur mit variants: neben dieser Fassung liegen seit eben Untertiteldateien; alle Spurnummern dahinter
+ *                                             ruecken nach, was der Server sich gemerkt hat, nicht. Ohne lang: wieder weg (reset?all=1, variants?on=0: alle)
  *   POST /__debug/down?host=<Name:Port>&on=1|0 bzw. ?clear=1   Adresse ausgefallen (Verbindung bricht ab), andere Adressen bleiben (reset: alle wieder da)
  *   POST /__debug/redirect?host=<Name:Port>&to=<Adresse>[&status=302] bzw. ?clear=1   Adresse leitet alles um (Vorgabe 301, Pfad und Abfrage bleiben)
  *   POST /__debug/server?host=<Name:Port>&id=<Kennung> bzw. ?clear=1   unter dieser Adresse antwortet ein anderer Jellyfin, der nur eigene Anmeldungen kennt
@@ -1849,6 +1862,7 @@ function debugControl(p, q) {
       state.progress = new Map(INITIAL.progress);
       state.lastPlayed.clear();
       state.tracks.clear();
+      state.beside.clear();
       Object.assign(state, { variants: !!process.env.MOCK_VARIANTS, perVersion: false });
       state.remote.length = 0;
       setPngLogo(false);
@@ -1993,8 +2007,14 @@ function debugControl(p, q) {
   if (p === '/__debug/variants') {
     state.variants = !['0', '', 'off'].includes(q.get('on') ?? '1');
     state.perVersion = state.variants && Number(q.get('jellyfin')) >= 12;
-    if (!state.variants) state.tracks.clear();
+    if (!state.variants) (state.tracks.clear(), state.beside.clear());
     return [200, { ok: true, variants: state.variants, perVersion: state.perVersion }];
+  }
+  if (p === '/__debug/beside') {
+    const languages = (q.get('lang') ?? '').split(',').filter(Boolean);
+    if (languages.length) state.beside.set(q.get('id'), languages);
+    else state.beside.delete(q.get('id'));
+    return [200, { ok: true, beside: Object.fromEntries(state.beside) }];
   }
   if (p === '/__debug/admin') {
     setAdmin(q.get('on') === '1');

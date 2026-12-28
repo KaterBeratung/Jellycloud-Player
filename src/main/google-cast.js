@@ -70,6 +70,17 @@ const alive = (link, run = link.run) => {
  * nicht, geht weiter, was er selbst mitbekam.
  */
 const tracksOf = ({ itemId, source, version, choice, audioIdx, subIdx, unreadable, req }) => (source ? { itemId, source, version, choice, audioIdx, subIdx, unreadable } : req.from);
+/** Was eine Spur ausmacht (TrackWish) und wie sie im Menue heisst: mehr merkt sich die App nicht, vor allem keine Adressen. */
+const TRACK_FIELDS = [
+  'Index', 'Type', 'Language', 'Title', 'DisplayTitle', 'Codec', 'Channels', 'AudioSpatialFormat', 'IsForced', 'IsExternal', 'IsDefault', 'IsHearingImpaired', 'IsTextSubtitleStream'
+];
+/** Die Fassung, wie das Geraet sie beim Laden bekam (_note): es zaehlt ihre Spuren bis zuletzt so, auch wenn der Server sie inzwischen anders zaehlt. */
+const loadedAs = ({ Id, MediaStreams, DefaultAudioStreamIndex = null, DefaultSubtitleStreamIndex = null }) => ({
+  Id, DefaultAudioStreamIndex, DefaultSubtitleStreamIndex,
+  MediaStreams: MediaStreams.filter((s) => s.Type === 'Audio' || s.Type === 'Subtitle').map((s) => Object.fromEntries(TRACK_FIELDS.filter((k) => s[k] != null).map((k) => [k, s[k]])))
+});
+/** Der frische Eintrag mit dieser Fassung (loaded). */
+const asLoaded = (item, loaded) => (loaded ? { ...item, MediaSources: item.MediaSources?.map((s) => (s.Id === loaded.Id ? { ...s, ...loaded } : s)) } : item);
 /** Der Eintrag, wenn die App mehr als seine Kennung hat: zu einer Warteschlange von vorhin kennt sie manchmal nur die (_recognize). */
 const known = (item) => (item?.Name ? item : null);
 const sameAccount = (a, b) => !!a && !!b && Addresses.sameId(a.userId, b.userId);
@@ -632,9 +643,10 @@ class GoogleCast extends EventEmitter {
     const { media, client } = link;
     if (isIdle(media) || !last?.ids.includes(media.itemId) || !Rules.isLoadedBy(media, client.token)) return null;
     const { itemId, mediaSourceId, audioIndex, subtitleIndex } = media; // was laeuft, gilt als gewaehlt und geht zur naechsten Folge mit
+    const loaded = last.itemId === itemId && last.source?.Id === mediaSourceId ? last.source : null;
     const run = {
-      ...this._newRun({ req: { itemId, mediaSourceId, audioIndex, subtitleIndex: subtitleIndex ?? undefined, partsOf: last.partsOf } }),
-      loading: false, mediaId: media.id, audioIdx: audioIndex, subIdx: subtitleIndex, ids: last.ids,
+      ...this._newRun({ req: { itemId, mediaSourceId, audioIndex, subtitleIndex: subtitleIndex ?? undefined, streams: loaded?.MediaStreams, partsOf: last.partsOf } }),
+      loaded, loading: false, mediaId: media.id, audioIdx: audioIndex, subIdx: subtitleIndex, ids: last.ids,
       queue: last.ids.slice(last.ids.indexOf(itemId) + 1).map((Id) => ({ Id })), // auch ohne eine Antwort des Servers gehoert ihr, was danach von selbst kommt
       who: { ...last.who, userId: client.userId, deviceId: client.deviceId, token: client.token }
     };
@@ -995,11 +1007,11 @@ class GoogleCast extends EventEmitter {
     timers.over = null;
   }
 
-  /** Neu geladen: Fassung und Ton, wie das Geraet sie nennt. */
+  /** Neu geladen: Fassung und Ton, wie das Geraet sie nennt. Die gewaehlte Fassung kennt die App schon, mit der Vorgabe von davor (_chosen). */
   _adopt(run, media) {
     run.mediaId = media.id;
     if (!media.itemId) return;
-    run.source = run.item?.MediaSources?.find((s) => s.Id === media.mediaSourceId) ?? run.source;
+    if (run.source?.Id !== media.mediaSourceId) run.source = run.item?.MediaSources?.find((s) => s.Id === media.mediaSourceId) ?? run.source;
     run.audioIdx = media.audioIndex ?? run.audioIdx;
   }
 
@@ -1055,14 +1067,14 @@ class GoogleCast extends EventEmitter {
 
   /**
    * Eintrag und Spuren zu einem Titel, der dort schon laeuft; kennt die App nur seine Kennung (_recognize), davor auch, was danach folgt. Erst zum Schluss gibt es
-   * Spuren zu waehlen: solange etwas fehlt, gaelte die Wahl gleich nicht mehr.
+   * Spuren zu waehlen: solange etwas fehlt, gaelte die Wahl gleich nicht mehr. Fuer den Wiederanschluss gemerkt ist er dann auch (_note).
    */
   async _learn(link, run) {
-    const item = await this._askWhile(link, run, () => this.getClient().getItem(run.itemId));
+    const item = asLoaded(await this._askWhile(link, run, () => this.getClient().getItem(run.itemId)), run.loaded);
     const { before } = run;
     const was = before && (await this.getClient().getItem(before.itemId).catch(() => null)); // ein Versuch: eben hat der Server geantwortet
     // Ton und Untertitel, mit denen er zuletzt lief, nannte das Geraet
-    if (was) run.req = { ...run.req, from: tracksOf({ ...before, ...this._chosen(was, before.req), audioIdx: before.audioIdx, subIdx: before.subIdx }) };
+    if (was) run.req = { ...run.req, from: tracksOf({ ...before, ...this._chosen(asLoaded(was, before.loaded), before.req), audioIdx: before.audioIdx, subIdx: before.subIdx }) };
     if (!run.item) await this._follow(run, item);
     // Ist die Verbindung gerade weg, steht der Fernseher danach vielleicht an anderer Stelle oder schon bei der Folge danach; laedt gerade ein anderer Titel, kann
     // der noch scheitern (_start)
@@ -1070,6 +1082,7 @@ class GoogleCast extends EventEmitter {
     while (!isTurn()) await this._until(link, isTurn, this.t.giveUp);
     alive(link, run);
     Object.assign(run, { item }, this._chosen(item, run.req));
+    this._note(link, run);
   }
 
   /**
@@ -1095,6 +1108,7 @@ class GoogleCast extends EventEmitter {
       req, rewind, itemId: req.itemId, item, ids: [], queue: [], upcoming: [], partsOf: req.partsOf ?? null, startTicks: 0, source: null, choice: null, version: null, audioIdx: null, subIdx: -1,
       who: null, // an wen der Empfaenger sich halten soll: Adresse und Konto, fuer die ganze Wiedergabe dieselben
       before: null, // der Titel davor, solange die App dessen Spuren nicht kennt (_learn)
+      loaded: null, // seine Fassung, wie das Geraet sie vor dem Wiederanschluss bekam (loadedAs)
       mediaId: null, after: 0, // sein Medienstand und der davor
       loading: true,
       trouble: false, // der Empfaenger meldet einen Fehler
@@ -1128,15 +1142,31 @@ class GoogleCast extends EventEmitter {
   }
 
   /**
-   * Laedt den laufenden Titel an seiner Stelle noch einmal, mit change (Ton, Untertitel im Bild). Der Empfaenger hat dafuer eigene Befehle, aber sie scheitern in
-   * jedem vierten Fall oder lassen die alten Untertitel stehen.
+   * Laedt den laufenden Titel an seiner Stelle noch einmal. Der Empfaenger hat dafuer eigene Befehle, aber sie scheitern in jedem vierten Fall oder lassen die alten
+   * Untertitel stehen. change: der Ton oder die Untertitel im Bild, die jemand dafuer gewaehlt hat. Der Empfaenger fragt den Server neu, und der zaehlt die Spuren
+   * vielleicht anders als beim ersten Laden: die App holt den Eintrag vorher noch einmal. Antwortet der Server nicht bald, gilt der Stand, den sie kennt.
    */
-  _reload(link, change = {}) {
+  async _reload(link, change = null) {
     const last = link.run;
     const run = { ...last, ...change, ids: [last.itemId, ...last.queue.map((i) => i.Id)], startTicks: this._position(link), hold: phaseOf(link) === 'paused', loading: true };
     link.run = run;
     this._forget(link);
     this._changed();
+    if (change) {
+      const since = Date.now();
+      const item = await Promise.race([link.client.getItem(run.itemId).catch(() => null), new Promise((r) => setTimeout(r, this.t.answer))]);
+      if (link.closed || link.run !== run) return;
+      const { media } = link;
+      if (isIdle(media) || media.itemId !== run.itemId) {
+        // Inzwischen ist er dort zu Ende: es gilt, was da steht, und die Wahl geht an die naechste Folge
+        link.run = Object.assign(last, run, { loading: false });
+        this._sort(link);
+        return this._changed();
+      }
+      run.startTicks = Rules.positionAt({ ...media, positionTicks: run.startTicks, at: since }); // so lange lief er dort weiter
+      if (item) Object.assign(run, { item }, this._chosen(item, { mediaSourceId: run.source.Id, from: tracksOf(run) }));
+      this._changed();
+    }
     this._deliver(link, run);
   }
 
@@ -1172,7 +1202,8 @@ class GoogleCast extends EventEmitter {
     // Eine Datei, die der Server noch nie gelesen hat (.strm), nennt ihre Spuren erst beim Abspielen: dann waehlt er
     if (!offered?.MediaStreams?.length) return { source: offered ?? null, version, choice: null, audioIdx: null, subIdx: null };
     const { source, choice, audioIndex, subtitleIndex, unreadable } = this.chooseTracks(item, offered, req);
-    return { source, version, choice, audioIdx: audioIndex, subIdx: subtitleIndex, unreadable };
+    // Dort wandelt der Server um: zur Wahl steht alles, auch wenn der Player nur spielen konnte, was in der Datei steckt
+    return { source: { ...source, MediaStreams: offered.MediaStreams }, version, choice, audioIdx: audioIndex, subIdx: subtitleIndex, unreadable };
   }
 
   /** Was danach folgt. Laeuft die Uebertragung schon (who), bleibt in ihrer Warteschlange, was der Empfaenger bekam. */
@@ -1314,13 +1345,16 @@ class GoogleCast extends EventEmitter {
 
   /**
    * Merkt sich je Konto die letzte Uebertragung fuer den Wiederanschluss, sobald sie geschickt ist: vielleicht schliesst jemand die App, bevor der Titel dort
-   * laeuft.
+   * laeuft. Dazu gehoert die Fassung mit ihren Spuren, denn das Geraet nennt spaeter nur Nummern.
    */
   _note(link, run) {
     const { id, name, address, port } = link.device;
     const { token, userId, deviceId, ...server } = run.who; // das Token bleibt nur im Speicher
     this._remember((m) => {
-      m.last[userId] = { device: { id, name, address, port }, sessionId: link.app.sessionId, receiver: link.receiver, who: server, ids: run.ids, partsOf: run.partsOf, at: Date.now() };
+      m.last[userId] = {
+        device: { id, name, address, port }, sessionId: link.app.sessionId, receiver: link.receiver, who: server, ids: run.ids, partsOf: run.partsOf, itemId: run.itemId,
+        source: run.source?.MediaStreams?.length ? loadedAs(run.source) : null, at: Date.now()
+      };
     });
   }
 
@@ -1445,7 +1479,7 @@ class GoogleCast extends EventEmitter {
     const isAudio = type === 'audio';
     if (!(index === -1 && !isAudio) && !run.source.MediaStreams.some((s) => s.Index === index && s.Type === (isAudio ? 'Audio' : 'Subtitle'))) return;
     const [asked, running] = isAudio ? ['audioIndex', 'audioIdx'] : ['subtitleIndex', 'subIdx'];
-    const choice = { ...run.choice, mediaSourceId: run.source.Id, [asked]: index };
+    const choice = { ...TrackWish.inside(run.choice, run.source), [asked]: index };
     if (run[running] !== index) {
       if (isAudio || Rules.needsReload(media, { subtitleIndex: index })) return this._reload(link, { choice, [running]: index });
       await this._switchText(link, run, index, () => this._tell(link, run, 'SetSubtitleStreamIndex', { index })); // so erfaehrt es auch der Server

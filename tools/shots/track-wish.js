@@ -1,6 +1,7 @@
 // Sprache und Untertitel gehen mit (seit 1.2.129; JC_DEV=1, JC_FAKE_MPV=1): zur naechsten Folge (Knopf, Folgenliste, von selbst), zum naechsten Teil eines Films
 // und in eine andere Fassung, von der Detailseite in den Player und nach dem Schliessen nicht weiter. Geprueft wird, was der Server gefragt wird (Fassung,
-// Ton, Untertitel in einer PlaybackInfo je Titel), und der Haken in den Menues. Der Testserver nennt mit state.variants in jeder Folge andere Spuren.
+// Ton, Untertitel in einer PlaybackInfo je Titel), und der Haken in den Menues. Der Testserver nennt mit state.variants in jeder Folge andere Spuren. Seit 1.2.138
+// auch, dass die Wahl dieselben Spuren meint, wenn am Server eine Untertiteldatei dazukommt oder geht (__debug/beside).
 //   Harbor Lights, Folge 1  4K: Deutsch 1, Englisch 2, Untertitel de erzwungen 3, en 4, de 5; 1080p: Englisch 1, Deutsch 2, Untertitel en 3, de 4, de erzwungen 5
 //                  Folge 2  ohne Englisch; 4K: Kommentar 1, Deutsch 2, Untertitel de erzwungen 3, de 4
 //                  Folge 3  Deutsch 1, "Commentary" 2, Englisch 3, Untertitel de erzwungen 4, en SDH 5, en 6, de 7
@@ -365,6 +366,57 @@ module.exports = async (ctx) => {
   same('...und der Film startet mit ihnen', [asked().at(-1), player.state.method, await menuShows()], [[beside, 4, -1], 'DirectPlay', [4, null]]);
   await close();
   await fresh({ allowTranscode: true });
+
+  // =============== 9. Am Server kommt eine Untertiteldatei dazu: er zaehlt jede Spur dahinter neu, und die offene Seite laedt still nach ===============
+  const debug = (q) => fetch(`http://127.0.0.1:8097/__debug/${q}`, { method: 'POST' });
+  /** Neben Folge 1 liegen seit eben Untertitel in diesen Sprachen, und der Server meldet es: wahr, sobald die Seite sie neu geholt hat. */
+  const filesBeside = async (...languages) => {
+    await debug(`beside?id=${e1}&lang=${languages}`);
+    state.log.length = 0;
+    await debug('push?type=updated');
+    const ok = await until(() => state.log.some((l) => l.at === '/Items one' && l.id === e1), 15000);
+    await ctx.wait(800);
+    return ok;
+  };
+  /** Was die Seite in "Ton" und "Untertitel" anhakt, mit Namen. */
+  const pageNames = async (shot) => {
+    const names = [];
+    for (const name of ['Ton', 'Untertitel']) {
+      await openSub(name);
+      names.push(await ctx.run(`${MENU}.querySelector('.menu-item.selected .lbl')?.textContent ?? null`));
+      if (shot) await ctx.capture(path.join(out, `${shot}-${name.toLowerCase()}.png`));
+      await closeMenu();
+    }
+    return names;
+  };
+  await fresh();
+  await openItem(e1);
+  await ctx.run(`(document.querySelector('.detail')._still = 1)`);
+  await pickOnPage('Ton', 1);
+  await pickOnPage('Untertitel', 2);
+  check('Gewaehlt ist Englisch mit englischen Untertiteln; danach kommt Arabisch als Datei dazu, und die Seite laedt nach', await filesBeside('ara'));
+  same('...die Vorschau der Wiedergabe fragt nach denselben Spuren, unter ihren neuen Nummern', asked().at(-1), [e1, 3, 5]);
+  same('...ohne neu aufgebaut zu werden, und angehakt ist weiter Englisch', [await ctx.run(`document.querySelector('.detail')._still === 1`), await pageNames('TW-11-datei-dazu')], [true, ['Englisch', 'Englisch']]);
+  await playFromPage(e1);
+  same('...so startet die Folge', asked(), [[e1, 3, 5]]);
+  same('...mit dem Haken an Englisch', await menuShows('TW-12-datei-dazu-player'), [3, 5]);
+  await close();
+
+  await fresh();
+  await openItem(e1);
+  await pickOnPage('Untertitel', 3);
+  await openSub('Ton');
+  check('Das Menue "Ton" ist offen, waehrend die Seite nachlaedt', (await filesBeside('ara', 'fre')) && (await ctx.run(`!!${MENU}?.querySelector('.menu-item')`)));
+  await clickRow(`(rows) => rows[2]`);
+  same('...gewaehlt wird, was dort steht, und die Untertitel bleiben', await pageNames(), ['Englisch', 'Englisch']);
+  await debug(`beside?id=${e1}&lang=`);
+  await pickOnPage('Ton', 0);
+  await until(() => state.log.some((l) => l.at === 'PlaybackInfo'), 3000);
+  same('Die Dateien sind wieder weg, und die Seite weiss es noch nicht: die Vorschau fragt trotzdem nach dem, was dort steht', asked().at(-1), [e1, 1, 4]);
+  await pickOnPage('Ton', 1);
+  await playFromPage(e1);
+  same('...und es startet das Gewaehlte', [asked(), await menuShows()], [[[e1, 2, 4]], [2, 4]]);
+  await close();
 
   delete player.fake.env.FAKE_TRACKS;
   check('Keine Konsolenfehler', errors.length === 0, errors.slice(0, 3).join(' | '));

@@ -51,6 +51,8 @@ const next = async (p, id) => {
 };
 /** Die Fragen nach der Wiedergabe seit dem letzten Aufruf: Fassung, Ton, Untertitel. */
 const asked = () => state.log.splice(0).filter((l) => l.at === 'PlaybackInfo').map((l) => [l.mediaSourceId, l.audioIndex, l.subtitleIndex]);
+/** Neben dieser Fassung liegen seit eben Untertiteldateien in diesen Sprachen (ohne: wieder weg): der Server zaehlt alle Spuren dahinter neu. */
+const beside = (id, ...languages) => debug(`beside?id=${id}&lang=${languages}`);
 /** Die Zeilen mit Haken: Ton und Untertitel (null: aus). */
 const checked = (p) => ['audio', 'sub'].map((type) => p.state.tracks[type].find((r) => r.selected)?.id ?? null);
 /** Was mpv spielt: die wievielte Tonspur und der wievielte Untertitel der Datei. */
@@ -309,4 +311,52 @@ test('Ab Jellyfin 12: eine Nebenfassung ist ein eigener Eintrag; die Folge steht
   assert.deepEqual([asked(), p.busy], [[], false]);
   await next(p, e2);
   assert.deepEqual(asked(), [[secondVersionId(e2), 1, -1]], 'in derselben Fassung');
+});
+
+// ---------- Am Server kommt eine Untertiteldatei dazu ----------
+
+test('Auf der Seite gewaehlt, dann kommt eine Untertiteldatei dazu oder geht: es startet, was gewaehlt war, und die Sprache geht weiter', async (t) => {
+  const p = await create(t, { env: { FAKE_TRACKS: JSON.stringify(fileTracks()) } });
+  const page = async () => (await p.client.getItem(e1)).MediaSources[0].MediaStreams;
+  const before = await page();
+  await beside(e1, 'ara');
+  const after = await page();
+  await p.play({ itemId: e1, mediaSourceId: e1, audioIndex: 2, subtitleIndex: 4, streams: before });
+  await p.running();
+  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e1, 3, 5]], [3, 5], [2, 2]], 'Englisch mit englischen Untertiteln');
+  await next(p, e2);
+  await next(p, e3);
+  assert.deepEqual([asked(), checked(p)], [[[e2, 2, -1], [e3, 3, 6]], [3, 6]]);
+  await p.stop();
+  await beside(e1);
+  asked();
+  await p.play({ itemId: e1, mediaSourceId: e1, audioIndex: 3, subtitleIndex: 5, streams: after });
+  await p.running();
+  assert.deepEqual([asked(), checked(p), await plays(p)], [[[e1, 2, 4]], [2, 4], [2, 2]], 'und umgekehrt');
+});
+
+test('Waehrend der Wiedergabe kommt eine Untertiteldatei dazu: eine andere Qualitaet und eine andere Spur bringen, was im Menue steht', async (t) => {
+  const p = await watch(t, { itemId: e1 });
+  audio(p, 2);
+  sub(p, 4);
+  asked();
+  await beside(e1, 'ara');
+  pick(p, { type: 'quality', mbps: 8 });
+  await loaded(p, 2);
+  assert.deepEqual([asked().at(-1), checked(p), p.cur.choice.audioIndex, p.cur.choice.subtitleIndex], [[e1, 3, 5], [3, 5], 3, 5], 'weiter Englisch');
+  assert.deepEqual([p.cur.source.DefaultAudioStreamIndex, p.cur.source.DefaultSubtitleStreamIndex], [2, -1], 'vorgegeben war Deutsch ohne Untertitel, nicht, was der Server sich inzwischen gemerkt hat');
+  // Der Server wandelt um: jede Spur ist ein neuer Strom. Das Menue ist noch das von vorhin
+  await beside(e1, 'ara', 'fre');
+  audio(p, 2);
+  await loaded(p, 3);
+  assert.deepEqual([asked().at(-1), checked(p)], [[e1, 3, 6], [3, 6]], 'Deutsch gewaehlt, englische Untertitel');
+  assert.deepEqual(p.state.tracks.audio.map((r) => `${r.id} ${r.label}`), ['3 Deutsch', '4 Englisch'], 'danach zeigt es die neue Liste');
+  await beside(e1);
+  pick(p, { type: 'quality', mbps: 120 });
+  await loaded(p, 4);
+  assert.deepEqual([asked().at(-1), checked(p), await plays(p)], [[e1, 1, 4], [1, 4], [1, 2]]);
+  await listed(p);
+  pick(p, { type: 'play-episode', id: e3 });
+  await runs(p, e3);
+  assert.deepEqual(asked().at(-1), [e3, 1, 6], 'die naechste Folge: Deutsch mit englischen Untertiteln');
 });
