@@ -73,6 +73,7 @@ class UpdateCapsuleTest {
     private fun debug(path: String) = http.newCall(Request.Builder().url("$mock$path").post("".toRequestBody()).build()).execute().close()
 
     @Before fun needsServer() {
+        assumeTrue("Die Fassung fuer Google Play sucht nicht selbst nach Updates", BuildConfig.IN_APP_UPDATES)
         assumeTrue("Testserver fehlt", mock.isNotEmpty())
         debug("/__debug/reset?all=1")
         debug("/__debug/session?clear=1")
