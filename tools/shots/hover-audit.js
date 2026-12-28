@@ -278,6 +278,8 @@ module.exports = async (ctx) => {
       goShown = await ov.executeJavaScript(`(() => { const p = document.querySelector('.pause'); return !!p && !p.hidden && p.classList.contains('in'); })()`);
     }
     if (goShown) {
+      // Seine Zeile gleitet als letzte herein: vorher steht der Knopf tiefer, und die gemessene Stelle laege danach neben ihm
+      await ov.executeJavaScript(`Promise.all(document.querySelector('.pause-actions').getAnimations().map((a) => a.finished)).then(() => true)`);
       await ov.executeJavaScript(`document.querySelector('.pause-go').dataset.hv = 'go'`);
       // die letzte Zeile, die ganz im Knopf liegt (wie oben; eine angebrochene Randzeile trifft Chromium nicht verlaesslich)
       const gpt = await ov.executeJavaScript(`(() => { const e = document.querySelector('.pause-go'); const r = e.getBoundingClientRect(); return [Math.floor(r.left + r.width / 2), Math.floor(r.bottom - 1)]; })()`);
