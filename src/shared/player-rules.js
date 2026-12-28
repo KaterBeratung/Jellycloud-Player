@@ -86,7 +86,7 @@
     let itemKey = '';
     let autoSkipped = new Set();
     let timer = null; // { key, start, duration } in Spielzeit: Pause haelt ihn an
-    let countdown = null; // { seconds, inCredits, held: am Ende der Folge mit "Pause" aufgehalten }
+    let countdown = null; // { seconds, inCredits, held: aufgehalten, mit "Pause" am Ende der Folge oder vom minimierten Fenster }
     let creditsDismissed = false;
 
     function startCountdown(seconds, inCredits) {
@@ -173,10 +173,11 @@
       /**
        * Angehalten: wer anhaelt, will nicht gleich in der naechsten Folge landen. Im Abspann verschwindet der Countdown, am Ende der Folge bleibt er stehen
        * (Apple 150.27); bis 1.2.129 zaehlte er dort weiter, und die naechste begann trotz Pause.
+       * byWindow: das Fenster ist minimiert, angehalten hat niemand. Dann wartet er auch im Abspann (bis 1.2.142 war er danach weg).
        */
-      paused() {
+      paused(byWindow = false) {
         if (!countdown || countdown.held) return null;
-        if (!countdown.inCredits) {
+        if (!countdown.inCredits || byWindow) {
           countdown.held = true;
           return { action: 'hold' };
         }
@@ -192,7 +193,8 @@
 
       /** Es geht weiter, ohne dass jemand "Weiter" gedrueckt hat (das minimierte Fenster ist wieder da): ein aufgehaltener Countdown zaehlt von vorn. */
       recount() {
-        return countdown?.held ? startCountdown(COUNTDOWN_S, false) : null;
+        if (!countdown?.held) return null;
+        return startCountdown(countdown.inCredits ? countdown.seconds : COUNTDOWN_S, countdown.inCredits);
       },
 
       /** "Ausblenden" am Countdown im Abspann: der laeuft weiter, am Ende kommt der Countdown wieder. Kommt der Klick erst dort an, gilt er nicht mehr. */

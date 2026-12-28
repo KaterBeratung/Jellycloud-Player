@@ -49,8 +49,12 @@ button { font: inherit; color: inherit; }
 .top::before, .bar::before { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; }
 .top::before { bottom: -56px; background: linear-gradient(rgb(0 0 0 / 0.72), rgb(0 0 0 / 0.61) 20%, rgb(0 0 0 / 0.44) 42%, rgb(0 0 0 / 0.21) 65%, rgb(0 0 0 / 0.06) 85%, rgb(0 0 0 / 0)); }
 .bar::before { top: -70px; background: linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / 0.06) 14%, rgb(0 0 0 / 0.23) 34%, rgb(0 0 0 / 0.48) 56%, rgb(0 0 0 / 0.69) 78%, rgb(0 0 0 / 0.82)); }
-.top { position: absolute; inset: 0 0 auto 0; height: var(--top-h); padding: 22px 28px 0; display: flex; align-items: flex-start; gap: 16px; opacity: 0; transform: translateY(-10px); transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease); pointer-events: none; }
-.ui-on .top { opacity: 1; transform: none; pointer-events: auto; cursor: default; }
+/* Die Teile des Kopfs blenden einzeln ein und aus: am Bildschirm "Naechste Folge" bleiben nur die Fensterknoepfe, ob die Bedienung davor zu sehen war oder nicht.
+   Blendete der Kopf als Ganzes, schienen Titel und "Zurueck" dabei kurz auf. */
+.top { position: absolute; inset: 0 0 auto 0; height: var(--top-h); padding: 22px 28px 0; display: flex; align-items: flex-start; gap: 16px; transform: translateY(-10px); transition: opacity var(--t-med) var(--ease), transform var(--t-med) var(--ease); pointer-events: none; }
+.top::before, .top > * { opacity: 0; transition: opacity var(--t-med) var(--ease); }
+:is(.ui-on, .upnext-on) .top { transform: none; pointer-events: auto; cursor: default; }
+.ui-on .top::before, .ui-on .top > *, .upnext-on .winctl { opacity: 1; }
 .round { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgb(255 255 255 / 0.18); display: grid; place-items: center; cursor: pointer; transition: background var(--t-fast), transform var(--t-fast) var(--ease), var(--press-tr); }
 .round:hover { background: linear-gradient(rgb(255 255 255 / 0.2) 0 0), var(--lg-fill); transform: scale(1.06); }
 .titles { min-width: 0; flex: 1 1 auto; max-width: calc(100% - 100px); padding-top: 1px; }
@@ -87,7 +91,7 @@ button { font: inherit; color: inherit; }
 /* Die kurze Meldung steht ueber allem, auch ueber Menue, Info, Pausenbildschirm und "Naechste Folge": darunter waere sie nicht zu lesen */
 .flash { position: absolute; z-index: 10; top: 22%; left: 50%; transform: translate(-50%, -8px); padding: 10px 20px; border-radius: 999px; font-weight: 700; opacity: 0; transition: opacity var(--t-med), transform var(--t-med) var(--ease); pointer-events: none; white-space: nowrap; max-width: 80%; overflow: hidden; text-overflow: ellipsis; }
 .flash.show { opacity: 1; transform: translate(-50%, 0); }
-.upnext-on .flash { top: 16px; } /* dort ist oben frei: weiter unten laege sie auf dem Titel der naechsten Folge */
+.upnext-on .flash { top: 19px; max-width: calc(100% - 340px); } /* dort in der Zeile der Fensterknoepfe und zwischen ihnen: weiter unten laege sie auf dem Titel der naechsten Folge */
 .status { position: absolute; left: 50%; top: calc(50% + 56px); transform: translateX(-50%); text-align: center; color: rgb(255 255 255 / 0.85); font-weight: 600; text-shadow: var(--text-shadow); max-width: 80%; }
 
 /* ---------- Fehlerkarte ---------- */
@@ -179,7 +183,10 @@ div.upnext-thumb { display: grid; place-items: center; color: rgb(255 255 255 / 
 /* Mit "Pause" aufgehalten oder abgelaufen, die Folge laedt (player.js, paintCountdowns): Frist und Fuellung blenden aus, alles andere bleibt an seinem Platz */
 .upnext-when, .upnext-play > .cd { transition: opacity var(--t-med), visibility var(--t-med); }
 .upnext.held :is(.upnext-when, .upnext-play > .cd) { opacity: 0; visibility: hidden; }
-.upnext-on .top, .upnext-on .bar, .upnext-on .floaters, .upnext-on .center, .upnext-on .pause { opacity: 0 !important; pointer-events: none !important; }
+.upnext-on .bar, .upnext-on .floaters, .upnext-on .center, .upnext-on .pause { opacity: 0 !important; pointer-events: none !important; }
+/* Die Fensterknoepfe bleiben, und am Kopf laesst sich das Fenster weiter verschieben (seit 1.2.143). Er liegt dafuer ueber der Seite, unter der kurzen Meldung */
+.upnext-on .top { z-index: 10; }
+.upnext-on .top::before, .upnext-on .top > :not(.winctl) { opacity: 0; }
 @keyframes upnext-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* ---------- Panels (Ton und Untertitel, Menues) ---------- */

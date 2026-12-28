@@ -579,12 +579,15 @@ class PlayerController extends EventEmitter {
         this.mpv.setProperty('pause', true).catch(() => {});
       }
     });
-    on('restore', () => {
-      if (!this._pausedByMinimize) return;
-      this._pausedByMinimize = false;
-      this._applyCountdown(this.skip.recount()); // vor dem Fortsetzen: das hat niemand gedrueckt, die naechste Folge beginnt also nicht sofort
-      this.mpv?.setProperty('pause', false).catch(() => {});
-    });
+    // Aus dem Vollbild minimiert (Win+D), kommt das Fenster als Vollbild zurueck: das meldet Electron statt "restore" (bis 1.2.142 blieb der Film dann stehen)
+    for (const ev of ['restore', 'enter-full-screen']) {
+      on(ev, () => {
+        if (!this._pausedByMinimize || host.isMinimized()) return;
+        this._pausedByMinimize = false;
+        this._applyCountdown(this.skip.recount()); // vor dem Fortsetzen: das hat niemand gedrueckt, die naechste Folge beginnt also nicht sofort
+        this.mpv?.setProperty('pause', false).catch(() => {});
+      });
+    }
     if (this.ownsHost) {
       on('close', (e) => {
         if (!this.stopping) {
@@ -1203,7 +1206,7 @@ class PlayerController extends EventEmitter {
         this._push({ paused: !!value });
         if (!value) this._pausedByMinimize = false; // jemand hat im Hintergrund fortgesetzt: danach zaehlt nur noch, was er selbst waehlt
         if (!this.cur?.started) break;
-        const cd = value ? this.skip.paused() : this.skip.resumed();
+        const cd = value ? this.skip.paused(this._pausedByMinimize) : this.skip.resumed();
         if (cd?.action !== 'next') this._report(value ? 'Pause' : 'Unpause'); // sonst geht nicht diese Folge weiter, sondern die naechste beginnt
         this._applyCountdown(cd);
         break;
@@ -1448,7 +1451,7 @@ class PlayerController extends EventEmitter {
     this._push({ upnext: this._upnextState() });
   }
 
-  /** "Pause" am Ende der Folge: der Countdown steht, der Bildschirm "Naechste Folge" bleibt. */
+  /** "Pause" am Ende der Folge oder das Fenster ist minimiert: der Countdown steht, der Bildschirm "Naechste Folge" bleibt. */
   _holdCountdown() {
     clearTimeout(this._cdTimer);
     this._countdown.ends = null;

@@ -202,6 +202,25 @@ test('Der Halt gilt nur am beendeten Eintrag: anderer Titel, Neuladen und "Abspi
   assert.equal(e.recount(), null, 'ein laufender beginnt nicht neu');
 });
 
+test('Minimiertes Fenster im Abspann: der Countdown wartet, statt als ausgeblendet zu gelten, und zaehlt danach dort von vorn', () => {
+  const held = () => {
+    const e = R.createSkipEngine();
+    e.reset('x');
+    e.tick(ctx(1441));
+    assert.deepEqual(e.paused(true), { action: 'hold' });
+    assert.equal(e.tick(ctx(1441, { paused: true })).countdown, null, 'er steht');
+    return e;
+  };
+  const e = held();
+  assert.deepEqual(e.recount(), { action: 'start', seconds: 10, inCredits: true });
+  assert.equal(e.tick(ctx(1442)).countdown, null, 'er laeuft schon');
+  assert.deepEqual(e.paused(), { action: 'hide' }, 'wer danach selbst anhaelt, blendet ihn aus wie sonst');
+  assert.deepEqual(held().resumed(), { action: 'next' }, '"Weiter", waehrend er steht: die naechste Folge, wie am Ende');
+  const f = held();
+  assert.deepEqual(f.tick(ctx(1300, { paused: true })).countdown, { action: 'hide' }, 'vor den Abspann gesprungen');
+  assert.equal(f.recount(), null);
+});
+
 test('"Ueberspringen" im Abspann mit laufendem Countdown startet die naechste Folge; Neuladen desselben Eintrags verwirft den Countdown ohne Ausblenden', () => {
   const e = R.createSkipEngine();
   e.reset('x');

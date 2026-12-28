@@ -37,7 +37,7 @@ module.exports = async (ctx) => {
     const back = document.querySelector('.top button');
     // "on": die untere Leiste ist wirklich zu sehen (nicht nur die Klasse gesetzt); "pre": vor dem ersten Eintrag
     return { on: !!document.querySelector('.ui-on') && parseFloat(getComputedStyle(bar).opacity) > 0.02, pre: document.getElementById('ui').classList.contains('pre'), barFocus: !bar.inert,
-      back: !!back && parseFloat(getComputedStyle(back.closest('.top')).opacity) > 0.5, title: document.querySelector('.titles')?.textContent.trim() ?? '',
+      back: !!back && parseFloat(getComputedStyle(back).opacity) > 0.5, title: document.querySelector('.titles')?.textContent.trim() ?? '',
       sig: all.map((b) => (seen.includes(b) ? 1 : 0)).join(''), names: seen.map(name), waiting: seen.filter((b) => b.disabled && b.title !== 'Kapitel').map(name) };
   })()`;
   const EPISODE_BUTTONS = /^(Folgen|Nächste Folge)/;

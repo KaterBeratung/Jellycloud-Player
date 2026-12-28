@@ -194,6 +194,37 @@ test('Minimieren haelt den Countdown an, das Wiederherstellen zaehlt von vorn; e
   assert.deepEqual([p.state.paused, p.state.upnext?.ends], [true, null]);
 });
 
+test('Im Abspann ebenso: die Seite bleibt mit dem kleinen Bild, zaehlt nach dem Wiederherstellen ihre 10 s von vorn, und die Folge laeuft weiter', async (t) => {
+  const p = await from(t, 5345, { player: { pauseOnMinimize: true } });
+  await until(() => p.state.upnext?.inCredits, 'Countdown im Abspann');
+  const { rect } = p.state.upnext;
+  p.host.emit('minimize');
+  await held(p);
+  await sleep(1000);
+  assert.deepEqual([p.state.upnext.inCredits, p.state.upnext.rect, p.cur.ended], [true, rect, false], 'solange es weg ist');
+  p.host.emit('restore');
+  assert.ok(p.state.upnext.ends > Date.now() + 9000);
+  const { position } = p.state;
+  await until(() => !p.state.paused && p.state.position > position, 'laeuft weiter');
+  assert.deepEqual([p.state.upnext.inCredits, p.state.upnext.rect, p.loads.length], [true, rect, 1]);
+  press(p, true);
+  await until(() => !p.state.upnext, 'wer selbst anhaelt, blendet ihn aus');
+  for (const what of ['minimize', 'restore']) p.host.emit(what);
+  press(p, false);
+  await until(() => !p.state.paused, 'laeuft weiter');
+  await sleep(700);
+  assert.equal(p.state.upnext, null, 'im Abspann kommt er dann nicht wieder');
+});
+
+test('Aus dem Vollbild minimiert, meldet das Fenster bei der Rueckkehr das Vollbild statt "restore": auch dann geht es weiter', async (t) => {
+  const p = await atEnd(t, { player: { pauseOnMinimize: true } });
+  p.host.emit('minimize');
+  await held(p);
+  p.host.emit('enter-full-screen');
+  assert.ok((await counting(p)).ends > Date.now() + 4500);
+  await until(() => !p.state.paused, 'laeuft wieder');
+});
+
 test('Wer im minimierten Fenster die Medientaste drueckt, bekommt die naechste Folge, wer auch immer den Countdown aufgehalten hat', async (t) => {
   const [byUser, byWindow] = await Promise.all([atEnd(t, { player: { pauseOnMinimize: true } }), atEnd(t, { player: { pauseOnMinimize: true } })]);
   await hold(byUser);

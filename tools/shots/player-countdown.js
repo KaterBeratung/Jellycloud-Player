@@ -7,6 +7,7 @@
 // test/player-upnext.test.js), "Schliessen" am Ende schliesst den Player, ohne "Naechste Folge automatisch" schliesst er am Ende, Escape, reduzierte Bewegung.
 // Nach dem Countdown steht der Bildschirm bis zum ersten Bild der neuen Folge: "Laedt" statt "Abspielen", alles an seinem Platz, nur "Schliessen" wirkt;
 // scheitert das Laden, steht der Fehler da. Dafuer laedt der Simulator langsam (FAKE_LOAD_MS, FAKE_PICTURE_MS).
+// Minimieren, Maximieren und Schliessen des Fensters stehen auch auf der Seite, im Abspann, am Ende und beim Laden, nur im Vollbild nicht (seit 1.2.143).
 const path = require('node:path');
 const { server, items, state } = require('../mock-server');
 
@@ -47,6 +48,28 @@ module.exports = async (ctx) => {
   const flashText = () => ev(`(() => { const f = document.querySelector('.flash'); return f?.classList.contains('show') ? f.textContent : ''; })()`);
   const upnextShown = () => q('.upnext', '!e.hidden');
   const margins = async () => Promise.all(['left', 'right', 'top', 'bottom'].map((s) => player.mpv?.getProperty(`video-margin-ratio-${s}`).catch(() => null)));
+  /** Im Abspann: liegt die Aussparung der Flaeche genau auf dem kleinen Bild von mpv? */
+  const picture = async () => {
+    const hole = await q('.upnext-hole', `({ hidden: e.hidden, x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight })`);
+    const m = await margins();
+    const b = player.host.getContentBounds();
+    const near = (v, share, all) => Math.abs(v - share * all) < 2;
+    const small = m[0] > 0.02 && m[1] > 0.3;
+    return { fits: small && !!hole && !hole.hidden && near(hole.x, m[0], b.width) && near(hole.w, 1 - m[0] - m[1], b.width) && near(hole.y, m[2], b.height) && near(hole.h, 1 - m[2] - m[3], b.height), text: JSON.stringify({ m: m.map((x) => x?.toFixed?.(3)), hole, b: [b.width, b.height] }) };
+  };
+  // Der Kopf auf der Seite "Naechste Folge". `rest`: wie kraeftig "Zurueck", Titel und Abdunklung zu sehen sind
+  const REST = `(() => { const o = (sel, part) => +getComputedStyle(document.querySelector(sel), part).opacity; return o('.top') * Math.max(o('.top .round'), o('.titles'), o('.top', '::before')); })()`;
+  /** Die Fensterknoepfe, die zu sehen und mit der Maus zu treffen sind (Name und Mitte), und ob sonst etwas vom Kopf durchscheint. */
+  const head = () => ev(`(() => {
+    const buttons = [...document.querySelectorAll('.wbtn')].map((b) => { const r = b.getBoundingClientRect(); return { name: b.title, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), hit: b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }; });
+    const o = (sel) => +getComputedStyle(document.querySelector(sel)).opacity;
+    return { buttons: o('.top') * o('.winctl') > 0.99 ? buttons.filter((b) => b.hit) : [], rest: ${REST} };
+  })()`);
+  const three = (h, large = false) => h.rest === 0 && h.buttons.map((b) => b.name).join() === `Minimieren,${large ? 'Verkleinern' : 'Maximieren'},Fenster schließen`;
+  const click = async ({ x, y }, clickCount = 1) => {
+    for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) player.overlay.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount });
+    await ctx.wait(60);
+  };
   const play = async (startSec, item = ep1) => {
     await ctx.run(`window.jc.play({ itemId: '${item.Id}', startTicks: ${Math.round(startSec * 1e7)}, resume: false })`);
     const ok = await waitFor(() => player.state.phase === 'playing');
@@ -125,18 +148,20 @@ module.exports = async (ctx) => {
   // ---------- 5) Abspann bis ans Ende: Countdown schon im Abspann (10 s), das Bild laeuft klein weiter, danach die naechste Folge ----------
   check('Wiedergabe kurz vor dem Abspann (ab 5339 s, mit dem Ruecksprung 5334 s)', await play(5339));
   check('Vor dem Abspann kein Countdown und kein Knopf "Abspann ueberspringen"', (await upnextShown()) === false && (await skipShown()) === false);
+  // Bis dahin ist die Bedienung ausgeblendet; je Bild, was von ihrem Kopf zu sehen ist, waehrend die Seite einblendet
+  await ev(`window.heads = []; (function look() { if (!document.querySelector('.upnext').hidden) window.heads.push({ ui: document.querySelector('#ui').classList.contains('ui-on'), rest: ${REST} }); if (window.heads.length < 40) requestAnimationFrame(look); })()`);
   check('Mit dem Abspann erscheint "Naechste Folge"', await waitFor(upnextShown, 10000));
   const inCredits = await q('.upnext', `e.classList.contains('in-credits')`);
-  const hole = await q('.upnext-hole', `({ hidden: e.hidden, x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight })`);
-  const m = await margins();
-  const b = player.host.getContentBounds();
-  const holeFits = hole && !hole.hidden && Math.abs(hole.x - m[0] * b.width) < 2 && Math.abs(hole.w - (1 - m[0] - m[1]) * b.width) < 2 && Math.abs(hole.y - m[2] * b.height) < 2 && Math.abs(hole.h - (1 - m[2] - m[3]) * b.height) < 2;
-  check('Im Abspann: das Bild laeuft klein weiter (Raender von mpv), die Aussparung der Flaeche liegt genau darauf', inCredits === true && m[0] > 0.02 && m[1] > 0.3 && holeFits, JSON.stringify({ m: m.map((x) => x?.toFixed?.(3)), hole, b: [b.width, b.height] }));
+  const mini = await picture();
+  check('Im Abspann: das Bild laeuft klein weiter (Raender von mpv), die Aussparung der Flaeche liegt genau darauf', inCredits === true && mini.fits, mini.text);
   check('Bildschirm nennt die naechste Folge, "Abspielen" fuellt sich, "Ausblenden" statt "Schliessen"', /Episode 2/.test(await q('.upnext-title', 'e.textContent')) && /Abspielen/.test(await q('.upnext-play', 'e.textContent')) && /Ausblenden/.test(await q('.upnext-hide', 'e.textContent')));
   await ctx.wait(1500);
   const fu = await fill('.upnext-play');
   check('Nach rund 1,5 s von 10 s ist "Abspielen" etwas gefuellt', fu > 0.05 && fu < 0.4, String(fu));
   check('Bedienung und "Intro ueberspringen" sind waehrenddessen ausgeblendet', (await ev(`getComputedStyle(document.querySelector('.bar')).opacity`)) === '0');
+  const heads = await ev('window.heads');
+  const top = await head();
+  check('Mit ihm kommen die drei Fensterknoepfe; Titel und "Zurueck" scheinen dabei nicht kurz auf', heads.length >= 40 && heads.every((x) => !x.ui && x.rest === 0) && three(top), JSON.stringify({ n: heads.length, ui: heads.filter((x) => x.ui).length, rest: Math.max(...heads.map((x) => x.rest)), top }));
   await ctx.capture(path.join(out, 'CD-03-naechste-folge-im-abspann.png'), player.overlay);
   const tNext = Date.now();
   const advanced = await waitFor(() => player.cur?.item?.Id === ep2.Id && player.state.phase === 'playing', 14000);
@@ -147,6 +172,41 @@ module.exports = async (ctx) => {
   // ---------- 6) "Ausblenden": der Abspann laeuft weiter, am Ende kommt der Countdown wieder (5 s, "Schliessen") ----------
   check('Wiedergabe kurz vor dem Abspann (ab 5344 s, mit dem Ruecksprung 5339 s)', await play(5344));
   check('Countdown im Abspann', await waitFor(upnextShown, 6000));
+  await ctx.wait(400);
+  await click((await head()).buttons[1]);
+  const grown = await waitFor(() => player.host.isMaximized(), 3000);
+  await ctx.wait(400);
+  const [wide, wideHead] = [await picture(), await head()];
+  check('"Maximieren" wirkt dort: das kleine Bild passt weiter in seine Aussparung, der Knopf heisst jetzt "Verkleinern", und "Abspielen" behaelt den Fokus', grown && wide.fits && three(wideHead, true) && (await ev(`document.activeElement.matches('.upnext-play')`)), JSON.stringify([wide.text, wideHead]));
+  await ctx.capture(path.join(out, 'CD-11-maximiert.png'), player.overlay);
+  await click(wideHead.buttons[1]);
+  const shrunk = await waitFor(() => !player.host.isMaximized(), 3000);
+  await ctx.wait(400);
+  const back = await picture();
+  check('...und "Verkleinern" ebenso', shrunk && back.fits && three(await head()) && (await upnextShown()), back.text);
+  await click((await head()).buttons[0]);
+  const laid = await waitFor(() => player.host.isMinimized() && player.state.paused && player.state.upnext?.ends === null, 3000);
+  await ctx.wait(800);
+  player.host.restore();
+  const afresh = await waitFor(() => player.state.upnext?.ends > Date.now() + 9000, 2000);
+  await ctx.wait(600);
+  const still = await picture();
+  check('"Minimieren" legt das Fenster weg, und die Seite wartet: danach zaehlt sie von vorn, das kleine Bild laeuft weiter', laid && afresh && still.fits && !player.state.paused && three(await head()) && (await upnextShown()), JSON.stringify([laid, afresh, player.state.paused, still.text]));
+  // Aus dem Vollbild (Win+D): das Fenster kommt als Vollbild zurueck
+  player.host.setFullScreen(true);
+  await waitFor(() => player.state.fullscreen, 3000);
+  await ctx.wait(400);
+  player.host.minimize();
+  const away = await waitFor(() => player.state.paused && player.state.upnext?.ends === null, 3000);
+  await ctx.wait(400);
+  player.host.restore();
+  const resumed = await waitFor(() => !player.state.paused && player.state.upnext?.ends > Date.now() + 8000, 3000);
+  await ctx.wait(400);
+  const filled = await picture();
+  check('...ebenso aus dem Vollbild', away && resumed && player.host.isFullScreen() && filled.fits && (await upnextShown()), JSON.stringify([away, resumed, filled.text]));
+  player.host.setFullScreen(false);
+  await waitFor(() => player.state.fullscreen === false, 3000);
+  await ctx.wait(400);
   await ev(`document.querySelector('.upnext-hide').click()`);
   check('"Ausblenden": der Bildschirm ist weg, das Bild wieder ganz, die Folge laeuft weiter', (await waitFor(async () => (await upnextShown()) === false)) && (await waitFor(async () => (await margins()).every((x) => x === 0))) && player.cur?.item?.Id === ep1.Id);
   await ev(`window.player.send({ type: 'seek', to: 5394 })`);
@@ -231,11 +291,11 @@ module.exports = async (ctx) => {
   check('Leertaste, waehrend "Abspielen" den Fokus hat: sie haelt an, Frist und Fuellung verschwinden, die Seite bleibt und nichts verschiebt sich', on(ep1) && player.state.paused && stands.open && !stands.when && !stands.fill && stands.boxes === counts.boxes, JSON.stringify(stands));
   await ctx.capture(path.join(out, 'CD-07-aufgehalten.png'), player.overlay);
   const reached = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 10; i++) {
     await key('Tab');
-    reached.push(await ev(`document.activeElement.className.split(' ')[0]`));
+    reached.push(await ev(`document.activeElement.title || document.activeElement.className.split(' ')[0]`));
   }
-  check('Tab geht nur zwischen "Abspielen" und "Schliessen" hin und her, nicht zu den Knoepfen darunter', new Set(reached).size === 2 && reached.every((c) => ['upnext-play', 'upnext-hide'].includes(c)), reached.join(', '));
+  check('Tab geht reihum durch das, was zu sehen ist ("Schliessen", die Fensterknoepfe, "Abspielen"), nicht zu den Knoepfen darunter', reached.slice(0, 5).join() === 'upnext-hide,Minimieren,Maximieren,Fenster schließen,upnext-play' && reached.slice(5).join() === reached.slice(0, 5).join(), reached.join(', '));
   for (const k of ['A', 'I', 'E']) await key(k);
   check('Menues und Info oeffnen sich nicht unter der Seite', await ev(`!document.querySelector('.pop') && document.querySelector('.info').hidden`));
   await ctx.wait(6500); // laenger als der Countdown (5 s) und als die Wartezeit des Pausenbildschirms (6 s)
@@ -244,7 +304,7 @@ module.exports = async (ctx) => {
   await key('Left');
   check('Pfeil links nimmt das Ende zurueck: die Seite geht, der Film steht angehalten vor dem Ende', (await waitFor(async () => (await upnextShown()) === false, 2000)) && player.state.paused && Math.round(player.state.position) === 5395, `${player.state.position} s`);
   await key('Tab');
-  check('...und die Bedienung ist wieder zu erreichen, oben und unten', await ev(`!!document.activeElement.closest('.top, .bar') && !document.querySelector('.top').inert && !document.querySelector('.bar').inert`));
+  check('...und die Bedienung ist wieder zu erreichen, oben und unten', await ev(`!!document.activeElement.closest('.top, .bar') && !document.querySelector('.top [inert], .bar[inert]')`));
   await ev(`document.activeElement.blur()`);
   await key('Space');
   check('Die Leertaste spielt von dort weiter, am erneuten Ende zaehlt ein neuer Countdown', (await atEnd()) && player.state.upnext.ends > Date.now() + 4000);
@@ -262,13 +322,61 @@ module.exports = async (ctx) => {
   check('Auf "Schliessen" drueckt die Leertaste den Knopf: der Player schliesst', await waitFor(() => !player.mpv && !player.overlay, 6000));
   await ctx.wait(500);
 
-  // ---------- 11) Nach dem Countdown steht der Bildschirm bis zum ersten Bild der neuen Folge (seit 1.2.140, Apple 151.120) ----------
+  // ---------- 11) Fensterknoepfe und Kopf der Seite am Ende, aufgehalten ----------
+  check('Wiedergabe kurz vor dem Ende (Fensterknoepfe)', await play(5399));
+  await atEnd();
+  await key('Space');
+  await ctx.wait(500);
+  const bounds = player.host.getBounds();
+  const standing = await head();
+  check('Am Ende stehen die drei Fensterknoepfe da, sonst nichts vom Kopf', three(standing), JSON.stringify(standing));
+  const middle = { x: 300, y: 40 }; // wo sonst der Titel steht
+  await click(middle);
+  await click(middle, 2);
+  const doubled = await waitFor(() => player.host.isMaximized(), 3000);
+  await ctx.wait(400);
+  await click(middle);
+  await click(middle, 2);
+  check('Doppelklick auf den Kopf maximiert das Fenster und stellt es wieder her, die Seite bleibt', doubled && (await waitFor(() => !player.host.isMaximized(), 3000)) && (await page()).open);
+  await ctx.wait(400);
+  await click(standing.buttons[0]);
+  const lowered = await waitFor(() => player.host.isMinimized(), 3000);
+  await ctx.wait(400);
+  player.host.restore();
+  await waitFor(() => !player.host.isMinimized(), 3000);
+  await ctx.wait(600);
+  const returned = await page();
+  check('"Minimieren" legt das Fenster weg; danach steht die Seite aufgehalten da wie zuvor', lowered && on(ep1) && returned.open && !returned.when && player.state.paused && three(await head()), JSON.stringify(returned));
+  await key('F');
+  await waitFor(() => player.host.isFullScreen(), 3000);
+  await ctx.wait(600);
+  const bare = await head();
+  const keys = [];
+  for (let i = 0; i < 4; i++) {
+    await key('Tab');
+    keys.push(await ev(`document.activeElement.className.split(' ')[0]`));
+  }
+  check('Im Vollbild gibt es sie nicht: weder zu sehen noch mit Tab zu erreichen', bare.buttons.length === 0 && bare.rest === 0 && new Set(keys).size === 2 && keys.every((c) => /^upnext-(play|hide)$/.test(c)), JSON.stringify([bare, keys]));
+  await key('F');
+  await waitFor(() => !player.host.isFullScreen(), 3000);
+  await ctx.wait(400);
+  player.host.setContentSize(920, 620); // das kleinste Fenster
+  await ctx.wait(400);
+  player._push({ notice: { kind: 'unchanged', detail: 'Der Server hat die Anfrage nach der anderen Fassung dieses Titels nicht rechtzeitig beantwortet, bitte noch einmal versuchen' } });
+  await ctx.wait(700);
+  const told = await ev(`(() => { const [f, w] = ['.flash', '.winctl'].map((sel) => document.querySelector(sel).getBoundingClientRect()); return { shown: document.querySelector('.flash').classList.contains('show'), gap: Math.round(w.left - f.right), left: Math.round(f.left), level: Math.abs(f.top + f.height / 2 - w.top - w.height / 2) }; })()`);
+  check('Eine lange Meldung steht dort neben den Fensterknoepfen, auf derselben Hoehe', told.shown && told.gap >= 8 && told.left >= 8 && told.level <= 2, JSON.stringify(told));
+  await ctx.capture(path.join(out, 'CD-12-fensterknoepfe-und-meldung.png'), player.overlay);
+  player.host.setBounds(bounds);
+  await stop();
+
+  // ---------- 12) Nach dem Countdown steht der Bildschirm bis zum ersten Bild der neuen Folge (seit 1.2.140, Apple 151.120) ----------
   const { env } = player.fake;
   const loads = () => waitFor(async () => (await page()).off);
   const gone = () => waitFor(async () => (await upnextShown()) === false);
   const closes = () => waitFor(() => !player.mpv && !player.overlay, 2000); // lange bevor die neue Folge da waere
   const places = (p) => p.boxes.split(', ').map((b) => b.split(' ', 2).join(' ')).join(', ');
-  const picture = () => q('.upnext-thumb', `!e.hidden && e.complete && e.naturalWidth > 0 && [e.offsetLeft, Math.round(e.getBoundingClientRect().top), e.offsetWidth, e.offsetHeight]`);
+  const cover = () => q('.upnext-thumb', `!e.hidden && e.complete && e.naturalWidth > 0 && [e.offsetLeft, Math.round(e.getBoundingClientRect().top), e.offsetWidth, e.offsetHeight]`);
   Object.assign(env, { FAKE_LOAD_MS: '2500', FAKE_PICTURE_MS: '1500' });
   check('Wiedergabe kurz vor dem Ende, die Folgen laden langsam', await play(5399));
   await atEnd();
@@ -278,7 +386,9 @@ module.exports = async (ctx) => {
   await ctx.wait(400);
   const after = await page();
   check('Am Ende abgelaufen: der Bildschirm bleibt, statt "Abspielen" steht "Laedt" und ist gesperrt, Frist und Fuellung sind weg', after.open && after.play === 'Lädt' && after.off && after.hide === 'Schließen' && !after.when && !after.fill && after.title === ep2.Name, JSON.stringify(after));
-  check('...und nichts verschiebt sich, das Bild der Folge steht noch', after.boxes === before.boxes && !!(await picture()), `${before.boxes} -> ${after.boxes}`);
+  check('...und nichts verschiebt sich, das Bild der Folge steht noch', after.boxes === before.boxes && !!(await cover()), `${before.boxes} -> ${after.boxes}`);
+  const loadingHead = await head();
+  check('...auch die Fensterknoepfe stehen noch da', three(loadingHead), JSON.stringify(loadingHead));
   await ctx.capture(path.join(out, 'CD-09-laedt-am-ende.png'), player.overlay);
   await waitFor(() => on(ep2));
   const stand = () => JSON.stringify([player.cur?.item.Name, player.state.position, player.state.paused, player.state.mute, player.state.volume]);
@@ -331,7 +441,7 @@ module.exports = async (ctx) => {
   // Wie kraeftig der grosse Ladering von da an zu sehen ist, je Bild; davor verdeckt ihn die Seite
   await ev(`window.rings = []; (function look() { const o = (sel) => +getComputedStyle(document.querySelector(sel)).opacity; if (document.querySelector('.upnext').hidden) window.rings.push(o('.center') * o('.spinner')); if (window.rings.length < 30) requestAnimationFrame(look); })()`);
   await loads();
-  const [full, closed] = [await picture(), await q('.upnext-hole', 'e.hidden')];
+  const [full, closed] = [await cover(), await q('.upnext-hole', 'e.hidden')];
   await ctx.wait(400);
   const large = await page();
   check('Im Abspann abgelaufen: das Bild der Folge steht sofort genau an der Stelle des kleinen Videos', closed && !!full && full.every((v, i) => Math.abs(v - cut[i]) <= 1), `${cut} -> ${full}`);
@@ -369,8 +479,8 @@ module.exports = async (ctx) => {
   const waited = await loads();
   const failed = waited && (await waitFor(() => player.state.phase === 'error')) && (await gone());
   await ctx.wait(400);
-  const head = await q('.t2 .txt', 'e.textContent');
-  check('Scheitert das Laden, steht der Fehler da statt des Bildschirms, und der Kopf nennt die neue Folge', failed && (await q('.errcard', '!e.hidden')) && /^S1 · E2 · /.test(head), head);
+  const line = await q('.t2 .txt', 'e.textContent');
+  check('Scheitert das Laden, steht der Fehler da statt des Bildschirms, und der Kopf nennt die neue Folge', failed && (await q('.errcard', '!e.hidden')) && /^S1 · E2 · /.test(line), line);
   await ctx.capture(path.join(out, 'CD-10-laden-gescheitert.png'), player.overlay);
   state.delays.playbackInfo = 0;
   delete state.faults.plan;

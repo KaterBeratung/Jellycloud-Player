@@ -174,9 +174,12 @@ function relabel(btn, label) {
   btn.title = label;
   btn.setAttribute('aria-label', label);
 }
-const top = h('div', { class: 'top' }, backBtn, h('div', { class: 'titles' }, t1, t2), winctl);
+const titles = h('div', { class: 'titles' }, t1, t2);
+const top = h('div', { class: 'top' }, backBtn, titles, winctl);
 
-// Fenster per Ziehen am Titelbereich verschieben, Doppelklick maximiert (das Overlay liegt ueber der System-Titelleiste).
+// Fenster per Ziehen am Titelbereich verschieben, Doppelklick maximiert (das Overlay liegt ueber der System-Titelleiste). Wie dort bleibt der Fokus, wo er ist:
+// nach einem Klick auf "Maximieren" drueckt die Eingabetaste weiter "Abspielen" am Bildschirm "Naechste Folge".
+top.addEventListener('mousedown', (e) => e.preventDefault());
 let dragFrom = null;
 top.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || e.target.closest('button') || S.fullscreen) return;
@@ -300,10 +303,10 @@ const bar = h('div', { class: 'bar' }, h('div', { class: 'seekrow' }, tCur, seek
 root.classList.add('pre');
 /** Es gibt nichts zu bedienen: der erste Eintrag ist noch nicht da, es laeuft nichts mehr (Fehlerbild), oder "Naechste Folge" wartet auf das erste Bild. */
 const locked = () => root.matches('.pre, .failed') || !!S.upnext?.loading;
-/** Was nicht zu sehen ist, nimmt keinen Fokus an: die gesperrte Leiste und alles unter dem Bildschirm "Naechste Folge". */
+/** Was nicht zu sehen ist, nimmt keinen Fokus an: die gesperrte Leiste und alles unter dem Bildschirm "Naechste Folge". Die Fensterknoepfe stehen auch dort. */
 function paintInert() {
   bar.inert = locked() || !upnext.hidden;
-  top.inert = !upnext.hidden;
+  backBtn.inert = titles.inert = !upnext.hidden;
 }
 paintInert();
 

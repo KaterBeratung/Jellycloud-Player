@@ -1225,7 +1225,8 @@ Geprüft: `android-profile.test.js`, Szenario `android-host.js`. **Nicht geprüf
 
 Beim Abspielen öffnet sich **kein zusätzliches Fenster**. mpv füllt die Fläche des Hauptfensters, die Steuerung liegt als randloses,
 durchsichtiges Fenster darüber (keine zweite Taskleisten-Schaltfläche). Weil die Windows-Fensterknöpfe dann unter dem Video liegen,
-bringt die Steuerung eigene Knöpfe mit, das Fenster lässt sich am Titelbereich ziehen, ein Doppelklick maximiert es.
+bringt die Steuerung eigene Knöpfe mit, das Fenster lässt sich am Titelbereich ziehen, ein Doppelklick maximiert es. Wie an der Titelleiste von Windows
+nimmt ein Klick dort dem Gewählten nicht den Fokus. Beides gilt auch auf dem Bildschirm *Nächste Folge* (seit 1.2.143), nur im Vollbild gibt es die Knöpfe nicht.
 Technischer Hintergrund: Chromium legt über jedes Electron-Fenster ein Hilfs-Kindfenster; `src/main/zorder.js` hält das mpv-Fenster deshalb
 per Win32 ganz oben, sonst bliebe das Video schwarz. Weil das Video damit in einem anderen Fenster liegt als die Steuerung, kann kein Weichzeichner es erreichen:
 Menüs, Technik-Info, Fehlerbild und Meldungen sind deshalb ganz dicht, Knöpfe dichter als das Glas der Oberfläche, Zeiten und zweite Kopfzeile haben einen Schatten,
@@ -1287,12 +1288,16 @@ Einstellungen *Überspringen* und *Standardbild* der Apple-App), unter Windows u
   dann sofort; *Abspielen* und *Schließen* wirken wie sonst. Ein Sprung mehr als 1 s vor das Ende nimmt Countdown und Halt zurück, ebenso ein anderer Titel
   oder derselbe neu geladen. Ist der Player weggelegt (Android: App im Hintergrund, Windows: minimiert mit *Beim Minimieren pausieren*) oder hat unter Android ein
   Anruf den Ton, wartet der Countdown und zählt danach von vorn; wer ihn selbst angehalten hat, findet ihn so wieder. Bis 1.2.129 begann die nächste Folge trotz
-  Pause, unter Android auch mitten im Anruf.
+  Pause, unter Android auch mitten im Anruf. Unter Windows wartet er beim Minimieren seit 1.2.143 auch im Abspann (vorher war die Seite danach weg und kam erst
+  am Ende wieder). Aus dem Vollbild minimiert (Win+D), läuft der Film danach von selbst weiter; bis 1.2.142 blieb er stehen.
 - **Der Bildschirm steht bis zum ersten Bild** (Windows und Android seit 1.2.140, Apple 151.120): ist der Countdown abgelaufen oder *Abspielen* gedrückt, bleibt
   er stehen, bis die neue Folge ihr erstes Bild zeigt, nie nach einer geschätzten Zeit. Er nennt die Folge, die lädt, und zeigt links ihr Bild; der Knopf wird zu
   *Lädt* und lässt sich nicht noch einmal drücken, *Schließen* (Escape, Zurück) schließt den Player. Scheitert das Laden, steht der Fehler da (Android: der Player
   schließt mit der Meldung). Ein Druck gilt dem Wort, auf dem er begann: wird aus *Ausblenden* gerade *Schließen*, schließt er nichts. Bis 1.2.139 ging der
   Bildschirm mit dem Ende des Countdowns, und dazwischen stand das letzte Bild der alten Folge oder Schwarz mit Ladekreis.
+- **Fensterknöpfe auf der Seite** (Windows, seit 1.2.143): Minimieren, Maximieren und Schließen stehen auch auf *Nächste Folge* oben rechts, im Abspann, am Ende
+  und beim Laden; vorher verdeckte die Seite sie. Vom Kopf des Players blendet dort sonst nichts mit ein (*Zurück* und Titel liegen darunter und nehmen
+  weder Klicks noch Fokus an). Eine kurze Meldung steht in der Mitte derselben Zeile. Android spielt immer im Vollbild und hat keine Fensterknöpfe.
 - **Tags** neben dem Titel in der Reihenfolge der Apple-App (`src/shared/media-tags.js player`): wie der Server liefert, die Auflösung, die wirklich ankommt,
   HDR nur bei HDR-Ausgabe, das Tonformat mit den Kanälen nach dem Umwandeln, der Bildcodec; was nicht passt, fällt hinten weg.
 - **Bildformat** (*Qualität & Bildformat* im Player, *Standardbild* in den Einstellungen): Automatisch, Einpassen, Füllen, Dehnen. *Automatisch* füllt bei
@@ -1441,7 +1446,7 @@ npx electron . --user-data-dir=$env:TEMP\jc-test --shots=tools/shots/player.js
 | Szenario | prüft |
 | --- | --- |
 | `player.js` | Oberfläche des Players, Layout ohne Überlappung, Server-Meldungen, Intro überspringen, Abschnitte auf der Zeitleiste, Bildschirm *Nächste Folge* |
-| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, Pause hält sie auf und *Weiter* beginnt sie, Sprung vor das Ende, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren*; danach steht der Bildschirm bis zum ersten Bild (*Lädt*, nichts verschiebt sich, Tasten ohne Wirkung, *Schließen* auf jedem Weg, Englisch, Fehler) |
+| `player-countdown.js` | **Überspringen und Nächste Folge wie die Apple-App** (Plan P22, Simulator): nur *Intro überspringen*, Füllen und Springen bei *Automatisch*, einmal je Abschnitt, Rückblick mit Meldung, Countdown im Abspann mit kleinem Bild (Ränder von mpv), Anhalten, Ausblenden, Ende mit Bild der nächsten Folge, Pause hält sie auf und *Weiter* beginnt sie, Sprung vor das Ende, *Schließen* per Escape, ohne Autoplay, *Bewegung reduzieren*; danach steht der Bildschirm bis zum ersten Bild (*Lädt*, nichts verschiebt sich, Tasten ohne Wirkung, *Schließen* auf jedem Weg, Englisch, Fehler); Fensterknöpfe auf der Seite (echte Klicks, maximiert, minimiert, im Vollbild keine) |
 | `web-mode.js` | **Oberfläche ohne Electron** (eigenes Fenster ohne Vorlade-Datei, Mock-Server mit CORS): `window.jc` aus `src/web/jc-web.js`, Anmeldung und Fehler (401), Konfiguration in localStorage (Token kodiert), Neustart bleibt angemeldet, Startseite, Film, Serie, Suche, Einstellungen ohne Desktop-Bereiche, Bilder direkt vom Server, Wiedergabe-Haken (`JCHost.play`), Ereignisse der Hülle, gebauter Ordner `www`; **kompakte Ansicht** bei 390 px (Tab-Leiste unten, keine Überlappung, kein Scrollbalken, Poster über dem Titel, drei Spalten, kein seitlicher Überlauf, Anmeldekarte im Bild) und wieder 1280 px (Desktop-Layout wie zuvor), Aufnahmen `W-02` bis `W-08` |
 | `player-fullscreen.js` | **Vollbild im Player** (Simulator, native Messung per GetWindowRect): im Fenster deckt das Overlay genau den Host, im Vollbild den ganzen Bildschirm mit mindestens einem Bildpunkt Reserve ringsum (gegen den Taskleistenstreifen unten), nach erneutem Angleichen unverändert, zurück im Fenster wieder ohne Rand |
 | `player-jump.js` | **Sprungknöpfe drehen** (Simulator, echte Maus im Steuerungs-Fenster): Klick zurück und vor (Sprung, eine Drehung gegen bzw. mit dem Uhrzeigersinn, Zwischenwerte), die Zahl steht still, die Pfeilspitze liegt mittendrin woanders und danach wieder am Platz, zwei schnelle Klicks hängen zwei Drehungen aneinander (der Winkel läuft nie zurück), `J` und `L` drehen mit, Pfeil rechts nicht, *Bewegung reduzieren* (nur Abblenden), Sprungweite 30 s (Zahl, Hinweistext, Sprung), Kreisel und stehende Zeit, solange das Bild der neuen Stelle fehlt |

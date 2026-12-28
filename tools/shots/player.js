@@ -12,7 +12,7 @@ const OVERLAY_CHECK = `(() => {
   const pairs = [['.titles', '.info'], ['.info', '.floaters'], ['.info', '.bar'], ['.floaters', '.bar'], ['.skip', '.bar'],['.pop', '.top'], ['.pop', '.bar .ctrls'], ['.top .round', '.titles'], ['.seekrow .time', '.seek'], ['.pop', '.info'], ['.pop', '.floaters']];
   for (const [a, b] of pairs) { const x = q(a), y = q(b); if (x && y && vis(x) && vis(y) && !x.contains(y) && !y.contains(x) && hit(x, y)) issues.push(a + ' x ' + b); }
   const W = innerWidth, H = innerHeight;
-  for (const el of document.querySelectorAll('.top, .bar, .floaters > *, .info, .pop, .ctrls > *')) { if (!vis(el)) continue; const r = rect(el); if (r.left < -1 || r.right > W + 1 || r.top < -1 || r.bottom > H + 1) issues.push('ausserhalb: ' + (el.className || el.tagName)); }
+  for (const el of document.querySelectorAll('.top > *, .bar, .floaters > *, .info, .pop, .ctrls > *')) { if (!vis(el)) continue; const r = rect(el); if (r.left < -1 || r.right > W + 1 || r.top < -1 || r.bottom > H + 1) issues.push('ausserhalb: ' + (el.className || el.tagName)); }
   const ctrls = q('.ctrls'); if (ctrls) { const kids = [...ctrls.children].filter(vis); for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (hit(kids[i], kids[j])) issues.push('Steuerung ueberlappt: ' + (kids[i].title || kids[i].className) + ' x ' + (kids[j].title || kids[j].className)); }
   return issues;
 })()`;
